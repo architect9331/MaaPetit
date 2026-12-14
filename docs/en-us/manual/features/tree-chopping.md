@@ -38,7 +38,11 @@ Only C uses the calibration. It estimates a vertical offset separately for each 
 
 B checks the direction of motion in the game view. If the background stays still after a step, B waits one more frame without repeating the input. The player marker must settle before the next correction. Each axis learns its own speed. After two overshoots, B skips the next early move.
 
-When the canopy obscures the player or drops, B and C adjust camera pitch in small steps and stop when visual feedback is unreliable. B holds off or stops the early move at turns, when the position or receipts are uncertain, or when tracking fails. It still checks the map before the next tree. All modes share daily records. Switching modes cannot reset the swing budget.
+When the canopy hides drops, B and C adjust camera pitch in small steps. B pauses early movement at turns, when the position or receipts are uncertain, or when tracking fails. It still checks the map before the next tree.
+
+If the player is still obscured after approaching the trunk, C stops moving and looks to the side. It swings only after visibility improves in two consecutive frames. If the first side fails, it checks that the camera has returned to its original heading before trying the other side. If both views remain obstructed, adjust the camera and resume with the same selection code. Two consecutive moves without progress can trigger one detour around a hidden step. The route never jumps to another level.
+
+All modes share daily records. Switching modes cannot reset the swing budget.
 
 Choose comparable groups of unattempted trees on the same flat plot. Use the same heading, limit and food settings. Open `comparison.html` in the orchard folder to see the latest run with swings or return checks for each mode. Compare confirmed trees, attributed wood and visible missed drops before comparing time per tree. Swing gaps include only consecutive trees with confirmed receipts. The `runs/` folder keeps individual records, including verified pickups from interrupted runs.
 

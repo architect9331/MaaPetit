@@ -67,6 +67,17 @@ class SceneTrack:
             return None
         return a[valid, 0], (a-b)[valid, 0]
 
+    def restored(self, current: SceneTrack) -> bool:
+        """角色未移动时，两侧背景都应回到原位；画面变化过大时拒绝继续转向。"""
+        pair = self._vectors(current)
+        if pair is None:
+            return False
+        points, shifts = pair
+        for mask in (points[:, 0] < 265, points[:, 0] > 375):
+            if mask.sum() < 4 or np.median(np.linalg.norm(shifts[mask], axis=1)) > 3:
+                return False
+        return True
+
     def pitch_response(self, current: SceneTrack) -> float | None:
         """两侧背景须同向移动。用位移大小判断俯仰限位，不把树叶抖动当成镜头响应。"""
         pair = self._vectors(current)

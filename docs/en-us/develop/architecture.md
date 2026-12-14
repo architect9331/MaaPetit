@@ -132,7 +132,9 @@ The design draws on [Syte's action planning](https://www.frisson-labs.com/syte) 
 
 Mode B adapts the [fishing aim correction strategy](https://github.com/architect9331/MaaPetit/pull/536). It waits for a stable player marker and requires two consistent independent observations to update speed on each axis. Two consecutive overshoots reset the calibration history and suppress the next early move.
 
-The canopy check draws on [pitch control](https://github.com/architect9331/MaaPetit/pull/414) and [beachcombing target recovery](https://github.com/architect9331/MaaPetit/pull/512). It makes at most two pitch adjustments near a trunk and checks optical flow on both sides of the player. The task stops when the window, position or receipt cannot be confirmed. No beachcombing models are required.
+The canopy check draws on [pitch control](https://github.com/architect9331/MaaPetit/pull/414) and [beachcombing target recovery](https://github.com/architect9331/MaaPetit/pull/512). Pitch probes take at most two steps. After the final approach, C checks for occlusion near the player. If needed, it turns the camera toward the tree and requires two consecutive clearer frames before reserving swings. Features on both sides must return to their original positions before a second side probe. Losing focus or changing sessions suppresses camera reset input.
+
+C also checks the last segment toward the trunk when choosing a stand. After two consecutive stalls in a clear direction, it marks the neighboring cells ahead as unavailable on a temporary copy of the map and tries one detour to the same tree. The original map and user exclusions remain intact.
 
 ### DirectML and Humanized Mouse Motion
 

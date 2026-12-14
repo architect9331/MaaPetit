@@ -237,7 +237,7 @@ class Route:
                 return at
         # 留出读图及小步惯性误差。临界站位不为了微调而进入相邻禁行格。
         margin = (Point(goal.x + dx, goal.y + dy) for dx in (-1., 1.) for dy in (-1., 1.))
-        if any(not walkable(self.grid, p) or not aligned(p, tree, self.trees) for p in margin):
+        if any(not walkable(self.grid, p) or not self._can_face(tree, p) for p in margin):
             return at
         steps = tuple(movement(at, goal, self.heading, self.interval))
         self.aim_adjustments += 1
@@ -258,6 +258,27 @@ class Route:
             return False
         ratio = moved / planned
         return .05 <= ratio.real <= 1.9 and abs(ratio.imag) <= min(.2, ratio.real * .3)
+
+    def _avoid_stall(self, at: Point, goal: Point) -> bool:
+        """只在本次巡收里封住受阻方向的相邻格，保留原始地图和所有禁行区。"""
+        if self.grid is None or self.floor is None or not walkable(self.grid, at):
+            return False
+        x, y = cell(at)
+        dx, dy = goal.x - at.x, goal.y - at.y
+        if max(abs(dx), abs(dy)) < STEP * .75 or min(abs(dx), abs(dy)) > .6 * max(abs(dx), abs(dy)):
+            return False
+        if abs(dx) > abs(dy):
+            cells = [(x + (1 if dx > 0 else -1), y + k) for k in (-1, 0, 1)]
+        else:
+            cells = [(x + k, y + (1 if dy > 0 else -1)) for k in (-1, 0, 1)]
+        h, w = self.grid.shape
+        if not all(0 <= u < w and 0 <= v < h for u, v in cells):
+            return False
+        self.grid, self.floor = self.grid.copy(), self.floor.copy()
+        for u, v in cells:
+            self.grid[v, u] = self.floor[v, u] = 0
+        self.history.history.clear()
+        return True
 
     def approach(self, start: Point, travel: Travel, *,
                  prepare: Callable[[tuple[Pulse, ...]], tuple[Pulse, ...]] | None = None,
@@ -283,6 +304,7 @@ class Route:
         stalls = 0
         approaching = False
         backed_out = False
+        detoured = False
         corrected_once = False
         for _ in range(45):
             if (back_of is not None and self.floor is not None and walkable(self.floor, at)
@@ -329,7 +351,13 @@ class Route:
             self._check_landing(at, dest, new)
             stalls = stalls + 1 if new.distance(at) < 2 else 0
             if stalls >= 2 and not aligned(new, tree, self.trees):
-                raise OrchardError("连续两次移动无进展，请检查朝向、地形和障碍")
+                if (detoured or not self.sweep or back_of is not None or self.grid is None
+                        or not self._avoid_stall(new, dest)):
+                    raise OrchardError("连续两次移动无进展，请检查朝向、地形和障碍")
+                # 保留当前目标，至多重规划一次。新路径必须绕开刚才的方向。
+                at, stalls, detoured, approaching = new, 0, True, False
+                tree, path = next_stop(self.grid, at, {tree.name: tree.center}, can_face=check_face)
+                continue
             if not stalls and new.distance(dest) > max(12., at.distance(dest) * .8):
                 if corrected_once or not self._correctable(at, dest, new):
                     raise OrchardError("移动方向或距离与计划不符，请重新定位")

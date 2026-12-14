@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping
-from contextlib import ExitStack
+from collections.abc import Callable, Generator, Mapping
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -669,10 +669,52 @@ class Controller:
             self.journal.checked(tree)
         return rear.at
 
+    @contextmanager
+    def swing_view(self, tree: Tree, frame: Frame) -> Generator[Frame, None, None]:
+        """站定后才横转镜头。保留较清晰的角度挥斧，在下一次移动之前回正。"""
+        initial = visible_score(frame)
+        if self.opts.pace != "sweep" or initial >= .25:
+            yield frame
+            return
+        self.status(f"{tree.name} · 侧看树干")
+        if self.timing is not None:
+            self.timing.canopy_checks += 1
+        direction = tree.side * self.opts.heading
+        anchor = SceneTrack(frame)
+        for sign in (direction, -direction):
+            undo = []
+            try:
+                for _ in range(2):
+                    self.pulse(Pulse(dx=sign * 144, duration_ms=110))
+                    undo.append(Pulse(dx=-sign * 144, duration_ms=110))
+                self.rt.sleep(.14)
+                view = self.hud()
+                threshold = max(.25, initial + .08)
+                if visible_score(view) >= threshold:
+                    self.rt.sleep(.08)
+                    view = self.hud()
+                    if visible_score(view) >= threshold:
+                        if self.prompt(view) or self.feed(view):
+                            raise OrchardError("侧看时发现旧掉落或通知，未挥斧")
+                        yield view
+                        return
+            finally:
+                if (undo and not self.rt.stopped and self.adapter.foreground()
+                        and self.adapter.generation == self.generation):
+                    self.play(tuple(reversed(undo)))
+            if sign == direction:
+                self.guard()
+                if not anchor.restored(SceneTrack(self.hud())):
+                    self.rt.sleep(.12)
+                    if not anchor.restored(SceneTrack(self.hud())):
+                        raise OrchardError("未确认镜头回正，停止转向，未挥斧")
+        raise OrchardError("两侧仍有遮挡，请调整镜头后继续，未挥斧")
+
     def harvest(self, visit: Approach, route: Route, travel: Travel) -> Point | None:
         tree = visit.tree
         self.ensure_stamina()
-        self.peek(self.hud())
+        if self.opts.pace != "sweep":
+            self.peek(self.hud())
         self.collect(self.hud())  # 原有掉落只加入整场总量。
         self.status(f"{tree.name} · 正对树干")
         self.play(visit.facing)
@@ -682,8 +724,10 @@ class Controller:
             frame = self.hud()
         if self.prompt(frame) or self.feed(frame):
             raise OrchardError("仍有旧掉落或通知，请先清理")
-        attempt = self.book.begin(tree, visit.at)
-        frame = self.swing(attempt, frame)
+        with self.swing_view(tree, frame) as aimed:
+            attempt = self.book.begin(tree, visit.at)
+            after = self.swing(attempt, aimed)
+        frame = after if aimed is frame else self.hud()
         if not self.prompt(frame):
             self.rt.sleep(.36)
             frame = self.hud()

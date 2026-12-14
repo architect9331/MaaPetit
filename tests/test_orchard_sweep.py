@@ -58,6 +58,7 @@ def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, st
     monkeypatch.setattr(action.tc, "ensure_axe_equipped", lambda *a: True)
     monkeypatch.setattr(action.tc, "_ensure_walk_mode", lambda *a: None)
     frame = scene()
+    frame[322:470, 585:695] = (124, 69, 75)  # 主流程回放中角色可见，遮挡在专项用例中注入。
     canvas = np.full((OY+440, OX+800, 3), (21, 147, 65), np.uint8)
     monkeypatch.setattr(Selection, "load", lambda s, d: (frame, canvas))
     points = [Point(650, 175+i*36) for i in range(len(observations))]
@@ -607,3 +608,144 @@ def test_sweep_checks_last_step_to_trunk_before_committing_to_a_stand():
     edge = Point(tree.center.x - visit.tree.side * 8, visit.at.y)
     assert visit.facing and clear_segment(floor, visit.at, edge)
     assert visit.at != tree.stand()
+
+
+def test_sweep_detours_once_around_a_step_hidden_by_a_canopy():
+    import numpy as np
+    from maapetit.agent.orchard import aligned
+    from maapetit.agent.orchard_map import OX, OY, Selection, cell, clear_segment, terrain
+    from maapetit.agent.orchard_navigation import Route
+    tree = Tree("step", Point(650, 245), -1, 40.)
+    atlas = np.full((OY + 330, OX + 740, 3), (17, 131, 70), np.uint8)
+    grid, floor = terrain(atlas, Selection("test", [tree.center], []))
+    before = grid.copy()
+    route = Route([tree], set(), heading=1, interval=160, grid=grid, floor=floor, sweep=True)
+    at = Point(662, 232)
+    x, y = cell(at)
+    actual = grid.copy()
+    actual[y + 1, x - 1:x + 2] = 0
+    stops = []
+    def travel(steps, goal):
+        nonlocal at
+        if not clear_segment(actual, at, goal):
+            stops.append(goal)
+            return at
+        at = goal
+        return at
+    visit = route.approach(at, travel)
+    assert len(stops) == 2 and aligned(visit.at, visit.tree, [tree])
+    assert visit.facing and not route.remaining
+    assert np.array_equal(grid, before) and floor[y + 1, x]
+
+
+def test_calibration_skips_a_clear_stand_if_its_approach_margin_is_blocked():
+    from unittest.mock import MagicMock
+    import numpy as np
+    from maapetit.agent.orchard_map import cell
+    from maapetit.agent.orchard_navigation import Route
+    tree = Tree("edge", Point(674, 166), 1, 40.)
+    floor = np.ones((200, 300), dtype=np.uint8)
+    x, y = cell(Point(666, 180))
+    floor[y, x] = 0
+    start = Point(661, 185)
+    route = Route([tree], set(), heading=1, interval=160, grid=floor.copy(), floor=floor,
+                  sweep=True, aim=lambda _: .5)
+    move = MagicMock(return_value=Point(660, 180))
+    visit = route.approach(start, move)
+    move.assert_not_called()
+    assert visit.at == start and visit.facing
+
+
+def test_sweep_holds_a_clear_side_view_during_the_swing_then_restores_heading():
+    from unittest.mock import MagicMock
+    from maapetit.agent.orchard_navigation import Approach
+    from tests.test_orchard import config, fake_controller
+    from tests.test_orchard_flow import woods, shifted
+    hidden = woods()
+    hidden[322:470, 585:695] = (35, 112, 43)
+    clear = shifted(hidden, 87, 0)
+    clear[322:470, 585:695] = (120, 56, 61)
+    c = fake_controller()
+    c.opts = config(orchard_pace="sweep")
+    c.ensure_stamina = c.peek = c.collect = c.save_progress = MagicMock()
+    c.prompt, c.feed = lambda _: False, lambda _: Counter()
+    tree = Tree("T", Point(638, 164), -1, 40.)
+    yaw, observed = [], []
+    def turn(p):
+        assert not p.forward_ms and not p.right_ms and not p.dy
+        yaw.append(p.dx)
+    def swing(attempt, frame):
+        observed.append(sum(yaw))
+        assert frame is clear
+        return clear
+    c.hud = lambda: clear if sum(yaw) <= -260 else hidden
+    c.pulse, c.swing = turn, swing
+    c.harvest(Approach(tree, tree.stand(), ()), MagicMock(), MagicMock())
+    assert len(observed) == 1 and -320 <= observed[0] <= -260
+    assert sum(yaw) == 0 and len(yaw) <= 4
+
+
+def test_sweep_aborts_before_second_side_when_camera_did_not_return():
+    from unittest.mock import MagicMock
+    import pytest
+    from maapetit.agent.orchard import OrchardError
+    from tests.test_orchard import config, fake_controller
+    from tests.test_orchard_flow import woods, shifted
+    base = woods()
+    base[322:470, 585:695] = (35, 112, 43)
+    other = shifted(base, 28, 0)
+    other[322:470, 585:695] = (35, 112, 43)
+    c = fake_controller()
+    c.opts = config(orchard_pace="sweep")
+    c.pulse, c.hud = MagicMock(), MagicMock(return_value=other)
+    with pytest.raises(OrchardError, match="回正"):
+        with c.swing_view(Tree("T", Point(600, 300), 1, 40.), base):
+            pytest.fail("镜头偏移时不应挥斧")
+    assert c.pulse.call_count == 4 and not c.book.attempts
+
+
+def test_side_view_never_spends_an_attempt_on_occlusion_or_sends_input_after_focus_loss():
+    from unittest.mock import MagicMock
+    import pytest
+    from maapetit.agent.orchard import OrchardError
+    from maapetit.agent.task_control import TaskStopped
+    from tests.test_orchard import config, fake_controller
+    from tests.test_orchard_flow import woods
+    scene = woods()
+    scene[322:470, 585:695] = (35, 112, 43)
+    c = fake_controller()
+    c.opts = config(orchard_pace="sweep")
+    c.pulse, c.hud = MagicMock(), MagicMock(return_value=scene)
+    tree = Tree("T", Point(600, 300), 1, 40.)
+    with pytest.raises(OrchardError, match="遮挡"):
+        with c.swing_view(tree, scene):
+            pytest.fail("不应进入挥斧阶段")
+    turns = [call.args[0].dx for call in c.pulse.call_args_list]
+    assert len(turns) == 8 and sum(turns) == 0 and not c.book.attempts
+    c.pulse.reset_mock()
+    def lose_focus():
+        c.adapter.foreground.return_value = False
+        raise TaskStopped("focus")
+    c.hud.side_effect = lose_focus
+    with pytest.raises(TaskStopped):
+        with c.swing_view(tree, scene):
+            pytest.fail("失焦后不应继续")
+    assert c.pulse.call_count == 2 and not c.book.attempts
+
+
+def test_hidden_step_does_not_cause_repeated_detours_or_change_the_source_map():
+    from unittest.mock import MagicMock
+    import numpy as np
+    import pytest
+    from maapetit.agent.orchard import OrchardError
+    from maapetit.agent.orchard_navigation import Route
+    tree = Tree("step", Point(650, 245), -1, 40.)
+    grid = np.ones((200, 300), np.uint8)
+    start = Point(662, 232)
+    for sweep in (False, True):
+        route = Route([tree], set(), heading=1, interval=160, grid=grid, floor=grid, sweep=sweep)
+        stuck = MagicMock(return_value=start)
+        with pytest.raises(OrchardError, match="无进展"):
+            route.approach(start, stuck)
+        assert stuck.call_count == (4 if sweep else 2)
+        assert grid.all() and route.remaining == {tree.name: tree.center}
