@@ -20,7 +20,6 @@ pub(super) async fn run_task(
 
     for task in &tasks {
         match maapetit_maa::run_task(
-            &state.events,
             &maa,
             &instance_id,
             &task.entry,
@@ -46,6 +45,7 @@ pub(super) async fn run_task(
 /// POST /api/maa/instances/:id/tasks/start 请求体
 #[derive(serde::Deserialize)]
 pub(super) struct StartTasksRequest {
+    run_id: Option<String>,
     tasks: Vec<TaskConfig>,
     #[serde(default)]
     agent_configs: Option<Vec<AgentConfig>>,
@@ -93,35 +93,66 @@ pub(super) async fn start_tasks(
         }
     };
     match plan
-        .start_interactive(&state.app_config, state.events.clone(), &state.maa_state)
+        .start_interactive(
+            &state.app_config,
+            state.events.clone(),
+            &state.maa_state,
+            body.run_id,
+        )
         .await
     {
         Ok(task_ids) => Json(serde_json::json!({ "taskIds": task_ids })).into_response(),
         Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
+            if e == "MXU_PRE_ACTION_CANCELLED" {
+                StatusCode::CONFLICT
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            },
             Json(serde_json::json!({ "error": e })),
         )
             .into_response(),
     }
 }
 
-/// POST /api/maa/instances/:id/tasks/stop
-/// 停止当前实例的任务
+/// Reserve a manual run before the first prerequisite.
+pub(super) async fn begin_manual(
+    State(state): State<WebState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> impl IntoResponse {
+    maapetit_app::begin_manual(
+        &state.app_config,
+        state.events.clone(),
+        &state.maa_state,
+        id,
+    )
+    .await
+    .map(Json)
+    .map_err(|error| {
+        (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({"error":error})),
+        )
+    })
+}
+
+/// Identity observed by the client when the stop was initiated.
+#[derive(serde::Deserialize)]
+pub(super) struct StopRequest {
+    run_id: String,
+}
+
+/// The host owns retries and cleanup after acknowledging this request.
 pub(super) async fn stop_task(
     State(state): State<WebState>,
-    axum::extract::Path(instance_id): axum::extract::Path<String>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Json(body): Json<StopRequest>,
 ) -> impl IntoResponse {
-    match maapetit_maa::stop_task(&state.maa_state, &instance_id) {
-        Ok(()) => {
-            emit_state_changed(&state.events, &instance_id, "task-stopped");
-            Json(serde_json::json!({ "ok": true })).into_response()
-        }
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": e })),
-        )
-            .into_response(),
+    let outcome = maapetit_maa::stop_task(&state.maa_state, &id, &body.run_id)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if outcome == maapetit_maa::StopOutcome::Requested {
+        emit_state_changed(&state.events, &id, "stopping");
     }
+    Ok::<_, StatusCode>(Json(outcome))
 }
 
 /// POST /api/maa/instances/:id/tasks/:task_id/pipeline 请求体
@@ -145,22 +176,6 @@ pub(super) async fn override_pipeline(
         &body.pipeline_override,
     ) {
         Ok(success) => Json(serde_json::json!({ "success": success })).into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": e })),
-        )
-            .into_response(),
-    }
-}
-
-/// POST /api/maa/instances/:id/agent/stop
-/// 停止 Agent 并断开连接，与 Tauri invoke `maa_stop_agent` 使用同一套实现
-pub(super) async fn stop_agent(
-    State(state): State<WebState>,
-    axum::extract::Path(instance_id): axum::extract::Path<String>,
-) -> impl IntoResponse {
-    match maapetit_maa::stop_agent(&state.maa_state, &instance_id) {
-        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": e })),
@@ -208,9 +223,8 @@ pub(super) async fn post_click(
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(super) enum Preparation {
-    StartGame { timeout: u16 },
-    Action { id: String },
-    Cancel { stop: bool },
+    StartGame { timeout: u16, run: String },
+    Action { id: String, run: String },
 }
 
 /// Use the same host-owned preparation entrypoints as scheduled work.
@@ -220,20 +234,19 @@ pub(super) async fn prepare(
     Json(request): Json<Preparation>,
 ) -> impl IntoResponse {
     let result = match request {
-        Preparation::StartGame { timeout } => {
+        Preparation::StartGame { timeout, run } => {
             maapetit_app::prepare::start_game(
                 &state.app_config,
                 &state.maa_state,
                 &instance,
+                &run,
                 timeout,
             )
             .await
         }
-        Preparation::Action { id } => {
-            maapetit_app::prepare::action(&state.app_config, &state.maa_state, &instance, &id).await
-        }
-        Preparation::Cancel { stop } => {
-            maapetit_core::set_pre_action_stop(&state.maa_state, instance, stop).map(|_| 0)
+        Preparation::Action { id, run } => {
+            maapetit_app::prepare::action(&state.app_config, &state.maa_state, &instance, &run, &id)
+                .await
         }
     };
     result

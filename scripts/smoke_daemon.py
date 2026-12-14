@@ -195,18 +195,31 @@ def exercise(base: Path) -> None:
                 "pipeline_override": "{}",
                 "selected_task_id": "probe",
             }
-            request(prefix + "/tasks/start", {"tasks": [task], "cwd": "."})
+            aborted = json.loads(request(prefix + "/tasks/begin", {}))
+            request(prefix + "/tasks/begin", {}, 409)
+            assert json.loads(request(prefix + "/tasks/stop", {"run_id": aborted})) == "requested"
+            wait_for("Finished smoke: sendWhenStopped")
+            run = json.loads(request(prefix + "/tasks/begin", {}))
+            assert json.loads(request(prefix + "/tasks/stop", {"run_id": aborted})) == "noLongerActive"
+            request(prefix + "/tasks/start", {"tasks": [task], "cwd": ".", "run_id": aborted}, 409)
+            state = json.loads(request("/api/maa/state"))["instances"]["smoke"]
+            assert state["active_run"]["id"] == run and state["phase"] == "preparing"
+            request(prefix + "/tasks/start", {"tasks": [task], "cwd": ".", "run_id": run})
             state = json.loads(request("/api/maa/state"))["instances"]["smoke"]
             assert state["active_run"]["trigger"] == "manual" and state["is_running"]
             request(prefix + "/resource", expected=409, method="DELETE")
-            request(prefix + "/tasks/stop", {})
-            wait_for("Finished smoke: sendWhenStopped")
+            assert state["active_run"]["id"] == run
+            assert json.loads(request(prefix + "/tasks/stop", {"run_id": run})) == "requested"
+            wait_for("Finished smoke: sendWhenStopped", 2)
             history = json.loads(request("/api/runs"))
             assert history[0]["trigger"] == "manual" and history[0]["outcome"] == "stopped"
             assert history[0]["id"] == state["active_run"]["id"]
             assert history[0]["id"] != history[1]["id"]
             assert isinstance(json.loads(request("/api/system/locked")), bool)
-            request(prefix + "/tasks/start", {"tasks": [task], "cwd": "."})
+            successor = json.loads(request(prefix + "/tasks/begin", {}))
+            assert successor != run
+            assert json.loads(request(prefix + "/tasks/stop", {"run_id": run})) == "noLongerActive"
+            request(prefix + "/tasks/start", {"tasks": [task], "cwd": ".", "run_id": successor})
             request("/api/session", expected=204, method="DELETE")
             request("/api/config", expected=401)
             wait_for(completed, 2)

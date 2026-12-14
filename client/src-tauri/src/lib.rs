@@ -468,7 +468,7 @@ pub fn run() {
             commands::core_bridge::set_hdr_capture_settings,
             // Agent 命令
             commands::core_bridge::maa_start_tasks,
-            commands::core_bridge::maa_stop_agent,
+            commands::core_bridge::maa_begin_manual,
             // 文件操作命令
             commands::core_bridge::read_local_file,
             commands::core_bridge::read_local_file_base64,
@@ -532,7 +532,6 @@ pub fn run() {
             commands::system::restart_as_admin,
             commands::system::maa_set_save_draw,
             commands::system::run_and_wait,
-            commands::system::set_pre_action_stop,
             commands::system::run_action,
             commands::system::run_pretask,
             commands::system::is_process_running,

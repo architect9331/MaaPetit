@@ -255,27 +255,9 @@ pub fn get_process_path_from_hwnd(hwnd: u64) -> Result<String, String> {
     }
 }
 
-/// 设置前置动作停止标志（无 Tauri 依赖）
-pub fn set_pre_action_stop(
-    state: &MaaState,
-    instance_id: String,
-    stop: bool,
-) -> Result<(), String> {
-    let mut requests = state
-        .pre_action_stop_requests
-        .lock()
-        .map_err(|e| e.to_string())?;
-    if stop {
-        requests.insert(instance_id);
-    } else {
-        requests.remove(&instance_id);
-    }
-    Ok(())
-}
-
 /// 执行前置动作（无 Tauri 依赖）
 pub async fn run_action(
-    state: &MaaState,
+    stop: maapetit_maa::StopSignal,
     instance_id: String,
     program: String,
     args: String,
@@ -326,15 +308,7 @@ pub async fn run_action(
                 return Ok(exit_code);
             }
 
-            let stop_requested = {
-                let requests = state
-                    .pre_action_stop_requests
-                    .lock()
-                    .map_err(|e| e.to_string())?;
-                requests.contains(&instance_id)
-            };
-
-            if stop_requested {
+            if stop.requested() {
                 info!("run_action wait cancelled by stop request: {}", instance_id);
                 // 停止只中断等待，不强制终止前置程序；交给后台线程 wait 以避免子进程泄漏。
                 std::thread::spawn(move || {
@@ -359,9 +333,9 @@ pub async fn run_action(
 ///
 /// 与 `run_action` 不同：`args` 直接以数组形式传入，不做 shell 分词，从而完整保留
 /// 由 option 序列化得到的单行紧凑 JSON 参数（含引号、花括号）。始终等待进程退出，
-/// 并复用 `pre_action_stop_requests` 支持前置阶段的取消。
+/// 等待期间只观察本轮运行的取消信号。
 pub async fn run_pretask(
-    state: &MaaState,
+    stop: maapetit_maa::StopSignal,
     instance_id: String,
     program: String,
     args: Vec<String>,
@@ -414,15 +388,7 @@ pub async fn run_pretask(
             return Ok(exit_code);
         }
 
-        let stop_requested = {
-            let requests = state
-                .pre_action_stop_requests
-                .lock()
-                .map_err(|e| e.to_string())?;
-            requests.contains(&instance_id)
-        };
-
-        if stop_requested {
+        if stop.requested() {
             info!(
                 "run_pretask wait cancelled by stop request: {}",
                 instance_id

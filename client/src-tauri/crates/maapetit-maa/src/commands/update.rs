@@ -66,6 +66,7 @@ impl Drop for Activity {
         if let Ok(mut instances) = self.state.instances.lock() {
             if let Some(runtime) = instances.get_mut(&self.instance) {
                 if runtime.active_run.as_ref().is_some_and(|v| v.id == self.id) {
+                    runtime.pending = None;
                     runtime.active_run = None;
                 }
             }
@@ -85,11 +86,6 @@ impl<'a> Reservation<'a> {
     /// Hold the update mutex only for the state transition.
     pub fn acquire(state: &'a std::sync::Arc<MaaState>, instance: &'a str) -> Result<Self, String> {
         let permit = reserve_task_start(state, Submission::Group)?;
-        state
-            .pre_action_stop_requests
-            .lock()
-            .map_err(|e| e.to_string())?
-            .remove(instance);
         Ok(Self {
             instance,
             state,
@@ -116,6 +112,7 @@ impl<'a> Reservation<'a> {
                 instance: self.instance.into(),
                 id: run.id.clone(),
             });
+            runtime.stop = Default::default();
             runtime.active_run = Some(run);
         }
         crate::emit_state_changed(events, self.instance, "preparing");
@@ -124,7 +121,12 @@ impl<'a> Reservation<'a> {
 
     /// A stop during discovery must prevent the later submission as well.
     pub fn check(&self) -> Result<(), String> {
-        check_cancellation(self.state, self.instance)
+        let instances = self.state.instances.lock().map_err(|e| e.to_string())?;
+        let instance = instances.get(self.instance).ok_or("Instance not found")?;
+        if self.state.runs.is_closed() || self.activity.is_some() && instance.stop.requested() {
+            return Err("MXU_PRE_ACTION_CANCELLED".into());
+        }
+        Ok(())
     }
 
     /// Consuming the reservation prevents submitting a second group with it.
@@ -136,28 +138,83 @@ impl<'a> Reservation<'a> {
         if request.instance_id != self.instance {
             return Err("实例与预约不一致".into());
         }
-        let mut group = super::maa_agent::start_tasks(events, self.state, request).await?;
+        self.check()?;
+        let mut group = match super::maa_agent::start_tasks(events, self.state, request).await {
+            Ok(group) => group,
+            Err(error) => {
+                if let Err(cleanup) = super::maa_agent::stop_agent(self.state, self.instance) {
+                    log::warn!("Agent cleanup failed: {cleanup}");
+                }
+                self.check()?;
+                return Err(error);
+            }
+        };
         group.activity = self.activity;
         Ok(group)
     }
 }
 
-/// Called under the instance lock at the handoff from preparation to native execution.
-pub(super) fn check_cancellation(state: &MaaState, instance: &str) -> Result<(), String> {
-    if state.runs.is_closed()
-        || state
-            .pre_action_stop_requests
-            .lock()
-            .map_err(|e| e.to_string())?
-            .contains(instance)
-    {
-        return Err("MXU_PRE_ACTION_CANCELLED".into());
-    }
-    Ok(())
+/// A single handoff from a prepared client to the host-owned run.
+pub struct Prepared {
+    pub request: crate::TaskStart,
+    pub reply: tokio::sync::oneshot::Sender<Result<Vec<i64>, String>>,
 }
 
-/// 尝试获取更新安装锁的核心实现（不依赖 Tauri）。
-/// 若已有更新在进行或存在启动中/运行中的任务，返回 `Ok(false)`。
+impl Reservation<'_> {
+    /// Install the one-shot handoff before acknowledging preparation.
+    pub fn listen(&self) -> Result<tokio::sync::oneshot::Receiver<Prepared>, String> {
+        let mut instances = self.state.instances.lock().map_err(|e| e.to_string())?;
+        let runtime = instances
+            .get_mut(self.instance)
+            .ok_or("Instance not found")?;
+        if runtime.stop.requested() || runtime.pending.is_some() || self.activity.is_none() {
+            return Err("MXU_PRE_ACTION_CANCELLED".into());
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        runtime.pending = Some(tx);
+        Ok(rx)
+    }
+}
+
+impl MaaState {
+    /// A stale preparation cannot submit work to a later reservation.
+    pub fn submit_prepared(&self, run: &str, prepared: Prepared) -> Result<(), String> {
+        let mut instances = self.instances.lock().map_err(|e| e.to_string())?;
+        let runtime = instances
+            .get_mut(&prepared.request.instance_id)
+            .ok_or("Instance not found")?;
+        if runtime.active_run.as_ref().map(|r| r.id.as_str()) != Some(run)
+            || runtime.stop.requested()
+        {
+            return Err("MXU_PRE_ACTION_CANCELLED".into());
+        }
+        runtime
+            .pending
+            .take()
+            .ok_or("任务已提交")?
+            .send(prepared)
+            .map_err(|_| "MXU_PRE_ACTION_CANCELLED".into())
+    }
+
+    /// Capture the cancellation signal before launching an external process.
+    pub fn preparation_signal(
+        &self,
+        instance: &str,
+        run: &str,
+    ) -> Result<crate::StopSignal, String> {
+        let instances = self.instances.lock().map_err(|e| e.to_string())?;
+        let runtime = instances.get(instance).ok_or("Instance not found")?;
+        if runtime.active_run.as_ref().map(|r| r.id.as_str()) != Some(run)
+            || runtime.stop.requested()
+            || runtime.tasker.as_ref().is_some_and(|t| t.running())
+        {
+            return Err("MXU_PRE_ACTION_CANCELLED".into());
+        }
+        Ok(runtime.stop.clone())
+    }
+}
+
+/// Reserve exclusive installation while no run owns the framework.
 pub fn try_begin_update_install(state: &MaaState) -> Result<bool, String> {
     let mut activity = state.update_activity.lock().map_err(|e| e.to_string())?;
     if activity.installing || activity.starting_tasks > 0 || has_running_tasks(state)? {
@@ -212,7 +269,21 @@ mod update_activity_tests {
         assert_eq!(snapshot.active_run.unwrap().id, "run");
         assert!(crate::destroy_resource(&state, "i").is_err());
         assert!(crate::destroy_instance(&state, "i").is_err());
-        crate::stop_task(&state, "i").unwrap();
+        assert_eq!(
+            crate::stop_task(&state, "i", "old").unwrap(),
+            crate::StopOutcome::NoLongerActive
+        );
+        permit.check().unwrap();
+        let signal = state.preparation_signal("i", "run").unwrap();
+        assert_eq!(
+            crate::stop_task(&state, "i", "run").unwrap(),
+            crate::StopOutcome::Requested
+        );
+        assert_eq!(
+            crate::stop_task(&state, "i", "run").unwrap(),
+            crate::StopOutcome::AlreadyStopping
+        );
+        assert!(signal.requested());
         assert!(permit.check().is_err());
         assert!(matches!(
             crate::get_instance_state(&state, "i").unwrap().phase,

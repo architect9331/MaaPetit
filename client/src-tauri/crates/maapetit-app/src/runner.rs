@@ -214,6 +214,7 @@ impl Runner {
         if state.is_running {
             return Err("实例正在运行".into());
         }
+        let run_id = active.id.clone();
         let permit = permit.begin(active, &self.events)?;
         permit.check()?;
         if launch_game {
@@ -226,7 +227,8 @@ impl Runner {
                 .unwrap_or("900")
                 .parse()
                 .map_err(|_| "无效启动等待时间")?;
-            if super::prepare::start_game(&self.config, &self.maa, id, seconds).await? != 0 {
+            if super::prepare::start_game(&self.config, &self.maa, id, &run_id, seconds).await? != 0
+            {
                 return Err("游戏启动失败".into());
             }
         }
@@ -236,7 +238,7 @@ impl Runner {
         {
             permit.check()?;
             let key = action["id"].as_str().ok_or("前置操作缺少标识")?;
-            if super::prepare::action(&self.config, &self.maa, id, key).await? != 0 {
+            if super::prepare::action(&self.config, &self.maa, id, &run_id, key).await? != 0 {
                 return Err("前置操作失败".into());
             }
         }
@@ -305,7 +307,28 @@ impl Runner {
             log::info!("Started {id} with {} tasks", group.ids().len());
             let mut timer = None;
             let mut sending = tokio::task::JoinSet::new();
+            let mut stopping = None;
+            let mut retry = tokio::time::Instant::now();
+            let mut detached = false;
             while group.running() {
+                if group.stopped() {
+                    let now = tokio::time::Instant::now();
+                    let since = *stopping.get_or_insert(now);
+                    if !detached && now.duration_since(since) >= Duration::from_secs(5) {
+                        detached = true;
+                        if let Err(error) = maa::stop_agent(&self.maa, id) {
+                            log::warn!("Agent cleanup for {id}: {error}");
+                        }
+                    }
+                    if now >= retry {
+                        if let Err(error) = group.request_stop() {
+                            log::warn!("Stopping {id}: {error}");
+                        }
+                        retry = now + Duration::from_millis(800);
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
                 let active = self.coastal_interval(id);
                 if timer.as_ref().map(|(key, _, _)| key) != active.as_ref() {
                     timer = active.map(|key| {
@@ -325,6 +348,12 @@ impl Runner {
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            // The group still owns the activity guard, so a successor cannot lose its agents.
+            if !detached {
+                if let Err(error) = maa::stop_agent(&self.maa, id) {
+                    log::warn!("Agent cleanup for {id}: {error}");
+                }
             }
         } else if let Err(err) = &result {
             log::error!("Failed to start {id}: {err}");
@@ -357,8 +386,11 @@ pub async fn shutdown(maa: &MaaState) {
         return;
     }
     if let Ok(states) = maa::get_all_states(maa) {
-        for id in states.instances.keys() {
-            if let Err(error) = maa::stop_task(maa, id) {
+        for (id, state) in &states.instances {
+            let Some(active) = &state.active_run else {
+                continue;
+            };
+            if let Err(error) = maa::stop_task(maa, id, &active.id) {
                 log::warn!("Stopping {id}: {error}");
             }
         }
@@ -429,6 +461,63 @@ pub async fn unattended(
     }
 }
 
+/// Reserve the run before the desktop or browser starts discovery and preparation.
+/// A dropped client cannot leave the host reserved indefinitely.
+pub async fn begin_manual(
+    config: &Arc<AppConfigState>,
+    events: Arc<EventBus>,
+    maa: &Arc<MaaState>,
+    id: String,
+) -> Result<String, String> {
+    if id.trim().is_empty() {
+        return Err("缺少实例".into());
+    }
+    let runner = Runner {
+        config: config.clone(),
+        events,
+        maa: maa.clone(),
+    };
+    let (ready, started) = tokio::sync::oneshot::channel();
+    maa.runs.spawn(async move {
+        let run = Run::new(&id, Trigger::Manual);
+        let active = run.active(None);
+        let run_id = active.id.clone();
+        let reservation = maa::create_instance(&runner.maa, &id)
+            .and_then(|()| maa::Reservation::acquire(&runner.maa, &id))
+            .and_then(|permit| permit.begin(active, &runner.events))
+            .and_then(|permit| Ok((permit.listen()?, permit)));
+        let (rx, permit) = match reservation {
+            Ok(pair) => pair,
+            Err(error) => {
+                let _ = ready.send(Err(error));
+                return;
+            }
+        };
+        if ready.send(Ok(run_id.clone())).is_err() {
+            return;
+        }
+        let result = match tokio::time::timeout(Duration::from_secs(1800), rx).await {
+            Ok(Ok(prepared)) => {
+                let result = permit.submit(runner.events.clone(), prepared.request).await;
+                let _ = prepared.reply.send(
+                    result
+                        .as_ref()
+                        .map(|group| group.ids().to_vec())
+                        .map_err(Clone::clone),
+                );
+                result
+            }
+            _ => {
+                let _ = maa::stop_task(&runner.maa, &id, &run_id);
+                drop(permit);
+                Err("MXU_PRE_ACTION_CANCELLED".into())
+            }
+        };
+        runner.report(&id, run, result).await;
+    });
+    started.await.map_err(|_| "启动准备中断".to_string())?
+}
+
 impl RunPlan {
     /// The host owns completion even after logout.
     pub async fn start_interactive(
@@ -436,29 +525,20 @@ impl RunPlan {
         config: &Arc<AppConfigState>,
         events: Arc<EventBus>,
         maa: &Arc<MaaState>,
+        run_id: Option<String>,
     ) -> Result<Vec<i64>, String> {
-        let id = self.0.instance_id.clone();
-        let run = Run::new(&id, Trigger::Manual);
-        let runner = Runner {
-            config: config.clone(),
-            maa: maa.clone(),
-            events,
+        let run = match run_id {
+            Some(run) => run,
+            None => begin_manual(config, events, maa, self.0.instance_id.clone()).await?,
         };
         let (reply, accepted) = tokio::sync::oneshot::channel();
-        maa.runs.spawn(async move {
-            let result = match maa::Reservation::acquire(&runner.maa, &id)
-                .and_then(|permit| permit.begin(run.active(None), &runner.events))
-            {
-                Ok(permit) => permit.submit(runner.events.clone(), self.0).await,
-                Err(error) => Err(error),
-            };
-            let response = result
-                .as_ref()
-                .map(|group| group.ids().to_vec())
-                .map_err(Clone::clone);
-            let _ = reply.send(response);
-            runner.report(&id, run, result).await;
-        });
+        maa.submit_prepared(
+            &run,
+            maa::Prepared {
+                request: self.0,
+                reply,
+            },
+        )?;
         accepted.await.map_err(|_| "启动任务中断".to_string())?
     }
 }

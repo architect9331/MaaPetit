@@ -1198,13 +1198,12 @@ pub(super) async fn start_tasks(
             .clone();
         debug!("[start_tasks] Controller acquired");
 
-        super::update::check_cancellation(maa_state, &instance_id)?;
-        instance.stop_in_progress = false;
-        instance.stop_started_at = None;
+        if maa_state.runs.is_closed() || instance.stop.requested() {
+            return Err("MXU_PRE_ACTION_CANCELLED".into());
+        }
         instance.start_generation = instance.start_generation.wrapping_add(1);
         let start_generation = instance.start_generation;
         if reset_state {
-            instance.stop = Default::default();
             stale_clients = std::mem::take(&mut instance.agent_clients);
             stale_children = std::mem::take(&mut instance.agent_children);
         }
@@ -1318,7 +1317,7 @@ pub(super) async fn start_tasks(
                         instances.get(&instance_id),
                         Some(instance)
                             if instance.start_generation == start_generation
-                                && !instance.stop_in_progress
+                                && !instance.stop.requested()
                     )
                 };
                 if cancelled {
@@ -1381,7 +1380,7 @@ pub(super) async fn start_tasks(
                 match instances.get_mut(&instance_id) {
                     Some(instance)
                         if instance.start_generation == start_generation
-                            && !instance.stop_in_progress =>
+                            && !instance.stop.requested() =>
                     {
                         instance
                             .agent_clients
@@ -1427,7 +1426,7 @@ pub(super) async fn start_tasks(
         let valid = matches!(
             instances.get(&instance_id),
             Some(instance)
-                if instance.start_generation == start_generation && !instance.stop_in_progress
+                if instance.start_generation == start_generation && !instance.stop.requested()
         );
         if !valid {
             drop(instances);
@@ -1461,8 +1460,8 @@ pub(super) async fn start_tasks(
         let instance = instances
             .get_mut(&instance_id)
             .ok_or("Instance not found")?;
-        if instance.start_generation != start_generation || instance.stop_in_progress {
-            return Err("任务准备期间被取消".into());
+        if instance.start_generation != start_generation || instance.stop.requested() {
+            return Err("MXU_PRE_ACTION_CANCELLED".into());
         }
         stop = instance.stop.clone();
         // 持锁提交，确保任务开始回调不会早于遥测元数据登记，且遵循 instances -> RUNS 锁顺序
@@ -1485,6 +1484,7 @@ pub(super) async fn start_tasks(
                 task.pipeline_override.len()
             );
             match tasker.post_task(&task.entry, &task.pipeline_override) {
+                Ok(job) if job.id == 0 => warn!("Invalid task ID for {}", task.entry),
                 Ok(job) => {
                     info!("[start_tasks] post_task returned task_id: {}", job.id);
                     task_id_pairs.push((job.id, task.selected_task_id.clone()));

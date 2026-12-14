@@ -413,7 +413,6 @@ pub fn maa_run_task(
 ) -> Result<i64, String> {
     maapetit_app::check_entry(&project, &entry, false)?;
     let result = maapetit_maa::run_task(
-        events.inner(),
         state.inner(),
         &instance_id,
         &entry,
@@ -440,12 +439,23 @@ pub fn maa_stop_task(
     events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
-) -> Result<(), String> {
-    let result = maapetit_maa::stop_task(&state, &instance_id);
-    if result.is_ok() {
-        emit_state_changed(&events, &instance_id, "task-stopped");
+    run_id: String,
+) -> Result<maapetit_maa::StopOutcome, String> {
+    let result = maapetit_maa::stop_task(&state, &instance_id, &run_id)?;
+    if result == maapetit_maa::StopOutcome::Requested {
+        emit_state_changed(&events, &instance_id, "stopping");
     }
-    result
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn maa_begin_manual(
+    project: State<'_, Arc<AppConfigState>>,
+    events: State<'_, Arc<EventBus>>,
+    state: State<'_, Arc<MaaState>>,
+    instance_id: String,
+) -> Result<String, String> {
+    maapetit_app::begin_manual(&project, events.inner().clone(), &state, instance_id).await
 }
 
 #[tauri::command]
@@ -527,6 +537,7 @@ pub async fn maa_start_tasks(
     events: State<'_, Arc<EventBus>>,
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
+    run_id: Option<String>,
     tasks: Vec<TaskConfig>,
     agent_configs: Option<Vec<AgentConfig>>,
     cwd: String,
@@ -548,13 +559,8 @@ pub async fn maa_start_tasks(
             controller_info,
         },
     )?
-    .start_interactive(&project, events.inner().clone(), &state)
+    .start_interactive(&project, events.inner().clone(), &state, run_id)
     .await
-}
-
-#[tauri::command]
-pub fn maa_stop_agent(state: State<'_, Arc<MaaState>>, instance_id: String) -> Result<(), String> {
-    maapetit_maa::stop_agent(&state, &instance_id)
 }
 
 // ============================================================================

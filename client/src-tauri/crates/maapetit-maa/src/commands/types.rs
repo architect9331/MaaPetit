@@ -2,11 +2,10 @@
 //!
 //! 包含 Tauri 命令使用的数据结构和枚举
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::process::Child;
 use std::sync::Mutex;
-use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
@@ -259,12 +258,10 @@ pub struct InstanceRuntime {
     pub task_ids: Vec<i64>,
     /// 启动批次代数（用于识别 Agent 启动期间穿插的 stop/重启请求）
     pub start_generation: u64,
-    /// 是否正在停止任务（用于防重复 stop）
-    pub stop_in_progress: bool,
-    /// New allocation per run. A late observer cannot consume the next run's stop.
+    /// Present only until the client hands its prepared task list to the host.
+    pub(super) pending: Option<tokio::sync::oneshot::Sender<super::update::Prepared>>,
+    /// New allocation per run, shared with preparation and the native group.
     pub(super) stop: StopSignal,
-    /// stop 请求的起始时间（用于节流/重试）
-    pub stop_started_at: Option<Instant>,
     /// 任务运行状态（后端管理，单一真相来源）
     pub task_run_state: TaskRunState,
 }
@@ -355,8 +352,6 @@ pub struct MaaState {
     pub(crate) instances: Mutex<HashMap<String, InstanceRuntime>>,
     /// 协调更新安装/重启与任务启动，避免在任务运行或启动窗口期触发自动重启
     pub(super) update_activity: Mutex<super::update::UpdateActivity>,
-    /// 前置程序停止请求（用于中断等待退出）
-    pub pre_action_stop_requests: Mutex<HashSet<String>>,
     /// Controller 连接池：相同配置的 Controller 复用同一个 MaaControllerHandle
     pub controller_pool: Mutex<HashMap<ControllerConfig, ManagedController>>,
     /// 缓存的 ADB 设备列表（全局共享，避免重复搜索）
@@ -452,14 +447,14 @@ pub struct VersionCheckResult {
 
 /// Shared by the instance and the immutable submitted task group.
 #[derive(Default, Clone)]
-pub(super) struct StopSignal(std::sync::Arc<std::sync::atomic::AtomicBool>);
+pub struct StopSignal(std::sync::Arc<std::sync::atomic::AtomicBool>);
 impl StopSignal {
     /// Duplicate requests are idempotent.
     pub(super) fn request(&self) {
         self.0.store(true, std::sync::atomic::Ordering::Release);
     }
     /// A completed run always retains its own stop reason.
-    pub(super) fn requested(&self) -> bool {
+    pub fn requested(&self) -> bool {
         self.0.load(std::sync::atomic::Ordering::Acquire)
     }
 }
@@ -493,6 +488,13 @@ impl TaskGroup {
     /// The stop signal is scoped to the original group.
     pub fn stopped(&self) -> bool {
         self.stop.requested()
+    }
+    /// Target this group's retained handle even when the requesting client disconnects.
+    pub fn request_stop(&self) -> Result<(), String> {
+        self.tasker
+            .post_stop()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
     /// Pending tasks are included while the framework processes the queue.
     pub fn running(&self) -> bool {

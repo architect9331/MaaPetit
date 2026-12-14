@@ -142,19 +142,12 @@ pub fn get_process_path_from_hwnd(hwnd: u64) -> Result<String, String> {
     runtime::get_process_path_from_hwnd(hwnd)
 }
 
-#[tauri::command]
-pub fn set_pre_action_stop(
-    state: State<'_, Arc<MaaState>>,
-    instance_id: String,
-    stop: bool,
-) -> Result<(), String> {
-    runtime::set_pre_action_stop(&state, instance_id, stop)
-}
-
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn run_action(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
+    run_id: String,
     program: String,
     args: String,
     cwd: Option<String>,
@@ -162,7 +155,7 @@ pub async fn run_action(
     use_cmd: Option<bool>,
 ) -> Result<i32, String> {
     runtime::run_action(
-        &state,
+        state.preparation_signal(&instance_id, &run_id)?,
         instance_id,
         program,
         args,
@@ -177,12 +170,21 @@ pub async fn run_action(
 pub async fn run_pretask(
     state: State<'_, Arc<MaaState>>,
     instance_id: String,
+    run_id: String,
     program: String,
     args: Vec<String>,
     cwd: Option<String>,
     cancel_on_stop: Option<bool>,
 ) -> Result<i32, String> {
-    runtime::run_pretask(&state, instance_id, program, args, cwd, cancel_on_stop).await
+    runtime::run_pretask(
+        state.preparation_signal(&instance_id, &run_id)?,
+        instance_id,
+        program,
+        args,
+        cwd,
+        cancel_on_stop,
+    )
+    .await
 }
 
 #[tauri::command]

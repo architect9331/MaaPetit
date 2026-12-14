@@ -66,6 +66,9 @@ pub fn handle_task_callback(
         };
         let state = &mut instance.task_run_state;
 
+        if !state.pending_task_ids.contains(&task_id) {
+            return;
+        }
         if is_started {
             // 任务开始：定位该任务在队列中的索引，更新当前索引和状态
             if let Some(idx) = state.pending_task_ids.iter().position(|&id| id == task_id) {
@@ -120,14 +123,6 @@ pub fn handle_task_callback(
     emit_state_changed(events, instance_id, "task-progress");
     if all_done {
         emit_state_changed(events, instance_id, "tasks-completed");
-
-        // 实例内全部任务结束后清理旧 agent，避免 agent 进程跨轮累积
-        if let Err(e) = super::maa_agent::stop_agent(maa_state, instance_id) {
-            log::warn!(
-                "[handle_task_callback] Failed to stop agents after tasks completed: {}",
-                e
-            );
-        }
     }
 }
 

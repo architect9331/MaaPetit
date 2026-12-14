@@ -10,13 +10,8 @@ fn snapshot_instance_state(instance: &mut InstanceRuntime) -> InstanceState {
     // 通过 Maa API 查询真实状态
     let is_running = instance.tasker.as_ref().is_some_and(|t| t.running());
 
-    if !is_running && instance.active_run.is_none() && instance.stop_in_progress {
-        instance.stop_in_progress = false;
-        instance.stop_started_at = None;
-    }
-
     use super::types::RunPhase;
-    let phase = if instance.stop_in_progress {
+    let phase = if instance.active_run.is_some() && instance.stop.requested() {
         RunPhase::Stopping
     } else if is_running {
         RunPhase::Running

@@ -5,11 +5,9 @@
 use log::{debug, info, warn};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use maa_framework::controller::{AdbControllerBuilder, Controller};
 use maa_framework::resource::Resource;
-use maa_framework::tasker::Tasker;
 #[cfg(target_os = "macos")]
 use maa_framework::toolkit::MacOSPermission;
 use maa_framework::toolkit::Toolkit;
@@ -19,7 +17,7 @@ use super::types::{
     AdbDevice, ConnectionStatus, ControllerConfig, GamescopeInstance, MaaState, TaskStatus,
     VersionCheckResult, Win32Window,
 };
-use super::utils::{emit_callback_event, get_maafw_dir, handle_task_callback};
+use super::utils::get_maafw_dir;
 use crate::events::EventBus;
 use maapetit_storage::normalize_path;
 
@@ -2029,7 +2027,6 @@ pub fn destroy_resource(state: &MaaState, instance_id: &str) -> Result<(), Strin
 /// 运行任务（异步，通过回调通知完成状态）
 /// 运行单个任务的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
 pub fn run_task(
-    events: &Arc<EventBus>,
     state: &Arc<MaaState>,
     instance_id: &str,
     entry: &str,
@@ -2037,77 +2034,24 @@ pub fn run_task(
     selected_task_id: Option<&str>,
 ) -> Result<i64, String> {
     let _task_start = super::update::reserve_task_start(state, super::update::Submission::Append)?;
-    // 提前声明在锁守卫之前，确保即使重建过程中提前 `?` 返回也在释放 instances 锁后 drop。
-    let mut stale_tasker: Option<maapetit_hdr::BoundTasker> = None;
     let task_id = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
         let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
-
-        let resource = instance.resource.as_ref().ok_or("Resource not loaded")?;
-        let controller = instance
-            .controller
+        if instance.active_run.is_none() || instance.stop.requested() {
+            return Err("没有可追加的任务组".into());
+        }
+        let tasker = instance
+            .tasker
             .as_ref()
-            .ok_or("Controller not connected")?
-            .clone();
-
-        // 创建或获取 tasker
-        let needs_new_tasker = match instance.tasker.as_ref() {
-            None => true,
-            Some(t) => !t.inited(),
-        };
-        if needs_new_tasker {
-            if instance.tasker.is_some() {
-                warn!(
-                    "[run_task] Existing tasker is not initialized, discarding and rebuilding..."
-                );
-                stale_tasker = instance.tasker.take();
-            }
-
-            let tasker = Tasker::new().map_err(|e| e.to_string())?;
-
-            let events_for_sink = Arc::clone(events);
-            let maa_state_for_sink = Arc::clone(state);
-            let instance_id_for_sink = instance_id.to_string();
-            tasker
-                .add_sink(move |msg, detail| {
-                    handle_task_callback(
-                        &maa_state_for_sink,
-                        &events_for_sink,
-                        &instance_id_for_sink,
-                        msg,
-                        detail,
-                    );
-                    emit_callback_event(&events_for_sink, msg, detail);
-                })
-                .map_err(|e| e.to_string())?;
-
-            let events_for_context_sink = Arc::clone(events);
-            let instance_id_for_context_sink = instance_id.to_string();
-            tasker
-                .add_context_sink(move |msg, detail| {
-                    // 遥测：把失败节点挂到任务 Span 下，形成失败链路
-                    maapetit_telemetry::on_node_event(&instance_id_for_context_sink, msg, detail);
-                    emit_callback_event(&events_for_context_sink, msg, detail);
-                })
-                .map_err(|e| e.to_string())?;
-
-            controller.bind_tasker(&tasker, resource)?;
-
-            instance.tasker = Some(maapetit_hdr::BoundTasker::new(tasker, controller));
-        }
-
-        let Some(tasker) = instance.tasker.as_ref() else {
-            return Err("Tasker not created".to_string());
-        };
-
-        if !tasker.inited() {
-            return Err("Tasker not initialized even after rebuild".to_string());
-        }
-
+            .filter(|tasker| tasker.running())
+            .ok_or("任务组尚未运行或已结束")?;
         let job = tasker
             .post_task(entry, pipeline_override)
             .map_err(|e| e.to_string())?;
         let task_id = job.id;
+        if task_id == 0 {
+            return Err("无效任务编号".into());
+        }
 
         if !instance.task_ids.contains(&task_id) {
             instance.task_ids.push(task_id);
@@ -2129,8 +2073,6 @@ pub fn run_task(
 
         task_id
     };
-    drop(stale_tasker);
-
     Ok(task_id)
 }
 
@@ -2168,42 +2110,31 @@ pub(super) fn task_status(
     Ok(result)
 }
 
-/// 停止任务
-/// 停止任务的内部实现（可从 Tauri 命令和 HTTP 处理器共享调用）
-pub fn stop_task(state: &MaaState, instance_id: &str) -> Result<(), String> {
+/// The caller can distinguish a duplicate request from a completed or replaced run.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StopOutcome {
+    Requested,
+    AlreadyStopping,
+    NoLongerActive,
+}
+
+/// Check identity and mark cancellation in the same critical section.
+pub fn stop_task(state: &MaaState, instance_id: &str, run: &str) -> Result<StopOutcome, String> {
     let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
-    let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
-    state
-        .pre_action_stop_requests
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(instance_id.to_owned());
-    instance.start_generation = instance.start_generation.wrapping_add(1);
-    let Some(tasker) = instance.tasker.as_ref() else {
-        instance.stop_in_progress = true;
-        instance.stop_started_at = Some(Instant::now());
-        return Ok(());
+    let Some(instance) = instances
+        .get_mut(instance_id)
+        .filter(|i| i.active_run.as_ref().is_some_and(|r| r.id == run))
+    else {
+        return Ok(StopOutcome::NoLongerActive);
     };
-
-    if instance.stop_in_progress {
-        if !tasker.running() {
-            instance.stop_in_progress = false;
-            instance.stop_started_at = None;
-            return Ok(());
-        }
-        let elapsed = instance
-            .stop_started_at
-            .map(|t| t.elapsed())
-            .unwrap_or(Duration::from_secs(0));
-        if elapsed < Duration::from_millis(500) {
-            return Ok(());
-        }
+    if instance.stop.requested() {
+        return Ok(StopOutcome::AlreadyStopping);
     }
-
-    instance.stop_in_progress = true;
-    instance.stop_started_at = Some(Instant::now());
+    instance.stop.request();
+    instance.pending = None;
+    instance.start_generation = instance.start_generation.wrapping_add(1);
     instance.task_ids.clear();
-
     // 将剩余 pending 任务标记为 failed，更新整体状态
     {
         let state = &mut instance.task_run_state;
@@ -2218,11 +2149,7 @@ pub fn stop_task(state: &MaaState, instance_id: &str) -> Result<(), String> {
     // 遥测：用户取消，以 cancelled 结束当前运行的 Transaction（幂等，仅首次生效）
     maapetit_telemetry::on_run_cancelled(instance_id);
 
-    // 记录取消意图：Web 端与桌面端都从这里读取，统一判断手动停止通知条件
-    instance.stop.request();
-
-    tasker.post_stop().map_err(|e| e.to_string())?;
-    Ok(())
+    Ok(StopOutcome::Requested)
 }
 
 /// 覆盖已提交任务的 Pipeline 配置（用于运行中修改尚未执行的任务选项）

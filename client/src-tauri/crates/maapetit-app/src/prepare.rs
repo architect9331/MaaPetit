@@ -9,6 +9,7 @@ pub async fn action(
     project: &AppConfigState,
     maa: &MaaState,
     id: &str,
+    run: &str,
     key: &str,
 ) -> Result<i32, String> {
     let snapshot = project.snapshot();
@@ -28,7 +29,7 @@ pub async fn action(
         return Ok(0);
     }
     maapetit_core::run_action(
-        maa,
+        maa.preparation_signal(id, run)?,
         id.into(),
         program.into(),
         maapetit_config::action_arguments(
@@ -50,6 +51,7 @@ pub async fn start_game(
     project: &AppConfigState,
     maa: &MaaState,
     id: &str,
+    run: &str,
     timeout: u16,
 ) -> Result<i32, String> {
     if !(30..=900).contains(&timeout) {
@@ -78,7 +80,7 @@ pub async fn start_game(
         .collect::<Result<Vec<_>, _>>()?;
     args.push(json!({"StartGameProgram":{"path":path},"StartGameTimeout":{"seconds":timeout.to_string()}}).to_string());
     maapetit_core::run_pretask(
-        maa,
+        maa.preparation_signal(id, run)?,
         id.into(),
         launch["exec"].as_str().ok_or("无效启动程序")?.into(),
         args,
