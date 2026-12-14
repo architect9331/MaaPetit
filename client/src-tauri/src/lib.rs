@@ -607,9 +607,6 @@ pub fn run() {
                     commands::window_pin::reset(window.app_handle());
                     commands::fishing_overlay::destroy_overlay(window.app_handle());
                     commands::debug_overlay::destroy_overlay(window.app_handle());
-                    if let Some(state) = window.try_state::<Arc<MaaState>>() {
-                        state.cleanup_all_agent_children();
-                    }
                 }
                 _ => {}
             }

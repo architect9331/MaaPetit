@@ -1283,7 +1283,7 @@ pub fn release_controller(
         Ok(instance.busy() || super::window_hold::is_window_held(state, instance_id)?)
     };
 
-    let (clients, children, old_tasker, old_ctrl, removed_pool_ctrl) = {
+    let (agents, old_tasker, old_ctrl, removed_pool_ctrl) = {
         let mut instances = state.instances.lock().map_err(|e| e.to_string())?;
         let Some(instance) = instances.get_mut(instance_id) else {
             return Ok(ReleaseControllerOutcome::NotConnected);
@@ -1296,17 +1296,16 @@ pub fn release_controller(
             return Ok(ReleaseControllerOutcome::NotConnected);
         }
         instance.start_generation = instance.start_generation.wrapping_add(1);
-        let clients = std::mem::take(&mut instance.agent_clients);
-        let children = std::mem::take(&mut instance.agent_children);
+        let agents = std::mem::take(&mut instance.agents);
         // 移到锁外析构，避免与 `handle_task_callback` 产生锁序死锁。
         let old_tasker = instance.tasker.take();
         instance.stream = None;
         let old_ctrl = instance.controller.take();
         let removed = instance.controller_config.take()
             .and_then(|config| unused_controller(state, &instances, &config));
-        (clients, children, old_tasker, old_ctrl, removed)
+        (agents, old_tasker, old_ctrl, removed)
     };
-    super::maa_agent::disconnect_agents(clients, children)?;
+    super::maa_agent::disconnect_agents(state, agents);
     drop(old_tasker);
     drop(old_ctrl);
     drop(removed_pool_ctrl);

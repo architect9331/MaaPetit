@@ -785,11 +785,68 @@ fn classify_runtime_probe(
     Ok(())
 }
 
+/// Every spawned process has an owner, even during a failed or cancelled handshake.
+struct Process(std::process::Child);
+
+impl Process {
+    /// Native connect blocks. Keep a cancellation path to the child before it can
+    /// be published in the instance, without calling SDK methods concurrently.
+    fn handshake<T>(&mut self, stop: &crate::StopSignal, connect: impl FnOnce() -> T) -> T {
+        thread::scope(|scope| {
+            let (done, receiver) = std::sync::mpsc::channel::<()>();
+            scope.spawn(move || {
+                while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                    receiver.recv_timeout(Duration::from_millis(100))
+                {
+                    if stop.requested() {
+                        let _ = self.0.kill();
+                        break;
+                    }
+                }
+            });
+            let result = connect();
+            drop(done);
+            result
+        })
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(Some(_))) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+struct Client(BoundAgentClient);
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.0.disconnect();
+    }
+}
+
+/// Drop the SDK client before its process, including on partial startup failure.
+pub(super) struct Agent {
+    client: Client,
+    process: Process,
+}
+
+impl Agent {
+    fn disconnect(self) -> Process {
+        drop(self.client);
+        self.process
+    }
+}
+
 /// Owned inputs moved together to the blocking agent launcher.
 struct AgentLaunch {
     events: Arc<EventBus>,
     agent: AgentConfig,
     agent_index: usize,
+    stop: crate::StopSignal,
     instance_id: String,
     cwd: String,
     tcp_compat_mode: bool,
@@ -802,11 +859,12 @@ struct AgentLaunch {
 /// 启动单个 Agent 子进程并完成连接
 async fn start_single_agent(
     launch: AgentLaunch,
-) -> Result<(BoundAgentClient, std::process::Child), String> {
+) -> Result<Agent, String> {
     let AgentLaunch {
         events,
         agent,
         agent_index,
+        stop,
         instance_id,
         cwd,
         tcp_compat_mode,
@@ -942,7 +1000,10 @@ async fn start_single_agent(
             );
         }
 
-        let mut child = cmd.spawn().map_err(|e| {
+        if stop.requested() {
+            return Err("MXU_PRE_ACTION_CANCELLED".into());
+        }
+        let child = cmd.spawn().map_err(|e| {
             let mut msg = format!(
                 "Failed to spawn agent #{}: {} (path: {:?})",
                 agent_index, e, exec_path
@@ -955,6 +1016,8 @@ async fn start_single_agent(
 
         #[cfg(windows)]
         agent_job::assign_child(&child);
+        let mut process = Process(child);
+        let child = &mut process.0;
 
         // agent 日志文件路径（延迟创建：仅在有实际输出时才打开文件）
         let pid = child.id();
@@ -1062,8 +1125,6 @@ async fn start_single_agent(
                 "[agent#{}] Failed to set connect timeout ({}ms): {}",
                 agent_index, connect_timeout, e
             );
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(format!(
                 "无法为 agent 设置连接超时（{}ms）：{}",
                 connect_timeout, e
@@ -1075,8 +1136,12 @@ async fn start_single_agent(
             agent_index, connect_timeout
         );
 
-        if let Err(e) = client.connect() {
-            let exit_hint = match child.try_wait() {
+        if stop.requested() {
+            return Err("MXU_PRE_ACTION_CANCELLED".into());
+        }
+        let connected = process.handshake(&stop, || client.connect());
+        if let Err(e) = connected {
+            let exit_hint = match process.0.try_wait() {
                 Ok(Some(status)) => match status.code() {
                     Some(code) => format!(
                         "；agent 子进程已退出（退出码 {}，十六进制 0x{:08X}），说明它在建立连接前就结束了",
@@ -1106,8 +1171,6 @@ async fn start_single_agent(
                     e, connect_timeout, exit_hint, tail
                 ),
             );
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(format!("{}{}", e, exit_hint));
         }
 
@@ -1126,12 +1189,10 @@ async fn start_single_agent(
             error!("[agent#{}] Failed to register sinks: {}", agent_index, e);
             let _ = bound_client.disconnect();
             drop(bound_client);
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(e.to_string());
         }
 
-        Ok((bound_client, child))
+        Ok(Agent { client: Client(bound_client), process })
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -1173,11 +1234,10 @@ pub(super) async fn start_tasks(
     info!("cwd: {}, tcp_compat_mode: {}", cwd, tcp_compat_mode);
 
     // 声明在锁作用域之外，保证即使重建 tasker 期间提前 `?` 返回也在释放 instances 锁后析构。
-    let mut stale_clients: Vec<BoundAgentClient> = Vec::new();
-    let mut stale_children: Vec<std::process::Child> = Vec::new();
+    let mut stale_agents = Vec::new();
     let mut stale_tasker: Option<BoundTasker> = None;
 
-    let (resource, controller, tasker, start_generation) = {
+    let (resource, controller, tasker, start_generation, stop) = {
         debug!("[start_tasks] Acquiring instances lock...");
         let mut instances = maa_state.instances.lock().map_err(|e| e.to_string())?;
         debug!("[start_tasks] Instances lock acquired");
@@ -1206,8 +1266,7 @@ pub(super) async fn start_tasks(
         instance.start_generation = instance.start_generation.wrapping_add(1);
         let start_generation = instance.start_generation;
         if reset_state {
-            stale_clients = std::mem::take(&mut instance.agent_clients);
-            stale_children = std::mem::take(&mut instance.agent_children);
+            stale_agents = std::mem::take(&mut instance.agents);
         }
 
         // 创建或获取 tasker（若已有 tasker 但未初始化则移出锁外丢弃并重建）
@@ -1272,25 +1331,11 @@ pub(super) async fn start_tasks(
             .as_ref()
             .ok_or("Tasker not created")?
             .clone();
-        (res, ctrl, t, start_generation)
+        (res, ctrl, t, start_generation, instance.stop.clone())
     };
     debug!("[start_tasks] Resource, controller and tasker acquired, proceeding...");
 
-    if !stale_clients.is_empty() || !stale_children.is_empty() {
-        info!(
-            "[start_tasks] Cleaning up {} leftover agent client(s) and {} child process(es) before start...",
-            stale_clients.len(),
-            stale_children.len()
-        );
-        for client in &stale_clients {
-            let _ = client.disconnect();
-        }
-        drop(stale_clients);
-        for mut child in stale_children {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
+    drop(stale_agents);
     drop(stale_tasker);
 
     // 检查 Tasker 初始化状态
@@ -1299,157 +1344,36 @@ pub(super) async fn start_tasks(
         return Err("Tasker not properly initialized".to_string());
     }
 
-    // 启动所有 Agent（如果配置了）
-    debug!("[start_tasks] Checking agent configs...");
+    // Keep the new agents local until all handshakes have succeeded. On any early
+    // return the instance lock is released before the clients and processes drop.
+    let configs = agent_configs.unwrap_or_default();
+    let mut agents = Vec::with_capacity(configs.len());
     let pi_envs = Arc::new(pi_envs.unwrap_or_default());
-    if let Some(configs) = agent_configs {
-        if configs.is_empty() {
-            debug!("[start_tasks] Agent configs list is empty, skipping agent setup");
-        } else {
-            info!("[start_tasks] Starting {} agent(s)...", configs.len());
-
-            // 用于收集所有成功启动的 agent，失败时需要回滚清理
-            let mut new_clients: Vec<BoundAgentClient> = Vec::new();
-            let mut new_children: Vec<std::process::Child> = Vec::new();
-
-            for (idx, config) in configs.iter().enumerate() {
-                let cancelled = {
-                    let instances = maa_state.instances.lock().map_err(|e| e.to_string())?;
-                    !matches!(
-                        instances.get(&instance_id),
-                        Some(instance)
-                            if instance.start_generation == start_generation
-                                && !instance.stop.requested()
-                    )
-                };
-                if cancelled {
-                    info!(
-                        "[start_tasks] Start cancelled before agent #{} for instance {}, cleaning up...",
-                        idx, instance_id
-                    );
-                    for client in &new_clients {
-                        let _ = client.disconnect();
-                    }
-                    drop(new_clients);
-                    for mut child in new_children {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                    }
-                    return Err("MXU_PRE_ACTION_CANCELLED".to_string());
-                }
-
-                match start_single_agent(AgentLaunch {
-                    events: Arc::clone(&events),
-                    agent: config.clone(),
-                    agent_index: idx,
-                    instance_id: instance_id.clone(),
-                    cwd: cwd.clone(),
-                    tcp_compat_mode,
-                    resource: resource.clone(),
-                    controller: controller.clone(),
-                    tasker: tasker.clone(),
-                    pi_envs: Arc::clone(&pi_envs),
-                })
-                .await
-                {
-                    Ok((client, child)) => {
-                        new_clients.push(client);
-                        new_children.push(child);
-                    }
-                    Err(e) => {
-                        error!(
-                            "[start_tasks] Agent #{} failed to start: {}, cleaning up previously started agents...",
-                            idx, e
-                        );
-
-                        // 回滚：清理已启动的 agent
-                        for client in &new_clients {
-                            let _ = client.disconnect();
-                        }
-                        drop(new_clients);
-                        for mut child in new_children {
-                            let _ = child.kill();
-                            let _ = child.wait();
-                        }
-                        return Err(format!("Agent start failed: {}", e));
-                    }
-                }
-            }
-
-            // 保存所有 agent 状态到 instance（若启动期间收到 stop/新启动请求则回滚）
-            let cancelled = {
-                let mut instances = maa_state.instances.lock().map_err(|e| e.to_string())?;
-                match instances.get_mut(&instance_id) {
-                    Some(instance)
-                        if instance.start_generation == start_generation
-                            && !instance.stop.requested() =>
-                    {
-                        instance
-                            .agent_clients
-                            .extend(std::mem::take(&mut new_clients));
-                        instance
-                            .agent_children
-                            .extend(std::mem::take(&mut new_children));
-                        false
-                    }
-                    _ => true,
-                }
-            };
-            if cancelled {
-                info!(
-                    "[start_tasks] Start cancelled during agent startup for instance {}, cleaning up new agent(s)...",
-                    instance_id
-                );
-                for client in &new_clients {
-                    let _ = client.disconnect();
-                }
-                drop(new_clients);
-                for mut child in new_children {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-                return Err("MXU_PRE_ACTION_CANCELLED".to_string());
-            }
-
-            info!(
-                "[start_tasks] All {} agent(s) started successfully",
-                configs.len()
-            );
-
-            info!("[start_tasks] Tasks started with agent(s)");
+    for (agent_index, agent) in configs.into_iter().enumerate() {
+        if stop.requested() || maa_state.runs.is_closed() {
+            return Err("MXU_PRE_ACTION_CANCELLED".into());
         }
-    } else {
-        debug!("[start_tasks] No agent configs, skipping agent setup");
-    };
-
-    // 提交前再次确认未被取消，避免向已停止的实例创建遥测事务或提交任务
-    {
-        let instances = maa_state.instances.lock().map_err(|e| e.to_string())?;
-        let valid = matches!(
-            instances.get(&instance_id),
-            Some(instance)
-                if instance.start_generation == start_generation && !instance.stop.requested()
-        );
-        if !valid {
-            drop(instances);
-            let _ = stop_agent(maa_state, &instance_id);
-            return Err("MXU_PRE_ACTION_CANCELLED".to_string());
-        }
+        let started = start_single_agent(AgentLaunch {
+            events: Arc::clone(&events),
+            agent,
+            agent_index,
+            stop: stop.clone(),
+            instance_id: instance_id.clone(),
+            cwd: cwd.clone(),
+            tcp_compat_mode,
+            resource: resource.clone(),
+            controller: controller.clone(),
+            tasker: tasker.clone(),
+            pi_envs: Arc::clone(&pi_envs),
+        }).await.map_err(|error| format!("Agent start failed: {error}"))?;
+        agents.push(started);
     }
 
-    // 遥测：整批运行开始（仅首批；追加批次沿用已有 Transaction）
-    // 必须在 post_task 之前，否则首个任务的开始回调会早于 Transaction 创建、丢掉它的 Span
-    if reset_state {
-        let task_names: Vec<String> = tasks
-            .iter()
-            .map(|task| task.task_name.clone().unwrap_or_else(|| task.entry.clone()))
-            .collect();
-        maapetit_telemetry::on_run_start(&instance_id, &task_names, controller_info.as_ref());
-    }
-
+    let names = reset_state.then(|| tasks.iter()
+        .map(|task| task.task_name.clone().unwrap_or_else(|| task.entry.clone()))
+        .collect::<Vec<_>>());
     debug!("[start_tasks] Submitting {} tasks...", tasks.len());
     let task_ids_ret;
-    let stop;
     {
         // 初始化/追加后端 TaskRunState（单一真相来源）并缓存 task_ids
         debug!(
@@ -1460,10 +1384,14 @@ pub(super) async fn start_tasks(
         let instance = instances
             .get_mut(&instance_id)
             .ok_or("Instance not found")?;
-        if instance.start_generation != start_generation || instance.stop.requested() {
+        if instance.start_generation != start_generation || stop.requested() || maa_state.runs.is_closed() {
             return Err("MXU_PRE_ACTION_CANCELLED".into());
         }
-        stop = instance.stop.clone();
+        instance.agents.append(&mut agents);
+        // A stop cannot slip between validating the generation and starting telemetry.
+        if let Some(names) = names {
+            maapetit_telemetry::on_run_start(&instance_id, &names, controller_info.as_ref());
+        }
         // 持锁提交，确保任务开始回调不会早于遥测元数据登记，且遵循 instances -> RUNS 锁顺序
         let mut telemetry_posting = maapetit_telemetry::begin_posting(&instance_id);
         if reset_state {
@@ -1555,78 +1483,36 @@ pub(super) async fn start_tasks(
 pub fn stop_agent(maa_state: &Arc<MaaState>, instance_id: &str) -> Result<(), String> {
     info!("stop_agent called for instance: {}", instance_id);
 
-    let (clients, children) = {
+    let agents = {
         let mut instances = maa_state.instances.lock().map_err(|e| e.to_string())?;
         let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
         instance.start_generation = instance.start_generation.wrapping_add(1);
-
-        (
-            std::mem::take(&mut instance.agent_clients),
-            std::mem::take(&mut instance.agent_children),
-        )
+        std::mem::take(&mut instance.agents)
     };
-
-    disconnect_agents(clients, children)
+    disconnect_agents(maa_state, agents);
+    Ok(())
 }
 
-pub(super) fn disconnect_agents(
-    clients: Vec<BoundAgentClient>,
-    children: Vec<std::process::Child>,
-) -> Result<(), String> {
-    if clients.is_empty() && children.is_empty() {
-        debug!("[stop_agent] No agents to stop");
-        return Ok(());
+/// Unregister custom actions before allowing the next run to register its own.
+/// All children share one grace period and participate in the host shutdown drain.
+pub(super) fn disconnect_agents(state: &MaaState, agents: Vec<Agent>) {
+    if agents.is_empty() {
+        return;
     }
-
-    info!(
-        "[stop_agent] Stopping {} agent client(s) and {} child process(es)...",
-        clients.len(),
-        children.len()
-    );
-
-    // 同步断开所有 client：确保 custom 反注册在返回前完成，
-    // 避免旧 agent 的反注册晚于新 agent 的注册，误删新 agent 的同名 custom 条目。
-    for client in &clients {
-        let _ = client.disconnect();
-    }
-    drop(clients); // BoundAgentClient 按顺序先销毁 AgentClient，再释放 ManagedController 守卫
-
-    // 子进程收尾放到后台：等待自然退出，超时强杀兜底，避免进程泄漏。
+    let pending = state.runs.token();
+    let mut children: Vec<_> = agents.into_iter().map(Agent::disconnect).collect();
     thread::spawn(move || {
-        for (i, mut child) in children.into_iter().enumerate() {
-            debug!("Waiting for agent process #{} to exit...", i);
-
-            let start = std::time::Instant::now();
-            let timeout = std::time::Duration::from_secs(5);
-            let mut exited = false;
-
-            while start.elapsed() < timeout {
-                match child.try_wait() {
-                    Ok(Some(_)) => {
-                        exited = true;
-                        break;
-                    }
-                    Ok(None) => {
-                        thread::sleep(std::time::Duration::from_millis(100));
-                    }
-                    Err(e) => {
-                        error!("Error waiting for agent #{}: {}", i, e);
-                        break;
-                    }
-                }
+        let _pending = pending;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            children.retain_mut(|child| matches!(child.0.try_wait(), Ok(None)));
+            if children.is_empty() {
+                return;
             }
-
-            if !exited {
-                warn!("Agent process #{} did not exit in time, killing it...", i);
-                let _ = child.kill();
-                let _ = child.wait();
-            } else {
-                info!("Background: Agent #{} child process exited", i);
-            }
+            thread::sleep(Duration::from_millis(100));
         }
+        drop(children);
     });
-
-    Ok(())
 }
 
 #[cfg(all(test, windows))]
@@ -1676,6 +1562,29 @@ mod agent_job_tests {
 #[cfg(test)]
 mod agent_runtime_tests {
     use super::*;
+
+    #[test]
+    fn cancellation_reaches_the_child_during_native_connect() {
+        #[cfg(windows)]
+        let child = {
+            use std::os::windows::process::CommandExt;
+            Command::new("ping.exe").args(["-n", "20", "127.0.0.1"])
+                .creation_flags(0x0800_0000).stdout(Stdio::null()).spawn().unwrap()
+        };
+        #[cfg(not(windows))]
+        let child = Command::new("sleep").arg("20").spawn().unwrap();
+        let mut process = Process(child);
+        let stop = crate::StopSignal::default();
+        process.handshake(&stop, || {
+            stop.request();
+            thread::sleep(Duration::from_millis(300));
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while process.0.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "handshake left the child alive");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
 
     #[test]
     fn parses_structured_radiant_catch_event() {

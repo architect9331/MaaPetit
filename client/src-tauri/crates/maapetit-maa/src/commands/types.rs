@@ -4,13 +4,12 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
-use std::process::Child;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
 use maa_framework::resource::Resource;
-use maapetit_hdr::{BoundAgentClient, BoundTasker, ManagedController};
+use maapetit_hdr::{BoundTasker, ManagedController};
 
 // ============================================================================
 // 数据类型定义
@@ -267,8 +266,7 @@ pub struct InstanceRuntime {
     /// 当前控制器的配置（用于 ControllerPool 引用管理）
     pub controller_config: Option<ControllerConfig>,
     pub tasker: Option<BoundTasker>,
-    pub agent_clients: Vec<BoundAgentClient>,
-    pub agent_children: Vec<Child>,
+    pub(super) agents: Vec<super::maa_agent::Agent>,
     /// 启动批次代数（用于识别 Agent 启动期间穿插的 stop/重启请求）
     pub start_generation: u64,
     /// Present only until the client hands its prepared task list to the host.
@@ -316,17 +314,7 @@ impl InstanceRuntime {
 
 impl Drop for InstanceRuntime {
     fn drop(&mut self) {
-        // 断开并销毁所有 agent
-        for client in &self.agent_clients {
-            let _ = client.disconnect();
-        }
-        self.agent_clients.clear();
-
-        // 终止并回收所有 agent 子进程
-        for mut child in self.agent_children.drain(..) {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        self.agents.clear();
 
         if let Some(tasker) = self.tasker.take() {
             drop(tasker);
@@ -419,22 +407,11 @@ pub struct MaaState {
 impl MaaState {
     /// 清理所有实例的 agent 子进程
     pub fn cleanup_all_agent_children(&self) {
-        if let Ok(mut instances) = self.instances.lock() {
-            for (id, instance) in instances.iter_mut() {
-                for mut child in instance.agent_children.drain(..) {
-                    log::info!("Killing agent child process for instance: {}", id);
-                    if let Err(e) = child.kill() {
-                        log::warn!(
-                            "Failed to kill agent child process for instance {}: {:?}",
-                            id,
-                            e
-                        );
-                    }
-                    // 回收子进程，避免 *nix 上产生僵尸进程
-                    let _ = child.wait();
-                }
-            }
-        }
+        let agents = {
+            let mut instances = self.instances.lock().unwrap_or_else(|e| e.into_inner());
+            instances.values_mut().flat_map(|runtime| runtime.agents.drain(..)).collect::<Vec<_>>()
+        };
+        drop(agents);
     }
 }
 
