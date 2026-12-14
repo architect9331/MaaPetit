@@ -21,6 +21,13 @@ describe('community market localisation', () => {
     expect(marketItemName('求互赞 好友', 'vi-VN')).toBe('求互赞 好友');
   });
 
+  it('replaces official names inside free text, longest match first', () => {
+    expect(marketItemName('热木*10', 'vi-VN')).toBe('Gỗ Lửa*10');
+    expect(marketItemName('丰硕卷心菜一个', 'vi-VN')).toBe('Bắp Cải Tươi Tốt 一个');
+    expect(marketItemName('灰色西装外套2件', 'vi-VN')).toBe('Áo Khoác Vest Xám2件');
+    expect(marketItemName('热木*10', 'zh-CN')).toBe('热木*10');
+  });
+
   it('covers every crop and featured flower option', () => {
     for (const name of [...DEFAULT_VEGETABLE_CROPS, ...FEATURED_FLOWER_TYPES]) {
       expect(marketItemName(name, 'vi-VN'), name).not.toMatch(/[一-鿿]/);
