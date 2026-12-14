@@ -397,6 +397,39 @@ mod tests {
         assert!(catches.message(&settings, event).is_none());
     }
 
+    #[tokio::test]
+    async fn radiant_delivery_reaches_only_the_enabled_local_webhook() {
+        use axum::{routing::post, Json, Router};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+        let router = Router::new().route(
+            "/",
+            post(move |Json(message): Json<Value>| async move {
+                tx.send(message).await.unwrap();
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let notification = json!({"configs":[
+            {"type":"customWebhook","id":"disabled","enabled":false,"url":url,"body":r#"{"text":"disabled"}"#},
+            {"type":"customWebhook","id":"channel","url":url,"body":r#"{"title":"{title}","text":"{content}"}"#}
+        ]});
+        send(
+            &notification,
+            None,
+            None,
+            "✨ 焕彩鱼获 ✨".into(),
+            "青鱼 · 海岸巡逻".into(),
+        )
+        .await;
+        server.abort();
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            json!({"title":"✨ 焕彩鱼获 ✨","text":"青鱼 · 海岸巡逻"})
+        );
+        assert!(rx.try_recv().is_err());
+    }
+
     #[test]
     fn persisted_webhook_fields_are_decoded_before_dispatch() {
         let mut raw = json!({"id":"a","type":"customWebhook","url":"enc:v1:JSwhXT11e2YjMSIsJCUqYEQjFwA8DBA="});

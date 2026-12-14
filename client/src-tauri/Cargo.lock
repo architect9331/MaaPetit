@@ -3041,6 +3041,7 @@ dependencies = [
 name = "maapetit-app"
 version = "2.7.1-maapetit.28"
 dependencies = [
+ "axum",
  "chrono",
  "log",
  "maapetit-account",
