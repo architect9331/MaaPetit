@@ -15,8 +15,8 @@ async function deliver(
   configs: { id: string; type: string }[],
   source: DeliverySource,
   send: () => Promise<(ChannelDeliveryResult | LegacyChannelResult)[]>,
-): Promise<void> {
-  if (!configs.length) return;
+): Promise<boolean> {
+  if (!configs.length) return false;
   const generation = useAppStore.getState().beginNotificationDispatch(configs.map(({ id }) => id), source);
   let results: ChannelDeliveryResult[];
   try {
@@ -30,6 +30,27 @@ async function deliver(
     loggers.app.warn(i18n.t('notificationReport.reportDispatchError'));
   }
   useAppStore.getState().finishNotificationDispatch(generation, results, source);
+  return results.some(({ success }) => success);
+}
+
+type DeliveryContext =
+  | { report: NotificationReport; delivery: ExternalNotificationDeliverySettings; weixinId?: string }
+  | { multilineContent: true };
+
+function reportRecipient(source: DeliverySource, context?: DeliveryContext) {
+  // Shopping reminders also use the run source, but have no verified report recipient.
+  if (source !== 'run' || !context || !('report' in context) || !context.weixinId) return null;
+  const current = automaticWeixin();
+  return current?.id === context.weixinId ? current : null;
+}
+
+function formatMarkdown(
+  configs: ExternalNotificationConfig[], title: string, content: string, context?: DeliveryContext,
+) {
+  if (context && 'report' in context) return renderQqMarkdown(context.report, context.delivery);
+  const secrets = notificationSecrets(configs);
+  const lines = context?.multilineContent ? [title, ...content.split(/\r?\n/)] : [title, content];
+  return lines.map(line => escapeQqLine(sanitizeNotificationText(line, 256, secrets))).join('\n');
 }
 
 export function dispatchExternalNotification(
@@ -37,20 +58,16 @@ export function dispatchExternalNotification(
   title: string,
   content: string,
   source: DeliverySource = 'run',
-  context?: { report: NotificationReport; delivery: ExternalNotificationDeliverySettings; weixinId?: string },
-): Promise<void> {
+  context?: DeliveryContext,
+): Promise<boolean> {
   const enabledConfigs = configs.filter((config) => config.enabled !== false);
-  const current = source === 'run' ? automaticWeixin() : null;
-  const wx = current && current.id === context?.weixinId ? current : null;
+  const wx = reportRecipient(source, context);
   return deliver(wx ? [...enabledConfigs, wx] : enabledConfigs, source, () => {
     let markdown: string | undefined;
     const channels = enabledConfigs.map((raw) => {
       const config = withFieldDefaults(raw);
       if (config.type !== 'qqBot' || config.format !== 'markdown') return config;
-      markdown ??= context
-        ? renderQqMarkdown(context.report, context.delivery)
-        : [title, content].map((line) =>
-            escapeQqLine(sanitizeNotificationText(line, 256, notificationSecrets(configs)))).join('\n');
+      markdown ??= formatMarkdown(configs, title, content, context);
       return { ...config, qqMarkdown: markdown };
     });
     return invoke<ChannelDeliveryResult[]>('send_external_notifications_v2', { configs: wx ? [...channels, wx] : channels, title, content });
@@ -68,7 +85,7 @@ export function testWeixinNotification(id: string, locale?: string) {
 
 async function testChannel(config: { id: string; type: string }, locale?: string): Promise<void> {
   if (useAppStore.getState().notificationDeliveryHistory.pendingTests.has(config.id)) return;
-  return deliver([config], 'test', async () => [
+  await deliver([config], 'test', async () => [
     await invoke<ChannelDeliveryResult>('test_external_notification_v2', { config, locale }),
   ]);
 }
