@@ -3,7 +3,7 @@ mod tray;
 
 use maapetit_config::AppConfigState;
 use maapetit_core as runtime;
-pub use maapetit_core::{init_cli, is_elevated};
+pub use maapetit_core::{init_cli, maybe_run_maintenance_cli, is_elevated};
 use maapetit_maa::MaaState;
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
@@ -21,16 +21,7 @@ struct TauriEventSink(tauri::AppHandle);
 impl maapetit_maa::EventSink for TauriEventSink {
     fn emit(&self, event: &maapetit_maa::CoreEvent) -> bool {
         let (event_name, result) = match event {
-            maapetit_maa::CoreEvent::MaaCallback { message, details } => (
-                "maa-callback",
-                self.0.emit(
-                    "maa-callback",
-                    maapetit_maa::MaaCallbackEvent {
-                        message: message.clone(),
-                        details: details.clone(),
-                    },
-                ),
-            ),
+            maapetit_maa::CoreEvent::MaaCallback(event) => ("maa-callback", self.0.emit("maa-callback", event)),
             maapetit_maa::CoreEvent::AgentOutput {
                 instance_id,
                 stream,
@@ -156,10 +147,6 @@ pub fn run() {
     let _ = std::fs::create_dir_all(&logs_dir);
 
     // 自动迁移旧版注册表自启动到任务计划程序
-    //TODO：26年2月写的，应该过几个月这自动迁移就能去除了，等旧版的都更上来
-    #[cfg(windows)]
-    runtime::migrate_legacy_autostart();
-
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
@@ -211,6 +198,9 @@ pub fn run() {
 
             // 把旧版 XOR+Base64 的 CDK / GitHub PAT 迁移到系统凭据库。
             // 迁移失败不会阻止启动，也不会删除旧字段（可回滚）。
+            #[cfg(windows)]
+            runtime::migrate_legacy_autostart(app_config.loaded_project_name());
+            app.manage(Arc::new(commands::minimap::MinimapState::default()));
             match maapetit_config::migrate_legacy_at_startup(&app_config, &data_dir) {
                 Ok(report) if !report.migrated.is_empty() => {
                     log::info!("Credential migration: migrated {:?}", report.migrated);
@@ -564,6 +554,36 @@ pub fn run() {
             commands::core_bridge::config_export,
             commands::core_bridge::config_import,
             commands::core_bridge::run_history,
+            commands::core_bridge::aggregator_capture_shop_item,
+            commands::core_bridge::aggregator_release_shop_ocr,
+            commands::fishing_overlay::begin_fishing_overlay_sync_session,
+            commands::window_pin::sync_window_pin,
+            commands::core_bridge::maa_capture_frame_size,
+            commands::core_bridge::wx_start,
+            commands::core_bridge::wx_poll,
+            commands::core_bridge::wx_confirm,
+            commands::core_bridge::wx_clear,
+            commands::core_bridge::wx_restore,
+            commands::core_bridge::wx_set_automatic,
+            commands::core_bridge::wx_unlink,
+            commands::minimap::open_minimap_window,
+            commands::minimap::close_minimap_window,
+            commands::minimap::set_minimap_edit_mode,
+            commands::minimap::set_minimap_window_mode,
+            commands::minimap::set_minimap_allow_capture,
+            commands::minimap::save_minimap_screenshot,
+            commands::minimap::get_minimap_edit_mode,
+            commands::minimap::get_minimap_visible,
+            commands::minimap::sync_minimap_settings,
+            commands::minimap::get_minimap_settings,
+            commands::minimap::set_minimap_auto_show,
+            commands::minimap::get_minimap_snapshot,
+            commands::minimap::list_cached_islands,
+            commands::minimap::get_minimap_island_objects,
+            commands::minimap::get_minimap_pano_data_url,
+            commands::minimap::get_minimap_overrides,
+            commands::minimap::save_minimap_overrides,
+            commands::minimap::request_minimap_navigate,
             commands::core_bridge::read_config,
             commands::core_bridge::save_config,
             commands::core_bridge::take_config_recovery_notice,
@@ -584,6 +604,7 @@ pub fn run() {
                 }
                 // 窗口销毁时清理所有 agent 子进程与悬浮窗
                 tauri::WindowEvent::Destroyed => {
+                    commands::window_pin::reset(window.app_handle());
                     commands::fishing_overlay::destroy_overlay(window.app_handle());
                     commands::debug_overlay::destroy_overlay(window.app_handle());
                     if let Some(state) = window.try_state::<Arc<MaaState>>() {

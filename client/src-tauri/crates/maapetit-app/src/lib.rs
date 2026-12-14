@@ -55,17 +55,10 @@ fn environment(project: &AppConfigState, request: &mut TaskStart) {
     for (key, enabled) in [
         ("PI_MAAPETIT_DEV_MODE", settings["devMode"] == true),
         (
-            "PI_MAAPETIT_ROUTE_TELEMETRY",
-            reports && settings["helpImproveRouteTelemetry"] == true,
+            "PI_MAAPETIT_USAGE_TELEMETRY",
+            reports && settings["helpImproveUsageTelemetry"].as_bool().unwrap_or(settings["helpImproveCoastalSamples"] == true),
         ),
-        (
-            "PI_MAAPETIT_COASTAL_SAMPLES",
-            reports && settings["helpImproveCoastalSamples"] == true,
-        ),
-        (
-            "PI_MAAPETIT_BLESSING_STATS",
-            reports && settings["helpImproveBlessingStats"] == true,
-        ),
+        ("PI_MAAPETIT_COASTAL_SAMPLES", reports && settings["helpImproveCoastalSamples"] == true),
     ] {
         env.insert(key.into(), if enabled { "1" } else { "0" }.into());
     }

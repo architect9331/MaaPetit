@@ -5,6 +5,7 @@ description = "Host lifecycle, system integration, exports and cleanup"
 edition = "2021"
 
 [dependencies]
+maapetit-config.workspace = true
 maapetit-maa.workspace = true
 maapetit-platform.workspace = true
 maapetit-storage.workspace = true
@@ -25,3 +26,5 @@ zip.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winsafe = { workspace = true, features = ["advapi", "kernel", "user"] }
+
+windows = { workspace = true, features = ["Win32_System_Com", "Win32_System_Ole","Win32_System_Variant","Win32_System_Registry","Win32_System_TaskScheduler","Win32_UI_Shell","Win32_UI_WindowsAndMessaging"] }

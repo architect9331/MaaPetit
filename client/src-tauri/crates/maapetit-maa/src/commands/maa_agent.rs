@@ -21,7 +21,7 @@ use maa_framework::tasker::Tasker;
 use maapetit_hdr::{BoundAgentClient, BoundTasker, ManagedController};
 
 use super::types::{AgentConfig, MaaState, TaskConfig};
-use super::utils::{emit_callback_event, handle_task_callback};
+use super::utils::{emit_instance_callback, handle_task_callback};
 use maapetit_storage::{get_logs_dir, normalize_path};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -1240,7 +1240,7 @@ pub(super) async fn start_tasks(
                     detail,
                 );
                 // 再转发原始回调到前端
-                emit_callback_event(&events_for_sink, msg, detail);
+                emit_instance_callback(&events_for_sink, &inst_id_for_sink, msg, detail);
             })
             .map_err(|e| e.to_string())?;
             debug!("[start_tasks] Tasker sink added");
@@ -1252,7 +1252,7 @@ pub(super) async fn start_tasks(
             t.add_context_sink(move |msg, detail| {
                 // 遥测：把失败节点挂到任务 Span 下，形成失败链路
                 maapetit_telemetry::on_node_event(&inst_id_for_ctx_sink, msg, detail);
-                emit_callback_event(&events_for_ctx_sink, msg, detail);
+                emit_instance_callback(&events_for_ctx_sink, &inst_id_for_ctx_sink, msg, detail);
             })
             .map_err(|e| e.to_string())?;
             debug!("[start_tasks] Tasker context sink added");
@@ -1523,6 +1523,11 @@ pub(super) async fn start_tasks(
         }
         let task_ids: Vec<i64> = task_id_pairs.iter().map(|(id, _)| *id).collect();
         if task_ids.is_empty() {
+            drop(telemetry_posting);
+            if reset_state {
+                instance.task_run_state.overall_status = Some("Failed".into());
+                maapetit_telemetry::on_run_start_failed(&instance_id);
+            }
             return Err("没有任务成功提交".into());
         }
         task_ids_ret = task_ids.clone();

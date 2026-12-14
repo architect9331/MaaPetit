@@ -2,7 +2,7 @@
 //!
 //! 提供路径处理和其他通用工具函数
 
-use super::types::MaaState;
+use super::types::{MaaState, MaaCallbackEvent};
 use crate::events::{CoreEvent, EventBus};
 use maapetit_storage::get_exe_directory;
 use std::path::PathBuf;
@@ -10,10 +10,20 @@ use std::sync::Arc;
 
 /// 发送回调事件（经统一事件总线分发到 WebSocket 与可选桌面宿主）
 pub fn emit_callback_event<S: Into<String>>(events: &EventBus, message: S, details: S) {
-    events.emit(CoreEvent::MaaCallback {
+    events.emit(CoreEvent::MaaCallback(MaaCallbackEvent {
+        instance_id: None,
         message: message.into(),
         details: details.into(),
-    });
+    }));
+}
+
+/// 任务和节点回调可能早于前端的任务映射刷新，随原始消息传递所属实例。
+pub fn emit_instance_callback(events: &EventBus, instance_id: &str, message: &str, details: &str) {
+    events.emit(CoreEvent::MaaCallback(MaaCallbackEvent {
+        instance_id: Some(instance_id.to_owned()),
+        message: message.to_owned(),
+        details: details.to_owned(),
+    }));
 }
 
 /// 发送实例状态变更事件（经统一事件总线分发到 WebSocket 与可选桌面宿主）

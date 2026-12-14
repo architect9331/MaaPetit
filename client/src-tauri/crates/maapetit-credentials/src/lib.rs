@@ -30,6 +30,8 @@ use unsupported as platform;
 /// 凭据服务名。账户名由上层拼装（`kind:project`）。
 const SERVICE: &str = "com.maapetit.mxu";
 
+pub fn list_accounts() -> Result<Vec<String>, String> {platform::list_accounts(SERVICE)}
+
 pub fn set(account: &str, secret: &str) -> Result<(), String> {
     platform::set(SERVICE, account, secret)
 }

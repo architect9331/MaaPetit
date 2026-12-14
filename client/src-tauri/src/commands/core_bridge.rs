@@ -942,39 +942,117 @@ pub fn cancel_download(save_path: String) -> Result<(), String> {
 // Notifications
 // ============================================================================
 
+fn check_weixin(window: &tauri::WebviewWindow) -> Result<(), &'static str> {
+    require_weixin_access(window.label(), option_env!("VITE_CLAWBOT_LAB") != Some("1"))
+}
+
+fn require_weixin_access(label: &str, live: bool) -> Result<(), &'static str> {
+    if label != "main" || !live {
+        return Err("仅桌面主窗口可使用微信直连");
+    }
+    Ok(())
+}
+
+fn check_notification_window(window: &tauri::WebviewWindow, configs: &[NotificationConfig]) -> Result<(), &'static str> {
+    if configs.iter().any(|c| c.kind == "clawbotLive") {
+        check_weixin(window)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn weixin_requires_main_window_and_rejects_lab() {
+    assert!(require_weixin_access("main", true).is_ok());
+    assert!(require_weixin_access("main", false).is_err());
+    assert!(require_weixin_access("overlay", true).is_err());
+}
+
+#[tauri::command]
+pub async fn wx_start(
+    window: tauri::WebviewWindow,
+    replace_id: Option<String>,
+) -> Result<Value, &'static str> {
+    check_weixin(&window)?;
+    maapetit_notification::weixin::start(replace_id).await
+}
+
+#[tauri::command]
+pub async fn wx_poll(window: tauri::WebviewWindow, id: String, pin: Option<String>) -> Result<Value, &'static str> {
+    check_weixin(&window)?;
+    maapetit_notification::weixin::poll(id, pin).await
+}
+
+#[tauri::command]
+pub async fn wx_confirm(window: tauri::WebviewWindow, id: String) -> Result<Value, &'static str> {
+    check_weixin(&window)?;
+    maapetit_notification::weixin::confirm(id).await
+}
+
+#[tauri::command]
+pub async fn wx_clear(window: tauri::WebviewWindow, id: String) -> Result<(), &'static str> {
+    check_weixin(&window)?;
+    maapetit_notification::weixin::clear(id).await
+}
+
+#[tauri::command]
+pub async fn wx_restore(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
+    check_weixin(&window)?;
+    maapetit_notification::weixin::restore().await
+}
+
+#[tauri::command]
+pub async fn wx_set_automatic(window: tauri::WebviewWindow, id: String, enabled: bool) -> Result<(), &'static str> {
+    check_weixin(&window)?;
+    maapetit_notification::weixin::set_automatic(id, enabled).await
+}
+
+#[tauri::command]
+pub async fn wx_unlink(window: tauri::WebviewWindow) -> Result<(), &'static str> {
+    check_weixin(&window)?;
+    maapetit_notification::weixin::unlink().await
+}
+
 #[tauri::command]
 pub async fn send_external_notifications(
+    window: tauri::WebviewWindow,
     configs: Vec<NotificationConfig>,
     title: String,
     content: String,
-) -> Vec<NotificationChannelResult> {
-    maapetit_notification::send_external_notifications(configs, title, content).await
+) -> Result<Vec<NotificationChannelResult>, &'static str> {
+    check_notification_window(&window, &configs)?;
+    Ok(maapetit_notification::send_external_notifications(configs, title, content).await)
 }
 
 #[tauri::command]
 pub async fn send_external_notifications_v2(
+    window: tauri::WebviewWindow,
     configs: Vec<NotificationConfig>,
     title: String,
     content: String,
-) -> Vec<ChannelDeliveryResult> {
-    maapetit_notification::send_external_notifications_v2(configs, title, content).await
+) -> Result<Vec<ChannelDeliveryResult>, &'static str> {
+    check_notification_window(&window, &configs)?;
+    Ok(maapetit_notification::send_external_notifications_v2(configs, title, content).await)
 }
 
 #[tauri::command]
 pub async fn test_external_notification(
+    window: tauri::WebviewWindow,
     config: NotificationConfig,
     title: String,
     content: String,
 ) -> Result<(), String> {
+    check_notification_window(&window, std::slice::from_ref(&config))?;
     maapetit_notification::test_external_notification(config, title, content).await
 }
 
 #[tauri::command]
 pub async fn test_external_notification_v2(
+    window: tauri::WebviewWindow,
     config: NotificationConfig,
     locale: Option<String>,
-) -> ChannelDeliveryResult {
-    maapetit_notification::test_external_notification_v2(config, locale).await
+) -> Result<ChannelDeliveryResult, &'static str> {
+    check_notification_window(&window, std::slice::from_ref(&config))?;
+    Ok(maapetit_notification::test_external_notification_v2(config, locale).await)
 }
 
 #[tauri::command]
@@ -1088,4 +1166,32 @@ pub fn config_import(
     let revision = state.apply_web(payload)?;
     maapetit_maa::emit_config_changed(&events, revision, None);
     Ok(revision)
+}
+
+#[tauri::command]
+pub async fn aggregator_capture_shop_item(
+    state: State<'_, Arc<MaaState>>,
+) -> Result<maapetit_maa::shop_ocr::ShopOcrCaptureResult, String> {
+    maapetit_maa::shop_ocr::aggregator_capture_shop_item_impl(state.inner()).await
+}
+
+#[tauri::command]
+pub async fn aggregator_release_shop_ocr() -> Result<(), String> {
+    maapetit_maa::shop_ocr::aggregator_release_shop_ocr_impl().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn maa_capture_frame_size(
+    state: State<'_, Arc<MaaState>>,
+    instance_id: String,
+) -> Result<[u32; 2], String> {
+    // Screenshot + wait is blocking FFI work. Keep it off the Tauri async thread and
+    // let `capture_frame_size_impl` release the instances lock before waiting.
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        maapetit_maa::capture_frame_size(&state, &instance_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }

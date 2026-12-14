@@ -8,3 +8,7 @@ pub(crate) mod debug_overlay;
 pub(crate) mod fishing_overlay;
 pub(crate) mod system;
 pub(crate) mod tray;
+pub(crate) mod minimap;
+pub(crate) mod minimap_logic;
+pub(crate) mod window_pin;
+pub(crate) mod overlay_common;

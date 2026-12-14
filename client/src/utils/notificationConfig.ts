@@ -60,19 +60,34 @@ function asString(value: unknown): string {
 export function withFieldDefaults(config: ExternalNotificationConfig): ExternalNotificationConfig {
   // Only persist and dispatch fields belonging to this channel. In particular,
   // qqMarkdown is a per-send payload, never part of the saved configuration.
-  const { id } = config;
+  const { id, enabled } = config;
+  const common = { id, ...(typeof enabled === 'boolean' ? { enabled } : {}) };
   switch (config.type) {
     case 'customWebhook':
-      return { id, type: config.type, url: asString(config.url), headers: asString(config.headers), body: asString(config.body) };
+      return { ...common, type: config.type, url: asString(config.url), headers: asString(config.headers), body: asString(config.body) };
     case 'qqBot':
       return {
-        id, type: config.type,
+        ...common, type: config.type,
         format: config.format === 'markdown' ? 'markdown' : 'plain',
         appId: asString(config.appId),
         appSecret: asString(config.appSecret),
         userOpenid: asString(config.userOpenid),
       };
   }
+}
+
+/** Channels eligible for user initiated reminders and other direct notifications. */
+export function getConfiguredExternalNotificationConfigs(
+  settings: ExternalNotificationSettings,
+): ExternalNotificationConfig[] {
+  if (!settings.delivery.enable) return [];
+  return settings.configs.filter((config) => {
+    if (config.enabled === false) return false;
+    if (config.type === 'qqBot') {
+      return Boolean(config.appId.trim() && config.appSecret.trim() && config.userOpenid.trim());
+    }
+    return Boolean(config.url.trim());
+  });
 }
 
 function normalizeSettings(

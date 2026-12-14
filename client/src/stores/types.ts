@@ -18,6 +18,7 @@ import type {
   ExternalNotificationDeliverySettings,
   ExternalNotificationSettings,
   FishingOverlaySettings,
+  WindowPinSettings,
   DebugOverlaySettings,
 } from '@/types/config';
 import type {
@@ -38,6 +39,16 @@ export type LogType = 'info' | 'success' | 'warning' | 'error' | 'agent' | 'focu
 
 /** 日志条目 */
 export interface LogEntry {
+  /** 异步消息到达时同页签的最后一条日志，仅供本次会话核对反馈范围。 */
+  feedbackOrigin?: { afterId: string; taskId?: number };
+  /** 仅本次会话保留，避免重新启动后把复用的框架编号关联到旧日志。 */
+  taskEvent?: {
+    kind: 'started' | 'succeeded' | 'failed' | 'unassigned';
+    sourceInstanceId?: string;
+    taskId?: number;
+    name?: string;
+    error?: string;
+  };
   id: string;
   timestamp: Date;
   type: LogType;
@@ -64,7 +75,8 @@ export type PageView =
   | 'neighbor'
   | 'creature'
   | 'starsea'
-  | 'assist';
+  | 'assist'
+  | 'album';
 
 // 定时执行状态信息
 export interface ScheduleExecutionInfo {
@@ -197,14 +209,12 @@ export interface AppState {
   logRetentionConfigured: boolean;
   lastLogCleanupAt: number;
   lastCacheCleanupAt: number;
-  /** 是否开启错误与运行诊断上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
+  /** 是否开启错误与崩溃诊断上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
   helpImproveSoftware: boolean;
-  /** 是否开启路线与坐标调优数据上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
-  helpImproveRouteTelemetry: boolean;
-  /** 是否开启海岸与天气视觉采样上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
+  /** 是否开启匿名功能与性能统计上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
+  helpImproveUsageTelemetry: boolean;
+  /** 是否开启视觉场景采样上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
   helpImproveCoastalSamples: boolean;
-  /** 是否开启祝福闪光匿名统计上报（帮助改进软件），默认 true */
-  helpImproveBlessingStats: boolean;
   customAccents: CustomAccent[];
   setTheme: (theme: Theme) => void;
   setAccentColor: (accent: AccentColor) => void;
@@ -218,9 +228,10 @@ export interface AppState {
   setLastLogCleanupAt: (timestamp: number) => void;
   setLastCacheCleanupAt: (timestamp: number) => void;
   setHelpImproveSoftware: (enabled: boolean) => void;
-  setHelpImproveRouteTelemetry: (enabled: boolean) => void;
+  setHelpImproveUsageTelemetry: (enabled: boolean) => void;
   setHelpImproveCoastalSamples: (enabled: boolean) => void;
-  setHelpImproveBlessingStats: (enabled: boolean) => void;
+  /** 一键开启或关闭全部「帮助改进软件」遥测与采样开关 */
+  setAllHelpImprove: (enabled: boolean) => void;
   addCustomAccent: (accent: CustomAccent) => void;
   updateCustomAccent: (id: string, accent: CustomAccent) => void;
   removeCustomAccent: (id: string) => void;
@@ -231,7 +242,7 @@ export interface AppState {
   setCurrentPage: (page: PageView) => void;
 
   /** 进入设置页后需要自动滚动到的分区 id（如 'update'），由 SettingsPage 消费后清空 */
-  settingsTargetSection: string | null;
+  settingsTargetSection: string | { failure: import('@/utils/taskFailureFeedback').FailureFeedback } | null;
   setSettingsTargetSection: (section: string | null) => void;
 
   // 调试选项（不落盘，每次启动默认关闭）
@@ -347,7 +358,7 @@ export interface AppState {
   resolveI18nText: (text: string | undefined, lang: string) => string;
 
   // 配置导入
-  importConfig: (config: MxuConfig, options?: ImportConfigOptions) => void;
+  importConfig: (config: MxuConfig, options?: ImportConfigOptions) => string[];
 
   // MaaFramework 状态
   maaInitialized: boolean;
@@ -428,7 +439,7 @@ export interface AppState {
       cachedWlrootsSockets: string[];
       cachedGamescopeInstances: GamescopeInstance[];
     },
-    options?: { skipRunningState?: boolean },
+    options?: { skipRunningState?: boolean; skipRunningFor?: ReadonlySet<string> },
   ) => void;
 
   // 右侧面板折叠状态
@@ -480,6 +491,10 @@ export interface AppState {
   // 快捷键设置
   hotkeys: HotkeySettings;
   setHotkeys: (hotkeys: HotkeySettings) => void;
+
+  // 独立透明悬浮小地图配置
+  minimapSettings: import('../windows/minimapTypes').MinimapSettings;
+  updateMinimapSettings: (patch: Partial<import('../windows/minimapTypes').MinimapSettings>) => void;
 
   // 全局快捷键注册失败信息（不落盘，仅本次运行）
   globalHotkeyError: GlobalHotkeyError | null;
@@ -542,8 +557,16 @@ export interface AppState {
 
   // 钓鱼数据悬浮窗设置（屏幕半透明 HUD）
   fishingOverlay: FishingOverlaySettings;
+  fishingOverlayPreview: boolean;
+  fishingOverlayPreviewResetNonce: number;
   setFishingOverlay: (patch: Partial<FishingOverlaySettings>) => void;
+  setFishingOverlayPreview: (preview: boolean) => void;
+  bumpFishingOverlayPreviewReset: () => void;
   resetFishingOverlayPosition: () => void;
+
+  // 主窗口置顶（Pin）与置顶态透明度
+  windowPin: WindowPinSettings;
+  setWindowPin: (patch: Partial<WindowPinSettings>) => void;
 
   // 是否为开机自启动模式（无人值守，跳过阻塞式弹窗）
   isAutoStartMode: boolean;

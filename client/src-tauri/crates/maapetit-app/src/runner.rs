@@ -348,7 +348,7 @@ impl Runner {
                         *next = tokio::time::Instant::now() + *interval;
                         while sending.try_join_next().is_some() {}
                         if sending.is_empty() {
-                            let summary = super::delivery::Summary::progress(*start, run.trigger);
+                            let summary = super::delivery::Summary::progress(*start, &run);
                             let config = self.config.clone();
                             sending.spawn(async move { summary.send(&config).await });
                         }

@@ -194,15 +194,15 @@ it('distinguishes missing and partial metrics in compact QQ reports', async () =
 it('dates both formats by local task end across New Year', async () => {
   await i18n.changeLanguage('zh-CN');
   const report = buildNotificationReport({
-    kind: 'run_result', completeness: 'unknown', instanceName: '定点自动钓鱼',
+    kind: 'run_result', completeness: 'unknown', instanceName: '鱼塘自动钓鱼',
     time: {
       startedAt: new Date(2026, 11, 31, 23, 59).getTime(),
       endedAt: new Date(2027, 0, 1, 0, 1).getTime(), approximate: true,
     },
     tasks: [{ taskId: 1, label: '钓鱼', seenSucceeded: false, seenFailed: true }],
   });
-  expect(renderPlain(report).title).toBe('01-01：定点自动钓鱼，1个任务未完成。');
-  expect(renderQqMarkdown(report).split('\n')[0]).toBe('**01-01：定点自动钓鱼，1个任务未完成。**');
+  expect(renderPlain(report).title).toBe('01-01：鱼塘自动钓鱼，1个任务未完成。');
+  expect(renderQqMarkdown(report).split('\n')[0]).toBe('**01-01：鱼塘自动钓鱼，1个任务未完成。**');
 });
 
 it('separates the fishing summary and sign-off by one blank line', async () => {
@@ -260,6 +260,28 @@ it('dates progress and stopped titles and keeps completeness warnings out of pro
     const md = renderQqMarkdown(progress, { detailLevel });
     expect(plain.title).toBe('12-12：主账号 · 海岸巡逻钓鱼中');
     expect(md.split('\n')[0]).toBe('**12-12：主账号 · 海岸巡逻钓鱼中**');
+    expect(plain.content).not.toContain('无法确认本轮所有任务');
+    expect(md).not.toContain('无法确认本轮所有任务');
+    const unavailable = '暂未获取到本次钓鱼统计。';
+    expect(plain.content).toContain(unavailable);
+    expect(md).toContain(unavailable);
+    expect(renderPlain(progress, { detailLevel, includeFishingStats: false }).content).not.toContain(unavailable);
+  }
+
+  const pondProgress = buildNotificationReport({
+    kind: 'run_result',
+    status: 'progress',
+    progressMode: 'inland_lake',
+    completeness: 'unknown',
+    instanceName: '主账号',
+    time,
+    tasks: [],
+  });
+  for (const detailLevel of ['detailed', 'compact'] as const) {
+    const plain = renderPlain(pondProgress, { detailLevel });
+    const md = renderQqMarkdown(pondProgress, { detailLevel });
+    expect(plain.title).toBe('12-12：主账号 · 鱼塘自动钓鱼中');
+    expect(md.split('\n')[0]).toBe('**12-12：主账号 · 鱼塘自动钓鱼中**');
     expect(plain.content).not.toContain('无法确认本轮所有任务');
     expect(md).not.toContain('无法确认本轮所有任务');
   }

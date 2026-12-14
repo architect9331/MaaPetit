@@ -16,7 +16,7 @@ pub use commands::system::migrate_legacy_autostart;
 pub use commands::system::{
     autostart_disable, autostart_enable, autostart_is_enabled, cleanup_core_before_exit, get_arch,
     get_os, get_process_path_from_hwnd, get_start_instance, get_system_info_with_runtime,
-    get_webview2_dir, has_quit_after_run_flag, init_cli, is_autostart, is_elevated,
+    get_webview2_dir, has_quit_after_run_flag, init_cli, maybe_run_maintenance_cli, is_autostart, is_elevated,
     is_workstation_locked, run_action, run_and_wait, run_pretask, set_mouse_hotkeys,
     MouseHotkeyBinding,
 };

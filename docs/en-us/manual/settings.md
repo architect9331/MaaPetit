@@ -4,7 +4,7 @@ Click the gear icon in the top-right title bar to configure appearance themes, i
 
 ## Appearance & 8 Accent Palettes
 
-![Appearance settings: languages, themes, and 8 built-in accent colors](../../images/settings-appearance.png)
+![Appearance settings: languages, themes, and 8 built-in accent colors](../../images/settings-appearance-en.png)
 
 - **Language**: Choose `System`, `简体中文`, `繁體中文`, `English`, `日本語`, or `한국어`. Both Simplified Chinese and English cover the full desktop interface, system tray menu, Fishing Report, and all three planning workbenches (note that in-game OCR templates still target the Simplified Chinese game client).
 - **Theme**: Switch between `System`, `Light`, and `Dark` modes (also accessible via the sun/moon button in the top-right bar). Rarity tags, Fishing Report calendar heatmaps, workbench chips, and active button foregrounds automatically adapt contrast to the active theme.
@@ -18,6 +18,25 @@ Click the gear icon in the top-right title bar to configure appearance themes, i
   - `Starry Indigo`
   - `Berry Crimson`
 - **Custom Accents & Background**: Define custom hex palettes under **Custom Accents**, or set a custom **Background Image** with adjustable **Background Opacity**.
+
+## Keep on Top & Pinned Opacity
+
+Click the pin button on the right side of the status bar to keep the whole MaaPetit window on top while you play, place crops or flowers, or check a guide and friendship levels without alt-tabbing. The popover exposes three options:
+
+- **Always on top**: pins the main window above everything else. This works with **windowed** and **borderless fullscreen** game modes.
+- **Click through while pinned** (on by default): while pinned the window ignores all mouse clicks, so they land on the game underneath — placing crops or flowers and tapping friendship prompts are never blocked. The toggle only applies while pinned and **is remembered** across restarts.
+- **Opacity** (40%–100%): applies only while pinned. Enabling click-through automatically brings translucency along — **80%** if you never moved the slider, otherwise the value you last set.
+
+To interact with the window itself while click-through is on, **hold `Alt`** to temporarily restore interaction (drag it, adjust opacity, unpin); click-through resumes as soon as you release the key.
+
+> [!IMPORTANT]
+> **The pin and opacity are never saved — only the click-through toggle is remembered.** Pin and translucency are transient display state: restarting the client always returns to an unpinned, fully opaque window, so you never come back to a pinned or half-transparent window you don't remember setting.
+>
+> **Exclusive fullscreen cannot be covered.** In that mode the game owns the display output directly and no regular topmost window can appear above it — a Windows limitation. Switch the game to **Windowed** or **Borderless Fullscreen** for the pinned window to float on top.
+>
+> While pinned, the client excludes its own window from screen capture and recording (`WDA_EXCLUDEFROMCAPTURE`) so it cannot pollute recognition frames when it overlaps the game; this is reverted when you unpin. As a result, screenshots or recordings of the MaaPetit window appear blank while pinned — that is expected.
+>
+> **Click-through and pinned opacity are Windows-only.** Other platforms offer just **Always on top**; those two options are not shown in the popover.
 
 ## Game Keybinds & Global Hotkeys
 
@@ -49,7 +68,7 @@ If the log shows that MaaPetit detected the start or stop hotkey, check the foll
 
 ## General & Local Web Server (`12701`)
 
-- **Startup & Tray** (`Settings -> General`): Configure **Minimize to tray on close**, **Launch at startup**, **Auto-execute on startup** (with optional **Also auto-execute on manual launch**), **Show Option Preview**, **Confirm delete actions**, **Clear Log Panel on Launch**, **Run Result Webhook**, **HDR Capture Compatibility (Windows)** (see [Connection, Display & HDR](connection.md)), and **Reset Window Layout**.
+- **Startup & Tray** (`Settings -> General`): Configure **Minimize to tray on close**, **Launch at startup**, **Auto-execute on startup** (with optional **Also auto-execute on manual launch**), **Show Option Preview**, **Confirm delete actions**, **Clear Log Panel on Launch**, **HDR Capture Compatibility (Windows)** (see [Connection, Display & HDR](connection.md)), and **Reset Window Layout**.
 - **Release game window when idle** (`Settings -> General`, Windows only, on by default): While connected, MaaPetit keeps capturing the game window, which lowers the frame rate on screens that show the mouse cursor, such as the tool wheel or planet building. With this on, MaaPetit disconnects when tasks finish (the run log and task results are kept), reconnects when a task starts, and no longer connects at startup. Resident Assist is not affected. Turn it off to restore the previous behavior: connect at startup and stay connected.
 - **Web Server** (`Settings -> Web Server`): MaaPetit embeds a local HTTP and WebSocket server that is **disabled by default**. Enable it manually in Settings when needed; once enabled, it listens on port **`12701`** by default (stepping up to `12702+` if `12701` is busy) and binds to `127.0.0.1`. Turning on **Allow LAN Access** binds `0.0.0.0` (restart required) so you can view live logs, inspect fishing statistics, and start or stop tasks from a phone or another browser on your local network.
 
@@ -93,6 +112,10 @@ MaaPetit keeps automatic updates always enabled: new releases are checked and do
 
 ## Logs, Privacy & Optional Diagnostics
 
+- **Report this failure**: Open a failure from task details or a log entry. The report marks the failure with `>>>`. Text and image reports include up to 10 entries on each side. The ZIP includes up to 25 on each side in `logs.txt`, including ordinary progress messages. Only entries already present in the same tab are used. Collection stops at other task events. If no matching start and failure can be verified, only the confirmed failure entry is kept when available. Links are cleared on restart.
+- **Report a bug**: Open **Settings → Report a bug** to see failed or running tasks in the current tab, its 21 most recent errors or warnings, and available version and system information. **Refresh diagnostics** keeps your edits. Leaving the page clears the draft.
+- **Export report ZIP**: The ZIP includes `report.txt`, selected logs and any screenshots you add. Screenshots are optional. Expand the log list to check any entries beyond the preview. On desktop, **Include full diagnostics** is off by default. Select it only when requested by a developer. It runs **Export Logs** locally and attaches the result as `diagnostics.zip`, potentially including logs, settings and screenshots from other tasks. A successful export or disabling logs clears the selection. Disabling logs also removes them from the report and ZIP.
+- **Add screenshots**: Select, drop or paste up to three PNG, JPEG or WebP images, each up to 10 MB and 32 megapixels. Images stay on your device and are resized to at most 1920 pixels on the longer side. The client hides the usual UID area at the bottom right. Open each thumbnail and drag to cover other private details, especially on cropped screenshots. You can undo manual marks or remove the image. Leaving the page clears all screenshots.
 - **Export, Storage & Cache Cleanup** (`Settings -> Debug`): Click **Export Logs** to pack recent runtime logs and failure screenshots into a single `.zip` archive (capped at `24.5 MB`) ready to attach to a bug report. MaaPetit enables 7-day log retention, per-directory storage caps, and automatic startup cleanup of rebuildable WebView cache and orphaned update packages by default; you can inspect per-directory disk usage, adjust retention days, or clear logs and local caches with one click.
 - **Telemetry & Privacy Boundaries** (`Settings -> General -> Help Improve the Software`):
   - Telemetry is automatically blocked in debug and development builds, configures Sentry with `send_default_pii(false)` and an anonymous hashed machine ID, and summarizes free-text inputs (such as launcher paths or webhook URLs) strictly as `'filled'` or `'empty'`.

@@ -11,7 +11,10 @@ pub(super) struct Test {
 
 /// Test only a newly supplied complete channel, never substitute stored secrets.
 pub(super) async fn test(Json(request): Json<Test>) -> impl IntoResponse {
-    Json(notify::test_external_notification_v2(request.config, request.locale).await)
+    if request.config.kind == "clawbotLive" {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    Json(notify::test_external_notification_v2(request.config, request.locale).await).into_response()
 }
 
 /// Begin a new scan-to-bind session.

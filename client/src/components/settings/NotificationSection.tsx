@@ -10,6 +10,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { generateId } from '@/stores/helpers';
 import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
 import { isTauri } from '@/utils/paths';
+import { ChannelAutomatic } from './notification/ChannelAutomatic';
+import { useWeixinPanel } from './notification/weixin/useWeixinPanel';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { buildNotificationPreview } from '@/utils/notificationReport';
@@ -54,7 +56,13 @@ function summarizeChannel(config: ExternalNotificationConfig): string {
   }
   const url = config.url?.trim();
   if (!url) return '尚未填写推送地址，请展开配置';
-  return url.length > 64 ? `${url.slice(0, 60)}…` : url;
+  try {
+    const { protocol, origin } = new URL(url);
+    if (protocol === 'https:' || protocol === 'http:') return origin;
+  } catch {
+    // A partially entered URL can still contain credentials.
+  }
+  return '••••••';
 }
 
 function formatClock(timestamp: number): string {
@@ -289,6 +297,7 @@ export function NotificationSection() {
     () => renderPlain(sample, delivery),
     [delivery, sample],
   );
+  const weixin = useWeixinPanel(preview);
   const markdownPreview = useMemo(
     () => renderQqMarkdown(sample, delivery),
     [delivery, sample],
@@ -360,71 +369,13 @@ export function NotificationSection() {
         </div>
       </div>
 
-      {/* 报告详略与预览 */}
-      <div className="mp-card">
-        <div className="mp-set-row">
-          <div className="mp-set-row-left">
-            <div className="mp-set-row-label">
-              <span>{t('notificationReport.detailLevel')}</span>
-            </div>
-          </div>
-          <div className="mp-set-row-right">
-            <div
-              className="mp-segmented"
-              role="group"
-              aria-label={t('notificationReport.detailLevel')}
-            >
-              {([
-                { value: 'detailed', label: t('notificationReport.detailDetailed') },
-                { value: 'compact', label: t('notificationReport.detailCompact') },
-              ] as const).map((option) => {
-                const active = delivery.detailLevel === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setExternalNotificationDelivery({ detailLevel: option.value })}
-                    className={clsx('mp-segmented-item', active && 'is-active')}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-        <div className="mp-set-row">
-          <div className="mp-set-row-left">
-            <div className="mp-set-row-label">
-              <span>{t('notificationReport.includeFishingStats')}</span>
-            </div>
-          </div>
-          <div className="mp-set-row-right">
-            <SwitchButton
-              ariaLabel={t('notificationReport.includeFishingStats')}
-              value={delivery.includeFishingStats}
-              onChange={(v) => setExternalNotificationDelivery({ includeFishingStats: v })}
-            />
-          </div>
-        </div>
-      </div>
-
-      <div className="mp-card p-4 space-y-3">
-        <h3 className="text-sm font-medium text-text-primary">{t('notificationReport.previewTitle')}</h3>
-        <p className="text-xs text-text-muted">{t('notificationReport.previewHint')}</p>
-        <div className="rounded-lg border border-border bg-bg-primary p-3 text-sm text-text-primary">
-          <div className="font-medium">{preview.title}</div>
-          <div className="mt-1 whitespace-pre-wrap break-words">{preview.content}</div>
-        </div>
-      </div>
-
       {/* 渠道列表头（方案 B） */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-sm font-bold text-text-primary">
-          推送渠道（{configs.length}）
+          推送渠道（{configs.length + Number(weixin.bound)}）
         </h3>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {weixin.trigger}
           <button type="button" onClick={handleAdd} className="mp-btn mp-btn-sm">
             <Plus className="w-3.5 h-3.5" />
             <span>添加{t('notification.channelCustomWebhook')}</span>
@@ -436,8 +387,12 @@ export function NotificationSection() {
         </div>
       </div>
 
+      {weixin.panel}
+
       {/* 渠道卡片（方案 B：已配默认折叠摘要，未配/新建/扫码中自动展开） */}
-      {configs.map((config) => {
+      {configs.map((config, index) => {
+        const repeatedType = configs.some((other) => other !== config && other.type === config.type);
+        const label = repeatedType ? `${channelName(config)} #${index + 1}` : channelName(config);
         const channelDelivery = Object.prototype.hasOwnProperty.call(notificationHistory.channels, config.id)
           ? notificationHistory.channels[config.id]
           : undefined;
@@ -465,8 +420,8 @@ export function NotificationSection() {
 
         return (
           <article key={config.id} className="mp-card">
-            <div className="px-4 py-3 flex items-center justify-between gap-4">
-              <div className="min-w-0 flex-1 flex items-center gap-3">
+            <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0 flex-1 basis-48 flex items-center gap-3">
                 <span
                   className={clsx(
                     'w-2 h-2 rounded-full shrink-0',
@@ -476,7 +431,7 @@ export function NotificationSection() {
                 <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-semibold text-text-primary truncate">
-                      {channelName(config)}
+                      {label}
                     </span>
                     <span
                       className={clsx(
@@ -500,7 +455,12 @@ export function NotificationSection() {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <ChannelAutomatic
+                  channel={label}
+                  value={config.enabled !== false}
+                  onChange={(enabled) => updateExternalNotificationConfig(config.id, { ...config, enabled })}
+                />
                 {configured && (
                   <button
                     type="button"
@@ -777,6 +737,65 @@ export function NotificationSection() {
           </div>
         </div>
       )}
+
+      {/* 报告详略与预览 */}
+      <div className="mp-card">
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('notificationReport.detailLevel')}</span>
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <div
+              className="mp-segmented"
+              role="group"
+              aria-label={t('notificationReport.detailLevel')}
+            >
+              {([
+                { value: 'detailed', label: t('notificationReport.detailDetailed') },
+                { value: 'compact', label: t('notificationReport.detailCompact') },
+              ] as const).map((option) => {
+                const active = delivery.detailLevel === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setExternalNotificationDelivery({ detailLevel: option.value })}
+                    className={clsx('mp-segmented-item', active && 'is-active')}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('notificationReport.includeFishingStats')}</span>
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              ariaLabel={t('notificationReport.includeFishingStats')}
+              value={delivery.includeFishingStats}
+              onChange={(v) => setExternalNotificationDelivery({ includeFishingStats: v })}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div id="notification-report-preview" className="mp-card p-4 space-y-3">
+        <h3 className="text-sm font-medium text-text-primary">{t('notificationReport.previewTitle')}</h3>
+        <p className="text-xs text-text-muted">{t('notificationReport.previewHint')}</p>
+        <div className="rounded-lg border border-border bg-bg-primary p-3 text-sm text-text-primary">
+          <div className="font-medium">{preview.title}</div>
+          <div className="mt-1 whitespace-pre-wrap break-words">{preview.content}</div>
+        </div>
+      </div>
     </section>
   );
 }

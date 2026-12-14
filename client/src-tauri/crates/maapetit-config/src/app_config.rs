@@ -131,10 +131,7 @@ impl AppConfigState {
         };
 
         // 提取项目名称
-        let project_name = interface
-            .get("name")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+        let project_name = extract_project_name(&interface);
         log::info!(
             "AppConfigState: loaded interface for project: {:?}",
             project_name
@@ -1118,3 +1115,21 @@ mod ownership {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+fn extract_project_name(interface: &serde_json::Value) -> Option<String> {
+    interface
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// 从指定目录的 `interface.json` 读取项目名称（支持 JSONC 注释，trim 并过滤空串）。
+pub fn read_interface_project_name(dir: &Path) -> Option<String> {
+    let content = std::fs::read_to_string(dir.join("interface.json")).ok()?;
+    let interface: serde_json::Value = parse_jsonc(&content).ok()?;
+    extract_project_name(&interface)
+}
+
+impl AppConfigState {pub fn loaded_project_name(&self) -> Option<&str> { self.project_name.as_deref() }}

@@ -21,6 +21,8 @@ import {
   isTaskCompatible,
 } from '@/stores/helpers';
 import { maaService } from '@/services/maaService';
+import { beginTaskStart, registerSubmittedTaskNames } from '@/services/taskRuntimeSync';
+import { syncDisplayProfile } from '@/services/displayProfileService';
 import { buildTaskOptionSummary } from '@/services/telemetryService';
 import { collectPasswordPlaintextsFromRunnableTasks } from '@/utils/passwordOptionValues';
 import clsx from 'clsx';
@@ -60,6 +62,7 @@ import { PermissionModal } from './toolbar/PermissionModal';
 import { PreflightDialog } from './PreflightDialog';
 import { preflightIssues, type PreflightIssue } from '@/utils/preflight';
 import { ScheduleButton } from './toolbar/ScheduleButton';
+import { MinimapToolbarButtons } from './MinimapToolbarButtons';
 import {
   startGlobalCallbackListener,
   waitForResResult,
@@ -74,7 +77,6 @@ import {
   type AutoConnectPhase,
 } from '@/services/taskStartService';
 import { reserveDailyWindow } from '@/services/explorationService';
-import { fishingBusy } from '@/services/fishingService';
 import { isTaskSelectedForRun, filterTasksForRun } from '@/utils/taskRunFilter';
 import { isTaskAvailable } from '@/utils/developerTasks';
 import { isTauri } from '@/utils/paths';
@@ -174,7 +176,6 @@ export function Toolbar({
     basePath,
     instanceConnectionStatus,
     instanceResourceLoaded,
-    setInstanceCurrentTaskId,
     setInstanceTaskStatus,
     setInstanceConnectionStatus,
     setInstanceResourceLoaded,
@@ -187,7 +188,6 @@ export function Toolbar({
     registerCtrlIdName,
     registerResIdName,
     registerResBatch,
-    registerTaskIdName,
     registerEntryTaskName,
     // 日志
     addLog,
@@ -217,7 +217,6 @@ export function Toolbar({
       basePath: state.basePath,
       instanceConnectionStatus: state.instanceConnectionStatus,
       instanceResourceLoaded: state.instanceResourceLoaded,
-      setInstanceCurrentTaskId: state.setInstanceCurrentTaskId,
       setInstanceTaskStatus: state.setInstanceTaskStatus,
       setInstanceConnectionStatus: state.setInstanceConnectionStatus,
       setInstanceResourceLoaded: state.setInstanceResourceLoaded,
@@ -228,7 +227,6 @@ export function Toolbar({
       registerCtrlIdName: state.registerCtrlIdName,
       registerResIdName: state.registerResIdName,
       registerResBatch: state.registerResBatch,
-      registerTaskIdName: state.registerTaskIdName,
       registerEntryTaskName: state.registerEntryTaskName,
       addLog: state.addLog,
       setShowAddTaskPanel: state.setShowAddTaskPanel,
@@ -401,7 +399,6 @@ export function Toolbar({
         return 'failed';
       };
 
-      if (fishingBusy()) return failStart(t('taskRuntime.fishingBusy'));
 
       // UID is confirmed inside the game task before consulting period state.
       const candidates = filterTasksForRun(targetTasks, { startFromTaskId, singleTaskId });
@@ -582,7 +579,6 @@ export function Toolbar({
       let runId: string | undefined;
       let submitted = false;
       try {
-        if (fishingBusy()) throw new Error(t('taskRuntime.fishingBusy'));
         releaseExploration = await reserveDailyWindow();
         runId = await maaService.beginManual(targetId);
         updateInstance(targetId, { activeRunId: runId, isRunning: true });
@@ -1127,6 +1123,7 @@ export function Toolbar({
                 unlistenCb?.();
                 unlistenState?.();
                 setInstanceConnectionStatus(targetId, 'Connected');
+                void syncDisplayProfile(targetId);
                 resolve(true);
               };
 
@@ -1282,7 +1279,7 @@ export function Toolbar({
         onPhaseChange?.('idle');
 
         // 构建可运行任务列表（排除无法找到定义的任务）
-        // 这确保了 taskConfigs、taskIds 和 runnableTasks 的索引对齐
+        // 提交失败的任务不会返回 ID，只有整批成功时才能按下标匹配。
         interface RunnableTask {
           taskName: string;
           selectedTask: (typeof compatibleTasks)[0];
@@ -1321,6 +1318,11 @@ export function Toolbar({
 
         log.info(`实例 ${targetInstance.name}: 开始执行任务, 数量: ${runnableTasks.length}`);
 
+        // 每个自动流开始时识别一次画面比例并写入设置；下面的 pipeline override
+        // 会读取更新后的设置，Agent 侧只读取不再反复回写配置。
+        await syncDisplayProfile(targetId);
+
+        const taskNames = new Map<string, string>();
         const taskConfigs: TaskConfig[] = runnableTasks.map(
           ({ selectedTask, taskDef, specialTask }) => {
             const taskDisplayName =
@@ -1329,6 +1331,7 @@ export function Toolbar({
                 ? t(taskDef.label)
                 : resolveI18nText(taskDef.label, translations)) ||
               selectedTask.taskName;
+            taskNames.set(selectedTask.id, taskDisplayName);
             registerEntryTaskName(taskDef.entry, taskDisplayName);
 
             return {
@@ -1366,6 +1369,7 @@ export function Toolbar({
             })
           : undefined;
 
+        beginTaskStart(targetId);
         updateInstance(targetId, { isRunning: true });
         setInstanceTaskStatus(targetId, 'Running');
         setShowAddTaskPanel(false);
@@ -1393,20 +1397,7 @@ export function Toolbar({
         );
         submitted = true;
 
-        startedTaskIds.forEach((maaTaskId, index) => {
-          const runnable = runnableTasks[index];
-          if (!runnable) {
-            return;
-          }
-          const { selectedTask, taskDef, specialTask } = runnable;
-          const taskDisplayName =
-            selectedTask.customName ||
-            (specialTask && taskDef.label
-              ? t(taskDef.label)
-              : resolveI18nText(taskDef.label, translations)) ||
-            selectedTask.taskName;
-          registerTaskIdName(maaTaskId, taskDisplayName);
-        });
+        await registerSubmittedTaskNames(targetId, startedTaskIds, taskNames);
 
         log.info(`实例 ${targetInstance.name}: 任务已提交, task_ids:`, startedTaskIds);
 
@@ -1434,8 +1425,8 @@ export function Toolbar({
             type: 'error',
             message: `${t('taskList.autoConnect.startFailed')}: ${localizedErrMsg}`,
           });
-        }
 
+        }
         const failedAgentConfigs = normalizeAgentConfigs(projectInterface?.agent);
         if (failedAgentConfigs && failedAgentConfigs.length > 0) {
           if (!cancelled) {
@@ -1457,7 +1448,7 @@ export function Toolbar({
 
         if (runId && useAppStore.getState().instances.find(i => i.id === targetId)?.activeRunId === runId) {
           setInstanceTaskStatus(targetId, cancelled ? null : 'Failed');
-          setInstanceCurrentTaskId(targetId, null);
+          useAppStore.getState().setInstanceCurrentTaskId(targetId, null);
           clearScheduleExecution(targetId);
         }
         if (cancelled) {
@@ -1497,7 +1488,6 @@ export function Toolbar({
       setInstanceResourceLoaded,
       updateInstance,
       setInstanceTaskStatus,
-      setInstanceCurrentTaskId,
       clearScheduleExecution,
       setShowAddTaskPanel,
       addLog,
@@ -1855,6 +1845,7 @@ export function Toolbar({
 
   const barContent = desktopHeaderMode ? (
     <div className={clsx('inline-flex items-center gap-1.5 md:gap-2 shrink-0', className)}>
+      <MinimapToolbarButtons desktopHeaderMode />
       {!isMobile ? (
         <div ref={scheduleAnchorRef} className="relative">
           <ScheduleButton
@@ -1966,6 +1957,7 @@ export function Toolbar({
 
       {/* 右侧执行按钮组 */}
       <div className="flex items-center gap-1.5 relative shrink-0">
+        <MinimapToolbarButtons />
         {/* 定时执行按钮和状态气泡 */}
         <ScheduleButton
           enabledCount={enabledPolicies.length}

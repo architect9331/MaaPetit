@@ -2262,6 +2262,36 @@ pub fn screenshot_unsubscribe(
     Ok(())
 }
 
+pub fn capture_frame_size(state: &MaaState, instance_id: &str) -> Result<[u32; 2], String> {
+    // Clone the cheap controller handle and drop the global instances lock before
+    // waiting: blocking on `wait(id)` while holding it would stall the screenshot
+    // service, task control and every other IPC/HTTP request, and could deadlock if
+    // a controller callback needs the same map.
+    let controller = {
+        let instances = state.instances.lock().map_err(|e| e.to_string())?;
+        let instance = instances.get(instance_id).ok_or("Instance not found")?;
+        instance.controller.clone().ok_or("Controller not connected")?
+    };
+
+    let id = controller.post_screencap().map_err(|e| e.to_string())?;
+    if !controller.wait(id).succeeded() {
+        return Err("截图失败，无法识别游戏画面比例".to_string());
+    }
+    let buffer = controller.cached_image().map_err(|e| e.to_string())?;
+    let data = buffer
+        .to_vec()
+        .ok_or("Failed to convert image buffer".to_string())?;
+    if data.len() < 24 || &data[..8] != b"\x89PNG\r\n\x1a\n" {
+        return Err("截图数据不是有效的 PNG".to_string());
+    }
+    let width = u32::from_be_bytes([data[16], data[17], data[18], data[19]]);
+    let height = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
+    if width == 0 || height == 0 {
+        return Err("截图尺寸无效".to_string());
+    }
+    Ok([width, height])
+}
+
 #[cfg(test)]
 mod dual_monitor_window_tests {
     use super::*;

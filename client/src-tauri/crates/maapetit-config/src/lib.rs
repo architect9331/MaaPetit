@@ -14,3 +14,6 @@ pub use credential::{
 mod web;
 pub use config_secrets::{action_arguments, input_secret, notification};
 pub use web::ConfigChange;
+
+pub use app_config::read_interface_project_name;
+pub use credential::clear_os_credentials;

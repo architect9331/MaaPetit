@@ -124,7 +124,7 @@ White furniture such as loungers is mistaken for the white line at night. Keep f
 
 ## Starting the Task
 
-1. At the bottom of the MaaPetit left sidebar, click **Add Task → Fishing, Cooking & Chopping**, then add and check **Auto Tree Chopping**. Keep **Route Layout** at the default "Tilled Soil Road + Green Field Line (Recommended)".
+1. Click `+` on the top bar and select the **Auto Tree Chopping** preset. To use an existing tab instead, choose **Add Task → Fishing, Cooking & Chopping**, then add and check **Auto Tree Chopping**. Keep **Route Layout** at the default "Tilled Soil Road + Green Field Line (Recommended)".
 2. Make sure there is an axe in the inventory and portable food in the quick bar.
 3. In game, stand on the white line at the start tile, turn the camera roughly so the line runs up the screen, and keep the stretch ahead clear of tree crowns.
 4. Click **Start Tasks** (or press `F10`). Do not touch the mouse or keyboard afterwards.
@@ -138,6 +138,7 @@ The task stops when it reaches the end of the line, when the game reports multip
 | Option | Default | Description |
 | --- | --- | --- |
 | **Route Layout** | `Tilled Soil Road + Green Field Line (Recommended)` | The layout described on this page. The other choice, **Colored Tiles (Old)**, will be removed later. |
+| **White-Line Detector** | `Classic Vision (Default)` | Defaults to the classic OpenCV pipeline for tilled soil and white-line detection; can optionally switch to **AI Semantic Segmentation (Experimental)** to evaluate the 4-class model across dusk, shade, night, and corners (auto-falls back to classic vision if unavailable). |
 | **In-game Daylight (Sunrise / Sunset)** | `07:00` / `16:00` | The sunrise and sunset set in the game's Weather Clock → Daylight, in server time. Keep the default if you never changed it; see [Setting the Daylight Hours](#setting-the-daylight-hours). |
 | **Swing Hold Time (s)** | `3.5` | Seconds the attack button is held at each tree, about one swing per 0.95 s, so 3.5 s gives 4 swings. Raise it if pickup starts before the tree falls; lower it if the axe keeps swinging after the tree is down. Accepts 1 to 15. |
 | **Auto-Eat Food at 0 Stamina** | `On` | Presses `Z` to eat quick-bar food when out of stamina, then finishes the remaining swing time; stops safely when no food is left. |

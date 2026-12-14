@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn plain_test_notifications_keep_the_source_in_every_locale() {
     for locale in ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR"] {
-        for kind in ["legacyWebhook", "customWebhook", "qqBot"] {
+        for kind in ["customWebhook", "qqBot"] {
             let mut config = delivery_config(kind);
             let before = chrono::Local::now().format("%m-%d").to_string();
             let (title, body) = test_message(&mut config, Some(locale));
@@ -84,22 +84,64 @@ fn delivery_config(kind: &str) -> NotificationConfig {
 }
 
 #[test]
+fn weixin_rejection_and_missing_ack_have_distinct_feedback() {
+    let config = delivery_config("clawbotLive");
+    for (code, status) in [
+        (DeliveryCode::WeixinRejected, DeliveryStatus::Failed),
+        (DeliveryCode::WeixinUnconfirmed, DeliveryStatus::Unknown),
+    ] {
+        let mut progress = DeliveryProgress::default();
+        progress.prepare(1, 1, DeliveryPhase::Connect);
+        progress.advance(DeliveryPhase::Send);
+        progress.finish(Err((code, "fixture".into())));
+        let result = progress.snapshot(&config, false);
+        assert_eq!(result.status, status);
+        assert!(result.legacy.error.unwrap().contains("fixture"));
+    }
+}
+
+#[test]
+fn legacy_test_cannot_supply_arbitrary_weixin_content() {
+    let result = run_async(test_external_notification(
+        delivery_config("clawbotLive"), "title".into(), "custom content".into(),
+    ));
+    assert_eq!(result.unwrap_err(), "请使用微信渠道的发送测试按钮。");
+}
+
+#[test]
+fn clawbot_offline_cases_never_claim_delivery() {
+    let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../../../../../tests/fixtures/clawbot/delivery.json"
+    )).unwrap();
+    for case in cases {
+        let mut config = delivery_config("clawbotOffline");
+        config.id = case["id"].as_str().unwrap().to_owned();
+        let result = run_async(test_external_notification_v2(config, None));
+        let json = serde_json::to_value(result).unwrap();
+        assert_eq!(json["status"], case["expected"]);
+        assert_eq!(json["success"], false);
+        assert_eq!(json["acceptedSegments"], 0);
+    }
+    let invalid = offline_clawbot_test(&delivery_config("clawbotOffline"));
+    assert_eq!(invalid.status, DeliveryStatus::Failed);
+}
+
+#[test]
 fn delivery_snapshot_keeps_legacy_shape_and_prioritizes_in_flight() {
     let config = delivery_config("qqBot");
     let mut progress = DeliveryProgress {
         total: Some(2),
         ..Default::default()
     };
-    progress.prepare(1, DeliveryPhase::Response);
+    progress.prepare(1, 2, DeliveryPhase::Response);
     progress.accept();
-    progress.prepare(2, DeliveryPhase::Token);
+    progress.prepare(2, 2, DeliveryPhase::Token);
     assert_eq!(
         progress.snapshot(&config, true).status,
         DeliveryStatus::Partial
     );
 
-    progress.phase = DeliveryPhase::Send;
-    progress.segment.state = SegmentState::InFlight;
+    progress.advance(DeliveryPhase::Send);
     let result = progress.snapshot(&config, true);
     assert_eq!(result.status, DeliveryStatus::Unknown);
     assert_eq!(result.accepted_segments, 1);
@@ -137,6 +179,7 @@ fn expired_deadline_never_polls_a_request() {
             vec![delivery_config("qqBot")],
             "test".into(),
             "test".into(),
+            false,
             Deadline::now(),
         )
         .await;
@@ -147,10 +190,10 @@ fn expired_deadline_never_polls_a_request() {
 #[test]
 fn validates_channel_config_before_sending() {
     run_async(async {
-        let mut webhook = delivery_config("legacyWebhook");
+        let mut webhook = delivery_config("customWebhook");
         webhook.url = Some("http://".into());
         let results = send_external_notifications_v2(
-            vec![delivery_config("qqBot"), webhook],
+            vec![delivery_config("qqBot"), webhook, delivery_config("legacyWebhook")],
             "test".into(),
             "test".into(),
         )
@@ -167,6 +210,7 @@ fn validates_channel_config_before_sending() {
             results[1].safe_error_code,
             Some(DeliveryCode::InvalidUrl)
         ));
+        assert!(matches!(results[2].safe_error_code, Some(DeliveryCode::InvalidConfig)));
     });
 }
 
@@ -312,7 +356,7 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
         let content = long_message.as_str();
         let progress = Progress::default();
         run_async(async {
-            let failure = send_qq_bot(
+            let result = send_qq_bot(
                 &config,
                 "test",
                 content,
@@ -320,9 +364,8 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
                 &progress,
                 service,
             )
-            .await
-            .err();
-            progress.lock().unwrap().failure = failure;
+            .await;
+            progress.lock().unwrap().finish(result);
         });
         let (listener, case) = server.join().unwrap();
         assert!(
@@ -386,7 +429,7 @@ fn token_deadline_leaves_message_unattempted() {
             token_url: &format!("{url}/token"),
             api_url: &url,
         };
-        let failure = send_qq_bot(
+        let result = send_qq_bot(
             &config,
             "test",
             "test",
@@ -394,9 +437,8 @@ fn token_deadline_leaves_message_unattempted() {
             &progress,
             service,
         )
-        .await
-        .err();
-        progress.lock().unwrap().failure = failure;
+        .await;
+        progress.lock().unwrap().finish(result);
     });
     server.join().unwrap();
     let result = progress.lock().unwrap().snapshot(&config, false);
@@ -414,17 +456,13 @@ fn batch_deadline_keeps_completed_webhook_and_drops_in_flight_request() {
     let slow = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let fast = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let configs = [&slow, &fast].map(|socket| NotificationConfig {
-        url: Some(format!(
-            "http://{}/?title={{title}}&content={{content}}",
-            socket.local_addr().unwrap()
-        )),
-        ..delivery_config("legacyWebhook")
+        url: Some(format!("http://{}/notify", socket.local_addr().unwrap())),
+        body: Some(r#"{"content":"{content}"}"#.into()),
+        ..delivery_config("customWebhook")
     });
     let slow_server = std::thread::spawn(move || {
         let mut socket = accept_with_timeout(slow).expect("slow webhook request");
-        assert!(
-            read_full_http_request(&mut socket).starts_with(b"GET /?title=test&content=a%20b ")
-        );
+        assert!(read_full_http_request(&mut socket).starts_with(b"POST /notify "));
         socket.set_nonblocking(false).unwrap();
         socket
             .set_read_timeout(Some(Duration::from_secs(3)))
@@ -447,6 +485,7 @@ fn batch_deadline_keeps_completed_webhook_and_drops_in_flight_request() {
             configs.into(),
             "test".into(),
             "a b".into(),
+            false,
             Deadline::now() + Duration::from_secs(1),
         )
         .await
@@ -648,64 +687,6 @@ fn read_full_http_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
 }
 
 #[test]
-fn legacy_get_attempts_full_encoded_url_at_and_above_warning_thresholds() {
-    use std::io::Write;
-
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let server = std::thread::spawn(move || {
-        let mut request_lines = Vec::new();
-        for _ in 0..5 {
-            let mut stream = accept_with_timeout(listener.try_clone().unwrap())
-                .expect("missing GET request");
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let request = String::from_utf8(read_full_http_request(&mut stream)).unwrap();
-            request_lines.push(request.lines().next().unwrap().to_owned());
-            stream
-                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
-                .unwrap();
-        }
-        request_lines
-    });
-    let config: NotificationConfig = serde_json::from_value(serde_json::json!({
-        "id": "mock",
-        "type": "legacyWebhook",
-        "url": format!("http://{address}/通知?t={{title}}&c={{content}}&fixed=yes"),
-    }))
-    .unwrap();
-    let encoded_prefix = "/%E9%80%9A%E7%9F%A5?t=%E9%B1%BC%21&c=%7Btitle%7D%F0%9F%A6%80";
-    let suffix = "&fixed=yes";
-    let fixed_bytes = format!("http://{address}{encoded_prefix}{suffix}").len();
-    let expected: Vec<_> = [2_000, 2_001, 4_096, 4_097, 8_192]
-        .into_iter()
-        .map(|size| {
-            let padding = "a".repeat(size - fixed_bytes);
-            let content = format!("{{title}}🦀{padding}");
-            run_async(async {
-                let progress = Progress::default();
-                send_webhook(
-                    &config,
-                    "鱼!",
-                    &content,
-                    Deadline::now() + Duration::from_secs(15),
-                    &progress,
-                )
-                .await
-                .unwrap();
-                assert_eq!(
-                    progress.lock().unwrap().snapshot(&config, false).status,
-                    DeliveryStatus::Accepted
-                );
-            });
-            format!("GET {encoded_prefix}{padding}{suffix} HTTP/1.1")
-        })
-        .collect();
-    assert_eq!(server.join().unwrap(), expected);
-}
-
-#[test]
 fn custom_post_keeps_headers_and_expands_json_strings_once() {
     use std::io::Write;
 
@@ -838,7 +819,7 @@ fn network_error_messages_are_actionable_and_do_not_claim_tls() {
     );
 
     let build = test_diagnostic(
-        NotificationOperation::LegacyWebhook,
+        NotificationOperation::CustomWebhook,
         RequestStage::ClientBuild,
         false,
         false,

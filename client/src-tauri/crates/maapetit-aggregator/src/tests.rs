@@ -1129,3 +1129,38 @@ fn local_icon_cache_single_flight_disk_hit_and_traversal_rejection() {
         let _ = std::fs::remove_dir_all(dir);
     });
 }
+
+#[test]
+fn shop_item_catalog_requires_keyword_and_stays_memory_only() {
+    let empty = request(AggregatorEndpoint::ShopItemCatalog);
+    assert!(normalize(&empty).is_err());
+
+    let mut req = request(AggregatorEndpoint::ShopItemCatalog);
+    req.search = Some("  贝雷帽  ".into());
+    req.limit = Some(99);
+    let normalized = normalize(&req).expect("catalog search should normalize");
+    assert_eq!(normalized.endpoint.path(), "/api/shop/item-catalog/search");
+    assert_eq!(normalized.query.get("q").map(String::as_str), Some("贝雷帽"));
+    assert_eq!(normalized.query.get("limit").map(String::as_str), Some("20"));
+    assert!(!normalized.query.contains_key("page"));
+    assert_eq!(normalized.ttl, 300_000);
+
+    let entry = CacheEntry {
+        response: AggregatorFetchResponse {
+            endpoint: AggregatorEndpoint::ShopItemCatalog,
+            cache_key: normalized.key,
+            source: "network_fresh".into(),
+            stale: false,
+            degraded_reason: None,
+            fetched_at: 1,
+            expires_at: 300_001,
+            cooldown_until: 8_001,
+            etag: None,
+            upstream_status: Some(200),
+            window_key: String::new(),
+            data: json!({"items": [{"id": "1", "itemName": "棕色贝雷帽"}]}),
+        },
+        disk: false,
+    };
+    assert!(!persistable(&entry));
+}

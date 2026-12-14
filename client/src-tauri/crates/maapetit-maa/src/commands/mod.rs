@@ -14,3 +14,5 @@ pub(crate) mod window_hold;
 
 #[cfg(windows)]
 mod task_power;
+
+pub mod shop_ocr;

@@ -16,7 +16,7 @@ import numpy as np
 
 from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
 from maapetit.agent.action import coastal_fishing as cf_mod
-from maapetit.agent.action import fishing as f_mod
+from maapetit.agent.action import inland_lake_fishing as il_mod
 from maapetit.agent.bazaar_fishing_vision import BazaarOtherCastHit
 from maapetit.agent.coastal_ai import FishDetection
 from maapetit.agent import coastal_vision as cv_mod
@@ -35,10 +35,10 @@ from maapetit.agent.fishing_vision import (
 )
 from maapetit.agent import food_vision as food_mod
 from maapetit.agent.game_keys import GameKeys
-from maapetit.agent.food_vision import FoodStatus, VK_Z, perform_safe_eat
+from maapetit.agent.food_vision import FoodStatus, perform_safe_eat
 from maapetit.agent.game_keys import Binding, GameKeys
 from maapetit.agent.game_view import DisplayProfile
-from maapetit.agent.navigation.beacon_nav import MAP_CLOSE_PT, VK_M
+from maapetit.agent.navigation.beacon_nav import MAP_CLOSE_PT, MAP_HEADER_ROI, MAP_TABS_ROI, VK_M, _is_map_open
 from maapetit.agent.navigation.controller import Win32ForegroundInput, swipe_controller
 from maapetit.agent.task_control import TaskStopped
 
@@ -658,6 +658,15 @@ class TestCoastalFishingSafety(unittest.TestCase):
 
         self.assertEqual(release_calls, 2)
 
+    def test_english_map_ocr_respects_header_and_tab_regions(self) -> None:
+        frame = _make_map_overlay_frame()
+        for region, label in ((MAP_HEADER_ROI, "Display Area Load"), (MAP_TABS_ROI, "Facilities")):
+            with self.subTest(label=label):
+                runtime = SimpleNamespace(
+                    find_text=lambda patterns, *, roi, frame: label if roi == region and label in patterns else None,
+                )
+                self.assertTrue(_is_map_open(runtime, frame))
+
     def test_dismiss_stuck_map_overlay_prefers_vk_m_and_rechecks_ocr_before_click(self) -> None:
         map_frame = _make_map_overlay_frame()
         closed_frame = np.full((720, 1280, 3), (80, 120, 160), dtype=np.uint8)
@@ -805,7 +814,7 @@ class TestInputEatAndCompetitionHardening(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(eaten, 0)
         self.assertEqual(latest, "hud_clear")
-        self.assertEqual(keys, [VK_Z])
+        self.assertEqual(keys, ["food"])
 
     def test_fallback_eat_wires_stamina_toast_callback_across_actions(self) -> None:
         rt = _make_stub_runtime(find_text_fn=lambda *a, **kw: SimpleNamespace(text="没有力气"))
@@ -826,7 +835,7 @@ class TestInputEatAndCompetitionHardening(unittest.TestCase):
 
         with patch.object(food_mod, "perform_safe_eat", side_effect=_fake_eat):
             for mod, mode_cfg in (
-                (f_mod, f_mod._SPOT_MODE_CONFIG),
+                (il_mod, il_mod._INLAND_MODE_CONFIG),
                 (bf_mod, bf_mod._BAZAAR_MODE_CONFIG),
                 (cf_mod, cf_mod._COASTAL_MODE_CONFIG),
             ):
@@ -901,7 +910,7 @@ class TestFishingStaminaRetry(unittest.TestCase):
                     nonlocal tired, dialogue_open
                     meals.append(True)
                     tired = False
-                    self.assertEqual(pre_eat_settle_s, 0.12)
+                    self.assertEqual(pre_eat_settle_s, 0.35)
                     dialogue_open = True
                     self.assertFalse(pre_eat_ready_fn(frame))
                     dialogue_open = False
@@ -1247,7 +1256,7 @@ class TestManualStopSummary(unittest.TestCase):
             ),
             "CoastalVision": lambda: SimpleNamespace(reticle_ready=True),
             "DialogueDetector": lambda **_kw: SimpleNamespace(detect=lambda _frame: None),
-            "FoodVision": lambda: SimpleNamespace(ready=False),
+            "FoodVision": lambda **_kw: SimpleNamespace(ready=False),
             "CoastalSampleCollector": lambda **_kw: SimpleNamespace(
                 submit=lambda *_a, **_k: None, maybe_capture_lighting_shift=lambda _frame: None,
             ),
@@ -1275,29 +1284,6 @@ class TestManualStopSummary(unittest.TestCase):
             runtime.log("渔获汇总", after_stop=True)
         self.assertEqual(out.getvalue(), "渔获汇总\n")
         run_task.assert_not_called()
-
-    def test_spot_stop_logs_catch_summary(self) -> None:
-        bites = iter([fv_mod.BiteHit(1.0, 0.95, 0.95, (0, 0, 40, 40))] * 2)
-
-        def detect_bite(_frame):
-            hit = next(bites, None)
-            self.runtime.stopped = hit is None
-            return hit
-
-        with patch.object(
-            fv_mod, "recognize_catch_info", lambda *_a, **_kw: fv_mod.CatchOcrResult("沙丁鱼")
-        ):
-            self._run_until_stopped(
-                f_mod, f_mod.FishingAction(), {"auto_aim": False},
-                FishingVision=lambda **_kw: SimpleNamespace(
-                    bite_ready=True, tool_tab_ready=True, rod_action_ready=False, detect_bite=detect_bite,
-                    is_tool_visible=lambda *_a, **_k: False, is_fishing_rod_active=lambda _frame: True,
-                ),
-                run_reel_loop=lambda *_a, **_kw: fv_mod.ReelResult("caught", 0, False),
-            )
-        self.assertEqual(
-            self.summaries, ["定点自动钓鱼已停止：共抛竿 3 次，完成收竿 2 次；渔获统计：沙丁鱼 ×2。"]
-        )
 
     def test_coastal_stop_logs_catch_summary(self) -> None:
         fish = FishShadow(640.0, 300.0, 500, 40.0, (620, 285, 40, 30), 150.0)

@@ -63,7 +63,7 @@ winsafe = "0.0.28"
 zip = "7.2.0"
 
 [workspace.package]
-version = "2.7.1-maapetit.25"
+version = "2.7.1-maapetit.27"
 
 [package]
 name = "mxu"
@@ -118,6 +118,7 @@ tauri-plugin-log = "2"
 tauri-plugin-process = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-autostart = "2"
+tokio = { workspace = true, features = ["time"] }
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true

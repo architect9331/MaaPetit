@@ -10,6 +10,7 @@ use serde_json::Value;
 
 /// No paths, arguments, arbitrary user labels, or raw native errors in outbound reports.
 pub(super) struct Summary {
+    weixin: Option<String>,
     start: i64,
     end: i64,
     trigger: Trigger,
@@ -30,6 +31,7 @@ impl From<&Record> for Summary {
             })
             .collect();
         Self {
+            weixin: record.run.weixin.clone(),
             start: record.run.started_at,
             end: record.finished_at,
             trigger: record.run.trigger,
@@ -47,11 +49,12 @@ impl From<&Record> for Summary {
 
 impl Summary {
     /// A progress timer belongs to one running coastal task.
-    pub(super) fn progress(start: i64, trigger: Trigger) -> Self {
+    pub(super) fn progress(start: i64, run: &crate::history::Run) -> Self {
         Self {
             start,
             end: chrono::Utc::now().timestamp_millis(),
-            trigger,
+            trigger: run.trigger,
+            weixin: run.weixin.clone(),
             result: None,
             passed: 0,
             expected: 0,
@@ -74,7 +77,7 @@ impl Summary {
         let settings = &snapshot.value["settings"];
         let notification = &settings["externalNotification"];
         let delivery = &notification["delivery"];
-        if !self.enabled(delivery) || items(&notification["configs"]).is_empty() {
+        if !self.enabled(delivery) || (self.weixin.is_none() && items(&notification["configs"]).is_empty()) {
             return;
         }
         let zh = matches!(
@@ -131,11 +134,13 @@ impl Summary {
             .iter()
             .filter_map(|item| {
                 let mut target = channel(item, project)?;
+                if target.kind == "clawbotLive" { return None; }
                 if target.kind == "qqBot" && target.format.as_deref() == Some("markdown") {
                     target.qq_markdown = Some(format!("**{title}**\n\n{body}"));
                 }
                 Some(target)
             })
+            .chain(self.weixin.and_then(|id| serde_json::from_value(serde_json::json!({"type":"clawbotLive", "id":id})).ok()))
             .collect();
         for receipt in
             maapetit_notification::send_external_notifications(channels, title, body).await

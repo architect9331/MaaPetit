@@ -6,6 +6,7 @@
 //! - Tauri 桌面壳通过 `EventSink` 将 `CoreEvent` 同步桥接到 `AppHandle::emit`；
 //! - Headless 守护进程直接使用 `EventBus::new(capacity)` 即可。
 
+use crate::MaaCallbackEvent;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -21,7 +22,7 @@ use crate::commands::maa_agent::AgentEventPayload;
 pub enum WsEvent {
     /// Maa 框架回调（对应 Tauri `maa-callback` 事件）。
     #[serde(rename = "maa-callback")]
-    MaaCallback { message: String, details: String },
+    MaaCallback(MaaCallbackEvent),
 
     /// Agent 子进程输出（对应 Tauri `maa-agent-output` 事件）。
     #[serde(rename = "maa-agent-output")]
@@ -61,7 +62,7 @@ pub enum WsEvent {
 #[derive(Clone, Debug)]
 pub enum CoreEvent {
     /// MaaFramework 原始回调事件。
-    MaaCallback { message: String, details: String },
+    MaaCallback(MaaCallbackEvent),
     /// Agent 子进程 stdout/stderr 批处理输出。
     AgentOutput {
         instance_id: String,
@@ -93,10 +94,7 @@ impl CoreEvent {
     /// 转换为对外 WebSocket 推送事件；无需推送到 WebSocket 的事件返回 `None`。
     pub fn to_ws_event(&self) -> Option<WsEvent> {
         match self {
-            Self::MaaCallback { message, details } => Some(WsEvent::MaaCallback {
-                message: message.clone(),
-                details: details.clone(),
-            }),
+            Self::MaaCallback(event) => Some(WsEvent::MaaCallback(event.clone())),
             Self::AgentOutput {
                 instance_id,
                 stream,
@@ -180,7 +178,7 @@ mod tests {
     impl EventSink for RecordingSink {
         fn emit(&self, event: &CoreEvent) -> bool {
             let tag = match event {
-                CoreEvent::MaaCallback { message, .. } => format!("cb:{message}"),
+                CoreEvent::MaaCallback(event) => format!("cb:{}", event.message),
                 CoreEvent::AgentOutput { instance_id, .. } => format!("agent:{instance_id}"),
                 CoreEvent::AgentEvent(payload) => {
                     format!("agent-event:{}:{}", payload.instance_id, payload.event_id)
@@ -241,10 +239,11 @@ mod tests {
             serde_json::json!({ "type": "config-changed","payload":{"revision":2,"change":"client:1"} })
         );
 
-        let cb = serde_json::to_value(WsEvent::MaaCallback {
+        let cb = serde_json::to_value(WsEvent::MaaCallback(MaaCallbackEvent {
+            instance_id: None,
             message: "Tasker.Task.Succeeded".to_string(),
             details: "{}".to_string(),
-        })
+        }))
         .unwrap();
         assert_eq!(
             cb,
@@ -253,6 +252,24 @@ mod tests {
                 "payload": { "message": "Tasker.Task.Succeeded", "details": "{}" }
             })
         );
+    }
+
+    #[test]
+    fn task_callback_keeps_source_and_raw_details_on_both_transports() {
+        let bus = EventBus::new(1);
+        let mut rx = bus.subscribe();
+        let details = r#"{"task_id":101}"#;
+        crate::commands::utils::emit_instance_callback(&bus, "tab-b", "Tasker.Task.Failed", details);
+        let event = rx.try_recv().unwrap();
+        let CoreEvent::MaaCallback(payload) = &event else {
+            panic!("expected task callback");
+        };
+        let expected = serde_json::json!({
+            "instance_id": "tab-b", "message": "Tasker.Task.Failed", "details": details
+        });
+        assert_eq!(serde_json::to_value(payload).unwrap(), expected);
+        let ws = serde_json::to_value(event.to_ws_event().unwrap()).unwrap();
+        assert_eq!(ws["payload"], expected);
     }
 
     #[test]

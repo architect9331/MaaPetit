@@ -17,6 +17,7 @@ import { isTauri } from '@/utils/paths';
 import { loggers } from '@/utils/logger';
 import { startGlobalCallbackListener, waitForCtrlResult, waitForResResult } from '@/components/connection/callbackCache';
 import { maaService } from './maaService';
+import { syncDisplayProfile } from './displayProfileService';
 import { stopInstanceTasks } from './taskStopService';
 
 type Status = 'off' | 'starting' | 'running' | 'waiting' | 'paused' | 'stopping' | 'error';
@@ -110,9 +111,11 @@ async function reconcile() {
     ? state.selectedController[state.activeInstanceId]
     : undefined;
   // 切换控制器/GameScope 实例/Portal 时必须重连，不能只比较辅助开关。
+  // 防睡眠只作用于任务队列，不能因切换该选项重启常驻辅助。
+  const { TaskKeepAwake: _keepAwake, ...assistOptions } = state.globalOptionValues;
   const signature = JSON.stringify([
     state.explorationSettings,
-    state.globalOptionValues,
+    assistOptions,
     preferredName || activeInstance?.controllerName || '',
     activeInstance?.savedDevice ?? null,
   ]);
@@ -182,6 +185,7 @@ async function reconcile() {
   const ctrlId = await maaService.connectController(instanceId, connection.config);
   state.registerCtrlIdName(instanceId, ctrlId, connection.deviceName, connection.targetType);
   if (await waitForCtrlResult(ctrlId) !== 'succeeded') throw new Error(i18n.t('residentAssist.error.connectFailed'));
+  await syncDisplayProfile(instanceId);
   check();
   const paths = computeResourcePaths(resource, controller, state.basePath);
   const nextResourceKey = JSON.stringify(paths);

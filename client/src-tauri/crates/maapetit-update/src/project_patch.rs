@@ -33,6 +33,7 @@ fn relative_path(name: &str) -> Result<PathBuf, String> {
         "cache",
         "logs",
         "debug",
+        "debug_exports",
         ".git",
         ".build",
         "artifacts",
