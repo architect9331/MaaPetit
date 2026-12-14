@@ -197,18 +197,31 @@ def exercise(base: Path) -> None:
             request(prefix + "/tasks/renew", {"run_id": orphan}, 204, session=other)
             request("/api/sessions/revoke", {"id": target["id"]}, 204)
             request("/api/config", expected=401, session=other)
-            wait_for("Finished smoke: sendWhenStopped")
-            assert json.loads(request("/api/runs"))[0]["id"] == orphan
+            wait_for("Finished smoke: sendWhenError")
+            expired = json.loads(request("/api/runs"))[0]
+            assert expired["id"] == orphan and expired["outcome"] == "rejected"
             aborted = json.loads(request(prefix + "/tasks/begin", {}))
             request(prefix + "/tasks/begin", {}, 409)
             assert json.loads(request(prefix + "/tasks/stop", {"run_id": aborted})) == "requested"
-            wait_for("Finished smoke: sendWhenStopped", 2)
+            wait_for("Finished smoke: sendWhenStopped", 1)
             run = json.loads(request(prefix + "/tasks/begin", {}))
             assert json.loads(request(prefix + "/tasks/stop", {"run_id": aborted})) == "noLongerActive"
             request(prefix + "/tasks/start", {"tasks": [task], "cwd": ".", "run_id": aborted}, 409)
             state = json.loads(request("/api/maa/state"))["instances"]["smoke"]
             assert state["active_run"]["id"] == run and state["phase"] == "preparing"
-            request(prefix + "/tasks/start", {"tasks": [task], "cwd": ".", "run_id": run})
+            revision = json.loads(request("/api/config"))["revision"]
+            prepare = {"kind": "saved", "run": run, "revision": revision, "selected": ["task"]}
+            request(prefix + "/prepare", {**prepare, "revision": revision + 1}, 422)
+            request(prefix + "/prepare", {**prepare, "run": aborted}, 422)
+            request(prefix + "/prepare", prepare)
+            saved = {
+                "tasks": [{**task, "selected_task_id": "task", "pipeline_override": "[]"}],
+                "cwd": ".",
+                "run_id": run,
+                "saved_revision": revision,
+            }
+            request(prefix + "/tasks/start", {**saved, "saved_revision": revision + 1}, 403)
+            request(prefix + "/tasks/start", saved)
             state = json.loads(request("/api/maa/state"))["instances"]["smoke"]
             assert state["active_run"]["trigger"] == "manual" and state["is_running"]
             for owner in ({}, {"run_id": aborted}, {"run_id": run}):
@@ -216,7 +229,7 @@ def exercise(base: Path) -> None:
             request(prefix + "/resource", expected=409, method="DELETE")
             assert state["active_run"]["id"] == run
             assert json.loads(request(prefix + "/tasks/stop", {"run_id": run})) == "requested"
-            wait_for("Finished smoke: sendWhenStopped", 3)
+            wait_for("Finished smoke: sendWhenStopped", 2)
             history = json.loads(request("/api/runs"))
             assert history[0]["trigger"] == "manual" and history[0]["outcome"] == "stopped"
             assert history[0]["id"] == state["active_run"]["id"]
@@ -230,7 +243,7 @@ def exercise(base: Path) -> None:
             }
             stop_task = {**task, "pipeline_override": json.dumps({"Probe": action})}
             request(prefix + "/tasks/start", {"tasks": [stop_task], "cwd": ".", "run_id": self_stop})
-            wait_for("Finished smoke: sendWhenStopped", 4)
+            wait_for("Finished smoke: sendWhenStopped", 3)
             stopped = json.loads(request("/api/runs"))[0]
             assert stopped["id"] == self_stop and stopped["outcome"] == "stopped"
             successor = json.loads(request(prefix + "/tasks/begin", {}))
