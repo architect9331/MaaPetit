@@ -90,6 +90,27 @@ def test_click_picker_round_trip_and_stale_map(tmp_path):
         selection.load(tmp_path)
 
 
+@pytest.mark.parametrize("brightness", [1., .65])
+def test_picker_excludes_long_cliff_edges_but_keeps_their_registration_features(brightness):
+    frame = scene()
+    frame[285:355, 125:470] = (44, 174, 105)
+    frame[355:396, 125:470] = (26, 48, 31)
+    frame = (frame * brightness).astype(np.uint8)
+    assert any(p.x < 440 for p in candidates(frame))
+    atlas = Atlas(frame)
+    assert not any(155 < p.x < 440 for p in atlas.points)
+    for x in (622, 658):
+        for y in (156, 188, 221, 254, 289):
+            assert any(p.distance(Point(x, y)) < 8 for p in atlas.points)
+
+
+def test_crown_near_right_crop_does_not_treat_unknown_pixels_as_a_dark_wall():
+    frame = scene()
+    frame[289:339, 1142:1179] = frame[125:175, 604:641]
+    assert any(p.distance(Point(1160, 320)) < 8 for p in candidates(frame))
+    assert any(p.distance(Point(1160, 320)) < 8 for p in Atlas(frame).points)
+
+
 def test_matching_checksum_cannot_authorize_a_truncated_or_wrong_size_map(tmp_path):
     from maapetit.agent.orchard_map import version
     base = cv2.imencode(".png", scene())[1].tobytes()

@@ -84,8 +84,41 @@ class Atlas:
     def __init__(self, first: Frame):
         self.image = np.zeros((*ATLAS_SIZE, 3), np.uint8)
         self.frames: list[tuple[Frame, Frame]] = []
-        self.points: list[Point] = []
+        self._landmarks: list[Point] = []
         self.add(first)
+
+    @property
+    def points(self) -> list[Point]:
+        """用户只能看到拼接后仍像树的点。配准保留全部地标，避免密林边缘丢定位。"""
+        return [p for p in self._landmarks if self._has_crown(p)]
+
+    def _has_crown(self, point: Point) -> bool:
+        x, y = round(point.x + OX), round(point.y + OY)
+        if not (22 <= x < self.image.shape[1] - 22 and 20 <= y < self.image.shape[0] - 18):
+            return False
+
+        def sample(dx: int, dy: int) -> tuple[float, float, float]:
+            # 未覆盖的黑色像素没有观测值，不能当作树旁的暗边。
+            region = self.image[y+dy-4:y+dy+4, x+dx-5:x+dx+6]
+            b, g, r, _ = cv2.mean(region, mask=region[:, :, 1])
+            return float(b), float(g), float(r)
+
+        # 树冠下方约 15px 处应有局部暗面。按相对亮度判断，容许夜间偏红的阴影。
+        b, top, r = sample(0, -1)
+        blue, base, red = sample(0, 14)
+        contrast = top - base
+        if not base or contrast < max(18, .45 * top) or top < max(r, b) + 5 or max(red, blue) > 1.4 * base:
+            return False
+        if r < .55 * top and sample(0, -15)[1] > .85 * top:
+            return False
+        # 断崖和屋檐的暗边常向左右连续延伸，跨过一个冠幅后仍有近似落差。
+        for dx in (-16, 16):
+            side = sample(dx, 14)[1]
+            if not side:
+                continue
+            if side < .7 * base or (sample(dx, -1)[1] - side > .85 * contrast and side < 1.2 * base):
+                return False
+        return True
 
     def _fill_nameplate(self, frame: Frame, clean: Frame) -> bool:
         """同一地图视野中角色移动后，用新观测补齐此前被名牌遮挡的地面。"""
@@ -102,8 +135,8 @@ class Atlas:
         if np.count_nonzero(fill) > 120:
             canvas[fill] = clean[fill]
             for p in candidates(frame):
-                if fill[int(p.y), int(p.x)] and all(p.distance(other) >= 15 for other in self.points):
-                    self.points.append(p)
+                if fill[int(p.y), int(p.x)] and all(p.distance(other) >= 15 for other in self._landmarks):
+                    self._landmarks.append(p)
         return True
 
     def add(self, frame: Frame) -> bool:
@@ -138,8 +171,8 @@ class Atlas:
                 point = project(mat, p)
             except OrchardError:
                 continue
-            if all(point.distance(other) >= 15 for other in self.points):
-                self.points.append(point)
+            if all(point.distance(other) >= 15 for other in self._landmarks):
+                self._landmarks.append(point)
         return True
 
 
