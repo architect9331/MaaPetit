@@ -11,7 +11,7 @@
   - [日常领奖与自动寻路](zh-cn/manual/features/daily.md)
   - [自动钓鱼](zh-cn/manual/features/fishing.md)
   - [自动做菜](zh-cn/manual/features/cooking.md)
-  - [常驻辅助（11 项）](zh-cn/manual/features/resident-assist.md)
+  - [常驻辅助](zh-cn/manual/features/resident-assist.md)
   - [内置规划工作台](zh-cn/manual/features/workbenches.md)
 - [设置、主题与更新](zh-cn/manual/settings.md)
 - [AI 助手与 MCP 接入](zh-cn/manual/ai-assistant.md)

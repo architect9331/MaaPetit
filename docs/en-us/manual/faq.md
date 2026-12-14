@@ -1,73 +1,68 @@
 # FAQ & Troubleshooting
 
-Solutions for the most common startup, window capture, simulated input, HDR, fishing, and update issues on Windows.
+## "Framework load failed" or outdated runtime
 
-## "Framework load failed" or Missing/Outdated Runtime Warning
+- Install the latest [Visual C++ Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe) and **reboot**.
+- Extract the full zip to a normal folder (not inside the zip or `C:\Program Files`) and whitelist it in your antivirus.
 
-- **Install or update the Visual C++ Runtime**: MaaFramework requires a current Microsoft Visual C++ v14 x64 runtime. MaaPetit detects missing or outdated runtimes automatically and opens a guided installer prompt. If loading still fails, install the official [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe) manually and restart Windows.
-- **Verify you extracted the full package**: Errors mentioning missing runtime files, files in use, or `changes.json` usually mean an incremental `.patch.zip` was extracted standalone, or an antivirus tool quarantined part of the folder. Download the full `MaaPetit-v*-win-x86_64.zip` package, extract all files into a dedicated non-system folder (such as `D:\Apps\MaaPetit\`, never a bare drive root or `Program Files`), and add that folder to your antivirus exclusions.
-- **Immediate crash when starting tasks**: Open **Settings -> Debug** and test **Communication Compat Mode** if a local security hook interferes with default IPC.
+## Stuck on "Starting..." when clicking Start
 
-## Tasks Stay on "Starting" Forever After Clicking Start
+- Verify the bundled Python from the install folder:
 
-- **Check the bundled Python runtime yourself**: In the install folder run `.\python\python.exe -c "import sys;print(sys.version)"`. It should print a `3.12.x` version string. If a console window appears with no output, or Windows reports a missing DLL, the package was not extracted completely or your antivirus quarantined files such as `python312.dll`.
-- **Re-extract the full package**: Rename or delete the current install folder, extract the complete release archive again (never overlay an incremental `.patch.zip`), and add the folder to your antivirus exclusions first.
-- **Still stuck?** Export logs via **Settings -> Debug -> Export Logs** and report the issue. Recent builds probe the bundled runtime before starting the agent, and connection failures now record the child exit code and recent output in the log.
+```powershell
+.\python\python.exe -c "import sys;print(sys.version)"
+```
 
-## "No windows found" or Black Screen Capture
+- If it prints nothing or misses a DLL, re-extract the full archive and whitelist the folder.
 
-- **Keep the game unminimized**: Make sure the *Petit Planet* client itself (not just the launcher) is open on your current virtual desktop and **not minimized** to the taskbar. Windows stops rendering minimized windows, resulting in black or frozen frames.
-- **Match Administrator privileges**: If *Petit Planet* runs as Administrator, close and restart `MaaPetit.exe` as Administrator.
-- **Multi-monitor or hybrid-GPU laptops**: Move the game window onto your primary monitor in Windowed or Borderless mode, then click **Disconnect** and **Connect** in **Connection Settings**.
+## Immediate crash on clicking Start
 
-## Recognition Works, but Keys and Clicks Do Nothing In-Game
+Ensure the folder is not in a protected path or blocked by antivirus; if crashes persist, temporarily enable **Settings → Debug → IPC Compatibility Mode**.
 
-- **Run MaaPetit as Administrator**: Windows User Interface Privilege Isolation (UIPI) allows a non-elevated app to capture screenshots of an elevated game window while silently dropping all simulated mouse clicks and keystrokes. Right-click `MaaPetit.exe` and select **Run as administrator**.
-- **Sync custom in-game keybinds**: If you changed any shortcuts inside *Petit Planet*, match them under **Settings -> Task Settings -> Game Keybinds & Dialogue Assist** (`Phone Key`, `Map Key`, `Backpack Key`, `Interact Key`, and `Auto-Dialogue Advance Key`).
+## "Window not found" or black capture
 
-## HDR Looks Washed Out, Over-Bright, or Misses Golden-Rim Shadows
+- Make sure the game is **not minimized**; run `MaaPetit.exe` as Administrator if the game runs elevated.
+- On multi-GPU/multi-monitor setups, move the game to the primary display or toggle windowed/fullscreen once.
 
-- **Check HDR Capture Compatibility**: Open **Settings -> General -> HDR Capture Compatibility (Windows)** and verify it is set to `Auto Detect (Recommended)`. On multi-monitor setups where Windows reports mixed HDR states, switch to `Force HDR FP16 Capture` (applies live without reconnecting).
-- **Fine-tune HDR Brightness Compensation**: Adjust the **HDR Brightness Compensation** slider (`50%` to `150%`, `5%` steps, hot-applied immediately) between `85%` and `115%` if sunlit water or UI slots still look clipped or dark relative to your Windows SDR white level.
-- **Reconnect after toggling Off**: Switching to or from `Off (Keep SDR)` requires reconnecting the game window in **Connection Settings**.
-- **Disable third-party post-processing**: Turn off NVIDIA Game Filter, ReShade, and third-party screen tint overlays, which alter pixel colors after the game renders.
+## Washed-out or clipped colors with Windows HDR
 
-## Coastal Patrol Walks Past Shadows, Misfires, or Stops Immediately
+- Under **Settings → General → HDR Compatibility (Windows)**, try **Force HDR** and adjust **Brightness Compensation** (`50%–150%`) live.
+- Disable GPU filters and Windows Auto HDR; if still off, set capture mode to **Off (SDR)**, disable Windows HDR, and reconnect.
 
-- **Match your display aspect ratio**: Verify **Settings -> Task Settings -> Runtime Behavior -> Game Display Profile** matches your game (`16:9 Windowed (default)` or `16:10 Fullscreen`), and zoom the in-game camera out slightly so the shoreline and water band stay clearly visible.
-- **Match the fishing mode to the water type**:
-  - Use **Coastal Patrol Auto-Fishing** only on home-planet or island **ocean beaches and shallows**. If started inside town plazas or beside freshwater, Coastal Patrol intentionally halts in place and logs a notice.
-  - Use **Spot Auto-Fishing** for inland freshwater rivers, ponds, and pools.
-  - Use **Galactic Bazaar Bridge Auto-Fishing** for the Galactic Bazaar canal arch bridge.
+## Recognition works, but clicks/keys do nothing
 
-## Auto-Fishing Stops for Out-of-Food or Does Not Eat at 0 Stamina
+- **Elevation mismatch**: Run `MaaPetit.exe` as Administrator.
+- **Keybind mismatch**: Sync Phone/Map/Backpack/Interact keys under **Settings → Task Settings → Game Keys & Dialogue**.
+- **Background mode**: 3D navigation and fishing do not support **Background (borrow mouse)**; switch back to **Auto Pause** or **Refocus Game**.
 
-- **Slot food onto `Z` beforehand**: Equip stamina dishes in the in-game quick food slot (`Z`) before starting. When the slot is empty or runs out at `0` stamina, MaaPetit stops by design instead of dry-casting indefinitely.
-- **Keep HUD overlays closed**: Before pressing `Z`, MaaPetit checks that no tool is mid-use and no map, dialogue, or popup covers the HUD so `Z` inputs are never swallowed.
-- **Batch-cook easy rations**: Open **Cooking Recipe Workbench -> Pantry Matcher -> Fishing Loop** (`Normal Only (No Purple/Gold)`) to pick a zero-rare stamina dish, then batch-cook it with [Auto-Cooking](features/cooking.md).
+## Coastal patrol skips shadows, miscasts, or stops
 
-## Antivirus Alerts or Windows Smart App Control Blocks the Agent
+- Check **Game Display Profile** (`16:9 Windowed` / `16:10 Fullscreen`), zoom out fully, and disable GPU filters.
+- Use **Spot Fishing** for freshwater and **Bazaar Bridge Fishing** for the canal bridge.
+- Check if **Target Quality** is set to **Gold-Rim Only** (which skips normal shadows).
 
-- MaaPetit is open-source under `AGPL-3.0-only`, with all source code and GitHub Actions release builds published in the official repository. Unsigned portable binaries and input-simulation libraries occasionally trigger heuristic false positives.
-- Verify you downloaded from official [GitHub Releases](https://github.com/architect9331/MaaPetit/releases) or [MirrorChyan](https://mirrorchyan.com/zh/projects?rid=MaaPetit&source=maapetit_readme), add the extracted MaaPetit directory to your antivirus exclusions, or check **Windows Security -> App & browser control -> Smart App Control** if `python.exe` is blocked from spawning.
+## Not eating at 0 hunger
 
-## Linux (GNOME Wayland) Troubleshooting
+Ensure food is placed in the `Z` quick slot and no map or dialog is open on screen.
 
-- **Clicks miss their targets under Portal, or logs say `1152×720` does not match the display profile**:
-  - When running fullscreen on a 16:10 display, set **Settings -> Task Settings -> Runtime Behavior -> Game Display Profile** to **`16:10 Fullscreen`**.
-  - In GNOME's ScreenCast prompt, share the **Entire Screen / Monitor** rather than a single window, and verify the UInput width/height fields match that monitor's pixel resolution.
-- **Portal controller fails to open `/dev/uinput` or ignores input**: Confirm your user has read/write permissions on `/dev/uinput`, or switch to the Gamescope controller (which uses `libei` and needs no `/dev/uinput` access).
-- **Gamescope controller finds 0 instances**: When using a Flatpak launcher (such as `anime-games-launcher`), Gamescope launched inside the sandbox isolates its socket from the host `$XDG_RUNTIME_DIR`. Wrap the Flatpak launcher with host `gamescope` instead (see [Connection, Display & HDR](connection.md#linux-gnome-wayland-connection--verification)), and check host visibility with:
-  ```bash
-  ls -la /run/user/$(id -u)/gamescope*
-  pw-cli list-objects Node | grep -i gamescope
-  ```
-- **Tasks fail to spawn the Python Agent**: Run `uv sync` in the repository root (or set `MAAPETIT_PYTHON` to a Python 3.12 interpreter with `maafw`, `numpy`, `opencv-python`, and `scipy`), and launch dev mode via `cd client && pnpm run dev:app`. See [Build & Packaging](../develop/build.md#linux-development--runtime-experimental).
-- **`Start Game` and `Close Game` do not appear**: Both rely on Windows launcher paths and Win32 process APIs and are hidden on Linux by design; launch and close the game through your community launcher.
+## Antivirus false positives
 
-## Reporting Bugs & Exporting Diagnostic Logs
+Unsigned open-source binaries using window capture and input simulation may trigger heuristic alerts. Download only from [GitHub Releases](https://github.com/architect9331/MaaPetit/releases) or [MirrorChyan](https://mirrorchyan.com/zh/projects?rid=MaaPetit&source=maapetit_readme) and whitelist the folder.
 
-1. Open **Settings -> Debug** and click **Export Logs** to bundle recent logs and UID-masked failure snapshots into a single `.zip` archive (capped at `24.5 MB`).
-2. Share the exported archive along with your game resolution, display profile (`16:9` or `16:10`), Windows HDR mode, and scene description in:
-   - **User QQ Groups**: `1131051992` (Group 1) / `1139251633` (Group 2) / `1129074063` (Group 3)
-   - **GitHub Issues**: [architect9331/MaaPetit/issues](https://github.com/architect9331/MaaPetit/issues)
+## Linux (GNOME Wayland) Issues
+
+- **Offset clicks or `1152×720` mismatch**: Select `16:10 Fullscreen` for 16:10 displays, share the **entire monitor** in ScreenCast, and enter exact pixel dimensions.
+- **`petit_linux_portal` permission denied**: Grant read/write access to `/dev/uinput`, or switch to `gamescope`.
+- **No `gamescope` instances found**: Wrap Flatpak launchers with host `gamescope` (see [Connection](connection.md#linux-gnome-wayland-connection--verification)) and check:
+
+```bash
+ls -la /run/user/$(id -u)/gamescope*
+pw-cli list-objects Node | grep -i gamescope
+```
+
+- **Python dependency errors**: Run `uv sync` at the repo root (see [Build & Packaging](../develop/build.md#linux-experimental)). `start_game` and `close_game` are hidden on Linux.
+
+## Reporting Bugs
+
+1. Click **Settings → Debug → Export Logs** (`<= 24.5 MB`, UID automatically masked).
+2. Post to [GitHub Issues](https://github.com/architect9331/MaaPetit/issues) or QQ groups (`1131051992` / `1139251633` / `1129074063`) with your resolution/aspect, HDR state, and location.

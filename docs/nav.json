@@ -97,10 +97,10 @@
             {
               "slug": "manual/features/resident-assist",
               "file": "manual/features/resident-assist.md",
-              "title": { "zh-cn": "常驻辅助（12 项）", "en-us": "Resident Assist (12 Items)" },
+              "title": { "zh-cn": "常驻辅助", "en-us": "Resident Assist" },
               "description": {
-                "zh-cn": "手操探索期间的 12 项常驻辅助开关、热键、自动对话避让与拾取黑白名单。",
-                "en-us": "All 12 background exploration helpers, hotkeys, dialogue safeguards, and pickup filters."
+                "zh-cn": "手操探索期间的常驻辅助开关、热键、自动对话避让与拾取黑白名单。",
+                "en-us": "Background exploration helpers, hotkeys, dialogue safeguards, and pickup filters."
               }
             },
             {
@@ -108,8 +108,8 @@
               "file": "manual/features/workbenches.md",
               "title": { "zh-cn": "内置规划工作台", "en-us": "Planning Workbenches" },
               "description": {
-                "zh-cn": "农作物与堆肥、花朵杂交、165 道料理食谱三大离线规划工作台。",
-                "en-us": "Offline workbenches for crops and fertilizer, flower hybridizing, and all 165 cooking recipes."
+                "zh-cn": "农作物与堆肥、花朵杂交、料理食谱等离线规划工作台。",
+                "en-us": "Offline workbenches for crops and fertilizer, flower hybridizing, and cooking recipes."
               }
             }
           ]
@@ -179,8 +179,8 @@
           "file": "protocol/mcp-protocol.md",
           "title": { "zh-cn": "MCP 工具协议", "en-us": "MCP Tool Protocol" },
           "description": {
-            "zh-cn": "ai/mcp_server.py 的 JSON-RPC 2.0 通信、8 个工具参数与写入保护约束。",
-            "en-us": "JSON-RPC 2.0 stdio transport, all 8 tool schemas, and write-safety rules for ai/mcp_server.py."
+            "zh-cn": "src/maapetit/mcp.py 的 JSON-RPC 2.0 通信、工具参数与写入保护约束。",
+            "en-us": "JSON-RPC 2.0 stdio transport, tool schemas, and write-safety rules for src/maapetit/mcp.py."
           }
         }
       ]

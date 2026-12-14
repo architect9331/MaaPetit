@@ -591,5 +591,43 @@ class McpProcessAndDeveloperGuardTests(unittest.TestCase):
                 self.assertEqual(cfg_path.read_bytes(), original_bytes)
 
 
+class DocsSourceParityTests(unittest.TestCase):
+    def test_ci_workflows_match_testing_and_ci_docs(self):
+        actual = {p.name for p in (ROOT / ".github" / "workflows").glob("*.yml")}
+        for loc in LOCALES:
+            text = (ROOT / "docs" / loc / "develop" / "testing-and-ci.md").read_text(encoding="utf-8")
+            mentioned = set(re.findall(r"`([a-zA-Z0-9_-]+\.yml)`", text))
+            self.assertEqual(
+                mentioned,
+                actual,
+                f"docs/{loc}/develop/testing-and-ci.md workflow list drifted from .github/workflows/",
+            )
+
+    def test_protocol_docs_cover_manifests_presets_pipelines_and_actions(self):
+        iface = json.loads((ROOT / "interface.json").read_text(encoding="utf-8"))
+        presets = json.loads((ROOT / "tasks" / "Presets.json").read_text(encoding="utf-8")).get("preset", [])
+        pipelines = [p.name for p in sorted((ROOT / "resource" / "pipeline").glob("*.json"))]
+
+        actions: set[str] = set()
+        for py in (ROOT / "src" / "maapetit" / "agent").rglob("*.py"):
+            src = py.read_text(encoding="utf-8")
+            actions.update(re.findall(r'@(?:agent_)?action\(["\']([^"\']+)["\']\)', src))
+            actions.update(re.findall(r'@(?:agent_)?recognition\(["\']([^"\']+)["\']\)', src))
+
+        for loc in LOCALES:
+            iface_doc = (ROOT / "docs" / loc / "protocol" / "interface-schema.md").read_text(encoding="utf-8")
+            for imp in iface.get("import", []):
+                self.assertIn(imp, iface_doc, f"{imp} missing from docs/{loc}/protocol/interface-schema.md")
+            for preset in presets:
+                name = preset.get("name", "")
+                self.assertIn(name, iface_doc, f"preset {name} missing from docs/{loc}/protocol/interface-schema.md")
+
+            pipe_doc = (ROOT / "docs" / loc / "protocol" / "pipeline-schema.md").read_text(encoding="utf-8")
+            for pipe_name in pipelines:
+                self.assertIn(pipe_name, pipe_doc, f"{pipe_name} missing from docs/{loc}/protocol/pipeline-schema.md")
+            for act in sorted(actions):
+                self.assertIn(act, pipe_doc, f"{act} missing from docs/{loc}/protocol/pipeline-schema.md")
+
+
 if __name__ == "__main__":
     unittest.main()

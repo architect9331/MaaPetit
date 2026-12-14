@@ -34,7 +34,7 @@ docs/
 │   │   │   ├── fishing.md                 # 自动钓鱼（海岸巡逻 / 星空街市 / 定点）
 │   │   │   ├── cooking.md                 # 自动做菜
 │   │   │   ├── tree-chopping.md           # 自动砍树（白线路线）
-│   │   │   ├── resident-assist.md         # 常驻辅助（11 项）
+│   │   │   ├── resident-assist.md         # 常驻辅助
 │   │   │   └── workbenches.md             # 内置规划工作台（农作物 / 花朵 / 料理）
 │   │   ├── settings.md                    # 设置、主题与更新
 │   │   ├── ai-assistant.md                # AI 助手与 MCP 接入

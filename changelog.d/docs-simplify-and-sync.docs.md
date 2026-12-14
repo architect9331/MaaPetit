@@ -1,0 +1,1 @@
+- 精简中英文用户手册、协议文档与开发文档（以 Windows 终端命令与源码链接为主，消除跨文档计数漂移并补齐 Rust workspace、`ai/skills/maapetit-setup` 与常驻辅助说明），同时在 `tests/test_docs_and_mcp.py` 中增加文档与源码清单一致性校验。 @6078HITHEDAY

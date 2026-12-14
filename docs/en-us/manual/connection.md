@@ -1,111 +1,41 @@
 # Connection, Display & HDR
 
-Reliable recognition and input depend on clean frame capture, matching aspect-ratio scaling, and matching Windows privilege levels. Check the settings on this page whenever captures appear black, washed out, or unresponsive to clicks.
+## Window Binding & Privileges
 
-## Window Binding & Permissions
+MaaPetit binds automatically to windows titled `星布谷地` or `Petit Planet`:
 
-The **Connection Settings** panel in the right column defaults to the **Petit Planet PC (Windows)** controller and **Default Resource (Simplified Chinese)**. When you start a task queue or toggle **Resident Assist**, MaaPetit automatically locates the active game window (`UnityWndClass` or `UnrealWindow` titled `Petit Planet` or `星布谷地`), attaches to it, and scales captured frames to a `720`-pixel short side.
+- **Do not minimize the game**: Minimized windows stop rendering and produce black/frozen frames.
+- **Match elevation**: If the game runs as Administrator, run `MaaPetit.exe` as Administrator too so simulated input is not blocked.
 
-Keep two Windows rules in mind during any run:
+## Display Profile (16:9 & 16:10)
 
-- **Never minimize the game window**: Minimizing *Petit Planet* to the taskbar stops Windows from rendering new frames, causing frozen or black captures. In **Background Mode**, other normal windows can sit in front of the game, as long as the game window itself stays unminimized on the current virtual desktop.
-- **Match Administrator privileges**: When the game client runs elevated (as Administrator), a standard-privilege `MaaPetit.exe` can still capture frames, but Windows User Interface Privilege Isolation (UIPI) silently drops simulated clicks and keystrokes. Right-click `MaaPetit.exe` and choose **Run as administrator** to restore input control.
+Set **Settings → Task Settings → Runtime → Game Display Profile**:
 
-## Game Display Profiles (16:9 & 16:10)
+- **`16:9 Windowed` (default)**: `1920×1080`, `1600×900`, `1280×720`, etc.
+- **`16:10 Fullscreen`**: `2560×1600`, `1920×1200`, or letterboxed fullscreen.
 
-Set **Settings -> Task Settings -> Runtime Behavior -> Game Display Profile** to match your current in-game aspect ratio:
+## Windows HDR Support
 
-| Profile | Target Resolutions | Notes |
-| --- | --- | --- |
-| `16:9 Windowed (default)` | `1920x1080`, `1600x900`, `1280x720`, and other 16:9 windowed or borderless modes | Baseline profile for all UI templates and coastal camera geometry |
-| `16:10 Fullscreen` | `2560x1600`, `1920x1200`, and other 16:10 displays (native fullscreen or top/bottom letterboxed) | Adjusts HUD offsets and crops letterbox bars automatically |
+When Windows HDR is enabled, MaaPetit captures via WGC FP16 and tone-maps on the GPU without altering your display output. Configure under **Settings → General → HDR Compatibility (Windows)**:
 
-Queued tasks apply display profile changes on their next run. If **Resident Assist** is active when you switch profiles, it restarts automatically with the updated coordinate mapping.
+- **Capture Mode**: `Auto` (default), `Force HDR` (for multi-monitor quirks), or `Off (SDR)`.
+- **Brightness Compensation**: `50%–150%` (default `100%`), applies live without reconnecting (toggling `Off` requires reconnecting).
 
-## Windows HDR Capture Compatibility
+## Focus-Lost Policy & Mouse Style
 
-On monitors with Windows HDR enabled, standard SDR screen capture clips bright highlights and washes out colors. That color shift can hide golden-rim fish shadows on sunlit water, distort red fishing-line tension cues, or cause ingredient slot quality checks to abort.
-
-The MaaPetit desktop client includes a native Windows Graphics Capture (WGC) `FP16` pipeline paired with a D3D11 GPU hue-preserving tone-mapping compute shader. It reads your monitor's Windows SDR reference white level (`203` nits default) and maps high-dynamic-range frames back to accurate SDR colors in real time.
-
-> [!TIP]
-> HDR capture compatibility modifies only MaaPetit's internal capture buffer. It never changes Windows display settings or the HDR picture rendered on your monitor.
-
-### HDR Modes & Brightness Compensation
-
-Configure HDR handling under **Settings -> General -> HDR Capture Compatibility (Windows)** (desktop client only):
-
-| Setting | Options / Range | Behavior |
-| --- | --- | --- |
-| **Capture Mode** | `Auto Detect (Recommended)` (`auto`, default) | Checks whether the game's monitor has Windows HDR active on connect; enables WGC FP16 tone mapping on HDR displays and keeps standard capture on SDR displays |
-| **Capture Mode** | `Force HDR FP16 Capture` (`force`) | Always uses the WGC FP16 + GPU tone-mapping controller regardless of reported OS HDR state; useful on multi-monitor setups where Windows reports mixed HDR states |
-| **Capture Mode** | `Off (Keep SDR)` (`off`) | Disables the custom HDR controller and falls back to standard Win32 capture (`FramePool` / `DXGI` / `ScreenDC` / `PrintWindow`) |
-| **HDR Brightness Compensation** | `50%` to `150%` (step `5%`, default `100%`) | Scales tone-mapped exposure relative to your Windows SDR white level; click **Reset** to return to `100%` |
-
-### Hot-Apply vs. Reconnect Rules
-
-- **Applied immediately (no reconnect needed)**: Dragging the **HDR Brightness Compensation** slider, or switching between `Auto Detect (Recommended)` and `Force HDR FP16 Capture`, updates the live GPU shader immediately.
-- **Reconnect required**: Switching to or from `Off (Keep SDR)` changes the underlying MaaFramework controller instance. Reconnect the game window in **Connection Settings** (or stop and restart your task) for the change to take effect.
-
-If fish shadows or UI badges still look over-bright or dim with HDR active, nudge **HDR Brightness Compensation** in `5%` steps between `85%` and `115%`. Also disable GPU driver overlays such as NVIDIA Game Filter or Windows Auto HDR forced post-processing if colors remain distorted.
-
-## Focus-Lost Behavior
-
-Control what happens when you click into another window while tasks are running under **Settings -> Task Settings -> Runtime Behavior -> When Game Loses Focus**:
-
-| Mode | Runtime Behavior | Supported Tasks |
-| --- | --- | --- |
-| `Auto-Pause` (default) | Pauses task input and launch timeout timers as soon as the game loses focus; resumes automatically when you return to the game window | All tasks (recommended for everyday use) |
-| `Refocus Game` | Periodically brings the *Petit Planet* window back to the foreground every few seconds to keep running | All tasks (useful for unattended runs where background popups steal focus) |
-| `Background Mode (briefly borrows cursor on click)` | Leaves the game unfocused; locks and borrows the mouse cursor for a split second during UI clicks, then restores the cursor position immediately | UI-only claim tasks (Mailbox, Event Center, Loomi Footprints, Encyclopedia) |
-
-> [!WARNING]
-> Tasks that require continuous foreground camera movement or character steering (3D Auto-Navigation, Galactic Bazaar Daily Social when departing from your home planet, and all Auto-Fishing modes) are marked **Foreground only** and skipped automatically while `Background Mode` is selected. Switch back to `Auto-Pause` or `Refocus Game` before running them.
-
-## Mouse/Camera Motion Style
-
-Every simulated camera turn and mouse correction (coastline steering, 180-degree turnarounds, reticle aiming, beacon tracking) is paced by **Settings -> Task Settings -> Runtime Behavior -> Mouse/Camera Motion Style**:
-
-| Style | Pacing | Notes |
-| --- | --- | --- |
-| `Instant (default, original speed, no smoothing)` (default) | Sends every move in one single step | Identical speed and behavior to builds before this feature existed |
-| `Brisk` | A light eased burst of smaller steps | Noticeably quicker than `Natural`, still smoother than `Instant` |
-| `Natural` | A smoothly eased burst of smaller steps with slight timing variance | Reads as continuous motion instead of mechanical jumps |
-| `Relaxed` | More steps and more pronounced easing | Smoothest motion; each move takes a little longer |
-
-> [!TIP]
-> This defaults to `Instant` so existing camera-turn and cast-aim calibrations are unaffected. `Brisk`/`Natural`/`Relaxed` are opt-in -- pick one if you want synthetic moves to read as smoother, more human-like motion; switch back to `Instant` if you want the fastest possible patrol/aim cycle, or are troubleshooting and want to rule out motion pacing as a variable.
+- **On Focus Lost** (**Settings → Task Settings → Runtime**):
+  - `Auto Pause` (default): Pauses tasks and freezes timeouts until you return to the game.
+  - `Refocus Game`: Periodically brings the game back to the foreground.
+  - `Background (borrow mouse)`: UI-only claim tasks only; 3D navigation, Bazaar daily, and fishing are skipped.
+- **Mouse/Camera Motion**: `Instant` by default; `Brisk`, `Natural`, or `Relaxed` add human-like easing.
 
 ## Linux (GNOME Wayland) Connection & Verification
 
-On Linux, MaaPetit uses pure vision recognition and standard desktop protocols (PipeWire / `libei` / `/dev/uinput`) with no memory reading or process injection. After platform filtering, **Connection Settings** exposes two Linux controllers:
-
-### 1. Petit Planet Linux (Desktop Portal) (`petit_linux_portal`)
-
-Uses `xdg-desktop-portal` ScreenCast for PipeWire frame capture and `/dev/uinput` for mouse/keyboard input. It requires no nested compositor and works directly with community launchers such as `anime-games-launcher` on a native GNOME Wayland session.
-
-1. **Verify `/dev/uinput` permissions**: Ensure your user has read/write access to `/dev/uinput`; otherwise connection fails with a permission error.
-2. **Use fullscreen or borderless fullscreen**: `/dev/uinput` injects absolute coordinates across the entire monitor, so window borders or offsets shift clicks. Match **Settings -> Task Settings -> Runtime Behavior -> Game Display Profile** to your display (`16:9 Windowed (default)` or `16:10 Fullscreen`; e.g., `1920x1200` / `2560x1600` normalizes to `1152x720` and requires `16:10 Fullscreen`).
-3. **Share the entire monitor in the Portal dialog**: Enter your monitor's pixel width and height in **Connection Settings** (for example `1920 x 1080` or `2560 x 1600`), click refresh/connect, and choose **Entire Screen / Monitor** (not a single window) in GNOME's ScreenCast prompt so captured coordinates align 1:1 with `/dev/uinput`.
-4. **Keep the game focused while running**: Wayland does not allow external processes to query the global foreground window. Under `Portal + UInput`, switching away from the game will not auto-pause the task, and simulated input goes to whichever window is currently focused.
-
-### 2. Petit Planet Linux (Gamescope) (`petit_linux_gamescope`)
-
-Discovers Gamescope's PipeWire video node and `libei` EIS socket automatically—no `/dev/uinput` permissions needed, and input stays scoped inside the Gamescope session without stealing host focus.
-
-- If you launch the game through a **Flatpak** launcher (such as `moe.launcher.anime-games-launcher`), Flatpak sandboxing isolates `XDG_RUNTIME_DIR` and `pipewire-0`, so enabling Gamescope inside the Flatpak settings may prevent the host MaaPetit process from seeing `gamescope-*-ei`. Wrap the Flatpak launcher from the host shell instead:
+- **Desktop Portal (`petit_linux_portal`)**: Uses PipeWire ScreenCast + `/dev/uinput`. Requires `/dev/uinput` read/write permission, fullscreen game, accurate screen dimensions, and sharing the **entire monitor** in the ScreenCast prompt (auto-pause on focus loss is unavailable on Wayland).
+- **Gamescope (`petit_linux_gamescope`)**: Uses PipeWire + `libei` without `/dev/uinput`. Wrap Flatpak launchers with host `gamescope`:
 
 ```bash
 gamescope -W 1280 -H 720 -w 1280 -h 720 --expose-wayland -- flatpak run moe.launcher.anime-games-launcher
 ```
 
-- Once the game opens inside Gamescope, select **Petit Planet Linux (Gamescope)** in MaaPetit, click refresh, and pick the discovered `gamescope-0` instance.
-
-### Tested Matrix & Environment Coverage
-
-| Environment / Flow | Status | Notes |
-| --- | --- | --- |
-| **GNOME Wayland + `anime-games-launcher` (Flatpak) + `petit_linux_portal` (ScreenCast + `/dev/uinput`, 16:10 Fullscreen)** | **Live-verified** | Verified client launch/config persistence, Python Agent IPC handshake and native `libonnxruntime.so.1` inference, capture + OCR (including fish catch names), Coastal Patrol Auto-Fishing (3/3 cast-and-reel cycles with red-line release and 3D top-down aiming), Resident Assist (auto-reel, pickup, jump, beachcombing, bug catching), and Daily Claims (Mailbox, Event Center, Loomi Footprints, Encyclopedia) |
-| **`petit_linux_gamescope` (PipeWire + `libei`)** | **Discovery API verified; full game run pending** | Verified `maa_find_gamescope_instances` calls and unit tests; full in-game session verification pending |
-| **KDE Plasma / wlroots (Sway / Hyprland) / X11 / SteamOS / `TwintailLauncher` / Steam, Heroic & Lutris native Proton** | **Not live-tested** | Not yet verified on these desktop compositors or launcher setups |
-| **`Start Game` and `Close Game` on Linux** | **Unsupported (hidden by design)** | Rely on Windows launcher paths and Win32 window/process APIs; hidden from Linux task lists |
+- **Status**: `GNOME Wayland + petit_linux_portal (16:10)` is verified in-game for daily claims, coastal fishing, and Resident Assist; `petit_linux_gamescope` is API-verified; KDE/X11/SteamOS are untested; `start_game`/`close_game` are Windows-only.

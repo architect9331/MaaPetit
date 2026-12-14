@@ -1,82 +1,50 @@
 # Settings, Themes & Updates
 
-Click the gear icon in the top-right title bar to configure appearance themes, in-game keybinds, global hotkeys, local web control, online incremental updates, and diagnostic privacy options.
+Click the gear icon in the top-right corner to configure appearance, keybinds, global hotkeys, LAN web server, updates, and diagnostics.
 
-## Appearance & 8 Accent Palettes
+## Appearance & Themes
 
-![Appearance settings: languages, themes, and 8 built-in accent colors](../../images/settings-appearance.png)
+![Appearance settings: languages, light/dark mode, and 8 accent themes](../../images/settings-appearance.png)
 
-- **Language**: Choose `System`, `简体中文`, `繁體中文`, `English`, `日本語`, or `한국어`. Both Simplified Chinese and English cover the full desktop interface, system tray menu, Fishing Report, and all three planning workbenches (note that in-game OCR templates still target the Simplified Chinese game client).
-- **Theme**: Switch between `System`, `Light`, and `Dark` modes (also accessible via the sun/moon button in the top-right bar). Rarity tags, Fishing Report calendar heatmaps, workbench chips, and active button foregrounds automatically adapt contrast to the active theme.
-- **Accent Color**: Pick from **8 built-in accent presets**:
-  - `Quece Sky` (default)
-  - `Petit Planet`
-  - `Lemi Starlight`
-  - `Blossom Rose`
-  - `Mailbox Coral`
-  - `Wisteria Violet`
-  - `Starry Indigo`
-  - `Berry Crimson`
-- **Custom Accents & Background**: Define custom hex palettes under **Custom Accents**, or set a custom **Background Image** with adjustable **Background Opacity**.
+- **Language**: Simplified Chinese, Traditional Chinese, English, Japanese, and Korean.
+- **Themes**: System, Light, or Dark mode with 8 built-in accent colors (default **Quece Blue**), plus custom accent colors and background images.
+- **Show Option Previews**: Displays selected option summaries directly under each task in the list.
 
-## Game Keybinds & Global Hotkeys
+![Dark mode main window preview](../../images/overview-dark.png)
 
-If you changed any default controls inside *Petit Planet*, keep them synced under **Settings -> Task Settings -> Game Keybinds & Dialogue Assist**:
+## Game Keys & Global Hotkeys
 
-| Option | Supported Values | Default |
+- **Game Keys** (**Settings → Task Settings → Game Keys & Dialogue**): Sync these if you rebound default in-game keys (Advance `F`, Phone `ESC`, Map `M`, Backpack `E`, Interact `F`).
+- **Global Hotkeys** (**Settings → Hotkeys → Global Hotkeys**): Off by default. When enabled, hotkeys work while the game is focused or MaaPetit is in the tray (Windows also supports middle/side mouse buttons).
+
+| Default | Action | Notes |
 | --- | --- | --- |
-| **Auto-Dialogue Advance Key** (`GameKey_Skip`) | `F (Recommended)`, `Space`, `Left Mouse Button` | `F` |
-| **Phone Key** (`GameKey_Phone`) | `ESC (Recommended)`, `TAB`, `P`, `F1` | `ESC` |
-| **Map Key** (`GameKey_Map`) | `M`, `TAB`, `G` | `M` |
-| **Backpack Key** (`GameKey_Backpack`) | `E (Recommended)`, `B`, `I`, `TAB` | `E` |
-| **Interact Key** (`GameKey_Interact`) | `F`, `E` | `F` |
+| `F9` | Toggle Resident Assist | Requires at least one helper enabled |
+| `F10` | Start current queue | Requires at least one task enabled |
+| `F11` | Stop running task | Active during task execution only |
 
-### Using hotkeys while playing
+**Troubleshooting**: Avoid `F5` and `F12`, and check for conflicts with other apps or another tray instance of MaaPetit. On Linux Wayland, global hotkeys may not fire; use window buttons or the tray menu instead.
 
-In the desktop client, turn on **Settings → Hotkeys → Global hotkeys**. This setting is off by default, so keyboard shortcuts normally work only when MaaPetit has focus. When enabled, keep MaaPetit running and use the shortcuts while the game has focus, on a second monitor, or with MaaPetit minimized to the tray.
+## General & LAN Web Server
 
-| Default key | Action | When to use it |
-| --- | --- | --- |
-| `F9` | Toggle Resident Assist | Select at least one feature in Resident Assist first. Holding and releasing the key toggles it only once. |
-| `F10` | Start the current task queue | Enable at least one runnable task first. |
-| `F11` | Stop tasks | Use while a task is running. |
+- **Startup & Tray** (**Settings → General**): Minimize to tray on close, launch at login, auto-run on startup, delete confirmations, and layout reset.
+- **Disconnect on Idle** (Windows only, on by default): Detaches capture after tasks finish to avoid FPS drops on cursor overlays, and reconnects on the next run (does not affect Resident Assist).
+- **LAN Web Server** (**Settings → Web Server**): Off by default; listens on `12701` when enabled (**restart required** after port/toggle changes). Enable **Allow LAN Access** to bind `0.0.0.0` for phones/tablets on the same network; pick the NIC matching your phone's subnet if multiple addresses appear.
 
-Click a key field and press a new key or combination such as `Ctrl+F10`. Use a different shortcut for each action and avoid `F5` and `F12`. On Windows, enabling global hotkeys also lets you assign the middle mouse button or either side button.
-
-**If a key does not respond**, check **Settings → Hotkeys** for a conflict. Choose another combination, or close the app using that key (including other copies of MaaPetit in the tray) and turn global hotkeys off and back on. Other registered shortcuts keep working. If the system delivers the key to MaaPetit, you can still use the affected keyboard shortcut with the client in focus.
-
-If the log shows that MaaPetit detected the start or stop hotkey, check the following entries for the game connection and task status. On Linux with Wayland, global shortcuts may be unreliable. Use the client buttons or tray menu instead.
-
-## General & Local Web Server (`12701`)
-
-- **Startup & Tray** (`Settings -> General`): Configure **Minimize to tray on close**, **Launch at startup**, **Auto-execute on startup** (with optional **Also auto-execute on manual launch**), **Show Option Preview**, **Confirm delete actions**, **Clear Log Panel on Launch**, **Run Result Webhook**, **HDR Capture Compatibility (Windows)** (see [Connection, Display & HDR](connection.md)), and **Reset Window Layout**.
-- **Release game window when idle** (`Settings -> General`, Windows only, on by default): While connected, MaaPetit keeps capturing the game window, which lowers the frame rate on screens that show the mouse cursor, such as the tool wheel or planet building. With this on, MaaPetit disconnects when tasks finish (the run log and task results are kept), reconnects when a task starts, and no longer connects at startup. Resident Assist is not affected. Turn it off to restore the previous behavior: connect at startup and stay connected.
-- **Web Server** (`Settings -> Web Server`): MaaPetit embeds a local HTTP and WebSocket server that is **disabled by default**. Enable it manually in Settings when needed; once enabled, it listens on port **`12701`** by default (stepping up to `12702+` if `12701` is busy) and binds to `127.0.0.1`. Turning on **Allow LAN Access** binds `0.0.0.0` (restart required) so you can view live logs, inspect fishing statistics, and start or stop tasks from a phone or another browser on your local network.
-
-  - On desktop, use the active port shown in **Web Server Address**. Server, port, and LAN access changes take effect after a restart. When several addresses are available, MaaPetit favors Ethernet and Wi-Fi. If your phone cannot connect, select the adapter on the same network as your phone. This choice only affects **Copy** and **Open**. The server keeps listening on the same interfaces.
-
-| Wi-Fi recommended | Ethernet selected manually |
+| Default Wi-Fi | Manual Ethernet |
 | --- | --- |
-| ![Address list in light mode](../../images/web-server-light.png) | ![Selected Ethernet address in dark mode](../../images/web-server-dark.png) |
+| ![Web server address list in light mode](../../images/web-server-light.png) | ![Selected Ethernet address in dark mode](../../images/web-server-dark.png) |
 
 > [!CAUTION]
-> The local Web Server is intended for trusted home networks only and does not add an external password layer. Keep **Allow LAN Access** disabled on public Wi-Fi and never expose port `12701` directly to the public internet.
+> The web server has no login password. Never enable LAN access on public Wi-Fi or forward the port to the internet.
 
-## Online Incremental Updates & Proxy
+## Installer, Updates & Mirrors
 
-MaaPetit keeps automatic updates always enabled: new releases are checked and downloaded automatically, then installed and restarted once no task or resident assist is running. Open **Settings -> Update** and switch between the **Stable** and **Beta** channels to control update frequency and stability:
+- **Installer & Uninstall (Windows)**: Installs to `%LOCALAPPDATA%\Programs\MaaPetit` by default; upgrades and uninstalls preserve `config/`, `cache/`, `logs/`, and `debug/`.
+- **Auto Update**: Checks every 30 minutes by default (configurable to 15/30/60/360 minutes or off under **Settings → Updates**), preferring `.patch.zip` delta packages and applying while idle. Supports **Stable / Beta** channels.
+- **Channels**: Supports **MirrorChyan** CDK or free **GitHub** releases (stored in the OS credential vault). If GitHub hits the anonymous `60/hr` rate limit, add a no-scope Personal Access Token (`5000/hr`) or custom proxy prefixes (e.g. `https://gh-proxy.org`); all downloads verify official SHA-256 checksums.
 
-- **MirrorChyan CDN**: Enter an optional **MirrorChyan CDK** to download small incremental `.patch.zip` updates over MirrorChyan's accelerated CDN.
-- **GitHub & Custom Mirrors**: Without a CDK, free updates automatically race built-in mirror routes against direct GitHub downloads and pick the fastest link. You can also list your own prefixes under **Custom GitHub Mirrors (Optional)** (and optionally enable **Skip speed test and use custom mirrors only**). Official SHA-256 hash verification applies to every download regardless of route.
-- **Network Proxy**: Supports HTTP and SOCKS5 proxies (for example `http://127.0.0.1:7890`) for GitHub update checks when no MirrorChyan CDK is configured.
-- **GitHub Token & Built-in Guide**: Unauthenticated requests to the GitHub API are rate-limited per egress IP (`60` per hour), so shared networks often hit "The GitHub route is rate-limited" while checking for updates. Enter a personal access token under **Settings -> Update -> GitHub Token (Optional)** to raise the limit to `5,000` per hour per account. If you are unsure how to create one, click **"How to get a token?"** next to the field to open the built-in guide, which walks through a fine-grained token (recommended) or a classic token in your interface language and links straight to the GitHub creation page with the name pre-filled.
-  - The guide also warns that a classic token should have **no scopes selected**. Checking `repo` would grant read and write access to all your private repositories, while this client only reads public release metadata, so a token without scopes is sufficient.
-  - The token is transmitted only once when you save it and is then held by your OS credential store. If you suspect a leak, deleting it in Settings is not enough — also revoke it on the GitHub token list page.
+## Logs & Anonymous Diagnostics
 
-## Logs, Privacy & Optional Diagnostics
-
-- **Export, Storage & Cache Cleanup** (`Settings -> Debug`): Click **Export Logs** to pack recent runtime logs and failure screenshots into a single `.zip` archive (capped at `24.5 MB`) ready to attach to a bug report. MaaPetit enables 7-day log retention, per-directory storage caps, and automatic startup cleanup of rebuildable WebView cache and orphaned update packages by default; you can inspect per-directory disk usage, adjust retention days, or clear logs and local caches with one click.
-- **Telemetry & Privacy Boundaries** (`Settings -> General -> Help Improve the Software`):
-  - Telemetry is automatically blocked in debug and development builds, configures Sentry with `send_default_pii(false)` and an anonymous hashed machine ID, and summarizes free-text inputs (such as launcher paths or webhook URLs) strictly as `'filled'` or `'empty'`.
-  - When **Error & Runtime Diagnostics** or **Coastal & Weather Visual Sampling** (capped at 5 coastal frames per device per day) uploads a diagnostic frame, MaaPetit masks the bottom-right in-game UID block black before encoding the JPEG.
-  - All four switches (**Error & Runtime Diagnostics**, **Route & Coordinate Tuning**, **Coastal & Weather Visual Sampling**, and **Eureka Statistics**) can be toggled off independently at any time.
+- **Export Logs** (**Settings → Debug → Export Logs**): Bundles recent logs and failure frames (up to `24.5 MB`) into a `.zip` for bug reports.
+- **Anonymous Telemetry** (**Settings → General → Help Improve MaaPetit**): Separate toggles for crash reports, route telemetry, coastal hard-frame sampling (max 5/day per device with bottom-right UID masked), and gameplay stats; free-text fields only record filled/empty state.
