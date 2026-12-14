@@ -790,7 +790,7 @@ export function NotificationSection() {
         </div>
       </div>
 
-      <div className="mp-card p-4 space-y-3">
+      <div id="notification-report-preview" className="mp-card p-4 space-y-3">
         <h3 className="text-sm font-medium text-text-primary">{t('notificationReport.previewTitle')}</h3>
         <p className="text-xs text-text-muted">{t('notificationReport.previewHint')}</p>
         <div className="rounded-lg border border-border bg-bg-primary p-3 text-sm text-text-primary">

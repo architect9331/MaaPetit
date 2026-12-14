@@ -968,6 +968,7 @@ enum DeliveryCode {
     QqResponseUnconfirmed,
     WeixinCandidate,
     WeixinRevoked,
+    WeixinChanged,
     WeixinRejected,
     WeixinUnconfirmed,
     ResponseReadFailed,
@@ -1505,9 +1506,14 @@ async fn send_one(
         match config.kind.as_str() {
             "clawbotLive" => {
                 let text = format!("{title}\n{content}");
-                match weixin::prepare(&config.id, &text, manual) {
-                    Err(e) => Err((DeliveryCode::InvalidConfig, e.into())),
-                    Ok(req) => {
+                let prepared = before_deadline(
+                    request_deadline(deadline), weixin::prepare(config.id.clone(), text, manual),
+                ).await;
+                match prepared {
+                    Err(timeout) => Err(timeout),
+                    Ok(Err(weixin::CHANGED)) => Err((DeliveryCode::WeixinChanged, weixin::CHANGED.into())),
+                    Ok(Err(e)) => Err((DeliveryCode::InvalidConfig, e.into())),
+                    Ok(Ok(req)) => {
                         {
                             let mut p = progress.lock().unwrap();
                             p.prepare(1, 1, DeliveryPhase::Connect);

@@ -51,6 +51,16 @@ impl Binding {
         Ok(value)
     }
 
+    // The delivery preference may change without changing the verified conversation.
+    pub(super) fn identity(&self) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        for value in [&self.owner, &self.bot, &self.token, &self.context] {
+            hash.update(value.len().to_be_bytes());
+            hash.update(value.as_bytes());
+        }
+        hash.finalize().into()
+    }
+
     fn validate(&self) -> Result<()> {
         if self.version != 1
             || [&self.token, &self.owner, &self.bot, &self.context]
@@ -75,6 +85,12 @@ pub(super) fn with_local<T>(operation: impl FnOnce(&Vault) -> Result<T>) -> Resu
     let mut slot = LOCAL.lock().unwrap();
     let root = utils::get_app_data_dir().map_err(|_| IO)?;
     with_vault(&mut slot, root, super::APP_ID, operation)
+}
+
+// An existing handle must never reopen a directory another instance could have claimed.
+pub(super) fn with_held<T>(operation: impl FnOnce(&Vault) -> Result<T>) -> Result<T> {
+    let slot = LOCAL.lock().unwrap();
+    operation(slot.as_ref().ok_or(super::CHANGED)?)
 }
 
 // Only erase a binding previously observed under our lock. A failed restore
@@ -173,6 +189,12 @@ impl Vault {
         Ok(Some(binding))
     }
 
+    pub(super) fn verified(&self, identity: &[u8; 32]) -> Result<Binding> {
+        self.load()?
+            .filter(|binding| &binding.identity() == identity)
+            .ok_or(super::CHANGED)
+    }
+
     pub(super) fn save(&self, binding: &Binding) -> Result<()> {
         binding.validate()?;
         let raw = serde_json::to_string(binding).map_err(|_| STORE)?;
@@ -261,6 +283,15 @@ mod tests {
         )
         .unwrap();
         v.save(&b).unwrap();
+        let original = b.identity();
+        fs::remove_file(&v.marker).unwrap();
+        assert!(matches!(v.verified(&original), Err(super::super::CHANGED)));
+        assert!(matches!(open(), Err(LOCKED)));
+        b.owner = "other-fixture".into();
+        v.save(&b).unwrap();
+        assert!(matches!(v.verified(&original), Err(super::super::CHANGED)));
+        b.owner = "owner-fixture".into();
+        v.save(&b).unwrap();
         let legacy = root.join("config/clawbot.state");
         fs::rename(&v.marker, &legacy).unwrap();
         drop(v);
@@ -274,6 +305,7 @@ mod tests {
         assert!(!v.load().unwrap().unwrap().automatic);
         b.automatic = true;
         v.save(&b).unwrap();
+        assert!(v.verified(&original).unwrap().automatic);
         drop(v);
         let v = open().unwrap();
         let original_marker = v.marker.clone();

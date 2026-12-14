@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { VerificationCode, WeixinLive } from '@/components/settings/notification/weixin/WeixinLive';
 import { invoke } from '@tauri-apps/api/core';
-import { restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, confirmWeixin, automaticWeixin, currentWeixin, setWeixinSession } from '@/utils/weixinSession';
+import { handleWeixinStartError, handleWeixinResult, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, confirmWeixin, automaticWeixin, currentWeixin, setWeixinSession } from '@/utils/weixinSession';
 
 const history = vi.hoisted(() => ({ pendingTests: new Map<string, number>(), channels: {} as Record<string, unknown> }));
 vi.mock('@/stores/appStore', () => ({
@@ -30,6 +30,7 @@ it('does not start binding or expose a recipient on mount', () => {
   expect(markup).toMatch(/<aside[^>]*text-left[^>]*>.*使用提醒.*隐私说明.*<\/aside>/);
   expect(markup).toContain('仅支持向微信ClawBot发送通知。');
   expect(markup).toContain('不读取微信通讯录');
+  expect(markup).toContain('配置名、定时策略名、任务结果和钓鱼统计');
   expect(markup).toContain('不保存消息正文');
   expect(markup).not.toContain('>删除<');
   expect(markup).not.toMatch(/App ID|申请讨论|联系插件维护者|type="text"/);
@@ -159,4 +160,53 @@ it('restores pending tests and shows only the current binding’s delivery feedb
   expect(renderPanel()).toMatch(/role="status"[^>]*border-t[^>]*>.*请在手机上确认是否收到任务报告.*<\/div><\/article>$/);
   setWeixinSession('next');
   expect(renderPanel()).not.toContain('请在手机上确认');
+});
+
+it('requires a fresh read when the active record changes and ignores stale feedback', () => {
+  setWeixinSession('active', true);
+  const result = { type: 'clawbotLive', safeErrorCode: 'weixin_changed' };
+  handleWeixinResult({ ...result, id: 'old' });
+  expect(automaticWeixin()?.id).toBe('active');
+  handleWeixinResult({ ...result, id: 'active' });
+  expect(currentWeixin()).toBeNull();
+  expect(renderPanel()).toContain('微信绑定已变更');
+  expect(renderPanel()).not.toContain('>删除<');
+});
+
+it('offers recovery when a second instance binds before scanning starts', () => {
+  expect(handleWeixinStartError('private-detail')).toBe(false);
+  expect(handleWeixinStartError('微信绑定已变更，请重新读取。')).toBe(true);
+  expect(renderPanel()).toContain('>重新读取<');
+  expect(renderPanel()).not.toContain('>删除<');
+  setWeixinSession('replacement', true);
+  expect(handleWeixinStartError('微信绑定已变更，请重新读取。', 'old')).toBe(false);
+  expect(currentWeixin()?.id).toBe('replacement');
+});
+
+it('publishes the confirmed replacement even if the old delivery is revoked during IPC', async () => {
+  setWeixinSession('old', true);
+  let finish!: () => void;
+  vi.mocked(invoke).mockReturnValueOnce(new Promise(resolve => {
+    finish = () => resolve({ id: 'new', automatic: false, recipient: '••••1234' });
+  }));
+  const saving = confirmWeixin('new');
+  handleWeixinResult({ type: 'clawbotLive', id: 'old', safeErrorCode: 'weixin_revoked' });
+  finish();
+  expect(await saving).toBe(true);
+  expect(currentWeixin()?.id).toBe('new');
+  expect(renderPanel()).toContain('预览报告');
+  expect(renderPanel()).toContain('启用后向已绑定的微信发送任务报告');
+});
+
+it('keeps the previous session only when confirmation expired before writing', async () => {
+  setWeixinSession('old', true);
+  const retry = vi.fn();
+  vi.mocked(invoke).mockResolvedValueOnce({ code: 'candidate_expired' });
+  expect(await confirmWeixin('candidate', retry)).toBe(false);
+  expect(retry).toHaveBeenCalledOnce();
+  expect(automaticWeixin()?.id).toBe('old');
+  vi.mocked(invoke).mockRejectedValueOnce('unknown write result');
+  expect(await confirmWeixin('candidate', retry)).toBe(false);
+  expect(currentWeixin()).toBeNull();
+  expect(retry).toHaveBeenCalledOnce();
 });

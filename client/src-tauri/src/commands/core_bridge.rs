@@ -965,33 +965,33 @@ pub async fn wx_poll(window: tauri::WebviewWindow, id: String, pin: Option<Strin
 }
 
 #[tauri::command]
-pub fn wx_confirm(window: tauri::WebviewWindow, id: String) -> Result<Value, &'static str> {
+pub async fn wx_confirm(window: tauri::WebviewWindow, id: String) -> Result<Value, &'static str> {
     check_weixin(&window)?;
-    notification::weixin::confirm(id)
+    notification::weixin::confirm(id).await
 }
 
 #[tauri::command]
-pub fn wx_clear(window: tauri::WebviewWindow, id: String) -> Result<(), &'static str> {
+pub async fn wx_clear(window: tauri::WebviewWindow, id: String) -> Result<(), &'static str> {
     check_weixin(&window)?;
-    notification::weixin::clear(id)
+    notification::weixin::clear(id).await
 }
 
 #[tauri::command]
-pub fn wx_restore(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
+pub async fn wx_restore(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
     check_weixin(&window)?;
-    notification::weixin::restore()
+    notification::weixin::restore().await
 }
 
 #[tauri::command]
-pub fn wx_set_automatic(window: tauri::WebviewWindow, id: String, enabled: bool) -> Result<(), &'static str> {
+pub async fn wx_set_automatic(window: tauri::WebviewWindow, id: String, enabled: bool) -> Result<(), &'static str> {
     check_weixin(&window)?;
-    notification::weixin::set_automatic(id, enabled)
+    notification::weixin::set_automatic(id, enabled).await
 }
 
 #[tauri::command]
-pub fn wx_unlink(window: tauri::WebviewWindow) -> Result<(), &'static str> {
+pub async fn wx_unlink(window: tauri::WebviewWindow) -> Result<(), &'static str> {
     check_weixin(&window)?;
-    notification::weixin::unlink()
+    notification::weixin::unlink().await
 }
 
 #[tauri::command]

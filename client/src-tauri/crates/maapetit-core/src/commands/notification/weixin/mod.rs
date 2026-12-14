@@ -11,6 +11,7 @@ use tokio::sync::oneshot;
 const ROOT: &str = "https://ilinkai.weixin.qq.com";
 const NETWORK: &str = "微信请求未完成，请检查网络或服务权限。";
 pub(super) const REVOKED: &str = "微信会话已失效，请解除本地绑定后重新扫码。";
+pub(super) const CHANGED: &str = "微信绑定已变更，请重新读取。";
 const INVALID: &str = "微信返回缺少必要字段，已停止。";
 const EXPIRED: &str = "会话已取消或超时，请重新绑定。";
 type Result<T> = std::result::Result<T, &'static str>;
@@ -132,10 +133,15 @@ impl Pending {
     }
 }
 
+struct ActiveBinding {
+    id: String,
+    identity: [u8; 32],
+}
+
 // Changing the active handle invalidates any outstanding verification.
 #[derive(Default)]
 struct Sessions {
-    active: Option<String>,
+    active: Option<ActiveBinding>,
     pending: Option<Pending>,
 }
 static STATE: Mutex<Sessions> = Mutex::new(Sessions {
@@ -143,9 +149,21 @@ static STATE: Mutex<Sessions> = Mutex::new(Sessions {
     pending: None,
 });
 
+// Never block the UI or an async worker on a credential service or its session lock.
+async fn transaction<T: Send + 'static>(
+    operation: impl FnOnce(&mut Sessions) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(move || {
+        let mut state = STATE.lock().map_err(|_| CHANGED)?;
+        operation(&mut state)
+    })
+    .await
+    .map_err(|_| CHANGED)?
+}
+
 impl Sessions {
     fn check_target(&self, replace_id: Option<&str>) -> Result<()> {
-        if self.active.as_deref() != replace_id {
+        if self.active.as_ref().map(|active| active.id.as_str()) != replace_id {
             return Err(EXPIRED);
         }
         Ok(())
@@ -189,7 +207,10 @@ impl Sessions {
 
     fn activate(&mut self, id: String, binding: &vault::Binding) -> Value {
         self.pending = None;
-        self.active = Some(id.clone());
+        self.active = Some(ActiveBinding {
+            id: id.clone(),
+            identity: binding.identity(),
+        });
         json!({"id":id,"automatic":binding.automatic,"recipient":masked_owner(&binding.owner)})
     }
 
@@ -237,43 +258,61 @@ impl Session {
     fn expired(&self) -> bool {
         self.until.is_some_and(|t| Instant::now() >= t)
     }
+}
 
-    fn restore() -> Result<Value> {
-        let mut state = STATE.lock().unwrap();
+impl Sessions {
+    fn restore(&mut self) -> Result<Value> {
+        *self = Self::default();
         let saved = vault::with_local(vault::Vault::load)?;
         let Some(binding) = saved else {
-            *state = Sessions::default();
             return Ok(Value::Null);
         };
         let id = random()?;
-        Ok(state.activate(id, &binding))
+        Ok(self.activate(id, &binding))
     }
 
     // Serialize handle validation and credential access with unlink and rebind.
     // Never retain the state lock while waiting on the network.
     fn with_binding<T>(
+        &mut self,
         id: &str,
         operation: impl FnOnce(&vault::Vault, vault::Binding) -> Result<T>,
     ) -> Result<T> {
-        let state = STATE.lock().unwrap();
-        state.check_target(Some(id))?;
-        vault::with_local(|store| operation(store, store.load()?.ok_or(EXPIRED)?))
+        let active = self
+            .active
+            .as_ref()
+            .filter(|active| active.id == id)
+            .ok_or(CHANGED)?;
+        let loaded = vault::with_held(|store| {
+            let binding = store.verified(&active.identity)?;
+            Ok(operation(store, binding))
+        });
+        match loaded {
+            Ok(result) => result,
+            Err(_) => {
+                *self = Self::default();
+                Err(CHANGED)
+            }
+        }
     }
 }
 pub async fn start(replace_id: Option<String>) -> Result<Value> {
     let _guard = START.try_lock().map_err(|_| "上次请求尚未结束")?;
-    {
-        let state = STATE.lock().unwrap();
+    let replace_id = transaction(move |state| {
         state.check_target(replace_id.as_deref())?;
-        if vault::with_local(vault::Vault::load)?.is_some() != replace_id.is_some() {
-            return Err("微信绑定已变更，请重新读取。");
+        if let Some(active) = &state.active {
+            vault::with_held(|store| store.verified(&active.identity))?;
+        } else if vault::with_local(vault::Vault::load)?.is_some() {
+            return Err(CHANGED);
         }
-    }
-    Session::start(replace_id.as_deref()).await
+        Ok(replace_id)
+    })
+    .await?;
+    Session::start(replace_id).await
 }
 
 impl Session {
-    async fn start(replace_id: Option<&str>) -> Result<Value> {
+    async fn start(replace_id: Option<String>) -> Result<Value> {
         let id = random()?;
         let mut s = Self {
             id: id.clone(),
@@ -291,9 +330,12 @@ impl Session {
             .render::<qrcode::render::svg::Color>()
             .min_dimensions(240, 240)
             .build();
-        let mut state = STATE.lock().unwrap();
-        state.check_target(replace_id)?;
-        state.pending = Some(Pending::new(s));
+        transaction(move |state| {
+            state.check_target(replace_id.as_deref())?;
+            state.pending = Some(Pending::new(s));
+            Ok(())
+        })
+        .await?;
         Ok(json!({"id":id,"image":format!("data:image/svg+xml;base64,{}",STANDARD.encode(svg))}))
     }
 
@@ -419,13 +461,13 @@ impl Session {
 }
 
 pub async fn poll(id: String, pin: Option<String>) -> Result<Value> {
-    let (mut session, mut cancelled) = STATE.lock().unwrap().begin_poll(&id)?;
+    let (mut session, mut cancelled) = transaction(move |state| state.begin_poll(&id)).await?;
     let out = tokio::select! {
         biased;
         _ = &mut cancelled => return Err(EXPIRED),
         result = session.poll(pin) => result?,
     };
-    STATE.lock().unwrap().commit_poll(session)?;
+    transaction(move |state| state.commit_poll(session)).await?;
     Ok(out)
 }
 
@@ -457,43 +499,73 @@ impl Session {
         Ok(out)
     }
 }
-pub fn confirm(id: String) -> Result<Value> {
-    let mut state = STATE.lock().unwrap();
-    let replacing = state.active.is_some();
-    state.confirm(id, |binding| {
-        vault::with_local(|store| {
-            if store.load()?.is_some() != replacing {
-                return Err("微信绑定已变更，请重新读取。");
+pub async fn confirm(id: String) -> Result<Value> {
+    transaction(move |state| {
+        let replacing = state.active.as_ref().map(|active| active.identity);
+        let result = state.confirm(id.clone(), |binding| {
+            if let Some(identity) = replacing {
+                return vault::with_held(|store| {
+                    store.verified(&identity)?;
+                    store.save(binding)
+                });
             }
-            store.save(binding)
+            vault::with_local(|store| {
+                if store.load()?.is_some() {
+                    return Err(CHANGED);
+                }
+                store.save(binding)
+            })
+        });
+        // Only a candidate that expired before writing can leave the original binding intact.
+        if result == Err(EXPIRED) {
+            state.cancel(&id);
+            return Ok(json!({ "code": "candidate_expired" }));
+        }
+        result
+    })
+    .await
+}
+
+pub async fn clear(id: String) -> Result<()> {
+    transaction(move |state| {
+        state.cancel(&id);
+        Ok(())
+    })
+    .await
+}
+
+pub async fn restore() -> Result<Value> {
+    let _guard = START.try_lock().map_err(|_| "微信正在绑定，请稍后重试。")?;
+    transaction(Sessions::restore).await
+}
+
+pub async fn set_automatic(id: String, enabled: bool) -> Result<()> {
+    transaction(move |state| {
+        state.with_binding(&id, |store, mut binding| {
+            binding.automatic = enabled;
+            store.save(&binding)
         })
     })
-}
-pub fn clear(id: String) -> Result<()> {
-    STATE.lock().unwrap().cancel(&id);
-    Ok(())
+    .await
 }
 
-pub fn restore() -> Result<Value> {
-    let _guard = START.try_lock().map_err(|_| "微信正在绑定，请稍后重试。")?;
-    Session::restore()
-}
-
-pub fn set_automatic(id: String, enabled: bool) -> Result<()> {
-    Session::with_binding(&id, |store, mut binding| {
-        binding.automatic = enabled;
-        store.save(&binding)
+pub async fn unlink() -> Result<()> {
+    transaction(|state| {
+        *state = Sessions::default();
+        vault::unlink()
     })
+    .await
 }
 
-pub fn unlink() -> Result<()> {
-    let mut state = STATE.lock().unwrap();
-    *state = Sessions::default();
-    vault::unlink()
-}
-
-pub(super) fn prepare(id: &str, text: &str, manual: bool) -> Result<reqwest::RequestBuilder> {
-    Session::with_binding(id, |_, binding| binding.text_request(text, manual))
+pub(super) async fn prepare(
+    id: String,
+    text: String,
+    manual: bool,
+) -> Result<reqwest::RequestBuilder> {
+    transaction(move |state| {
+        state.with_binding(&id, |_, binding| binding.text_request(&text, manual))
+    })
+    .await
 }
 
 impl vault::Binding {
@@ -557,13 +629,21 @@ pub(super) async fn send(id: &str, req: reqwest::RequestBuilder) -> SendOutcome 
         Err(_) => SendOutcome::Unknown("微信请求未完成。".into()),
     };
     if outcome == SendOutcome::Revoked {
-        let mut state = STATE.lock().unwrap();
-        // A late reply must not suspend a newly bound account.
-        if state.active.as_deref() == Some(id) {
-            *state = Sessions::default();
-            if vault::with_local(vault::Vault::suspend).is_err() {
-                log::warn!("微信会话已失效，无法保存暂停状态，请解除本地绑定");
+        let id = id.to_owned();
+        let suspended = transaction(move |state| {
+            if let Some(active) = state.active.as_ref().filter(|active| active.id == id) {
+                let identity = active.identity;
+                *state = Sessions::default();
+                vault::with_held(|store| {
+                    store.verified(&identity)?;
+                    store.suspend()
+                })?;
             }
+            Ok(())
+        })
+        .await;
+        if suspended.is_err() {
+            log::warn!("微信会话已失效，无法保存暂停状态，请解除本地绑定");
         }
     }
     outcome
@@ -727,7 +807,10 @@ mod tests {
         for status in ["need_verifycode", "confirmed_but_need_verifycode"] {
             assert_eq!(s.bind(&json!({"status":status})).unwrap()["stage"], "pin");
         }
-        assert!(prepare("no-session", "sample", false).is_err());
+        assert!(matches!(
+            Sessions::default().with_binding("no-session", |_, _| Ok(())),
+            Err(CHANGED)
+        ));
     }
 
     #[test]
@@ -811,7 +894,10 @@ mod tests {
     #[test]
     fn replacing_requires_the_current_handle_and_explicit_confirmation() {
         let mut state = Sessions {
-            active: Some("old".into()),
+            active: Some(ActiveBinding {
+                id: "old".into(),
+                identity: [0; 32],
+            }),
             pending: None,
         };
         assert!(state.check_target(None).is_err());

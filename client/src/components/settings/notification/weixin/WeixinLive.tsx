@@ -3,7 +3,7 @@ import { Check, Copy, ChevronDown, ChevronUp, LoaderCircle, QrCode, Send } from 
 import { useTranslation } from 'react-i18next';
 import { ChannelAutomatic } from '../ChannelAutomatic';
 import { invoke } from '@tauri-apps/api/core';
-import { confirmWeixin, currentWeixin, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, useWeixinSession } from '@/utils/weixinSession';
+import { handleWeixinStartError, confirmWeixin, currentWeixin, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, useWeixinSession } from '@/utils/weixinSession';
 import { useAppStore } from '@/stores/appStore';
 import { testWeixinNotification } from '@/utils/sendExternalNotification';
 
@@ -74,6 +74,13 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
             <span className="truncate text-xs text-text-muted">
               {id ? '微信单聊 · 本机直连' : error ? '微信通知已暂停' : '扫码验证本人单聊，确认后保存到系统凭据库'}
             </span>
+            {id && <span className="text-xs text-text-muted">
+              启用后向已绑定的微信发送任务报告。
+              <button type="button" className="text-accent hover:underline" onClick={() =>
+                document.getElementById('notification-report-preview')?.scrollIntoView({ block: 'nearest' })}>
+                预览报告
+              </button>
+            </span>}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -108,7 +115,7 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
             <dt className="font-semibold text-text-primary">使用提醒</dt>
             <dd>仅支持向微信ClawBot发送通知。扫码可能影响已有连接，授权失效或网络异常时可能收不到通知，请以客户端记录为准。</dd>
             <dt className="font-semibold text-text-primary">隐私说明</dt>
-            <dd>MaaPetit 不读取微信通讯录或其他聊天记录。仅在绑定验证时临时接收发给机器人的消息，核对双方标识和校验码，不保存消息正文。账号标识和会话凭据保存在本机系统凭据库。</dd>
+            <dd>启用后，发往微信的报告可能包含配置名、定时策略名、任务结果和钓鱼统计。MaaPetit 不读取微信通讯录或其他聊天记录。仅在绑定验证时临时接收发给机器人的消息，核对双方标识和校验码，不保存消息正文。账号标识和会话凭据保存在本机系统凭据库。</dd>
           </dl>
         </aside>}
         {id && <div className="flex flex-wrap items-center justify-between gap-3">
@@ -210,6 +217,7 @@ function BindingSteps({ saving, replaceId, onCancel }: { saving: boolean; replac
       }
     } catch (e) {
       if (generation.current !== seq) return;
+      if (!id.current && handleWeixinStartError(e, replaceId)) return;
       stop(typeof e === 'string' && !/[a-z]{3,}:\/\//i.test(e) ? e : '微信验证中断。');
     } finally {
       if (generation.current === seq) setBusy(false);
@@ -247,7 +255,7 @@ function BindingSteps({ saving, replaceId, onCancel }: { saving: boolean; replac
       {challenge && <VerificationCode key={challenge} code={challenge} />}
       {stage === 'verify' && (
         <div className="flex justify-center">
-          <button type="button" className={primary} disabled={saving || busy} onClick={() => confirmWeixin(id.current)}>
+          <button type="button" className={primary} disabled={saving || busy} onClick={() => confirmWeixin(id.current, () => stop('本次验证已过期，请重新扫码。'))}>
             确认由我在本人单聊中发送
           </button>
         </div>
