@@ -1,5 +1,24 @@
 # Auto Tree Chopping
 
+## Map selection (experimental)
+
+Use this route for mature trees at uneven intervals on level ground without guide tiles. The task visits only the trees you select. Existing white-line and blind routes retain their settings.
+
+**Before starting**　Use a foreground Windows game window with the game set to Simplified Chinese. The task accepts 16:9 and 16:10. Only offline tests cover 16:10. Ultrawide play is unavailable. Equip the axe and face due north or south. Check which way W moves you on the map. Put food on the hotbar if you want automatic eating.
+
+1. Under **Auto Tree Chopping → Route Layout**, choose **Map selection (experimental)**. Start with the **selection code blank** to scan only. The task opens the M map, pans and stitches views, and saves candidate trees. Black areas have no reliable map data.
+2. Open `orchard/picker.html` in the configuration directory. Select mature trees on the same level. Add missed crowns and mark banks, houses and cliffs as exclusions. Check tree maturity, elevation and any trees harvested manually today. Try one or two trees first.
+3. Copy the selection code, paste it into the same task, confirm **Camera direction** and start again. The task orders reachable standing positions and faces each trunk after approaching. Switching away stops input. Clear the code to rescan, then select again.
+
+### Reading results
+
+- The overlay shows progress and total wood for the current run. A tree needs both a credible stamina decrease and a new wood notification to receive credit. A smaller drop than three points with wood received is marked as partial. Old drops and wood picked up after switching trees count only towards the total.
+- The task reserves up to three swings per tree per game day before sending input. Interruptions preserve the reservation. Reuse the selection code to check for pending drops. Previously attempted trees without receipts remain unconfirmed and are skipped for further swings. Three consecutive trees without a confirmed hit pause the task.
+- Refresh the picker after the run. Nearby coordinates after a rescan can retain an attempt marker, but wood credits stay with their original map version. Changes in the scan origin, zoom or terrain can shift positions. Manually exclude trees already harvested today after rescanning.
+- The default folder `config/orchard/` holds map images, the picker, a daily record per account and the latest `last_run.json`. The images mask the UID and detected nameplates but may still contain in-game text. Keep them private. If saving fails, check write permissions.
+
+## White-line route
+
 Walks forward along a soil road printed with a white line, chops the trees on both sides one by one and picks up the logs, then stops at the end of the line. The line is read the same way by day and at night, with no color settings. Lay out the road and trees as described below and the task will run cleanly.
 
 > [!IMPORTANT]
@@ -137,7 +156,7 @@ The task stops when it reaches the end of the line, when the game reports multip
 
 | Option | Default | Description |
 | --- | --- | --- |
-| **Route Layout** | `Tilled Soil Road + Green Field Line (Recommended)` | The layout described on this page. The other choice, **Colored Tiles (Old)**, will be removed later. |
+| **Route Layout** | `Tilled Soil Road + Green Field Line (Recommended)` | The default follows a white line. Use the blind route for regular rows or map selection for level orchards without guide tiles. Colored tiles are a legacy option. |
 | **White-Line Detector** | `Classic Vision (Default)` | Defaults to the classic OpenCV pipeline for tilled soil and white-line detection; can optionally switch to **AI Semantic Segmentation (Experimental)** to evaluate the 4-class model across dusk, shade, night, and corners (auto-falls back to classic vision if unavailable). |
 | **In-game Daylight (Sunrise / Sunset)** | `07:00` / `16:00` | The sunrise and sunset set in the game's Weather Clock → Daylight, in server time. Keep the default if you never changed it; see [Setting the Daylight Hours](#setting-the-daylight-hours). |
 | **Swing Hold Time (s)** | `3.5` | Seconds the attack button is held at each tree, about one swing per 0.95 s, so 3.5 s gives 4 swings. Raise it if pickup starts before the tree falls; lower it if the axe keeps swinging after the tree is down. Accepts 1 to 15. |
