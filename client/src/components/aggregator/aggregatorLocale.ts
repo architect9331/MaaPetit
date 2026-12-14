@@ -91,40 +91,6 @@ export function marketItemName(name: string, language: string): string {
   return exactVietnamese(key) || replaceKnownNames(name);
 }
 
-let allNames: [string, string][] | undefined;
-
-/** Longest run of words that every Vietnamese name shares, e.g. 浴缸 -> "Bồn Tắm". */
-function sharedWords(names: string[]): string | undefined {
-  const [first, ...rest] = names.map(name => name.split(/\s+/));
-  const contains = (words: string[], run: string[]) => words.some((_, i) => run.every((w, j) => words[i + j]?.toLowerCase() === w.toLowerCase()));
-  for (let length = first.length; length > 0; length--) {
-    for (let start = 0; start + length <= first.length; start++) {
-      const run = first.slice(start, start + length);
-      if (rest.every(words => contains(words, run))) return run.join(' ');
-    }
-  }
-  return undefined;
-}
-
-/**
- * Label for a hot search keyword. Keywords are often fragments of item names (浴缸, 专业), so
- * when there is no exact name the words shared by every official name containing it are used.
- * Clicking the chip still searches with the original keyword.
- */
-export function marketKeywordLabel(keyword: string, language: string): string {
-  if (!isVietnameseLanguage(language)) return keyword;
-  const key = keyword.trim();
-  const exactName = exactVietnamese(key);
-  if (exactName) return exactName;
-  if ([...key].length >= 2 && CJK.test(key)) {
-    allNames ??= Object.entries({ ...handbookNames.names, ...MARKET_VI_NAMES } as Record<string, string>);
-    const matches = allNames.filter(([zh]) => zh.includes(key)).map(([, vi]) => vi);
-    const shared = matches.length >= 2 ? sharedWords(matches) : undefined;
-    if (shared) return shared;
-  }
-  return replaceKnownNames(keyword);
-}
-
 /** Translates the shop catalog's category / quality tags; unknown tags are shown as published. */
 export function catalogTagLabel(tag: string, t: TFunction): string {
   const category = CATALOG_CATEGORY_KEYS[tag];

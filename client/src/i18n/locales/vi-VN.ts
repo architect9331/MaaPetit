@@ -2395,7 +2395,6 @@ export default {
     quantityLimitHint: 'Đặt thủ công giới hạn trên số lượng cây ({{min}}–{{max}})',
     unitPlantShort: '',
     qtyModeFixedPair: 'Đặt số lượng A / B',
-    qtyModeFixedSingle: 'Đặt số lượng',
     qtyModeAutoSplit: 'Tự chia tổng',
     qtyModeUnlimited: 'Lấp đầy không gian',
     parentCountLabel: 'Số lượng {{name}}',

@@ -30,6 +30,7 @@ const neighborIds = new Set(neighborById.keys());
 interface Props {
   open: boolean;
   onClose: () => void;
+  navigationBack?: () => void;
   variant?: 'modal' | 'page';
   backBanner?: ReactNode;
   initialNeighborId?: string | null;
@@ -41,6 +42,7 @@ interface Props {
 export function NeighborWorkbenchModal({
   open,
   onClose,
+  navigationBack,
   variant = 'modal',
   backBanner,
   initialNeighborId,
@@ -63,12 +65,16 @@ export function NeighborWorkbenchModal({
   );
 
   const lastAppliedJumpSeqRef = useRef<number>(0);
+  const initializedModalRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
     if (isPage && jumpSeq !== undefined) {
       if (jumpSeq === 0 || jumpSeq === lastAppliedJumpSeqRef.current) return;
       lastAppliedJumpSeqRef.current = jumpSeq;
+    } else if (!isPage) {
+      if (initializedModalRef.current) return;
+      initializedModalRef.current = true;
     }
     if (initialNeighborId !== undefined) {
       setId(initialNeighborId);
@@ -123,7 +129,7 @@ export function NeighborWorkbenchModal({
                     className="rounded-[6px] border border-border bg-bg-elevated p-2 text-xs"
                   >
                     <p>
-                      <strong>{nt(gift.name)}</strong> ·{' '}
+                      <strong>{nt(gift.name.replace(/^#/, ''))}</strong> ·{' '}
                       {t('handbook.itemCount', { count: gift.itemCount ?? 0 })}
                     </p>
                     <div className="mt-1 flex flex-wrap gap-1">
@@ -146,7 +152,7 @@ export function NeighborWorkbenchModal({
                         icon={gift.name}
                         onClick={giftRecipe ? () => setPeekRecipeId(giftRecipe.id) : undefined}
                       >
-                        {nt(gift.name)}
+                        {nt(gift.name.replace(/^#/, ''))}
                         {giftRecipe ? ` · ${t('handbook.viewRecipe')} ›` : ''}
                       </HandbookLink>
                     );
@@ -269,6 +275,7 @@ export function NeighborWorkbenchModal({
       onClose={onClose}
       variant={variant}
       backBanner={backBanner}
+      navigationBack={navigationBack}
       onBack={!isPage && neighbor ? () => setId(null) : undefined}
       title={isPage ? t('handbook.neighbors', '友邻手册') : t('handbook.neighborsTitle')}
       saveFailed={saveFailed}
