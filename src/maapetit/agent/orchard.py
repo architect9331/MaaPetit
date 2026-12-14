@@ -1,21 +1,21 @@
-"""双排林区的地图规划、走位和画面反馈。所有坐标使用 1280×720 参考画面。"""
+"""林区地图上的坐标、配准和位移估计。所有距离按 1280×720 参考视野计算。"""
 from __future__ import annotations
 
-from collections import Counter, deque
-from collections.abc import Callable, Iterable
+from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 import math
-import re
 from statistics import median
 
 import cv2
 import numpy as np
 
+from .game_view import GameViewport, REFERENCE_SIZE, scale_vertical_roi
 from .img_types import Frame
 
 
 class OrchardError(Exception):
-    """定位或拾取证据不足。与任务停止异常分开处理。"""
+    """林区定位或路径检查失败，调用方须停止当前路线。"""
 
 
 @dataclass(frozen=True)
@@ -46,6 +46,20 @@ class Tree:
         return Point(self.center.x - self.side * self.spacing * .30, self.foot().y)
 
 
+def map_point(view: GameViewport, x: int, y: int) -> tuple[int, int]:
+    """地图拖动的起止点和地标均相对画面中心映射，Runtime 负责换算到设备像素。"""
+    return view.panel_x(x), round(360 + (y - 360) * view.vertical_scale)
+
+
+def reference_view(frame: Frame, view: GameViewport) -> Frame:
+    """裁出以中心为锚点的 16:9 参考带。此后的名牌、树冠、遮罩和配准都在该带内计算。"""
+    x, y = map_point(view, 0, 0)
+    right, bottom = map_point(view, *REFERENCE_SIZE)
+    if not x and not y and (right, bottom) == REFERENCE_SIZE:
+        return frame
+    return cv2.resize(frame[y:bottom, x:right], REFERENCE_SIZE)
+
+
 def bottom_nameplate_hint(frame: Frame, expected: Point) -> bool:
     """头像栏附近的白色字带只用于决定是否试拖，不能用作角色坐标。"""
     mask = (frame[552:620].min(axis=2) > 166).astype(np.uint8)
@@ -55,17 +69,22 @@ def bottom_nameplate_hint(frame: Frame, expected: Point) -> bool:
                for x, _, w, h, _ in boxes)
 
 
-def player(frame: Frame, *, near: Point | None = None, scale: float = 1.) -> Point:
+def nameplates(frame: Frame) -> list[tuple[int, int, int, int]]:
+    """定位要求唯一的常规名牌，脱敏则遮挡全部疑似文字，包括窄名牌。"""
     mask = (frame.min(axis=2) > 166).astype(np.uint8)
     mask[:72] = mask[560:] = 0
     mask[:, :85] = mask[:, 1180:] = 0
     mask[480:, :450] = 0
     grouped = cv2.dilate(mask, np.ones((4, 8), np.uint8))
     boxes = cv2.connectedComponentsWithStats(grouped, connectivity=8)[2][1:]
+    return [(int(x), int(y), int(w), int(h)) for x, y, w, h, _ in boxes if 12 <= w <= 230 and 6 <= h <= 36]
+
+
+def player(frame: Frame, *, near: Point | None = None) -> Point:
     choices = []
-    for x, y, w, h, _ in boxes:
+    for x, y, w, h in nameplates(frame):
         if 45 <= w <= 120 and 9 <= h <= 30:
-            p = Point(float(x + w / 2), float(y + h / 2 + 37 * scale))
+            p = Point(float(x + w / 2), float(y + h / 2 + 37))
             if near is None or near.distance(p) < 85:
                 choices.append(p)
     if len(choices) != 1:
@@ -73,92 +92,28 @@ def player(frame: Frame, *, near: Point | None = None, scale: float = 1.) -> Poi
     return choices[0]
 
 
-def map_open(frame: Frame, scale: float) -> bool:
-    y = round(720 - 111 * scale)
-    badge = frame[y:y + round(45 * scale), 50:380]
+def map_open(frame: Frame, view: GameViewport) -> bool:
+    """底栏和关闭图标使用两个独立的边缘锚点，在裁取地图参考带前检查。"""
+    def crop(roi: tuple[int, int, int, int], anchor: int) -> Frame:
+        x, y, w, h = view.hud_roi(scale_vertical_roi(roi, view.vertical_scale, anchor_y=anchor))
+        return frame[y:y+h, x:x+w]
+
+    badge = crop((50, 609, 330, 45), 720)
+    close = crop((1180, 10, 70, 62), 0)
     orange = (badge[:, :, 2] > 180) & (badge[:, :, 1] > 110) & (badge[:, :, 0] < 150)
-    return bool(orange.mean() > .04 and np.count_nonzero(frame[10:72, 1180:1250].min(axis=2) > 200) > 70)
+    return bool(orange.mean() > .04 and (close.min(axis=2) > 200).mean() > .016)
 
 
-def _row(gray: Frame, x: int, y: int, scale: float) -> tuple[list[Point], float]:
-    # 每一行都必须匹配同一个树冠，避免逐棵更新模板时跳到邻排。
-    sample = gray[y-12:y+16, x-12:x+12]
-    if sample.shape != (28, 24) or sample.std() < 10:
-        return [], 0.
-    contrast = float(sample[4:12, 6:18].mean() - sample[21:, 6:18].mean())
-    if contrast < 16:
-        return [], 0.
-    points = [Point(x, y)]
-    scores: list[float] = []
-    for i in range(1, 16):
-        prev = points[-1]
-        # 透视投影使靠近画面底部的树距稍大。
-        drift = (prev.x - 640) * .0075
-        px = round(prev.x + drift)
-        py = round(prev.y + (32 + .67 * (i - 1)) * scale)
-        if not (25 <= px <= 1160 and py <= 561):
-            break
-        size = 1. + .009 * i
-        template = cv2.resize(sample, None, fx=size, fy=size)
-        search = gray[py-20:py+26, px-20:px+22]
-        _, score, _, (tx, ty) = cv2.minMaxLoc(cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED))
-        if score < .52:
-            break
-        point = Point(px - 20 + tx + round(12 * size), py - 20 + ty + round(12 * size))
-        if abs(point.x - prev.x - drift) > 6 or abs(point.y - py) > 7:
-            break
-        points.append(point)
-        scores.append(score)
-    quality = sum(scores) / max(1, len(scores)) + min(contrast, 60) / 400
-    return points, quality
-
-
-def plan(frame: Frame, at: Point, scale: float = 1.) -> list[Tree]:
-    """从通道首端向地图下方识别两排，验证行距，再从近侧折返。"""
-    if not (130 <= at.x <= 1135 and 108 <= at.y <= 450):
-        raise OrchardError("请站在两排首棵树之间，地图下方需留出至少三棵树的空间")
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    rows: dict[int, list[Point]] = {}
-    for side in (-1, 1):
-        best = -1.
-        for dx in range(12, 26, 2):
-            for dy in range(-20, 3, 2):
-                x, y = round(at.x + side * dx), round(at.y + dy)
-                row, quality = _row(gray, x, y, scale)
-                if len(row) < 3 or quality < .8:
-                    continue
-                score = min(11, len(row)) * .08 + quality - .004 * abs(dx - 18)
-                if score > best:
-                    rows[side], best = row, score
-    if len(rows) != 2:
-        raise OrchardError("没有找到成对的连续树冠，请检查地图缩放和角色起点")
-    widths: list[float] = []
-    for left, right in zip(rows[-1], rows[1]):
-        width = right.x - left.x
-        if not 28 <= width <= 50 or abs(left.y - right.y) > 14 or (widths and abs(widths[-1] - width) > 6):
-            break
-        widths.append(width)
-    if len(widths) < 3:
-        raise OrchardError("两排间距变化过大，无法确认通道")
-    n = len(widths)
-    first = min(rows, key=lambda s: at.distance(rows[s][0]))
-    return [
-        Tree(f"{'R' if side > 0 else 'L'}{i + 1:02}", rows[side][i], side, widths[i])
-        for side in (first, -first)
-        for i in (range(n) if side == first else reversed(range(n)))
-    ]
-
-
-def locate(base: Frame, current: Frame, goal: Point | None, scale: float,
+def locate(base: Frame, current: Frame, goal: Point | None,
            refine: Callable[[Frame, Frame, Point, Frame], Point] | None = None) -> Point:
     """地图平移后用分散的地标配准，排除固定按钮与重复树冠造成的伪匹配。"""
     center = base[200:360, 531:794]
     _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(current, center, cv2.TM_CCOEFF_NORMED))
     if score >= .88 and center.std() > 10 and abs(x - 531) <= 8 and abs(y - 200) <= 8:
-        mark = player(current, near=goal, scale=scale)
+        mark = player(current, near=goal)
         return Point(mark.x - x + 531, mark.y - y + 200)
     mat = register(base, current)
-    mark = player(current, scale=scale)
+    mark = player(current)
     result = project(mat, mark)
     if refine is not None and result.distance(mark) > 45:
         result = refine(base, current, mark, mat)
@@ -197,12 +152,6 @@ def project(mat: Frame, mark: Point) -> Point:
     if np.any(np.abs(projected[1:] - projected[0] - 15 * np.eye(2)) > 5):
         raise OrchardError("地图比例或位置变化过大")
     return result
-
-
-def visible_score(frame: Frame) -> float:
-    """视角评分只衡量角色附近的遮挡，不能用来断定树龄或是否命中。"""
-    h, s, _ = cv2.split(cv2.cvtColor(frame[322:470, 585:695], cv2.COLOR_BGR2HSV))
-    return 1. - float(((h > 24) & (h < 100) & (s > 38)).mean())
 
 
 def aligned(at: Point, tree: Tree, route: list[Tree]) -> bool:
@@ -249,9 +198,6 @@ def movement(at: Point, target: Point, heading: int, interval: int) -> list[Puls
     return [Pulse(part(x, a, b), part(y, a, b), duration_ms=b - a) for a, b in zip(edges, edges[1:])]
 
 
-WOOD = frozenset(("碎木", "热木", "木材", "木料", "木头", "原木", "软木", "硬木", "龙血树木", "杉木", "猴面包木"))
-
-
 @dataclass(frozen=True)
 class MotionSample:
     tree: str
@@ -264,9 +210,8 @@ class MotionSample:
 
 class MotionHistory:
     """由最近实际执行的短步和地图位移估计偏航与步速，碰撞或转镜时不学习。"""
-    def __init__(self, *, separate_axes: bool = False) -> None:
+    def __init__(self) -> None:
         self.history: deque[MotionSample] = deque(maxlen=6)
-        self.separate_axes = separate_axes
 
     def _axis_gain(self, horizontal: bool) -> float:
         # 只从主方向明确的行程学习该轴。两个独立落点不一致时先保留标称速度。
@@ -306,100 +251,9 @@ class MotionHistory:
         # 切勿用一次起步迟滞来放大后续操作。前两次只做部分角度修正。
         blend = min(1., len(self.history) / 3.)
         yaw = median(s.angle for s in self.history) * blend
-        gain = median(s.gain for s in self.history) if len(self.history) >= 3 else 1.
         delta = complex(destination.x - at.x, destination.y - at.y)
         rotated = delta * complex(math.cos(yaw), -math.sin(yaw))
-        if self.separate_axes:
-            corrected = complex(rotated.real / self._axis_gain(True), rotated.imag / self._axis_gain(False))
-        else:
-            corrected = rotated / min(1.2, max(.86, gain))
+        corrected = complex(rotated.real / self._axis_gain(True), rotated.imag / self._axis_gain(False))
         if abs(corrected.real) > 40 or abs(corrected.imag) > 54:
             return destination
         return Point(at.x + corrected.real, at.y + corrected.imag)
-
-
-def wood_rows(texts: Iterable[str]) -> Counter[str]:
-    counts: Counter[str] = Counter()
-    for text in texts:
-        match = re.fullmatch(r"([一-鿿]+)(?:[×xX*]([1-9][0-9]?))?", "".join(text.split()))
-        if match and match[1] in WOOD:
-            counts[match[1]] += int(match[2] or 1)
-    return counts
-
-
-def feed_text(frame: Frame, scale: float) -> Frame:
-    """只保留通知栏两行文字。排除左侧物品图标和移动的场景。"""
-    top, bottom = (round(360 + offset * scale) for offset in (26, 135))
-    strip = cv2.cvtColor(frame[top:bottom, 38:178], cv2.COLOR_BGR2GRAY)
-    return cv2.resize(strip, (140, 109), interpolation=cv2.INTER_AREA)
-
-
-def receipt_row(box: tuple[int, int, int, int], scale: float) -> bool:
-    x, y, _, h = box
-    cy = (y + h / 2 - 360) / scale + 360
-    return 48 <= x <= 88 and 10 <= h / scale <= 39 and min(abs(cy - 413), abs(cy - 464)) < 10
-
-
-def read_receipt(frame: Frame, scale: float,
-                 hits: Iterable[tuple[str, float, tuple[int, int, int, int]]]) -> tuple[Counter[str], Frame]:
-    """仅跟踪确实出现木材的文字行，另一行即使有静止高光也不影响换页。"""
-    counts: Counter[str] = Counter()
-    active: set[int] = set()
-    for text, score, box in hits:
-        if score < .85 or not receipt_row(box, scale):
-            continue
-        items = wood_rows([text])
-        if items:
-            active.add(int(box[1] + box[3]/2 > 360 + 78*scale))
-            counts.update(items)
-    strip = feed_text(frame, scale)
-    if active:
-        if 0 not in active:
-            strip[:51, :] = 0
-        if 1 not in active:
-            strip[51:, :] = 0
-    return counts, strip
-
-
-def _page_left(previous: Frame, current: Frame) -> bool:
-    """文字已滑出左侧才允许同名物品再次计数。单次 OCR 漏读不代表换页。"""
-    found = False
-    for y in (27, 78):
-        reference = previous[y-10:y+11, 33:75]
-        if np.count_nonzero(reference > 170) < 50:
-            continue
-        found = True
-        search = current[y-14:y+15, 29:79]
-        score = cv2.minMaxLoc(cv2.matchTemplate(search, reference, cv2.TM_CCOEFF_NORMED))[1]
-        if score >= .52:
-            return False
-    return found
-
-
-class Receipts:
-    """先记录拾取前基线，只接受连续两帧稳定出现的新增木材。"""
-    def __init__(self, baseline: Counter[str], strip: Frame | None = None) -> None:
-        self.previous = baseline
-        self.credited = baseline.copy()
-        self.total: Counter[str] = Counter()
-        self.anchor = strip if baseline else None
-        self.blank = 0
-
-    def observe(self, rows: Counter[str], strip: Frame | None = None) -> None:
-        self.blank = 0 if rows else self.blank + 1
-        if rows:
-            self.anchor = strip
-        elif self.anchor is not None and strip is not None:
-            if _page_left(self.anchor, strip):
-                self.credited.clear()
-                self.anchor = None
-        elif self.blank >= 4:
-            self.credited.clear()
-        stable = rows & self.previous
-        self.total.update(stable - self.credited)
-        self.credited |= stable
-        self.previous = rows
-
-    def settled(self, elapsed: float) -> bool:
-        """混合掉落的第三页可能在按 F 后约 3.9 秒才稳定，短暂失读时仍保留锚点。"""
-        return elapsed >= 4.25 and self.blank >= 3 and self.anchor is None

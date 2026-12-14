@@ -1,10 +1,11 @@
-"""Foreground-only read-only progress display shared by task actions."""
-from contextlib import contextmanager
+"""Show read-only task progress while the game has focus."""
+from collections.abc import Callable, Generator
+from contextlib import closing, contextmanager
 import sys
 
 
 @contextmanager
-def progress_overlay(runtime):
+def progress_overlay(runtime) -> Generator[Callable[[str], None], None, None]:
     info = runtime.controller.info
     hwnd = info.get("hwnd") if isinstance(info, dict) else None
     if sys.platform != "win32" or not hwnd:
@@ -16,19 +17,15 @@ def progress_overlay(runtime):
     )
 
     prev_dpi = configure_dpi()
-    overlay = None
     try:
-        overlay = Overlay()
+        with closing(Overlay()) as overlay:
+            def show(text: str) -> None:
+                service_messages()
+                if game_is_foreground(hwnd):
+                    overlay.display(hwnd, text)
+                else:
+                    overlay.hide()
 
-        def show(text):
-            service_messages()
-            if game_is_foreground(hwnd):
-                overlay.display(hwnd, text)
-            else:
-                overlay.hide()
-
-        yield show
+            yield show
     finally:
-        if overlay is not None:
-            overlay.close()
         restore_dpi(prev_dpi)

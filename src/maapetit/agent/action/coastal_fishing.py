@@ -3451,6 +3451,7 @@ class CoastalFishingAction(CustomAction):
         stop_reason = ""
         budget: TimeBudget | None = None
         pier_recovery_failed = False
+        coast_search_failed = False
         no_catch_stopped = False
         recovery_used_since_catch = False
         auto_recoveries = 0
@@ -3462,7 +3463,11 @@ class CoastalFishingAction(CustomAction):
             else FishingSessionTracker(
                 "coastal",
                 record_harvest=record_harvest,
-                meta={"target_quality": target_quality, "cast_strategy": cast_strategy.key},
+                meta={
+                    "target_quality": target_quality,
+                    "cast_strategy": cast_strategy.key,
+                    "maa_task_id": getattr(getattr(argv, "task_detail", None), "task_id", None),
+                },
                 clock=active_clock(),
             )
         )
@@ -3679,6 +3684,12 @@ class CoastalFishingAction(CustomAction):
                 else:
                     runtime.log(f"已满足停止条件（{reason}），海岸巡逻自动钓鱼安全收尾。")
             return reason
+
+        def _abort_coast_search(reason: str) -> None:
+            nonlocal coast_search_failed, stop_reason
+            coast_search_failed = True
+            stop_reason = reason
+            runtime.log(reason)
 
         def _timed_stop_pending() -> bool:
             return stop_ctrl.timed_stop() is not None
@@ -3912,6 +3923,20 @@ class CoastalFishingAction(CustomAction):
                 f" loop_fps={frames_seen / total:.2f} ort={provider}"
                 f"；收竿到下一竿 avg={post_catch_avg:.1f}s n={post_catch_wait_count}"
             )
+
+        def _save_cast_progress(tracker: FishingSessionTracker) -> None:
+            tracker.try_detect_account(runtime, frame=last_patrol_frame)
+            tracker.sync(
+                casts=casts,
+                catches=catches,
+                gold_catches=gold_catches,
+                eats=eats,
+                escaped=escaped,
+                timeouts=misses,
+                fish=harvest_counts,
+                meta={"target_quality": target_quality, "turnarounds": turnarounds},
+            )
+            tracker.flush(force=True)
 
         def _summary(ending: str, tracker: FishingSessionTracker) -> str:
             reason_tag = "" if ending == "已停止" else format_stop_reason_tag(stop_reason)
@@ -4742,6 +4767,7 @@ class CoastalFishingAction(CustomAction):
                                                 hooked_lost += 1
                                             else:
                                                 empty_casts += 1
+                                        _save_cast_progress(stats_tracker)
                                         submit_aim_samples(
                                             sampler,
                                             aim_res,
@@ -4844,7 +4870,6 @@ class CoastalFishingAction(CustomAction):
                                     recovery_used_since_catch = False
                                     if best_fish.is_gold:
                                         gold_catches += 1
-                                    stats_tracker.try_detect_account(runtime, frame=last_patrol_frame)
                                     stats_tracker.note_catch_rarity(loop_outcome.name, loop_outcome.rarity)
                                     if loop_outcome.is_radiant:
                                         stats_tracker.note_catch_radiant(loop_outcome.name)
@@ -4856,20 +4881,6 @@ class CoastalFishingAction(CustomAction):
                                         is_radiant=loop_outcome.is_radiant,
                                         cast_no=casts,
                                     )
-                                    stats_tracker.sync(
-                                        casts=casts,
-                                        catches=catches,
-                                        gold_catches=gold_catches,
-                                        eats=eats,
-                                        escaped=escaped,
-                                        timeouts=misses,
-                                        fish=harvest_counts,
-                                        meta={"target_quality": target_quality, "turnarounds": turnarounds},
-                                    )
-                                    stats_tracker.flush(force=True)
-                                    if loop_outcome.stopped or runtime.stopped:
-                                        stop_reason = "手动停止"
-                                        return False
                                 elif isinstance(loop_outcome, CastEscaped):
                                     submit_aim_samples(
                                         sampler,
@@ -4898,6 +4909,10 @@ class CoastalFishingAction(CustomAction):
                                         empty_casts += 1
                                     skip_fish_until = task_time.monotonic() + 1.8
 
+                                _save_cast_progress(stats_tracker)
+                                if isinstance(loop_outcome, CastCaught) and (loop_outcome.stopped or runtime.stopped):
+                                    stop_reason = "手动停止"
+                                    return False
                                 if _timed_stop_pending() or stop_ctrl.catch_reason(catches) is not None:
                                     continue
                                 # Restore coastline yaw & top-down pitch after catch animation before resuming patrol.
@@ -5078,7 +5093,7 @@ class CoastalFishingAction(CustomAction):
                                 meta={"sub_event": "lost_coast_abort", "frame_kind": "patrol", "ocean_side": ocean_side},
                                 priority=True,
                             )
-                            runtime.log("掉头后视野内仍未重新发现海面，海岸巡逻安全停止，避免在障碍物处卡住。")
+                            _abort_coast_search("掉头后视野内仍未重新发现海面，海岸巡逻安全停止，避免在障碍物处卡住。")
                         return False
                     return True
 
@@ -5629,7 +5644,7 @@ class CoastalFishingAction(CustomAction):
                             meta={"sub_event": "lost_coast_abort", "frame_kind": "patrol", "ocean_side": ocean_side},
                             priority=True,
                         )
-                        runtime.log("已偏离海岸较远且周围未重新发现海面，海岸巡逻安全停止，避免在障碍物处卡住。")
+                        _abort_coast_search("已偏离海岸较远且周围未重新发现海面，海岸巡逻安全停止，避免在障碍物处卡住。")
                         break
                     # Gently yaw in place toward the expected ocean side to re-acquire shoreline.
                     debug_hud.update_fishing(
@@ -6356,13 +6371,10 @@ class CoastalFishingAction(CustomAction):
             if not runtime.stopped and last_patrol_frame is not None:
                 _brake_live_sprint()
             sprint_sync.last_toggled_frame = None
+            interrupted = bool(network_error_reason) or overlay_blocked or no_catch_stopped or pier_recovery_failed or coast_search_failed
             if stats_tracker is not None:
                 stats_tracker.finish(
-                    status=(
-                        "stopped"
-                        if runtime.stopped
-                        else ("interrupted" if network_error_reason or overlay_blocked or no_catch_stopped or pier_recovery_failed else "completed")
-                    ),
+                    status="stopped" if runtime.stopped else "interrupted" if interrupted else "completed",
                     stop_reason=network_error_reason or stop_reason or ("手动停止" if runtime.stopped else ""),
                     casts=casts,
                     catches=catches,
@@ -6426,7 +6438,7 @@ class CoastalFishingAction(CustomAction):
             if runtime.stopped and stats_tracker is not None and casts > 0:
                 runtime.log(_summary("已停止", stats_tracker), after_stop=True)
 
-        if network_error_reason or overlay_blocked or no_catch_stopped or pier_recovery_failed:
+        if interrupted:
             return False
 
         if pier_shuttle_test:

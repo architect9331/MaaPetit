@@ -180,7 +180,7 @@ RECAST_SEARCH_RADIUS_PX: float = 300.0
 MAX_CHAINED_SCHOOL_CATCHES: int = 5
 MAX_MISSING_LINE_TICKS: int = 12
 MAX_TURNAROUND_STREAK: int = 2
-DEAD_END_CONFIRM_TICKS: int = 2
+DEAD_END_CONFIRM_TICKS: int = 3
 SHORE_APPROACH_MAX_PULSES: int = 6
 SHORE_APPROACH_FIRST_PULSE_S: float = 0.36
 SHORE_APPROACH_PULSE_S: float = 0.24
@@ -247,7 +247,6 @@ class _SessionCounters:
     cancel_reasons: Counter[str] = field(default_factory=Counter)
     escaped: int = 0
     misses: int = 0
-    timeouts: int = 0
     stop_reason: str = ""
     telemetry_stop_reason: str = ""
     post_eat_grace_until: float = 0.0
@@ -358,7 +357,10 @@ def _choose_shore_approach_keys(
     elif dx > 65.0:
         keys.append("right")
     if dy < -125.0:
-        keys.append("forward")
+        # When stepping sideways already reaches the adjacent bank, avoid stepping forward
+        # prematurely so lower/beside fish do not scroll off the bottom of the frame.
+        if (not keys) or (dy < -165.0 and abs(dy) > abs(dx) * 0.75):
+            keys.append("forward")
     elif dy > 105.0:
         keys.append("backward")
     if not keys:
@@ -593,6 +595,7 @@ class _ContinuousLinePatrol:
         self.currently_sprinting: bool = False
         self.pivot_lock_sign: int = 0
         self._pivot_lock_ticks: int = 0
+        self._pivot_cum_dx: int = 0
 
     @property
     def grid_steps(self) -> int:
@@ -737,6 +740,7 @@ class _ContinuousLinePatrol:
         if plan.at_dead_end:
             self.pivot_lock_sign = 0
             self._pivot_lock_ticks = 0
+            self._pivot_cum_dx = 0
             self.dead_end_ticks += 1
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)
@@ -768,6 +772,7 @@ class _ContinuousLinePatrol:
         if not plan.found:
             self.pivot_lock_sign = 0
             self._pivot_lock_ticks = 0
+            self._pivot_cum_dx = 0
             self.missing_ticks += 1
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)
@@ -797,17 +802,29 @@ class _ContinuousLinePatrol:
             if not align_camera:
                 self.pivot_lock_sign = 0
                 self._pivot_lock_ticks = 0
+                self._pivot_cum_dx = 0
                 self.stop_walk(adapter)
                 return ("corner_needs_camera", 0.0)
             if self.pivot_lock_sign == 0:
                 self.pivot_lock_sign = 1 if plan.bearing_deg >= 0.0 else -1
                 self._pivot_lock_ticks = 0
+                self._pivot_cum_dx = 0
             self._pivot_lock_ticks += 1
             if yaw_dx * self.pivot_lock_sign < 0:
-                yaw_dx = self.pivot_lock_sign * max(160, abs(yaw_dx))
-            if self._pivot_lock_ticks >= 18:
+                # Only hold monotonic direction during genuine ~80-90° symmetric horizontal-line
+                # flip-flops within a single corner budget (~700 dx / <= 5 ticks). Beyond that,
+                # unlock immediately so Z-bends (L->R) or slight 90° overshoots NEVER spin 180°!
+                if abs(plan.bearing_deg) >= 75.0 and self._pivot_cum_dx < 700 and self._pivot_lock_ticks <= 5:
+                    yaw_dx = self.pivot_lock_sign * max(160, abs(yaw_dx))
+                else:
+                    self.pivot_lock_sign = 1 if plan.bearing_deg >= 0.0 else -1
+                    self._pivot_lock_ticks = 1
+                    self._pivot_cum_dx = 0
+            self._pivot_cum_dx += abs(yaw_dx)
+            if self._pivot_lock_ticks >= 6 or self._pivot_cum_dx >= 900:
                 self.pivot_lock_sign = 0
                 self._pivot_lock_ticks = 0
+                self._pivot_cum_dx = 0
             self.stop_walk(adapter)
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)
@@ -815,9 +832,10 @@ class _ContinuousLinePatrol:
             runtime.sleep(0.055)
             return ("pivoted", 0.0)
 
-        if abs(plan.bearing_deg) <= 32.0:
+        if abs(plan.bearing_deg) <= 38.0:
             self.pivot_lock_sign = 0
             self._pivot_lock_ticks = 0
+            self._pivot_cum_dx = 0
 
         self.start_walk(adapter)
         if (
@@ -1212,7 +1230,7 @@ def _fish_confirmed_target(
                 is_new=loop_outcome.is_new,
                 casts=counters.casts,
                 eats=counters.eats,
-                timeouts=counters.timeouts,
+                timeouts=counters.misses,
             )
             if loop_outcome.stopped or runtime.stopped:
                 counters.stop_reason = "手动停止"
@@ -1233,13 +1251,19 @@ def _fish_confirmed_target(
                     )
             return _FishAttemptOutcome("caught")
 
-        counters.timeouts += 1
         if isinstance(loop_outcome, CastEscaped):
             counters.escaped += 1
             bite_out_tag = "escaped"
         else:
             counters.misses += 1
             bite_out_tag = "miss"
+        # 补抛可能紧接着开始，先保存本竿结果，避免等到下一次钓获才更新。
+        stats_tracker.try_detect_account(runtime, frame=cur_frame)
+        stats_tracker.sync(
+            casts=counters.casts, eats=counters.eats,
+            escaped=counters.escaped, timeouts=counters.misses,
+        )
+        stats_tracker.flush(force=True)
         if sampler is not None:
             submit_aim_samples(
                 sampler,
@@ -1827,6 +1851,7 @@ def _run_confirmed_school_session(
         cur_target, cur_frame = approach_res.target, approach_res.frame
 
     chained = 0
+    cancel_switches = 0
     while chained < MAX_CHAINED_SCHOOL_CATCHES:
         outcome = _fish_confirmed_target(
             runtime,
@@ -1875,8 +1900,39 @@ def _run_confirmed_school_session(
             patrol.restore_pitch_quick(runtime, adapter)
             break
         if outcome.status == "cancelled":
-            next_skip_until = task_time.monotonic() + inland_cancel_cooldown_s(outcome.cancel_reason)
             patrol.restore_pitch_quick(runtime, adapter)
+            if cancel_switches < 1 and stop_ctrl.check(counters.catches) is None and stop_ctrl.timed_stop() is None:
+                alt_cap = runtime.capture()
+                if alt_cap is not None:
+                    alt_seg = segment_frame(alt_cap)
+                    alt_water = (
+                        alt_seg.water_mask
+                        if (alt_seg is not None and alt_seg.water_px >= 2000)
+                        else None
+                    )
+                    alt_ready = [
+                        f
+                        for f in filter_castable_inland_fishes(
+                            detect_fish_with_water(alt_cap, alt_water),
+                            target_quality=target_quality,
+                            skip_zones=skip_zones,
+                            now=task_time.monotonic(),
+                        )
+                        if is_ready_to_cast_inland(f, water_mask=alt_water)
+                    ]
+                    if alt_ready:
+                        alt_confirmed = _confirm_inland_fish(
+                            runtime,
+                            alt_ready[0],
+                            detect_fish,
+                            target_quality=target_quality,
+                            skip_zones=skip_zones,
+                        )
+                        if alt_confirmed is not None:
+                            cancel_switches += 1
+                            cur_target, cur_frame = alt_confirmed
+                            continue
+            next_skip_until = task_time.monotonic() + inland_cancel_cooldown_s(outcome.cancel_reason)
             break
         if outcome.status == "miss":
             next_skip_until = task_time.monotonic() + 1.0
@@ -1936,6 +1992,7 @@ def run_inland_lake_fishing(
     fish_detector_fn: FishDetectorFn | None = None,
     inland_segmenter: InlandSegmenterAI | None = None,
     stats_tracker: FishingSessionTracker | None = None,
+    maa_task_id: int | None = None,
 ) -> InlandLakeFishingResult:
     """Execute smooth 2D Pure Pursuit white-line inland-lake auto-fishing loop."""
     del observe_route  # retained in signature for backwards compatibility
@@ -2075,6 +2132,7 @@ def run_inland_lake_fishing(
                 "cast_strategy": cast_strategy.key,
                 "route_end_mode": route_end_mode,
                 "patrol_profile": "line_contour_2d",
+                "maa_task_id": maa_task_id,
             },
             clock=active_clock(),
         )
@@ -2455,7 +2513,8 @@ def run_inland_lake_fishing(
             catches=counters.catches,
             gold_catches=counters.gold_catches,
             eats=counters.eats,
-            timeouts=counters.timeouts,
+            escaped=counters.escaped,
+            timeouts=counters.misses,
             fish=harvest_counts,
         )
         from maapetit.agent.telemetry import record_task_metrics
@@ -2474,7 +2533,7 @@ def run_inland_lake_fishing(
             cancel_reasons=dict(counters.cancel_reasons),
             escaped=counters.escaped,
             misses=counters.misses,
-            timeouts=counters.timeouts,
+            timeouts=counters.misses,
             target_quality=target_quality,
             cast_strategy=cast_strategy.key,
             route_end_mode=route_end_mode,
@@ -2496,5 +2555,8 @@ class InlandLakeFishingAction(CustomAction):
         runtime = Runtime(context)
         adapter = runtime._foreground_input()
         params = parse_custom_param(argv.custom_action_param)
-        result = run_inland_lake_fishing(runtime, adapter, params, context=context)
+        result = run_inland_lake_fishing(
+            runtime, adapter, params, context=context,
+            maa_task_id=getattr(getattr(argv, "task_detail", None), "task_id", None),
+        )
         return bool(result.succeeded)

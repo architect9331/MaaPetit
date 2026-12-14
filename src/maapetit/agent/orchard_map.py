@@ -10,6 +10,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 from uuid import uuid4
 
 import cv2
@@ -17,10 +18,11 @@ import numpy as np
 
 from . import diagnostics
 from .img_types import Frame
-from .orchard import OrchardError, Point, Tree, aligned, player, project, register
+from .orchard import OrchardError, Point, Tree, aligned, locate, nameplates, project, register
 
 # 第一张地图的原点映射到画布中部。仅拷贝可见地形，留黑区域不可走。
 OX, OY = 1024, 800
+ATLAS_SIZE = (720 + 2 * OY, 1280 + 2 * OX)
 STEP = 6
 
 
@@ -66,15 +68,12 @@ def local_canopy_fit(base: Frame, live: Frame, mark: Point, mat: Frame) -> Point
     return adjusted
 
 
-def sanitized(frame: Frame, scale: float) -> Frame:
+def sanitized(frame: Frame) -> Frame:
     result, _ = diagnostics.diagnostic_image(frame, full_frame=True)
-    try:
-        p = player(frame, scale=scale)
-    except OrchardError:
-        p = None
-    if p:
-        x, y = int(p.x), round(p.y - 37 * scale)
-        result[y-16:y+17, max(0, x-80):x+81] = 0
+    for x, y, w, h in nameplates(frame):
+        center = x + w // 2
+        radius = max(80, w // 2 + 10)
+        result[y-8:y+h+8, max(0, center-radius):center+radius+1] = 0
     result[:78] = result[560:] = 0
     result[:, :84] = result[:, 1172:] = 0
     result[475:, :470] = 0
@@ -82,9 +81,8 @@ def sanitized(frame: Frame, scale: float) -> Frame:
 
 
 class Atlas:
-    def __init__(self, first: Frame, scale: float):
-        self.scale = scale
-        self.image = np.zeros((720 + 2 * OY, 1280 + 2 * OX, 3), np.uint8)
+    def __init__(self, first: Frame):
+        self.image = np.zeros((*ATLAS_SIZE, 3), np.uint8)
         self.frames: list[tuple[Frame, Frame]] = []
         self.points: list[Point] = []
         self.add(first)
@@ -109,7 +107,7 @@ class Atlas:
         return True
 
     def add(self, frame: Frame) -> bool:
-        clean = sanitized(frame, self.scale)
+        clean = sanitized(frame)
         mat = np.eye(3, dtype=np.float64)
         if self.frames:
             if self._fill_nameplate(frame, clean):
@@ -154,8 +152,8 @@ def publish(folder: Path, atlas: Atlas, start: Point) -> Path:
     base = cv2.imencode(".png", atlas.frames[0][0])[1].tobytes()
     canvas = cv2.imencode(".png", atlas.image)[1].tobytes()
     token = version(base, canvas)
-    (folder / "base.png").write_bytes(base)
-    (folder / "atlas.png").write_bytes(canvas)
+    _replace(folder / "base.png", base)
+    _replace(folder / "atlas.png", canvas)
     image = base64.b64encode(cv2.imencode(".jpg", atlas.image)[1]).decode("ascii")
     points = [[round(p.x + OX), round(p.y + OY)] for p in atlas.points]
     state = dict(version=token, image=image, points=points, start=[round(start.x + OX), round(start.y + OY)],
@@ -168,9 +166,13 @@ def publish(folder: Path, atlas: Atlas, start: Point) -> Path:
 def _write_picker(path: Path, state: Mapping[str, object]) -> None:
     page = Path(__file__).with_name("orchard_picker.html").read_text(encoding="utf8")
     safe = json.dumps(state, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
-    temp = path.with_name(f".picker-{uuid4().hex}.tmp")
+    _replace(path, page.replace("__MAP_DATA__", safe).encode("utf8"))
+
+
+def _replace(path: Path, payload: bytes) -> None:
+    temp = path.with_name(f".{path.name}-{uuid4().hex}.tmp")
     try:
-        temp.write_text(page.replace("__MAP_DATA__", safe), encoding="utf8")
+        temp.write_bytes(payload)
         os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)
@@ -196,22 +198,43 @@ class Selection:
     trees: list[Point]
     blocked: list[Point]
 
+    @property
+    def edge_hint(self) -> Point | None:
+        return next((p for p in self.trees if p.y >= 540), None)
+
+    def position(self, base: Frame, frame: Frame, canvas: Frame, goal: Point | None = None) -> Point:
+        """优先用首帧定位。视野移出首帧时只在目标附近复核，选树坐标本身不能作为落点。"""
+        try:
+            return locate(base, frame, goal, local_canopy_fit)
+        except OrchardError:
+            hint = goal or self.edge_hint
+            if hint is None:
+                raise
+        x = max(0, min(canvas.shape[1] - 1280, round(hint.x + OX) - 640))
+        y = max(0, min(canvas.shape[0] - 720, round(hint.y + OY) - 360))
+        local = locate(canvas[y:y+720, x:x+1280], frame, None, local_canopy_fit)
+        point = Point(local.x + x - OX, local.y + y - OY)
+        if point.distance(hint) > 85:
+            raise OrchardError("人物偏离规划路径")
+        return point
+
     @classmethod
     def parse(cls, code: str) -> Selection:
         groups = code.strip().split("|")
-        if len(groups) != 3 or not groups[0] or len(code) > 3000:
+        if len(groups) != 3 or len(code) > 3000 or not re.fullmatch("[0-9a-f]{12}", groups[0]):
             raise OrchardError("请复制完整的选树代码")
+
         def unpack(s: str) -> list[Point]:
             result = []
             for pair in s.split(";") if s else []:
-                try:
-                    x, y = (int(v) for v in pair.split(","))
-                except ValueError as error:
-                    raise OrchardError("坐标格式错误") from error
-                if not (0 <= x + OX < 1280 + 2 * OX and 0 <= y + OY < 720 + 2 * OY):
+                if not re.fullmatch("-?[0-9]{1,4},-?[0-9]{1,4}", pair):
+                    raise OrchardError("坐标格式错误")
+                x, y = map(int, pair.split(","))
+                if not (0 <= x + OX < ATLAS_SIZE[1] and 0 <= y + OY < ATLAS_SIZE[0]):
                     raise OrchardError("目标超出地图范围")
                 result.append(Point(x, y))
             return result
+
         trees, blocked = unpack(groups[1]), unpack(groups[2])
         if not 1 <= len(trees) <= 64 or len(blocked) > 100:
             raise OrchardError("请选择 1 至 64 棵树，禁行标记不超过 100 个")
@@ -220,12 +243,21 @@ class Selection:
         return cls(groups[0], trees, blocked)
 
     def load(self, folder: Path) -> tuple[Frame, Frame]:
-        base = (folder / "base.png").read_bytes()
-        image = (folder / "atlas.png").read_bytes()
+        try:
+            base = (folder / "base.png").read_bytes()
+            image = (folder / "atlas.png").read_bytes()
+        except FileNotFoundError as error:
+            raise OrchardError("缺少地图，请先留空选树码并扫描") from error
         if version(base, image) != self.version:
             raise OrchardError("选树代码与地图版本不一致，请打开最新选树页")
-        return (cv2.imdecode(np.frombuffer(base, np.uint8), 1),
-                cv2.imdecode(np.frombuffer(image, np.uint8), 1))
+
+        def decode(data: bytes, size: tuple[int, int]) -> Frame:
+            frame = cv2.imdecode(np.frombuffer(data, np.uint8), 1) if data else None
+            if frame is None or frame.shape[:2] != size:
+                raise OrchardError("地图内容不完整，请重新扫描")
+            return frame
+
+        return decode(base, (720, 1280)), decode(image, ATLAS_SIZE)
 
 
 type Cell = tuple[int, int]
@@ -281,19 +313,14 @@ def terrain(image: Frame, selection: Selection) -> tuple[Frame, Frame]:
     safe = cv2.erode(visible, np.ones((5, 5), np.uint8))
     safe = cv2.bitwise_and(safe, cv2.medianBlur((g > 18).astype(np.uint8), 5))
     floor = safe[::STEP, ::STEP].copy()
-    for p in selection.trees:
-        if not walkable(floor, p):
-            raise OrchardError("所选树位落在未扫描区域或水面，请重新选择")
     for p in selection.blocked:
         cv2.circle(floor, cell(p), 4, (0,), -1)
     grid = floor.copy()
     for p in selection.trees:
+        if not walkable(floor, p):
+            raise OrchardError("所选树位落在禁行区、未扫描区域或水面，请重新选择")
         cv2.circle(grid, cell(p.tree_foot()), 1, (0,), -1)
     return grid, floor
-
-
-def ground(image: Frame, selection: Selection) -> Frame:
-    return terrain(image, selection)[0]
 
 
 class RouteBlocked(OrchardError):

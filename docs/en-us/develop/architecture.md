@@ -113,30 +113,11 @@ Rather than shipping a separate `onnxruntime` Python wheel, `ort_ctypes.py` bind
   - `fish_rarity.py` and `fishing_vision.py`: combine `fish_det.onnx` shadow detection with `recognize_catch_info()`, matching dialogue bubbles against `ALL_KNOWN_FISH_NAMES` (the union of `ACTIVE_FISH_NAMES` and `EXTRA_FISH_NAMES`) to record first-time catches and radiant individuals (`fishing_stats.py` + `FishingReportPanel.tsx`).
   - `food_vision.py`: verifies an unobstructed main HUD before pressing `Z` to consume stamina food so popups or transitions do not swallow keystrokes.
 
-### Orchard mapping, control and receipt verification
+### Orchard map and route planner
 
-Both experimental [orchard routes](../manual/features/tree-chopping.md) handle one tree at a time using the visible game screen and actions already executed in this run.
-
-| Module | Responsibility | Independent checks |
-| --- | --- | --- |
-| `orchard_map.py` | Stitch views, validate selection codes and keep blocked ground separate from tree occupancy | Reject stale maps, unknown areas and diagonal shortcuts across obstacles |
-| `orchard_navigation.py` | Lock a reachable target and plan each movement leg and final facing step from measured positions | Simulate yaw, acceleration errors, stalls and row changes |
-| `action/tree_chopping_orchard.py` | Execute movement, camera and map actions through Runtime. Reserve daily swings before input and release controls on interruption | Focus, key release, food, action timing and restart behavior |
-| `orchard_harvest.py` | Associate new receipts with stamina readings and supply one set of counts to the overlay and the local record | Separate earlier drops, direct pickups, recovered items and unconfirmed hits |
-| `orchard_flow.py` | Track trunk and ground features during B's pickup loop and decide whether to take each early step | Cancel remaining steps on occlusion, stalls, direction mismatch or a new pickup prompt |
-| `orchard_report.py` | Record swing times, map reads, wood and interruptions consistently for both modes | Preserve the last nonempty run for each pace and individual trial records |
-
-`Route.approach` accepts a function that executes one short leg and returns a measured position. Only completed legs with plausible displacement update `MotionHistory`. Each measurement updates the remaining path. Similar costs on opposite sides of a tree favor the current side. Arrival at a stand is a navigation result. Harvest verification independently requires stamina readings and consecutive frames of new wood notifications.
-
-The design draws on [Syte's action planning](https://www.frisson-labs.com/syte) and [Reyn Pair's target switching](https://github.com/frisson-labs/Reyn/blob/main/pair/docs/inputs.md). Screen recognition and deterministic rules run locally without either project's model or game state interface.
-
-Mode B adapts the [fishing aim correction strategy](https://github.com/architect9331/MaaPetit/pull/536). It waits for a stable player marker and requires two consistent independent observations to update speed on each axis. Two consecutive overshoots reset the calibration history and suppress the next early move.
-
-The canopy check draws on [pitch control](https://github.com/architect9331/MaaPetit/pull/414) and [beachcombing target recovery](https://github.com/architect9331/MaaPetit/pull/512). Pitch probes take at most two steps. After the final approach, C checks for occlusion near the player. If needed, it turns the camera toward the tree and requires two consecutive clearer frames before reserving swings. Features on both sides must return to their original positions before a second side probe. Losing focus or changing sessions suppresses camera reset input.
-
-C also checks the last segment toward the trunk when choosing a stand. After two consecutive stalls in a clear direction, it marks the neighboring cells ahead as unavailable on a temporary copy of the map and tries one detour to the same tree. The original map and user exclusions remain intact.
-
-If the bottom dock covers the player nameplate, C uses `navigation.map_player_locator` to choose a pan direction. A short drag preserves overlapping landmarks. When resuming near the edge, the controller can match a region of the stitched map if the first frame lacks landmarks. Selected coordinates only guide the search. If the ground becomes impassable during a return, the controller verifies foreground focus and the pickup prompt, allows one stationary pickup and still reports the navigation error. That pickup remains unattributed.
+- `orchard.py` uses `GameViewport` to separate edge controls from the centred map. Check the map controls on the normalized capture, then restore the central band to 1280×720. Labels, crowns and standing positions share that reference. Map drag endpoints back to the capture before swiping.
+- `Atlas` in `orchard_map.py` masks the UID and candidate nameplates before stitching. The offline picker embeds the map and supports Chinese and English. The selection code contains a joint digest of both reference images, crown coordinates and exclusion points. The digest only detects version mismatches. Unseen areas, water and exclusions are impassable.
+- `Route.approach` in `orchard_navigation.py` plans one leg to a reachable standing position at a time. Its callback supplies measured positions. A return visit generates no facing input and preserves the outstanding targets. The planner has no window or input access and cannot infer elevation or maturity from the map.
 
 ### DirectML and Humanized Mouse Motion
 

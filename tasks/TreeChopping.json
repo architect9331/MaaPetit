@@ -10,6 +10,7 @@
           "name": "line",
           "label": "$option.TreeChopping_Route.case.line",
           "option": [
+            "TreeChopping_LineDetector",
             "TreeChopping_SunHours",
             "TreeChopping_ChopHold",
             "TreeChopping_AutoEat"
@@ -59,48 +60,17 @@
           }
         },
         {
-          "name": "orchard_scan",
-          "label": "$option.TreeChopping_Orchard.orchard_scan",
-          "option": [],
-          "pipeline_override": {
-            "MaaPetit_TreeChopping": {
-              "custom_action_param": {
-                "route_style": "orchard_scan"
-              }
-            }
-          }
-        },
-        {
           "name": "orchard_select",
           "label": "$option.TreeChopping_Orchard.orchard_select",
           "option": [
             "TreeChopping_OrchardCode",
             "TreeChopping_OrchardHeading",
-            "TreeChopping_OrchardPace",
-            "TreeChopping_OrchardMotion",
             "TreeChopping_AutoEat"
           ],
           "pipeline_override": {
             "MaaPetit_TreeChopping": {
               "custom_action_param": {
                 "route_style": "orchard_select"
-              }
-            }
-          }
-        },
-        {
-          "name": "orchard",
-          "label": "$option.TreeChopping_Orchard.orchard",
-          "option": [
-            "TreeChopping_OrchardHeading",
-            "TreeChopping_OrchardPace",
-            "TreeChopping_OrchardMotion",
-            "TreeChopping_AutoEat"
-          ],
-          "pipeline_override": {
-            "MaaPetit_TreeChopping": {
-              "custom_action_param": {
-                "route_style": "orchard"
               }
             }
           }
@@ -252,6 +222,36 @@
           }
         }
       }
+    },
+    "TreeChopping_LineDetector": {
+      "type": "select",
+      "label": "$option.TreeChopping_LineDetector.label",
+      "description": "$option.TreeChopping_LineDetector.description",
+      "default_case": "cv",
+      "cases": [
+        {
+          "name": "cv",
+          "label": "$option.TreeChopping_LineDetector.case.cv",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "line_detector": "cv"
+              }
+            }
+          }
+        },
+        {
+          "name": "ai",
+          "label": "$option.TreeChopping_LineDetector.case.ai",
+          "pipeline_override": {
+            "MaaPetit_TreeChopping": {
+              "custom_action_param": {
+                "line_detector": "ai"
+              }
+            }
+          }
+        }
+      ]
     },
     "TreeChopping_SunHours": {
       "type": "input",
@@ -553,6 +553,28 @@
         }
       ]
     },
+    "TreeChopping_OrchardCode": {
+      "type": "input",
+      "label": "$option.TreeChopping_Orchard.selection",
+      "description": "$option.TreeChopping_Orchard.hint",
+      "inputs": [
+        {
+          "name": "code",
+          "label": "$option.TreeChopping_Orchard.code",
+          "default": "",
+          "pipeline_type": "string",
+          "verify": "^([0-9a-f]{12}\\|-?[0-9]{1,4},-?[0-9]{1,4}(;-?[0-9]{1,4},-?[0-9]{1,4}){0,63}\\|(-?[0-9]{1,4},-?[0-9]{1,4}(;-?[0-9]{1,4},-?[0-9]{1,4}){0,99})?)?$",
+          "pattern_msg": "$option.TreeChopping_Orchard.code_error"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_TreeChopping": {
+          "custom_action_param": {
+            "orchard_code": "{code}"
+          }
+        }
+      }
+    },
     "TreeChopping_OrchardHeading": {
       "type": "select",
       "label": "$option.TreeChopping_Orchard.heading",
@@ -582,100 +604,6 @@
           }
         }
       ]
-    },
-    "TreeChopping_OrchardPace": {
-      "type": "select",
-      "label": "$option.TreeChopping_Orchard.pace",
-      "description": "$option.TreeChopping_Orchard.pace_hint",
-      "default_case": "steady",
-      "cases": [
-        {
-          "name": "steady",
-          "label": "$option.TreeChopping_Orchard.pace_steady",
-          "pipeline_override": {
-            "MaaPetit_TreeChopping": {
-              "custom_action_param": {
-                "orchard_pace": "steady"
-              }
-            }
-          }
-        },
-        {
-          "name": "flow",
-          "label": "$option.TreeChopping_Orchard.pace_flow",
-          "pipeline_override": {
-            "MaaPetit_TreeChopping": {
-              "custom_action_param": {
-                "orchard_pace": "flow"
-              }
-            }
-          }
-        },
-        {
-          "name": "sweep",
-          "label": "$option.TreeChopping_Orchard.pace_sweep",
-          "pipeline_override": {
-            "MaaPetit_TreeChopping": {
-              "custom_action_param": {
-                "orchard_pace": "sweep"
-              }
-            }
-          }
-        }
-      ]
-    },
-    "TreeChopping_OrchardMotion": {
-      "type": "input",
-      "label": "$option.TreeChopping_Orchard.motion",
-      "description": "$option.TreeChopping_Orchard.motion_hint",
-      "inputs": [
-        {
-          "name": "interval",
-          "label": "$option.TreeChopping_Orchard.interval",
-          "default": "160",
-          "pipeline_type": "int",
-          "verify": "^([4-9][0-9]|1[0-9]{2}|200)$",
-          "pattern_msg": "$option.TreeChopping_Orchard.interval_error"
-        },
-        {
-          "name": "limit",
-          "label": "$option.TreeChopping_Orchard.limit",
-          "default": "1",
-          "pipeline_type": "int",
-          "verify": "^([1-9]|[1-5][0-9]|6[0-4])$",
-          "pattern_msg": "$option.TreeChopping_Orchard.limit_error"
-        }
-      ],
-      "pipeline_override": {
-        "MaaPetit_TreeChopping": {
-          "custom_action_param": {
-            "orchard_limit": "{limit}",
-            "orchard_interval_ms": "{interval}"
-          }
-        }
-      }
-    },
-    "TreeChopping_OrchardCode": {
-      "type": "input",
-      "label": "$option.TreeChopping_Orchard.selection",
-      "description": "$option.TreeChopping_Orchard.hint",
-      "inputs": [
-        {
-          "name": "code",
-          "label": "$option.TreeChopping_Orchard.code",
-          "default": "",
-          "pipeline_type": "string",
-          "verify": "^[0-9a-f]{12}\\|[-0-9,;]+\\|[-0-9,;]*$",
-          "pattern_msg": "$option.TreeChopping_Orchard.code_error"
-        }
-      ],
-      "pipeline_override": {
-        "MaaPetit_TreeChopping": {
-          "custom_action_param": {
-            "orchard_code": "{code}"
-          }
-        }
-      }
     }
   },
   "task": [
