@@ -167,10 +167,7 @@ impl Runner {
             resource,
             global: &config["globalOptionValues"],
         };
-        let tasks = options.tasks(instance)?;
-        let launch_game = tasks
-            .iter()
-            .any(|task| task.task_name.as_deref() == Some("__MXU_PRETASK__start_game"));
+        let queue = options.compile(instance)?;
         let agents = super::trusted_agent_configs_from_interface(project);
         if !project["agent"].is_null() && agents.is_empty() {
             return Err("无法解析项目 Agent".into());
@@ -202,7 +199,7 @@ impl Runner {
             &self.config,
             TaskStart {
                 instance_id: id.to_owned(),
-                tasks,
+                tasks: queue.tasks,
                 agent_configs: Some(agents),
                 cwd: String::new(),
                 tcp_compat_mode: config["settings"]["tcpCompatMode"] == true,
@@ -213,16 +210,7 @@ impl Runner {
         )?;
         let run_id = permit.id();
         permit.check()?;
-        if launch_game {
-            let seconds = items(&instance["tasks"])
-                .iter()
-                .find(|task| task["taskName"] == "__MXU_PRETASK__start_game")
-                .and_then(|task| {
-                    task["optionValues"]["StartGameTimeout"]["values"]["seconds"].as_str()
-                })
-                .unwrap_or("900")
-                .parse()
-                .map_err(|_| "无效启动等待时间")?;
+        if let Some(seconds) = queue.launch {
             if super::prepare::start_game(&self.config, &self.maa, id, run_id, seconds).await? != 0
             {
                 return Err("游戏启动失败".into());

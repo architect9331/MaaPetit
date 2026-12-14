@@ -69,6 +69,12 @@ fn substitute(value: &mut Value, inputs: &HashMap<String, Value>) {
     }
 }
 
+/// Preparation and native submission use the same resolved options.
+pub(super) struct Queue {
+    pub tasks: Vec<TaskConfig>,
+    pub launch: Option<u16>,
+}
+
 /// Borrow immutable declarations while compiling a single instance.
 pub(super) struct Options<'a> {
     pub project: &'a Value,
@@ -98,6 +104,8 @@ impl Options<'_> {
             match option["type"].as_str().unwrap_or("select") {
                 "input" => {
                     let mut parameters = HashMap::new();
+                    let required = option["min_filled"].as_u64();
+                    let mut filled = 0;
                     for input in items(&option["inputs"]) {
                         let name = input["name"].as_str().ok_or("输入项缺少名称")?;
                         let secret = saved["encryptedValues"][name]
@@ -117,11 +125,23 @@ impl Options<'_> {
                             .or_else(|| saved["values"][name].as_str())
                             .or_else(|| input["default"].as_str())
                             .unwrap_or_default();
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            filled += 1;
+                        }
                         let value = match input["pipeline_type"].as_str() {
-                            Some("int") => json!(text
-                                .trim()
-                                .parse::<i64>()
-                                .map_err(|_| format!("无效整数 {key}.{name}"))?),
+                            // A partially filled group uses zero for each unused limit.
+                            Some("int") if trimmed.is_empty() && required.is_some() => json!(0),
+                            Some("int") => {
+                                let number = if trimmed.is_empty() {
+                                    input["default"].as_str().unwrap_or_default().trim()
+                                } else {
+                                    trimmed
+                                };
+                                json!(number
+                                    .parse::<i64>()
+                                    .map_err(|_| format!("无效整数 {key}.{name}"))?)
+                            }
                             Some("bool") => json!(matches!(
                                 text.to_ascii_lowercase().as_str(),
                                 "1" | "true" | "yes" | "y"
@@ -129,6 +149,9 @@ impl Options<'_> {
                             _ => json!(text),
                         };
                         parameters.insert(format!("{{{name}}}"), value);
+                    }
+                    if required.is_some_and(|min| filled < min) {
+                        return Err(format!("选项 {key} 填写项不足"));
                     }
                     if let Some(template) = option.get("pipeline_override") {
                         let mut node = template.clone();
@@ -168,7 +191,8 @@ impl Options<'_> {
     }
 
     /// Resolve only project-declared tasks. Unknown actions require local attention.
-    pub fn tasks(&self, instance: &Value) -> Result<Vec<TaskConfig>, String> {
+    pub fn compile(&self, instance: &Value) -> Result<Queue, String> {
+        let mut launch = None;
         let mut tasks = Vec::new();
         for saved in items(&instance["tasks"]) {
             let name = saved["taskName"].as_str().ok_or("缺少任务名")?;
@@ -214,8 +238,21 @@ impl Options<'_> {
                     }
                 }
             }
+            let entry = def["entry"].as_str().ok_or("缺少入口")?;
+            if scope == "pretask" && launch.is_none() {
+                let seconds = parameters
+                    .get(entry)
+                    .and_then(|params| params.get("timeout"));
+                launch = Some(match seconds {
+                    None => 900,
+                    Some(value) => value
+                        .as_u64()
+                        .and_then(|n| u16::try_from(n).ok())
+                        .ok_or("无效启动等待时间")?,
+                });
+            }
             tasks.push(TaskConfig {
-                entry: def["entry"].as_str().ok_or("缺少入口")?.to_owned(),
+                entry: entry.to_owned(),
                 task_name: Some(name.to_owned()),
                 selected_task_id: saved["id"].as_str().map(str::to_owned),
                 pipeline_override: serde_json::to_string(&overrides).map_err(|e| e.to_string())?,
@@ -228,13 +265,51 @@ impl Options<'_> {
                 .as_deref()
                 .is_some_and(|name| name.starts_with("__MXU_PRETASK__"))
         });
-        Ok(tasks)
+        Ok(Queue { tasks, launch })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fishing_limits_allow_either_input_but_require_one() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let store = maapetit_config::AppConfigState::open(
+            &root,
+            &std::env::temp_dir().join("maapetit-empty-fixture"),
+        );
+        let pi = store.interface().unwrap();
+        let options = Options {
+            project: pi,
+            controller: &pi["controller"][0],
+            resource: &pi["resource"][0],
+            global: &Value::Null,
+        };
+        for prefix in ["CoastalFishing", "InlandLakeFishing"] {
+            let key = format!("{prefix}_CustomStopLimits");
+            for (count, minutes) in [("7", ""), ("", "9"), ("", ""), ("bad", "1")] {
+                let mut nodes = Vec::new();
+                let saved = json!({&key:{"values":{"target_catches":count,"max_duration_minutes":minutes}}});
+                let result = options.collect(&json!([key]), &saved, &mut nodes, 0);
+                if count == "bad" || (count.is_empty() && minutes.is_empty()) {
+                    assert!(result.is_err());
+                    continue;
+                }
+                result.unwrap();
+                let params = &nodes[0][format!("MaaPetit_{prefix}")]["custom_action_param"];
+                assert_eq!(
+                    params["custom_target_catches"],
+                    count.parse::<u64>().unwrap_or(0)
+                );
+                assert_eq!(
+                    params["custom_max_duration_minutes"],
+                    minutes.parse::<u64>().unwrap_or(0)
+                );
+            }
+        }
+    }
+
     #[test]
     fn real_project_defaults_compile_with_imported_global_options() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
@@ -255,11 +330,21 @@ mod tests {
             .map(|def| json!({"taskName":def["name"],"enabled":true}))
             .collect::<Vec<_>>();
         let pretask = options
-            .tasks(&json!({"tasks":[{"taskName":"__MXU_PRETASK__start_game","enabled":true}]}))
+            .compile(
+                &json!({"tasks":[{"taskName":"__MXU_PRETASK__start_game","enabled":true,
+                "optionValues":{"StartGameTimeout":{"values":{"seconds":""}}}}]}),
+            )
             .unwrap();
-        assert_eq!(pretask[0].entry, "MaaPetit_StartGame");
-        let planned = options.tasks(&json!({"tasks":tasks})).unwrap();
+        assert_eq!(pretask.tasks[0].entry, "MaaPetit_StartGame");
+        assert_eq!(pretask.launch, Some(900));
+        let custom = options
+            .compile(&json!({"tasks":[{"taskName":"__MXU_PRETASK__start_game",
+            "enabled":true,"optionValues":{"StartGameTimeout":{"values":{"seconds":"120"}}}}]}))
+            .unwrap();
+        assert_eq!(custom.launch, Some(120));
+        let planned = options.compile(&json!({"tasks":tasks})).unwrap();
         assert!(planned
+            .tasks
             .iter()
             .any(|t| t.pipeline_override.contains("max_quality")));
     }
