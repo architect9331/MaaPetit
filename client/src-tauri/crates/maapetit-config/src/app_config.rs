@@ -3,33 +3,62 @@
 //! 为 HTTP 服务器提供 interface.json 和配置文件的内存缓存，
 //! 与现有 MaaState 并列，由 `app.manage()` 注入。
 
-use super::config_secrets::{self, Change, Prepared};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+    fs::{create_dir_all, read, read_dir, read_to_string, remove_file, rename, write, File},
+    io::{
+        Error as IoError,
+        ErrorKind::{InvalidData, NotFound, PermissionDenied, WouldBlock},
+        Result as IoResult,
+    },
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+    thread::sleep,
+    time::{Duration, Instant},
+};
+#[cfg(test)]
+use std::{env::temp_dir, fs::remove_dir_all, process::id as process_id};
+
+use super::{
+    config_secrets::{
+        open_lenient, Change,
+        Change::{Desktop, Replace, ResetLocked},
+        Prepared, ProjectKey, SecretLockStatus, INVALID,
+    },
+    redact::strip_credential_fields,
+};
 use crate::CommitError;
-use chrono::{Local, NaiveDateTime};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use chrono::{Duration as ChronoDuration, Local, NaiveDateTime};
+use maapetit_storage::write_atomic;
+use serde_json::{
+    from_slice as parse_json_bytes, from_str as parse_json, to_string_pretty, to_value,
+    Error as JsonError, Result as JsonResult, Value, Value::Array,
+};
+use CommitError::{Conflict, Invalid};
+use ConfigRecoveryKind::{Reset, Restored};
+
 /// The lock indicators and revision describe the same persisted edit.
 #[derive(serde::Serialize)]
 pub struct CommitReceipt {
     pub revision: u64,
     #[serde(flatten)]
-    pub(crate) status: config_secrets::SecretLockStatus,
+    pub(crate) status: SecretLockStatus,
 }
 
 /// Borrow only the declarations used by the host. The frontend also receives the original JSON.
 #[derive(Clone, Copy)]
 pub struct Project<'a> {
     pub name: &'a str,
-    pub options: &'a serde_json::Value,
-    pub global: &'a serde_json::Value,
-    pub controllers: &'a [serde_json::Value],
-    pub resources: &'a [serde_json::Value],
+    pub options: &'a Value,
+    pub global: &'a Value,
+    pub controllers: &'a [Value],
+    pub resources: &'a [Value],
     pub version: Option<&'a str>,
-    pub sentry: &'a serde_json::Value,
-    pub tasks: &'a [serde_json::Value],
-    pub pre_tasks: &'a [serde_json::Value],
-    pub agents: Option<&'a serde_json::Value>,
+    pub sentry: &'a Value,
+    pub tasks: &'a [Value],
+    pub pre_tasks: &'a [Value],
+    pub agents: Option<&'a Value>,
 }
 
 /// A coherent view of a committed configuration.
@@ -38,7 +67,7 @@ pub struct Snapshot {
     /// Generation within this process.
     pub revision: u64,
     /// Immutable contents shared with readers.
-    pub value: Arc<serde_json::Value>,
+    pub value: Arc<Value>,
 }
 
 /// 备份目录（位于 `{data_path}/cache/` 下）
@@ -76,11 +105,11 @@ pub struct ConfigRecoveryNotice {
 /// 应用配置状态（供 HTTP server 使用）
 pub struct AppConfigState {
     /// Kept open across recovery, migration and all writes. OS releases it on exit.
-    _writer: Option<std::fs::File>,
+    _writer: Option<File>,
     /// 已加载（含 import 合并、注释剥离）的 interface.json 内容
-    interface: Option<serde_json::Value>,
+    interface: Option<Value>,
     /// Imported translations for this project.
-    translations: HashMap<String, serde_json::Value>,
+    translations: HashMap<String, Value>,
     /// Read-only project directory.
     base: PathBuf,
     /// Writable configuration root.
@@ -91,7 +120,7 @@ pub struct AppConfigState {
     config: Mutex<Snapshot>,
     /// Preserve unreadable credentials until the key is restored and the host reopened.
     blocked: bool,
-    key: config_secrets::ProjectKey,
+    key: ProjectKey,
     /// 配置损坏自愈的结果，等前端取走后清空
     recovery_notice: Mutex<Option<ConfigRecoveryNotice>>,
     /// 下一次允许尝试滚动备份的时刻，仅作为廉价的提前返回缓存
@@ -120,7 +149,7 @@ impl AppConfigState {
             return;
         }
 
-        let content = match std::fs::read_to_string(&interface_path) {
+        let content = match read_to_string(&interface_path) {
             Ok(c) => c,
             Err(e) => {
                 log::error!("AppConfigState: failed to read interface.json: {}", e);
@@ -128,7 +157,7 @@ impl AppConfigState {
             }
         };
 
-        let mut interface: serde_json::Value = match parse_jsonc(&content) {
+        let mut interface: Value = match parse_jsonc(&content) {
             Ok(v) => v,
             Err(e) => {
                 log::error!("AppConfigState: failed to parse interface.json: {}", e);
@@ -160,38 +189,29 @@ impl AppConfigState {
     }
 
     /// Acquire ownership before recovery can replace an unreadable configuration.
-    pub fn acquire(base: &Path, data: &Path) -> std::io::Result<Self> {
-        Self::acquire_with_timeout(base, data, std::time::Duration::ZERO)
+    pub fn acquire(base: &Path, data: &Path) -> IoResult<Self> {
+        Self::acquire_with_timeout(base, data, Duration::ZERO)
     }
 
     /// A successor waits for the previous host to relinquish the writer.
     /// Only contention is retryable. Recovery and loading happen once, under the lock.
-    pub fn acquire_with_timeout(
-        base: &Path,
-        data: &Path,
-        timeout: std::time::Duration,
-    ) -> std::io::Result<Self> {
-        use std::time::{Duration, Instant};
+    pub fn acquire_with_timeout(base: &Path, data: &Path, timeout: Duration) -> IoResult<Self> {
         let start = Instant::now();
         Self::acquire_writer(base, data, || {
             let remaining = timeout.saturating_sub(start.elapsed());
             if remaining.is_zero() {
                 return false;
             }
-            std::thread::sleep(remaining.min(Duration::from_millis(50)));
+            sleep(remaining.min(Duration::from_millis(50)));
             true
         })
     }
 
-    fn acquire_writer(
-        base: &Path,
-        data: &Path,
-        mut retry: impl FnMut() -> bool,
-    ) -> std::io::Result<Self> {
-        use std::fs::TryLockError;
+    fn acquire_writer(base: &Path, data: &Path, mut retry: impl FnMut() -> bool) -> IoResult<Self> {
+        use std::fs::TryLockError::{Error as LockError, WouldBlock as LockBusy};
         let directory = data.join("config");
-        std::fs::create_dir_all(&directory)?;
-        let writer = std::fs::File::options()
+        create_dir_all(&directory)?;
+        let writer = File::options()
             .create(true)
             .truncate(false)
             .read(true)
@@ -200,11 +220,11 @@ impl AppConfigState {
         loop {
             match writer.try_lock() {
                 Ok(()) => break,
-                Err(TryLockError::Error(error)) => return Err(error),
-                Err(TryLockError::WouldBlock) if retry() => continue,
-                Err(TryLockError::WouldBlock) => {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::WouldBlock,
+                Err(LockError(error)) => return Err(error),
+                Err(LockBusy) if retry() => continue,
+                Err(LockBusy) => {
+                    return Err(IoError::new(
+                        WouldBlock,
                         format!("Another MaaPetit host owns {}", directory.display()),
                     ));
                 }
@@ -214,7 +234,7 @@ impl AppConfigState {
     }
 
     /// Load immutable project metadata and the current data generation.
-    fn load(base: &Path, data: &Path, writer: Option<std::fs::File>) -> Self {
+    fn load(base: &Path, data: &Path, writer: Option<File>) -> Self {
         let mut state = Self {
             _writer: writer,
             base: base.into(),
@@ -234,7 +254,7 @@ impl AppConfigState {
     }
 
     pub fn project(&self) -> Option<Project<'_>> {
-        fn list(value: &serde_json::Value) -> &[serde_json::Value] {
+        fn list(value: &Value) -> &[Value] {
             value.as_array().map(Vec::as_slice).unwrap_or_default()
         }
         let pi = self.interface.as_ref()?;
@@ -253,11 +273,11 @@ impl AppConfigState {
     }
 
     /// Project definition, absent if loading failed.
-    pub fn interface(&self) -> Option<&serde_json::Value> {
+    pub fn interface(&self) -> Option<&Value> {
         self.interface.as_ref()
     }
     /// Project translations.
-    pub fn translations(&self) -> &HashMap<String, serde_json::Value> {
+    pub fn translations(&self) -> &HashMap<String, Value> {
         &self.translations
     }
     /// Resource directory.
@@ -270,16 +290,16 @@ impl AppConfigState {
     }
 
     /// Return editable values only to the local desktop. Never publish this copy.
-    pub fn desktop_config(&self) -> Result<serde_json::Value, String> {
+    pub fn desktop_config(&self) -> Result<Value, String> {
         if self.blocked {
-            return Err(config_secrets::INVALID.into());
+            return Err(INVALID.into());
         }
         let snapshot = self.snapshot();
-        let opened = config_secrets::open_lenient(
+        let opened = open_lenient(
             self.project_name.as_deref().unwrap_or_default(),
             (*snapshot.value).clone(),
         );
-        let mut response = serde_json::to_value(opened).map_err(|e| e.to_string())?;
+        let mut response = to_value(opened).map_err(|e| e.to_string())?;
         response["revision"] = snapshot.revision.into();
         Ok(response)
     }
@@ -288,19 +308,19 @@ impl AppConfigState {
     pub fn save_desktop(
         &self,
         revision: u64,
-        config: serde_json::Value,
+        config: Value,
         degraded: bool,
     ) -> Result<CommitReceipt, CommitError> {
-        self.write_revision(revision, Change::Desktop { config, degraded })
+        self.write_revision(revision, Desktop { config, degraded })
     }
 
     pub fn reset_locked(&self, revision: u64) -> Result<u64, CommitError> {
-        self.write_revision(revision, Change::ResetLocked)
+        self.write_revision(revision, ResetLocked)
             .map(|r| r.revision)
     }
 
     /// Legacy inputs are encoded differently from new desktop submissions.
-    fn seal_loaded(&self, config: &mut serde_json::Value) -> Result<(), String> {
+    fn seal_loaded(&self, config: &mut Value) -> Result<(), String> {
         let project = self.project_name.as_deref().unwrap_or_default();
         self.key.migrate(project, self.interface(), config)
     }
@@ -312,12 +332,12 @@ impl AppConfigState {
         let config_path = data_dir.join("config").join(&config_filename);
 
         if config_path.exists() {
-            match std::fs::read_to_string(&config_path) {
+            match read_to_string(&config_path) {
                 Ok(content) => {
                     if is_corrupt_content(&content) {
                         log::error!("AppConfigState: config is corrupt (empty or all-NUL bytes)");
                     } else {
-                        match serde_json::from_str::<serde_json::Value>(&content) {
+                        match parse_json(&content) {
                             Ok(mut config) if is_valid_mxu_config(&config) => {
                                 let original = config.clone();
                                 if let Err(error) = self.seal_loaded(&mut config) {
@@ -326,7 +346,7 @@ impl AppConfigState {
                                     return;
                                 }
                                 if config != original && self._writer.is_some() {
-                                    if let Err(error) = serde_json::to_string_pretty(&config)
+                                    if let Err(error) = to_string_pretty(&config)
                                         .map_err(|e| e.to_string())
                                         .and_then(|text| atomic_write_config(&config_path, &text))
                                     {
@@ -337,7 +357,7 @@ impl AppConfigState {
                                 log::info!("AppConfigState: config loaded from {:?}", config_path);
                                 self.config
                                     .get_mut()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .unwrap_or_else(PoisonError::into_inner)
                                     .value = Arc::new(config);
                                 return;
                             }
@@ -362,7 +382,7 @@ impl AppConfigState {
             {
                 self.config
                     .get_mut()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_else(PoisonError::into_inner)
                     .value = Arc::new(recovered);
                 return;
             }
@@ -376,7 +396,7 @@ impl AppConfigState {
         // 默认配置（第一次使用时）
         self.config
             .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .value = Arc::new(default_config());
     }
 
@@ -389,7 +409,7 @@ impl AppConfigState {
         data_path: &Path,
         config_filename: &str,
         config_path: &Path,
-    ) -> Option<serde_json::Value> {
+    ) -> Option<Value> {
         // 保留损坏文件，便于事后排查与提 issue
         if config_path.exists() {
             let corrupt_path = config_path.with_file_name(format!(
@@ -397,14 +417,14 @@ impl AppConfigState {
                 config_filename,
                 Local::now().format(BACKUP_TIMESTAMP_FORMAT)
             ));
-            match std::fs::rename(config_path, &corrupt_path) {
+            match rename(config_path, &corrupt_path) {
                 Ok(()) => log::warn!("AppConfigState: kept corrupt config at {:?}", corrupt_path),
                 Err(e) => log::warn!("AppConfigState: failed to keep corrupt config: {}", e),
             }
         }
 
         for backup in list_backups_newest_first(data_path, config_filename) {
-            let content = match std::fs::read_to_string(&backup.path) {
+            let content = match read_to_string(&backup.path) {
                 Ok(c) => c,
                 Err(e) => {
                     log::warn!(
@@ -424,7 +444,7 @@ impl AppConfigState {
                 continue;
             }
 
-            let mut parsed = match serde_json::from_str::<serde_json::Value>(&content) {
+            let mut parsed = match parse_json(&content) {
                 Ok(v) if is_valid_mxu_config(&v) => v,
                 _ => {
                     log::warn!(
@@ -440,14 +460,14 @@ impl AppConfigState {
                 self.blocked = true;
                 return None;
             }
-            let content = serde_json::to_string_pretty(&parsed).ok()?;
+            let content = to_string_pretty(&parsed).ok()?;
             // 写回磁盘，让随后读盘的前端直接拿到好文件；写失败也仍然可以用内存里这份
             if let Err(e) = atomic_write_config(config_path, &content) {
                 log::error!("AppConfigState: failed to restore config to disk: {}", e);
             }
 
             *self.recovery_notice.lock().unwrap() = Some(ConfigRecoveryNotice {
-                kind: ConfigRecoveryKind::Restored,
+                kind: Restored,
                 backup_time: Some(format_backup_display_time(backup.time)),
             });
             log::info!(
@@ -458,7 +478,7 @@ impl AppConfigState {
         }
 
         *self.recovery_notice.lock().unwrap() = Some(ConfigRecoveryNotice {
-            kind: ConfigRecoveryKind::Reset,
+            kind: Reset,
             backup_time: None,
         });
         log::error!("AppConfigState: no usable backup, config will be reset to default");
@@ -474,7 +494,7 @@ impl AppConfigState {
     /// 都会归零，用户一天开关几次程序就会各备份一次，1 天的间隔约束等于失效。
     fn rolling_backup(&self, data_path: &Path, config_filename: &str, config_path: &Path) {
         let now = Local::now().naive_local();
-        let interval = chrono::Duration::seconds(BACKUP_MIN_INTERVAL_SECS);
+        let interval = ChronoDuration::seconds(BACKUP_MIN_INTERVAL_SECS);
 
         if let Some(allowed_at) = *self.next_backup_allowed_at.lock().unwrap() {
             if now < allowed_at {
@@ -493,12 +513,12 @@ impl AppConfigState {
         }
 
         // 还没有配置文件可备份
-        let Ok(content) = std::fs::read_to_string(config_path) else {
+        let Ok(content) = read_to_string(config_path) else {
             return;
         };
 
         let usable = !is_corrupt_content(&content)
-            && serde_json::from_str::<serde_json::Value>(&content)
+            && parse_json(&content)
                 .map(|v| is_valid_mxu_config(&v))
                 .unwrap_or(false);
         if !usable {
@@ -508,7 +528,7 @@ impl AppConfigState {
 
         // 与最新一份备份内容相同时没有备份价值；推迟下次尝试，避免每次保存都重复读盘
         if let Some(newest) = newest {
-            if std::fs::read_to_string(&newest.path).ok().as_deref() == Some(content.as_str()) {
+            if read_to_string(&newest.path).ok().as_deref() == Some(content.as_str()) {
                 *self.next_backup_allowed_at.lock().unwrap() = Some(now + interval);
                 return;
             }
@@ -530,14 +550,14 @@ impl AppConfigState {
     }
 
     /// Compatibility boundary for host commands that return display errors.
-    pub fn save_config(&self, revision: u64, config: serde_json::Value) -> Result<u64, String> {
+    pub fn save_config(&self, revision: u64, config: Value) -> Result<u64, String> {
         self.commit(revision, config)
             .map_err(|error| error.to_string())
     }
 
     /// 保存配置到磁盘并更新内存
-    pub fn commit(&self, revision: u64, config: serde_json::Value) -> Result<u64, CommitError> {
-        self.write_revision(revision, Change::Replace(config))
+    pub fn commit(&self, revision: u64, config: Value) -> Result<u64, CommitError> {
+        self.write_revision(revision, Replace(config))
             .map(|r| r.revision)
     }
 
@@ -548,17 +568,17 @@ impl AppConfigState {
     ) -> Result<CommitReceipt, CommitError> {
         let mut current = self.config.lock().map_err(|e| e.to_string())?;
         if current.revision != revision {
-            return Err(CommitError::Conflict {
+            return Err(Conflict {
                 actual: current.revision,
             });
         }
-        if let Change::Replace(config) | Change::Desktop { config, .. } = &change {
+        if let Replace(config) | Desktop { config, .. } = &change {
             if !is_valid_mxu_config(config) {
-                return Err(CommitError::Invalid("配置结构无效"));
+                return Err(Invalid("配置结构无效"));
             }
         }
         if self.blocked {
-            return Err(CommitError::Invalid(config_secrets::INVALID));
+            return Err(Invalid(INVALID));
         }
         let project = self.project_name.as_deref().unwrap_or_default();
         let Prepared {
@@ -568,16 +588,14 @@ impl AppConfigState {
         } = self
             .key
             .prepare(project, self.interface(), &current.value, change)?;
-        let next = revision
-            .checked_add(1)
-            .ok_or(CommitError::Invalid("版本已耗尽"))?;
+        let next = revision.checked_add(1).ok_or(Invalid("版本已耗尽"))?;
         let data_path = &self.data;
         let project_name = &self.project_name;
         let config_filename = make_config_filename(project_name.as_deref());
         let config_dir = Path::new(&data_path).join("config");
 
         if !config_dir.exists() {
-            std::fs::create_dir_all(&config_dir).map_err(|e| format!("创建配置目录失败: {}", e))?;
+            create_dir_all(&config_dir).map_err(|e| format!("创建配置目录失败: {}", e))?;
         }
 
         let config_path = config_dir.join(&config_filename);
@@ -590,8 +608,9 @@ impl AppConfigState {
             .unwrap_or(true);
 
         if new_instances_empty && config_path.exists() {
-            if let Ok(existing_content) = std::fs::read_to_string(&config_path) {
-                if let Ok(existing) = serde_json::from_str::<serde_json::Value>(&existing_content) {
+            if let Ok(existing_content) = read_to_string(&config_path) {
+                let existing: JsonResult<Value> = parse_json(&existing_content);
+                if let Ok(existing) = existing {
                     let existing_non_empty = existing
                         .get("instances")
                         .and_then(|v| v.as_array())
@@ -601,7 +620,7 @@ impl AppConfigState {
                         log::error!(
                             "AppConfigState: refusing to overwrite non-empty config with empty instances"
                         );
-                        return Err(CommitError::Invalid("拒绝用空实例列表覆盖已有配置"));
+                        return Err(Invalid("拒绝用空实例列表覆盖已有配置"));
                     }
                 }
             }
@@ -610,15 +629,13 @@ impl AppConfigState {
         // 滚动备份：把磁盘上的上一代配置存进备份池。
         // 内含 1 天间隔判定，绝大多数保存会在这里直接返回。
         if backup_required {
-            let content =
-                serde_json::to_string_pretty(&*current.value).map_err(|e| e.to_string())?;
+            let content = to_string_pretty(&*current.value).map_err(|e| e.to_string())?;
             write_backup(data_path, &config_filename, &content).map_err(|e| e.to_string())?;
         } else {
             self.rolling_backup(Path::new(&data_path), &config_filename, &config_path);
         }
 
-        let content =
-            serde_json::to_string_pretty(&config).map_err(|e| format!("序列化配置失败: {}", e))?;
+        let content = to_string_pretty(&config).map_err(|e| format!("序列化配置失败: {}", e))?;
 
         atomic_write_config(&config_path, &content)?;
 
@@ -645,28 +662,28 @@ impl AppConfigState {
     }
 
     /// Create a user-requested backup independently of the daily rolling interval.
-    pub fn backup(&self) -> std::io::Result<String> {
+    pub fn backup(&self) -> IoResult<String> {
         let name = make_config_filename(self.project_name.as_deref());
-        let content = serde_json::to_string_pretty(&*self.snapshot().value)?;
+        let content = to_string_pretty(&*self.snapshot().value)?;
         let created = write_backup(self.data(), &name, &content)?;
         prune_backups(self.data(), &name);
         Ok(created)
     }
 
     /// Read a known regular file inside the canonical backup directory.
-    pub(crate) fn read_backup(&self, id: &str) -> std::io::Result<serde_json::Value> {
+    pub(crate) fn read_backup(&self, id: &str) -> IoResult<Value> {
         let name = make_config_filename(self.project_name.as_deref());
         let found = list_backups_newest_first(self.data(), &name)
             .into_iter()
             .find(|v| v.name == id)
-            .ok_or(std::io::ErrorKind::NotFound)?;
+            .ok_or(NotFound)?;
         let expected = backup_dir(&self.data().canonicalize()?).join(id);
         if found.path.canonicalize()? != expected || !found.path.is_file() {
-            return Err(std::io::ErrorKind::PermissionDenied.into());
+            return Err(PermissionDenied.into());
         }
-        let config: serde_json::Value = serde_json::from_slice(&std::fs::read(expected)?)?;
+        let config: Value = parse_json_bytes(&read(expected)?)?;
         if !is_valid_mxu_config(&config) {
-            return Err(std::io::ErrorKind::InvalidData.into());
+            return Err(InvalidData.into());
         }
         Ok(config)
     }
@@ -675,7 +692,7 @@ impl AppConfigState {
     pub fn snapshot(&self) -> Snapshot {
         self.config
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 }
@@ -687,11 +704,10 @@ impl AppConfigState {
 /// 原子写入配置文件：先写到临时文件并落盘，再 rename 覆盖正式文件。
 /// 与前端 configService.ts 保持一致，避免进程在写入中途被杀时把配置文件截断为 0 字节。
 fn atomic_write_config(config_path: &Path, content: &str) -> Result<(), String> {
-    maapetit_storage::write_atomic(config_path, content)
-        .map_err(|e| format!("写入配置文件失败: {}", e))
+    write_atomic(config_path, content).map_err(|e| format!("写入配置文件失败: {}", e))
 }
 
-fn default_config() -> serde_json::Value {
+fn default_config() -> Value {
     serde_json::json!({
         "version": "1.0",
         "instances": [],
@@ -712,7 +728,7 @@ fn is_corrupt_content(content: &str) -> bool {
 }
 
 /// 判断 JSON 是否是结构上可用的 MXU 配置（与前端 `isValidMxuConfig` 保持一致）
-fn is_valid_mxu_config(value: &serde_json::Value) -> bool {
+fn is_valid_mxu_config(value: &Value) -> bool {
     value.get("version").and_then(|v| v.as_str()).is_some()
         && value.get("instances").and_then(|v| v.as_array()).is_some()
         && value.get("settings").and_then(|v| v.as_object()).is_some()
@@ -763,7 +779,7 @@ fn list_backups_newest_first(data_path: &Path, config_filename: &str) -> Vec<Bac
     let dir = backup_dir(data_path);
     let prefix = make_backup_prefix(config_filename);
 
-    let Ok(entries) = std::fs::read_dir(&dir) else {
+    let Ok(entries) = read_dir(&dir) else {
         return Vec::new();
     };
 
@@ -780,7 +796,7 @@ fn list_backups_newest_first(data_path: &Path, config_filename: &str) -> Vec<Bac
         })
         .collect();
 
-    backups.sort_by_key(|b| std::cmp::Reverse(b.time));
+    backups.sort_by_key(|b| Reverse(b.time));
     backups
 }
 
@@ -788,35 +804,31 @@ fn list_backups_newest_first(data_path: &Path, config_filename: &str) -> Vec<Bac
 ///
 /// 备份是凭据泄露的高风险路径：写入前统一删除 CDK/PAT 明文、密文与末四位元数据，
 /// 恢复配置时不会把旧凭据重新带回配置文件。
-fn write_backup(
-    data_path: &Path,
-    config_filename: &str,
-    content: &str,
-) -> Result<String, std::io::Error> {
+fn write_backup(data_path: &Path, config_filename: &str, content: &str) -> Result<String, IoError> {
     let dir = backup_dir(data_path);
-    std::fs::create_dir_all(&dir)?;
+    create_dir_all(&dir)?;
 
     let name = format!(
         "{}{}.json",
         make_backup_prefix(config_filename),
         Local::now().format("%Y%m%d-%H%M%S%.6f")
     );
-    std::fs::write(dir.join(&name), sanitize_backup_content(content)?)?;
+    write(dir.join(&name), sanitize_backup_content(content)?)?;
     Ok(name)
 }
 
 /// Never copy input text that could not be inspected into a backup.
-fn sanitize_backup_content(content: &str) -> serde_json::Result<String> {
-    let mut value = serde_json::from_str(content)?;
-    super::redact::strip_credential_fields(&mut value);
-    serde_json::to_string_pretty(&value)
+fn sanitize_backup_content(content: &str) -> JsonResult<String> {
+    let mut value = parse_json(content)?;
+    strip_credential_fields(&mut value);
+    to_string_pretty(&value)
 }
 
 /// 按份数裁剪备份池，只保留最近 `BACKUP_KEEP_COUNT` 份
 fn prune_backups(data_path: &Path, config_filename: &str) {
     let backups = list_backups_newest_first(data_path, config_filename);
     for stale in backups.iter().skip(BACKUP_KEEP_COUNT) {
-        match std::fs::remove_file(&stale.path) {
+        match remove_file(&stale.path) {
             Ok(()) => log::info!("AppConfigState: removed old backup {}", stale.name),
             Err(e) => log::warn!(
                 "AppConfigState: failed to remove old backup {}: {}",
@@ -847,10 +859,7 @@ fn make_config_filename(project_name: Option<&str>) -> String {
 }
 
 /// 加载 interface.json 中声明的翻译文件
-fn load_translations(
-    interface: &serde_json::Value,
-    base_dir: &Path,
-) -> HashMap<String, serde_json::Value> {
+fn load_translations(interface: &Value, base_dir: &Path) -> HashMap<String, Value> {
     let mut translations = HashMap::new();
 
     let languages = match interface.get("languages").and_then(|v| v.as_object()) {
@@ -865,7 +874,7 @@ fn load_translations(
         };
         let lang_path = base_dir.join(rel_path_str);
         if lang_path.exists() {
-            match std::fs::read_to_string(&lang_path) {
+            match read_to_string(&lang_path) {
                 Ok(content) => match parse_jsonc(&content) {
                     Ok(value) => {
                         translations.insert(lang.clone(), value);
@@ -885,7 +894,7 @@ fn load_translations(
 }
 
 /// 处理 interface.json 中的 `import` 字段，将额外文件合并到主 interface
-fn process_imports(interface: &mut serde_json::Value, base_dir: &Path) {
+fn process_imports(interface: &mut Value, base_dir: &Path) {
     let imports: Vec<String> = match interface.get("import").and_then(|v| v.as_array()) {
         Some(arr) => arr
             .iter()
@@ -896,7 +905,7 @@ fn process_imports(interface: &mut serde_json::Value, base_dir: &Path) {
 
     for rel_path in &imports {
         let full_path = base_dir.join(rel_path);
-        match std::fs::read_to_string(&full_path) {
+        match read_to_string(&full_path) {
             Ok(content) => match parse_jsonc(&content) {
                 Ok(imported) => {
                     merge_imported(interface, &imported);
@@ -914,7 +923,7 @@ fn process_imports(interface: &mut serde_json::Value, base_dir: &Path) {
 }
 
 /// 将导入的内容合并到主 interface（与 interfaceLoader.ts 的 mergeImported 行为一致）
-fn merge_imported(interface: &mut serde_json::Value, imported: &serde_json::Value) {
+fn merge_imported(interface: &mut Value, imported: &Value) {
     // Project-wide options participate in every invocation, including unattended runs.
     if let Some(options) = imported["global_option"].as_array() {
         if interface["global_option"].is_null() {
@@ -929,7 +938,7 @@ fn merge_imported(interface: &mut serde_json::Value, imported: &serde_json::Valu
         if let Some(arr) = interface.get_mut("task").and_then(|v| v.as_array_mut()) {
             arr.extend(tasks.iter().cloned());
         } else {
-            interface["task"] = serde_json::Value::Array(tasks.to_vec());
+            interface["task"] = Array(tasks.to_vec());
         }
     }
 
@@ -949,7 +958,7 @@ fn merge_imported(interface: &mut serde_json::Value, imported: &serde_json::Valu
         if let Some(arr) = interface.get_mut("preset").and_then(|v| v.as_array_mut()) {
             arr.extend(presets.iter().cloned());
         } else {
-            interface["preset"] = serde_json::Value::Array(presets.to_vec());
+            interface["preset"] = Array(presets.to_vec());
         }
     }
 
@@ -958,13 +967,13 @@ fn merge_imported(interface: &mut serde_json::Value, imported: &serde_json::Valu
         if let Some(arr) = interface.get_mut("setting").and_then(|v| v.as_array_mut()) {
             arr.extend(settings.iter().cloned());
         } else {
-            interface["setting"] = serde_json::Value::Array(settings.to_vec());
+            interface["setting"] = Array(settings.to_vec());
         }
     }
 
     // 合并 group 数组（按 name 去重，先定义优先）
     if let Some(groups) = imported.get("group").and_then(|v| v.as_array()) {
-        let existing_names: std::collections::HashSet<String> = interface
+        let existing_names: HashSet<String> = interface
             .get("group")
             .and_then(|v| v.as_array())
             .map(|arr| {
@@ -978,7 +987,7 @@ fn merge_imported(interface: &mut serde_json::Value, imported: &serde_json::Valu
             })
             .unwrap_or_default();
 
-        let new_groups: Vec<serde_json::Value> = groups
+        let new_groups: Vec<Value> = groups
             .iter()
             .filter(|g| {
                 !g.get("name")
@@ -993,7 +1002,7 @@ fn merge_imported(interface: &mut serde_json::Value, imported: &serde_json::Valu
             if let Some(arr) = interface.get_mut("group").and_then(|v| v.as_array_mut()) {
                 arr.extend(new_groups);
             } else {
-                interface["group"] = serde_json::Value::Array(new_groups);
+                interface["group"] = Array(new_groups);
             }
         }
     }
@@ -1003,23 +1012,23 @@ fn merge_imported(interface: &mut serde_json::Value, imported: &serde_json::Valu
     if !imported_pretasks.is_empty() {
         let mut merged = normalize_external_task(interface.get("pretask"));
         merged.extend(imported_pretasks);
-        interface["pretask"] = serde_json::Value::Array(merged);
+        interface["pretask"] = Array(merged);
     }
 }
 
 /// 将 pretask 字段（单对象或数组）标准化为 Vec，未定义则返回空 Vec。
-fn normalize_external_task(value: Option<&serde_json::Value>) -> Vec<serde_json::Value> {
+fn normalize_external_task(value: Option<&Value>) -> Vec<Value> {
     match value {
-        Some(serde_json::Value::Array(arr)) => arr.clone(),
+        Some(Array(arr)) => arr.clone(),
         Some(v) if v.is_object() => vec![v.clone()],
         _ => Vec::new(),
     }
 }
 
 /// 解析 JSONC（带注释的 JSON），去除 `//` 和 `/* */` 注释后用 serde_json 解析
-pub fn parse_jsonc(content: &str) -> Result<serde_json::Value, serde_json::Error> {
+pub fn parse_jsonc(content: &str) -> Result<Value, JsonError> {
     let stripped = strip_jsonc_comments(content);
-    serde_json::from_str(&stripped)
+    parse_json(&stripped)
 }
 
 /// 去除 JSONC 中的注释，保留字符串内的斜杠字符
@@ -1134,9 +1143,9 @@ mod transaction_tests {
 
     #[test]
     fn sealed_snapshot_survives_reopen_and_rejects_corrupt_envelopes() {
-        let root = std::env::temp_dir().join(format!(
+        let root = temp_dir().join(format!(
             "mp-sealed-{}-{}",
-            std::process::id(),
+            process_id(),
             Local::now().timestamp_micros()
         ));
         let state = AppConfigState::acquire(&root, &root).unwrap();
@@ -1161,14 +1170,15 @@ mod transaction_tests {
         assert_eq!(state.snapshot().revision, 0);
         drop(state);
         let path = root.join("config").join(make_config_filename(None));
-        let bytes = serde_json::to_vec(&tampered).unwrap();
-        std::fs::write(&path, &bytes).unwrap();
+        use serde_json::to_vec;
+        let bytes = to_vec(&tampered).unwrap();
+        write(&path, &bytes).unwrap();
         let blocked = AppConfigState::acquire(&root, &root).unwrap();
         let view = blocked.desktop_config().unwrap();
         assert_eq!(view["lockedSecrets"].as_array().unwrap().len(), 1);
         assert!(!view.to_string().contains("enc:v2:"));
         assert!(blocked.commit(0, default_config()).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(read(&path).unwrap(), bytes);
         let mut edited = view["config"].clone();
         edited["settings"]["language"] = "en-US".into();
         blocked.save_desktop(0, edited, true).unwrap();
@@ -1181,18 +1191,19 @@ mod transaction_tests {
         assert!(blocked.backup_names().len() > backups);
         assert!(!blocked.snapshot().value.to_string().contains("enc:v2:"));
         drop(blocked);
-        std::fs::remove_dir_all(root).unwrap();
+        remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn concurrent_edits_commit_only_one_generation() {
-        let root = std::env::temp_dir().join(format!(
+        let root = temp_dir().join(format!(
             "maapetit-config-{}-{}",
-            std::process::id(),
+            process_id(),
             Local::now().timestamp_micros()
         ));
         let state = AppConfigState::open(&root, &root);
-        std::thread::scope(|scope| {
+        use std::thread::scope;
+        scope(|scope| {
             let edit = |v| {
                 let mut config = default_config();
                 config["marker"] = serde_json::json!(v);
@@ -1208,7 +1219,7 @@ mod transaction_tests {
             current.value,
             AppConfigState::open(&root, &root).snapshot().value
         );
-        std::fs::remove_dir_all(root).unwrap();
+        remove_dir_all(root).unwrap();
     }
 }
 
@@ -1218,11 +1229,11 @@ mod ownership {
 
     #[test]
     fn successor_waits_for_the_writer_and_then_excludes_other_hosts() {
-        let dir = std::env::temp_dir().join(format!("maapetit-restart-{}", std::process::id()));
+        let dir = temp_dir().join(format!("maapetit-restart-{}", process_id()));
         let first = AppConfigState::acquire(&dir, &dir).unwrap();
         assert!(matches!(
             AppConfigState::acquire(&dir, &dir),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock
+            Err(error) if error.kind() == WouldBlock
         ));
         let mut owner = Some(first);
         let next = AppConfigState::acquire_writer(&dir, &dir, || owner.take().is_some()).unwrap();
@@ -1232,21 +1243,21 @@ mod ownership {
         );
         assert!(AppConfigState::acquire(&dir, &dir).is_err());
         drop(next);
-        std::fs::remove_dir_all(dir).unwrap();
+        remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn writer_excludes_a_second_host_until_drop() {
-        let dir = std::env::temp_dir().join(format!("maapetit-writer-{}", std::process::id()));
+        let dir = temp_dir().join(format!("maapetit-writer-{}", process_id()));
         let first = AppConfigState::acquire(&dir, &dir).unwrap();
         assert!(AppConfigState::acquire(&dir, &dir).is_err());
         drop(first);
         drop(AppConfigState::acquire(&dir, &dir).unwrap());
-        std::fs::remove_dir_all(dir).unwrap();
+        remove_dir_all(dir).unwrap();
     }
 }
 
-fn extract_project_name(interface: &serde_json::Value) -> Option<String> {
+fn extract_project_name(interface: &Value) -> Option<String> {
     interface
         .get("name")
         .and_then(|v| v.as_str())
@@ -1257,8 +1268,8 @@ fn extract_project_name(interface: &serde_json::Value) -> Option<String> {
 
 /// 从指定目录的 `interface.json` 读取项目名称（支持 JSONC 注释，trim 并过滤空串）。
 pub fn read_interface_project_name(dir: &Path) -> Option<String> {
-    let content = std::fs::read_to_string(dir.join("interface.json")).ok()?;
-    let interface: serde_json::Value = parse_jsonc(&content).ok()?;
+    let content = read_to_string(dir.join("interface.json")).ok()?;
+    let interface: Value = parse_jsonc(&content).ok()?;
     extract_project_name(&interface)
 }
 

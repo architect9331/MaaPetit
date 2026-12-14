@@ -1,10 +1,23 @@
 //! Explicit browser projection. Fields added to the disk format remain local.
-use crate::{AppConfigState, CommitError};
-use serde_json::{json, Value};
+use super::{
+    config_secrets::{inspect_locked, Change::Replace, LockedSecretScope::ExternalNotification},
+    CommitReceipt,
+};
+use crate::{
+    AppConfigState, CommitError,
+    CommitError::{Conflict, Invalid},
+};
+use chrono::NaiveTime;
+use serde::de::IgnoredAny;
+use serde_json::{
+    json, Map, Value,
+    Value::{Array, Null, Object},
+};
+use std::{collections::HashSet, io::Result as IoResult};
 
 /// Copy only fields owned by this view.
 fn select(source: &Value, fields: &[&str]) -> Value {
-    Value::Object(
+    Object(
         fields
             .iter()
             .filter_map(|&key| Some((key.to_owned(), source.get(key)?.clone())))
@@ -70,7 +83,7 @@ fn option_view(def: &Value, value: &Value) -> Option<Value> {
         "switch" => select(value, &["type", "value"]),
         "input" | "hotkey" => {
             let mut input = select(value, &["type"]);
-            let mut fields = serde_json::Map::new();
+            let mut fields = Map::new();
             for field in def["inputs"]
                 .as_array()
                 .into_iter()
@@ -91,7 +104,7 @@ fn option_view(def: &Value, value: &Value) -> Option<Value> {
                     }
                 }
             }
-            input["values"] = Value::Object(fields);
+            input["values"] = Object(fields);
             input
         }
         _ => return None,
@@ -100,7 +113,7 @@ fn option_view(def: &Value, value: &Value) -> Option<Value> {
 }
 
 fn options(values: &Value, project: Option<&Value>) -> Value {
-    Value::Object(
+    Object(
         values
             .as_object()
             .into_iter()
@@ -125,7 +138,7 @@ fn task_view(task: &Value, project: Option<&Value>) -> Value {
 pub struct ConfigChange {
     /// A client may echo GET metadata. Only the host can determine lock state.
     #[serde(rename = "lockedSecrets")]
-    _locks: Option<serde::de::IgnoredAny>,
+    _locks: Option<IgnoredAny>,
     /// Opaque correlation ID. Never used for authorization.
     pub change: Option<String>,
     revision: u64,
@@ -165,15 +178,15 @@ const STATUS: &[&str] = &[
 
 /// Parse stable IDs before looking up host-only state. Never merge by list position.
 fn unique(items: &Value) -> Result<&[Value], CommitError> {
-    let values = items.as_array().ok_or(CommitError::Invalid("缺少列表"))?;
-    let mut ids = std::collections::HashSet::new();
+    let values = items.as_array().ok_or(Invalid("缺少列表"))?;
+    let mut ids = HashSet::new();
     for value in values {
         let id = value["id"]
             .as_str()
             .filter(|s| !s.trim().is_empty() && s.len() <= 256)
-            .ok_or(CommitError::Invalid("无效 ID"))?;
+            .ok_or(Invalid("无效 ID"))?;
         if !ids.insert(id) {
-            return Err(CommitError::Invalid("重复 ID"));
+            return Err(Invalid("重复 ID"));
         }
     }
     Ok(values)
@@ -203,12 +216,12 @@ fn schedules(value: &Value) -> Result<(), CommitError> {
             || !policy["times"].as_array().is_some_and(|v| {
                 v.iter().all(|t| {
                     t.as_str().is_some_and(|s| {
-                        s.len() == 5 && chrono::NaiveTime::parse_from_str(s, "%H:%M").is_ok()
+                        s.len() == 5 && NaiveTime::parse_from_str(s, "%H:%M").is_ok()
                     })
                 })
             })
         {
-            return Err(CommitError::Invalid("无效定时策略"));
+            return Err(Invalid("无效定时策略"));
         }
     }
     Ok(())
@@ -227,8 +240,7 @@ fn merge_options(
         let Some(def) = project.and_then(|pi| pi["option"].get(key)) else {
             continue;
         };
-        let value =
-            option_view(def, value).ok_or(CommitError::Invalid("选项类型与项目声明不符"))?;
+        let value = option_view(def, value).ok_or(Invalid("选项类型与项目声明不符"))?;
         if let Some(fields) = value["values"].as_object() {
             if !target[key].is_object() {
                 target[key] = json!({});
@@ -258,7 +270,7 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
                 &["appId", "appSecret", "userOpenid", "format"][..],
                 "appSecret",
             ),
-            _ => return Err(CommitError::Invalid("未知通知渠道")),
+            _ => return Err(Invalid("未知通知渠道")),
         };
         let mut channel = select(item, &["id", "type"]);
         if !item[secret].as_str().is_some_and(|v| !v.is_empty()) && old["type"] == item["type"] {
@@ -274,7 +286,7 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
         }
         if let Some(enabled) = item.get("enabled") {
             if !enabled.is_boolean() {
-                return Err(CommitError::Invalid("无效的通知渠道开关"));
+                return Err(Invalid("无效的通知渠道开关"));
             }
             channel["enabled"] = enabled.clone();
         }
@@ -298,21 +310,18 @@ impl AppConfigState {
     /// Project a versioned browser view, excluding credentials even after failed migration.
     pub fn web_config(&self) -> Value {
         let snapshot = self.snapshot();
-        let mut status = super::config_secrets::inspect_locked(
+        let mut status = inspect_locked(
             self.loaded_project_name().unwrap_or_default(),
             &snapshot.value,
         );
-        status.locked_secrets.retain(|entry| {
-            !matches!(
-                entry.scope,
-                super::config_secrets::LockedSecretScope::ExternalNotification { .. }
-            )
-        });
+        status
+            .locked_secrets
+            .retain(|entry| !matches!(entry.scope, ExternalNotification { .. }));
         json!({"revision":snapshot.revision,"config":self.project_config(&snapshot.value),"lockedSecrets":status.locked_secrets})
     }
 
     /// Backups and live data share the same projection, including nested password filtering.
-    pub fn export_config(&self, backup: Option<&str>) -> std::io::Result<Value> {
+    pub fn export_config(&self, backup: Option<&str>) -> IoResult<Value> {
         let mut view = match backup {
             Some(id) => self.project_config(&self.read_backup(id)?),
             None => self.project_config(&self.snapshot().value),
@@ -355,7 +364,7 @@ impl AppConfigState {
             view["settings"]["backgroundImage"] = json!("managed");
         }
         view["globalOptionValues"] = options(&data["globalOptionValues"], self.interface());
-        view["instances"] = Value::Array(
+        view["instances"] = Array(
             data["instances"]
                 .as_array()
                 .into_iter()
@@ -366,7 +375,7 @@ impl AppConfigState {
                         visible["savedDevice"] = select(&instance["savedDevice"], DEVICE);
                     }
                     if let Some(actions) = instance["preActions"].as_array() {
-                        visible["preActions"] = Value::Array(
+                        visible["preActions"] = Array(
                             actions
                                 .iter()
                                 .filter(|a| a["id"].is_string())
@@ -392,7 +401,7 @@ impl AppConfigState {
                                 .collect(),
                         );
                     }
-                    visible["tasks"] = Value::Array(
+                    visible["tasks"] = Array(
                         instance["tasks"]
                             .as_array()
                             .into_iter()
@@ -408,16 +417,16 @@ impl AppConfigState {
     }
 
     /// Merge a complete ordered instance selection against exactly its base revision.
-    pub fn apply_web(&self, change: ConfigChange) -> Result<super::CommitReceipt, CommitError> {
+    pub fn apply_web(&self, change: ConfigChange) -> Result<CommitReceipt, CommitError> {
         let snapshot = self.snapshot();
         if change.revision != snapshot.revision {
-            return Err(CommitError::Conflict {
+            return Err(Conflict {
                 actual: snapshot.revision,
             });
         }
         let incoming = &change.config;
         if !incoming["settings"].is_object() {
-            return Err(CommitError::Invalid("缺少设置"));
+            return Err(Invalid("缺少设置"));
         }
         let mut config = (*snapshot.value).clone();
         replace(&mut config, incoming, ROOT);
@@ -440,7 +449,7 @@ impl AppConfigState {
         for selection in unique(&incoming["instances"])? {
             let mut instance = previous(&config["instances"], selection);
             if !selection["name"].is_string() && instance["id"].is_null() {
-                return Err(CommitError::Invalid("缺少实例名称"));
+                return Err(Invalid("缺少实例名称"));
             }
             schedules(&selection["schedulePolicies"])?;
             for (key, scope) in [
@@ -454,7 +463,7 @@ impl AppConfigState {
                             .and_then(|p| p[scope].as_array())
                             .is_some_and(|defs| defs.iter().any(|d| d["name"] == name))
                     {
-                        return Err(CommitError::Invalid("未知控制器或资源"));
+                        return Err(Invalid("未知控制器或资源"));
                     }
                 }
             }
@@ -466,7 +475,7 @@ impl AppConfigState {
                     DEVICE,
                 );
             } else if instance["savedDevice"].is_object() {
-                replace(&mut instance["savedDevice"], &Value::Null, DEVICE);
+                replace(&mut instance["savedDevice"], &Null, DEVICE);
             }
             if selection["preActions"].is_array() {
                 let mut actions = Vec::new();
@@ -476,19 +485,16 @@ impl AppConfigState {
                         let source = chosen["program"]
                             .as_str()
                             .and_then(|value| value.strip_prefix("registered:"))
-                            .ok_or(CommitError::Invalid("前置程序未在宿主登记"))?;
+                            .ok_or(Invalid("前置程序未在宿主登记"))?;
                         let mut matching = snapshot.value["instances"]
                             .as_array()
                             .into_iter()
                             .flatten()
                             .flat_map(|i| i["preActions"].as_array().into_iter().flatten())
                             .filter(|a| a["id"] == source);
-                        registered = matching
-                            .next()
-                            .ok_or(CommitError::Invalid("未知前置程序"))?
-                            .clone();
+                        registered = matching.next().ok_or(Invalid("未知前置程序"))?.clone();
                         if matching.next().is_some() {
-                            return Err(CommitError::Invalid("前置程序标识冲突"));
+                            return Err(Invalid("前置程序标识冲突"));
                         }
                         registered["id"] = chosen["id"].clone();
                     }
@@ -499,18 +505,16 @@ impl AppConfigState {
                     );
                     actions.push(registered);
                 }
-                instance["preActions"] = Value::Array(actions);
+                instance["preActions"] = Array(actions);
             }
             let mut tasks = Vec::new();
             for task in unique(&selection["tasks"])? {
                 let mut saved = previous(&instance["tasks"], task);
                 if !task["enabled"].is_boolean() {
-                    return Err(CommitError::Invalid("任务启用状态无效"));
+                    return Err(Invalid("任务启用状态无效"));
                 }
                 if saved["id"].is_null() || saved["taskName"] != task["taskName"] {
-                    let name = task["taskName"]
-                        .as_str()
-                        .ok_or(CommitError::Invalid("缺少任务名称"))?;
+                    let name = task["taskName"].as_str().ok_or(Invalid("缺少任务名称"))?;
                     let (scope, entry) = name
                         .strip_prefix("__MXU_PRETASK__")
                         .map_or(("task", name), |n| ("pretask", n));
@@ -519,7 +523,7 @@ impl AppConfigState {
                         .and_then(|p| p[scope].as_array())
                         .is_some_and(|defs| defs.iter().any(|def| def["name"] == entry));
                     if !declared || !task["taskName"].is_string() {
-                        return Err(CommitError::Invalid("未知项目任务"));
+                        return Err(Invalid("未知项目任务"));
                     }
                     saved = json!({});
                 }
@@ -531,20 +535,15 @@ impl AppConfigState {
                 )?;
                 tasks.push(saved);
             }
-            instance["tasks"] = Value::Array(tasks);
+            instance["tasks"] = Array(tasks);
             instances.push(instance);
         }
-        config["instances"] = Value::Array(instances);
-        let mut receipt = self.write_revision(
-            change.revision,
-            super::config_secrets::Change::Replace(config),
-        )?;
-        receipt.status.locked_secrets.retain(|e| {
-            !matches!(
-                e.scope,
-                super::config_secrets::LockedSecretScope::ExternalNotification { .. }
-            )
-        });
+        config["instances"] = Array(instances);
+        let mut receipt = self.write_revision(change.revision, Replace(config))?;
+        receipt
+            .status
+            .locked_secrets
+            .retain(|e| !matches!(e.scope, ExternalNotification { .. }));
         receipt.status.store_error = None;
         Ok(receipt)
     }
@@ -553,6 +552,13 @@ impl AppConfigState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Local;
+    use serde_json::from_value;
+    use std::{
+        env::temp_dir,
+        fs::{create_dir_all, remove_dir_all, write},
+        process::id as process_id,
+    };
     #[test]
     fn exclude_secret_and_local_input_fields() {
         let project = json!({"option":{"form":{"type":"input","inputs":[{"name":"password","password":true},{"name":"path","input_type":"file"},{"name":"label"}]}}});
@@ -582,37 +588,36 @@ mod tests {
         edit["form"] = json!({"type":"switch","value":true});
         assert!(matches!(
             merge_options(&mut saved, &edit, Some(&pi)),
-            Err(CommitError::Invalid(_))
+            Err(Invalid(_))
         ));
         assert_eq!(saved["form"]["encryptedValues"]["pwd"], "sealed");
     }
 
     #[test]
     fn internal_fields_never_round_trip() {
-        let dir = std::env::temp_dir().join(format!(
+        let dir = temp_dir().join(format!(
             "maapetit-view-{}-{}",
-            std::process::id(),
-            chrono::Local::now().timestamp_micros()
+            process_id(),
+            Local::now().timestamp_micros()
         ));
         let store = AppConfigState::open(&dir, &dir);
         store.save_config(0,json!({"version":"1","settings":{"mirrorChyan":{"cdk":"secret"},"proxy":{"url":"secret"},"backgroundImage":"secret"},"instances":[{"id":"a","preActions":["secret"],"tasks":[{"id":"b","enabled":false}]}]})).unwrap();
         assert!(!store.web_config().to_string().contains("secret"));
-        assert!(serde_json::from_value::<ConfigChange>(
-            json!({"revision":1,"instances":[],"settings":{}})
-        )
-        .is_err());
-        store.apply_web(serde_json::from_value(json!({"revision":1,"config":{"settings":{},"instances":[{"id":"a","tasks":[{"id":"b","enabled":true}]}]}})).unwrap()).unwrap();
+        let invalid: serde_json::Result<ConfigChange> =
+            from_value(json!({"revision":1,"instances":[],"settings":{}}));
+        assert!(invalid.is_err());
+        store.apply_web(from_value(json!({"revision":1,"config":{"settings":{},"instances":[{"id":"a","tasks":[{"id":"b","enabled":true}]}]}})).unwrap()).unwrap();
         let saved = store.snapshot().value;
         assert_eq!(saved["settings"]["proxy"]["url"], "secret");
         assert_eq!(saved["instances"][0]["tasks"][0]["enabled"], true);
-        std::fs::remove_dir_all(dir).unwrap();
+        remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn first_use_can_create_edit_and_reorder_without_importing_host_actions() {
-        let dir = std::env::temp_dir().join(format!("maapetit-new-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("interface.json"),r#"{"name":"demo","task":[{"name":"test","entry":"Probe"}],"option":{"mode":{"type":"switch"}}}"#).unwrap();
+        let dir = temp_dir().join(format!("maapetit-new-{}", process_id()));
+        create_dir_all(&dir).unwrap();
+        write(dir.join("interface.json"),r#"{"name":"demo","task":[{"name":"test","entry":"Probe"}],"option":{"mode":{"type":"switch"}}}"#).unwrap();
         let store = AppConfigState::open(&dir, &dir);
         let config = json!({"settings":{"autoRunOnLaunch":true,"autoStartInstanceId":"main","devMode":true},"instances":[{"id":"main","name":"A","preActions":[{"program":"ignored"}],"schedulePolicies":[{"id":"s","enabled":true,"name":"morning","times":["08:30"],"weekdays":[2]}],"tasks":[{"id":"t","taskName":"test","enabled":true,"optionValues":{"mode":{"type":"switch","value":true}}}]},{"id":"b","name":"B","tasks":[]}]});
         let change = |revision, config| ConfigChange {
@@ -623,7 +628,7 @@ mod tests {
         };
         assert!(matches!(
             store.apply_web(change(0, config.clone())),
-            Err(CommitError::Invalid(_))
+            Err(Invalid(_))
         ));
         let mut config = config;
         config["instances"][0]
@@ -633,7 +638,7 @@ mod tests {
         store.apply_web(change(0, config.clone())).unwrap();
         assert!(matches!(
             store.apply_web(change(0, config)),
-            Err(CommitError::Conflict { .. })
+            Err(Conflict { .. })
         ));
         let mut read = store.web_config()["config"].take();
         assert_eq!(
@@ -649,12 +654,12 @@ mod tests {
         read["instances"].as_array_mut().unwrap().reverse();
         store.apply_web(change(1, read)).unwrap();
         assert_eq!(store.snapshot().value["instances"][0]["id"], "b");
-        std::fs::remove_dir_all(dir).unwrap();
+        remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn copying_registration_never_uses_the_submitted_command_line() {
-        let dir = std::env::temp_dir().join(format!("maapetit-actions-{}", std::process::id()));
+        let dir = temp_dir().join(format!("maapetit-actions-{}", process_id()));
         let store = AppConfigState::open(&dir, &dir);
         let data = json!({"version":"1.0","instances":[{"id":"a","name":"first","tasks":[],"preActions":[{"id":"known","program":"local.exe","args":"private"}]}],"settings":{}});
         store.save_config(0, data).unwrap();
@@ -680,12 +685,12 @@ mod tests {
         assert_eq!(copied["program"], "local.exe");
         assert!(copied["useCmd"].is_null());
         assert!(!store.web_config().to_string().contains("private"));
-        std::fs::remove_dir_all(dir).unwrap();
+        remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn disabled_channels_round_trip_and_can_be_edited_without_reentering_secrets() {
-        let root = std::env::temp_dir().join(format!("maapetit-channels-{}", std::process::id()));
+        let root = temp_dir().join(format!("maapetit-channels-{}", process_id()));
         let store = AppConfigState::open(&root, &root);
         let saved = json!({"configs":[{"id":"a","type":"customWebhook","enabled":false,
             "url":"original","headers":"private","body":"old"}]});
@@ -720,7 +725,7 @@ mod tests {
 
     #[test]
     fn backup_catalog_never_returns_an_unrelated_file_or_private_fields() {
-        let dir = std::env::temp_dir().join(format!("maapetit-backup-{}", std::process::id()));
+        let dir = temp_dir().join(format!("maapetit-backup-{}", process_id()));
         let store = AppConfigState::open(&dir, &dir);
         store.save_config(0,json!({"version":"1.0","instances":[],"settings":{"proxy":{"url":"private"},"externalNotification":{"configs":[{"url":"private"}]}}})).unwrap();
         let id = store.backup().unwrap();
@@ -731,6 +736,6 @@ mod tests {
             .to_string()
             .contains("private"));
         assert!(store.export_config(Some("../config/mxu.json")).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
+        remove_dir_all(dir).unwrap();
     }
 }
