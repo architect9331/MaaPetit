@@ -297,6 +297,37 @@ mod tests {
         assert_eq!(start.elapsed().as_secs(), 150);
     }
 
+    #[tokio::test]
+    async fn http2_reaches_session_authentication() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let sessions = Arc::new(Sessions::default());
+        let key = sessions.redeem(&sessions.issue(), "browser").unwrap();
+        let mut state = state(sessions);
+        state.actual_port = addr.port();
+        state.allow_lan_access = true;
+        let server =
+            tokio::spawn(axum_server::from_tcp(listener).serve(router(state).into_make_service()));
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .http2_prior_knowledge()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let url = format!("http://{addr}/api/heartbeat");
+        let response = client.get(&url).send().await.unwrap();
+        assert_eq!(response.version(), reqwest::Version::HTTP_2);
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let response = client
+            .get(url)
+            .header("cookie", format!("maapetit_session={key}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        server.abort();
+    }
+
     fn state(sessions: Arc<Sessions>) -> WebState {
         WebState {
             restart: Arc::default(),
