@@ -107,7 +107,8 @@ export function createRunResultNotifier(): () => void {
   // task_id → 尚未能归属到实例的终态事件，等待 maaTaskIdMapping 同步后整组回放。
   const pendingCallbacks = new Map<number, TaskCallbackEvent[]>();
   // 已停止但回调还没到齐的实例：暂不结算，等回放或超时兜底。
-  const stoppedAwaitingSettle = new Map<string, number>();
+  type Settlement = { endedAt: number; settings: ExternalNotificationSettings };
+  const stoppedAwaitingSettle = new Map<string, Settlement>();
   // 已结算过的实例：迟到回调据此丢弃，避免"已停止就丢"误伤尚未结算的轮次。
   const finishedSettlements = new Set<string>();
   const settleTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -258,7 +259,8 @@ export function createRunResultNotifier(): () => void {
   /** 结算一次运行；定时来源、手动停止与后端取消标记都在这里消费，不留给下一轮。 */
   const trySettle = async (instanceId: string) => {
     clearSettleTimer(instanceId);
-    const endedAt = stoppedAwaitingSettle.get(instanceId) ?? Date.now();
+    const settlement = stoppedAwaitingSettle.get(instanceId);
+    if (!settlement) return;
     stoppedAwaitingSettle.delete(instanceId);
     if (cancelled) return;
     const state = useAppStore.getState();
@@ -304,7 +306,8 @@ export function createRunResultNotifier(): () => void {
       instanceId,
       startedAt,
       evidence,
-      endedAt,
+      settlement.endedAt,
+      settlement.settings,
       stopped ? 'stopped' : undefined,
       scheduleMark,
     );
@@ -315,24 +318,33 @@ export function createRunResultNotifier(): () => void {
     startedAt: number | undefined,
     evidence: TaskEvidence[],
     endedAt: number,
+    settings: ExternalNotificationSettings,
     status?: 'progress' | 'stopped',
     scheduleMark?: ReturnType<typeof consumeScheduleTrigger>,
     progress?: Patrol,
   ) {
     const latest = useAppStore.getState();
-    const { configs, delivery: initial } = latest.externalNotification;
+    const { configs, delivery: initial } = settings;
     const event = status === 'progress' ? null : status === 'stopped' ? 'sendWhenStopped'
       : evidence.some((task) => task.seenFailed) ? 'sendWhenError' : 'sendWhenComplete';
-    if (!canAutoSend(latest.externalNotification) || (event && !initial[event])) return;
+    if (!canAutoSend(settings) || (event && !initial[event])) return;
+    // 渠道编辑会替换配置对象。只有事件发生时启用且至今未变的渠道可以接收报告。
+    const eligibleRecipients = ({ delivery, configs: current }: ExternalNotificationSettings) =>
+      !delivery.enable || (event && !delivery[event]) ? [] :
+        configs.filter((config) => config.enabled !== false && current.includes(config));
+    if (!eligibleRecipients(latest.externalNotification).length) return;
     const instance = latest.instances.find((item) => item.id === instanceId);
     const generation = runGeneration.get(instanceId);
     let fishing = null;
-    if (startedAt !== undefined && initial.includeFishingStats !== false) {
+    if (startedAt !== undefined && initial.includeFishingStats !== false &&
+        latest.externalNotification.delivery.includeFishingStats !== false) {
       if (progress) {
         const taskId = latest.findMaaTaskIdBySelectedTaskId(instanceId, progress.taskId);
         // 已知编号时允许匹配早于 running 回调开始的场次，报告用时仍从该任务开始计算。
         fishing = taskId
-          ? await loadFishingAggregate(runStartedAt.get(instanceId) ?? startedAt, endedAt, progress.spec.scope, taskId)
+          ? await loadFishingAggregate(startedAt, endedAt, progress.spec.scope, {
+            taskId, runStartedAt: runStartedAt.get(instanceId) ?? startedAt, restored: progress.restored,
+          })
           : await loadFishingAggregate(startedAt, endedAt, progress.spec.scope);
       } else {
         fishing = await loadFishingAggregate(startedAt, endedAt);
@@ -342,12 +354,7 @@ export function createRunResultNotifier(): () => void {
     if (cancelled || generation !== runGeneration.get(instanceId)) return;
     if (progress && patrols.get(instanceId) !== progress) return;
     const { delivery } = current.externalNotification;
-    if (!delivery.enable || (event && !delivery[event])) return;
-    // Store updates replace only the edited channel. Never redirect a pending
-    // report to a new destination, and keep the original secrets for redaction.
-    const recipients = configs.filter((config) =>
-      config.enabled !== false && current.externalNotification.configs.includes(config),
-    );
+    const recipients = eligibleRecipients(current.externalNotification);
     if (!recipients.length) return;
     const report = buildNotificationReport({
       status,
@@ -394,6 +401,7 @@ export function createRunResultNotifier(): () => void {
     taskId: string;
     spec: ProgressSpec;
     startedAt: number;
+    restored: boolean;
     minutes?: number;
     handle?: ReturnType<typeof setInterval>;
   }
@@ -404,7 +412,7 @@ export function createRunResultNotifier(): () => void {
     if (patrol?.handle !== undefined) clearInterval(patrol.handle);
     patrols.delete(id);
   };
-  const syncProgress = () => {
+  const syncProgress = (previousInstances: ReturnType<typeof useAppStore.getState>['instances'] = []) => {
     const { instances, instanceTaskRunStatus, externalNotification } = useAppStore.getState();
     const enabled = canAutoSend(externalNotification);
     const active = new Set<string>();
@@ -428,6 +436,8 @@ export function createRunResultNotifier(): () => void {
       const patrol: Patrol = {
         taskId: task.id, spec, minutes,
         startedAt: sameTask ? previous.startedAt : Date.now(),
+        // 恢复后端状态时，实例与任务同时进入运行态，前端未观察到任务起点。
+        restored: sameTask ? previous.restored : !previousInstances.some((item) => item.id === id && item.isRunning),
       };
       patrols.set(id, patrol);
       if (!minutes) continue;
@@ -436,7 +446,7 @@ export function createRunResultNotifier(): () => void {
         if (sending || patrols.get(id) !== patrol) return;
         sending = true;
         try {
-          await sendReport(id, patrol.startedAt, [], Date.now(), 'progress', undefined, patrol);
+          await sendReport(id, patrol.startedAt, [], Date.now(), useAppStore.getState().externalNotification, 'progress', undefined, patrol);
         } catch {
           log.warn(spec.warnMessage);
         } finally {
@@ -451,14 +461,14 @@ export function createRunResultNotifier(): () => void {
   const unsubscribeProgress = useAppStore.subscribe((state, previous) => {
     if (state.instances !== previous.instances ||
         state.instanceTaskRunStatus !== previous.instanceTaskRunStatus ||
-        state.externalNotification !== previous.externalNotification) syncProgress();
+        state.externalNotification !== previous.externalNotification) syncProgress(previous.instances);
   });
   syncProgress();
 
   /** 停止事件入口：还有回调没归属时先挂起，等回放或超时后再结算。 */
-  const maybeSettle = (instanceId: string, endedAt: number) => {
+  const maybeSettle = (instanceId: string, settlement: Settlement) => {
     if (cancelled) return;
-    stoppedAwaitingSettle.set(instanceId, endedAt);
+    stoppedAwaitingSettle.set(instanceId, settlement);
     // 只要还有任何一条回调没能归属，就先等一个宽限期：短任务可能只到了部分结果，
     // 立即结算会把「成功 + 未到齐的失败」误报成全部成功。
     if (countPendingCallbacks() > 0) {
@@ -504,8 +514,8 @@ export function createRunResultNotifier(): () => void {
       touched.add(instanceId);
     }
     for (const instanceId of touched) {
-      const endedAt = stoppedAwaitingSettle.get(instanceId);
-      if (endedAt !== undefined) maybeSettle(instanceId, endedAt);
+      const settlement = stoppedAwaitingSettle.get(instanceId);
+      if (settlement) maybeSettle(instanceId, settlement);
     }
   };
 
@@ -559,7 +569,7 @@ export function createRunResultNotifier(): () => void {
         if (instances.find((item) => item.id === instance.id)?.isRunning) continue;
         const instanceId = instance.id;
         // 记录停止时刻，避免等待回调或读取渔获时跨过午夜。
-        const endedAt = Date.now();
+        const settlement = { endedAt: Date.now(), settings: useAppStore.getState().externalNotification };
         // 结算必须等同一任务内的同步更新全部落地后再读状态：停止链路
         // （taskStopService.cleanupTaskState、Toolbar 启动失败分支）会先置
         // isRunning=false、再置 instanceTaskStatus，两次 set 同步连续发生。
@@ -569,7 +579,7 @@ export function createRunResultNotifier(): () => void {
             useAppStore.getState().instances.find((item) => item.id === instanceId)?.isRunning
           )
             return;
-          maybeSettle(instanceId, endedAt);
+          maybeSettle(instanceId, settlement);
         });
       }
     },

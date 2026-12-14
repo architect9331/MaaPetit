@@ -142,7 +142,7 @@ describe('collectFishingSessions', () => {
       rawSession({ ...live, started_at: '2025-12-31T09:00:00+08:00' }),
       rawSession({ ...live, meta: undefined }),
     ], { selected_key: 'other' }));
-    const result = await loadFishingAggregate(RUN_START, RUN_END, `${mode}_progress` as FishingProgressScope, 101);
+    const result = await loadFishingAggregate(RUN_START, RUN_END, `${mode}_progress` as FishingProgressScope, { taskId: 101, runStartedAt: RUN_START });
     expect(result).toMatchObject({
       sessions: 1, casts: { total: 2 }, catches: { total: 0 },
       escaped: { total: 1 }, timeouts: { total: 1 },
@@ -152,13 +152,42 @@ describe('collectFishingSessions', () => {
   it('任务编号不符、归属不唯一或读取时切换账号均不外发统计', async () => {
     const live = rawSession({ mode: 'coastal', status: 'running', ended_at: null, meta: { maa_task_id: 101 } });
     mockInvoke.mockResolvedValueOnce(makeStats([live]));
-    expect(await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress', 102)).toBeNull();
+    expect(await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress', { taskId: 102, runStartedAt: RUN_START })).toBeNull();
     mockInvoke.mockResolvedValueOnce(makeStats([live, live]));
-    expect(await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress', 101)).toBeNull();
+    expect(await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress', { taskId: 101, runStartedAt: RUN_START })).toBeNull();
     mockInvoke.mockResolvedValueOnce(makeStats([live]));
     mockGetState.mockReturnValueOnce({ data: { account_key: 'default' } } as never)
       .mockReturnValueOnce({ data: { account_key: 'other' } } as never);
-    expect(await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress', 101)).toBeNull();
+    expect(await loadFishingAggregate(RUN_START, RUN_END, 'coastal_progress', { taskId: 101, runStartedAt: RUN_START })).toBeNull();
+  });
+
+  it.each(intervalModes)('%s 旧账本只接受本任务内唯一且无编号的场次', async (mode) => {
+    const scope = `${mode}_progress` as FishingProgressScope;
+    const start = RUN_START + 20 * 60_000;
+    const task = { taskId: 101, runStartedAt: RUN_START };
+    const live = { mode, status: 'running', ended_at: null };
+    const legacy = rawSession({ ...live, started_at: '2026-01-01T10:21:00+08:00' });
+    const other = { ...legacy, meta: { maa_task_id: 102 } };
+    for (const sessions of [[rawSession(live)], [legacy, legacy], [other, legacy], [other]]) {
+      mockInvoke.mockResolvedValue(makeStats(sessions));
+      expect(await loadFishingAggregate(start, RUN_END, scope, task)).toBeNull();
+      expect(await loadFishingAggregate(start, RUN_END, scope)).toBeNull();
+    }
+    mockInvoke.mockResolvedValue(makeStats([legacy]));
+    expect(await loadFishingAggregate(start, RUN_END, scope, task)).toMatchObject({ sessions: 1 });
+  });
+
+  it.each(intervalModes)('%s 刷新前开始的同编号场次需要刷新后有新写入', async (mode) => {
+    const scope = `${mode}_progress` as FishingProgressScope;
+    const restored = RUN_START + 10 * 60_000;
+    const task = { taskId: 101, runStartedAt: restored, restored: true };
+    const live = rawSession({ mode, status: 'running', ended_at: null, meta: { maa_task_id: 101 } });
+    for (const updated_at of ['2026-01-01T10:10:00+08:00', '2026-01-01T11:01:00+08:00']) {
+      mockInvoke.mockResolvedValueOnce(makeStats([{ ...live, updated_at }]));
+      expect(await loadFishingAggregate(restored, RUN_END, scope, task)).toBeNull();
+    }
+    mockInvoke.mockResolvedValueOnce(makeStats([live]));
+    expect(await loadFishingAggregate(restored, RUN_END, scope, task)).toMatchObject({ catches: { total: 10 } });
   });
 
   it('巡逻进度只汇总当前账号运行中的海岸场次，不回查其他账号', async () => {
