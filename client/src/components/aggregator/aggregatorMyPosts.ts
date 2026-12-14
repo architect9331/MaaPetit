@@ -1,5 +1,6 @@
-import { aggregatorFetch, getAggregatorOwnerTokens, MY_POSTS_TOKENS_PER_GROUP, setAggregatorOwnerToken } from '@/services/aggregatorService';
+import { aggregatorFetch, getAggregatorOwnerTokens, MY_POSTS_TOKENS_PER_GROUP, parseCropsData, setAggregatorOwnerToken } from '@/services/aggregatorService';
 import type { AggregatorAction, AggregatorChannel, AggregatorMutateRequest, AggregatorOwnerTokens, MyPostsData } from '@/types/aggregator';
+import type { AggregatorIconInput } from './aggregatorIcons';
 import { AGGREGATOR_CHANNELS, CHANNEL_OWNER_ENDPOINT } from './aggregatorUtils';
 
 /** Owner tokens this device holds, per channel: post id → token. */
@@ -10,6 +11,7 @@ export interface MyPost {
   channel: AggregatorChannel;
   id: string;
   name: string;
+  crops?: string[];
   count: number | null;
   status: string;
   ended: boolean;
@@ -83,6 +85,21 @@ function timeValue(value: string): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+function extractVegetableCrops(item: Record<string, unknown>, name: string): string[] {
+  const fromData = parseCropsData(item.crops_data ?? item.cropsData).map(entry => entry.crop.trim()).filter(Boolean);
+  if (fromData.length) return [...new Set(fromData)];
+  const additional = item.additional_data ?? item.additionalData;
+  const additionalCrop = additional && typeof additional === 'object' && !Array.isArray(additional)
+    ? text((additional as Record<string, unknown>).cropName) || text((additional as Record<string, unknown>).crop_name)
+    : '';
+  const direct = text(item.related_name) || text(item.relatedName) || text(item.crop_name) || text(item.cropName) || additionalCrop;
+  if (direct) return [direct];
+  const fromName = parseCropsData(name).map(entry => entry.crop.trim()).filter(Boolean);
+  if (fromName.length) return [...new Set(fromName)];
+  const stripped = name.replace(/\s+\d+(?:\.\d+)?\s*(?:碎钱|元|币)?$/, '').trim();
+  return stripped ? [...new Set(stripped.split(/[/,，、]+/).map(part => part.trim()).filter(Boolean))] : [];
+}
+
 /** Keep only posts of the five channels; ongoing posts first, newest first. */
 export function parseMyPosts(data: unknown, owned: OwnedTokens): MyPost[] {
   const items = data && typeof data === 'object' && Array.isArray((data as MyPostsData).items) ? (data as MyPostsData).items : [];
@@ -98,6 +115,7 @@ export function parseMyPosts(data: unknown, owned: OwnedTokens): MyPost[] {
     const key = `${channel}:${id}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    const name = text(item.item_name) || text(item.itemName) || text(item.title) || text(item.flower);
     const status = text(item.status).toLowerCase() || 'active';
     const count = Number(item.item_count ?? item.itemCount);
     const tokens = owned[channel] ?? {};
@@ -105,7 +123,8 @@ export function parseMyPosts(data: unknown, owned: OwnedTokens): MyPost[] {
       key,
       channel,
       id,
-      name: text(item.item_name) || text(item.itemName) || text(item.title) || text(item.flower),
+      name,
+      ...(channel === 'vegetable_price' ? { crops: extractVegetableCrops(item, name) } : {}),
       count: Number.isSafeInteger(count) && count > 0 ? count : null,
       status,
       ended: ENDED_STATUSES.has(status),
@@ -117,6 +136,12 @@ export function parseMyPosts(data: unknown, owned: OwnedTokens): MyPost[] {
   }
   const order = (channel: AggregatorChannel) => AGGREGATOR_CHANNELS.indexOf(channel);
   return posts.sort((a, b) => order(a.channel) - order(b.channel) || Number(a.ended) - Number(b.ended) || timeValue(b.createdAt) - timeValue(a.createdAt));
+}
+
+export function getMyPostIconInput(post: MyPost): AggregatorIconInput {
+  if (post.channel === 'featured_flower') return { flower: post.name };
+  if (post.channel === 'vegetable_price') return { crops: (post.crops ?? []).map(crop => ({ crop })) };
+  return { item_name: post.name };
 }
 
 /** Asks the site which of this device's posts still exist. No request is sent without tokens. */

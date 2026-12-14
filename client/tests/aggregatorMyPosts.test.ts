@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAggregatorDevClient, getAggregatorOwnerTokens, MY_POSTS_TOKENS_PER_GROUP, normalizeAggregatorRequest, setAggregatorOwnerToken } from '../src/services/aggregatorService';
-import { buildDelistRequest, buildMyPostsTokenGroups, collectOwnedTokens, forgetMyPost, loadMyPosts, parseMyPosts, type MyPost, type OwnedTokens } from '../src/components/aggregator/aggregatorMyPosts';
+import { buildDelistRequest, buildMyPostsTokenGroups, collectOwnedTokens, forgetMyPost, getMyPostIconInput, loadMyPosts, parseMyPosts, type MyPost, type OwnedTokens } from '../src/components/aggregator/aggregatorMyPosts';
+import { resolveAggregatorItemIcons } from '../src/components/aggregator/aggregatorIcons';
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), apiGet: vi.fn(), apiPost: vi.fn(), isTauri: vi.fn(() => false) }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }));
@@ -65,8 +66,21 @@ describe('my posts response', () => {
     ] }, tokens);
     expect(posts.map(post => post.key)).toEqual(['shop:shop-1', 'vegetable_price:ticket-1', 'consignment:cons-1']);
     expect(posts[0]).toMatchObject({ name: '红色电话亭', count: 2, ownerToken: 'shop-owner', ended: false, starCode: 'AB12CD34', createdAt: '2026-12-14 09:00:00' });
-    expect(posts[1]).toMatchObject({ name: '小麦 24碎钱', count: null, ownerToken: 'ticket-owner', ended: false });
+    expect(posts[1]).toMatchObject({ name: '小麦 24碎钱', crops: ['小麦'], count: null, ownerToken: 'ticket-owner', ended: false });
+    expect(resolveAggregatorItemIcons('vegetable_price', getMyPostIconInput(posts[1])).map(icon => icon.label)).toEqual(['小麦']);
     expect(posts[2]).toMatchObject({ channel: 'consignment', name: '木椅', ownerToken: 'cons-owner' });
+  });
+
+  it('extracts vegetable crops from crops_data, related_name, or title for icon lookup', () => {
+    const posts = parseMyPosts({ items: [
+      { id: 'v1', type: 'vegetable_price', title: '今日菜价', crops_data: '小麦:24, 番茄:48' },
+      { id: 'v2', type: 'vegetable_price', title: '高价收', related_name: '草莓' },
+      { id: 'v3', type: 'vegetable_price', title: '玉米 40碎钱' },
+    ] }, tokens);
+    expect(posts.map(post => post.crops)).toEqual([['小麦', '番茄'], ['草莓'], ['玉米']]);
+    expect(resolveAggregatorItemIcons('vegetable_price', getMyPostIconInput(posts[0])).map(icon => icon.label)).toEqual(['小麦', '番茄']);
+    expect(resolveAggregatorItemIcons('vegetable_price', getMyPostIconInput(posts[1])).map(icon => icon.label)).toEqual(['草莓']);
+    expect(resolveAggregatorItemIcons('vegetable_price', getMyPostIconInput(posts[2])).map(icon => icon.label)).toEqual(['玉米']);
   });
 
   it('lists ongoing posts first, newest first, and marks ended or pending ones', () => {

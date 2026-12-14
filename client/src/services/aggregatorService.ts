@@ -26,9 +26,11 @@ export function normalizeAggregatorOwnerTokens(tokens: AggregatorOwnerTokens | u
       const value = raw.trim();
       if (!value) continue;
       if (value.length > 512) throw new Error('Invalid owner token');
-      if (!result[group].includes(value)) result[group].push(value);
+      if (!result[group].includes(value)) {
+        if (result[group].length >= MY_POSTS_TOKENS_PER_GROUP) throw new Error('Too many owner tokens');
+        result[group].push(value);
+      }
     }
-    if (result[group].length > MY_POSTS_TOKENS_PER_GROUP) throw new Error('Too many owner tokens');
   }
   return result;
 }

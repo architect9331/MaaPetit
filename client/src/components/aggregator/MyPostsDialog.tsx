@@ -8,7 +8,7 @@ import { AggregatorDialog, buttonClass, primaryClass } from './AggregatorDialog'
 import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
 import { AGGREGATOR_CHANNELS, formatItemTimestamp, getAggregatorErrorKey } from './aggregatorUtils';
-import { buildDelistRequest, forgetMyPost, loadMyPosts, MY_POST_DELIST_ACTIONS, type MyPost } from './aggregatorMyPosts';
+import { buildDelistRequest, forgetMyPost, getMyPostIconInput, loadMyPosts, MY_POST_DELIST_ACTIONS, type MyPost } from './aggregatorMyPosts';
 
 const rowButton = `${buttonClass} !px-2 !py-1 !min-h-8 text-xs`;
 
@@ -39,6 +39,8 @@ export function MyPostsDialog({ onClose, onChanged }: { onClose: () => void; onC
   const delist = async (post: MyPost) => {
     const request = buildDelistRequest(post);
     if (!request || lock.current) return;
+    sequence.current++;
+    setLoading(false);
     lock.current = true; setBusyKey(post.key);
     try {
       await aggregatorMutate(request);
@@ -61,11 +63,11 @@ export function MyPostsDialog({ onClose, onChanged }: { onClose: () => void; onC
     if (!post.ownerToken) return <span className="text-xs text-text-muted">{t('aggregator.noOwnerToken')}</span>;
     if (confirmKey === post.key) {
       return <div className="flex items-center gap-1.5">
-        <button type="button" className={rowButton} disabled={busyKey !== null} onClick={() => setConfirmKey(null)}>{t('common.cancel')}</button>
-        <button type="button" className={`${primaryClass} mp-btn-sm !min-h-8 text-xs`} disabled={busyKey !== null} onClick={() => void delist(post)}>{busyKey === post.key ? t('common.loading') : t('common.confirm')}</button>
+        <button type="button" className={rowButton} disabled={loading || busyKey !== null} onClick={() => setConfirmKey(null)}>{t('common.cancel')}</button>
+        <button type="button" className={`${primaryClass} mp-btn-sm !min-h-8 text-xs`} disabled={loading || busyKey !== null} onClick={() => void delist(post)}>{busyKey === post.key ? t('common.loading') : t('common.confirm')}</button>
       </div>;
     }
-    return <button type="button" className={rowButton} disabled={busyKey !== null} onClick={() => setConfirmKey(post.key)}>{actionLabel(post)}</button>;
+    return <button type="button" className={rowButton} disabled={loading || busyKey !== null} onClick={() => setConfirmKey(post.key)}>{actionLabel(post)}</button>;
   };
 
   const groups = AGGREGATOR_CHANNELS.map(channel => ({ channel, posts: posts.filter(post => post.channel === channel) })).filter(group => group.posts.length > 0);
@@ -92,7 +94,7 @@ export function MyPostsDialog({ onClose, onChanged }: { onClose: () => void; onC
             <ul className="divide-y divide-border rounded-[8px] border border-border">
               {group.posts.map(post => <li key={post.key} data-my-post={post.key} className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 ${post.ended ? 'opacity-60' : ''}`}>
                 <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(post.channel, post.channel === 'featured_flower' ? { flower: post.name } : { item_name: post.name })} />
+                  <AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(post.channel, getMyPostIconInput(post))} />
                   <div className="min-w-0">
                     <p className="text-sm font-medium break-words">{post.name || t('aggregator.unnamed')}{post.count !== null && <span className="ml-1.5 text-xs font-normal text-text-secondary tabular-nums">×{post.count}</span>}</p>
                     <p className="flex flex-wrap items-center gap-1.5 text-xs text-text-muted">

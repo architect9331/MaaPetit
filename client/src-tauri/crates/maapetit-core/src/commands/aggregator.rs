@@ -136,11 +136,11 @@ fn normalize_owner_tokens(tokens: &AggregatorOwnerTokens) -> Result<AggregatorOw
                 return Err(AggregatorError::invalid("Invalid owner token"));
             }
             if !out.iter().any(|v| v == value) {
+                if out.len() >= MY_POSTS_TOKENS_PER_GROUP {
+                    return Err(AggregatorError::invalid("Too many owner tokens"));
+                }
                 out.push(value.to_owned());
             }
-        }
-        if out.len() > MY_POSTS_TOKENS_PER_GROUP {
-            return Err(AggregatorError::invalid("Too many owner tokens"));
         }
         Ok(out)
     };
