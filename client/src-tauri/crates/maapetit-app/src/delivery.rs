@@ -19,13 +19,62 @@ fn channel(
     serde_json::from_value(opened).ok()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FishingMode {
+    Coastal,
+    InlandLake,
+}
+
+impl FishingMode {
+    pub(super) fn interval(task: &Value) -> Option<(Self, std::time::Duration)> {
+        let (mode, toggle, interval) = match task["taskName"].as_str()? {
+            "fishing_coastal" => (
+                Self::Coastal,
+                "CoastalFishing_IntervalNotify",
+                "CoastalFishing_IntervalMinutes",
+            ),
+            "fishing_inland_lake" => (
+                Self::InlandLake,
+                "InlandLakeFishing_IntervalNotify",
+                "InlandLakeFishing_IntervalMinutes",
+            ),
+            _ => return None,
+        };
+        let options = &task["optionValues"];
+        if options[toggle]["value"] != true {
+            return None;
+        }
+        let minutes = options[interval]["values"]["minutes"]
+            .as_str()
+            .unwrap_or("30")
+            .parse::<u64>()
+            .ok()?;
+        (1..=9999)
+            .contains(&minutes)
+            .then(|| (mode, std::time::Duration::from_secs(60 * minutes)))
+    }
+
+    fn journal(self) -> &'static str {
+        match self {
+            Self::Coastal => "coastal",
+            Self::InlandLake => "inland_lake",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Report {
+    Final(Outcome),
+    Progress(FishingMode),
+}
+
 /// No paths, arguments, arbitrary user labels, or raw native errors in outbound reports.
 pub(super) struct Summary {
     weixin: Option<String>,
     start: i64,
     end: i64,
     trigger: Trigger,
-    result: Option<Outcome>,
+    result: Report,
     passed: usize,
     expected: usize,
     failed: Box<[usize]>,
@@ -46,7 +95,7 @@ impl From<&Record> for Summary {
             start: record.run.started_at,
             end: record.finished_at,
             trigger: record.run.trigger,
-            result: Some(record.outcome),
+            result: Report::Final(record.outcome),
             passed: record
                 .tasks
                 .iter()
@@ -59,14 +108,14 @@ impl From<&Record> for Summary {
 }
 
 impl Summary {
-    /// A progress timer belongs to one running coastal task.
-    pub(super) fn progress(start: i64, run: &crate::history::Run) -> Self {
+    /// A progress timer belongs to one running fishing task.
+    pub(super) fn progress(mode: FishingMode, start: i64, run: &crate::history::Run) -> Self {
         Self {
             start,
             end: chrono::Utc::now().timestamp_millis(),
             trigger: run.trigger,
             weixin: run.weixin.clone(),
-            result: None,
+            result: Report::Progress(mode),
             passed: 0,
             expected: 0,
             failed: Box::default(),
@@ -75,11 +124,12 @@ impl Summary {
 
     fn enabled(&self, delivery: &Value) -> bool {
         delivery["enable"] == true
-            && self.result.is_none_or(|outcome| {
-                delivery[outcome.preference()]
+            && match self.result {
+                Report::Progress(_) => true,
+                Report::Final(outcome) => delivery[outcome.preference()]
                     .as_bool()
-                    .unwrap_or(!matches!(outcome, Outcome::Stopped))
-            })
+                    .unwrap_or(!matches!(outcome, Outcome::Stopped)),
+            }
     }
 
     /// Use only trusted fixed labels and numeric data, including in QQ Markdown.
@@ -99,12 +149,17 @@ impl Summary {
         );
         let label = |cn: &'static str, en: &'static str| if zh { cn } else { en };
         let status = match self.result {
-            Some(Outcome::Completed) => label("运行完成", "Completed"),
-            Some(Outcome::Failed) => label("任务失败", "Failed"),
-            Some(Outcome::Stopped) => label("已停止", "Stopped"),
-            Some(Outcome::Rejected) => label("启动失败", "Start failed"),
-            Some(Outcome::Skipped) => return,
-            None => label("海岸巡逻进度", "Coastal fishing progress"),
+            Report::Final(Outcome::Completed) => label("运行完成", "Completed"),
+            Report::Final(Outcome::Failed) => label("任务失败", "Failed"),
+            Report::Final(Outcome::Stopped) => label("已停止", "Stopped"),
+            Report::Final(Outcome::Rejected) => label("启动失败", "Start failed"),
+            Report::Final(Outcome::Skipped) => return,
+            Report::Progress(FishingMode::InlandLake) => {
+                label("鱼塘钓鱼进度", "Inland lake fishing progress")
+            }
+            Report::Progress(FishingMode::Coastal) => {
+                label("海岸巡逻进度", "Coastal fishing progress")
+            }
         };
         let source = match self.trigger {
             Trigger::Manual => label("手动", "Manual"),
@@ -131,9 +186,15 @@ impl Summary {
         }
         if delivery["includeFishingStats"] != false {
             if let Ok(stats) = maapetit_account::get_fishing_stats(None).await {
-                if let Some((casts, catches)) =
-                    fishing(&stats, self.start, self.end, self.result.is_none())
-                {
+                if let Some((casts, catches)) = fishing(
+                    &stats,
+                    self.start,
+                    self.end,
+                    match self.result {
+                        Report::Progress(mode) => Some(mode),
+                        Report::Final(_) => None,
+                    },
+                ) {
                     body.push_str(&format!(
                         "\n{} {casts} · {} {catches}",
                         label("抛竿", "Casts"),
@@ -170,7 +231,12 @@ impl Summary {
 }
 
 /// The journal records seconds. An overlapped session may span midnight.
-fn fishing(stats: &Value, start: i64, end: i64, progress: bool) -> Option<(u64, u64)> {
+fn fishing(
+    stats: &Value,
+    start: i64,
+    end: i64,
+    progress: Option<FishingMode>,
+) -> Option<(u64, u64)> {
     let parse = |v: &Value| {
         chrono::DateTime::parse_from_rfc3339(v.as_str()?)
             .ok()
@@ -179,8 +245,8 @@ fn fishing(stats: &Value, start: i64, end: i64, progress: bool) -> Option<(u64, 
     let mut totals = None;
     for day in stats["stats"]["days"].as_object()?.values() {
         for session in items(&day["sessions"]) {
-            if (session["status"] == "running") != progress
-                || (progress && session["mode"] != "coastal")
+            if (session["status"] == "running") != progress.is_some()
+                || progress.is_some_and(|mode| session["mode"] != mode.journal())
             {
                 continue;
             }
@@ -253,9 +319,22 @@ mod tests {
         let stats = json!({"stats":{"days":{"day":{"sessions":[
             {"started_at":"1970-01-01T00:00:01Z","casts":99,"catches":10},
             {"started_at":"1970-01-01T00:00:02Z","casts":2,"catches":1},
-            {"started_at":"1970-01-01T00:00:03Z","casts":4,"catches":3,"mode":"coastal","status":"running"}
+            {"started_at":"1970-01-01T00:00:03Z","casts":4,"catches":3,"mode":"coastal","status":"running"},
+            {"started_at":"1970-01-01T00:00:03Z","casts":8,"catches":5,"mode":"inland_lake","status":"running"}
         ]}}}});
-        assert_eq!(fishing(&stats, 2999, 3500, false), Some((2, 1)));
-        assert_eq!(fishing(&stats, 2999, 3500, true), Some((4, 3)));
+        let mut task = json!({"taskName":"fishing_inland_lake","optionValues":{
+            "InlandLakeFishing_IntervalNotify":{"value":true},
+            "InlandLakeFishing_IntervalMinutes":{"values":{"minutes":"12"}}
+        }});
+        let (mode, interval) = FishingMode::interval(&task).unwrap();
+        assert_eq!(interval.as_secs(), 720);
+        assert_eq!(fishing(&stats, 2999, 3500, Some(mode)), Some((8, 5)));
+        task["optionValues"]["InlandLakeFishing_IntervalNotify"]["value"] = json!(false);
+        assert!(FishingMode::interval(&task).is_none());
+        assert_eq!(fishing(&stats, 2999, 3500, None), Some((2, 1)));
+        assert_eq!(
+            fishing(&stats, 2999, 3500, Some(FishingMode::Coastal)),
+            Some((4, 3))
+        );
     }
 }

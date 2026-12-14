@@ -1,5 +1,6 @@
 //! Headless execution of saved instances without a browser or a WebView.
 use super::{
+    delivery::FishingMode,
     history::{Outcome, Run, Trigger},
     options::{items, Options},
     schedule, RunPlan,
@@ -105,7 +106,7 @@ fn start_error(id: &str, stop: &maa::StopSignal, error: String) -> Outcome {
 
 impl Runner {
     /// Resolve the running selected task only when the user has enabled progress reports.
-    fn coastal_interval(&self, id: &str) -> Option<(String, Duration)> {
+    fn fishing_interval(&self, id: &str) -> Option<(String, FishingMode, Duration)> {
         let snapshot = self.config.snapshot();
         let data = &snapshot.value;
         if data["settings"]["externalNotification"]["delivery"]["enable"] != true {
@@ -113,26 +114,14 @@ impl Runner {
         }
         let instance = items(&data["instances"]).iter().find(|v| v["id"] == id)?;
         let state = maa::get_instance_state(&self.maa, id).ok()?;
-        let task = items(&instance["tasks"]).iter().find(|v| {
-            v["taskName"] == "fishing_coastal"
-                && v["id"]
-                    .as_str()
-                    .and_then(|key| state.task_run_state.statuses.get(key))
-                    .is_some_and(|status| status == "running")
-        })?;
-        let options = &task["optionValues"];
-        if options["CoastalFishing_IntervalNotify"]["value"] != true {
-            return None;
-        }
-        let minutes = options["CoastalFishing_IntervalMinutes"]["values"]["minutes"]
-            .as_str()
-            .unwrap_or("30")
-            .parse::<u64>()
-            .ok()?;
-        let key = task["id"].as_str()?;
-        (1..=9999)
-            .contains(&minutes)
-            .then(|| (key.to_owned(), Duration::from_secs(60 * minutes)))
+        items(&instance["tasks"]).iter().find_map(|task| {
+            let key = task["id"].as_str()?;
+            if state.task_run_state.statuses.get(key)?.as_str() != "running" {
+                return None;
+            }
+            let (mode, interval) = FishingMode::interval(task)?;
+            Some((key.to_owned(), mode, interval))
+        })
     }
 
     async fn launch(&self, id: &str, permit: maa::Reservation) -> Result<maa::TaskGroup, String> {
@@ -366,19 +355,19 @@ impl Runner {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 }
-                let active = self.coastal_interval(id);
+                let active = self.fishing_interval(id);
                 if timer.as_ref().map(|(key, _, _)| key) != active.as_ref() {
                     timer = active.map(|key| {
-                        let next = tokio::time::Instant::now() + key.1;
+                        let next = tokio::time::Instant::now() + key.2;
                         (key, chrono::Utc::now().timestamp_millis(), next)
                     });
                 }
-                if let Some(((_, interval), start, next)) = &mut timer {
+                if let Some(((_, mode, interval), start, next)) = &mut timer {
                     if tokio::time::Instant::now() >= *next {
                         *next = tokio::time::Instant::now() + *interval;
                         while sending.try_join_next().is_some() {}
                         if sending.is_empty() {
-                            let summary = super::delivery::Summary::progress(*start, &run);
+                            let summary = super::delivery::Summary::progress(*mode, *start, &run);
                             let config = self.config.clone();
                             sending.spawn(async move { summary.send(&config).await });
                         }
@@ -647,7 +636,10 @@ mod tests {
             .map(|id| json!({"id":id.to_string(),"schedulePolicies":[policy]}))
             .collect();
         config
-            .commit(0, json!({"version":"1.0","settings":{},"instances":instances}))
+            .commit(
+                0,
+                json!({"version":"1.0","settings":{},"instances":instances}),
+            )
             .unwrap();
         let maa = Arc::new(MaaState::default());
         let events = Arc::new(EventBus::new(8));
