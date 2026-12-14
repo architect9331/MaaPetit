@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { commitConfig, query } from '@/services/hostClient';
+import { commitConfig, importHostConfig, query } from '@/services/hostClient';
 import { getCredentialStatus, setCredential, deleteCredential } from '@/services/credentialService';
 
 const host = vi.hoisted(() => ({ desktop: false, invoke: vi.fn() }));
@@ -24,12 +24,18 @@ describe.each([true, false])('host client with desktop=%s', desktop => {
     return fetch;
   }
 
+  it('returns the status of the exact saved revision', async () => {
+    const receipt = { revision: 6, lockedSecrets: [], storeError: null };
+    connect(receipt);
+    expect(await commitConfig({ revision: 5 })).toEqual(receipt);
+  });
+
   it('imports the same portable view using the accepted base revision', async () => {
     const config = { version: '1.0', settings: {}, instances: [] };
     const snapshot = { revision: 5, config };
     const fetch = connect(snapshot, desktop ? 6 : { revision: 6 });
     const payload = await query<typeof snapshot>('read_config', '/config');
-    expect(await commitConfig(payload, true)).toBe(6);
+    expect(await importHostConfig(payload)).toBe(6);
     if (desktop) {
       expect(host.invoke).toHaveBeenLastCalledWith('config_import', { payload: snapshot });
       expect(fetch).not.toHaveBeenCalled();

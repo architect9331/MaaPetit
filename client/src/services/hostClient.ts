@@ -21,8 +21,8 @@ export function commitConfig(body: Record<string, unknown>): Promise<CommitRecei
   return isTauri() ? invoke('save_config', body) : apiPut('/config', body);
 }
 
-export function importHostConfig(body: Record<string, unknown>) {
-  return isTauri() ? invoke<number>('config_import', { payload: body }) : commitConfig(body);
+export async function importHostConfig(body: Record<string, unknown>): Promise<number> {
+  return isTauri() ? invoke<number>('config_import', { payload: body }) : (await commitConfig(body)).revision;
 }
 
 export function watchJournal(event: JournalEvent, refresh: () => void) {
