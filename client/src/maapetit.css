@@ -231,6 +231,22 @@ html.dark .mp-icon-btn:hover:not(:disabled) {
   cursor: not-allowed;
 }
 
+/* 顶部操作按钮文字：窄窗（<1024px，与悬浮小地图按钮的收起断点一致）下只保留图标，
+   文字以视觉隐藏方式保留，避免仅图标按钮丢失读屏名称。 */
+@media (max-width: 1023px) {
+  .mp-header-action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
+}
+
 /* Artideck 64px unified page header & flush underline tabs */
 .mp-page-header {
   height: 56px;

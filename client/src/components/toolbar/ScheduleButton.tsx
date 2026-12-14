@@ -82,7 +82,7 @@ export function ScheduleButton({
         <Clock className={clsx('w-3.5 h-3.5 shrink-0', scheduleExecution && 'animate-pulse')} />
         {!compactIconOnly &&
           (desktopHeaderMode ? (
-            <span className="tabular-nums hidden @[420px]:inline sm:inline">
+            <span className="tabular-nums mp-header-action-label">
               {nextScheduleLabel || t('schedule.button')}
             </span>
           ) : (

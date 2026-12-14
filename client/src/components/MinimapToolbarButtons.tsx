@@ -207,7 +207,7 @@ export function MinimapToolbarButtons({ desktopHeaderMode = false }: { desktopHe
         onClick={() => void handleToggleWindow()}
         className={clsx(
           desktopHeaderMode
-            ? 'mp-btn mp-btn-sm whitespace-nowrap'
+            ? 'mp-btn mp-btn-sm relative whitespace-nowrap'
             : 'flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-sm transition-colors',
           busy && 'opacity-60 cursor-wait',
           visible
@@ -221,7 +221,7 @@ export function MinimapToolbarButtons({ desktopHeaderMode = false }: { desktopHe
         title={toggleTitle}
       >
         <MapIcon className="w-4 h-4" />
-        <span className={desktopHeaderMode ? 'hidden lg:inline' : 'hidden md:inline'}>
+        <span className={desktopHeaderMode ? 'mp-header-action-label' : 'hidden md:inline'}>
           {t('minimap.toggleTitle')}
         </span>
       </button>
