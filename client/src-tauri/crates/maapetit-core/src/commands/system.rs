@@ -76,6 +76,8 @@ pub struct Cli {
     pub instance: Option<String>,
     #[arg(short = 'q', long = "quit-after-run")]
     pub quit_after_run: bool,
+    #[arg(long = "replace-pid", hide = true)]
+    pub replace_pid: Option<u32>,
 }
 
 pub fn init_cli() -> &'static Cli {
@@ -1616,6 +1618,15 @@ pub fn get_start_instance() -> Option<String> {
 /// 检查命令行是否包含 -q/--quit-after-run 参数（任务完成后关闭自身）
 pub fn has_quit_after_run_flag() -> bool {
     init_cli().quit_after_run
+}
+
+/// 获取应用内重启交接时传入的旧进程 PID（优先命令行 `--replace-pid`，其次环境变量 `MAAPETIT_REPLACE_PID`）。
+pub fn get_replace_pid() -> Option<u32> {
+    init_cli().replace_pid.or_else(|| {
+        std::env::var(crate::single_instance::REPLACE_PID_ENV)
+            .ok()
+            .and_then(|raw| raw.trim().parse::<u32>().ok())
+    })
 }
 
 #[cfg(windows)]
