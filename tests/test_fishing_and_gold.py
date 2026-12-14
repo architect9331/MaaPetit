@@ -2733,8 +2733,8 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         self.assertLess(adapter.now, 2.5)
         self.assertNotIn(0, adapter.buttons)
 
-    def test_sustained_cast_rod_active_aborts_missed_bite_reel_loop(self) -> None:
-        """If the active cast-rod HUD persists past initial lift, abort missed-bite hold early."""
+    def test_active_rod_hud_during_normal_reeling_does_not_abort_early(self) -> None:
+        """The active rod icon remains visible during normal reeling and must not trigger early timeout."""
         adapter = self._FakeClockAdapter()
 
         def _sleep(sec: float) -> bool:
@@ -2744,9 +2744,9 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         vision = SimpleNamespace(
             tool_tab_ready=True,
             rod_action_ready=True,
-            is_tool_visible=lambda _f: False,
-            is_fishing_rod_equipped=lambda _f: False,
-            is_fishing_rod_active=lambda _f: True,
+            is_tool_visible=lambda _f: adapter.now >= 4.0,
+            is_fishing_rod_equipped=lambda _f: adapter.now >= 4.0,
+            is_fishing_rod_active=lambda _f: adapter.now < 4.0,
             detect_red_line=lambda _f, region=None: None,
         )
         res = fv_mod.run_reel_loop(
@@ -2759,8 +2759,8 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
             reel_timeout=45.0,
             hdr_guard=False,
         )
-        self.assertEqual(res.outcome, "timeout")
-        self.assertLess(adapter.now, 3.0)
+        self.assertEqual(res.outcome, "caught")
+        self.assertGreaterEqual(adapter.now, 4.0)
         self.assertNotIn(0, adapter.buttons)
 
     def test_detect_red_line_rejects_wet_shore_purple_bridge_and_red_outfit(self) -> None:

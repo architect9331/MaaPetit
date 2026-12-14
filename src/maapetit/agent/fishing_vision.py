@@ -145,7 +145,7 @@ PHONE_MENU_APP_KEYWORDS = (
     "备忘录",
     "小街角",
 )
-QUICK_FOOD_PANEL_KEYWORDS = ("力气耗尽时可依次食用",)
+QUICK_FOOD_PANEL_KEYWORDS = ("力气耗尽时可依次食用", "可依次食用")
 # Feature-guide dialogs (e.g. 「什么是「印象灯塔」？」) end in a single safe acknowledgement pill.
 # Matched as a whole OCR line (never as a substring) so ordinary body text can never trigger it.
 GUIDE_CONFIRM_BUTTON_KEYWORDS = (
@@ -2392,8 +2392,6 @@ def run_reel_loop(
     bg_ignore_segments: list[tuple[int, int, int, int]] = []
     last_bg_sample_at = -1e9
     tab_visible_streak = 0
-    rod_active_streak = 0
-    rod_active_since: float | None = None
     last_reticle_check_at = -1e9
     red_active = False
     red_clear_streak = 0
@@ -2742,8 +2740,8 @@ def run_reel_loop(
                 elif bg_model is not None:
                     bg_model.observe_safe(now, frame)
 
-                # Anti-recast & missed-bite guards (all platforms, not just Windows HDR):
-                # 1) A cast-aiming reticle never exists while reeling a hooked fish.
+                # Anti-recast guard (all platforms, not just Windows HDR):
+                # A cast-aiming reticle never exists while reeling a hooked fish.
                 if (
                     not red_active
                     and detect_reticle is not None
@@ -2754,27 +2752,6 @@ def run_reel_loop(
                         _hold(False)
                         outcome = "caught"
                         break
-
-                # 2) The bottom-right active cast-rod icon is hidden during side-view reeling;
-                # if it stays continuously visible after initial_lift_s, we missed the bite
-                # window and are holding LMB on an idle/unhooked cast -> exit instead of looping 45s.
-                if (
-                    not red_active
-                    and elapsed >= max(initial_lift_s, 1.5)
-                    and getattr(vision, "rod_action_ready", False)
-                ):
-                    is_rod_act = getattr(vision, "is_fishing_rod_active", None)
-                    if callable(is_rod_act) and is_rod_act(frame):
-                        rod_active_streak += 1
-                        if rod_active_since is None:
-                            rod_active_since = now
-                        if rod_active_streak >= 3 and (now - rod_active_since) >= 0.50:
-                            _hold(False)
-                            outcome = "timeout"
-                            break
-                    else:
-                        rod_active_streak = 0
-                        rod_active_since = None
 
                 if use_hdr_heartbeat:
                     held_s = (now - hold_started_at) if hold_started_at is not None else 0.0

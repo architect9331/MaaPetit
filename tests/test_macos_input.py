@@ -244,6 +244,16 @@ class TestMacFocus(TestCase):
              mock.patch.dict(ort_ctypes.os.environ, {"MAAPETIT_ORT_DISABLE_COREML": "1"}):
             self.assertFalse(ort_ctypes._default_use_coreml())
 
+    def test_post_click_key_holds_briefly_before_key_up(self):
+        events = []
+        with mock.patch("maapetit.agent.mac.controller.window.window_info", return_value={"kCGWindowOwnerPID": 42}), \
+             mock.patch("maapetit.agent.mac.controller.window.foreground", return_value=True), \
+             mock.patch("maapetit.agent.mac.controller.pointer.key", side_effect=lambda code, down: events.append((code, down)) or True), \
+             mock.patch("maapetit.agent.mac.controller.time.sleep", side_effect=lambda s: events.append(("sleep", s))):
+            ctrl = MacController(SimpleNamespace(info={"type": "macos", "window_id": 1}))
+            self.assertTrue(ctrl.post_click_key(ord("Z")).succeeded)
+        self.assertEqual(events, [(6, True), ("sleep", 0.045), (6, False)])
+
 
 if __name__ == "__main__":
     unittest.main()

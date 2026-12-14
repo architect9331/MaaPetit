@@ -86,10 +86,18 @@ class MacController:
             self.held.discard(key)
         return DoneJob(ok)
 
-    def post_click_key(self, key):
+    def post_click_key(self, key, duration=0.045):
         if not self.post_key_down(key).succeeded:
             return DoneJob(False)
-        return self.post_key_up(key)
+        try:
+            # Wine/Unity can drop or coalesce a 0ms keyDown+keyUp pair, turning a short tap
+            # (e.g. Z to eat) into a stuck key / long-press that opens the quick-food drawer.
+            if duration > 0:
+                time.sleep(duration)
+            ok = self.ready()
+        finally:
+            released = self.post_key_up(key).succeeded
+        return DoneJob(ok and released)
 
     post_press_key = post_click_key
 

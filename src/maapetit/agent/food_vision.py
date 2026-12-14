@@ -176,6 +176,9 @@ class _DismissTimedOut:
 _DismissPollOutcome = _DismissSettled | _DismissStillHungry | _DismissTimedOut
 
 
+_QUICK_FOOD_PANEL_KEYWORDS = ("力气耗尽时可依次食用", "可依次食用")
+
+
 @dataclass(frozen=True)
 class _ModalNone:
     pass
@@ -191,7 +194,17 @@ class _ModalOvereatDismissed:
     settled: tuple[bool, int, Frame] | None
 
 
-_ModalCheckOutcome = _ModalNone | _ModalMiracleConfirmed | _ModalOvereatDismissed
+@dataclass(frozen=True)
+class _ModalQuickFoodPanelDismissed:
+    pass
+
+
+_ModalCheckOutcome = (
+    _ModalNone
+    | _ModalMiracleConfirmed
+    | _ModalOvereatDismissed
+    | _ModalQuickFoodPanelDismissed
+)
 
 
 def _min_zero_pixels(scale: float) -> int:
@@ -428,6 +441,7 @@ def _confirm_miracle_food_dialog(
     *,
     known_miracle: bool = False,
     hold_alt: bool = False,
+    modal_hits_out: list[OCRHitLike] | None = None,
 ) -> bool:
     """Confirm eating a miracle dish when the user placed it in `[Z]` and hunger is 0.
 
@@ -441,6 +455,8 @@ def _confirm_miracle_food_dialog(
     )
     if not is_miracle or confirm_hit is None:
         modal_hits = runtime.ocr(roi=MIRACLE_MODAL_ROI, frame=image)
+        if modal_hits_out is not None:
+            modal_hits_out.extend(modal_hits)
         if not is_miracle:
             is_miracle = is_miracle_food_confirm_texts(
                 h.text for h in modal_hits
@@ -771,15 +787,21 @@ class _SafeEatSession:
         overeat_confirmed, _, is_miracle_bubble = _detect_overeat_confirm(
             self.runtime, frame, inspect_bubble=True
         )
+        modal_hits: list[OCRHitLike] = []
         if (is_miracle_bubble or not overeat_confirmed) and miracle_confirm_clicks < 2:
             if _confirm_miracle_food_dialog(
                 self.runtime,
                 frame,
                 known_miracle=is_miracle_bubble,
                 hold_alt=(miracle_confirm_clicks > 0),
+                modal_hits_out=modal_hits,
             ):
                 extended = max(deadline, task_time.monotonic() + max(0.5, float(self.settle_timeout_s)))
                 return _ModalMiracleConfirmed(new_deadline=extended)
+        if modal_hits and _matches_ocr_lines((h.text for h in modal_hits), _QUICK_FOOD_PANEL_KEYWORDS):
+            self.runtime.press_key(VK_ESCAPE, post_delay=0.50)
+            self.runtime.log("检测到快捷食物配置面板意外打开，已按 Esc 关闭并重试短按 Z。", detail=True)
+            return _ModalQuickFoodPanelDismissed()
         if overeat_confirmed and not is_miracle_bubble:
             dismissed_loop, _ = _dismiss_overeat_confirm_detailed(
                 self.runtime, frame, inspect_bubble=False
@@ -917,6 +939,10 @@ class _SafeEatSession:
                     saw_modal = True
                     if modal_outcome.settled is not None:
                         return (True, modal_outcome.settled)
+                    break
+                if isinstance(modal_outcome, _ModalQuickFoodPanelDismissed):
+                    saw_modal = True
+                    self.latest = self.runtime.capture()
                     break
 
             if task_time.monotonic() >= deadline:
