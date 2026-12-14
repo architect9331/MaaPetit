@@ -925,12 +925,12 @@ pub fn cancel_download(save_path: String) -> Result<(), String> {
 // ============================================================================
 
 fn check_weixin(window: &tauri::WebviewWindow) -> Result<(), &'static str> {
-    require_weixin_access(window.label(), option_env!("VITE_CLAWBOT_LIVE") == Some("1"))
+    require_weixin_access(window.label(), option_env!("VITE_CLAWBOT_LAB") != Some("1"))
 }
 
 fn require_weixin_access(label: &str, live: bool) -> Result<(), &'static str> {
     if label != "main" || !live {
-        return Err("仅专用桌面验证版可用");
+        return Err("仅桌面主窗口可使用微信直连");
     }
     Ok(())
 }
@@ -943,7 +943,7 @@ fn check_notification_window(window: &tauri::WebviewWindow, configs: &[Notificat
 }
 
 #[test]
-fn weixin_requires_live_build_and_main_window() {
+fn weixin_requires_main_window_and_rejects_lab() {
     assert!(require_weixin_access("main", true).is_ok());
     assert!(require_weixin_access("main", false).is_err());
     assert!(require_weixin_access("overlay", true).is_err());

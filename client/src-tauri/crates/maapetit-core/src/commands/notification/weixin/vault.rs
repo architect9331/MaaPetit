@@ -74,9 +74,8 @@ pub(super) fn local() -> Result<&'static Vault> {
     if let Some(v) = LOCAL.get() {
         return Ok(v);
     }
-    let app = super::application_id(option_env!("MAAPETIT_ILINK_APP_ID"))?;
     let root = utils::get_app_data_dir().map_err(|_| IO)?;
-    let vault = Vault::open(root, app)?;
+    let vault = Vault::open(root, super::APP_ID)?;
     Ok(LOCAL.get_or_init(|| vault))
 }
 

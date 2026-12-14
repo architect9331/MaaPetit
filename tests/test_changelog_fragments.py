@@ -545,6 +545,22 @@ class PrepareReleaseWithFragmentsTests(unittest.TestCase):
                 )
             self.assertEqual(baseline, "0.2.5-beta.1")
 
+    def test_uncommitted_release_version_changes_embedded_client_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._init_repo(
+                Path(tmp),
+                changelog_text="# Changelog\n",
+                interface_version="0.2.4",
+                client_version="2.7.1-maapetit.24",
+            )
+            subprocess.run(["git", "tag", "v0.2.4"], cwd=root, check=True)
+            with mock.patch.object(publish_release, "ROOT", root):
+                publish_release.maybe_bump_client_version("0.2.4")
+                self.assertEqual(release.expected_client_version(root), "2.7.1-maapetit.24")
+                (root / "interface.json").write_text('{"version":"0.2.5"}', encoding="utf-8")
+                publish_release.maybe_bump_client_version("0.2.4")
+                self.assertEqual(release.expected_client_version(root), "2.7.1-maapetit.25")
+
     def test_auto_bump_and_sync_updates_package_json_and_cargo_workspace_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._init_repo(

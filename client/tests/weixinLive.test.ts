@@ -23,7 +23,7 @@ afterEach(() => {
 });
 
 it('does not start binding or expose a recipient on mount', () => {
-  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  vi.stubEnv('VITE_CLAWBOT_LAB', '0');
   const markup = renderPanel();
   expect(markup).toContain('未绑定');
   expect(markup).toContain('微信 ClawBot（实验性功能）');
@@ -40,15 +40,15 @@ it('does not start binding or expose a recipient on mount', () => {
 });
 
 it('requires explicit opt-in for task reports and clears on unlink', () => {
-  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  vi.stubEnv('VITE_CLAWBOT_LAB', '0');
   setWeixinSession('fixture');
   expect(currentWeixin()).toEqual({ id: 'fixture', type: 'clawbotLive' });
   expect(automaticWeixin()).toBeNull();
   setWeixinSession('fixture', true);
   expect(automaticWeixin()).toEqual(currentWeixin());
-  vi.stubEnv('VITE_CLAWBOT_LIVE', '0');
+  vi.stubEnv('VITE_CLAWBOT_LAB', '1');
   expect(automaticWeixin()).toBeNull();
-  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  vi.stubEnv('VITE_CLAWBOT_LAB', '0');
   setWeixinSession('');
   expect(currentWeixin()).toBeNull();
   expect(automaticWeixin()).toBeNull();
@@ -68,7 +68,7 @@ function renderPanel() {
 }
 
 it('keeps one channel switch before manual testing and collapses binding details', () => {
-  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  vi.stubEnv('VITE_CLAWBOT_LAB', '0');
   setWeixinSession('fixture');
   const manual = renderPanel();
   expect(manual).toContain('微信单聊 · 本机直连');
@@ -81,10 +81,10 @@ it('keeps one channel switch before manual testing and collapses binding details
 });
 
 it('restores the saved preference without sending or exposing the handle', async () => {
-  vi.stubEnv('VITE_CLAWBOT_LIVE', '0');
+  vi.stubEnv('VITE_CLAWBOT_LAB', '1');
   await restoreWeixinSession();
   expect(invoke).not.toHaveBeenCalled();
-  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  vi.stubEnv('VITE_CLAWBOT_LAB', '0');
   vi.mocked(invoke).mockResolvedValueOnce({ id: 'fresh', automatic: true, recipient: '••••1234' });
   expect(await restoreWeixinSession()).toBe(true);
   expect(invoke).toHaveBeenCalledExactlyOnceWith('wx_restore');
@@ -94,7 +94,7 @@ it('restores the saved preference without sending or exposing the handle', async
 });
 
 it('persists only confirmed changes and pauses on a failed write or deletion', async () => {
-  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  vi.stubEnv('VITE_CLAWBOT_LAB', '0');
   vi.mocked(invoke).mockResolvedValueOnce({ id: 'fixture', automatic: false, recipient: '••••1234' });
   await confirmWeixin('fixture');
   expect(automaticWeixin()).toBeNull();
@@ -117,7 +117,7 @@ it('persists only confirmed changes and pauses on a failed write or deletion', a
 });
 
 it('never keeps an old recipient when recovery fails or returns empty', async () => {
-  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  vi.stubEnv('VITE_CLAWBOT_LAB', '0');
   setWeixinSession('old', true);
   vi.mocked(invoke).mockRejectedValueOnce(new Error('private-detail')).mockResolvedValueOnce(null);
   expect(await restoreWeixinSession()).toBe(false);
@@ -128,7 +128,7 @@ it('never keeps an old recipient when recovery fails or returns empty', async ()
 });
 
 it('replaces the delivery handle only after confirmation and resets automatic delivery', async () => {
-  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+  vi.stubEnv('VITE_CLAWBOT_LAB', '0');
   setWeixinSession('old', true, '••••1234');
   vi.mocked(invoke).mockResolvedValueOnce({ id: 'new', automatic: false, recipient: '••••5678' });
   expect(await confirmWeixin('new')).toBe(true);

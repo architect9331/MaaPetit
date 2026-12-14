@@ -75,7 +75,6 @@ it('skips disabled channels for automatic sends but still lets them send a test'
 
 it('only appends the opted-in Weixin session to task reports', async () => {
   const { setWeixinSession } = await import('@/utils/weixinSession');
-  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
   try {
     setWeixinSession('fixture', true);
     invoke.mockClear().mockResolvedValue([]);
@@ -98,7 +97,6 @@ it('only appends the opted-in Weixin session to task reports', async () => {
 
 it('pauses only the explicitly revoked session, ignoring late replies after rebinding', async () => {
   const { setWeixinSession, automaticWeixin } = await import('@/utils/weixinSession');
-  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
   try {
     setWeixinSession('current', true);
     invoke.mockClear();
@@ -124,7 +122,6 @@ it('pauses only the explicitly revoked session, ignoring late replies after rebi
 
 it('deduplicates manual Weixin tests across views and ignores stale handles', async () => {
   const { setWeixinSession } = await import('@/utils/weixinSession');
-  vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
   try {
     setWeixinSession('current', false);
     invoke.mockClear().mockResolvedValueOnce({ id: 'current', type: 'clawbotLive', success: false, status: 'unknown', safeErrorCode: 'weixin_candidate' });

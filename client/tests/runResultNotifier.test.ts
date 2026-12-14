@@ -651,7 +651,6 @@ describe('自定义通知', () => {
 
   it('结算期间替换所有普通渠道时仍向原微信投递', async () => {
     const { setWeixinSession } = await import('@/utils/weixinSession');
-    vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
     try {
       setNotification();
       setWeixinSession('original', true);
@@ -765,7 +764,6 @@ describe('自定义通知', () => {
 
   it('微信作为唯一渠道时，开启和关闭开关即时同步巡逻计时器', async () => {
     const { setWeixinSession } = await import('@/utils/weixinSession');
-    vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
     vi.useFakeTimers();
     try {
       startFishing('1');
@@ -790,7 +788,6 @@ describe('自定义通知', () => {
 
   it('渔获查询未结束时换绑不会把已有报告改投新微信', async () => {
     const { setWeixinSession } = await import('@/utils/weixinSession');
-    vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
     vi.useFakeTimers();
     try {
       setWeixinSession('original', true);

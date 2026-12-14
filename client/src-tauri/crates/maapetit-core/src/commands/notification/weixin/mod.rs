@@ -29,24 +29,10 @@ fn metadata() -> Value {
     json!({"channel_version":concat!("3.0.0-beta-1/MaaPetit-",env!("CARGO_PKG_VERSION")),
  "bot_agent":concat!("MaaPetit/",env!("CARGO_PKG_VERSION"))})
 }
-// Application identity belongs to the build, never to a user's session or IPC payload.
-fn application_id(value: Option<&str>) -> Result<&str> {
-    value
-        .filter(|id| {
-            (1..=64).contains(&id.len())
-                && id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        })
-        .ok_or("此构建未配置微信直连，请联系维护者。")
-}
+// Use the release version rather than the independently versioned client crate.
+const APP_ID: &str = concat!("MAAPETIT", env!("MAAPETIT_PROJECT_VERSION"));
 
 fn request(path: &str, get: bool) -> Result<reqwest::RequestBuilder> {
-    let app = application_id(option_env!("MAAPETIT_ILINK_APP_ID"))?;
-    build_request(app, path, get)
-}
-
-fn build_request(app: &str, path: &str, get: bool) -> Result<reqwest::RequestBuilder> {
     let client = reqwest::Client::builder()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
@@ -69,7 +55,7 @@ fn build_request(app: &str, path: &str, get: bool) -> Result<reqwest::RequestBui
                 STANDARD.encode(u32::from_le_bytes(n).to_string()),
             )
     };
-    Ok(r.header("iLink-App-Id", app)
+    Ok(r.header("iLink-App-Id", APP_ID)
         .header("iLink-App-ClientVersion", "196608"))
 }
 const LONG_POLL_TIMEOUT: &str = "微信长轮询超时";
@@ -480,7 +466,7 @@ impl vault::Binding {
             return Err("微信渠道已关闭");
         }
         if text.chars().count() > 1800 {
-            return Err("超过本地验证版单条限制，请使用简洁通知");
+            return Err("超过微信通知单条限制，请使用简洁通知");
         }
         Ok(request("sendmessage", false)?
             .bearer_auth(&self.token)
@@ -685,25 +671,24 @@ mod tests {
             Err("微信渠道已关闭")
         ));
         assert!(binding.text_request(&"字".repeat(1801), true).is_err());
-        if application_id(option_env!("MAAPETIT_ILINK_APP_ID")).is_ok() {
-            let req = binding
-                .text_request("sample", true)
-                .unwrap()
-                .build()
-                .unwrap();
-            let body: Value =
-                serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
-            assert_eq!(body["msg"]["to_user_id"], "owner");
-            assert_eq!(body["msg"]["context_token"], "context");
-        }
+        let req = binding
+            .text_request("sample", true)
+            .unwrap()
+            .build()
+            .unwrap();
+        let body: Value = serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
+        assert_eq!(body["msg"]["to_user_id"], "owner");
+        assert_eq!(body["msg"]["context_token"], "context");
     }
 
     #[test]
-    fn build_identity_cannot_fall_back_to_a_plugin_default() {
-        for value in [None, Some(""), Some(" "), Some("a/b"), Some("bad\nheader")] {
-            assert!(application_id(value).is_err());
-        }
-        assert_eq!(application_id(Some("example-1")), Ok("example-1"));
+    fn identity_uses_project_release_version() {
+        let source = include_str!("../../../../../../../../interface.json");
+        let manifest: Value = serde_json::from_str(source.trim_start_matches('\u{feff}')).unwrap();
+        assert_eq!(
+            APP_ID,
+            format!("MAAPETIT{}", manifest["version"].as_str().unwrap())
+        );
     }
 
     #[test]
@@ -715,14 +700,10 @@ mod tests {
             ("sendmessage", false),
         ] {
             let req = request(path, get);
-            if let Ok(id) = application_id(option_env!("MAAPETIT_ILINK_APP_ID")) {
-                let req = req.unwrap().build().unwrap();
-                assert_eq!(req.headers()["ilink-app-id"], id);
-                assert_eq!(req.headers()["ilink-app-clientversion"], "196608");
-                assert!(!req.headers().contains_key("authorization"));
-            } else {
-                assert!(req.is_err());
-            }
+            let req = req.unwrap().build().unwrap();
+            assert_eq!(req.headers()["ilink-app-id"], APP_ID);
+            assert_eq!(req.headers()["ilink-app-clientversion"], "196608");
+            assert!(!req.headers().contains_key("authorization"));
         }
         assert!(metadata()["bot_agent"]
             .as_str()
@@ -732,7 +713,7 @@ mod tests {
 
     #[test]
     fn polling_has_no_bearer_or_post_headers() {
-        let get = build_request("example", "get_qrcode_status", true)
+        let get = request("get_qrcode_status", true)
             .unwrap()
             .build()
             .unwrap();
@@ -740,7 +721,7 @@ mod tests {
         for key in ["authorization", "authorizationtype", "x-wechat-uin"] {
             assert!(!get.headers().contains_key(key));
         }
-        assert_eq!(get.headers()["ilink-app-id"], "example");
+        assert_eq!(get.headers()["ilink-app-id"], APP_ID);
         assert_ne!(metadata()["bot_agent"], "OpenClaw");
     }
 

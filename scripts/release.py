@@ -555,6 +555,10 @@ def validate_client_cache(cache_dir: Path) -> tuple[Path, Path]:
     expected_version = expected_client_version()
     if meta.get("client_version") != expected_version:
         raise ValueError(f"Client cache version mismatch: cached {meta.get('client_version')} != {expected_version}")
+    # Only the project version is embedded from interface.json. Release preparation
+    # bumps client/package.json (part of the Actions cache key) when it changes.
+    if meta.get("project_version") != read_json(ROOT / "interface.json")["version"]:
+        raise ValueError("Client cache project version mismatch")
     if meta.get("embedded_inputs") != client_embedded_input_hashes():
         raise ValueError("Client cache embedded input SHA-256 mismatch")
     return exe_path, licenses_dir
@@ -569,6 +573,7 @@ def save_client_cache(cache_dir: Path, executable: Path, licenses_dir: Path) -> 
     shutil.copytree(licenses_dir, cache_dir / "licenses/dependencies")
     meta = {
         "client_version": expected_client_version(),
+        "project_version": read_json(ROOT / "interface.json")["version"],
         "embedded_inputs": client_embedded_input_hashes(),
     }
     (cache_dir / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

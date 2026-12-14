@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useWeixinSession } from '@/utils/weixinSession';
+import { isWeixinLab, useWeixinSession } from '@/utils/weixinSession';
 import { Plus } from 'lucide-react';
 import { ClawbotLab } from './ClawbotLab';
 import { WeixinLive, weixinName } from './WeixinLive';
@@ -9,9 +9,7 @@ export function useWeixinPanel(preview: { title: string; content: string }) {
   const { id, error } = useWeixinSession();
   const bound = Boolean(id);
   const [open, setOpen] = useState(false);
-  const live = import.meta.env.VITE_CLAWBOT_LIVE === '1';
-  const lab = import.meta.env.VITE_CLAWBOT_LAB === '1';
-  if (!live && !lab) return { bound: false, trigger: null, panel: null };
+  const live = !isWeixinLab();
   const existing = live && (bound || Boolean(error));
   return {
     bound,

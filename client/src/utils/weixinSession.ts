@@ -23,8 +23,11 @@ export function useWeixinSession() {
 export function setWeixinSession(id: string, automatic = false, recipient = '') {
   publish({ ...empty, id, automatic, recipient });
 }
+export function isWeixinLab() {
+  return import.meta.env.VITE_CLAWBOT_LAB === '1';
+}
 export function currentWeixin() {
-  return import.meta.env.VITE_CLAWBOT_LIVE === '1' && state.id
+  return !isWeixinLab() && state.id
     ? { type: 'clawbotLive', id: state.id } : null;
 }
 export function automaticWeixin() {
@@ -38,7 +41,7 @@ export function handleWeixinResult(result: { id: string; type: string; safeError
 }
 
 async function update(operation: () => Promise<Session | null>) {
-  if (state.busy || import.meta.env.VITE_CLAWBOT_LIVE !== '1') return false;
+  if (state.busy || isWeixinLab()) return false;
   const pending = { ...state, busy: true };
   publish(pending);
   try {
