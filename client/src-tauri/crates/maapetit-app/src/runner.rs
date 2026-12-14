@@ -1,6 +1,6 @@
 //! Headless execution of saved instances without a browser or a WebView.
 use super::{
-    delivery::FishingMode,
+    delivery::{FishingMode, Summary},
     history::{Outcome, Run, Trigger},
     options::items,
     prepare::Saved,
@@ -8,7 +8,6 @@ use super::{
 };
 use maapetit_config::AppConfigState;
 use maapetit_maa::{self as maa, EventBus, MaaState, TaskStart};
-
 use std::{sync::Arc, time::Duration};
 
 /// Borrow host-owned services for the lifetime of a scheduled run.
@@ -29,9 +28,50 @@ fn start_error(id: &str, stop: &maa::StopSignal, error: String) -> Outcome {
     Outcome::Rejected
 }
 
+struct ProgressTimer {
+    task: Box<str>,
+    mode: FishingMode,
+    interval: Duration,
+    started: i64,
+    next: tokio::time::Instant,
+}
+
+impl ProgressTimer {
+    fn tick(
+        timer: &mut Option<Self>,
+        task: &str,
+        mode: FishingMode,
+        interval: Duration,
+    ) -> Option<(FishingMode, i64)> {
+        let now = tokio::time::Instant::now();
+        if let Some(active) = timer {
+            if active.task.as_ref() == task && active.mode == mode && active.interval == interval {
+                if now < active.next {
+                    return None;
+                }
+                active.next = now + interval;
+                return Some((mode, active.started));
+            }
+        }
+        *timer = Some(Self {
+            task: task.into(),
+            mode,
+            interval,
+            started: chrono::Utc::now().timestamp_millis(),
+            next: now + interval,
+        });
+        None
+    }
+}
+
 impl Runner {
     /// Resolve the running selected task only when the user has enabled progress reports.
-    fn fishing_interval(&self, id: &str) -> Option<(String, FishingMode, Duration)> {
+    fn fishing_interval(
+        &self,
+        id: &str,
+        timer: &mut Option<ProgressTimer>,
+    ) -> Option<(FishingMode, i64)> {
+        let previous = timer.take();
         let snapshot = self.config.snapshot();
         let data = &snapshot.value;
         if data["settings"]["externalNotification"]["delivery"]["enable"] != true {
@@ -39,14 +79,16 @@ impl Runner {
         }
         let instance = items(&data["instances"]).iter().find(|v| v["id"] == id)?;
         let state = maa::get_instance_state(&self.maa, id).ok()?;
-        items(&instance["tasks"]).iter().find_map(|task| {
+        let (key, mode, interval) = items(&instance["tasks"]).iter().find_map(|task| {
             let key = task["id"].as_str()?;
             if state.task_run_state.statuses.get(key)?.as_str() != "running" {
                 return None;
             }
             let (mode, interval) = FishingMode::interval(task)?;
-            Some((key.to_owned(), mode, interval))
-        })
+            Some((key, mode, interval))
+        })?;
+        *timer = previous;
+        ProgressTimer::tick(timer, key, mode, interval)
     }
 
     async fn launch(&self, id: &str, permit: maa::Reservation) -> Result<maa::TaskGroup, String> {
@@ -235,22 +277,12 @@ impl Runner {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 }
-                let active = self.fishing_interval(id);
-                if timer.as_ref().map(|(key, _, _)| key) != active.as_ref() {
-                    timer = active.map(|key| {
-                        let next = tokio::time::Instant::now() + key.2;
-                        (key, chrono::Utc::now().timestamp_millis(), next)
-                    });
-                }
-                if let Some(((_, mode, interval), start, next)) = &mut timer {
-                    if tokio::time::Instant::now() >= *next {
-                        *next = tokio::time::Instant::now() + *interval;
-                        while sending.try_join_next().is_some() {}
-                        if sending.is_empty() {
-                            let summary = super::delivery::Summary::progress(*mode, *start, &run);
-                            let config = self.config.clone();
-                            sending.spawn(async move { summary.send(&config).await });
-                        }
+                if let Some((mode, start)) = self.fishing_interval(id, &mut timer) {
+                    while sending.try_join_next().is_some() {}
+                    if sending.is_empty() {
+                        let summary = Summary::progress(mode, start, &run);
+                        let config = Arc::clone(&self.config);
+                        sending.spawn(async move { summary.send(&config).await });
                     }
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
@@ -270,7 +302,7 @@ impl Runner {
         }
         drop(result);
         let outcome = record.outcome.preference();
-        let summary = super::delivery::Summary::from(&record);
+        let summary = Summary::from(&record);
         record.save(self.config.data()).await;
         log::info!("Finished {id}: {outcome}");
         maa::emit_state_changed(&self.events, id, "run-finished");
@@ -473,6 +505,25 @@ pub async fn start_interactive(
 mod tests {
     use super::*;
     use serde_json::json;
+    #[tokio::test(start_paused = true)]
+    async fn inland_progress_uses_its_own_deadline_and_never_bursts_after_sleep() {
+        use FishingMode::{Coastal, InlandLake};
+        let interval = Duration::from_secs(60);
+        let mut timer = None;
+        assert!(ProgressTimer::tick(&mut timer, "a", Coastal, interval).is_none());
+        tokio::time::advance(interval).await;
+        assert!(ProgressTimer::tick(&mut timer, "b", InlandLake, interval).is_none());
+        tokio::time::advance(interval).await;
+        let due = ProgressTimer::tick(&mut timer, "b", InlandLake, interval).unwrap();
+        assert_eq!(due.0, InlandLake);
+        tokio::time::advance(interval * 10).await;
+        assert_eq!(
+            ProgressTimer::tick(&mut timer, "b", InlandLake, interval),
+            Some(due)
+        );
+        assert!(ProgressTimer::tick(&mut timer, "b", InlandLake, interval).is_none());
+    }
+
     #[tokio::test]
     async fn preparation_history_distinguishes_cancellation_from_failure() {
         use maa::StopReason::*;
