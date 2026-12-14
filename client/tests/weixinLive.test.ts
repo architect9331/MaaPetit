@@ -144,7 +144,7 @@ it('restores pending tests and shows only the current binding’s delivery feedb
   expect(renderPanel()).toContain('发送中…');
   history.pendingTests.clear();
   history.channels.current = { source: 'run', result: { safeErrorCode: 'weixin_candidate' } };
-  expect(renderPanel()).toContain('请在手机上确认是否收到任务报告');
+  expect(renderPanel()).toMatch(/role="status"[^>]*border-t[^>]*>.*请在手机上确认是否收到任务报告.*<\/div><\/article>$/);
   setWeixinSession('next');
   expect(renderPanel()).not.toContain('请在手机上确认');
 });

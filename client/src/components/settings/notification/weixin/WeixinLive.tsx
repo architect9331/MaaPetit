@@ -98,7 +98,6 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
           )}
         </div>
       </div>
-      {id && feedback && <p role="status" className="px-4 pb-3 text-xs text-text-secondary">{feedback}</p>}
       {expanded && <div className="space-y-3 border-t border-border bg-bg-canvas p-4 text-sm text-text-primary">
         {error && <div className="space-y-2">
           <p role="alert">{error}</p>
@@ -135,6 +134,11 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
         {(!id || rebinding) && !error && <BindingSteps saving={busy} replaceId={id || undefined}
           onCancel={() => setAction('view')} />}
       </div>}
+      {id && (testing || feedback) && (
+        <div role="status" className="px-4 py-2 border-t border-border bg-bg-elevated text-xs text-text-secondary">
+          {testing ? t('notification.testSending', '正在发送测试消息…') : feedback}
+        </div>
+      )}
     </article>
   );
 }
