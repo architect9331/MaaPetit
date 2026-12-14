@@ -10,22 +10,15 @@
 //! 4. **零 FFI panic UB**：所有 `extern "C"` trampoline 均用 `catch_unwind` 兜底。
 
 use super::display::{query_window_hdr_info, window_monitor_handle, MonitorHdrInfo};
-use super::ffi::CUSTOM_CALLBACKS;
 use super::wgc_capture::{CaptureError, WgcHdrCapturer};
 use super::{compute_exposure_scale, global_config, HdrCaptureMode};
-use maa_framework::agent_client::AgentClient;
-use maa_framework::buffer::MaaImageBuffer;
-use maa_framework::callback::EventCallback;
-use maa_framework::common::{MaaId, MaaStatus};
 use maa_framework::controller::Controller;
-use maa_framework::resource::Resource;
 use maa_framework::sys;
-use maa_framework::tasker::Tasker;
-use std::collections::HashMap;
 use std::ffi::c_void;
-use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+#[cfg(test)]
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const CV_8UC3: i32 = 16;
@@ -173,15 +166,19 @@ impl ErrorBackoffState {
 /// 将 `last_info` 拆出 `capture` 互斥锁：`build_info_json` 仅锁轻量 `last_info`，
 /// 避免在 WGC 截屏/初始化等待期间阻塞状态查询；锁序固定为 `capture -> last_info`。
 struct SplitCaptureState<S> {
+    hwnd: u64,
     last_info: Mutex<MonitorHdrInfo>,
     capture: Mutex<S>,
+    hdr_tonemap_active: AtomicBool,
 }
 
 impl<S> SplitCaptureState<S> {
-    fn new(init_info: MonitorHdrInfo, state: S) -> Self {
+    fn new(hwnd: u64, init_info: MonitorHdrInfo, state: S) -> Self {
         Self {
+            hwnd,
             last_info: Mutex::new(init_info),
             capture: Mutex::new(state),
+            hdr_tonemap_active: AtomicBool::new(false),
         }
     }
 
@@ -200,24 +197,7 @@ impl<S> SplitCaptureState<S> {
     }
 }
 
-struct CaptureState {
-    capturer: Option<WgcHdrCapturer>,
-    bgr_buf: Vec<u8>,
-    cached_info: MonitorHdrInfo,
-    last_info_at: Option<Instant>,
-    backoff: ErrorBackoffState,
-    last_warn_at: Option<Instant>,
-}
-
-pub(super) struct ProxyContext {
-    hwnd: u64,
-    screencap_method: u64,
-    pub(super) inner: Controller,
-    hdr_tonemap_active: AtomicBool,
-    state: SplitCaptureState<CaptureState>,
-}
-
-impl ProxyContext {
+impl SplitCaptureState<CaptureState> {
     fn refresh_hdr_info(&self, st: &mut CaptureState) -> MonitorHdrInfo {
         let now = Instant::now();
         let cur_mon = window_monitor_handle(self.hwnd as isize);
@@ -245,7 +225,7 @@ impl ProxyContext {
             }
             st.cached_info = info;
             st.last_info_at = Some(now);
-            self.state.publish_info(info);
+            self.publish_info(info);
         }
         st.cached_info
     }
@@ -261,14 +241,11 @@ impl ProxyContext {
         }
     }
 
-    pub(super) fn screencap_into(&self, out_buf: *mut sys::MaaImageBuffer) -> bool {
-        if out_buf.is_null() {
-            return false;
-        }
+    fn capture_hdr(&self, out_buf: *mut sys::MaaImageBuffer) -> bool {
         let mode = global_config().mode();
         let brightness = global_config().brightness();
 
-        if let Ok(mut st) = self.state.capture.lock() {
+        if let Ok(mut st) = self.capture.lock() {
             let info = self.refresh_hdr_info(&mut st);
             if st.backoff.sync_context(mode, info.monitor_handle) {
                 log::info!(
@@ -284,14 +261,14 @@ impl ProxyContext {
             };
             if !want_hdr {
                 if st.capturer.take().is_some() {
-                    log::info!("HDR WGC: 切回 SDR 透传，已释放 FP16 帧池 (mode={})", mode.as_str());
+                    log::info!(
+                        "HDR WGC: 切回 SDR 透传，已释放 FP16 帧池 (mode={})",
+                        mode.as_str()
+                    );
                 }
                 st.bgr_buf.clear();
                 st.backoff.transient_streak = 0;
-                self.hdr_tonemap_active.store(false, Ordering::Relaxed);
-            } else if st.backoff.is_blocked(Instant::now()) {
-                self.hdr_tonemap_active.store(false, Ordering::Relaxed);
-            } else {
+            } else if !st.backoff.is_blocked(Instant::now()) {
                 let exposure = compute_exposure_scale(info.white_nits, brightness);
                 match self.try_wgc_capture(&mut st, exposure, out_buf) {
                     Ok(()) => {
@@ -306,15 +283,14 @@ impl ProxyContext {
                             st.bgr_buf.clear();
                         }
                         Self::warn_throttled(&mut st, decision.summary, &err.to_string());
-                        self.hdr_tonemap_active.store(false, Ordering::Relaxed);
                     }
                 }
             }
+            self.hdr_tonemap_active.store(false, Ordering::Relaxed);
         } else {
             self.hdr_tonemap_active.store(false, Ordering::Relaxed);
         }
-
-        self.screencap_inner_raw(out_buf)
+        false
     }
 
     fn try_wgc_capture(
@@ -333,7 +309,9 @@ impl ProxyContext {
             );
             st.capturer = Some(cap);
         }
-        let CaptureState { capturer, bgr_buf, .. } = st;
+        let CaptureState {
+            capturer, bgr_buf, ..
+        } = st;
         let cap = capturer.as_mut().expect("capturer initialized");
         let (w, h) = cap.capture_bgr(exposure, bgr_buf)?;
         let expected_len = (w as usize).saturating_mul(h as usize).saturating_mul(3);
@@ -352,8 +330,54 @@ impl ProxyContext {
         if ok != 0 {
             Ok(())
         } else {
-            Err(CaptureError::Transient("MaaImageBufferSetRawData 写入失败".into()))
+            Err(CaptureError::Transient(
+                "MaaImageBufferSetRawData 写入失败".into(),
+            ))
         }
+    }
+}
+
+struct CaptureState {
+    capturer: Option<WgcHdrCapturer>,
+    bgr_buf: Vec<u8>,
+    cached_info: MonitorHdrInfo,
+    last_info_at: Option<Instant>,
+    backoff: ErrorBackoffState,
+    last_warn_at: Option<Instant>,
+}
+
+pub(super) struct ProxyContext {
+    screencap_method: u64,
+    pub(super) inner: Controller,
+    state: SplitCaptureState<CaptureState>,
+}
+
+impl ProxyContext {
+    pub(super) fn new(inner: Controller, hwnd: u64, screencap_method: u64) -> Self {
+        let init_info = query_window_hdr_info(hwnd as isize);
+        Self {
+            screencap_method,
+            inner,
+            state: SplitCaptureState::new(
+                hwnd,
+                init_info,
+                CaptureState {
+                    capturer: None,
+                    bgr_buf: Vec::new(),
+                    cached_info: init_info,
+                    last_info_at: Some(Instant::now()),
+                    backoff: ErrorBackoffState::default(),
+                    last_warn_at: None,
+                },
+            ),
+        }
+    }
+
+    pub(super) fn screencap_into(&self, out_buf: *mut sys::MaaImageBuffer) -> bool {
+        if out_buf.is_null() {
+            return false;
+        }
+        self.state.capture_hdr(out_buf) || self.screencap_inner_raw(out_buf)
     }
 
     /// 零 PNG 编解码透传内层原生 `Win32Controller` 截屏裸像素。
@@ -385,187 +409,16 @@ impl ProxyContext {
         let info = self.state.read_info();
         // `MaaControllerGetInfo` 会将 `type` 覆写为 `"custom"`，因此务必保留整数 `hwnd` 与 `screencap_method`。
         serde_json::json!({
-            "hwnd": self.hwnd,
+            "hwnd": self.state.hwnd,
             "screencap_method": self.screencap_method,
             "hdr_mode": mode.as_str(),
-            "hdr_tonemap": self.hdr_tonemap_active.load(Ordering::Relaxed),
+            "hdr_tonemap": self.state.hdr_tonemap_active.load(Ordering::Relaxed),
             "hdr_monitor_active": info.is_hdr,
             "hdr_white_nits": info.white_nits,
             "hdr_brightness": brightness,
             "hdr_acm_only": info.is_acm_only,
         })
         .to_string()
-    }
-}
-
-/// 拥有底层 `MaaController*` 与 `Box<ProxyContext>` 生命周期的安全句柄。
-pub struct HdrControllerHandle {
-    handle: NonNull<sys::MaaController>,
-    ctx_ptr: *mut ProxyContext,
-    callbacks: Mutex<HashMap<sys::MaaSinkId, usize>>,
-}
-
-unsafe impl Send for HdrControllerHandle {}
-unsafe impl Sync for HdrControllerHandle {}
-
-impl HdrControllerHandle {
-    /// 包装一个原生 `Win32Controller`。调用方应保持 `inner` 未设目标短边（本函数强制启用 raw size）。
-    pub fn wrap(inner: Controller, hwnd: u64, screencap_method: u64) -> Result<Arc<Self>, String> {
-        // 强制内层保持原生 1:1 客户区坐标，避免外层缩放后再被内层二次缩放。
-        inner
-            .set_screenshot_use_raw_size(true)
-            .map_err(|e| format!("设置内层 Win32 控制器 raw size 失败: {e}"))?;
-
-        let init_info = query_window_hdr_info(hwnd as isize);
-        let ctx = Box::new(ProxyContext {
-            hwnd,
-            screencap_method,
-            inner,
-            hdr_tonemap_active: AtomicBool::new(false),
-            state: SplitCaptureState::new(
-                init_info,
-                CaptureState {
-                    capturer: None,
-                    bgr_buf: Vec::new(),
-                    cached_info: init_info,
-                    last_info_at: Some(Instant::now()),
-                    backoff: ErrorBackoffState::default(),
-                    last_warn_at: None,
-                },
-            ),
-        });
-        let ctx_ptr = Box::into_raw(ctx);
-        let raw_ctrl = unsafe {
-            sys::MaaCustomControllerCreate(
-                &CUSTOM_CALLBACKS as *const sys::MaaCustomControllerCallbacks
-                    as *mut sys::MaaCustomControllerCallbacks,
-                ctx_ptr as *mut c_void,
-            )
-        };
-        let Some(handle) = NonNull::new(raw_ctrl) else {
-            unsafe {
-                drop(Box::from_raw(ctx_ptr));
-            }
-            return Err("MaaCustomControllerCreate 返回空句柄".to_string());
-        };
-        Ok(Arc::new(Self {
-            handle,
-            ctx_ptr,
-            callbacks: Mutex::new(HashMap::new()),
-        }))
-    }
-
-    pub fn connected(&self) -> bool {
-        unsafe { sys::MaaControllerConnected(self.handle.as_ptr()) != 0 }
-    }
-
-    pub fn post_connection(&self) -> Result<MaaId, String> {
-        Ok(unsafe { sys::MaaControllerPostConnection(self.handle.as_ptr()) })
-    }
-
-    pub fn wait(&self, id: MaaId) -> MaaStatus {
-        let raw = unsafe { sys::MaaControllerWait(self.handle.as_ptr(), id) };
-        MaaStatus::from(raw)
-    }
-
-    pub fn post_click(&self, x: i32, y: i32) -> Result<MaaId, String> {
-        Ok(unsafe { sys::MaaControllerPostClick(self.handle.as_ptr(), x, y) })
-    }
-
-    pub fn post_screencap(&self) -> Result<MaaId, String> {
-        Ok(unsafe { sys::MaaControllerPostScreencap(self.handle.as_ptr()) })
-    }
-
-    pub fn cached_image(&self) -> Result<MaaImageBuffer, String> {
-        let buffer = MaaImageBuffer::new().map_err(|e| e.to_string())?;
-        let ret =
-            unsafe { sys::MaaControllerCachedImage(self.handle.as_ptr(), buffer.as_ptr()) };
-        if ret != 0 {
-            Ok(buffer)
-        } else {
-            Err("MaaControllerCachedImage 失败".to_string())
-        }
-    }
-
-    pub fn set_screenshot_target_short_side(&self, short_side: i32) -> Result<(), String> {
-        let mut val = short_side;
-        let ret = unsafe {
-            sys::MaaControllerSetOption(
-                self.handle.as_ptr(),
-                sys::MaaCtrlOptionEnum_MaaCtrlOption_ScreenshotTargetShortSide as i32,
-                &mut val as *mut i32 as *mut c_void,
-                std::mem::size_of::<i32>() as u64,
-            )
-        };
-        if ret != 0 {
-            Ok(())
-        } else {
-            Err("设置 CustomController ScreenshotTargetShortSide 失败".to_string())
-        }
-    }
-
-    pub fn add_sink<F>(&self, callback: F) -> Result<sys::MaaSinkId, String>
-    where
-        F: Fn(&str, &str) + Send + Sync + 'static,
-    {
-        let (cb_fn, cb_arg) = EventCallback::new(callback);
-        let sink_id = unsafe { sys::MaaControllerAddSink(self.handle.as_ptr(), cb_fn, cb_arg) };
-        if sink_id == 0 {
-            unsafe {
-                EventCallback::drop_callback(cb_arg);
-            }
-            return Err("MaaControllerAddSink 返回 0".to_string());
-        }
-        if let Ok(mut map) = self.callbacks.lock() {
-            map.insert(sink_id, cb_arg as usize);
-        }
-        Ok(sink_id)
-    }
-
-    pub fn bind_tasker(&self, tasker: &Tasker, resource: &Resource) -> Result<(), String> {
-        tasker.bind_resource(resource).map_err(|e| e.to_string())?;
-        let ret = unsafe { sys::MaaTaskerBindController(tasker.raw(), self.handle.as_ptr()) };
-        if ret != 0 {
-            Ok(())
-        } else {
-            Err("MaaTaskerBindController 失败".to_string())
-        }
-    }
-
-    pub fn register_agent_sinks(
-        &self,
-        client: &mut AgentClient,
-        resource: Resource,
-        tasker: Tasker,
-    ) -> Result<(), String> {
-        client
-            .register_resource_sink(resource)
-            .map_err(|e| e.to_string())?;
-        let ret = unsafe {
-            sys::MaaAgentClientRegisterControllerSink(client.raw(), self.handle.as_ptr())
-        };
-        if ret == 0 {
-            return Err("MaaAgentClientRegisterControllerSink 失败".to_string());
-        }
-        client
-            .register_tasker_sink(tasker)
-            .map_err(|e| e.to_string())
-    }
-}
-
-impl Drop for HdrControllerHandle {
-    fn drop(&mut self) {
-        // 严格先销毁 C++ MaaController（停止工作线程与全部回调），再释放 ProxyContext 防止 UAF。
-        unsafe {
-            sys::MaaControllerClearSinks(self.handle.as_ptr());
-            if let Ok(mut map) = self.callbacks.lock() {
-                for (_, ptr) in map.drain() {
-                    EventCallback::drop_callback(ptr as *mut c_void);
-                }
-            }
-            sys::MaaControllerDestroy(self.handle.as_ptr());
-            drop(Box::from_raw(self.ctx_ptr));
-        }
     }
 }
 
@@ -664,7 +517,7 @@ mod tests {
             is_acm_only: false,
             white_nits: 240.0,
         };
-        let hub = Arc::new(SplitCaptureState::new(init, ()));
+        let hub = Arc::new(SplitCaptureState::new(0, init, ()));
         // 模拟截屏线程长期持有 capture 锁
         let _cap_guard = hub.capture.lock().unwrap();
 

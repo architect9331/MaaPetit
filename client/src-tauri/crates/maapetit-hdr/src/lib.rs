@@ -20,7 +20,7 @@ mod shader;
 mod wgc_capture;
 
 #[cfg(windows)]
-pub use controller_proxy::HdrControllerHandle;
+pub use ffi::HdrControllerHandle;
 pub use managed::{BoundAgentClient, BoundTasker, ManagedController};
 
 /// `compute_client_crop_best` 允许的 DPI/DWM 坐标取整误差上限（像素）。

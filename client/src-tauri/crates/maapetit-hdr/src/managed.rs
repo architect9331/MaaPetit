@@ -74,7 +74,7 @@ impl DerefMut for BoundAgentClient {
 pub enum ManagedController {
     Native(Controller),
     #[cfg(windows)]
-    HdrCustom(Arc<super::controller_proxy::HdrControllerHandle>),
+    HdrCustom(Arc<crate::HdrControllerHandle>),
 }
 
 impl From<Controller> for ManagedController {
