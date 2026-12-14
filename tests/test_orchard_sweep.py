@@ -416,3 +416,156 @@ def test_braking_tries_shorter_safe_legs_along_a_narrow_passage():
         return at
     r.approach(at, move, back_of=t)
     assert len(jumps) > 1 and max(jumps) < 35
+
+
+def test_sweep_departs_on_the_actual_side_if_the_player_ended_past_the_trunk():
+    import numpy as np
+    from maapetit.agent.orchard_map import OX, OY, Selection, terrain, walkable
+    from maapetit.agent.orchard_navigation import Route
+    tree = Tree("B", Point(638, 164), -1, 40.)
+    other = Tree("N", Point(637, 196), -1, 40.)
+    grid, floor = terrain(np.full((OY + 300, OX + 800, 3), (25, 107, 41), np.uint8),
+                          Selection("demo", [tree.center, other.center], []))
+    start = Point(635.5, 172)
+    assert not walkable(grid, start) and walkable(floor, start)
+    route = Route([tree, other], {"B"}, heading=1, interval=160, grid=grid, floor=floor, sweep=True)
+    route.last = tree
+    goals = []
+    def move(steps, goal):
+        goals.append(goal)
+        return goal
+    visit = route.approach(start, move)
+    assert goals[0].x < start.x and goals[0].y == start.y
+    assert visit.tree.name == "N"
+
+
+def test_only_retrace_to_the_observed_stand_from_an_isolated_dark_tint():
+    import numpy as np
+    import pytest
+    from maapetit.agent.orchard import OrchardError
+    from maapetit.agent.orchard_map import OX, OY, STEP, Selection, cell, terrain, walkable
+    from maapetit.agent.orchard_navigation import Route
+    a = Tree("A", Point(684, 271), -1, 40.)
+    b = Tree("B", Point(681, 237), -1, 40.)
+    first, after = Point(697.5, 286), Point(701.5, 284.5)
+    for color, allowed in [((56, 36, 25), True), ((201, 120, 58), False), ((0, 0, 0), False)]:
+        canvas = np.full((OY+366, OX+791, 3), (23, 140, 50), np.uint8)
+        x, y = cell(after)
+        canvas[y*STEP-2:y*STEP+3, x*STEP-2:x*STEP+3] = color
+        grid, floor = terrain(canvas, Selection("test", [a.center, b.center], []))
+        assert walkable(grid, first) and not walkable(floor, after)
+        before = grid.copy()
+        route = Route([a, b], set(), heading=1, interval=160, grid=grid, floor=floor, sweep=True, atlas=canvas)
+        goals = []
+        def move(_, goal):
+            goals.append(goal)
+            return goal
+        assert route.approach(first, move).tree == a
+        if allowed:
+            assert route.approach(after, move).tree == b
+            assert goals[0] == first
+        else:
+            with pytest.raises(OrchardError):
+                route.approach(after, move)
+            assert not goals
+        assert np.array_equal(before, grid) and not walkable(floor, after)
+
+
+def test_aim_uses_independent_three_point_receipts_by_side_map_and_heading(tmp_path):
+    from maapetit.agent.orchard_sweep import AimCalibration
+    model = AimCalibration(tmp_path, "acct", "map", 1)
+    for i, dy in enumerate((2, 3, 2, -6)):
+        t = Tree(str(i), Point(650, 150+i*36), -1, 40.)
+        book = HarvestLog()
+        a = book.begin(t, Point(662, t.foot().y+dy))
+        a.reserved, a.levels = 3, (15, 14, 13, 12)
+        book.receive(Counter({"热木": 1}), a)
+        for _ in range(3):
+            model.observe(a)
+        assert model.offset(-1) == (2 if i == 3 else None)
+    for i in range(6):
+        other = Tree("right", Point(690, 150+i*32), 1, 40.)
+        a = HarvestLog().begin(other, other.stand())
+        a.reserved, a.levels = 3, (8, 5) if i%2 else (9, 8)
+        if not i%2:
+            a.direct["碎木"] = 1
+        model.observe(a)
+    model.save()
+    assert AimCalibration(tmp_path, "acct", "map", 1).offset(-1) == 2
+    assert model.offset(1) is None
+    assert AimCalibration(tmp_path, "acct", "new", 1).offset(-1) is None
+    assert AimCalibration(tmp_path, "other", "map", 1).offset(-1) is None
+    assert AimCalibration(tmp_path, "acct", "map", -1).offset(-1) is None
+
+
+def test_sweep_adjusts_from_measured_aim_without_moving_onto_forbidden_ground():
+    import numpy as np
+    from maapetit.agent.orchard_map import OX, OY, Selection, cell, terrain
+    from maapetit.agent.orchard_navigation import Route
+    image = np.full((OY+400, OX+900, 3), (18, 135, 53), np.uint8)
+    tree = Tree("T", Point(659, 180), -1, 40.)
+    grid, floor = terrain(image, Selection("test", [tree.center], []))
+    at = Point(672, 192)
+    goals = []
+    def walk(steps, goal):
+        assert all(not s.right_ms and s.forward_ms < 0 for s in steps)
+        goals.append(goal)
+        return goal
+    def approach(offset):
+        r = Route([tree], set(), heading=1, interval=160, grid=grid, floor=floor, sweep=True,
+                  aim=lambda side: offset if side == -1 else None)
+        return r.approach(at, walk)
+    assert approach(None).at == at and not goals
+    fixed = approach(2.5)
+    assert goals == [Point(672, 197.5)] and fixed.at == goals[0]
+    assert all(s.right_ms < 0 and not s.forward_ms for s in fixed.facing)
+    x, y = cell(goals[0])
+    grid[y, x] = floor[y, x] = 0
+    goals.clear()
+    assert approach(2.5).at == at and not goals
+
+
+def test_actual_controller_keeps_verified_stands_for_future_runs_only(tmp_path, monkeypatch):
+    from maapetit.agent.orchard_sweep import AimCalibration
+    c, cuts, done = run_field(tmp_path, monkeypatch, [(3, "碎木")] * 4 + [(1, "热木")])
+    assert done and len(cuts) == 5
+    calibration = AimCalibration(tmp_path, c.ledger.account, "demo", 1)
+    assert len(calibration.samples) == 4 and calibration.offset(1) == 0
+    assert calibration.offset(-1) is None
+
+
+def test_adjustment_never_slides_through_the_tree_when_too_close():
+    import numpy as np
+    from maapetit.agent.orchard_map import OX, OY, Selection, terrain, clear_segment
+    from maapetit.agent.orchard_navigation import Route
+    t = Tree("T", Point(638, 164), -1, 40.)
+    image = np.full((OY+300, OX+740, 3), (18, 135, 50), np.uint8)
+    grid, floor = terrain(image, Selection("map", [t.center], []))
+    at = Point(645, 174.5)
+    assert not clear_segment(grid, at, Point(645, 181.5))
+    route = Route([t], set(), heading=1, interval=160, grid=grid, floor=floor, sweep=True, aim=lambda side: 2.5)
+    legs = []
+    def move(steps, goal):
+        nonlocal at
+        assert clear_segment(grid, at, goal) and all(p.right_ms >= 0 for p in steps)
+        legs.append(goal)
+        at = goal
+        return at
+    visit = route.approach(at, move)
+    assert len(legs) == 2 and legs[0].x > 645 and legs[0].y == 174.5
+    assert visit.at == legs[1] and visit.at.y == 181.5
+    assert all(s.right_ms < 0 for s in visit.facing)
+
+
+def test_skip_position_adjustment_when_standing_at_the_edge_of_reach():
+    from unittest.mock import MagicMock
+    import numpy as np
+    from maapetit.agent.orchard_navigation import Route
+    tree = Tree("T", Point(650, 162), 1, 40.)
+    grid = np.ones((300, 392), np.uint8)
+    r = Route([tree], set(), heading=1, interval=160, grid=grid, floor=grid.copy(),
+              sweep=True, aim=lambda side: .5)
+    move = MagicMock(side_effect=AssertionError("extra input at edge of reach"))
+    at = Point(633.5, 173.5)
+    assert r.approach(at, move).at == at
+    move.assert_not_called()

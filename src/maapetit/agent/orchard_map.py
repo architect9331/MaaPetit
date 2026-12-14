@@ -240,6 +240,22 @@ def walkable(grid: Frame, point: Point) -> bool:
     return 0 <= y < grid.shape[0] and 0 <= x < grid.shape[1] and bool(grid[y, x])
 
 
+def isolated_tint(atlas: Frame, floor: Frame, point: Point) -> bool:
+    """识别黑夜树影边缘的弱蓝色格。只能用于退回相邻原站位，不能开放寻路。"""
+    x, y = cell(point)
+    if not (0 < x < floor.shape[1]-1 and 0 < y < floor.shape[0]-1):
+        return False
+    if floor[y, x] or np.count_nonzero(floor[y-1:y+2, x-1:x+2]) < 7:
+        return False
+    # 与 terrain 的 3×3 中值滤波加 5×5 腐蚀使用同一片 7×7 邻域。
+    patch = atlas[y*STEP-3:y*STEP+4, x*STEP-3:x*STEP+4]
+    if patch.shape != (7, 7, 3):
+        return False
+    b, g, r = cv2.split(patch.astype(np.int16))
+    return bool((g > 18).all() and (b < g + 26).all() and (b < r + 80).all()
+                and np.median(b) < 85 and cv2.medianBlur((b >= g + 18).astype(np.uint8), 3)[1:-1, 1:-1].any())
+
+
 def clear_segment(grid: Frame, start: Point, end: Point) -> bool:
     """检查短直线所经过的格子。斜穿格角时两邻格都必须能走。"""
     prev_x, prev_y = cell(start)

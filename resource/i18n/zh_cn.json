@@ -440,7 +440,7 @@
   "option.TreeChopping_Orchard.pace_hint": "A 原地核验，B 在满足条件时提前走位。C 逐排处理，遇到单棵未确认会保留记录，折返只拾取。定位不可靠或失焦时暂停。共用当日出手记录。",
   "option.TreeChopping_Orchard.pace_steady": "A · 稳定版（原地核验）",
   "option.TreeChopping_Orchard.pace_flow": "B · 提速版（边走边核验）",
-  "option.TreeChopping_Orchard.pace_sweep": "C · 整排巡收（折返补捡）",
+  "option.TreeChopping_Orchard.pace_sweep": "C · 整排巡收（站位校准、折返补捡）",
   "option.TreeChopping_Orchard.motion": "移动与本轮上限",
   "option.TreeChopping_Orchard.motion_hint": "组合方向键短步移动，到树旁后单向转身。每棵预留最多三次挥斧。仅在检测到体力下降和新增木材通知时计入。",
   "option.TreeChopping_Orchard.interval": "单步最长时间（毫秒）",

@@ -33,7 +33,7 @@ from maapetit.agent.orchard_map import (
 )
 from maapetit.agent.orchard_navigation import Approach, Route, Travel
 from maapetit.agent.orchard_report import RunTiming, save_trial
-from maapetit.agent.orchard_sweep import SweepJournal
+from maapetit.agent.orchard_sweep import AimCalibration, SweepJournal
 from maapetit.agent.progress_overlay import progress_overlay
 from maapetit.agent.task_control import TaskStopped
 from . import tree_chopping as tc
@@ -153,6 +153,7 @@ class Controller:
     timing: RunTiming | None = None
     food_ready_at = 0.
     journal: SweepJournal | None = None
+    aim: AimCalibration | None = None
 
     def __init__(self, rt: tc.Runtime, options: Options):
         self.rt = rt
@@ -195,6 +196,8 @@ class Controller:
             save_trial(self.folder, self.opts.pace, result)
             if self.opts.selection:
                 self.ledger.refresh_picker(self.opts.selection.version, self.book)
+                if self.aim is not None:
+                    self.aim.save()
 
     def guard(self) -> None:
         if self.rt.stopped:
@@ -734,6 +737,8 @@ class Controller:
             raise OrchardError(f"{tree.name} 未确认体力下降，暂停检查站位、树龄和当日次数")
         if not attempt.confirmed:
             raise OrchardError(f"{tree.name} 体力已下降，未核实木材到账，暂停检查掉落")
+        if self.aim is not None:
+            self.aim.observe(attempt)
         self.status(f"{tree.name} · 已确认到账")
         self.save_progress()
         count = attempt.direct.total() + attempt.recovered.total()
@@ -767,6 +772,7 @@ class Controller:
             raise OrchardError("请先装备镐斧")
         tc._ensure_walk_mode(self.rt, self.adapter, self.rt.capture())
         if selection and canvas is not None:
+            self.aim = AimCalibration(self.folder, self.ledger.account, selection.version, self.opts.heading)
             live = self.map_frame()
             mark = player(live, scale=self.rt.capture_vertical_scale)
             if self.opts.pace == "sweep":
@@ -779,15 +785,18 @@ class Controller:
             at = player(base, scale=self.rt.capture_vertical_scale)
             route = plan(base, at, self.rt.capture_vertical_scale)
             grid = floor = None
+        route_image = canvas
         if self.opts.pace == "sweep":
             if selection is None:
                 tiles = Atlas(base, self.rt.capture_vertical_scale)
+                route_image = tiles.image
                 selection = Selection("two_rows", [tree.center for tree in route], [])
                 grid, floor = terrain(tiles.image, selection)
             self.journal = SweepJournal(self.folder, self.ledger.account, self.ledger.day, selection.version)
         attempted = {t.name for t in route if self.ledger.count(t)}
         navigator = Route(route, attempted, heading=self.opts.heading, interval=self.opts.interval,
-                          grid=grid, floor=floor, adaptive=self.opts.feedback, sweep=self.opts.pace == "sweep")
+                          grid=grid, floor=floor, adaptive=self.opts.feedback, sweep=self.opts.pace == "sweep",
+                          atlas=route_image, aim=self.aim.offset if self.aim else None)
         self.goal = min(len(navigator.remaining), self.opts.limit)
         self.status("核对路线")
         self.rt.log(f"地图识别 {len(route)} 个目标，今日未尝试 {len(navigator.remaining)} 个，本轮上限 {self.opts.limit} 棵")
@@ -802,6 +811,8 @@ class Controller:
         for i in range(self.goal):
             self.status(f"前往第 {i+1} 棵")
             visit = navigator.approach(at, travel, prepare=self.view_steps if self.opts.feedback else None)
+            if self.timing is not None:
+                self.timing.aim_adjustments = navigator.aim_adjustments
             measured = self.harvest(visit, navigator, travel)
             if self.journal:
                 pending = self.journal.returns(route, navigator.remaining)

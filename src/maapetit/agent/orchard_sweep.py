@@ -4,11 +4,13 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
+import math
 from pathlib import Path
+from statistics import median
 
-from .file_io import write_json
+from .file_io import read_json, write_json
 from .orchard import OrchardError, Point, Tree
-from .orchard_harvest import HarvestLog
+from .orchard_harvest import Attempt, HarvestLog
 
 
 @dataclass(frozen=True)
@@ -28,6 +30,49 @@ class TreeResult:
 
 def _key(tree: Tree) -> tuple[int, int]:
     return round(tree.center.x), round(tree.center.y)
+
+
+class AimCalibration:
+    """按树干相对角色的方向拟合纵向站位偏差。仅保留少量独立的成功观测。"""
+
+    def __init__(self, folder: Path, account: str, version: str, heading: int):
+        tag = hashlib.sha256(f"{account}|{version}|{heading}".encode()).hexdigest()[:20]
+        self.file = folder / f"aim-{tag}.json"
+        self.samples: dict[str, tuple[int, float]] = {}
+        saved = read_json(self.file, {})
+        if isinstance(saved, dict):
+            for key, pair in list(saved.items())[-64:]:
+                if not isinstance(pair, list) or len(pair) != 2:
+                    continue
+                side, dy = pair
+                if (type(side) is int and side in (-1, 1) and isinstance(dy, (int, float))
+                        and not isinstance(dy, bool) and abs(dy) <= 7):
+                    self.samples[str(key)] = side, float(dy)
+
+    def observe(self, attempt: Attempt) -> None:
+        tree = attempt.tree
+        dx = tree.side * (tree.center.x - attempt.at.x)
+        dy = attempt.at.y - tree.foot().y
+        if attempt.status != "verified" or not 6 <= dx <= 17 or not math.isfinite(dy) or abs(dy) > 7:
+            return
+        key = f"{round(tree.center.x)},{round(tree.center.y)}"
+        self.samples.pop(key, None)
+        self.samples[key] = tree.side, round(dy, 2)
+        if len(self.samples) > 64:
+            del self.samples[next(iter(self.samples))]
+
+    def offset(self, side: int) -> float | None:
+        values = [dy for sign, dy in self.samples.values() if sign == side][-16:]
+        if len(values) < 4:
+            return None
+        mid = median(values)
+        if median(abs(v - mid) for v in values) > 3:
+            return None
+        return min(3., max(-3., mid))
+
+    def save(self) -> None:
+        if self.samples:
+            write_json(self.file, self.samples)
 
 
 class SweepJournal:

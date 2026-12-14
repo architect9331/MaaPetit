@@ -440,7 +440,7 @@
   "option.TreeChopping_Orchard.pace_hint": "A verifies in place. B can move early. C works along a row, records unconfirmed results and returns for pickups only. Unreliable positioning or lost focus pauses the task. All modes share the daily attempt log.",
   "option.TreeChopping_Orchard.pace_steady": "A · Steady (verify in place)",
   "option.TreeChopping_Orchard.pace_flow": "B · Faster (verify while moving)",
-  "option.TreeChopping_Orchard.pace_sweep": "C · Row sweep (return for pickups)",
+  "option.TreeChopping_Orchard.pace_sweep": "C · Row sweep (calibrate approach and return for pickups)",
   "option.TreeChopping_Orchard.motion": "Movement and run limit",
   "option.TreeChopping_Orchard.motion_hint": "Move in short diagonal steps, then face the tree on one axis. Reserve up to three swings per tree. Only count stamina loss paired with a new wood receipt.",
   "option.TreeChopping_Orchard.interval": "Maximum step duration (ms)",

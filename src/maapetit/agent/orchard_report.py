@@ -28,6 +28,7 @@ class RunTiming:
     return_checks: int = 0
     return_wood: int = 0
     return_blocked: int = 0
+    aim_adjustments: int = 0
 
     def summary(self, book: HarvestLog, goal: int, end: float, finished: bool) -> dict[str, object]:
         elapsed = max(0., end - self.start)
@@ -52,6 +53,7 @@ class RunTiming:
             "canopy_checks": self.canopy_checks, "landing_waits": self.landing_waits,
             "return_checks": self.return_checks, "return_wood": self.return_wood,
             "return_blocked": self.return_blocked,
+            "aim_adjustments": self.aim_adjustments,
         }
 
 

@@ -30,6 +30,10 @@ Select a small level plot first. Mark cliffs and buildings as blocked. C favors 
 - Restart C with the same selection, account, game day and map to continue unattempted trees and pending pickups. Blocked return paths remain pending. Review the daily record after a new scan or when switching installations.
 - Each attempt has a `status`. A wood receipt with a visible stamina cost of 3 is `verified`, and a receipt with a cost of 1 or 2 is `partial`. A stamina drop alone is `no_receipt`. Without a reliable drop, the status is `unconfirmed`. The visible cost cannot establish the number of swings left or whether all items were collected.
 
+**Map selection · Run** saves up to 64 local observations per account, map version and camera heading. A sample needs a stamina cost of 3 and verified wood at the same tree. The latest reading replaces any previous observation at the same position. Removing the corresponding `aim-*.json` file resets this calibration while preserving the daily attempt log.
+
+Only C uses the calibration. It estimates a vertical offset separately for each approach side using the median of the latest 4 to 16 consistent samples. The target can shift by at most 3 map pixels. A deviation over half a grid cell can trigger a short correction on known ground, followed by a fresh position check. See `timing.aim_adjustments` for the number of adjustments. Occlusion, tree species and collisions can still prevent a hit.
+
 #### Comparing runs
 
 B checks the direction of motion in the game view. If the background stays still after a step, B waits one more frame without repeating the input. The player marker must settle before the next correction. Each axis learns its own speed. After two overshoots, B skips the next early move.
