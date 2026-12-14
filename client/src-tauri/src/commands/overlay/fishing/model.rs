@@ -9,6 +9,10 @@ use super::{
 };
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use DragFinishOutcome::{Discard, PersistGameOffset, StoreTransientPreview};
+use DragKind::{DesktopPreview, GameWindow};
+use OverlayAnchor::{GameActive, GameMinimized, GameNotReady, NoGameWindow};
+use ReconcileAction::{Create, Destroy, Hide, None as NoAction, ShowAndUpdate, WaitDestroy};
 
 pub(super) const DEFAULT_WIDTH_LOGICAL: f64 = 520.0;
 pub(super) const DEFAULT_HEIGHT_LOGICAL: f64 = 40.0;
@@ -208,9 +212,9 @@ fn should_display_for_anchor(
         return true;
     }
     match anchor {
-        OverlayAnchor::GameActive(_) => true,
-        OverlayAnchor::GameMinimized(_) | OverlayAnchor::GameNotReady(_) => false,
-        OverlayAnchor::NoGameWindow(_) => !require_game_on_platform,
+        GameActive(_) => true,
+        GameMinimized(_) | GameNotReady(_) => false,
+        NoGameWindow(_) => !require_game_on_platform,
     }
 }
 
@@ -233,10 +237,10 @@ fn classify_drag_start(
         return None;
     }
     if options.preview {
-        return Some(DragKind::DesktopPreview);
+        return Some(DesktopPreview);
     }
-    if matches!(anchor_state, OverlayAnchor::GameActive(_)) {
-        Some(DragKind::GameWindow)
+    if matches!(anchor_state, GameActive(_)) {
+        Some(GameWindow)
     } else {
         None
     }
@@ -249,24 +253,24 @@ fn decide_drag_finish(
     end_anchor: OverlayAnchor,
 ) -> DragFinishOutcome {
     let Some(drag) = session else {
-        return DragFinishOutcome::Discard;
+        return Discard;
     };
     if drag.generation != current_gen {
-        return DragFinishOutcome::Discard;
+        return Discard;
     }
     match drag.kind {
-        DragKind::GameWindow => {
-            if !current_preview && matches!(end_anchor, OverlayAnchor::GameActive(_)) {
-                DragFinishOutcome::PersistGameOffset
+        GameWindow => {
+            if !current_preview && matches!(end_anchor, GameActive(_)) {
+                PersistGameOffset
             } else {
-                DragFinishOutcome::Discard
+                Discard
             }
         }
-        DragKind::DesktopPreview => {
+        DesktopPreview => {
             if current_preview {
-                DragFinishOutcome::StoreTransientPreview
+                StoreTransientPreview
             } else {
-                DragFinishOutcome::Discard
+                Discard
             }
         }
     }
@@ -536,7 +540,7 @@ impl OverlayState {
             anchor_state,
         );
         let persist = match finish_outcome {
-            DragFinishOutcome::PersistGameOffset => {
+            PersistGameOffset => {
                 self.preview_custom_pos = None;
                 self.options.position = "custom".to_string();
                 self.options.custom_x = Some(cx);
@@ -547,11 +551,11 @@ impl OverlayState {
                     custom_y: cy,
                 })
             }
-            DragFinishOutcome::StoreTransientPreview => {
+            StoreTransientPreview => {
                 self.preview_custom_pos = Some((cx, cy));
                 None
             }
-            DragFinishOutcome::Discard => {
+            Discard => {
                 self.reposition_revision = self.reposition_revision.wrapping_add(1);
                 None
             }
@@ -676,16 +680,16 @@ impl OverlayState {
         if self.shutdown {
             if window_exists && self.destroying_since.is_none() {
                 self.destroying_since = Some(now);
-                return ReconcileAction::Destroy;
+                return Destroy;
             }
-            return ReconcileAction::None;
+            return NoAction;
         }
 
         if let Some(since) = self.destroying_since {
             if !window_exists || now.saturating_duration_since(since) >= DESTROY_WAIT_TIMEOUT {
                 self.destroying_since = None;
             } else {
-                return ReconcileAction::WaitDestroy;
+                return WaitDestroy;
             }
         }
 
@@ -704,10 +708,10 @@ impl OverlayState {
                 self.window_is_hidden = true;
 
                 self.destroying_since = Some(now);
-                return ReconcileAction::Destroy;
+                return Destroy;
             }
             self.window_is_hidden = true;
-            return ReconcileAction::None;
+            return NoAction;
         }
 
         // 双向自愈：原生查询成功时以真实窗口可见性为准，失败时回退到缓存
@@ -724,19 +728,19 @@ impl OverlayState {
             self.hidden_by_game_state = false;
             if window_exists {
                 if !currently_hidden || self.needs_config_emit(false) {
-                    return ReconcileAction::Hide {
+                    return Hide {
                         generation: self.lifecycle_gen,
                         due_to_game_state: false,
                     };
                 }
-                return ReconcileAction::None;
+                return NoAction;
             }
             self.window_is_hidden = true;
-            return ReconcileAction::None;
+            return NoAction;
         }
 
         if self.drag_session.is_some() {
-            return ReconcileAction::None;
+            return NoAction;
         }
 
         let should_display =
@@ -745,23 +749,23 @@ impl OverlayState {
             if window_exists {
                 if !currently_hidden || !self.hidden_by_game_state || self.needs_config_emit(false)
                 {
-                    return ReconcileAction::Hide {
+                    return Hide {
                         generation: self.lifecycle_gen,
                         due_to_game_state: true,
                     };
                 }
-                return ReconcileAction::None;
+                return NoAction;
             }
             self.window_is_hidden = true;
             self.hidden_by_game_state = true;
-            return ReconcileAction::None;
+            return NoAction;
         }
 
         if !window_exists {
             if self.create_retry_after.is_some_and(|until| now < until) {
-                return ReconcileAction::None;
+                return NoAction;
             }
-            return ReconcileAction::Create;
+            return Create;
         }
 
         let need_show = currently_hidden || self.hidden_by_game_state;
@@ -818,7 +822,7 @@ impl OverlayState {
 
         let need_config_emit = need_show || self.needs_config_emit(true);
 
-        ReconcileAction::ShowAndUpdate {
+        ShowAndUpdate {
             generation: self.lifecycle_gen,
             need_show,
             resize,
@@ -1032,17 +1036,20 @@ pub(super) enum Effect {
 
 impl Plan<'_> {
     pub(super) fn effect(&self) -> Effect {
+        use Effect::{
+            Create as CreateWindow, Destroy as DestroyWindow, Hide as HideWindow, Idle, Place,
+        };
         match self.action {
-            ReconcileAction::None | ReconcileAction::WaitDestroy => Effect::Idle,
-            ReconcileAction::Create => Effect::Create,
-            ReconcileAction::Destroy => Effect::Destroy,
-            ReconcileAction::Hide { .. } => Effect::Hide,
-            ReconcileAction::ShowAndUpdate {
+            NoAction | WaitDestroy => Idle,
+            Create => CreateWindow,
+            Destroy => DestroyWindow,
+            Hide { .. } => HideWindow,
+            ShowAndUpdate {
                 need_show,
                 resize,
                 position,
                 ..
-            } => Effect::Place {
+            } => Place {
                 show: need_show,
                 resize,
                 position,
@@ -1051,8 +1058,7 @@ impl Plan<'_> {
     }
     pub(super) fn is_current(&self) -> bool {
         match self.action {
-            ReconcileAction::Hide { generation, .. }
-            | ReconcileAction::ShowAndUpdate { generation, .. } => {
+            Hide { generation, .. } | ShowAndUpdate { generation, .. } => {
                 self.state.lock().unwrap().is_current(generation)
             }
             _ => false,
@@ -1068,7 +1074,7 @@ impl Plan<'_> {
         let (generation, layout, config) = {
             let mut state = lock.lock().unwrap();
             match self.action {
-                ReconcileAction::Hide {
+                Hide {
                     generation,
                     due_to_game_state,
                 } => (
@@ -1076,7 +1082,7 @@ impl Plan<'_> {
                     None,
                     state.commit_hide_and_prepare_emit(generation, due_to_game_state),
                 ),
-                ReconcileAction::ShowAndUpdate {
+                ShowAndUpdate {
                     generation,
                     anchor,
                     position,

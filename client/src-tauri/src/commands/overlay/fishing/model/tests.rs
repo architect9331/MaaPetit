@@ -1,5 +1,6 @@
 use super::super::super::OverlayGeometryRequest;
 use super::*;
+use Effect::Place;
 
 fn test_rect() -> ScreenRect {
     ScreenRect {
@@ -123,26 +124,10 @@ fn hides_when_game_absent_or_not_ready_on_windows_unless_preview_enabled() {
         ..Default::default()
     };
 
-    assert!(should_display_for_anchor(
-        &opts,
-        OverlayAnchor::GameActive(rect),
-        true
-    ));
-    assert!(!should_display_for_anchor(
-        &opts,
-        OverlayAnchor::GameMinimized(rect),
-        true
-    ));
-    assert!(!should_display_for_anchor(
-        &opts,
-        OverlayAnchor::GameNotReady(rect),
-        true
-    ));
-    assert!(!should_display_for_anchor(
-        &opts,
-        OverlayAnchor::NoGameWindow(rect),
-        true
-    ));
+    assert!(should_display_for_anchor(&opts, GameActive(rect), true));
+    assert!(!should_display_for_anchor(&opts, GameMinimized(rect), true));
+    assert!(!should_display_for_anchor(&opts, GameNotReady(rect), true));
+    assert!(!should_display_for_anchor(&opts, NoGameWindow(rect), true));
 
     let preview_opts = FishingOverlayOptions {
         preview: true,
@@ -150,17 +135,17 @@ fn hides_when_game_absent_or_not_ready_on_windows_unless_preview_enabled() {
     };
     assert!(should_display_for_anchor(
         &preview_opts,
-        OverlayAnchor::NoGameWindow(rect),
+        NoGameWindow(rect),
         true
     ));
     assert!(should_display_for_anchor(
         &preview_opts,
-        OverlayAnchor::GameMinimized(rect),
+        GameMinimized(rect),
         true
     ));
     assert!(should_display_for_anchor(
         &preview_opts,
-        OverlayAnchor::GameNotReady(rect),
+        GameNotReady(rect),
         true
     ));
 }
@@ -206,12 +191,12 @@ fn same_generation_config_update_during_show_is_not_swallowed() {
     let (geom_rev, repo_rev) = match st.plan_reconcile_step(
         true,
         Some(true),
-        OverlayAnchor::GameActive(game),
+        GameActive(game),
         1.0,
         true,
         Instant::now(),
     ) {
-        ReconcileAction::ShowAndUpdate {
+        ShowAndUpdate {
             geometry_revision,
             reposition_revision,
             need_config_emit,
@@ -246,12 +231,12 @@ fn same_generation_config_update_during_show_is_not_swallowed() {
     match st.plan_reconcile_step(
         true,
         Some(true),
-        OverlayAnchor::GameActive(game),
+        GameActive(game),
         1.0,
         true,
         Instant::now(),
     ) {
-        ReconcileAction::ShowAndUpdate {
+        ShowAndUpdate {
             need_config_emit, ..
         } => assert!(need_config_emit),
         other => panic!("expected ShowAndUpdate for config B, got {other:?}"),
@@ -298,12 +283,12 @@ fn cancelled_anchor_resize_preserves_pending_resize_and_layout_event_next_round(
     let (planned_resize, planned_layout) = match st.plan_reconcile_step(
         true,
         Some(true),
-        OverlayAnchor::GameActive(tiny_game),
+        GameActive(tiny_game),
         1.25,
         true,
         Instant::now(),
     ) {
-        ReconcileAction::ShowAndUpdate {
+        ShowAndUpdate {
             resize,
             layout_event,
             ..
@@ -328,12 +313,12 @@ fn cancelled_anchor_resize_preserves_pending_resize_and_layout_event_next_round(
     match st.plan_reconcile_step(
         true,
         Some(true),
-        OverlayAnchor::GameActive(tiny_game),
+        GameActive(tiny_game),
         1.25,
         true,
         Instant::now(),
     ) {
-        ReconcileAction::ShowAndUpdate {
+        ShowAndUpdate {
             generation,
             resize,
             layout_event,
@@ -382,12 +367,12 @@ fn failed_show_leaves_wakeup_cleared_so_coordinator_waits_instead_of_spinning() 
         st.plan_reconcile_step(
             true,
             Some(false),
-            OverlayAnchor::GameActive(game),
+            GameActive(game),
             1.0,
             true,
             Instant::now(),
         ),
-        ReconcileAction::ShowAndUpdate {
+        ShowAndUpdate {
             need_show: true,
             ..
         }
@@ -416,12 +401,12 @@ fn concurrent_measurement_during_show_is_not_cleared_by_old_commit() {
     let (old_geom_rev, old_repo_rev) = match st.plan_reconcile_step(
         true,
         Some(true),
-        OverlayAnchor::GameActive(game),
+        GameActive(game),
         1.0,
         true,
         Instant::now(),
     ) {
-        ReconcileAction::ShowAndUpdate {
+        ShowAndUpdate {
             geometry_revision,
             reposition_revision,
             ..
@@ -452,12 +437,12 @@ fn concurrent_measurement_during_show_is_not_cleared_by_old_commit() {
     match st.plan_reconcile_step(
         true,
         Some(true),
-        OverlayAnchor::GameActive(game),
+        GameActive(game),
         1.0,
         true,
         Instant::now(),
     ) {
-        ReconcileAction::ShowAndUpdate { resize, .. } => {
+        ShowAndUpdate { resize, .. } => {
             assert_eq!(resize, Some((548, 520)));
         }
         other => panic!("expected ShowAndUpdate with resize, got {other:?}"),
@@ -521,12 +506,12 @@ fn bidirectional_native_visibility_heals_stuck_visible_window_when_cache_says_hi
         st.plan_reconcile_step(
             true,
             Some(true),
-            OverlayAnchor::GameMinimized(work),
+            GameMinimized(work),
             1.0,
             true,
             Instant::now(),
         ),
-        ReconcileAction::Hide {
+        Hide {
             due_to_game_state: true,
             ..
         }
@@ -549,12 +534,12 @@ fn wait_destroy_blocks_recreate_until_destroyed_or_timeout() {
         st.plan_reconcile_step(
             true,
             Some(true),
-            OverlayAnchor::NoGameWindow(work),
+            NoGameWindow(work),
             1.0,
             true,
             Instant::now(),
         ),
-        ReconcileAction::Destroy
+        Destroy
     );
 
     // 异步销毁中重新开启预览：旧窗口仍在，必须 WaitDestroy
@@ -570,25 +555,18 @@ fn wait_destroy_blocks_recreate_until_destroyed_or_timeout() {
         st.plan_reconcile_step(
             true,
             Some(false),
-            OverlayAnchor::NoGameWindow(work),
+            NoGameWindow(work),
             1.0,
             true,
             Instant::now(),
         ),
-        ReconcileAction::WaitDestroy
+        WaitDestroy
     );
 
     // 收到 Destroyed（window_exists=false）后立即建窗
     assert!(matches!(
-        st.plan_reconcile_step(
-            false,
-            None,
-            OverlayAnchor::NoGameWindow(work),
-            1.0,
-            true,
-            Instant::now(),
-        ),
-        ReconcileAction::Create
+        st.plan_reconcile_step(false, None, NoGameWindow(work), 1.0, true, Instant::now(),),
+        Create
     ));
 
     // 2s 超时兜底分支：即使 window_exists 仍为 true，超时后也能解除 WaitDestroy
@@ -598,12 +576,12 @@ fn wait_destroy_blocks_recreate_until_destroyed_or_timeout() {
         st.plan_reconcile_step(
             true,
             Some(false),
-            OverlayAnchor::NoGameWindow(work),
+            NoGameWindow(work),
             1.0,
             true,
             now + DESTROY_WAIT_TIMEOUT,
         ),
-        ReconcileAction::ShowAndUpdate {
+        ShowAndUpdate {
             need_show: true,
             ..
         }
@@ -631,12 +609,12 @@ fn cancelled_show_does_not_mark_window_visible_and_retries_show_next_round() {
     let first_gen = match st.plan_reconcile_step(
         true,
         Some(false),
-        OverlayAnchor::GameActive(game),
+        GameActive(game),
         1.0,
         true,
         Instant::now(),
     ) {
-        ReconcileAction::ShowAndUpdate {
+        ShowAndUpdate {
             generation,
             need_show,
             ..
@@ -665,12 +643,12 @@ fn cancelled_show_does_not_mark_window_visible_and_retries_show_next_round() {
     match st.plan_reconcile_step(
         true,
         Some(false),
-        OverlayAnchor::GameActive(game),
+        GameActive(game),
         1.0,
         true,
         Instant::now(),
     ) {
-        ReconcileAction::ShowAndUpdate {
+        ShowAndUpdate {
             generation,
             need_show,
             geometry_revision,
@@ -714,42 +692,21 @@ fn reconcile_lifecycle_no_game_to_launch_minimize_restore_and_exit() {
 
     // 1. 游戏未启动：不建窗
     assert_eq!(
-        st.plan_reconcile_step(
-            false,
-            None,
-            OverlayAnchor::NoGameWindow(work),
-            1.0,
-            true,
-            Instant::now(),
-        ),
-        ReconcileAction::None
+        st.plan_reconcile_step(false, None, NoGameWindow(work), 1.0, true, Instant::now(),),
+        NoAction
     );
     assert!(st.hidden_by_game_state);
 
     // 2. 游戏窗口出现但客户区尚未就绪：仍不建窗
     assert_eq!(
-        st.plan_reconcile_step(
-            false,
-            None,
-            OverlayAnchor::GameNotReady(work),
-            1.0,
-            true,
-            Instant::now(),
-        ),
-        ReconcileAction::None
+        st.plan_reconcile_step(false, None, GameNotReady(work), 1.0, true, Instant::now(),),
+        NoAction
     );
 
     // 3. 游戏窗口就绪：按需建窗
     assert!(matches!(
-        st.plan_reconcile_step(
-            false,
-            None,
-            OverlayAnchor::GameActive(game),
-            1.0,
-            true,
-            Instant::now(),
-        ),
-        ReconcileAction::Create
+        st.plan_reconcile_step(false, None, GameActive(game), 1.0, true, Instant::now(),),
+        Create
     ));
 
     st.window_is_hidden = false;
@@ -761,12 +718,12 @@ fn reconcile_lifecycle_no_game_to_launch_minimize_restore_and_exit() {
     let hide_seq = match st.plan_reconcile_step(
         true,
         Some(true),
-        OverlayAnchor::GameMinimized(work),
+        GameMinimized(work),
         1.0,
         true,
         Instant::now(),
     ) {
-        ReconcileAction::Hide {
+        Hide {
             generation,
             due_to_game_state,
         } => {
@@ -784,24 +741,24 @@ fn reconcile_lifecycle_no_game_to_launch_minimize_restore_and_exit() {
         st.plan_reconcile_step(
             true,
             Some(false),
-            OverlayAnchor::GameMinimized(work),
+            GameMinimized(work),
             1.0,
             true,
             Instant::now(),
         ),
-        ReconcileAction::None
+        NoAction
     );
 
     // 5. 游戏恢复：重新显示并携带更高 config_seq
     match st.plan_reconcile_step(
         true,
         Some(false),
-        OverlayAnchor::GameActive(game),
+        GameActive(game),
         1.0,
         true,
         Instant::now(),
     ) {
-        ReconcileAction::ShowAndUpdate {
+        ShowAndUpdate {
             generation,
             need_show,
             anchor,
@@ -835,12 +792,12 @@ fn reconcile_lifecycle_no_game_to_launch_minimize_restore_and_exit() {
         st.plan_reconcile_step(
             true,
             Some(true),
-            OverlayAnchor::NoGameWindow(work),
+            NoGameWindow(work),
             1.0,
             true,
             Instant::now(),
         ),
-        ReconcileAction::Hide {
+        Hide {
             due_to_game_state: true,
             ..
         }
@@ -902,9 +859,8 @@ fn drag_finish_decision_isolates_preview_and_discards_cross_state_drags() {
         preview: true,
         ..Default::default()
     };
-    let preview_kind =
-        classify_drag_start(&preview_opts, OverlayAnchor::NoGameWindow(work)).unwrap();
-    assert_eq!(preview_kind, DragKind::DesktopPreview);
+    let preview_kind = classify_drag_start(&preview_opts, NoGameWindow(work)).unwrap();
+    assert_eq!(preview_kind, DesktopPreview);
     assert_eq!(
         decide_drag_finish(
             Some(ActiveDragSession {
@@ -913,9 +869,9 @@ fn drag_finish_decision_isolates_preview_and_discards_cross_state_drags() {
             }),
             5,
             true,
-            OverlayAnchor::GameActive(game),
+            GameActive(game),
         ),
-        DragFinishOutcome::StoreTransientPreview
+        StoreTransientPreview
     );
 
     let game_opts = FishingOverlayOptions {
@@ -924,8 +880,8 @@ fn drag_finish_decision_isolates_preview_and_discards_cross_state_drags() {
         preview: false,
         ..Default::default()
     };
-    let game_kind = classify_drag_start(&game_opts, OverlayAnchor::GameActive(game)).unwrap();
-    assert_eq!(game_kind, DragKind::GameWindow);
+    let game_kind = classify_drag_start(&game_opts, GameActive(game)).unwrap();
+    assert_eq!(game_kind, GameWindow);
     assert_eq!(
         decide_drag_finish(
             Some(ActiveDragSession {
@@ -934,9 +890,9 @@ fn drag_finish_decision_isolates_preview_and_discards_cross_state_drags() {
             }),
             7,
             false,
-            OverlayAnchor::NoGameWindow(work),
+            NoGameWindow(work),
         ),
-        DragFinishOutcome::Discard
+        Discard
     );
     assert_eq!(
         decide_drag_finish(
@@ -946,9 +902,9 @@ fn drag_finish_decision_isolates_preview_and_discards_cross_state_drags() {
             }),
             7,
             false,
-            OverlayAnchor::GameMinimized(work),
+            GameMinimized(work),
         ),
-        DragFinishOutcome::Discard
+        Discard
     );
     assert_eq!(
         decide_drag_finish(
@@ -958,21 +914,21 @@ fn drag_finish_decision_isolates_preview_and_discards_cross_state_drags() {
             }),
             7,
             false,
-            OverlayAnchor::GameActive(game),
+            GameActive(game),
         ),
-        DragFinishOutcome::PersistGameOffset
+        PersistGameOffset
     );
     assert_eq!(
         decide_drag_finish(
             Some(ActiveDragSession {
-                kind: DragKind::DesktopPreview,
+                kind: DesktopPreview,
                 generation: 5,
             }),
             6,
             false,
-            OverlayAnchor::GameActive(game),
+            GameActive(game),
         ),
-        DragFinishOutcome::Discard
+        Discard
     );
 }
 
@@ -992,30 +948,16 @@ fn create_failure_applies_bounded_backoff_and_prevents_busy_retry_loop() {
     assert!(st.wakeup_requested);
 
     assert!(matches!(
-        st.plan_reconcile_step(
-            false,
-            None,
-            OverlayAnchor::NoGameWindow(work),
-            1.0,
-            true,
-            Instant::now(),
-        ),
-        ReconcileAction::Create
+        st.plan_reconcile_step(false, None, NoGameWindow(work), 1.0, true, Instant::now(),),
+        Create
     ));
     assert!(!st.wakeup_requested);
 
     let t0 = Instant::now();
     assert_eq!(st.record_create_failure(t0), Duration::from_millis(250));
     assert_eq!(
-        st.plan_reconcile_step(
-            false,
-            None,
-            OverlayAnchor::NoGameWindow(work),
-            1.0,
-            true,
-            t0,
-        ),
-        ReconcileAction::None
+        st.plan_reconcile_step(false, None, NoGameWindow(work), 1.0, true, t0,),
+        NoAction
     );
     assert!(!st.wakeup_requested);
 
@@ -1084,7 +1026,7 @@ fn first_placement_commits_before_emit_and_cannot_acknowledge_a_replacement() {
     let action = state.plan_reconcile_step(
         true,
         Some(false),
-        OverlayAnchor::GameActive(test_rect()),
+        GameActive(test_rect()),
         1.0,
         true,
         Instant::now(),
@@ -1096,7 +1038,7 @@ fn first_placement_commits_before_emit_and_cannot_acknowledge_a_replacement() {
     };
     assert!(matches!(
         plan.effect(),
-        Effect::Place {
+        Place {
             show: true,
             resize: Some(_),
             position: Some(_)

@@ -1,22 +1,40 @@
 //! Execute the state machine’s decisions on Tauri windows and acknowledge completed effects.
 use super::super::{
-    build_size_result, log_geometry_debug, resolve_overlay_anchor, sanitize_scale, win32_overlay,
-    window_origin_px, HitArea, Measurement, OverlaySizeResult,
+    build_size_result, log_geometry_debug, mouse_guard_armed, resolve_overlay_anchor,
+    sanitize_scale,
+    win32_overlay::{configure_overlay_window, focus_game_window, hide_window, show_no_activate},
+    window_origin_px,
+    HitArea::Header,
+    Measurement, OverlaySizeResult,
 };
-use super::{model::*, FishingOverlayDragResult, FishingOverlayOptions};
-use std::sync::atomic::{AtomicU64, Ordering};
+use super::{
+    model::{
+        begin_drag, cancel_drag, claim_coordinator, create_failed, created, destroyed, finish_drag,
+        may_focus_game, measure, shutdown, snapshot, sync,
+        Effect::{Create, Destroy, Hide, Idle, Place},
+        Plan, Poll, DEFAULT_HEIGHT_LOGICAL, DEFAULT_WIDTH_LOGICAL,
+    },
+    FishingOverlayDragResult, FishingOverlayOptions,
+};
+#[cfg(windows)]
+use maapetit_storage::get_app_data_dir;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::thread::Builder as ThreadBuilder;
 use std::time::Instant;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewUrl, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl::App, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent::Destroyed,
+};
 
 pub const OVERLAY_WINDOW_LABEL: &str = "fishing-overlay";
 const OVERLAY_LAYOUT_EVENT: &str = "fishing-overlay-layout";
 static NEXT_SYNC_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 fn create_overlay_window_for_coordinator(app: &AppHandle) {
     #[allow(unused_mut)]
-    let mut builder = tauri::WebviewWindowBuilder::new(
+    let mut builder = WebviewWindowBuilder::new(
         app,
         OVERLAY_WINDOW_LABEL,
-        WebviewUrl::App("index.html?window=fishing-overlay".into()),
+        App("index.html?window=fishing-overlay".into()),
     )
     .title("MaaPetit Fishing Overlay")
     .inner_size(DEFAULT_WIDTH_LOGICAL, DEFAULT_HEIGHT_LOGICAL)
@@ -36,7 +54,7 @@ fn create_overlay_window_for_coordinator(app: &AppHandle) {
 
     #[cfg(target_os = "windows")]
     {
-        if let Ok(data_dir) = maapetit_storage::get_app_data_dir() {
+        if let Ok(data_dir) = get_app_data_dir() {
             builder = builder.data_directory(data_dir.join("cache").join("webview_data"));
         }
     }
@@ -58,35 +76,35 @@ fn create_overlay_window_for_coordinator(app: &AppHandle) {
         return;
     };
     window.on_window_event(move |event| {
-        if matches!(event, WindowEvent::Destroyed) {
+        if matches!(event, Destroyed) {
             destroyed(id);
         }
     });
-    win32_overlay::configure_overlay_window(&window, "fishing_overlay");
+    configure_overlay_window(&window, "fishing_overlay");
     let _ = window.set_ignore_cursor_events(true);
 }
 
-fn apply_plan(plan: Plan<'_>, window: &tauri::WebviewWindow) {
+fn apply_plan(plan: Plan<'_>, window: &WebviewWindow) {
     if !plan.is_current() {
         return;
     }
     match plan.effect() {
-        Effect::Hide => {
-            if !win32_overlay::hide_window(window) {
+        Hide => {
+            if !hide_window(window) {
                 return;
             }
         }
-        Effect::Place {
+        Place {
             show,
             resize,
             position,
         } => {
             if show {
-                win32_overlay::configure_overlay_window(window, "fishing_overlay");
+                configure_overlay_window(window, "fishing_overlay");
             }
             if let Some((w, h)) = resize {
                 if window
-                    .set_size(tauri::PhysicalSize::new(w.max(1), h.max(1)))
+                    .set_size(PhysicalSize::new(w.max(1), h.max(1)))
                     .is_err()
                 {
                     return;
@@ -97,7 +115,7 @@ fn apply_plan(plan: Plan<'_>, window: &tauri::WebviewWindow) {
                     return;
                 }
             }
-            if show && (!plan.is_current() || !win32_overlay::show_no_activate(window)) {
+            if show && (!plan.is_current() || !show_no_activate(window)) {
                 return;
             }
         }
@@ -114,7 +132,7 @@ fn ensure_coordinator_running(app: &AppHandle) {
         return;
     };
     let app_handle = app.clone();
-    let _ = std::thread::Builder::new()
+    let _ = ThreadBuilder::new()
         .name("maapetit-fishing-overlay".into())
         .spawn(move || {
             let mut last_ignore: Option<bool> = None;
@@ -141,18 +159,18 @@ fn ensure_coordinator_running(app: &AppHandle) {
                         Instant::now(),
                     );
                     match plan.effect() {
-                        Effect::Idle => {}
-                        Effect::Destroy => {
+                        Idle => {}
+                        Destroy => {
                             if let Some(window) = existing.as_ref() {
                                 let _ = window.destroy();
                             }
                             last_ignore = None;
                         }
-                        Effect::Create => {
+                        Create => {
                             create_overlay_window_for_coordinator(&app_handle);
                             last_ignore = None;
                         }
-                        Effect::Hide | Effect::Place { .. } => {
+                        Hide | Place { .. } => {
                             if let Some(window) = existing.as_ref() {
                                 apply_plan(plan, window);
                             }
@@ -180,13 +198,7 @@ fn ensure_coordinator_running(app: &AppHandle) {
 
                 if can_poll_cursor {
                     if let Some(window) = live_window.as_ref() {
-                        HitArea::Header.update(
-                            window,
-                            dragging,
-                            locked,
-                            header_px,
-                            &mut last_ignore,
-                        );
+                        Header.update(window, dragging, locked, header_px, &mut last_ignore);
                     }
                 }
 
@@ -208,7 +220,7 @@ pub fn destroy_overlay(app: &AppHandle) {
 /// 为主窗口同步队列分配单调递增的同步会话 ID，避免前端重载后 `syncSeq` 归零被旧状态拒绝
 #[tauri::command]
 pub fn begin_fishing_overlay_sync_session() -> u64 {
-    NEXT_SYNC_SESSION_ID.fetch_add(1, Ordering::Relaxed)
+    NEXT_SYNC_SESSION_ID.fetch_add(1, Relaxed)
 }
 
 /// 主窗口同步悬浮窗开关、显示状态、位置与外观参数（非阻塞写入期望态并唤醒单一协调线程）
@@ -270,7 +282,7 @@ pub async fn fishing_overlay_begin_drag(app: AppHandle) -> Result<(), String> {
     let window = app.get_webview_window(OVERLAY_WINDOW_LABEL);
     let anchor_state = resolve_overlay_anchor(window.as_ref());
     let started = begin_drag(anchor_state);
-    if started && !super::super::mouse_guard_armed() {
+    if started && !mouse_guard_armed() {
         if let Some(window) = window {
             let _ = window.set_ignore_cursor_events(false);
         }
@@ -305,7 +317,7 @@ pub async fn fishing_overlay_finish_drag(
 
     if let Some(result) = persist_result {
         let _ = app.emit("fishing-overlay-position-changed", &result);
-        win32_overlay::focus_game_window();
+        focus_game_window();
         return Ok(Some(result));
     }
 
@@ -318,5 +330,5 @@ pub fn fishing_overlay_focus_game() -> bool {
     if !may_focus_game() {
         return false;
     }
-    win32_overlay::focus_game_window()
+    focus_game_window()
 }

@@ -11,13 +11,21 @@
 pub(super) mod debug;
 pub(super) mod fishing;
 
-pub(crate) fn close(app: &tauri::AppHandle) {
-    fishing::window::destroy_overlay(app);
-    debug::destroy_overlay(app);
+pub(crate) fn close(app: &AppHandle) {
+    destroy_fishing_overlay(app);
+    destroy_debug_overlay(app);
 }
 
+use debug::destroy_overlay as destroy_debug_overlay;
+use fishing::window::destroy_overlay as destroy_fishing_overlay;
 use serde::Serialize;
-use tauri::{PhysicalSize, WebviewWindow};
+use tauri::{AppHandle, PhysicalSize, WebviewWindow};
+use win32_overlay::{
+    cursor_in_header, cursor_in_window, is_alt_pressed, probe_game_window, window_rect,
+    work_area_for_window,
+};
+use HitArea::{Header, Log};
+use OverlayAnchor::{GameActive, GameMinimized, GameNotReady, NoGameWindow};
 
 const OVERLAY_ANCHOR_MARGIN_LOGICAL: f64 = 12.0;
 const MIN_OVERLAY_FIT_SCALE: f64 = 0.35;
@@ -474,34 +482,33 @@ enum OverlayAnchor {
 impl OverlayAnchor {
     fn rect(self) -> ScreenRect {
         match self {
-            Self::GameActive(rect)
-            | Self::GameMinimized(rect)
-            | Self::GameNotReady(rect)
-            | Self::NoGameWindow(rect) => rect,
+            GameActive(rect) | GameMinimized(rect) | GameNotReady(rect) | NoGameWindow(rect) => {
+                rect
+            }
         }
     }
 }
 
 fn resolve_overlay_anchor(window: Option<&WebviewWindow>) -> OverlayAnchor {
-    if let Some(game) = win32_overlay::probe_game_window() {
+    if let Some(game) = probe_game_window() {
         if game.minimized {
-            return OverlayAnchor::GameMinimized(win32_overlay::work_area_for_window(window));
+            return GameMinimized(work_area_for_window(window));
         }
         if let Some(rect) = game.client_rect {
-            return OverlayAnchor::GameActive(rect);
+            return GameActive(rect);
         }
         // 游戏窗口存在但客户区尚未就绪（如启动过渡期 < 320x200），单独标记以便钓鱼窗隐藏而调试窗保留工作区回退
-        return OverlayAnchor::GameNotReady(win32_overlay::work_area_for_window(window));
+        return GameNotReady(work_area_for_window(window));
     }
-    OverlayAnchor::NoGameWindow(win32_overlay::work_area_for_window(window))
+    NoGameWindow(work_area_for_window(window))
 }
 
 fn anchor_to_debug_rect(anchor: OverlayAnchor) -> (ScreenRect, bool) {
     match anchor {
-        OverlayAnchor::GameActive(rect) => (rect, false),
-        OverlayAnchor::GameMinimized(work) => (work, true),
-        OverlayAnchor::GameNotReady(work) => (work, false),
-        OverlayAnchor::NoGameWindow(work) => (work, false),
+        GameActive(rect) => (rect, false),
+        GameMinimized(work) => (work, true),
+        GameNotReady(work) => (work, false),
+        NoGameWindow(work) => (work, false),
     }
 }
 
@@ -510,7 +517,7 @@ fn resolve_anchor_rect(window: Option<&WebviewWindow>) -> (ScreenRect, bool) {
 }
 
 fn window_origin_px(window: &WebviewWindow) -> Result<(i32, i32), String> {
-    if let Some(rect) = win32_overlay::window_rect(window) {
+    if let Some(rect) = window_rect(window) {
         return Ok((rect.left, rect.top));
     }
     let outer = window
@@ -559,7 +566,7 @@ mod win32_overlay {
     impl Default for MonitorInfo {
         fn default() -> Self {
             Self {
-                cb_size: std::mem::size_of::<Self>() as u32,
+                cb_size: size_of::<Self>() as u32,
                 _rc_monitor: Rect::default(),
                 rc_work: Rect::default(),
                 _dw_flags: 0,
@@ -630,7 +637,8 @@ mod win32_overlay {
         if trimmed == "星布谷地" {
             return true;
         }
-        let compact: String = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+        let words: Vec<_> = trimmed.split_whitespace().collect();
+        let compact = words.join(" ");
         compact.eq_ignore_ascii_case("Petit Planet")
     }
 
@@ -934,7 +942,8 @@ mod win32_overlay {
 fn mouse_guard_armed() -> bool {
     #[cfg(windows)]
     {
-        maapetit_platform::mouse_guard_is_armed()
+        use maapetit_platform::mouse_guard_is_armed;
+        mouse_guard_is_armed()
     }
     #[cfg(not(windows))]
     {
@@ -961,13 +970,10 @@ impl HitArea {
         let interactive = !mouse_guard_armed()
             && (dragging
                 || match self {
-                    Self::Header => {
-                        (!locked || win32_overlay::is_alt_pressed())
-                            && win32_overlay::cursor_in_header(window, header)
-                    }
-                    Self::Log => {
-                        (win32_overlay::is_alt_pressed() && win32_overlay::cursor_in_window(window))
-                            || (!locked && win32_overlay::cursor_in_header(window, header))
+                    Header => (!locked || is_alt_pressed()) && cursor_in_header(window, header),
+                    Log => {
+                        (is_alt_pressed() && cursor_in_window(window))
+                            || (!locked && cursor_in_header(window, header))
                     }
                 });
         let ignore = !interactive;
@@ -1243,19 +1249,19 @@ mod tests {
         };
 
         assert_eq!(
-            anchor_to_debug_rect(OverlayAnchor::GameActive(game_rect)),
+            anchor_to_debug_rect(GameActive(game_rect)),
             (game_rect, false)
         );
         assert_eq!(
-            anchor_to_debug_rect(OverlayAnchor::GameMinimized(work_rect)),
+            anchor_to_debug_rect(GameMinimized(work_rect)),
             (work_rect, true)
         );
         assert_eq!(
-            anchor_to_debug_rect(OverlayAnchor::GameNotReady(work_rect)),
+            anchor_to_debug_rect(GameNotReady(work_rect)),
             (work_rect, false)
         );
         assert_eq!(
-            anchor_to_debug_rect(OverlayAnchor::NoGameWindow(work_rect)),
+            anchor_to_debug_rect(NoGameWindow(work_rect)),
             (work_rect, false)
         );
     }
