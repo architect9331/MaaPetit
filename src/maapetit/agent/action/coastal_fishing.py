@@ -3442,9 +3442,16 @@ class CoastalFishingAction(CustomAction):
         cancel_reasons: Counter[str] = Counter()
         escaped = 0
         misses = 0
+        hooked_lost = 0
+        empty_casts = 0
+        frames_seen = 0
+        last_catch_at: float | None = None
+        post_catch_wait_total = 0.0
+        post_catch_wait_count = 0
         stop_reason = ""
         budget: TimeBudget | None = None
         pier_recovery_failed = False
+        coast_search_failed = False
         no_catch_stopped = False
         recovery_used_since_catch = False
         auto_recoveries = 0
@@ -3456,7 +3463,11 @@ class CoastalFishingAction(CustomAction):
             else FishingSessionTracker(
                 "coastal",
                 record_harvest=record_harvest,
-                meta={"target_quality": target_quality, "cast_strategy": cast_strategy.key},
+                meta={
+                    "target_quality": target_quality,
+                    "cast_strategy": cast_strategy.key,
+                    "maa_task_id": getattr(getattr(argv, "task_detail", None), "task_id", None),
+                },
                 clock=active_clock(),
             )
         )
@@ -3515,6 +3526,7 @@ class CoastalFishingAction(CustomAction):
         contour_bump_boost_until = 0.0
         retract_attempts = 0
         rejected_verify_count = 0
+        verify_reject_total = 0
 
         def _sync_sprint(
             cur_frame: Frame,
@@ -3672,6 +3684,12 @@ class CoastalFishingAction(CustomAction):
                 else:
                     runtime.log(f"已满足停止条件（{reason}），海岸巡逻自动钓鱼安全收尾。")
             return reason
+
+        def _abort_coast_search(reason: str) -> None:
+            nonlocal coast_search_failed, stop_reason
+            coast_search_failed = True
+            stop_reason = reason
+            runtime.log(reason)
 
         def _timed_stop_pending() -> bool:
             return stop_ctrl.timed_stop() is not None
@@ -3856,8 +3874,8 @@ class CoastalFishingAction(CustomAction):
             runtime.log(f"{stop_reason}，停止海岸巡逻钓鱼。")
             return None
 
-        def _budget_note() -> str:
-            """开发者模式时长占比统计：各阶段耗时与占比（截图/识别为跨阶段，与其它项重叠）。"""
+        def _diagnostics_note() -> str:
+            """本局耗时与性能统计：只写 detail 日志，不推前端。"""
             if budget is None:
                 return ""
             total = budget.total()
@@ -3873,15 +3891,52 @@ class CoastalFishingAction(CustomAction):
                 ("cast", "抛竿"),
                 ("bite_wait", "等待咬钩"),
                 ("reel", "拉扯鱼"),
+                ("settle", "收竿结算"),
                 ("eat", "进食"),
                 ("capture", "截图"),
                 ("recognition", "图像识别"),
             ):
                 parts.append(f"{label} {budget.get(name):.0f}s（{budget.ratio(name) * 100:.1f}%）")
-            return (
-                f"；时长占比（开发者模式，总 {total / 60.0:.1f} 分钟）：{' · '.join(parts)}"
-                f"（截图/图像识别为跨阶段耗时，与各阶段重叠）"
+            capture = budget.stats("capture")
+            recognition = budget.stats("recognition")
+            try:
+                from maapetit.agent.ort_ctypes import current_ort_provider
+
+                provider = current_ort_provider()
+            except Exception:
+                provider = "unknown"
+            post_catch_avg = (
+                post_catch_wait_total / post_catch_wait_count
+                if post_catch_wait_count > 0
+                else 0.0
             )
+            return (
+                f"；本局统计（总 {total / 60.0:.1f} 分钟）：{' · '.join(parts)}"
+                f"；抛竿漏斗 casts={casts} catches={catches} pre_bite_escape={escaped}"
+                f" hooked_lost={hooked_lost} empty_casts={empty_casts} misses={misses}"
+                f" aim_cancels={aim_cancels} aim_timeout={cancel_reasons.get('timeout', 0)}"
+                f" verify_rejects={verify_reject_total}"
+                f"；性能 capture={capture['p50_ms']:.0f}/{capture['p95_ms']:.0f}ms"
+                f" recognition={recognition['p50_ms']:.0f}/{recognition['p95_ms']:.0f}ms"
+                f" capture_fps={budget.count('capture') / total:.2f}"
+                f" recognition_fps={budget.count('recognition') / total:.2f}"
+                f" loop_fps={frames_seen / total:.2f} ort={provider}"
+                f"；收竿到下一竿 avg={post_catch_avg:.1f}s n={post_catch_wait_count}"
+            )
+
+        def _save_cast_progress(tracker: FishingSessionTracker) -> None:
+            tracker.try_detect_account(runtime, frame=last_patrol_frame)
+            tracker.sync(
+                casts=casts,
+                catches=catches,
+                gold_catches=gold_catches,
+                eats=eats,
+                escaped=escaped,
+                timeouts=misses,
+                fish=harvest_counts,
+                meta={"target_quality": target_quality, "turnarounds": turnarounds},
+            )
+            tracker.flush(force=True)
 
         def _summary(ending: str, tracker: FishingSessionTracker) -> str:
             reason_tag = "" if ending == "已停止" else format_stop_reason_tag(stop_reason)
@@ -3908,14 +3963,12 @@ class CoastalFishingAction(CustomAction):
             harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
             return (
                 f"海岸巡逻自动钓鱼{ending}{reason_tag}：共抛竿 {casts} 次，完成收竿 {catches} 次"
-                f"{gold_note_end}{turn_note_end}{eat_note_end}{fp_note_end}{sprint_note_end}{harvest_note}{_budget_note()}。"
+                f"{gold_note_end}{turn_note_end}{eat_note_end}{fp_note_end}{sprint_note_end}{harvest_note}。"
             )
 
         try:
-            # 开发者模式才开启计时账本（普通模式下 timed() 与 stop_budget() 均为空操作）；
-            # 置于 try 内确保启动阶段任何异常或提前返回都经 finally 清理。
-            if os.environ.get("PI_MAAPETIT_DEV_MODE", "0").strip() == "1":
-                budget = start_budget()
+            # 本局统计始终开启：终点只写日志，不落前端；TimeBudget 用固定样本计算 p50/p95。
+            budget = start_budget()
             init_frame = _prepare_patrol_start(after_pier=False)
             if init_frame is None:
                 return False
@@ -3953,6 +4006,7 @@ class CoastalFishingAction(CustomAction):
             post_eat_hunger_grace_until = -1e9
 
             while not runtime.stopped:
+                frames_seen += 1
                 # Handle timeouts only at the loop boundary, after any cast or turn has unwound.
                 timed_stop = stop_ctrl.timed_stop()
                 if (
@@ -4510,6 +4564,7 @@ class CoastalFishingAction(CustomAction):
                                     runtime.log(verify_note, detail=True)
                                 if verified_fish is None:
                                     rejected_verify_count += 1
+                                    verify_reject_total += 1
                                     fish_stop_latch_until = 0.0
                                     runtime.log("换视角二次确认未见符合条件的鱼影（疑似水面反光或目标游走），继续沿海岸巡逻。", detail=True)
                                     skip_fish_until = task_time.monotonic() + 0.55
@@ -4579,6 +4634,12 @@ class CoastalFishingAction(CustomAction):
                                     if _timed_stop_pending():
                                         loop_outcome = CastDurationReached()
                                         break
+                                    if last_catch_at is not None:
+                                        post_catch_wait_total += max(
+                                            0.0, task_time.monotonic() - last_catch_at
+                                        )
+                                        post_catch_wait_count += 1
+                                        last_catch_at = None
                                     with timed("cast"):
                                         aim_res = aim_and_cast_reticle(
                                             runtime,
@@ -4702,6 +4763,11 @@ class CoastalFishingAction(CustomAction):
                                             escaped += 1
                                         else:
                                             misses += 1
+                                            if isinstance(loop_outcome, CastMiss) and loop_outcome.after_bite:
+                                                hooked_lost += 1
+                                            else:
+                                                empty_casts += 1
+                                        _save_cast_progress(stats_tracker)
                                         submit_aim_samples(
                                             sampler,
                                             aim_res,
@@ -4797,13 +4863,13 @@ class CoastalFishingAction(CustomAction):
                                         extra_meta=aim_extra_meta,
                                     )
                                     catches += 1
+                                    last_catch_at = task_time.monotonic()
                                     if record_harvest and loop_outcome.name:
                                         harvest_counts[loop_outcome.name] += 1
                                     stop_ctrl.note_catch()
                                     recovery_used_since_catch = False
                                     if best_fish.is_gold:
                                         gold_catches += 1
-                                    stats_tracker.try_detect_account(runtime, frame=last_patrol_frame)
                                     stats_tracker.note_catch_rarity(loop_outcome.name, loop_outcome.rarity)
                                     if loop_outcome.is_radiant:
                                         stats_tracker.note_catch_radiant(loop_outcome.name)
@@ -4815,20 +4881,6 @@ class CoastalFishingAction(CustomAction):
                                         is_radiant=loop_outcome.is_radiant,
                                         cast_no=casts,
                                     )
-                                    stats_tracker.sync(
-                                        casts=casts,
-                                        catches=catches,
-                                        gold_catches=gold_catches,
-                                        eats=eats,
-                                        escaped=escaped,
-                                        timeouts=misses,
-                                        fish=harvest_counts,
-                                        meta={"target_quality": target_quality, "turnarounds": turnarounds},
-                                    )
-                                    stats_tracker.flush(force=True)
-                                    if loop_outcome.stopped or runtime.stopped:
-                                        stop_reason = "手动停止"
-                                        return False
                                 elif isinstance(loop_outcome, CastEscaped):
                                     submit_aim_samples(
                                         sampler,
@@ -4851,8 +4903,16 @@ class CoastalFishingAction(CustomAction):
                                         extra_meta=aim_extra_meta,
                                     )
                                     misses += 1
+                                    if isinstance(loop_outcome, CastMiss) and loop_outcome.after_bite:
+                                        hooked_lost += 1
+                                    else:
+                                        empty_casts += 1
                                     skip_fish_until = task_time.monotonic() + 1.8
 
+                                _save_cast_progress(stats_tracker)
+                                if isinstance(loop_outcome, CastCaught) and (loop_outcome.stopped or runtime.stopped):
+                                    stop_reason = "手动停止"
+                                    return False
                                 if _timed_stop_pending() or stop_ctrl.catch_reason(catches) is not None:
                                     continue
                                 # Restore coastline yaw & top-down pitch after catch animation before resuming patrol.
@@ -5033,7 +5093,7 @@ class CoastalFishingAction(CustomAction):
                                 meta={"sub_event": "lost_coast_abort", "frame_kind": "patrol", "ocean_side": ocean_side},
                                 priority=True,
                             )
-                            runtime.log("掉头后视野内仍未重新发现海面，海岸巡逻安全停止，避免在障碍物处卡住。")
+                            _abort_coast_search("掉头后视野内仍未重新发现海面，海岸巡逻安全停止，避免在障碍物处卡住。")
                         return False
                     return True
 
@@ -5584,7 +5644,7 @@ class CoastalFishingAction(CustomAction):
                             meta={"sub_event": "lost_coast_abort", "frame_kind": "patrol", "ocean_side": ocean_side},
                             priority=True,
                         )
-                        runtime.log("已偏离海岸较远且周围未重新发现海面，海岸巡逻安全停止，避免在障碍物处卡住。")
+                        _abort_coast_search("已偏离海岸较远且周围未重新发现海面，海岸巡逻安全停止，避免在障碍物处卡住。")
                         break
                     # Gently yaw in place toward the expected ocean side to re-acquire shoreline.
                     debug_hud.update_fishing(
@@ -6301,6 +6361,9 @@ class CoastalFishingAction(CustomAction):
 
                 runtime.sleep(0.08)
         finally:
+            # 诊断明细只写 detail 日志文件，不进入前端日志面板；异常中断也落盘。
+            if budget is not None and budget.total() >= 1.0 and not patrol_only:
+                runtime.log(_diagnostics_note(), detail=True)
             # 无论正常结束还是提前返回，都归还账本，避免残留到同一 agent 线程的下一局。
             if budget is not None:
                 stop_budget()
@@ -6308,13 +6371,10 @@ class CoastalFishingAction(CustomAction):
             if not runtime.stopped and last_patrol_frame is not None:
                 _brake_live_sprint()
             sprint_sync.last_toggled_frame = None
+            interrupted = bool(network_error_reason) or overlay_blocked or no_catch_stopped or pier_recovery_failed or coast_search_failed
             if stats_tracker is not None:
                 stats_tracker.finish(
-                    status=(
-                        "stopped"
-                        if runtime.stopped
-                        else ("interrupted" if network_error_reason or overlay_blocked or no_catch_stopped or pier_recovery_failed else "completed")
-                    ),
+                    status="stopped" if runtime.stopped else "interrupted" if interrupted else "completed",
                     stop_reason=network_error_reason or stop_reason or ("手动停止" if runtime.stopped else ""),
                     casts=casts,
                     catches=catches,
@@ -6378,7 +6438,7 @@ class CoastalFishingAction(CustomAction):
             if runtime.stopped and stats_tracker is not None and casts > 0:
                 runtime.log(_summary("已停止", stats_tracker), after_stop=True)
 
-        if network_error_reason or overlay_blocked or no_catch_stopped or pier_recovery_failed:
+        if interrupted:
             return False
 
         if pier_shuttle_test:
