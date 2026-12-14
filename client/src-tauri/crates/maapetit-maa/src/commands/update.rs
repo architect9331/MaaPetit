@@ -112,6 +112,7 @@ impl<'a> Reservation<'a> {
                 instance: self.instance.into(),
                 id: run.id.clone(),
             });
+            runtime.task_run_state = Default::default();
             runtime.stop = Default::default();
             runtime.active_run = Some(run);
         }
@@ -133,12 +134,21 @@ impl<'a> Reservation<'a> {
     pub async fn submit(
         self,
         events: std::sync::Arc<crate::EventBus>,
-        request: crate::TaskStart,
+        mut request: crate::TaskStart,
     ) -> Result<crate::TaskGroup, String> {
         if request.instance_id != self.instance {
             return Err("实例与预约不一致".into());
         }
         self.check()?;
+        let activity = self.activity.as_ref().ok_or("任务尚未开始准备")?;
+        request.pi_envs.get_or_insert_with(Default::default).insert(
+            "PI_MAAPETIT_RUN_PLAN".into(),
+            serde_json::json!({
+                "schema_version":1, "id":activity.id, "instance":self.instance,
+                "entries":request.tasks.iter().map(|task|task.entry.as_str()).collect::<Vec<_>>()
+            })
+            .to_string(),
+        );
         let mut group = match super::maa_agent::start_tasks(events, self.state, request).await {
             Ok(group) => group,
             Err(error) => {

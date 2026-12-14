@@ -1311,7 +1311,8 @@ pub fn release_controller(
     instance_id: &str,
 ) -> Result<ReleaseControllerOutcome, String> {
     let is_busy = |instance: &super::types::InstanceRuntime| -> Result<bool, String> {
-        Ok(instance.tasker.as_ref().is_some_and(|t| t.running())
+        Ok(instance.active_run.is_some()
+            || instance.tasker.as_ref().is_some_and(|t| t.running())
             || super::window_hold::is_window_held(state, instance_id)?)
     };
 

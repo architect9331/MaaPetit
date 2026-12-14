@@ -77,14 +77,6 @@ fn environment(project: &AppConfigState, request: &mut TaskStart) {
             .into(),
     );
     env.insert("PI_MAAPETIT_APP_VERSION".into(), version.into());
-    env.insert(
-        "PI_MAAPETIT_RUN_PLAN".into(),
-        serde_json::json!({
-            "schema_version":1,"id":uuid::Uuid::new_v4().to_string(),"instance":request.instance_id,
-            "entries":request.tasks.iter().map(|task|task.entry.as_str()).collect::<Vec<_>>()
-        })
-        .to_string(),
-    );
 }
 
 /// Launch parameters resolved against the immutable project.

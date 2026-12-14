@@ -261,9 +261,12 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     });
 
     expect(useAppStore.getState().instances[0].isRunning).toBe(true);
+    expect(useAppStore.getState().instances[0].activeRunId).toBe('run-1');
     expect(useAppStore.getState().scheduleExecutions['tab-1']).toEqual({
       policyName: 'daily', startTime: 42,
     });
+    useAppStore.getState().importConfig(makeConfig(), { preserveLocalState: true });
+    expect(useAppStore.getState().instances[0].activeRunId).toBe('run-1');
     expect(hasPendingConfigSave()).toBe(false);
 
     await vi.advanceTimersByTimeAsync(1000);

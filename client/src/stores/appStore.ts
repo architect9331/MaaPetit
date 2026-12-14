@@ -1342,12 +1342,11 @@ export const useAppStore = create<AppState>()(
       // 折叠与运行期瞬态本地优先：其他客户端修改配置触发 importConfig 时沿用内存中的值，
       // 只有冷启动（内存为空）才回落到配置里持久化的值，避免别的端把当前正在看的面板收起来。
       // 运行状态则纯属本地，不随配置同步。
-      const prevRunningByInstance = new Map<string, boolean>();
+      const prevRunningByInstance = new Map(currentState.instances.map(item => [item.id, item]));
       const prevExpandedByTask = new Map<string, boolean>();
       const prevCollapsedByTask = new Map<string, Record<string, boolean> | undefined>();
       const prevRunOnceByTask = new Map<string, boolean>();
       for (const inst of currentState.instances) {
-        prevRunningByInstance.set(inst.id, inst.isRunning);
         for (const t of inst.selectedTasks) {
           prevExpandedByTask.set(t.id, t.expanded);
           prevCollapsedByTask.set(t.id, t.collapsedOptions);
@@ -1503,7 +1502,8 @@ export const useAppStore = create<AppState>()(
           resourceName: inst.resourceName,
           savedDevice: inst.savedDevice,
           selectedTasks: savedTasks,
-          isRunning: prevRunningByInstance.get(inst.id) ?? false,
+          isRunning: prevRunningByInstance.get(inst.id)?.isRunning ?? false,
+          activeRunId: prevRunningByInstance.get(inst.id)?.activeRunId,
           schedulePolicies: normalizeSchedulePolicies(inst),
           preActions: migratePreActions(inst),
         };
