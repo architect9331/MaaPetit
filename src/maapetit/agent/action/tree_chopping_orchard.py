@@ -24,7 +24,7 @@ from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.map_return import locate_player_on_map_4way
 from maapetit.agent.navigation.map_player_locator import locate_map_player, plan_pan_direction
 from maapetit.agent.orchard import (
-    OrchardError, Point, Pulse, Receipts, Tree, locate, map_open, plan,
+    OrchardError, Point, Pulse, Receipts, Tree, bottom_nameplate_hint, locate, map_open, plan,
     player, project, read_receipt, register, visible_score,
 )
 from maapetit.agent.orchard_harvest import Attempt, HarvestLog
@@ -293,7 +293,9 @@ class Controller:
             return None
         result = locate_map_player(frame)
         direction, _, _ = plan_pan_direction(result)
-        if direction != "south":
+        # 上沿建筑或角色图标可能误报成离屏箭头。只用下沿字带引导短拖，
+        # 拖动后仍须在正常区域找到唯一名牌，并对齐地图，才可发送移动输入。
+        if direction != "south" and not bottom_nameplate_hint(frame, hint):
             return None
         dx = max(-88, min(88, round((hint.x - 640) / 5)))
         scale = self.rt.capture_vertical_scale

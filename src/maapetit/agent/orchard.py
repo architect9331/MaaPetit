@@ -46,6 +46,15 @@ class Tree:
         return Point(self.center.x - self.side * self.spacing * .30, self.foot().y)
 
 
+def bottom_nameplate_hint(frame: Frame, expected: Point) -> bool:
+    """头像栏附近的白色字带只用于决定是否试拖，不能用作角色坐标。"""
+    mask = (frame[552:620].min(axis=2) > 166).astype(np.uint8)
+    grouped = cv2.dilate(mask, np.ones((4, 8), np.uint8))
+    boxes = cv2.connectedComponentsWithStats(grouped, connectivity=8)[2][1:]
+    return any(45 <= w <= 120 and 9 <= h <= 30 and abs(x + w / 2 - expected.x) < 85
+               for x, _, w, h, _ in boxes)
+
+
 def player(frame: Frame, *, near: Point | None = None, scale: float = 1.) -> Point:
     mask = (frame.min(axis=2) > 166).astype(np.uint8)
     mask[:72] = mask[560:] = 0

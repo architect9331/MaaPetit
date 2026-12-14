@@ -851,3 +851,26 @@ def test_blocked_return_does_not_interact_after_focus_loss_or_without_a_pickup_p
         c.check_other_side(tree, tree.stand(), route, MagicMock())
     c.collect.assert_not_called()
     assert c.hud.call_count == 1
+
+
+def test_bottom_nameplate_can_trigger_short_pan_despite_unrelated_arrow_at_top():
+    from unittest.mock import MagicMock, patch
+    import maapetit.agent.action.tree_chopping_orchard as action
+    from tests.test_orchard import fake_controller, scene
+    c = fake_controller()
+    c.opts = action.Options.parse(dict(route_style="orchard_select", orchard_code="v|1100,615|",
+                                       orchard_pace="sweep"))
+    c.rt.capture_vertical_scale = 1.
+    hidden = scene()
+    hidden[20:60, 1190:1230] = 255
+    hidden[615:640, 65:135] = (34, 184, 225)
+    visible = hidden.copy()
+    hidden[118:130, 615:666] = 0
+    c.rt.capture.return_value = hidden
+    c.rt.swipe.return_value = True
+    c._wait_map = MagicMock(return_value=visible)
+    with patch.object(action, "plan_pan_direction", return_value=("north", 200, "pull_off_screen")):
+        assert c._short_pan(hidden) is None and not c.rt.swipe.called
+        hidden[590:606, 1060:1130] = 245
+        assert c._short_pan(hidden) is visible
+    assert c.rt.swipe.call_count == 1 and c.rt.swipe.call_args.args[1] > c.rt.swipe.call_args.args[3]
