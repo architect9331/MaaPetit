@@ -4,6 +4,7 @@ mod process;
 
 pub use process::check_process_running;
 
+#[cfg(windows)]
 pub use mouse_guard::{
     ensure_server_channel as ensure_mouse_guard_channel, is_armed as mouse_guard_is_armed,
     maybe_run_cli as run_mouse_guard_cli, shutdown_server as shutdown_mouse_guard,

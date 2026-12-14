@@ -1143,3 +1143,11 @@ mod tests {
         );
     }
 }
+
+/// Only the Windows host can take exclusive ownership of mouse input.
+pub(super) fn mouse_guard_armed() -> bool {
+    #[cfg(windows)]
+    { maapetit_platform::mouse_guard_is_armed() }
+    #[cfg(not(windows))]
+    { false }
+}

@@ -1123,6 +1123,7 @@ pub fn cleanup_core_before_exit(maa_state: Option<&MaaState>) {
     if let Some(state) = maa_state {
         state.cleanup_all_agent_children();
     }
+    #[cfg(windows)]
     maapetit_platform::shutdown_mouse_guard();
     maapetit_telemetry::on_app_exit();
 }

@@ -483,6 +483,20 @@ mod imp {
             shm.state.store(STATE_ARMED, Ordering::Release);
         }
 
+        /// Revoke an expired lease before deciding how long the message loop may sleep.
+        unsafe fn poll(&mut self, shm: &SharedState) -> u32 {
+            if self.hook.is_null() {
+                return INFINITE;
+            }
+            let now = GetTickCount64();
+            let deadline = self.lease_deadline.min(self.hard_deadline);
+            if now >= deadline || !HOOK_ARMED.load(Ordering::Acquire) || !self.owner_alive() {
+                self.disarm(shm);
+                return INFINITE;
+            }
+            (deadline - now).min(50) as u32
+        }
+
         unsafe fn renew(&mut self, shm: &SharedState) {
             if self.hook.is_null() || !HOOK_ARMED.load(Ordering::Acquire) {
                 self.disarm(shm);
@@ -576,26 +590,7 @@ mod imp {
                 SetEvent(ack_event);
             }
 
-            if !guards.hook.is_null() {
-                let now = GetTickCount64();
-                if now >= guards.lease_deadline
-                    || now >= guards.hard_deadline
-                    || !HOOK_ARMED.load(Ordering::Acquire)
-                    || !guards.owner_alive()
-                {
-                    guards.disarm(shm);
-                }
-            }
-
-            let wait_ms = if !guards.hook.is_null() {
-                let now = GetTickCount64();
-                let next_deadline = guards.lease_deadline.min(guards.hard_deadline);
-                let rem = next_deadline.saturating_sub(now);
-                (rem as u32).clamp(1, 50)
-            } else {
-                INFINITE
-            };
-
+            let wait_ms = guards.poll(shm);
             let res = MsgWaitForMultipleObjectsEx(
                 handle_count,
                 handles.as_ptr(),
@@ -848,21 +843,5 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
-mod imp {
-    pub fn ensure_server_channel() -> Option<String> {
-        None
-    }
-
-    pub fn is_armed() -> bool {
-        false
-    }
-
-    pub fn shutdown_server() {}
-
-    pub fn maybe_run_cli() -> Option<i32> {
-        None
-    }
-}
-
+#[cfg(windows)]
 pub use imp::{ensure_server_channel, is_armed, maybe_run_cli, shutdown_server};

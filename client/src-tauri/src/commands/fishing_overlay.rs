@@ -1179,7 +1179,7 @@ fn ensure_coordinator_running(app: &AppHandle) {
 
                 if can_poll_cursor {
                     if let Some(window) = live_window.as_ref() {
-                        let mouse_guard_armed = maapetit_platform::mouse_guard_is_armed();
+                        let mouse_guard_armed = super::overlay_common::mouse_guard_armed();
 
                         let want_interactive = if mouse_guard_armed {
                             false
@@ -1372,7 +1372,7 @@ pub async fn fishing_overlay_begin_drag(app: AppHandle) -> Result<(), String> {
             false
         }
     };
-    if started && !maapetit_platform::mouse_guard_is_armed() {
+    if started && !super::overlay_common::mouse_guard_armed() {
         if let Some(window) = window {
             let _ = window.set_ignore_cursor_events(false);
         }

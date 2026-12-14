@@ -578,7 +578,7 @@ fn ensure_tracker_running(app: &AppHandle) {
                 // - 按住 Alt 且光标位于调试窗任意区域时允许交互（方便滚动日志或临时解锁）；
                 // - 未锁定时仅抬头栏允许点击与拖动（直接使用已下发的物理抬头高度），日志主体始终穿透。
                 if !hidden_by_min {
-                    let mouse_guard_armed = maapetit_platform::mouse_guard_is_armed();
+                    let mouse_guard_armed = super::overlay_common::mouse_guard_armed();
 
                     let want_interactive = !mouse_guard_armed
                         && (dragging
