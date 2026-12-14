@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { Plus } from 'lucide-react';
 import { ClawbotLab } from './ClawbotLab';
-import { WeixinLive } from './WeixinLive';
+import { WeixinLive, weixinName } from './WeixinLive';
 
 // Keep build selection and binding UI out of the persisted channel list.
 export function useWeixinPanel(preview: { title: string; content: string }) {
@@ -19,7 +19,7 @@ export function useWeixinPanel(preview: { title: string; content: string }) {
       <button type="button" className="mp-btn mp-btn-sm" aria-expanded={open}
         onClick={() => setOpen(value => !value)}>
         <Plus className="w-3.5 h-3.5" />
-        <span>{live ? '添加微信 ClawBot' : '微信 ClawBot · 离线验证'}</span>
+        <span>{live ? '添加' + weixinName : '微信 ClawBot · 离线验证'}</span>
       </button>
     ),
     panel: (existing || open) && (live

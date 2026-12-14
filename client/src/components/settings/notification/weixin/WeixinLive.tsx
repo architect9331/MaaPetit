@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, ChevronDown, ChevronUp, LoaderCircle, QrCode, Send } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { ChannelAutomatic } from '../ChannelAutomatic';
 import { invoke } from '@tauri-apps/api/core';
 import { confirmWeixin, currentWeixin, handleWeixinResult, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, useWeixinSession } from '@/utils/weixinSession';
 import type { ChannelDeliveryResult } from '@/stores/types';
+
+export const weixinName = '微信 ClawBot（实验性功能）';
 
 const stages = {
   idle: '未绑定', starting: '正在获取二维码', wait: '请使用本人微信扫码',
@@ -40,6 +43,7 @@ export function VerificationCode({ code }: { code: string }) {
 }
 
 export function WeixinLive({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
   const [editing, setEditing] = useState(false);
   const { id, error, busy, automatic, recipient } = useWeixinSession();
   const [action, setAction] = useState<'view' | 'remove' | 'rebind'>('view');
@@ -75,7 +79,7 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
           <span className={'h-2 w-2 shrink-0 rounded-full ' + (id ? 'bg-success' : 'bg-warning')} />
           <div className="flex min-w-0 flex-col gap-0.5">
             <div className="flex items-center gap-2">
-              <span className="truncate text-sm font-semibold text-text-primary">微信 ClawBot</span>
+              <span className="text-sm font-semibold text-text-primary">{weixinName}</span>
               <span className={'mp-pill ' + (id ? 'mp-pill-ok' : 'mp-pill-warn')}>
                 {error ? '恢复异常' : id ? '已绑定' : '未绑定'}
               </span>
@@ -87,15 +91,15 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {id && <>
-            <ChannelAutomatic channel="微信 ClawBot" value={automatic} disabled={disabled} onChange={saveWeixinAutomatic} />
+            <ChannelAutomatic channel={weixinName} value={automatic} disabled={disabled} onChange={saveWeixinAutomatic} />
             <button type="button" className={button} disabled={disabled} onClick={test}>
               {testing ? <LoaderCircle className="animate-spin" size={14} /> : <Send size={14} />}
               <span>{testing ? '发送中…' : '发送测试'}</span>
             </button>
           </>}
-          {expanded && error && !removing && (
-            <button type="button" className={button + ' mp-btn-ghost text-error'} disabled={disabled}
-              onClick={() => setAction('remove')}>解除本地绑定</button>
+          {expanded && (id || error) && action === 'view' && (
+            <button type="button" className={button + ' mp-btn-ghost text-error hover:text-error'} disabled={disabled}
+              onClick={() => setAction('remove')}>{t('common.delete', '删除')}</button>
           )}
           {id ? (
             <button type="button" className={button + ' mp-btn-ghost'} disabled={busy} aria-expanded={expanded}
@@ -118,13 +122,15 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
             <span className="text-xs text-text-secondary">连接对象</span>
             <span>本人微信 · <code>{recipient}</code></span>
           </div>
-          {action === 'view' && <div className="flex flex-wrap items-center gap-2">
+          {action === 'view' && (
             <button type="button" className={button} disabled={disabled}
               onClick={() => { setFeedback(''); setAction('rebind'); }}><QrCode size={14} />重新绑定</button>
-            <button type="button" className={button + ' mp-btn-ghost text-error'} disabled={disabled}
-              onClick={() => setAction('remove')}>解除本地绑定</button>
-          </div>}
+          )}
         </div>}
+        {!removing && <aside className="space-y-1 rounded-lg bg-bg-elevated px-3 py-2 text-xs leading-5 text-text-secondary">
+          <p><strong>使用提醒</strong>　仅支持向本人微信单聊发送通知。扫码可能影响已有连接，授权失效或网络异常时可能收不到通知，请以客户端记录为准。</p>
+          <p><strong>隐私说明</strong>　MaaPetit 不读取微信通讯录或其他聊天记录。仅在绑定验证时临时接收发给机器人的消息，核对双方标识和校验码，不保存消息正文。账号标识和会话凭据保存在本机系统凭据库。</p>
+        </aside>}
         {rebinding && <p className="text-xs text-text-secondary">确认后才会替换本机绑定。新绑定默认关闭，请按需重新启用。</p>}
         {removing && <div className="flex flex-wrap items-center gap-2">
           <p className="flex-1 text-xs text-text-secondary">删除本机凭据和渠道开关后需重新扫码。微信端授权需另行撤销。</p>
@@ -231,7 +237,6 @@ function BindingSteps({ saving, replaceId, onCancel }: { saving: boolean; replac
       {binding && <p role="status" className="text-center font-medium">{stages[stage]}</p>}
       {message && <p role="status" className="rounded-lg bg-bg-elevated px-3 py-2 text-xs leading-5 text-text-secondary">{message}</p>}
       {stage === 'idle' && <>
-        <p className="text-xs leading-5 text-text-secondary">扫码可能影响已有连接。验证期间会临时接收消息以核对校验码，不保存消息正文。</p>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={consent}
             onChange={e => setConsent(e.target.checked)} />同意临时接收消息并在验证后保存本机绑定</label>

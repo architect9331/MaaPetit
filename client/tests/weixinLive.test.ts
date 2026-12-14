@@ -19,6 +19,11 @@ it('does not start binding or expose a recipient on mount', () => {
   vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
   const markup = renderPanel();
   expect(markup).toContain('未绑定');
+  expect(markup).toContain('微信 ClawBot（实验性功能）');
+  expect(markup).toContain('仅支持向本人微信单聊');
+  expect(markup).toContain('不读取微信通讯录');
+  expect(markup).toContain('不保存消息正文');
+  expect(markup).not.toContain('>删除<');
   expect(markup).not.toMatch(/App ID|申请讨论|联系插件维护者|type="text"/);
   expect(markup.match(/<input/g)).toHaveLength(1);
   expect(markup).toContain('type="checkbox"');
@@ -61,7 +66,7 @@ it('keeps one channel switch before manual testing and collapses binding details
   expect(manual.match(/role="switch"/g)).toHaveLength(1);
   expect(manual).toContain('是否启用');
   expect(manual).toMatch(/aria-checked="false".*发送测试.*展开编辑/);
-  expect(manual).not.toMatch(/自动发送任务报告|通知条件|钓鱼统计|解除本地绑定/);
+  expect(manual).not.toMatch(/自动发送任务报告|通知条件|钓鱼统计|解除本地绑定|>删除<|隐私说明/);
   setWeixinSession('fixture', true);
   expect(renderPanel()).toContain('aria-checked="true"');
 });
@@ -95,7 +100,7 @@ it('persists only confirmed changes and pauses on a failed write or deletion', a
   expect(renderPanel()).not.toMatch(/private-detail|扫码绑定微信/);
   vi.mocked(invoke).mockRejectedValueOnce('private-detail');
   expect(await unlinkWeixin()).toBe(false);
-  expect(renderPanel()).toContain('解除本地绑定');
+  expect(renderPanel()).toContain('>删除<');
   expect(await unlinkWeixin()).toBe(true);
   expect(invoke).toHaveBeenLastCalledWith('wx_unlink');
   expect(currentWeixin()).toBeNull();
