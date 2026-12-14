@@ -53,11 +53,11 @@ const CREDENTIAL_BACKUP_KEYS = new Set([
   'githubPatConfigured',
 ]);
 
-function stripCredentialFields(value: unknown): boolean {
+function stripCredentialFields(value: unknown, parent = ''): boolean {
   if (Array.isArray(value)) {
     let changed = false;
     for (const item of value) {
-      if (stripCredentialFields(item)) changed = true;
+      if (stripCredentialFields(item, parent)) changed = true;
     }
     return changed;
   }
@@ -66,10 +66,34 @@ function stripCredentialFields(value: unknown): boolean {
   let changed = false;
   const record = value as Record<string, unknown>;
   for (const key of Object.keys(record)) {
-    if (CREDENTIAL_BACKUP_KEYS.has(key)) {
+    const field = record[key];
+    const emptyString = field === '';
+    const protectedValue = typeof field === 'string' && field.startsWith('enc:v2:');
+    const sensitive =
+      parent === 'encryptedValues' ||
+      ['appSecret', 'headers', 'body', 'args'].includes(key) ||
+      (key === 'url' && (parent !== 'proxy' || String(field).includes('@')));
+    if (key === 'externalNotification' && field && typeof field === 'object') {
+      const notification = field as Record<string, unknown>;
+      if (Array.isArray(notification.configs)) {
+        const kept = notification.configs.filter((channel) => channel?.type !== 'legacyWebhook');
+        if (kept.length !== notification.configs.length) {
+          notification.configs = kept;
+          if (!kept.length && notification.delivery && typeof notification.delivery === 'object') {
+            Object.assign(notification.delivery, { enable: false });
+          }
+          changed = true;
+        }
+      }
+    }
+    if (
+      key === 'runResultWebhook'
+      || CREDENTIAL_BACKUP_KEYS.has(key)
+      || (sensitive && !emptyString && !protectedValue)
+    ) {
       delete record[key];
       changed = true;
-    } else if (stripCredentialFields(record[key])) {
+    } else if (stripCredentialFields(record[key], key)) {
       changed = true;
     }
   }
