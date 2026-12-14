@@ -212,7 +212,7 @@
   "option.CoastalFishing_CastStrategy.case.flick_cast": "Flick Cast",
   "option.CoastalFishing_CastStrategy.case.center_recheck": "Center Recheck",
   "option.CoastalFishing_PierBypassMode.label": "Pier Bypass Mode",
-  "option.CoastalFishing_PierBypassMode.description": "Selects how coastal patrol navigates around wooden piers: defaults to 2D Contour Hug (merges the padded pier silhouette into the shoreline contour for smooth turning), or falls back to Classic 3-DOF Inland Bypass in edge cases.",
+  "option.CoastalFishing_PierBypassMode.description": "Selects how coastal patrol navigates wooden piers: 2D Contour Hug by default, 3-DOF fallback in edge cases; Coastline Extrapolation caches the last shoreline before the pier, turns early in a wide arc around it while holding W+Shift without stopping, then rejoins the extrapolated shoreline. Best combined with Full-Time Shift Sprint.",
   "option.CoastalFishing_PierBypassMode.case.contour_2d": "2D Contour Hug (Recommended)",
   "option.CoastalFishing_PierBypassMode.case.3dof": "Classic 3-DOF Inland Bypass (Fallback)",
   "option.CoastalFishing_SprintMode.label": "Patrol Sprint Mode",
@@ -459,5 +459,6 @@
   "option.ShopBuy_CustomLoops.label": "Custom Loop Count",
   "option.ShopBuy_CustomLoops.input.custom_loops.label": "Loop Count",
   "option.ShopBuy_CustomLoops.input.custom_loops.pattern_msg": "Please enter a positive integer between 1 and 999.",
-  "option.GameDisplayProfile.case.Ultrawide": "21:9 Ultrawide"
+  "option.GameDisplayProfile.case.Ultrawide": "21:9 Ultrawide",
+  "option.CoastalFishing_PierBypassMode.case.coast_arc": "Coastline Extrapolation (Early Wide Arc)"
 }

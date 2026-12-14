@@ -212,7 +212,7 @@
   "option.CoastalFishing_CastStrategy.case.flick_cast": "甩狙",
   "option.CoastalFishing_CastStrategy.case.center_recheck": "落点复核微调",
   "option.CoastalFishing_PierBypassMode.label": "绕码头方案",
-  "option.CoastalFishing_PierBypassMode.description": "选择巡逻遇到海边木码头时的绕行方式：默认使用 2D 绿线贴边绕行（将整体外扩后的木码头直接并入海岸等高线平滑转视角绕过），极端情况下也可切回经典 3-DOF 内陆绕行方案。",
+  "option.CoastalFishing_PierBypassMode.description": "选择巡逻遇到海边木码头时的绕行方式：默认 2D 绿线贴边，极端情况回退 3-DOF；「海岸线延长预测」会缓存码头前最后一段海岸线，提前转大弧线绕过凸起，全程 W+Shift 不停止，越过码头后按延长线回正。建议搭配「全程 Shift 加速」使用。",
   "option.CoastalFishing_PierBypassMode.case.contour_2d": "2D 绿线贴边绕行（推荐）",
   "option.CoastalFishing_PierBypassMode.case.3dof": "经典 3-DOF 内陆绕行（回退）",
   "option.CoastalFishing_SprintMode.label": "巡逻奔跑模式",
@@ -459,5 +459,6 @@
   "option.ShopBuy_CustomLoops.label": "自定义循环次数",
   "option.ShopBuy_CustomLoops.input.custom_loops.label": "循环次数",
   "option.ShopBuy_CustomLoops.input.custom_loops.pattern_msg": "请输入 1 到 999 之间的正整数。",
-  "option.GameDisplayProfile.case.Ultrawide": "21:9 超宽屏"
+  "option.GameDisplayProfile.case.Ultrawide": "21:9 超宽屏",
+  "option.CoastalFishing_PierBypassMode.case.coast_arc": "海岸线延长预测（提前大弧线）"
 }
