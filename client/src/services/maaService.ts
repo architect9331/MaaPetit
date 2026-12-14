@@ -481,15 +481,13 @@ export const maaService = {
    * 停止任务
    * @param instanceId 实例 ID
    */
-  async stopTask(instanceId: string): Promise<void> {
-    log.info('停止任务, 实例:', instanceId);
-    if (!isTauri()) {
-      await apiPost(`/maa/instances/${instanceId}/tasks/stop`);
-      log.info('停止任务请求已发送 (HTTP)');
-      return;
-    }
-    await invoke('maa_stop_task', { instanceId });
-    log.info('停止任务请求已发送');
+  async stopTask(instanceId: string, stopToken?: string): Promise<string | null> {
+    if (isTauri()) return invoke<string | null>('maa_stop_task', { instanceId, stopToken });
+    const query = stopToken ? '?stop_token=' + encodeURIComponent(stopToken) : '';
+    const result = await apiPost<{ ok: boolean; stopToken?: string }>(
+      '/maa/instances/' + instanceId + '/tasks/stop' + query,
+    );
+    return result.ok ? result.stopToken ?? null : null;
   },
 
   /**
@@ -574,6 +572,31 @@ export const maaService = {
   },
 
   /**
+   * 抓取一帧并返回原始画面宽高，用于自动识别游戏画面比例。
+   */
+  async captureFrameSize(instanceId: string): Promise<{ width: number; height: number } | null> {
+    try {
+      if (isTauri()) {
+        const [width, height] = await invoke<[number, number]>('maa_capture_frame_size', { instanceId });
+        return { width, height };
+      }
+      // 浏览器模式：后端截图循环已维护缓存，直接读取 PNG 头。
+      const resp = await fetch(`${getApiBase()}/maa/instances/${instanceId}/screenshot`);
+      if (!resp.ok) return null;
+      const buffer = await resp.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      if (bytes.length < 24) return null;
+      const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+      if (!signature.every((value, index) => bytes[index] === value)) return null;
+      const view = new DataView(buffer);
+      return { width: view.getUint32(16), height: view.getUint32(20) };
+    } catch (error) {
+      log.warn('读取游戏画面尺寸失败:', error);
+      return null;
+    }
+  },
+
+  /**
    * 启动任务（支持 Agent）
    * @param instanceId 实例 ID
    * @param tasks 任务列表
@@ -597,9 +620,8 @@ export const maaService = {
     const {
       devMode,
       projectInterface,
-      helpImproveRouteTelemetry,
+      helpImproveUsageTelemetry,
       helpImproveCoastalSamples,
-      helpImproveBlessingStats,
     } = useAppStore.getState();
     const hasDeveloperTask = tasks.some((task) => task.entry === ROUTE_TEST_ENTRY ||
       isDeveloperTask(projectInterface?.task.find((def) => def.entry === task.entry)));
@@ -616,17 +638,17 @@ export const maaService = {
       // 是否还在执行以 MaaTaskerRunning 的实时结果为准。
       if (Object.values(state.instances).some(item => item.isRunning))
         throw new Error('请先停止正在运行的任务组，再启动日常或辅助功能。');
-    const coastalSamplesEnabled =
-      !isTelemetryBlockedByBuild(projectInterface) && helpImproveCoastalSamples;
+    const telemetryAllowed = !isTelemetryBlockedByBuild(projectInterface);
+    const usageTelemetryEnabled = telemetryAllowed && helpImproveUsageTelemetry;
+    const coastalSamplesEnabled = telemetryAllowed && helpImproveCoastalSamples;
     piEnvs = {
       ...piEnvs,
       PI_MAAPETIT_DEV_MODE: devMode ? '1' : '0',
-      PI_MAAPETIT_ROUTE_TELEMETRY: helpImproveRouteTelemetry ? '1' : '0',
+      PI_MAAPETIT_USAGE_TELEMETRY: usageTelemetryEnabled ? '1' : '0',
       PI_MAAPETIT_COASTAL_SAMPLES: coastalSamplesEnabled ? '1' : '0',
       PI_MAAPETIT_COASTAL_UPLOAD_URL:
         projectInterface?.telemetry?.sentry?.coastal_sample_endpoint ?? '',
       PI_MAAPETIT_APP_VERSION: projectInterface?.version ?? '',
-      PI_MAAPETIT_BLESSING_STATS: helpImproveBlessingStats ? '1' : '0',
       PI_MAAPETIT_RUN_PLAN: JSON.stringify({
         schema_version: 1,
         id: randomUUID(),
@@ -634,6 +656,8 @@ export const maaService = {
         entries: tasks.map(task => task.entry),
       }),
     };
+    const powerOption = useAppStore.getState().globalOptionValues?.TaskKeepAwake;
+    const keepAwake = powerOption?.type === 'select' ? powerOption.caseName : 'System';
     log.info('启动任务, 实例:', instanceId, ', 任务数:', tasks.length, ', cwd:', cwd || '.');
     tasks.forEach((task, i) => {
       if (task.entry === 'MXU_LAUNCH' || task.entry === 'MXU_WEBHOOK') {
@@ -666,6 +690,7 @@ export const maaService = {
           tcp_compat_mode: tcpCompatMode || false,
           pi_envs: agentConfigs && agentConfigs.length > 0 && piEnvs ? piEnvs : null,
           controller_info: controllerInfo ?? null,
+          keep_awake: keepAwake,
         },
       );
       log.info('任务已提交 (HTTP), taskIds:', result.taskIds);
@@ -680,6 +705,7 @@ export const maaService = {
       tcpCompatMode: tcpCompatMode || false,
       piEnvs: hasAgent && piEnvs ? piEnvs : null,
       controllerInfo: controllerInfo ?? null,
+      keepAwake,
     });
     log.info('任务已提交, taskIds:', taskIds);
     return taskIds;
@@ -690,15 +716,13 @@ export const maaService = {
    * 停止 Agent 并断开连接
    * @param instanceId 实例 ID
    */
-  async stopAgent(instanceId: string): Promise<void> {
-    log.info('停止 Agent, 实例:', instanceId);
-    if (!isTauri()) {
-      await apiPost(`/maa/instances/${instanceId}/agent/stop`, {});
-      log.info('停止 Agent 成功 (HTTP)');
-      return;
-    }
-    await invoke('maa_stop_agent', { instanceId });
-    log.info('停止 Agent 成功');
+  async stopAgent(instanceId: string, stopToken: string): Promise<boolean> {
+    if (isTauri()) return invoke<boolean>('maa_stop_agent', { instanceId, stopToken });
+    const result = await apiPost<{ ok: boolean }>(
+      '/maa/instances/' + instanceId + '/agent/stop?stop_token=' + encodeURIComponent(stopToken),
+      {},
+    );
+    return result.ok;
   },
 
   /**

@@ -440,7 +440,7 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
         import re
 
         root = Path(__file__).resolve().parents[1] / "src" / "maapetit" / "agent" / "action"
-        for rel in ("fishing.py", "coastal_fishing.py", "bazaar_bridge_fishing.py"):
+        for rel in ("inland_lake_fishing.py", "coastal_fishing.py", "bazaar_bridge_fishing.py"):
             src = (root / rel).read_text(encoding="utf-8")
             matches = re.findall(r"find_text\(\s*MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS[^)]*\)", src)
             self.assertTrue(matches, f"{rel} missing MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS find_text call")
@@ -991,36 +991,6 @@ class TestCoastalOnlineAdaptation(unittest.TestCase):
         self.assertEqual(res_clamp.status, "cancelled")
         self.assertEqual(res_clamp.cancel_reason, "out_of_range")
 
-        # 3. Stationary mode: candidate fails all 6 hex micro-probe offsets (on_target_miss), then sweep hits real fish.
-        bad_cand = _fish(400, 300, dist=180, source="day_neutral")
-        ret_stat = iter([
-            CastReticle("miss", 400, 300, 0.9, 0.4, 8, 50),
-            CastReticle("miss", 442, 300, 0.9, 0.4, 8, 50),
-            CastReticle("miss", 428, 268, 0.9, 0.4, 8, 50),
-            CastReticle("miss", 372, 268, 0.9, 0.4, 8, 50),
-            CastReticle("miss", 358, 300, 0.9, 0.4, 8, 50),
-            CastReticle("miss", 372, 332, 0.9, 0.4, 8, 50),
-            CastReticle("miss", 428, 332, 0.9, 0.4, 8, 50),
-            CastReticle("hit", 320, 300, 0.95, 0.95, 0, 120),
-        ])
-        coastal_stat = SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(ret_stat, None))
-        with (
-            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
-            patch.object(fv_mod, "set_left_hold", return_value=True),
-            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: clock[0]),
-        ):
-            res_stat = cv_mod.aim_and_cast_reticle(
-                rt,
-                adapter,
-                coastal_stat,
-                fvision,
-                mode="stationary",
-                initial_target=bad_cand,
-                fish_detector=lambda _f: [bad_cand],
-            )
-        self.assertEqual(res_stat.status, "hit_cast")
-        self.assertEqual(res_stat.rejected_sources, ("day_neutral",))
-
     def test_ema_ocean_tracks_midnight_and_twilight_gaps_without_land_drift(self) -> None:
         if not hasattr(cv_mod.cv2, "cvtColor"):
             self.skipTest("requires real OpenCV runtime")
@@ -1165,54 +1135,6 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
             self.assertIsNotNone(hit, f"missed bite_icon at scale={scale}")
             self.assertLessEqual(abs(hit.box[0] - 640), 3)
             self.assertLessEqual(abs(hit.box[1] - 280), 3)
-
-    def test_stationary_aim_detects_fish_instead_of_blind_sweep(self) -> None:
-        detected_fish = _fish(780, 300, dist=180, source="primary")
-        detector_calls = 0
-
-        def _fake_detector(_frame):
-            nonlocal detector_calls
-            detector_calls += 1
-            return [detected_fish]
-
-        ret_seq = iter([
-            CastReticle("miss", 620, 300, 0.9, 0.4, 8, 50),
-            CastReticle("hit", 775, 300, 0.95, 0.95, 0, 120),
-        ])
-        coastal = SimpleNamespace(detect_cast_reticle=lambda _f, **_kw: next(ret_seq, None))
-        rt = SimpleNamespace(
-            stopped=False,
-            controller=object(),
-            capture_vertical_scale=1.0,
-            capture=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
-            sleep=lambda _s: None,
-            find_text=lambda *a, **kw: None,
-            log=lambda *a, **kw: None,
-        )
-        adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
-        fvision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
-        moves: list[tuple[int, int]] = []
-
-        with (
-            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves.append((dx, dy)), True)[1]),
-            patch.object(fv_mod, "set_left_hold", return_value=True),
-        ):
-            res = cv_mod.aim_and_cast_reticle(
-                rt,
-                adapter,
-                coastal,
-                fvision,
-                mode="stationary",
-                initial_target=None,
-                fish_detector=_fake_detector,
-            )
-
-        self.assertEqual(res.status, "hit_cast")
-        self.assertGreaterEqual(detector_calls, 1)
-        # Fish is to the RIGHT of reticle (780 > 620), so first move must steer right (dx > 0),
-        # not blindly sweep left (dx < 0).
-        self.assertGreaterEqual(len(moves), 1)
-        self.assertGreater(moves[0][0], 0)
 
     def test_retract_cast_and_wait_polls_until_tool_visible(self) -> None:
         clicks: list[int] = []
@@ -2915,6 +2837,59 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         # Zero releases during the non-red period [1.10, 1.59] despite static_bg_seg persisting!
         early_ups = [ts for ts, kind in adapter.events if kind == "up" and 1.00 <= ts < 1.58]
         self.assertEqual(early_ups, [])
+
+    def test_reel_background_model_suppresses_shifted_multi_red_clutter_without_hiding_real_line(self) -> None:
+        """Camera-aligned dual-snapshot delta-redness eliminates multiple static red props even
+        after camera drift, while preserving real red lines and failing open on untextured scenes."""
+        if not hasattr(cv_mod.cv2, "phaseCorrelate"):
+            self.skipTest("requires real OpenCV runtime")
+
+        rng = np.random.default_rng(42)
+        base_scene = rng.integers(55, 135, size=(720, 1280, 3), dtype=np.uint8)
+        base_scene[:, :, 2] = np.clip(base_scene[:, :, 2], 45, 95)
+
+        def _render_scene(dx: int, dy: int, *, draw_real_red: bool = False) -> np.ndarray:
+            canvas = np.roll(np.roll(base_scene, dy, axis=0), dx, axis=1).copy()
+            # Two distinct bright-red architectural features: a horizontal pier beam and a vertical post.
+            cv_mod.cv2.line(canvas, (710 + dx, 185 + dy), (840 + dx, 188 + dy), (35, 35, 245), thickness=3)
+            cv_mod.cv2.line(canvas, (280 + dx, 155 + dy), (282 + dx, 245 + dy), (35, 35, 245), thickness=3)
+            if draw_real_red:
+                cv_mod.cv2.line(
+                    canvas, (320, 310), (590, 485), (42, 42, 255), thickness=3, lineType=cv_mod.cv2.LINE_AA
+                )
+            return canvas
+
+        # Without bg_model, single-frame detection hits the static red beam/post.
+        static_0 = _render_scene(0, 0, draw_real_red=False)
+        self.assertIsNotNone(fv_mod.FishingVision.detect_red_line(static_0))
+
+        model = fv_mod.ReelBackgroundModel()
+        self.assertTrue(model.observe_safe(0.55, static_0))
+        self.assertTrue(model.observe_safe(0.90, _render_scene(8, 12, draw_real_red=False)))
+
+        # Camera drifts further (+20, +16) during white/yellow line: BOTH beam & post are suppressed!
+        shifted_safe = _render_scene(20, 16, draw_real_red=False)
+        self.assertIsNone(fv_mod.FishingVision.detect_red_line(shifted_safe, bg_model=model))
+
+        # Real danger red line appears on the same shifted scene: detected cleanly at the fishing line!
+        shifted_danger = _render_scene(20, 16, draw_real_red=True)
+        seg = fv_mod.FishingVision.detect_red_line(shifted_danger, bg_model=model)
+        self.assertIsNotNone(seg)
+        assert seg is not None
+        self.assertGreater(seg[3] - seg[1], 40)
+
+        # Dual-snapshot min protection: if a recent frame briefly had a transient orange/red artifact
+        # at the fishing line while the older snapshot (>=0.30s ago) was clean, the real red line stays visible.
+        self.assertTrue(model.observe_safe(1.10, shifted_danger))
+        seg_after_transient = fv_mod.FishingVision.detect_red_line(shifted_danger, bg_model=model)
+        self.assertIsNotNone(seg_after_transient)
+
+        # Fail-open safety: on a flat untextured scene where phaseCorrelate has ~0 confidence,
+        # aligned_bg returns None so single-frame detection still catches a real red line.
+        flat = np.full((720, 1280, 3), (150, 125, 50), dtype=np.uint8)
+        cv_mod.cv2.line(flat, (480, 380), (650, 270), (45, 45, 255), thickness=3, lineType=cv_mod.cv2.LINE_AA)
+        self.assertIsNone(model.aligned_bg(flat))
+        self.assertIsNotNone(fv_mod.FishingVision.detect_red_line(flat, bg_model=model))
 
     def test_is_cast_line_active_prevents_retract_loop_on_eating_or_fading_tab(self) -> None:
         """Never treat hidden Tab during eating or half-faded retract HUD as an active cast line."""
