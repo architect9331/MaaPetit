@@ -4241,6 +4241,8 @@ class CoastalFishingAction(CustomAction):
                                         )
                                         post_catch_wait_count += 1
                                         last_catch_at = None
+                                    if cast_strategy.direct_first_move:
+                                        adaptive_tracker.begin_flick(runtime, "coastal")
                                     with timed("cast"):
                                         aim_res = aim_and_cast_reticle(
                                             runtime,
@@ -4257,6 +4259,8 @@ class CoastalFishingAction(CustomAction):
                                             predictive_lead=cast_strategy.predictive_lead,
                                             direct_first_move=cast_strategy.direct_first_move,
                                         )
+                                    if cast_strategy.direct_first_move:
+                                        adaptive_tracker.finish_flick(runtime, aim_res)
                                     if aim_res.status == "stopped" or runtime.stopped:
                                         return False
                                     if aim_res.status == "cancelled" and aim_res.cancel_reason in ("duration_reached", "no_catch_reached"):

@@ -1076,6 +1076,8 @@ def _fish_confirmed_target(
             counters.stop_reason = _timed_stop_label(stop_ctrl)
             return _FishAttemptOutcome("stop")
 
+        if direct_first_move:
+            adaptive_tracker.begin_flick(runtime, "pond")
         ocean_side, cancel_dir = infer_cancel_hint(cur_target)
         aim_res: AimResult = aim_and_cast_reticle(
             runtime,
@@ -1095,6 +1097,8 @@ def _fish_confirmed_target(
             direct_first_move=direct_first_move,
             unhide_upward_on_miss=True,
         )
+        if direct_first_move:
+            adaptive_tracker.finish_flick(runtime, aim_res)
         if aim_res.status == "stopped" or runtime.stopped:
             counters.stop_reason = "手动停止"
             return _FishAttemptOutcome("stopped")
