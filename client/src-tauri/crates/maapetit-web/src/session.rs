@@ -191,10 +191,10 @@ fn credential(headers: &HeaderMap) -> Option<&str> {
         return value.to_str().ok()?.strip_prefix("Bearer ");
     }
     headers
-        .get(header::COOKIE)?
-        .to_str()
-        .ok()?
-        .split(';')
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
         .find_map(|s| s.trim().strip_prefix("maapetit_session="))
 }
 /// Reject requests before any business extractor runs.
@@ -297,12 +297,10 @@ mod tests {
         assert_eq!(start.elapsed().as_secs(), 150);
     }
 
-    #[tokio::test]
-    async fn pairing_is_single_use_and_revocation_ends_leases() {
-        let sessions = Arc::new(Sessions::default());
-        let state = WebState {
+    fn state(sessions: Arc<Sessions>) -> WebState {
+        WebState {
             restart: Arc::default(),
-            sessions: sessions.clone(),
+            sessions,
             actual_port: 12701,
             allow_lan_access: false,
             app_config: Arc::new(AppConfigState::open(
@@ -312,8 +310,42 @@ mod tests {
             maa_state: Arc::default(),
             events: Arc::new(EventBus::new(16)),
             aggregator: Arc::new(AggregatorState::new(None).unwrap()),
-        };
+        }
+    }
+
+    #[tokio::test]
+    async fn http2_uses_authority_and_all_cookie_fields() {
+        let sessions = Arc::new(Sessions::default());
+        let key = sessions.redeem(&sessions.issue(), "browser").unwrap();
+        let mut state = state(sessions);
+        state.allow_lan_access = true;
         let api = router(state);
+        let request = |host: Option<&str>| {
+            let mut builder = axum::http::Request::builder()
+                .version(axum::http::Version::HTTP_2)
+                .uri("https://127.0.0.1:12701/api/heartbeat")
+                .header("origin", "https://127.0.0.1:12701")
+                .header("cookie", "other=1")
+                .header("cookie", format!("maapetit_session={key}"));
+            if let Some(host) = host {
+                builder = builder.header("host", host);
+            }
+            builder.body(Body::empty()).unwrap()
+        };
+        let response = api.clone().oneshot(request(None)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()["access-control-allow-origin"],
+            "https://127.0.0.1:12701"
+        );
+        let response = api.oneshot(request(Some("localhost:12701"))).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn pairing_is_single_use_and_revocation_ends_leases() {
+        let sessions = Arc::new(Sessions::default());
+        let api = router(state(sessions.clone()));
         for &(method, path) in ENDPOINTS {
             let route = path
                 .replace(":id", "test")

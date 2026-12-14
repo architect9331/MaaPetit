@@ -599,6 +599,25 @@ protected_routes! {
     delete "/session" => session::logout,
 }
 
+/// Normalize before CORS so all origin checks see the same authority.
+async fn normalize_host(mut request: Request, next: Next) -> axum::response::Response {
+    let mut hosts = request.headers().get_all(header::HOST).iter();
+    let host = hosts.next();
+    if hosts.next().is_some() {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    if let Some(authority) = request.uri().authority() {
+        let Ok(value) = HeaderValue::from_str(authority.as_str()) else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        if host.is_some_and(|h| !h.as_bytes().eq_ignore_ascii_case(value.as_bytes())) {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        request.headers_mut().insert(header::HOST, value);
+    }
+    next.run(request).await
+}
+
 /// Build the application independently of listener ownership.
 fn router(state: WebState) -> Router {
     let actual_port = state.actual_port;
@@ -661,7 +680,7 @@ fn router(state: WebState) -> Router {
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
         .allow_headers([header::CONTENT_TYPE, header::ACCEPT, header::AUTHORIZATION]);
 
-    app.layer(cors)
+    app.layer(cors).layer(middleware::from_fn(normalize_host))
 }
 
 /// GET /api/heartbeat
