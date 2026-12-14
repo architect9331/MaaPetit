@@ -337,13 +337,20 @@ export function createRunResultNotifier(): () => void {
     const event = status === 'progress' ? null : status === 'stopped' ? 'sendWhenStopped'
       : evidence.some((task) => task.seenFailed) ? 'sendWhenError' : 'sendWhenComplete';
     if (!initial.enable || (event && !initial[event])) return;
-    // 渠道编辑会替换配置对象。只有事件发生时启用且至今未变的渠道可以接收报告。
-    const eligibleRecipients = ({ delivery, configs: current }: ExternalNotificationSettings) => {
+    // 渠道编辑会替换配置对象。只有事件发生时启用且至今未变、且未被其他账户锁定的渠道可以接收报告。
+    const eligibleRecipients = (
+      { delivery, configs: current }: ExternalNotificationSettings,
+      lockedSecrets: ReturnType<typeof useAppStore.getState>['lockedSecrets'],
+    ) => {
       if (!delivery.enable || (event && !delivery[event])) return null;
-      const recipients = configs.filter((config) => config.enabled !== false && current.includes(config));
+      const recipients = configs.filter((config) => {
+        if (config.enabled === false) return false;
+        const storeIdx = current.indexOf(config);
+        return storeIdx >= 0 && !isChannelLocked(lockedSecrets, config.id, storeIdx);
+      });
       return recipients.length || (weixinId && weixinId === automaticWeixin()?.id) ? recipients : null;
     };
-    if (!eligibleRecipients(latest.externalNotification)) return;
+    if (!eligibleRecipients(latest.externalNotification, latest.lockedSecrets)) return;
     const instance = latest.instances.find((item) => item.id === instanceId);
     const generation = runGeneration.get(instanceId);
     let fishing = null;
@@ -365,10 +372,7 @@ export function createRunResultNotifier(): () => void {
     if (cancelled || generation !== runGeneration.get(instanceId)) return;
     if (progress && patrols.get(instanceId) !== progress) return;
     const { delivery } = current.externalNotification;
-    const recipients = eligibleRecipients(current.externalNotification)?.filter((config) => {
-      const storeIdx = current.externalNotification.configs.indexOf(config);
-      return storeIdx >= 0 && !isChannelLocked(current.lockedSecrets, config.id, storeIdx);
-    });
+    const recipients = eligibleRecipients(current.externalNotification, current.lockedSecrets);
     if (!recipients) return;
     const report = buildNotificationReport({
       status,

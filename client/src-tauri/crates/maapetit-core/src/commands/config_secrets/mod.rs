@@ -1815,16 +1815,33 @@ pub(super) fn transform_with_store(
 
 /// Active-lookup WebUI task secret opening: always inspect `saved_config` first so clients
 /// cannot bypass locked checks by sending blank `pipeline_override` or omitting `selected_task_id`.
-fn has_v2_encrypted_values(options: &serde_json::Map<String, Value>) -> bool {
-    options.values().any(|opt_val| {
-        opt_val
-            .get("encryptedValues")
-            .and_then(Value::as_object)
-            .is_some_and(|enc| {
-                enc.values()
-                    .any(|v| v.as_str().is_some_and(|s| s.starts_with(PREFIX)))
-            })
-    })
+///
+/// First verifies every `enc:v2:` password field is decryptable so locked / store-unavailable /
+/// malformed entries report their true error (`423` / `409`), then rejects decrypted v2 password
+/// options with `WebUiPasswordUnsupported` since WebUI cannot inject plaintext passwords into the
+/// frontend-assembled pipeline.
+fn verify_and_reject_webui_v2_passwords(
+    cipher: &mut ConfigCipher<'_>,
+    options: &serde_json::Map<String, Value>,
+) -> Result<(), SecretError> {
+    let mut has_v2 = false;
+    for (opt_key, opt_val) in options {
+        if let Some(enc_map) = opt_val.get("encryptedValues").and_then(Value::as_object) {
+            for (input_name, secret) in enc_map {
+                if let Some(raw) = secret.as_str().filter(|s| s.starts_with(PREFIX)) {
+                    cipher.decrypt_v2(raw, &format!("input:{opt_key}:{input_name}"))?;
+                    has_v2 = true;
+                }
+            }
+        }
+    }
+    if has_v2 {
+        return Err(SecretError::new(
+            SecretErrorKind::WebUiPasswordUnsupported,
+            WEBUI_PASSWORD_MSG,
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn open_tasks_with_store(
@@ -1842,21 +1859,7 @@ pub(super) fn open_tasks_with_store(
         .get("globalOptionValues")
         .and_then(Value::as_object)
     {
-        if has_v2_encrypted_values(global_opts) {
-            return Err(SecretError::new(
-                SecretErrorKind::WebUiPasswordUnsupported,
-                WEBUI_PASSWORD_MSG,
-            ));
-        }
-        for (opt_key, opt_val) in global_opts {
-            if let Some(enc_map) = opt_val.get("encryptedValues").and_then(Value::as_object) {
-                for (input_name, secret) in enc_map {
-                    if let Some(raw) = secret.as_str().filter(|s| s.starts_with(PREFIX)) {
-                        cipher.decrypt_v2(raw, &format!("input:{opt_key}:{input_name}"))?;
-                    }
-                }
-            }
-        }
+        verify_and_reject_webui_v2_passwords(&mut cipher, global_opts)?;
     }
 
     let saved_instance = saved_config["instances"]
@@ -1877,20 +1880,12 @@ pub(super) fn open_tasks_with_store(
 
         // 1. Check saved_config for matched selected_task_id
         if let Some(saved) = saved_task {
-                // 1a. WebUI 无法把 v2 密码项注入 pipeline（values 在磁盘上已清空），
-                // 明确拒绝而不是用空口令执行；桌面端走解密后的视图，不受影响。
+            // 1a. Verify any encryptedValues (password: true) on this task are decryptable,
+            // and reject v2 password options on WebUI instead of running with empty passwords.
+            if let Some(opts) = saved.get("optionValues").and_then(Value::as_object) {
                 if special.is_none() {
-                    if let Some(opts) = saved.get("optionValues").and_then(Value::as_object) {
-                        if has_v2_encrypted_values(opts) {
-                            return Err(SecretError::new(
-                                SecretErrorKind::WebUiPasswordUnsupported,
-                                WEBUI_PASSWORD_MSG,
-                            ));
-                        }
-                    }
-                }
-                // Verify any encryptedValues (password: true) on this task are decryptable
-                if let Some(opts) = saved.get("optionValues").and_then(Value::as_object) {
+                    verify_and_reject_webui_v2_passwords(&mut cipher, opts)?;
+                } else {
                     for (opt_key, opt_val) in opts {
                         if let Some(enc_map) =
                             opt_val.get("encryptedValues").and_then(Value::as_object)
@@ -1907,82 +1902,82 @@ pub(super) fn open_tasks_with_store(
                         }
                     }
                 }
+            }
 
-                // 1b. Special tasks (MXU_WEBHOOK / MXU_LAUNCH)
-                if let Some((option, field)) = special {
-                    let saved_val = saved["optionValues"][option]["values"][field]
-                        .as_str()
-                        .unwrap_or_default();
-                    let saved_is_sealed = saved_val.starts_with(PREFIX);
-                    if saved_is_sealed || task.pipeline_override.contains(PREFIX) {
-                        if saved["taskName"] != format!("__{}__", task.entry) {
-                            return Err(SecretError::new(
-                                SecretErrorKind::MalformedCiphertext,
-                                INVALID,
-                            ));
-                        }
-                        // First verify key availability / decryptability so locked accounts get a clear error
-                        if saved_is_sealed {
-                            cipher.decrypt_v2(saved_val, option)?;
-                        }
-                        let mut pipeline: Value =
-                            serde_json::from_str(&task.pipeline_override).map_err(|_| {
-                                SecretError::new(SecretErrorKind::MalformedCiphertext, INVALID)
-                            })?;
-                        let [layer] = pipeline
-                            .as_array_mut()
-                            .ok_or_else(|| {
-                                SecretError::new(SecretErrorKind::MalformedCiphertext, INVALID)
-                            })?
-                            .as_mut_slice()
-                        else {
-                            return Err(SecretError::new(
-                                SecretErrorKind::MalformedCiphertext,
-                                INVALID,
-                            ));
-                        };
-                        let action = layer.get_mut(&task.entry).ok_or_else(|| {
-                            SecretError::new(SecretErrorKind::MalformedCiphertext, INVALID)
-                        })?;
-                        if action["action"] != "Custom"
-                            || action["custom_action"] != format!("{}_ACTION", task.entry)
-                        {
-                            return Err(SecretError::new(
-                                SecretErrorKind::MalformedCiphertext,
-                                INVALID,
-                            ));
-                        }
-                        let params = action.get_mut("custom_action_param").ok_or_else(|| {
-                            SecretError::new(SecretErrorKind::MalformedCiphertext, INVALID)
-                        })?;
-                        if !params[field]
-                            .as_str()
-                            .is_some_and(|s| s.starts_with(PREFIX))
-                        {
-                            return Err(SecretError::new(
-                                SecretErrorKind::MalformedCiphertext,
-                                INVALID,
-                            ));
-                        }
-                        let options = &saved["optionValues"];
-                        let values = &options[option]["values"];
-                        if values[field] != params[field]
-                            || (field == "args"
-                                && (values["program"] != params["program"]
-                                    || params["use_cmd"].as_bool().unwrap_or(false)
-                                        != options["__MXU_LAUNCH_CMD_OPTION__"]["value"]
-                                            .as_bool()
-                                            .unwrap_or(false)))
-                        {
-                            return Err(SecretError::new(
-                                SecretErrorKind::MalformedCiphertext,
-                                INVALID,
-                            ));
-                        }
-                        cipher.field(&mut params[field], option, "")?;
-                        task.pipeline_override = pipeline.to_string();
+            // 1b. Special tasks (MXU_WEBHOOK / MXU_LAUNCH)
+            if let Some((option, field)) = special {
+                let saved_val = saved["optionValues"][option]["values"][field]
+                    .as_str()
+                    .unwrap_or_default();
+                let saved_is_sealed = saved_val.starts_with(PREFIX);
+                if saved_is_sealed || reject_sealed_payload(&task.pipeline_override).is_err() {
+                    if saved["taskName"] != format!("__{}__", task.entry) {
+                        return Err(SecretError::new(
+                            SecretErrorKind::MalformedCiphertext,
+                            INVALID,
+                        ));
                     }
-                continue;
+                    // First verify key availability / decryptability so locked accounts get a clear error
+                    if saved_is_sealed {
+                        cipher.decrypt_v2(saved_val, option)?;
+                    }
+                    let mut pipeline: Value =
+                        serde_json::from_str(&task.pipeline_override).map_err(|_| {
+                            SecretError::new(SecretErrorKind::MalformedCiphertext, INVALID)
+                        })?;
+                    let [layer] = pipeline
+                        .as_array_mut()
+                        .ok_or_else(|| {
+                            SecretError::new(SecretErrorKind::MalformedCiphertext, INVALID)
+                        })?
+                        .as_mut_slice()
+                    else {
+                        return Err(SecretError::new(
+                            SecretErrorKind::MalformedCiphertext,
+                            INVALID,
+                        ));
+                    };
+                    let action = layer.get_mut(&task.entry).ok_or_else(|| {
+                        SecretError::new(SecretErrorKind::MalformedCiphertext, INVALID)
+                    })?;
+                    if action["action"] != "Custom"
+                        || action["custom_action"] != format!("{}_ACTION", task.entry)
+                    {
+                        return Err(SecretError::new(
+                            SecretErrorKind::MalformedCiphertext,
+                            INVALID,
+                        ));
+                    }
+                    let params = action.get_mut("custom_action_param").ok_or_else(|| {
+                        SecretError::new(SecretErrorKind::MalformedCiphertext, INVALID)
+                    })?;
+                    if !params[field]
+                        .as_str()
+                        .is_some_and(|s| s.starts_with(PREFIX))
+                    {
+                        return Err(SecretError::new(
+                            SecretErrorKind::MalformedCiphertext,
+                            INVALID,
+                        ));
+                    }
+                    let options = &saved["optionValues"];
+                    let values = &options[option]["values"];
+                    if values[field] != params[field]
+                        || (field == "args"
+                            && (values["program"] != params["program"]
+                                || params["use_cmd"].as_bool().unwrap_or(false)
+                                    != options["__MXU_LAUNCH_CMD_OPTION__"]["value"]
+                                        .as_bool()
+                                        .unwrap_or(false)))
+                    {
+                        return Err(SecretError::new(
+                            SecretErrorKind::MalformedCiphertext,
+                            INVALID,
+                        ));
+                    }
+                    cipher.field(&mut params[field], option, "")?;
+                    task.pipeline_override = pipeline.to_string();
+                }
             }
         } else if let Some((option, field)) = special {
             // Defense against omitting or mismatching selected_task_id to bypass saved_config lookup
@@ -1995,7 +1990,7 @@ pub(super) fn open_tasks_with_store(
                             .is_some_and(|s| s.starts_with(PREFIX))
                 })
             });
-            if instance_has_sealed || task.pipeline_override.contains(PREFIX) {
+            if instance_has_sealed || reject_sealed_payload(&task.pipeline_override).is_err() {
                 return Err(SecretError::new(
                     SecretErrorKind::MalformedCiphertext,
                     INVALID,
@@ -2003,42 +1998,17 @@ pub(super) fn open_tasks_with_store(
             }
             continue;
         } else if let Some(arr) = saved_tasks {
-            if arr.iter().any(|item| {
-                item.get("optionValues")
-                    .and_then(Value::as_object)
-                    .is_some_and(has_v2_encrypted_values)
-            }) {
-                return Err(SecretError::new(
-                    SecretErrorKind::WebUiPasswordUnsupported,
-                    WEBUI_PASSWORD_MSG,
-                ));
-            }
             // Fallback for normal tasks when selected_task_id is omitted or unmatched:
             // `taskName` (e.g. "daily_routine") and `entry` (e.g. "MaaPetit_DailyRoutine")
             // generally differ, so conservatively verify all saved tasks on this instance.
             for item in arr.iter() {
                 if let Some(opts) = item.get("optionValues").and_then(Value::as_object) {
-                    for (opt_key, opt_val) in opts {
-                        if let Some(enc_map) =
-                            opt_val.get("encryptedValues").and_then(Value::as_object)
-                        {
-                            for (input_name, secret) in enc_map {
-                                if let Some(raw) =
-                                    secret.as_str().filter(|s| s.starts_with(PREFIX))
-                                {
-                                    cipher.decrypt_v2(
-                                        raw,
-                                        &format!("input:{opt_key}:{input_name}"),
-                                    )?;
-                                }
-                            }
-                        }
-                    }
+                    verify_and_reject_webui_v2_passwords(&mut cipher, opts)?;
                 }
             }
         }
 
-        if task.pipeline_override.contains(PREFIX) {
+        if reject_sealed_payload(&task.pipeline_override).is_err() {
             return Err(SecretError::new(
                 SecretErrorKind::MalformedCiphertext,
                 INVALID,
@@ -2063,7 +2033,6 @@ pub(crate) fn open_web_tasks(
         tasks,
     )
 }
-
 
 #[cfg(test)]
 mod tests;

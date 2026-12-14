@@ -388,7 +388,7 @@ mod multi_account_tests {
             .unwrap_err();
         assert_eq!(err.kind, SecretErrorKind::KeyMissing);
 
-        // Password option task -> WebUI cannot inject decrypted password into pipeline
+        // Password option task -> locked account gets KeyMissing; same account gets WebUiPasswordUnsupported
         let mut tasks_pw = vec![TaskConfig {
             task_name: Some("DailyTask".into()),
             entry: "DailyTask".into(),
@@ -396,9 +396,14 @@ mod multi_account_tests {
             options: None,
             selected_task_id: Some("t-pw".into()),
         }];
-        let err_pw = open_tasks_with_store(&store_b, "MaaPetit", &stored, "inst-1", &mut tasks_pw)
-            .unwrap_err();
-        assert_eq!(err_pw.kind, SecretErrorKind::WebUiPasswordUnsupported);
+        let err_pw_locked =
+            open_tasks_with_store(&store_b, "MaaPetit", &stored, "inst-1", &mut tasks_pw)
+                .unwrap_err();
+        assert_eq!(err_pw_locked.kind, SecretErrorKind::KeyMissing);
+        let err_pw_same =
+            open_tasks_with_store(&store_a, "MaaPetit", &stored, "inst-1", &mut tasks_pw)
+                .unwrap_err();
+        assert_eq!(err_pw_same.kind, SecretErrorKind::WebUiPasswordUnsupported);
 
         // Missing selected_task_id on MXU_LAUNCH when instance has sealed MXU_LAUNCH
         // (isolated from globalOptionValues) -> rejected with MalformedCiphertext
@@ -491,7 +496,7 @@ mod multi_account_tests {
         transform_with_store(&store_a, "MaaPetit", &mut sealed, Operation::Seal)
             .expect("seal under account A");
 
-        // 1. WebUI cannot inject decrypted global password options into the pipeline
+        // 1. Global password option: locked account gets KeyMissing; same account gets WebUiPasswordUnsupported
         let mut tasks = vec![crate::commands::types::TaskConfig {
             task_name: Some("DailyTask".to_string()),
             entry: "DailyTask".to_string(),
@@ -501,7 +506,10 @@ mod multi_account_tests {
         }];
         let err = open_tasks_with_store(&store_b, "MaaPetit", &sealed, "inst-1", &mut tasks)
             .expect_err("global password options must block WebUI task run");
-        assert_eq!(err.kind, SecretErrorKind::WebUiPasswordUnsupported);
+        assert_eq!(err.kind, SecretErrorKind::KeyMissing);
+        let err_same = open_tasks_with_store(&store_a, "MaaPetit", &sealed, "inst-1", &mut tasks)
+            .expect_err("same-account global password options must reject on WebUI");
+        assert_eq!(err_same.kind, SecretErrorKind::WebUiPasswordUnsupported);
 
         // 2. Without globalOptionValues, omitting selected_task_id on LoginTask is still blocked
         let mut no_global = sealed.clone();
@@ -514,8 +522,12 @@ mod multi_account_tests {
             selected_task_id: None,
         }];
         let err2 = open_tasks_with_store(&store_b, "MaaPetit", &no_global, "inst-1", &mut login_tasks)
-            .expect_err("omitted selected_task_id must still reject WebUI password options");
-        assert_eq!(err2.kind, SecretErrorKind::WebUiPasswordUnsupported);
+            .expect_err("omitted selected_task_id must still reject locked password options");
+        assert_eq!(err2.kind, SecretErrorKind::KeyMissing);
+        let err2_same =
+            open_tasks_with_store(&store_a, "MaaPetit", &no_global, "inst-1", &mut login_tasks)
+                .expect_err("omitted selected_task_id must reject same-account WebUI password options");
+        assert_eq!(err2_same.kind, SecretErrorKind::WebUiPasswordUnsupported);
     }
 
     #[test]
@@ -865,11 +877,95 @@ mod multi_account_tests {
         }];
         let err = open_tasks_with_store(&store_b, "MaaPetit", &sealed, "inst-1", &mut tasks)
             .expect_err("omitted selected_task_id with entry != taskName must still block");
-        assert_eq!(err.kind, SecretErrorKind::WebUiPasswordUnsupported);
+        assert_eq!(err.kind, SecretErrorKind::KeyMissing);
+        let err_same = open_tasks_with_store(&store_a, "MaaPetit", &sealed, "inst-1", &mut tasks)
+            .expect_err("same-account omitted selected_task_id must reject WebUI password options");
+        assert_eq!(err_same.kind, SecretErrorKind::WebUiPasswordUnsupported);
 
         assert!(reject_sealed_payload("{\"k\":\"enc:v2:abc\"}").is_err());
         assert!(reject_sealed_payload("{\"k\":\"enc\\u003av2:abc\"}").is_err());
         assert!(reject_sealed_payload("{\"k\":\"plain\"}").is_ok());
+    }
+
+    #[test]
+    fn open_tasks_rejects_unicode_escaped_and_smuggled_sealed_payloads() {
+        let store_a = MemStore::default();
+        let mut stored = serde_json::json!({
+            "version": "1.0",
+            "instances": [{
+                "id": "inst-1",
+                "tasks": [
+                    {
+                        "id": "t-plain",
+                        "taskName": "DailyTask",
+                        "optionValues": {}
+                    },
+                    {
+                        "id": "t-hook",
+                        "taskName": "__MXU_WEBHOOK__",
+                        "optionValues": {
+                            "__MXU_WEBHOOK_OPTION__": {
+                                "type": "input",
+                                "values": { "url": "https://hook.example/a" }
+                            }
+                        }
+                    }
+                ]
+            }]
+        });
+        transform_with_store(&store_a, "MaaPetit", &mut stored, Operation::Seal).unwrap();
+
+        // 1. Unicode-escaped enc:v2: inside normal task pipeline_override must be rejected
+        let mut escaped_tasks = vec![TaskConfig {
+            task_name: Some("DailyTask".into()),
+            entry: "DailyTask".into(),
+            pipeline_override: "{\"Node\":{\"input_text\":\"enc\\u003av2:secret\"}}".into(),
+            options: None,
+            selected_task_id: Some("t-plain".into()),
+        }];
+        let err_escaped =
+            open_tasks_with_store(&store_a, "MaaPetit", &stored, "inst-1", &mut escaped_tasks)
+                .expect_err("unicode-escaped enc:v2: must be rejected");
+        assert_eq!(err_escaped.kind, SecretErrorKind::MalformedCiphertext);
+
+        // 2. Non-leading substring enc:v2: in benign URL must not be false-positived
+        let mut benign_tasks = vec![TaskConfig {
+            task_name: Some("DailyTask".into()),
+            entry: "DailyTask".into(),
+            pipeline_override: "{\"Node\":{\"url\":\"https://example.com/enc:v2:abc\"}}".into(),
+            options: None,
+            selected_task_id: Some("t-plain".into()),
+        }];
+        open_tasks_with_store(&store_a, "MaaPetit", &stored, "inst-1", &mut benign_tasks)
+            .expect("mid-string enc:v2: must not trigger false positive");
+
+        // 3. Special task decrypting its own url while smuggling another enc:v2: field must be rejected
+        let sealed_url = stored["instances"][0]["tasks"][1]["optionValues"]
+            ["__MXU_WEBHOOK_OPTION__"]["values"]["url"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let smuggled_pipeline = serde_json::json!([{
+            "MXU_WEBHOOK": {
+                "action": "Custom",
+                "custom_action": "MXU_WEBHOOK_ACTION",
+                "custom_action_param": {
+                    "url": sealed_url,
+                    "extra": "enc:v2:smuggled"
+                }
+            }
+        }]);
+        let mut smuggled_tasks = vec![TaskConfig {
+            task_name: Some("__MXU_WEBHOOK__".into()),
+            entry: "MXU_WEBHOOK".into(),
+            pipeline_override: smuggled_pipeline.to_string(),
+            options: None,
+            selected_task_id: Some("t-hook".into()),
+        }];
+        let err_smuggled =
+            open_tasks_with_store(&store_a, "MaaPetit", &stored, "inst-1", &mut smuggled_tasks)
+                .expect_err("smuggled extra enc:v2: field after special-task decrypt must be rejected");
+        assert_eq!(err_smuggled.kind, SecretErrorKind::MalformedCiphertext);
     }
 
     #[test]
