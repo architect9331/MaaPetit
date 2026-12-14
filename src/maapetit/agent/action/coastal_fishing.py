@@ -45,7 +45,9 @@ from maapetit.agent.img_types import Frame
 from maapetit.agent.claim_assist import (
     CollectionAssistVision,
     HudFootprintsClaimState,
+    is_scheduled_footprints_claim_due,
     maybe_claim_hud_footprints,
+    warn_if_invalid_scheduled_footprints_time,
 )
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.client_events import emit_radiant_catch
@@ -3345,7 +3347,9 @@ class CoastalFishingAction(CustomAction):
             if (not patrol_only and bool(params.get("auto_claim_footprints", False)))
             else None
         )
-        footprints_state = HudFootprintsClaimState()
+        footprints_state = HudFootprintsClaimState.from_params(params)
+        if footprints_vision is not None:
+            warn_if_invalid_scheduled_footprints_time(runtime, footprints_state)
         target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
         cast_strategy = resolve_coastal_cast_strategy(params.get("cast_strategy"))
         desired_offset_px = max(-40.0, min(260.0, float(params.get("coast_offset_px", 45.0))))
@@ -3389,7 +3393,14 @@ class CoastalFishingAction(CustomAction):
                 else (" + 优先金边高品质鱼" if target_quality == "gold_priority" else "")
             )
             eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
-            fp_note = " + 自动领足迹" if (footprints_vision is not None and footprints_vision.ready) else ""
+            if footprints_vision is not None and footprints_vision.ready:
+                fp_note = (
+                    f" + 每日 {footprints_state.normalized_scheduled_time} 定时领足迹"
+                    if footprints_state.is_scheduled_mode
+                    else " + 自动领足迹"
+                )
+            else:
+                fp_note = ""
             sprint_note = " + 全程 Shift 加速" if always_sprint else ""
             if coast_arc_pier_mode:
                 pier_note = " + 弯道快才是真的快（全程疾跑大弧线）"
@@ -3451,6 +3462,12 @@ class CoastalFishingAction(CustomAction):
         )
         if stats_tracker is not None:
             stats_tracker.try_detect_account(runtime)
+
+        def _footprints_account_key() -> str | None:
+            acct: object = getattr(stats_tracker, "account_key", None)
+            if isinstance(acct, str) and acct and acct != "default":
+                return acct
+            return None
 
         walking = False
         walk_clock = _WalkClock()
@@ -3671,6 +3688,7 @@ class CoastalFishingAction(CustomAction):
                     footprints_state,
                     adapter=adapter,
                     now_fn=task_time.monotonic,
+                    account_key=_footprints_account_key(),
                 )
                 if runtime.stopped:
                     return None
@@ -4273,6 +4291,42 @@ class CoastalFishingAction(CustomAction):
                                     frame = runtime.capture()
                         continue
 
+                # 4.5 Scheduled daily Footprints batch claim at a safe patrol idle boundary
+                #     (never interrupts active casting/reeling or pier bypass).
+                if (
+                    not patrol_only
+                    and not contour_pier_active
+                    and footprints_vision is not None
+                    and footprints_vision.ready
+                    and is_scheduled_footprints_claim_due(
+                        footprints_state,
+                        now_fn=lambda: now,
+                        account_key=_footprints_account_key(),
+                    )
+                ):
+                    _sync_sprint(frame, now, want=False)
+                    _stop_walking()
+                    fp_res = maybe_claim_hud_footprints(
+                        runtime,
+                        frame,
+                        footprints_vision,
+                        footprints_state,
+                        adapter=adapter,
+                        now_fn=task_time.monotonic,
+                        account_key=_footprints_account_key(),
+                    )
+                    if runtime.stopped:
+                        return False
+                    if fp_res.triggered:
+                        pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=3, dy_step=160)
+                        prev_motion_frame = None
+                        place_history.clear()
+                        place_warned = False
+                        last_loop_at = task_time.monotonic()
+                        last_pitch_keep_at = last_loop_at
+                        stall_grace_until = last_loop_at + 2.5
+                        continue
+
                 # 5. Non-blocking periodic downward pitch keep-down (never stops walking or loops on bright surf foam).
                 if now - last_pitch_keep_at >= 6.0:
                     _nav_ctrl.relative_camera(runtime.controller, 0, 120)
@@ -4814,6 +4868,7 @@ class CoastalFishingAction(CustomAction):
                                         footprints_state,
                                         adapter=adapter,
                                         now_fn=task_time.monotonic,
+                                        account_key=_footprints_account_key(),
                                     )
                                     if fp_res.triggered and not runtime.stopped:
                                         pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=3, dy_step=160)
