@@ -39,6 +39,14 @@ class MacForegroundInput(ForegroundInput):
     def foreground(self):
         return self.window_alive() and window.foreground(self.controller.window_id)
 
+    def foreground_window_info(self) -> dict[str, object]:
+        return {
+            "platform": "macos",
+            "expected_window_id": self.controller.window_id,
+            "expected_minimized": self.minimized(),
+            "fg_pid": window.frontmost_pid(),
+        }
+
     def activate(self):
         return not self.stopped() and window.focus_window(
             self.controller.window_id, timeout=1.5, stopped=self.stopped

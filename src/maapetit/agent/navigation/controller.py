@@ -182,6 +182,9 @@ class ForegroundInput:
     def foreground(self) -> bool:
         raise NotImplementedError
 
+    def activate(self) -> bool:
+        return bool(self.controller.post_key_up(18).wait().succeeded)
+
     def foreground_window_info(self) -> dict[str, object]:
         raise NotImplementedError
 

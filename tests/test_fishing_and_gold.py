@@ -2712,6 +2712,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
             return True
 
         vision = SimpleNamespace(
+            rod_action_ready=False,
             tool_tab_ready=True,
             is_tool_visible=lambda _f: False,
             detect_red_line=lambda _f, region=None: None,

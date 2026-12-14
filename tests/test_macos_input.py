@@ -132,8 +132,8 @@ class TestMacInput(TestCase):
 
     def test_focus_pause_uses_platform_contract_and_releases_input(self):
         with mock.patch("maapetit.agent.task_control.display_profile", return_value="Windowed16x9"):
-            session = ForegroundSession(SimpleNamespace())
-        session.started = True
+            session = ForegroundSession(SimpleNamespace(get_node_data=lambda _n: {}))
+        session.mark_started()
         session.register(self.input)
         session.stopped = mock.Mock(side_effect=[False, False, True])
         session.notify = mock.Mock()

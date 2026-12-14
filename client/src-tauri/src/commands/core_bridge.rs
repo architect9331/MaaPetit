@@ -215,12 +215,14 @@ pub async fn maa_request_macos_permissions(
     {
         let state = state.inner().clone();
         maa_core::get_macos_permissions_impl(&state)?;
-        let (sender, receiver) = tokio::sync::oneshot::channel();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         app.run_on_main_thread(move || {
             let _ = sender.send(maa_core::request_macos_permissions_sync(&state, settings));
         })
         .map_err(|e| e.to_string())?;
-        receiver.await.map_err(|e| e.to_string())?
+        tauri::async_runtime::spawn_blocking(move || receiver.recv().map_err(|e| e.to_string()))
+            .await
+            .map_err(|e| e.to_string())??
     }
     #[cfg(not(target_os = "macos"))]
     {
