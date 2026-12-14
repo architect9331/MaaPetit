@@ -186,16 +186,47 @@ impl Options<'_> {
     }
 
     /// Resolve only project-declared tasks. Unknown actions require local attention.
-    pub fn compile(&self, instance: &Value) -> Result<Queue, String> {
+    pub fn compile(&self, instance: &Value, selected: Option<&[String]>) -> Result<Queue, String> {
         let mut launch = None;
         let mut tasks = Vec::new();
+        let background = self.global["FocusLostBehavior"]["caseName"]
+            .as_str()
+            .or_else(|| self.project.options["FocusLostBehavior"]["default_case"].as_str())
+            == Some("Background");
+        let mut remaining = selected.map(|ids| {
+            ids.iter()
+                .map(String::as_str)
+                .collect::<std::collections::HashSet<_>>()
+        });
+        if selected.map(<[String]>::len) != remaining.as_ref().map(|ids| ids.len()) {
+            return Err("重复选择任务".into());
+        }
         for saved in items(&instance["tasks"]) {
             let name = saved["taskName"].as_str().ok_or("缺少任务名")?;
             let enabled = self.controller["name"]
                 .as_str()
                 .and_then(|key| saved["enabledByController"][key].as_bool())
                 .unwrap_or(saved["enabled"] == true);
-            if !enabled {
+            // A single task or the first task of a manual suffix may be unchecked.
+            if let Some(ids) = &mut remaining {
+                if !saved["id"].as_str().is_some_and(|id| ids.remove(id)) {
+                    continue;
+                }
+            } else if !enabled {
+                continue;
+            }
+            if background
+                && !name.starts_with("__MXU_")
+                && !matches!(
+                    name,
+                    "claim_mail"
+                        | "claim_events"
+                        | "claim_footprints"
+                        | "claim_encyclopedia"
+                        | "redeem_codes"
+                        | "close_game"
+                )
+            {
                 continue;
             }
             let pre_task = name.strip_prefix("__MXU_PRETASK__");
@@ -252,6 +283,9 @@ impl Options<'_> {
                 pipeline_override: serde_json::to_string(&overrides).map_err(|e| e.to_string())?,
                 options: None,
             });
+        }
+        if selected.is_some_and(|ids| ids.len() != tasks.len()) {
+            return Err("所选任务已变化或不兼容".into());
         }
         // Launch entries must precede ordinary pipeline tasks, regardless of list order.
         tasks.sort_by_key(|t| {
@@ -319,6 +353,20 @@ mod tests {
             resource: &pi.resources[0],
             global: &Value::Null,
         };
+        let instance = json!({"tasks":[
+            {"id":"launch", "enabled":true, "taskName":"__MXU_PRETASK__start_game"},
+            {"id":"manual", "enabled":false, "taskName":"fishing_coastal"}
+        ]});
+        let manual = options
+            .compile(&instance, Some(&["manual".into()]))
+            .unwrap();
+        assert_eq!(manual.launch, None);
+        assert_eq!(manual.tasks.len(), 1);
+        assert!(options.compile(&instance, Some(&["gone".into()])).is_err());
+        assert!(options
+            .compile(&instance, Some(&["manual".into(), "manual".into()]))
+            .is_err());
+        assert_eq!(options.compile(&instance, None).unwrap().tasks.len(), 1);
         let tasks = pi
             .tasks
             .iter()
@@ -328,16 +376,20 @@ mod tests {
             .compile(
                 &json!({"tasks":[{"taskName":"__MXU_PRETASK__start_game","enabled":true,
                 "optionValues":{"StartGameTimeout":{"values":{"seconds":""}}}}]}),
+                None,
             )
             .unwrap();
         assert_eq!(pretask.tasks[0].entry, "MaaPetit_StartGame");
         assert_eq!(pretask.launch, Some(900));
         let custom = options
-            .compile(&json!({"tasks":[{"taskName":"__MXU_PRETASK__start_game",
-            "enabled":true,"optionValues":{"StartGameTimeout":{"values":{"seconds":"120"}}}}]}))
+            .compile(
+                &json!({"tasks":[{"taskName":"__MXU_PRETASK__start_game",
+            "enabled":true,"optionValues":{"StartGameTimeout":{"values":{"seconds":"120"}}}}]}),
+                None,
+            )
             .unwrap();
         assert_eq!(custom.launch, Some(120));
-        let planned = options.compile(&json!({"tasks":tasks})).unwrap();
+        let planned = options.compile(&json!({"tasks":tasks}), None).unwrap();
         assert!(planned
             .tasks
             .iter()

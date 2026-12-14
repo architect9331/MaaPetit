@@ -85,7 +85,7 @@ impl Runner {
             resource,
             global: &config["globalOptionValues"],
         };
-        let queue = options.compile(instance)?;
+        let queue = options.compile(instance, None)?;
         let agents = project
             .agents
             .map(super::declared_agents)
