@@ -36,7 +36,6 @@ async fn handle(
     if m.blocked.load(Ordering::Relaxed) {
         m.release.notified().await;
     }
-    tokio::time::sleep(Duration::from_millis(10)).await;
     let status = m.status.load(Ordering::Relaxed);
     if status != 200 {
         return (
@@ -341,15 +340,15 @@ fn concurrent_single_flight_and_habitat_local_pages() {
             limit: Some(20),
             ..request(AggregatorEndpoint::ShopItems)
         };
-        let handles: Vec<_> = (0..12)
-            .map(|_| {
-                let s = s.clone();
-                let r = r.clone();
-                tokio::spawn(async move { s.fetch(r).await.unwrap() })
-            })
-            .collect();
-        for h in handles {
-            assert_eq!(h.await.unwrap().data["items"].as_array().unwrap().len(), 20);
+        m.blocked.store(true, Ordering::Relaxed);
+        let requests = futures_util::future::join_all((0..12).map(|_| s.fetch(r.clone())));
+        tokio::pin!(requests);
+        // Poll every caller while the upstream response is held back.
+        assert!(futures_util::poll!(&mut requests).is_pending());
+        m.blocked.store(false, Ordering::Relaxed);
+        m.release.notify_one();
+        for response in requests.await {
+            assert_eq!(response.unwrap().data["items"].as_array().unwrap().len(), 20);
         }
         let mut page2 = r;
         page2.page = Some(2);
@@ -1153,16 +1152,20 @@ fn local_icon_cache_single_flight_disk_hit_and_traversal_rejection() {
         let png = b"\x89PNG\r\n\x1a\nfake-png-payload".to_vec();
         let calls = Arc::new(AtomicUsize::new(0));
         let fail = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let release = Arc::new(tokio::sync::Notify::new());
+        let gate = release.clone();
         let c2 = calls.clone();
         let f2 = fail.clone();
         let p2 = png.clone();
         let app = Router::new().fallback(any(move || {
+            let gate = gate.clone();
             let c = c2.clone();
             let f = f2.clone();
             let p = p2.clone();
             async move {
-                c.fetch_add(1, Ordering::Relaxed);
-                tokio::time::sleep(Duration::from_millis(20)).await;
+                if c.fetch_add(1, Ordering::Relaxed) == 0 {
+                    gate.notified().await;
+                }
                 if f.load(Ordering::Relaxed) {
                     return StatusCode::INTERNAL_SERVER_ERROR.into_response();
                 }
@@ -1182,12 +1185,12 @@ fn local_icon_cache_single_flight_disk_hit_and_traversal_rejection() {
         }
         assert_eq!(calls.load(Ordering::Relaxed), 0);
         // 6 concurrent callers single-flight into 1 download and persist locally by name.
-        let handles: Vec<_> = (0..6).map(|_| {
-            let st = state.clone();
-            tokio::spawn(async move { st.get_icon("塔法花树种子").await.unwrap() })
-        }).collect();
-        for h in handles {
-            let icon = h.await.unwrap();
+        let icons = futures_util::future::join_all((0..6).map(|_| state.get_icon("塔法花树种子")));
+        tokio::pin!(icons);
+        assert!(futures_util::poll!(&mut icons).is_pending());
+        release.notify_one();
+        for icon in icons.await {
+            let icon = icon.unwrap();
             assert_eq!(icon.mime_type, "image/png");
             assert_eq!(icon.bytes, png);
         }
