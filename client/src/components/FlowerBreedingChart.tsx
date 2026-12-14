@@ -18,6 +18,7 @@ import {
 const ROW = 46; // 行距：胶囊高约 24px，留出间距避免上下重叠
 const COL_GAP = 56; // 相邻列胶囊边缘之间的空隙，用来放折线括号
 const PAD_X = 10;
+const PAD_RIGHT_MULTI = 32; // 最右列产物外挂 20px (+4px 间距) 的多色混种按钮留白，避免裁切
 const PAD_Y = 14;
 const GROUP_GAP = 0.2;
 
@@ -274,6 +275,8 @@ export function FlowerBreedingChart({
     });
   }, [tree, i18n.language]);
 
+  const hasMultiToggle = Boolean(onToggleMultiRecipe);
+
   const layout = useMemo(() => {
     const sizeOf = (n: ChartNode): Size => sizes[n.key] ?? estimateChipSize(getColorName(family, n.color));
     const colCount = Math.max(0, ...tree.nodes.map((n) => n.col)) + 1;
@@ -286,7 +289,7 @@ export function FlowerBreedingChart({
       colLeft.push(x);
       x += colWidth[c] + COL_GAP;
     }
-    const width = x - COL_GAP + PAD_X;
+    const width = x - COL_GAP + (hasMultiToggle ? PAD_RIGHT_MULTI : PAD_X);
 
     const placed = tree.nodes.map((n) => {
       const s = sizeOf(n);
@@ -333,7 +336,7 @@ export function FlowerBreedingChart({
     }
 
     return { placed, segments, width, height };
-  }, [tree, sizes, family, activeIds]);
+  }, [tree, sizes, family, activeIds, hasMultiToggle]);
 
   if (!tree.nodes.length || !tree.edges.length) {
     return <p className="text-sm text-text-secondary">{t('handbook.pendingFormula')}</p>;
@@ -457,9 +460,11 @@ export function FlowerBreedingChart({
                           e.stopPropagation();
                           onToggleMultiRecipe(recipe);
                         }}
-                        className="absolute -right-6 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-md border border-accent/40 bg-accent/15 text-accent transition-colors hover:bg-accent/25"
+                        className="absolute -right-6 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 cursor-pointer overflow-hidden rounded-md border border-accent/40 bg-bg-primary text-accent transition-colors"
                       >
-                        <Check className="h-3 w-3" />
+                        <span className="inline-flex h-full w-full items-center justify-center bg-accent/15 transition-colors hover:bg-accent/25">
+                          <Check className="h-3 w-3" />
+                        </span>
                       </button>
                     ) : !active ? (
                       <button
@@ -470,7 +475,7 @@ export function FlowerBreedingChart({
                           e.stopPropagation();
                           onToggleMultiRecipe(recipe);
                         }}
-                        className="absolute -right-6 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-md border border-border bg-bg-primary text-text-secondary transition-colors hover:border-accent hover:text-accent"
+                        className="absolute -right-6 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md border border-border bg-bg-primary text-text-secondary transition-colors hover:border-accent hover:text-accent"
                       >
                         <Plus className="h-3 w-3" />
                       </button>

@@ -103,5 +103,28 @@ describe('FlowerBreedingChart multi-recipe UI', () => {
     expect(html).toContain('handbook.labels.gold');
     expect(canToggleMultiRecipe([primary!], candidate!)).toBe(true);
     expect(canToggleMultiRecipe([primary!, candidate!], candidate!)).toBe(true);
+
+    // 多色混种开关启用时，右侧留出额外画布宽度，避免最右列外挂按钮裁切
+    const singleOnlyHtml = renderToStaticMarkup(
+      createElement(FlowerBreedingChart, {
+        family,
+        activeRecipes: [primary!],
+        onSelectRecipe: (_recipe: FlowerRecipe) => undefined,
+      }),
+    );
+    const widthOf = (markup: string) => Number(markup.match(/width:(\d+(?:\.\d+)?)px/)?.[1] ?? 0);
+    expect(widthOf(html)).toBeGreaterThan(widthOf(singleOnlyHtml));
+
+    // 多色已选态移出按钮自带不透明 bg-bg-primary 底层，避免压在折线上透色
+    const multiActiveHtml = renderToStaticMarkup(
+      createElement(FlowerBreedingChart, {
+        family,
+        activeRecipes: [primary!, candidate!],
+        onSelectRecipe: (_recipe: FlowerRecipe) => undefined,
+        onToggleMultiRecipe: (_recipe: FlowerRecipe) => undefined,
+      }),
+    );
+    expect(multiActiveHtml).toContain('flowerWorkbench.multiRecipeRemoveTitle');
+    expect(multiActiveHtml).toMatch(/aria-label="flowerWorkbench\.multiRecipeRemoveTitle"[^>]*bg-bg-primary/);
   });
 });
