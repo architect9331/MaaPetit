@@ -248,6 +248,7 @@ fn ensure_macos_requirements(require_accessibility: bool) -> Result<(), String> 
         Err(format!("MACOS_PERMISSIONS_REQUIRED: {}", missing.join(",")))
     }
 }
+
 pub(super) fn create_macos_controller(
     handle: u64,
     screencap_method: u64,
@@ -270,7 +271,7 @@ pub(super) fn create_macos_controller(
     }
 }
 
-pub(super) fn desktop_windows() -> Result<Vec<toolkit::DesktopWindow>, String> {
+fn desktop_windows() -> Result<Vec<toolkit::DesktopWindow>, String> {
     #[cfg(target_os = "macos")]
     {
         ensure_macos_requirements(false)?;
@@ -280,6 +281,7 @@ pub(super) fn desktop_windows() -> Result<Vec<toolkit::DesktopWindow>, String> {
         )?
         .map_err(|e| e.to_string())
     }
+
     #[cfg(not(target_os = "macos"))]
     catch_toolkit_ffi("MaaToolkitDesktopWindowList", Toolkit::find_desktop_windows)?
         .map_err(|e| e.to_string())
@@ -309,16 +311,19 @@ impl LinuxToolkit {
         ensure_linux_maafw_version()?;
         Ok(Self(()))
     }
+
     pub(super) fn portal(&self) -> Result<toolkit::PortalHelper, String> {
         catch_toolkit_ffi("MaaToolkitPortalHelperCreate", toolkit::PortalHelper::new)?
             .map_err(|e| e.to_string())
     }
+
     pub(super) fn controller(
         &self,
         config: &maa_framework::common::LinuxControllerConfig,
     ) -> Result<Controller, String> {
         Controller::new_linux(config).map_err(|e| e.to_string())
     }
+
     pub(super) fn gamescope_instances(&self) -> Result<Vec<toolkit::GamescopeInstance>, String> {
         catch_toolkit_ffi(
             "MaaToolkitFindGamescopeInstances",
@@ -327,30 +332,11 @@ impl LinuxToolkit {
         .map_err(|e| e.to_string())
     }
 }
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-#[derive(Debug, Clone)]
-pub(super) struct DesktopWindowCandidate {
-    pub(super) handle: u64,
-    pub(super) class_name: String,
-    pub(super) window_name: String,
-    pub(super) visible: bool,
-    pub(super) iconic: bool,
-    pub(super) cloaked: bool,
-    pub(super) client_width: i32,
-    pub(super) client_height: i32,
-    pub(super) window_rect: Option<[i32; 4]>,
-    pub(super) primary_monitor: Option<bool>,
-    pub(super) from_enum_windows: bool,
-}
-
+mod windows;
 #[cfg(windows)]
-mod win32;
-#[cfg(windows)]
-pub(super) use win32::{describe_monitors, enumerate_all_windows};
-#[cfg(windows)]
-pub(super) fn describe_target(handle: u64) -> String {
-    format!("{} ({})", win32::describe_hwnd(handle), describe_monitors())
-}
+pub(super) use windows::describe_target;
+pub use windows::Win32Window;
+pub(super) use windows::{diagnose_windows, find_windows};
 #[cfg(test)]
 mod tests {
     use super::*;

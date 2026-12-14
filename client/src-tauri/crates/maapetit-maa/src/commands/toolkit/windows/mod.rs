@@ -1,43 +1,18 @@
-//! Each search publishes only its own successful result. No native work holds the cache lock.
-use super::toolkit::{self, DesktopWindowCandidate, LinuxToolkit};
-mod window_diagnostics;
+//! Only matched windows and diagnostic summaries leave this module.
 use log::info;
 #[cfg(windows)]
 use log::warn;
-use maa_framework::toolkit::Toolkit;
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
-/// ADB 设备信息
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AdbDevice {
-    pub name: String,
-    pub adb_path: String,
-    pub address: String,
-    #[serde(with = "u64_as_string")]
-    pub screencap_methods: u64,
-    #[serde(with = "u64_as_string")]
-    pub input_methods: u64,
-    pub config: String,
-}
-
-/// 将 u64 序列化/反序列化为字符串，避免 JavaScript 精度丢失
-mod u64_as_string {
-    use serde::{self, Deserialize, Deserializer, Serializer};
-
-    pub fn serialize<S>(value: &u64, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        serializer.serialize_str(&value.to_string())
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<u64, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let s = String::deserialize(deserializer)?;
-        s.parse::<u64>().map_err(serde::de::Error::custom)
-    }
+#[cfg(windows)]
+mod win32;
+mod window_diagnostics;
+#[cfg(windows)]
+pub(in crate::commands) fn describe_target(handle: u64) -> String {
+    format!(
+        "{} ({})",
+        win32::describe_hwnd(handle),
+        win32::describe_monitors()
+    )
 }
 
 /// Win32 窗口信息
@@ -48,99 +23,54 @@ pub struct Win32Window {
     pub window_name: String,
 }
 
-/// gamescope 实例（同一 display 上的截图节点 + libei 输入 socket）
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct GamescopeInstance {
-    pub display_no: u32,
-    pub pipewire_node_id: u32,
-    pub eis_socket_path: String,
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[derive(Debug, Clone)]
+struct DesktopWindowCandidate {
+    handle: u64,
+    class_name: String,
+    window_name: String,
+    visible: bool,
+    iconic: bool,
+    cloaked: bool,
+    client_width: i32,
+    client_height: i32,
+    window_rect: Option<[i32; 4]>,
+    primary_monitor: Option<bool>,
+    from_enum_windows: bool,
 }
 
-#[derive(Default, Clone)]
-pub(super) struct Snapshot {
-    pub adb: Vec<AdbDevice>,
-    pub windows: Vec<Win32Window>,
-    pub sockets: Vec<String>,
-    pub gamescope: Vec<GamescopeInstance>,
-}
-#[derive(Default)]
-pub(super) struct Devices(Mutex<Snapshot>);
-
-impl Devices {
-    pub(super) fn snapshot(&self) -> Result<Snapshot, String> {
-        self.0
-            .lock()
-            .map(|data| data.clone())
-            .map_err(|e| e.to_string())
-    }
-    fn publish<T: Clone>(
-        &self,
-        result: Vec<T>,
-        dest: fn(&mut Snapshot) -> &mut Vec<T>,
-    ) -> Result<Vec<T>, String> {
-        let copy = result.clone();
-        let mut data = self.0.lock().map_err(|e| e.to_string())?;
-        *dest(&mut data) = copy;
-        Ok(result)
-    }
-    pub(super) fn find_adb(&self) -> Result<Vec<AdbDevice>, String> {
-        let devices = Toolkit::find_adb_devices().map_err(|e| e.to_string())?;
-
-        let result_devices: Vec<AdbDevice> = devices
-            .into_iter()
-            .map(|d| AdbDevice {
-                name: d.name,
-                adb_path: d.adb_path.to_string_lossy().to_string(),
-                address: d.address,
-                screencap_methods: d.screencap_methods,
-                input_methods: d.input_methods,
-                config: d.config.to_string(),
-            })
-            .collect();
-        info!("find_adb_devices: {} device(s)", result_devices.len());
-        self.publish(result_devices, |s| &mut s.adb)
-    }
-    pub(super) fn find_windows(
-        &self,
-        class_regex: Option<String>,
-        window_regex: Option<String>,
-    ) -> Result<Vec<Win32Window>, String> {
-        let (windows, _) = discover_desktop_windows(class_regex, window_regex, false)?;
-        self.publish(windows, |s| &mut s.windows)
-    }
-    pub(super) fn find_sockets(&self) -> Result<Vec<String>, String> {
-        let result_sockets = toolkit::wlroots_sockets()?;
-        info!(
-            "find_wlroots_sockets: {} wlroots socket(s)",
-            result_sockets.len()
-        );
-        self.publish(result_sockets, |s| &mut s.sockets)
-    }
-    pub(super) fn find_gamescope(&self) -> Result<Vec<GamescopeInstance>, String> {
-        let instances = LinuxToolkit::load()?.gamescope_instances()?;
-
-        let result_instances: Vec<GamescopeInstance> = instances
-            .into_iter()
-            .map(|i| GamescopeInstance {
-                display_no: i.display_no,
-                pipewire_node_id: i.pipewire_node_id,
-                eis_socket_path: i.eis_socket_path,
-            })
-            .collect();
-
-        info!(
-            "find_gamescope_instances: {} instance(s)",
-            result_instances.len()
-        );
-        self.publish(result_instances, |s| &mut s.gamescope)
+impl From<maa_framework::toolkit::DesktopWindow> for DesktopWindowCandidate {
+    fn from(w: maa_framework::toolkit::DesktopWindow) -> Self {
+        Self {
+            handle: w.hwnd as u64,
+            class_name: w.class_name,
+            window_name: w.window_name,
+            visible: true,
+            iconic: false,
+            cloaked: false,
+            client_width: 0,
+            client_height: 0,
+            window_rect: None,
+            primary_monitor: None,
+            from_enum_windows: false,
+        }
     }
 }
-pub(super) fn diagnose_windows(
+
+pub(in crate::commands) fn find_windows(
+    class_regex: Option<String>,
+    window_regex: Option<String>,
+) -> Result<Vec<Win32Window>, String> {
+    discover_desktop_windows(class_regex, window_regex, false).map(|(windows, _)| windows)
+}
+
+pub(in crate::commands) fn diagnose_windows(
     class_regex: Option<String>,
     window_regex: Option<String>,
 ) -> Result<&'static str, String> {
     discover_desktop_windows(class_regex, window_regex, true).map(|(_, reason)| reason)
 }
+
 fn select_matching_desktop_windows<'a>(
     candidates: &'a [DesktopWindowCandidate],
     class_re: Option<&regex::Regex>,
@@ -235,8 +165,8 @@ fn discover_desktop_windows(
 
     #[cfg(target_os = "windows")]
     let (all_candidates, enum_count, toolkit_count) = {
-        let enum_res = toolkit::enumerate_all_windows();
-        let toolkit_res = toolkit::desktop_windows();
+        let enum_res = win32::enumerate_all_windows();
+        let toolkit_res = super::desktop_windows();
 
         let enum_list = match enum_res {
             Ok(list) => list,
@@ -246,22 +176,7 @@ fn discover_desktop_windows(
             }
         };
         let toolkit_list: Vec<DesktopWindowCandidate> = match toolkit_res {
-            Ok(list) => list
-                .into_iter()
-                .map(|w| DesktopWindowCandidate {
-                    handle: w.hwnd as u64,
-                    class_name: w.class_name,
-                    window_name: w.window_name,
-                    visible: true,
-                    iconic: false,
-                    cloaked: false,
-                    client_width: 0,
-                    client_height: 0,
-                    window_rect: None,
-                    primary_monitor: None,
-                    from_enum_windows: false,
-                })
-                .collect(),
+            Ok(list) => list.into_iter().map(DesktopWindowCandidate::from).collect(),
             Err(err) => {
                 if enum_list.is_empty() {
                     return Err(err);
@@ -277,23 +192,11 @@ fn discover_desktop_windows(
 
     #[cfg(not(target_os = "windows"))]
     let all_candidates: Vec<DesktopWindowCandidate> = {
-        let windows = toolkit::desktop_windows()?;
+        let windows = super::desktop_windows()?;
 
         windows
             .into_iter()
-            .map(|w| DesktopWindowCandidate {
-                handle: w.hwnd as u64,
-                class_name: w.class_name,
-                window_name: w.window_name,
-                visible: true,
-                iconic: false,
-                cloaked: false,
-                client_width: 0,
-                client_height: 0,
-                window_rect: None,
-                primary_monitor: None,
-                from_enum_windows: false,
-            })
+            .map(DesktopWindowCandidate::from)
             .collect()
     };
 
@@ -355,7 +258,7 @@ fn discover_desktop_windows(
                     "find_win32_windows: 0 matched window(s) (enum_total={}, toolkit_total={}, {}, class_regex={:?}, window_regex={:?}, near_misses=[{}])",
                     enum_count,
                     toolkit_count,
-                    toolkit::describe_monitors(),
+                    win32::describe_monitors(),
                     class_regex,
                     window_regex,
                     near_summary.join("; ")
@@ -382,7 +285,7 @@ fn discover_desktop_windows(
                 result_windows.len(),
                 enum_count,
                 toolkit_count,
-                toolkit::describe_monitors(),
+                win32::describe_monitors(),
                 matched_summary.join("; ")
             );
         }
@@ -393,6 +296,7 @@ fn discover_desktop_windows(
 
     Ok((result_windows, "noWindowsHint"))
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

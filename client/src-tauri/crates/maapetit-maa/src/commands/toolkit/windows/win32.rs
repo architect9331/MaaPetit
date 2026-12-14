@@ -1,4 +1,3 @@
-
 use super::DesktopWindowCandidate;
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -203,7 +202,7 @@ unsafe extern "system" fn enum_monitors_cb(
 }
 
 /// 使用原子化的 Win32 `EnumWindows` 枚举全部显示器上的顶层窗口（规避 GetTopWindow/GetNextWindow Z-order 断链）。
-pub(in crate::commands) fn enumerate_all_windows() -> Result<Vec<DesktopWindowCandidate>, String> {
+pub(super) fn enumerate_all_windows() -> Result<Vec<DesktopWindowCandidate>, String> {
     let _dpi_guard = PerMonitorDpiGuard::enter();
     let mut windows = Vec::with_capacity(256);
     let ok = unsafe {
@@ -219,7 +218,7 @@ pub(in crate::commands) fn enumerate_all_windows() -> Result<Vec<DesktopWindowCa
 }
 
 /// 采集当前全部活跃显示器的物理坐标拓扑，用于双屏排障日志。
-pub(in crate::commands) fn describe_monitors() -> String {
+pub(super) fn describe_monitors() -> String {
     let _dpi_guard = PerMonitorDpiGuard::enter();
     let mut monitors: Vec<(bool, [i32; 4])> = Vec::new();
     unsafe {
