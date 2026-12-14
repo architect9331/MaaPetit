@@ -129,5 +129,16 @@ class TestTimeBudget(unittest.TestCase):
         self.assertAlmostEqual(budget.get("turn"), 3.0)
 
 
+    def test_stats_reports_counts_and_latency_percentiles(self):
+        budget = TimeBudget(clock=self.clock)
+        for seconds in (0.010, 0.020, 0.030, 0.040, 0.100):
+            budget.add("recognition", seconds)
+        stats = budget.stats("recognition")
+        self.assertEqual(stats["count"], 5)
+        self.assertAlmostEqual(stats["total_s"], 0.2)
+        self.assertAlmostEqual(stats["p50_ms"], 30.0)
+        self.assertAlmostEqual(stats["p95_ms"], 100.0)
+
+
 if __name__ == "__main__":
     unittest.main()
