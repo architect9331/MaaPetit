@@ -649,6 +649,66 @@ describe('自定义通知', () => {
     expect(h.dispatch.mock.calls[0][4]).toMatchObject({ report: { status: 'stopped' } });
   });
 
+  it('结算期间替换所有普通渠道时仍向原微信投递', async () => {
+    const { setWeixinSession } = await import('@/utils/weixinSession');
+    vi.stubEnv('VITE_CLAWBOT_LIVE', '1');
+    try {
+      setNotification();
+      setWeixinSession('original', true);
+      startNotifier();
+      startInstances();
+      mapTasks({ 101: FIRST_TASK_SELECTED_ID });
+      fire(SUCCEEDED, 101);
+      let finish!: () => void;
+      const reading = new Promise<void>((started) => {
+        h.fishingSummary.mockImplementationOnce(() => new Promise((resolve) => {
+          finish = () => resolve(null);
+          started();
+        }));
+      });
+      stopInstances();
+      await reading;
+      useAppStore.getState().removeExternalNotificationConfig('config-1');
+      useAppStore.getState().addExternalNotificationConfig({
+        id: 'replacement', type: 'customWebhook', url: 'https://example.org', headers: '', body: '{}',
+      });
+      finish();
+      await flush();
+      expect(h.dispatch).toHaveBeenCalledTimes(1);
+      expect(h.dispatch.mock.calls[0][0]).toEqual([]);
+      expect(h.dispatch.mock.calls[0][4]).toMatchObject({ weixinId: 'original' });
+    } finally {
+      setWeixinSession('');
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('读取渔获时关闭 QQ，仍向原 Webhook 发送一次，新增渠道不接收旧报告', async () => {
+    setNotification();
+    const qq = { id: 'qq', type: 'qqBot', appId: 'demo', appSecret: 'sample-secret', userOpenid: 'demo' } as const;
+    useAppStore.getState().addExternalNotificationConfig(qq);
+    startNotifier();
+    startInstances();
+    mapTasks({ 101: FIRST_TASK_SELECTED_ID });
+    fire(SUCCEEDED, 101);
+
+    let finish!: () => void;
+    const reading = new Promise<void>((started) => {
+      h.fishingSummary.mockImplementationOnce(() => new Promise((resolve) => {
+        finish = () => resolve(null);
+        started();
+      }));
+    });
+    stopInstances();
+    await reading;
+    useAppStore.getState().updateExternalNotificationConfig(qq.id, { ...qq, enabled: false });
+    useAppStore.getState().addExternalNotificationConfig({ ...qq, id: 'new' });
+    finish();
+    await flush();
+    expect(h.dispatch).toHaveBeenCalledTimes(1);
+    expect(h.dispatch.mock.calls[0][0]).toEqual([CONFIG]);
+  });
+
   it.each([true, false])('读取渔获时重启，丢弃旧轮结算（手动停止 %s）', async (manual) => {
     setNotification({ sendWhenStopped: true });
     startNotifier();

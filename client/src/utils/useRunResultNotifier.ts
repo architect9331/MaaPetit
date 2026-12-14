@@ -332,8 +332,12 @@ export function createRunResultNotifier(): () => void {
         : await loadFishingAggregate(startedAt, endedAt);
     const current = useAppStore.getState();
     if (cancelled || generation !== runGeneration.get(instanceId)) return;
-    if (current.externalNotification !== latest.externalNotification) return;
+    if (current.externalNotification.delivery !== delivery) return;
     if (status === 'progress' && (!progress || timers.get(instanceId) !== progress)) return;
+    // Store updates replace only the edited channel. Never redirect a pending
+    // report to a new destination, and keep the original secrets for redaction.
+    const recipients = configs.filter((config) => current.externalNotification.configs.includes(config));
+    if (!recipients.length && !weixinId) return;
     const report = buildNotificationReport({
       status,
       kind: 'run_result',
@@ -349,7 +353,7 @@ export function createRunResultNotifier(): () => void {
       fishing: fishing ?? undefined,
     }, notificationSecrets(configs));
     const { title, content } = renderPlain(report, delivery);
-    await dispatchExternalNotification(configs, title, content, 'run', { report, delivery, weixinId });
+    await dispatchExternalNotification(recipients, title, content, 'run', { report, delivery, weixinId });
   }
 
   // The queue can contain several tasks. Start the interval only when the

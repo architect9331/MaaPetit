@@ -30,10 +30,10 @@ vi.mock('@/stores/appStore', async () => {
       externalNotification: {
         configs: settings.markdown ? [
           { id: 'sample', type: 'qqBot', appId: '', appSecret: '', userOpenid: '', format: 'markdown' },
-        ] : settings.webhook ? [{
-          id: 'hook', type: 'customWebhook', enabled: false,
-          url: 'https://user:private@example.org/private?token=private', headers: '', body: '',
-        }] : [],
+        ] : settings.webhook ? ['first', 'second'].map((id) => ({
+          id, type: 'customWebhook', enabled: id === 'second',
+          url: `https://user:private@example.org/private/${id}?token=private`, headers: '', body: '',
+        })) : [],
         delivery: { ...defaultExternalNotificationSettings.delivery, detailLevel: settings.detailLevel },
       },
     }),
@@ -52,7 +52,10 @@ it('keeps a paused channel testable above the results and report without exposin
     const markup = renderToStaticMarkup(createElement(NotificationSection));
     expect(markup).toContain('https://example.org');
     expect(markup).not.toContain('private');
-    expect(markup).toMatch(/aria-checked="false" aria-label="[^"]*notification\.channelAutomatic"/);
+    expect(markup).toContain('aria-checked="false" aria-label="notification.channelCustomWebhook #1 · notification.channelAutomatic"');
+    expect(markup).toContain('aria-checked="true" aria-label="notification.channelCustomWebhook #2 · notification.channelAutomatic"');
+    expect(markup).toContain('>notification.channelCustomWebhook #1</span>');
+    expect(markup).toContain('>notification.channelCustomWebhook #2</span>');
     expect(markup).toMatch(/notification\.channelAutomatic.*notification\.sendTest.*notification\.lastSend.*notificationReport\.detailLevel.*notificationReport\.includeFishingStats.*notificationReport\.previewTitle/s);
   } finally {
     settings.webhook = false;
