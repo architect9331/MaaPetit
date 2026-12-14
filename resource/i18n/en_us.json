@@ -212,9 +212,10 @@
   "option.CoastalFishing_CastStrategy.case.flick_cast": "Flick Cast",
   "option.CoastalFishing_CastStrategy.case.center_recheck": "Center Recheck",
   "option.CoastalFishing_PierBypassMode.label": "Pier Bypass Mode",
-  "option.CoastalFishing_PierBypassMode.description": "Selects how coastal patrol navigates wooden piers: 2D Contour Hug by default, 3-DOF fallback in edge cases; Fast Cornering Is Real Speed caches the last shoreline before the pier, turns early in a wide arc around it while holding W+Shift without releasing, then continuously rejoins the extrapolated shoreline. Best combined with Full-Time Shift Sprint.",
+  "option.CoastalFishing_PierBypassMode.description": "Selects how coastal patrol navigates wooden piers: 2D Contour Hug by default, 3-DOF fallback in edge cases; Fast Cornering Is Real Speed caches the last shoreline before the pier, turns early in a wide arc around it while holding W+Shift without releasing, then continuously rejoins the extrapolated shoreline. Best combined with Akina Mountain Racing God.",
   "option.CoastalFishing_PierBypassMode.case.contour_2d": "2D Contour Hug (Recommended)",
   "option.CoastalFishing_PierBypassMode.case.3dof": "Classic 3-DOF Inland Bypass (Fallback)",
+  "option.CoastalFishing_PierBypassMode.case.coast_arc": "Fast Cornering Is Real Speed",
   "option.CoastalFishing_SprintMode.label": "Patrol Sprint Mode",
   "option.CoastalFishing_SprintMode.description": "Controls Shift sprinting during coastal patrol: Smart Curve Speed (default) sprints on straight open stretches and slows for bends and piers; Akina Mountain Racing God keeps Shift sprinting throughout patrol, holds W and steers with the mouse, and only exits sprint after 2 consecutive fish detections before braking for the fish. Other patrol logic is unchanged.",
   "option.CoastalFishing_SprintMode.case.smart": "Smart Curve Speed (Default)",
@@ -459,6 +460,5 @@
   "option.ShopBuy_CustomLoops.label": "Custom Loop Count",
   "option.ShopBuy_CustomLoops.input.custom_loops.label": "Loop Count",
   "option.ShopBuy_CustomLoops.input.custom_loops.pattern_msg": "Please enter a positive integer between 1 and 999.",
-  "option.GameDisplayProfile.case.Ultrawide": "21:9 Ultrawide",
-  "option.CoastalFishing_PierBypassMode.case.coast_arc": "Fast Cornering Is Real Speed"
+  "option.GameDisplayProfile.case.Ultrawide": "21:9 Ultrawide"
 }

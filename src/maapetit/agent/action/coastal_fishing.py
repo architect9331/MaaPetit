@@ -3321,7 +3321,7 @@ class CoastalFishingAction(CustomAction):
             sampler = _NoopSampleCollector()
         patrol_profile = _normalize_patrol_profile(params.get("patrol_profile", "contour_2d"))
         use_contour_2d = patrol_profile in ("contour_2d", "contour_2d_walk")
-        unified_pier_contour = use_contour_2d and pier_bypass_mode != "3dof"
+        unified_pier_contour = use_contour_2d and pier_bypass_mode == "contour_2d"
         legacy_v0117 = patrol_profile == "v0117"
         legacy_steering = patrol_profile in ("v0117", "v0118")
         enable_sprint = always_sprint or (patrol_profile in ("current", "contour_2d"))
@@ -3549,7 +3549,7 @@ class CoastalFishingAction(CustomAction):
             # 停步是游戏最可能自动取消疾跑的时点；清掉命令态，下一次重新观察。
             sprint_sync.reset_command()
 
-        def _coast_arc_pier_bypass(frame: Frame, now: float) -> None:
+        def _coast_arc_pier_bypass(frame: Frame, now: float) -> bool:
             """弯道快才是真的快：W/Shift 全程不松，提前转大弧线绕过码头后连续回正。"""
             nonlocal walking, stall_ticks
             if not walking:
@@ -3559,18 +3559,36 @@ class CoastalFishingAction(CustomAction):
             inland_dx = 90 if ocean_side == "left" else -90
 
             def _hold_sprint() -> bool:
+                if not always_sprint:
+                    return True
                 if fish_sprint_block:
                     _sync_sprint(frame, now, want=False, reason="fish")
                     return False
                 _sync_sprint(frame, now, want=True)
                 return True
 
+            def _fish_appeared() -> bool:
+                if not always_sprint:
+                    return False
+                cur = runtime.capture()
+                detected = detect_fish_shadows(
+                    cur,
+                    ocean_mask=ocean,
+                    max_y=COASTAL_FISH_MAX_Y,
+                    tracker=adaptive_tracker,
+                    pier_mask=pier_mask,
+                )
+                if not detected:
+                    return False
+                _sync_sprint(cur, task_time.monotonic(), want=False, reason="fish")
+                return True
+
             # 第一段：提前向内陆转大弧线，W 一直按着，不调用 _stop_walking。
             for _ in range(8):
                 if runtime.stopped:
-                    return
-                if not _hold_sprint():
-                    return
+                    return False
+                if _fish_appeared() or not _hold_sprint():
+                    return False
                 _nav_ctrl.relative_camera(runtime.controller, inland_dx, 0, humanize=False)
                 runtime.sleep(0.10)
             # 第二段：紧接第一段按延长线回正，中间不松 W、不停步、不退出疾跑。
@@ -3596,15 +3614,16 @@ class CoastalFishingAction(CustomAction):
                 rejoin_dx = -inland_dx
             for _ in range(7):
                 if runtime.stopped:
-                    return
-                if not _hold_sprint():
-                    return
+                    return False
+                if _fish_appeared() or not _hold_sprint():
+                    return False
                 _nav_ctrl.relative_camera(runtime.controller, rejoin_dx, 0, humanize=False)
                 runtime.sleep(0.10)
             runtime.log(
                 "弯道快才是真的快：提前大弧线绕码头，W+Shift 全程未松，已连续回正。",
                 detail=True,
             )
+            return True
 
         def _reset_contour_pier_state() -> None:
             nonlocal contour_pier_active, contour_pier_seen_beside
@@ -4375,8 +4394,19 @@ class CoastalFishingAction(CustomAction):
                                     fish_stop_latch_until = max(
                                         fish_stop_latch_until, now + _SPRINT_FISH_STOP_LATCH_S
                                     )
-                                if walking:
-                                    # 进入停车范围就直接松 W；允许过冲，停车后不再走步对齐。
+                                stop_now = (
+                                    walking
+                                    if always_sprint
+                                    else (
+                                        walking
+                                        and (
+                                            best_fish.cy >= 230.0
+                                            or best_fish.dist_to_player <= 400.0
+                                        )
+                                    )
+                                )
+                                if stop_now:
+                                    # 全程疾跑进入停车范围就直接松 W；默认模式保持原有近距离条件。
                                     adapter._up(fwd_b)
                                     walking = False
                                     runtime.sleep(0.08)
@@ -5026,21 +5056,27 @@ class CoastalFishingAction(CustomAction):
                     and pier_state.total_px >= 6000
                     and pier_state.ahead_px >= 6000
                 )
-                if (
-                    coast_arc_pier_mode
-                    and (pier_triggers_bypass or coast_arc_early)
-                    and now >= pier_bypass_cooldown_until
-                ):
-                    runtime.log(
-                        f"弯道快才是真的快：提前检测到码头（前方 {pier_state.ahead_px // 1000}k），开始大弧线。",
-                        detail=True,
-                    )
-                    _coast_arc_pier_bypass(frame, now)
-                    pier_bypass_cooldown_until = now + 8.0
-                    pier_seen_ticks = 0
-                    prev_motion_frame = None
-                    stall_grace_until = task_time.monotonic() + 1.5
-                    continue
+                if coast_arc_pier_mode:
+                    if pier_triggers_bypass or coast_arc_early:
+                        pier_seen_ticks += 1
+                        if pier_seen_ticks >= 2 and now >= pier_bypass_cooldown_until:
+                            pier_seen_ticks = 0
+                            runtime.log(
+                                f"弯道快才是真的快：提前检测到码头（前方 {pier_state.ahead_px // 1000}k），开始大弧线。",
+                                detail=True,
+                            )
+                            bypass_ok = _coast_arc_pier_bypass(frame, now)
+                            if bypass_ok:
+                                pier_bypasses += 1
+                                pier_bypass_cooldown_until = now + 8.0
+                            else:
+                                # 遇鱼/停止中断不锁 8s 冷却，下一帧还能重新判断。
+                                pier_bypass_cooldown_until = now
+                            prev_motion_frame = None
+                            stall_grace_until = task_time.monotonic() + 1.5
+                            continue
+                    else:
+                        pier_seen_ticks = 0
                 if pier_shuttle_test and not pier_triggers_bypass:
                     if shuttle_turn_at_walk is not None and walk_clock.elapsed >= shuttle_turn_at_walk:
                         shuttle_turn_at_walk = None
@@ -5731,10 +5767,17 @@ class CoastalFishingAction(CustomAction):
                     )
                     corner_continuous_ticks = 0
                     strafe_stall_ticks = 0
-                    # 急弯也不松 W/Shift：保持前进，只用鼠标镜头把朝向掰过来。
-                    if not walking:
-                        adapter._down(fwd_b)
-                        walking = True
+                    if always_sprint:
+                        # 急弯也不松 W/Shift：保持前进，只用鼠标镜头把朝向掰过来。
+                        if not walking:
+                            adapter._down(fwd_b)
+                            walking = True
+                    else:
+                        # 默认/旧版规则保持原逻辑：急弯退疾跑并停步原地转向。
+                        _sync_sprint(frame, now, want=False, reason="corner")
+                        if walking:
+                            adapter._up(fwd_b)
+                            walking = False
                     dx = steer_dx
                     _nav_ctrl.relative_camera(runtime.controller, dx, 0, humanize=False)
                     last_err_x = err_x
@@ -5757,6 +5800,8 @@ class CoastalFishingAction(CustomAction):
                             tracker=adaptive_tracker,
                             stop_on_front_ocean=True,
                         )
+                        # _walk_guarded 的 finally 会松 W；同步 walking，避免主循环误以为仍按着。
+                        walking = False
                         if runtime.stopped:
                             return False
                         if step_res == "ocean":
@@ -5984,23 +6029,24 @@ class CoastalFishingAction(CustomAction):
                 else:
                     if not place_history or walk_clock.elapsed - last_place_sample_walk >= 0.65:
                         curr_feat = extract_shore_features(frame, ocean_mask=steer_ocean)
-                        stagnant_match: tuple[float, int, float, float] | None = None
+                        stagnant_match: tuple[float, int, float, float, float] | None = None
+                        min_stall_dt = 1.2 if always_sprint else 1.8
                         for old_wt, old_feat in place_history:
                             dt_w = walk_clock.elapsed - old_wt
-                            if dt_w < 1.2:
+                            if dt_w < min_stall_dt:
                                 continue
                             matched, n_in, dy_px, dx_px, angle_deg = match_shore_progress(old_feat, curr_feat)
                             fwd_px = dy_px if legacy_steering else _curved_forward_progress_px(dy_px, dx_px, angle_deg)
                             if matched and (fwd_px / dt_w) <= 20.0:
-                                stagnant_match = (dt_w, n_in, dy_px, dx_px)
+                                stagnant_match = (dt_w, n_in, dy_px, dx_px, fwd_px)
                                 break
                         if stagnant_match is not None:
-                            dt_w, n_in, dy_px, dx_px = stagnant_match
+                            dt_w, n_in, dy_px, dx_px, fwd_px = stagnant_match
                             hard_pinned = n_in >= 20 and dy_px <= 12.0 and abs(dx_px) <= 18.0
-                            # 快速卡阻：1.2s 内几乎无前进就直接掉头，避免像 09:31 那样
-                            # 先等满一个 4.2s 窗口才触发脱困。
+                            # 快速卡阻只用于全程疾跑；默认/旧版仍用原来的 1.8s 窗口。
                             quick_pinned = (
-                                dt_w >= 1.2
+                                always_sprint
+                                and dt_w >= 1.2
                                 and n_in >= 12
                                 and (fwd_px / max(dt_w, 1e-3)) <= 12.0
                             )
