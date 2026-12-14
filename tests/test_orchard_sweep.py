@@ -749,3 +749,105 @@ def test_hidden_step_does_not_cause_repeated_detours_or_change_the_source_map():
             route.approach(start, stuck)
         assert stuck.call_count == (4 if sweep else 2)
         assert grid.all() and route.remaining == {tree.name: tree.center}
+
+
+def test_blocked_return_picks_up_visible_wood_once_without_crediting_the_tree():
+    from unittest.mock import MagicMock
+    import numpy as np
+    import pytest
+    from maapetit.agent.orchard import OrchardError
+    from maapetit.agent.orchard_navigation import Route
+    from tests.test_orchard import config, fake_controller, scene
+    c = fake_controller()
+    c.opts = config(orchard_pace="sweep")
+    tree = Tree("edge", Point(650, 180), 1, 40.)
+    attempt = c.book.begin(tree, tree.stand())
+    attempt.reserved, attempt.levels = 3, (10, 9, 8, 7)
+    grid = np.zeros((200, 300), np.uint8)
+    route = Route([tree], {tree.name}, heading=1, interval=160, grid=grid, floor=grid, sweep=True)
+    frame = scene()
+    c.hud, c.prompt = MagicMock(return_value=frame), MagicMock(return_value=True)
+    def collect(image, selected=None, *, recovery=False):
+        assert image is frame and selected is None and recovery
+        c.book.receive(Counter({"热木": 1}), selected, recovery=True)
+    c.collect = MagicMock(side_effect=collect)
+    move = MagicMock()
+    with pytest.raises(OrchardError, match="起点"):
+        c.check_other_side(tree, tree.stand(), route, move, immediate=attempt)
+    assert c.collect.call_count == 1 and not move.called and not attempt.confirmed
+    assert c.book.snapshot()["unassigned"] == {"热木": 1}
+
+
+def test_sweep_pans_a_short_distance_when_player_is_hidden_by_bottom_dock():
+    from unittest.mock import MagicMock
+    import maapetit.agent.action.tree_chopping_orchard as action
+    from tests.test_orchard import fake_controller, scene
+    c = fake_controller()
+    c.opts = action.Options.parse(dict(route_style="orchard_select", orchard_code="v|1080,615|",
+                                       orchard_pace="sweep"))
+    shown = scene()
+    shown[20:60, 1190:1230] = 255
+    shown[615:640, 65:135] = (34, 184, 225)
+    hidden = shown.copy()
+    hidden[118:130, 615:666] = 0
+    hidden[595:608, 1050:1110] = 245
+    c.rt.capture_vertical_scale = 1.
+    c.rt.capture.return_value = hidden
+    c.rt.swipe.return_value = True
+    c._wait_map = MagicMock(side_effect=[hidden, hidden, hidden, shown])
+    c.close_map, c.hud = MagicMock(), MagicMock()
+    from unittest.mock import patch
+    with patch.object(action, "locate_player_on_map_4way", return_value={"found": False}) as spiral:
+        assert c.map_frame() is shown
+    assert c.rt.swipe.call_count == 2 and not spiral.called
+    x1, y1, x2, y2 = c.rt.swipe.call_args.args
+    assert 0 < y1 - y2 < 200 and 0 < x1 - x2 < 110
+    c.close_map.assert_called_once()
+
+
+def test_resume_near_edge_reuses_the_stitched_map_and_rejects_distant_matches(monkeypatch):
+    import numpy as np
+    import pytest
+    from maapetit.agent.action import tree_chopping_orchard as action
+    from maapetit.agent.orchard import OrchardError
+    from maapetit.agent.orchard_map import OX, OY
+    from tests.test_orchard import fake_controller, scene
+    c = fake_controller()
+    c.opts = action.Options.parse(dict(route_style="orchard_select", orchard_code="v|1000,600|",
+                                       orchard_pace="sweep"))
+    c.rt.capture_vertical_scale = 1.
+    base, live = scene(), scene()
+    atlas = np.zeros((720 + 2 * OY, 1280 + 2 * OX, 3), np.uint8)
+    observed = Point(628, 376)
+    def match(ref, current, goal, scale, refine):
+        assert current is live
+        if ref is base:
+            raise OrchardError("树冠参照不足")
+        assert np.shares_memory(ref, atlas) and refine is action.local_canopy_fit
+        return observed
+    monkeypatch.setattr(action, "locate", match)
+    assert c.map_position(base, live, None, atlas) == Point(988, 616)
+    observed = Point(473, 376)
+    with pytest.raises(OrchardError, match="偏离"):
+        c.map_position(base, live, None, atlas)
+
+
+def test_blocked_return_does_not_interact_after_focus_loss_or_without_a_pickup_prompt():
+    from unittest.mock import MagicMock
+    import pytest
+    from maapetit.agent.orchard import OrchardError
+    from maapetit.agent.orchard_map import RouteBlocked
+    from tests.test_orchard import fake_controller, scene
+    c = fake_controller()
+    c.hud, c.prompt, c.collect = MagicMock(return_value=scene()), MagicMock(return_value=False), MagicMock()
+    tree = Tree("edge", Point(650, 180), 1, 40.)
+    route = MagicMock()
+    route.approach.side_effect = RouteBlocked("受阻")
+    with pytest.raises(RouteBlocked, match="受阻"):
+        c.check_other_side(tree, tree.stand(), route, MagicMock())
+    c.adapter.foreground.return_value = False
+    c.prompt.return_value = True
+    with pytest.raises(OrchardError, match="焦点"):
+        c.check_other_side(tree, tree.stand(), route, MagicMock())
+    c.collect.assert_not_called()
+    assert c.hud.call_count == 1

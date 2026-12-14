@@ -8,7 +8,7 @@ import math
 from .img_types import Frame
 from .orchard import MotionHistory, OrchardError, Point, Pulse, Tree, aligned, movement
 from .orchard_flow import Transfer
-from .orchard_map import NoStand, OX, OY, STEP, cell, clear_segment, isolated_tint, next_stop, walkable
+from .orchard_map import NoStand, OX, OY, RouteBlocked, STEP, cell, clear_segment, isolated_tint, next_stop, walkable
 
 # 只有完整执行并重新定位的动作才能进入位移历史。
 Travel = Callable[[tuple[Pulse, ...], Point], Point]
@@ -129,11 +129,11 @@ class Route:
             # 擦过树干后可能已经站到了另一侧。只从实测所在侧退出，不能横穿树干返回。
             tree = Tree(tree.name, tree.center, -tree.side, tree.spacing)
         if tree is None or tree.side * (tree.center.x - at.x) < -2:
-            raise OrchardError("起点不在已知可通行区域")
+            raise RouteBlocked("起点不在已知可通行区域")
         x, y = cell(at)
         tx, ty = cell(tree.foot())
         if abs(x - tx) + abs(y - ty) > 1:
-            raise OrchardError("起点不在已知可通行区域")
+            raise RouteBlocked("起点不在已知可通行区域")
         # 量化误差或惯性可能让人物落在刚接近的树干内。只能沿来路退出，不能打通障碍。
         for attempt in range(2):
             distances = (18, 16, 14, 12) if self.sweep and attempt else (15, 13, 11)
@@ -160,7 +160,7 @@ class Route:
             at = new
             if walkable(self.grid, at):
                 return at
-        raise OrchardError("无法安全离开上一棵树，请确认位置")
+        raise RouteBlocked("无法安全离开上一棵树，请确认位置")
 
     def _can_face(self, tree: Tree, at: Point) -> bool:
         # 最后靠近的八像素以内是树干自身的碰撞范围。
@@ -353,7 +353,7 @@ class Route:
             if stalls >= 2 and not aligned(new, tree, self.trees):
                 if (detoured or not self.sweep or back_of is not None or self.grid is None
                         or not self._avoid_stall(new, dest)):
-                    raise OrchardError("连续两次移动无进展，请检查朝向、地形和障碍")
+                    raise RouteBlocked("连续两次移动无进展，请检查朝向、地形和障碍")
                 # 保留当前目标，至多重规划一次。新路径必须绕开刚才的方向。
                 at, stalls, detoured, approaching = new, 0, True, False
                 tree, path = next_stop(self.grid, at, {tree.name: tree.center}, can_face=check_face)

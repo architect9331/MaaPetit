@@ -296,6 +296,10 @@ def ground(image: Frame, selection: Selection) -> Frame:
     return terrain(image, selection)[0]
 
 
+class RouteBlocked(OrchardError):
+    """已确认落点，但角色脚下的地面或前方路径不可通行。"""
+
+
 class NoStand(OrchardError):
     """未发出新的移动指令。保留最近的有效定位，以便跳过不可达的补捡点。"""
 
@@ -313,7 +317,7 @@ def next_stop(grid: Frame, start: Point, remaining: dict[str, Point], *,
         return 0 <= c[0] < w and 0 <= c[1] < h and bool(grid[c[1], c[0]])
     source = cell(start)
     if not allowed(source):
-        raise OrchardError("起点不在已知可通行区域")
+        raise RouteBlocked("起点不在已知可通行区域")
     goals: dict[Cell, Tree] = {}
     for name, point in remaining.items():
         for side in (1, -1):

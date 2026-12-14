@@ -22,6 +22,7 @@ from maapetit.agent.file_io import write_json
 from maapetit.agent.game_view import scale_bottom_anchored_roi, scale_vertical_roi
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.map_return import locate_player_on_map_4way
+from maapetit.agent.navigation.map_player_locator import locate_map_player, plan_pan_direction
 from maapetit.agent.orchard import (
     OrchardError, Point, Pulse, Receipts, Tree, locate, map_open, plan,
     player, project, read_receipt, register, visible_score,
@@ -29,7 +30,7 @@ from maapetit.agent.orchard import (
 from maapetit.agent.orchard_harvest import Attempt, HarvestLog
 from maapetit.agent.orchard_flow import MovingPickup, SceneTrack, look_while_walking
 from maapetit.agent.orchard_map import (
-    Atlas, NoStand, OX, OY, Selection, local_canopy_fit, publish, terrain, update_progress, version,
+    Atlas, NoStand, OX, OY, RouteBlocked, Selection, local_canopy_fit, publish, terrain, update_progress, version,
 )
 from maapetit.agent.orchard_navigation import Approach, Route, Travel
 from maapetit.agent.orchard_report import RunTiming, save_trial
@@ -280,6 +281,42 @@ class Controller:
         self._wait_map(False)
         self.hud()
 
+    def _edge_hint(self) -> Point | None:
+        if self.opts.pace != "sweep" or not self.opts.selection:
+            return None
+        return next((p for p in self.opts.selection.trees if p.y >= 540), None)
+
+    def _short_pan(self, frame: Frame) -> Frame | None:
+        """下沿头像栏遮住名牌时，先短拖保留重叠地标。选树坐标只引导拖图。"""
+        hint = self._edge_hint()
+        if hint is None:
+            return None
+        result = locate_map_player(frame)
+        direction, _, _ = plan_pan_direction(result)
+        if direction != "south":
+            return None
+        dx = max(-88, min(88, round((hint.x - 640) / 5)))
+        scale = self.rt.capture_vertical_scale
+        for _ in range(2):
+            self.guard()
+            if not map_open(self.rt.capture(), scale):
+                raise OrchardError("地图已关闭，停止拖动")
+            before = frame
+            if not self.rt.swipe(640 + dx // 2, 400, 640 - dx // 2, 235,
+                                 duration_ms=275, end_hold_ms=135, post_delay=.52):
+                raise OrchardError("地图拖动失败")
+            frame = self._wait_map(True)
+            try:
+                player(frame, scale=scale)
+            except OrchardError:
+                # 第一次拖动未生效时允许再试。已经移动则交回常规搜索，避免越拖越远。
+                change = cv2.absdiff(before[100:470, 155:1125], frame[100:470, 155:1125])
+                if float(change.mean()) >= 4:
+                    break
+                continue
+            return frame
+        return None
+
     def map_frame(self, *, scan: bool = False) -> Frame:
         self.guard()
         if not map_open(self.rt.capture(), self.rt.capture_vertical_scale):
@@ -299,11 +336,15 @@ class Controller:
                     self.rt.sleep(.23)
                     frame = self._wait_map(True)
             else:
-                found = locate_player_on_map_4way(self.rt, max_swipes=8)
-                if not found["found"] or found["frame"] is None:
-                    raise OrchardError("当前视野找不到角色，请打开地图重新定位") from None
-                frame = found["frame"]
-                player(frame, scale=self.rt.capture_vertical_scale)
+                shifted = self._short_pan(frame)
+                if shifted is not None:
+                    frame = shifted
+                else:
+                    found = locate_player_on_map_4way(self.rt, max_swipes=8)
+                    if not found["found"] or found["frame"] is None:
+                        raise OrchardError("当前视野找不到角色，请打开地图重新定位") from None
+                    frame = found["frame"]
+                    player(frame, scale=self.rt.capture_vertical_scale)
             if scan:
                 self.scan(frame)
             elif self.timing is not None:
@@ -343,14 +384,18 @@ class Controller:
         self.rt.log(f"扫描完成，{len(atlas.frames)} 个视野，{len(atlas.points)} 个候选。请打开林区目录的picker.html，黑色区域未覆盖。")
 
     def position(self, base: Frame, goal: Point, canvas: Frame | None) -> Point:
-        frame = self.map_frame()
+        return self.map_position(base, self.map_frame(), goal, canvas)
+
+    def map_position(self, base: Frame, frame: Frame, goal: Point | None, canvas: Frame | None) -> Point:
+        """续跑与每段移动共用定位校验。起步无历史坐标时只在已扫描的边缘附近补查。"""
         scale = self.rt.capture_vertical_scale
         try:
             if self.opts.pace == "sweep":
                 return locate(base, frame, goal, scale, local_canopy_fit)
             return locate(base, frame, goal, scale)
         except OrchardError:
-            if canvas is None:
+            goal = goal or self._edge_hint()
+            if canvas is None or goal is None:
                 raise
         x = max(0, min(canvas.shape[1] - 1280, round(goal.x + OX) - 640))
         y = max(0, min(canvas.shape[0] - 720, round(goal.y + OY) - 360))
@@ -645,6 +690,14 @@ class Controller:
         self.status(f"{tree.name} · 绕到背面拾取")
         try:
             rear = route.approach(at, travel, back_of=tree)
+        except RouteBlocked:
+            # 贴树时地图可能把脚下格判成障碍，此时游戏已经允许原地拾取。
+            # 只检查当前的拾取提示，不再移动或挥斧，也不把散落物归给目标树。
+            self.guard()
+            frame = self.hud()
+            if self.prompt(frame):
+                self.collect(frame, recovery=True)
+            raise
         except NoStand as error:
             if self.journal is None:
                 raise
@@ -820,7 +873,7 @@ class Controller:
             live = self.map_frame()
             mark = player(live, scale=self.rt.capture_vertical_scale)
             if self.opts.pace == "sweep":
-                at = locate(base, live, None, self.rt.capture_vertical_scale, local_canopy_fit)
+                at = self.map_position(base, live, None, canvas)
             else:
                 at = locate(base, live, mark, self.rt.capture_vertical_scale)
             route = [Tree(f"T{i:02}", p, 1, 40.) for i, p in enumerate(selection.trees, 1)]

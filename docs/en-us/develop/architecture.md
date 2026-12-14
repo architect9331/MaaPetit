@@ -136,6 +136,8 @@ The canopy check draws on [pitch control](https://github.com/architect9331/MaaPe
 
 C also checks the last segment toward the trunk when choosing a stand. After two consecutive stalls in a clear direction, it marks the neighboring cells ahead as unavailable on a temporary copy of the map and tries one detour to the same tree. The original map and user exclusions remain intact.
 
+If the bottom dock covers the player nameplate, C uses `navigation.map_player_locator` to choose a pan direction. A short drag preserves overlapping landmarks. When resuming near the edge, the controller can match a region of the stitched map if the first frame lacks landmarks. Selected coordinates only guide the search. If the ground becomes impassable during a return, the controller verifies foreground focus and the pickup prompt, allows one stationary pickup and still reports the navigation error. That pickup remains unattributed.
+
 ### DirectML and Humanized Mouse Motion
 
 - **DirectML**: Inference defaults to CPU. With `MaaPetit_DirectMLAcceleration` enabled, `ort_ctypes.py` tries DirectML devices in turn and falls back to a CPU session if none works or the first inference fails.
