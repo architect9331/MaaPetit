@@ -46,6 +46,7 @@ export interface DesktopAppShellProps {
   topBanner?: ReactNode;
   globalModals: ReactNode;
   mainWorkspace: ReactNode;
+  journalView: ReactNode;
   aggregatorView: ReactNode;
   statisticsView: ReactNode;
   settingsView: ReactNode;
@@ -60,6 +61,7 @@ export function DesktopAppShell({
   topBanner,
   globalModals,
   mainWorkspace,
+  journalView,
   aggregatorView,
   statisticsView,
   settingsView,
@@ -154,6 +156,21 @@ export function DesktopAppShell({
 
   const renderMainRoute = () => {
     switch (currentPage) {
+      case 'journal':
+        return (
+          <Suspense
+            fallback={
+              <div
+                className="flex-1 min-h-0 flex items-center justify-center bg-bg-canvas text-text-secondary"
+                role="status"
+              >
+                {t('common.loading')}
+              </div>
+            }
+          >
+            {journalView}
+          </Suspense>
+        );
       case 'aggregator':
         return (
           <Suspense
