@@ -107,6 +107,26 @@ class Ledger:
                     result.append(Tree(t.name, t.center, side, t.spacing))
             return result
 
+    def selection_status(self, token: str, trees: list[Tree]) -> tuple[set[str], set[str]]:
+        """分开返回当日尝试过、在本张地图上已有木材凭证的树位。"""
+        with account_state_lock():
+            data = self._read()
+            attempted: set[str] = set()
+            verified: set[str] = set()
+            used: set[str] = set()
+            for tree in trees:
+                key = self._tree_key(data["trees"], tree.center)
+                if key not in data["trees"]:
+                    continue
+                if key in used:
+                    raise OrchardError("两个选中点匹配到同一棵已登记的树，请重新选择")
+                used.add(key)
+                attempted.add(tree.name)
+                origin, status, wood = data.get("results", {}).get(key, ("", "", 0))
+                if origin == token and status in ("verified", "partial") and wood > 0:
+                    verified.add(tree.name)
+            return attempted, verified
+
     def checked(self, token: str, tree: Tree) -> None:
         with account_state_lock():
             data = self._read()

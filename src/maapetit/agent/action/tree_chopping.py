@@ -2471,6 +2471,10 @@ class TreeChoppingAction(CustomAction):
         version = os.environ.get("PI_MAAPETIT_APP_VERSION", "").strip()[:32] or "未知"
         runtime.log(f"自动砍树（版本 {version}）。")
         route_style = str(params.get("route_style") or DEFAULT_ROUTE_STYLE).strip().lower()
+        if route_style == "orchard_select":
+            from .tree_chopping_orchard import run_orchard
+
+            return run_orchard(runtime, params)
         if route_style == "blind":
             from .tree_chopping_blind import BlindLayout, run_blind_tree_route
 
@@ -2481,7 +2485,7 @@ class TreeChoppingAction(CustomAction):
                 return False
             return run_blind_tree_route(runtime, layout)
         if route_style not in (ROUTE_STYLE_LINE, ROUTE_STYLE_TILES):
-            runtime.log(f"未知的路线方案：{route_style}（可选 line / tiles / blind）。")
+            runtime.log(f"未知的路线方案：{route_style}，请在自动砍树中重新选择。")
             return False
         resolved_preset: TilePreset | None = None
         if route_style == ROUTE_STYLE_TILES:
