@@ -55,7 +55,8 @@ MaaPetit 采用 MaaFramework ProjectInterface v2 规范（`interface_version: 2`
   "zh_tw": "resource/i18n/zh_cn.json",
   "en_us": "resource/i18n/en_us.json",
   "ja_jp": "resource/i18n/en_us.json",
-  "ko_kr": "resource/i18n/en_us.json"
+  "ko_kr": "resource/i18n/en_us.json",
+  "vi_vn": "resource/i18n/vi_vn.json"
 }
 ```
 

@@ -15,7 +15,7 @@ import {
   type CuisineRecipe,
 } from '@/utils/cuisineRecipes';
 import { getSlotCandidateMaterials, type SlotSelections } from '@/utils/materialPrices';
-import { handbookName } from '@/utils/handbook';
+import { handbookName, localizedItemName } from '@/utils/handbook';
 import { cookingDetails, cookingItems, relatedRecipes } from '@/utils/handbookCooking';
 import { neighborById } from '@/utils/handbookNeighbors';
 import { CookingSlotPicker } from '../CookingSlotPicker';
@@ -175,7 +175,7 @@ export function CookingHandbookDetail({
                   return (
                     item && (
                       <HandbookLink key={id} icon={item.name} onClick={() => onIngredient(id)}>
-                        {language.startsWith('zh') ? item.name : item.enName || item.name} ·{' '}
+                        {localizedItemName(item.name, item.enName, language)} ·{' '}
                         {item.price}
                       </HandbookLink>
                     )

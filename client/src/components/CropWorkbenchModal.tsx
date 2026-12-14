@@ -6,7 +6,7 @@ import { HandbookBack, HandbookCard, HandbookChoice, HandbookLayoutToggle, Handb
   handbookControl, handbookGrid, handbookSelected, type HandbookLayout, type ProgressFilter } from './handbook/HandbookUI';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import { cropDetails } from '@/utils/handbookCrops';
-import { matchesHandbookQuery, matchesProgress, readKnownProgress } from '@/utils/handbook';
+import { localizedItemName, matchesHandbookQuery, matchesProgress, readKnownProgress } from '@/utils/handbook';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -514,7 +514,7 @@ export function CropWorkbenchModal({
                     const detail = cropDetails[crop.seedId];
                     const fruitId = detail?.fruits.normal;
                     const planted = fruitId !== undefined && ownedFruits.has(fruitId);
-                    const name = isZh ? crop.name : detail?.enName || crop.name;
+                    const name = localizedItemName(crop.name, detail?.enName, i18n.language || 'zh-CN');
                     const cycleText = isZh
                       ? `${crop.stages} 天熟 · ${crop.rounds} 茬`
                       : crop.singleDay

@@ -3,6 +3,7 @@ import { expect, it } from 'vitest';
 import enUS from '@/i18n/locales/en-US';
 import jaJP from '@/i18n/locales/ja-JP';
 import koKR from '@/i18n/locales/ko-KR';
+import viVN from '@/i18n/locales/vi-VN';
 import zhCN from '@/i18n/locales/zh-CN';
 import zhTW from '@/i18n/locales/zh-TW';
 
@@ -21,7 +22,7 @@ function collectPlaceholders(locale: Locale, prefix = ''): Record<string, string
 
 const reference = collectPlaceholders(zhCN);
 
-it.each(Object.entries({ 'zh-CN': zhCN, 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': jaJP, 'ko-KR': koKR }))(
+it.each(Object.entries({ 'zh-CN': zhCN, 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': jaJP, 'ko-KR': koKR, 'vi-VN': viVN }))(
   '%s supplies all workbench and price-notice messages used by the new UI',
   (_language, locale) => {
     const messages = locale as unknown as Record<string, Record<string, string>>;
@@ -40,7 +41,7 @@ it.each(Object.entries({ 'zh-CN': zhCN, 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': j
   },
 );
 
-it.each(Object.entries({ 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': jaJP, 'ko-KR': koKR }))(
+it.each(Object.entries({ 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': jaJP, 'ko-KR': koKR, 'vi-VN': viVN }))(
   '%s matches the zh-CN translation keys and interpolation placeholders',
   (_language, locale) => {
     expect(collectPlaceholders(locale)).toEqual(reference);

@@ -113,6 +113,7 @@ import zhTW from '../src/i18n/locales/zh-TW';
 import enUS from '../src/i18n/locales/en-US';
 import jaJP from '../src/i18n/locales/ja-JP';
 import koKR from '../src/i18n/locales/ko-KR';
+import viVN from '../src/i18n/locales/vi-VN';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -688,7 +689,7 @@ describe('persistent installation recovery state', () => {
   });
 
   it('keeps recovery and attention copy in sync across all five locales', () => {
-    const locales = [zhCN, zhTW, enUS, jaJP, koKR];
+    const locales = [zhCN, zhTW, enUS, jaJP, koKR, viVN];
     const requiredKeys = [
       'attention',
       'installComplete',

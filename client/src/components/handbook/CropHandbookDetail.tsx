@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { getRecipeName, LEGACY_RECIPE_ID_MAP } from '@/utils/cuisineRecipes';
 import { CROP_CATALOG, type CropDef } from '@/utils/cropPlanting';
 import { cropDetails, dreamcrownNotes, recipesForCrop } from '@/utils/handbookCrops';
-import { readKnownProgress } from '@/utils/handbook';
+import { localizedItemName, readKnownProgress } from '@/utils/handbook';
 import { cuisineById } from '@/utils/handbookCooking';
 import { HandbookItemIcon } from './HandbookItemIcon';
 import { HandbookHero, HandbookLink, HandbookSection, handbookControl } from './HandbookUI';
@@ -48,7 +48,7 @@ export function CropHandbookDetail({ crop, owned, onToggle, onRadiant, onRecipe 
   const guideIds = ['bountiful', 'odd', 'community-dig', 'community-dreamcrown', 'community-stunted'];
   return (
     <div className="space-y-4">
-      <HandbookHero name={i18n.language.startsWith('zh') ? crop.name : detail.enName} icon={crop.name}
+      <HandbookHero name={localizedItemName(crop.name, detail.enName, i18n.language)} icon={crop.name}
         caption={[crop.name, detail.twName, detail.enName].filter(Boolean).join(' · ')}>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {dream && <HandbookItemIcon name={dream.name} size={38} />}

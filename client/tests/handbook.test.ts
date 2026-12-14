@@ -1,13 +1,15 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import en from '@/i18n/locales/en-US';
 import ja from '@/i18n/locales/ja-JP';
 import ko from '@/i18n/locales/ko-KR';
+import viVN from '@/i18n/locales/vi-VN';
 import zh from '@/i18n/locales/zh-CN';
 import tw from '@/i18n/locales/zh-TW';
 import { CROP_CATALOG } from '@/utils/cropPlanting';
-import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
-import { FLOWER_FAMILIES, FLOWER_RECIPES, getFamilyColorTiers, getFamilyRecipes, getFlowerIconName } from '@/utils/flowerHybrid';
-import { daysUntilBirthday, readKnownProgress } from '@/utils/handbook';
+import i18n from '@/i18n';
+import { CUISINE_RECIPES, filterRecipes, getRecipeName } from '@/utils/cuisineRecipes';
+import { FLOWER_FAMILIES, FLOWER_RECIPES, getColorName, getFamilyColorTiers, getFamilyName, getFamilyRecipes, getFlowerDisplayName, getFlowerIconName } from '@/utils/flowerHybrid';
+import { daysUntilBirthday, handbookName, localizedItemName, matchesHandbookQuery, readKnownProgress, vietnameseName } from '@/utils/handbook';
 import { cookingDetails, cookingItems, cuisineByName, recipeUsesItem } from '@/utils/handbookCooking';
 import { creatures, creatureSets, filterCreatures, type CreatureFilters } from '@/utils/handbookCreatures';
 import { cropDetails, recipesForCrop } from '@/utils/handbookCrops';
@@ -154,9 +156,83 @@ describe('handbook catalog integration', () => {
       }));
     }
 
-    for (const locale of [en, ja, ko, tw]) {
+    for (const locale of [en, ja, ko, tw, viVN]) {
       expect(signature(locale.handbook)).toEqual(signature(zh.handbook));
     }
+  });
+});
+
+describe('Vietnamese handbook names', () => {
+  it('covers every creature, neighbor, enriched recipe and flower variant with an official name', () => {
+    for (const item of creatures) expect(vietnameseName(item.names['zh-CN']), item.names.en).toBeTruthy();
+    for (const neighbor of neighbors) {
+      expect(vietnameseName(neighbor.names['zh-CN']), neighbor.names.en).toBeTruthy();
+      expect(vietnameseName(neighbor.recipe.names['zh-CN']), neighbor.recipe.names.en).toBeTruthy();
+    }
+    for (const name of Object.keys(cookingDetails)) expect(vietnameseName(name), name).toBeTruthy();
+    for (const family of FLOWER_FAMILIES) {
+      for (const { color } of getFamilyColorTiers(family.id)) {
+        expect(vietnameseName(getFlowerIconName(family.id, color)), `${family.id}:${color}`).toBeTruthy();
+      }
+    }
+  });
+
+  it('resolves Vietnamese names, falls back to English and searches without diacritics', () => {
+    const names = { 'zh-CN': '小麦', 'zh-TW': '小麥', en: 'Wheat' };
+    expect(handbookName(names, 'vi-VN')).toBe('Lúa Mì');
+    expect(handbookName(names, 'en-US')).toBe('Wheat');
+    expect(handbookName(names, 'zh-TW')).toBe('小麥');
+    expect(handbookName({ 'zh-CN': '未收录', 'zh-TW': '未收錄', en: 'Unlisted' }, 'vi-VN')).toBe('Unlisted');
+    expect(localizedItemName('瘦小小麦', 'Stunted Wheat', 'vi-VN')).toBe('Lúa Mì Nhỏ Còm');
+    expect(localizedItemName('苹果', 'Apple', 'vi-VN')).toBe('Apple');
+    expect(localizedItemName('小麦', 'Wheat', 'zh-CN')).toBe('小麦');
+  });
+
+  describe('with the Vietnamese UI', () => {
+    // The Node harness stubs i18n (tests/stubs/i18n.ts), so set the active language directly.
+    const setLanguage = (language: string) => { (i18n as { language: string }).language = language; };
+    let previous = 'zh-CN';
+    beforeEach(() => {
+      previous = i18n.language;
+      setLanguage('vi-VN');
+    });
+    afterEach(() => setLanguage(previous));
+
+    it('searches official names with or without diacritics only in the Vietnamese UI', () => {
+      expect(matchesHandbookQuery('lua mi', '小麦', 'Wheat')).toBe(true);
+      expect(matchesHandbookQuery('Lúa Mì', '小麦', 'Wheat')).toBe(true);
+      expect(matchesHandbookQuery('ca chua', '小麦', 'Wheat')).toBe(false);
+      setLanguage('zh-CN');
+      expect(matchesHandbookQuery('lua mi', '小麦', 'Wheat')).toBe(false);
+      const fish = creatures.find((item) => item.kind === 'fish')!;
+      expect(matchesHandbookQuery('ca', fish.names['zh-CN'], fish.names.en)).toBe(matchesHandbookQuery('ca', fish.names['zh-CN'], fish.names.en, fish.names['zh-TW']));
+      expect(vietnameseName(fish.names['zh-CN'])?.startsWith('Cá')).toBe(true);
+    });
+
+    it('shows flower family names and Vietnamese colour words for every variant', () => {
+      expect(getFamilyName('lily')).toBe('Bách Hợp');
+      expect(getFamilyName('sunflower')).toBe('Hoa Hướng Dương');
+      expect(getColorName('lily', 'yellow')).toBe('Vàng');
+      expect(getFlowerDisplayName('lily', 'yellow')).toBe('Bách Hợp Vàng');
+      expect(getColorName('violet', 'purple')).toBe('Tím');
+      for (const family of FLOWER_FAMILIES) {
+        for (const { color } of getFamilyColorTiers(family.id)) {
+          const name = getColorName(family.id, color);
+          expect(name, `${family.id}:${color}`).toBeTruthy();
+          // The plain purple violet is officially just "Violet".
+          if (family.id !== 'violet' || color !== 'purple') expect(getFlowerDisplayName(family.id, color)).toContain(name);
+        }
+      }
+    });
+
+    it('finds cooking recipes by the Vietnamese name shown on the card', () => {
+      const recipe = CUISINE_RECIPES.find((item) => vietnameseName(item.name))!;
+      const shown = getRecipeName(recipe);
+      expect(shown).toBe(vietnameseName(recipe.name));
+      expect(filterRecipes({ query: shown }).map((item) => item.id)).toContain(recipe.id);
+      const unaccented = shown.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
+      expect(filterRecipes({ query: unaccented }).map((item) => item.id)).toContain(recipe.id);
+    });
   });
 });
 

@@ -7,6 +7,7 @@ import cn from '../src/i18n/locales/zh-CN';
 import tw from '../src/i18n/locales/zh-TW';
 import ja from '../src/i18n/locales/ja-JP';
 import ko from '../src/i18n/locales/ko-KR';
+import viVN from '../src/i18n/locales/vi-VN';
 import type { AggregatorFetchResponse } from '../src/types/aggregator';
 import { getAggregatorErrorKey } from '../src/components/aggregator/aggregatorUtils';
 
@@ -108,7 +109,7 @@ describe('five language completeness', () => {
   const flatten = (value: object, prefix = ''): Record<string, string> => Object.fromEntries(Object.entries(value).flatMap(([key, child]) => typeof child === 'string' ? [[prefix + key, child]] : Object.entries(flatten(child, `${prefix}${key}.`))));
   it('provides matching nonempty keys and interpolation tokens in every locale', () => {
     const expected = flatten(en.aggregator);
-    for (const locale of [cn, tw, en, ja, ko]) {
+    for (const locale of [cn, tw, en, ja, ko, viVN]) {
       const current = flatten(locale.aggregator); expect(Object.keys(current).sort()).toEqual(Object.keys(expected).sort());
       for (const [key, value] of Object.entries(current)) { expect(value.trim()).not.toBe(''); expect((value.match(/\{\{\w+\}\}/g) ?? []).sort()).toEqual((expected[key].match(/\{\{\w+\}\}/g) ?? []).sort()); }
     }

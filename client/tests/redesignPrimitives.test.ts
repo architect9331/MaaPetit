@@ -34,6 +34,7 @@ import tw from '../src/i18n/locales/zh-TW';
 import en from '../src/i18n/locales/en-US';
 import ja from '../src/i18n/locales/ja-JP';
 import ko from '../src/i18n/locales/ko-KR';
+import viVN from '../src/i18n/locales/vi-VN';
 
 const readAccent = (name: string): AccentTheme =>
   JSON.parse(readFileSync(new URL(`../src/themes/presets/accents/${name}.json`, import.meta.url), 'utf8'));
@@ -200,7 +201,7 @@ describe('five-locale redesign namespace completeness', () => {
 
   it('has identical nonempty keys and interpolation tokens across all five locales', () => {
     const expected = flatten(en.redesign);
-    for (const locale of [cn, tw, en, ja, ko]) {
+    for (const locale of [cn, tw, en, ja, ko, viVN]) {
       const current = flatten(locale.redesign);
       expect(Object.keys(current).sort()).toEqual(Object.keys(expected).sort());
       for (const [key, value] of Object.entries(current)) {
@@ -253,7 +254,7 @@ describe('five-locale redesign namespace completeness', () => {
       ['extraSettings', 'proxyAndMirrorsTitle'],
     ] as const;
 
-    for (const locale of [cn, tw, en, ja, ko]) {
+    for (const locale of [cn, tw, en, ja, ko, viVN]) {
       for (const pathParts of requiredKeys) {
         let cur: unknown = locale;
         for (const p of pathParts) {
@@ -803,7 +804,7 @@ describe('EmptyInstanceGuide helpers and i18n', () => {
       'queueEmptyHint',
       'queueAddingHint',
     ] as const;
-    for (const locale of [cn, tw, en, ja, ko]) {
+    for (const locale of [cn, tw, en, ja, ko, viVN]) {
       for (const key of keys) {
         expect(typeof locale.preset[key]).toBe('string');
         expect(locale.preset[key].length).toBeGreaterThan(0);

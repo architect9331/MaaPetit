@@ -59,7 +59,7 @@ class I18nIntegrityTests(unittest.TestCase):
     def test_client_locales_match_keys_and_interpolations(self):
         reference = _client_locale_placeholders("zh-CN")
         self.assertIn("logs.messages.scheduleStarted", reference)
-        for locale in ("en-US", "zh-TW", "ja-JP", "ko-KR"):
+        for locale in ("en-US", "zh-TW", "ja-JP", "ko-KR", "vi-VN"):
             with self.subTest(locale=locale):
                 actual = _client_locale_placeholders(locale)
                 self.assertSetEqual(set(actual), set(reference))
@@ -80,6 +80,12 @@ class I18nIntegrityTests(unittest.TestCase):
 
         cjk_in_en = {k: v for k, v in en.items() if CJK_RE.search(v)}
         self.assertEqual(cjk_in_en, {}, f"Unexpected CJK characters in en_us.json: {cjk_in_en}")
+
+        self.assertIn("vi_vn", languages)
+        vi = _read_json(ROOT / languages["vi_vn"])
+        self.assertEqual(set(zh.keys()), set(vi.keys()), "zh_cn and vi_vn key sets must match")
+        cjk_in_vi = {k: v for k, v in vi.items() if CJK_RE.search(v)}
+        self.assertEqual(cjk_in_vi, {}, f"Unexpected CJK characters in vi_vn.json: {cjk_in_vi}")
 
         referenced: set[str] = set()
         raw_cjk: list[tuple[str, str]] = []

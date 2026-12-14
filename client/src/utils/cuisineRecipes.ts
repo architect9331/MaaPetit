@@ -10,7 +10,7 @@
 
 import i18n from '@/i18n';
 import recipeData from '@resource-data/cuisine_recipes.json';
-import { matchesPinyinQuery } from './pinyinSearch';
+import { isVietnameseLanguage, matchesHandbookQuery, vietnameseName } from './handbook';
 import {
   calculateRecipeMaterialCost,
   type RecipeSlotSelections,
@@ -342,6 +342,11 @@ function isZhLocale(): boolean {
   return (i18n.language || '').toLowerCase().startsWith('zh');
 }
 
+/** Official Vietnamese game name for a Chinese item/recipe name, only when the UI is Vietnamese. */
+function viGameName(zhName: string): string | undefined {
+  return isVietnameseLanguage(i18n.language || '') ? vietnameseName(zhName) : undefined;
+}
+
 export function getApplianceLabel(appliance: CookingApplianceId): string {
   if (!isZhLocale()) return EN_APPLIANCE_LABELS[appliance] ?? appliance;
   return COOKING_APPLIANCES.find((a) => a.id === appliance)?.label ?? appliance;
@@ -378,7 +383,7 @@ export function getPantryGroupLabel(group: PantryGroupId): string {
 }
 
 export function getPantryOptionLabel(option: PantryOption): string {
-  if (!isZhLocale()) return EN_PANTRY_OPTION_LABELS[option.id] ?? option.label;
+  if (!isZhLocale()) return viGameName(option.label) ?? EN_PANTRY_OPTION_LABELS[option.id] ?? option.label;
   return option.label;
 }
 
@@ -393,7 +398,7 @@ export function getPantryPresetDescription(preset: PantryPreset): string {
 }
 
 export function getRecipeName(recipe: CuisineRecipe): string {
-  if (!isZhLocale()) return EN_RECIPE_NAMES[recipe.name] ?? recipe.name;
+  if (!isZhLocale()) return viGameName(recipe.name) ?? EN_RECIPE_NAMES[recipe.name] ?? recipe.name;
   return recipe.name;
 }
 
@@ -409,7 +414,7 @@ export function getRecipeTagLabel(tag: string): string {
 }
 
 export function getSlotLabel(slot: IngredientSlot): string {
-  if (!isZhLocale()) return EN_SLOT_LABELS[slot.label] ?? slot.label;
+  if (!isZhLocale()) return viGameName(slot.label) ?? EN_SLOT_LABELS[slot.label] ?? slot.label;
   return slot.label;
 }
 
@@ -566,7 +571,8 @@ export function filterRecipes(options: RecipeFilterOptions): CuisineRecipe[] {
       return false;
     }
     if (q) {
-      const matched = matchesPinyinQuery(
+      // matchesHandbookQuery adds the Vietnamese names of Chinese recipe/ingredient names in the Vietnamese UI.
+      const matched = matchesHandbookQuery(
         q,
         recipe.name,
         EN_RECIPE_NAMES[recipe.name],

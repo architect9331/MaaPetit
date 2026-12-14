@@ -1,3 +1,5 @@
+import viNames from '@/data/handbook/viNames.json';
+import i18n from '@/i18n';
 import { matchesPinyinQuery } from './pinyinSearch';
 
 export interface HandbookNames {
@@ -6,13 +8,42 @@ export interface HandbookNames {
   en: string;
 }
 
+/** Official Vietnamese game names keyed by Simplified Chinese name (scripts/sync_handbook_vi_names.py). */
+const VI_NAMES: Readonly<Record<string, string>> = viNames.names;
+export const VI_FLOWER_FAMILY_NAMES: Readonly<Record<string, string>> = viNames.flowerFamilies;
+
+export function isVietnameseLanguage(language: string): boolean {
+  return language.toLowerCase().startsWith('vi');
+}
+
+export function vietnameseName(zhName: string | undefined | null): string | undefined {
+  return zhName ? VI_NAMES[zhName] : undefined;
+}
+
+/** Picks a game item name for the UI language; Vietnamese falls back to English when no official name exists. */
+export function localizedItemName(zhName: string, enName: string | undefined | null, language: string): string {
+  if (language.toLowerCase().startsWith('zh')) return zhName;
+  if (isVietnameseLanguage(language)) return VI_NAMES[zhName] || enName || zhName;
+  return enName || zhName;
+}
+
 export function handbookName(names: HandbookNames, language: string): string {
+  if (isVietnameseLanguage(language)) return VI_NAMES[names['zh-CN']] || names.en || names['zh-CN'];
   const key = language === 'zh-TW' ? 'zh-TW' : language.startsWith('zh') ? 'zh-CN' : 'en';
   return names[key] || names['zh-CN'];
 }
 
+function stripVietnameseMarks(value: string): string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
+}
+
 export function matchesHandbookQuery(query: string, ...values: (string | undefined)[]): boolean {
-  return matchesPinyinQuery(query, ...values);
+  if (matchesPinyinQuery(query, ...values)) return true;
+  // In the Vietnamese UI, also match official Vietnamese names with or without diacritics.
+  if (!isVietnameseLanguage(i18n.language || '')) return false;
+  const vi = values.map(vietnameseName).filter((name): name is string => !!name);
+  if (vi.length === 0) return false;
+  return matchesPinyinQuery(stripVietnameseMarks(query), ...vi.map(stripVietnameseMarks));
 }
 
 export function matchesProgress(mode: 'all' | 'missing' | 'owned', owned: boolean): boolean {
