@@ -24,6 +24,7 @@ from maapetit.agent.coastal_ai import _OnnxNet, _infer_net, _load_onnx_net, _net
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.ort_ctypes import OrtCtypesSession
+from maapetit.agent.time_budget import timed
 from maapetit.agent.tree_chopping_vision import build_player_sprite_mask
 
 INLAND_SEG_MODEL_PATH = RESOURCE / "model" / "inland" / "inland_seg.onnx"
@@ -377,7 +378,8 @@ class InlandSegmenterAI:
             net = self._net
             if net is None:
                 return None
-            out = _infer_net(net, blob)
+            with timed("model_inland_seg"):
+                out = _infer_net(net, blob)
 
         logits = out[0] if out.ndim == 4 else out  # (C, H, W), C=3 or 4
         logits = logits - np.max(logits, axis=0, keepdims=True)

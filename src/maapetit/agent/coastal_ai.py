@@ -28,7 +28,7 @@ import numpy as np
 from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.ort_ctypes import OrtCtypesSession, _dml_enabled, create_ort_session
-from maapetit.agent.time_budget import timed_fn
+from maapetit.agent.time_budget import timed, timed_fn
 
 
 FISH_MODEL_PATH = RESOURCE / "model" / "fish" / "fish_det.onnx"
@@ -214,7 +214,8 @@ class FishDetectorAI:
             net = self._net
             if net is None:
                 return []
-            out = _infer_net(net, blob)
+            with timed("model_fish_det"):
+                out = _infer_net(net, blob)
 
         if out.ndim == 3:
             out = out[0]
@@ -374,7 +375,8 @@ class CoastalSegmenterAI:
             net = self._net
             if net is None:
                 return None
-            out = _infer_net(net, blob)
+            with timed("model_coastal_seg"):
+                out = _infer_net(net, blob)
 
         logits = out[0] if out.ndim == 4 else out  # (3, H, W)
         logits = logits - np.max(logits, axis=0, keepdims=True)
@@ -518,7 +520,8 @@ class ReticleClassifierAI:
         with self._lock:
             if self._net is None:
                 return None
-            raw = _infer_net(self._net, blob)
+            with timed("model_reticle_cls"):
+                raw = _infer_net(self._net, blob)
         logits = np.asarray(raw, dtype=np.float32).reshape(-1)
         if logits.size < len(RETICLE_CLASSES):
             return None

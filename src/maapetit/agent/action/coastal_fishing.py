@@ -3569,6 +3569,31 @@ class CoastalFishingAction(CustomAction):
                 parts.append(f"{label} {budget.get(name):.0f}s（{budget.ratio(name) * 100:.1f}%）")
             capture = budget.stats("capture")
             recognition = budget.stats("recognition")
+            model_parts = []
+            for name, label in (
+                ("model_fish_det", "鱼影模型"),
+                ("model_coastal_seg", "海岸分割"),
+                ("model_reticle_cls", "准星分类"),
+                ("model_inland_seg", "鱼塘分割"),
+            ):
+                stat = budget.stats(name)
+                if stat["count"]:
+                    model_parts.append(
+                        f"{label} {stat['p50_ms']:.1f}/{stat['p95_ms']:.1f}ms"
+                        f"(n={stat['count']})"
+                    )
+            try:
+                from maapetit.agent.telemetry import get_perf_summary
+
+                perf = get_perf_summary()
+                if perf.get("ocr_n"):
+                    model_parts.append(
+                        f"OCR {perf.get('ocr_ms_p50', 0):.1f}/{perf.get('ocr_ms_p95', 0):.1f}ms"
+                        f"(n={perf.get('ocr_n')})"
+                    )
+            except Exception:
+                pass
+            model_note = f"；模型延迟 p50/p95 {' · '.join(model_parts)}" if model_parts else ""
             try:
                 from maapetit.agent.ort_ctypes import current_ort_provider
 
@@ -3590,7 +3615,7 @@ class CoastalFishingAction(CustomAction):
                 f" recognition={recognition['p50_ms']:.0f}/{recognition['p95_ms']:.0f}ms"
                 f" capture_fps={budget.count('capture') / total:.2f}"
                 f" recognition_fps={budget.count('recognition') / total:.2f}"
-                f" loop_fps={frames_seen / total:.2f} ort={provider}"
+                f" loop_fps={frames_seen / total:.2f} ort={provider}{model_note}"
                 f"；收竿到下一竿 avg={post_catch_avg:.1f}s n={post_catch_wait_count}"
             )
 
