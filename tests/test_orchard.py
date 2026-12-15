@@ -481,6 +481,34 @@ def test_axe_icon_hidden_during_swing_and_stop_safely():
     assert c.adapter.release_key.call_count == 2
 
 
+@pytest.mark.parametrize("misses", [0, 1, 2])
+def test_swing_retries_missing_uid_on_fresh_frames_before_reserving(tmp_path, monkeypatch, misses):
+    import maapetit.agent.account_state as acct
+
+    monkeypatch.setattr(acct, "STATE_PATH", tmp_path / "account.json")
+    c = fake_controller()
+    c.folder = tmp_path
+    c.ledger = action.Ledger(tmp_path, "123456", action.server_day_key)
+    c.vision, c.dialogue, c.food = MagicMock(), MagicMock(), MagicMock()
+    c.dialogue.detect.return_value = None
+    c.food.inspect.return_value = FoodStatus(True, False, True)
+    c.energy = MagicMock(return_value=8)
+    frames = [scene() for _ in range(misses + 1)]
+    retries = iter(frames[1:])
+    after = scene()
+    c.rt.capture.side_effect = lambda: next(retries, after)
+    c.rt.ocr.side_effect = [[]] * misses + [
+        [SimpleNamespace(text="U1D:123456", score=.72, box=(1145, 705, 100, 13))],
+    ]
+    tree = Tree("T", Point(650, 205), 1, 40.)
+    c.swing(c.book.begin(tree, tree.stand()), frames[0])
+    assert c.rt.ocr.call_count == len(frames)
+    for call, frame in zip(c.rt.ocr.call_args_list, frames):
+        assert call.kwargs["frame"] is frame
+    assert c.ledger.count(tree) == 3
+    c.adapter._down.assert_called_once()
+
+
 @pytest.mark.parametrize("text", ["UID:987654321", "UID:12345678", "", "123456789"])
 def test_changed_or_unreadable_uid_prevents_reservation_and_swing(tmp_path, monkeypatch, text):
     import maapetit.agent.account_state as acct
@@ -490,15 +518,52 @@ def test_changed_or_unreadable_uid_prevents_reservation_and_swing(tmp_path, monk
     c.folder = tmp_path
     c.ledger = action.Ledger(tmp_path, "123456789", action.server_day_key)
     c.vision = MagicMock()
+    c.dialogue = MagicMock()
+    c.dialogue.detect.return_value = None
+    c.rt.capture.return_value = scene()
     c.rt.capture_vertical_scale = 1.
     c.rt.ocr.return_value = [SimpleNamespace(text=text, score=.99, box=(1125, 700, 130, 18))]
     c.adapter._down.side_effect = AssertionError("不应挥斧")
     tree = Tree("T", Point(650, 205), 1, 40.)
     with pytest.raises(OrchardError, match="账号"):
         c.swing(c.book.begin(tree, tree.stand()), scene())
+    assert c.rt.capture.call_count == (0 if text.startswith("UID:") else 2)
     c.adapter._down.assert_not_called()
     assert not c.ledger.count(tree)
     assert not (tmp_path / "last_run.json").exists()
+
+
+@pytest.mark.parametrize(("label", "uid"), [
+    ("U1D", "123456"), ("ULd", "1234567"), ("ID", "12345678"), ("UID", "123456789012345"),
+])
+@pytest.mark.parametrize("height", [720, 800])
+def test_uid_uses_shared_hud_crop_and_ignores_unrelated_noise(label, uid, height):
+    c = fake_controller()
+    frame = np.zeros((height, 1280, 3), np.uint8)
+    c.rt.capture_vertical_scale = 1.
+    c.rt.ocr.return_value = [
+        SimpleNamespace(text=uid, score=.65, box=(1176, height - 16, 68, 12)),
+        SimpleNamespace(text="0", score=.31, box=(1144, height - 37, 15, 16)),
+        SimpleNamespace(text="7", score=.78, box=(1178, height - 37, 15, 12)),
+        SimpleNamespace(text=label, score=.72, box=(1145, height - 16, 28, 12)),
+    ]
+    assert c.read_uid(frame) == uid
+    assert c.rt.ocr.call_count == 1
+    assert c.rt.ocr.call_args.kwargs["roi"] == (1040, height - 40, 240, 40)
+
+
+@pytest.mark.parametrize(("second", "expected"), [
+    ("UID:123456789", "123456789"), ("123456789", None), ("UID:987654321", None),
+])
+def test_night_hud_requires_matching_label_on_a_tighter_crop(second, expected):
+    c = fake_controller()
+    c.rt.capture_vertical_scale = 1.
+    c.rt.ocr.side_effect = [
+        [SimpleNamespace(text="123456789", score=.99, box=(1175, 705, 70, 12))],
+        [SimpleNamespace(text=second, score=.99, box=(1146, 705, 100, 13))],
+    ]
+    assert c.read_uid(scene()) == expected
+    assert [call.kwargs["roi"][2:] for call in c.rt.ocr.call_args_list] == [(240, 40), (160, 25)]
 
 
 @pytest.mark.parametrize(("parts", "expected"), [

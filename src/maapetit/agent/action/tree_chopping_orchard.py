@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
 import time
 from collections import Counter
@@ -20,6 +19,7 @@ from maapetit.agent.daily.exploration import (
 )
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.file_io import write_json
+from maapetit.agent.fishing_stats import UID_OCR_MIN_SCORE, compute_uid_ocr_roi, extract_uid_from_texts
 from maapetit.agent.food_vision import FoodVision
 from maapetit.agent.game_view import (
     RATIO_TOLERANCE,
@@ -76,6 +76,9 @@ from maapetit.agent.telemetry import record_task_metrics
 from maapetit.agent.tree_chopping_vision import TreeChoppingVision, ensure_axe_equipped
 
 from . import tree_chopping_controls as controls
+
+UID_READ_ATTEMPTS = 3
+UID_RETRY_INTERVAL = .08
 
 
 @dataclass(frozen=True)
@@ -187,22 +190,38 @@ class Controller:
             raise OrchardError("地图选树暂仅支持 16:9 或 16:10，请调整游戏窗口")
         return frame
 
+    def _uid_strip(self, frame: Frame, roi: tuple[int, int, int, int]) -> str:
+        hits = self.rt.ocr(roi=roi, frame=frame, anchor="world", unfiltered=True)
+        # 快捷栏图标也会被高分识别成数字，只拼接穿过最下方文字中心的片段。
+        line_y = max((h.box[1] + h.box[3] // 2 for h in hits if h.score >= UID_OCR_MIN_SCORE), default=-1)
+        parts = []
+        for hit in sorted(hits, key=lambda h: h.box[0]):
+            if not hit.box[1] <= line_y < hit.box[1] + hit.box[3]:
+                continue
+            if hit.score >= UID_OCR_MIN_SCORE:
+                parts.append(hit)
+            elif parts and hit.text.isdecimal():
+                # 不能把缺失末位的 UID 绑定到短号。
+                x, _, w, h = parts[-1].box
+                if hit.box[0] <= x + w + h:
+                    return ""
+        return "".join(hit.text for hit in parts)
+
     def read_uid(self, frame: Frame) -> str | None:
-        # 夜间快捷栏图标会把 UID 标签与数字分开。只采信右下角有标签的完整读数。
-        roi = scale_bottom_anchored_roi((1120, 695, 160, 25), self.rt.capture_vertical_scale)
-        hits = self.rt.ocr(roi=roi, frame=frame, unfiltered=True)
-        # 不能丢掉低置信度的末位再把前缀当成另一个账号。
-        if any(h.score < .85 for h in hits):
-            return None
-        label = "".join(h.text for h in sorted(hits, key=lambda h: h.box[0]))
-        match = re.fullmatch(r"UID[:：]?([0-9]{9,15})", "".join(label.split()).upper())
-        return str(match[1]) if match else None
+        text = self._uid_strip(frame, compute_uid_ocr_roi(frame.shape))
+        if text.isdecimal():
+            # 夜间快捷栏会遮住标签。只在同一帧的小区域读到标签且数字一致时采信。
+            strip = scale_bottom_anchored_roi((1120, 695, 160, 25), self.rt.capture_vertical_scale)
+            labelled = self._uid_strip(frame, strip)
+            uid = extract_uid_from_texts([labelled], require_full_label=True)
+            return uid if uid == text else None
+        return extract_uid_from_texts([text], require_full_label=True)
 
     def identify_account(self) -> str | None:
         previous = None
-        for i in range(3):
+        for i in range(UID_READ_ATTEMPTS):
             if i:
-                self.rt.sleep(.08)
+                self.rt.sleep(UID_RETRY_INTERVAL)
             uid = self.read_uid(self.capture())
             if uid and previous:
                 return uid if uid == previous else None
@@ -530,10 +549,20 @@ class Controller:
     def swing(self, attempt: Attempt, frame: Frame) -> Frame:
         """同一次长按完成连击。动画期间工具图标会消失，停止输入后再等待恢复。"""
         self.guard()
-        if not self.vision.is_axe_equipped(frame, runtime=self.rt):
-            raise OrchardError("未识别到镐斧")
+        for i in range(UID_READ_ATTEMPTS):
+            if i:
+                self.rt.sleep(UID_RETRY_INTERVAL)
+                frame = self.hud()
+            if not self.vision.is_axe_equipped(frame, runtime=self.rt):
+                raise OrchardError("未识别到镐斧")
+            uid = self.read_uid(frame)
+            if uid:
+                break
+        else:
+            raise OrchardError("无法确认当前账号，请检查右下角 UID 是否可见，未挥斧")
+        self.guard()
         tree = attempt.tree
-        available = self.ledger.reserve_remaining(tree, self.read_uid(frame))
+        available = self.ledger.reserve_remaining(tree, uid)
         attempt.reserved = available
         self.save_progress()
         self.status(f"{tree.name} · 挥斧，最多 {available} 次")
