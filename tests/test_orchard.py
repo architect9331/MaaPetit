@@ -420,3 +420,49 @@ def test_selected_tree_round_trip_counts_only_new_wood_then_skips_on_restart(tmp
     before = presses.copy()
     assert c.execute() and not c.book.total and presses == before
     c.map_frame.assert_called_once()
+
+
+def test_zero_template_recovers_exhausted_frame_without_a_digit_but_not_a_toast():
+    c = fake_controller()
+    c.food = MagicMock()
+    c.rt.capture_vertical_scale = 1.
+    c.rt.ocr.return_value = []
+    c.food.inspect.side_effect = [FoodStatus(True, True, True), FoodStatus(False, True, True),
+                                  FoodStatus(True, False, True, low_stamina_toast=True)]
+    assert c.energy(scene()) == 0
+    assert c.energy(scene()) is None
+    assert c.energy(scene()) is None
+
+
+def test_visible_but_unreadable_stamina_does_not_grant_an_attempt():
+    c = fake_controller()
+    c.food = MagicMock()
+    c.food.inspect_resident.return_value = FoodStatus(True, False, True)
+    c.energy = MagicMock(return_value=None)
+    c.hud = MagicMock(return_value=scene())
+    with pytest.raises(OrchardError, match="体力"):
+        c.ensure_stamina()
+    c.adapter._down.assert_not_called()
+
+
+def test_short_pan_uses_the_matching_bottom_label_even_when_a_distant_point_is_first():
+    c = fake_controller()
+    c.opts = config(orchard_code="0123456789ab|580,-90;1100,607;230,610|")
+    hidden = scene()
+    hidden[118:130, 615:666] = 0
+    hidden[590:607, 194:266] = 255
+    c.drag = MagicMock()
+    c._wait_map = MagicMock(return_value=scene())
+    with patch.object(action, "plan_pan_direction", return_value=("north", 200, "pull_off_screen")):
+        assert c._short_pan(hidden) is not None
+    start, end = c.drag.call_args.args
+    assert start[0] < end[0] and start[1] > end[1]
+
+
+def test_a_contradictory_digit_does_not_get_replaced_by_the_zero_template():
+    c = fake_controller()
+    c.rt.capture_vertical_scale = 1.
+    c.food = MagicMock()
+    c.food.inspect.return_value = FoodStatus(True, True, True)
+    c.rt.ocr.return_value = [SimpleNamespace(text="12", score=.97)]
+    assert c.energy(scene()) is None

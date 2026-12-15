@@ -383,3 +383,67 @@ def test_hidden_step_does_not_cause_repeated_detours_or_change_the_source_map():
         route.approach(start, stuck)
     assert stuck.call_count == 4
     assert grid.all() and route.remaining == {tree.name: tree.center}
+
+
+def test_selection_preserves_spacing_after_subset_and_return():
+    first = Tree("A", Point(640, 210), 1, 50.)
+    second = Tree("B", Point(640, 246), 1, 32.)
+    g, f = landscape([first.center, second.center])
+    r = Route([first, second], set(), heading=1, interval=160, grid=g, floor=f)
+    visit = r.approach(first.stand(), lambda _, p: p)
+    assert visit.tree == first
+    nxt = r.approach(visit.at, lambda _, p: p)
+    assert nxt.tree.name == second.name and nxt.tree.spacing == second.spacing
+    back = r.approach(nxt.at, lambda _, p: p, back_of=second)
+    assert back.tree.spacing == second.spacing and not back.facing
+
+
+def test_visited_neighbour_still_blocks_return_and_single_target_replans():
+    from maapetit.agent.orchard_map import next_stop
+
+    a = Tree("A", Point(649, 200), 1, 40.)
+    b = Tree("B", Point(673, 200), -1, 40.)
+    g, f = landscape([a.center, b.center])
+    initial = Point(662, 215)
+    assert walkable(g, initial) and initial.distance(b.foot()) < 14
+    for allowed in (None, -1):
+        tree, path = next_stop(g, initial, {"A": a.center}, trees=[a, b], required_side=allowed)
+        assert tree.name == "A" and path
+        assert path[-1].distance(b.foot()) > 14
+    r = Route([a, b], {"A", "B"}, heading=1, interval=160, grid=g, floor=f)
+    travel = MagicMock(side_effect=lambda steps, p: p)
+    visit = r.approach(initial, travel, back_of=a)
+    assert travel.called and visit.at.distance(b.foot()) > 14 and not visit.facing
+
+
+def test_exit_retries_subpixel_registration_jitter_once_on_the_same_cell():
+    a = Tree("A", Point(1007, 343), 1, 40.)
+    b = Tree("B", Point(1005, 308), 1, 40.)
+    grid, floor = landscape([a.center, b.center])
+    start, still = Point(995.04, 360.38), Point(995.06, 360.43)
+    assert cell(start) == cell(still) and not walkable(grid, start)
+    route = Route([a, b], {"A"}, heading=1, interval=160, grid=grid, floor=floor)
+    route.last = a
+    travel = MagicMock(side_effect=[still, Point(989, 360)])
+    assert route._depart(start, a, travel) == Point(989, 360)
+    assert all(p.right_ms < 0 for args in travel.call_args_list for p in args.args[0])
+    for unsafe in (Point(996, 360), Point(995.06, 361), Point(995.06, 366)):
+        stop = MagicMock(return_value=unsafe)
+        with pytest.raises(OrchardError):
+            route._depart(start, a, stop)
+        assert stop.call_count == 1
+
+
+def test_realign_near_rounded_trunk_uses_measured_ground_and_stays_on_same_side():
+    tree = Tree("C", Point(965, 229), -1, 40.)
+    grid, floor = landscape([tree.center])
+    route = Route([tree], set(), heading=1, interval=160, grid=grid, floor=floor)
+    visit = route.approach(Point(981.51, 243.38), lambda steps, goal: goal)
+    after = Point(976.98, 243.41)
+    assert not walkable(grid, after) and walkable(floor, after)
+    def travel(steps, goal):
+        return after if steps else Point(969.97, 237.39)
+
+    corrected = route.realign(visit, travel)
+    assert corrected.at == after and corrected.tree == tree
+    assert all(step.right_ms < 0 for step in corrected.facing)

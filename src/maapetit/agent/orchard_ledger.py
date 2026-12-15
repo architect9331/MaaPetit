@@ -148,7 +148,13 @@ class Ledger:
                     if origin != token:
                         status, wood = "reserved", 0
                     markers.append([x, y, status, wood])
-            update_progress(self.folder, token, self.day, markers)
+            update_progress(self.folder, token, self.day, markers, legend={
+                "verified": ("已到账", "Wood received"),
+                "partial": ("部分命中且已到账", "Partial hit, wood received"),
+                "no_receipt": ("命中未到账", "Hit, no wood verified"),
+                "unconfirmed": ("已尝试，未确认命中", "Hit not confirmed"),
+                "reserved": ("已预留", "Reserved"),
+            })
 
     def count(self, tree: Tree, *, reserve: bool = False, batch: int = 1) -> int:
         with account_state_lock():

@@ -93,6 +93,8 @@ def test_picker_distinguishes_reserved_partial_and_received_after_reopening(tmp_
     Ledger(tmp_path).refresh_picker(version)
     status = payload()["progress"]
     assert status["day"] == ledger.day
+    assert set(status["legend"]) == {m[2] for m in status["trees"]}
+    assert "未确认" in status["legend"]["unconfirmed"][0]
     assert [p[2] for p in status["trees"]] == ["verified", "partial", "no_receipt", "unconfirmed", "reserved"]
     assert [p[3] for p in status["trees"]] == [2, 1, 0, 0, 0]
     assert status["trees"][0][:2] == [622, 156]

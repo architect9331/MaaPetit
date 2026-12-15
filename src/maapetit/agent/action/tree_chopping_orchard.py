@@ -48,6 +48,10 @@ class Options:
         return cls(Selection.parse(code) if code else None, 1 if direction == "north" else -1, eat)
 
 
+class CanopyBlocked(OrchardError):
+    """两侧视野都被遮挡，镜头已回正且还没有开始挥斧。"""
+
+
 class Controller:
     display: Callable[[str], None] | None = None
     goal = 0
@@ -78,7 +82,8 @@ class Controller:
             return
         subtitle = "　".join(f"{name} × {count}" for name, count in self.book.total.items()) or "尚未拾取"
         try:
-            self.display(f"林区 · {phase}\n已确认 {len(self.book.confirmed)} / {self.goal or '—'}　"
+            pending = sum(1 for a in self.book.attempts if a.reserved and not a.confirmed)
+            self.display(f"林区 · {phase}\n已到账 {len(self.book.confirmed)} / {self.goal or '—'}　待核实 {pending}　"
                          f"关联木材 {self.book.attributed.total()}　总计 {self.book.total.total()}\n{subtitle}")
         except (OSError, RuntimeError):
             self.display = None
@@ -195,13 +200,15 @@ class Controller:
 
     def _short_pan(self, frame: Frame) -> Frame | None:
         """下沿头像栏遮住名牌时只短拖两次，选树坐标仅用于引导拖图。"""
-        hint = self.opts.selection.edge_hint if self.opts.selection else None
+        hints = [p for p in self.selection.edge_hints if p.y >= 540] if self.opts.selection else []
+        if not hints:
+            return None
+        hint = next((p for p in hints if bottom_nameplate_hint(frame, p)), None)
         if hint is None:
-            return None
-        direction, _, _ = plan_pan_direction(locate_map_player(frame))
-        if direction != "south" and not bottom_nameplate_hint(frame, hint):
-            return None
-        dx = max(-88, min(88, round((hint.x - 640) / 5)))
+            direction, _, _ = plan_pan_direction(locate_map_player(frame))
+            if direction != "south":
+                return None
+        dx = max(-88, min(88, round((hint.x - 640) / 5))) if hint else 0
         for _ in range(2):
             before = frame
             self.drag((640 + dx // 2, 400), (640 - dx // 2, 235))
@@ -325,11 +332,15 @@ class Controller:
         return self.read_feed(frame)[0]
 
     def energy(self, frame: Frame) -> int | None:
-        if not self.food.inspect(frame).hud_visible:
+        status = self.food.inspect(frame)
+        if not status.hud_visible:
             return None
         roi = scale_bottom_anchored_roi((1005, 557, 40, 32), self.rt.capture_vertical_scale, pad_y=2)
         readings = [int(h.text) for h in self.rt.ocr(roi=roi, frame=frame)
                     if h.text.isdecimal() and h.score >= .8 and 0 <= int(h.text) <= 100]
+        # 橙色零值会闪烁。仅有提示横幅或读数冲突时不推定为零。
+        if status.hunger_zero:
+            return 0 if not readings or readings == [0] else None
         return readings[0] if len(readings) == 1 else None
 
     def collect(self, frame: Frame, attempt: Attempt | None = None, *, recovery: bool = False) -> Counter[str]:
@@ -394,6 +405,7 @@ class Controller:
         previous = self.book.attempts[-1].levels if self.book.attempts else ()
         low = previous[-1:] in ((0,), (1,), (2,))
         low_sample = None
+        unreadable = False
         for i in range(4):
             if i:
                 self.rt.sleep(.12)
@@ -401,13 +413,14 @@ class Controller:
             status = self.food.inspect_resident(frame, hud_clear=True, now=time.monotonic())
             if not status.hud_visible:
                 low_sample = None
-                if not low:
+                if not low and not unreadable:
                     return
                 continue
             needs_food = status.hunger_zero or status.low_stamina_toast
             if not needs_food:
                 level = self.energy(frame)
                 if level is None:
+                    unreadable = True
                     low_sample = None
                     continue
                 if level >= 3:
@@ -437,7 +450,7 @@ class Controller:
                         if restored is not None and restored >= 3:
                             return
                     raise OrchardError("补给后未确认体力恢复，未挥斧")
-        if low:
+        if low or unreadable:
             raise OrchardError("无法确认体力已恢复，未挥斧")
 
     def swing(self, attempt: Attempt, frame: Frame) -> Frame:
@@ -520,11 +533,28 @@ class Controller:
         if not self.prompt(frame):
             self.rt.sleep(.16)
             frame = self.hud()
-        if self.prompt(frame):
-            linked = immediate if route.near_target(rear.tree, rear.at) else None
-            self.collect(frame, linked, recovery=True)
+        position = rear.at
+        for step in range(2):
+            if self.prompt(frame):
+                linked = immediate if route.near_target(rear.tree, position) else None
+                items = self.collect(frame, linked, recovery=True)
+                frame = self.hud()
+                if self.prompt(frame):
+                    self.ledger.blocked.add(tree.name)
+                    self.rt.log(f"{tree.name} 仍有拾取提示，保留待捡记录")
+                    return position
+                if items:
+                    break
+            if step:
+                break
+            self.guard()
+            front = route.front_pickup(rear.tree, position, travel)
+            if front is None:
+                break
+            position = front
+            frame = self.hud()
         self.ledger.checked(self.selection.version, tree)
-        return rear.at
+        return position
 
     @contextmanager
     def swing_view(self, tree: Tree, frame: Frame) -> Generator[Frame, None, None]:
@@ -553,29 +583,39 @@ class Controller:
                             raise OrchardError("侧看时发现旧掉落或通知，未挥斧")
                         yield view
                         return
-            if sign == direction:
-                self.guard()
+            self.guard()
+            if not anchor.restored(SceneTrack(self.hud(), self.rt.viewport)):
+                self.rt.sleep(.12)
                 if not anchor.restored(SceneTrack(self.hud(), self.rt.viewport)):
-                    self.rt.sleep(.12)
-                    if not anchor.restored(SceneTrack(self.hud(), self.rt.viewport)):
-                        raise OrchardError("未确认镜头回正，停止转向，未挥斧")
-        raise OrchardError("两侧仍有遮挡，请调整镜头后继续，未挥斧")
+                    raise OrchardError("未确认镜头回正，停止转向，未挥斧")
+        raise CanopyBlocked("两侧仍有遮挡，请调整镜头后继续，未挥斧")
 
     def harvest(self, visit: Approach, route: Route, travel: Travel) -> Point | None:
         tree = visit.tree
         self.ensure_stamina()
         self.collect(self.hud())  # 原有掉落只加入整场总量。
-        self.status(f"{tree.name} · 正对树干")
-        self.play(visit.facing)
-        frame = self.hud()
-        if self.prompt(frame):
-            self.collect(frame)
+        for retry in range(2):
+            self.status(f"{tree.name} · 正对树干")
+            self.play(visit.facing)
             frame = self.hud()
-        if self.prompt(frame) or self.feed(frame):
-            raise OrchardError("仍有旧掉落或通知，请先清理")
-        with self.swing_view(tree, frame) as aimed:
-            attempt = self.book.begin(tree, visit.at)
-            after = self.swing(attempt, aimed)
+            if self.prompt(frame):
+                self.collect(frame)
+                frame = self.hud()
+            if self.prompt(frame) or self.feed(frame):
+                raise OrchardError("仍有旧掉落或通知，请先清理")
+            try:
+                with self.swing_view(tree, frame) as aimed:
+                    attempt = self.book.begin(tree, visit.at)
+                    after = self.swing(attempt, aimed)
+                break
+            except CanopyBlocked:
+                if retry or self.ledger.count(tree):
+                    raise
+                self.guard()
+                self.status(f"{tree.name} · 退回通道重新对齐")
+                visit = route.realign(visit, travel)
+        else:
+            raise OrchardError("未能确认挥斧站位")
         frame = after if aimed is frame else self.hud()
         if not self.prompt(frame):
             self.rt.sleep(.36)
@@ -595,7 +635,8 @@ class Controller:
         self.save_progress()
         if not attempt.confirmed:
             reason = "未确认体力下降" if not attempt.hit else "未核实木材到账"
-            self.rt.log(f"{tree.name} {reason}，保留记录，不重复挥斧")
+            self.rt.log(f"{tree.name} ({tree.center.x:g}, {tree.center.y:g}) {reason}，"
+                        "未计入完成，不重复挥斧")
             if len(self.book.attempts) >= 3 and not any(a.hit for a in self.book.attempts[-3:]):
                 raise OrchardError("连续三棵未确认命中，请检查朝向、地形与可用体力")
             return measured

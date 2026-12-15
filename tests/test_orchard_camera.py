@@ -9,7 +9,8 @@ from maapetit.agent.game_view import REFERENCE_VIEWPORT
 from maapetit.agent.orchard import OrchardError, Point, Pulse, Tree
 from maapetit.agent.orchard_camera import SceneTrack, look_while_walking
 from maapetit.agent.orchard_harvest import Attempt
-from maapetit.agent.orchard_navigation import Approach
+from maapetit.agent.orchard_map import Selection, terrain
+from maapetit.agent.orchard_navigation import Approach, Route
 from maapetit.agent.task_control import TaskStopped
 from tests.test_orchard import fake_controller
 
@@ -95,6 +96,42 @@ def test_holds_a_clear_side_view_during_the_swing_then_restores_heading():
     c.harvest(Approach(tree, tree.stand(), ()), MagicMock(), MagicMock())
     assert len(observed) == 1 and -320 <= observed[0] <= -260
     assert sum(yaw) == 0 and len(yaw) <= 4
+
+
+@pytest.mark.parametrize("obscured_again", [True, False])
+def test_relocates_before_one_more_look_without_replaying_a_swing(obscured_again):
+    hidden = woods()
+    hidden[322:470, 585:695] = (35, 112, 43)
+    clear = hidden.copy()
+    clear[322:470, 585:695] = (120, 56, 61)
+    tree = Tree("T", Point(936, 405), 1, 40.)
+    grid, floor = terrain(np.full((1400, 2100, 3), (30, 104, 50), np.uint8),
+                          Selection("demo", [tree.center], []))
+    route = Route([tree], set(), heading=1, interval=160, grid=grid, floor=floor)
+    visit = route.approach(tree.stand(), lambda steps, goal: goal)
+    c = fake_controller()
+    c.ensure_stamina = c.collect = c.save_progress = c.pulse = MagicMock()
+    c.prompt, c.feed = lambda _: False, lambda _: Counter()
+    c.ledger = MagicMock()
+    c.ledger.count.return_value = 0
+    positions = []
+    def travel(pulses, goal):
+        assert not c.book.attempts
+        positions.append(bool(pulses))
+        return Point(927.92, 414.37) if not pulses else Point(923, 419.43)
+
+    c.hud = lambda: clear if any(positions) and not obscured_again else hidden
+    c.swing = MagicMock(return_value=clear)
+    if obscured_again:
+        with pytest.raises(OrchardError, match="遮挡"):
+            c.harvest(visit, route, travel)
+        assert positions == [False, True]
+        assert not c.swing.called and not c.book.attempts
+        return
+    c.harvest(visit, route, travel)
+    assert positions == [False, True]
+    assert c.swing.call_count == 1 and c.book.attempts[0].at == Point(923, 419.43)
+    assert route.last_stand == c.book.attempts[0].at and not route.remaining
 
 
 def test_aborts_before_second_side_when_camera_did_not_return():

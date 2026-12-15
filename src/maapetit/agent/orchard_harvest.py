@@ -102,6 +102,7 @@ class HarvestLog:
     def snapshot(self) -> dict[str, object]:
         return {
             "confirmed": self.confirmed,
+            "unconfirmed": [a.tree.name for a in self.attempts if a.reserved and not a.confirmed],
             "total_wood": self.total.total(),
             "by_item": dict(self.total),
             "unassigned": dict(self.total - self.attributed),

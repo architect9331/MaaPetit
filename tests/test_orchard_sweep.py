@@ -180,3 +180,92 @@ def test_restart_does_not_report_a_full_selection_when_a_tree_still_has_no_recei
     resumed, repeated, complete = run_field(tmp_path, monkeypatch, observations)
     assert not repeated and not resumed.book.total
     assert not complete
+
+
+def test_attempted_rows_without_observed_hits_stay_visible_with_no_receipt(tmp_path, monkeypatch):
+    # 连续两棵空砍，只有下一棵出现了木材提示。三棵都预留过次数。
+    cases = [(0, None), (0, None), (3, "碎木")]
+    c, cuts, complete = run_field(tmp_path, monkeypatch, cases)
+    assert not complete and cuts == [0, 1, 2]
+    assert c.book.confirmed == {"T03": {"碎木": 3}}
+    page = json.loads((tmp_path/"last_run.json").read_text("utf8"))
+    assert page["unconfirmed"] == ["T01", "T02"]
+    resumed, cuts, done = run_field(tmp_path, monkeypatch, cases)
+    assert not cuts and not done and not resumed.book.total
+
+
+@pytest.mark.parametrize("immediate", [True, False])
+def test_check_the_front_strip_when_no_prompt_is_visible_behind(immediate):
+    c = fake_controller()
+    t = Tree("A", Point(650, 205), 1, 40.)
+    g, f = terrain(np.full((OY+320, OX+770, 3), (26, 128, 48), np.uint8), Selection("test", [t.center], []))
+    route = Route([t], {"A"}, heading=1, interval=160, grid=g, floor=f)
+    attempt = c.book.begin(t, t.stand())
+    attempt.reserved, attempt.levels = 3, (9, 6)
+    here = Point(662, 220)
+    moves = []
+    def travel(steps, goal):
+        nonlocal here
+        assert steps and all(not step.dx and not step.dy for step in steps)
+        here = goal
+        moves.append(goal)
+        return here
+    c.ledger = MagicMock()
+    c.hud = MagicMock(return_value=scene())
+    c.prompt = lambda frame: here.y >= 229 and not c.collect.called
+    def collect(frame, selected=None, *, recovery=False):
+        assert recovery and (selected is attempt if immediate else selected is None)
+        c.book.receive(Counter({"碎木": 1}), selected, recovery=True)
+    c.collect = MagicMock(side_effect=collect)
+    at = c.check_other_side(t, here, route, travel, immediate=attempt if immediate else None)
+    assert at == here and len(moves) == 1 and c.collect.call_count == 1
+    assert attempt.confirmed == immediate and c.book.total == {"碎木": 1}
+    c.ledger.checked.assert_called_once()
+
+
+def test_no_extra_pickup_step_towards_unknown_ground_or_another_trunk():
+    a = Tree("A", Point(650, 205), -1, 40.)
+    b = Tree("B", Point(657, 223), 1, 40.)
+    for trees in ([a], [a, b]):
+        g, f = terrain(np.full((OY+320, OX+770, 3), (30, 110, 30), np.uint8),
+                       Selection("test", [t.center for t in trees], []))
+        if len(trees) == 1:
+            _, y = cell(Point(662, 230))
+            f[y:, :] = g[y:, :] = 0
+        route = Route(trees, {"A"}, heading=1, interval=160, grid=g, floor=f)
+        route.last = a
+        move = MagicMock()
+        assert route.front_pickup(a, a.stand(), move) is None
+        move.assert_not_called()
+
+
+def test_drift_during_front_pickup_leaves_the_return_pending():
+    c = fake_controller()
+    t = Tree("A", Point(650, 205), 1, 40.)
+    g, f = terrain(np.full((OY+320, OX+770, 3), (30, 110, 30), np.uint8), Selection("test", [t.center], []))
+    route = Route([t], {"A"}, heading=1, interval=160, grid=g, floor=f)
+    c.hud = MagicMock(return_value=scene())
+    c.prompt = MagicMock(return_value=False)
+    c.ledger = MagicMock()
+    c.collect = MagicMock()
+    with pytest.raises(RouteBlocked):
+        c.check_other_side(t, Point(662, 220), route, lambda steps, goal: Point(664, 248))
+    c.ledger.checked.assert_not_called()
+    c.collect.assert_not_called()
+
+
+def test_return_does_not_mark_a_persistent_pickup_prompt_as_checked():
+    c = fake_controller()
+    t = Tree("A", Point(650, 205), 1, 40.)
+    c.hud = MagicMock(return_value=scene())
+    c.prompt = MagicMock(return_value=True)
+    c.collect = MagicMock(return_value=Counter())
+    c.ledger = MagicMock()
+    route = MagicMock()
+    route.approach.return_value.at = Point(662, 220)
+    move = MagicMock()
+    c.check_other_side(t, Point(662, 220), route, move)
+    assert c.collect.call_count == 1
+    c.ledger.checked.assert_not_called()
+    c.ledger.blocked.add.assert_called_once_with(t.name)
+    move.assert_not_called()

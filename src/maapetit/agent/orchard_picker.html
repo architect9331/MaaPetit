@@ -56,34 +56,33 @@ button:hover{border-color:#347765}button.active,#copy{color:#fff;background:#176
 const data=__MAP_DATA__;
 const el=id=>document.getElementById(id), canvas=el('map'), ctx=canvas.getContext('2d'), img=new Image();
 const selected=[], blocks=[], history=[];
-const results=(data.progress?.trees||[]).map(([u,v,status,wood])=>({p:[u+data.origin[0],v+data.origin[1]],status,wood}));
-const colors={verified:'#49e6ab',partial:'#7fceff',no_receipt:'#ffa85e',unconfirmed:'#ff968c',reserved:'#dadde3'};
+const results=(data.progress?.trees||[]).map(([u,v,status,value])=>({p:[u+data.origin[0],v+data.origin[1]],status,value}));
+const legend=new Map(Object.entries(data.progress?.legend||{}));
+const palette=['#49e6ab','#7fceff','#ffa85e','#ff968c'];
+const colors=new Map([...legend.keys()].map((key,i)=>[key,palette[i]||'#dadde3']));
 const labels={
-  title:['选择要砍的树','Select trees'], all:['全图','Fit map'], here:['回到起点','Start point'],
+  title:['选择林区树位','Select trees'], all:['全图','Fit map'], here:['回到起点','Start point'],
   views:['视野','Views'], trees:['候选','Candidates'], saved:['棵有记录','recorded'],
-  records:['数字是关联到该树的木材份数。再次选中已记录的树只会复查待捡物，不会再挥斧。任务结束后刷新本页。',
-           'Numbers show wood credited to each tree. Reselect a recorded tree to check for pending drops only. Refresh after the task.'],
-  pending:['只显示未尝试的候选','Hide attempted trees'],
-  guide:['空心圆是候选，金色是已选，蓝点是起点。拖动平移，滚轮缩放。请跳过小树、已砍的树和不同高度的地面。',
-         'Rings mark candidates, gold marks your selection and blue marks the start. Drag to pan or scroll to zoom. Skip saplings, harvested trees and other elevations.'],
+  records:['日期和标记来自上次保存的记录。未标记的区域仍可能有树。','Markers reflect the last saved records. Unmarked areas may still contain trees.'],
+  pending:['只显示无记录的候选','Hide recorded trees'],
+  guide:['空心圆是候选，金色是已选，蓝点是起点。拖动平移，滚轮缩放。请跳过小树和不同高度的地面。地图可能不显示仙人掌等植物，请先到现场核对。',
+         'Rings mark candidates, gold marks selected trees and blue marks the start. Drag to pan or scroll to zoom. Skip saplings and other elevations. Check the area in game as the map may omit plants such as cacti.'],
   pick:['点选','Select'], add:['补标','Add'], block:['禁行区','Avoid'], undo:['撤销','Undo'], clear:['清空','Clear'],
   pickHint:['点击候选圆，再点取消。最多选 64 棵。','Click a ring to toggle it. Select up to 64 trees.'],
-  addHint:['点击漏检的树冠中心。黑色区域没有地图数据。','Click the centre of a missing crown. Black areas are unmapped.'],
+  addHint:['只补标能确认位置的树冠中心。黑色区域没有地图数据。','Mark only crown centres you can identify. Black areas are unmapped.'],
   blockHint:['点在断崖、水边或障碍上标为禁行，再点移除。','Click to mark or unmark cliffs, banks and obstacles.'],
   copy:['复制选树码','Copy selection'],code:['查看选树码','View selection code'],
-  run:['回到「自动砍树 → 地图选树」，粘贴后再启动。只处理选中的树，重新扫描后请重新选树。游戏需使用简体中文。',
-       'Paste into Auto Tree Chopping → Map selection and restart. Only selected trees will be visited. Select again after scanning. Requires the Simplified Chinese game UI.'],
-  verified:['已到账','Verified'],partial:['部分命中','Partial'],no_receipt:['未收到木材','No wood'],
-  unconfirmed:['未确认命中','No hit seen'],reserved:['已预留','Reserved'],
-  count:['棵树','selected'],blocks:['处禁行','blocked'],wood:['关联木材','wood credited'],
+  run:['选树码只适用于本张地图，重新扫描后请重新选树。','The selection code belongs to this map. Select trees again after a new scan.'],
+  count:['棵树','selected'],blocks:['处禁行','blocked'],
   missing:['附近没有候选，请切到补标。','No candidate nearby. Use Add.'],
-  attempted:['该树位已有记录。','Already attempted.'],limit:['已达标记上限。','Selection limit reached.'],
-  duplicate:['这个树位已选中。','Already selected.'],copied:['已复制，回到任务粘贴即可。','Copied. Paste into the task.'],
+  attempted:['该树位已有记录。','Already recorded.'],limit:['已达标记上限。','Selection limit reached.'],
+  duplicate:['这个树位已选中。','Already selected.'],copied:['已复制选树码。','Selection code copied.'],
   fallback:['请按 Ctrl+C 复制。','Press Ctrl+C to copy.']
 };
 let language=navigator.language.toLowerCase().startsWith('zh')?0:1;
 let mode='pick', scale=1, x=0, y=0, start=null;
 const t=key=>labels[key][language];
+const statusText=key=>legend.get(key)?.[language]||t('attempted');
 function translate(){
   document.documentElement.lang=language?'en-US':'zh-CN';
   document.title=t('title')+' · MaaPetit';
@@ -96,12 +95,12 @@ function translate(){
     el('receipts').hidden=false;
     el('stamp').textContent=data.progress.day+' · '+results.length+' '+t('saved');
     el('key').replaceChildren();
-    for(const [status,color] of Object.entries(colors)){
+    for(const [status,color] of colors){
       const n=results.filter(r=>r.status===status).length;
       if(!n) continue;
       const span=document.createElement('span'),i=document.createElement('i');
       i.style.background=color;
-      span.append(i,t(status)+' '+n);
+      span.append(i,statusText(status)+' '+n);
       el('key').append(span);
     }
   }
@@ -119,9 +118,9 @@ function draw(){
   function dot(p,r,stroke,fill){ctx.beginPath();ctx.arc(...p,r,0,Math.PI*2);ctx.lineWidth=2/scale;ctx.strokeStyle=stroke;if(fill){ctx.fillStyle=fill;ctx.fill()}ctx.stroke()}
   for(const p of data.points)if(!past(p))dot(p,Math.max(4/scale,9),'#b7ffeac9');
   if(!el('pendingOnly').checked)for(const r of results){
-    const color=colors[r.status]||colors.reserved;
+    const color=colors.get(r.status)||'#dadde3';
     dot(r.p,Math.max(6/scale,10),'#14372b',color);
-    if(scale>.68){ctx.fillStyle='#153e35';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 12px system-ui';ctx.fillText(r.wood||'?',...r.p)}
+    if(scale>.68){ctx.fillStyle='#153e35';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 12px system-ui';ctx.fillText(r.value||'?',...r.p)}
   }
   for(const p of blocks)dot(p,24,'#ff7963','#e2433255');
   for(const p of selected)dot(p,Math.max(6/scale,9),'#563912','#ffca4a');
@@ -152,7 +151,7 @@ function edit(p){
  if(!old&&!block&&nearest(q,list,16))return refresh(t('duplicate'));
  history.push([selected.slice(),blocks.slice()]);
  if(old)list.splice(list.indexOf(old),1);else list.push(q);
- refresh(record?t(colors[record.status]?record.status:'reserved')+' · '+t('wood')+' '+record.wood:'')
+ refresh(record?statusText(record.status)+' · '+record.value:'')
 }
 canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);start=[e.offsetX,e.offsetY,x,y]};
 canvas.onpointermove=e=>{if(start){x=start[2]+e.offsetX-start[0];y=start[3]+e.offsetY-start[1];draw()}};
