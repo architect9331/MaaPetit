@@ -9,6 +9,7 @@ import re
 import signal
 import subprocess
 import time
+from typing import Any, ClassVar
 from urllib.parse import unquote, urlparse
 
 from . import window
@@ -34,7 +35,7 @@ def _decode_install_path(raw: str | None) -> Path | None:
     return Path(text).expanduser().resolve()
 
 
-def _load_record(record_path: Path) -> dict:
+def _load_record(record_path: Path) -> dict[str, Any]:
     try:
         data = json.loads(record_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -44,7 +45,7 @@ def _load_record(record_path: Path) -> dict:
     return data
 
 
-def _is_petit_planet_record(game_id: str, record: dict) -> bool:
+def _is_petit_planet_record(game_id: str, record: dict[str, Any]) -> bool:
     executable = str(record.get("executable", "")).strip().lower()
     if executable == "petitplanet.exe":
         return True
@@ -71,15 +72,15 @@ class MacGachaHost(MacGameHost):
     game_id: str
     install_path: Path | None = None
 
-    name = "macgacha"
-    supports_launcher_ui = False
+    name: ClassVar[str] = "macgacha"
+    supports_launcher_ui: ClassVar[bool] = False
 
     @property
     def play_url(self) -> str:
         return f"macgacha://play/{self.game_id}"
 
     @classmethod
-    def resolve(cls, settings: dict) -> MacGachaHost:
+    def resolve(cls, settings: dict[str, Any]) -> MacGachaHost:
         app_value = str(settings.get("app", "")).strip()
         apps = (
             [Path(app_value).expanduser()] if app_value
@@ -229,7 +230,8 @@ class MacGachaHost(MacGameHost):
             return not self._window_still_owned(window_id, pid)
 
         try:
-            os.kill(pid, signal.SIGKILL)
+            sigkill = int(getattr(signal, "SIGKILL", signal.SIGTERM))
+            os.kill(pid, sigkill)
         except ProcessLookupError:
             return True
 
@@ -237,7 +239,7 @@ class MacGachaHost(MacGameHost):
             return True
         raise RuntimeError("未能关闭 MacGacha 中的《星布谷地》进程，请检查权限后手动关闭。")
 
-    def metadata(self) -> dict:
+    def metadata(self) -> dict[str, Any]:
         info = {
             "host": self.name,
             "macgacha_app": str(self.app),

@@ -1,10 +1,18 @@
 """CoreGraphics input primitives. Callers gate presses; releases never refocus."""
 from __future__ import annotations
 
-try:
-    import Quartz as Q
-except ImportError:
-    Q = None
+import importlib
+from typing import Any
+
+
+def _load_optional(name: str) -> Any:
+    try:
+        return importlib.import_module(name)
+    except ImportError:
+        return None
+
+
+Q: Any = _load_optional("Quartz")
 
 
 def cursor() -> tuple[float, float]:

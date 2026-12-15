@@ -15,14 +15,15 @@ class MacForegroundInput(ForegroundInput):
     capture_requires_foreground = True
 
     def __init__(self, controller, stopped, ready=lambda: True, bindings=None):
-        self.controller = controller if isinstance(controller, MacController) else MacController(controller)
+        self._mac: MacController = controller if isinstance(controller, MacController) else MacController(controller)
+        self.controller = self._mac
         self.stopped, self.ready = stopped, ready
-        self.controller.stopped = stopped
+        self._mac.stopped = stopped
         self.bindings = bindings or GameKeys()
-        self.held, self.buttons = self.controller.held, self.controller.buttons
+        self.held, self.buttons = self._mac.held, self._mac.buttons
         self.user32 = None
         self._bg_left_held = False
-        info = window.window_info(self.controller.window_id)
+        info = window.window_info(self._mac.window_id)
         if not info or not re.fullmatch(r"\s*(Petit\s*Planet|星布谷地)\s*", info.get("kCGWindowName", "")):
             raise NavigationError("当前连接的窗口不是星布谷地，请重新连接。")
         from maapetit.agent.task_control import active_session
@@ -30,26 +31,26 @@ class MacForegroundInput(ForegroundInput):
         if session is not None:
             session.register(self)
 
-    def window_alive(self):
-        return self.controller.window_alive()
+    def window_alive(self) -> bool:
+        return self._mac.window_alive()
 
-    def minimized(self):
-        return not window.on_screen(self.controller.window_id)
+    def minimized(self) -> bool:
+        return not window.on_screen(self._mac.window_id)
 
-    def foreground(self):
-        return self.window_alive() and window.foreground(self.controller.window_id)
+    def foreground(self) -> bool:
+        return self.window_alive() and window.foreground(self._mac.window_id)
 
     def foreground_window_info(self) -> dict[str, object]:
         return {
             "platform": "macos",
-            "expected_window_id": self.controller.window_id,
+            "expected_window_id": self._mac.window_id,
             "expected_minimized": self.minimized(),
             "fg_pid": window.frontmost_pid(),
         }
 
-    def activate(self):
+    def activate(self) -> bool:
         return not self.stopped() and window.focus_window(
-            self.controller.window_id, timeout=1.5, stopped=self.stopped
+            self._mac.window_id, timeout=1.5, stopped=self.stopped
         )
 
     def _relative_move_fallback(self, dx: int, dy: int) -> bool:
@@ -76,16 +77,16 @@ class MacForegroundInput(ForegroundInput):
         return self.foreground() and not self.minimized()
 
     def release(self):
-        self.controller.release_all()
+        self._mac.release_all()
         self._bg_left_held = False
 
-    def release_key(self, key):
+    def release_key(self, key, *, strict: bool = False):
         if key in self.held:
-            self.controller.post_key_up(key)
+            self._mac.post_key_up(key)
 
     def release_mouse(self, button=0):
         if button in self.buttons:
-            self.controller.post_touch_up(button)
+            self._mac.post_touch_up(button)
 
     force_key_up = release_key
     force_mouse_up = release_mouse
@@ -93,7 +94,7 @@ class MacForegroundInput(ForegroundInput):
 
     def mouse_down(self, button=0):
         self.check()
-        if button not in range(5) or not self.controller.scene_down(button).succeeded:
+        if button not in range(5) or not self._mac.scene_down(button).succeeded:
             raise NavigationError("鼠标动作输入失败。")
 
     def mouse_up(self, button=0):
@@ -131,9 +132,9 @@ class MacForegroundInput(ForegroundInput):
     pulse_key_brief_focus = click_window_key
 
     def _point(self, x, y, ref_size):
-        if not self.controller.frame_size:
-            self.controller.post_screencap().wait()
-        size = self.controller.frame_size
+        if not self._mac.frame_size:
+            self._mac.post_screencap().wait()
+        size = self._mac.frame_size
         if not size:
             raise NavigationError("未获取到游戏画面，请重新连接。")
         return round(x*size[0]/ref_size[0]), round(y*size[1]/ref_size[1])

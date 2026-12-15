@@ -342,14 +342,12 @@ pub fn request_macos_permissions_sync(
         }
         // Request returning false means pending/denied, never a grant.
         let permissions = get_macos_permissions_impl(state)?;
-        let target = settings.or_else(|| {
-            if !permissions.screen_capture {
-                Some(MacOSPermissionSettings::ScreenCapture)
-            } else if !permissions.accessibility {
-                Some(MacOSPermissionSettings::Accessibility)
-            } else {
-                None
-            }
+        let target = settings.or(if !permissions.screen_capture {
+            Some(MacOSPermissionSettings::ScreenCapture)
+        } else if !permissions.accessibility {
+            Some(MacOSPermissionSettings::Accessibility)
+        } else {
+            None
         });
         if let Some(target) = target {
             let permission = match target {

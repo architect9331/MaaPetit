@@ -17,6 +17,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from pathlib import Path
 import re
+from typing import Any, ClassVar
 
 from maapetit.paths import app_root
 from . import window
@@ -36,21 +37,21 @@ PROVIDER_OPTION_KEYS: dict[str, str] = {
 class MacGameHost(ABC):
     """Contract implemented by each macOS game-launch host provider."""
 
-    name: str = ""
+    name: ClassVar[str] = ""
     # Hosts that open a Windows launcher UI requiring OCR button clicks set True.
     # Direct-launch hosts (such as MacGacha via macgacha://play/<id>) set False.
-    supports_launcher_ui: bool = False
+    supports_launcher_ui: ClassVar[bool] = False
 
     @classmethod
     @abstractmethod
-    def resolve(cls, settings: dict) -> MacGameHost:
+    def resolve(cls, settings: dict[str, Any]) -> MacGameHost:
         """Validate user settings and return a ready host instance."""
 
     @abstractmethod
     def owns_pid(self, pid: int) -> bool:
         """Verify that native PID belongs to this host's configured game environment."""
 
-    def windows(self, *, game: bool = True) -> list[dict]:
+    def windows(self, *, game: bool = True) -> list[dict[str, Any]]:
         """Return matching game windows owned by this host; reject ambiguity."""
         if not game:
             return []
@@ -89,7 +90,7 @@ class MacGameHost(ABC):
               stopped=lambda: False) -> bool:
         """Safely close only the verified game window belonging to this host."""
 
-    def metadata(self) -> dict:
+    def metadata(self) -> dict[str, Any]:
         """Return non-sensitive host metadata for startup diagnostics."""
         return {"host": self.name}
 
@@ -113,7 +114,7 @@ def available_providers() -> tuple[str, ...]:
     return tuple(sorted(PROVIDERS))
 
 
-def resolve_host(settings: dict | None = None) -> MacGameHost:
+def resolve_host(settings: dict[str, Any] | None = None) -> MacGameHost:
     """Resolve the active macOS host provider from merged settings."""
     _ensure_builtin_providers()
     params = dict(settings or {})
@@ -124,16 +125,16 @@ def resolve_host(settings: dict | None = None) -> MacGameHost:
     raise ValueError(f"不支持的 macOS 游戏托管方案：{provider}。")
 
 
-def _extract_saved_provider(global_values: dict) -> str:
+def _extract_saved_provider(global_values: dict[str, Any]) -> str:
     raw = global_values.get("MacOSHost")
     if isinstance(raw, dict):
         return str(raw.get("caseName") or raw.get("provider") or DEFAULT_PROVIDER).strip().lower()
     if isinstance(raw, str) and raw.strip():
-        return raw.strip().lower()
+        return str(raw).strip().lower()
     return DEFAULT_PROVIDER
 
 
-def _extract_option_values(source: dict, key: str) -> dict:
+def _extract_option_values(source: dict[str, Any], key: str) -> dict[str, Any]:
     raw = source.get(key)
     if not isinstance(raw, dict):
         return {}
@@ -144,7 +145,7 @@ def _extract_option_values(source: dict, key: str) -> dict:
 _ACTIVE: MacGameHost | None = None
 
 
-def configure(options: dict | None = None) -> MacGameHost:
+def configure(options: dict[str, Any] | None = None) -> MacGameHost:
     """Configure and cache the active host for the standalone startup helper."""
     global _ACTIVE
     from maapetit.agent.client_config import mxu_config

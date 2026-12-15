@@ -154,7 +154,7 @@ impl MacProxyContext {
             }
             let can_try = st
                 .retry_after
-                .map_or(true, |until| Instant::now() >= until);
+                .is_none_or(|until| Instant::now() >= until);
             if st.capturer.is_none() && can_try {
                 match ScStreamCapturer::new(self.window_id, want_short_side) {
                     Some(cap) => {

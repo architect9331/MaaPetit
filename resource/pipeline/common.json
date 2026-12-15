@@ -374,7 +374,6 @@
     },
     "timeout": 30000
   },
-<<<<<<< HEAD
   "MaaPetit_MapPlayerLocate": {
     "recognition": "DirectHit",
     "action": "Custom",

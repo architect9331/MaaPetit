@@ -47,7 +47,7 @@ class MacController:
     def __getattr__(self, name):
         return getattr(self.inner, name)
 
-    def window_alive(self):
+    def window_alive(self) -> bool:
         info = window.window_info(self.window_id)
         return bool(info and int(info.get("kCGWindowOwnerPID", 0)) == self.pid)
 

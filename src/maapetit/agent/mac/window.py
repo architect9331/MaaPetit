@@ -2,15 +2,22 @@
 from __future__ import annotations
 
 import ctypes
+import importlib
 import sys
 import time
+from typing import Any
 
-try:
-    import Quartz
-    import AppKit
-    import ApplicationServices as AX
-except ImportError:  # macOS dependencies are optional on Windows
-    Quartz = AppKit = AX = None
+
+def _load_optional(name: str) -> Any:
+    try:
+        return importlib.import_module(name)
+    except ImportError:  # macOS dependencies are optional on Windows
+        return None
+
+
+Quartz: Any = _load_optional("Quartz")
+AppKit: Any = _load_optional("AppKit")
+AX: Any = _load_optional("ApplicationServices")
 
 
 class _ProcessSerialNumber(ctypes.Structure):
@@ -60,7 +67,7 @@ def frontmost_pid() -> int | None:
     return int(app.processIdentifier()) if app is not None else None
 
 
-def all_windows(*, onscreen=False) -> list[dict]:
+def all_windows(*, onscreen=False) -> list[dict[str, Any]]:
     if Quartz is None:
         return []
     options = (Quartz.kCGWindowListOptionOnScreenOnly if onscreen
@@ -69,7 +76,7 @@ def all_windows(*, onscreen=False) -> list[dict]:
         options | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID) or [])
 
 
-def window_info(window_id: int) -> dict | None:
+def window_info(window_id: int) -> dict[str, Any] | None:
     if Quartz is None:
         return None
     windows = Quartz.CGWindowListCopyWindowInfo(
@@ -78,7 +85,7 @@ def window_info(window_id: int) -> dict | None:
     return dict(windows[0]) if windows else None
 
 
-def windows_above(window_id: int) -> list[dict]:
+def windows_above(window_id: int) -> list[dict[str, Any]]:
     if Quartz is None:
         return []
     return list(Quartz.CGWindowListCopyWindowInfo(
@@ -92,7 +99,12 @@ def bounds(window_id: int) -> tuple[float, float, float, float] | None:
     rect = info.get("kCGWindowBounds", {}) if info else {}
     if not rect or rect.get("Width", 0) <= 0 or rect.get("Height", 0) <= 0:
         return None
-    return tuple(float(rect[k]) for k in ("X", "Y", "Width", "Height"))
+    return (
+        float(rect["X"]),
+        float(rect["Y"]),
+        float(rect["Width"]),
+        float(rect["Height"]),
+    )
 
 
 def on_screen(window_id: int) -> bool:
@@ -201,5 +213,5 @@ def close_window(window_id: int) -> bool:
         button = _attribute(element, "AXCloseButton")
         if button is None:
             return False
-        return AX.AXUIElementPerformAction(button, "AXPress") == 0
+        return bool(AX.AXUIElementPerformAction(button, "AXPress") == 0)
     return False
