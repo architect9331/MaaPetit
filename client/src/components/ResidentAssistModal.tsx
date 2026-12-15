@@ -6,6 +6,7 @@ import {
   BookOpen,
   Bug,
   ChevronsUp,
+  ClipboardList,
   Compass,
   CookingPot,
   Fish,
@@ -54,6 +55,7 @@ export const ASSIST_ITEMS: readonly AssistItemMeta[] = [
   { key: 'AssistFishing', category: 'activity', icon: Fish },
   { key: 'AssistAutoCatch', category: 'activity', icon: Shell },
   { key: 'AssistAutoBug', category: 'activity', icon: Bug },
+  { key: 'AssistHarvestStats', category: 'activity', icon: ClipboardList },
   { key: 'AssistRhythm', category: 'activity', icon: Music },
   { key: 'AssistCooking', category: 'activity', icon: CookingPot },
   { key: 'AssistCrafting', category: 'activity', icon: Hammer },
@@ -162,7 +164,9 @@ export function ResidentAssistModal({
     }
     const store = useAppStore.getState();
     const hasAny = explorationFeatures.some(({ key }) => !!store.explorationSettings[key]);
-    if (!hasAny) return;
+    if (!hasAny) {
+      handleResetDefaults();
+    }
     setExplorationEnabled(true);
   };
 
@@ -231,9 +235,14 @@ export function ResidentAssistModal({
       </div>
 
       <div className="mp-page-header-right">
-        <button type="button" onClick={handleResetDefaults} className="mp-btn mp-btn-sm">
+        <button
+          type="button"
+          onClick={handleResetDefaults}
+          title={t('residentAssist.resetDefaults')}
+          className="mp-btn mp-btn-sm mp-header-action"
+        >
           <RotateCcw className="h-3.5 w-3.5" />
-          <span>{t('residentAssist.resetDefaults')}</span>
+          <span className="mp-header-action-label">{t('residentAssist.resetDefaults')}</span>
         </button>
         <button
           type="button"
@@ -248,18 +257,15 @@ export function ResidentAssistModal({
           <kbd className="mp-kbd">{hotkeyLabel}</kbd>
         </span>
         <label
-          className={clsx(
-            'relative flex cursor-pointer items-center gap-2 text-[13px] font-medium text-text-primary whitespace-nowrap',
-            selectedCount === 0 && !assistEnabled && 'opacity-50 cursor-not-allowed',
-          )}
+          className="relative flex cursor-pointer items-center gap-2 text-[13px] font-medium text-text-primary whitespace-nowrap"
           title={t('residentAssist.masterTooltip')}
         >
           <span>{t('residentAssist.masterSwitchLabel')}</span>
           <input
             type="checkbox"
             role="switch"
+            data-testid="resident-assist-master-input"
             className="peer sr-only"
-            disabled={selectedCount === 0 && !assistEnabled}
             checked={assistEnabled}
             onChange={(event) => handleToggleMaster(event.target.checked)}
           />

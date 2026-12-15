@@ -161,6 +161,7 @@ export interface DebugOverlaySettings {
   customY?: number;
   collapsed: boolean;
   clickThroughLocked: boolean;
+  antiCapture: boolean;
   /** 背景不透明度百分比（35–100，默认 86） */
   opacity: number;
   /** 是否显示 detail=True 的详细调试日志 */
@@ -175,6 +176,7 @@ export const defaultDebugOverlaySettings: DebugOverlaySettings = {
   position: 'top-left',
   collapsed: false,
   clickThroughLocked: false,
+  antiCapture: true,
   opacity: 86,
   showDetailLogs: true,
   maxLogLines: 60,
@@ -224,6 +226,7 @@ export function normalizeDebugOverlaySettings(
     customY,
     collapsed: Boolean(raw?.collapsed),
     clickThroughLocked: Boolean(raw?.clickThroughLocked),
+    antiCapture: raw?.antiCapture !== false,
     opacity,
     showDetailLogs:
       typeof raw?.showDetailLogs === 'boolean'
@@ -246,9 +249,11 @@ export interface HotkeySettings {
 }
 
 // 外部通知渠道配置（移植自 MAA 的外部通知设置模型：多渠道列表 + 投递条件）
-// 运行时为明文；持久化时敏感字段由 utils/notificationConfig 做 XOR 混淆（非强加密）。
+// 运行时为明文；落盘由 Rust 使用系统凭据库中的密钥加密。
 export interface CustomWebhookNotificationConfig {
   id: string;
+  /** Automatic delivery is enabled when omitted. */
+  enabled?: boolean;
   type: 'customWebhook';
   url: string;
   /** 每行一个 "名称: 值" 形式的请求头，可为空 */
@@ -264,31 +269,27 @@ export interface CustomWebhookNotificationConfig {
  */
 export interface QqBotNotificationConfig {
   id: string;
+  /** Automatic delivery is enabled when omitted. */
+  enabled?: boolean;
   type: 'qqBot';
+  format?: 'plain' | 'markdown';
   appId: string;
-  /** 机器人 ClientSecret（落盘混淆存储） */
+  /** 机器人 ClientSecret（落盘加密） */
   appSecret: string;
   /** 扫码绑定用户的 openid，即通知接收人 */
   userOpenid: string;
 }
 
-/** 旧版「运行结果推送」迁移而来的 GET 模板地址，保留 {title} / {content} 占位符语义 */
-export interface LegacyWebhookNotificationConfig {
-  id: string;
-  type: 'legacyWebhook';
-  url: string;
-}
-
-export type ExternalNotificationConfig =
-  | CustomWebhookNotificationConfig
-  | QqBotNotificationConfig
-  | LegacyWebhookNotificationConfig;
+export type ExternalNotificationConfig = CustomWebhookNotificationConfig | QqBotNotificationConfig;
 
 // 外部通知投递条件
 export interface ExternalNotificationDeliverySettings {
   enable: boolean; // 总开关
   sendWhenComplete: boolean; // 运行结束且未记录失败证据时发送
+  sendWhenStopped: boolean;
   sendWhenError: boolean; // 有任务失败时发送
+  /** Include coastal radiant catches in external notifications. Missing legacy values default to true. */
+  sendOnRadiantCatch?: boolean;
   detailLevel: 'compact' | 'detailed';
   includeFishingStats: boolean;
 }
@@ -303,7 +304,9 @@ export const defaultExternalNotificationSettings: ExternalNotificationSettings =
   delivery: {
     enable: false,
     sendWhenComplete: true,
+    sendWhenStopped: false,
     sendWhenError: true,
+    sendOnRadiantCatch: true,
     detailLevel: 'detailed',
     includeFishingStats: true,
   },
@@ -330,7 +333,7 @@ export type FishingOverlayShowMode = 'fishing' | 'always';
 export interface FishingOverlaySettings {
   /** 是否启用屏幕钓鱼数据悬浮窗（默认关闭） */
   enabled: boolean;
-  /** 显示时机：仅钓鱼挂机时显示 / 常驻显示 */
+  /** 显示时机：仅钓鱼挂机时显示 / 游戏运行时常驻 */
   showMode: FishingOverlayShowMode;
   /** 停靠位置预设或自由拖动自定义位置 */
   position: FishingOverlayPosition;
@@ -342,6 +345,7 @@ export interface FishingOverlaySettings {
   collapsed: boolean;
   /** 鼠标穿透锁定：true 全窗穿透（按住 Alt 悬停抬头临时解锁）；false 智能抬头交互 */
   clickThroughLocked: boolean;
+  antiCapture: boolean;
   /** 背景不透明度百分比（45-95，默认 84） */
   opacity: number;
 }
@@ -352,8 +356,37 @@ export const defaultFishingOverlaySettings: FishingOverlaySettings = {
   position: 'top-right',
   collapsed: false,
   clickThroughLocked: false,
+  antiCapture: true,
   opacity: 84,
 };
+
+/**
+ * 主窗口置顶（Pin）设置。
+ *
+ * 只有「置顶窗口点击穿透」会被持久化（`settings.windowPinClickThrough`）；
+ * 置顶本身与透明度属于「临时摆一下」的显示态，跨会话残留会让用户下次启动时
+ * 面对一个自己没印象的置顶/半透明窗口，因此只作为运行期状态使用。
+ */
+export interface WindowPinSettings {
+  /** 是否让主窗口常驻最前（浮在窗口化/无边框全屏的游戏之上） */
+  enabled: boolean;
+  /** 置顶态整窗不透明度百分比（40-100，100 表示不透明） */
+  opacity: number;
+  /** 置顶时整窗点击穿透（持久化偏好，默认开启）；按住 Alt 临时恢复交互 */
+  clickThrough: boolean;
+  /** 透明度是否被用户手动调过（仅本次会话有效，用于「首次自动套用 80%」） */
+  opacityCustomized: boolean;
+}
+
+export const defaultWindowPinSettings: WindowPinSettings = {
+  enabled: false,
+  opacity: 100,
+  clickThrough: true,
+  opacityCustomized: false,
+};
+
+/** 开启点击穿透后自动套用的默认不透明度（用户未手动调整过时使用） */
+export const DEFAULT_PIN_CLICK_THROUGH_OPACITY = 80;
 
 // 应用设置
 export interface AppSettings {
@@ -362,7 +395,7 @@ export interface AppSettings {
   explorationEnabled?: boolean;
   theme: 'light' | 'dark' | 'system';
   accentColor?: AccentColor; // 强调色
-  language: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR';
+  language: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'vi-VN';
   backgroundImage?: string; // 背景图片路径
   backgroundOpacity?: number; // 背景图片不透明度 (0-100)
   /** 删除等危险操作是否需要二次确认 */
@@ -380,6 +413,8 @@ export interface AppSettings {
   mirrorChyan?: MirrorChyanSettings;
   proxy?: ProxySettings; // 代理设置
   showOptionPreview?: boolean; // 是否在任务列表显示选项预览
+  /** 是否启用界面轻动效（默认 true；系统减少动态效果优先） */
+  interfaceMotionEnabled?: boolean;
   sidePanelExpanded?: boolean; // 右侧面板是否展开（连接+截图）
   connectionPanelExpanded?: boolean; // 连接设置卡片是否展开
   screenshotPanelExpanded?: boolean; // 实时截图卡片是否展开
@@ -392,13 +427,12 @@ export interface AppSettings {
   onboardingCompleted?: boolean; // 新用户引导是否已完成
   setupVersion?: number; // 已完成的首次设置和使用须知版本
   preflightAcks?: string[]; // 运行前检查中选择不再提示的项目
-  /** @deprecated 旧版运行结果推送地址，仅用于向后兼容读取并迁移为 externalNotification 中的 legacyWebhook 配置 */
-  runResultWebhook?: string;
   externalNotification?: ExternalNotificationSettings; // 外部通知设置（多渠道 + 投递条件）
   hotkeys?: HotkeySettings; // 快捷键设置
+  minimap?: import('../windows/minimapTypes').MinimapSettings;
   tcpCompatMode?: boolean; // 通信兼容模式，强制使用 TCP 而非 IPC
   webServerEnabled?: boolean; // Web 服务器是否启用（默认 false，重启生效）
-  allowLanAccess?: boolean; // Web UI 允许局域网访问（绑定 0.0.0.0，重启生效）
+  allowLanHttp?: boolean; // 已确认通过明文 HTTP 允许局域网访问（绑定 0.0.0.0，重启生效）
   webServerPort?: number; // Web 服务器监听端口（默认 12701，重启生效）
   minimizeToTray?: boolean; // 关闭时最小化到托盘（默认 false）
   releaseWindowWhenIdle?: boolean; // 没有任务时断开游戏窗口，开始任务时再连接（默认 true）
@@ -407,20 +441,20 @@ export interface AppSettings {
   autoStartRemovedInstanceName?: string; // 被删除的自动执行配置名称（用于提示用户）
   /** 前置动作轮询设备就绪后、连接前的额外延迟秒数（默认 5，仅通过编辑 mxu.json 修改） */
   preActionConnectDelaySec?: number;
-  /** 是否开启错误与运行诊断上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
+  /** 是否开启错误与崩溃诊断上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
   helpImproveSoftware?: boolean;
-  /** 是否开启路线与坐标调优数据上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
-  helpImproveRouteTelemetry?: boolean;
+  /** 是否开启匿名功能与性能统计上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
+  helpImproveUsageTelemetry?: boolean;
   /** Windows HDR 画面兼容模式：自动识别 / 强制浮点采集 / 关闭（默认 auto） */
   hdrCaptureMode?: HdrCaptureMode;
   /** Windows HDR 色调映射亮度补偿百分比（50-150，默认 100） */
   hdrBrightness?: number;
   /** 钓鱼数据悬浮窗设置（屏幕半透明 HUD） */
   fishingOverlay?: FishingOverlaySettings;
-  /** 是否开启海岸与天气视觉采样上报（帮助改进软件），默认 true；调试 / 开发版本强制关闭 */
+  /** 置顶窗口是否点击穿透（本功能唯一持久化的字段，默认开启） */
+  windowPinClickThrough?: boolean;
+  /** 是否开启视觉场景采样上报（钓鱼与白线路线，自动遮罩 UID），默认 true；调试 / 开发版本强制关闭 */
   helpImproveCoastalSamples?: boolean;
-  /** 是否开启祝福闪光匿名统计上报（帮助改进软件），默认 true */
-  helpImproveBlessingStats?: boolean;
   /** 独立调试信息悬浮窗配置（默认关闭） */
   debugOverlay?: DebugOverlaySettings;
 }
@@ -502,6 +536,7 @@ export const defaultConfig: MxuConfig = {
     accentColor: defaultAccentColor,
     language: 'system',
     confirmBeforeDelete: false,
+    interfaceMotionEnabled: true,
     maxLogsPerInstance: DEFAULT_MAX_LOGS_PER_INSTANCE,
     autoClearLogsOnLaunch: true,
     logRetentionDays: 7,
@@ -511,9 +546,8 @@ export const defaultConfig: MxuConfig = {
     windowSize: defaultWindowSize,
     mirrorChyan: defaultMirrorChyanSettings,
     helpImproveSoftware: true,
-    helpImproveRouteTelemetry: true,
+    helpImproveUsageTelemetry: true,
     helpImproveCoastalSamples: true,
-    helpImproveBlessingStats: true,
   },
 };
 

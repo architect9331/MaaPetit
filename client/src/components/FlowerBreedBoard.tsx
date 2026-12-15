@@ -7,9 +7,9 @@
  * 布局：宽屏左右分栏（左库存、右推荐且右侧吸顶），窄屏把推荐提到最前面，
  * 避免库存列表太长时用户要翻半天才看得到结果。
  *
- * 全部本地计算：规则来自 `flowerHybrid.ts`，数量存 localStorage，不依赖游戏画面。
+ * 推荐在本地计算。库存可手动编辑，也可从游戏花卉栏批量读取。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Eraser, Grid3X3, Search, Sprout } from 'lucide-react';
 
@@ -21,54 +21,22 @@ import {
   getFamilyColorTiers,
   getFamilyName,
   getFlowerDisplayName,
+  getFlowerZhDisplayName,
   type FlowerColorId,
   type FlowerFamilyId,
   type FlowerRecipe,
 } from '@/utils/flowerHybrid';
-import { buildBreedRecommendations, type BreedRecommendation, type FlowerInventory } from '@/utils/flowerBoard';
-
-const STORAGE_KEY = 'maapetit-flower-inventory-v1';
-
-type Inventory = FlowerInventory;
+import {
+  MAX_FLOWER_STOCK, buildBreedRecommendations, updateFlowerStock, type BreedRecommendation, type FlowerInventory,
+} from '@/utils/flowerBoard';
+import { isVietnameseLanguage, matchesHandbookQuery } from '@/utils/handbook';
+import { FlowerScanButton } from './FlowerPlacementPanel';
 
 interface Props {
-  /** 把某条组合带到「双约束排阵计算器」里算摆法（父本锁定、花系锁定、数量按库存带过去） */
-  onSimulateRecipe?: (
-    recipe: FlowerRecipe,
-    counts: { a: number; b: number },
-  ) => void;
-}
-
-/** 全部已知「花系:颜色」键，用来把废弃/伪造的库存键挡在计算之外。 */
-const KNOWN_FLOWER_KEYS = new Set<string>(FLOWER_FAMILIES.flatMap(({ id }) =>
-  getFamilyColorTiers(id).map(({ color }) => flowerKey(id, color)),
-));
-
-/** 读取本地库存；坏数据一律当空，别让看板起不来。 */
-function readInventory(): Inventory {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    // JSON 数组同样是 object，必须先挡掉；否则下标键会混进库存。
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const next: Inventory = {};
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      // 只认已知花色键 + 真正的 number（布尔/字符串一律丢弃，避免 Number(true) === 1 的幽灵计数）。
-      if (!KNOWN_FLOWER_KEYS.has(key) || typeof value !== 'number') continue;
-      const qty = Math.trunc(value);
-      if (Number.isFinite(qty) && qty > 0) next[key] = Math.min(99, qty);
-    }
-    return next;
-  } catch {
-    return {};
-  }
-}
-
-function clampQty(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(99, Math.trunc(value)));
+  inventory: FlowerInventory;
+  focusFamily: FlowerFamilyId | null;
+  onInventoryChange: (next: FlowerInventory) => void;
+  onSimulateRecipe: (recipe: FlowerRecipe) => void;
 }
 
 function ColorDot({ color }: { color: FlowerColorId }) {
@@ -86,53 +54,35 @@ function ColorDot({ color }: { color: FlowerColorId }) {
   );
 }
 
-export function FlowerBreedBoard({ onSimulateRecipe }: Props = {}) {
+export function FlowerBreedBoard({ inventory, focusFamily, onInventoryChange, onSimulateRecipe }: Props) {
   const { t, i18n } = useTranslation();
-  const [inventory, setInventory] = useState<Inventory>(readInventory);
   const [query, setQuery] = useState('');
   const [onlyOwned, setOnlyOwned] = useState(false);
-
+  const targetCard = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(inventory));
-    } catch {
-      // 本地存储不可用（隐私模式等）时忽略，只是不持久化。
-    }
-  }, [inventory]);
+    targetCard.current?.scrollIntoView({ block: 'center' });
+  }, [focusFamily]);
 
-  const setQty = useCallback((family: FlowerFamilyId, color: FlowerColorId, raw: number) => {
-    const key = flowerKey(family, color);
-    const qty = clampQty(raw);
-    setInventory((prev) => {
-      const next = { ...prev };
-      if (qty === 0) delete next[key];
-      else next[key] = qty;
-      return next;
-    });
-  }, []);
+  const setQty = (family: FlowerFamilyId, color: FlowerColorId, raw: number) => {
+    const next = updateFlowerStock(inventory, family, color, raw);
+    if (next !== inventory) onInventoryChange(next);
+  };
 
   // 数字输入的草稿：手机端退格会先经过空串，若立刻把 0 写进库存，配合「只看已填」整块花色会当场消失、
   // 输入框也跟着失焦。这里先只改草稿，输入合法数字才落库，空串留到 blur 再按 0 处理。
   const [qtyDraft, setQtyDraft] = useState<Record<string, string>>({});
 
-  const commitDraft = useCallback(
-    (family: FlowerFamilyId, color: FlowerColorId, raw: string) => {
-      const key = flowerKey(family, color);
-      setQtyDraft((prev) => {
-        if (!(key in prev)) return prev;
-        const next = { ...prev };
-        delete next[key];
-        return next;
-      });
-      if (raw.trim() === '') {
-        setQty(family, color, 0);
-        return;
-      }
-      const value = Number(raw);
-      if (Number.isFinite(value)) setQty(family, color, value);
-    },
-    [setQty],
-  );
+  const commitDraft = (family: FlowerFamilyId, color: FlowerColorId, raw: string) => {
+    const key = flowerKey(family, color);
+    setQtyDraft((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    const value = Number(raw);
+    if (Number.isFinite(value)) setQty(family, color, value);
+  };
 
   const ownedKinds = Object.keys(inventory).length;
 
@@ -147,11 +97,19 @@ export function FlowerBreedBoard({ onSimulateRecipe }: Props = {}) {
     return FLOWER_FAMILIES.filter((family) => {
       const tiers = getFamilyColorTiers(family.id);
       const matchesQuery = normalizedQuery.length === 0
-        || getFamilyName(family.id).toLowerCase().includes(normalizedQuery)
-        || tiers.some((tier) =>
-          getColorName(family.id, tier.color).toLowerCase().includes(normalizedQuery)
-          // 完整花名（如「青百合」/「White Daisy」）也要能搜到，别只匹配花系名和颜色名。
-          || getFlowerDisplayName(family.id, tier.color).toLowerCase().includes(normalizedQuery));
+        || matchesHandbookQuery(
+          query,
+          getFamilyName(family.id),
+          ...tiers.flatMap((tier) => [
+            getColorName(family.id, tier.color),
+            // 完整花名（如「青百合」/「White Daisy」）也要能搜到，别只匹配花系名和颜色名。
+            getFlowerDisplayName(family.id, tier.color),
+          ]),
+          // 越南语界面：传入中文名以映射官方越南语名，支持不带声调检索。
+          ...(isVietnameseLanguage(language || '')
+            ? [family.name, ...tiers.map((tier) => getFlowerZhDisplayName(family.id, tier.color))]
+            : []),
+        );
       if (!matchesQuery) return false;
       if (!onlyOwned) return true;
       return tiers.some((tier) => (inventory[flowerKey(family.id, tier.color)] ?? 0) > 0);
@@ -163,6 +121,7 @@ export function FlowerBreedBoard({ onSimulateRecipe }: Props = {}) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-sm text-text-secondary">{t('flowerWorkbench.boardHint')}</p>
+        <FlowerScanButton />
         <label className="flex items-center gap-1.5 rounded-lg border border-border bg-bg-primary px-2.5 py-1.5 text-sm focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/30">
           <Search className="h-3.5 w-3.5 text-text-secondary" aria-hidden />
           <input
@@ -196,7 +155,7 @@ export function FlowerBreedBoard({ onSimulateRecipe }: Props = {}) {
             <button
               type="button"
               onClick={() => {
-                setInventory({});
+                onInventoryChange({});
                 setQtyDraft({});
               }}
               className="rounded-lg border border-border bg-bg-primary px-2.5 py-1 text-xs text-text-primary hover:border-accent/60"
@@ -215,7 +174,11 @@ export function FlowerBreedBoard({ onSimulateRecipe }: Props = {}) {
               {visibleFamilies.map((family) => {
                 const tiers = getFamilyColorTiers(family.id);
                 return (
-                  <div key={family.id} className="rounded-xl border border-border bg-bg-secondary p-3">
+                  <div
+                    key={family.id}
+                    ref={family.id === focusFamily ? targetCard : null}
+                    className="rounded-xl border border-border bg-bg-secondary p-3"
+                  >
                     <h4 className="mb-2 text-sm font-semibold text-text-primary">
                       {getFamilyName(family.id)}
                     </h4>
@@ -232,7 +195,7 @@ export function FlowerBreedBoard({ onSimulateRecipe }: Props = {}) {
                           <input
                             type="number"
                             min={0}
-                            max={99}
+                            max={MAX_FLOWER_STOCK}
                             inputMode="numeric"
                             value={
                               qtyDraft[flowerKey(family.id, tier.color)]
@@ -300,25 +263,15 @@ export function FlowerBreedBoard({ onSimulateRecipe }: Props = {}) {
                   <span className="ml-auto text-xs text-text-secondary">
                     {getFamilyName(item.family)}
                   </span>
-                  {onSimulateRecipe && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSimulateRecipe(item.recipe, {
-                          a: inventory[flowerKey(item.family, item.parentA)] ?? 0,
-                          b:
-                            inventory[
-                              flowerKey(item.family, item.selfCross ? item.parentA : item.parentB)
-                            ] ?? 0,
-                        })
-                      }
-                      className="rounded-lg border border-border bg-bg-primary px-2 py-1 text-xs font-medium text-text-primary hover:border-accent/60"
-                      title={t('flowerWorkbench.boardGoSimulate')}
-                    >
-                      <Grid3X3 className="mr-1 inline h-3 w-3" />
-                      {t('flowerWorkbench.boardGoSimulate')}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => onSimulateRecipe(item.recipe)}
+                    className="rounded-lg border border-border bg-bg-primary px-2 py-1 text-xs font-medium text-text-primary hover:border-accent/60"
+                    title={t('flowerWorkbench.boardGoSimulate')}
+                  >
+                    <Grid3X3 className="mr-1 inline h-3 w-3" />
+                    {t('flowerWorkbench.boardGoSimulate')}
+                  </button>
                 </li>
               ))}
             </ul>

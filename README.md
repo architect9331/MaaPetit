@@ -12,7 +12,7 @@
 [![Stars](https://img.shields.io/github/stars/architect9331/MaaPetit?color=d6a24a)](https://github.com/architect9331/MaaPetit/stargazers)
 [![下载量](https://img.shields.io/github/downloads/architect9331/MaaPetit/total?color=4a9f76)](https://github.com/architect9331/MaaPetit/releases)
 [![平台](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-237483)](https://github.com/architect9331/MaaPetit/releases)
-[![QQ用户群](https://img.shields.io/badge/QQ用户群-1131051992%20%7C%201139251633%20%7C%201129074063-4c8bf5)](#交流与反馈)
+[![QQ用户群](https://img.shields.io/badge/QQ用户群-1131051992%20%7C%201139251633%20%7C%201129074063%20%7C%201140330401-4c8bf5)](#交流与反馈)
 [![许可](https://img.shields.io/badge/license-AGPL--3.0--only-54665e)](LICENSE)
 
 基于图像识别与 MaaFramework 构建，覆盖《星布谷地》日常领奖、3D 自动寻路、多场景自动钓鱼、常驻探索辅助，以及农作物、花朵杂交、料理食谱、友邻、生物与星海六合一离线手册与规划工作台。
@@ -27,6 +27,10 @@ Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https:
 
 前往 [Releases](https://github.com/architect9331/MaaPetit/releases) 下载 **Windows x64 运行包**（`MaaPetit-v*-win-x86_64.zip`），完整解压到普通目录后启动 `MaaPetit.exe`。
 
+Apple Silicon Mac 可使用 **macOS 14+ 运行包**（`MaaPetit-v*-macos-aarch64.dmg`），将应用拖入应用程序目录后按 [macOS 配置与构建说明](docs/zh-cn/manual/macos.md) 授权并配置游戏托管方案（默认 MacGacha）。
+
+只需浏览器控制时，可在解压目录运行 `maapetitd.exe`。首次连接、局域网证书与定时任务见[无头服务](docs/zh-cn/manual/settings.md#无头服务)。
+
 [已有 Mirror酱 CDK？前往 Mirror酱高速下载 →](https://mirrorchyan.com/zh/projects?rid=MaaPetit&source=maapetit_readme)
 
 首次配置请看[快速开始与安装](docs/zh-cn/manual/quick-start.md)，按游戏比例选择 16:9 窗口或 16:10 全屏配置，并核对按键与任务预设。开启了系统 HDR 的设备无需手动关闭 HDR，客户端默认通过 Windows WGC FP16 采集与 GPU 色调映射自动还原色彩（详见[连接、画面与 HDR](docs/zh-cn/manual/connection.md)）。软件内置 Mirror酱 与 GitHub（含自定义镜像站）在线增量更新。
@@ -38,7 +42,7 @@ Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https:
 - 🎣 **多场景自动钓鱼**：
   - **海岸巡逻**：离线 AI 识别全天候海域、木码头与普通/金边鱼影（兼容浅滩、黄昏、暗夜与 HDR），开阔岸线自动奔跑巡逻并贴边绕过木码头，支持按全部 / 金边优先 / 仅金边筛选鱼影、自动追踪瞄准抛竿收线、遇礁石尽头平滑转镜掉头，偏入内陆时自动开大地图定位返海。
   - **星空街市绕桥**：围绕街市拱桥四个桥角按 H 形路线往返巡航，内置运河专属识鱼、抢鱼回避与浮漂防游走实时收竿。
-  - **定点钓鱼**：自动瞄准鱼影抛竿、咬钩提竿、红线泄力防断线、跳过新图鉴气泡；进食前确认无工具占用与弹窗遮挡后自动按 `Z` 补充体力，并在拉鱼瞬间解析首次上钩与「焕彩个体」对白气泡，按品质与焕彩分类统计渔获。
+  - **鱼塘自动钓鱼**：沿鱼塘或内陆湖岸边铺设的白线巡逻，发现鱼影后自动靠岸抛竿，支持闭环和折返路线。
 - 🧭 **常驻辅助与自动做菜**：支持全局快捷键（默认 `F9`）或鼠标侧键随手启停，内置自动对话（默认避开友邻功能菜单）、自动拾取（常规拾取、成熟作物采摘与雪球三项独立开关，支持自定义黑白名单）、自动提竿、自动吃食物、自动跳跃、自动疾跑、自动赶海、自动捕虫、星空街市自动节奏挑战、辅助做菜、足迹手册与万象收藏自动领取共 12 项常驻辅助；另设「自动做菜」独立任务，支持按蓝色/紫色/金色及以下自选食材品质范围，灶台连续烹饪并自动处理高品质确认弹窗。
 - 🌱 **农作物与堆肥规划工作台**：收录 17 种作物与 68 种焕彩果王（含 17 种稀有材质）的九宫格诱变速查与 5 档保底计数、肥料桶隐藏 N-P-K 凑档及溢出计算器、格连菜市 12:00 / 20:00 行情与串门分配试算，以及 153 种果实图鉴与 1~12 级种植升级路线。
 - 🌸 **花朵杂交工作台**：覆盖常驻、星海与赛季共 14 个花系 93 色，提供多代配方反查、空间与数量双约束排阵计算器（支持 4~300 株上限、地形涂抹、严格防串色与次日产出期望估算）及本地收集进度记录。
@@ -105,7 +109,7 @@ Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https:
 
 ## 交流与反馈
 
-- 💬 **用户 QQ 群**：**1131051992**（1 群） / **1139251633**（2 群） / **1129074063**（3 群）  
+- 💬 **用户 QQ 群**：**1131051992**（1 群） / **1139251633**（2 群） / **1129074063**（3 群） / **1140330401**（4 群）  
   日常使用问题、功能建议、实机截图反馈与闲聊交流，加入其中任意一个即可。
 - 👨‍💻 **开发 QQ 群**：**1136899996**  
   仅用于技术讨论、代码贡献与开发调试，日常使用问题请前往用户群。

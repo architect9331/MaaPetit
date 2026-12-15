@@ -18,6 +18,7 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     "tool_ring": ("Tab", "工具环"),
     "backpack": ("E", "背包"),
     "footprints": ("L", "络米足迹"),
+    "construction": ("K", "星球建设"),
     "star_bay": ("X", "星湾"),
     "camera": ("C", "相机"),
     "map": ("M", "地图"),
@@ -36,6 +37,7 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     "cursor": ("Alt", "显示鼠标"),
     "stow_tool": ("R", "快速收起工具"),
     "slow_walk": ("LCtrl", "慢走"),
+    "toggle_run": ("LShift", "切换跑步"),
     "sprint": ("MouseRight", "冲刺／取消冲刺"),
     # Movement
     "forward": ("W", "移动（上）"),

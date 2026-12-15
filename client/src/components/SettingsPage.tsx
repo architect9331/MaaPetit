@@ -11,11 +11,14 @@ import { MobileNavTrigger } from '@/components/shell/MobileNavTrigger';
 
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
+import type { FailureFeedback } from '@/utils/taskFailureFeedback';
 import { getInterfaceLangKey } from '@/i18n';
 import type { CustomAccent } from '@/themes';
 import type { InterfaceSettingSection, ProjectInterface } from '@/types/interface';
-import { isTauri } from '@/utils/paths';
+import { isTauri, isWindowsOS } from '@/utils/paths';
+import { playInterfaceEntry } from '@/utils/interfaceMotion';
 import { HelpTip } from '@/components/ui/HelpTip';
+import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
 import { ConfirmDialog } from './ConfirmDialog';
 import { OptionEditor } from './OptionEditor';
 import {
@@ -25,6 +28,7 @@ import {
   NotificationSection,
   UpdateSection,
   DebugSection,
+  FeedbackSection,
   AboutSection,
   CustomAccentModal,
   WebServerSection,
@@ -69,7 +73,10 @@ function TaskSettingsSection({
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(section.default_expand ?? true);
   const optionKeys = section.option || [];
-  const availableOptionKeys = optionKeys.filter((key) => !!projectInterface?.option?.[key]);
+  const backendOS = useAppStore((state) => state.backendOS);
+  const availableOptionKeys = optionKeys.filter(
+    (key) => !!projectInterface?.option?.[key] && (key !== 'TaskKeepAwake' || isWindowsOS(backendOS)),
+  );
 
   return (
     <details
@@ -123,6 +130,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     confirmBeforeDelete,
     interfaceTranslations,
     language,
+    interfaceMotionEnabled,
     settingsTargetSection,
     setSettingsTargetSection,
   } = useAppStore(
@@ -136,6 +144,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       confirmBeforeDelete: state.confirmBeforeDelete,
       interfaceTranslations: state.interfaceTranslations,
       language: state.language,
+      interfaceMotionEnabled: state.interfaceMotionEnabled,
       settingsTargetSection: state.settingsTargetSection,
       setSettingsTargetSection: state.setSettingsTargetSection,
     })),
@@ -240,7 +249,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     }));
   }, [projectInterface?.setting, interfaceTranslations, langKey]);
 
-  // 目录索引配置（纯文本 10 分组；Web UI 严格隐藏通知、AI 助手与更新分区，避免外部跳转到空组）
+  // 目录索引配置（纯文本分组；Web UI 严格隐藏通知、AI 助手与更新分区，避免外部跳转到空组）
   const tocItems = useMemo(() => {
     const items: Array<{ id: string; labelKey: string }> = [
       { id: 'appearance', labelKey: 'settings.appearance' },
@@ -249,35 +258,45 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       items.push({ id: 'task-settings', labelKey: 'settings.taskSettings' });
     }
     items.push({ id: 'general', labelKey: 'settings.general' });
-    if (tauriRuntime) {
-      items.push({ id: 'notification', labelKey: 'notification.title' });
-    }
+    items.push({ id: 'notification', labelKey: 'notification.title' });
     items.push({ id: 'hotkeys', labelKey: 'settings.hotkeys' });
     if (tauriRuntime) {
       items.push({ id: 'ai-assistant', labelKey: 'settings.aiAssistant' });
     }
     items.push({ id: 'webserver', labelKey: 'webserver.title' });
-    if (tauriRuntime && (projectInterface?.mirrorchyan_rid || projectInterface?.github)) {
+    if (projectInterface?.mirrorchyan_rid || projectInterface?.github) {
       items.push({ id: 'update', labelKey: 'mirrorChyan.title' });
     }
     items.push(
       { id: 'debug', labelKey: 'debug.title' },
+      { id: 'feedback', labelKey: 'feedback.title' },
       { id: 'about', labelKey: 'about.title' },
     );
     return items;
   }, [projectInterface?.mirrorchyan_rid, projectInterface?.github, settingsSections.length, tauriRuntime]);
 
   // 当前选中的单分组（左侧点击直接切换右侧渲染分组）
+  const [failure, setFailure] = useState<FailureFeedback>();
   const [activeSection, setActiveSection] = useState('appearance');
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const settingsNavRef = useRef<HTMLElement>(null);
   const isMobile = useIsMobile();
 
   const effectiveSection = useMemo(() => {
     if (tocItems.some((item) => item.id === activeSection)) return activeSection;
     return tocItems[0]?.id ?? 'appearance';
   }, [tocItems, activeSection]);
+  const previousSectionRef = useRef(effectiveSection);
+
+  useEffect(() => {
+    if (previousSectionRef.current === effectiveSection) return;
+    previousSectionRef.current = effectiveSection;
+    const animation = playInterfaceEntry(scrollContainerRef.current, interfaceMotionEnabled);
+    return () => animation?.cancel();
+  }, [effectiveSection, interfaceMotionEnabled]);
 
   const selectSection = useCallback((sectionId: string) => {
+    if (sectionId !== 'feedback') setFailure(undefined);
     setActiveSection(sectionId);
     scrollContainerRef.current?.scrollTo({ top: 0 });
   }, []);
@@ -288,8 +307,10 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     const isDeferredSection =
       !projectInterface &&
       (settingsTargetSection === 'update' || settingsTargetSection === 'task-settings');
-    if (tocItems.some((item) => item.id === settingsTargetSection)) {
-      setActiveSection(settingsTargetSection);
+    const target = typeof settingsTargetSection === 'string' ? settingsTargetSection : 'feedback';
+    if (tocItems.some((item) => item.id === target)) {
+      setFailure(typeof settingsTargetSection === 'string' ? undefined : settingsTargetSection.failure);
+      setActiveSection(target);
       scrollContainerRef.current?.scrollTo({ top: 0 });
       setSettingsTargetSection(null);
       return;
@@ -300,7 +321,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   }, [projectInterface, settingsTargetSection, setSettingsTargetSection, tocItems]);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-bg-canvas">
+    <div className="mp-motion-scope flex-1 min-h-0 flex flex-col bg-bg-canvas">
       {/* 顶部导航 */}
       <header className="mp-page-header">
         <div className="mp-page-header-left">
@@ -317,7 +338,11 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         </div>
         <div className="mp-page-header-right">
           <span className="text-xs text-text-muted whitespace-nowrap">
-            {isMobile ? t('redesign.mobile.autoSaveShort', '自动保存') : '所有修改自动保存'}
+            {effectiveSection === 'feedback'
+              ? t('feedback.temporary')
+              : isMobile
+                ? t('redesign.mobile.autoSaveShort', '自动保存')
+                : t('settings.autoSaveHint', '所有修改自动保存')}
           </span>
         </div>
       </header>
@@ -351,9 +376,11 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         {/* 桌面端：左侧固定目录索引 */}
         {!isMobile && (
           <nav
+            ref={settingsNavRef}
             aria-label={t('settings.title')}
-            className="w-[184px] flex-shrink-0 bg-bg-canvas border-r border-border p-3 space-y-0.5 overflow-y-auto"
+            className="relative w-[184px] flex-shrink-0 bg-bg-canvas border-r border-border p-3 space-y-0.5 overflow-y-auto"
           >
+            <SelectionIndicator containerRef={settingsNavRef} activeKey={effectiveSection} variant="nav" />
             {tocItems.map((item) => {
               const isActive = effectiveSection === item.id;
               return (
@@ -361,10 +388,11 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
                   key={item.id}
                   type="button"
                   onClick={() => selectSection(item.id)}
+                  data-selection-key={item.id}
                   className={clsx(
-                    'w-full h-8 flex items-center px-3 rounded-[8px] text-[13px] transition-colors text-left',
+                    'relative z-[1] w-full h-8 flex items-center px-3 rounded-[8px] text-[13px] transition-colors text-left',
                     isActive
-                      ? 'bg-[var(--mp-selected-bg)] text-accent font-semibold'
+                      ? 'text-accent font-semibold'
                       : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
                   )}
                 >
@@ -405,7 +433,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
 
             {effectiveSection === 'general' && <GeneralSection />}
 
-            {effectiveSection === 'notification' && tauriRuntime && <NotificationSection />}
+            {effectiveSection === 'notification' && <NotificationSection />}
 
             {effectiveSection === 'hotkeys' && <HotkeySection />}
 
@@ -413,9 +441,11 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
 
             {effectiveSection === 'webserver' && <WebServerSection />}
 
-            {effectiveSection === 'update' && tauriRuntime && <UpdateSection />}
+            {effectiveSection === 'update' && <UpdateSection />}
 
             {effectiveSection === 'debug' && <DebugSection />}
+
+            {effectiveSection === 'feedback' && <FeedbackSection failure={failure} />}
 
             {effectiveSection === 'about' && <AboutSection />}
           </div>

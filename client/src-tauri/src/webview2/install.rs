@@ -40,7 +40,7 @@ fn get_arch_info() -> Result<(&'static str, &'static str), String> {
 
 /// 获取 WebView2 固定版本运行时的目录路径（exe 同级 cache 目录下）
 pub fn get_webview2_runtime_dir() -> Result<PathBuf, String> {
-    let project_dir = mxu_lib::commands::utils::get_exe_directory()?;
+    let project_dir = maapetit_storage::get_exe_directory()?;
     Ok(project_dir.join("cache").join("webview2_runtime"))
 }
 
@@ -399,7 +399,7 @@ pub fn download_and_extract() -> Result<(), String> {
     );
 
     let temp_dir = std::env::temp_dir();
-    let cab_path = temp_dir.join(format!("{}_{}", std::process::id(), &cab_name));
+    let cab_path = temp_dir.join(format!("{}_{}", std::process::id(), cab_name));
 
     // 下载 cab 文件（流式写入磁盘）
     let download_result = (|| -> Result<(), String> {

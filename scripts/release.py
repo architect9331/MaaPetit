@@ -30,7 +30,8 @@ CACHE = ROOT / ".build" / "downloads"
 SOURCE_DIRS = ("src", "ai", "client", "resource", "tasks", "options", "docs", "build", "scripts", "tests", "licenses", "changelog.d", ".github")
 SOURCE_FILES = ("interface.json", ".gitignore", ".gitattributes", ".node-version",
                 ".python-version", "rust-toolchain.toml", "pyproject.toml", "uv.lock",
-                "AGENTS.md", "README.md", "README.en.md", "CHANGELOG.md",
+                "AGENTS.md", "requirements.macos.txt", "requirements.macos.lock",
+                "README.md", "README.en.md", "CHANGELOG.md",
                 "THIRD_PARTY_NOTICES.md", "LICENSE", "LICENSE.md")
 RUNTIME_DIRS = ("ai", "resource", "tasks", "options")
 GENERATED_DIRS = {"node_modules", "target", "dist", "__pycache__", ".git", "schemas", ".cloudflare", ".wrangler"}
@@ -137,11 +138,7 @@ def verify_source():
         result = subprocess.run([uv, "lock", "--check", "--offline", "--no-cache"], cwd=ROOT)
         if result.returncode:
             raise ValueError("uv.lock is out of sync with pyproject.toml; run `uv lock`")
-    versions = [read_json(ROOT / "client/package.json")["version"],
-                read_json(ROOT / "client/src-tauri/tauri.conf.json")["version"],
-                tomllib.loads((ROOT / "client/src-tauri/Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]]
-    if len(set(versions)) != 1:
-        raise ValueError(f"Client versions differ: {versions}")
+    verify_client_versions(ROOT)
     for model in read_json(ROOT / "build/resource-models.lock.json")["files"]:
         path = ROOT / model["path"]
         if path.stat().st_size != model["size"] or sha256(path) != model["sha256"]:
@@ -505,11 +502,36 @@ CLIENT_EMBEDDED_INPUTS = (
 )
 
 
-def expected_client_version() -> str:
-    version = read_json(ROOT / "client/package.json")["version"]
-    if not isinstance(version, str):
-        raise ValueError("client/package.json version must be a string")
+def expected_client_version(root: Path | None = None) -> str:
+    pkg = read_json((root or ROOT) / "client/package.json")
+    version = pkg.get("version") if isinstance(pkg, dict) else None
+    if not isinstance(version, str) or not re_version(version):
+        raise ValueError(f"Invalid client/package.json version: {version!r}")
     return version
+
+
+def verify_client_versions(root: Path) -> None:
+    expected = expected_client_version(root)
+    cargo = root / "client/src-tauri"
+    if read_json(cargo / "tauri.conf.json").get("version") != "../package.json":
+        raise ValueError("tauri.conf.json version must reference ../package.json")
+
+    manifest = tomllib.loads((cargo / "Cargo.toml").read_text(encoding="utf-8-sig"))
+    workspace = manifest["workspace"]
+    if workspace["package"]["version"] != expected:
+        raise ValueError(f"Cargo.toml [workspace.package].version must match client/package.json ({expected})")
+
+    lock = tomllib.loads((cargo / "Cargo.lock").read_text(encoding="utf-8-sig"))
+    local = {pkg["name"]: pkg["version"] for pkg in lock["package"] if "source" not in pkg}
+    for member in workspace["members"]:
+        path = cargo / member / "Cargo.toml"
+        member_manifest = manifest if member == "." else tomllib.loads(path.read_text(encoding="utf-8-sig"))
+        package = member_manifest["package"]
+        if package.get("version") != {"workspace": True}:
+            raise ValueError(f"{path.relative_to(root)} must use version.workspace = true")
+        name = package["name"]
+        if local.get(name) != expected:
+            raise ValueError(f"Cargo.lock must contain local package {name} at version {expected}")
 
 
 def client_embedded_input_hashes() -> dict[str, str]:
@@ -527,7 +549,7 @@ def validate_client_cache(cache_dir: Path) -> tuple[Path, Path]:
     exe_path = cache_dir / "mxu.exe"
     licenses_dir = cache_dir / "licenses/dependencies"
     meta_path = cache_dir / "meta.json"
-    for required in (exe_path, licenses_dir / "index.json", meta_path):
+    for required in (exe_path, cache_dir / "maapetitd.exe", licenses_dir / "index.json", meta_path):
         if not required.is_file():
             raise ValueError(f"Client cache missing {required.name}: {required}")
     meta = read_json(meta_path)
@@ -545,6 +567,7 @@ def save_client_cache(cache_dir: Path, executable: Path, licenses_dir: Path) -> 
         shutil.rmtree(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(executable, cache_dir / "mxu.exe")
+    shutil.copy2(executable.with_name("maapetitd.exe"), cache_dir / "maapetitd.exe")
     shutil.copytree(licenses_dir, cache_dir / "licenses/dependencies")
     meta = {
         "client_version": expected_client_version(),
@@ -568,7 +591,7 @@ def staged_release_files(stage_dir: Path) -> list[Path]:
         p for p in stage_root.rglob("*")
         if p.is_file()
         and not p.is_symlink()
-        and p.relative_to(stage_root).parts[0].lower() not in {"debug", "cache", "config", "logs"}
+        and p.relative_to(stage_root).parts[0].lower() not in {"debug", "debug_exports", "cache", "config", "logs"}
         and "__pycache__" not in p.relative_to(stage_root).parts
         and p.resolve().is_relative_to(stage_root)
         and p.suffix.lower() not in GENERATED_SUFFIXES
@@ -582,7 +605,23 @@ def nsis_string(value: str) -> str:
     return value.replace("$", "$$").replace('"', '$\\"')
 
 
-def build_installer(stage_dir: Path, version: str, output_exe: Path, *, makensis_path: Path | None = None) -> Path:
+def resolve_installer_project(stage_dir: Path, project: str | None = None) -> str:
+    candidate: str | None = project
+    if candidate is None:
+        interface_path = stage_dir / "interface.json"
+        if interface_path.is_file():
+            raw_name = read_json(interface_path).get("name")
+            if isinstance(raw_name, str) and raw_name != "":
+                candidate = raw_name
+    if isinstance(candidate, str) and any(
+        ord(c) < 32 or ord(c) == 127 or c in {'"', "'", "`", "\\"} for c in candidate
+    ):
+        raise ValueError(f"Invalid installer project name: {candidate!r}")
+    return candidate.strip() if isinstance(candidate, str) and candidate.strip() else "MaaPetit"
+
+
+def build_installer(stage_dir: Path, version: str, output_exe: Path, *,
+                    makensis_path: Path | None = None, project: str | None = None) -> Path:
     compiler = makensis_path or find_makensis()
     if compiler is None:
         raise FileNotFoundError("NSIS 3 makensis.exe not found; set MAAPETIT_MAKENSIS or use --installer skip")
@@ -591,6 +630,7 @@ def build_installer(stage_dir: Path, version: str, output_exe: Path, *, makensis
     stage_dir = stage_dir.resolve()
     if not (stage_dir / "MaaPetit.exe").is_file():
         raise ValueError("Installer input must contain MaaPetit.exe at its root")
+    app_project = resolve_installer_project(stage_dir, project)
     output_exe = output_exe.resolve()
     output_exe.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="maapetit-installer-") as temp:
@@ -613,6 +653,7 @@ def build_installer(stage_dir: Path, version: str, output_exe: Path, *, makensis
         install_include.write_text("\n".join(install_lines) + "\n", encoding="utf-8-sig")
         uninstall_include.write_text("\n".join(uninstall_lines) + "\n", encoding="utf-8-sig")
         command = [str(compiler), "/INPUTCHARSET", "UTF8", f"/DAPP_VERSION={version}",
+                   f"/DAPP_PROJECT={nsis_string(app_project)}",
                    f"/DOUTPUT_FILE={output_exe}", f"/DINSTALL_FILES={install_include}",
                    f"/DUNINSTALL_FILES={uninstall_include}",
                    f"/DAPP_ICON={ROOT / 'client/src-tauri/icons/icon.ico'}",
@@ -670,6 +711,7 @@ def package(executable: Path, *, client_cache: Path | None = None, save_cache: P
     try:
         stage = prepare(stage, verify=False)
         shutil.copy2(executable, stage / "MaaPetit.exe")
+        shutil.copy2(executable.with_name("maapetitd.exe"), stage / "maapetitd.exe")
         if cached_licenses is not None:
             shutil.copytree(cached_licenses, stage / "licenses/dependencies", dirs_exist_ok=True)
             print(f"Reused verified prebuilt desktop client cache: {client_cache}", flush=True)

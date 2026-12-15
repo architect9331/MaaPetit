@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { initializeNestedOptionsForChange, sanitizeOptionValues } from '@/stores/helpers';
+import { initializeAllOptionValues, initializeNestedOptionsForChange, sanitizeOptionValues } from '@/stores/helpers';
 import { validateInstanceInputOptions } from '@/utils/inputOptionValidation';
 import { describe, expect, it } from 'vitest';
 import type { ProjectInterface, SelectedTask } from '@/types/interface';
@@ -168,5 +168,64 @@ describe('pipelineOverride placeholder substitution', () => {
       mod1: 17,
       mod2: 0,
     });
+  });
+});
+
+
+describe('restoring saved tree routes', () => {
+  const tree = JSON.parse(readFileSync(new URL('../../tasks/TreeChopping.json', import.meta.url), 'utf8'));
+  const project: ProjectInterface = { ...testInterface, task: tree.task, option: tree.option };
+
+  it('scans with an empty code and validates map selections only on the active route', () => {
+    const values = initializeAllOptionValues(tree.task[0].option, tree.option, {
+      TreeChopping_Route: { type: 'select', caseName: 'orchard_select' },
+      TreeChopping_OrchardHeading: { type: 'select', caseName: 'south' },
+      TreeChopping_AutoEat: { type: 'switch', value: false },
+    });
+    const task = { ...makeTask(values), taskName: 'tree_chopping' };
+    const errors = () => validateInstanceInputOptions([task], project, 'petit_windows', 'default');
+    const params = () => JSON.parse(generateTaskPipelineOverride(task, project, 'petit_windows', 'default'))
+      .at(-1).MaaPetit_TreeChopping.custom_action_param;
+    expect(errors()).toEqual([]);
+    expect(params()).toEqual({ route_style: 'orchard_select', orchard_code: '', orchard_heading: 'south', auto_eat: false });
+    const code = '01234abcdef0|125,140;-51,-53|212,110';
+    values.TreeChopping_OrchardCode = { type: 'input', values: { code } };
+    expect(errors()).toEqual([]);
+    expect(params().orchard_code).toBe(code);
+    values.TreeChopping_OrchardCode = { type: 'input', values: { code: 'incomplete' } };
+    expect(errors()).toHaveLength(1);
+    values.TreeChopping_Route = { type: 'select', caseName: 'line' };
+    expect(errors()).toEqual([]);
+    expect(params().orchard_code).toBeUndefined();
+  });
+
+  it.each([undefined, false, true])('keeps the displayed and executed blind auto-eat setting in sync: %s', (saved) => {
+    const values: SelectedTask['optionValues'] = {
+      TreeChopping_Route: { type: 'select', caseName: 'blind' },
+      TreeChopping_AutoEat: { type: 'switch', value: false },
+    };
+    if (saved !== undefined) values.TreeChopping_BlindAutoEat = { type: 'switch', value: saved };
+    const optionValues = initializeAllOptionValues(tree.task[0].option, tree.option, values);
+    expect(optionValues.TreeChopping_BlindAutoEat).toEqual({ type: 'switch', value: saved ?? true });
+    expect(optionValues.TreeChopping_AutoEat).toEqual({ type: 'switch', value: false });
+    expect(optionValues.TreeChopping_SunHours).toBeUndefined();
+    const task = { id: 'tree', taskName: 'tree_chopping', enabled: true, expanded: false, optionValues };
+    const overrides = JSON.parse(generateTaskPipelineOverride(task, project, 'petit_windows', 'default'));
+    const params = overrides.at(-1).MaaPetit_TreeChopping.custom_action_param;
+    expect(params.route_style).toBe('blind');
+    expect(params.blind_auto_eat).toBe(saved ?? true);
+    expect(params.auto_eat).toBeUndefined();
+  });
+
+  it('expands saved child choices and stops at cycles', () => {
+    const values = initializeAllOptionValues(['parent'], {
+      parent: { type: 'select', cases: [{ name: 'default' }, { name: 'saved', option: ['child'] }] },
+      child: { type: 'switch', cases: [{ name: 'Yes' }, { name: 'No', option: ['parent', 'leaf'] }] },
+      leaf: { type: 'input', inputs: [{ name: 'n', default: '4' }] },
+    }, {
+      parent: { type: 'select', caseName: 'saved' },
+      child: { type: 'switch', value: false },
+    });
+    expect(values.leaf).toEqual({ type: 'input', values: { n: '4' } });
   });
 });

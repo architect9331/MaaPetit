@@ -1,17 +1,89 @@
-pub mod commands;
-pub mod hdr;
-pub mod mouse_guard;
-mod mxu_actions;
-pub mod screenshot_service;
+mod commands;
 mod tray;
-mod web_server;
-pub mod ws_broadcast;
 
-use commands::{AppConfigState, MaaState};
+use maapetit_config::AppConfigState;
+use maapetit_core as runtime;
+pub use maapetit_core::{init_cli, is_elevated, maybe_run_maintenance_cli};
+use maapetit_maa::MaaState;
 use std::sync::Arc;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
-use ws_broadcast::WsBroadcast;
+
+/// Tauri 桌面宿主事件接收器：将核心层 [`maapetit_maa::CoreEvent`] 桥接到原 Tauri 事件名与载荷。
+struct TauriEventSink(tauri::AppHandle);
+
+impl maapetit_maa::EventSink for TauriEventSink {
+    fn emit(&self, event: &maapetit_maa::CoreEvent) -> bool {
+        let (event_name, result) = match event {
+            maapetit_maa::CoreEvent::MaaCallback(event) => {
+                ("maa-callback", self.0.emit("maa-callback", event))
+            }
+            maapetit_maa::CoreEvent::AgentOutput {
+                instance_id,
+                stream,
+                line,
+            } => (
+                "maa-agent-output",
+                self.0.emit(
+                    "maa-agent-output",
+                    maapetit_maa::AgentOutputEvent {
+                        instance_id: instance_id.clone(),
+                        stream: stream.clone(),
+                        line: line.clone(),
+                    },
+                ),
+            ),
+            maapetit_maa::CoreEvent::AgentEvent(payload) => (
+                "maa-agent-event",
+                self.0.emit("maa-agent-event", payload.clone()),
+            ),
+            maapetit_maa::CoreEvent::ConfigChanged { revision, change } => (
+                "config-changed-external",
+                self.0.emit(
+                    "config-changed-external",
+                    serde_json::json!({"revision":revision,"change":change}),
+                ),
+            ),
+            maapetit_maa::CoreEvent::StateChanged { instance_id, kind } => (
+                "state-changed",
+                self.0.emit(
+                    "state-changed",
+                    maapetit_maa::StateChangedEvent {
+                        instance_id: instance_id.clone(),
+                        kind: kind.clone(),
+                    },
+                ),
+            ),
+            maapetit_maa::CoreEvent::ExitAfterRun { instance_id } => {
+                log::info!("Exiting after {instance_id} settled");
+                self.0.exit(0);
+                return true;
+            }
+            maapetit_maa::CoreEvent::FishingStatsChanged => (
+                "fishing-stats-changed",
+                self.0.emit("fishing-stats-changed", ()),
+            ),
+            maapetit_maa::CoreEvent::HarvestStatsChanged => (
+                "harvest-stats-changed",
+                self.0.emit("harvest-stats-changed", ()),
+            ),
+            maapetit_maa::CoreEvent::RedeemCodesChanged => (
+                "redeem-codes-changed",
+                self.0.emit("redeem-codes-changed", ()),
+            ),
+            maapetit_maa::CoreEvent::MouseHotkey { action } => (
+                "mxu-mouse-hotkey",
+                self.0.emit("mxu-mouse-hotkey", action.clone()),
+            ),
+        };
+        if let Err(e) = result {
+            log::error!("Failed to emit Tauri event {}: {}", event_name, e);
+            false
+        } else {
+            true
+        }
+    }
+}
 
 /// 探测当前图形会话类型（仅 Linux 有意义），返回 `x11` / `wayland` / `unknown`。
 ///
@@ -60,17 +132,26 @@ fn session_marker_json() -> Option<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 在初始化日志、清理 WebView2 缓存及构建 Tauri 前正式抢占同目录单实例锁，
+    // 兜底处理冷启动瞬间并发双击导致的竞态。
+    let instance_guard = match maapetit_storage::get_app_data_dir() {
+        Ok(data_dir) => match maapetit_core::single_instance::acquire(
+            &data_dir,
+            runtime::is_autostart(),
+        ) {
+            maapetit_core::single_instance::AcquireOutcome::Acquired(guard) => Some(guard),
+            maapetit_core::single_instance::AcquireOutcome::HandedOff => std::process::exit(0),
+        },
+        Err(_) => None,
+    };
+
     // 日志目录：exe 目录/debug/logs（与前端日志同目录）
-    let logs_dir = commands::utils::get_logs_dir();
+    let logs_dir = maapetit_storage::get_logs_dir();
 
     // 确保日志目录存在
     let _ = std::fs::create_dir_all(&logs_dir);
 
     // 自动迁移旧版注册表自启动到任务计划程序
-    //TODO：26年2月写的，应该过几个月这自动迁移就能去除了，等旧版的都更上来
-    #[cfg(windows)]
-    commands::system::migrate_legacy_autostart();
-
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
@@ -80,12 +161,12 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec!["--autostart".into()]),
+            Some(vec!["--autostart"]),
         ))
         .plugin(
             tauri_plugin_log::Builder::new()
                 // 默认约 40KB + KeepOne 会整文件删除，不便排查；改为单文件更大且保留多份轮转档
-                .max_file_size(1 * 1024 * 1024)
+                .max_file_size(1024 * 1024)
                 .rotation_strategy(RotationStrategy::KeepSome(8))
                 .targets({
                     #[allow(unused_mut)]
@@ -102,60 +183,79 @@ pub fn run() {
                 .level(log::LevelFilter::Debug)
                 .build(),
         )
-        .setup(|app| {
+        .setup(move |app| {
+            if let Some(guard) = instance_guard {
+                guard.flush_startup_warnings();
+                app.manage(guard);
+            }
+
+            // 注入桌面壳运行时标识，供 User-Agent 与系统环境信息复用
+            maapetit_platform::set_user_agent_runtime(format!("Tauri/{}", tauri::VERSION));
+
             // 创建 MaaState 并注册为 Tauri 管理状态
             let maa_state = Arc::new(MaaState::default());
 
             // 创建 AppConfigState：加载 interface.json 和配置文件
-            let app_config = Arc::new(AppConfigState::default());
-
-            // 创建 WebSocket 广播器（容量 256，被 emit_callback_event/emit_agent_output 共用）
-            let ws_broadcast = Arc::new(WsBroadcast::new(256));
-
-            // 加载 interface.json（含 import 处理和翻译）
-            match commands::utils::get_exe_directory() {
-                Ok(exe_dir) => {
-                    app_config.load_interface(&exe_dir);
-                }
-                Err(e) => {
-                    log::warn!("AppConfigState: could not get exe dir: {}", e);
-                }
-            }
-
-            // 加载配置文件
-            match commands::utils::get_app_data_dir() {
-                Ok(data_dir) => {
-                    app_config.load_config(&data_dir);
-
-                    // 把旧版 XOR+Base64 的 CDK / GitHub PAT 迁移到系统凭据库。
-                    // 迁移失败不会阻止启动，也不会删除旧字段（可回滚）。
-                    match commands::credential::migrate_legacy_at_startup(&app_config, &data_dir) {
-                        Ok(report) if !report.migrated.is_empty() => {
-                            log::info!("Credential migration: migrated {:?}", report.migrated);
-                        }
-                        Ok(_) => {}
-                        Err(error) => {
-                            log::error!(
-                                "Credential migration failed (legacy fields preserved): {}",
-                                error
-                            );
-                        }
+            let base = maapetit_storage::get_exe_directory()?;
+            let data_dir = maapetit_storage::get_app_data_dir()?;
+            // Elevation launches before shutdown (UAC can fail). Tauri relaunches
+            // after draining services, just before the old process exits.
+            let timeout = if init_cli().wait_for_host {
+                std::time::Duration::from_secs(20)
+            } else {
+                std::time::Duration::from_secs(1)
+            };
+            let app_config = match AppConfigState::acquire_with_timeout(&base, &data_dir, timeout) {
+                Ok(config) => Arc::new(config),
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    log::warn!("{err}");
+                    #[cfg(windows)]
+                    if !runtime::is_autostart() {
+                        use winsafe::{co::MB, prelude::*, HWND};
+                        let _ = HWND::NULL.MessageBox(
+                            "此目录已有 MaaPetit 服务在运行。请先退出 maapetitd 或其他正在使用此目录的实例，再打开桌面端。\n\nAnother MaaPetit host is using this directory. Stop it before opening the desktop app.",
+                            "MaaPetit",
+                            MB::OK | MB::ICONWARNING,
+                        );
                     }
+                    app.handle().exit(0);
+                    return Ok(());
                 }
-                Err(e) => {
-                    log::warn!("AppConfigState: could not get data dir: {}", e);
+                Err(err) => return Err(err.into()),
+            };
+
+            // 创建统一领域事件总线（容量 256，同时桥接 Tauri WebView 与 WebSocket 客户端）
+            let events = Arc::new(maapetit_maa::EventBus::with_sink(
+                256,
+                Arc::new(TauriEventSink(app.handle().clone())),
+            ));
+
+            // 把旧版 XOR+Base64 的 CDK / GitHub PAT 迁移到系统凭据库。
+            // 迁移失败不会阻止启动，也不会删除旧字段（可回滚）。
+            #[cfg(windows)]
+            runtime::migrate_legacy_autostart(app_config.loaded_project_name());
+            app.manage(Arc::new(commands::minimap::MinimapState::default()));
+            match maapetit_config::migrate_legacy_at_startup(&app_config, &data_dir) {
+                Ok(report) if !report.migrated.is_empty() => {
+                    log::info!("Credential migration: migrated {:?}", report.migrated);
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    log::error!(
+                        "Credential migration failed (legacy fields preserved): {}",
+                        error
+                    );
                 }
             }
-
             // 尽早初始化遥测，使后续启动流程中的崩溃也能上报
-            commands::telemetry::init_at_startup(&app_config);
+            maapetit_telemetry::init_at_startup(&app_config);
 
             // 先注册共享状态，再启动依赖这些状态的后台任务，避免启动竞态
-            app.manage(ws_broadcast.clone());
+            app.manage(events.clone());
             app.manage(app_config.clone());
             let aggregator = Arc::new(
-                commands::aggregator::AggregatorState::new(
-                    commands::utils::get_app_data_dir()
+                maapetit_aggregator::AggregatorState::new(
+                    maapetit_storage::get_app_data_dir()
                         .ok()
                         .map(|d| d.join("cache").join("aggregator")),
                 )
@@ -163,60 +263,47 @@ pub fn run() {
             );
             app.manage(aggregator.clone());
 
-            // 启动 HTTP Web 服务器（后台 tokio 任务，不阻塞 Tauri 启动）
-            {
-                let maa_clone = maa_state.clone();
-                let cfg_clone = app_config.clone();
-                let ws_clone = ws_broadcast.clone();
-                let aggregator_clone = aggregator.clone();
+            let settings = maapetit_web::WebSettings::desktop(&app_config.snapshot().value);
+            let server = if settings.enabled {
+                tauri::async_runtime::block_on(async {
+                    match maapetit_web::WebServer::bind(
+                        settings,
+                        true,
+                        app_config.clone(),
+                        maa_state.clone(),
+                        events.clone(),
+                        aggregator.clone(),
+                    )
+                    .await
+                    {
+                        Ok(server) => Some(server.spawn()),
+                        Err(err) => {
+                            log::error!("Web service unavailable: {err}");
+                            None
+                        }
+                    }
+                })
+            } else {
+                None
+            };
+            if let Some(handle) = &server {
+                let restart = handle.restart_requested();
                 let app_handle = app.handle().clone();
-
-                let settings = app_config.config.lock().unwrap();
-                let settings_obj = settings.get("settings");
-
-                let web_server_enabled = settings_obj
-                    .and_then(|s| s.get("webServerEnabled"))
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-
-                let allow_lan_access = settings_obj
-                    .and_then(|s| s.get("allowLanAccess"))
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-
-                let web_port = settings_obj
-                    .and_then(|s| s.get("webServerPort"))
-                    .and_then(|v| v.as_u64())
-                    .and_then(|v| u16::try_from(v).ok())
-                    .filter(|&p| p > 0)
-                    .unwrap_or(web_server::DEFAULT_PORT);
-
-                web_server::set_web_server_enabled(web_server_enabled);
-
-                drop(settings);
-
-                if web_server_enabled {
-                    tauri::async_runtime::spawn(async move {
-                        web_server::start_web_server(
-                            cfg_clone,
-                            maa_clone,
-                            app_handle,
-                            ws_clone,
-                            aggregator_clone,
-                            web_port,
-                            allow_lan_access,
-                        )
-                        .await;
+                tauri::async_runtime::spawn(async move {
+                    restart.await;
+                    tauri::async_runtime::spawn_blocking(move || {
+                        commands::system::relaunch(&app_handle);
                     });
-                }
+                });
             }
+            app.manage(std::sync::Mutex::new(server));
 
             // 启动时异步清理 cache/old 目录（更新残留的旧文件），不阻塞应用启动
-            if let Ok(data_dir) = commands::get_data_dir() {
+            if let Ok(data_dir) = runtime::get_data_dir() {
                 let old_dir = std::path::Path::new(&data_dir).join("cache").join("old");
                 if old_dir.exists() {
                     std::thread::spawn(move || {
-                        let (deleted, failed) = commands::cleanup_dir_contents(&old_dir);
+                        let (deleted, failed) = maapetit_update::cleanup_dir_contents(&old_dir);
                         if deleted > 0 || failed > 0 {
                             if failed == 0 {
                                 log::info!("Cleaned up cache/old: {} items deleted", deleted);
@@ -233,15 +320,38 @@ pub fn run() {
             }
 
             // 启动、手动初始化和安装运行库后的重试共用加载状态。
-            if let Err(error) = commands::maa_library::load(&maa_state, None) {
+            if let Err(error) = maa_state.library.load(None) {
                 log::error!("MaaFramework startup initialization failed: {}", error);
             }
 
+            // Install the clock before constructing any WebView. A reload never relaunches work.
+            let autostart = runtime::is_autostart();
+            let requested = autostart.then(runtime::get_start_instance).flatten();
+            let startup = maapetit_app::schedule::startup(
+                &app_config.snapshot().value,
+                autostart,
+                requested.as_deref(),
+            );
+            app.manage(startup.clone());
+            let quit = runtime::has_quit_after_run_flag();
+            let app_handle = app.handle().clone();
+            let clock = tauri::async_runtime::spawn(maapetit_app::unattended(
+                app_config.clone(),
+                maa_state.clone(),
+                events.clone(),
+                startup,
+                move || {
+                    if quit {
+                        app_handle.exit(0);
+                    }
+                },
+            ));
+            app.manage(std::sync::OnceLock::from(clock));
             app.manage(maa_state);
 
             // 创建主窗口前清理可重建的 WebView2 磁盘缓存（此时 WebView2 尚未锁定文件）
-            if let Ok(data_dir) = commands::utils::get_app_data_dir() {
-                let stats = commands::storage_cleanup::run_pre_window_cleanup(&data_dir);
+            if let Ok(data_dir) = maapetit_storage::get_app_data_dir() {
+                let stats = runtime::run_pre_window_cleanup(&data_dir);
                 if stats.deleted_files > 0 {
                     log::info!(
                         "Pre-window WebView2 cache cleanup: {} files deleted, {} bytes freed",
@@ -253,7 +363,7 @@ pub fn run() {
                 // 异步执行一次日志分区容量兜底裁剪，不阻塞主窗口创建，也不受前端常驻辅助或自动启动任务状态影响
                 let startup_cleanup_dir = data_dir.clone();
                 std::thread::spawn(move || {
-                    let log_stats = commands::storage_cleanup::enforce_log_size_budgets_at(
+                    let log_stats = runtime::enforce_log_size_budgets_at(
                         &startup_cleanup_dir,
                         None,
                         std::time::SystemTime::now(),
@@ -288,16 +398,13 @@ pub fn run() {
                 if let Some(session_json) = session_marker_json() {
                     // 记一条日志：「没注入」和「注入了但前端没读到」从外部看是一样的，
                     // 只有落日志才能事后分清是哪一种。
-                    log::info!(
-                        "WebView session marker injected: {}",
-                        detect_session_type()
-                    );
+                    log::info!("WebView session marker injected: {}", detect_session_type());
                     builder = builder.initialization_script(&session_json);
                 }
 
                 #[cfg(target_os = "windows")]
                 {
-                    if let Ok(data_dir) = commands::utils::get_app_data_dir() {
+                    if let Ok(data_dir) = maapetit_storage::get_app_data_dir() {
                         builder =
                             builder.data_directory(data_dir.join("cache").join("webview_data"));
                     }
@@ -313,6 +420,22 @@ pub fn run() {
                 builder.build()?;
             }
 
+            // 绑定同目录单实例唤醒回调：与托盘单击共用 tray::show_main_window，保证窗口状态一致
+            if let Some(guard) = app.try_state::<maapetit_core::single_instance::InstanceGuard>() {
+                let handle = app.handle().clone();
+                guard.set_wake_handler(move |action| match action {
+                    maapetit_core::single_instance::WakeAction::ShowMainWindow => {
+                        let h = handle.clone();
+                        let _ = handle.run_on_main_thread(move || {
+                            tray::show_main_window(&h);
+                        });
+                    }
+                    maapetit_core::single_instance::WakeAction::IgnoreAutostart => {
+                        log::info!("Single instance: ignored --autostart wake from secondary launch");
+                    }
+                });
+            }
+
             // 初始化系统托盘
             if let Err(e) = tray::init_tray(app.handle()) {
                 log::error!("Failed to initialize system tray: {}", e);
@@ -320,162 +443,7 @@ pub fn run() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            commands::aggregator::aggregator_fetch,
-            commands::aggregator::aggregator_mutate,
-            commands::aggregator::aggregator_get_icon,
-            commands::aggregator::aggregator_cache_status,
-            commands::aggregator::aggregator_clear_cache,
-            commands::account_state::get_account_state,
-            commands::redeem_codes::get_redeem_codes_state,
-            commands::redeem_codes::set_redeem_code_status,
-            commands::fishing_stats::get_fishing_stats,
-            commands::fishing_stats::clear_fishing_stats,
-            commands::fishing_overlay::sync_fishing_overlay,
-            commands::fishing_overlay::get_fishing_overlay_config,
-            commands::fishing_overlay::fishing_overlay_set_size,
-            commands::fishing_overlay::fishing_overlay_begin_drag,
-            commands::fishing_overlay::fishing_overlay_finish_drag,
-            commands::fishing_overlay::fishing_overlay_focus_game,
-            commands::debug_overlay::sync_debug_overlay,
-            commands::debug_overlay::set_debug_overlay_size,
-            commands::debug_overlay::debug_overlay_drag_start,
-            commands::debug_overlay::debug_overlay_drag_end,
-            commands::debug_overlay::get_debug_overlay_options,
-            commands::debug_overlay::get_debug_overlay_snapshot,
-            commands::debug_overlay::push_debug_overlay_ui_log,
-            commands::debug_overlay::clear_debug_overlay_logs,
-            commands::user_routes::list_routes,
-            commands::user_routes::save_user_route,
-            commands::user_routes::delete_user_route,
-            // Maa 核心命令
-            commands::maa_core::maa_init,
-            commands::maa_core::maa_set_resource_dir,
-            commands::maa_core::maa_get_version,
-            commands::maa_core::maa_check_version,
-            commands::maa_core::maa_find_adb_devices,
-            commands::maa_core::maa_find_win32_windows,
-            commands::maa_core::maa_diagnose_win32_windows,
-            commands::maa_core::maa_find_wlroots_sockets,
-            commands::maa_core::maa_find_gamescope_instances,
-            commands::maa_core::maa_create_instance,
-            commands::maa_core::maa_destroy_instance,
-            commands::maa_core::maa_release_controller,
-            commands::window_hold::maa_acquire_window_hold,
-            commands::window_hold::maa_release_window_hold,
-            commands::maa_core::maa_connect_controller,
-            commands::maa_core::maa_get_connection_status,
-            commands::maa_core::maa_load_resource,
-            commands::maa_core::maa_is_resource_loaded,
-            commands::maa_core::maa_get_resource_hash,
-            commands::maa_core::maa_destroy_resource,
-            commands::maa_core::maa_run_task,
-            commands::maa_core::maa_get_task_status,
-            commands::maa_core::maa_stop_task,
-            commands::maa_core::maa_take_stop_request,
-            commands::maa_core::maa_override_pipeline,
-            commands::maa_core::maa_is_running,
-            commands::maa_core::maa_post_click,
-            commands::maa_core::maa_post_screencap,
-            commands::maa_core::maa_get_cached_image,
-            commands::maa_core::maa_screenshot_subscribe,
-            commands::maa_core::maa_screenshot_unsubscribe,
-            commands::maa_core::set_hdr_capture_settings,
-            // Agent 命令
-            commands::maa_agent::maa_start_tasks,
-            commands::maa_agent::maa_stop_agent,
-            // 文件操作命令
-            commands::file_ops::read_local_file,
-            commands::file_ops::read_local_file_base64,
-            commands::file_ops::local_file_exists,
-            commands::file_ops::get_exe_dir,
-            commands::file_ops::get_data_dir,
-            commands::file_ops::clear_log_files,
-            commands::file_ops::cleanup_expired_logs,
-            commands::storage_cleanup::trim_log_budgets,
-            commands::storage_cleanup::get_storage_usage,
-            commands::storage_cleanup::cleanup_cache_artifacts,
-            commands::storage_cleanup::clear_unused_webview2_runtime,
-            commands::file_ops::get_cwd,
-            commands::file_ops::check_exe_path,
-            commands::file_ops::set_executable,
-            commands::file_ops::export_logs,
-            // 状态查询命令
-            commands::state::maa_get_instance_state,
-            commands::state::maa_get_all_states,
-            commands::state::log_to_stdout,
-            commands::state::push_log,
-            commands::state::get_all_logs,
-            commands::state::clear_instance_logs,
-            // 凭据与 MirrorChyan 更新命令（secret 只存在系统凭据库）
-            commands::credential::set_credential,
-            commands::credential::delete_credential,
-            commands::credential::credential_status,
-            commands::mirrorchyan::check_mirrorchyan_update,
-            // 更新安装命令
-            commands::update::begin_update_install,
-            commands::update::end_update_install,
-            commands::update::extract_zip,
-            commands::update::check_changes_json,
-            commands::update::apply_incremental_update,
-            commands::project_patch::apply_project_patch,
-            commands::update::apply_full_update,
-            commands::update::cleanup_extract_dir,
-            commands::update::fallback_update,
-            commands::update::move_file_to_old,
-            commands::update::cleanup_update_artifacts,
-            // 下载命令
-            commands::download::get_github_release_by_version,
-            commands::download::get_github_releases,
-            commands::download::download_file,
-            commands::download::cancel_download,
-            // 外部通知命令
-            commands::notification::send_external_notifications,
-            commands::notification::send_external_notifications_v2,
-            commands::notification::test_external_notification,
-            commands::notification::test_external_notification_v2,
-            commands::notification::qq_bind_start,
-            commands::notification::qq_bind_poll,
-            // 系统相关命令
-            commands::system::set_mouse_hotkeys,
-            commands::system::is_elevated,
-            commands::system::is_workstation_locked,
-            commands::system::is_autostart,
-            commands::system::get_start_instance,
-            commands::system::has_quit_after_run_flag,
-            commands::system::restart_app,
-            commands::system::restart_as_admin,
-            commands::system::maa_set_save_draw,
-            commands::system::run_and_wait,
-            commands::system::set_pre_action_stop,
-            commands::system::run_action,
-            commands::system::run_pretask,
-            commands::system::is_process_running,
-            commands::system::get_process_path_from_hwnd,
-            commands::system::retry_load_maa_library,
-            commands::system::check_vcredist_missing,
-            commands::system::get_maa_library_failure,
-            commands::system::autostart_enable,
-            commands::system::autostart_disable,
-            commands::system::autostart_is_enabled,
-            commands::system::get_arch,
-            commands::system::get_os,
-            commands::system::get_system_info,
-            commands::system::get_web_server_port,
-            commands::system::get_web_server_info,
-            commands::system::get_webview2_dir,
-            // 托盘相关命令
-            commands::tray::set_minimize_to_tray,
-            commands::tray::update_tray_icon,
-            commands::tray::update_tray_tooltip,
-            commands::tray::update_tray_menu,
-            // 配置同步命令（WebUI 实时同步）
-            commands::app_config::notify_config_changed,
-            commands::app_config::take_config_recovery_notice,
-            // 匿名遥测命令
-            commands::telemetry::telemetry_init,
-            commands::telemetry::telemetry_set_enabled,
-        ])
+        .invoke_handler(commands::handler())
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
@@ -489,16 +457,13 @@ pub fn run() {
                 }
                 // 窗口销毁时清理所有 agent 子进程与悬浮窗
                 tauri::WindowEvent::Destroyed => {
-                    commands::fishing_overlay::destroy_overlay(window.app_handle());
-                    commands::debug_overlay::destroy_overlay(window.app_handle());
-                    if let Some(state) = window.try_state::<Arc<MaaState>>() {
-                        state.cleanup_all_agent_children();
-                    }
+                    commands::window_pin::reset(window.app_handle());
+                    commands::overlay::close(window.app_handle());
                 }
                 _ => {}
             }
         })
-        .build(tauri::generate_context!())
+        .build(tauri::tauri_build_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             // 退出前统一清理 Agent 子进程、释放 Web 监听端口并收尾遥测

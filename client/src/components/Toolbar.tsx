@@ -11,7 +11,7 @@ import {
   StopCircle,
   Loader2,
 } from 'lucide-react';
-import { useAppStore } from '@/stores/appStore';
+import { flushSaveConfigAsync, useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import {
   isBackgroundModeEnabled,
@@ -21,8 +21,12 @@ import {
   isTaskCompatible,
 } from '@/stores/helpers';
 import { maaService } from '@/services/maaService';
+import { configRevision } from '@/services/configService';
+import { beginTaskStart, registerSubmittedTaskNames } from '@/services/taskRuntimeSync';
+import { syncDisplayProfile } from '@/services/displayProfileService';
 import { buildTaskOptionSummary } from '@/services/telemetryService';
 import { collectPasswordPlaintextsFromRunnableTasks } from '@/utils/passwordOptionValues';
+import { findLockedRunBlocker } from '@/utils/lockedSecrets';
 import clsx from 'clsx';
 import {
   loggers,
@@ -60,12 +64,13 @@ import { PermissionModal } from './toolbar/PermissionModal';
 import { PreflightDialog } from './PreflightDialog';
 import { preflightIssues, type PreflightIssue } from '@/utils/preflight';
 import { ScheduleButton } from './toolbar/ScheduleButton';
+import { MinimapToolbarButtons } from './MinimapToolbarButtons';
 import {
   startGlobalCallbackListener,
   waitForResResult,
 } from '@/components/connection/callbackCache';
-import { clearScheduleTrigger, recordScheduleTrigger, scheduleService } from '@/services/scheduleService';
-import { notifyScheduleStartFailure } from '@/utils/scheduleStartFailureNotice';
+
+
 import { stopInstanceTasks } from '@/services/taskStopService';
 import {
   taskStartService,
@@ -74,7 +79,7 @@ import {
   type AutoConnectPhase,
 } from '@/services/taskStartService';
 import { reserveDailyWindow } from '@/services/explorationService';
-import { fishingBusy } from '@/services/fishingService';
+import { starVisitBusy, stopStarVisit, useStarVisitStore } from '@/services/starVisitService';
 import { isTaskSelectedForRun, filterTasksForRun } from '@/utils/taskRunFilter';
 import { isTaskAvailable } from '@/utils/developerTasks';
 import { isTauri } from '@/utils/paths';
@@ -174,7 +179,6 @@ export function Toolbar({
     basePath,
     instanceConnectionStatus,
     instanceResourceLoaded,
-    setInstanceCurrentTaskId,
     setInstanceTaskStatus,
     setInstanceConnectionStatus,
     setInstanceResourceLoaded,
@@ -182,13 +186,11 @@ export function Toolbar({
     selectedResource,
     // 定时执行状态
     scheduleExecutions,
-    setScheduleExecution,
     clearScheduleExecution,
     // 回调 ID 映射
     registerCtrlIdName,
     registerResIdName,
     registerResBatch,
-    registerTaskIdName,
     registerEntryTaskName,
     // 日志
     addLog,
@@ -218,19 +220,16 @@ export function Toolbar({
       basePath: state.basePath,
       instanceConnectionStatus: state.instanceConnectionStatus,
       instanceResourceLoaded: state.instanceResourceLoaded,
-      setInstanceCurrentTaskId: state.setInstanceCurrentTaskId,
       setInstanceTaskStatus: state.setInstanceTaskStatus,
       setInstanceConnectionStatus: state.setInstanceConnectionStatus,
       setInstanceResourceLoaded: state.setInstanceResourceLoaded,
       selectedController: state.selectedController,
       selectedResource: state.selectedResource,
       scheduleExecutions: state.scheduleExecutions,
-      setScheduleExecution: state.setScheduleExecution,
       clearScheduleExecution: state.clearScheduleExecution,
       registerCtrlIdName: state.registerCtrlIdName,
       registerResIdName: state.registerResIdName,
       registerResBatch: state.registerResBatch,
-      registerTaskIdName: state.registerTaskIdName,
       registerEntryTaskName: state.registerEntryTaskName,
       addLog: state.addLog,
       setShowAddTaskPanel: state.setShowAddTaskPanel,
@@ -242,6 +241,8 @@ export function Toolbar({
       globalOptionValues: state.globalOptionValues,
     })),
   );
+
+  const isStarVisitRunning = useStarVisitStore((s) => s.phase !== 'idle');
 
   const [isStarting, setIsStarting] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
@@ -343,7 +344,6 @@ export function Toolbar({
   };
 
   const beginPreActionControl = useCallback(async (targetInstanceId: string) => {
-    await maaService.setPreActionStop(targetInstanceId, false);
     preActionControlledInstanceIdRef.current = targetInstanceId;
     preActionStopRequestedRef.current = false;
     setPreActionControlledInstanceId(targetInstanceId);
@@ -356,11 +356,6 @@ export function Toolbar({
       setPreActionControlledInstanceId((current) =>
         current === targetInstanceId ? null : current,
       );
-    }
-    try {
-      await maaService.setPreActionStop(targetInstanceId, false);
-    } catch (err) {
-      log.warn('清理前置程序停止标记失败:', err);
     }
   }, []);
 
@@ -396,7 +391,7 @@ export function Toolbar({
    */
   const startTasksForInstance = useCallback(
     async (targetInstance: Instance, options?: TaskStartOptions): Promise<StartOutcome> => {
-      const { schedulePolicyName, onPhaseChange, startFromTaskId, singleTaskId } = options || {};
+      const { onPhaseChange, startFromTaskId, singleTaskId } = options || {};
       const targetId = targetInstance.id;
       const targetTasks = targetInstance.selectedTasks || [];
       lastStartCancelledRef.current = false;
@@ -409,7 +404,6 @@ export function Toolbar({
         return 'failed';
       };
 
-      if (fishingBusy()) return failStart(t('taskRuntime.fishingBusy'));
 
       // UID is confirmed inside the game task before consulting period state.
       const candidates = filterTasksForRun(targetTasks, { startFromTaskId, singleTaskId });
@@ -428,6 +422,7 @@ export function Toolbar({
       }
       const otherBusy =
         useAppStore.getState().instances.some((item) => item.id !== targetId && item.isRunning) ||
+        starVisitBusy() ||
         (preActionControlledInstanceIdRef.current !== null &&
           preActionControlledInstanceIdRef.current !== targetId);
       if (otherBusy) {
@@ -517,6 +512,17 @@ export function Toolbar({
         return 'failed';
       }
 
+      const lockedBlocker = findLockedRunBlocker(
+        targetInstance,
+        compatibleTasks,
+        targetInstance.preActions ?? [],
+        useAppStore.getState().lockedSecrets,
+        projectInterface,
+      );
+      if (lockedBlocker) {
+        return failStart(t('config.lockedRunBlocked', { label: lockedBlocker.label }));
+      }
+
       const inputViolations = validateInstanceInputOptions(
         compatibleTasks,
         projectInterface,
@@ -555,10 +561,20 @@ export function Toolbar({
         return failStart(t('errors.controllerNotFound'));
       }
 
+      // Portal permissions, custom controllers and MXU-only entries still need
+      // interactive discovery or client-defined overrides.
+      const useSavedPlan =
+        (controller.type === 'Win32' ||
+          (controller.type === 'Linux' && controller.linux?.pipewire_source === 'Gamescope')) &&
+        compatibleTasks.every(task =>
+          !getMxuSpecialTask(task.taskName) &&
+          (!isPretaskName(task.taskName) || task.taskName === '__MXU_PRETASK__start_game'),
+        );
+
       // 只有依赖 Windows 交互式桌面的实际控制器才受锁屏限制。
       // ADB、Linux 和 PlayCover 均可在锁屏时运行。
       if (
-        requiresUnlockedWorkstation(controller.type) &&
+        !useSavedPlan && requiresUnlockedWorkstation(controller.type) &&
         (await maaService.isWorkstationLocked())
       ) {
         return failStart(t('taskList.autoConnect.workstationLocked'));
@@ -587,14 +603,11 @@ export function Toolbar({
       let releaseExploration: (() => void) | undefined;
       let releaseWindowHold: (() => Promise<void>) | undefined;
       let markedConnecting = false;
-      try {
-        if (fishingBusy()) throw new Error(t('taskRuntime.fishingBusy'));
-        releaseExploration = await reserveDailyWindow();
-        // 在后端登记占用，桌面端空闲断开会跳过正在开始任务的实例（包括 WebUI 发起的）
-        releaseWindowHold = await maaService.holdWindow(targetId).catch((err) => {
-          log.warn(`实例 ${targetInstance.name}: 登记窗口占用失败:`, err);
-          return undefined;
-        });
+      let runId: string | undefined;
+      let endRenewal: (() => void) | undefined;
+      let preparation: 'preparationFailed' | 'preparationCancelled' | 'submitted' = 'preparationFailed';
+
+      const connectInteractive = async (runId: string): Promise<StartOutcome | undefined> => {
         let needsReconnect = false;
         let shouldDelayAfterAdbConnected = false;
 
@@ -607,7 +620,6 @@ export function Toolbar({
           .filter((p): p is { task: (typeof compatibleTasks)[0]; item: PretaskItem } => !!p.item);
 
         if (enabledPretasks.length > 0) {
-          await beginPreActionControl(targetId);
           let requiredPretask = false;
           try {
             for (const { task, item } of enabledPretasks) {
@@ -630,7 +642,7 @@ export function Toolbar({
 
               throwIfPreActionStopped(targetId);
               const exitCode = await maaService.runPretask(
-                targetId, item.exec, args, basePath, item.cancel_on_stop,
+                targetId, runId, item.exec, args, basePath, item.cancel_on_stop,
               );
               throwIfPreActionStopped(targetId);
 
@@ -662,8 +674,6 @@ export function Toolbar({
               message: t('action.pretaskFailed', { error: String(err) }),
             });
             if (requiredPretask) throw err;
-          } finally {
-            await endPreActionControl(targetId);
           }
         }
 
@@ -671,15 +681,13 @@ export function Toolbar({
         const allPreActions = (targetInstance.preActions ?? []).filter(
           (a) => a.enabled && a.program.trim(),
         );
-        let preActionControlStarted = false;
 
         if (allPreActions.length > 0) {
-          preActionControlStarted = true;
-          await beginPreActionControl(targetId);
+          await flushSaveConfigAsync();
 
           try {
             for (const preAction of allPreActions) {
-              const programPath = preAction.program.trim();
+              const programPath = isTauri() ? preAction.program.trim() : 'registered:' + preAction.id;
               const processName = programPath.split(/[/\\]/).pop() || programPath;
 
               // 检查是否应跳过已运行的前置程序
@@ -703,6 +711,7 @@ export function Toolbar({
               throwIfPreActionStopped(targetId);
               const exitCode = await maaService.runAction(
                 targetId,
+                runId,
                 programPath,
                 preAction.args,
                 basePath,
@@ -871,10 +880,6 @@ export function Toolbar({
               type: 'error',
               message: t('action.preActionFailed', { error: String(err) }),
             });
-          } finally {
-            if (preActionControlStarted) {
-              await endPreActionControl(targetId);
-            }
           }
         }
 
@@ -1117,7 +1122,7 @@ export function Toolbar({
 
             let ctrlId: number;
             try {
-              ctrlId = await maaService.connectController(targetId, config);
+              ctrlId = await maaService.connectController(targetId, config, runId);
             } catch (err) {
               unsubscribe();
               throw err;
@@ -1138,6 +1143,7 @@ export function Toolbar({
                 unlistenCb?.();
                 unlistenState?.();
                 setInstanceConnectionStatus(targetId, 'Connected');
+                void syncDisplayProfile(targetId);
                 resolve(true);
               };
 
@@ -1240,6 +1246,36 @@ export function Toolbar({
             }
           }
         }
+        return undefined;
+      };
+
+      try {
+        releaseExploration = await reserveDailyWindow();
+        runId = await maaService.beginManual(targetId);
+        endRenewal = maaService.keepPreparationAlive(targetId, runId);
+        updateInstance(targetId, {
+          activeRunId: runId, activeRunStartedAt: Date.now(), isRunning: true, runFrameSize: undefined,
+        });
+        await beginPreActionControl(targetId);
+        // 在后端登记占用，桌面端空闲断开会跳过正在开始任务的实例（包括 WebUI 发起的）
+        releaseWindowHold = await maaService.holdWindow(targetId).catch((err) => {
+          log.warn(`实例 ${targetInstance.name}: 登记窗口占用失败:`, err);
+          return undefined;
+        });
+        if (useSavedPlan) {
+          await ensureMaaInitialized();
+          await flushSaveConfigAsync();
+          throwIfPreActionStopped(targetId);
+          onPhaseChange?.('searching');
+          setInstanceConnectionStatus(targetId, 'Connecting');
+          markedConnecting = true;
+          await maaService.prepareSaved(targetId, runId, configRevision(), compatibleTasks.map(task => task.id));
+          throwIfPreActionStopped(targetId);
+          setInstanceConnectionStatus(targetId, 'Connected');
+        } else {
+          const failure = await connectInteractive(runId);
+          if (failure) return failure;
+        }
 
         // 查询后端真实状态，纠正前端可能过时的缓存
         const backendState = await maaService.getInstanceState(targetId);
@@ -1266,7 +1302,7 @@ export function Toolbar({
           // 计算完整的资源路径（包括 controller.attach_resource_path）
           const resourcePaths = computeResourcePaths(resource, controller, basePath);
 
-          const resIds = await maaService.loadResource(targetId, resourcePaths);
+          const resIds = await maaService.loadResource(targetId, resourcePaths, runId);
 
           // 注册 res_id 与资源名的映射
           const resDisplayName = resolveI18nText(resource.label, translations) || resource.name;
@@ -1281,8 +1317,7 @@ export function Toolbar({
             requestedPathCount: resourcePaths.length,
             resIds,
             waitForResult: (resId) => waitForResResult(resId, 60000),
-            isDesktopRuntime: isTauri(),
-            destroyResource: (id) => maaService.destroyResource(id),
+            destroyResource: (id) => maaService.destroyResource(id, runId),
           });
           setInstanceResourceLoaded(targetId, loadOutcome.ok);
 
@@ -1294,7 +1329,7 @@ export function Toolbar({
         onPhaseChange?.('idle');
 
         // 构建可运行任务列表（排除无法找到定义的任务）
-        // 这确保了 taskConfigs、taskIds 和 runnableTasks 的索引对齐
+        // 提交失败的任务不会返回 ID，只有整批成功时才能按下标匹配。
         interface RunnableTask {
           taskName: string;
           selectedTask: (typeof compatibleTasks)[0];
@@ -1333,6 +1368,13 @@ export function Toolbar({
 
         log.info(`实例 ${targetInstance.name}: 开始执行任务, 数量: ${runnableTasks.length}`);
 
+        // 每个自动流开始时识别一次画面比例并写入设置；下面的 pipeline override
+        // 会读取更新后的设置，Agent 侧只读取不再反复回写配置。
+        let runFrameSize: string | undefined;
+        await syncDisplayProfile(targetId, (size) => { runFrameSize = size; });
+        if (useSavedPlan) await flushSaveConfigAsync();
+
+        const taskNames = new Map<string, string>();
         const taskConfigs: TaskConfig[] = runnableTasks.map(
           ({ selectedTask, taskDef, specialTask }) => {
             const taskDisplayName =
@@ -1341,11 +1383,12 @@ export function Toolbar({
                 ? t(taskDef.label)
                 : resolveI18nText(taskDef.label, translations)) ||
               selectedTask.taskName;
+            taskNames.set(selectedTask.id, taskDisplayName);
             registerEntryTaskName(taskDef.entry, taskDisplayName);
 
             return {
               entry: taskDef.entry,
-              pipeline_override: generateTaskPipelineOverride(
+              pipeline_override: useSavedPlan ? '[]' : generateTaskPipelineOverride(
                 selectedTask,
                 projectInterface,
                 currentControllerName,
@@ -1378,17 +1421,10 @@ export function Toolbar({
             })
           : undefined;
 
-        updateInstance(targetId, { isRunning: true });
+        beginTaskStart(targetId);
+        updateInstance(targetId, { isRunning: true, runFrameSize });
         setInstanceTaskStatus(targetId, 'Running');
         setShowAddTaskPanel(false);
-
-        // 如果是定时执行，记录状态
-        if (schedulePolicyName) {
-          setScheduleExecution(targetId, {
-            policyName: schedulePolicyName,
-            startTime: Date.now(),
-          });
-        }
 
         // 任务可能在 startTasks 返回前就瞬时结束，先启动全局回调缓存再提交。
         await startGlobalCallbackListener();
@@ -1409,22 +1445,12 @@ export function Toolbar({
             useAppStore.getState().globalOptionValues,
             projectInterface?.option ?? {},
           ),
+          runId,
+          useSavedPlan ? configRevision() : undefined,
         );
+        preparation = 'submitted';
 
-        startedTaskIds.forEach((maaTaskId, index) => {
-          const runnable = runnableTasks[index];
-          if (!runnable) {
-            return;
-          }
-          const { selectedTask, taskDef, specialTask } = runnable;
-          const taskDisplayName =
-            selectedTask.customName ||
-            (specialTask && taskDef.label
-              ? t(taskDef.label)
-              : resolveI18nText(taskDef.label, translations)) ||
-            selectedTask.taskName;
-          registerTaskIdName(maaTaskId, taskDisplayName);
-        });
+        await registerSubmittedTaskNames(targetId, startedTaskIds, taskNames);
 
         log.info(`实例 ${targetInstance.name}: 任务已提交, task_ids:`, startedTaskIds);
 
@@ -1438,6 +1464,7 @@ export function Toolbar({
         const errMsg = err instanceof Error ? err.message : String(err);
         const cancelled =
           errMsg === PRE_ACTION_CANCELLED_ERROR || errMsg.includes(PRE_ACTION_CANCELLED_ERROR);
+        if (cancelled && preparation !== 'submitted') preparation = 'preparationCancelled';
         if (!cancelled) {
           const localizedErrMsg = errMsg
             .replace(
@@ -1452,8 +1479,8 @@ export function Toolbar({
             type: 'error',
             message: `${t('taskList.autoConnect.startFailed')}: ${localizedErrMsg}`,
           });
-        }
 
+        }
         const failedAgentConfigs = normalizeAgentConfigs(projectInterface?.agent);
         if (failedAgentConfigs && failedAgentConfigs.length > 0) {
           if (!cancelled) {
@@ -1471,17 +1498,13 @@ export function Toolbar({
               });
             }
           }
-          try {
-            await maaService.stopAgent(targetId);
-          } catch {
-            // 忽略停止 agent 的错误
-          }
         }
 
-        updateInstance(targetId, { isRunning: false });
-        setInstanceTaskStatus(targetId, cancelled ? null : 'Failed');
-        setInstanceCurrentTaskId(targetId, null);
-        clearScheduleExecution(targetId);
+        if (runId && useAppStore.getState().instances.find(i => i.id === targetId)?.activeRunId === runId) {
+          setInstanceTaskStatus(targetId, cancelled ? null : 'Failed');
+          useAppStore.getState().setInstanceCurrentTaskId(targetId, null);
+          clearScheduleExecution(targetId);
+        }
         if (cancelled) {
           lastStartCancelledRef.current = true;
           setIsStopping(false);
@@ -1489,6 +1512,13 @@ export function Toolbar({
 
         return cancelled ? 'cancelled' : 'failed';
       } finally {
+        endRenewal?.();
+        if (runId) {
+          await endPreActionControl(targetId);
+          if (preparation !== 'submitted') {
+            await maaService.stopTask(targetId, runId, preparation).catch(error => log.warn('取消准备失败', error));
+          }
+        }
         releaseExploration?.();
         void releaseWindowHold?.().catch((err) => {
           log.warn(`实例 ${targetInstance.name}: 释放窗口占用失败:`, err);
@@ -1513,8 +1543,6 @@ export function Toolbar({
       setInstanceResourceLoaded,
       updateInstance,
       setInstanceTaskStatus,
-      setInstanceCurrentTaskId,
-      setScheduleExecution,
       clearScheduleExecution,
       setShowAddTaskPanel,
       addLog,
@@ -1526,9 +1554,9 @@ export function Toolbar({
     ],
   );
 
-  // 调度服务：使用 ref 保持回调始终指向最新闭包
-  const scheduleTriggerRef = useRef<typeof startTasksForInstance>(startTasksForInstance);
-  scheduleTriggerRef.current = startTasksForInstance;
+  // 快捷键始终读取最新的手动启动处理器。
+  const hotkeyStartRef = useRef<typeof startTasksForInstance>(startTasksForInstance);
+  hotkeyStartRef.current = startTasksForInstance;
 
   useEffect(() => {
     taskStartService.setHandler((instance, options) => startTasksForInstance(instance, options));
@@ -1540,58 +1568,6 @@ export function Toolbar({
 
   const tRef = useRef(t);
   tRef.current = t;
-
-  useEffect(() => {
-    if (!isTauri()) return;
-
-    scheduleService.setTriggerCallback(async (inst, policyName, slotLabel) => {
-      const currentT = tRef.current;
-      const currentAddLog = addLogRef.current;
-
-      currentAddLog(inst.id, {
-        type: 'info',
-        message: currentT('logs.messages.scheduleStarting', {
-          policy: policyName,
-          time: slotLabel,
-        }),
-      });
-
-      // 来源标记先于启动写入：极短的任务可能在 trigger 返回前就结束并结算，
-      // 结算必须能看到来源；启动失败或取消时再清除，避免被下一次运行继承。
-      recordScheduleTrigger(inst.id, policyName, slotLabel);
-
-      const outcome = await scheduleTriggerRef.current(inst, {
-        schedulePolicyName: policyName,
-      });
-
-      if (outcome === 'started') {
-        log.info(`定时任务启动成功: 实例 "${inst.name}"`);
-      } else {
-        clearScheduleTrigger(inst.id);
-        log.warn(
-          `定时任务${outcome === 'cancelled' ? '被用户取消' : '启动失败'}: 实例 "${inst.name}"`,
-        );
-        // 用户取消前置动作不是失败：按「手动停止不通知」规则跳过。
-        // 真启动失败意味着这一轮不会有任何运行结果通知，属于每日汇报的盲区：
-        // 单独发一条失败通知（按「有任务失败时发送」门控），让用户在手机上能区分
-        // 「没执行」与「执行了但没出问题」。提交前失败与异步启动/部分提交后失败
-        // 都会落到 failed，前端无法证明零提交/零执行，因此文案只保守提示本地确认
-        // （见 scheduleStartFailureNotice）。
-        if (outcome === 'failed') {
-          void notifyScheduleStartFailure(inst, policyName, slotLabel);
-        }
-      }
-
-      return outcome === 'started';
-    });
-
-    scheduleService.start();
-
-    return () => {
-      scheduleService.stop();
-      scheduleService.setTriggerCallback(null);
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * 检查当前控制器是否需要管理员权限
@@ -1635,30 +1611,13 @@ export function Toolbar({
   const performStop = async (targetInstanceId: string): Promise<boolean> => {
     if (isStopping) return false;
     setIsStopping(true);
-    let keepStoppingForPreAction = false;
     try {
       if (preActionControlledInstanceIdRef.current === targetInstanceId) {
         preActionStopRequestedRef.current = true;
-        try {
-          await maaService.setPreActionStop(targetInstanceId, true);
-          keepStoppingForPreAction = true;
-        } catch (err) {
-          preActionStopRequestedRef.current = false;
-          log.error('发送前置程序停止请求失败:', err);
-          throw err;
-        }
-        // 前置程序仅收到停止请求，尚未完成整个任务的停止。
-        return false;
       }
-      const stopped = await stopInstanceTasks(targetInstanceId);
-      if (!stopped) {
-        log.warn('等待任务停止超时，保留运行状态以避免 UI 与实际不一致');
-      }
-      return stopped;
+      return await stopInstanceTasks(targetInstanceId);
     } finally {
-      if (!keepStoppingForPreAction) {
-        setIsStopping(false);
-      }
+      setIsStopping(false);
     }
   };
 
@@ -1769,7 +1728,7 @@ export function Toolbar({
       // 直接使用从 store 获取的最新 instance 和最新启动闭包，避免闭包捕获旧状态
       hotkeyStartingRef.current = true;
       try {
-        const outcome = await scheduleTriggerRef.current(currentInstance, {
+        const outcome = await hotkeyStartRef.current(currentInstance, {
           onPhaseChange: setAutoConnectPhase,
         });
         if (isHotkey && outcome === 'started') {
@@ -1792,7 +1751,12 @@ export function Toolbar({
         (preActionControlledInstanceIdRef.current
           ? storeState.instances.find((i) => i.id === preActionControlledInstanceIdRef.current)
           : undefined);
-      if (!runningInstance) return;
+      if (!runningInstance) {
+        if (starVisitBusy()) {
+          stopStarVisit();
+        }
+        return;
+      }
       if (isStopping) return;
 
       const detail = (evt as CustomEvent | undefined)?.detail as
@@ -1845,6 +1809,7 @@ export function Toolbar({
   // canRun 只检查是否有启用的任务；运行中时按钮用于停止，不应禁用
   const otherInstanceBusy =
     otherInstanceRunning ||
+    isStarVisitRunning ||
     (preActionControlledInstanceId !== null && preActionControlledInstanceId !== instance?.id);
   const isDisabled =
     (tasks.length === 0 || !canRun || otherInstanceBusy) && !isStartStopRunning;
@@ -1907,6 +1872,7 @@ export function Toolbar({
         desktopHeaderMode
           ? clsx(
               'mp-btn mp-btn-sm whitespace-nowrap shrink-0',
+              !isMobile && 'mp-header-action',
               isMobile && 'max-w-[116px] overflow-hidden',
             )
           : 'flex items-center gap-1.5 px-3.5 h-9 rounded-[8px] text-sm font-semibold whitespace-nowrap shrink-0 transition-all',
@@ -1922,7 +1888,7 @@ export function Toolbar({
                   : 'bg-bg-active text-text-tertiary cursor-not-allowed'
                 : 'mp-btn-primary',
       )}
-      title={getButtonTitle() ?? (isMobile ? startStopLabel : undefined)}
+      title={getButtonTitle() ?? startStopLabel}
     >
       {isStopping ? (
         <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
@@ -1933,7 +1899,12 @@ export function Toolbar({
       ) : (
         <Play className="w-3.5 h-3.5 shrink-0" />
       )}
-      <span className={clsx(desktopHeaderMode && isMobile && 'truncate min-w-0')}>
+      <span
+        className={clsx(
+          desktopHeaderMode && !isMobile && 'mp-header-action-label',
+          desktopHeaderMode && isMobile && 'truncate min-w-0',
+        )}
+      >
         {startStopLabel}
       </span>
     </button>
@@ -1941,6 +1912,7 @@ export function Toolbar({
 
   const barContent = desktopHeaderMode ? (
     <div className={clsx('inline-flex items-center gap-1.5 md:gap-2 shrink-0', className)}>
+      <MinimapToolbarButtons desktopHeaderMode />
       {!isMobile ? (
         <div ref={scheduleAnchorRef} className="relative">
           <ScheduleButton
@@ -2052,6 +2024,7 @@ export function Toolbar({
 
       {/* 右侧执行按钮组 */}
       <div className="flex items-center gap-1.5 relative shrink-0">
+        <MinimapToolbarButtons />
         {/* 定时执行按钮和状态气泡 */}
         <ScheduleButton
           enabledCount={enabledPolicies.length}

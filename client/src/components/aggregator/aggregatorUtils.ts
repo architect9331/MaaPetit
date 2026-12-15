@@ -22,6 +22,7 @@ import type {
   AggregatorMutateResponse,
 } from '@/types/aggregator';
 import { isTauri } from '@/utils/paths';
+import { matchesPinyinQuery } from '@/utils/pinyinSearch';
 
 /** Price listings store their crop names separately from other aggregator items. */
 export function getVegetableReportTarget(item: AggregatorItem, fallback: string): string {
@@ -308,15 +309,18 @@ export function filterClientItems(
   }
 
   const keyword = (options.search ?? '').trim().toLowerCase();
-  if (keyword && isLocalSearchChannel(channel)) {
+  if (keyword && ['shop', 'consignment', 'wanted', 'vegetable_price', 'featured_flower'].includes(channel)) {
     list = list.filter((item) => {
       const parsedCrops = item.crops_data !== undefined
         ? parseCropsData(item.crops_data).map((entry) => `${entry.crop}:${entry.price}`).join(' ')
         : '';
       const fields = [
+        typeof item.item_name === 'string' ? item.item_name : '',
         getItemStarCode(item),
         getItemAuthorName(item),
         getItemAuthorUid(item),
+        typeof item.catalog_category === 'string' ? item.catalog_category : '',
+        typeof item.catalog_quality === 'string' ? item.catalog_quality : '',
         typeof item.flower === 'string' ? item.flower : '',
         typeof item.crops_data === 'string' ? item.crops_data : '',
         parsedCrops,
@@ -326,7 +330,7 @@ export function filterClientItems(
         typeof item.description === 'string' ? item.description : '',
         typeof item.content === 'string' ? item.content : '',
       ];
-      return fields.some((field) => field.toLowerCase().includes(keyword));
+      return matchesPinyinQuery(keyword, ...fields);
     });
   }
 
@@ -354,7 +358,7 @@ export function buildAggregatorPageView(
   const safeLimit = Math.max(1, Math.trunc(options.limit) || 24);
   const rawItems = response?.data.items ?? [];
   const filteredItems = filterClientItems(channel, rawItems, {
-    search: options.localSearchPaginated ? options.search : '',
+    search: options.search,
     hiddenConsignmentIds: options.hiddenConsignmentIds,
     now: options.now,
   });

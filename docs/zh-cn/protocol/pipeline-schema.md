@@ -8,7 +8,7 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 
 | 文件路径 | 节点数 | 关键节点示例 | 职责说明 |
 | --- | --- | --- | --- |
-| `resource/pipeline/common.json` | 24 | `MaaPetit_ClaimMail`, `MaaPetit_Fishing`, `MaaPetit_CoastalFishing`, `MaaPetit_CoastalPatrolTest`, `MaaPetit_AutoCook`, `MaaPetit_Daily_Message`, `MaaPetit_UITemplate` | 全部日常、钓鱼、做菜、关闭游戏与开发调试任务的 `entry` 入口节点，外加通用消息回传、全屏 OCR 与主界面/奖励层检测节点 |
+| `resource/pipeline/common.json` | 24 | `MaaPetit_ClaimMail`, `MaaPetit_CoastalFishing`, `MaaPetit_CoastalPatrolTest`, `MaaPetit_AutoCook`, `MaaPetit_Daily_Message`, `MaaPetit_UITemplate` | 全部日常、钓鱼、做菜、关闭游戏与开发调试任务的 `entry` 入口节点，外加通用消息回传、全屏 OCR 与主界面/奖励层检测节点 |
 | `resource/pipeline/exploration.json` | 14 | `MaaPetit_Exploration`, `MaaPetit_Assist_Dialogue`, `MaaPetit_Assist_DialogueChoice`, `MaaPetit_Assist_Pickup`, `MaaPetit_Assist_PickupFilter` | 常驻辅助主循环入口节点，以及 11 项辅助开关和过滤参数的载体节点 |
 | `resource/pipeline/start_game.json` | 14 | `MaaPetit_StartGame`, `MaaPetit_StartGame_Enter`, `MaaPetit_StartGame_UpdateConfirm`, `MaaPetit_StartGame_Login` | 预任务启动器拉起、热更新弹窗确认（`And` / `Or` 组合识别）、登录点击与主界面就绪检测 |
 | `resource/pipeline/game_keys.json` | 7 | `MaaPetit_Key_Phone`, `MaaPetit_Key_Map`, `MaaPetit_Key_Backpack`, `MaaPetit_Key_Menu`, `MaaPetit_Key_Interact`, `MaaPetit_Key_Jump`, `MaaPetit_Key_Skip` | 逻辑按键动作节点，默认绑定 `PressConfiguredKeyAction`，接收全局键位选项的覆盖参数 |
@@ -25,7 +25,7 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 
 ### 三类常见节点形态
 
-1. **任务入口节点**：采用 `"recognition": "DirectHit"` 与 `"action": "Custom"`，显式声明毫秒级 `"timeout"`（如日常领奖 `90000` 至 `180000`，定点钓鱼 `1800000`，海岸巡逻与绕桥钓鱼 `7200000`）。`custom_action_param` 提供默认字典，运行期与用户选项的 `pipeline_override` 深度合并。
+1. **任务入口节点**：采用 `"recognition": "DirectHit"` 与 `"action": "Custom"`，显式声明毫秒级 `"timeout"`（如日常领奖 `90000` 至 `180000`，海岸巡逻与绕桥钓鱼 `7200000`）。`custom_action_param` 提供默认字典，运行期与用户选项的 `pipeline_override` 深度合并。
 2. **参数载体节点**：如 `MaaPetit_FocusLost` 或 `MaaPetit_Assist_PickupFilter`，动作指向 `"maapetit.feature_settings"`（执行体直接返回成功）。Python 代码无需真正调度该节点，而是调用 `client_config.node_action_params(context, "MaaPetit_FocusLost")` 直接提取合并后的 `custom_action_param` JSON。
 3. **前端状态回传节点**：`MaaPetit_Daily_Message` 绑定 `"LogMessageAction"`。Python 动作在执行中可通过 `context.run_task("MaaPetit_Daily_Message", {"MaaPetit_Daily_Message": {"focus": {"Node.Action.Starting": "提示文本"}}})` 向桌面客户端与 WebSocket 实时推送步骤提示。
 
@@ -53,7 +53,6 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 | `maapetit.redeem_codes` | `agent/action/claim_tasks.py:1073` | `False` | `MaaPetit_RedeemCodes` | 依次填入内置公测兑换码与用户自定义补充码并记录已兑换状态 |
 | `maapetit.claim_encyclopedia` | `agent/action/claim_tasks.py:1329` | `False` | `MaaPetit_ClaimEncyclopedia` | 巡检万象收藏各生物与图鉴分类，批量领取新解锁图鉴奖励 |
 | `maapetit.auto_navigate` | `agent/action/claim_tasks.py:1449` | `False` | `MaaPetit_AutoNavigate` | 基于地图信标追踪与 3D 视角伺服，自动跑向星空街市传送口或指定友邻 |
-| `maapetit.fishing` | `agent/action/fishing.py:76` | `False` | `MaaPetit_Fishing` | 定点自动钓鱼：鱼影检测、自动瞄准抛竿、拉鱼控竿、焕彩对话解析与饥饿进食 |
 | `maapetit.coastal_fishing` | `agent/action/coastal_fishing.py:302` | `False` | `MaaPetit_CoastalFishing`, `MaaPetit_CoastalPatrolTest` | 海岸巡逻钓鱼：水岸分割沿线奔跑、礁石尽头平滑掉头、`M` 图内陆定位返海与品质筛选（支持 `patrol_only: true` 纯巡逻测试） |
 | `maapetit.bazaar_bridge_fishing` | `agent/action/bazaar_bridge_fishing.py:120` | `False` | `MaaPetit_BazaarBridgeFishing` | 星空街市 H 形双桥面巡回寻鱼、多人抢鱼回避与连续垂钓 |
 | `maapetit.auto_cook` | `agent/action/cooking.py` | `False` | `MaaPetit_AutoCook` | 灶台连续烹饪，内置槽位双帧品质范围校验（蓝色/紫色/金色及以下）与高品质食材确认弹窗自动取消/确认 |
@@ -88,23 +87,24 @@ MaaPetit 注册了 1 个自定义识别器 `maapetit.ui_template`（位于 `agen
 
 ## 模型文件清单与校验规则
 
-`resource/model/` 下共存放 6 个模型与字典文件：
+`resource/model/` 下共存放 7 个模型与字典文件（6 个 ONNX 模型均统一为 Opset >= 13 且经 `scripts/optimize_onnx_models.py` 转换为 FP16-B 权重存储，计算与 I/O 保持 FP32）：
 
 | 路径 | 大小（字节） | 用途 | 加载与推理后端 |
 | --- | --- | --- | --- |
-| `resource/model/ocr/det.onnx` | `9,893,172` | PP-OCRv6 small 文本区域检测 | MaaFramework 内置 OCR 引擎 |
-| `resource/model/ocr/rec.onnx` | `21,146,753` | PP-OCRv6 small 中英文本行识别 | MaaFramework 内置 OCR 引擎 |
+| `resource/model/ocr/det.onnx` | `5,000,578` | PP-OCRv6 small 文本区域检测 | MaaFramework 内置 OCR 引擎 |
+| `resource/model/ocr/rec.onnx` | `10,627,354` | PP-OCRv6 small 中英文本行识别 | MaaFramework 内置 OCR 引擎 |
 | `resource/model/ocr/keys.txt` | `93,655` | PP-OCRv6 识别字符表 | MaaFramework 内置 OCR 引擎 |
-| `resource/model/fish/fish_det.onnx` | `12,706,983` | 钓鱼水面鱼影定位与形态检测 | `agent/ort_ctypes.py` 直调 `onnxruntime_maa.dll`（缺失时回退 `cv2.dnn`） |
-| `resource/model/coastal/coastal_seg.onnx` | `7,650,710` | 海岸巡逻水岸线、沙滩与障碍物语义分割 | `agent/coastal_ai.py` 通过 `ort_ctypes.py` 推理 |
-| `resource/model/coastal/reticle_cls.onnx` | `224,536` | 海岸抛竿水花/准星状态二分类 | `agent/coastal_ai.py` 通过 `ort_ctypes.py` 推理 |
+| `resource/model/fish/fish_det.onnx` | `6,390,551` | 钓鱼水面鱼影定位与形态检测 | `agent/ort_ctypes.py` 直调 `onnxruntime_maa.dll`（缺失时回退 `cv2.dnn`） |
+| `resource/model/coastal/coastal_seg.onnx` | `3,869,965` | 海岸巡逻水岸线、沙滩与障碍物语义分割 | `agent/coastal_ai.py` 通过 `ort_ctypes.py` 推理（缺失时回退 `cv2.dnn`） |
+| `resource/model/coastal/reticle_cls.onnx` | `114,742` | 海岸抛竿水花/准星状态分类 | `agent/coastal_ai.py` 通过 `ort_ctypes.py` 推理（缺失时回退 `cv2.dnn`） |
+| `resource/model/inland/inland_seg.onnx` | `3,829,480` | 内陆湖泊、鱼塘水面、白线与耕种土路四类语义分割 | `agent/inland_ai.py` 通过 `ort_ctypes.py` 推理（缺失时回退 `cv2.dnn`） |
 
 ### `build/resource-models.lock.json` 锁定机制
 
-OCR 三件套（`det.onnx`、`rec.onnx`、`keys.txt`）来自 `MaaXYZ/MaaCommonAssets` 仓库的 `OCR/ppocr_v6/small`（固定修订号 `dabcd4681ac990dc4361de26416d986abd80e4aa`，上游为 PaddleOCR，采用 `MIT` 与 `Apache-2.0` 许可）。`build/resource-models.lock.json` 记录了这 3 个文件的精确字节数与 SHA-256：
+OCR 三件套（`det.onnx`、`rec.onnx`、`keys.txt`）来自 `MaaXYZ/MaaCommonAssets` 仓库的 `OCR/ppocr_v6/small`（固定修订号 `dabcd4681ac990dc4361de26416d986abd80e4aa`，上游为 PaddleOCR，采用 `MIT` 与 `Apache-2.0` 许可；两个 `.onnx` 文件经 `scripts/optimize_onnx_models.py` 转换为 FP16-B）。`build/resource-models.lock.json` 记录了这 3 个文件的精确字节数与 SHA-256：
 
-- `resource/model/ocr/det.onnx`：`66c0f34caaf432553710fd9973a7134d8cf924db7109310c3d2562dcc39b209d`
+- `resource/model/ocr/det.onnx`：`d5608df1f49e7bce2373266127c0171cfb55bcd97d2937ef46db17eeabf5c2f6`
 - `resource/model/ocr/keys.txt`：`769e7fa79bb297b5f18d8dbd149e364a45bc61f2b3f574e5ea836f0b261c23a6`
-- `resource/model/ocr/rec.onnx`：`7dcf6298d77d2a6eb44c1ebeed990826ca895a9c68d955a3eace00763d052949`
+- `resource/model/ocr/rec.onnx`：`3095a0b67a50723faaa977eda5694e1c560fa472d3f4972787dff6943986fdd9`
 
 `python scripts/release.py check` 会逐一比对文件大小与 SHA-256，不匹配时直接中断构建。若升级或替换 OCR 模型，必须同步更新 `build/resource-models.lock.json` 中的 `source`、`size`、`sha256` 以及根目录 `THIRD_PARTY_NOTICES.md`。鱼影与海岸模型随源码仓库直接纳入打包校验（单文件须小于 GitHub 的 `100 MiB` 上限）。

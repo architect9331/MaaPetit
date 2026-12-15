@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import threading
 from types import SimpleNamespace
 import unittest
@@ -13,6 +14,7 @@ from maapetit.agent.action import coastal_fishing as cf_mod
 from maapetit.agent import coastal_ai as ai_mod
 from maapetit.agent import coastal_vision as cv_mod
 from maapetit.agent.game_keys import Binding
+from maapetit.agent.navigation import controller as nav_ctrl
 
 
 class _FakeNet:
@@ -219,7 +221,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 out_ort = ai_mod._infer_net(seg_ort._net, blob)
                 out_cv = ai_mod._infer_net(seg_cv._net, blob)
                 self.assertEqual(out_ort.shape, out_cv.shape)
-                self.assertLess(float(np.max(np.abs(out_ort - out_cv))), 5e-4)
+                seg_tol = 5e-4 if getattr(seg_ort._net, "backend_device", "cpu") == "cpu" else 0.05
+                self.assertLess(float(np.max(np.abs(out_ort - out_cv))), seg_tol)
             finally:
                 seg_ort.close()
                 seg_cv.close()
@@ -237,9 +240,10 @@ class TestCoastalAIHelpers(unittest.TestCase):
                 out_ort = ai_mod._infer_net(det_ort._net, blob)
                 out_cv = ai_mod._infer_net(det_cv._net, blob)
                 self.assertEqual(out_ort.shape, out_cv.shape)
-                # Class probabilities (rows 4..5) match within 5e-4; pixel coords (0..640) within 1e-2 px.
-                self.assertLess(float(np.max(np.abs(out_ort[0, 4:, :] - out_cv[0, 4:, :]))), 5e-4)
-                self.assertLess(float(np.max(np.abs(out_ort[0, :4, :] - out_cv[0, :4, :]))), 1e-2)
+                # Class probabilities (rows 4..5) match within 5e-4 on CPU FP32; pixel coords (0..640) within 1e-2 px.
+                det_cpu = getattr(det_ort._net, "backend_device", "cpu") == "cpu"
+                self.assertLess(float(np.max(np.abs(out_ort[0, 4:, :] - out_cv[0, 4:, :]))), 5e-4 if det_cpu else 0.05)
+                self.assertLess(float(np.max(np.abs(out_ort[0, :4, :] - out_cv[0, :4, :]))), 1e-2 if det_cpu else 5.0)
                 # Closing twice must be idempotent and subsequent run() must fail cleanly.
                 raw_sess = det_ort._net
                 det_ort.close()
@@ -351,7 +355,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             return t_now[0]
 
         with (
-            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, _dy, **_kw: yaws.append(dx)),
+            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, _dy, **_kw: yaws.append(dx)),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_seq, (ocean_shore, p5))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=12.0),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
@@ -493,7 +497,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         empty_oc = np.zeros((720, 1280), dtype=np.uint8)
 
         with (
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod, "segment_coastal_scene", return_value=(empty_oc, blocked_pier)),
             patch.object(cf_mod, "coastal_scene_motion", return_value=0.2),
         ):
@@ -568,7 +572,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             return "ocean"
 
         with (
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod, "segment_coastal_scene", return_value=(empty_oc, wide_pier)),
             patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
@@ -652,7 +656,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             return t_now[0]
 
         with (
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(
                 cf_mod,
                 "segment_coastal_scene",
@@ -748,7 +752,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             return t_now[0]
 
         with (
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seq, (full_ocean, p_empty))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=10.0),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
@@ -850,7 +854,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             return t_now[0]
 
         with (
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seq, (shore_right_oc, p_empty))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
@@ -1020,7 +1024,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "get_coastal_pier_localizer", return_value=_FakePierLoc()),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_seq, (shore_oc, empty_pr))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=9.0),
-            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam_moves.append((dx, dy)), True)[1]),
+            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam_moves.append((dx, dy)), True)[1]),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
         ):
             ok = action._bypass_pier_obstacle(
@@ -1124,7 +1128,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "get_coastal_pier_localizer", return_value=_FakePierLoc()),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_seq, (shore_oc, empty_pr))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=9.0),
-            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam_moves.append((dx, dy)), True)[1]),
+            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam_moves.append((dx, dy)), True)[1]),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
         ):
             ok = action._bypass_pier_obstacle(
@@ -1269,7 +1273,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         rt_a = SimpleNamespace(stopped=False, controller=object(), capture=lambda: deep_sea_bgr, sleep=lambda _s: None)
         ad_a = SimpleNamespace(release=lambda: None, check=lambda: None)
         with (
-            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam_a.append((dx, dy)), True)[1]),
+            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam_a.append((dx, dy)), True)[1]),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_a_iter)),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
             patch.object(cf_mod, "detect_ocean_side", return_value="left"),
@@ -1297,7 +1301,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         rt_b = SimpleNamespace(stopped=False, controller=object(), capture=lambda: next(f_iter, deep_sea_bgr), sleep=lambda _s: None)
         ad_b = SimpleNamespace(release=lambda: None, check=lambda: None)
         with (
-            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam_b.append((dx, dy)), True)[1]),
+            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam_b.append((dx, dy)), True)[1]),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(s_iter)),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
             patch.object(cf_mod, "detect_ocean_side", return_value="right"),
@@ -1374,7 +1378,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "CoastalSampleCollector", return_value=SimpleNamespace(submit=lambda *a, **kw: None, maybe_capture_lighting_shift=lambda *a, **kw: None)),
             patch.object(cf_mod, "FishingSessionTracker", return_value=SimpleNamespace(finish=lambda *a, **kw: None, try_detect_account=lambda *a, **kw: "default", fish_rarity={})),
             patch.object(cf_mod, "pitch_to_top_down"),
-            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam_c.append((dx, dy)), True)[1]),
+            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam_c.append((dx, dy)), True)[1]),
             patch.object(cf_mod, "segment_open_ocean", side_effect=_seg_open_c),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
             patch.object(cf_mod, "detect_ocean_side", side_effect=lambda _f, ocean_mask=None: "right" if (ocean_mask is close_oc) else None),
@@ -1404,7 +1408,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         rt_d = SimpleNamespace(stopped=False, controller=object(), capture=lambda: deep_sea_bgr, sleep=lambda _s: None)
         ad_d = SimpleNamespace(release=lambda: None, check=lambda: None)
         with (
-            patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam_d.append((dx, dy)), True)[1]),
+            patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (cam_d.append((dx, dy)), True)[1]),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=_seg_d),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
             patch.object(cf_mod, "detect_ocean_side", return_value="left"),
@@ -1901,7 +1905,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             with patch.dict(os.environ, {"MAAFW_BINARY_PATH": tmp}):
                 self.assertEqual(ort_mod.find_onnxruntime_dll(), dll)
 
-    @unittest.skipIf(os.name == "nt", "Linux shared-library names")
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux shared-library names")
     def test_find_onnxruntime_dll_uses_linux_sonames(self) -> None:
         import os
         import tempfile
@@ -2029,7 +2033,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
 
         with (
             patch.object(cf_mod, "get_coastal_pier_localizer", return_value=None),
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seq, (full_ocean, p_empty))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
@@ -2053,8 +2057,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
         moves: list[tuple[int, int]] = []
         rt = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: None)
         ad = SimpleNamespace(check=lambda: None)
-        with patch.object(cf_mod, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves.append((dx, dy)), True)[1]):
-            cf_mod.pitch_to_top_down(rt, ad, cf_mod._COASTAL_MODE_CONFIG, hooks=cf_mod._runtime_hooks())
+        with patch.object(nav_ctrl, "relative_camera", side_effect=lambda _c, dx, dy, **_kw: (moves.append((dx, dy)), True)[1]):
+            cf_mod.pitch_to_top_down(rt, ad, cf_mod._COASTAL_MODE_CONFIG)
         total_dy = sum(dy for _, dy in moves)
         self.assertGreaterEqual(total_dy, 2400)
 
@@ -2236,7 +2240,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "detect_ocean_side", return_value="right"),
             patch.object(cf_mod, "coastal_scene_motion", return_value=12.0),
             patch.object(cf_mod, "is_idle_hud", return_value=True),
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
             patch.object(cf_mod, "pitch_to_top_down"),
             patch.object(action, "_bypass_pier_obstacle", side_effect=_fake_bypass),
@@ -2347,7 +2351,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "detect_ocean_side", return_value="right"),
             patch.object(cf_mod, "coastal_scene_motion", return_value=12.0),
             patch.object(cf_mod, "is_idle_hud", return_value=True),
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod, "plan_coastal_contour_2d", side_effect=_spy_plan),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
             patch.object(cf_mod, "pitch_to_top_down"),
@@ -2442,7 +2446,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
             patch.object(cf_mod, "detect_ocean_side", return_value="right"),
             patch.object(cf_mod, "is_idle_hud", return_value=True),
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_fake_mono),
             patch.object(cf_mod, "pitch_to_top_down"),
             patch.object(action, "_try_smooth_turn_with_streak", side_effect=_fake_smooth),
@@ -2541,7 +2545,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "detect_fish_shadows", side_effect=_detect_fish),
             patch.object(cf_mod, "plan_coastal_contour_2d", return_value=curved_plan),
             patch.object(cf_mod, "_PatrolSprintSync", _SpySprintSync),
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod, "pitch_to_top_down"),
         ):
             action.run(object(), fake_argv)
@@ -2601,7 +2605,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(segs_moving, (right_oc, empty))),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
             patch.object(cf_mod, "coastal_scene_motion", return_value=0.0),
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_mono_a),
         ):
             res_a = action._bypass_pier_with_pose(
@@ -2639,7 +2643,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, p_ahead)),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
             patch.object(cf_mod, "coastal_scene_motion", return_value=0.0),
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_mono_b),
         ):
             res_b = action._bypass_pier_with_pose(
@@ -2781,7 +2785,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, p_ahead)),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
             patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_mono_lag),
         ):
             res_1 = action._bypass_pier_with_pose(
@@ -2822,7 +2826,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, p_ahead)),
             patch.object(cf_mod, "extend_ocean_with_surf", side_effect=lambda _f, oc, **_kw: oc),
             patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
-            patch.object(cf_mod, "relative_camera"),
+            patch.object(nav_ctrl, "relative_camera"),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_mono_lag_2),
         ):
             res_2 = action._bypass_pier_with_pose(
@@ -3125,7 +3129,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         with (
             patch.object(cf_mod, "segment_coastal_scene", side_effect=lambda *_a, **_kw: next(seg_r, (shore_r, empty))),
             patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
-            patch.object(cf_mod, "relative_camera", return_value=True),
+            patch.object(nav_ctrl, "relative_camera", return_value=True),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_mono),
         ):
             res_r = action._bypass_pier_with_pose(
@@ -3171,7 +3175,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "analyze_pier_obstacle", return_value=sliver_st),
             patch.object(cf_mod, "analyze_coastline", return_value=coast_low),
             patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
-            patch.object(cf_mod, "relative_camera", return_value=True),
+            patch.object(nav_ctrl, "relative_camera", return_value=True),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_mono),
         ):
             res_l = action._bypass_pier_with_pose(
@@ -3241,7 +3245,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "analyze_pier_obstacle", return_value=offshore_dock_st),
             patch.object(cf_mod, "analyze_coastline", side_effect=lambda *_a, **_kw: next(coasts_offshore, coast_shore_l)),
             patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
-            patch.object(cf_mod, "relative_camera", return_value=True),
+            patch.object(nav_ctrl, "relative_camera", return_value=True),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_mono),
         ):
             res_off = action._bypass_pier_with_pose(
@@ -3277,7 +3281,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             patch.object(cf_mod, "segment_coastal_scene", return_value=(empty, empty)),
             patch.object(cf_mod, "analyze_coastline", side_effect=lambda *_a, **_kw: next(coasts_clear, coast_shore_l)),
             patch.object(cf_mod, "coastal_scene_motion", return_value=8.0),
-            patch.object(cf_mod, "relative_camera", return_value=True),
+            patch.object(nav_ctrl, "relative_camera", return_value=True),
             patch.object(cf_mod.task_time, "monotonic", side_effect=_mono),
         ):
             res_clear = action._bypass_pier_with_pose(

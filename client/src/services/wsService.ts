@@ -1,3 +1,4 @@
+import type { ConfigEvent } from './configService';
 /**
  * WebSocket 服务
  *
@@ -15,6 +16,7 @@ const log = createLogger('wsService');
 // ============================================================================
 
 export interface WsMaaCallbackPayload {
+  instance_id?: string;
   message: string;
   details: string;
 }
@@ -25,19 +27,31 @@ export interface WsAgentOutputPayload {
   line: string;
 }
 
+export type JournalEvent = 'fishing-stats-changed' | 'harvest-stats-changed' | 'redeem-codes-changed';
+const journals = new Set<(event: JournalEvent) => void>();
+
+export function onJournalChanged(name: JournalEvent, refresh: () => void) {
+  const listener = (event: JournalEvent) => { if (event === name) refresh(); };
+  journals.add(listener);
+  return () => journals.delete(listener);
+}
+
 export type WsMessage =
+  | { type: JournalEvent }
   | { type: 'maa-callback'; payload: WsMaaCallbackPayload }
   | { type: 'maa-agent-output'; payload: WsAgentOutputPayload }
-  | { type: 'config-changed'; payload: undefined }
+  | { type: 'maa-agent-event'; payload: unknown }
+  | { type: 'config-changed'; payload: ConfigEvent }
   | { type: 'state-changed'; payload: { instance_id: string; kind: string } };
 
 // ============================================================================
 // 订阅者类型
 // ============================================================================
 
-type MaaCallbackHandler = (message: string, details: string) => void;
+type MaaCallbackHandler = (message: string, details: string, instanceId?: string) => void;
 type AgentOutputHandler = (instanceId: string, stream: string, line: string) => void;
-type ConfigChangedHandler = () => void;
+type AgentEventHandler = (payload: unknown) => void;
+type ConfigChangedHandler = (event: ConfigEvent) => void;
 type StateChangedHandler = (instanceId: string, kind: string) => void;
 type ConnectionStatusHandler = (connected: boolean) => void;
 
@@ -49,11 +63,10 @@ let ws: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectDelay = 1000;
 let stopped = false;
-/** 后端实际监听端口（由 setServerPort 注入） */
-let serverPort: number | null = null;
 
 const maaCallbackHandlers = new Set<MaaCallbackHandler>();
 const agentOutputHandlers = new Set<AgentOutputHandler>();
+const agentEventHandlers = new Set<AgentEventHandler>();
 const configChangedHandlers = new Set<ConfigChangedHandler>();
 const stateChangedHandlers = new Set<StateChangedHandler>();
 const connectionStatusHandlers = new Set<ConnectionStatusHandler>();
@@ -101,33 +114,9 @@ function notifyConnectionStatus(connected: boolean, force = false) {
 // WebSocket URL 推算
 // ============================================================================
 
-/**
- * 设置后端 Web 服务器的实际端口（由 App 初始化时从 /api/interface 获取）。
- * 设置后 WS 将直连该端口而非走 Vite proxy，避免端口不一致导致连接失败。
- */
-export function setServerPort(port: number): void {
-  serverPort = port;
-  log.info('WebSocket 目标端口已设置:', port);
-}
-
 function getWsUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-
-  // 已探测到后端端口：直连（tauri 生产模式下 tauri://localhost 相对路径不可用）
-  if (serverPort && serverPort > 0) {
-    const hostname = window.location.hostname || '127.0.0.1';
-    return `${protocol}//${hostname}:${serverPort}/api/ws`;
-  }
-
-  // 正常情况：通过 Nginx 反向代理
-  if (window.location.host) {
-    return `${protocol}//${window.location.host}/api/ws`;
-  }
-
-  // Fallback：直连后端
-  const hostname = window.location.hostname || '127.0.0.1';
-  const port = serverPort || 12701;
-  return `${protocol}//${hostname}:${port}/api/ws`;
+  return `${protocol}//${window.location.host}/api/ws`;
 }
 
 // ============================================================================
@@ -176,6 +165,11 @@ function onClose(event: CloseEvent) {
     hasUnexpectedDisconnect = true;
     notifyConnectionStatus(false, shouldForceNotify);
     scheduleReconnect();
+    if (hasEverConnected && typeof fetch !== 'undefined') {
+      void fetch('/api/heartbeat', { cache: 'no-store' }).then(response => {
+        if (response.status === 401 && !currentlyConnected && !stopped) window.location.reload();
+      }).catch(() => { /* A host restart is handled by the reconnect timer. */ });
+    }
   }
 }
 
@@ -198,7 +192,9 @@ function onMessage(event: MessageEvent) {
 
   switch (msg.type) {
     case 'maa-callback':
-      safeInvoke(maaCallbackHandlers, 'maa-callback', msg.payload.message, msg.payload.details);
+      safeInvoke(
+        maaCallbackHandlers, 'maa-callback', msg.payload.message, msg.payload.details, msg.payload.instance_id,
+      );
       break;
     case 'maa-agent-output':
       safeInvoke(
@@ -209,8 +205,16 @@ function onMessage(event: MessageEvent) {
         msg.payload.line,
       );
       break;
+    case 'maa-agent-event':
+      safeInvoke(agentEventHandlers, 'maa-agent-event', msg.payload);
+      break;
     case 'config-changed':
-      safeInvoke(configChangedHandlers, 'config-changed');
+      safeInvoke(configChangedHandlers, 'config-changed', msg.payload);
+      break;
+    case 'fishing-stats-changed':
+    case 'harvest-stats-changed':
+    case 'redeem-codes-changed':
+      safeInvoke(journals, msg.type, msg.type);
       break;
     case 'state-changed':
       safeInvoke(stateChangedHandlers, 'state-changed', msg.payload.instance_id, msg.payload.kind);
@@ -289,6 +293,12 @@ export function onMaaCallback(handler: MaaCallbackHandler): () => void {
 export function onAgentOutput(handler: AgentOutputHandler): () => void {
   agentOutputHandlers.add(handler);
   return () => agentOutputHandlers.delete(handler);
+}
+
+/** 订阅 Agent 结构化业务事件，返回取消订阅函数 */
+export function onAgentEvent(handler: AgentEventHandler): () => void {
+  agentEventHandlers.add(handler);
+  return () => agentEventHandlers.delete(handler);
 }
 
 /** 订阅 config-changed 事件，返回取消订阅函数 */

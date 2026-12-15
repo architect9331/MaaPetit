@@ -131,6 +131,40 @@ describe('channel and reset view model', () => {
     });
     expect(flPage3.page).toBe(3);
     expect(flPage3.items.map(i => i.id)).toEqual(['lily-4']);
+
+    // Pinyin matching works across merged crops/notes (#455/#585) and single-page shop pinyin filtering stays intact.
+    const vegPinyin = buildAggregatorPageView('vegetable_price', vegResponse, {
+      search: 'cm',
+      localOrder: 'recent',
+      page: 1,
+      limit: 24,
+      localSearchPaginated: true,
+      now,
+    });
+    expect(vegPinyin.total).toBe(3);
+    expect(vegPinyin.listings).toHaveLength(2);
+
+    const shopResponse = {
+      endpoint: 'shop_items',
+      windowKey: aggregatorWindowKey('shop_items', now),
+      data: {
+        items: [
+          { id: 'shop-1', item_name: '复古电话亭', created_at: '2026-12-08 12:10:00' },
+          { id: 'shop-2', item_name: '木质小椅', created_at: '2026-12-08 12:12:00' },
+        ],
+        pagination: { page: 1, limit: 24, total: 50 },
+      },
+    } as AggregatorFetchResponse<{ items: { id: string; item_name: string; created_at: string }[]; pagination: { page: number; limit: number; total: number } }>;
+    const shopPinyinPage = buildAggregatorPageView('shop', shopResponse, {
+      search: 'dht',
+      localOrder: 'recent',
+      page: 1,
+      limit: 24,
+      localSearchPaginated: false,
+      now,
+    });
+    expect(shopPinyinPage.items.map(i => i.id)).toEqual(['shop-1']);
+    expect(shopPinyinPage.total).toBe(50);
   });
 });
 describe('all publishing forms validate before issuing mutations', () => {

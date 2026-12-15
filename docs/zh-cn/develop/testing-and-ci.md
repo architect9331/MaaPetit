@@ -27,6 +27,7 @@ uv run --frozen python scripts/release.py check
 
 ```powershell
 # 跑全量测试套件（uv 会按 .python-version 与 uv.lock 自动同步环境）
+uv run --frozen ty check
 uv run --frozen pytest
 
 # 单独跑某一个测试模块（如文档与 MCP 契约测试）
@@ -37,13 +38,14 @@ uv run --frozen pytest tests/test_docs_and_mcp.py -v
 
 - **视觉、钓鱼与寻路**：`test_coastal_ai.py`（`ort_ctypes` 探测与空指针防护）、`test_fishing_and_gold.py`、`test_fishing_hardening.py`、`test_fishing_pr_nav_enhancements.py`（`M` 图定位返海与平滑掉头）、`test_fishing_stats.py`、`test_cooking_vision.py`、`test_rhythm_vision.py`、`test_eat_and_popups.py`、`test_safe_eat_precheck.py`。
 - **前后台控制、画面与 HDR 兼容**：`test_config_and_window.py`、`test_display_profiles.py`（16:9 与 16:10 视口）、`test_hdr_controller_compat.py`、`test_resident_assist.py`、`test_pickup_filter.py`、`test_daily_clock.py`。
-- **多语言、文档导航与发布链路**：`test_i18n_integrity.py`、`test_docs_and_mcp.py`、`test_release_cache.py`、`test_telemetry.py`。
+- **多语言、文档导航与发布链路**：`test_i18n_integrity.py`（社区维护的 `vi_vn.json` 与客户端 `vi-VN.ts` 不做严格键集校验，仅检查孤立键、占位符与残留中文）、`test_docs_and_mcp.py`、`test_release_cache.py`、`test_telemetry.py`。
 
 ### 3. 前端类型检查与生产构建
 
 ```powershell
 cd client
 pnpm install --frozen-lockfile
+pnpm test
 pnpm run build
 ```
 
@@ -57,7 +59,9 @@ cargo check --locked
 cargo test --locked
 ```
 
-`client/src-tauri/src/hdr/` 中的色调映射参数计算、客户区裁剪和四级错误退避状态机均提供脱离窗口环境的纯 Rust 单元测试。
+`client/src-tauri/crates/maapetit-core/src/hdr/` 中的色调映射参数计算、客户区裁剪和四级错误退避状态机均提供脱离窗口环境的纯 Rust 单元测试。
+
+`pnpm test` 按 `client/vitest.config.ts` 的配置运行匹配 `tests/**/*.test.ts` 的测试。CI 的 `client-checks` 运行前端测试与构建，`python-checks` 运行 `uv run --frozen ty check` 和 pytest。文档改动还会在 `preflight` 运行 `test_docs_and_mcp.py`，核对双语文档的导航、链接与锚点。
 
 ## GitHub Actions 工作流一览
 
@@ -65,15 +69,20 @@ cargo test --locked
 
 | 工作流文件 | 名称 | 触发条件 | 运行环境与职责 |
 | --- | --- | --- | --- |
-| `ci.yml` | `CI` | 针对 `main` 的 `push` 与 `pull_request` | 执行 `preflight` 并按改动范围并行运行 `python-checks`、`client-checks`、`rust-checks`，最终由 `CI Gate` 汇总门禁结果。普通推送和 PR 仅运行此检查，不触发安装包编译。 |
-| `pr-frontend-screenshot.yml` | `PR Frontend Screenshot Check` | 针对 `main` 的 `pull_request`（含编辑正文与标签变更） | 运行 `.github/scripts/pr_frontend_screenshot_check.py`，对改动 `client/src/` 或 `client/index.html` 的非 Draft PR 检查正文是否附带界面截图（纯单测自动放行，纯逻辑改动可用 `no-ui-change: <原因>` 或 `no-screenshot-needed` 标签豁免，仅需只读权限）。 |
+| `ci.yml` | `CI` | 针对 `main` 的 `push` 与 `pull_request` | 执行 `preflight` 并按改动范围并行运行 `python-checks`、`client-checks`、`rust-checks`，最终由 `CI Gate` 汇总门禁结果。普通推送和 PR 不触发发版。 |
+| `antispam-guard.yml` | `Anti-Spam Malware Guard` | 新建或编辑 Issue、PR 会话评论或代码评审评论 | `ubuntu-24.04`：检查并移除恶意评论。 |
+| `build-linux.yml` | `Build Linux x86_64` | `workflow_call` 或手动 `workflow_dispatch` | `ubuntu-24.04`：构建便携 `.tar.gz`；指定 `release_tag` 时附加到 GitHub Release，否则仅保留工作流产物。 |
+| `pr-frontend-screenshot.yml` | `PR Frontend Screenshot Check` | 针对 `main` 的 `pull_request`（含编辑正文与标签变更） | 运行 `.github/scripts/pr_frontend_screenshot_check.py`，对改动 `client/src/` 或 `client/index.html` 的非 Draft PR 检查正文是否附带界面截图（纯单测自动放行，纯逻辑改动可用 `no-ui-change: <原因>` 或 `no-screenshot-needed` 标签豁免，仅需只读权限）。
 | `tracking-issue-sync.yml` | `Tracking Issue Sync` | Issue 变更、`main` 分支 `push` 及手动 `workflow_dispatch` | 运行 `.github/scripts/tracking_issue_sync.py`，自动同步追踪帖的 `Part of #N` 关联项、原生 Sub-issue 挂载与复选框状态（不依赖 `pull_request_target`）。 |
+| `issue-triage-commands.yml` | `Issue Triage Commands` | 非 PR 的 Issue 评论创建（`issue_comment: created`） | `ubuntu-24.04`：允许白名单维护者通过 Issue 评论中的 `/close`、`/reopen` 指令开关 Issue。 |
 | `build-windows.yml` | `Build Windows x64` | `main` 或 `release/*` 分支手动 `workflow_dispatch`（可选 `version` 参数） | 执行 `prepare`（定稿版本号与 `CHANGELOG.md`）-> `build`（`windows-2022` 带四层缓存运行 `scripts/build.ps1 -Action Package`）-> `publish`（校验哈希、生成增量包、创建 Git 标签并公开 GitHub Release）。 |
 | `sync-update-mirrors.yml` | `Sync update mirrors` | `workflow_call` 或手动 `workflow_dispatch`（可选 `tag` 参数） | 读取 `build/update-mirrors.json`，在启用 `sourceforge_project` 时通过 SSH 同步完整包、增量包、校验文件与 `releases.json`。 |
-| `mirrorchyan_release.yml` | `mirrorchyan_release` | 发版成功后自动触发或手动 `workflow_dispatch` | 在官方仓库 `architect9331/MaaPetit` 下将最新 `MaaPetit-v*-win-x86_64.zip` 上传至 Mirror酱分发节点。 |
-| `mirrorchyan_release_note.yml` | `mirrorchyan_release_note` | 发版成功后自动触发或手动 `workflow_dispatch` | 将对应标签的 Release 更新说明同步至 Mirror酱。 |
+| `mirrorchyan_release.yml` | `mirrorchyan_release` | `workflow_dispatch`（由 `publish` 发起或手动触发） | 在官方仓库 `architect9331/MaaPetit` 下将最新 `MaaPetit-v*-win-x86_64.zip` 上传至 Mirror酱分发节点。 |
+| `mirrorchyan_release_note.yml` | `mirrorchyan_release_note` | 编辑 Release 时自动触发（`release: edited`），或通过 `workflow_dispatch`（由 `publish` 发起或手动触发） | 将对应标签的 Release 更新说明同步至 Mirror酱。 |
 
 ## GitHub 发布流程与版本定稿规则
+
+`publish` 确认已发布后，用 `gh workflow run` 分别派发 Mirror酱安装包与更新说明工作流，传入同一标签。随后 `linux` 作业自动调用 `build-linux.yml`，以定稿提交构建并追加 Linux `.tar.gz`；`mirrors` 作业仅在 `prepare` 检测到 `sourceforge_project` 已配置时自动调用 `sync-update-mirrors.yml`。
 
 日常开发提交与合并只同步源码，不自动发版。开发者将用户可见的改动作为独立碎片文件累积在 `changelog.d/` 目录下（同时兼容历史上已写入 `CHANGELOG.md` 顶部 `## [待发布]` 的条目）。需要发布新版本时，可在 `main` 或独立的 `release/*` 分支（例如 `release/0.2.5`，便于公测封版期间 `main` 继续合入新 PR）手动触发 `Build Windows x64` 工作流：
 

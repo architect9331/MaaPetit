@@ -36,15 +36,10 @@ from maapetit.agent.fishing_vision import (
     MAX_EAT_ATTEMPTS,
     MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS,
     NO_STAMINA_KEYWORDS,
-    detect_incoming_call_popup,
     dismiss_fishing_blocking_popup,
-    has_fishing_blocking_popup_cue,
-    is_map_overlay_frame,
 )
-from maapetit.agent.food_vision import FoodVision, perform_safe_eat
-from maapetit.agent.game_keys import Binding
+from maapetit.agent.food_vision import FoodVision
 from maapetit.agent.game_view import display_profile
-from maapetit.agent.navigation.beacon_nav import VK_LSHIFT, _is_sprinting
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.navigation.models import NavigationError
 from maapetit.agent.network_recovery import (
@@ -85,9 +80,12 @@ from maapetit.agent.tree_chopping_vision import (
     rotate_cardinal_dir,
 )
 from maapetit.agent.img_types import Frame
+from .tree_chopping_controls import (
+    ensure_stamina as _ensure_stamina,
+    ensure_walk_mode as _ensure_walk_mode,
+    hold_binding_timed as _hold_binding_timed,
+)
 
-
-_LSHIFT_BINDING = Binding("key", VK_LSHIFT)
 
 DEFAULT_CHOP_HITS: int = 3
 # Tap-to-tap swing spacing. One swing (raise, strike, pull the axe back out of the trunk) takes ~1.4 s, and a tap
@@ -164,35 +162,6 @@ def _frame_ground_mad(prev_bgr: Frame | None, curr_bgr: Frame | None) -> float:
     return float(np.mean(cv2.absdiff(pg, cg))) if pg.size > 0 else 0.0
 
 
-def _release_binding(adapter: ForegroundInput, binding: Binding) -> None:
-    """Cleanup-only release of one held key or mouse button.
-
-    Unlike `ForegroundInput._up`, this never runs the stop / foreground check first, so it still lets
-    go of the key after a manual stop or a closed game window, and it never raises over the error that
-    ended the hold.
-    """
-    if binding.kind == "mouse":
-        adapter.release_mouse(binding.code)
-    else:
-        adapter.release_key(binding.code)
-
-
-def _hold_binding_timed(adapter: ForegroundInput, binding_name: str, seconds: float) -> None:
-    """Hold a single logical `GameKeys` key or mouse button for `seconds`, always releasing it."""
-    dur = float(seconds)
-    if dur <= 0.0:
-        return
-    adapter.check()
-    binding = adapter.bindings.get(binding_name)
-    # Mouse-bound actions are held like keys too: `click_mouse` refuses holds over 1 s, and players
-    # may rebind interact / backward onto a mouse button.
-    adapter._down(binding)
-    try:
-        adapter.wait(dur, restore=False)
-    finally:
-        _release_binding(adapter, binding)
-
-
 def _walk_forward_with_trim(
     adapter: ForegroundInput,
     seconds: float,
@@ -214,19 +183,11 @@ def _walk_forward_with_trim(
     if dur - lat < LATERAL_TRIM_MIN_S:
         lat = dur
     adapter.check()
-    fwd = adapter.bindings.get("forward")
-    side = adapter.bindings.get(lateral_binding)
-    adapter._down(fwd)
-    try:
-        adapter._down(side)
-        try:
+    with adapter.pressed("forward"):
+        with adapter.pressed(lateral_binding):
             adapter.wait(lat, restore=False)
-        finally:
-            _release_binding(adapter, side)
         if dur - lat > 0.0:
             adapter.wait(dur - lat, restore=False)
-    finally:
-        _release_binding(adapter, fwd)
 
 
 def _tap_primary_action(runtime: Runtime, adapter: ForegroundInput, seconds: float = 0.06) -> bool:
@@ -252,19 +213,6 @@ def _pitch_to_top_down(
             return
         relative_camera(runtime.controller, 0, int(dy_step))
         runtime.sleep(0.03)
-    runtime.sleep(0.08)
-
-
-def _ensure_walk_mode(runtime: Runtime, adapter: ForegroundInput, frame: Frame | None) -> None:
-    """Disable sprint if active so grid-cell micro-steps never overshoot corners."""
-    if frame is None or not _is_sprinting(frame):
-        return
-    adapter.check()
-    adapter._down(_LSHIFT_BINDING)
-    try:
-        adapter.wait(0.04, restore=False)
-    finally:
-        _release_binding(adapter, _LSHIFT_BINDING)
     runtime.sleep(0.08)
 
 
@@ -569,97 +517,6 @@ def _has_low_stamina_signal(
     return False
 
 
-def _stamina_toast_visible(runtime: Runtime, food_vision: FoodVision, frame: Frame | None) -> bool:
-    """Whether the centre "没力气" toast is still on screen (template or OCR), for `perform_safe_eat`."""
-    if frame is None:
-        return False
-    if food_vision.toast_ready and food_vision.inspect(frame).low_stamina_toast:
-        return True
-    if callable(getattr(runtime, "find_text", None)):
-        return runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame) is not None
-    return False
-
-
-def _make_axe_idle_ready_fn(
-    runtime: Runtime,
-    vision: TreeChoppingVision,
-    dialogue_detector: DialogueDetector | None = None,
-):
-    """Build the single-argument `ready(frame)` callback expected by `perform_safe_eat`.
-
-    The same blocker checks as the fishing pre-eat guard (map overlay, incoming-call / blocking popups,
-    dialogue), without its fishing-rod HUD part, plus the axe HUD check: the bottom-right `Tab` tool badge
-    must be visible (idle, not mid-swing or in a menu).
-    """
-
-    def _ready(frame: Frame | None) -> bool:
-        if frame is None:
-            return False
-        if is_map_overlay_frame(frame):
-            return False
-        if detect_incoming_call_popup(frame) is not None or has_fishing_blocking_popup_cue(frame):
-            return False
-        if dialogue_detector is not None and dialogue_detector.detect(frame) is not None:
-            return False
-        if vision.tool_tab_ready and not vision.is_tool_visible(frame, runtime=runtime):
-            return False
-        return True
-
-    return _ready
-
-
-def _ensure_stamina(
-    runtime: Runtime,
-    adapter: ForegroundInput,
-    vision: TreeChoppingVision,
-    food_vision: FoodVision,
-    frame: Frame | None,
-    *,
-    auto_eat: bool,
-    force_eat: bool = False,
-    dialogue_detector: DialogueDetector | None = None,
-) -> tuple[bool, int, Frame | None]:
-    """Check zero-hunger HUD (or forced low-stamina toast) and safely press `Z` to eat if enabled."""
-    if frame is None:
-        return (True, 0, frame)
-    need_eat = force_eat
-    food_st = food_vision.inspect(frame) if food_vision.ready else None
-    if not need_eat:
-        if food_st is None or not (food_st.hud_visible and food_st.hunger_zero):
-            return (True, 0, frame)
-
-    adapter.release()
-    if not auto_eat:
-        runtime.log("检测到角色没有力气且未开启自动吃食物，自动砍树安全停止。")
-        return (False, 0, frame)
-    if food_st is not None and food_st.hud_visible and not food_st.food_configured:
-        runtime.log("检测到角色没有力气，但快捷栏未配置便携食物，自动砍树安全停止。")
-        return (False, 0, frame)
-
-    ready_fn = _make_axe_idle_ready_fn(runtime, vision, dialogue_detector=dialogue_detector)
-    # A swing can hit "没力气" while the hunger bar is not at 0 yet, with only the OCR toast as evidence.
-    # Then `perform_safe_eat` would read the first idle frame as recovered unless it also waits for the
-    # toast to go, so `Z` actually has to land before chopping resumes.
-    toast_fn = (lambda f: _stamina_toast_visible(runtime, food_vision, f)) if force_eat else None
-    ate_ok, eaten_now, latest = perform_safe_eat(
-        runtime,
-        food_vision,
-        frame,
-        max_attempts=MAX_EAT_ATTEMPTS,
-        stamina_toast_active_fn=toast_fn,
-        idle_hud_ready_fn=ready_fn,
-        pre_eat_ready_fn=ready_fn,
-        pre_eat_settle_s=0.12,
-    )
-    if ate_ok:
-        if eaten_now > 0:
-            runtime.log("检测到体力不足，已自动按 Z 补充食物。", detail=True)
-        return (True, eaten_now, latest)
-
-    runtime.log("连续按 Z 后仍未能恢复体力（便携食物已耗尽或处于冷却），自动砍树安全停止。")
-    return (False, 0, latest)
-
-
 def _nudge_offset_xy(
     adapter: ForegroundInput,
     dx_px: float,
@@ -813,6 +670,10 @@ def _execute_chop_and_pickup(
     preset: TilePreset | None = None,
     forced_tree_dir: str | None = None,
     already_facing_tree: bool = False,
+    face_seconds: float | None = None,
+    face_wait_s: float | None = None,
+    pickup_wait_s: float = 0.22,
+    on_pickup_frame: Callable[[Frame], None] | None = None,
     chop_hits: int,
     chop_interval_s: float,
     pickup_hold_s: float,
@@ -861,8 +722,9 @@ def _execute_chop_and_pickup(
         )
     face_key = DIR_TO_KEY_NAME[tree_dir]
     if not already_facing_tree:
-        _hold_binding_timed(adapter, face_key, 0.06 if forced_tree_dir else 0.075)
-        runtime.sleep(0.12)
+        default_face_s = 0.06 if forced_tree_dir else 0.075
+        _hold_binding_timed(adapter, face_key, face_seconds if face_seconds is not None else default_face_s)
+        runtime.sleep(0.12 if face_wait_s is None else face_wait_s)
     else:
         runtime.sleep(0.06)
 
@@ -870,11 +732,16 @@ def _execute_chop_and_pickup(
         held_outcome, eaten_held = _hold_chop(
             runtime, adapter, vision, food_vision, dialogue_detector,
             hold_s=float(chop_hold_s), face_key=face_key, auto_eat=auto_eat, empty_tile_probe=empty_tile_probe,
+            reface_s=face_seconds if face_seconds is not None else 0.075,
+            reface_wait_s=0.14 if face_wait_s is None else face_wait_s,
         )
         eaten_total += eaten_held
         if held_outcome is not None:
             return (held_outcome, eaten_total, tree_dir)
-        return _pickup_after_chop(runtime, adapter, pickup_detector, pickup_hold_s, eaten_total, tree_dir)
+        return _pickup_after_chop(
+            runtime, adapter, pickup_detector, pickup_hold_s, eaten_total, tree_dir, wait_s=pickup_wait_s,
+            on_pickup_frame=on_pickup_frame,
+        )
 
     swings_done = 0
     stamina_retries = 0
@@ -939,7 +806,10 @@ def _execute_chop_and_pickup(
     _log_taps("")
     if runtime.stopped:
         return ("stopped", eaten_total, tree_dir)
-    return _pickup_after_chop(runtime, adapter, pickup_detector, pickup_hold_s, eaten_total, tree_dir)
+    return _pickup_after_chop(
+        runtime, adapter, pickup_detector, pickup_hold_s, eaten_total, tree_dir, wait_s=pickup_wait_s,
+        on_pickup_frame=on_pickup_frame,
+    )
 
 
 def _pickup_after_chop(
@@ -949,9 +819,14 @@ def _pickup_after_chop(
     pickup_hold_s: float,
     eaten_total: int,
     tree_dir: str,
+    *,
+    wait_s: float = 0.22,
+    on_pickup_frame: Callable[[Frame], None] | None = None,
 ) -> tuple[str, int, str]:
     """Hold `F` for the fallen tree's logs (twice while a pickup prompt still shows)."""
-    runtime.sleep(0.22)
+    runtime.sleep(wait_s)
+    if runtime.stopped:
+        return ("stopped", eaten_total, tree_dir)
     _hold_binding_timed(adapter, "interact", max(0.20, float(pickup_hold_s)))
     runtime.sleep(0.14)
 
@@ -967,10 +842,12 @@ def _pickup_after_chop(
     ):
         _hold_binding_timed(adapter, "interact", 0.50)
         runtime.sleep(0.12)
-        post_frame2 = runtime.capture()
-        if _has_vitality_exhausted_toast(runtime, post_frame2):
+        post_frame = runtime.capture()
+        if _has_vitality_exhausted_toast(runtime, post_frame):
             return ("vitality_exhausted", eaten_total, tree_dir)
 
+    if on_pickup_frame is not None and post_frame is not None:
+        on_pickup_frame(post_frame)
     return ("ok", eaten_total, tree_dir)
 
 
@@ -985,6 +862,8 @@ def _hold_chop(
     face_key: str,
     auto_eat: bool,
     empty_tile_probe: Callable[[Frame], bool] | None,
+    reface_s: float = 0.075,
+    reface_wait_s: float = 0.14,
 ) -> tuple[str | None, int]:
     """Hold the attack button for `hold_s` in total. Returns `(stop_outcome or None, food eaten)`.
 
@@ -998,12 +877,10 @@ def _hold_chop(
     trail: list[str] = []
     while remaining > 1e-6 and not runtime.stopped:
         adapter.check()
-        binding = adapter.bindings.get("primary_action")
         held = 0.0
         low = False
         no_tree = False
-        adapter._down(binding)
-        try:
+        with adapter.pressed("primary_action"):
             while held < remaining - 1e-6 and not runtime.stopped:
                 chunk = min(CHOP_HOLD_POLL_S, remaining - held)
                 adapter.wait(chunk, restore=False)
@@ -1021,8 +898,6 @@ def _hold_chop(
                 if _has_low_stamina_signal(runtime, food_vision, frame):
                     low = True
                     break
-        finally:
-            _release_binding(adapter, binding)
         trail.append(f"{held:.2f}")
         if no_tree:
             runtime.log(f"长按挥斧 {' + '.join(trail)} 秒（没有树，提前结束）。", detail=True)
@@ -1050,8 +925,8 @@ def _hold_chop(
         if after_eat is not None and vision.axe_action_ready and not vision.is_axe_equipped(after_eat, runtime=runtime):
             if not ensure_axe_equipped(runtime, adapter, vision, frame=after_eat):
                 return ("axe_lost", eaten)
-        _hold_binding_timed(adapter, face_key, 0.075)
-        runtime.sleep(0.14)
+        _hold_binding_timed(adapter, face_key, reface_s)
+        runtime.sleep(reface_wait_s)
         remaining = min(float(hold_s), remaining - held + SWING_S)
     if runtime.stopped:
         return ("stopped", eaten)
@@ -1714,9 +1589,23 @@ def _run_tree_chopping_route(
 ) -> TreeChoppingResult:
     """Road-vertical (`W` = forward) state machine with `A`/`D` side-spur chopping and corner camera sync."""
     preset = resolve_tile_preset(tile_preset)
-    f_vision = FoodVision() if food_vision is None else food_vision
-    p_detector = PickupDetector() if pickup_detector is None else pickup_detector
-    d_detector = DialogueDetector() if dialogue_detector is None else dialogue_detector
+    f_vision = (
+        FoodVision(
+            horizontal_scale_fn=lambda: getattr(runtime, "capture_horizontal_scale", 1.0)
+        )
+        if food_vision is None
+        else food_vision
+    )
+    scale_fn = lambda: getattr(runtime, "capture_horizontal_scale", 1.0)  # noqa: E731
+    p_detector = (
+        PickupDetector(horizontal_scale_fn=scale_fn) if pickup_detector is None else pickup_detector
+    )
+    d_detector = (
+        DialogueDetector(
+            horizontal_scale_fn=scale_fn,
+            vertical_scale_fn=lambda: getattr(runtime, "capture_vertical_scale", 1.0),
+        ) if dialogue_detector is None else dialogue_detector
+    )
     net_guard = NetworkReconnectGuard() if reconnect_guard is None else reconnect_guard
 
     trees_chopped = 0
@@ -2435,8 +2324,21 @@ class TreeChoppingAction(CustomAction):
         version = os.environ.get("PI_MAAPETIT_APP_VERSION", "").strip()[:32] or "未知"
         runtime.log(f"自动砍树（版本 {version}）。")
         route_style = str(params.get("route_style") or DEFAULT_ROUTE_STYLE).strip().lower()
+        if route_style == "orchard_select":
+            from .tree_chopping_orchard import run_orchard
+
+            return run_orchard(runtime, params)
+        if route_style == "blind":
+            from .tree_chopping_blind import BlindLayout, run_blind_tree_route
+
+            try:
+                layout = BlindLayout.parse(params)
+            except ValueError as err:
+                runtime.log(f"盲砍配置错误：{err}")
+                return False
+            return run_blind_tree_route(runtime, layout)
         if route_style not in (ROUTE_STYLE_LINE, ROUTE_STYLE_TILES):
-            runtime.log(f"未知的路线方案：{route_style}（可选 line / tiles）。")
+            runtime.log(f"未知的路线方案：{route_style}，请在自动砍树中重新选择。")
             return False
         resolved_preset: TilePreset | None = None
         if route_style == ROUTE_STYLE_TILES:
@@ -2454,6 +2356,24 @@ class TreeChoppingAction(CustomAction):
         chop_hits = max(1, int(params.get("chop_hits", DEFAULT_CHOP_HITS)))
         chop_interval_s = _parse_chop_interval_s(params.get("chop_interval_s"))
         chop_hold_s = _parse_chop_hold_s(params.get("chop_hold_s"))
+        line_kwargs: dict[str, Any] = {}
+        if route_style == ROUTE_STYLE_LINE:
+            from maapetit.agent.tree_chopping_line import parse_sun_hours
+
+            sunrise, sunset, sun_ok = parse_sun_hours(params.get("sunrise"), params.get("sunset"))
+            if not sun_ok:
+                runtime.log(
+                    f"游戏日照设置无效（日出 {params.get('sunrise')!s}，日落 {params.get('sunset')!s}；"
+                    "日落要晚于日出，白昼和夜晚都至少 6 小时），按游戏默认日出 07:00、日落 16:00 识别。"
+                )
+            line_detector = str(params.get("line_detector") or "cv").strip().lower()
+            if line_detector not in ("cv", "ai"):
+                line_detector = "cv"
+            line_kwargs = {
+                "sunrise_h": sunrise,
+                "sunset_h": sunset,
+                "line_detector": line_detector,
+            }
         pickup_hold_s = max(0.20, float(params.get("pickup_hold_s", DEFAULT_PICKUP_HOLD_S)))
         walk_step_s = max(0.08, float(params.get("walk_step_s", DEFAULT_WALK_STEP_S)))
         auto_eat = bool(params.get("auto_eat", True))
@@ -2463,7 +2383,10 @@ class TreeChoppingAction(CustomAction):
 
         adapter = runtime._foreground_input()
         vision = TreeChoppingVision(profile=display_profile(context))
-        dialogue_detector = DialogueDetector(vertical_scale_fn=lambda: runtime.capture_vertical_scale)
+        dialogue_detector = DialogueDetector(
+            vertical_scale_fn=lambda: runtime.capture_vertical_scale,
+            horizontal_scale_fn=lambda: runtime.capture_horizontal_scale,
+        )
         reconnect_guard = NetworkReconnectGuard.from_context(
             getattr(runtime, "context", context),
             params=params,
@@ -2486,5 +2409,17 @@ class TreeChoppingAction(CustomAction):
             max_grid_steps=max_grid_steps,
             dialogue_detector=dialogue_detector,
             reconnect_guard=reconnect_guard,
+            **line_kwargs,
+        )
+        from maapetit.agent.telemetry import record_task_metrics
+
+        record_task_metrics(
+            route_style=route_style,
+            trees_chopped=int(getattr(result, "trees_chopped", 0)),
+            grid_steps=int(getattr(result, "grid_steps", 0)),
+            eats=int(getattr(result, "food_eaten", 0)),
+            align_camera=align_camera,
+            max_trees=max_trees,
+            stop_reason=str(getattr(result, "stop_reason", "")),
         )
         return result.succeeded

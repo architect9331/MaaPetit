@@ -1,3 +1,6 @@
+import { replaceHostProxy } from '@/services/configService';
+import { flushSaveConfigAsync } from '@/stores/appStore';
+import { apiGet, apiPost } from '@/utils/backendApi';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -11,6 +14,7 @@ import {
   Bug,
   Info,
   BookOpen,
+  ScrollText,
 } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -28,7 +32,7 @@ import {
 import { createProxySettings } from '@/services/proxyService';
 import { resolveI18nText } from '@/services/contentResolver';
 import { getInterfaceLangKey } from '@/i18n';
-import { isTauri } from '@/utils/paths';
+import { detectPlatform, isTauri } from '@/utils/paths';
 import { InstallErrorAlert, ReleaseNotes, DownloadProgressBar } from '../UpdateInfoCard';
 import {
   startUpdateDownload,
@@ -38,6 +42,7 @@ import {
 } from '@/services/silentUpdater';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
+import { ChangelogModal } from '../ChangelogModal';
 import { GithubTokenGuideDialog } from './GithubTokenGuideDialog';
 
 export function UpdateSection() {
@@ -46,6 +51,7 @@ export function UpdateSection() {
     projectInterface,
     interfaceTranslations,
     language,
+    backendOS,
     mirrorChyanSettings,
     credentialStatus,
     refreshCredentialStatus,
@@ -74,6 +80,7 @@ export function UpdateSection() {
       projectInterface: state.projectInterface,
       interfaceTranslations: state.interfaceTranslations,
       language: state.language,
+      backendOS: state.backendOS,
       mirrorChyanSettings: state.mirrorChyanSettings,
       credentialStatus: state.credentialStatus,
       refreshCredentialStatus: state.refreshCredentialStatus,
@@ -115,6 +122,8 @@ export function UpdateSection() {
   );
   const [mirrorsError, setMirrorsError] = useState<string | null>(null);
   const [checkFailed, setCheckFailed] = useState(false);
+  const [showChangelogModal, setShowChangelogModal] = useState(false);
+  const closeChangelogModal = useCallback(() => setShowChangelogModal(false), []);
   const [showGithubGuide, setShowGithubGuide] = useState(false);
   const [, setDebugLog] = useState<string[]>([]);
 
@@ -138,9 +147,8 @@ export function UpdateSection() {
 
   // 从操作系统凭据库读取“是否已配置 / 末四位”；不会读取完整凭据。
   useEffect(() => {
-    if (!isDesktop) return;
     void refreshCredentialStatus();
-  }, [isDesktop, refreshCredentialStatus, projectInterface?.name]);
+  }, [refreshCredentialStatus, projectInterface?.name]);
 
   // Mirror酱下载直连；回退 GitHub 后仍可配置代理。
   const isProxyDisabled = useMemo(() => {
@@ -172,6 +180,22 @@ export function UpdateSection() {
       setProxyError(true);
     }
   }, [proxyInput, setProxySettings]);
+
+  const [proxySaved, setProxySaved] = useState(false);
+  const saveHostProxy = async () => {
+    const raw = proxyInput.trim();
+    const url = createProxySettings(raw)?.url;
+    if (raw && !url) { setProxyError(true); return; }
+    try {
+      await flushSaveConfigAsync();
+      await replaceHostProxy(url ?? null);
+      setProxyInput('');
+      setProxySaved(true);
+      setProxyError(false);
+    } catch {
+      setProxyError(true);
+    }
+  };
 
   // 同步 proxySettings 到 proxyInput
   useEffect(() => {
@@ -520,7 +544,8 @@ export function UpdateSection() {
     return null;
   }
 
-  const platformCanInstall = platformHasInstallableUpdate();
+  const currentPlatform = detectPlatform(backendOS || undefined);
+  const platformCanInstall = platformHasInstallableUpdate(backendOS || undefined);
 
   const statusMessage = t(updateStatusTranslationKey(installStatus, downloadStatus, updateInfo), {
     version: updateInfo?.versionName ?? '',
@@ -529,19 +554,34 @@ export function UpdateSection() {
 
   return (
     <section id="section-update" className="space-y-4">
-      <h2 className="text-base font-bold text-text-primary">{t('mirrorChyan.title')}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-bold text-text-primary">{t('mirrorChyan.title')}</h2>
+        <button
+          type="button"
+          data-testid="open-changelog-from-update"
+          onClick={() => setShowChangelogModal(true)}
+          className="mp-btn mp-btn-sm"
+        >
+          <ScrollText className="w-3.5 h-3.5" aria-hidden="true" />
+          {t('changelog.viewButton')}
+        </button>
+      </div>
 
-      {/* Linux 目前不发布可安装的更新包：把「检查更新」的语义说清楚，别让它看起来像能一键升级 */}
-      {!platformCanInstall && (
+      {/* Linux / macOS 不走应用内静默覆盖升级：明确说明当前「检查更新」仅比对版本 */}
+      {isDesktop && !platformCanInstall && (
         <div className="flex items-start gap-2 rounded-[8px] border border-border bg-bg-secondary px-3 py-2 text-xs leading-5 text-text-secondary">
           <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-text-muted" aria-hidden="true" />
-          <span>{t('mirrorChyan.platformNoPackage')}</span>
+          <span>
+            {currentPlatform === 'macos'
+              ? t('mirrorChyan.platformNoPackageMacOS')
+              : t('mirrorChyan.platformNoPackage')}
+          </span>
         </div>
       )}
 
       {/* #166 强制频道自动更新状态卡 */}
       <div className="mp-card">
-        <div className="mp-set-row">
+        {!isDesktop ? <HostUpdate version={projectInterface?.version ?? ''} channel={mirrorChyanSettings.channel} /> : <div className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="flex flex-wrap items-center gap-2">
               <div className="mp-set-row-label">
@@ -604,7 +644,7 @@ export function UpdateSection() {
               )}
             </div>
           )}
-        </div>
+        </div>}
 
         {/* 调试模式提示 */}
         {isDebugMode ? (
@@ -743,7 +783,7 @@ export function UpdateSection() {
                   </div>
                 )}
 
-                {!updateInfo.downloadUrl && !updateInfo.errorCode && (
+                {platformCanInstall && !updateInfo.downloadUrl && !updateInfo.errorCode && (
                   <div
                     className={clsx(
                       'flex items-start gap-2 text-xs',
@@ -782,7 +822,7 @@ export function UpdateSection() {
                   />
                 )}
 
-                {updateInfo.downloadUrl && downloadStatus === 'idle' && (
+                {platformCanInstall && updateInfo.downloadUrl && downloadStatus === 'idle' && (
                   <div className="flex items-center gap-2 text-xs text-text-muted">
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                     <span>{t('mirrorChyan.preparingDownload')}</span>
@@ -822,7 +862,7 @@ export function UpdateSection() {
       </div>
 
       {/* 下载加速、凭据与自定义镜像站 */}
-      {!isDebugMode && (
+      {(!isDebugMode || !isDesktop) && (
         <div className="mp-card">
           {hasMirrorChyan && (
             <div className="mp-set-row">
@@ -852,8 +892,7 @@ export function UpdateSection() {
                 </button>
               </div>
               <div className="mp-set-row-right">
-                {isDesktop ? (
-                  <>
+                <>
                     <div className="relative w-[220px]">
                       <input
                         ref={cdkInputRef}
@@ -901,11 +940,6 @@ export function UpdateSection() {
                       </button>
                     )}
                   </>
-                ) : (
-                  <span className="text-xs text-text-muted">
-                    {t('mirrorChyan.credentialDesktopOnly')}
-                  </span>
-                )}
               </div>
             </div>
           )}
@@ -936,8 +970,7 @@ export function UpdateSection() {
               </div>
             </div>
             <div className="mp-set-row-right">
-              {isDesktop ? (
-                <>
+              <>
                   <div className="relative w-[220px]">
                     <input
                       type={showGithubPat ? 'text' : 'password'}
@@ -988,11 +1021,6 @@ export function UpdateSection() {
                     </button>
                   )}
                 </>
-              ) : (
-                <span className="text-xs text-text-muted">
-                  {t('mirrorChyan.credentialDesktopOnly')}
-                </span>
-              )}
             </div>
           </div>
 
@@ -1013,25 +1041,30 @@ export function UpdateSection() {
               </div>
               <div className="mp-set-row-right">
                 <input
-                  type="text"
+                  type={isDesktop ? 'text' : 'password'}
+                  autoComplete="off"
                   value={proxyInput}
                   onChange={(e) => {
+                    setProxySaved(false);
                     setProxyInput(e.target.value);
                     setProxyError(false);
                   }}
-                  onBlur={handleProxyBlur}
+                  onBlur={isDesktop ? handleProxyBlur : undefined}
                   placeholder={t('proxy.urlPlaceholder')}
                   className={clsx(
                     'mp-input !h-8 w-[280px] font-mono text-xs',
                     proxyError && '!border-error',
                   )}
                 />
+                {!isDesktop && <button type="button" className="mp-btn mp-btn-sm" onClick={saveHostProxy}>
+                  {proxySaved ? t('transfer.done') : proxyInput.trim() ? t('common.save') : t('common.delete')}
+                </button>}
               </div>
             </div>
           )}
 
           {/* 自定义 GitHub 镜像加速 */}
-          {!isProxyDisabled && (
+          {isDesktop && !isProxyDisabled && (
             <>
               <div className="px-4 py-3 border-t border-border space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -1096,6 +1129,53 @@ export function UpdateSection() {
       )}
 
       <GithubTokenGuideDialog open={showGithubGuide} onClose={() => setShowGithubGuide(false)} />
+      {showChangelogModal && <ChangelogModal onClose={closeChangelogModal} />}
     </section>
   );
+}
+
+interface ReleaseOffer {
+  version: string;
+  installable: boolean;
+}
+
+/** The host downloads the verified package and chooses its own install location. */
+function HostUpdate({ version, channel }: { version: string; channel: string }) {
+  const { t } = useTranslation();
+  const [offer, setOffer] = useState<ReleaseOffer | null>();
+  const [status, setStatus] = useState<'idle' | 'checking' | 'installing' | 'failed'>('idle');
+  useEffect(() => { setOffer(undefined); }, [channel]);
+  const check = async () => {
+    setStatus('checking');
+    try {
+      setOffer(await apiGet<ReleaseOffer | null>('/updates'));
+      setStatus('idle');
+    } catch { setStatus('failed'); }
+  };
+  const install = async () => {
+    if (!offer?.installable || !window.confirm(t('mirrorChyan.installNow') + ' · ' + offer.version)) return;
+    setStatus('installing');
+    try {
+      await apiPost('/updates/install', { version: offer.version });
+    } catch { setStatus('failed'); }
+  };
+  const busy = status === 'checking' || status === 'installing';
+  return <div className="mp-set-row">
+    <div className="mp-set-row-left">
+      <div className="mp-set-row-label">{t('mirrorChyan.currentVersion')} · {version}</div>
+      <div role="status" className="text-xs text-text-secondary">
+        {status === 'failed' ? t('mirrorChyan.checkFailed') :
+          status === 'installing' ? t('mirrorChyan.downloading') :
+          offer ? t('mirrorChyan.latestVersion') + ' · ' + offer.version :
+          offer === null ? t('mirrorChyan.upToDate', { version }) : 'GitHub'}
+      </div>
+    </div>
+    <div className="mp-set-row-right">
+      <button type="button" className="mp-btn mp-btn-sm" disabled={busy} onClick={check}>
+        {t(status === 'checking' ? 'mirrorChyan.checking' : 'mirrorChyan.checkUpdate')}
+      </button>
+      {offer?.installable && <button type="button" className="mp-btn mp-btn-sm mp-btn-primary"
+        disabled={busy} onClick={install}>{t('mirrorChyan.installNow')}</button>}
+    </div>
+  </div>;
 }

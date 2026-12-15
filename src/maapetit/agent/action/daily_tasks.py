@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from maapetit.agent.runtime_paths import data_directory
+
 from datetime import datetime
 import re
 from typing import Any
@@ -19,7 +21,7 @@ from maapetit.agent.daily.runtime import Executors
 from maapetit.agent.diagnostics import save_image
 from maapetit.agent.file_io import write_json
 from maapetit.agent.registration import agent_action
-from maapetit.agent.telemetry import emit_event, record_task_metrics
+from maapetit.agent.telemetry import record_task_metrics
 from maapetit.paths import app_root
 
 ROOT = app_root()
@@ -96,16 +98,6 @@ class DailyRoutineAction(CustomAction):
                 runtime.log(f"【{result.label}】{result.summary}")
         finally:
             record_task_metrics(done=done_count, skipped=skipped_count, warn=warn_count, total=len(modules))
-            if module_statuses:
-                emit_event(
-                    "daily_summary",
-                    {
-                        "modules": module_statuses,
-                        "done": done_count,
-                        "skipped": skipped_count,
-                        "warn": warn_count,
-                    },
-                )
 
         runtime.log(
             f"《星布谷地》日常一条龙结束：完成 {done_count} 项，跳过 {skipped_count} 项，待校准/异常 {warn_count} 项。"
@@ -165,7 +157,7 @@ class InspectUIAction(CustomAction):
         saved_note = ""
         if save_snapshot:
             now = datetime.now().astimezone()
-            folder = ROOT / "debug" / "calibration"
+            folder = data_directory(ROOT) / "debug" / "calibration"
             stem = f"{now.strftime('%Y%m%d-%H%M%S')}-{tag}"
             img_path = save_image(folder / f"{stem}.png", frame, full_frame=True)
             json_path = folder / f"{stem}.json"

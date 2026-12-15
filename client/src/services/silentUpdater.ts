@@ -13,7 +13,6 @@ import {
   resumeExplorationAfterUpdate,
   suspendExplorationForUpdate,
 } from './explorationService';
-import { fishingBusy } from './fishingService';
 import { proxySettingsForUpdateDownload } from './proxyService';
 import {
   checkAndPrepareDownload,
@@ -46,7 +45,6 @@ export interface UpdateBlockers {
   dailyWindow: boolean;
   /** Resident assist helpers are driving the game window. */
   assist: boolean;
-  fishing: boolean;
 }
 
 export function updateBlockers(): UpdateBlockers {
@@ -56,7 +54,6 @@ export function updateBlockers(): UpdateBlockers {
     runningTasks: state.instances.some(instance => instance.isRunning),
     dailyWindow: dailyWindowReserved(),
     assist: explorationOwnsWindow(),
-    fishing: fishingBusy(),
   };
 }
 
@@ -69,8 +66,7 @@ export function assistIsOnlyBlocker(blockers: UpdateBlockers): boolean {
   return blockers.assist
     && !blockers.autoTaskLaunchPending
     && !blockers.runningTasks
-    && !blockers.dailyWindow
-    && !blockers.fishing;
+    && !blockers.dailyWindow;
 }
 
 export function isAppBusyForUpdate(): boolean {
@@ -78,8 +74,7 @@ export function isAppBusyForUpdate(): boolean {
   return blockers.autoTaskLaunchPending
     || blockers.runningTasks
     || blockers.dailyWindow
-    || blockers.assist
-    || blockers.fishing;
+    || blockers.assist;
 }
 
 export function setAutoTaskLaunchPending(pending: boolean): void {
@@ -126,6 +121,7 @@ export async function startUpdateDownload(info: UpdateInfo | null = useAppStore.
   const state = useAppStore.getState();
   if (
     !isTauri()
+    || !platformHasInstallableUpdate()
     || !info?.downloadUrl
     || state.downloadStatus === 'downloading'
     || state.downloadStatus === 'completed'
@@ -212,12 +208,12 @@ export async function checkForSilentUpdate(force = false): Promise<void> {
       return;
     }
     current.setUpdateInfo(result);
-    if (result.hasUpdate && result.downloadUrl) {
+    if (!platformHasInstallableUpdate()) {
+      // Linux / macOS：仅检查并展示上游版本信息，不自动触发后台下载或弹窗安装
+      // （见 updateService.platformHasInstallableUpdate）。
+      loggers.app.info('当前平台仅检查版本不自动安装，已记录上游版本信息');
+    } else if (result.hasUpdate && result.downloadUrl) {
       await startUpdateDownload(result);
-    } else if (!platformHasInstallableUpdate()) {
-      // Linux：查得到的只是「上游有新版本」这件事本身。没有可安装包，就不要走下载/安装链路，
-      // 也不要在界面上暗示可以一键升级（见 updateService.platformHasInstallableUpdate）。
-      loggers.app.info('当前平台没有可安装的更新包，仅记录上游版本信息');
     }
   } catch { /* background failures are visible in settings, never as an unsolicited popup */ }
   finally {
@@ -264,7 +260,6 @@ export async function applyUpdateAndRestart(
       blockers.autoTaskLaunchPending
       || blockers.runningTasks
       || blockers.dailyWindow
-      || blockers.fishing
     ) {
       // Real work keeps the wait-until-idle behaviour; only the assist may be pre-empted.
       if (!automatic) {

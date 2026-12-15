@@ -16,6 +16,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { maaService } from '@/services/maaService';
 import { isDeveloperTask, isTaskAvailable } from '@/utils/developerTasks';
+import { matchesPinyinQuery } from '@/utils/pinyinSearch';
 import { useResolvedContent } from '@/services/contentResolver';
 import { loggers, generateTaskPipelineOverride } from '@/utils';
 import { getInterfaceLangKey } from '@/i18n';
@@ -42,7 +43,7 @@ import {
   isResourceAllowed,
   isTaskBackgroundAllowed,
 } from '@/stores/helpers';
-import { getProcessNameFromPath } from '@/utils/paths';
+import { isTauri, getProcessNameFromPath } from '@/utils/paths';
 import clsx from 'clsx';
 
 const log = loggers.task;
@@ -238,6 +239,18 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
   const pretasks = useMemo(() => getPretaskItems(projectInterface), [projectInterface]);
 
   const instance = activeInstance;
+  const allInstances = useAppStore(state => state.instances);
+  const registered = isTauri() ? [] : allInstances.flatMap(source =>
+    (source.preActions ?? []).filter(action => action.program === 'registered:' + action.id)
+      .map((action,index) => ({action, label: source.name + ' · ' + (action.customName || t('action.preAction') + ' ' + (index + 1))})));
+  const hostActions = registered.map(({action,label}) =>
+    <button type="button" className="mp-btn mp-btn-sm" key={action.id} disabled={instance?.isRunning}
+      onClick={() => {
+        if (!instance) return;
+        addPreAction(instance.id, {...action, id: createDefaultAction().id});
+        if (!desktopMode) setShowAddTaskPanel(false);
+      }}>{label}</button>);
+
   const langKey = getInterfaceLangKey(language);
 
   // 统计每个任务被添加的次数
@@ -260,12 +273,8 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
     return projectInterface.task.filter((task) => {
       if (!isTaskAvailable(task, devMode)) return false;
       const label = resolveI18nText(task.label, langKey) || task.name;
-      const searchLower = searchQuery.toLowerCase();
-
-      // 只根据搜索关键词过滤
-      return (
-        task.name.toLowerCase().includes(searchLower) || label.toLowerCase().includes(searchLower)
-      );
+      // 只根据搜索关键词过滤（支持原文、全拼与拼音首字母）
+      return matchesPinyinQuery(searchQuery, task.name, label);
     });
   }, [projectInterface, devMode, searchQuery, resolveI18nText, langKey]);
 
@@ -348,7 +357,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
     const taskId = addMxuSpecialTask(instance.id, specialTask.taskName, initialValues);
 
     // 如果实例正在运行，立即调用 PostTask 追加到执行队列
-    if (instance.isRunning) {
+    if (instance.isRunning && instance.activeRunId) {
       try {
         const latestState = useAppStore.getState();
         const updatedInstance = latestState.instances.find((i) => i.id === instance.id);
@@ -373,6 +382,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
         // 调用 PostTask（使用注册表中的 entry）
         const maaTaskId = await maaService.runTask(
           instance.id,
+          instance.activeRunId,
           specialTask.entry,
           pipelineOverride,
           addedTask.id,
@@ -411,7 +421,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
     addTaskToInstance(instance.id, task);
 
     // 如果实例正在运行，立即调用 PostTask 追加到执行队列
-    if (instance.isRunning && !isDeveloperTask(task)) {
+    if (instance.isRunning && instance.activeRunId && !isDeveloperTask(task)) {
       try {
         // 使用 getState() 获取最新状态（zustand 状态更新是同步的）
         const latestState = useAppStore.getState();
@@ -439,6 +449,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
         // 调用 PostTask
         const maaTaskId = await maaService.runTask(
           instance.id,
+          instance.activeRunId,
           task.entry,
           pipelineOverride,
           addedTask.id,
@@ -523,13 +534,9 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
   // 将过滤后的任务与前置任务按分组归类
   const filteredPretasks = useMemo(() => {
     if (!instance) return [];
-    const searchLower = searchQuery.toLowerCase();
     return pretasks.filter((item) => {
       const label = resolveI18nText(item.label, langKey) || item.name || item.exec;
-      return (
-        (item.name || '').toLowerCase().includes(searchLower) ||
-        label.toLowerCase().includes(searchLower)
-      );
+      return matchesPinyinQuery(searchQuery, item.name || '', label);
     });
   }, [instance, pretasks, searchQuery, resolveI18nText, langKey]);
 
@@ -1028,7 +1035,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
               </div>
               {projectSpecialTasks.length > 0 && renderDesktopTaskItems(projectSpecialTasks)}
               <div className="flex flex-col gap-0.5">
-                {renderDesktopRow({
+                {!isTauri() ? hostActions : renderDesktopRow({
                   key: '__pre_action__',
                   taskName: '__pre_action__',
                   label: t('action.preAction'),
@@ -1179,8 +1186,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
                   <div id={specialContentId} className="mt-1 space-y-2">
                     {renderTaskGrid(projectSpecialTasks)}
                     <div className="flex gap-2 flex-wrap">
-                      {/* 前置任务按钮：可添加多个 */}
-                      <button
+                      {!isTauri() ? hostActions : <button
                         onClick={() => {
                           addPreAction(
                             instance.id,
@@ -1196,7 +1202,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
                         )}
                       >
                         <span>{t('action.preAction')}</span>
-                      </button>
+                      </button>}
                       {/* 动态渲染所有注册的特殊任务按钮 */}
                       {specialTasks.map((specialTask) => {
                         return (

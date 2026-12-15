@@ -1,13 +1,16 @@
 """Lightweight, PII-free structured JSON telemetry for MaaPetit tasks & modules.
 
 Registration-free module safe to import from task actions, resident assist, and
-navigation helpers. Strictly requires user opt-in (`PI_MAAPETIT_COASTAL_SAMPLES=1`),
-release build (`PI_MAAPETIT_DEV_MODE!=1`), and a valid HTTPS diagnostics endpoint
-(derived automatically from `PI_MAAPETIT_TELEMETRY_URL` or
-`PI_MAAPETIT_COASTAL_UPLOAD_URL`). Never collects UIDs, account names, file paths,
-or chat text, and silently ignores any network errors.
+navigation helpers. Strictly requires user opt-in (`PI_MAAPETIT_USAGE_TELEMETRY=1`,
+falling back to legacy `PI_MAAPETIT_COASTAL_SAMPLES=1` when unset), release build
+(`PI_MAAPETIT_DEV_MODE!=1`), and a valid HTTPS diagnostics endpoint (derived
+automatically from `PI_MAAPETIT_TELEMETRY_URL` or `PI_MAAPETIT_COASTAL_UPLOAD_URL`).
+Never collects UIDs, account names, file paths, or chat text, and silently ignores
+any network errors.
 """
 from __future__ import annotations
+
+from maapetit.agent.runtime_paths import data_directory
 
 from collections import deque
 from collections.abc import Mapping
@@ -20,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import threading
 from typing import Final, Literal
 import urllib.request
@@ -33,10 +37,10 @@ from maapetit.agent.daily_quota import DailyQuotaStore, current_app_version
 from maapetit.paths import app_root
 
 ROOT = app_root()
-_TELEMETRY_QUOTA_FILE = ROOT / "config" / "telemetry_quota.json"
+_TELEMETRY_QUOTA_FILE = data_directory(ROOT) / "config" / "telemetry_quota.json"
 _MAX_VERSION_LEN = 24
 _TELEMETRY_QUOTA = DailyQuotaStore(max_version_len=_MAX_VERSION_LEN, once_flag_key="env_sent")
-DAILY_EVENT_LIMIT = 24
+DAILY_EVENT_LIMIT = 40
 
 
 class _FallbackSentinel(enum.Enum):
@@ -53,7 +57,7 @@ ALLOWED_KINDS = frozenset(
         "env_profile",
         "rhythm_session",
         "navigate_route",
-        "daily_summary",
+        "daily_summary",  # legacy DailyRoutineAction; kept for schema compatibility
         "assist_summary",
     }
 )
@@ -82,9 +86,14 @@ def resolve_telemetry_url() -> str:
 
 
 def telemetry_enabled() -> bool:
-    enabled_env = os.environ.get("PI_MAAPETIT_COASTAL_SAMPLES", "0").strip()
     dev_env = os.environ.get("PI_MAAPETIT_DEV_MODE", "0").strip()
-    return enabled_env == "1" and dev_env != "1" and bool(resolve_telemetry_url())
+    if dev_env == "1" or not resolve_telemetry_url():
+        return False
+    usage_raw = os.environ.get("PI_MAAPETIT_USAGE_TELEMETRY")
+    if usage_raw is not None and usage_raw.strip() != "":
+        return usage_raw.strip() == "1"
+    # Backward compatibility with older MXU hosts that only inject PI_MAAPETIT_COASTAL_SAMPLES.
+    return os.environ.get("PI_MAAPETIT_COASTAL_SAMPLES", "0").strip() == "1"
 
 
 _WIN_DRIVE_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]")
@@ -328,11 +337,32 @@ def emit_env_profile_once(
     env_meta = collect_environment_metadata(controller=controller)
     perf = get_perf_summary()
     disp = _read_display_metrics()
+    os_name = "windows" if os.name == "nt" else ("macos" if sys.platform == "darwin" else "linux")
+    os_major: str | None = None
+    if os.name == "nt":
+        try:
+            winver = sys.getwindowsversion()
+            os_major = "win11" if (winver.major >= 10 and winver.build >= 22000) else f"win{winver.major}"
+        except Exception:
+            os_major = None
+    try:
+        from maapetit.agent.ort_ctypes import current_ort_provider
+
+        ort_provider = current_ort_provider()
+    except Exception:
+        ort_provider = "unknown"
     payload: dict[str, object] = {
         "hour": int(datetime.datetime.now().hour),
+        "os": os_name,
+        "ort_provider": ort_provider,
         **disp,
         **perf,
     }
+    if os_major:
+        payload["os_major"] = os_major
+    cpu_cores = os.cpu_count()
+    if isinstance(cpu_cores, int) and cpu_cores > 0:
+        payload["cpu_cores"] = cpu_cores
     if "hdr" in env_meta:
         payload["hdr"] = bool(env_meta["hdr"])
     if "hdr_tonemap" in env_meta:

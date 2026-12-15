@@ -396,7 +396,7 @@ export type OptionValue =
   | {
       type: 'input';
       values: Record<string, string>;
-      /** 密码字段密文（持久化用，XOR + Base64）；运行时 values 中为明文 */
+      /** 密码字段密文（落盘使用 enc:v2:）；运行时 values 中为明文 */
       encryptedValues?: Record<string, string>;
     }
   | {
@@ -455,6 +455,11 @@ export interface Instance {
   savedDevice?: SavedDeviceInfo;
   selectedTasks: SelectedTask[];
   isRunning: boolean;
+  /** Runtime only. Never persisted with the task configuration. */
+  activeRunId?: string;
+  activeRunStartedAt?: number;
+  /** 本轮自动流启动时已有的截图尺寸，不随配置保存。 */
+  runFrameSize?: string;
   // 定时执行策略列表
   schedulePolicies?: SchedulePolicy[];
   preActions?: ActionConfig[];

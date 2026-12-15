@@ -10,15 +10,26 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import {
+  hasLockedSecrets,
+  isDesktopSealedSecretValue,
+  isGlobalPasswordOptionLocked,
+  isPasswordOptionLocked,
+  isSealedSecretValue,
+  isSpecialTaskLocked,
+} from '@/utils/lockedSecrets';
 import { useAppStore } from '@/stores/appStore';
 import { isControllerAllowed, isResourceAllowed } from '@/stores/helpers';
 import { useShallow } from 'zustand/react/shallow';
-import { loadIconAsDataUrl, useResolvedContent } from '@/services/contentResolver';
+import { loadIconAsDataUrl, resolveI18nText, useResolvedContent } from '@/services/contentResolver';
 import type { OptionValue, CaseItem, InputItem, OptionDefinition } from '@/types/interface';
 import { findMxuOptionByKey } from '@/types/specialTasks';
 import clsx from 'clsx';
 import {
   AlertCircle,
+  Eye,
+  EyeOff,
+  CircleHelp,
   Loader2,
   FileText,
   Link,
@@ -37,6 +48,7 @@ import {
 } from '@/utils/inputOptionValidation';
 import { screenshotDirectories } from '@/utils/screenshotFolder';
 import { stripInlineRichText } from '@/utils/richText';
+import { matchesPinyinQuery } from '@/utils/pinyinSearch';
 import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput } from './FormControls';
 import { GameKeyInput } from './GameKeyInput';
 import { MovementStepsEditor } from './MovementStepsEditor';
@@ -247,8 +259,48 @@ function OptionDescription({
 }) {
   const { t } = useTranslation();
   const resolved = useResolvedContent(description, basePath, translations);
+  const preview = useRef<HTMLDialogElement>(null);
+  const resolvedText = resolveI18nText(description, translations).trim();
+  const imageOnly = Boolean(resolvedText && /^!\[[^\]]*\]\([^)]+\)$/.test(resolvedText));
 
   if (!description && !resolved.loading) return <>{children}</>;
+
+  // Image-only help needs a visible affordance even outside a group/option row.
+  if (imageOnly) {
+    const illustration = resolved.html ? (
+      <div className="[&_p]:m-0 [&_img]:block [&_img]:mx-auto [&_img]:max-w-full [&_img]:object-contain"
+        dangerouslySetInnerHTML={{ __html: resolved.html }} />
+    ) : resolved.error ? t('optionEditor.loadDescriptionFailed') : t('optionEditor.loadingDescription');
+    return (
+      <>
+        {children}
+        <Tooltip side="right" align="center" maxWidth="max-w-[calc(100vw-2rem)]"
+          content={<div className="w-[min(540px,80vw)] [&_img]:max-h-[70vh]">{illustration}</div>}>
+          <button type="button" aria-label={label} aria-haspopup="dialog"
+            className="inline-flex shrink-0 items-center justify-center rounded p-0.5 text-text-muted hover:text-accent focus-visible:ring-2 focus-visible:ring-accent/50"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (preview.current && !preview.current.open) {
+                preview.current.showModal();
+              }
+            }}>
+            <CircleHelp className="h-4 w-4" />
+          </button>
+        </Tooltip>
+        {createPortal(
+          <dialog ref={preview} aria-label={label}
+            className="m-auto max-w-[94vw] cursor-zoom-out rounded-lg bg-bg-tertiary p-2 backdrop:bg-black/60 [&_img]:max-h-[88vh]"
+            onClick={(event) => {
+              event.stopPropagation();
+              event.currentTarget.close();
+            }}>
+            {illustration}
+          </dialog>, document.body,
+        )}
+      </>
+    );
+  }
 
   return (
     <HelpTip label={label} inverted={inverted} children={children} content={
@@ -295,6 +347,48 @@ function OptionDescription({
 }
 
 /** 输入字段组件，支持验证 */
+export function MaskedOptionInput({
+  label, className, disabled, ...props
+}: React.ComponentProps<typeof TextInput> & { label: string }) {
+  const [revealed, setRevealed] = useState(false);
+
+  useEffect(() => {
+    if (disabled) setRevealed(false);
+  }, [disabled]);
+
+  const visible = revealed && !disabled;
+  const hint = i18n.t(visible ? 'taskRuntime.hideInput' : 'taskRuntime.showInput', { label });
+  const Icon = visible ? EyeOff : Eye;
+
+  return (
+    <div
+      className={clsx('relative', className)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setRevealed(false);
+      }}
+    >
+      <TextInput
+        {...props}
+        disabled={disabled}
+        type={visible ? 'text' : 'password'}
+        sensitive
+        className="w-full !pr-9 [&::-ms-reveal]:hidden"
+      />
+      <button
+        type="button"
+        title={hint}
+        aria-label={hint}
+        aria-pressed={visible}
+        disabled={disabled}
+        onClick={() => setRevealed((current) => !current)}
+        className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-1.5 text-text-muted hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+      >
+        <Icon aria-hidden="true" className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
 function InputField({
   input,
   defaultDirectory,
@@ -402,6 +496,16 @@ function InputField({
             disabled={disabled}
             className={controlClassName}
           />
+        ) : input.password ? (
+          <MaskedOptionInput
+            label={stripInlineRichText(inputLabel)}
+            value={value}
+            onChange={onChange}
+            placeholder={inputPlaceholder}
+            disabled={disabled}
+            hasError={!!validationError || forceError}
+            className={controlClassName}
+          />
         ) : (
           <TextInput
             value={value}
@@ -410,13 +514,7 @@ function InputField({
             disabled={disabled}
             hasError={!!validationError || forceError}
             className={controlClassName}
-            type={
-              input.password
-                ? 'password'
-                : input.pipeline_type === 'int' && !useValidatedNumericText
-                  ? 'number'
-                  : 'text'
-            }
+            type={input.pipeline_type === 'int' && !useValidatedNumericText ? 'number' : 'text'}
             inputMode={input.pipeline_type === 'int' ? 'numeric' : undefined}
             step={input.pipeline_type === 'int' && !useValidatedNumericText ? 1 : undefined}
             integerOnly={input.pipeline_type === 'int' && !useValidatedNumericText}
@@ -451,6 +549,7 @@ export function OptionEditor({
     projectInterface,
     setTaskOptionValue,
     globalOptionValues,
+    lockedSecrets,
     setGlobalOptionValue,
     resolveI18nText,
     language,
@@ -462,6 +561,7 @@ export function OptionEditor({
       projectInterface: state.projectInterface,
       setTaskOptionValue: state.setTaskOptionValue,
       globalOptionValues: state.globalOptionValues,
+      lockedSecrets: state.lockedSecrets,
       setGlobalOptionValue: state.setGlobalOptionValue,
       resolveI18nText: state.resolveI18nText,
       language: state.language,
@@ -827,7 +927,30 @@ export function OptionEditor({
         {!inline && <div className="max-w-[60%]">{labelContent}</div>}
         {fields.map((input) => {
           const rawVal = inputValues[input.name] ?? input.default ?? '';
-          const inputValue = typeof rawVal === 'string' ? rawVal : normalizeInputFieldValue(rawVal);
+          const rawInputValue = typeof rawVal === 'string' ? rawVal : normalizeInputFieldValue(rawVal);
+          const isSensitiveSpecialField =
+            (optionKey === '__MXU_WEBHOOK_OPTION__' && input.name === 'url') ||
+            (optionKey === '__MXU_LAUNCH_OPTION__' && input.name === 'args');
+          const isFieldLocked =
+            isDesktopSealedSecretValue(rawInputValue) ||
+            (isSensitiveSpecialField &&
+              isSpecialTaskLocked(lockedSecrets, instanceId, taskId, optionKey)) ||
+            (input.password === true &&
+              (globalScope
+                ? isGlobalPasswordOptionLocked(lockedSecrets, optionKey, input.name)
+                : isPasswordOptionLocked(lockedSecrets, instanceId, taskId, optionKey, input.name)));
+          const isDegradedSensitiveField =
+            (isSensitiveSpecialField || input.password === true) && hasLockedSecrets(lockedSecrets);
+          const fieldDisabled = effectiveDisabled || isFieldLocked || isDegradedSensitiveField;
+          const inputValue = isSealedSecretValue(rawInputValue) ? '' : rawInputValue;
+          const displayInput =
+            isFieldLocked || isDegradedSensitiveField
+              ? {
+                  ...input,
+                  default: undefined,
+                  placeholder: isMxuOption ? 'config.lockedSecretPlaceholder' : t('config.lockedSecretPlaceholder'),
+                }
+              : input;
           const isHotkey = optionDef.type === 'hotkey';
           if (inline && input.input_type === 'movement_steps') {
             return (
@@ -848,15 +971,15 @@ export function OptionEditor({
 
           return (
             <InputField
-              key={input.name}
-              input={input}
+              key={input.password ? [instanceId, taskId, optionKey, input.name].join(':') : input.name}
+              input={displayInput}
               defaultDirectory={screenshotDirectories.get(optionKey)}
               labelContent={inline ? labelContent : undefined}
               value={inputValue}
               isHotkey={isHotkey}
               forceError={isBelowMinFilled}
               onChange={(newVal) => {
-                if (effectiveDisabled) return;
+                if (fieldDisabled) return;
                 commitOptionValue({
                   type: isHotkey ? 'hotkey' : 'input',
                   values: { ...inputValues, [input.name]: newVal },
@@ -865,7 +988,7 @@ export function OptionEditor({
               langKey={langKey}
               resolveI18nText={resolveI18nText}
               basePath={basePath}
-              disabled={effectiveDisabled}
+              disabled={fieldDisabled}
               isMxuOption={isMxuOption}
               t={t}
             />
@@ -1047,14 +1170,11 @@ function OptionSelectComboBox({
 
   const selectedOption = options.find((opt) => opt.value === value);
 
-  // 过滤选项：label 可能含行内 Markdown（图标等），按去掉标记的纯文本匹配
+  // 过滤选项：label 可能含行内 Markdown（图标等），按去掉标记的纯文本与拼音匹配
   const filteredOptions = useMemo(() => {
     if (!searchQuery.trim()) return options;
-    const query = searchQuery.toLowerCase();
-    return options.filter(
-      (opt) =>
-        stripInlineRichText(opt.label).toLowerCase().includes(query) ||
-        opt.value.toLowerCase().includes(query),
+    return options.filter((opt) =>
+      matchesPinyinQuery(searchQuery, stripInlineRichText(opt.label), opt.value),
     );
   }, [options, searchQuery]);
 
