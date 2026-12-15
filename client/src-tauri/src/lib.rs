@@ -205,19 +205,24 @@ pub fn run() {
             } else {
                 std::time::Duration::from_secs(1)
             };
-            let config = AppConfigState::acquire_with_timeout(&base, &data_dir, timeout);
-            #[cfg(windows)]
-            if let Err(err) = &config {
-                if err.kind() == std::io::ErrorKind::WouldBlock && !runtime::is_autostart() {
-                    use winsafe::{co::MB, prelude::*, HWND};
-                    let _ = HWND::NULL.MessageBox(
-                        "此目录已有 MaaPetit 服务在运行。请先退出 maapetitd 或其他正在使用此目录的实例，再打开桌面端。\n\nAnother MaaPetit host is using this directory. Stop it before opening the desktop app.",
-                        "MaaPetit",
-                        MB::OK | MB::ICONWARNING,
-                    );
+            let app_config = match AppConfigState::acquire_with_timeout(&base, &data_dir, timeout) {
+                Ok(config) => Arc::new(config),
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    log::warn!("{err}");
+                    #[cfg(windows)]
+                    if !runtime::is_autostart() {
+                        use winsafe::{co::MB, prelude::*, HWND};
+                        let _ = HWND::NULL.MessageBox(
+                            "此目录已有 MaaPetit 服务在运行。请先退出 maapetitd 或其他正在使用此目录的实例，再打开桌面端。\n\nAnother MaaPetit host is using this directory. Stop it before opening the desktop app.",
+                            "MaaPetit",
+                            MB::OK | MB::ICONWARNING,
+                        );
+                    }
+                    app.handle().exit(0);
+                    return Ok(());
                 }
-            }
-            let app_config = Arc::new(config?);
+                Err(err) => return Err(err.into()),
+            };
 
             // 创建统一领域事件总线（容量 256，同时桥接 Tauri WebView 与 WebSocket 客户端）
             let events = Arc::new(maapetit_maa::EventBus::with_sink(
