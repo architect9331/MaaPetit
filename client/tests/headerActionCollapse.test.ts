@@ -55,6 +55,13 @@ describe('narrow desktop header action collapse', () => {
     );
   });
 
+  it('keeps the square rules outside @layer components so Tailwind px-* cannot win', () => {
+    const layerEnd = css.indexOf('} /* end @layer components */');
+    expect(layerEnd).toBeGreaterThan(0);
+    expect(css.indexOf('.mp-header-action {')).toBeGreaterThan(layerEnd);
+    expect(css.indexOf('.mp-header-icon-action {')).toBeGreaterThan(layerEnd);
+  });
+
   it('applies the square rule so every collapsed header action shares one width', () => {
     expect(workspace.match(/mp-header-action h-8 px-2 rounded-\[8px\]/g)).toHaveLength(2);
     expect(minimap).toContain("'mp-btn mp-btn-sm mp-header-action relative whitespace-nowrap'");
