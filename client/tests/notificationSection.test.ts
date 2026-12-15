@@ -229,6 +229,7 @@ it.each([
   [{ headers: 'X-Test: one\nx-test: two' }, 'badHeaders'],
   [{ headers: 'bad key: data' }, 'badHeaders'],
   [{ headers: 'X: a\u0000b' }, 'badHeaders'],
+  [{ headers: 'X: 中文' }, 'badHeaders'],
   [{ body: '' }, 'badBody'],
   [{ body: '{"text":{content}}' }, 'badBody'],
   [{ body: '[{"{title}":1}]' }, 'badBody'],

@@ -398,7 +398,7 @@ export function NotificationSection() {
           : !desktop ? t('notification.desktopStatus')
           : receivers.length ? t('notification.receivers', { names: receivers.join(' · ') })
           : t('notification.noTargets')}</p>
-        {weixin.problem && <p className="text-warning">ClawBot · {t(`notification.${weixin.problem}`)}</p>}
+        {desktop && weixin.problem && <p className="text-warning">ClawBot · {t(`notification.${weixin.problem}`)}</p>}
         <p>{t('notification.compatibility')}</p>
         {!delivery.enable && !hasLocked && <p className="text-warning">{t('notification.addWarning')}</p>}
       </div>
@@ -737,7 +737,7 @@ export function NotificationSection() {
               </div>
             )}
 
-            {(testing || channelDelivery?.result) && (
+            {(testing || (!channelLocked && channelDelivery?.result)) && (
               <div className="px-4 py-2 border-t border-border bg-bg-elevated text-xs text-text-secondary">
                 {testing && <div role="status">{t('notification.testSending')}</div>}
                 {!channelLocked && channelDelivery?.result && <div><DeliveryReceipt result={channelDelivery.result} /></div>}

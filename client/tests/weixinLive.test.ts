@@ -4,7 +4,7 @@ import zhCN from '@/i18n/locales/zh-CN';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
-import { VerificationCode, WeixinLive } from '@/components/settings/notification/weixin/WeixinLive';
+import { bindingPollMessage, VerificationCode, WeixinLive } from '@/components/settings/notification/weixin/WeixinLive';
 import { invoke } from '@tauri-apps/api/core';
 import { handleWeixinStartError, handleWeixinResult, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, confirmWeixin, automaticWeixin, currentWeixin, setWeixinSession } from '@/utils/weixinSession';
 
@@ -233,6 +233,14 @@ it.each([[false, false], [false, true], [true, false], [true, true]])(
     expect(invoke).not.toHaveBeenCalled();
   },
 );
+
+it('keeps waiting and retry notes out of wrongChat during WeChat context polling', () => {
+  expect(bindingPollMessage('context')).toBe('');
+  expect(bindingPollMessage('context', '仍在等待微信消息，无需重新扫码。')).toBe('retry');
+  expect(bindingPollMessage('context', '网络暂时中断，正在重试接收。')).toBe('retry');
+  expect(bindingPollMessage('context', '已忽略群消息，请在本人单聊中发送。')).toBe('wrongChat');
+  expect(bindingPollMessage('wait', '本次状态查询超时，正在继续等待微信确认，请勿重复扫码。')).toBe('retry');
+});
 
 it.each(['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR'])(
   'provides the binding and notification controls without language fallback in %s', async language => {

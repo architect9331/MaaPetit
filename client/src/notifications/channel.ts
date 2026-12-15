@@ -20,7 +20,7 @@ function validHeaders(headers: string) {
     const name = line.slice(0, separator).trim().toLowerCase();
     const value = line.slice(separator + 1).trim();
     if (!/^[a-z0-9!#$%&'*+.^_`|~-]+$/.test(name) || seen.has(name)) return false;
-    if (/[\x00-\x08\x0a-\x1f\x7f]/.test(value)) return false;
+    if (/[^\t\x20-\x7e]/.test(value)) return false;
     seen.add(name);
   }
   return true;
