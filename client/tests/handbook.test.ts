@@ -9,7 +9,7 @@ import zh from '@/i18n/locales/zh-CN';
 import tw from '@/i18n/locales/zh-TW';
 import { CROP_CATALOG } from '@/utils/cropPlanting';
 import i18n from '@/i18n';
-import { CUISINE_RECIPES, filterRecipes, getRecipeName } from '@/utils/cuisineRecipes';
+import { CUISINE_RECIPES, filterRecipes, getApplianceLabel, getBuffFamilyLabel, getCategoryLabel, getQualityLabel, getRecipeBuffLabel, getRecipeDetailNote, getRecipeName, getRecipeNote, getRecipeTagLabel, getSlotLabel } from '@/utils/cuisineRecipes';
 import { FLOWER_FAMILIES, FLOWER_RECIPES, getColorName, getFamilyColorTiers, getFamilyName, getFamilyRecipes, getFlowerDisplayName, getFlowerIconName } from '@/utils/flowerHybrid';
 import { daysUntilBirthday, handbookName, localizedItemName, matchesHandbookQuery, neighborBondUnlock, neighborText, readKnownProgress, vietnameseName } from '@/utils/handbook';
 import { cookingDetails, cookingItems, cuisineByName, recipeUsesItem } from '@/utils/handbookCooking';
@@ -264,6 +264,29 @@ describe('Vietnamese handbook names', () => {
       const fish = creatures.find((item) => item.kind === 'fish')!;
       expect(matchesHandbookQuery('ca', fish.names['zh-CN'], fish.names.en)).toBe(matchesHandbookQuery('ca', fish.names['zh-CN'], fish.names.en, fish.names['zh-TW']));
       expect(vietnameseName(fish.names['zh-CN'])?.startsWith('Cá')).toBe(true);
+    });
+
+    it('shows every recipe label, buff, tag, slot and note in Vietnamese without Chinese', () => {
+      const han = /[一-鿿]/;
+      const recipe = cuisineByName.get('和煦花果茶')!;
+      expect(getCategoryLabel('signature')).toBe('Món Chủ Đạo');
+      expect(getApplianceLabel('juicer')).toBe('Máy Ép Trái Cây');
+      expect(getQualityLabel('gold')).toBe('Đặc Biệt');
+      expect(getBuffFamilyLabel('fishing')).toBe('Sức Mạnh Câu Cá');
+      expect(getRecipeDetailNote('斜杠两侧食材任选其一。')).not.toMatch(han);
+      expect(getRecipeName(recipe)).not.toMatch(han);
+      for (const item of CUISINE_RECIPES) {
+        const texts = [
+          getRecipeName(item), getCategoryLabel(item.category), getQualityLabel(item.quality),
+          getApplianceLabel(item.appliance), getRecipeBuffLabel(item), getRecipeNote(item),
+          ...item.tags.map(getRecipeTagLabel), ...item.ingredients.map(getSlotLabel),
+          ...(cookingDetails[item.name]?.notes ?? []).map(getRecipeDetailNote),
+        ];
+        for (const text of texts) expect(text, `${item.name}: ${text}`).not.toMatch(han);
+      }
+      setLanguage('zh-CN');
+      expect(getCategoryLabel('signature')).toBe('招牌菜');
+      expect(getRecipeDetailNote('斜杠两侧食材任选其一。')).toBe('斜杠两侧食材任选其一。');
     });
 
     it('matches already-localized Vietnamese values without diacritics', () => {
