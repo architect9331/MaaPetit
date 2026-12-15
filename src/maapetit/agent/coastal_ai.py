@@ -28,7 +28,7 @@ import numpy as np
 from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.ort_ctypes import OrtCtypesSession, _dml_enabled, create_ort_session
-from maapetit.agent.model_metrics import run_with_metrics
+from maapetit.agent.model_metrics import ColdOnce, run_with_metrics
 from maapetit.agent.time_budget import timed_fn
 
 
@@ -104,17 +104,18 @@ class _Cv2ModelNet:
 
     def __init__(self, model_id: str, net: cv2.dnn.Net) -> None:
         self.model_id = model_id
-        self.raw_net = net
-        self._cold = True
+        self._raw_net = net
+        self._cold = ColdOnce()
+        self._lock = threading.Lock()
 
     def run(self, blob: Frame) -> Frame:
-        cold = self._cold
-        self._cold = False
-        return run_with_metrics(self.model_id, "cv2", lambda: self._forward(blob), cold=cold)
+        cold = self._cold.consume()
+        with self._lock:
+            return run_with_metrics(self.model_id, "cv2", lambda: self._forward(blob), cold=cold)
 
     def _forward(self, blob: Frame) -> Frame:
-        self.raw_net.setInput(blob)
-        return self.raw_net.forward()
+        self._raw_net.setInput(blob)
+        return self._raw_net.forward()
 
 
 def _model_id_from_path(model_path: Path) -> str:
@@ -158,8 +159,13 @@ def _load_onnx_net(
 def _infer_net(net: _OnnxNet, blob: Frame) -> Frame:
     if isinstance(net, (OrtCtypesSession, _Cv2ModelNet)):
         return net.run(blob)
-    net.setInput(blob)
-    return net.forward()
+    model_id = str(getattr(net, "model_id", "unattributed") or "unattributed")
+
+    def _raw_forward() -> Frame:
+        net.setInput(blob)
+        return net.forward()
+
+    return run_with_metrics(model_id, "cv2", _raw_forward)
 
 
 def _net_backend_name(net: _OnnxNet | None) -> str:

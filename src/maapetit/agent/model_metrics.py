@@ -6,7 +6,6 @@ callers do not have to add per-model timing code.
 """
 from __future__ import annotations
 
-import asyncio
 import atexit
 from collections import OrderedDict
 from collections.abc import Callable, Generator
@@ -31,7 +30,24 @@ def _read_enabled() -> bool:
     return raw not in {"0", "false", "off", "no"}
 
 
-_ENABLED = _read_enabled()
+class ColdOnce:
+    """A thread-safe one-shot cold-start marker shared by managed inference sessions."""
+
+    __slots__ = ("_lock", "_cold")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cold = True
+
+    def consume(self) -> bool:
+        with self._lock:
+            cold = self._cold
+            self._cold = False
+            return cold
+
+    def reset(self) -> None:
+        with self._lock:
+            self._cold = True
 
 
 class _Bucket:
@@ -60,11 +76,19 @@ class _Bucket:
 class _Attempt:
     """One started inference; its terminal state can be set exactly once."""
 
-    __slots__ = ("metrics", "key", "started", "token", "finished")
+    __slots__ = ("metrics", "key", "bucket", "started", "token", "finished")
 
-    def __init__(self, metrics: "ModelMetrics", key: tuple[str, str], started: float, token: int) -> None:
+    def __init__(
+        self,
+        metrics: "ModelMetrics",
+        key: tuple[str, str],
+        bucket: _Bucket,
+        started: float,
+        token: int,
+    ) -> None:
         self.metrics = metrics
         self.key = key
+        self.bucket = bucket
         self.started = started
         self.token = token
         self.finished = False
@@ -81,6 +105,7 @@ class ModelMetrics:
         *,
         rng: random.Random | None = None,
         max_buckets: int | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self._lock = threading.Lock()
         self._buckets: OrderedDict[tuple[str, str], _Bucket] = OrderedDict()
@@ -89,13 +114,14 @@ class ModelMetrics:
         self._closed = False
         self._rng = rng
         self._max_buckets = max_buckets if max_buckets and max_buckets > 0 else None
+        self._clock = clock or time.perf_counter
 
     @property
     def closed(self) -> bool:
         return self._closed
 
     def begin(self, model_id: str, backend: str, *, cold: bool = False) -> _Attempt | None:
-        started = time.perf_counter()
+        started = self._clock()
         with self._lock:
             if self._closed:
                 return None
@@ -103,7 +129,11 @@ class ModelMetrics:
             bucket = self._buckets.get(key)
             if bucket is None:
                 if self._max_buckets is not None and len(self._buckets) >= self._max_buckets:
-                    self._buckets.popitem(last=False)
+                    _old_key, old_bucket = self._buckets.popitem(last=False)
+                    for token, old_attempt in list(self._inflight.items()):
+                        if old_attempt.bucket is old_bucket:
+                            old_attempt.finished = True
+                            self._inflight.pop(token, None)
                 bucket = _Bucket()
                 self._buckets[key] = bucket
             else:
@@ -112,7 +142,7 @@ class ModelMetrics:
             if cold:
                 bucket.cold += 1
             self._next_token += 1
-            attempt = _Attempt(self, key, started, self._next_token)
+            attempt = _Attempt(self, key, bucket, started, self._next_token)
             self._inflight[attempt.token] = attempt
             return attempt
 
@@ -124,11 +154,13 @@ class ModelMetrics:
                 return
             attempt.finished = True
             self._inflight.pop(attempt.token, None)
-            bucket = self._buckets.get(attempt.key)
-            if bucket is None:
+            if self._buckets.get(attempt.key) is not attempt.bucket:
+                # The bucket was evicted while this call was in flight. Its
+                # replacement must never absorb the old call's terminal state.
                 return
+            bucket = attempt.bucket
             if status == "success":
-                elapsed = max(0.0, time.perf_counter() - attempt.started)
+                elapsed = max(0.0, self._clock() - attempt.started)
                 bucket.success += 1
                 bucket.ok_total_s += elapsed
                 self._add_sample(bucket, elapsed)
@@ -157,9 +189,8 @@ class ModelMetrics:
                 return
             for attempt in self._inflight.values():
                 attempt.finished = True
-                bucket = self._buckets.get(attempt.key)
-                if bucket is not None:
-                    bucket.abandoned += 1
+                if self._buckets.get(attempt.key) is attempt.bucket:
+                    attempt.bucket.abandoned += 1
             self._inflight.clear()
             self._closed = True
 
@@ -168,10 +199,8 @@ class ModelMetrics:
         with self._lock:
             for attempt in self._inflight.values():
                 attempt.finished = True
-                bucket = self._buckets.get(attempt.key)
-                if bucket is not None:
-                    bucket.abandoned += 1
-            self._closed = False
+                if self._buckets.get(attempt.key) is attempt.bucket:
+                    attempt.bucket.abandoned += 1
             out = self._snapshot_locked()
             self._buckets.clear()
             self._inflight.clear()
@@ -209,61 +238,58 @@ def _percentile(samples: list[float], pct: float) -> float:
     return samples[idx]
 
 
-class ModelMetricsScope:
-    """Action-scoped facade; closing marks unfinished attempts as abandoned."""
-
-    def __init__(self, *, rng: random.Random | None = None) -> None:
-        self.metrics = ModelMetrics(rng=rng)
-
-    @property
-    def closed(self) -> bool:
-        return self.metrics.closed
-
-    def begin(self, model_id: str, backend: str, *, cold: bool = False) -> _Attempt | None:
-        return self.metrics.begin(model_id, backend, cold=cold)
-
-    def close(self) -> None:
-        self.metrics.close()
-
-    def snapshot(self) -> dict[tuple[str, str], dict[str, Any]]:
-        return self.metrics.snapshot()
-
-
-_CURRENT: ContextVar[ModelMetricsScope | None] = ContextVar("maapetit_model_metrics", default=None)
+_CURRENT: ContextVar[ModelMetrics | None] = ContextVar("maapetit_model_metrics", default=None)
 _UNATTRIBUTED = ModelMetrics(max_buckets=128)
 _UNATTRIBUTED_KEYS: set[tuple[str, str]] = set()
 _UNATTRIBUTED_LOCK = threading.Lock()
 _ATEXIT_REGISTERED = False
 
 
-def current_model_metrics_scope() -> ModelMetricsScope | None:
-    return _CURRENT.get()
+def _flush_default(text: str) -> None:
+    from maapetit.agent.message_log import write_message
+
+    write_message(text, None)
 
 
 @contextmanager
-def model_metrics_scope() -> Generator[ModelMetricsScope]:
-    """Reuse the current scope for nested actions; create one at top level."""
+def model_metrics_scope(
+    action: str = "",
+    *,
+    flush: Callable[[str], None] | None = None,
+) -> Generator[ModelMetrics | None]:
+    """Reuse the parent metrics for nested work; flush one summary at top level."""
+    if not _read_enabled():
+        yield None
+        return
     parent = _CURRENT.get()
     if parent is not None and not parent.closed:
         yield parent
         return
-    scope = ModelMetricsScope()
-    token = _CURRENT.set(scope)
+    metrics = ModelMetrics()
+    token = _CURRENT.set(metrics)
     try:
-        yield scope
+        yield metrics
     finally:
         try:
-            scope.close()
-        except Exception:
-            pass
-        _CURRENT.reset(token)
+            try:
+                metrics.close()
+            except Exception:
+                _LOG.debug("model metrics close failed", exc_info=True)
+            try:
+                text = format_model_metrics(metrics.snapshot(), action=str(action or ""))
+                if text:
+                    (flush or _flush_default)(text)
+            except Exception:
+                _LOG.debug("model metrics flush failed", exc_info=True)
+        finally:
+            _CURRENT.reset(token)
 
 
-def start_model_attempt(model_id: str, backend: str, *, cold: bool = False) -> _Attempt | None:
+def _start_model_attempt(model_id: str, backend: str, *, cold: bool = False) -> _Attempt | None:
     """Start an inference attempt; never raise into the inference path."""
-    if not _ENABLED:
-        return None
     try:
+        if not _read_enabled():
+            return None
         scope = _CURRENT.get()
         if scope is not None and not scope.closed:
             return scope.begin(model_id, backend, cold=cold)
@@ -274,10 +300,11 @@ def start_model_attempt(model_id: str, backend: str, *, cold: bool = False) -> _
 
 def _register_atexit() -> None:
     global _ATEXIT_REGISTERED
-    if _ATEXIT_REGISTERED:
-        return
-    _ATEXIT_REGISTERED = True
-    atexit.register(flush_unattributed)
+    with _UNATTRIBUTED_LOCK:
+        if _ATEXIT_REGISTERED:
+            return
+        _ATEXIT_REGISTERED = True
+        atexit.register(flush_unattributed)
 
 
 def _warn_unattributed(key: tuple[str, str]) -> None:
@@ -292,12 +319,26 @@ def _begin_unattributed(model_id: str, backend: str, *, cold: bool = False) -> _
     key = (model_id, backend)
     _warn_unattributed(key)
     _register_atexit()
-    return _unattributed.begin(model_id, backend, cold=cold)
+    return _UNATTRIBUTED.begin(model_id, backend, cold=cold)
 
 
 def _status_for_exception(error: BaseException) -> str:
-    if isinstance(error, (asyncio.CancelledError,)):
+    """Classify an exception raised by the wrapped inference call.
+
+    Production stop checkpoints live outside these calls, so a call usually
+    returns normally and is recorded as success before an outer TaskStopped is
+    observed.  ``cancelled`` is reserved for wrappers that actually receive a
+    stop/cancel exception.
+    """
+    if isinstance(error, KeyboardInterrupt):
         return "cancelled"
+    try:
+        from maapetit.agent.task_control import TaskStopped
+
+        if isinstance(error, TaskStopped):
+            return "cancelled"
+    except Exception:
+        pass
     return "error"
 
 
@@ -309,10 +350,7 @@ def run_with_metrics(
     cold: bool = False,
 ) -> _R:
     """Run one inference and record its terminal state without changing results."""
-    try:
-        attempt = start_model_attempt(model_id, backend, cold=cold)
-    except Exception:
-        attempt = None
+    attempt = _start_model_attempt(model_id, backend, cold=cold)
     try:
         result = fn()
     except BaseException as error:
@@ -377,7 +415,7 @@ def format_model_metrics(
 def flush_unattributed() -> None:
     """Best-effort detail-log flush for calls that happened outside an action."""
     try:
-        snapshot = _unattributed.drain()
+        snapshot = _UNATTRIBUTED.drain()
         if not snapshot:
             return
         from maapetit.agent.message_log import write_message
@@ -385,7 +423,3 @@ def flush_unattributed() -> None:
         write_message(format_model_metrics(snapshot), None)
     except Exception:
         pass
-
-
-# The global fallback is created lazily on the first unattributed call.
-_unattributed = _UNATTRIBUTED
