@@ -73,10 +73,13 @@ jobs:
       - name: Verify platform adapters
         env:
           MAAFW_BINARY_PATH: ${{ github.workspace }}/.build/macos/runtime/maafw
+          PYTHONPATH: ${{ github.workspace }}/scripts:${{ github.workspace }}/src
         run: |
           .build/macos/runtime/python/bin/python3 -B -m unittest discover -s tests -p 'test_macos_input.py' -q
           .build/macos/runtime/python/bin/python3 -B -m unittest discover -s tests -p 'test_macos_host.py' -q
           .build/macos/runtime/python/bin/python3 -B -m unittest discover -s tests -p 'test_macos_packaging.py' -q
+          .build/macos/runtime/python/bin/python3 -B -m unittest tests.test_optimize_onnx_models.InlandSegmenterModelParityTest -q
+          MAAPETIT_ORT_DISABLE_COREML=1 .build/macos/runtime/python/bin/python3 -B -m unittest tests.test_optimize_onnx_models.InlandSegmenterModelParityTest -q
       - name: Build desktop client
         working-directory: client
         env:
@@ -117,10 +120,16 @@ jobs:
         run: |
           ls -lh artifacts/
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" artifacts/MaaPetit-*-macos-aarch64.* \
+            gh release upload "$RELEASE_TAG" \
+              artifacts/MaaPetit-*-macos-aarch64.dmg \
+              artifacts/MaaPetit-*-macos-aarch64.zip \
+              artifacts/MaaPetit-*-macos-aarch64-SHA256SUMS.txt \
               --repo "$GITHUB_REPOSITORY" --clobber
           elif [ "$CREATE_RELEASE" = "true" ]; then
-            gh release create "$RELEASE_TAG" artifacts/MaaPetit-*-macos-aarch64.* \
+            gh release create "$RELEASE_TAG" \
+              artifacts/MaaPetit-*-macos-aarch64.dmg \
+              artifacts/MaaPetit-*-macos-aarch64.zip \
+              artifacts/MaaPetit-*-macos-aarch64-SHA256SUMS.txt \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --prerelease \

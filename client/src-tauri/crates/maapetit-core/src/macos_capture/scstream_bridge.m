@@ -87,7 +87,7 @@ static SCStreamConfiguration *make_stream_config(size_t outW, size_t outH) {
 }
 @property(nonatomic, strong) SCStream *stream;
 @property(nonatomic, strong) MaaPetitSCDelegate *delegate;
-@property(nonatomic, strong) dispatch_queue_t queue;
+@property(atomic, strong) dispatch_queue_t queue;
 @end
 
 @interface MaaPetitSCDelegate : NSObject <SCStreamOutput, SCStreamDelegate>
