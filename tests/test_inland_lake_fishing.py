@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 import contextlib
 import json
 import os
@@ -2117,6 +2118,170 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(_step(patrol, lost), "moved")
         self.assertEqual(_step(patrol, lost), "pivoted")
         self.assertFalse(patrol.walking)
+
+    def test_issue_619_turn_in_place_finishes_the_corner_before_walking(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        runtime = SimpleNamespace(stopped=False, controller=None, log=lambda *a, **kw: None, sleep=lambda *a, **kw: None)
+        keys: list[str] = []
+        adapter = SimpleNamespace(
+            bindings=SimpleNamespace(get=lambda _name: SimpleNamespace(kind="key", code=0x57)),
+            check=lambda: None,
+            foreground=lambda: True,
+            _down=lambda _b: keys.append("down"),
+            release_key=lambda _code: keys.append("up"),
+            wait=lambda _s, restore=False: None,
+        )
+        cam: list[int] = []
+        patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, _dy=0: cam.append(int(dx)))
+
+        def _step(bearing: float) -> str:
+            plan = LineContour2DPlan(
+                found=True,
+                at_dead_end=False,
+                bearing_deg=bearing,
+                preview_bearing_deg=bearing,
+                dist_to_line_px=10.0,
+                reach_px=500.0,
+                rear_px=1200,
+                mask_px=12000,
+            )
+            status, _ = patrol.step(
+                runtime,
+                adapter,
+                frame,
+                plan,
+                now=0.0,
+                align_camera=True,
+                loop_at_end=True,
+                has_fish_candidate=False,
+                enable_sprint=False,
+            )
+            return status
+
+        # Bearings of one in-game left corner: it used to walk off at -17 deg, ~70 deg into the turn.
+        for bearing in (-82.7, -65.9, -53.0, -35.5, -23.2, -17.3, -11.0):
+            self.assertEqual(_step(bearing), "pivoted")
+            self.assertLess(cam[-1], 0)
+        self.assertNotIn("down", keys)
+        # Lined up with the new leg: walk on.
+        self.assertEqual(_step(-2.0), "moved")
+        self.assertIn("down", keys)
+
+    def _corner_rig(self) -> tuple[Callable[[ilf._ContinuousLinePatrol, float], str], Callable[..., list[list[int]]]]:
+        """`step(patrol, bearing)`, and `turn(patrol, cam, bearing, px_per_deg)` through one corner standing still."""
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        runtime = SimpleNamespace(stopped=False, controller=None, log=lambda *a, **kw: None, sleep=lambda *a, **kw: None)
+        adapter = SimpleNamespace(
+            bindings=SimpleNamespace(get=lambda _name: SimpleNamespace(kind="key", code=0x57)),
+            check=lambda: None,
+            foreground=lambda: True,
+            _down=lambda _b: None,
+            release_key=lambda _code: None,
+            wait=lambda _s, restore=False: None,
+        )
+
+        def step(patrol: ilf._ContinuousLinePatrol, bearing: float) -> str:
+            plan = LineContour2DPlan(
+                found=True,
+                at_dead_end=False,
+                bearing_deg=bearing,
+                preview_bearing_deg=bearing,
+                dist_to_line_px=10.0,
+                reach_px=500.0,
+                rear_px=1200,
+                mask_px=12000,
+            )
+            status, _ = patrol.step(
+                runtime,
+                adapter,
+                frame,
+                plan,
+                now=0.0,
+                align_camera=True,
+                loop_at_end=True,
+                has_fish_candidate=False,
+                enable_sprint=False,
+            )
+            return status
+
+        def turn(patrol: ilf._ContinuousLinePatrol, cam: list[int], bearing: float, px_per_deg: float) -> list[list[int]]:
+            """Camera moves of each turn-in-place step, until it walks on."""
+            steps: list[list[int]] = []
+            for _ in range(20):
+                sent = len(cam)
+                if step(patrol, bearing) != "pivoted":
+                    return steps
+                steps.append(cam[sent:])
+                bearing -= sum(cam[sent:]) / px_per_deg  # standing still: the bearing moves with the camera only
+            self.fail("still turning in place after 20 steps")
+
+        return step, turn
+
+    def test_issue_619_walking_steer_scales_with_the_camera_measured_while_turning_in_place(self) -> None:
+        step, turn = self._corner_rig()
+
+        def _patrol(px_per_deg: float | None, corners: int = 1) -> tuple[ilf._ContinuousLinePatrol, list[int]]:
+            cam: list[int] = []
+            patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, _dy=0: cam.append(int(dx)))
+            for _ in range(corners if px_per_deg is not None else 0):
+                turn(patrol, cam, -80.0, px_per_deg)
+            self.assertEqual(step(patrol, -2.0), "moved")  # on the new leg
+            return patrol, cam
+
+        # A camera needing ~20 px per degree (seen in game): one corner measures it, the walk then steers ~2.4x harder.
+        patrol, cam = _patrol(19.6)
+        self.assertAlmostEqual(patrol.cam_px_per_deg or 0.0, 19.6, delta=0.5)
+        self.assertEqual(step(patrol, -12.0), "moved")
+        self.assertLessEqual(cam[-1], -70)
+        # Before any turn in place: the walking steer is unchanged.
+        patrol, cam = _patrol(None)
+        self.assertIsNone(patrol.cam_px_per_deg)
+        self.assertEqual(step(patrol, -12.0), "moved")
+        self.assertEqual(cam[-1], -30)
+        # A camera at least as sensitive as the reference: never steer softer than before.
+        patrol, cam = _patrol(6.0, corners=3)
+        self.assertAlmostEqual(patrol.cam_px_per_deg or 0.0, 6.0, delta=0.3)
+        self.assertEqual(step(patrol, -12.0), "moved")
+        self.assertEqual(cam[-1], -30)
+
+    def test_issue_619_turn_in_place_covers_most_of_the_corner_at_once_when_the_camera_is_measured(self) -> None:
+        step, turn = self._corner_rig()
+        cam: list[int] = []
+        patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, _dy=0: cam.append(int(dx)))
+        # The first corner of a run measures the camera with the usual small steps.
+        first = turn(patrol, cam, -82.0, 19.6)
+        self.assertGreaterEqual(len(first), 5)
+        self.assertEqual(step(patrol, -2.0), "moved")
+        # Later corners: one usual step, then 90% of the rest in one move, then a measured step finishes the turn.
+        later = turn(patrol, cam, -82.0, 19.6)
+        self.assertEqual(len(later), 3)
+        self.assertEqual(later[0], [-300])
+        left_after_first = 82.0 - 300 / 19.6
+        self.assertAlmostEqual(sum(later[1]), -0.9 * left_after_first * 19.6, delta=3)
+        left_after_big = left_after_first - abs(sum(later[1])) / 19.6
+        self.assertAlmostEqual(sum(later[2]), -0.9 * left_after_big * 19.6, delta=3)
+        # Sent in pieces no larger than the usual steps.
+        self.assertGreater(len(later[1]), 1)
+        self.assertTrue(all(abs(move) <= 300 for moves in later for move in moves))
+        # It sets off within 3 deg of the point ahead on the line, not 5-6 deg short of it.
+        set_off = -82.0 - sum(sum(moves) for moves in later) / 19.6
+        self.assertLessEqual(abs(set_off), 3.0)
+
+    def test_issue_619_one_misread_frame_only_turns_the_usual_step(self) -> None:
+        step, turn = self._corner_rig()
+        cam: list[int] = []
+        patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, _dy=0: cam.append(int(dx)))
+        turn(patrol, cam, -82.0, 19.6)
+        self.assertIsNotNone(patrol.cam_px_per_deg)
+        self.assertEqual(step(patrol, -2.0), "moved")
+        # Something pale read as a corner on one frame only: the usual step, not the big turn.
+        sent = len(cam)
+        self.assertEqual(step(patrol, 75.0), "pivoted")
+        self.assertEqual(cam[sent:], [300])
+        # The line is where it was; turning back to it takes the usual steps too.
+        back = turn(patrol, cam, -2.0 - 300 / 19.6, 19.6)
+        self.assertTrue(back)
+        self.assertTrue(all(len(moves) == 1 and -300 <= moves[0] < 0 for moves in back))
 
 
 class _PopupVisionStub:

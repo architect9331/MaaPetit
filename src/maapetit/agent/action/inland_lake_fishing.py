@@ -20,6 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
+import statistics
 from typing import Any, Literal, assert_never
 import time as wall_time
 
@@ -204,9 +205,32 @@ CAREFUL_PREVIEW_DEG: float = 26.0
 CAREFUL_BEARING_DEG: float = 20.0
 CAREFUL_REACH_PX: float = 200.0
 CAREFUL_PULSE_S: float = 0.22
-# Once turning in place, keep turning until the line is this close to straight ahead.
-PIVOT_EXIT_DEG: float = 18.0
+# Once turning in place, keep turning until the line is this close to straight ahead. Walking off at ~18 deg
+# left the last fifth of a 90 deg corner to the walking steer, which turns only a few degrees a step: the
+# character set off diagonally and drifted about one path width to the outside of the bend (issue #619).
+PIVOT_EXIT_DEG: float = 6.0
 PIVOT_SETTLE_S: float = 0.10
+# The walking steer's gains are camera `dx` per degree of bearing, so on a less sensitive camera it turns less per
+# step: at ~20 px/deg it corrected 1-2 deg a step, and after a corner the character crossed the line and walked on
+# ~70 px past it on the outside of the bend for 2-3 s (issue #619). Turning in place measures the camera (the
+# character stands still, so the bearing changes only with the camera), and the walking gains are scaled to
+# correct as much per step as on the most sensitive camera expected.
+STEER_REF_PX_PER_DEG: float = 8.0
+STEER_MAX_SCALE: float = 3.0
+CAM_CALIBRATION_MIN_SAMPLES: int = 3
+CAM_CALIBRATION_MIN_DX: int = 80
+CAM_CALIBRATION_MIN_TURN_DEG: float = 2.0
+# Once the camera is measured, the second step of a turn in place covers most of the bearing left in one move,
+# and measured steps finish it closer to the line ahead: at ~20 px/deg the turn otherwise took 7 steps and ~3 s a
+# corner and set off ~5 deg short (issue #619). The first step stays the usual one, so a single frame that misreads
+# something as the line turns the camera no farther than before. The move goes out in pieces no larger than the
+# steps the camera was measured with.
+PIVOT_EXIT_MEASURED_DEG: float = 3.0
+PIVOT_ONE_SHOT_FRACTION: float = 0.9
+PIVOT_ONE_SHOT_MIN_DEG: float = 15.0
+PIVOT_ONE_SHOT_PIECE_DX: int = 300
+PIVOT_ONE_SHOT_PIECE_GAP_S: float = 0.03
+PIVOT_ONE_SHOT_SETTLE_S: float = 0.20
 # A bend seen this recently decides which arm to take when two are in view, and which way to search.
 TURN_HINT_PREVIEW_DEG: float = 26.0
 TURN_HINT_BEARING_DEG: float = 20.0
@@ -665,6 +689,10 @@ class _ContinuousLinePatrol:
         self._pivot_lock_ticks: int = 0
         self._pivot_cum_dx: int = 0
         self.pivoting: bool = False
+        # Last turn-in-place step: (dx, bearing before it, made standing still since the step before).
+        self._last_pivot: tuple[int, float, bool] | None = None
+        self._cam_px_per_deg_samples: list[float] = []
+        self._one_shot_done: bool = False
         self.turn_hint_sign: int = 0
         self._turn_hint_ticks: int = 0
         self._last_seen_straight: bool = False
@@ -680,6 +708,73 @@ class _ContinuousLinePatrol:
         if self.pivot_lock_sign != 0:
             return self.pivot_lock_sign
         return self.turn_hint_sign if self._turn_hint_ticks > 0 else 0
+
+    @property
+    def cam_px_per_deg(self) -> float | None:
+        """Camera `dx` per degree of turn, measured while turning in place; `None` until a few turns are seen."""
+        if len(self._cam_px_per_deg_samples) < CAM_CALIBRATION_MIN_SAMPLES:
+            return None
+        return float(statistics.median(self._cam_px_per_deg_samples))
+
+    def _calibrate_camera(self, last_pivot: tuple[int, float, bool] | None, bearing_deg: float) -> None:
+        """Learn `cam_px_per_deg` from the bearing change after a turn in place (the character stood still).
+
+        The first step after walking is left out: the character is still sliding on, which also moves the bearing.
+        """
+        if last_pivot is None:
+            return
+        dx, before, standing = last_pivot
+        if not standing:
+            return
+        turned = float(bearing_deg) - before
+        if abs(dx) < CAM_CALIBRATION_MIN_DX or abs(turned) < CAM_CALIBRATION_MIN_TURN_DEG or dx * turned >= 0.0:
+            return
+        sample = -dx / turned
+        if 4.0 <= sample <= 60.0:
+            self._cam_px_per_deg_samples = (self._cam_px_per_deg_samples + [sample])[-15:]
+
+    def _steer_scale(self) -> float:
+        ppd = self.cam_px_per_deg
+        if ppd is None:
+            return 1.0
+        return max(1.0, min(STEER_MAX_SCALE, ppd / STEER_REF_PX_PER_DEG))
+
+    def _finish_turn_dx(self, bearing_deg: float) -> int:
+        """Camera `dx` for a step that finishes a turn in place: measured once the camera is, else the usual step."""
+        ppd = self.cam_px_per_deg
+        if ppd is None:
+            return white_line_pivot_dx(bearing_deg)
+        dx = int(round(float(bearing_deg) * PIVOT_ONE_SHOT_FRACTION * ppd))
+        return max(-PIVOT_ONE_SHOT_PIECE_DX, min(PIVOT_ONE_SHOT_PIECE_DX, dx))
+
+    def _one_shot_dx(self, bearing_deg: float, yaw_dx: int, last_pivot: tuple[int, float, bool] | None) -> int | None:
+        """Camera `dx` that turns most of `bearing_deg` at once, or `None` to take the usual step."""
+        b = float(bearing_deg)
+        ppd = self.cam_px_per_deg
+        if (
+            ppd is None
+            or self._one_shot_done
+            or last_pivot is None
+            or last_pivot[0] * b <= 0.0
+            or yaw_dx * b <= 0.0
+            or abs(b) < PIVOT_ONE_SHOT_MIN_DEG
+        ):
+            return None
+        dx = int(round(abs(b) * PIVOT_ONE_SHOT_FRACTION * ppd))
+        if dx <= abs(yaw_dx):
+            return None
+        return dx if b > 0.0 else -dx
+
+    def _turn_in_pieces(self, runtime: Runtime, dx: int) -> None:
+        """Turn the camera by `dx` in moves of at most `PIVOT_ONE_SHOT_PIECE_DX`."""
+        sign = 1 if dx > 0 else -1
+        left = abs(int(dx))
+        while left > 0 and not runtime.stopped:
+            piece = min(PIVOT_ONE_SHOT_PIECE_DX, left)
+            self._cam(runtime.controller, sign * piece, 0)
+            left -= piece
+            if left > 0:
+                runtime.sleep(PIVOT_ONE_SHOT_PIECE_GAP_S)
 
     def _reset_pivot_lock(self) -> None:
         self.pivot_lock_sign = 0
@@ -852,6 +947,9 @@ class _ContinuousLinePatrol:
         tick_s: float = PATROL_TICK_S,
     ) -> tuple[Literal["moved", "pivoted", "turned_around", "route_end", "corner_needs_camera", "line_lost"], float]:
         """Execute one continuous Pure Pursuit step; returns `(status, approx_forward_px)`."""
+        last_pivot, self._last_pivot = self._last_pivot, None
+        if not self.pivoting:
+            self._one_shot_done = False
         if plan.at_dead_end:
             self._reset_pivot_lock()
             self.pivoting = False
@@ -918,11 +1016,13 @@ class _ContinuousLinePatrol:
         if plan.reach_px >= 120.0:
             self.turnaround_streak = 0
         self._note_plan(plan)
+        self._calibrate_camera(last_pivot, plan.bearing_deg)
 
-        need_pivot, yaw_dx = white_line_steer_step(plan.bearing_deg, self.last_bearing_deg)
-        if not need_pivot and self.pivoting and abs(plan.bearing_deg) > PIVOT_EXIT_DEG:
+        need_pivot, yaw_dx = white_line_steer_step(plan.bearing_deg, self.last_bearing_deg, scale=self._steer_scale())
+        exit_deg = PIVOT_EXIT_DEG if self.cam_px_per_deg is None else PIVOT_EXIT_MEASURED_DEG
+        if not need_pivot and self.pivoting and abs(plan.bearing_deg) > exit_deg:
             # Finish the turn standing still instead of walking off diagonally at up to 58 deg.
-            need_pivot, yaw_dx = True, white_line_pivot_dx(plan.bearing_deg)
+            need_pivot, yaw_dx = True, self._finish_turn_dx(plan.bearing_deg)
         self.last_bearing_deg = plan.bearing_deg
         if need_pivot:
             if not align_camera:
@@ -945,17 +1045,26 @@ class _ContinuousLinePatrol:
                     self.pivot_lock_sign = 1 if plan.bearing_deg >= 0.0 else -1
                     self._pivot_lock_ticks = 1
                     self._pivot_cum_dx = 0
+            one_shot_dx = self._one_shot_dx(plan.bearing_deg, yaw_dx, last_pivot)
+            if one_shot_dx is not None:
+                yaw_dx = one_shot_dx
             self._pivot_cum_dx += abs(yaw_dx)
             if self._pivot_lock_ticks >= 6 or self._pivot_cum_dx >= 900:
                 self.pivot_lock_sign = 0
                 self._pivot_lock_ticks = 0
                 self._pivot_cum_dx = 0
+            standing = self.pivoting
             self.pivoting = True
             self.stop_walk(adapter)
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)
-            self._cam(runtime.controller, yaw_dx, 0)
-            runtime.sleep(PIVOT_SETTLE_S)
+            if one_shot_dx is not None:
+                self._one_shot_done = True
+                self._turn_in_pieces(runtime, yaw_dx)
+            else:
+                self._cam(runtime.controller, yaw_dx, 0)
+            self._last_pivot = (int(yaw_dx), float(plan.bearing_deg), standing)
+            runtime.sleep(PIVOT_ONE_SHOT_SETTLE_S if one_shot_dx is not None else PIVOT_SETTLE_S)
             return ("pivoted", 0.0)
 
         self.pivoting = False

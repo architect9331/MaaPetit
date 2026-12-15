@@ -702,8 +702,11 @@ def white_line_pivot_dx(bearing_deg: float) -> int:
     return dx
 
 
-def white_line_steer_step(bearing_deg: float, last_bearing_deg: float) -> tuple[bool, int]:
-    """Pure Pursuit yaw steering law for white-line patrol: returns `(need_pivot, dx)`."""
+def white_line_steer_step(bearing_deg: float, last_bearing_deg: float, *, scale: float = 1.0) -> tuple[bool, int]:
+    """Pure Pursuit yaw steering law for white-line patrol: returns `(need_pivot, dx)`.
+
+    `scale` multiplies the walking gains, for a camera that needs more `dx` per degree than the most sensitive one.
+    """
     b = float(bearing_deg)
     prev = float(last_bearing_deg)
     if abs(b) > _PIVOT_BEARING_DEG:
@@ -716,7 +719,8 @@ def white_line_steer_step(bearing_deg: float, last_bearing_deg: float) -> tuple[
         gain, cap = 3.5, 195
     else:
         gain, cap = 2.5, 150
-    dx = int(max(-cap, min(cap, round(b * gain))))
+    s = max(1.0, float(scale))
+    dx = int(max(-cap * s, min(cap * s, round(b * gain * s))))
     return (False, dx if abs(dx) >= 12 else 0)
 
 
