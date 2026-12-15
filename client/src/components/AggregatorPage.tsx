@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { useAppStore } from '@/stores/appStore';
 import { getConfiguredExternalNotificationConfigs } from '@/utils/notificationConfig';
 import { isTauri } from '@/utils/paths';
-import { Search, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, Star, Copy, ChevronLeft, ChevronRight, Download, X, HandHeart, EyeOff, Check, MoreHorizontal, ShieldAlert, Flag, Bell, ClipboardList, TrendingUp } from 'lucide-react';
+import { Search, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, Star, Copy, ChevronLeft, ChevronRight, Download, X, HandHeart, EyeOff, Check, MoreHorizontal, ShieldAlert, Flag, Bell, ClipboardList, TrendingUp, Navigation, Loader2 } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
 import { MobileNavTrigger } from './shell/MobileNavTrigger';
 import { MobileSheet } from './shell/MobileSheet';
@@ -33,6 +33,17 @@ import type { AggregatorVegetablePriceSubscription } from './aggregator/aggregat
 import { SelectDropdown } from './ui/SelectDropdown';
 import { getAggregatorErrorKey, getVegetableReportTarget } from './aggregator/aggregatorUtils';
 import { isPinyinSearchQuery } from '@/utils/pinyinSearch';
+import {
+  clearStarVisitError,
+  getStarVisitAvailability,
+  getStarVisitUnavailableHintKey,
+  normalizeVisitStarCode,
+  startOneClickStarVisit,
+  stopStarVisit,
+  useStarVisitStore,
+  type StarVisitAvailability,
+  type StarVisitState,
+} from '@/services/starVisitService';
 
 type Overlay = { type: 'identity' } | { type: 'my_posts' } | { type: 'publish' } | { type: 'confirm'; item: AggregatorItem; action: AggregatorMutateRequest } | { type: 'help'; item: AggregatorItem } | { type: 'offers'; item: AggregatorItem } | { type: 'matches'; items: AggregatorItem[] } | { type: 'report_risk'; item: AggregatorItem } | null;
 type AggregatorPanel = 'channel' | 'favorites' | 'subscriptions' | 'priceSubscriptions';
@@ -46,6 +57,26 @@ export default function AggregatorPage() {
   const isDesktopRuntime = isTauri();
   const externalNotification = useAppStore((state) => state.externalNotification);
   const notificationConfigured = getConfiguredExternalNotificationConfigs(externalNotification).length > 0;
+  const backendOS = useAppStore((state) => state.backendOS);
+  const projectInterface = useAppStore((state) => state.projectInterface);
+  const hasRunningInstance = useAppStore((state) => state.instances.some((inst) => inst.isRunning));
+  const preferredControllerName = useAppStore((state) => {
+    const active = state.instances.find((inst) => inst.id === state.activeInstanceId);
+    return (state.activeInstanceId ? state.selectedController[state.activeInstanceId] : undefined) || active?.controllerName;
+  });
+  const starVisit = useStarVisitStore();
+  const starVisitAvailability = useMemo(
+    () =>
+      getStarVisitAvailability({
+        isDesktopRuntime,
+        backendOS,
+        projectInterface,
+        preferredControllerName,
+        hasRunningInstance,
+        visitPhase: starVisit.phase,
+      }),
+    [isDesktopRuntime, backendOS, projectInterface, preferredControllerName, hasRunningInstance, starVisit.phase],
+  );
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [channel, setChannel] = useState<AggregatorChannel>('shop'), [search, setSearch] = useState(''), [debounced, setDebounced] = useState('');
   const [serverSearchFallback, setServerSearchFallback] = useState(false);
@@ -281,26 +312,36 @@ export default function AggregatorPage() {
     const displayPrice = channel !== 'vegetable_price' ? getItemDisplayPrice(item) : null;
     const shopTags = channel === 'shop' ? [item.catalog_category, item.catalog_quality].filter(Boolean) : [];
     return <>
-      {crops && <div className="flex flex-wrap items-center gap-1.5 min-w-0">{crops.map(price => {
+      {crops && <div className="flex flex-wrap items-center gap-[5px] min-w-0">{crops.map(price => {
         const singleCard = mode === 'card' && crops.length === 1;
-        return <span key={price.crop} className={`inline-flex items-baseline gap-1 rounded-[6px] border tabular-nums ${singleCard ? 'px-2.5 py-0.5 border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)]' : 'h-6 px-2 border-border bg-bg-canvas text-xs text-text-primary'}`}>{(mode === 'list' || crops.length > 1) && <span className="text-text-secondary">{localName(price.crop)}</span>}<strong className={singleCard ? 'text-sm font-bold text-accent leading-5' : 'font-semibold text-accent'}>{price.price}</strong><span className="text-xs text-text-muted">{t('aggregator.currency')}</span></span>;
+        return <span key={price.crop} className={`inline-flex items-center gap-1 h-6 px-2 rounded-[4px] border tabular-nums ${singleCard ? 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)]' : 'border-border bg-bg-canvas text-[11.5px] text-text-primary'}`}>{(mode === 'list' || crops.length > 1) && <span className="text-text-secondary">{localName(price.crop)}</span>}<strong className={singleCard ? 'text-[13.5px] font-bold text-accent leading-none' : 'text-[12.5px] font-semibold text-accent leading-none'}>{price.price}</strong><span className="text-[11px] text-text-muted">{t('aggregator.currency')}</span></span>;
       })}</div>}
-      {channel !== 'vegetable_price' && <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-        {displayPrice !== null && <span className="inline-flex items-baseline gap-1 px-2 py-0.5 rounded-[6px] border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-xs tabular-nums"><span className="text-text-secondary">{t('aggregator.price')}</span><strong className="text-[13px] font-bold text-accent">{displayPrice}</strong><span className="text-text-muted">{t('aggregator.currency')}</span></span>}
-        <span className="inline-flex items-center gap-1 h-6 px-2 rounded-[6px] border border-border bg-bg-canvas text-xs text-text-secondary tabular-nums">{t('aggregator.quantity')}: <strong className="font-semibold text-text-primary">{String(item.item_count ?? 1)}</strong></span>
-        {shopTags.map((tag, index) => <span key={index} className="inline-flex items-center h-6 rounded-[6px] border border-border bg-bg-canvas px-2 text-xs text-text-secondary">{catalogTagLabel(String(tag), t)}</span>)}
+      {channel !== 'vegetable_price' && <div className="flex flex-wrap items-center gap-[5px] min-w-0">
+        {displayPrice !== null && <span className="inline-flex items-center gap-1 h-6 px-2 rounded-[4px] border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-[11.5px] tabular-nums"><span className="text-text-secondary">{t('aggregator.price')}</span><strong className="text-[13px] font-bold text-accent">{displayPrice}</strong><span className="text-[11px] text-text-muted">{t('aggregator.currency')}</span></span>}
+        <span className="inline-flex items-center gap-1 h-6 px-2 rounded-[4px] border border-border bg-bg-canvas text-[11.5px] text-text-secondary tabular-nums">{t('aggregator.quantity')}: <strong className="font-semibold text-text-primary">{String(item.item_count ?? 1)}</strong></span>
+        {shopTags.map((tag, index) => <span key={index} className="inline-flex items-center h-6 rounded-[4px] border border-border bg-bg-canvas px-2 text-[11.5px] text-text-secondary">{catalogTagLabel(String(tag), t)}</span>)}
       </div>}
       {note && <p className="text-xs leading-relaxed text-text-muted whitespace-pre-wrap break-words line-clamp-2 lg:line-clamp-3" title={note}>{note}</p>}
     </>;
   };
-  const identity = (item: AggregatorItem, timestamp?: string) => {
+  const renderVisitButton = (rawCode: unknown, targetLabel?: string, active = true) => (
+    <StarVisitButton
+      rawCode={rawCode}
+      targetLabel={targetLabel}
+      active={active}
+      starVisit={starVisit}
+      availability={starVisitAvailability}
+    />
+  );
+  const identity = (item: AggregatorItem, timestamp?: string, canVisit = activeStatus(item)) => {
     const code = getItemStarCode(item), uid = getItemAuthorUid(item);
+    const targetLabel = getItemAuthorName(item) || itemName(item);
     return <div className={`space-y-1.5 min-w-0 ${timestamp !== undefined ? 'pt-2 border-t border-dashed border-border' : ''}`}>
       <div className="flex items-center justify-between gap-2 min-w-0">
         <span className="text-xs font-medium text-text-secondary truncate min-w-0">{getItemAuthorName(item) || t('aggregator.anonymous')}</span>
         {timestamp !== undefined && <time className="text-xs text-text-muted tabular-nums whitespace-nowrap shrink-0">{timestamp}</time>}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 min-w-0">{code || uid ? <button type="button" className="inline-flex items-center gap-1 h-6 px-2 rounded-[5px] bg-[var(--mp-accent-soft)] text-accent font-mono text-xs font-semibold hover:brightness-95 transition-all max-w-full" onClick={() => void copy(code || uid)} title={t('aggregator.copyIdentity')}><Copy className="w-3 h-3 shrink-0" /><span className="truncate">{code || uid}</span></button> : <span className="text-xs text-text-muted">{t('aggregator.noCode')}</span>}{code && uid && <button type="button" className="inline-flex items-center gap-1 h-6 px-1.5 rounded-[5px] font-mono text-xs text-text-muted hover:text-accent hover:bg-bg-hover transition-colors max-w-full" onClick={() => void copy(uid)}><span className="truncate">UID {uid}</span></button>}</div>
+      <div className="flex flex-wrap items-center gap-1.5 min-w-0">{code || uid ? <button type="button" className="inline-flex items-center gap-1 h-6 px-2 rounded-[5px] bg-[var(--mp-accent-soft)] text-accent font-mono text-xs font-semibold hover:brightness-95 transition-all max-w-full" onClick={() => void copy(code || uid)} title={t('aggregator.copyIdentity')}><Copy className="w-3 h-3 shrink-0" /><span className="truncate">{code || uid}</span></button> : <span className="text-xs text-text-muted">{t('aggregator.noCode')}</span>}{renderVisitButton(code, targetLabel, canVisit)}{code && uid && <button type="button" className="inline-flex items-center gap-1 h-6 px-1.5 rounded-[5px] font-mono text-xs text-text-muted hover:text-accent hover:bg-bg-hover transition-colors max-w-full" onClick={() => void copy(uid)}><span className="truncate">UID {uid}</span></button>}</div>
     </div>;
   };
   const listingActions = (records: AggregatorItem[], showCompletedInline = true) => channel === 'vegetable_price'
@@ -331,15 +372,44 @@ export default function AggregatorPage() {
           </>
         ) : (
           <>
-            <button type="button" className="mp-btn mp-btn-sm" disabled={activePanel !== 'channel' || feed.loading || cooldown > 0 || feed.resetPending} onClick={() => void feed.load(true)} title={cooldown ? `${cooldown}s` : t('aggregator.refresh')} aria-label={cooldown ? `${cooldown}s` : t('aggregator.refresh')}><RefreshCw className={`w-3.5 h-3.5 ${feed.loading ? 'animate-spin' : ''}`} /><span className="hidden lg:inline">{cooldown ? `${cooldown}s` : t('aggregator.refresh')}</span></button>
-            <button type="button" className="mp-btn mp-btn-sm" onClick={() => setOverlay({ type: 'identity' })} title={t('aggregator.identityTitle')} aria-label={t('aggregator.identityTitle')}><UserRound className="w-3.5 h-3.5" /><span className="hidden lg:inline">{t('aggregator.identityTitle')}</span></button>
-            <button type="button" className="mp-btn mp-btn-sm" onClick={() => setOverlay({ type: 'my_posts' })} title={t('aggregator.myPosts.title')} aria-label={t('aggregator.myPosts.title')}><ClipboardList className="w-3.5 h-3.5" /><span className="hidden lg:inline">{t('aggregator.myPosts.title')}</span></button>
+            <button type="button" className="mp-btn mp-btn-sm mp-header-action" disabled={activePanel !== 'channel' || feed.loading || cooldown > 0 || feed.resetPending} onClick={() => void feed.load(true)} title={cooldown ? `${cooldown}s` : t('aggregator.refresh')} aria-label={cooldown ? `${cooldown}s` : t('aggregator.refresh')}><RefreshCw className={`w-3.5 h-3.5 ${feed.loading ? 'animate-spin' : ''}`} /><span className="mp-header-action-label">{cooldown ? `${cooldown}s` : t('aggregator.refresh')}</span></button>
+            <button type="button" className="mp-btn mp-btn-sm mp-header-action" onClick={() => setOverlay({ type: 'identity' })} title={t('aggregator.identityTitle')} aria-label={t('aggregator.identityTitle')}><UserRound className="w-3.5 h-3.5" /><span className="mp-header-action-label">{t('aggregator.identityTitle')}</span></button>
+            <button type="button" className="mp-btn mp-btn-sm mp-header-action" onClick={() => setOverlay({ type: 'my_posts' })} title={t('aggregator.myPosts.title')} aria-label={t('aggregator.myPosts.title')}><ClipboardList className="w-3.5 h-3.5" /><span className="mp-header-action-label">{t('aggregator.myPosts.title')}</span></button>
             <button type="button" className="mp-icon-btn" title={t('aggregator.openSite')} aria-label={t('aggregator.openSite')} onClick={() => void openExternalUrl(CHANNEL_SITE_URLS[channel]).catch(() => toast.error(t('aggregator.operationFailed')))}><ExternalLink className="w-3.5 h-3.5" /></button>
-            <button type="button" className="mp-btn mp-btn-sm mp-btn-primary aggregator-primary" onClick={() => setOverlay({ type: 'publish' })}><Plus className="w-3.5 h-3.5" /><span>{t('aggregator.publish')}</span></button>
+            <button type="button" className="mp-btn mp-btn-sm mp-btn-primary aggregator-primary mp-header-action" onClick={() => setOverlay({ type: 'publish' })} title={t('aggregator.publish')}><Plus className="w-3.5 h-3.5" /><span className="mp-header-action-label">{t('aggregator.publish')}</span></button>
           </>
         )}
       </div>
     </header>
+    {(starVisit.phase !== 'idle' || starVisit.lastError) && (
+      <div className="shrink-0 px-3 pt-2.5 md:px-5 lg:px-6 flex flex-col gap-2">
+        {starVisit.phase !== 'idle' && (
+          <div role="status" data-testid="star-visit-status" className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[8px] border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-xs text-text-primary">
+            <div className="flex items-center gap-2 min-w-0">
+              <Loader2 className="w-3.5 h-3.5 shrink-0 text-accent animate-spin" />
+              <span className="font-semibold text-accent shrink-0">
+                {t('aggregator.starVisit.visitingBanner', {
+                  target: starVisit.targetLabel || starVisit.targetCode || '',
+                  code: starVisit.targetCode || '',
+                })}
+              </span>
+              {starVisit.statusMessage && <span className="text-text-secondary truncate">{starVisit.statusMessage}</span>}
+            </div>
+            <button type="button" className="mp-btn mp-btn-sm shrink-0" disabled={starVisit.phase === 'stopping'} onClick={stopStarVisit}>
+              {starVisit.phase === 'stopping' ? t('aggregator.starVisit.stoppingShort') : t('aggregator.starVisit.cancelAction')}
+            </button>
+          </div>
+        )}
+        {starVisit.phase === 'idle' && starVisit.lastError && (
+          <div role="alert" data-testid="star-visit-error" className="shrink-0 flex items-center justify-between gap-2 px-3 py-2 rounded-[8px] border border-error/40 bg-error/10 text-xs text-error">
+            <span className="min-w-0 break-words">{starVisit.lastError}</span>
+            <button type="button" className="mp-icon-btn !w-6 !h-6 shrink-0" aria-label={t('common.close')} onClick={clearStarVisitError}>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+    )}
     <div id="aggregator-panel" role="tabpanel" aria-labelledby={activePanel === 'priceSubscriptions' ? 'aggregator-tab-price-subscriptions' : activePanel === 'subscriptions' ? 'aggregator-tab-subscriptions' : activePanel === 'favorites' ? 'aggregator-tab-favorites' : `aggregator-tab-${channel}`} aria-busy={activePanel === 'channel' && feed.loading} className="@container flex-1 min-h-0 overflow-y-auto px-3 py-3 md:px-5 md:py-4 lg:px-6 flex flex-col gap-3">
       {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'subscriptions' ? <AggregatorItemSubscriptionsPanel subscriptions={subscriptions} initialItemName={subscriptionInitialItemName} onChange={saveSubscriptions} notificationConfigured={notificationConfigured} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'favorites' ? (
         <section aria-labelledby="aggregator-favorites-heading" className="flex-1 flex flex-col gap-3">
@@ -348,19 +418,21 @@ export default function AggregatorPage() {
             <span className="text-xs text-text-muted tabular-nums">{t('aggregator.favoriteCount', { count: favorites.length })}</span>
           </div>
           {favorites.length ? (
-            <div className="grid grid-cols-1 @[660px]:grid-cols-2 @[1020px]:grid-cols-3 gap-2.5 sm:gap-3 content-start">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(285px,100%),1fr))] gap-4 content-start items-stretch">
               {favorites.map(favorite => (
-                <article key={favorite.itemName} data-aggregator-favorite-card="true" className="mp-card p-3 sm:p-3.5 lg:p-4 flex flex-col gap-2.5 sm:gap-3 min-w-0 hover:border-border-strong transition-colors">
-                  <div className="flex items-start justify-between gap-2.5 sm:gap-3 min-w-0">
-                    <div className="flex-1 min-w-0 space-y-1.5">
-                      <h3 className="font-semibold text-sm leading-5 break-words line-clamp-2 lg:line-clamp-3">{favorite.itemName}</h3>
-                      {(favorite.catalogCategory || favorite.catalogQuality) && <div className="flex flex-wrap gap-1.5">{[favorite.catalogCategory, favorite.catalogQuality].filter(Boolean).map((tag, index) => <span key={index} className="inline-flex items-center h-6 rounded-[6px] border border-border bg-bg-canvas px-2 text-xs text-text-secondary">{tag}</span>)}</div>}
+                <article key={favorite.itemName} data-aggregator-favorite-card="true" className="mp-card @container !rounded-[10px] flex flex-col min-w-0 hover:border-border-strong transition-colors">
+                  <div className="flex-1 min-w-0 py-3.5 px-[clamp(14px,5cqi,18px)] flex flex-col gap-3">
+                    <div className="flex items-start justify-between gap-[clamp(14px,5cqi,18px)] min-w-0">
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <h3 className="font-bold text-[16px] leading-[22px] break-words line-clamp-2 lg:line-clamp-3">{favorite.itemName}</h3>
+                        {(favorite.catalogCategory || favorite.catalogQuality) && <div className="flex flex-wrap gap-[5px]">{[favorite.catalogCategory, favorite.catalogQuality].filter(Boolean).map((tag, index) => <span key={index} className="inline-flex items-center h-6 rounded-[4px] border border-border bg-bg-canvas px-2 text-[11.5px] text-text-secondary">{tag}</span>)}</div>}
+                      </div>
+                      <AggregatorItemVisual icons={resolveAggregatorItemIcons('shop', { item_name: favorite.itemName })} />
                     </div>
-                    <AggregatorItemVisual icons={resolveAggregatorItemIcons('shop', { item_name: favorite.itemName })} />
-                  </div>
-                  <div className="pt-2 border-t border-border flex flex-wrap items-center justify-end gap-1.5 min-w-0">
-                    <button type="button" className={`${compactBtn} shrink-0`} aria-label={t('aggregator.searchFavorite')} title={t('aggregator.searchFavorite')} onClick={() => searchFavoriteInShop(favorite.itemName)}><Search className="w-3.5 h-3.5" /><span>{t('aggregator.searchFavorite')}</span></button>
-                    <button type="button" className={`${compactBtn} shrink-0`} aria-label={t('aggregator.removeFavorite')} title={t('aggregator.removeFavorite')} onClick={() => setFavorites(current => toggleAggregatorFavorite(current, favorite))}><Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" /><span>{t('aggregator.removeFavorite')}</span></button>
+                    <div className="mt-auto pt-[9px] border-t border-border/60 flex flex-wrap items-center justify-end gap-1.5 min-w-0">
+                      <button type="button" className={`${compactBtn} shrink-0`} aria-label={t('aggregator.searchFavorite')} title={t('aggregator.searchFavorite')} onClick={() => searchFavoriteInShop(favorite.itemName)}><Search className="w-3.5 h-3.5" /><span>{t('aggregator.searchFavorite')}</span></button>
+                      <button type="button" className={`${compactBtn} shrink-0`} aria-label={t('aggregator.removeFavorite')} title={t('aggregator.removeFavorite')} onClick={() => setFavorites(current => toggleAggregatorFavorite(current, favorite))}><Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" /><span>{t('aggregator.removeFavorite')}</span></button>
+                    </div>
                   </div>
                 </article>
               ))}
@@ -393,9 +465,9 @@ export default function AggregatorPage() {
           </div>
         </div>
       ) : (
-      <div className="shrink-0 flex flex-wrap lg:flex-nowrap items-start lg:items-center justify-between gap-2 min-w-0">
+      <div className="shrink-0 rounded-[10px] border border-border bg-bg-elevated px-3.5 py-2.5 shadow-[var(--mp-card-shadow)] flex flex-wrap lg:flex-nowrap items-start lg:items-center justify-between gap-2 min-w-0">
         <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 min-w-0 flex-1">
-          <form role="search" onSubmit={searchSubmit} className="relative flex-1 min-w-[150px] max-w-[220px] lg:flex-none lg:w-[196px] shrink-0"><Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-text-muted pointer-events-none" /><input type="search" aria-label={t('aggregator.search')} placeholder={t('aggregator.searchHint')} value={search} onChange={e => updateSearch(e.target.value)} className={`${inputClass} !h-8 !py-0 !pl-8 !pr-7 text-xs`} />{search && <button type="button" className="absolute right-1.5 top-1.5 w-5 h-5 rounded-[4px] bg-bg-panel text-text-secondary hover:text-text-primary inline-flex items-center justify-center" aria-label={t('aggregator.clearFilters')} onClick={() => updateSearch('')}><X className="w-3 h-3" /></button>}</form>
+          <form role="search" onSubmit={searchSubmit} className="relative flex-1 min-w-[160px] max-w-[268px] lg:flex-none lg:w-[210px] xl:w-[248px] shrink-0"><Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-text-muted pointer-events-none" /><input type="search" aria-label={t('aggregator.search')} placeholder={t('aggregator.searchHint')} value={search} onChange={e => updateSearch(e.target.value)} className={`${inputClass} !h-8 !py-0 !pl-8 !pr-7 text-xs`} />{search && <button type="button" className="absolute right-1.5 top-1.5 w-5 h-5 rounded-[4px] bg-bg-panel text-text-secondary hover:text-text-primary inline-flex items-center justify-center" aria-label={t('aggregator.clearFilters')} onClick={() => updateSearch('')}><X className="w-3 h-3" /></button>}</form>
           {channel === 'shop' && <label className="inline-flex h-8 px-3 rounded-[8px] border border-border-strong bg-bg-elevated items-center gap-2 text-xs font-medium text-text-secondary cursor-pointer select-none whitespace-nowrap shrink-0"><input type="checkbox" checked={habitat} onChange={e => { setHabitat(e.target.checked); setPage(1); }} className="accent-accent" />{t('aggregator.habitatOnly')}</label>}
           {channel === 'vegetable_price' && <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"><button type="button" className={`h-7 px-3 rounded-full border text-xs transition-colors whitespace-nowrap shrink-0 ${!crop ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-semibold' : 'border-border bg-bg-elevated text-text-secondary hover:text-text-primary'}`} onClick={() => { setCrop(''); setPage(1); }}>{t('aggregator.all')}</button>{feed.crops.map(c => <button key={c} type="button" className={`h-7 px-3 rounded-full border text-xs transition-colors whitespace-nowrap shrink-0 ${crop === c ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-semibold' : 'border-border bg-bg-elevated text-text-secondary hover:text-text-primary'}`} onClick={() => { setCrop(c); setPage(1); }}>{localName(c)}</button>)}</div>}
           {channel === 'vegetable_price' && <><SelectDropdown align="start" ariaLabel={t('aggregator.sort')} value={order} onChange={val => { setOrder(val as 'asc' | 'desc'); setPage(1); }} className="min-w-[116px] shrink-0" triggerClassName="!h-8 text-xs" minMenuWidth={132} options={[{ value: 'desc', label: t('aggregator.priceDesc') }, { value: 'asc', label: t('aggregator.priceAsc') }]} /><button type="button" className="mp-btn mp-btn-sm shrink-0" disabled={busyKeys.includes('export') || feed.resetPending} onClick={() => void exportPrices()}><Download className="w-3.5 h-3.5" />{t('aggregator.export')}</button></>}
@@ -443,7 +515,7 @@ export default function AggregatorPage() {
         </div>
       )}
 
-      {feed.loading && !response ? <div className="grid grid-cols-1 @[660px]:grid-cols-2 @[1020px]:grid-cols-3 gap-2.5 sm:gap-3 content-start" aria-label={t('common.loading')}>{Array.from({ length: 9 }, (_, i) => <div key={i} className="mp-card p-3 sm:p-3.5 lg:p-4 h-40 animate-pulse space-y-3"><div className="h-4 w-2/3 rounded bg-bg-panel" /><div className="h-7 rounded bg-bg-panel" /><div className="h-3 w-1/2 rounded bg-bg-panel" /><div className="h-6 w-1/3 rounded bg-bg-panel" /></div>)}</div>
+      {feed.loading && !response ? <div className="grid grid-cols-[repeat(auto-fill,minmax(min(285px,100%),1fr))] gap-4 content-start items-stretch" aria-label={t('common.loading')}>{Array.from({ length: 9 }, (_, i) => <div key={i} className="mp-card !rounded-[10px] py-3.5 px-4 h-44 animate-pulse space-y-3"><div className="h-4 w-2/3 rounded bg-bg-panel" /><div className="h-7 rounded bg-bg-panel" /><div className="h-3 w-1/2 rounded bg-bg-panel" /><div className="h-6 w-1/3 rounded bg-bg-panel" /></div>)}</div>
         : !items.length ? (
           feed.error && !response ? (
             <section className="flex-1 min-h-56 rounded-[8px] border border-dashed border-error/40 bg-bg-elevated flex flex-col items-center justify-center text-center gap-3 p-8">
@@ -473,47 +545,49 @@ export default function AggregatorPage() {
             </section>
           )
         )
-          : view === 'card' ? <div className="grid grid-cols-1 @[660px]:grid-cols-2 @[1020px]:grid-cols-3 gap-2.5 sm:gap-3 content-start">{listings.map(({ key, item, records, crops }) => {
+          : view === 'card' ? <div className="grid grid-cols-[repeat(auto-fill,minmax(min(285px,100%),1fr))] gap-4 content-start items-stretch">{listings.map(({ key, item, records, crops }) => {
             const isMine = records.some(record => owners[String(record.id)]);
             const isSingleClosed = channel !== 'vegetable_price' && !activeStatus(item);
             const timestamp = formatItemTimestamp(item.published_at ?? item.created_at, feed.now);
             const actionsNode = listingActions(records, false);
-            return <article key={key} data-aggregator-card={channel} className="mp-card p-3 sm:p-3.5 lg:p-4 flex flex-col gap-2.5 sm:gap-3 min-w-0 hover:border-border-strong transition-colors">
-              <div className="flex items-start justify-between gap-2.5 sm:gap-3 min-w-0">
-                <div className="flex-1 min-w-0 space-y-1.5 sm:space-y-2">
-                  <div className="flex items-start justify-between gap-1.5 min-w-0">
-                    <h3 className="font-semibold text-sm leading-5 break-words line-clamp-2 lg:line-clamp-3 min-w-0 flex-1">{crops ? (crops.map(price => localName(price.crop)).join(' / ') || itemName(item)) : itemName(item)}</h3>
-                    {(isMine || isSingleClosed) && <div className="flex items-center gap-1 shrink-0">{isMine && <span className="mp-pill mp-pill-accent">{t('aggregator.mine')}</span>}{isSingleClosed && <span className="mp-pill mp-pill-neutral">{t('aggregator.completed')}</span>}</div>}
+            return <article key={key} data-aggregator-card={channel} className="mp-card @container !rounded-[10px] flex flex-col min-w-0 hover:border-border-strong transition-colors">
+              <div className="flex-1 min-w-0 py-3.5 px-[clamp(14px,5cqi,18px)] flex flex-col gap-3">
+                <div className="flex items-start justify-between gap-[clamp(14px,5cqi,18px)] min-w-0">
+                  <div className="flex-1 min-w-0 space-y-1.5 sm:space-y-2">
+                    <div className="flex items-start justify-between gap-1.5 min-w-0">
+                      <h3 className="font-bold text-[16px] leading-[22px] break-words line-clamp-2 lg:line-clamp-3 min-w-0 flex-1">{crops ? (crops.map(price => localName(price.crop)).join(' / ') || itemName(item)) : itemName(item)}</h3>
+                      {(isMine || isSingleClosed) && <div className="flex items-center gap-1 shrink-0">{isMine && <span className="mp-pill mp-pill-accent">{t('aggregator.mine')}</span>}{isSingleClosed && <span className="mp-pill mp-pill-neutral">{t('aggregator.completed')}</span>}</div>}
+                    </div>
+                    {details(item, crops, 'card')}
                   </div>
-                  {details(item, crops, 'card')}
+                  <AggregatorItemVisual icons={resolveAggregatorItemIcons(channel, crops ? { crops } : item)} />
                 </div>
-                <AggregatorItemVisual icons={resolveAggregatorItemIcons(channel, crops ? { crops } : item)} />
+                <div className="mt-auto min-w-0">{identity(item, timestamp, records.some(activeStatus))}</div>
+                {actionsNode && <div className="pt-[9px] border-t border-border/60 min-w-0">{actionsNode}</div>}
               </div>
-              <div className="mt-auto min-w-0">{identity(item, timestamp)}</div>
-              {actionsNode && <div className="pt-2 border-t border-border min-w-0">{actionsNode}</div>}
             </article>;
           })}</div>
-            : isCompactList ? <div data-aggregator-mobile-list="true" data-aggregator-compact-list="true" className="mp-card w-full min-w-0 shrink-0 divide-y divide-border overflow-hidden">{listings.map(({ key, item, records, crops }) => {
+            : isCompactList ? <div data-aggregator-mobile-list="true" data-aggregator-compact-list="true" className="mp-card !rounded-[10px] w-full min-w-0 shrink-0 divide-y divide-border overflow-hidden">{listings.map(({ key, item, records, crops }) => {
               const isMine = records.some(record => owners[String(record.id)]);
               const isSingleClosed = channel !== 'vegetable_price' && !activeStatus(item);
               const timestamp = formatItemTimestamp(item.published_at ?? item.created_at, feed.now);
               const actionsNode = listingActions(records, false);
-              return <div key={key} data-aggregator-list-row={channel} className="p-3 sm:p-3.5 flex flex-col gap-2 min-w-0">
-                <div className="flex items-start gap-2.5 sm:gap-3 min-w-0">
+              return <div key={key} data-aggregator-list-row={channel} className="py-3.5 px-4 flex flex-col gap-2.5 min-w-0">
+                <div className="flex items-start gap-3 min-w-0">
                   <AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(channel, crops ? { crops } : item)} />
-                  <div className="flex-1 min-w-0 flex flex-col gap-1">
+                  <div className="flex-1 min-w-0 flex flex-col gap-1.5">
                     <div className="flex items-start justify-between gap-1.5 min-w-0">
-                      <h3 className="font-semibold text-sm leading-5 text-text-primary break-words line-clamp-2 min-w-0 flex-1">{crops ? (crops.map(price => localName(price.crop)).join(' / ') || itemName(item)) : itemName(item)}</h3>
+                      <h3 className="font-bold text-[15px] leading-5 text-text-primary break-words line-clamp-2 min-w-0 flex-1">{crops ? (crops.map(price => localName(price.crop)).join(' / ') || itemName(item)) : itemName(item)}</h3>
                       {(isMine || isSingleClosed) && <div className="flex items-center gap-1 shrink-0">{isMine && <span className="mp-pill mp-pill-accent">{t('aggregator.mine')}</span>}{isSingleClosed && <span className="mp-pill mp-pill-neutral">{t('aggregator.completed')}</span>}</div>}
                     </div>
                     {details(item, crops, 'list')}
                   </div>
                 </div>
-                {identity(item, timestamp)}
-                {actionsNode && <div className="pt-1.5 border-t border-border/80 min-w-0">{actionsNode}</div>}
+                {identity(item, timestamp, records.some(activeStatus))}
+                {actionsNode && <div className="pt-[9px] border-t border-border/60 min-w-0">{actionsNode}</div>}
               </div>;
             })}</div>
-              : <div className="mp-card w-full min-w-0 shrink-0 overflow-x-auto"><table className="mp-table table-fixed w-full min-w-[720px]"><colgroup><col className="w-[26%]" /><col className="w-[22%]" /><col className="w-[30%]" /><col className="w-[22%]" /></colgroup><thead><tr><th className="!pl-4">{t('aggregator.itemName')}</th><th>{t('aggregator.publisher')}</th><th>{t('aggregator.details')}</th><th className="r !pr-4">{t('aggregator.actions')}</th></tr></thead><tbody>{listings.map(({ key, item, records, crops }) => <tr key={key} className="transition-colors"><td className="font-medium !pl-4"><div className="flex items-center gap-3 min-w-0"><AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(channel, crops ? { crops } : item)} /><div className="min-w-0 break-words">{crops ? crops.map(price => localName(price.crop)).join(' / ') : itemName(item)}<time className="block text-xs font-normal text-text-muted mt-0.5 tabular-nums">{formatItemTimestamp(item.published_at ?? item.created_at, feed.now)}</time></div></div></td><td>{identity(item)}</td><td className="space-y-1">{details(item, crops, 'list')}</td><td className="!pr-4"><div className="flex justify-end">{listingActions(records)}</div></td></tr>)}</tbody></table></div>}
+              : <div className="mp-card !rounded-[10px] w-full min-w-0 shrink-0 overflow-x-auto"><table className="mp-table table-fixed w-full min-w-[720px]"><colgroup><col className="w-[26%]" /><col className="w-[22%]" /><col className="w-[30%]" /><col className="w-[22%]" /></colgroup><thead><tr><th className="!pl-4">{t('aggregator.itemName')}</th><th>{t('aggregator.publisher')}</th><th>{t('aggregator.details')}</th><th className="r !pr-4">{t('aggregator.actions')}</th></tr></thead><tbody>{listings.map(({ key, item, records, crops }) => <tr key={key} className="transition-colors"><td className="font-medium !pl-4 !py-2.5"><div className="flex items-start gap-3 min-w-0"><AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(channel, crops ? { crops } : item)} /><div className="min-w-0 break-words pt-0.5"><div className="text-[15px] font-bold leading-5 text-text-primary">{crops ? crops.map(price => localName(price.crop)).join(' / ') : itemName(item)}</div><time className="block text-xs font-normal text-text-muted mt-1 tabular-nums">{formatItemTimestamp(item.published_at ?? item.created_at, feed.now)}</time></div></div></td><td className="!py-2.5">{identity(item, undefined, records.some(activeStatus))}</td><td className="space-y-1 !py-2.5">{details(item, crops, 'list')}</td><td className="!pr-4 !py-2.5"><div className="flex justify-end">{listingActions(records)}</div></td></tr>)}</tbody></table></div>}
       </>
       )}
     </div>
@@ -593,8 +667,8 @@ export default function AggregatorPage() {
     )}
     {overlay?.type === 'confirm' && <AggregatorDialog title={t('aggregator.confirmTitle')} busy={busyKeys.length > 0} onClose={() => setOverlay(null)} footer={<><button className={buttonClass} disabled={busyKeys.length > 0} onClick={() => setOverlay(null)}>{t('common.cancel')}</button><button className={primaryClass} disabled={busyKeys.length > 0} onClick={async () => { const id = String(overlay.item.id); if (await run(`confirm:${id}`, overlay.action)) { if (overlay.action.action !== 'mark_consignment_sold_out') setAggregatorOwnerToken(CHANNEL_OWNER_ENDPOINT[channel], id, null); setOverlay(null); } }}>{t('common.confirm')}</button></>}><p className="text-sm text-text-secondary">{t('aggregator.confirmMessage', { name: itemName(overlay.item) })}</p></AggregatorDialog>}
     {overlay?.type === 'help' && <HelpDialog item={overlay.item} onClose={() => setOverlay(null)} onSuccess={id => { setOfferIds(setMyWantedOfferId(id, true)); setOverlay(null); void feed.load(true); }} />}
-    {overlay?.type === 'offers' && <OffersDialog item={overlay.item} ownerToken={owners[String(overlay.item.id)]} onClose={() => setOverlay(null)} onClaimed={() => { setOverlay(null); void feed.load(true); }} />}
-    {overlay?.type === 'matches' && <AggregatorDialog title={t('aggregator.matchesTitle')} onClose={() => setOverlay(null)}><p className="text-sm text-text-secondary">{t('aggregator.matchesHint')}</p>{overlay.items.map(item => <div key={String(item.id)} className="py-3 border-b border-border flex items-center justify-between gap-3"><span className="text-sm">{itemName(item)}</span><button className={buttonClass} onClick={() => void copy(getItemStarCode(item) || getItemAuthorUid(item))}><Copy className="w-3.5 h-3.5" />{getItemStarCode(item) || getItemAuthorUid(item) || t('aggregator.noCode')}</button></div>)}</AggregatorDialog>}
+    {overlay?.type === 'offers' && <OffersDialog item={overlay.item} ownerToken={owners[String(overlay.item.id)]} starVisit={starVisit} starVisitAvailability={starVisitAvailability} onClose={() => setOverlay(null)} onClaimed={() => { setOverlay(null); void feed.load(true); }} />}
+    {overlay?.type === 'matches' && <AggregatorDialog title={t('aggregator.matchesTitle')} onClose={() => setOverlay(null)}><p className="text-sm text-text-secondary">{t('aggregator.matchesHint')}</p>{overlay.items.map(item => <div key={String(item.id)} className="py-3 border-b border-border flex items-center justify-between gap-3"><span className="text-sm min-w-0 truncate">{itemName(item)}</span><div className="flex items-center gap-1.5 shrink-0"><button type="button" className={buttonClass} onClick={() => void copy(getItemStarCode(item) || getItemAuthorUid(item))}><Copy className="w-3.5 h-3.5" />{getItemStarCode(item) || getItemAuthorUid(item) || t('aggregator.noCode')}</button>{renderVisitButton(getItemStarCode(item), getItemAuthorName(item) || itemName(item), activeStatus(item))}</div></div>)}</AggregatorDialog>}
   </section>;
 }
 
@@ -609,12 +683,68 @@ function HelpDialog({ item, onClose, onSuccess }: { item: AggregatorItem; onClos
   };
   return <AggregatorDialog title={t('aggregator.offerHelp')} onClose={onClose} busy={busy} closeOnBackdrop={!note.trim()} footer={<button className={primaryClass} disabled={busy} onClick={() => void offer()}>{busy ? t('common.loading') : t('aggregator.offerHelp')}</button>}><IdentitySwitcher profiles={identityStore.profiles} defaultId={identityStore.defaultId} value={identity} onSelect={setIdentity} disabled={busy} /><IdentityFields value={identity} onChange={setIdentity} /><Field label={t('aggregator.note')}><textarea className={inputClass} value={note} maxLength={500} onChange={e => setNote(e.target.value)} /></Field>{error && <p role="alert" className="text-error text-sm">{error}</p>}</AggregatorDialog>;
 }
-function OffersDialog({ item, ownerToken, onClose, onClaimed }: { item: AggregatorItem; ownerToken?: string; onClose: () => void; onClaimed: () => void }) {
+export function StarVisitButton({
+  rawCode,
+  targetLabel,
+  active = true,
+  starVisit,
+  availability,
+  stopPropagation = false,
+}: {
+  rawCode: unknown;
+  targetLabel?: string;
+  active?: boolean;
+  starVisit: StarVisitState;
+  availability: StarVisitAvailability;
+  stopPropagation?: boolean;
+}) {
+  const { t } = useTranslation();
+  if (!active) return null;
+  const visitCode = normalizeVisitStarCode(rawCode);
+  if (!visitCode) return null;
+  const isVisitingThis = starVisit.phase !== 'idle' && starVisit.targetCode === visitCode;
+  const isStoppingThis = isVisitingThis && starVisit.phase === 'stopping';
+  const disabled = isVisitingThis ? isStoppingThis : !availability.available;
+  const title = isVisitingThis
+    ? (isStoppingThis ? t('aggregator.starVisit.statusStopping') : t('aggregator.starVisit.cancelAction'))
+    : availability.available
+      ? t('aggregator.starVisit.buttonTitle', { code: visitCode })
+      : t(getStarVisitUnavailableHintKey(availability.reason));
+  const label = isVisitingThis
+    ? (starVisit.phase === 'waiting_response' ? t('aggregator.starVisit.waitingShort') : starVisit.phase === 'stopping' ? t('aggregator.starVisit.stoppingShort') : t('aggregator.starVisit.visitingShort'))
+    : t('aggregator.starVisit.action');
+  return (
+    <button
+      type="button"
+      data-aggregator-visit-btn={visitCode}
+      disabled={disabled}
+      onClick={(event) => {
+        if (stopPropagation) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        if (isVisitingThis) stopStarVisit();
+        else void startOneClickStarVisit(visitCode, targetLabel);
+      }}
+      title={title}
+      aria-label={`${label} ${visitCode}`}
+      className="inline-flex items-center gap-1 h-6 px-2 rounded-[5px] border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent text-xs font-semibold hover:brightness-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+    >
+      {isVisitingThis ? <Loader2 className="w-3 h-3 shrink-0 animate-spin" /> : <Navigation className="w-3 h-3 shrink-0" />}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function OffersDialog({ item, ownerToken, starVisit, starVisitAvailability, onClose, onClaimed }: { item: AggregatorItem; ownerToken?: string; starVisit: StarVisitState; starVisitAvailability: StarVisitAvailability; onClose: () => void; onClaimed: () => void }) {
   const { t } = useTranslation(); const [offers, setOffers] = useState<Record<string, unknown>[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState(''), [claimId, setClaimId] = useState<string | null>(null), [busy, setBusy] = useState(false); const lock = useRef(false);
   useEffect(() => { let ignore = false; if (!ownerToken) { setLoading(false); setError(t('aggregator.noOwnerToken')); return; } void aggregatorFetch<WantedOffersData>({ endpoint: 'wanted_offers', id: String(item.id), ownerToken }).then(r => { if (!ignore) setOffers(r.data.offers ?? []); }).catch(() => { if (!ignore) setError(t('aggregator.loadFailed')); }).finally(() => { if (!ignore) setLoading(false); }); return () => { ignore = true; }; }, [item.id, ownerToken, t]);
   const claim = async () => { if (!claimId || !ownerToken || lock.current) return; lock.current = true; setBusy(true); try { await aggregatorMutate({ action: 'claim_wanted_offer', id: String(item.id), data: { ownerToken, offerId: claimId } }); onClaimed(); } catch (cause) { setError(t(getAggregatorErrorKey(cause))); } finally { lock.current = false; setBusy(false); } };
   return <AggregatorDialog title={t('aggregator.viewHelpers')} onClose={onClose} busy={busy} footer={claimId ? <><button className={buttonClass} disabled={busy} onClick={() => setClaimId(null)}>{t('common.cancel')}</button><button className={primaryClass} disabled={busy} onClick={() => void claim()}><Check className="w-4 h-4" />{t('aggregator.confirmHelper')}</button></> : undefined}>
-    {loading ? <p role="status">{t('common.loading')}</p> : !offers.length ? <p className="text-sm text-text-muted">{t('aggregator.noHelpers')}</p> : offers.map(offer => <label key={String(offer.id)} className="flex gap-3 items-start border-b border-border py-3 cursor-pointer"><input type="radio" name="helper" checked={claimId === String(offer.id)} onChange={() => setClaimId(String(offer.id))} className="mt-1 accent-accent" /><div className="min-w-0"><p className="text-sm font-medium">{String(offer.name ?? offer.author_name ?? t('aggregator.anonymous'))}</p><p className="font-mono text-sm text-accent">{String(offer.star_code ?? offer.starCode ?? offer.uid ?? '')}</p><p className="text-xs text-text-secondary break-words">{String(offer.note ?? '')}</p></div></label>)}
+    {loading ? <p role="status">{t('common.loading')}</p> : !offers.length ? <p className="text-sm text-text-muted">{t('aggregator.noHelpers')}</p> : offers.map(offer => {
+      const offerName = String(offer.name ?? offer.author_name ?? t('aggregator.anonymous'));
+      return <label key={String(offer.id)} className="flex gap-3 items-start border-b border-border py-3 cursor-pointer"><input type="radio" name="helper" checked={claimId === String(offer.id)} onChange={() => setClaimId(String(offer.id))} className="mt-1 accent-accent" /><div className="min-w-0 flex-1"><p className="text-sm font-medium">{offerName}</p><div className="flex flex-wrap items-center gap-1.5 mt-0.5"><span className="font-mono text-sm text-accent">{String(offer.star_code ?? offer.starCode ?? offer.uid ?? '')}</span><StarVisitButton rawCode={offer.star_code ?? offer.starCode} targetLabel={offerName} starVisit={starVisit} availability={starVisitAvailability} stopPropagation /></div><p className="text-xs text-text-secondary break-words">{String(offer.note ?? '')}</p></div></label>;
+    })}
     {claimId && <p className="text-sm text-text-secondary">{t('aggregator.confirmHelperHint')}</p>}{error && <p role="alert" className="text-error text-sm">{error}</p>}
   </AggregatorDialog>;
 }

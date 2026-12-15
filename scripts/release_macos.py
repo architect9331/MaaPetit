@@ -241,10 +241,11 @@ def package(runtime, executable, output, *, identity="-", notary_profile=None, s
     (app/"Contents/MacOS").mkdir()
     shutil.copy2(executable, app/"Contents/MacOS/MaaPetit")
     config = release.read_json(ROOT/"client/src-tauri/tauri.conf.json")
+    bundle_version = release.expected_client_version(ROOT).split("-")[0]
     info = {"CFBundleName": "MaaPetit", "CFBundleDisplayName": "MaaPetit",
             "CFBundleIdentifier": config["identifier"], "CFBundleExecutable": "MaaPetit",
-            "CFBundlePackageType": "APPL", "CFBundleShortVersionString": config["version"].split("-")[0],
-            "CFBundleVersion": config["version"].split("-")[0], "CFBundleIconFile": "MaaPetit.icns",
+            "CFBundlePackageType": "APPL", "CFBundleShortVersionString": bundle_version,
+            "CFBundleVersion": bundle_version, "CFBundleIconFile": "MaaPetit.icns",
             "LSMinimumSystemVersion": "14.0", "NSHighResolutionCapable": True,
             "NSPrincipalClass": "NSApplication", "NSSupportsAutomaticGraphicsSwitching": True}
     info.update(plistlib.loads((ROOT/"client/src-tauri/Info.macos.plist").read_bytes()))

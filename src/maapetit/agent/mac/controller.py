@@ -66,7 +66,13 @@ class MacController:
 
     def to_global(self, x, y):
         rect = window.bounds(self.window_id)
-        if not rect or not self.frame_size:
+        if not rect:
+            return None
+        if not self.frame_size:
+            frame = self.cached_image
+            if frame is not None and getattr(frame, "size", 0):
+                self.frame_size = (frame.shape[1], frame.shape[0])
+        if not self.frame_size:
             return None
         width, height = self.frame_size
         # GameViewport maps normalized coordinates to capture pixels exactly

@@ -1,7 +1,7 @@
 """macOS bundle boundaries, dependency pins and release checksum validation."""
 from pathlib import Path
+import re
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
@@ -10,7 +10,7 @@ for extra in (ROOT / "src", ROOT / "scripts"):
     if str(extra) not in sys.path:
         sys.path.insert(0, str(extra))
 
-import publish_release
+import release
 import release_macos
 from maapetit.agent.runtime_paths import data_directory
 
@@ -63,28 +63,10 @@ class TestMacPackaging(unittest.TestCase):
         self.assertNotIn("--timestamp", cmd)
         self.assertNotIn("runtime", cmd)
 
-    def test_native_release_checksums_accept_only_complete_mac_packages(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(publish_release, "ROOT", Path(folder)):
-            artifacts = Path(folder)/"artifacts"
-            artifacts.mkdir()
-            prefix = "MaaPetit-v0.2.2"
-            windows = [prefix+"-win-x86_64.zip", prefix+"-source.zip"]
-            mac = [prefix+"-macos-aarch64.zip", prefix+"-macos-aarch64.dmg"]
-            for name in windows+mac:
-                (artifacts/name).write_bytes(name.encode())
-            def write_sums(path, names):
-                path.write_text("".join(f"{publish_release.digest(artifacts/n)}  {n}\n" for n in names))
-            write_sums(artifacts/(prefix+"-SHA256SUMS.txt"), windows)
-            mac_sums = artifacts/(prefix+"-macos-aarch64-SHA256SUMS.txt")
-            write_sums(mac_sums, mac)
-            self.assertEqual(len(publish_release.verify_packages("0.2.2")), 6)
-            write_sums(mac_sums, mac[:1])
-            with self.assertRaises(ValueError):
-                publish_release.verify_packages("0.2.2")
-            write_sums(mac_sums, mac)
-            (artifacts/mac[1]).write_bytes(b"changed")
-            with self.assertRaises(ValueError):
-                publish_release.verify_packages("0.2.2")
+    def test_bundle_version_resolves_client_semver_not_relative_path(self):
+        bundle_version = release.expected_client_version(ROOT).split("-")[0]
+        self.assertRegex(bundle_version, r"^\d+\.\d+\.\d+$")
+        self.assertNotIn("package.json", bundle_version)
 
 
 if __name__ == "__main__":

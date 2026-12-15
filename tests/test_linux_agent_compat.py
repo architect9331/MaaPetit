@@ -63,7 +63,7 @@ class _FakeController:
         self.calls.append(("click", x, y))
         return _Job(self.succeeded)
 
-    def post_swipe(self, x1, y1, x2, y2, duration):
+    def post_swipe(self, x1, y1, x2, y2, duration, contact=0):
         self.calls.append(("swipe", x1, y1, x2, y2, duration))
         return _Job(self.succeeded)
 

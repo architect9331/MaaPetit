@@ -60,7 +60,7 @@ class MacGameHost(ABC):
             layer = int(item.get("kCGWindowLayer", 0))
             if not (0 <= layer <= window.GAME_WINDOW_MAX_LAYER):
                 continue
-            title = item.get("kCGWindowName", "")
+            title = str(item.get("kCGWindowName") or "")
             if not GAME_TITLE.fullmatch(title):
                 continue
             if self.owns_pid(int(item.get("kCGWindowOwnerPID", 0))):

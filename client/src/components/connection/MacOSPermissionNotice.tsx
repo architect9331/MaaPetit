@@ -18,14 +18,14 @@ function classifyMacOSError(raw: unknown): { kind: MacOSErrorKind; permanent: bo
   if (text.includes('MACOS_UNSUPPORTED_PLATFORM')) {
     return { kind: 'unsupported', permanent: true };
   }
-  if (text.includes('MACOS_SYSTEM_VERSION_DETECTION_FAILED')) {
+  if (text.includes('MACOS_VERSION_DETECTION_FAILED')) {
     return { kind: 'systemVersionDetect', permanent: true };
   }
-  if (text.includes('MACOS_SYSTEM_VERSION_REQUIRED')) {
-    return { kind: 'systemVersion', permanent: true };
-  }
-  if (text.includes('MACOS_MAAFW_VERSION_REQUIRED') || text.includes('MACOS_VERSION_REQUIRED')) {
+  if (text.includes('MACOS_MAAFW_VERSION_REQUIRED')) {
     return { kind: 'maafwVersion', permanent: true };
+  }
+  if (text.includes('MACOS_VERSION_REQUIRED')) {
+    return { kind: 'systemVersion', permanent: true };
   }
   if (text.includes('MACOS_PERMISSIONS_REQUIRED')) {
     return { kind: 'permissions', permanent: false };
@@ -45,30 +45,33 @@ export function MacOSPermissionNotice({ disabled, onReady }: {
   const [requested, setRequested] = useState(false);
   const failureCountRef = useRef(0);
 
-  const refresh = useCallback(async (): Promise<boolean> => {
+  const refresh = useCallback(async (): Promise<'ok' | 'retry' | 'permanent'> => {
     try {
       setPermissions(await maaService.getMacOSPermissions());
       setErrorKind(null);
       setPermanentError(false);
       failureCountRef.current = 0;
-      return true;
+      return 'ok';
     } catch (e) {
       const classified = classifyMacOSError(e);
       setErrorKind(classified.kind);
       setPermanentError(classified.permanent);
       failureCountRef.current = Math.min(failureCountRef.current + 1, POLL_BACKOFF_MS.length - 1);
-      return false;
+      return classified.permanent ? 'permanent' : 'retry';
     }
   }, []);
 
   const granted = !!permissions?.screen_capture && !!permissions?.accessibility;
   useEffect(() => {
-    if (granted) return;
+    if (granted || permanentError) return;
     let cancelled = false;
     let timer: number | undefined;
 
     const scheduleNext = () => {
-      if (cancelled || permanentError) return;
+      if (cancelled) return;
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+      }
       const delay = POLL_BACKOFF_MS[Math.min(failureCountRef.current, POLL_BACKOFF_MS.length - 1)];
       timer = window.setTimeout(() => {
         void runPoll();
@@ -76,8 +79,10 @@ export function MacOSPermissionNotice({ disabled, onReady }: {
     };
 
     const runPoll = async () => {
-      await refresh();
-      scheduleNext();
+      const status = await refresh();
+      if (status !== 'permanent') {
+        scheduleNext();
+      }
     };
 
     const handleFocus = () => {

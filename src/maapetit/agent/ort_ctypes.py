@@ -25,7 +25,7 @@ import threading
 
 import numpy as np
 from maapetit.agent.img_types import F32Array, Frame
-from maapetit.agent.model_metrics import run_with_metrics
+from maapetit.agent.model_metrics import ColdOnce, run_with_metrics
 
 
 _LOG = logging.getLogger(__name__)
@@ -392,7 +392,7 @@ class OrtCtypesSession:
         if not model_bytes:
             raise ValueError("model_bytes must be non-empty")
         self.model_id = model_id
-        self._cold = True
+        self._cold = ColdOnce()
         self._rt = runtime
         self._lock = threading.Lock()
         self._session = ctypes.c_void_p(0)
@@ -526,7 +526,7 @@ class OrtCtypesSession:
                 self._session = ctypes.c_void_p(0)
                 self._closed = False
                 self.backend_device = "cpu"
-                self._cold = True
+                self._cold.reset()
                 opts = ctypes.c_void_p(0)
                 try:
                     runtime.check_status(runtime.CreateSessionOptions(ctypes.byref(opts)))
@@ -585,12 +585,9 @@ class OrtCtypesSession:
 
     def run(self, blob: Frame, *, record: bool = True) -> F32Array:
         """Run inference, optionally recording one bounded timing attempt."""
+        cold = self._cold.consume()
         if not record:
-            result = self._run_impl(blob)
-            self._cold = False
-            return result
-        cold = self._cold
-        self._cold = False
+            return self._run_impl(blob)
         backend = f"ort:{self.backend_device}"
         return run_with_metrics(self.model_id, backend, lambda: self._run_impl(blob), cold=cold)
 

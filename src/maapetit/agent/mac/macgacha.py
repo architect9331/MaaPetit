@@ -209,7 +209,7 @@ class MacGachaHost(MacGameHost):
         if identity is None:
             return True
         pid = int(identity.get("kCGWindowOwnerPID", 0))
-        if not GAME_TITLE.fullmatch(identity.get("kCGWindowName", "")) or not self.owns_pid(pid):
+        if not GAME_TITLE.fullmatch(str(identity.get("kCGWindowName") or "")) or not self.owns_pid(pid):
             raise RuntimeError("连接窗口不属于配置的 MacGacha 游戏环境，未执行关闭。")
         if stopped():
             raise RuntimeError("关闭游戏已停止。")

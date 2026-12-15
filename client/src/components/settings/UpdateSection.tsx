@@ -48,6 +48,7 @@ export function UpdateSection() {
     projectInterface,
     interfaceTranslations,
     language,
+    backendOS,
     mirrorChyanSettings,
     credentialStatus,
     refreshCredentialStatus,
@@ -76,6 +77,7 @@ export function UpdateSection() {
       projectInterface: state.projectInterface,
       interfaceTranslations: state.interfaceTranslations,
       language: state.language,
+      backendOS: state.backendOS,
       mirrorChyanSettings: state.mirrorChyanSettings,
       credentialStatus: state.credentialStatus,
       refreshCredentialStatus: state.refreshCredentialStatus,
@@ -524,7 +526,8 @@ export function UpdateSection() {
     return null;
   }
 
-  const platformCanInstall = platformHasInstallableUpdate();
+  const currentPlatform = detectPlatform(backendOS || undefined);
+  const platformCanInstall = platformHasInstallableUpdate(backendOS || undefined);
 
   const statusMessage = t(updateStatusTranslationKey(installStatus, downloadStatus, updateInfo), {
     version: updateInfo?.versionName ?? '',
@@ -551,7 +554,7 @@ export function UpdateSection() {
         <div className="flex items-start gap-2 rounded-[8px] border border-border bg-bg-secondary px-3 py-2 text-xs leading-5 text-text-secondary">
           <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-text-muted" aria-hidden="true" />
           <span>
-            {detectPlatform() === 'macos'
+            {currentPlatform === 'macos'
               ? t('mirrorChyan.platformNoPackageMacOS')
               : t('mirrorChyan.platformNoPackage')}
           </span>
@@ -762,7 +765,7 @@ export function UpdateSection() {
                   </div>
                 )}
 
-                {!updateInfo.downloadUrl && !updateInfo.errorCode && (
+                {platformCanInstall && !updateInfo.downloadUrl && !updateInfo.errorCode && (
                   <div
                     className={clsx(
                       'flex items-start gap-2 text-xs',
@@ -801,7 +804,7 @@ export function UpdateSection() {
                   />
                 )}
 
-                {updateInfo.downloadUrl && downloadStatus === 'idle' && (
+                {platformCanInstall && updateInfo.downloadUrl && downloadStatus === 'idle' && (
                   <div className="flex items-center gap-2 text-xs text-text-muted">
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                     <span>{t('mirrorChyan.preparingDownload')}</span>

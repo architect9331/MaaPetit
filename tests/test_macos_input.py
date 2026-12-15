@@ -276,6 +276,55 @@ class TestMacFocus(TestCase):
             self.assertEqual(events, [(0, True), (0, False)])
             self.assertNotIn(0, adapter.buttons)
 
+    def test_mouse_down_invokes_verify_position_and_to_global_falls_back_to_cached_image(self):
+        import numpy as np
+        from maapetit.agent.mac import window as mac_window
+
+        verified = []
+        win_info = {"kCGWindowOwnerPID": 42, "kCGWindowName": "星布谷地", "kCGWindowIsOnscreen": True}
+        with mock.patch("maapetit.agent.mac.controller.window.window_info", return_value=win_info), \
+             mock.patch("maapetit.agent.mac.input.window.window_info", return_value=win_info), \
+             mock.patch("maapetit.agent.mac.controller.window.foreground", return_value=True), \
+             mock.patch("maapetit.agent.mac.input.window.foreground", return_value=True), \
+             mock.patch("maapetit.agent.mac.controller.window.bounds", return_value=(100.0, 50.0, 1440.0, 900.0)), \
+             mock.patch("maapetit.agent.mac.controller.pointer.button", return_value=True):
+            cached = np.zeros((720, 1152, 3), dtype=np.uint8)
+            ctrl = MacController(SimpleNamespace(info={"type": "macos", "window_id": 1}, cached_image=cached))
+            self.assertIsNone(ctrl.frame_size)
+            pt = ctrl.to_global(576, 360)
+            self.assertEqual(pt, (100.0 + 720.0, 50.0 + 450.0))
+            self.assertEqual(ctrl.frame_size, (1152, 720))
+
+            adapter = MacForegroundInput(ctrl, stopped=lambda: False)
+            adapter.mouse_down(0, verify_position=lambda: verified.append("checked"))
+            self.assertEqual(verified, ["checked"])
+
+        # Missing kCGWindowIsOnscreen must fail closed in foreground()
+        with mock.patch("maapetit.agent.mac.window.frontmost_pid", return_value=42), \
+             mock.patch("maapetit.agent.mac.window.window_info", return_value={"kCGWindowOwnerPID": 42, "kCGWindowName": None}):
+            self.assertFalse(mac_window.foreground(1))
+
+    def test_click_recognized_uses_raw_capture_coordinates_without_viewport_retransform(self):
+        from maapetit.agent.action.game_key import ClickRecognizedAction
+
+        clicked = []
+        guarded = []
+        fake_ctrl = SimpleNamespace(
+            post_click=lambda x, y: (clicked.append((x, y)), SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=True)))[1]
+        )
+        fake_rt = SimpleNamespace(
+            controller=fake_ctrl,
+            _foreground_guard=lambda: guarded.append(True),
+        )
+        with mock.patch("maapetit.agent.action.game_key.Runtime", return_value=fake_rt):
+            ok = ClickRecognizedAction().run(
+                object(),
+                SimpleNamespace(box=(100, 200, 40, 20), node_name="TestClick"),
+            )
+        self.assertTrue(ok)
+        self.assertEqual(guarded, [True])
+        self.assertEqual(clicked, [(120, 210)])
+
 
 if __name__ == "__main__":
     unittest.main()

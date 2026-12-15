@@ -36,7 +36,8 @@ class ClickRecognizedAction(CustomAction):
     def run(self, context, argv: CustomAction.RunArg) -> bool:
         runtime = Runtime(context)
         x, y, width, height = argv.box
-        return runtime.click(x+width//2, y+height//2, post_delay=0)
+        runtime._foreground_guard()
+        return bool(runtime.controller.post_click(x + width // 2, y + height // 2).wait().succeeded)
 
 
 @agent_action("PressConfiguredKeyAction")

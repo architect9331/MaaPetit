@@ -5,7 +5,7 @@
       "name": "macos_host",
       "label": "$option.MacOSHost.label",
       "option": ["MacOSHost"],
-      "default_expand": true
+      "default_expand": false
     }
   ],
   "option": {

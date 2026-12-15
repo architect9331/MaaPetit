@@ -187,22 +187,18 @@ static int extract_frame_info(CMSampleBufferRef sampleBuffer, CGRect *outContent
     if (hasContentRect && !box->_reconfiguring) {
         size_t desiredW = 0, desiredH = 0;
         compute_capture_size(contentRect.size, box->_target_short_side, &desiredW, &desiredH);
-        if (desiredW != box->_configured_w || desiredH != box->_configured_h) {
+        dispatch_queue_t q = box.queue;
+        if (q && (desiredW != box->_configured_w || desiredH != box->_configured_h)) {
             box->_reconfiguring = YES;
             SCStreamConfiguration *newConfig = make_stream_config(desiredW, desiredH);
-            dispatch_queue_t q = box.queue;
             [stream updateConfiguration:newConfig completionHandler:^(NSError *error) {
-                if (q) {
-                    dispatch_async(q, ^{
-                        if (!error) {
-                            box->_configured_w = desiredW;
-                            box->_configured_h = desiredH;
-                        }
-                        box->_reconfiguring = NO;
-                    });
-                } else {
+                dispatch_async(q, ^{
+                    if (!error) {
+                        box->_configured_w = desiredW;
+                        box->_configured_h = desiredH;
+                    }
                     box->_reconfiguring = NO;
-                }
+                });
             }];
         }
     }
@@ -292,15 +288,14 @@ static void shutdown_stream_box(MaaPetitSCStreamBox *box, BOOL stopCapture) {
     SCStream *stream = box.stream;
     MaaPetitSCDelegate *delegate = box.delegate;
     dispatch_queue_t queue = box.queue;
+    if (delegate) {
+        // Break retain cycle (box <-> delegate) atomically before clearing queue/stream;
+        // any callback already running holds its own local strong reference to `box`.
+        delegate.box = nil;
+    }
     box.stream = nil;
     box.delegate = nil;
     box.queue = nil;
-
-    if (delegate) {
-        // Break retain cycle (box <-> delegate) atomically; any callback already running
-        // holds its own local strong reference to `box` until it returns.
-        delegate.box = nil;
-    }
     if (stream && delegate) {
         [stream removeStreamOutput:delegate type:SCStreamOutputTypeScreen error:nil];
     }

@@ -1,6 +1,7 @@
 """Foreground adapter sharing bounded macro timing with the Windows adapter."""
 from __future__ import annotations
 
+from collections.abc import Callable
 import re
 import time as wall_time
 
@@ -24,7 +25,7 @@ class MacForegroundInput(ForegroundInput):
         self.user32 = None
         self._bg_left_held = False
         info = window.window_info(self._mac.window_id)
-        if not info or not re.fullmatch(r"\s*(Petit\s*Planet|星布谷地)\s*", info.get("kCGWindowName", "")):
+        if not info or not re.fullmatch(r"\s*(Petit\s*Planet|星布谷地)\s*", str(info.get("kCGWindowName") or "")):
             raise NavigationError("当前连接的窗口不是星布谷地，请重新连接。")
         from maapetit.agent.task_control import active_session
         session = active_session()
@@ -92,9 +93,13 @@ class MacForegroundInput(ForegroundInput):
     force_mouse_up = release_mouse
     force_release_mouse = release_mouse
 
-    def mouse_down(self, button=0):
+    def mouse_down(self, button=0, *, verify_position: Callable[[], None] | None = None):
+        if button not in range(5):
+            raise NavigationError("鼠标动作输入失败。")
         self.check()
-        if button not in range(5) or not self._mac.scene_down(button).succeeded:
+        if verify_position is not None:
+            verify_position()
+        if not self._mac.scene_down(button).succeeded:
             raise NavigationError("鼠标动作输入失败。")
 
     def mouse_up(self, button=0):

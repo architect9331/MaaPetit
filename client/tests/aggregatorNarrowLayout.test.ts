@@ -137,15 +137,17 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
 
     const html = renderToStaticMarkup(createElement(AggregatorPage));
 
-    // Container query on #aggregator-panel avoids 768px 2-column squeeze while preserving 2/3-col desktop grids
+    // Container query on #aggregator-panel and Artideck auto-fill grid keep 1-5 responsive columns cleanly sized
     expect(html).toContain('@container');
-    expect(html).toContain('grid-cols-1 @[660px]:grid-cols-2 @[1020px]:grid-cols-3');
+    expect(html).toContain('grid-cols-[repeat(auto-fill,minmax(min(285px,100%),1fr))] gap-4');
+    // Card horizontal padding resolves 5cqi against the card @container rather than self-querying #aggregator-panel
+    expect(html).toContain('<article data-aggregator-card="shop" class="mp-card @container !rounded-[10px] flex flex-col min-w-0 hover:border-border-strong transition-colors"><div class="flex-1 min-w-0 py-3.5 px-[clamp(14px,5cqi,18px)] flex flex-col gap-3">');
 
-    // Card visuals stay compact on narrow screens and keep PR #540 112px desktop size
-    expect(html).toContain('w-16 h-16 sm:w-20 sm:h-20 lg:w-28 lg:h-28');
+    // Card visuals match Artideck 72×72 card thumb spec (inner 64×64)
+    expect(html).toContain('w-[72px] h-[72px] rounded-[10px] p-1');
     // Empty visual placeholder is hidden below sm so narrow cards reclaim horizontal space
     expect(html).toContain('data-item-visual-empty="true"');
-    expect(html).toContain('hidden sm:flex shrink-0 sm:w-20 sm:h-20 lg:w-28 lg:h-28');
+    expect(html).toContain('hidden sm:flex shrink-0 w-[72px] h-[72px] rounded-[10px]');
 
     // Card structure keeps price badge prominent, author+time aligned, and shop like+favorite+close using compact buttons
     expect(html).toContain('data-aggregator-card="shop"');
@@ -167,7 +169,7 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
 
     const html = renderToStaticMarkup(createElement(AggregatorPage));
     expect(html).toContain('data-aggregator-favorite-card="true"');
-    expect(html).toContain('grid-cols-1 @[660px]:grid-cols-2 @[1020px]:grid-cols-3');
+    expect(html).toContain('grid-cols-[repeat(auto-fill,minmax(min(285px,100%),1fr))] gap-4');
     expect(html).not.toContain('grid-cols-1 md:grid-cols-2 xl:grid-cols-3');
     expect(html).toContain('aggregator.searchFavorite');
     expect(html).toContain('aggregator.removeFavorite');
@@ -254,12 +256,12 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     const cardHtml = renderToStaticMarkup(createElement(AggregatorPage));
     expect(cardHtml).toContain('data-aggregator-card="featured_flower"');
     expect(cardHtml).toContain('aggregator.completed');
-    expect(cardHtml).not.toContain('pt-2 border-t border-border min-w-0');
+    expect(cardHtml).not.toContain('pt-[9px] border-t border-border/60 min-w-0');
 
     fixture.view = 'list';
     const listHtml = renderToStaticMarkup(createElement(AggregatorPage));
     expect(listHtml).toContain('data-aggregator-list-row="featured_flower"');
-    expect(listHtml).not.toContain('pt-1.5 border-t border-border/80 min-w-0');
+    expect(listHtml).not.toContain('pt-[9px] border-t border-border/60 min-w-0');
   });
 
   it('uses stacked list rows below lg (mobile & 768-1023px) and keeps desktop table at lg+', () => {
@@ -328,7 +330,14 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     fixture.isBelowLg = true;
     const desktopHtml = renderToStaticMarkup(createElement(AggregatorPage));
     expect(desktopHtml).toContain('flex-wrap lg:flex-nowrap items-start lg:items-center');
-    expect(desktopHtml).toContain('hidden lg:inline');
+    // 顶部三个图标按钮统一走 mp-header-action 契约（32px 方形 + 视觉隐藏标签），
+    // 不再各用 hidden lg:inline（display:none 会连读屏名称一起移除）。
+    // t 在测试里直接返回 key，因此渲染产物中的标签文本就是 i18n key。
+    expect(desktopHtml).toContain('mp-btn mp-btn-sm mp-header-action"');
+    expect(desktopHtml).toContain('mp-header-action-label">aggregator.identityTitle');
+    expect(desktopHtml).toContain('mp-header-action-label">aggregator.myPosts.title');
+    expect(desktopHtml).not.toContain('hidden lg:inline">aggregator.identityTitle');
+    expect(desktopHtml).not.toContain('hidden lg:inline">aggregator.myPosts.title');
   });
 
   it('drops the 375px shell min-width floor when rendering the aggregator page so 320px viewports stay overflow-free', async () => {

@@ -130,7 +130,7 @@ def foreground(window_id: int) -> bool:
     if front_pid is None:
         return False
     info = window_info(window_id)
-    if not info or not info.get("kCGWindowIsOnscreen", True):
+    if not info or not info.get("kCGWindowIsOnscreen", False):
         return False
     owner_pid = int(info.get("kCGWindowOwnerPID", 0))
     owner_layer = int(info.get("kCGWindowLayer", 0))
@@ -152,8 +152,8 @@ def _attribute(element, name):
 def _matches(element, info) -> bool:
     # AX has no public CGWindowID attribute. Match title and bounds, never raise
     # every window owned by the Wine process (launcher dialogs share its PID).
-    title = _attribute(element, "AXTitle")
-    if title != info.get("kCGWindowName"):
+    title = str(_attribute(element, "AXTitle") or "")
+    if title != str(info.get("kCGWindowName") or ""):
         return False
     position = _attribute(element, "AXPosition")
     size = _attribute(element, "AXSize")
