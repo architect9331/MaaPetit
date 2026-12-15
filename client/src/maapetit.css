@@ -1042,10 +1042,10 @@ html.dark .mp-conn-pill-connecting {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--color-border-chrome);
   border-left: 0;
   border-radius: 0 6px 6px 0;
-  background: var(--mp-btn-bg);
+  background: var(--mxu-bg-chrome, var(--color-bg-chrome));
   color: var(--color-text-secondary);
   box-shadow: var(--mp-shadow-ctrl);
   opacity: 0;

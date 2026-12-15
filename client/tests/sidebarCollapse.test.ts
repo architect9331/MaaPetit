@@ -79,6 +79,13 @@ describe('desktop navigation collapse', () => {
     );
   });
 
+  it('matches the sidebar chrome surface for the collapse handle', () => {
+    expect(css).toMatch(
+      /\.mp-sidebar-toggle\s*\{[^}]*border:\s*1px\s+solid\s+var\(--color-border-chrome\);[^}]*background:\s*var\(--mxu-bg-chrome,\s*var\(--color-bg-chrome\)\);/s,
+    );
+    expect(css).not.toMatch(/\.mp-sidebar-toggle\s*\{[^}]*background:\s*var\(--mp-btn-bg\);/s);
+  });
+
   it('keeps StatusBar trigger behavior while showing only the state dot when collapsed', () => {
     expect(statusBar).toMatch(
       /'w-\[var\(--mp-sidebar-collapsed-width\)\] justify-center px-0'\s*:\s*'w-\[var\(--mp-sidebar-width\)\] justify-start px-3'/,
