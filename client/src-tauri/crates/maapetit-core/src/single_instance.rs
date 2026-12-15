@@ -115,25 +115,20 @@ impl WakeDispatcher {
 
     #[cfg(test)]
     fn wait_until_pending(&self) {
-        let mut guard = self
+        let guard = self
             .slot
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if matches!(*guard, WakeSlot::Pending(None)) {
-            // 只在“没等到”时才会触发 5 秒看门狗，用它防止 CI 永久挂死；正常路径纯事件驱动。
-            let (next, waited) = self
-                .pending_ready
-                .wait_timeout(guard, std::time::Duration::from_secs(5))
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard = next;
-            assert!(
-                !waited.timed_out(),
-                "wake request never reached the pending slot within 5s"
-            );
-        }
+        // 只在“没等到”时才会触发 5 秒看门狗，用它防止 CI 永久挂死；正常路径纯事件驱动。
+        let (guard, waited) = self
+            .pending_ready
+            .wait_timeout_while(guard, std::time::Duration::from_secs(5), |slot| {
+                matches!(slot, WakeSlot::Pending(None))
+            })
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         assert!(
-            !matches!(*guard, WakeSlot::Pending(None)),
-            "wake request never reached the pending slot"
+            !waited.timed_out() && !matches!(*guard, WakeSlot::Pending(None)),
+            "wake request never reached the pending slot within 5s"
         );
     }
 
@@ -161,20 +156,41 @@ impl WakeDispatcher {
 pub struct InstanceGuard {
     dispatcher: Arc<WakeDispatcher>,
     inner: Mutex<Option<platform::GuardInner>>,
+    startup_warnings: Mutex<Vec<String>>,
 }
 
 impl InstanceGuard {
-    fn new(dispatcher: Arc<WakeDispatcher>, inner: platform::GuardInner) -> Self {
+    fn new(
+        dispatcher: Arc<WakeDispatcher>,
+        inner: platform::GuardInner,
+        startup_warnings: Vec<String>,
+    ) -> Self {
         Self {
             dispatcher,
             inner: Mutex::new(Some(inner)),
+            startup_warnings: Mutex::new(startup_warnings),
         }
     }
 
-    fn noop() -> Self {
+    fn noop(startup_warnings: Vec<String>) -> Self {
         Self {
             dispatcher: Arc::new(WakeDispatcher::new()),
             inner: Mutex::new(None),
+            startup_warnings: Mutex::new(startup_warnings),
+        }
+    }
+
+    /// 在全局日志器（如 `tauri_plugin_log`）初始化完成后补发启动期暂存的告警。
+    pub fn flush_startup_warnings(&self) {
+        let warnings = {
+            let mut guard = self
+                .startup_warnings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            std::mem::take(&mut *guard)
+        };
+        for msg in warnings {
+            log::warn!("{}", msg);
         }
     }
 
@@ -218,32 +234,66 @@ pub fn wait_for_replaced_process(replace_pid: Option<u32>) {
     platform::wait_for_pid_exit(pid, REPLACE_WAIT_TIMEOUT_MS);
 }
 
+/// 在全局日志器尚未就绪的早退路径上留下可诊断记录（stderr + 独立诊断文件，避免与 `mxu-tauri.log` 竞争）。
+fn record_early_diagnostic(data_dir: &Path, message: &str) {
+    eprintln!("[single_instance] {}", message);
+    let logs_dir = data_dir.join("debug");
+    if std::fs::create_dir_all(&logs_dir).is_ok() {
+        let log_path = logs_dir.join("single-instance.log");
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)
+        {
+            use std::io::Write;
+            let _ = writeln!(file, "[pid={}] {}", std::process::id(), message);
+        }
+    }
+}
+
 /// 提权前快速探测：若同目录已有实例在运行，发送唤醒信号（Windows 同时调用
 /// `AllowSetForegroundWindow` 移交前台焦点权限）并返回 `true`；否则返回 `false`。
 pub fn try_notify_existing(data_dir: &Path, autostart: bool) -> bool {
-    let dir_hash = directory_scope_hash(data_dir);
+    let mut warnings = Vec::new();
+    let identity = platform::ScopeIdentity::resolve(&mut warnings);
+    let dir_hash = directory_scope_hash_with_salt(data_dir, identity.salt());
     let action = WakeAction::from_autostart(autostart);
-    platform::try_notify_existing(&dir_hash, action)
+    match platform::try_notify_existing(&dir_hash, action) {
+        platform::NotifyOutcome::Sent => true,
+        platform::NotifyOutcome::NotRunning => false,
+        platform::NotifyOutcome::Failed(err) => {
+            record_early_diagnostic(data_dir, &err);
+            false
+        }
+    }
 }
 
 /// 正式获取同目录单实例锁并启动唤醒监听线程；若锁已被占用则唤醒已有实例并返回 `HandedOff`。
 ///
-/// 若因平台 I/O 异常无法建立单实例机制，记录告警并降级放行（fail-open），避免阻断正常启动。
+/// 若因平台 I/O 异常无法建立单实例机制，暂存告警并降级放行（fail-open），避免阻断正常启动；
+/// 调用方应在全局日志器就绪后调用 [`InstanceGuard::flush_startup_warnings`] 补发启动期告警。
 pub fn acquire(data_dir: &Path, autostart: bool) -> AcquireOutcome {
-    let dir_hash = directory_scope_hash(data_dir);
+    let mut warnings = Vec::new();
+    let identity = platform::ScopeIdentity::resolve(&mut warnings);
+    let dir_hash = directory_scope_hash_with_salt(data_dir, identity.salt());
     let action = WakeAction::from_autostart(autostart);
     let dispatcher = Arc::new(WakeDispatcher::new());
-    match platform::acquire(&dir_hash, action, Arc::clone(&dispatcher)) {
+    match platform::acquire(&dir_hash, &identity, action, Arc::clone(&dispatcher), &mut warnings) {
         platform::PlatformAcquire::Acquired(inner) => {
-            AcquireOutcome::Acquired(InstanceGuard::new(dispatcher, inner))
+            AcquireOutcome::Acquired(InstanceGuard::new(dispatcher, inner, warnings))
         }
-        platform::PlatformAcquire::HandedOff => AcquireOutcome::HandedOff,
+        platform::PlatformAcquire::HandedOff(diag) => {
+            if let Some(msg) = diag {
+                record_early_diagnostic(data_dir, &msg);
+            }
+            AcquireOutcome::HandedOff
+        }
         platform::PlatformAcquire::Degraded(err) => {
-            log::warn!(
+            warnings.push(format!(
                 "Single instance lock unavailable, continuing without lock: {}",
                 err
-            );
-            AcquireOutcome::Acquired(InstanceGuard::noop())
+            ));
+            AcquireOutcome::Acquired(InstanceGuard::noop(warnings))
         }
     }
 }
@@ -277,7 +327,7 @@ fn normalize_path_string(raw: &str, windows_rules: bool) -> String {
     }
 }
 
-fn directory_scope_hash(data_dir: &Path) -> String {
+fn directory_scope_hash_with_salt(data_dir: &Path, salt: &str) -> String {
     let normalized = normalize_dir_for_hash(data_dir);
     let mut hasher = Sha256::new();
     hasher.update(normalized.as_bytes());
@@ -285,7 +335,7 @@ fn directory_scope_hash(data_dir: &Path) -> String {
     // 其他系统账户被 ERROR_ACCESS_DENIED 挡死而无法启动（Unix 运行目录本身已按 UID 隔离）。
     // 目录与用户标识之间补一个 0 字节分隔；不写字面 NUL，避免 Git/grep 把本源文件当成二进制。
     hasher.update([0u8]);
-    hasher.update(platform::scope_salt().as_bytes());
+    hasher.update(salt.as_bytes());
     let digest = hasher.finalize();
     let mut hex = String::with_capacity(16);
     for byte in &digest[..8] {
@@ -293,6 +343,13 @@ fn directory_scope_hash(data_dir: &Path) -> String {
         let _ = write!(&mut hex, "{byte:02x}");
     }
     hex
+}
+
+#[cfg(test)]
+fn directory_scope_hash(data_dir: &Path) -> String {
+    let mut warnings = Vec::new();
+    let identity = platform::ScopeIdentity::resolve(&mut warnings);
+    directory_scope_hash_with_salt(data_dir, identity.salt())
 }
 
 #[cfg(windows)]
@@ -524,10 +581,37 @@ mod platform {
         }
     }
 
+    pub enum NotifyOutcome {
+        Sent,
+        NotRunning,
+        Failed(String),
+    }
+
     pub enum PlatformAcquire {
         Acquired(GuardInner),
-        HandedOff,
+        HandedOff(Option<String>),
         Degraded(String),
+    }
+
+    pub struct ScopeIdentity {
+        sid: Option<String>,
+    }
+
+    impl ScopeIdentity {
+        pub fn resolve(warnings: &mut Vec<String>) -> Self {
+            let sid = current_user_sid_string();
+            if sid.is_none() {
+                warnings.push(
+                    "Single instance: failed to read the current user SID; falling back to a folder-only scope"
+                        .to_string(),
+                );
+            }
+            Self { sid }
+        }
+
+        pub fn salt(&self) -> &str {
+            self.sid.as_deref().unwrap_or("")
+        }
     }
 
     pub struct GuardInner {
@@ -548,15 +632,6 @@ mod platform {
 
     fn encode_wide(s: impl AsRef<OsStr>) -> Vec<u16> {
         s.as_ref().encode_wide().chain(std::iter::once(0)).collect()
-    }
-
-    pub(super) fn scope_salt() -> String {
-        current_user_sid_string().unwrap_or_else(|| {
-            log::warn!(
-                "Single instance: failed to read the current user SID; falling back to a folder-only scope"
-            );
-            String::new()
-        })
     }
 
     fn pipe_name_wide(dir_hash: &str) -> Vec<u16> {
@@ -624,8 +699,8 @@ mod platform {
     }
 
     /// 构造仅允许当前用户（Medium 及以上 IL）、SYSTEM、Administrators 访问管道的安全描述符。
-    fn build_pipe_security_descriptor() -> Option<LocalAllocPtr> {
-        let user_sid = current_user_sid_string()?;
+    fn build_pipe_security_descriptor(user_sid: Option<&str>) -> Option<LocalAllocPtr> {
+        let user_sid = user_sid?;
         let sddl =
             format!("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;{user_sid})S:(ML;;NW;;;ME)");
         let sddl_wide = encode_wide(sddl);
@@ -715,28 +790,45 @@ mod platform {
         NotifyAttempt::Sent
     }
 
-    pub fn try_notify_existing(dir_hash: &str, action: WakeAction) -> bool {
+    pub fn try_notify_existing(dir_hash: &str, action: WakeAction) -> NotifyOutcome {
         let pipe_wide = pipe_name_wide(dir_hash);
         match try_notify_once(&pipe_wide, action) {
-            NotifyAttempt::Sent => true,
+            NotifyAttempt::Sent => NotifyOutcome::Sent,
             NotifyAttempt::Busy => {
                 if unsafe { WaitNamedPipeW(pipe_wide.as_ptr(), CONNECT_WAIT_MS) } != 0 {
-                    matches!(try_notify_once(&pipe_wide, action), NotifyAttempt::Sent)
+                    match try_notify_once(&pipe_wide, action) {
+                        NotifyAttempt::Sent => NotifyOutcome::Sent,
+                        NotifyAttempt::NotFound => NotifyOutcome::NotRunning,
+                        NotifyAttempt::AccessDenied => NotifyOutcome::Failed(
+                            "Single instance pipe access denied (possible cross-account elevated instance)"
+                                .to_string(),
+                        ),
+                        NotifyAttempt::Busy => NotifyOutcome::Failed(
+                            "Single instance pipe remained busy after wait".to_string(),
+                        ),
+                        NotifyAttempt::OtherError(err) => NotifyOutcome::Failed(format!(
+                            "Single instance notify retry failed with win32 error {err}"
+                        )),
+                    }
                 } else {
-                    false
+                    let err = unsafe { GetLastError() };
+                    if err == ERROR_FILE_NOT_FOUND {
+                        NotifyOutcome::NotRunning
+                    } else {
+                        NotifyOutcome::Failed(format!(
+                            "WaitNamedPipeW failed with win32 error {err}"
+                        ))
+                    }
                 }
             }
-            NotifyAttempt::AccessDenied => {
-                log::warn!(
-                    "Single instance pipe access denied (possible cross-account elevated instance)"
-                );
-                false
-            }
-            NotifyAttempt::NotFound => false,
-            NotifyAttempt::OtherError(err) => {
-                log::debug!("Single instance notify failed with win32 error {}", err);
-                false
-            }
+            NotifyAttempt::AccessDenied => NotifyOutcome::Failed(
+                "Single instance pipe access denied (possible cross-account elevated instance)"
+                    .to_string(),
+            ),
+            NotifyAttempt::NotFound => NotifyOutcome::NotRunning,
+            NotifyAttempt::OtherError(err) => NotifyOutcome::Failed(format!(
+                "Single instance notify failed with win32 error {err}"
+            )),
         }
     }
 
@@ -835,7 +927,13 @@ mod platform {
                             GetOverlappedResult(pipe.raw(), &mut overlapped, &mut transferred, 1)
                         } == 0
                         {
-                            continue;
+                            let err = unsafe { GetLastError() };
+                            if err != ERROR_NO_DATA {
+                                unsafe {
+                                    let _ = DisconnectNamedPipe(pipe.raw());
+                                }
+                                continue;
+                            }
                         }
                     }
                     other => {
@@ -862,73 +960,96 @@ mod platform {
 
     pub fn acquire(
         dir_hash: &str,
+        identity: &ScopeIdentity,
         action: WakeAction,
         dispatcher: Arc<WakeDispatcher>,
+        warnings: &mut Vec<String>,
     ) -> PlatformAcquire {
         let pipe_wide = pipe_name_wide(dir_hash);
-        let sd_guard = build_pipe_security_descriptor();
+        let sd_guard = build_pipe_security_descriptor(identity.sid.as_deref());
         let sa = SecurityAttributes {
             n_length: std::mem::size_of::<SecurityAttributes>() as u32,
             lp_security_descriptor: sd_guard.as_ref().map_or(ptr::null_mut(), |g| g.0),
             b_inherit_handle: 0,
         };
         if sd_guard.is_none() {
-            log::warn!(
+            warnings.push(
                 "Single instance: failed to build cross-IL SDDL, falling back to default DACL"
+                    .to_string(),
             );
         }
 
-        let raw_pipe = unsafe {
-            CreateNamedPipeW(
-                pipe_wide.as_ptr(),
-                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                1,
-                64,
-                64,
-                0,
-                &sa,
-            )
-        };
-        let Some(pipe) = OwnedHandle::from_raw(raw_pipe) else {
+        let mut acquired_pipe = None;
+        for round in 0..3 {
+            let raw_pipe = unsafe {
+                CreateNamedPipeW(
+                    pipe_wide.as_ptr(),
+                    PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                    1,
+                    64,
+                    64,
+                    0,
+                    &sa,
+                )
+            };
+            if let Some(pipe) = OwnedHandle::from_raw(raw_pipe) {
+                acquired_pipe = Some(pipe);
+                break;
+            }
+
             let err = unsafe { GetLastError() };
-            if err == ERROR_ACCESS_DENIED || err == ERROR_PIPE_BUSY {
-                // 另一同目录实例刚刚抢先创建了管道：尝试唤醒后交接退出。
-                let mut notified = false;
-                for _ in 0..5 {
-                    match try_notify_once(&pipe_wide, action) {
-                        NotifyAttempt::Sent => {
-                            notified = true;
-                            break;
-                        }
-                        NotifyAttempt::AccessDenied => {
-                            log::warn!(
-                                "Single instance lock held by inaccessible instance (error 5)"
-                            );
-                            break;
-                        }
-                        NotifyAttempt::Busy | NotifyAttempt::NotFound => {
-                            let _ = unsafe { WaitNamedPipeW(pipe_wide.as_ptr(), 200) };
-                        }
-                        NotifyAttempt::OtherError(err) => {
-                            log::debug!(
-                                "Single instance handoff retry failed with win32 error {}",
-                                err
-                            );
-                            break;
-                        }
+            if err != ERROR_ACCESS_DENIED && err != ERROR_PIPE_BUSY {
+                return PlatformAcquire::Degraded(format!(
+                    "CreateNamedPipeW failed: win32 error {err}"
+                ));
+            }
+
+            // 另一同目录实例可能刚抢先创建了管道，也可能恰在此刻退出释放管道。
+            let mut saw_not_found = false;
+            let mut last_detail: Option<String> = None;
+            for _ in 0..5 {
+                match try_notify_once(&pipe_wide, action) {
+                    NotifyAttempt::Sent => return PlatformAcquire::HandedOff(None),
+                    NotifyAttempt::AccessDenied => {
+                        return PlatformAcquire::HandedOff(Some(
+                            "Single instance lock held by inaccessible instance (error 5)"
+                                .to_string(),
+                        ));
+                    }
+                    NotifyAttempt::Busy => {
+                        let _ = unsafe { WaitNamedPipeW(pipe_wide.as_ptr(), 200) };
+                    }
+                    NotifyAttempt::NotFound => {
+                        // 旧实例刚关闭管道（WaitNamedPipeW 对不存在的管道会立刻返回 FALSE），
+                        // 跳出通知循环并重试 CreateNamedPipeW 接管，避免双双退出。
+                        saw_not_found = true;
+                        break;
+                    }
+                    NotifyAttempt::OtherError(code) => {
+                        last_detail = Some(format!("win32 error {code}"));
+                        break;
                     }
                 }
-                if !notified {
-                    // 管道名已被占用却始终唤醒失败：仍然阻断多开，但必须留下可诊断的错误日志，
-                    // 否则用户看到的是“双击后毫无反应”。
-                    log::error!(
-                        "Single instance: pipe name is taken but the existing instance could not be woken; exiting to avoid a second instance"
-                    );
-                }
-                return PlatformAcquire::HandedOff;
             }
-            return PlatformAcquire::Degraded(format!("CreateNamedPipeW failed: win32 error {err}"));
+
+            if saw_not_found {
+                if round < 2 {
+                    continue;
+                }
+                // 连续多轮 CreateNamedPipeW 失败但管道始终不存在，属于受限环境而非已有实例，按契约 fail-open。
+                return PlatformAcquire::Degraded(format!(
+                    "CreateNamedPipeW failed with win32 error {err} while pipe does not exist"
+                ));
+            }
+
+            let detail = last_detail.unwrap_or_else(|| "pipe remained busy".to_string());
+            return PlatformAcquire::HandedOff(Some(format!(
+                "Single instance: pipe name is taken but the existing instance could not be woken ({detail}); exiting to avoid a second instance"
+            )));
+        }
+        let Some(pipe) = acquired_pipe else {
+            return PlatformAcquire::Degraded("CreateNamedPipeW exhausted retry rounds".to_string());
         };
 
         let Some(io_event) =
@@ -963,7 +1084,7 @@ mod platform {
     use super::{WakeAction, WakeDispatcher};
     use std::fs::{File, OpenOptions};
     use std::io::{ErrorKind, Read, Write};
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
     use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
@@ -973,10 +1094,32 @@ mod platform {
 
     const IO_TIMEOUT: Duration = Duration::from_secs(2);
 
+    pub enum NotifyOutcome {
+        Sent,
+        NotRunning,
+        Failed(String),
+    }
+
     pub enum PlatformAcquire {
         Acquired(GuardInner),
-        HandedOff,
+        HandedOff(Option<String>),
         Degraded(String),
+    }
+
+    pub struct ScopeIdentity {
+        salt: String,
+    }
+
+    impl ScopeIdentity {
+        pub fn resolve(_warnings: &mut Vec<String>) -> Self {
+            Self {
+                salt: format!("uid-{}", current_uid()),
+            }
+        }
+
+        pub fn salt(&self) -> &str {
+            &self.salt
+        }
     }
 
     pub struct GuardInner {
@@ -1008,9 +1151,8 @@ mod platform {
         unsafe { libc::geteuid() }
     }
 
-    pub(super) fn scope_salt() -> String {
-        format!("uid-{}", current_uid())
-    }
+    // macOS sockaddr_un.sun_path 上限为 104 字节（含 NUL），保留安全余量。
+    const MAX_SOCK_PATH_BYTES: usize = 99;
 
     fn is_safe_user_dir(path: &Path, uid: u32, require_private_mode: bool) -> bool {
         let Ok(meta) = std::fs::symlink_metadata(path) else {
@@ -1025,36 +1167,52 @@ mod platform {
         true
     }
 
-    fn runtime_dir() -> Result<PathBuf, String> {
-        let uid = current_uid();
-        if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR") {
-            let xdg_path = PathBuf::from(xdg);
-            if is_safe_user_dir(&xdg_path, uid, false) {
-                return Ok(xdg_path);
-            }
-        }
-
-        let dir = std::env::temp_dir().join(format!("mp-{uid}"));
+    fn ensure_private_user_dir(dir: &Path, uid: u32) -> Result<PathBuf, String> {
         if !dir.exists() {
             let mut builder = std::fs::DirBuilder::new();
             builder.mode(0o700);
-            if let Err(err) = builder.create(&dir) {
+            if let Err(err) = builder.create(dir) {
                 if err.kind() != ErrorKind::AlreadyExists {
                     return Err(format!("create runtime dir {:?} failed: {}", dir, err));
                 }
             }
         }
-        if !is_safe_user_dir(&dir, uid, true) {
+        if !is_safe_user_dir(dir, uid, true) {
             return Err(format!(
                 "runtime dir {:?} failed owner/permission verification",
                 dir
             ));
         }
-        Ok(dir)
+        Ok(dir.to_path_buf())
     }
 
-    fn lock_and_sock_paths(dir_hash: &str) -> Result<(PathBuf, PathBuf), String> {
-        let base = runtime_dir()?;
+    fn sock_path_fits(base: &Path, dir_hash: &str) -> bool {
+        base.join(format!("mp-{dir_hash}.sock"))
+            .as_os_str()
+            .len()
+            <= MAX_SOCK_PATH_BYTES
+    }
+
+    fn runtime_dir(dir_hash: &str) -> Result<PathBuf, String> {
+        let uid = current_uid();
+        if let Some(xdg) = std::env::var_os("XDG_RUNTIME_DIR") {
+            let xdg_path = PathBuf::from(xdg);
+            if is_safe_user_dir(&xdg_path, uid, false) && sock_path_fits(&xdg_path, dir_hash) {
+                return Ok(xdg_path);
+            }
+        }
+
+        let temp_candidate = std::env::temp_dir().join(format!("mp-{uid}"));
+        if sock_path_fits(&temp_candidate, dir_hash) {
+            return ensure_private_user_dir(&temp_candidate, uid);
+        }
+
+        let fallback = PathBuf::from(format!("/tmp/mp-{uid}"));
+        ensure_private_user_dir(&fallback, uid)
+    }
+
+    pub(super) fn lock_and_sock_paths(dir_hash: &str) -> Result<(PathBuf, PathBuf), String> {
+        let base = runtime_dir(dir_hash)?;
         Ok((
             base.join(format!("mp-{dir_hash}.lock")),
             base.join(format!("mp-{dir_hash}.sock")),
@@ -1104,11 +1262,18 @@ mod platform {
         stream.write_all(&[action.to_byte()]).map_err(|e| e.kind())
     }
 
-    pub fn try_notify_existing(dir_hash: &str, action: WakeAction) -> bool {
+    pub fn try_notify_existing(dir_hash: &str, action: WakeAction) -> NotifyOutcome {
         let Ok((_, sock_path)) = lock_and_sock_paths(dir_hash) else {
-            return false;
+            return NotifyOutcome::NotRunning;
         };
-        send_wake_to_socket(&sock_path, action).is_ok()
+        match send_wake_to_socket(&sock_path, action) {
+            Ok(()) => NotifyOutcome::Sent,
+            Err(ErrorKind::NotFound | ErrorKind::ConnectionRefused) => NotifyOutcome::NotRunning,
+            Err(kind) => NotifyOutcome::Failed(format!(
+                "Single instance unix notify failed: {:?}",
+                kind
+            )),
+        }
     }
 
     fn run_listener(
@@ -1130,7 +1295,7 @@ mod platform {
             },
         ];
 
-        loop {
+        'outer: loop {
             pfds[0].revents = 0;
             pfds[1].revents = 0;
             let rc = unsafe { libc::poll(pfds.as_mut_ptr(), 2, -1) };
@@ -1141,7 +1306,17 @@ mod platform {
                 }
                 break;
             }
-            if (pfds[1].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR)) != 0 {
+            if (pfds[1].revents
+                & (libc::POLLIN | libc::POLLHUP | libc::POLLERR | libc::POLLNVAL))
+                != 0
+            {
+                break;
+            }
+            if (pfds[0].revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)) != 0 {
+                log::error!(
+                    "Single instance unix listener poll error (revents={}); stopping listener",
+                    pfds[0].revents
+                );
                 break;
             }
             if (pfds[0].revents & libc::POLLIN) != 0 {
@@ -1155,8 +1330,12 @@ mod platform {
                                 dispatcher.dispatch(WakeAction::from_byte(buf[0]));
                             }
                         }
+                        Err(err) if err.kind() == ErrorKind::Interrupted => continue,
                         Err(err) if err.kind() == ErrorKind::WouldBlock => break,
-                        Err(_) => break,
+                        Err(err) => {
+                            log::error!("Single instance unix listener accept failed: {}", err);
+                            break 'outer;
+                        }
                     }
                 }
             }
@@ -1165,8 +1344,10 @@ mod platform {
 
     pub fn acquire(
         dir_hash: &str,
+        _identity: &ScopeIdentity,
         action: WakeAction,
         dispatcher: Arc<WakeDispatcher>,
+        _warnings: &mut Vec<String>,
     ) -> PlatformAcquire {
         let (lock_path, sock_path) = match lock_and_sock_paths(dir_hash) {
             Ok(paths) => paths,
@@ -1177,6 +1358,7 @@ mod platform {
             .create(true)
             .read(true)
             .write(true)
+            .mode(0o600)
             .open(&lock_path)
         {
             Ok(file) => file,
@@ -1188,26 +1370,51 @@ mod platform {
             }
         };
 
-        // 父目录已是 0o700，这里再把锁文件本身收紧到 0o600（方案 §3.4）。
-        let _ = std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o600));
+        let mut locked = false;
+        for round in 0..3 {
+            let flock_rc =
+                unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if flock_rc == 0 {
+                locked = true;
+                break;
+            }
 
-        let flock_rc = unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if flock_rc != 0 {
             let err = std::io::Error::last_os_error();
-            if err.kind() == ErrorKind::WouldBlock {
-                // 另一进程刚持锁可能尚未完成 bind，短暂退避重试连接。
-                for attempt in 0..5 {
-                    match send_wake_to_socket(&sock_path, action) {
-                        Ok(()) => break,
-                        Err(ErrorKind::NotFound | ErrorKind::ConnectionRefused) if attempt < 4 => {
+            if err.kind() != ErrorKind::WouldBlock {
+                return PlatformAcquire::Degraded(format!("flock failed: {}", err));
+            }
+
+            // 另一进程刚持锁可能尚未完成 bind，或恰在此刻退出释放锁。
+            let mut saw_missing_sock = false;
+            let mut last_err: Option<ErrorKind> = None;
+            for attempt in 0..5 {
+                match send_wake_to_socket(&sock_path, action) {
+                    Ok(()) => return PlatformAcquire::HandedOff(None),
+                    Err(kind @ (ErrorKind::NotFound | ErrorKind::ConnectionRefused)) => {
+                        last_err = Some(kind);
+                        if attempt < 4 {
                             std::thread::sleep(Duration::from_millis(50));
+                        } else {
+                            saw_missing_sock = true;
                         }
-                        Err(_) => break,
+                    }
+                    Err(kind) => {
+                        last_err = Some(kind);
+                        break;
                     }
                 }
-                return PlatformAcquire::HandedOff;
             }
-            return PlatformAcquire::Degraded(format!("flock failed: {}", err));
+
+            if saw_missing_sock && round < 2 {
+                continue;
+            }
+            return PlatformAcquire::HandedOff(Some(format!(
+                "Single instance: lock is held but the existing instance could not be woken ({:?}); exiting to avoid a second instance",
+                last_err
+            )));
+        }
+        if !locked {
+            return PlatformAcquire::Degraded("flock exhausted retry rounds".to_string());
         }
 
         // 已持有排他锁，安全清理可能因上次崩溃遗留的失效 socket 文件。
@@ -1254,10 +1461,28 @@ mod platform {
     use super::{WakeAction, WakeDispatcher};
     use std::sync::Arc;
 
+    pub enum NotifyOutcome {
+        Sent,
+        NotRunning,
+        Failed(String),
+    }
+
     pub enum PlatformAcquire {
         Acquired(GuardInner),
-        HandedOff,
+        HandedOff(Option<String>),
         Degraded(String),
+    }
+
+    pub struct ScopeIdentity;
+
+    impl ScopeIdentity {
+        pub fn resolve(_warnings: &mut Vec<String>) -> Self {
+            Self
+        }
+
+        pub fn salt(&self) -> &str {
+            ""
+        }
     }
 
     pub struct GuardInner;
@@ -1266,18 +1491,16 @@ mod platform {
         pub fn shutdown(self) {}
     }
 
-    pub(super) fn scope_salt() -> String {
-        String::new()
-    }
-
     pub fn wait_for_pid_exit(_pid: u32, _timeout_ms: u32) {}
-    pub fn try_notify_existing(_dir_hash: &str, _action: WakeAction) -> bool {
-        false
+    pub fn try_notify_existing(_dir_hash: &str, _action: WakeAction) -> NotifyOutcome {
+        NotifyOutcome::NotRunning
     }
     pub fn acquire(
         _dir_hash: &str,
+        _identity: &ScopeIdentity,
         _action: WakeAction,
         _dispatcher: Arc<WakeDispatcher>,
+        _warnings: &mut Vec<String>,
     ) -> PlatformAcquire {
         PlatformAcquire::Degraded("unsupported platform".to_string())
     }
@@ -1404,8 +1627,24 @@ mod tests {
         guard_a2.release();
         guard_b.release();
 
+        cleanup_test_lock_file(&dir_a);
+        cleanup_test_lock_file(&dir_b);
         let _ = std::fs::remove_dir_all(&dir_a);
         let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    fn cleanup_test_lock_file(dir: &Path) {
+        #[cfg(unix)]
+        {
+            let hash = directory_scope_hash(dir);
+            if let Ok((lock_path, _)) = platform::lock_and_sock_paths(&hash) {
+                let _ = std::fs::remove_file(lock_path);
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = dir;
+        }
     }
 
     #[test]
@@ -1427,6 +1666,7 @@ mod tests {
         assert_eq!(recv_wake(&rx), WakeAction::ShowMainWindow);
 
         guard.release();
+        cleanup_test_lock_file(&dir);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1463,26 +1703,33 @@ mod tests {
         });
 
         let run_child = |mode: &str| {
-            std::process::Command::new(std::env::current_exe().expect("test binary path"))
+            let out = std::process::Command::new(std::env::current_exe().expect("test binary path"))
                 .args([
                     "--exact",
                     "single_instance::tests::cross_process_wake_and_handoff",
-                    "--nocapture",
                 ])
                 .env(CHILD_MODE_ENV, mode)
                 .env(CHILD_DIR_ENV, &dir)
-                .status()
-                .expect("spawn test child process")
+                .output()
+                .expect("spawn test child process");
+            assert!(
+                out.status.success(),
+                "child mode={mode} failed: status={:?}, stdout={}, stderr={}",
+                out.status,
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr),
+            );
         };
 
-        assert!(run_child("notify").success(), "child failed to notify");
+        run_child("notify");
         assert_eq!(recv_wake(&rx), WakeAction::ShowMainWindow);
 
-        assert!(run_child("acquire").success(), "child acquire must hand off");
+        run_child("acquire");
         assert_eq!(recv_wake(&rx), WakeAction::ShowMainWindow);
 
         guard.release();
         assert!(!try_notify_existing(&dir, false));
+        cleanup_test_lock_file(&dir);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1495,7 +1742,7 @@ mod tests {
 
         #[cfg(unix)]
         {
-            let mut child = std::process::Command::new("/bin/true").spawn().unwrap();
+            let mut child = std::process::Command::new("true").spawn().unwrap();
             let dead_pid = child.id();
             let _ = child.wait().unwrap();
             wait_for_replaced_process(Some(dead_pid));

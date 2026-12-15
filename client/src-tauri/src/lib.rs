@@ -196,6 +196,7 @@ pub fn run() {
         )
         .setup(move |app| {
             if let Some(guard) = instance_guard {
+                guard.flush_startup_warnings();
                 app.manage(guard);
             }
 

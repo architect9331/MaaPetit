@@ -80,8 +80,10 @@ fn main() {
             use winsafe::co::{SEE_MASK, SW};
             use winsafe::{ShellExecuteEx, SHELLEXECUTEINFO};
 
+            let params = if cli.autostart { Some("--autostart") } else { None };
             let result = ShellExecuteEx(&SHELLEXECUTEINFO {
                 file: &exe_path.to_string_lossy(),
+                parameters: params,
                 verb: Option::from("runas"),
                 show: SW::SHOWNORMAL,
                 mask: SEE_MASK::NOASYNC | SEE_MASK::FLAG_NO_UI,

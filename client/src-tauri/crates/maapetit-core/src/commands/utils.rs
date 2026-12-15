@@ -413,8 +413,28 @@ pub fn write_atomic(path: &std::path::Path, bytes: impl AsRef<[u8]>) -> Result<(
         file.write_all(bytes.as_ref())?;
         file.sync_all()?;
         drop(file);
-        std::fs::rename(&tmp_path, path)?;
-        Ok(())
+        #[cfg(windows)]
+        {
+            for attempt in 0..5u32 {
+                match std::fs::rename(&tmp_path, path) {
+                    Ok(()) => return Ok(()),
+                    Err(err)
+                        if matches!(err.raw_os_error(), Some(5 | 32 | 33)) && attempt < 4 =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(
+                            10 * (1u64 << attempt),
+                        ));
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            unreachable!()
+        }
+        #[cfg(not(windows))]
+        {
+            std::fs::rename(&tmp_path, path)?;
+            Ok(())
+        }
     })();
     if write_res.is_err() {
         let _ = std::fs::remove_file(&tmp_path);

@@ -18,6 +18,10 @@ pub use maapetit_core::commands::system::{init_cli, maybe_run_maintenance_cli};
 ///
 /// 各子步骤均幂等，可安全在 `restart_app`、`restart_as_admin` 与 `RunEvent::Exit` 中重复调用。
 pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
+    // 优先释放单实例锁，避免 Agent / Web 服务关闭较慢时导致重启交接新进程等待超时。
+    if let Some(guard) = app_handle.try_state::<maapetit_core::single_instance::InstanceGuard>() {
+        guard.release();
+    }
     core_system::cleanup_core_before_exit(
         app_handle
             .try_state::<Arc<MaaState>>()
@@ -26,9 +30,6 @@ pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
     );
     super::fishing_overlay::destroy_overlay(app_handle);
     super::debug_overlay::destroy_overlay(app_handle);
-    if let Some(guard) = app_handle.try_state::<maapetit_core::single_instance::InstanceGuard>() {
-        guard.release();
-    }
 }
 
 /// 优雅重启应用：先清理 Agent 子进程并等待 Web 服务器关闭监听套接字，再拉起新进程。
