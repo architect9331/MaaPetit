@@ -124,7 +124,7 @@ impl ServerHandle {
         async move { restart.notified().await }
     }
     /// List connected clients without their authentication credentials.
-    pub fn sessions(&self) -> Vec<super::SessionInfo> {
+    pub fn sessions(&self) -> super::SessionSnapshot {
         self.sessions.list(None)
     }
     /// Disconnect a device by its public identifier.

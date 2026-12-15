@@ -68,6 +68,14 @@ struct Active {
     renewal: watch::Sender<Option<(String, Instant)>>,
 }
 
+/// Desktop snapshot. The pairing secret is only returned once by pair_web.
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSnapshot {
+    pub devices: Vec<SessionInfo>,
+    pub pairing_seconds_left: Option<u64>,
+}
+
 /// Non-secret device metadata for authenticated administration.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,7 +115,7 @@ impl Sessions {
         state.active.clear();
     }
     /// Expired sessions are pruned without disclosing bearer keys.
-    pub(super) fn list(&self, caller: Option<&str>) -> Vec<SessionInfo> {
+    pub(super) fn list(&self, caller: Option<&str>) -> SessionSnapshot {
         let mut state = self
             .registry
             .lock()
@@ -125,7 +133,12 @@ impl Sessions {
             })
             .collect();
         visible.sort_by_key(|v| v.seconds_left);
-        visible
+        SessionSnapshot {
+            devices: visible,
+            pairing_seconds_left: state.pair.as_ref().and_then(|(_, until)| {
+                until.checked_duration_since(now).map(|time| time.as_secs())
+            }),
+        }
     }
     /// Dropping the sender also closes existing WebSocket leases.
     pub(super) fn revoke(&self, id: &str) {
@@ -236,7 +249,7 @@ pub(super) async fn login(
 }
 /// List active browsers, including the caller.
 pub(super) async fn list(State(state): State<WebState>, headers: HeaderMap) -> impl IntoResponse {
-    Json(state.sessions.list(credential(&headers)))
+    Json(state.sessions.list(credential(&headers)).devices)
 }
 
 #[derive(serde::Deserialize)]
@@ -411,7 +424,9 @@ mod tests {
             );
         }
         let code = sessions.issue();
+        assert!(sessions.list(None).pairing_seconds_left.is_some());
         let key = sessions.redeem(&code, "browser").unwrap();
+        assert!(sessions.list(None).pairing_seconds_left.is_none());
         assert!(sessions.redeem(&code, "browser").is_none());
         let lease = sessions.lease(&key).unwrap();
         for path in [
@@ -451,7 +466,7 @@ mod tests {
         let sessions = Sessions::default();
         let first = sessions.redeem(&sessions.issue(), "one").unwrap();
         let second = sessions.redeem(&sessions.issue(), "two").unwrap();
-        let visible = sessions.list(Some(&first));
+        let visible = sessions.list(Some(&first)).devices;
         assert!(!serde_json::to_string(&visible).unwrap().contains(&first));
         let lease = sessions.lease(&first).unwrap();
         sessions.revoke(&visible.iter().find(|v| v.current).unwrap().id);
@@ -461,6 +476,6 @@ mod tests {
         assert!(sessions.lease(&first).is_none());
         assert!(sessions.lease(&second).is_some());
         sessions.revoke("all");
-        assert!(sessions.list(None).is_empty());
+        assert!(sessions.list(None).devices.is_empty());
     }
 }

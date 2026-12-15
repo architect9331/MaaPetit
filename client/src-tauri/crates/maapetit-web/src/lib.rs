@@ -45,7 +45,7 @@ mod session;
 mod socket;
 mod updates;
 pub use server::{ServerHandle, WebServer, WebSettings};
-pub use session::SessionInfo;
+pub use session::SessionSnapshot;
 /// Web 服务器默认监听端口
 pub const DEFAULT_PORT: u16 = 12701;
 /// 端口搜索范围上限

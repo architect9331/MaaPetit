@@ -309,7 +309,7 @@ pub fn pair_web(web: State<'_, Web>) -> Result<String, String> {
 
 /// Active paired browsers for the local settings page.
 #[tauri::command]
-pub fn web_sessions(web: State<'_, Web>) -> Result<Vec<maapetit_web::SessionInfo>, String> {
+pub fn web_sessions(web: State<'_, Web>) -> Result<maapetit_web::SessionSnapshot, String> {
     Ok(web
         .lock()
         .map_err(|e| e.to_string())?
