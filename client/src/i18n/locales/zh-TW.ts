@@ -1501,7 +1501,16 @@ export default {
     lockedHint: '已鎖定穿透（按 Alt 解鎖）',
   },
 
-  transfer: { conflict: '其他用戶端已修改設定，本次變更未儲存。正在重新同步。', title: '設定轉移',backup: '備份',restore: '還原',import: '匯入',export: '匯出',confirm: '取代實例、任務和共用設定？操作前將自動備份。憑證、通知管道和本機路徑不會轉移。',done: '完成'},
+  transfer: {
+    conflict: '其他用戶端已修改設定，本次變更未儲存。正在重新同步。',
+    title: '設定轉移',
+    backup: '備份',
+    restore: '還原',
+    import: '匯入',
+    export: '匯出',
+    confirm: '取代實例、任務和共用設定？操作前將自動備份。憑證、通知管道和本機路徑不會轉移。',
+    done: '完成',
+  },
   webserver: {
     devices: '已配對裝置',
     revokeAll: '全部解除',

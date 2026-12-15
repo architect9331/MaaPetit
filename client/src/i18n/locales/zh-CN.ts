@@ -1500,7 +1500,16 @@ export default {
     lockedHint: '已锁定穿透（按 Alt 解锁）',
   },
 
-  transfer: { conflict: '其他客户端已修改配置，本次更改未保存。正在重新同步。', title: '配置迁移',backup: '备份',restore: '恢复',import: '导入',export: '导出',confirm: '替换实例、任务和共享设置？操作前将自动备份。凭据、通知渠道和本地路径不会迁移。',done: '完成'},
+  transfer: {
+    conflict: '其他客户端已修改配置，本次更改未保存。正在重新同步。',
+    title: '配置迁移',
+    backup: '备份',
+    restore: '恢复',
+    import: '导入',
+    export: '导出',
+    confirm: '替换实例、任务和共享设置？操作前将自动备份。凭据、通知渠道和本地路径不会迁移。',
+    done: '完成',
+  },
   webserver: {
     devices: '已配对设备',
     revokeAll: '全部解除',

@@ -1527,7 +1527,16 @@ export default {
     lockedHint: 'Click-through locked (hold Alt)',
   },
 
-  transfer: { conflict: 'Another client changed the configuration. Your edit was not saved. Refreshing settings.', title: 'Transfer configuration',backup: 'Back up',restore: 'Restore',import: 'Import',export: 'Export',confirm: 'Replace instances, tasks and shared settings? A backup will be created first. Credentials, notification channels and local paths are excluded.',done: 'Done'},
+  transfer: {
+    conflict: 'Another client changed the configuration. Your edit was not saved. Refreshing settings.',
+    title: 'Transfer configuration',
+    backup: 'Back up',
+    restore: 'Restore',
+    import: 'Import',
+    export: 'Export',
+    confirm: 'Replace instances, tasks and shared settings? A backup will be created first. Credentials, notification channels and local paths are excluded.',
+    done: 'Done',
+  },
   webserver: {
     devices: 'Paired devices',
     revokeAll: 'Unpair all',
