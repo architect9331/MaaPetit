@@ -1497,7 +1497,7 @@ export default {
   transfer: { conflict: 'Another client changed the configuration. Your edit was not saved. Refreshing settings.', title: 'Transfer configuration',backup: 'Back up',restore: 'Restore',import: 'Import',export: 'Export',confirm: 'Replace instances, tasks and shared settings? A backup will be created first. Credentials, notification channels and local paths are excluded.',done: 'Done'},
   webserver: {
     devices: 'Paired devices',
-    revokeAll: 'Sign out all',
+    revokeAll: 'Unpair all',
     deviceError: 'Could not manage devices',
     running: 'Running',
     notListening: 'Not listening',
@@ -1512,7 +1512,7 @@ export default {
     portHint: 'Custom Web server listening port (default 12701, restart required)',
     allowLanAccess: 'Allow LAN Access',
     pair: 'Generate pairing code',
-    logout: 'Sign out of Web UI',
+    logout: 'Sign out',
     pairPrompt: 'Enter the pairing code from desktop settings or the terminal',
     connect: 'Connect',
     invalidCode: 'Invalid or expired code',
@@ -1532,8 +1532,13 @@ export default {
     code: 'One-time code',
     expires: 'Expires {{time}}',
     empty: 'No paired devices',
-    revoke: 'Disconnect',
+    revoke: 'Unpair',
     copyError: 'Copy failed',
+    pairedAt: 'Paired {{time}}',
+    forgetHint: 'Reconnecting will require a new pairing code.',
+    trustHint: 'Pair only on a trusted device. This browser stays signed in across host restarts.',
+    saveError: 'Could not save pairing. Check that the host can write to its data directory.',
+    retry: 'Retry',
   },
 
   // Config self-heal notices

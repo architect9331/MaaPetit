@@ -67,45 +67,71 @@ function BrowserSession() {
   const { t } = useTranslation();
   const [status, setStatus] = useState<'checking' | 'login' | 'ready' | 'error'>('checking');
   const [error, setError] = useState('');
+  const [connecting, setConnecting] = useState(false);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     let disposed = false;
+    let checking = false;
     const check = async () => {
+      if (checking) return;
+      checking = true;
       try {
-        const response = await fetch('/api/heartbeat', { cache: 'no-store' });
+        const response = await fetch('/api/heartbeat', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
         if (disposed) return;
         if (response.status === 401) setStatus('login');
         else if (response.ok && response.headers.get('content-type')?.includes('json')) setStatus('ready');
-        else if (import.meta.env.DEV) setStatus('ready');
         else setStatus(previous => previous === 'ready' ? previous : 'error');
       } catch { if (!disposed) setStatus(previous => previous === 'ready' ? previous : 'error'); }
+      finally { checking = false; }
     };
     void check();
     const timer = window.setInterval(check, 30000);
-    return () => { disposed = true; window.clearInterval(timer); };
-  }, []);
+    window.addEventListener('online', check);
+    return () => { disposed = true; window.clearInterval(timer); window.removeEventListener('online', check); };
+  }, [retry]);
   if (status === 'ready') return <App />;
-  if (status === 'checking') return null;
+  if (status === 'checking') return <main className="grid min-h-screen place-items-center bg-bg-primary text-text-secondary">{t('common.loading')}</main>;
   return (
-    <main className="grid min-h-screen place-items-center bg-bg-primary text-text-primary">
-      <form className="mp-card w-full max-w-sm space-y-4 p-6" onSubmit={async event => {
-        event.preventDefault();
-        const code = new FormData(event.currentTarget).get('code');
-        try {
-          const response = await fetch('/api/session/pair', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(String(code).trim()),
-          });
-          if (response.ok) window.location.reload();
-          else setError(t('webserver.invalidCode'));
-        } catch { setStatus('error'); }
-      }}>
+    <main className="grid min-h-screen place-items-center bg-bg-primary p-4 text-text-primary">
+      <div className="mp-card w-full max-w-sm space-y-4 p-6">
         <h1 className="text-xl font-bold">MaaPetit Web</h1>
-        {status === 'error' ? <p>{t('webserver.unavailable')}</p> : <>
-          <label htmlFor="code">{t('webserver.pairPrompt')}</label>
-          <input className="w-full rounded border p-2" id="code" name="code" required type="password" autoComplete="one-time-code" />
-          <button className="rounded bg-blue-600 px-4 py-2 text-white">{t('webserver.connect')}</button>
-          <p role="alert">{error}</p>
-        </>}
-      </form>
+        {status === 'error' ? <>
+          <p role="alert">{t('webserver.unavailable')}</p>
+          <button type="button" className="mp-btn mp-btn-primary" onClick={() => { setStatus('checking'); setRetry(n => n + 1); }}>
+            {t('webserver.retry')}
+          </button>
+        </> : (
+          <form className="space-y-3" onSubmit={async event => {
+            event.preventDefault();
+            if (connecting) return;
+            setConnecting(true);
+            setError('');
+            const code = new FormData(event.currentTarget).get('code');
+            try {
+              const response = await fetch('/api/session/pair', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(String(code).trim()), signal: AbortSignal.timeout(15000),
+              });
+              if (response.status === 204) window.location.reload();
+              else if (response.status === 401) setError(t('webserver.invalidCode'));
+              else if (response.status === 500) setError(t('webserver.saveError'));
+              else setError(t('webserver.unavailable'));
+            } catch {
+              setError(t('webserver.unavailable'));
+            } finally {
+              setConnecting(false);
+            }
+          }}>
+            <label className="block text-sm font-medium" htmlFor="code">{t('webserver.pairPrompt')}</label>
+            <input className="mp-input w-full" id="code" name="code" required type="password" autoComplete="one-time-code" />
+            <p className="text-xs text-text-secondary">{t('webserver.trustHint')}</p>
+            {error && <p role="alert" className="text-sm text-error">{error}</p>}
+            <button disabled={connecting} className="mp-btn mp-btn-primary w-full">
+              {t(connecting ? 'common.loading' : 'webserver.connect')}
+            </button>
+          </form>
+        )}
+      </div>
     </main>
   );
 }

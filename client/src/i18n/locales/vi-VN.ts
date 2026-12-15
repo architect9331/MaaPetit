@@ -1444,10 +1444,10 @@ export default {
 
   webserver: {
     devices: 'Thiết bị đã ghép nối',
-    revokeAll: 'Đăng xuất tất cả',
+    revokeAll: 'Hủy tất cả',
     deviceError: 'Không thể quản lý thiết bị',
     pair: 'Tạo mã ghép nối',
-    logout: 'Đăng xuất khỏi phiên web',
+    logout: 'Đăng xuất',
     pairPrompt: 'Nhập mã ghép nối từ phần cài đặt trên máy tính hoặc cửa sổ dòng lệnh',
     connect: 'Kết nối',
     invalidCode: 'Mã ghép nối không hợp lệ hoặc đã hết hạn',
@@ -1479,8 +1479,13 @@ export default {
     code: 'Mã dùng một lần',
     expires: 'Hết hạn lúc {{time}}',
     empty: 'Chưa có thiết bị ghép nối',
-    revoke: 'Ngắt kết nối',
+    revoke: 'Hủy ghép nối',
     copyError: 'Sao chép thất bại',
+    pairedAt: 'Đã ghép nối lúc {{time}}',
+    forgetHint: 'Bạn sẽ cần mã ghép nối mới để kết nối lại.',
+    trustHint: 'Chỉ ghép nối trên thiết bị tin cậy. Trình duyệt vẫn đăng nhập khi máy chủ khởi động lại.',
+    saveError: 'Không thể lưu ghép nối. Kiểm tra quyền ghi thư mục dữ liệu của máy chủ.',
+    retry: 'Thử lại',
   },
 
   // Config self-heal notices

@@ -1494,7 +1494,7 @@ export default {
   transfer: { conflict: '別の端末で設定が変更されました。未保存の変更を破棄して再同期します。', title: '設定の移行',backup: 'バックアップ',restore: '復元',import: 'インポート',export: 'エクスポート',confirm: 'インスタンス、タスクと共有設定を置換しますか？先にバックアップを作成します。認証情報、通知先とローカルパスは対象外です。',done: '完了'},
   webserver: {
     devices: 'ペアリング済みの端末',
-    revokeAll: 'すべてログアウト',
+    revokeAll: 'すべて解除',
     deviceError: '端末を管理できません',
     running: '実行中',
     notListening: '待受停止中',
@@ -1509,7 +1509,7 @@ export default {
     portHint: 'Web サーバーのリッスンポートをカスタマイズ（デフォルト 12701、再起動後に反映）',
     allowLanAccess: 'LAN アクセスを許可',
     pair: 'ペアリングコードを発行',
-    logout: 'Web UI からログアウト',
+    logout: 'ログアウト',
     pairPrompt: 'デスクトップ設定または端末のペアリングコードを入力',
     connect: '接続',
     invalidCode: 'コードが無効か期限切れです',
@@ -1529,8 +1529,13 @@ export default {
     code: 'ワンタイムコード',
     expires: '{{time}} まで有効',
     empty: 'ペアリング済みの端末はありません',
-    revoke: '切断',
+    revoke: '解除',
     copyError: 'コピー失敗',
+    pairedAt: '{{time}} にペアリング',
+    forgetHint: '再接続には新しいペアリングコードが必要です。',
+    trustHint: '信頼できる端末でのみペアリングしてください。ホストの再起動後もログイン状態が維持されます。',
+    saveError: '保存できません。ホストのデータディレクトリの書き込み権限を確認してください。',
+    retry: '再試行',
   },
 
   // 設定の自動修復通知

@@ -1470,7 +1470,7 @@ export default {
   transfer: { conflict: '其他客户端已修改配置，本次更改未保存。正在重新同步。', title: '配置迁移',backup: '备份',restore: '恢复',import: '导入',export: '导出',confirm: '替换实例、任务和共享设置？操作前将自动备份。凭据、通知渠道和本地路径不会迁移。',done: '完成'},
   webserver: {
     devices: '已配对设备',
-    revokeAll: '全部退出',
+    revokeAll: '全部解除',
     deviceError: '无法管理设备',
     running: '运行中',
     notListening: '未监听',
@@ -1486,7 +1486,7 @@ export default {
     portHint: '自定义 Web 服务器监听端口（默认 12701，重启生效）',
     allowLanAccess: '允许局域网访问',
     pair: '生成配对码',
-    logout: '退出 Web 会话',
+    logout: '退出此设备',
     pairPrompt: '请输入桌面设置或终端中的配对码',
     connect: '连接',
     invalidCode: '配对码无效或已过期',
@@ -1505,8 +1505,13 @@ export default {
     code: '一次性配对码',
     expires: '{{time}} 到期',
     empty: '暂无已配对设备',
-    revoke: '断开',
+    revoke: '解除配对',
     copyError: '复制失败',
+    pairedAt: '{{time}} 配对',
+    forgetHint: '解除后需要新的配对码才能再次连接。',
+    trustHint: '仅在可信设备上配对。此浏览器将在服务重启后保持登录。',
+    saveError: '无法保存配对，请检查宿主的数据目录是否可写。',
+    retry: '重试',
   },
 
   // 配置自愈提示

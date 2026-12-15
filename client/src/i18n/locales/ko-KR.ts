@@ -1488,7 +1488,7 @@ export default {
   transfer: { conflict: '다른 기기에서 설정을 변경했습니다. 변경 사항을 저장하지 않고 다시 동기화합니다。', title: '설정 이전',backup: '백업',restore: '복원',import: '가져오기',export: '내보내기',confirm: '인스턴스, 작업 및 공유 설정을 바꿀까요? 먼저 백업합니다. 자격 증명, 알림 채널 및 로컬 경로는 제외됩니다.',done: '완료'},
   webserver: {
     devices: '페어링된 기기',
-    revokeAll: '모두 로그아웃',
+    revokeAll: '모두 해제',
     deviceError: '기기를 관리할 수 없습니다',
     running: '실행 중',
     notListening: '수신 대기 안 함',
@@ -1503,7 +1503,7 @@ export default {
     portHint: 'Web 서버 수신 포트를 사용자 지정합니다 (기본값 12701, 재시작 필요)',
     allowLanAccess: 'LAN 접근 허용',
     pair: '페어링 코드 생성',
-    logout: '웹 UI에서 로그아웃',
+    logout: '로그아웃',
     pairPrompt: '데스크톱 설정 또는 터미널의 페어링 코드를 입력하세요',
     connect: '연결',
     invalidCode: '코드가 잘못되었거나 만료되었습니다',
@@ -1525,6 +1525,11 @@ export default {
     empty: '페어링된 기기가 없습니다',
     revoke: '연결 해제',
     copyError: '복사 실패',
+    pairedAt: '{{time}}에 페어링됨',
+    forgetHint: '다시 연결하려면 새 페어링 코드가 필요합니다.',
+    trustHint: '신뢰하는 기기에서만 페어링하세요. 호스트가 재시작되어도 로그인 상태가 유지됩니다.',
+    saveError: '저장할 수 없습니다. 호스트 데이터 폴더의 쓰기 권한을 확인하세요.',
+    retry: '다시 시도',
   },
 
   // 설정 자동 복구 알림

@@ -1471,7 +1471,7 @@ export default {
   transfer: { conflict: '其他用戶端已修改設定，本次變更未儲存。正在重新同步。', title: '設定轉移',backup: '備份',restore: '還原',import: '匯入',export: '匯出',confirm: '取代實例、任務和共用設定？操作前將自動備份。憑證、通知管道和本機路徑不會轉移。',done: '完成'},
   webserver: {
     devices: '已配對裝置',
-    revokeAll: '全部登出',
+    revokeAll: '全部解除',
     deviceError: '無法管理裝置',
     running: '執行中',
     notListening: '未監聽',
@@ -1487,7 +1487,7 @@ export default {
     portHint: '自訂 Web 伺服器監聽連接埠（預設 12701，重啟生效）',
     allowLanAccess: '允許區域網路存取',
     pair: '產生配對碼',
-    logout: '登出 Web 工作階段',
+    logout: '登出此裝置',
     pairPrompt: '請輸入桌面設定或終端機中的配對碼',
     connect: '連線',
     invalidCode: '配對碼無效或已過期',
@@ -1506,8 +1506,13 @@ export default {
     code: '一次性配對碼',
     expires: '{{time}} 到期',
     empty: '尚無已配對裝置',
-    revoke: '中斷連線',
+    revoke: '解除配對',
     copyError: '複製失敗',
+    pairedAt: '{{time}} 配對',
+    forgetHint: '解除後需要新的配對碼才能再次連線。',
+    trustHint: '請只在信任的裝置上配對。服務重新啟動後，此瀏覽器將保持登入。',
+    saveError: '無法儲存配對，請檢查主機的資料目錄是否可寫入。',
+    retry: '重試',
   },
 
   // 設定自我修復提示

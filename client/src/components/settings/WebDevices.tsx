@@ -4,13 +4,14 @@ import { invoke } from '@tauri-apps/api/core';
 import { Check, Clock3, Copy, KeyRound, LoaderCircle, LogOut, Monitor, MonitorSmartphone, RefreshCw, Smartphone } from 'lucide-react';
 import { command } from '@/services/hostClient';
 import { apiDelete, apiGet } from '@/utils/backendApi';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Tooltip } from '@/components/ui/Tooltip';
 
 interface Device {
   id: string;
   device: string;
   current: boolean;
-  secondsLeft: number;
+  pairedAt: number;
 }
 
 interface SessionSnapshot {
@@ -60,12 +61,13 @@ function deviceName(agent: string) {
 
 export function WebDevices({ desktop, children }: Mode) {
   const { t, i18n } = useTranslation();
-  const [devices, setDevices] = useState<(Device & { expires: Date })[]>();
+  const [devices, setDevices] = useState<Device[]>();
   const [pairing, setPairing] = useState<Pairing>({ state: 'idle' });
   const [expires, setExpires] = useState<Date>();
   const [failed, setFailed] = useState(false);
   const [actionError, setActionError] = useState(false);
   const [revoking, setRevoking] = useState<string>();
+  const [pending, setPending] = useState<{ id: string; title: string }>();
   const issued = pairing.state === 'issued';
 
   useEffect(() => {
@@ -82,11 +84,10 @@ export function WebDevices({ desktop, children }: Mode) {
           ? await invoke<SessionSnapshot>('web_sessions')
           : { devices: await apiGet<Device[]>('/sessions'), pairingSecondsLeft: null };
         if (!active) return;
-        const now = Date.now();
-        setDevices(snapshot.devices.map(row => ({ ...row, expires: new Date(now + row.secondsLeft * 1000) })));
+        setDevices(snapshot.devices);
         if (issued) {
           if (snapshot.pairingSecondsLeft == null) setPairing({ state: 'idle' });
-          else setExpires(new Date(now + snapshot.pairingSecondsLeft * 1000));
+          else setExpires(new Date(Date.now() + snapshot.pairingSecondsLeft * 1000));
         }
         setFailed(false);
       } catch {
@@ -139,7 +140,7 @@ export function WebDevices({ desktop, children }: Mode) {
   }
 
   const time = new Intl.DateTimeFormat(i18n.language, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const date = new Intl.DateTimeFormat(i18n.language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const date = new Intl.DateTimeFormat(i18n.language, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const PairIcon = issued ? RefreshCw : KeyRound;
   return (
     <div className="space-y-3">
@@ -175,14 +176,14 @@ export function WebDevices({ desktop, children }: Mode) {
               {!!devices?.length && <span className="mp-pill mp-pill-neutral">{devices.length}</span>}
             </h3>
             {devices && devices.length > 1 && (
-              <button type="button" className="mp-btn mp-btn-ghost mp-btn-sm" disabled={!!revoking} onClick={() => revoke('all')}>
+              <button type="button" className="mp-btn mp-btn-ghost mp-btn-sm" disabled={!!revoking} onClick={() => setPending({ id: 'all', title: t('webserver.revokeAll') })}>
                 <LogOut size={14} />{t('webserver.revokeAll')}
               </button>
             )}
           </div>
           {(failed || actionError) && <p className="mt-2 text-sm text-error" role="alert">{t('webserver.deviceError')}</p>}
           {!desktop && failed && !devices?.some(row => row.current) && (
-            <button type="button" className="mp-btn mp-btn-sm mt-2" disabled={!!revoking} onClick={() => revoke('current')}>
+            <button type="button" className="mp-btn mp-btn-sm mt-2" disabled={!!revoking} onClick={() => setPending({ id: 'current', title: t('webserver.logout') })}>
               {t('webserver.logout')}
             </button>
           )}
@@ -193,6 +194,8 @@ export function WebDevices({ desktop, children }: Mode) {
             </div>
           )}
           {devices?.map(row => {
+            const pairedAt = new Date(row.pairedAt * 1000);
+            const action = t(row.current ? 'webserver.logout' : 'webserver.revoke');
             const Icon = /Android|iPhone|iPad|Mobile/.test(row.device) ? Smartphone : Monitor;
             return (
               <div key={row.id} className="flex items-center gap-3 py-2">
@@ -201,18 +204,31 @@ export function WebDevices({ desktop, children }: Mode) {
                   <Tooltip content={row.device}>
                     <span tabIndex={0} className="block truncate text-sm font-medium">{deviceName(row.device)}</span>
                   </Tooltip>
-                  <time className="text-xs text-text-secondary" dateTime={row.expires.toISOString()}>
-                    {t('webserver.expires', { time: date.format(row.expires) })}
+                  <time className="text-xs text-text-secondary" dateTime={pairedAt.toISOString()}>
+                    {t('webserver.pairedAt', { time: date.format(pairedAt) })}
                   </time>
                 </div>
-                <button type="button" className="mp-btn mp-btn-sm" disabled={!!revoking} onClick={() => revoke(row.current ? 'current' : row.id)}>
-                  {t(row.current ? 'webserver.logout' : 'webserver.revoke')}
+                <button type="button" className="mp-btn mp-btn-sm" disabled={!!revoking} onClick={() => setPending({ id: row.current ? 'current' : row.id, title: action })}>
+                  {action}
                 </button>
               </div>
             );
           })}
         </div>
       </div>
+      {pending && (
+        <ConfirmDialog
+          open
+          title={pending.title}
+          message={t('webserver.forgetHint')}
+          confirmText={pending.title}
+          cancelText={t('common.cancel')}
+          destructive
+          confirmOnEnter={false}
+          onCancel={() => setPending(undefined)}
+          onConfirm={() => { setPending(undefined); void revoke(pending.id); }}
+        />
+      )}
     </div>
   );
 }
