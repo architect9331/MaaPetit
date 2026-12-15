@@ -60,6 +60,22 @@ const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
   { page: 'statistics', labelKey: 'redesign.nav.statistics', fallback: '统计', iconSrc: GAME_ICONS.cards },
 ];
 
+/** 导航分组标题：展开时显示文字，收起为图标栏时退化为一条居中细横线，保持分组间距节奏一致。 */
+function NavGroupHeading({ label, collapsed }: { label: string; collapsed: boolean }) {
+  if (collapsed) {
+    return (
+      <div className="h-5 flex items-center justify-center" aria-hidden="true">
+        <span className="mp-nav-group-rule" />
+      </div>
+    );
+  }
+  return (
+    <div className="px-2 h-5 flex items-center text-[12px] font-semibold text-text-muted tracking-[0.01em]">
+      {label}
+    </div>
+  );
+}
+
 export function DesktopSidebar() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -207,11 +223,7 @@ export function DesktopSidebar() {
 
       {/* Group 1: 规划 */}
       <div className="space-y-1">
-        {!collapsed && (
-          <div className="px-2 h-5 flex items-center text-[12px] font-semibold text-text-muted tracking-[0.01em]">
-            {t('redesign.nav.planning', '规划')}
-          </div>
-        )}
+        <NavGroupHeading label={t('redesign.nav.planning', '规划')} collapsed={collapsed} />
         <div className="space-y-1">
           {PLANNING_ITEMS.map((item) => renderNavItem(item, mobileRow, collapsed))}
         </div>
@@ -219,11 +231,7 @@ export function DesktopSidebar() {
 
       {/* Group 2: 图鉴 */}
       <div className="space-y-1">
-        {!collapsed && (
-          <div className="px-2 h-5 flex items-center text-[12px] font-semibold text-text-muted tracking-[0.01em]">
-            {t('handbook.menu', '图鉴')}
-          </div>
-        )}
+        <NavGroupHeading label={t('handbook.menu', '图鉴')} collapsed={collapsed} />
         <div className="space-y-1">
           {HANDBOOK_ITEMS.map((item) => renderNavItem(item, mobileRow, collapsed))}
         </div>
@@ -231,11 +239,10 @@ export function DesktopSidebar() {
 
       {/* Group 3: 社区与工具 */}
       <div className="space-y-1">
-        {!collapsed && (
-          <div className="px-2 h-5 flex items-center text-[12px] font-semibold text-text-muted tracking-[0.01em]">
-            {t('redesign.nav.communityAndTools', '社区与工具')}
-          </div>
-        )}
+        <NavGroupHeading
+          label={t('redesign.nav.communityAndTools', '社区与工具')}
+          collapsed={collapsed}
+        />
         <div className="space-y-1">
           {visibleTools.map((item) => renderNavItem(item, mobileRow, collapsed))}
         </div>

@@ -1012,6 +1012,16 @@ html.dark .mp-conn-pill-connecting {
   background: var(--color-accent);
 }
 
+/* 导航栏收起为图标栏时的分组标记：文字标题退化为居中细横线，
+   与侧栏内其它发丝线（分隔线、滚动条）同色系，双主题自适应。 */
+.mp-nav-group-rule {
+  display: block;
+  width: 20px;
+  height: 1px;
+  border-radius: 1px;
+  background: var(--color-border-strong);
+}
+
 /* Desktop navigation seam collapse handle (hover/focus reveal, no scrollbar overlap) */
 .mp-sidebar-toggle-zone {
   position: absolute;

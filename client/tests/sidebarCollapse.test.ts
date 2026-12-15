@@ -58,13 +58,25 @@ describe('desktop navigation collapse', () => {
     expect(sidebar).toContain(
       "<span className={collapsed ? 'sr-only' : 'flex-1 min-w-0 truncate'}>{label}</span>",
     );
-    expect(sidebar).toContain('{!collapsed && (');
+    expect(sidebar).toContain(
+      "<NavGroupHeading label={t('redesign.nav.planning', '规划')} collapsed={collapsed} />",
+    );
     expect(sidebar).toContain("collapsed ? 'relative justify-center px-0' : 'gap-2 px-2'");
     expect(sidebar).toContain(
       'className="absolute right-1 top-1 w-1.5 h-1.5 rounded-full bg-accent task-running-indicator"',
     );
     expect(sidebar).toContain('{navContent(false, sidebarCollapsed)}');
     expect(sidebar).toContain('{navContent(true)}');
+  });
+
+  it('turns collapsed group headings into a centered hairline instead of removing them', () => {
+    expect(sidebar).toContain('function NavGroupHeading({ label, collapsed }');
+    expect(sidebar).toContain('<div className="h-5 flex items-center justify-center" aria-hidden="true">');
+    expect(sidebar).toContain('<span className="mp-nav-group-rule" />');
+    expect(sidebar).not.toContain('{!collapsed && (');
+    expect(css).toMatch(
+      /\.mp-nav-group-rule\s*\{[^}]*width:\s*20px;[^}]*height:\s*1px;[^}]*background:\s*var\(--color-border-strong\);/s,
+    );
   });
 
   it('keeps StatusBar trigger behavior while showing only the state dot when collapsed', () => {
