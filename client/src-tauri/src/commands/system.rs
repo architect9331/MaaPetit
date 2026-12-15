@@ -30,8 +30,8 @@ pub fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
     release_single_instance_lock(app_handle);
 }
 
-/// 仅应用内重启使用：新进程靠 --replace-pid / MAAPETIT_REPLACE_PID 等旧进程退出，
-/// 先放锁可以避免「Agent / Web 服务收尾超过 8 秒」把交接窗口撑爆。
+/// 幂等释放单实例锁：普通退出与 `restart_app` 在 `cleanup_before_exit` 末尾调用；
+/// `restart_as_admin` 因已先拉起新进程并由 `--replace-pid` 交接，可在清理前提前放锁避免超时。
 fn release_single_instance_lock(app_handle: &tauri::AppHandle) {
     if let Some(guard) = app_handle.try_state::<maapetit_core::single_instance::InstanceGuard>() {
         guard.release();
@@ -49,7 +49,6 @@ pub fn restart_app(
         core_update::verify_update_restart(&state)?;
     }
     info!("restart_app: shutting down services before relaunch");
-    release_single_instance_lock(&app_handle);
     cleanup_before_exit(&app_handle);
     // Windows 下传递当前 PID 给新进程做重启交接兜底（Unix 在多线程环境下不调用 set_var，且锁已同步释放）。
     #[cfg(windows)]

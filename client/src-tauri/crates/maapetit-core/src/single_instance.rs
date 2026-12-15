@@ -385,6 +385,7 @@ mod platform {
 
     const ERROR_FILE_NOT_FOUND: u32 = 2;
     const ERROR_ACCESS_DENIED: u32 = 5;
+    const ERROR_BROKEN_PIPE: u32 = 109;
     const ERROR_PIPE_BUSY: u32 = 231;
     const ERROR_NO_DATA: u32 = 232;
     const ERROR_PIPE_CONNECTED: u32 = 535;
@@ -791,7 +792,18 @@ mod platform {
             )
         };
         if write_ok == 0 || written != 1 {
-            return NotifyAttempt::OtherError(unsafe { GetLastError() });
+            let err = unsafe { GetLastError() };
+            drop(handle);
+            return match err {
+                ERROR_BROKEN_PIPE | ERROR_NO_DATA | ERROR_PIPE_NOT_CONNECTED => {
+                    if notify_target_gone(pipe_wide) {
+                        NotifyAttempt::NotFound
+                    } else {
+                        NotifyAttempt::Busy
+                    }
+                }
+                other => NotifyAttempt::OtherError(other),
+            };
         }
 
         // 不调用 FlushFileBuffers：字节模式管道写入的内核缓冲区在客户端关闭句柄后依然可读，
@@ -800,8 +812,8 @@ mod platform {
         NotifyAttempt::Sent
     }
 
-    /// 唤醒字节写成功后再确认对端仍然存在：旧实例可能正处在退出流程里
-    /// （监听线程已停、管道句柄尚未关闭），此时若直接退出，新旧实例会一起消失。
+    /// 唤醒字节写成功后再确认管道对象仍存在：若旧实例刚关闭服务端管道句柄进入退出尾声，
+    /// 及时退回外层重抢锁，避免新旧实例一起消失。
     /// NMPWAIT_NOWAIT 不阻塞、也不占用连接实例，只做存在性探测。
     fn notify_target_gone(pipe_wide: &[u16]) -> bool {
         if unsafe { WaitNamedPipeW(pipe_wide.as_ptr(), NMPWAIT_NOWAIT) } != 0 {
@@ -1462,7 +1474,8 @@ mod platform {
                 match send_wake_to_socket(&sock_path, action) {
                     Ok(()) => {
                         if sock_target_gone(&sock_path) {
-                            // 唤醒已送达但目标随后消失（正在退出）：退到外层重抢锁。
+                            // 唤醒已送达但目标随后消失（正在退出）：记录原因并退到外层重抢锁。
+                            last_err = Some(ErrorKind::ConnectionAborted);
                             saw_missing_sock = true;
                             break;
                         }
@@ -1484,6 +1497,8 @@ mod platform {
             }
 
             if saw_missing_sock && round < 2 {
+                // 留一点时间让旧进程完成 GuardInner 析构释放 flock，避免无退避紧循环。
+                std::thread::sleep(Duration::from_millis(20 * (round as u64 + 1)));
                 continue;
             }
             return PlatformAcquire::HandedOff(Some(format!(
