@@ -119,8 +119,8 @@ fn named<'a>(candidates: &'a [Value], name: &Value) -> Result<&'a Value, String>
 
 /// All effects of one preparation use the same immutable selection and action arguments.
 pub(super) struct Saved<'a> {
-    store: &'a AppConfigState,
-    snapshot: &'a Snapshot,
+    pub(super) store: &'a AppConfigState,
+    pub(super) snapshot: &'a Snapshot,
     id: &'a str,
     pub(super) instance: &'a Value,
     pub(super) options: Options<'a>,
@@ -291,6 +291,7 @@ impl super::RunPlan {
     /// Keep client telemetry summaries but resolve saved parameters from the
     /// committed revision, including any display profile detected after connection.
     pub fn interactive(
+        maa: &MaaState,
         store: &AppConfigState,
         mut request: maa::TaskStart,
         revision: Option<u64>,
@@ -301,6 +302,7 @@ impl super::RunPlan {
                 return Err("提交前配置已变化".into());
             }
             let saved = Saved::resolve(store, &snapshot, &request.instance_id)?;
+            request.pi_envs = Some(super::pi::environment(&saved, maa)?);
             // Saved runs use the same project defaults as schedules. Explicit requests
             // still go through the allowlist in RunPlan::parse.
             if request.agent_configs.is_none() {

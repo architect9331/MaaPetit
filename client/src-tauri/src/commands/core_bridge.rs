@@ -577,6 +577,7 @@ pub async fn maa_start_tasks(
     saved_revision: Option<u64>,
 ) -> Result<Vec<i64>, String> {
     let plan = maapetit_app::RunPlan::interactive(
+        &state,
         &project,
         maapetit_maa::TaskStart {
             instance_id,

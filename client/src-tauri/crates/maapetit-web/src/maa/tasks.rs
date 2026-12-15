@@ -89,6 +89,7 @@ pub(super) async fn start_tasks(
     Json(body): Json<StartTasksRequest>,
 ) -> impl IntoResponse {
     let plan = maapetit_app::RunPlan::interactive(
+        &state.maa_state,
         &state.app_config,
         TaskStart {
             instance_id,

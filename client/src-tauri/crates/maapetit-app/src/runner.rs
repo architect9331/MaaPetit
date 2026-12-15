@@ -95,8 +95,6 @@ impl Runner {
         let snapshot = self.config.snapshot();
         let saved = Saved::resolve(&self.config, &snapshot, id)?;
         let project = saved.options.project;
-        let controller = saved.options.controller;
-        let resource = saved.options.resource;
         let config = &snapshot.value;
         let reminders = super::preflight::reminders(
             project.options,
@@ -108,26 +106,6 @@ impl Runner {
         }
         let queue = saved.options.compile(saved.instance, None)?;
         let agents = super::project_agents(project.agents)?;
-        let env = [
-            ("PI_INTERFACE_VERSION", "v2.10.1".to_owned()),
-            ("PI_CLIENT_NAME", "MaaPetit".to_owned()),
-            ("PI_CLIENT_VERSION", env!("CARGO_PKG_VERSION").to_owned()),
-            ("PI_CLIENT_MAAFW_VERSION", maa::get_version(&self.maa)?),
-            ("PI_VERSION", project.version.unwrap_or_default().to_owned()),
-            ("PI_CONTROLLER", controller.to_string()),
-            ("PI_RESOURCE", resource.to_string()),
-            (
-                "PI_CLIENT_LANGUAGE",
-                match config["settings"]["language"].as_str() {
-                    Some("en-US") => "en_us",
-                    Some("ja-JP") => "ja_jp",
-                    Some("ko-KR") => "ko_kr",
-                    Some("zh-TW") => "zh_tw",
-                    _ => "zh_cn",
-                }
-                .to_owned(),
-            ),
-        ];
         let plan = RunPlan::parse(
             &self.config,
             TaskStart {
@@ -136,7 +114,7 @@ impl Runner {
                 agent_configs: Some(agents),
                 cwd: String::new(),
                 tcp_compat_mode: config["settings"]["tcpCompatMode"] == true,
-                pi_envs: Some(env.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()),
+                pi_envs: Some(super::pi::environment(&saved, &self.maa)?),
                 reset_state: true,
                 controller_info: None,
             },
