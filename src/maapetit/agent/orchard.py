@@ -53,6 +53,8 @@ def map_point(view: GameViewport, x: int, y: int) -> tuple[int, int]:
 
 def reference_view(frame: Frame, view: GameViewport) -> Frame:
     """裁出以中心为锚点的 16:9 参考带。此后的名牌、树冠、遮罩和配准都在该带内计算。"""
+    if frame.shape != (REFERENCE_SIZE[1], REFERENCE_SIZE[0], 3):
+        raise OrchardError("请先将地图画面归一化为 1280×720 三通道截图")
     x, y = map_point(view, 0, 0)
     right, bottom = map_point(view, *REFERENCE_SIZE)
     if not x and not y and (right, bottom) == REFERENCE_SIZE:
@@ -60,9 +62,13 @@ def reference_view(frame: Frame, view: GameViewport) -> Frame:
     return cv2.resize(frame[y:bottom, x:right], REFERENCE_SIZE)
 
 
+def _letter_mask(frame: Frame) -> Frame:
+    return cv2.inRange(frame, np.full(3, 167, np.uint8), np.full(3, 255, np.uint8))
+
+
 def bottom_nameplate_hint(frame: Frame, expected: Point) -> bool:
     """头像栏附近的白色字带只用于决定是否试拖，不能用作角色坐标。"""
-    mask = (frame[552:620].min(axis=2) > 166).astype(np.uint8)
+    mask = _letter_mask(frame[552:620])
     grouped = cv2.dilate(mask, np.ones((4, 8), np.uint8))
     boxes = cv2.connectedComponentsWithStats(grouped, connectivity=8)[2][1:]
     return any(45 <= w <= 120 and 9 <= h <= 30 and abs(x + w / 2 - expected.x) < 85
@@ -71,7 +77,7 @@ def bottom_nameplate_hint(frame: Frame, expected: Point) -> bool:
 
 def nameplates(frame: Frame) -> list[tuple[int, int, int, int]]:
     """定位要求唯一的常规名牌，脱敏则遮挡全部疑似文字，包括窄名牌。"""
-    mask = (frame.min(axis=2) > 166).astype(np.uint8)
+    mask = _letter_mask(frame)
     mask[:72] = mask[560:] = 0
     mask[:, :85] = mask[:, 1180:] = 0
     mask[480:, :450] = 0
@@ -80,13 +86,43 @@ def nameplates(frame: Frame) -> list[tuple[int, int, int, int]]:
     return [(int(x), int(y), int(w), int(h)) for x, y, w, h, _ in boxes if 12 <= w <= 230 and 6 <= h <= 36]
 
 
+def arrow_anchor(frame: Frame) -> Point | None:
+    """复用 M 地图定位器。白色箭头只指示拖图方向，不能用离屏名牌推算落点。"""
+    from .navigation.map_player_locator import MapPlayerLocateState, locate_map_player
+
+    found = locate_map_player(frame, enable_global_fallback=False)
+    visible = [d for d in found.all_detections if d.state == MapPlayerLocateState.IN_VIEW]
+    if len(visible) != 1:
+        return None
+    hit = visible[0]
+    if hit.orange_arrow is None or hit.nameplate_bbox is None or hit.confidence < .55:
+        return None
+    x, y, w, h = hit.nameplate_bbox
+    anchor = Point(x + w / 2, y + h / 2 + 37)
+    return anchor if anchor.distance(Point(*hit.player_pos)) <= 15 else None
+
+
 def player(frame: Frame, *, near: Point | None = None) -> Point:
-    choices = []
+    choices: list[Point] = []
+    uncertain: list[tuple[Point, bool]] = []
     for x, y, w, h in nameplates(frame):
-        if 45 <= w <= 120 and 9 <= h <= 30:
+        if 21 <= w <= 190 and 9 <= h <= 30:
             p = Point(float(x + w / 2), float(y + h / 2 + 37))
             if near is None or near.distance(p) < 85:
-                choices.append(p)
+                # 离屏时被固定在边缘的名牌也可能宽度正常。
+                inner = 175 < p.x < 1080 and 150 < p.y < 530
+                if inner and 45 <= w <= 120:
+                    choices.append(p)
+                else:
+                    uncertain.append((p, x <= 85 or x + w >= 1180))
+    if uncertain:
+        anchor = arrow_anchor(frame)
+        if anchor is not None and (near is None or near.distance(anchor) < 85):
+            for p, clipped in uncertain:
+                if clipped and abs(p.y - anchor.y) < 5 and abs(p.x - anchor.x) < 20:
+                    choices.append(anchor)
+                elif p.distance(anchor) < 5:
+                    choices.append(p)
     if len(choices) != 1:
         raise OrchardError("地图上的角色标记不唯一，请移开遮挡或调整地图范围")
     return choices[0]
@@ -122,13 +158,26 @@ def locate(base: Frame, current: Frame, goal: Point | None,
     return result
 
 
+def mask_map_ui(frame: Frame) -> None:
+    """裁掉固定界面。拼图和地标提取均使用同一参考带。"""
+    frame[:78] = frame[560:] = 0
+    frame[:, :84] = frame[:, 1172:] = 0
+    frame[475:, :470] = 0
+
+
+def registration_mask(gray: Frame) -> Frame:
+    # 不让特征中心贴着固定遮罩、名牌补洞或拼接边缘。
+    mask = (gray > 0).astype(np.uint8) * 255
+    mask_map_ui(mask)
+    return cv2.erode(mask, np.ones((33, 33), np.uint8))
+
+
 def register(base: Frame, current: Frame) -> Frame:
-    mask = np.zeros(base.shape[:2], np.uint8)
-    mask[80:558, 100:1180] = 255
-    mask[485:, :450] = 0
     sift = cv2.SIFT.create(nfeatures=3500)
-    src, u = sift.detectAndCompute(cv2.cvtColor(current, cv2.COLOR_BGR2GRAY), mask)
-    dst, v = sift.detectAndCompute(cv2.cvtColor(base, cv2.COLOR_BGR2GRAY), mask)
+    live = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY)
+    ref = cv2.cvtColor(base, cv2.COLOR_BGR2GRAY)
+    src, u = sift.detectAndCompute(live, registration_mask(live))
+    dst, v = sift.detectAndCompute(ref, registration_mask(ref))
     if u is None or v is None or min(len(u), len(v)) < 24:
         raise OrchardError("地图参照物不足")
     pairs = [a for a, b in cv2.BFMatcher().knnMatch(u, v, k=2) if a.distance < .75 * b.distance]

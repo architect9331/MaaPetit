@@ -256,3 +256,97 @@ def test_axis_calibration_does_not_apply_vertical_speed_to_a_side_step():
     assert history.correct(start, Point(330, 300)) == Point(330, 300)
     history.record(tree, start, Point(300, 322), walk, 1)
     assert history.correct(start, end) == end
+
+
+def test_reference_view_rejects_raw_frames_before_cropping():
+    from maapetit.agent.game_view import GameViewport
+    from maapetit.agent.orchard import reference_view
+    for w, h in ((2560, 1440), (1920, 1200)):
+        with pytest.raises(OrchardError, match="1280"):
+            reference_view(np.zeros((h, w, 3), np.uint8), GameViewport((w, h), 0, h))
+
+
+def test_registration_descriptor_support_excludes_crops_and_hidden_labels():
+    from maapetit.agent.orchard import registration_mask
+    from maapetit.agent.orchard_map import sanitized
+
+    f = scene()
+    valid = sanitized(f)
+    for frame in (f, valid):
+        mask = registration_mask(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
+        assert mask[380, 638] and mask[402, 1000]
+        assert not mask[:90].any() and not mask[548:].any()
+        assert not mask[:, 1160:].any() and not mask[463:, :482].any()
+        assert not mask[:, :96].any()
+    assert not mask[116:132, 554:722].any()
+
+
+@pytest.mark.parametrize("edge", [(-120, 310), (1380, 180), (380, -110), (450, 714)])
+def test_edge_registration_finds_the_selected_patch_not_just_the_first_tree(edge):
+    from maapetit.agent.orchard_map import ATLAS_SIZE
+
+    base = np.zeros_like(scene())
+    canvas = np.zeros((*ATLAS_SIZE, 3), np.uint8)
+    x, y = edge
+    view = np.random.default_rng(38).integers(15, 128, base.shape, dtype=np.uint8)
+    canvas[OY+y-360:OY+y+360, OX+x-640:OX+x+640] = view
+    view[316:328, 613:667] = 240
+    sel = Selection("demo", [Point(1490, 800), Point(x, y)], [])
+    assert sel.position(base, view, canvas).distance(Point(x, y)) < 3
+
+
+def test_picker_progress_is_optional_and_bad_local_data_is_left_alone(tmp_path):
+    from maapetit.agent.orchard_map import update_progress
+    file = publish(tmp_path, Atlas(scene()), Point(645, 270))
+    original = file.read_bytes()
+    def state():
+        return json.loads(file.read_text("utf8").split("const data=", 1)[1].split(";\n", 1)[0])
+
+    token = state()["version"]
+    for literal in ("自动砍树", "Auto Tree Chopping", "no_receipt", "verified", "wood credited"):
+        assert literal not in original.decode("utf8")
+    update_progress(tmp_path, "other", "2026-01-01", [])
+    assert file.read_bytes() == original
+    marks = [[625, 155, "done", 2]]
+    update_progress(tmp_path, token, "2026-01-01", marks, legend={"done": ("已访问", "</script>")})
+    assert state()["progress"]["trees"] == marks and state()["points"]
+    assert state()["progress"]["legend"]["done"] == ["已访问", "</script>"]
+    assert "</script>\"]" not in file.read_text("utf8")
+    for raw in (b"const data={", b"<html>", b"const data=\xff"):
+        file.write_bytes(raw)
+        update_progress(tmp_path, token, "2026-01-01", marks)
+        assert file.read_bytes() == raw
+
+
+@pytest.mark.parametrize("x,y", [(835, 99), (863, 107), (1110, 310)])
+def test_white_arrow_is_a_pan_hint_not_a_character_position(x, y):
+    from tests.test_map_player_locator import _blank_map, _draw_off_screen_marker
+
+    f = _blank_map(1280, 720)
+    _draw_off_screen_marker(f, x, y, arrow_offset=(54, 0) if x > 1000 else (0, -30),
+                            arrow_angle_deg=0. if x > 1000 else -90., scale=.77)
+    with pytest.raises(OrchardError):
+        player(f)
+
+
+@pytest.mark.parametrize("x,y", [(1170, 340), (850, 140)])
+def test_edge_player_needs_a_real_in_view_marker(x, y):
+    from tests.test_map_player_locator import _blank_map, _draw_in_view_player
+
+    f = _blank_map(1280, 720)
+    _draw_in_view_player(f, x, y, scale=.77)
+    assert player(f).distance(Point(x, y)) < 4
+
+
+@pytest.mark.parametrize("glyphs", [2, 3, 11])
+def test_short_or_long_name_needs_a_matching_player_arrow(glyphs):
+    from tests.test_map_player_locator import _blank_map, _draw_in_view_player, _draw_nameplate
+
+    f = _blank_map(1280, 720)
+    _draw_nameplate(f, 575, 254, glyph_count=glyphs, scale=.77)
+    with pytest.raises(OrchardError):
+        player(f)
+    _draw_in_view_player(f, 575, 290, scale=.77, facing_screen_deg=20, with_nameplate=False)
+    assert player(f).distance(Point(575, 292)) < 2
+    with pytest.raises(OrchardError):
+        player(f, near=Point(882, 410))

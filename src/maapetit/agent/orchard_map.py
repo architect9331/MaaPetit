@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import heapq
 import json
@@ -18,7 +18,7 @@ import numpy as np
 
 from . import diagnostics
 from .img_types import Frame
-from .orchard import OrchardError, Point, Tree, aligned, locate, nameplates, project, register
+from .orchard import OrchardError, Point, Tree, aligned, locate, mask_map_ui, nameplates, project, register
 
 # 第一张地图的原点映射到画布中部。仅拷贝可见地形，留黑区域不可走。
 OX, OY = 1024, 800
@@ -74,9 +74,7 @@ def sanitized(frame: Frame) -> Frame:
         center = x + w // 2
         radius = max(80, w // 2 + 10)
         result[y-8:y+h+8, max(0, center-radius):center+radius+1] = 0
-    result[:78] = result[560:] = 0
-    result[:, :84] = result[:, 1172:] = 0
-    result[475:, :470] = 0
+    mask_map_ui(result)
     return result
 
 
@@ -211,17 +209,19 @@ def _replace(path: Path, payload: bytes) -> None:
         temp.unlink(missing_ok=True)
 
 
-def update_progress(folder: Path, token: str, day: str, markers: list[list[object]]) -> None:
+def update_progress(folder: Path, token: str, day: str, markers: list[list[object]], *,
+                    legend: Mapping[str, tuple[str, str]] | None = None) -> None:
+    """图例由调用方提供。页面不是记录来源，缺失或损坏时留给下次扫描重建。"""
     path = folder / "picker.html"
-    if not path.is_file():
+    try:
+        _, sep, raw = path.read_text(encoding="utf8").partition("const data=")
+        if not sep:
+            return
+        state, _ = json.JSONDecoder().raw_decode(raw)
+    except (FileNotFoundError, UnicodeDecodeError, json.JSONDecodeError):
         return
-    # 兼容已有选树页。只解析已有的 JSON，重新套用随包模板。
-    _, sep, raw = path.read_text(encoding="utf8").partition("const data=")
-    if not sep:
-        return
-    state, _ = json.JSONDecoder().raw_decode(raw)
     if isinstance(state, dict) and state.get("version") == token:
-        state["progress"] = {"day": day, "trees": markers}
+        state["progress"] = {"day": day, "trees": markers, "legend": dict(legend or {})}
         _write_picker(path, state)
 
 
@@ -232,24 +232,42 @@ class Selection:
     blocked: list[Point]
 
     @property
-    def edge_hint(self) -> Point | None:
-        return next((p for p in self.trees if p.y >= 540), None)
+    def edge_hints(self) -> list[Point]:
+        """只用边缘目标确定搜索范围。树位本身不能充当人物坐标。"""
+        return [p for p in self.trees if not (100 <= p.x < 1160 and 90 <= p.y < 540)
+                or (p.x < 470 and p.y >= 475)]
 
     def position(self, base: Frame, frame: Frame, canvas: Frame, goal: Point | None = None) -> Point:
-        """优先用首帧定位。视野移出首帧时只在目标附近复核，选树坐标本身不能作为落点。"""
         try:
             return locate(base, frame, goal, local_canopy_fit)
         except OrchardError:
-            hint = goal or self.edge_hint
-            if hint is None:
+            hints = [goal] if goal is not None else self.edge_hints
+            if not hints:
                 raise
-        x = max(0, min(canvas.shape[1] - 1280, round(hint.x + OX) - 640))
-        y = max(0, min(canvas.shape[0] - 720, round(hint.y + OY) - 360))
-        local = locate(canvas[y:y+720, x:x+1280], frame, None, local_canopy_fit)
-        point = Point(local.x + x - OX, local.y + y - OY)
-        if point.distance(hint) > 85:
-            raise OrchardError("人物偏离规划路径")
-        return point
+
+        # 同一区域的目标共用一次配准。不同视野都能匹配却给出不同落点时拒绝起步。
+        windows: list[tuple[int, int]] = []
+        matched: Point | None = None
+        for hint in hints:
+            x = max(0, min(canvas.shape[1] - 1280, round(hint.x + OX) - 640))
+            y = max(0, min(canvas.shape[0] - 720, round(hint.y + OY) - 360))
+            if any(abs(x - u) <= 280 and abs(y - v) <= 110 for u, v in windows):
+                continue
+            windows.append((x, y))
+            patch = canvas[y:y+720, x:x+1280]
+            try:
+                local = locate(patch, frame, None, local_canopy_fit)
+            except OrchardError:
+                continue
+            at = Point(local.x + x - OX, local.y + y - OY)
+            if not any(at.distance(p) <= 85 for p in hints):
+                continue
+            if matched is not None and matched.distance(at) > 5:
+                raise OrchardError("地图边缘定位不唯一")
+            matched = at
+        if matched is None:
+            raise OrchardError("人物偏离规划路径或地图边缘无法定位")
+        return matched
 
     @classmethod
     def parse(cls, code: str) -> Selection:
@@ -368,7 +386,13 @@ class NoStand(OrchardError):
         self.at = at
 
 
+def clear_of_neighbours(tree: Tree, at: Point, trees: list[Tree]) -> bool:
+    """已尝试、未选入当前分段和复查过的树仍然占用地面。"""
+    return all(other.name == tree.name or at.distance(other.foot()) > 14 for other in trees)
+
+
 def next_stop(grid: Frame, start: Point, remaining: dict[str, Point], *,
+              trees: list[Tree] | None = None,
               preferred: Tree | None = None, required_side: int | None = None,
               can_face: Callable[[Tree, Point], bool] | None = None) -> tuple[Tree, list[Point]]:
     """一次多目标 Dijkstra，取最短可达站位。每次仅执行下一小段，再根据实测位置重算。"""
@@ -378,14 +402,20 @@ def next_stop(grid: Frame, start: Point, remaining: dict[str, Point], *,
     source = cell(start)
     if not allowed(source):
         raise RouteBlocked("起点不在已知可通行区域")
+    if trees is None:
+        trees = [Tree(k, p, 1, 40.) for k, p in remaining.items()]
+    catalog = {t.name: t for t in trees}
     goals: dict[Cell, Tree] = {}
     for name, point in remaining.items():
+        if name not in catalog or catalog[name].center != point:
+            raise OrchardError("目标与树位清单不符")
         for side in (1, -1):
             if required_side is not None and side != required_side:
                 continue
-            tree = Tree(name, point, side, 40.)
+            tree = replace(catalog[name], side=side)
             dest = cell(tree.stand())
-            usable = allowed(dest) and (can_face is None or can_face(tree, tree.stand()))
+            usable = (allowed(dest) and clear_of_neighbours(tree, tree.stand(), trees)
+                      and (can_face is None or can_face(tree, tree.stand())))
             if (required_side is not None or can_face is not None) and not usable:
                 # 巡收或背面补捡时允许停靠相邻格，仍须正对目标且远离其他树干。
                 for x in range(dest[0] - 1, dest[0] + 2):
@@ -394,12 +424,9 @@ def next_stop(grid: Frame, start: Point, remaining: dict[str, Point], *,
                         if (allowed((x, y)) and ((x, y) not in goals or tree == preferred)
                                 and aligned(spot, tree, [tree]) and spot.distance(tree.foot()) <= 17
                                 and (can_face is None or can_face(tree, spot))
-                                and all(point == p or spot.distance(p.tree_foot()) > 14
-                                        for p in remaining.values() if abs(p.x-point.x) < 32)):
+                                and clear_of_neighbours(tree, spot, trees)):
                             goals[x, y] = tree
-            if (usable and (dest not in goals or tree == preferred)
-                    and all(point == p or tree.stand().distance(p.tree_foot()) > 14
-                            for p in remaining.values() if abs(p.x-point.x) < 32)):
+            if usable and (dest not in goals or tree == preferred):
                 goals[dest] = tree
     queue = [(0., source)]
     costs = {source: 0.}
