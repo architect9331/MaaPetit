@@ -51,7 +51,7 @@ describe('plain notification report', () => {
       无法确认本轮所有任务的完成情况。
       已完成：Daily
 
-      MaaPetit敬上",
+      MaaPetit 敬上",
         "title": "02-03：运行结束，未记录失败",
       }
     `);
@@ -63,7 +63,7 @@ describe('plain notification report', () => {
     const preview = renderPlain(sample);
     expect(preview.title).toBe('01-01：日常领奖，1个任务未完成。');
     expect(preview.content).toContain('任务时间：09:00:12 至 09:10:24（约 10 分钟）');
-    expect(preview.content.endsWith('\nMaaPetit敬上')).toBe(true);
+    expect(preview.content.endsWith('\nMaaPetit 敬上')).toBe(true);
     expect(preview.content).toContain('配置：日常领奖');
     const compact = renderPlain(sample, { detailLevel: 'compact' });
     expect(compact.title).toBe(preview.title);
@@ -82,7 +82,7 @@ describe('plain notification report', () => {
       source: { kind: 'schedule', policyName: '早间计划', slotLabel: '09:00' },
     });
     expect(renderPlain(report, { detailLevel: 'compact' }).content)
-      .toBe('定时启动未完成。\n\nMaaPetit敬上');
+      .toBe('定时启动未完成。\n\nMaaPetit 敬上');
   });
 
   it('keeps failure evidence first and caps failures, successes and rare fish independently', () => {
@@ -215,7 +215,7 @@ it('separates the fishing summary and sign-off by one blank line', async () => {
     expect(plain).toContain('\n\n— 钓鱼小结 —');
     const noFish = renderQqMarkdown(report, { detailLevel, includeFishingStats: false });
     for (const body of [md, plain, noFish]) {
-      expect(body.endsWith('\n\nMaaPetit敬上')).toBe(true);
+      expect(body.endsWith('\n\nMaaPetit 敬上')).toBe(true);
       expect(body).not.toContain('\n\n\n');
     }
   }

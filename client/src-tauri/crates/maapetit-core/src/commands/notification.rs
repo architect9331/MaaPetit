@@ -1712,7 +1712,7 @@ fn test_message(config: &mut NotificationConfig, locale: Option<&str>) -> (Strin
         Some("ja-JP") => "MaaPetit より",
         Some("ko-KR") => "MaaPetit 드림",
         Some("vi-VN") => "Trân trọng, MaaPetit",
-        _ => "MaaPetit敬上",
+        _ => "MaaPetit 敬上",
     };
     if config.kind == "qqBot" && config.format.as_deref() == Some("markdown") {
         let sample = match locale {

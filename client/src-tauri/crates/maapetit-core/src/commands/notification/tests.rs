@@ -17,10 +17,10 @@ fn plain_test_notifications_keep_the_source_in_every_locale() {
 
 #[test]
 fn markdown_keeps_paragraphs_inside_messages_only() {
-    let body = "\n标题\n\n🎣 钓鱼小结\n用时\n\nMaaPetit敬上\n";
+    let body = "\n标题\n\n🎣 钓鱼小结\n用时\n\nMaaPetit 敬上\n";
     assert_eq!(
         markdown_chunks(body).unwrap(),
-        ["标题\n\n🎣 钓鱼小结  \n用时\n\nMaaPetit敬上"]
+        ["标题\n\n🎣 钓鱼小结  \n用时\n\nMaaPetit 敬上"]
     );
     let full = "x".repeat(1800);
     assert_eq!(markdown_chunks(&full).unwrap(), [full.as_str()]);

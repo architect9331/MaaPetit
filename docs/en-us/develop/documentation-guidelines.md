@@ -68,6 +68,24 @@ Use standard GitHub Flavored Markdown constructs instead:
   - In Chinese UI guides, wrap button and menu paths in corner brackets (`「设置 -> 通用」`) and wrap keys, config identifiers, CLI flags, and file paths in inline backticks.
 - **Direct technical prose**: State facts, defaults, exact option keys, and troubleshooting steps directly. Cut throat-clearing intros (such as `"It is worth noting that..."`), marketing buzzwords, negative parallelisms (`"It is not X, it is Y"`), and chatbot sign-offs. Never document unmerged draft PRs as shipped features.
 
+## UI Copy Punctuation (`client/src/i18n/locales/`)
+
+UI copy needs the same discipline as documentation prose. The Chinese client dictionaries live in `client/src/i18n/locales/zh-CN.ts` and `zh-TW.ts` and share one rule set; the English and other locales follow their own punctuation conventions.
+
+`client/tests/i18nZhPunctuation.test.ts` enforces these rules against the parsed dictionary values rather than the file text, so comments and key names are unaffected.
+
+- **Use the single-character ellipsis `…`**, never three ASCII dots. `加载中…` passes; `加载中...` fails.
+- **Wrap Chinese content in fullwidth parentheses `（）`**: whenever the parenthesised content contains Chinese, use fullwidth. `含特优（紫）材料` passes; `含特优(紫)材料` fails. Keep halfwidth parentheses when the content is purely Latin or a code identifier, such as `(cwd)`.
+- **Use the fullwidth colon `：` beside Chinese**: a colon adjacent to Chinese characters must be fullwidth. `任务开始：日常领奖` passes; `任务开始: 日常领奖` fails.
+- **Put one space between Chinese and Latin letters**: `复制星空码或 UID` passes; `复制星空码或UID` fails. Do not add a space between Chinese and digits, as in `最多15字` or `1级`.
+- **Brand names are exempt**: Latin brand names such as `Mirror酱` and `MaaPetit` are on a whitelist, so spacing against adjacent Chinese is not checked for them and either form passes. Register any new brand in the test whitelist, otherwise it is treated as ordinary Latin text.
+
+After adding or changing UI copy, run:
+
+```powershell
+pnpm --dir client test i18nZhPunctuation
+```
+
 ## Automated Validation (`tests/test_docs_and_mcp.py`)
 
 Before committing documentation edits, run:
