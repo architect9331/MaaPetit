@@ -408,8 +408,8 @@ fn keyboard(config: &AppConfigState, maa_state: &MaaState) -> Value {
     let list = instances(config);
     let mut rows = Vec::new();
     let mut row_buttons = Vec::new();
-    for (index, (_id, name)) in list.iter().take(5).enumerate() {
-        row_buttons.push(button(&format!("▶ 开始 {} {}", index + 1, name), &format!("/开始自动流 {}", index + 1)));
+    for (index, _instance) in list.iter().take(6).enumerate() {
+        row_buttons.push(button(&format!("开始 {}", index + 1), &format!("/开始自动流 {}", index + 1)));
     }
     for chunk in row_buttons.chunks(3) {
         rows.push(json!({"buttons": chunk}));
