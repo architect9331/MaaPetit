@@ -101,8 +101,8 @@ export interface ShellContextValue {
   pushBackEntry: (entry: WorkbenchBackEntry) => void;
   popBackEntry: () => void;
   clearBackStack: () => void;
-  aggregatorInitialPanel: 'channel' | 'subscriptions';
-  navigateRootPage: (page: PageView, panel?: 'subscriptions') => void;
+  aggregatorInitialPanel: 'channel' | SubscriptionPanel;
+  navigateRootPage: (page: PageView, panel?: SubscriptionPanel) => void;
 
   /** Persistent portal slots for unique Toolbar & ConnectionPanel hosts. */
   toolbarSlotEl: HTMLDivElement | null;
@@ -214,9 +214,9 @@ export function ShellProvider({
     }
   }, [setCurrentPage]);
 
-  const [aggregatorInitialPanel, setAggregatorInitialPanel] = useState<'channel' | 'subscriptions'>('channel');
+  const [aggregatorInitialPanel, setAggregatorInitialPanel] = useState<'channel' | SubscriptionPanel>('channel');
   const navigateRootPage = useCallback(
-    (page: PageView, panel?: 'subscriptions') => {
+    (page: PageView, panel?: SubscriptionPanel) => {
       setAggregatorInitialPanel(panel ?? 'channel');
       backStackRef.current = [];
       setBackStack([]);
@@ -419,3 +419,5 @@ export function useShell(): ShellContextValue {
 export function useOptionalShell(): ShellContextValue | null {
   return useContext(ShellContext);
 }
+
+type SubscriptionPanel = 'subscriptions' | 'priceSubscriptions';

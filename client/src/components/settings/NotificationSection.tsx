@@ -13,13 +13,12 @@ import { useShallow } from 'zustand/react/shallow';
 import { generateId } from '@/stores/helpers';
 import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
 import { isChannelConfigured } from '@/notifications/channel';
-import { FishingNotifications } from './notification/FishingNotifications';
+import { FishingNotifications, SubscriptionLinks } from './notification/FishingNotifications';
 import { ChannelAutomatic } from './notification/ChannelAutomatic';
 import { useWeixinPanel } from './notification/weixin/useWeixinPanel';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
-import { buildNotificationPreview } from '@/utils/notificationReport';
-import { renderPlain, renderQqMarkdown } from '@/utils/notificationRenderers';
+import { reportPreview } from '@/notifications/reportPreview';
 
 import { DeliveryReceipt, LatestDelivery } from './notification/DeliveryReceipt';
 import { testExternalNotification } from '@/utils/sendExternalNotification';
@@ -42,22 +41,24 @@ const inputClassName =
   'w-full rounded-[8px] border border-border-strong bg-bg-elevated px-3 py-2 text-xs font-mono text-text-primary placeholder:text-text-muted outline-none focus:border-accent';
 const labelClassName = 'inline-flex items-center gap-1 text-xs font-semibold text-text-secondary mb-1';
 
-function channelSummary(config: ExternalNotificationConfig): string | undefined {
-  if (!isChannelConfigured(config)) return;
+function channelSummary(config: ExternalNotificationConfig) {
+  if (!isChannelConfigured(config)) return { valid: false };
   if (config.type === 'qqBot') {
-    return `AppID ${config.appId} · OpenID …${config.userOpenid.slice(-6)}`;
+    return { valid: true, summary: `AppID ${config.appId} · OpenID …${config.userOpenid.slice(-6)}` };
   }
   try {
     const { protocol, origin } = new URL(config.url);
-    if (protocol === 'https:' || protocol === 'http:') return origin;
+    if (protocol === 'https:' || protocol === 'http:') return { valid: true, summary: origin };
   } catch {
     // Never echo an invalid URL: it may contain credentials.
   }
+  return { valid: false };
 }
 
 export function NotificationSection() {
   const { t, i18n } = useTranslation();
   const {
+    language,
     externalNotification,
     setExternalNotificationDelivery,
     addExternalNotificationConfig,
@@ -69,6 +70,7 @@ export function NotificationSection() {
     resetLockedConfigSecrets,
   } = useAppStore(
     useShallow((state) => ({
+      language: state.language,
       externalNotification: state.externalNotification,
       setExternalNotificationDelivery: state.setExternalNotificationDelivery,
       addExternalNotificationConfig: state.addExternalNotificationConfig,
@@ -271,34 +273,29 @@ export function NotificationSection() {
   const channelName = (config: ExternalNotificationConfig) =>
     t(config.type === 'customWebhook' ? 'notification.channelCustomWebhook' : 'notification.channelQqBot');
 
-  // 预览依赖当前语言与投递设置，跟随它们重算即可，避免每次渲染重新生成示例数据。
-  const sample = useMemo(() => buildNotificationPreview(), [t]);
-  const preview = useMemo(
-    () => renderPlain(sample, delivery),
-    [delivery, sample],
-  );
+  const desktop = isTauri();
+  const preview = useMemo(() => reportPreview(language, delivery), [language, delivery]);
   const weixin = useWeixinPanel(preview);
   const [previewFormat, setPreviewFormat] = useState<'plain' | 'markdown' | 'json'>('plain');
   const channels = configs.map((config, index) => {
     const repeated = configs.some(other => other !== config && other.type === config.type);
     const label = repeated ? `${channelName(config)} #${index + 1}` : channelName(config);
     const channelLocked = isChannelLocked(lockedSecrets, config.id, index);
-    const summary = channelLocked ? t('notification.lockedChannelSummary') : channelSummary(config);
-    const configured = channelLocked || Boolean(summary);
-    const active = delivery.enable && configured && !channelLocked && config.enabled !== false;
-    return { config, label, summary, channelLocked, configured, active };
+    const { valid, summary } = channelLocked
+      ? { valid: false, summary: t('notification.lockedChannelSummary') }
+      : channelSummary(config);
+    const configured = channelLocked || isChannelConfigured(config);
+    const active = desktop && delivery.enable && valid && config.enabled !== false;
+    return { config, label, summary, channelLocked, configured, valid, active };
   });
   const targets = channels.filter(channel => channel.active).map(channel => channel.label);
   const receivers = delivery.enable && weixin.automatic ? ['ClawBot', ...targets] : targets;
   const configuredCount = channels.filter(channel => channel.configured).length + Number(weixin.bound);
-  const markdownPreview = useMemo(
-    () => renderQqMarkdown(sample, delivery),
-    [delivery, sample],
-  );
+  const markdownPreview = `**${preview.title}**\n\n${preview.content}`;
 
   return (
     <section id="section-notification" className="space-y-4">
-      {!isTauri() && <p className="text-xs text-text-secondary">{t('notification.hiddenFields')}</p>}
+      {!desktop && <p className="text-xs text-text-secondary">{t('notification.hiddenFields')}</p>}
       <h2 className="text-base font-bold text-text-primary">{t('notification.title')}</h2>
 
       {/* 投递条件白卡 */}
@@ -374,7 +371,7 @@ export function NotificationSection() {
             {t('config.lockedSecretsDetail')}
             {secretStoreError ? ` (${secretStoreError})` : ''}
           </p>
-          {isTauri() && (
+          {desktop && (
             <div className="pt-1">
               <button
                 type="button"
@@ -408,6 +405,7 @@ export function NotificationSection() {
       <div className="space-y-1 text-xs leading-5 text-text-secondary" role="status">
         <p className="font-medium text-text-primary">{!delivery.enable
           ? t('notification.paused')
+          : !desktop ? t('notification.desktopStatus')
           : receivers.length ? t('notification.receivers', { names: receivers.join(' · ') })
           : t('notification.noTargets')}</p>
         {weixin.problem && <p className="text-warning">ClawBot · {t(`notification.${weixin.problem}`)}</p>}
@@ -416,10 +414,11 @@ export function NotificationSection() {
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-sm font-bold text-text-primary">
-          {t('notification.channels', { configured: configuredCount, active: receivers.length })}
+          {!desktop ? t('notification.channelsTitle', { count: configs.length })
+            : t('notification.channels', { configured: configuredCount, active: receivers.length })}
         </h3>
         <div className="flex flex-wrap items-center gap-2">
-          {isTauri() && weixin.trigger}
+          {desktop && weixin.trigger}
           <button
             type="button"
             onClick={handleAdd}
@@ -441,10 +440,10 @@ export function NotificationSection() {
         </div>
       </div>
 
-      {isTauri() && weixin.panel}
+      {desktop && weixin.panel}
 
       {/* 渠道卡片（已配默认折叠摘要，未配/新建/扫码中自动展开） */}
-      {channels.map(({ config, label, summary, channelLocked, configured, active }, index) => {
+      {channels.map(({ config, label, summary, channelLocked, configured, valid, active }, index) => {
         const channelDelivery = Object.prototype.hasOwnProperty.call(notificationHistory.channels, config.id)
           ? notificationHistory.channels[config.id]
           : undefined;
@@ -453,7 +452,8 @@ export function NotificationSection() {
         const expanded = !channelLocked && isChannelExpanded(config);
         const statusText = channelLocked ? t('config.lockedBadge')
           : bindState ? t(bindingLabels[bindState.phase])
-          : !configured ? t('notification.missing')
+          : !desktop ? t('notification.unavailable')
+          : !valid ? t('notification.missing')
           : active ? t('notification.active') : t('notification.off');
         const statusTone = active && !bindState ? 'ok' : 'warn';
 
@@ -489,7 +489,7 @@ export function NotificationSection() {
                   >
                     {bindState && !channelLocked
                       ? t('notification.qqScanTip')
-                      : summary ?? t('notification.setup')}
+                      : summary ?? t(desktop ? 'notification.setup' : 'notification.desktopStatus')}
                   </div>
                 </div>
               </div>
@@ -826,8 +826,10 @@ export function NotificationSection() {
             ? JSON.stringify(preview, null, 2) : [preview.title, preview.content].join('\n')}
         </pre>
       </div>
-      <FishingNotifications enabled={delivery.sendOnRadiantCatch !== false} targets={receivers}
+      <FishingNotifications enabled={delivery.sendOnRadiantCatch !== false} automatic={delivery.enable}
+        targets={desktop ? receivers : undefined}
         onChange={sendOnRadiantCatch => setExternalNotificationDelivery({ sendOnRadiantCatch })} />
+      {desktop && <SubscriptionLinks />}
     </section>
   );
 }

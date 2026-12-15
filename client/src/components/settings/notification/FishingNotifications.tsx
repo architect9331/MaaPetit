@@ -7,10 +7,11 @@ import { useAppStore } from '@/stores/appStore';
 type Props = {
   enabled: boolean;
   onChange: (enabled: boolean) => void;
-  targets: string[];
+  automatic: boolean;
+  targets?: string[];
 };
 
-export function FishingNotifications({ enabled, onChange, targets }: Props) {
+export function FishingNotifications({ enabled, onChange, automatic, targets }: Props) {
   const { t } = useTranslation();
   const shell = useOptionalShell();
   const instance = useAppStore(state =>
@@ -60,7 +61,7 @@ export function FishingNotifications({ enabled, onChange, targets }: Props) {
           <SwitchButton ariaLabel={t('notification.special')} value={enabled} onChange={onChange} />
         </div>
         <div className="px-4 pb-3 space-y-2 text-xs text-text-secondary">
-          <p>{t('notification.receivers', { names: enabled ? targets.join(' · ') || t('notification.none') : t('notification.off') })}</p>
+          {(!enabled || !automatic || targets) && <p>{t('notification.receivers', { names: enabled && automatic ? targets?.join(' · ') || t('notification.none') : t('notification.off') })}</p>}
           <div className="rounded-lg bg-bg-canvas p-3 leading-5">
             <span className="text-text-muted">{t('notificationReport.previewTitle')}</span>
             <div className="font-medium text-text-primary">{t('radiantCatch.notificationTitle')}</div>
@@ -72,13 +73,28 @@ export function FishingNotifications({ enabled, onChange, targets }: Props) {
         </p>
         {intervals}
       </div>
-      <div className="mp-card mp-set-row flex-wrap gap-2">
-        <span className="mp-set-row-label">{t('aggregator.subscriptions.title')}</span>
-        <button type="button" className="mp-btn mp-btn-sm" disabled={!shell}
-          onClick={() => shell?.navigateRootPage('aggregator', 'subscriptions')}>
-          {t('notification.manage')}
-        </button>
-      </div>
     </>
+  );
+}
+
+export function SubscriptionLinks() {
+  const { t } = useTranslation();
+  const shell = useOptionalShell();
+  return (
+    <div className="mp-card">
+      {(['subscriptions', 'priceSubscriptions'] as const).map(panel => {
+        const title = t(`aggregator.${panel}.title`);
+        return (
+          <div key={panel} className="mp-set-row flex-wrap gap-2">
+            <span className="mp-set-row-label">{title}</span>
+            <button type="button" className="mp-btn mp-btn-sm" disabled={!shell}
+              aria-label={t('notification.manage') + ' · ' + title}
+              onClick={() => shell?.navigateRootPage('aggregator', panel)}>
+              {t('notification.manage')}
+            </button>
+          </div>
+        );
+      })}
+    </div>
   );
 }

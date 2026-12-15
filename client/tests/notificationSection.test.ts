@@ -5,6 +5,7 @@ import { NotificationSection } from '@/components/settings/NotificationSection';
 import { defaultExternalNotificationSettings } from '@/types/config';
 
 const settings = vi.hoisted(() => ({
+  desktop: true,
   tasks: false,
   webhook: false,
   locked: false,
@@ -25,7 +26,7 @@ function patrol(id: string, minutes: string) {
 
 vi.mock('@/utils/paths', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/utils/paths')>(),
-  isTauri: () => true,
+  isTauri: () => settings.desktop,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -62,9 +63,9 @@ vi.mock('@/stores/appStore', async () => {
           { id: 'sample', type: 'qqBot', appId: '', appSecret: '', userOpenid: '', format: 'markdown' },
         ] : settings.webhook ? ['first', 'second'].map((id) => ({
           id, type: 'customWebhook', enabled: id === 'second',
-          url: `https://user:private@example.org/private/${id}?token=private`, headers: '', body: '',
+          url: settings.desktop ? `https://user:private@example.org/private/${id}?token=private` : '', headers: '', body: '',
         })) : [],
-        delivery: { ...defaultExternalNotificationSettings.delivery, sendOnRadiantCatch: settings.special, detailLevel: settings.detailLevel },
+        delivery: { ...defaultExternalNotificationSettings.delivery, enable: !settings.desktop, sendOnRadiantCatch: settings.special, detailLevel: settings.detailLevel },
       },
     }),
   };
@@ -108,11 +109,15 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   expect(compactToggle).toContain('aria-checked="true"');
   expect(compactToggle).not.toContain('disabled=""');
   expect(activeDetailLabel(compact)).toBe('notificationReport.detailCompact');
+  expect(compact).not.toContain('失败任务序号');
+  expect(compact).toContain('抛竿 12 · 渔获 8');
   expect(compact).not.toContain('<select');
   expect(compact).not.toContain('type="checkbox"');
 
   settings.detailLevel = 'detailed';
   const detailed = renderToStaticMarkup(createElement(NotificationSection));
+  expect(detailed).toContain('MaaPetit · 定时 · 任务失败\n用时 612s · 成功 1/2\n失败任务序号 [2]');
+  expect(detailed).toContain('aggregator.priceSubscriptions.title');
   const detailedToggle = fishingToggle(detailed);
   expect(detailedToggle).toBeDefined();
   expect(detailedToggle).toContain('aria-checked="true"');
@@ -186,5 +191,20 @@ it('lists each interval in the current profile, including disabled and invalid v
     expect(markup).not.toContain('every 90');
   } finally {
     settings.tasks = false;
+  }
+});
+
+it('does not infer missing credentials or expose desktop-only links on the web', () => {
+  settings.desktop = false;
+  settings.webhook = true;
+  try {
+    const markup = renderToStaticMarkup(createElement(NotificationSection));
+    expect(markup).toContain('notification.channelsTitle');
+    expect(markup).toContain('notification.desktopStatus');
+    expect(markup).toContain('notification.channelAutomatic');
+    expect(markup).not.toMatch(/notification\.(missing|noTargets|receivers|manage|sendTest|setup)/);
+  } finally {
+    settings.desktop = true;
+    settings.webhook = false;
   }
 });

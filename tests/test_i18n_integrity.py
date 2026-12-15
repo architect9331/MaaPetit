@@ -23,6 +23,11 @@ def _client_locale_placeholders(locale: str) -> dict[str, list[str]]:
 
 def _client_locale_values(locale: str) -> dict[str, str]:
     source = (ROOT / f"client/src/i18n/locales/{locale}.ts").read_text(encoding="utf-8")
+    # Include the notification namespace spread into the main locale object.
+    if "...notifications," in source:
+        module = ROOT / f"client/src/i18n/locales/notifications/{locale}.ts"
+        fields = module.read_text(encoding="utf-8").strip().removeprefix("export default {").removesuffix("};")
+        source = source.replace("...notifications,", fields)
     path: list[str] = []
     translations: dict[str, str] = {}
     # The locale modules contain nested objects with string leaves.
