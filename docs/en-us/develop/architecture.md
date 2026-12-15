@@ -51,7 +51,7 @@ The frontend uses React 19, Vite, and Zustand stores, sharing the same bundle be
   - `client/src/utils/cuisineRecipes.ts`: all 165 recipes (`simple`: 44, `signature`: 43, `banquet`: 32, `free`: 9, `secret`: 25, `miracle`: 8, `mysterious`: 4) across 4 cookware types and 8 buff categories.
 
   - The creature, neighbor and starsea views (`CreatureWorkbenchModal.tsx`, `NeighborWorkbenchModal.tsx`, `StarseaWorkbenchModal.tsx`) also live in `client/src/components/`.
-- **Mobile layout**: `hooks/useIsMobile.ts` tracks viewport changes below the 768 px breakpoint. See `MobileNavTrigger.tsx` and `MobileSheet.tsx` in `components/shell/` for narrow-screen navigation.
+- **Mobile layout**: `hooks/useIsMobile.ts` tracks viewport changes below the 768 px breakpoint. The navigation column never disappears: at 1023 px and below it docks as a 56 px icon rail (icons plus hairline group dividers) whose expanded state floats above the main column instead of reflowing it. Narrow-screen sheets keep using `MobileSheet.tsx` in `components/shell/`.
 
 ## Tauri 2 Rust Host (`client/src-tauri/`)
 

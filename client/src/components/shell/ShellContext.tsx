@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -12,6 +13,7 @@ import { useAppStore } from '@/stores/appStore';
 import type { PageView } from '@/stores/types';
 import type { CropWorkbenchTab } from '@/components/CropWorkbenchModal';
 import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
+import { useMediaQuery } from '@/hooks/useIsMobile';
 
 export interface FlowerJumpTarget {
   family: FlowerFamilyId;
@@ -48,7 +50,7 @@ export interface ShellContextValue {
   connectAnchorRef: RefObject<HTMLButtonElement | null>;
   activeConnectAnchorEl: HTMLElement | null;
 
-  /** Narrow desktop temporary expanded sidebar overlay. */
+  /** Narrow-window temporary expanded sidebar overlay (never reflows the main column). */
   sidebarExpandedOverlay: boolean;
   setSidebarExpandedOverlay: (open: boolean) => void;
 
@@ -56,10 +58,8 @@ export interface ShellContextValue {
   sidebarCollapsed: boolean;
   toggleSidebarCollapsed: () => void;
 
-  /** Mobile (<768px) slide-out navigation drawer state. */
-  mobileDrawerOpen: boolean;
-  setMobileDrawerOpen: (open: boolean) => void;
-  toggleMobileDrawer: () => void;
+  /** Viewport is <=1023px: the rail auto-collapses and expands as an overlay. */
+  narrowNav: boolean;
 
   /** Add-task panel open state shared between Toolbar host and main workspace. */
   showAddTaskPanel: boolean;
@@ -113,6 +113,13 @@ export interface ShellContextValue {
 
 const ShellContext = createContext<ShellContextValue | null>(null);
 
+/**
+ * Breakpoint where the navigation rail stops being an inline column and behaves as an
+ * overlay drawer. Matches the `.mp-header-action` collapse contract (<1024px) so the top
+ * action row and the rail switch modes together.
+ */
+export const NARROW_NAV_QUERY = '(max-width: 1023px)';
+
 export interface ShellProviderProps {
   showAddTaskPanel: boolean;
   setShowAddTaskPanel: (open: boolean) => void;
@@ -133,8 +140,16 @@ export function ShellProvider({
   const [connectPopoverOpen, setConnectPopoverOpen] = useState(false);
   const [activeConnectAnchorEl, setActiveConnectAnchorEl] = useState<HTMLElement | null>(null);
   const [sidebarExpandedOverlay, setSidebarExpandedOverlay] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [manualCollapsed, setManualCollapsed] = useState(false);
+  const narrowNav = useMediaQuery(NARROW_NAV_QUERY);
+  // Narrow windows always render the 56px rail; manual collapse only matters on wide windows.
+  const sidebarCollapsed = narrowNav || manualCollapsed;
+
+  // A rail expanded as an overlay has no meaning once the window is wide again; closing it here
+  // keeps the inline sidebar from being stuck in the overlay branch after a resize.
+  useEffect(() => {
+    if (!narrowNav) setSidebarExpandedOverlay(false);
+  }, [narrowNav]);
 
   const [cropInitialTab, setCropInitialTab] = useState<CropWorkbenchTab>('handbook');
   const [cropJumpSeq, setCropJumpSeq] = useState(0);
@@ -172,8 +187,15 @@ export function ShellProvider({
   }, []);
 
   const toggleLogs = useCallback(() => setLogsOpen((prev) => !prev), []);
-  const toggleSidebarCollapsed = useCallback(() => setSidebarCollapsed((prev) => !prev), []);
-  const toggleMobileDrawer = useCallback(() => setMobileDrawerOpen((prev) => !prev), []);
+  // Wide windows collapse the inline rail in place; narrow windows open the overlay instead of
+  // reflowing the main column, so the toggle means "show me the labels" in both modes.
+  const toggleSidebarCollapsed = useCallback(() => {
+    if (narrowNav) {
+      setSidebarExpandedOverlay((prev) => !prev);
+      return;
+    }
+    setManualCollapsed((prev) => !prev);
+  }, [narrowNav]);
   const toggleConnectPopover = useCallback((anchor?: HTMLElement | null) => {
     const next = !connectPopoverOpenRef.current;
     connectPopoverOpenRef.current = next;
@@ -225,7 +247,7 @@ export function ShellProvider({
       setNeighborJumpId(null);
       setCreatureJumpId(null);
       setStarseaJumpTarget(null);
-      setMobileDrawerOpen(false);
+      setSidebarExpandedOverlay(false);
       setCurrentPage(page);
     },
     [setCurrentPage],
@@ -314,9 +336,7 @@ export function ShellProvider({
       setSidebarExpandedOverlay,
       sidebarCollapsed,
       toggleSidebarCollapsed,
-      mobileDrawerOpen,
-      setMobileDrawerOpen,
-      toggleMobileDrawer,
+      narrowNav,
       showAddTaskPanel,
       setShowAddTaskPanel,
       toggleAddTaskPanel,
@@ -366,8 +386,7 @@ export function ShellProvider({
       sidebarExpandedOverlay,
       sidebarCollapsed,
       toggleSidebarCollapsed,
-      mobileDrawerOpen,
-      toggleMobileDrawer,
+      narrowNav,
       showAddTaskPanel,
       setShowAddTaskPanel,
       toggleAddTaskPanel,

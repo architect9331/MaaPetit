@@ -2879,6 +2879,7 @@ export default {
       settings: 'Settings',
       expandSidebar: 'Expand sidebar',
       collapseSidebar: 'Collapse sidebar',
+      sidebarLabel: 'Navigation',
       newInstance: 'New Flow',
       running: 'Running',
     },
