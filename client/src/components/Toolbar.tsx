@@ -1887,7 +1887,7 @@ export function Toolbar({
       className={clsx(
         desktopHeaderMode
           ? clsx(
-              'mp-btn mp-btn-sm relative whitespace-nowrap shrink-0',
+              'mp-btn mp-btn-sm whitespace-nowrap shrink-0',
               !isMobile && 'mp-header-action',
               isMobile && 'max-w-[116px] overflow-hidden',
             )

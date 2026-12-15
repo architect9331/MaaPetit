@@ -1373,10 +1373,13 @@ html.dark .mp-welcome-prose a {
 
 /* 顶部操作按钮在窄窗收起文字后统一为 32px 圆角方形，避免同一行出现
    mp-btn-sm / !px-2 / h-8 px-2 三种不同宽度（图标按钮对齐同一网格）。
+   顺带建立定位上下文，让 mp-header-action-label 的绝对定位收敛在按钮内，
+   调用点无需再各自补 relative。
    必须留在 layer 之外：Tailwind 的 px-* / w-* 在 @layer utilities，
    会盖掉 @layer components 里的同名声明。 */
 @media (max-width: 1023px) {
   .mp-header-action {
+    position: relative;
     width: 2rem;
     min-width: 2rem;
     padding-inline: 0;
