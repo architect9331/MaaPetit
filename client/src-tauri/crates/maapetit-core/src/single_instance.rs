@@ -120,14 +120,15 @@ impl WakeDispatcher {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         // 只在“没等到”时才会触发 5 秒看门狗，用它防止 CI 永久挂死；正常路径纯事件驱动。
-        let (guard, waited) = self
+        let (guard, _waited) = self
             .pending_ready
             .wait_timeout_while(guard, std::time::Duration::from_secs(5), |slot| {
                 matches!(slot, WakeSlot::Pending(None))
             })
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // 只看槽位终态：超时与 notify 同时发生时槽位已被填充，不算失败。
         assert!(
-            !waited.timed_out() && !matches!(*guard, WakeSlot::Pending(None)),
+            !matches!(*guard, WakeSlot::Pending(None)),
             "wake request never reached the pending slot within 5s"
         );
     }
@@ -258,6 +259,10 @@ pub fn try_notify_existing(data_dir: &Path, autostart: bool) -> bool {
     let identity = platform::ScopeIdentity::resolve(&mut warnings);
     let dir_hash = directory_scope_hash_with_salt(data_dir, identity.salt());
     let action = WakeAction::from_autostart(autostart);
+    // 这条路径没有 InstanceGuard 可以挂告警，直接落诊断文件。
+    for warning in &warnings {
+        record_early_diagnostic(data_dir, warning);
+    }
     match platform::try_notify_existing(&dir_hash, action) {
         platform::NotifyOutcome::Sent => true,
         platform::NotifyOutcome::NotRunning => false,
@@ -384,6 +389,9 @@ mod platform {
     const ERROR_NO_DATA: u32 = 232;
     const ERROR_PIPE_CONNECTED: u32 = 535;
     const ERROR_IO_PENDING: u32 = 997;
+    const ERROR_PIPE_NOT_CONNECTED: u32 = 233;
+    /// WaitNamedPipeW 的“不等待”超时值，只用于探测管道是否存在。
+    const NMPWAIT_NOWAIT: u32 = 1;
 
     const WAIT_OBJECT_0: u32 = 0;
     const INFINITE: u32 = 0xFFFF_FFFF;
@@ -755,7 +763,9 @@ mod platform {
             return match err {
                 ERROR_FILE_NOT_FOUND => NotifyAttempt::NotFound,
                 ERROR_ACCESS_DENIED => NotifyAttempt::AccessDenied,
-                ERROR_PIPE_BUSY => NotifyAttempt::Busy,
+                // 233 = ERROR_PIPE_NOT_CONNECTED：服务端正好处在 Disconnect -> Connect 的间隙，
+                // 属于瞬时状态，按 Busy 重试而不是当成“没人运行”。
+                ERROR_PIPE_BUSY | ERROR_PIPE_NOT_CONNECTED => NotifyAttempt::Busy,
                 other => NotifyAttempt::OtherError(other),
             };
         };
@@ -790,14 +800,32 @@ mod platform {
         NotifyAttempt::Sent
     }
 
+    /// 唤醒字节写成功后再确认对端仍然存在：旧实例可能正处在退出流程里
+    /// （监听线程已停、管道句柄尚未关闭），此时若直接退出，新旧实例会一起消失。
+    /// NMPWAIT_NOWAIT 不阻塞、也不占用连接实例，只做存在性探测。
+    fn notify_target_gone(pipe_wide: &[u16]) -> bool {
+        if unsafe { WaitNamedPipeW(pipe_wide.as_ptr(), NMPWAIT_NOWAIT) } != 0 {
+            return false;
+        }
+        unsafe { GetLastError() == ERROR_FILE_NOT_FOUND }
+    }
+
+    fn sent_outcome(pipe_wide: &[u16]) -> NotifyOutcome {
+        if notify_target_gone(pipe_wide) {
+            NotifyOutcome::NotRunning
+        } else {
+            NotifyOutcome::Sent
+        }
+    }
+
     pub fn try_notify_existing(dir_hash: &str, action: WakeAction) -> NotifyOutcome {
         let pipe_wide = pipe_name_wide(dir_hash);
         match try_notify_once(&pipe_wide, action) {
-            NotifyAttempt::Sent => NotifyOutcome::Sent,
+            NotifyAttempt::Sent => sent_outcome(&pipe_wide),
             NotifyAttempt::Busy => {
                 if unsafe { WaitNamedPipeW(pipe_wide.as_ptr(), CONNECT_WAIT_MS) } != 0 {
                     match try_notify_once(&pipe_wide, action) {
-                        NotifyAttempt::Sent => NotifyOutcome::Sent,
+                        NotifyAttempt::Sent => sent_outcome(&pipe_wide),
                         NotifyAttempt::NotFound => NotifyOutcome::NotRunning,
                         NotifyAttempt::AccessDenied => NotifyOutcome::Failed(
                             "Single instance pipe access denied (possible cross-account elevated instance)"
@@ -1010,7 +1038,14 @@ mod platform {
             let mut last_detail: Option<String> = None;
             for _ in 0..5 {
                 match try_notify_once(&pipe_wide, action) {
-                    NotifyAttempt::Sent => return PlatformAcquire::HandedOff(None),
+                    NotifyAttempt::Sent => {
+                        if notify_target_gone(&pipe_wide) {
+                            // 唤醒已送达但目标随后消失（正在退出）：退到外层重抢锁。
+                            saw_not_found = true;
+                            break;
+                        }
+                        return PlatformAcquire::HandedOff(None);
+                    }
                     NotifyAttempt::AccessDenied => {
                         return PlatformAcquire::HandedOff(Some(
                             "Single instance lock held by inaccessible instance (error 5)"
@@ -1035,6 +1070,10 @@ mod platform {
 
             if saw_not_found {
                 if round < 2 {
+                    // 旧实例可能正在释放管道名，给一点时间再抢，避免紧循环空转后误判。
+                    std::thread::sleep(std::time::Duration::from_millis(
+                        20 * (round as u64 + 1),
+                    ));
                     continue;
                 }
                 // 连续多轮 CreateNamedPipeW 失败但管道始终不存在，属于受限环境而非已有实例，按契约 fail-open。
@@ -1204,7 +1243,9 @@ mod platform {
 
         let temp_candidate = std::env::temp_dir().join(format!("mp-{uid}"));
         if sock_path_fits(&temp_candidate, dir_hash) {
-            return ensure_private_user_dir(&temp_candidate, uid);
+            if let Ok(dir) = ensure_private_user_dir(&temp_candidate, uid) {
+                return Ok(dir);
+            }
         }
 
         let fallback = PathBuf::from(format!("/tmp/mp-{uid}"));
@@ -1262,12 +1303,30 @@ mod platform {
         stream.write_all(&[action.to_byte()]).map_err(|e| e.kind())
     }
 
+    /// 唤醒字节写成功后再连一次：旧实例可能已经停止监听但 socket 文件还没被清理，
+    /// 此时若直接退出，新旧实例会一起消失。
+    fn sock_target_gone(sock_path: &Path) -> bool {
+        match UnixStream::connect(sock_path) {
+            Ok(stream) => {
+                drop(stream);
+                false
+            }
+            Err(err) => matches!(err.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused),
+        }
+    }
+
     pub fn try_notify_existing(dir_hash: &str, action: WakeAction) -> NotifyOutcome {
         let Ok((_, sock_path)) = lock_and_sock_paths(dir_hash) else {
             return NotifyOutcome::NotRunning;
         };
         match send_wake_to_socket(&sock_path, action) {
-            Ok(()) => NotifyOutcome::Sent,
+            Ok(()) => {
+                if sock_target_gone(&sock_path) {
+                    NotifyOutcome::NotRunning
+                } else {
+                    NotifyOutcome::Sent
+                }
+            }
             Err(ErrorKind::NotFound | ErrorKind::ConnectionRefused) => NotifyOutcome::NotRunning,
             Err(kind) => NotifyOutcome::Failed(format!(
                 "Single instance unix notify failed: {:?}",
@@ -1330,8 +1389,17 @@ mod platform {
                                 dispatcher.dispatch(WakeAction::from_byte(buf[0]));
                             }
                         }
-                        Err(err) if err.kind() == ErrorKind::Interrupted => continue,
                         Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+                        Err(err)
+                            if matches!(
+                                err.kind(),
+                                ErrorKind::Interrupted
+                                    | ErrorKind::ConnectionAborted
+                                    | ErrorKind::ConnectionReset
+                            ) =>
+                        {
+                            continue;
+                        }
                         Err(err) => {
                             log::error!("Single instance unix listener accept failed: {}", err);
                             break 'outer;
@@ -1370,6 +1438,9 @@ mod platform {
             }
         };
 
+        // OpenOptionsExt::mode 只在新建时生效；对旧版本遗留的 0644 锁文件再收紧一次。
+        let _ = std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o600));
+
         let mut locked = false;
         for round in 0..3 {
             let flock_rc =
@@ -1389,7 +1460,14 @@ mod platform {
             let mut last_err: Option<ErrorKind> = None;
             for attempt in 0..5 {
                 match send_wake_to_socket(&sock_path, action) {
-                    Ok(()) => return PlatformAcquire::HandedOff(None),
+                    Ok(()) => {
+                        if sock_target_gone(&sock_path) {
+                            // 唤醒已送达但目标随后消失（正在退出）：退到外层重抢锁。
+                            saw_missing_sock = true;
+                            break;
+                        }
+                        return PlatformAcquire::HandedOff(None);
+                    }
                     Err(kind @ (ErrorKind::NotFound | ErrorKind::ConnectionRefused)) => {
                         last_err = Some(kind);
                         if attempt < 4 {
