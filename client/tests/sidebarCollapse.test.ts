@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const css = readFileSync(new URL('../src/maapetit.css', import.meta.url), 'utf8');
@@ -20,7 +21,7 @@ const connectPopover = readFileSync(
   'utf8',
 );
 
-const SRC_DIR = new URL('../src/', import.meta.url).pathname;
+const SRC_DIR = fileURLToPath(new URL('../src/', import.meta.url));
 
 function listSourceFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -45,32 +46,30 @@ describe('desktop navigation collapse', () => {
     );
   });
 
-  it('anchors the seam handle to the floating panel edge while the narrow overlay is open', () => {
-    expect(css).toMatch(
-      /#desktop-sidebar\[data-overlay='true'\]\s+\.mp-sidebar-toggle-zone\s*\{[^}]*left:\s*var\(--mp-sidebar-width\);/s,
-    );
+  it('does not change the seam handle or sidebar geometry by window width', () => {
+    expect(css).not.toContain('[data-narrow');
+    expect(css).not.toContain('[data-overlay');
   });
 
-  it('keeps the seam handle permanently visible on narrow windows now that the hamburger is gone', () => {
-    expect(css).toMatch(
-      /#desktop-sidebar\[data-narrow='true'\]\s+\.mp-sidebar-toggle\s*\{[^}]*opacity:\s*1;[^}]*pointer-events:\s*auto;/s,
-    );
-  });
-
-  it('derives the collapsed rail from the 1023px breakpoint plus a manual wide-window toggle', () => {
-    expect(shell).toContain("export const NARROW_NAV_QUERY = '(max-width: 1023px)';");
-    expect(shell).toContain('narrowNav: boolean;');
-    expect(shell).toContain('const narrowNav = useMediaQuery(NARROW_NAV_QUERY);');
-    expect(shell).toContain('const [manualCollapsed, setManualCollapsed] = useState(false);');
-    expect(shell).toContain('const sidebarCollapsed = narrowNav || manualCollapsed;');
-    // Narrow windows open the overlay instead of reflowing the main column.
+  it('uses the breakpoint only for automatic collapse and lets manual toggles override it', () => {
+    expect(shell).toContain("export const NAV_AUTO_COLLAPSE_QUERY = '(max-width: 1023px)';");
+    expect(shell).toContain('const autoCollapsed = useMediaQuery(NAV_AUTO_COLLAPSE_QUERY);');
+    expect(shell).toContain('const [sidebarCollapsed, setSidebarCollapsed] = useState(autoCollapsed);');
     expect(shell).toMatch(
-      /if \(narrowNav\) \{\s*setSidebarExpandedOverlay\(\(prev\) => !prev\);\s*return;\s*\}\s*setManualCollapsed\(\(prev\) => !prev\);/s,
+      /useEffect\(\(\) => \{\s*setSidebarCollapsed\(autoCollapsed\);\s*\}, \[autoCollapsed\]\);/,
     );
-    // Resizing back to a wide window must not leave the overlay branch active.
     expect(shell).toMatch(
-      /useEffect\(\(\) => \{\s*if \(!narrowNav\) setSidebarExpandedOverlay\(false\);\s*\}, \[narrowNav\]\);/s,
+      /const toggleSidebarCollapsed = useCallback\(\s*\(\) => setSidebarCollapsed\(\(prev\) => !prev\),\s*\[\],\s*\);/,
     );
+    for (const removed of [
+      'narrowNav',
+      'sidebarExpandedOverlay',
+      'setSidebarExpandedOverlay',
+      'setManualCollapsed',
+      'NARROW_NAV_QUERY',
+    ]) {
+      expect(shell).not.toContain(removed);
+    }
   });
 
   it('no longer ships the mobile drawer state or the hamburger trigger', () => {
@@ -90,32 +89,41 @@ describe('desktop navigation collapse', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('keeps the docked rail width and floats the expanded panel above the main column', () => {
+  it('keeps one inline sidebar with no narrow-window overlay panel', () => {
     expect(sidebar).toContain('id="desktop-sidebar"');
-    expect(sidebar).toContain("data-narrow={narrowNav ? 'true' : 'false'}");
-    expect(sidebar).toContain("data-overlay={overlayOpen ? 'true' : 'false'}");
+    expect(sidebar).toContain("data-collapsed={collapsed ? 'true' : 'false'}");
     expect(sidebar).toContain("? 'w-[var(--mp-sidebar-collapsed-width)]'");
     expect(sidebar).toContain(": 'w-[var(--mp-sidebar-width)]'");
-    // The overlay panel is absolutely positioned, so the 56px rail remains the layout box.
-    expect(sidebar).toContain('absolute inset-y-0 left-0 z-10 w-[var(--mp-sidebar-width)]');
-    expect(sidebar).toContain('fixed inset-0 z-0 bg-black/25');
-    expect(sidebar).toContain(
-      'const labelsVisible = narrowNav ? sidebarExpandedOverlay : !sidebarCollapsed;',
-    );
-    expect(sidebar).toContain('const overlayOpen = narrowNav && sidebarExpandedOverlay;');
-    expect(sidebar).toMatch(/useModalFocusTrap\(\{\s*active: overlayOpen,\s*containerRef: asideRef,/s);
+    expect(sidebar).toContain('const collapsed = sidebarCollapsed;');
+    for (const removed of [
+      'data-narrow',
+      'data-overlay',
+      'useModalFocusTrap',
+      'fixed inset-0 z-0 bg-black/25',
+      'absolute inset-y-0 left-0 z-10 w-[var(--mp-sidebar-width)]',
+      'role={overlayOpen ?',
+    ]) {
+      expect(sidebar).not.toContain(removed);
+    }
   });
 
   it('keeps the seam toggle and localizes both of its directions', () => {
-    expect(sidebar).toMatch(/sidebarCollapsed,\s*sidebarExpandedOverlay,\s*setSidebarExpandedOverlay,\s*toggleSidebarCollapsed,\s*narrowNav,/);
+    expect(sidebar).toContain('const {');
+    expect(sidebar).toMatch(/navigateRootPage,\s*sidebarCollapsed,\s*toggleSidebarCollapsed,/);
     expect(sidebar).toContain('<div className="mp-sidebar-toggle-zone">');
     expect(sidebar).toContain('data-testid="sidebar-collapse-toggle"');
     expect(sidebar).toContain("t('redesign.nav.expandSidebar', '展开侧边栏')");
     expect(sidebar).toContain("t('redesign.nav.collapseSidebar', '收起侧边栏')");
-    expect(sidebar).toContain('aria-expanded={labelsVisible}');
+    expect(sidebar).toContain('aria-expanded={!collapsed}');
     expect(sidebar).toContain('aria-controls="desktop-sidebar"');
     expect(sidebar).toContain('<PanelLeftClose className="w-3.5 h-3.5" />');
     expect(sidebar).toContain('<PanelLeftOpen className="w-3.5 h-3.5" />');
+  });
+
+  it('asks the navigation indicator to visit entries in their rendered order', () => {
+    expect(sidebar).toMatch(
+      /<SelectionIndicator\s+containerRef={asideRef}\s+activeKey={currentPage}\s+variant="nav"\s+traverseOrdered\s+\/>/s,
+    );
   });
 
   it('renders collapsed items through one shared 32px rail grid', () => {
@@ -174,7 +182,7 @@ describe('desktop navigation collapse', () => {
     expect(statusBar).toContain('aria-label={sidebarCollapsed ? connectionPill.label : undefined}');
   });
 
-  it('keeps the daily-reset readout on the mobile status bar now that the drawer is gone', () => {
+  it('keeps the daily-reset readout on the narrow status bar now that the drawer is gone', () => {
     // The removed mobile drawer was the only <768px readout; assert the narrow status bar carries it.
     const mobileBranch = statusBar.slice(
       statusBar.indexOf('if (isMobile) {'),

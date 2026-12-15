@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
@@ -13,7 +13,6 @@ import { GAME_ICONS } from '@/assets/gameIcons';
 import { useAppStore } from '@/stores/appStore';
 import type { PageView } from '@/stores/types';
 import { isTauri } from '@/utils/paths';
-import { useModalFocusTrap } from '@/components/ui/Modal';
 import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
 import { useShell } from './ShellContext';
 
@@ -86,10 +85,7 @@ export function DesktopSidebar() {
   const {
     navigateRootPage,
     sidebarCollapsed,
-    sidebarExpandedOverlay,
-    setSidebarExpandedOverlay,
     toggleSidebarCollapsed,
-    narrowNav,
   } = useShell();
   const asideRef = useRef<HTMLElement>(null);
   const tauriRuntime = isTauri();
@@ -101,22 +97,7 @@ export function DesktopSidebar() {
     })),
   );
 
-  // Narrow windows keep the 56px rail docked and expand it as a floating panel, so labels are
-  // visible exactly when the overlay is open there. Wide windows toggle the inline rail instead.
-  const labelsVisible = narrowNav ? sidebarExpandedOverlay : !sidebarCollapsed;
-  const overlayOpen = narrowNav && sidebarExpandedOverlay;
-  const collapsed = !labelsVisible;
-
-  const closeOverlay = useCallback(
-    () => setSidebarExpandedOverlay(false),
-    [setSidebarExpandedOverlay],
-  );
-
-  useModalFocusTrap({
-    active: overlayOpen,
-    containerRef: asideRef,
-    onEscape: closeOverlay,
-  });
+  const collapsed = sidebarCollapsed;
 
   const runningCount = useMemo(
     () => instances.filter((inst) => inst.isRunning).length,
@@ -278,42 +259,21 @@ export function DesktopSidebar() {
       id="desktop-sidebar"
       ref={asideRef}
       data-collapsed={collapsed ? 'true' : 'false'}
-      data-narrow={narrowNav ? 'true' : 'false'}
-      data-overlay={overlayOpen ? 'true' : 'false'}
-      // The narrow overlay behaves as a modal panel (focus trap + dimmed backdrop), so it keeps the
-      // dialog semantics the removed mobile drawer used to declare.
-      role={overlayOpen ? 'dialog' : undefined}
-      aria-modal={overlayOpen ? true : undefined}
       aria-label={t('redesign.nav.sidebarLabel', 'Navigation')}
       className={clsx(
-        'relative shrink-0 bg-bg-chrome flex flex-col min-h-0 select-none',
-        // The floating panel paints its own seam, so the rail's border would otherwise show as a
-        // stray vertical line inside the expanded panel (visible through translucent wallpapers).
-        overlayOpen ? 'z-30 border-r border-transparent' : 'border-r border-border-chrome',
+        'relative shrink-0 bg-bg-chrome flex flex-col min-h-0 select-none border-r border-border-chrome',
         sidebarCollapsed
           ? 'w-[var(--mp-sidebar-collapsed-width)]'
           : 'w-[var(--mp-sidebar-width)]',
       )}
     >
-      {overlayOpen && (
-        <div
-          aria-hidden="true"
-          onClick={closeOverlay}
-          className="fixed inset-0 z-0 bg-black/25"
+      <div className="relative flex flex-col min-h-0 flex-1 w-full">
+        <SelectionIndicator
+          containerRef={asideRef}
+          activeKey={currentPage}
+          variant="nav"
+          traverseOrdered
         />
-      )}
-
-      <div
-        className={clsx(
-          'flex flex-col min-h-0',
-          // Overlay mode keeps the 56px docked rail as the layout box, so the expanded panel floats
-          // above the main column instead of pushing it aside.
-          overlayOpen
-            ? 'absolute inset-y-0 left-0 z-10 w-[var(--mp-sidebar-width)] bg-bg-chrome border-r border-border-chrome shadow-[var(--mp-shadow-popover)]'
-            : 'flex-1 w-full',
-        )}
-      >
-        <SelectionIndicator containerRef={asideRef} activeKey={currentPage} variant="nav" />
         {sidebarBody()}
       </div>
 
@@ -322,21 +282,21 @@ export function DesktopSidebar() {
           type="button"
           onClick={toggleSidebarCollapsed}
           aria-label={
-            labelsVisible
+            !collapsed
               ? t('redesign.nav.collapseSidebar', '收起侧边栏')
               : t('redesign.nav.expandSidebar', '展开侧边栏')
           }
-          aria-expanded={labelsVisible}
+          aria-expanded={!collapsed}
           aria-controls="desktop-sidebar"
           title={
-            labelsVisible
+            !collapsed
               ? t('redesign.nav.collapseSidebar', '收起侧边栏')
               : t('redesign.nav.expandSidebar', '展开侧边栏')
           }
           data-testid="sidebar-collapse-toggle"
           className="mp-sidebar-toggle"
         >
-          {labelsVisible ? (
+          {!collapsed ? (
             <PanelLeftClose className="w-3.5 h-3.5" />
           ) : (
             <PanelLeftOpen className="w-3.5 h-3.5" />

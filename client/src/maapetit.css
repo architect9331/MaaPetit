@@ -1069,11 +1069,6 @@ html.dark .mp-conn-pill-connecting {
   display: flex;
   align-items: center;
 }
-/* Narrow-window overlay: the rail stays 56px wide as the layout box while the panel paints at
-   180px, so the seam handle has to follow the panel edge instead of the 56px box it is anchored to. */
-#desktop-sidebar[data-overlay='true'] .mp-sidebar-toggle-zone {
-  left: var(--mp-sidebar-width);
-}
 .mp-sidebar-toggle {
   position: absolute;
   left: 0;
@@ -1097,12 +1092,6 @@ html.dark .mp-conn-pill-connecting {
 }
 .mp-sidebar-toggle-zone:hover .mp-sidebar-toggle,
 .mp-sidebar-toggle-zone:focus-within .mp-sidebar-toggle {
-  opacity: 1;
-  pointer-events: auto;
-}
-/* Narrow windows have no hamburger any more, so the seam handle is the only way to reveal the
-   labels; keep it visible there instead of hiding it behind hover. Wide windows keep hover reveal. */
-#desktop-sidebar[data-narrow='true'] .mp-sidebar-toggle {
   opacity: 1;
   pointer-events: auto;
 }

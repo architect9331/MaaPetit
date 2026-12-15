@@ -50,16 +50,9 @@ export interface ShellContextValue {
   connectAnchorRef: RefObject<HTMLButtonElement | null>;
   activeConnectAnchorEl: HTMLElement | null;
 
-  /** Narrow-window temporary expanded sidebar overlay (never reflows the main column). */
-  sidebarExpandedOverlay: boolean;
-  setSidebarExpandedOverlay: (open: boolean) => void;
-
-  /** Desktop navigation rail collapsed state (shared by sidebar and status bar). */
+  /** Navigation rail collapsed state; manual toggles stay until the window crosses the breakpoint. */
   sidebarCollapsed: boolean;
   toggleSidebarCollapsed: () => void;
-
-  /** Viewport is <=1023px: the rail auto-collapses and expands as an overlay. */
-  narrowNav: boolean;
 
   /** Add-task panel open state shared between Toolbar host and main workspace. */
   showAddTaskPanel: boolean;
@@ -114,11 +107,10 @@ export interface ShellContextValue {
 const ShellContext = createContext<ShellContextValue | null>(null);
 
 /**
- * Breakpoint where the navigation rail stops being an inline column and behaves as an
- * overlay drawer. Matches the `.mp-header-action` collapse contract (<1024px) so the top
- * action row and the rail switch modes together.
+ * Breakpoint at which the inline navigation rail automatically collapses. Width only selects
+ * this initial state; it never changes the rail's presentation or the seam toggle's visibility.
  */
-export const NARROW_NAV_QUERY = '(max-width: 1023px)';
+export const NAV_AUTO_COLLAPSE_QUERY = '(max-width: 1023px)';
 
 export interface ShellProviderProps {
   showAddTaskPanel: boolean;
@@ -139,17 +131,13 @@ export function ShellProvider({
   const [logsOpen, setLogsOpen] = useState(false);
   const [connectPopoverOpen, setConnectPopoverOpen] = useState(false);
   const [activeConnectAnchorEl, setActiveConnectAnchorEl] = useState<HTMLElement | null>(null);
-  const [sidebarExpandedOverlay, setSidebarExpandedOverlay] = useState(false);
-  const [manualCollapsed, setManualCollapsed] = useState(false);
-  const narrowNav = useMediaQuery(NARROW_NAV_QUERY);
-  // Narrow windows always render the 56px rail; manual collapse only matters on wide windows.
-  const sidebarCollapsed = narrowNav || manualCollapsed;
-
-  // A rail expanded as an overlay has no meaning once the window is wide again; closing it here
-  // keeps the inline sidebar from being stuck in the overlay branch after a resize.
+  const autoCollapsed = useMediaQuery(NAV_AUTO_COLLAPSE_QUERY);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(autoCollapsed);
+  // Crossing the breakpoint reasserts the width-driven state. Manual toggles on the same side
+  // keep working because this effect does not depend on them.
   useEffect(() => {
-    if (!narrowNav) setSidebarExpandedOverlay(false);
-  }, [narrowNav]);
+    setSidebarCollapsed(autoCollapsed);
+  }, [autoCollapsed]);
 
   const [cropInitialTab, setCropInitialTab] = useState<CropWorkbenchTab>('handbook');
   const [cropJumpSeq, setCropJumpSeq] = useState(0);
@@ -187,15 +175,10 @@ export function ShellProvider({
   }, []);
 
   const toggleLogs = useCallback(() => setLogsOpen((prev) => !prev), []);
-  // Wide windows collapse the inline rail in place; narrow windows open the overlay instead of
-  // reflowing the main column, so the toggle means "show me the labels" in both modes.
-  const toggleSidebarCollapsed = useCallback(() => {
-    if (narrowNav) {
-      setSidebarExpandedOverlay((prev) => !prev);
-      return;
-    }
-    setManualCollapsed((prev) => !prev);
-  }, [narrowNav]);
+  const toggleSidebarCollapsed = useCallback(
+    () => setSidebarCollapsed((prev) => !prev),
+    [],
+  );
   const toggleConnectPopover = useCallback((anchor?: HTMLElement | null) => {
     const next = !connectPopoverOpenRef.current;
     connectPopoverOpenRef.current = next;
@@ -247,7 +230,6 @@ export function ShellProvider({
       setNeighborJumpId(null);
       setCreatureJumpId(null);
       setStarseaJumpTarget(null);
-      setSidebarExpandedOverlay(false);
       setCurrentPage(page);
     },
     [setCurrentPage],
@@ -332,11 +314,8 @@ export function ShellProvider({
       toggleConnectPopover,
       connectAnchorRef,
       activeConnectAnchorEl,
-      sidebarExpandedOverlay,
-      setSidebarExpandedOverlay,
       sidebarCollapsed,
       toggleSidebarCollapsed,
-      narrowNav,
       showAddTaskPanel,
       setShowAddTaskPanel,
       toggleAddTaskPanel,
@@ -383,10 +362,8 @@ export function ShellProvider({
       connectPopoverOpen,
       toggleConnectPopover,
       activeConnectAnchorEl,
-      sidebarExpandedOverlay,
       sidebarCollapsed,
       toggleSidebarCollapsed,
-      narrowNav,
       showAddTaskPanel,
       setShowAddTaskPanel,
       toggleAddTaskPanel,

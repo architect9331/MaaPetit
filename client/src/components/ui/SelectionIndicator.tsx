@@ -3,6 +3,8 @@ import clsx from 'clsx';
 import { useAppStore } from '@/stores/appStore';
 import {
   playSelectionIndicator,
+  playSelectionTraversal,
+  getSelectionTraversalPath,
   type SelectionIndicatorPose,
 } from '@/utils/interfaceMotion';
 
@@ -12,6 +14,8 @@ interface SelectionIndicatorProps {
   variant: 'nav' | 'segmented';
   /** 兄弟项布局变化可能移动当前项但不会改变其尺寸，用它触发重新测量。 */
   layoutKey?: string;
+  /** 按实际渲染顺序经过中间项，而不是远距离时直接跳过去。 */
+  traverseOrdered?: boolean;
 }
 
 export function SelectionIndicator({
@@ -19,10 +23,12 @@ export function SelectionIndicator({
   activeKey,
   variant,
   layoutKey,
+  traverseOrdered = false,
 }: SelectionIndicatorProps) {
   const indicatorRef = useRef<HTMLDivElement>(null);
   const previousPoseRef = useRef<SelectionIndicatorPose | null>(null);
   const previousKeyRef = useRef(activeKey);
+  const motionInterruptedRef = useRef(false);
   const interfaceMotionEnabled = useAppStore((state) => state.interfaceMotionEnabled);
 
   useEffect(() => {
@@ -37,12 +43,33 @@ export function SelectionIndicator({
 
     let currentAnimation: Animation | null = null;
     let disposed = false;
+    const motionInterrupted = motionInterruptedRef.current;
+    motionInterruptedRef.current = false;
 
-    const findActive = () =>
-      Array.from(container.querySelectorAll('[data-selection-key]')).find(
-        (element) =>
-          (element as Element).getAttribute('data-selection-key') === activeKey,
+    const findElement = (key: string) =>
+      Array.from(container.querySelectorAll<HTMLElement>('[data-selection-key]')).find(
+        (element) => element.getAttribute('data-selection-key') === key,
       );
+    const findActive = () => findElement(activeKey);
+
+    const isClippedByScrollPort = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      const centerY = rect.top + rect.height / 2;
+      let parent = element.parentElement;
+      while (parent) {
+        const style = getComputedStyle(parent);
+        if (
+          (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+          parent.scrollHeight > parent.clientHeight + 1
+        ) {
+          const viewport = parent.getBoundingClientRect();
+          if (centerY < viewport.top || centerY > viewport.bottom) return true;
+        }
+        if (parent === container) break;
+        parent = parent.parentElement;
+      }
+      return false;
+    };
 
     const findScrollContainers = (root: Element): HTMLElement[] => {
       const result: HTMLElement[] = [];
@@ -73,13 +100,16 @@ export function SelectionIndicator({
       }
 
       const containerRect = container.getBoundingClientRect();
-      const activeRect = active.getBoundingClientRect();
-      const next = {
-        x: activeRect.left - containerRect.left + container.scrollLeft,
-        y: activeRect.top - containerRect.top + container.scrollTop,
-        width: activeRect.width,
-        height: activeRect.height,
+      const measure = (element: Element): SelectionIndicatorPose => {
+        const rect = element.getBoundingClientRect();
+        return {
+          x: rect.left - containerRect.left + container.scrollLeft,
+          y: rect.top - containerRect.top + container.scrollTop,
+          width: rect.width,
+          height: rect.height,
+        };
       };
+      const next = measure(active);
       if (next.width <= 0 || next.height <= 0) {
         indicator.style.opacity = '0';
         previousPoseRef.current = null;
@@ -88,7 +118,14 @@ export function SelectionIndicator({
       }
 
       const previous = previousPoseRef.current;
-      const selectionChanged = previousKeyRef.current !== activeKey;
+      const previousKey = previousKeyRef.current;
+      const selectionChanged = previousKey !== activeKey;
+      const animationInFlight =
+        currentAnimation !== null && currentAnimation.playState === 'running';
+      if (animationInFlight) {
+        currentAnimation?.cancel();
+        currentAnimation = null;
+      }
       previousPoseRef.current = next;
       previousKeyRef.current = activeKey;
 
@@ -97,13 +134,40 @@ export function SelectionIndicator({
       indicator.style.transform = `translate3d(${next.x}px, ${next.y}px, 0)`;
       indicator.style.opacity = '1';
 
-      if (selectionChanged && previous) {
-        currentAnimation = playSelectionIndicator(
-          indicator,
-          previous,
-          next,
-          interfaceMotionEnabled,
-        );
+      if (selectionChanged && previous && !animationInFlight && !motionInterrupted) {
+        if (traverseOrdered) {
+          const visibleStops = Array.from(
+            container.querySelectorAll<HTMLElement>('[data-selection-key]'),
+          ).flatMap((element) => {
+            if (isClippedByScrollPort(element)) return [];
+            const pose = measure(element);
+            if (pose.width <= 0 || pose.height <= 0) return [];
+            const key = element.getAttribute('data-selection-key');
+            return key ? [{ key, pose }] : [];
+          });
+          const path = getSelectionTraversalPath(visibleStops, previousKey, activeKey);
+          if (path.length > 2) {
+            currentAnimation = playSelectionTraversal(
+              indicator,
+              path.map((stop) => stop.pose),
+              interfaceMotionEnabled,
+            );
+          } else if (path.length === 2) {
+            currentAnimation = playSelectionIndicator(
+              indicator,
+              path[0].pose,
+              path[1].pose,
+              interfaceMotionEnabled,
+            );
+          }
+        } else {
+          currentAnimation = playSelectionIndicator(
+            indicator,
+            previous,
+            next,
+            interfaceMotionEnabled,
+          );
+        }
       }
     };
 
@@ -119,10 +183,16 @@ export function SelectionIndicator({
     return () => {
       disposed = true;
       observer?.disconnect();
+      if (
+        currentAnimation !== null &&
+        currentAnimation.playState === 'running'
+      ) {
+        motionInterruptedRef.current = true;
+      }
       currentAnimation?.cancel();
       scrollContainers.forEach((sc) => sc.removeEventListener('scroll', update));
     };
-  }, [activeKey, containerRef, interfaceMotionEnabled, layoutKey]);
+  }, [activeKey, containerRef, interfaceMotionEnabled, layoutKey, traverseOrdered]);
 
   return (
     <div
