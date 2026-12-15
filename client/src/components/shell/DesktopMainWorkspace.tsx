@@ -71,7 +71,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useShell } from './ShellContext';
 import { MobileNavTrigger } from './MobileNavTrigger';
 import { MobileSheet } from './MobileSheet';
-import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
+import { TabRail } from '@/components/ui/TabRail';
 
 const LazyRecentlyClosedPanel = lazy(async () => {
   const module = await import('@/components/RecentlyClosedPanel');
@@ -103,51 +103,6 @@ function formatElapsed(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
-
-export interface TabRailScrollCalcInput {
-  scrollLeft: number;
-  clientWidth: number;
-  scrollWidth: number;
-  itemLeft: number;
-  itemWidth: number;
-  padding?: number;
-}
-
-/** Compute the target horizontal scrollLeft to bring a flow tab fully into view inside the rail. */
-export function computeTabRailScrollLeftForItem({
-  scrollLeft,
-  clientWidth,
-  scrollWidth,
-  itemLeft,
-  itemWidth,
-  padding = 12,
-}: TabRailScrollCalcInput): number {
-  const maxScroll = Math.max(0, scrollWidth - clientWidth);
-  if (maxScroll <= 0 || clientWidth <= 0 || itemWidth <= 0) {
-    return 0;
-  }
-  const current = Math.max(0, Math.min(maxScroll, scrollLeft));
-  const itemRight = itemLeft + itemWidth;
-  if (itemLeft < current) {
-    return Math.max(0, Math.min(maxScroll, itemLeft - padding));
-  }
-  if (itemRight > current + clientWidth) {
-    return Math.max(0, Math.min(maxScroll, itemRight - clientWidth + padding));
-  }
-  return current;
-}
-
-/** Translate vertical mouse-wheel deltas into horizontal scroll offsets when the rail overflows. */
-export function computeTabRailWheelScrollDelta(
-  deltaX: number,
-  deltaY: number,
-  deltaMode: number,
-): number {
-  if (deltaY === 0) return 0;
-  if (deltaX !== 0 && Math.abs(deltaX) >= Math.abs(deltaY)) return 0;
-  const scale = deltaMode === 1 ? 24 : deltaMode === 2 ? 160 : 1;
-  return deltaY * scale;
 }
 
 export interface FlowTabCloseState {
@@ -353,8 +308,6 @@ export function DesktopMainWorkspace() {
   const translations = interfaceTranslations[langKey];
 
   // Instance tab rail overflow, quick-pick, inline rename, add-flow dropdown & recently closed popover
-  const tabRailRef = useRef<HTMLDivElement>(null);
-  const tabItemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [splitContainerEl, setSplitContainerEl] = useState<HTMLDivElement | null>(null);
   const addFlowBtnRef = useRef<HTMLButtonElement>(null);
   const addFlowMenuRef = useRef<HTMLDivElement>(null);
@@ -363,8 +316,6 @@ export function DesktopMainWorkspace() {
   const recentBtnRef = useRef<HTMLButtonElement>(null);
 
   const [railOverflow, setRailOverflow] = useState(false);
-  const [railFadeLeft, setRailFadeLeft] = useState(false);
-  const [railFadeRight, setRailFadeRight] = useState(false);
   const [addFlowOpen, setAddFlowOpen] = useState(false);
   const [addFlowPos, setAddFlowPos] = useState({ top: 56, left: 200 });
   const [quickPickOpen, setQuickPickOpen] = useState(false);
@@ -484,95 +435,12 @@ export function DesktopMainWorkspace() {
     }
   }, [showAddTaskPanel, isNarrowSplit]);
 
-  // Measure horizontal tab rail overflow
-  const updateRailFade = useCallback(() => {
-    const el = tabRailRef.current;
-    if (!el) return;
-    const overflow = el.scrollWidth > el.clientWidth + 4;
-    setRailOverflow(overflow);
-    setRailFadeLeft(overflow && el.scrollLeft > 4);
-    setRailFadeRight(overflow && el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
-  }, []);
-
-  const tabLayoutSignature = useMemo(
-    () => instances.map((inst) => `${inst.id}:${inst.name}:${inst.isRunning ? 1 : 0}`).join('\u0001'),
-    [instances],
-  );
-
-  useEffect(() => {
-    if (isMobile) return;
-    updateRailFade();
-    const rafId = window.requestAnimationFrame(updateRailFade);
-    const el = tabRailRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') {
-      return () => window.cancelAnimationFrame(rafId);
-    }
-    const ro = new ResizeObserver(updateRailFade);
-    ro.observe(el);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      ro.disconnect();
-    };
-  }, [tabLayoutSignature, isMobile, updateRailFade]);
-
   // Close the overflow quick-pick dropdown once all flow tabs fit inside the rail again
   useEffect(() => {
     if (!railOverflow && quickPickOpen) {
       setQuickPickOpen(false);
     }
   }, [railOverflow, quickPickOpen]);
-
-  // Support vertical mouse-wheel scrolling along the horizontal flow tab rail
-  useEffect(() => {
-    if (isMobile || instances.length === 0) return;
-    const el = tabRailRef.current;
-    if (!el) return;
-    const onWheel = (event: WheelEvent) => {
-      const maxScroll = el.scrollWidth - el.clientWidth;
-      if (maxScroll <= 1) return;
-      const delta = computeTabRailWheelScrollDelta(event.deltaX, event.deltaY, event.deltaMode);
-      if (delta === 0) return;
-      event.preventDefault();
-      const nextScrollLeft = Math.max(0, Math.min(maxScroll, el.scrollLeft + delta));
-      if (nextScrollLeft !== el.scrollLeft) {
-        el.scrollLeft = nextScrollLeft;
-        updateRailFade();
-      }
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [isMobile, instances.length, updateRailFade]);
-
-  // Ensure a flow tab (and its close button) scrolls fully into view inside the rail
-  const scrollTabIntoView = useCallback(
-    (tabId: string) => {
-      const rail = tabRailRef.current;
-      const tab = tabItemRefs.current.get(tabId);
-      if (!rail || !tab) return;
-      const railRect = rail.getBoundingClientRect();
-      const tabRect = tab.getBoundingClientRect();
-      const nextScrollLeft = computeTabRailScrollLeftForItem({
-        scrollLeft: rail.scrollLeft,
-        clientWidth: rail.clientWidth,
-        scrollWidth: rail.scrollWidth,
-        itemLeft: rail.scrollLeft + (tabRect.left - railRect.left),
-        itemWidth: tabRect.width,
-      });
-      if (Math.abs(nextScrollLeft - rail.scrollLeft) > 0.5) {
-        rail.scrollLeft = nextScrollLeft;
-      }
-      updateRailFade();
-    },
-    [updateRailFade],
-  );
-
-  // Ensure the active flow tab (and its close button) scrolls into view when created or switched
-  const activeTabId = activeInstance?.id ?? null;
-  useEffect(() => {
-    if (isMobile || !activeTabId) return;
-    const rafId = window.requestAnimationFrame(() => scrollTabIntoView(activeTabId));
-    return () => window.cancelAnimationFrame(rafId);
-  }, [activeTabId, instances.length, railOverflow, isMobile, scrollTabIntoView]);
 
   // Close popovers on outside click / Escape
   useEffect(() => {
@@ -1052,7 +920,10 @@ export function DesktopMainWorkspace() {
   const presets = projectInterface?.preset ?? [];
   const hasFlows = instances.length > 0;
   const flowTabLayoutKey = useMemo(
-    () => instances.map((instance) => `${instance.id}:${instance.name}`).join('|'),
+    () =>
+      instances
+        .map((instance) => `${instance.id}:${instance.name}:${instance.isRunning ? 1 : 0}`)
+        .join('|'),
     [instances],
   );
 
@@ -1087,177 +958,92 @@ export function DesktopMainWorkspace() {
               </span>
             )
           ) : hasFlows ? (
-            <div className="mp-rail min-w-0">
-              <div className="relative min-w-0 flex-1 overflow-hidden flex items-center">
-                <div
-                  ref={tabRailRef}
-                  onScroll={updateRailFade}
-                  role="tablist"
-                  aria-label={t('redesign.nav.instances', '自动流')}
-                  className="relative mp-rail-scroll mp-flow-rail-scroll mp-has-selection-indicator"
-                >
-                  <SelectionIndicator
-                    containerRef={tabRailRef}
-                    activeKey={activeInstance?.id ?? ''}
-                    variant="segmented"
-                    layoutKey={flowTabLayoutKey}
-                  />
-                  {instances.map((inst) => {
-                    const isActive = inst.id === activeInstance?.id;
-                    const isEditing = editingId === inst.id;
-                    const isClosing = closingTabSet.has(inst.id);
-                    const canClose = canCloseFlowTab({
-                      openInstanceCount,
-                      isRunning: inst.isRunning,
-                      isEditing,
-                      isClosing,
-                    });
-                    const isClosable = closableFlowTabIds.has(inst.id);
-                    const { isVisible: isCloseVisible, isArmed: isCloseArmed } =
-                      getFlowTabCloseVisualState(flowTabCloseSnapshot, {
-                        id: inst.id,
-                        isActive,
-                        isClosable,
-                      });
-                    return (
-                      <div
-                        key={inst.id}
-                        ref={(node) => {
-                          if (node) {
-                            tabItemRefs.current.set(inst.id, node);
-                          } else {
-                            tabItemRefs.current.delete(inst.id);
-                          }
-                        }}
-                        data-instance-id={inst.id}
-                        data-selection-key={inst.id}
-                        role="tab"
-                        aria-selected={isActive}
-                        onMouseDown={(e) => {
-                          if (e.button === 1 && canClose) e.preventDefault();
-                        }}
-                        onAuxClick={(e) => {
-                          if (e.button !== 1 || !canClose) return;
-                          e.preventDefault();
-                          e.stopPropagation();
-                          handleRequestCloseInstances([inst.id], inst.name);
-                        }}
-                        onPointerEnter={() => {
-                          flowTabCloseControllerRef.current?.handlePointerEnter(inst.id);
-                        }}
-                        onPointerLeave={() => {
-                          flowTabCloseControllerRef.current?.handlePointerLeave(inst.id);
-                        }}
-                        onPointerDown={() => {
-                          flowTabCloseControllerRef.current?.handlePointerDown(inst.id);
-                        }}
-                        onClick={() => {
-                          if (isClosing || isEditing) return;
-                          setActiveInstance(inst.id);
-                        }}
-                        onDoubleClick={(e) => {
-                          if (isClosing) return;
-                          if ((e.target as HTMLElement | null)?.closest('.mp-rail-tab-close')) return;
-                          e.stopPropagation();
-                          setEditingId(inst.id);
-                          setEditName(inst.name);
-                        }}
-                        onContextMenu={(e) => {
-                          if (isClosing) {
-                            e.preventDefault();
-                            return;
-                          }
-                          openInstanceContextMenu(e, inst.id);
-                        }}
-                        className={clsx(
-                          'relative z-[1] group mp-rail-tab max-w-[168px]',
-                          isActive && 'active',
-                          !isEditing && (canClose || isClosing) && 'mp-rail-tab-closable',
-                          isCloseVisible && 'is-close-visible',
-                          isCloseArmed && 'is-close-armed',
-                        )}
-                      >
-                        {isEditing ? (
-                          <input
-                            type="text"
-                            value={editName}
-                            autoFocus
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => setEditName(e.target.value)}
-                            onBlur={handleSaveRename}
-                            onKeyDown={(e) => {
-                              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                              if (e.key === 'Enter') handleSaveRename();
-                              if (e.key === 'Escape') {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                setEditingId(null);
-                              }
-                            }}
-                            className="w-28 h-6 px-1.5 text-xs rounded-[4px] border border-accent bg-bg-elevated text-text-primary focus:outline-none"
-                          />
-                        ) : (
-                          <>
-                            {inst.isRunning && (
-                              <span className="w-2 h-2 rounded-full bg-accent task-running-indicator shrink-0" />
-                            )}
-                            <span
-                              className={clsx(
-                                'truncate',
-                                isClosable && 'mp-rail-tab-label',
-                              )}
-                            >
-                              {inst.name}
-                            </span>
-                            {canClose && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleRequestCloseInstances([inst.id], inst.name);
-                                }}
-                                aria-label={t('common.close')}
-                                title={t('common.close')}
-                                className="mp-rail-tab-close w-4 h-4 rounded text-text-muted"
-                              >
-                                <X className="w-3.5 h-3.5" strokeWidth={2} />
-                              </button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-                {railFadeLeft && (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 left-0 w-4 bg-gradient-to-r from-[var(--color-bg-panel)] to-transparent"
-                  />
-                )}
-                {railFadeRight && (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 right-0 w-5 bg-gradient-to-l from-[var(--color-bg-panel)] to-transparent"
-                  />
-                )}
-              </div>
-
-              {/* Conditional quick-pick dropdown inside rail when overflowing */}
-              {railOverflow && (
-                <button
-                  ref={quickPickBtnRef}
-                  type="button"
-                  onClick={handleOpenQuickPick}
-                  aria-expanded={quickPickOpen}
-                  aria-label={t('redesign.nav.instances', '切换自动流')}
-                  title={t('redesign.nav.instances', '切换自动流')}
-                  className="w-6 h-7 rounded-[4px] inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors shrink-0"
-                >
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+            <TabRail
+              mode="editable"
+              ariaLabel={t('redesign.nav.instances', '自动流')}
+              activeId={activeInstance?.id ?? null}
+              items={instances.map((inst) => {
+                const isActive = inst.id === activeInstance?.id;
+                const isEditing = editingId === inst.id;
+                const isClosing = closingTabSet.has(inst.id);
+                const canClose = canCloseFlowTab({
+                  openInstanceCount,
+                  isRunning: inst.isRunning,
+                  isEditing,
+                  isClosing,
+                });
+                const isClosable = closableFlowTabIds.has(inst.id);
+                const { isVisible: isCloseVisible, isArmed: isCloseArmed } =
+                  getFlowTabCloseVisualState(flowTabCloseSnapshot, {
+                    id: inst.id,
+                    isActive,
+                    isClosable,
+                  });
+                return {
+                  id: inst.id,
+                  content: inst.name,
+                  isRunning: inst.isRunning,
+                  close: {
+                    canClose,
+                    isClosable,
+                    isClosing,
+                    isCloseVisible,
+                    isCloseArmed,
+                  },
+                };
+              })}
+              onSelect={(id) => setActiveInstance(id)}
+              editable={{
+                editing: editingId
+                  ? {
+                      id: editingId,
+                      value: editName,
+                      onChange: setEditName,
+                      onCommit: handleSaveRename,
+                      onCancel: () => setEditingId(null),
+                    }
+                  : null,
+                closeLabel: t('common.close'),
+                renameHint: t('titleBar.renameInstance'),
+                onStartEdit: (id) => {
+                  const inst = instances.find((entry) => entry.id === id);
+                  if (!inst) return;
+                  setEditingId(id);
+                  setEditName(inst.name);
+                },
+                onClose: (id) => {
+                  const inst = instances.find((entry) => entry.id === id);
+                  if (inst) handleRequestCloseInstances([id], inst.name);
+                },
+                onContextMenu: (id, event) => openInstanceContextMenu(event, id),
+                onPointerEnter: (id) =>
+                  flowTabCloseControllerRef.current?.handlePointerEnter(id),
+                onPointerLeave: (id) =>
+                  flowTabCloseControllerRef.current?.handlePointerLeave(id),
+                onPointerDown: (id) =>
+                  flowTabCloseControllerRef.current?.handlePointerDown(id),
+              }}
+              layoutKey={flowTabLayoutKey}
+              onOverflowChange={setRailOverflow}
+              className="min-w-0"
+              scrollClassName="mp-flow-rail-scroll"
+              showEdgeFades
+              trailing={
+                railOverflow ? (
+                  <button
+                    ref={quickPickBtnRef}
+                    type="button"
+                    onClick={handleOpenQuickPick}
+                    aria-expanded={quickPickOpen}
+                    aria-label={t('redesign.nav.instances', '切换自动流')}
+                    title={t('redesign.nav.instances', '切换自动流')}
+                    className="w-6 h-7 rounded-[4px] inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors shrink-0"
+                  >
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  </button>
+                ) : undefined
+              }
+            />
           ) : (
             <span className="text-[14px] font-semibold text-text-primary">
               {t('redesign.nav.instances', '自动流')}
@@ -1723,7 +1509,6 @@ export function DesktopMainWorkspace() {
               onSelect={(id) => {
                 setActiveInstance(id);
                 setQuickPickOpen(false);
-                window.requestAnimationFrame(() => scrollTabIntoView(id));
               }}
               onCloseInstance={(inst) => {
                 if (confirmBeforeDelete) {

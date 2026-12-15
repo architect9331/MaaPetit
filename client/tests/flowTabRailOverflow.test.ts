@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   FlowQuickPickMenu,
   canCloseFlowTab,
+} from '@/components/shell/DesktopMainWorkspace';
+import {
   computeTabRailScrollLeftForItem,
   computeTabRailWheelScrollDelta,
-} from '@/components/shell/DesktopMainWorkspace';
+} from '@/components/ui/tabRailScroll';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
 
 let dom: ReturnType<typeof makeWorkbenchDom>;

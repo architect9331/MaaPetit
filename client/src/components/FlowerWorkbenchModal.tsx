@@ -41,6 +41,7 @@ import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
+import { TabRail } from './ui/TabRail';
 import {
   AlertTriangle,
   ArrowDown,
@@ -1119,25 +1120,17 @@ export function FlowerWorkbenchModal({
             <div className="mp-page-header-left">
               <MobileNavTrigger />
               {backBanner && <span className="hidden md:inline-flex shrink-0">{backBanner}</span>}
-              <div role="tablist" aria-label={t('flowerWorkbench.title')} className="mp-rail min-w-0">
-                <div className="mp-rail-scroll">
-                  {flowerTabs.map((item) => {
-                    const active = tab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => openTab(item.id)}
-                        className={clsx('mp-rail-tab', active && 'is-active')}
-                      >
-                        <span>{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <TabRail
+                ariaLabel={t('flowerWorkbench.title')}
+                activeId={tab}
+                items={flowerTabs.map((item) => ({
+                  id: item.id,
+                  content: item.label,
+                }))}
+                layoutKey={flowerTabs.map((item) => item.label).join('|')}
+                onSelect={openTab}
+                className="min-w-0"
+              />
             </div>
             <div className="mp-page-header-right">
               <HandbookProgressPill
