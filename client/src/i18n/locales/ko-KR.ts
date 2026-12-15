@@ -4,6 +4,7 @@ export default {
     locateOnIslet: "강조",
     coinsAmount: "{{price}} 코인",
     creatureSearchPlaceholder: "생물 이름, 세트 또는 병음 검색",
+    creatureColPrice: "판매가",
     backTo: "{{label}}(으)로 돌아가기",
     whereShort: {
       hexia: "허샤",
@@ -12,6 +13,9 @@ export default {
       home: "홈",
     },
     neighborSearchPlaceholder: "이웃 이름, 별명, 특기 또는 병음 검색",
+    neighborColNeighbor: "이웃",
+    neighborColHobbies: "특기 · 취미",
+    neighborColBirthday: "생일",
     bondUnlockQuest: "《{{quest}}》 완료 후 승급",
     bondUnlockAfter: "{{step}} 후 승급",
     advancedIslet: "고급",

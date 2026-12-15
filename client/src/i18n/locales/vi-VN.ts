@@ -6,6 +6,7 @@ export default {
     locateOnIslet: "Tô sáng",
     coinsAmount: "{{price}} xu",
     creatureSearchPlaceholder: "Tìm theo tên sinh vật hoặc bộ sưu tập",
+    creatureColPrice: "Giá bán",
     backTo: "Quay lại {{label}}",
     whereShort: {
       hexia: "Hexia",
@@ -14,6 +15,9 @@ export default {
       home: "Quê nhà",
     },
     neighborSearchPlaceholder: "Tìm theo tên, biệt danh hoặc sở trường của hàng xóm",
+    neighborColNeighbor: "Hàng xóm",
+    neighborColHobbies: "Sở trường",
+    neighborColBirthday: "Sinh nhật",
     bondUnlockQuest: "Hoàn thành “{{quest}}” để lên cấp",
     bondUnlockAfter: "Lên cấp sau khi: {{step}}",
     advancedIslet: "Nâng cao",

@@ -4,6 +4,7 @@ export default {
     locateOnIslet: "Highlight",
     coinsAmount: "{{price}} coins",
     creatureSearchPlaceholder: "Search creature names, sets or pinyin",
+    creatureColPrice: "Price",
     backTo: "Back to {{label}}",
     whereShort: {
       hexia: "Hexia",
@@ -12,6 +13,9 @@ export default {
       home: "Home",
     },
     neighborSearchPlaceholder: "Search neighbor names, nicknames, hobbies or pinyin",
+    neighborColNeighbor: "Neighbor",
+    neighborColHobbies: "Hobbies",
+    neighborColBirthday: "Birthday",
     bondUnlockQuest: "Complete “{{quest}}” to level up",
     bondUnlockAfter: "Level up after: {{step}}",
     advancedIslet: "Advanced",

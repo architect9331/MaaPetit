@@ -4,6 +4,7 @@ export default {
     locateOnIslet: "ハイライト",
     coinsAmount: "{{price}} コイン",
     creatureSearchPlaceholder: "生き物の名前・セット・ピンインで検索",
+    creatureColPrice: "売価",
     backTo: "{{label}} に戻る",
     whereShort: {
       hexia: "禾夏",
@@ -12,6 +13,9 @@ export default {
       home: "ホーム",
     },
     neighborSearchPlaceholder: "友隣の名前・ニックネーム・特技・ピンインで検索",
+    neighborColNeighbor: "友隣",
+    neighborColHobbies: "特技・趣味",
+    neighborColBirthday: "誕生日",
     bondUnlockQuest: "『{{quest}}』を完了すると昇級",
     bondUnlockAfter: "{{step}}後に昇級",
     advancedIslet: "上級",

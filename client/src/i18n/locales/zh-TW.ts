@@ -4,6 +4,7 @@ export default {
     locateOnIslet: "點亮",
     coinsAmount: "{{price}} 碎錢",
     creatureSearchPlaceholder: "搜尋生物名稱、套裝或拼音",
+    creatureColPrice: "售價",
     backTo: "返回 {{label}}",
     whereShort: {
       hexia: "禾夏",
@@ -12,6 +13,9 @@ export default {
       home: "家園",
     },
     neighborSearchPlaceholder: "搜尋友鄰姓名、暱稱、特長或拼音",
+    neighborColNeighbor: "友鄰",
+    neighborColHobbies: "擅長愛好",
+    neighborColBirthday: "生日",
     bondUnlockQuest: "完成《{{quest}}》後可升級",
     bondUnlockAfter: "{{step}}後可升級",
     advancedIslet: "進階",
