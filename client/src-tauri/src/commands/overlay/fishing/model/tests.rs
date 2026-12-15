@@ -1066,3 +1066,28 @@ fn first_placement_commits_before_emit_and_cannot_acknowledge_a_replacement() {
     assert!(!st.build_config_snapshot().visible);
     assert!(st.geometry_revision > st.applied_geometry_revision);
 }
+
+#[test]
+fn capture_protection_defaults_on_and_can_change_while_visible() {
+    let mut state = OverlayState::default();
+    let mut payload = serde_json::json!({"enabled": true, "visible": true});
+    for expected in [true, false, true] {
+        let options = serde_json::from_value(payload.clone()).unwrap();
+        assert!(state.apply_synced_options(options));
+        let action = state.plan_reconcile_step(
+            true,
+            Some(true),
+            GameActive(test_rect()),
+            1.0,
+            true,
+            Instant::now(),
+        );
+        assert!(matches!(action, ShowAndUpdate {
+            need_show: false,
+            need_config_emit: true,
+            anti_capture,
+            ..
+        } if anti_capture == expected));
+        payload["antiCapture"] = (!expected).into();
+    }
+}
