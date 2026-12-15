@@ -30,6 +30,26 @@ def _read_enabled() -> bool:
     return raw not in {"0", "false", "off", "no"}
 
 
+class ColdOnce:
+    """A thread-safe one-shot cold-start marker shared by managed inference sessions."""
+
+    __slots__ = ("_lock", "_cold")
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cold = True
+
+    def consume(self) -> bool:
+        with self._lock:
+            cold = self._cold
+            self._cold = False
+            return cold
+
+    def reset(self) -> None:
+        with self._lock:
+            self._cold = True
+
+
 class _Bucket:
     __slots__ = (
         "samples",

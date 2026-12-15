@@ -19,11 +19,11 @@ import maapetit.agent.model_metrics as model_metrics
 import maapetit.agent.ort_ctypes as ort_ctypes
 from maapetit.agent import message_log
 from maapetit.agent import registration as registration
-from maapetit.agent.cold_once import ColdOnce
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.task_control import TaskStopped
 from maapetit.agent.model_metrics import (
     SAMPLE_CAP,
+    ColdOnce,
     ModelMetrics,
     format_model_metrics,
     model_metrics_scope,
@@ -209,9 +209,11 @@ class TestModelMetrics(unittest.TestCase):
 
     def test_disabled_environment_does_not_create_attempts(self) -> None:
         with patch.dict(os.environ, {"MAAPETIT_MODEL_METRICS": "0"}):
-            with model_metrics_scope() as scope:
-                self.assertIsNone(scope)
-                self.assertEqual(run_with_metrics("ocr/rec", "ort:cpu", lambda: 7), 7)
+            with patch.object(model_metrics, "_begin_unattributed") as begin_unattributed:
+                with model_metrics_scope() as scope:
+                    self.assertIsNone(scope)
+                    self.assertEqual(run_with_metrics("ocr/rec", "ort:cpu", lambda: 7), 7)
+                begin_unattributed.assert_not_called()
 
     def test_unattributed_bucket_cap_evicts_oldest(self) -> None:
         metrics = ModelMetrics(rng=random.Random(1), max_buckets=3)

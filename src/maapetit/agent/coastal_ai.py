@@ -28,8 +28,7 @@ import numpy as np
 from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.ort_ctypes import OrtCtypesSession, _dml_enabled, create_ort_session
-from maapetit.agent.cold_once import ColdOnce
-from maapetit.agent.model_metrics import run_with_metrics
+from maapetit.agent.model_metrics import ColdOnce, run_with_metrics
 from maapetit.agent.time_budget import timed_fn
 
 

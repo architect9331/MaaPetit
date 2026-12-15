@@ -7,14 +7,14 @@ import os
 from threading import Lock
 
 
-from maapetit.agent.debug_hud import emit_log as emit_debug_hud_log
+from maapetit.agent.debug_hud import MAX_LOG_MESSAGE_CHARS, emit_log as emit_debug_hud_log
 from maapetit.paths import app_root
 
 _ACTION = ContextVar("maapetit_message_action", default=None)
 _LOCK = Lock()
 # The client exports and clears .log files recursively under debug/.
 _DIRECTORY = app_root() / "debug/messages"
-_HUD_MODEL_CHUNK_CHARS = 1000
+_HUD_MODEL_CHUNK_CHARS = max(200, MAX_LOG_MESSAGE_CHARS - 200)
 
 
 def _model_hud_chunks(text: str) -> list[str]:

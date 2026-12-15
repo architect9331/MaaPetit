@@ -25,8 +25,7 @@ import threading
 
 import numpy as np
 from maapetit.agent.img_types import F32Array, Frame
-from maapetit.agent.cold_once import ColdOnce
-from maapetit.agent.model_metrics import run_with_metrics
+from maapetit.agent.model_metrics import ColdOnce, run_with_metrics
 
 
 _LOG = logging.getLogger(__name__)
