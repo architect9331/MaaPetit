@@ -232,9 +232,13 @@ html.dark .mp-icon-btn:hover:not(:disabled) {
   cursor: not-allowed;
 }
 
-/* 自动流顶部操作按钮文字（新建自动流/最近关闭/小地图/定时/开始停止）：
-   窄窗（<1024px，与悬浮小地图按钮的收起断点一致）下只保留图标，
-   文字以视觉隐藏方式保留，避免仅图标按钮丢失读屏名称。 */
+/* 顶部操作按钮的窄窗收起契约（<1024px，与悬浮小地图按钮的收起断点一致）：
+   - .mp-header-action-label：文字视觉隐藏，保留读屏名称（勿用 hidden lg:inline，
+     display:none 会连读屏名称一起移除）。
+   - .mp-header-action：按钮收为 32px 方形（定义在 @layer components 之后）。
+   适用于主工作区顶部（新建自动流/最近关闭/小地图/定时/开始停止），
+   以及页面级 .mp-page-header-right 操作区（聚合站、统计、本地相册、常驻辅助）。
+   新增顶部图标按钮时请复用这两个类，不要另造断点。 */
 @media (max-width: 1023px) {
   .mp-header-action-label {
     position: absolute;
