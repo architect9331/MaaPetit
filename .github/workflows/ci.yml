@@ -65,12 +65,16 @@ jobs:
               - '.github/workflows/ci.yml'
             client:
               - 'client/src/**'
+              - 'client/tests/**'
+              - 'client/scripts/**'
               - 'client/public/**'
               - 'client/index.html'
               - 'client/package.json'
               - 'client/pnpm-lock.yaml'
               - 'client/tsconfig*.json'
               - 'client/vite.config.*'
+              - 'client/.prettierrc.json'
+              - 'client/.prettierignore'
               - '.node-version'
               - '.github/workflows/ci.yml'
             rust:
@@ -175,6 +179,8 @@ jobs:
           cache-dependency-path: client/pnpm-lock.yaml
       - name: Install client dependencies
         run: pnpm install --frozen-lockfile
+      - name: Check formatting (ratchet)
+        run: pnpm run lint
       - name: Typecheck and build frontend
         run: pnpm run build
       - name: Run frontend unit tests

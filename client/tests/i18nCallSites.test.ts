@@ -68,7 +68,9 @@ describe('t() call sites resolve in every shipped dictionary', () => {
       // Some keys resolve to string arrays (e.g. schedule.weekdays) that are
       // read with `returnObjects: true`; treat any non-empty value as present.
       const present = (value: unknown) =>
-        typeof value === 'string' ? value.trim().length > 0 : Array.isArray(value) && value.length > 0;
+        typeof value === 'string'
+          ? value.trim().length > 0
+          : Array.isArray(value) && value.length > 0;
       if (!present(inZh) && !present(inEn)) {
         unresolved.push(`${key} (used in ${origins[0]})`);
       }

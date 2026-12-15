@@ -9,6 +9,10 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "format": "prettier --write \"src/**/*.{ts,tsx}\" \"tests/**/*.ts\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx}\" \"tests/**/*.ts\"",
+    "format:debt": "node scripts/check-prettier-debt.mjs",
+    "lint": "pnpm run format:check && pnpm run format:debt",
     "tauri": "tauri",
     "build:app": "tauri build --no-bundle -- --locked",
     "dev:app": "tauri dev"
@@ -53,6 +57,7 @@
     "@types/react-dom": "^19.1.6",
     "@types/semver": "^7.7.1",
     "@vitejs/plugin-react": "^4.6.0",
+    "prettier": "^3.10.3",
     "typescript": "~5.8.3",
     "vite": "^7.0.4",
     "vitest": "5.1.2"
