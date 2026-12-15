@@ -19,7 +19,7 @@ const POLLUTED_NEW_CATCHES_WINDOW_START_EPOCH: i64 = 1_796_914_800; // 2026-12-1
 const POLLUTED_NEW_CATCHES_WINDOW_END_EPOCH: i64 = 1_797_091_200; // 2026-12-12T16:00:00Z
 const POLLUTED_NEW_CATCHES_HIGH_COUNT_THRESHOLD: u64 = 10;
 
-fn stats_file_path(root: &Path, key: &str) -> Result<PathBuf, String> {
+pub(crate) fn stats_file_path(root: &Path, key: &str) -> Result<PathBuf, String> {
     if key == "default" {
         return Ok(root.join("config/fishing_stats/default.json"));
     }
@@ -532,7 +532,7 @@ fn read_stats_file_with_cleanup(root: &Path, path: &Path, key: &str) -> Result<V
     read_stats_file_with_cleanup_using(root, path, key, write_atomic_with_retry)
 }
 
-fn collect_stats_keys(root: &Path) -> Vec<String> {
+pub(crate) fn collect_stats_keys(root: &Path) -> Vec<String> {
     let mut keys = BTreeSet::new();
     let cn_dir = root.join("config/fishing_stats/CN");
     if let Ok(entries) = std::fs::read_dir(cn_dir) {

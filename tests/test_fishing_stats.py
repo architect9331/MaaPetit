@@ -623,7 +623,7 @@ class FishingStatsLedgerTests(unittest.TestCase):
                         "coastal", root=Path(directory),
                         meta={"maa_task_id": native_id, "maa_run_id": "untrusted"},
                     )
-                    tracker.casts = 1
+                    tracker.sync(casts=1)
                     self.assertTrue(tracker.flush(force=True))
                 ledger = json.loads(fs_mod.stats_path(Path(directory), "default").read_text(encoding="utf-8"))
                 [entry] = ledger["days"][tracker.day_key]["sessions"]
@@ -1688,6 +1688,22 @@ class FishingStatsLegacyMigrationTests(unittest.TestCase):
 
 
 class StaleRunningSessionReconciliationTests(unittest.TestCase):
+    def test_concurrent_run_flushes_keep_both_sessions_running(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for run in ("run-a", "run-b"):
+                plan = json.dumps({"schema_version": 1, "id": run})
+                with patch.dict("os.environ", {"PI_MAAPETIT_RUN_PLAN": plan, "PI_MAAPETIT_FISHING_STATS": "1"}):
+                    tracker = fs_mod.FishingSessionTracker("coastal", root=root, meta={"maa_task_id": 7})
+                    tracker.sync(casts=1)
+                    self.assertTrue(tracker.flush(force=True))
+            ledger = json.loads(fs_mod.stats_path(root, "default").read_text(encoding="utf-8"))
+            entries = [entry for day in ledger["days"].values() for entry in day["sessions"]]
+            self.assertEqual({entry["meta"]["maa_run_id"]: entry["status"] for entry in entries}, {
+                "run-a": "running",
+                "run-b": "running",
+            })
+
     def test_new_running_session_marks_same_day_stale_running_interrupted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2240,7 +2256,7 @@ class FishingStatsGameDayRolloverTests(unittest.TestCase):
                 current_dt[0] = datetime(2026, 12, 15, 6, 0, 10, tzinfo=tz)
                 tracker.note_catch_rarity("彩虹仙女龙鱼", "gold")
                 tracker.note_catch_radiant("彩虹仙女龙鱼")
-                tracker.new_catches += 1
+                tracker.note_new_catch()
                 tracker.note_last_catch("彩虹仙女龙鱼", rarity="gold", is_radiant=True, cast_no=501)
                 tracker.sync(
                     casts=501,

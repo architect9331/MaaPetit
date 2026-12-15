@@ -30,6 +30,7 @@ fn start_error(id: &str, stop: &maa::StopSignal, error: String) -> Outcome {
 
 struct ProgressTimer {
     task: Box<str>,
+    native_id: Option<i64>,
     mode: FishingMode,
     interval: Duration,
     started: i64,
@@ -40,12 +41,17 @@ impl ProgressTimer {
     fn tick(
         timer: &mut Option<Self>,
         task: &str,
+        native_id: Option<i64>,
         mode: FishingMode,
         interval: Duration,
     ) -> Option<(FishingMode, i64)> {
         let now = tokio::time::Instant::now();
         if let Some(active) = timer {
-            if active.task.as_ref() == task && active.mode == mode && active.interval == interval {
+            if active.task.as_ref() == task
+                && active.native_id == native_id
+                && active.mode == mode
+                && active.interval == interval
+            {
                 if now < active.next {
                     return None;
                 }
@@ -55,6 +61,7 @@ impl ProgressTimer {
         }
         *timer = Some(Self {
             task: task.into(),
+            native_id,
             mode,
             interval,
             started: chrono::Utc::now().timestamp_millis(),
@@ -70,7 +77,8 @@ impl Runner {
         &self,
         id: &str,
         timer: &mut Option<ProgressTimer>,
-    ) -> Option<(FishingMode, i64)> {
+        group: &maa::TaskGroup,
+    ) -> Option<(FishingMode, i64, Option<i64>)> {
         let previous = timer.take();
         let snapshot = self.config.snapshot();
         let data = &snapshot.value;
@@ -88,7 +96,9 @@ impl Runner {
             Some((key, mode, interval))
         })?;
         *timer = previous;
-        ProgressTimer::tick(timer, key, mode, interval)
+        let native_id = group.running_task_id(key);
+        ProgressTimer::tick(timer, key, native_id, mode, interval)
+            .map(|(mode, start)| (mode, start, native_id))
     }
 
     async fn launch(&self, id: &str, permit: maa::Reservation) -> Result<maa::TaskGroup, String> {
@@ -149,7 +159,10 @@ impl Runner {
             loop {
                 permit.check()?;
                 let state = maa::get_instance_state(&self.maa, id)?;
-                if state.connected && state.resource_loaded && maa::matches_resource(&self.maa, id, &paths)? {
+                if state.connected
+                    && state.resource_loaded
+                    && maa::matches_resource(&self.maa, id, &paths)?
+                {
                     return Ok::<(), String>(());
                 }
                 tokio::time::sleep(Duration::from_millis(150)).await;
@@ -239,10 +252,10 @@ impl Runner {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 }
-                if let Some((mode, start)) = self.fishing_interval(id, &mut timer) {
+                if let Some((mode, start, task)) = self.fishing_interval(id, &mut timer, group) {
                     while sending.try_join_next().is_some() {}
                     if sending.is_empty() {
-                        let summary = Summary::progress(mode, start, &run);
+                        let summary = Summary::progress(mode, start, &run, task);
                         let config = Arc::clone(&self.config);
                         sending.spawn(async move { summary.send(&config).await });
                     }
@@ -262,9 +275,12 @@ impl Runner {
             // Close admission while we still own the run, before a successor can start.
             self.maa.runs.close();
         }
+        let mut summary = Summary::from(&record);
+        if let Ok(group) = &result {
+            summary.final_fishing(&record, group);
+        }
         drop(result);
         let outcome = record.outcome.preference();
-        let summary = Summary::from(&record);
         record.save(self.config.data()).await;
         log::info!("Finished {id}: {outcome}");
         maa::emit_state_changed(&self.events, id, "run-finished");
@@ -472,18 +488,20 @@ mod tests {
         use FishingMode::{Coastal, InlandLake};
         let interval = Duration::from_secs(60);
         let mut timer = None;
-        assert!(ProgressTimer::tick(&mut timer, "a", Coastal, interval).is_none());
+        assert!(ProgressTimer::tick(&mut timer, "a", Some(1), Coastal, interval).is_none());
         tokio::time::advance(interval).await;
-        assert!(ProgressTimer::tick(&mut timer, "b", InlandLake, interval).is_none());
+        assert!(ProgressTimer::tick(&mut timer, "b", Some(2), InlandLake, interval).is_none());
         tokio::time::advance(interval).await;
-        let due = ProgressTimer::tick(&mut timer, "b", InlandLake, interval).unwrap();
+        assert!(ProgressTimer::tick(&mut timer, "b", Some(3), InlandLake, interval).is_none());
+        tokio::time::advance(interval).await;
+        let due = ProgressTimer::tick(&mut timer, "b", Some(3), InlandLake, interval).unwrap();
         assert_eq!(due.0, InlandLake);
         tokio::time::advance(interval * 10).await;
         assert_eq!(
-            ProgressTimer::tick(&mut timer, "b", InlandLake, interval),
+            ProgressTimer::tick(&mut timer, "b", Some(3), InlandLake, interval),
             Some(due)
         );
-        assert!(ProgressTimer::tick(&mut timer, "b", InlandLake, interval).is_none());
+        assert!(ProgressTimer::tick(&mut timer, "b", Some(3), InlandLake, interval).is_none());
     }
 
     #[tokio::test]

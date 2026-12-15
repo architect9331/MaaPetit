@@ -869,48 +869,38 @@ def _reconcile_running_sessions(
     *,
     active_session_key: tuple[str, str] | None = None,
 ) -> set[str]:
-    """Ensure at most one active `running` session exists across all ledger days.
+    """Reconcile sessions within each host run, or the legacy unowned group.
 
-    When `active_session_key` (`(day_key, session_id)`) is provided for an active
-    `running` upsert, every other `running` session across all days is converted
-    to `interrupted`. Otherwise (finished upsert or ledger merge), any `running`
-    session that is not the single chronologically newest session in the ledger
-    is converted to `interrupted`.
-
-    Returns the set of `day_key`s whose session list was mutated.
+    A shared account ledger can contain live sessions from multiple instances.
+    A flush from one run cannot interrupt another run's session.
     """
-    candidates: list[tuple[str, int, dict[Any, Any]]] = []
-    for raw_day_key in sorted(days.keys()):
-        day_doc = days.get(raw_day_key)
-        if not isinstance(day_doc, dict):
+    candidates: dict[str | None, list[tuple[str, int, dict[Any, Any]]]] = {}
+    for day_key, day_doc in days.items():
+        if not isinstance(day_doc, dict) or not isinstance(day_doc.get("sessions"), list):
             continue
-        sessions = day_doc.get("sessions")
-        if not isinstance(sessions, list):
-            continue
-        for idx, entry in enumerate(sessions):
-            if isinstance(entry, dict):
-                candidates.append((raw_day_key, idx, entry))
-
-    if not candidates:
-        return set()
-
-    newest_day_key, newest_idx, _ = max(
-        candidates,
-        key=lambda item: _session_order_key(item[0], item[1], item[2]),
-    )
+        for idx, entry in enumerate(day_doc["sessions"]):
+            if not isinstance(entry, dict):
+                continue
+            meta = entry.get("meta")
+            run_id = meta.get("maa_run_id") if isinstance(meta, dict) else None
+            owner = run_id if isinstance(run_id, str) and run_id else None
+            candidates.setdefault(owner, []).append((day_key, idx, entry))
 
     touched_days: set[str] = set()
-    for cur_day_key, idx, entry in candidates:
-        if str(entry.get("status") or "") != "running":
-            continue
+    for group in candidates.values():
+        newest = max(group, key=lambda item: _session_order_key(*item))
         if active_session_key is not None:
-            cur_sid = str(entry.get("session_id") or "")
-            if (cur_day_key, cur_sid) == active_session_key:
-                continue
-        elif (cur_day_key, idx) == (newest_day_key, newest_idx):
-            continue
-        _mark_session_interrupted(entry)
-        touched_days.add(cur_day_key)
+            newest = next(
+                (
+                    item for item in group
+                    if (item[0], str(item[2].get("session_id") or "")) == active_session_key
+                ),
+                newest,
+            )
+        for day_key, idx, entry in group:
+            if (day_key, idx) != newest[:2] and entry.get("status") == "running":
+                _mark_session_interrupted(entry)
+                touched_days.add(day_key)
     return touched_days
 
 
