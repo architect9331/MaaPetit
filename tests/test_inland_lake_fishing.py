@@ -56,6 +56,7 @@ from maapetit.agent.navigation.line_contour import (
     LineContour2DPlan,
     plan_white_line_contour_2d,
     should_white_line_sprint,
+    white_line_pivot_dx,
     white_line_steer_step,
 )
 from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY
@@ -537,6 +538,70 @@ class InlandFishingVisionTests(unittest.TestCase):
         self.assertTrue(plan.found)
         self.assertFalse(plan.at_dead_end)
         self.assertGreater(plan.bearing_deg, 60.0)
+
+    def test_issue_619_outfit_around_player_is_not_read_as_line_ahead(self) -> None:
+        import cv2
+
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        # Hat brim and hair sticking out of the sprite box, which the CV detector reads as pale ribbon.
+        outfit = np.zeros((720, 1280), dtype=np.uint8)
+        cv2.ellipse(outfit, (637, 330), (58, 26), 0, 0, 360, 255, 9)
+        cv2.ellipse(outfit, (600, 365), (10, 30), 0, 0, 360, 255, -1)
+        cv2.ellipse(outfit, (684, 365), (10, 30), 0, 0, 360, 255, -1)
+
+        # Walked past a corner: the route only runs behind the feet, so there is nothing ahead.
+        corner = outfit.copy()
+        cv2.polylines(corner, [np.array([(500, 630), (650, 515), (815, 640)], np.int32)], False, 255, 18)
+        plan = plan_white_line_contour_2d(frame, line_mask=corner)
+        self.assertFalse(plan.found)
+        self.assertTrue(plan.at_dead_end)
+
+        # The same outfit on a straight route still follows the route straight ahead.
+        straight = outfit.copy()
+        straight[0:710, 631:649] = 255
+        plan = plan_white_line_contour_2d(frame, line_mask=straight)
+        self.assertTrue(plan.found)
+        self.assertFalse(plan.at_dead_end)
+        self.assertLess(abs(plan.bearing_deg), 6.0)
+        self.assertGreater(plan.reach_px, 300.0)
+        self.assertLess(plan.dist_to_line_px, 20.0)
+
+    def test_issue_619_line_beside_body_does_not_turn_into_a_sideways_fragment(self) -> None:
+        import math
+
+        import cv2
+
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for offset_px, tilt_deg in ((-60.0, 25.0), (60.0, -25.0), (45.0, -12.0)):
+            # A straight line passing beside the feet and slanting across the character: the sprite box
+            # cuts it, leaving a short piece that ends at the feet next to the real line ahead.
+            mask = np.zeros((720, 1280), dtype=np.uint8)
+            ux, uy = math.sin(math.radians(tilt_deg)), -math.cos(math.radians(tilt_deg))
+            x0, y0 = 640.0 + offset_px, 450.0
+            cv2.line(
+                mask,
+                (int(round(x0 - ux * 2000)), int(round(y0 - uy * 2000))),
+                (int(round(x0 + ux * 2000)), int(round(y0 + uy * 2000))),
+                255,
+                18,
+            )
+            with self.subTest(offset_px=offset_px, tilt_deg=tilt_deg):
+                plan = plan_white_line_contour_2d(frame, line_mask=mask)
+                self.assertTrue(plan.found)
+                self.assertFalse(plan.at_dead_end)
+                self.assertLess(abs(plan.bearing_deg), 20.0)
+                self.assertGreater(plan.reach_px, 300.0)
+
+    def test_issue_619_turn_in_place_step_stays_below_one_full_correction(self) -> None:
+        # Even at a low mouse sensitivity (~8 px/deg) one step never turns past the bearing it aims at.
+        for bearing in (-170.0, -95.0, -60.0, 60.0, 95.0, 170.0):
+            dx = white_line_pivot_dx(bearing)
+            self.assertEqual(dx > 0, bearing > 0)
+            self.assertLessEqual(abs(dx), abs(bearing) * 8.0)
+        self.assertEqual(abs(white_line_pivot_dx(3.0)), 40)
+        need_pivot, dx = white_line_steer_step(-80.0, 0.0)
+        self.assertTrue(need_pivot)
+        self.assertEqual(dx, white_line_pivot_dx(-80.0))
 
 
 class InlandLakeFishingLoopTests(unittest.TestCase):
@@ -1989,6 +2054,69 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
 
         self.assertEqual(_collect_sprint_wants(False), [False, False, False, False, False])
         self.assertTrue(any(_collect_sprint_wants(True)))
+
+    def test_issue_619_patrol_lets_go_before_bends_and_looks_toward_them_when_lost(self) -> None:
+        def _plan(bearing: float, preview: float) -> LineContour2DPlan:
+            return LineContour2DPlan(
+                found=True,
+                at_dead_end=False,
+                bearing_deg=bearing,
+                preview_bearing_deg=preview,
+                dist_to_line_px=10.0,
+                reach_px=400.0,
+                rear_px=1200,
+                mask_px=12000,
+            )
+
+        lost = LineContour2DPlan(found=False, at_dead_end=False, rear_px=1200, mask_px=12000)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        runtime = SimpleNamespace(stopped=False, controller=None, log=lambda *a, **kw: None, sleep=lambda *a, **kw: None)
+        keys: list[str] = []
+        adapter = SimpleNamespace(
+            bindings=SimpleNamespace(get=lambda _name: SimpleNamespace(kind="key", code=0x57)),
+            check=lambda: None,
+            foreground=lambda: True,
+            _down=lambda _b: keys.append("down"),
+            release_key=lambda _code: keys.append("up"),
+            wait=lambda _s, restore=False: None,
+        )
+        cam: list[int] = []
+
+        def _step(patrol: ilf._ContinuousLinePatrol, plan: LineContour2DPlan) -> str:
+            status, _ = patrol.step(
+                runtime,
+                adapter,
+                frame,
+                plan,
+                now=0.0,
+                align_camera=True,
+                loop_at_end=True,
+                has_fish_candidate=False,
+                enable_sprint=False,
+            )
+            return status
+
+        patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, _dy=0: cam.append(int(dx)))
+        # A clear straight keeps forward held between frames.
+        self.assertEqual(_step(patrol, _plan(2.0, 3.0)), "moved")
+        self.assertTrue(patrol.walking)
+        # A bend coming up: one pulse, then let go, so the next frame is not taken while overshooting it.
+        self.assertEqual(_step(patrol, _plan(6.0, 40.0)), "moved")
+        self.assertFalse(patrol.walking)
+        # Lost right after that bend: no blind walk off the route, look round toward the bend instead.
+        keys.clear()
+        self.assertEqual(_step(patrol, lost), "pivoted")
+        self.assertNotIn("down", keys)
+        self.assertGreater(cam[-1], 0)
+
+        # A brief dropout on a long straight walks on blind for a pulse, then starts looking.
+        patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, _dy=0: cam.append(int(dx)))
+        _step(patrol, _plan(1.0, 2.0))
+        self.assertEqual(_step(patrol, lost), "moved")
+        self.assertFalse(patrol.walking)
+        self.assertEqual(_step(patrol, lost), "moved")
+        self.assertEqual(_step(patrol, lost), "pivoted")
+        self.assertFalse(patrol.walking)
 
 
 class _PopupVisionStub:

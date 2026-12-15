@@ -140,6 +140,7 @@ from maapetit.agent.navigation.line_contour import (
     plan_white_line_contour_2d,
     should_white_line_sprint,
     smooth_white_line_turnaround,
+    white_line_pivot_dx,
     white_line_steer_step,
 )
 from maapetit.agent.navigation.line_route import (
@@ -196,6 +197,27 @@ MAX_CHAINED_SCHOOL_CATCHES: int = 5
 MAX_MISSING_LINE_TICKS: int = 12
 MAX_TURNAROUND_STREAK: int = 2
 DEAD_END_CONFIRM_TICKS: int = 3
+# Near a bend or the end of the line, walk in pulses and let go of `W` before the next capture: holding it
+# through 0.1-0.3 s of capture + segmentation + fish detection carried the character ~1 tile past corners
+# (onto the pond side, or round the wrong way at the next corner, issue #619).
+CAREFUL_PREVIEW_DEG: float = 26.0
+CAREFUL_BEARING_DEG: float = 20.0
+CAREFUL_REACH_PX: float = 200.0
+CAREFUL_PULSE_S: float = 0.22
+# Once turning in place, keep turning until the line is this close to straight ahead.
+PIVOT_EXIT_DEG: float = 18.0
+PIVOT_SETTLE_S: float = 0.10
+# A bend seen this recently decides which arm to take when two are in view, and which way to search.
+TURN_HINT_PREVIEW_DEG: float = 26.0
+TURN_HINT_BEARING_DEG: float = 20.0
+TURN_HINT_TICKS: int = 10
+# Losing the line is only walked through on a long straight; elsewhere look for it standing still.
+BLIND_WALK_TICKS: int = 2
+SEARCH_STEP_DX: int = 260
+# The zone around the character hides the last ~2.5 tiles of a line, so creep on toward an end that was
+# seen ahead (further when the line ran straight) before turning round or stopping.
+DEAD_END_CREEP_TICKS: int = 2
+DEAD_END_CREEP_STRAIGHT_TICKS: int = 3
 SHORE_APPROACH_MAX_PULSES: int = 6
 SHORE_APPROACH_FIRST_PULSE_S: float = 0.36
 SHORE_APPROACH_PULSE_S: float = 0.24
@@ -642,10 +664,55 @@ class _ContinuousLinePatrol:
         self.pivot_lock_sign: int = 0
         self._pivot_lock_ticks: int = 0
         self._pivot_cum_dx: int = 0
+        self.pivoting: bool = False
+        self.turn_hint_sign: int = 0
+        self._turn_hint_ticks: int = 0
+        self._last_seen_straight: bool = False
+        self._dead_end_creep_ticks: int = 0
 
     @property
     def grid_steps(self) -> int:
         return int(round(self.walk_seconds / STEP_UNIT_S))
+
+    @property
+    def preferred_side_sign(self) -> int:
+        """Side the planner favors between two arms: the turn in progress, else the bend just seen."""
+        if self.pivot_lock_sign != 0:
+            return self.pivot_lock_sign
+        return self.turn_hint_sign if self._turn_hint_ticks > 0 else 0
+
+    def _reset_pivot_lock(self) -> None:
+        self.pivot_lock_sign = 0
+        self._pivot_lock_ticks = 0
+        self._pivot_cum_dx = 0
+
+    def _note_plan(self, plan: LineContour2DPlan) -> None:
+        """Remember the latest bend direction and whether the line ran on ahead (for losses and ends)."""
+        b = float(plan.bearing_deg)
+        pb = float(plan.preview_bearing_deg)
+        if abs(pb) >= TURN_HINT_PREVIEW_DEG or abs(b) >= TURN_HINT_BEARING_DEG:
+            bend = pb if abs(pb) >= abs(b) else b
+            self.turn_hint_sign = 1 if bend > 0.0 else -1
+            self._turn_hint_ticks = TURN_HINT_TICKS
+        elif self._turn_hint_ticks > 0:
+            self._turn_hint_ticks -= 1
+        self._last_seen_straight = abs(b) <= 12.0 and abs(pb) <= 18.0 and float(plan.reach_px) >= 235.0
+        if abs(b) <= 12.0 and abs(pb) <= 18.0:
+            self._dead_end_creep_ticks = DEAD_END_CREEP_STRAIGHT_TICKS
+        elif abs(b) <= 35.0 and abs(pb) <= 45.0:
+            self._dead_end_creep_ticks = DEAD_END_CREEP_TICKS
+        else:
+            self._dead_end_creep_ticks = 0
+
+    def _pulse_forward(self, adapter: ForegroundInput, tick_s: float) -> float:
+        """Walk one pulse and let go, so the next capture and inference happen standing still."""
+        from_rest = not self.walking
+        self.start_walk(adapter)
+        dur = max(float(tick_s), CAREFUL_PULSE_S) if from_rest else float(tick_s)
+        adapter.wait(dur, restore=False)
+        self.stop_walk(adapter)
+        self.walk_seconds += dur
+        return dur
 
     def refresh_lighting(self) -> LineLight:
         light = line_light(game_hour_now(), self._sunrise_h, self._sunset_h)
@@ -786,13 +853,15 @@ class _ContinuousLinePatrol:
     ) -> tuple[Literal["moved", "pivoted", "turned_around", "route_end", "corner_needs_camera", "line_lost"], float]:
         """Execute one continuous Pure Pursuit step; returns `(status, approx_forward_px)`."""
         if plan.at_dead_end:
-            self.pivot_lock_sign = 0
-            self._pivot_lock_ticks = 0
-            self._pivot_cum_dx = 0
+            self._reset_pivot_lock()
+            self.pivoting = False
             self.dead_end_ticks += 1
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)
-            if self.dead_end_ticks < self._dead_end_confirm_ticks:
+            if self.dead_end_ticks <= self._dead_end_creep_ticks:
+                self._pulse_forward(adapter, tick_s)
+                return ("moved", 30.0)
+            if self.dead_end_ticks < max(self._dead_end_confirm_ticks, self._dead_end_creep_ticks + 1):
                 self.stop_walk(adapter)
                 runtime.sleep(0.06)
                 return ("pivoted", 0.0)
@@ -807,31 +876,36 @@ class _ContinuousLinePatrol:
                 self.missing_ticks = 0
                 self.last_bearing_deg = 0.0
                 runtime.log("已到达白线终点，平滑旋转 180° 掉头沿白线往返巡逻。", detail=True)
+                # Past a corner the leg ahead is on the side of the bend; a plain end turns either way.
                 smooth_white_line_turnaround(
                     runtime,
                     adapter,
                     plan_fn=self._plan_fn,
                     camera_move_fn=self._cam,
+                    turn_sign=self.preferred_side_sign or 1,
                 )
                 return ("turned_around", 0.0)
             return ("route_end", 0.0)
 
         self.dead_end_ticks = 0
         if not plan.found:
-            self.pivot_lock_sign = 0
-            self._pivot_lock_ticks = 0
-            self._pivot_cum_dx = 0
+            self._reset_pivot_lock()
+            self.pivoting = False
             self.missing_ticks += 1
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)
-            if self.missing_ticks <= 6:
-                self.start_walk(adapter)
-                adapter.wait(tick_s, restore=False)
-                self.walk_seconds += tick_s
+            if self._last_seen_straight and self.missing_ticks <= BLIND_WALK_TICKS:
+                # A brief dropout on a long straight: the line is still under the character.
+                self._pulse_forward(adapter, tick_s)
                 return ("moved", 26.0)
             self.stop_walk(adapter)
             if align_camera and self.missing_ticks <= 10:
-                peek_dx = 110 if (self.missing_ticks % 2 == 1) else -140
+                # Lost on a bend (overshot it): look round toward the bend. Lost on a straight: peek both ways.
+                hint = self.preferred_side_sign
+                if hint != 0:
+                    peek_dx = hint * SEARCH_STEP_DX
+                else:
+                    peek_dx = 110 if (self.missing_ticks % 2 == 1) else -140
                 self._cam(runtime.controller, peek_dx, 0)
                 runtime.sleep(0.07)
                 return ("pivoted", 0.0)
@@ -843,14 +917,17 @@ class _ContinuousLinePatrol:
         self.missing_ticks = 0
         if plan.reach_px >= 120.0:
             self.turnaround_streak = 0
+        self._note_plan(plan)
 
         need_pivot, yaw_dx = white_line_steer_step(plan.bearing_deg, self.last_bearing_deg)
+        if not need_pivot and self.pivoting and abs(plan.bearing_deg) > PIVOT_EXIT_DEG:
+            # Finish the turn standing still instead of walking off diagonally at up to 58 deg.
+            need_pivot, yaw_dx = True, white_line_pivot_dx(plan.bearing_deg)
         self.last_bearing_deg = plan.bearing_deg
         if need_pivot:
             if not align_camera:
-                self.pivot_lock_sign = 0
-                self._pivot_lock_ticks = 0
-                self._pivot_cum_dx = 0
+                self._reset_pivot_lock()
+                self.pivoting = False
                 self.stop_walk(adapter)
                 return ("corner_needs_camera", 0.0)
             if self.pivot_lock_sign == 0:
@@ -873,18 +950,24 @@ class _ContinuousLinePatrol:
                 self.pivot_lock_sign = 0
                 self._pivot_lock_ticks = 0
                 self._pivot_cum_dx = 0
+            self.pivoting = True
             self.stop_walk(adapter)
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)
             self._cam(runtime.controller, yaw_dx, 0)
-            runtime.sleep(0.055)
+            runtime.sleep(PIVOT_SETTLE_S)
             return ("pivoted", 0.0)
 
+        self.pivoting = False
         if abs(plan.bearing_deg) <= 38.0:
-            self.pivot_lock_sign = 0
-            self._pivot_lock_ticks = 0
-            self._pivot_cum_dx = 0
+            self._reset_pivot_lock()
 
+        careful = (
+            abs(plan.preview_bearing_deg) >= CAREFUL_PREVIEW_DEG
+            or abs(plan.bearing_deg) >= CAREFUL_BEARING_DEG
+            or plan.reach_px < CAREFUL_REACH_PX
+        )
+        from_rest = not self.walking
         self.start_walk(adapter)
         if (
             abs(plan.bearing_deg) <= 10.0
@@ -908,8 +991,11 @@ class _ContinuousLinePatrol:
         self.sync_sprint(runtime, adapter, frame, now, want=want_sprint)
         if yaw_dx != 0 and align_camera:
             self._cam(runtime.controller, yaw_dx, 0)
-        adapter.wait(tick_s, restore=False)
-        self.walk_seconds += tick_s
+        dur = max(float(tick_s), CAREFUL_PULSE_S) if (careful and from_rest) else float(tick_s)
+        adapter.wait(dur, restore=False)
+        if careful:
+            self.stop_walk(adapter)
+        self.walk_seconds += dur
         approx_px = 52.0 if self.currently_sprinting else 30.0
         return ("moved", approx_px)
 
@@ -2414,7 +2500,7 @@ def run_inland_lake_fishing(
             return plan_line_fn(img)
         sr = _segment_frame(img) if seg_res is None else seg_res
         wl_m = sr.white_line_mask if (sr is not None and sr.white_line_px >= 600) else None
-        pref = patrol_ref[0].pivot_lock_sign if patrol_ref else 0
+        pref = patrol_ref[0].preferred_side_sign if patrol_ref else 0
         return plan_white_line_contour_2d(
             img,
             seg_white_line_mask=wl_m,
