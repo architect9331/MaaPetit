@@ -1,6 +1,7 @@
 """模拟地图落点和掉落，运行正式调度、次数预留、补捡与持久化。"""
-from collections import Counter
 import json
+from collections import Counter
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -16,11 +17,12 @@ from tests.test_orchard import config, fake_controller
 from tests.test_orchard_map import scene
 
 
-def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, stops=None):
+def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, stops=None,
+              keep_rear_prompt=False, uid="123456789"):
     """模拟定位和屏幕观测。正式控制器规划、分配次数、决策及保存结果。"""
     monkeypatch.setattr(acct, "STATE_PATH", folder/"account.json")
-    monkeypatch.setattr(action.tc, "ensure_axe_equipped", lambda *a: True)
-    monkeypatch.setattr(action.tc, "_ensure_walk_mode", lambda *a: None)
+    monkeypatch.setattr(action, "ensure_axe_equipped", lambda *a: True)
+    monkeypatch.setattr(action.controls, "ensure_walk_mode", lambda *a: None)
     frame = scene()
     frame[322:470, 585:695] = (124, 69, 75)  # 主流程回放中角色可见，遮挡在专项用例中注入。
     canvas = np.full((OY+440, OX+800, 3), (21, 147, 65), np.uint8)
@@ -29,10 +31,11 @@ def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, st
     at = Point(638, 190)
     c = fake_controller()
     c.opts = config(orchard_code="0123456789ab|"+";".join(f"{q.x},{q.y}" for q in points)+"|")
-    c.folder, c.ledger = folder, action.Ledger(folder)
+    c.folder = folder
     c.vision = MagicMock()
     c.rt.capture_vertical_scale = 1.
     c.rt.capture.return_value = frame
+    c.rt.ocr.return_value = [SimpleNamespace(text=f"UID: {uid}", score=.99, box=(1125, 700, 130, 18))]
     c.map_frame, c.hud = lambda: frame, lambda: frame
     c.ensure_stamina = c.play = c.probe_canopy = MagicMock()
     cuts = []
@@ -43,13 +46,12 @@ def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, st
         nonlocal stamina, visible
         i = points.index(attempt.tree.center)
         cuts.append(i)
-        attempt.reserved = 3
-        c.ledger.count(attempt.tree, reserve=True, batch=3)
+        attempt.reserved = c.ledger.reserve_remaining(attempt.tree, uid)
         cost, visible = observations[i]
         attempt.levels = (stamina, stamina-cost)
         stamina -= cost
         return image
-    def position(self, base, frame, canvas, goal=None):
+    def position(self, frame, goal=None):
         nonlocal at, visible
         if goal is None:
             return at
@@ -67,12 +69,27 @@ def run_field(folder, monkeypatch, observations, *, rear=(), start_energy=30, st
         wood = Counter({"碎木": 3}) if visible == "碎木" else Counter({"热木": 1}) if visible == "热木" else Counter()
         if visible:
             c.book.receive(wood, attempt, recovery=recovery)
-            visible = None
-        return wood
-    monkeypatch.setattr(Selection, "position", position)
+            c.save_progress()
+            visible = "芒果" if recovery and keep_rear_prompt else None
+        return wood.total()
+    monkeypatch.setattr(action.OrchardLocator, "position", position)
     c.swing, c.collect = swing, collect
     c.prompt, c.feed = lambda f: bool(visible), lambda f: Counter()
     return c, cuts, c.execute()
+
+
+def test_identity_comes_from_live_frames_even_when_account_cache_changes(tmp_path, monkeypatch):
+    cases = [(3, "碎木")]
+    _, cuts, done = run_field(tmp_path, monkeypatch, cases)
+    assert cuts == [0] and done
+    cache = tmp_path / "account.json"
+    cache.write_text(json.dumps({"current_uid": "CN:123456789"}))
+    _, cuts, done = run_field(tmp_path, monkeypatch, cases)
+    assert not cuts and done
+    # 同一份缓存没有刷新，但游戏已经换号。
+    _, cuts, done = run_field(tmp_path, monkeypatch, cases, uid="987654321")
+    assert cuts == [0] and done
+    assert "987654321" not in cache.read_text()
 
 
 def test_one_miss_does_not_abort_remaining_trees_or_count_as_completed(tmp_path, monkeypatch):
@@ -89,6 +106,20 @@ def test_mango_only_prompts_immediate_look_behind_before_the_next_tree(tmp_path,
     assert c.book.confirmed == {"T01": {"热木": 1}, "T02": {"碎木": 3}}
     assert not c.book.attempts[0].direct
     assert c.book.attempts[0].recovered == {"热木": 1}
+
+
+def test_receipt_with_persistent_prompt_survives_restart_without_another_swing(tmp_path, monkeypatch):
+    observations = [(1, None)]
+    c, cuts, done = run_field(tmp_path, monkeypatch, observations, rear=[0], keep_rear_prompt=True)
+    assert cuts == [0] and not done
+    assert c.book.confirmed == {"T01": {"热木": 1}}
+
+    resumed, cuts, done = run_field(tmp_path, monkeypatch, observations, rear=[0])
+    assert not cuts and done
+    assert resumed.book.total == {"热木": 1}
+    assert not resumed.book.confirmed  # 复查的散落物不能再记到原树。
+    again, cuts, done = run_field(tmp_path, monkeypatch, observations, rear=[0])
+    assert not cuts and done and not again.book.total
 
 
 def test_return_pass_recovers_drops_without_crediting_a_previous_tree(tmp_path, monkeypatch):
@@ -125,8 +156,8 @@ def test_blocked_reverse_side_stays_pending_but_other_trees_are_harvested(tmp_pa
     monkeypatch.setattr(action, "terrain", edge)
     c, cuts, done = run_field(tmp_path, monkeypatch, [(3, "芒果"), (3, "碎木")], rear=[0])
     assert cuts == [0, 1] and not done and c.book.total == {"碎木": 3}
-    assert c.ledger.blocked == {"T01"}
-    pending = action.Ledger(tmp_path).returns(c.selection.version, [Tree("T01", Point(650, 175), 1, 40.)], {})
+    assert c.ledger.has_deferred()
+    pending = action.Ledger(tmp_path, "123456789", action.server_day_key).returns(c.selection.version, [Tree("T01", Point(650, 175), 1, 40.)], {})
     assert [t.name for t in pending] == ["T01"]
 
 
@@ -149,6 +180,7 @@ def test_blocked_return_picks_up_visible_wood_once_without_crediting_the_tree():
     def collect(image, selected=None, *, recovery=False):
         assert image is frame and selected is None and recovery
         c.book.receive(Counter({"热木": 1}), selected, recovery=True)
+        return 1
     c.collect = MagicMock(side_effect=collect)
     move = MagicMock()
     with pytest.raises(OrchardError, match="起点"):
@@ -167,7 +199,7 @@ def test_blocked_return_does_not_interact_after_focus_loss_or_without_a_pickup_p
         c.check_other_side(tree, tree.stand(), route, MagicMock())
     c.adapter.foreground.return_value = False
     c.prompt.return_value = True
-    with pytest.raises(OrchardError, match="焦点"):
+    with pytest.raises(TaskStopped, match="焦点"):
         c.check_other_side(tree, tree.stand(), route, MagicMock())
     c.collect.assert_not_called()
     assert c.hud.call_count == 1
@@ -216,6 +248,7 @@ def test_check_the_front_strip_when_no_prompt_is_visible_behind(immediate):
     def collect(frame, selected=None, *, recovery=False):
         assert recovery and (selected is attempt if immediate else selected is None)
         c.book.receive(Counter({"碎木": 1}), selected, recovery=True)
+        return 1
     c.collect = MagicMock(side_effect=collect)
     at = c.check_other_side(t, here, route, travel, immediate=attempt if immediate else None)
     assert at == here and len(moves) == 1 and c.collect.call_count == 1
@@ -259,7 +292,7 @@ def test_return_does_not_mark_a_persistent_pickup_prompt_as_checked():
     t = Tree("A", Point(650, 205), 1, 40.)
     c.hud = MagicMock(return_value=scene())
     c.prompt = MagicMock(return_value=True)
-    c.collect = MagicMock(return_value=Counter())
+    c.collect = MagicMock(return_value=0)
     c.ledger = MagicMock()
     route = MagicMock()
     route.approach.return_value.at = Point(662, 220)
@@ -267,5 +300,5 @@ def test_return_does_not_mark_a_persistent_pickup_prompt_as_checked():
     c.check_other_side(t, Point(662, 220), route, move)
     assert c.collect.call_count == 1
     c.ledger.checked.assert_not_called()
-    c.ledger.blocked.add.assert_called_once_with(t.name)
+    c.ledger.defer.assert_called_once_with(t)
     move.assert_not_called()

@@ -17,14 +17,17 @@ def test_catalog_wood_only_excludes_other_drops_and_generic_labels():
 def test_receipts_ignore_baseline_and_flicker():
     old = wood_rows(["碎木", "芒果", "树胶"])
     assert old == {"碎木":1}
-    feed = Receipts(old)
+    strip = np.zeros((109, 140), np.uint8)
+    cv2.putText(strip, "AB", (33, 32), cv2.FONT_HERSHEY_SIMPLEX, .64, 255, 2)
+    feed = Receipts(old, strip)
     for _ in range(5):
-        feed.observe(old)
-    feed.observe(wood_rows(["热木×9"]))
-    feed.observe(old)
-    for _ in range(4):
-        feed.observe(wood_rows(["碎木","碎木","热木 × 2","拾取"]))
-    assert feed.total == Counter({"碎木":1,"热木":2})
+        assert not feed.observe(old, strip)
+    assert not feed.observe(wood_rows(["热木×9"]), strip)
+    assert not feed.observe(old, strip)
+    new = wood_rows(["碎木", "碎木", "热木 × 2", "拾取"])
+    assert not feed.observe(new, strip)
+    assert feed.observe(new, strip) == {"碎木": 1, "热木": 2}
+    assert not feed.observe(new, strip)
 
 
 def test_unrelated_highlight_in_second_row_does_not_block_next_receipt():
@@ -35,9 +38,7 @@ def test_unrelated_highlight_in_second_row_does_not_block_next_receipt():
     hits = [("碎木",.98,(70,401,42,23)), ("芒果",.99,(72,450,42,25))]
     receipts = Receipts(*read_receipt(frame,1,hits))
     receipts.observe(*read_receipt(empty,1,[]))
-    for _ in range(3):
-        receipts.observe(*read_receipt(frame,1,hits))
-    assert receipts.total == {"碎木":1}
+    assert [receipts.observe(*read_receipt(frame, 1, hits)) for _ in range(3)] == [{}, {"碎木": 1}, {}]
 
 
 @pytest.mark.parametrize("scale", [1., .9])
@@ -52,16 +53,13 @@ def test_same_item_on_consecutive_pages_and_ocr_dropout(scale):
     one = Counter({"碎木":1})
     tracker = Receipts(one, visible)
     for _ in range(6):
-        tracker.observe(Counter(), visible)
+        assert not tracker.observe(Counter(), visible)
     for _ in range(2):
-        tracker.observe(one, visible)
-    assert not tracker.total
-    for n in range(3):
+        assert not tracker.observe(one, visible)
+    for _ in range(3):
         tracker.observe(Counter(), empty)
-        tracker.observe(one, visible)
-        assert tracker.total.total()==n
-        tracker.observe(one, visible)
-        assert tracker.total.total()==n+1
+        assert not tracker.observe(one, visible)
+        assert tracker.observe(one, visible) == one
     assert receipt_row((69,round(360+42*scale),43,round(23*scale)),scale)
     assert not receipt_row((12,400,43,23),scale)
     assert not receipt_row((69,370,43,23),scale)
@@ -96,12 +94,12 @@ def test_receipt_attribution_and_stamina_evidence(numbers, valid):
 
 
 def test_late_third_page_and_ocr_dropout_cannot_end_early():
-    tracker = Receipts(Counter())
     strip = np.zeros((109, 140), np.uint8)
+    tracker = Receipts(Counter(), strip.copy())
     cv2.putText(strip, "AB", (33, 32), cv2.FONT_HERSHEY_SIMPLEX, .64, 255, 2)
-    for page in range(3):
-        for _ in range(2):
-            tracker.observe(Counter({"碎木": 1}), strip)
+    for _ in range(3):
+        assert not tracker.observe(Counter({"碎木": 1}), strip)
+        assert tracker.observe(Counter({"碎木": 1}), strip) == {"碎木": 1}
         for _ in range(3):
             tracker.observe(Counter(), strip)
         assert not tracker.settled(4.8)
@@ -109,7 +107,6 @@ def test_late_third_page_and_ocr_dropout_cannot_end_early():
             tracker.observe(Counter(), np.zeros_like(strip))
         assert not tracker.settled(3.8)
     assert tracker.settled(4.3)
-    assert tracker.total == {"碎木": 3}
 
 
 def test_progress_distinguishes_partial_work_from_confirmed_full_stamina_drop():

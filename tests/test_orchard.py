@@ -1,22 +1,23 @@
 """林区执行只使用合成帧和输入替身。"""
-from collections import Counter
 import json
-from pathlib import Path
 import re
+from collections import Counter
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
 
-from maapetit.agent.action import tree_chopping as tc
 from maapetit.agent.action import tree_chopping_orchard as action
 from maapetit.agent.action.tree_chopping_orchard import Controller, Options, run_orchard
 from maapetit.agent.food_vision import FoodStatus
-from maapetit.agent.game_view import GameViewport, REFERENCE_VIEWPORT
+from maapetit.agent.game_view import REFERENCE_VIEWPORT, GameViewport
+from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.orchard import OrchardError, Point, Pulse, Tree
 from maapetit.agent.orchard_harvest import Attempt, HarvestLog
-from maapetit.agent.task_control import TaskStopped
+from maapetit.agent.task_control import TaskStopped, task_session
+from tests.test_focus_lost_debounce import _FakeContext
 from tests.test_orchard_map import scene
 
 
@@ -38,6 +39,7 @@ def fake_controller():
     c.book = HarvestLog()
     c.rt = MagicMock(stopped=False, viewport=REFERENCE_VIEWPORT)
     c.adapter = MagicMock(generation=0)
+    c.adapter.pressed.side_effect = lambda name: ForegroundInput.pressed(c.adapter, name)
     c.adapter.bindings.get.side_effect = lambda k: SimpleNamespace(kind="key", code=k)
     c.generation = 0
     return c
@@ -45,11 +47,35 @@ def fake_controller():
 
 def test_simultaneous_pan_and_move():
     c = fake_controller()
-    with patch.object(tc, "relative_camera", return_value=True) as move:
+    with patch.object(action, "relative_camera", return_value=True) as move:
         c.pulse(Pulse(-70, 128, 103, -57, 128))
         assert [sum(call.args[i] for call in move.call_args_list) for i in (1,2)] == [103,-57]
     assert [s.args[0] for s in c.adapter.release_key.call_args_list] == ["left","forward"]
     assert sum(s.args[0] for s in c.adapter.wait.call_args_list) == pytest.approx(.128)
+
+
+@pytest.mark.parametrize("height", [720, 800])
+def test_walk_mode_reads_bottom_anchored_sprint_and_releases_configured_key(height):
+    import cv2
+
+    from maapetit.agent.game_keys import GameKeys, parse_key
+    from tests.test_resident_sprint import sprint_frame
+
+    frame = sprint_frame(running=False)
+    runner = frame[:, :, 0] > 200
+    glow = frame.copy()
+    cv2.circle(glow, (1224, 676), 21, (32, 170, 235), thickness=2)
+    glow[runner] = frame[runner]
+    view = GameViewport((1280, height), 0, height)
+    rt = SimpleNamespace(capture_vertical_scale=view.vertical_scale, capture_horizontal_scale=1., sleep=MagicMock())
+    adapter = MagicMock()
+    adapter.pressed.side_effect = lambda name: ForegroundInput.pressed(adapter, name)
+    adapter.bindings = GameKeys(values={"toggle_run": "RShift"})
+    action.controls.ensure_walk_mode(rt, adapter, view.normalize(np.pad(glow, ((height - 720, 0), (0, 0), (0, 0)))))
+    adapter._down.assert_called_once_with(parse_key("RShift"))
+    adapter.release_key.assert_called_once_with(parse_key("RShift").code)
+    assert GameKeys().get("toggle_run") == parse_key("LShift")
+    assert GameKeys().get("sprint") == parse_key("MouseRight")
 
 
 def test_focus_generation_stop_and_second_key_failure_release():
@@ -69,16 +95,199 @@ def test_focus_generation_stop_and_second_key_failure_release():
     assert c.adapter.release_key.call_count == 2
 
 
-def test_scan_has_no_swing_or_move():
+def test_focus_change_during_input_check_never_sends_old_movement():
+    c = fake_controller()
+
+    def resume_during_check():
+        if c.adapter.check.call_count == 2:
+            c.adapter.generation += 1
+
+    c.adapter.check.side_effect = resume_during_check
+    with pytest.raises(OrchardError, match="会话"):
+        c.pulse(Pulse(100, duration_ms=100))
+    c.adapter._down.assert_not_called()
+
+
+@pytest.mark.parametrize("nested", ["movement", "mouse", "swipe", "food"])
+def test_nested_input_aborts_on_focus_loss_even_if_next_poll_recovers(monkeypatch, nested):
+    from maapetit.agent.daily.runtime import Runtime
+    from maapetit.agent.game_keys import Binding
+    from maapetit.agent.navigation import controller as inputs
+
+    adapter = object.__new__(inputs.Win32ForegroundInput)
+    adapter.controller = MagicMock(info={"type": "win32", "hwnd": 42})
+    adapter.held, adapter.buttons = set(), set()
+    adapter.window_alive = lambda: True
+    adapter.minimized = lambda: False
+    adapter.stopped = lambda: False
+    adapter.foreground = MagicMock(side_effect=([True] if nested == "mouse" else []) + [False, True, True])
+    adapter.foreground_window_info = MagicMock(return_value={})
+    adapter._ensure_cursor_in_bounds = lambda: True
+    adapter.user32 = MagicMock()
+    adapter.release = MagicMock()
+    rt = Runtime.__new__(Runtime)
+    rt.controller, rt._input, rt.allow_background = adapter.controller, adapter, False
+    rt.display_profile = MagicMock()
+    rt.log = MagicMock()
+    rt.game_keys = MagicMock()
+    rt.game_keys.get.return_value = Binding("key", 90)
+    rt._tap_food = MagicMock()
+    sent = MagicMock()
+
+    def issue(self):
+        if nested == "swipe":
+            return rt.swipe(320, 250, 640, 250)
+        if nested == "food":
+            return rt.press_key("food")
+        adapter._down(Binding("mouse", 0) if nested == "mouse" else Binding("key", 87))
+        return True
+
+    monkeypatch.setattr(action.sys, "platform", "win32")
+    monkeypatch.setattr(inputs, "send_mouse", sent)
+    monkeypatch.setattr(Controller, "execute", issue)
+    with task_session(_FakeContext(), 1) as session, patch.object(action, "progress_overlay"):
+        session.mark_started()
+        session._adapter = adapter
+        with pytest.raises(TaskStopped):
+            run_orchard(rt, {"route_style": "orchard_select"})
+        adapter.controller.post_key_down.assert_not_called()
+        rt._tap_food.assert_not_called()
+        sent.assert_not_called()
+        adapter.release.assert_called()
+        # 离开选树任务后，后续节点继续使用正常的前台等待策略。
+        adapter.foreground.side_effect = [False, True, True]
+        session.wait(adapter)
+
+
+@pytest.mark.parametrize("in_body", [True, False])
+def test_focus_loss_never_replays_cleanup_or_continues_after_skipped_cleanup(in_body):
+    c = fake_controller()
+    c.adapter.foreground.side_effect = [False, True, True]
+    cleanup = MagicMock()
+    with pytest.raises(TaskStopped):
+        with c._on_exit(cleanup, requires_focus=True):
+            if in_body:
+                c.guard()
+    cleanup.assert_not_called()
+
+
+def test_swipe_focus_probe_invalidates_later_input_but_does_not_prevent_release():
+    from maapetit.agent.navigation.controller import Win32ForegroundInput
+
+    adapter = object.__new__(Win32ForegroundInput)
+    adapter.user32 = MagicMock()
+    adapter.hwnd = 42
+    adapter.user32.GetForegroundWindow.side_effect = [0, 42, 42]
+    adapter.stopped = lambda: False
+    adapter.controller = MagicMock()
+    adapter.held = {87}
+    with task_session(_FakeContext(), 1) as session:
+        session.mark_started()
+        with session.continuous_foreground():
+            assert not adapter.foreground()
+            adapter.release_key(87)
+            adapter.controller.post_key_up.assert_called_once_with(87)
+            with pytest.raises(TaskStopped):
+                adapter.check()
+
+
+@pytest.mark.parametrize("camera", [True, False])
+@pytest.mark.parametrize("height", [1080, 1200])
+def test_fullscreen_focus_loss_in_bounds_check_cancels_before_mouse_input(camera, height):
+    from maapetit.agent.game_keys import GameKeys
+    from maapetit.agent.navigation import controller as inputs
+    from tests.test_cursor_bounds import _FakeWin32User32, _make_win32_adapter
+
+    screen = _FakeWin32User32(client_origin=(0, 0), client_size=(1920, height),
+                              monitor_rect=(0, 0, 1920, height), cursor=(0, 0))
+    screen.GetForegroundWindow = MagicMock(side_effect=[screen.hwnd, screen.hwnd, 0] + [screen.hwnd] * 8)
+    device = MagicMock()
+    adapter = _make_win32_adapter(screen, controller=device)
+    adapter.bindings = GameKeys()
+    with (task_session(_FakeContext(), 1) as session,
+          patch.object(inputs, "ForegroundInput", return_value=adapter),
+          patch.object(inputs, "send_mouse") as send):
+        session.mark_started()
+        with session.continuous_foreground(), pytest.raises(TaskStopped):
+            if camera:
+                inputs.relative_camera(device, 20, 0, humanize=False)
+            else:
+                with adapter.pressed("primary_action"):
+                    pass
+        assert not adapter.buttons and not screen.events
+        device.post_relative_move.assert_not_called()
+        device.post_touch_up.assert_not_called()
+        send.assert_not_called()
+
+
+def test_overlay_focus_loss_prevents_next_input_even_if_game_is_back(monkeypatch):
+    window = MagicMock()
+    window.game_is_foreground.return_value = False
+    monkeypatch.setattr(action.sys, "platform", "win32")
+    monkeypatch.setitem(action.sys.modules, "maapetit.agent.recipe_hint_window", window)
+    c = fake_controller()
+    c.rt.controller.info = {"type": "win32", "hwnd": 42}
+    with task_session(_FakeContext(), 1) as session:
+        session.mark_started()
+        c.adapter.check.side_effect = lambda: session.wait(c.adapter, require_foreground=True)
+
+        def issue():
+            c.status("扫描")
+            c.pulse(Pulse(100, duration_ms=100))
+            return True
+
+        c.execute = issue
+        with pytest.raises(TaskStopped):
+            c.run()
+        window.Overlay.return_value.hide.assert_called_once()
+        c.adapter._down.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["forward", "primary_action"])
+def test_failed_key_down_releases_the_configured_binding_even_after_stop(name):
+    from maapetit.agent.game_keys import GameKeys
+
+    adapter = MagicMock()
+    adapter.bindings = GameKeys()
+    adapter._down.side_effect = TaskStopped("interrupted")
+    with pytest.raises(TaskStopped, match="interrupted"), ForegroundInput.pressed(adapter, name):
+        pytest.fail("按下中断时不能继续执行")
+    binding = adapter.bindings.get(name)
+    release = adapter.release_mouse if binding.kind == "mouse" else adapter.release_key
+    release.assert_called_once_with(binding.code)
+
+
+@pytest.mark.parametrize("name", ["forward", "primary_action"])
+def test_inner_hold_does_not_release_an_already_pressed_input(name):
+    from maapetit.agent.game_keys import GameKeys
+
+    adapter = MagicMock()
+    adapter.bindings = GameKeys()
+    adapter.held, adapter.buttons = {87}, {0}
+    with ForegroundInput.pressed(adapter, name):
+        adapter.check.assert_called()
+    adapter.release_mouse.assert_not_called()
+    adapter.release_key.assert_not_called()
+
+
+def test_scan_has_no_swing_or_move(tmp_path):
     c = fake_controller()
     c.opts = config(orchard_code="")
-    c.map_frame = MagicMock()
-    c.harvest = MagicMock()
-    c.walk = MagicMock()
+    c.folder = tmp_path
+    c.vision, c.dialogue = MagicMock(), MagicMock()
+    c.dialogue.detect.return_value = None
+    c.rt.capture_vertical_scale = 1.
+    c.rt.ocr.return_value = []
+    world = scene()
+    island = world.copy()
+    island[20:60, 1190:1230] = 255
+    island[615:640, 65:135] = (34, 184, 225)
+    c.rt.capture.side_effect = lambda: island if c.adapter._down.call_count == 1 else world
+    c.pulse = MagicMock(side_effect=AssertionError("扫描不得走位或转动镜头"))
     assert c.execute()
-    c.map_frame.assert_called_once_with(scan=True)
-    c.harvest.assert_not_called()
-    c.walk.assert_not_called()
+    assert c.rt.swipe.called and (tmp_path / "picker.html").exists()
+    assert [k.args[0].code for k in c.adapter._down.call_args_list] == ["map", "map"]
+    assert not c.book.attempts and not list(tmp_path.glob("daily-*.json"))
 
 
 def test_map_opens_after_black_frames_and_waits_for_hud():
@@ -94,7 +303,7 @@ def test_map_opens_after_black_frames_and_waits_for_hud():
     c.hud = lambda: world
     c.rt.capture.side_effect = [world,black,black,island,black,island,island,
                                 island,island,black,island,world,world]
-    with patch.object(tc, "_hold_binding_timed") as key:
+    with patch.object(action.controls, "hold_binding_timed") as key:
         assert c.map_frame() is island
     assert [k.args[1] for k in key.call_args_list] == ["map","map"]
 
@@ -109,7 +318,7 @@ def test_map_already_open_uses_one_toggle():
     island[615:640,65:135] = (34,184,225)
     c.hud = lambda: world
     c.rt.capture.side_effect = [island]*5+[world,world]
-    with patch.object(tc, "_hold_binding_timed") as key:
+    with patch.object(action.controls, "hold_binding_timed") as key:
         assert c.map_frame() is island
     assert key.call_count == 1
     c.rt.capture.side_effect = None
@@ -131,10 +340,11 @@ def test_interrupted_pickup_keeps_only_confirmed_pages(tmp_path):
     c.ledger = MagicMock(day="today")
     c.opts, c.folder = config(), tmp_path
     c.prompt = MagicMock(return_value=True)
+    strip = np.zeros((109, 140), np.uint8)
     c.read_feed = MagicMock(side_effect=[
-        (Counter(), None),
-        (Counter({"碎木": 2}), None), (Counter({"碎木": 2}), None),
-        (Counter({"热木": 1}), None),
+        (Counter(), strip),
+        (Counter({"碎木": 2}), strip), (Counter({"碎木": 2}), strip),
+        (Counter({"热木": 1}), strip),
     ])
     frame = scene()
     c.hud = MagicMock(side_effect=[frame, frame, frame, TaskStopped("focus")])
@@ -171,7 +381,7 @@ def test_ultrawide_game_capture_stops_before_any_input_even_with_a_stale_profile
     c.rt.capture.return_value = scene()
     c.hud = MagicMock(return_value=scene())
     c.vision = MagicMock()
-    with patch.object(tc, "_hold_binding_timed") as key:
+    with patch.object(action.controls, "hold_binding_timed") as key:
         with pytest.raises(OrchardError, match="16:10"):
             c.map_frame()
     key.assert_not_called()
@@ -220,7 +430,8 @@ def test_cleanup_never_masks_the_original_error(operation):
 def test_axe_icon_hidden_during_swing_and_stop_safely():
     c = fake_controller()
     c.vision, c.food, c.dialogue, c.ledger = MagicMock(), MagicMock(), MagicMock(), MagicMock()
-    c.ledger.count.return_value = 0
+    c.ledger.reserve_remaining.return_value = 3
+    c.read_uid = MagicMock(return_value="123456789")
     c.food.inspect.return_value = FoodStatus(True, False, True)
     c.vision.is_tool_visible.side_effect = [False,False,True]
     c.dialogue.detect.return_value = None
@@ -232,7 +443,7 @@ def test_axe_icon_hidden_during_swing_and_stop_safely():
     attempt = Attempt(tree, tree.stand())
     c.swing(attempt, scene())
     assert attempt.hit
-    c.ledger.count.assert_called_with(tree,reserve=True,batch=3)
+    c.ledger.reserve_remaining.assert_called_with(tree, "123456789")
     c.adapter.release_key.assert_called_once_with("primary_action")
     c.adapter.wait.side_effect=TaskStopped("test")
     with pytest.raises(TaskStopped):
@@ -240,10 +451,83 @@ def test_axe_icon_hidden_during_swing_and_stop_safely():
     assert c.adapter.release_key.call_count == 2
 
 
+@pytest.mark.parametrize("text", ["UID:987654321", "UID:12345678", "", "123456789"])
+def test_changed_or_unreadable_uid_prevents_reservation_and_swing(tmp_path, monkeypatch, text):
+    import maapetit.agent.account_state as acct
+
+    monkeypatch.setattr(acct, "STATE_PATH", tmp_path / "account.json")
+    c = fake_controller()
+    c.folder = tmp_path
+    c.ledger = action.Ledger(tmp_path, "123456789", action.server_day_key)
+    c.vision = MagicMock()
+    c.rt.capture_vertical_scale = 1.
+    c.rt.ocr.return_value = [SimpleNamespace(text=text, score=.99, box=(1125, 700, 130, 18))]
+    c.adapter._down.side_effect = AssertionError("不应挥斧")
+    tree = Tree("T", Point(650, 205), 1, 40.)
+    with pytest.raises(OrchardError, match="账号"):
+        c.swing(c.book.begin(tree, tree.stand()), scene())
+    c.adapter._down.assert_not_called()
+    assert not c.ledger.count(tree)
+    assert not (tmp_path / "last_run.json").exists()
+
+
+@pytest.mark.parametrize(("parts", "expected"), [
+    (["UID:123456789 0"], "1234567890"),
+    (["UID:", "123456789", "0"], "1234567890"),
+    (["UID:123456789", "UID:987654321"], None),
+    (["UID:1234567890123456"], None),
+    (["UID:123456789", "?"], None),
+])
+def test_account_requires_the_entire_label_in_reading_order(parts, expected):
+    c = fake_controller()
+    c.rt.capture_vertical_scale = 1.
+    c.rt.capture.return_value = scene()
+    c.rt.ocr.return_value = [
+        SimpleNamespace(text=text, score=.99, box=(1120 + i * 40, 700, 35, 16))
+        for i, text in reversed(list(enumerate(parts)))
+    ]
+    assert c.identify_account() == expected
+
+
+def test_unreliable_uid_suffix_and_conflicting_frames_never_open_a_ledger(tmp_path):
+    c = fake_controller()
+    c.folder = tmp_path
+    c.rt.capture_vertical_scale = .9
+    c.rt.capture.return_value = scene()
+    prefix = SimpleNamespace(text="UID:123456789", score=.99, box=(1120, 701, 115, 16))
+    suffix = SimpleNamespace(text="0", score=.4, box=(1235, 701, 10, 16))
+    other = SimpleNamespace(text="UID:987654321", score=.99, box=prefix.box)
+    c.rt.ocr.side_effect = [[prefix, suffix]] * 3 + [[prefix], [other]]
+    for _ in range(2):
+        with pytest.raises(OrchardError, match="账号"):
+            c.execute()
+    c.adapter._down.assert_not_called()
+    assert not list(tmp_path.iterdir())
+
+
+def test_uid_rejects_a_suffix_below_the_normal_ocr_threshold():
+    from maa.define import OCRResult, Rect
+    from maapetit.agent.daily.runtime import Runtime
+
+    prefix = OCRResult(Rect(1120, 700, 120, 16), .99, "UID:123456789")
+    tail = OCRResult(Rect(1241, 700, 12, 16), .2, "0")
+    detail = SimpleNamespace(all_results=[prefix, tail], filtered_results=[prefix])
+    c = fake_controller()
+    c.rt = Runtime.__new__(Runtime)
+    c.rt.context = MagicMock()
+    c.rt.context.run_recognition.return_value = detail
+    frame = scene()
+    assert [h.text for h in c.rt.ocr(frame=frame)] == [prefix.text]
+    assert c.read_uid(frame) is None
+    tail.score = .99
+    assert c.read_uid(frame) == "1234567890"
+
+
 def test_uses_faster_exhaustion_check_without_a_fourth_swing():
     c = fake_controller()
     c.vision, c.food, c.dialogue, c.ledger = MagicMock(), MagicMock(), MagicMock(), MagicMock()
-    c.ledger.count.return_value = 0
+    c.ledger.reserve_remaining.return_value = 3
+    c.read_uid = MagicMock(return_value="123456789")
     c.food.inspect.side_effect = [FoodStatus(True, False, True), FoodStatus(True, True, True)]
     c.dialogue.detect.return_value = None
     c.rt.capture.side_effect = [scene(), scene(), scene()]
@@ -254,7 +538,7 @@ def test_uses_faster_exhaustion_check_without_a_fourth_swing():
     c.swing(attempt, scene())
     assert attempt.hit and attempt.levels[-1] == 0
     assert c.adapter.wait.call_count == 2
-    c.ledger.count.assert_called_with(tree, reserve=True, batch=3)
+    c.ledger.reserve_remaining.assert_called_with(tree, "123456789")
     c.adapter.release_key.assert_called_once_with("primary_action")
     assert c.adapter._down.call_count == 1
 
@@ -280,7 +564,7 @@ def test_low_stamina_requires_two_readings_and_a_verified_refill_before_swing():
         c.food.inspect_resident.return_value = FoodStatus(True, False, True)
         c.energy = MagicMock(side_effect=feed)
         return c
-    with patch.object(tc, "_ensure_stamina", return_value=(True, 1, None)) as eat:
+    with patch.object(action.controls, "ensure_stamina", return_value=(True, 1, None)) as eat:
         runner([1, 16]).ensure_stamina()
         assert not eat.called
         runner([1, 1, 30]).ensure_stamina()
@@ -336,17 +620,15 @@ def test_write_permission_hint_or_manual_stop_always_releases_inputs(monkeypatch
     rt = MagicMock()
     rt.controller.info = {"type": "win32", "hwnd": 42}
     monkeypatch.setattr(action.sys, "platform", "win32")
-    with patch.object(action, "Controller") as cls, patch.object(action, "progress_overlay"):
-        controller = cls.return_value
-        controller.opts = config(orchard_code="")
-        controller.execute.side_effect = err
+    with (task_session(_FakeContext(), 1), patch.object(Controller, "execute", side_effect=err),
+          patch.object(action, "progress_overlay")):
         if isinstance(err, PermissionError):
             assert not run_orchard(rt, {"route_style": "orchard_select"})
             assert "写入权限" in rt.log.call_args.args[0]
         else:
             with pytest.raises(TaskStopped, match="stop"):
                 run_orchard(rt, {"route_style": "orchard_select"})
-        controller.adapter.release.assert_called_once()
+        rt._foreground_input.return_value.release.assert_called_once()
 
 
 def test_single_map_entry_and_optional_code_share_the_same_task_contract():
@@ -366,7 +648,7 @@ def test_single_map_entry_and_optional_code_share_the_same_task_contract():
 
 def test_selected_tree_round_trip_counts_only_new_wood_then_skips_on_restart(tmp_path, monkeypatch):
     import maapetit.agent.account_state as acct
-    from maapetit.agent.orchard import player
+    from maapetit.agent.navigation.orchard_view import player
     from maapetit.agent.orchard_map import Atlas, publish
 
     monkeypatch.setattr(acct, "STATE_PATH", tmp_path / "account.json")
@@ -377,7 +659,9 @@ def test_selected_tree_round_trip_counts_only_new_wood_then_skips_on_restart(tmp
     token = json.loads(path.read_text("utf8").split("const data=", 1)[1].split(";\n", 1)[0])["version"]
     c = fake_controller()
     c.opts = config(orchard_code=token + "|654,159|")
-    c.folder, c.ledger = tmp_path, action.Ledger(tmp_path)
+    c.folder = tmp_path
+    c.rt.capture_vertical_scale = 1.
+    c.rt.ocr.return_value = [SimpleNamespace(text="UID: 123456789", score=.99, box=(1125, 700, 130, 18))]
     world = np.full_like(island, (137, 59, 90))
     c.map_frame = MagicMock(return_value=island)
     c.rt.capture.return_value = world
@@ -393,11 +677,13 @@ def test_selected_tree_round_trip_counts_only_new_wood_then_skips_on_restart(tmp
         nonlocal now
         now += seconds
 
+    strip = np.zeros((109, 140), np.uint8)
+    strip[20:35, 45:55] = 255
     def read_feed(_):
         pickup = [t for k, t in presses if k == "interact"]
         if pickup and 1.05 <= now - pickup[-1] <= 2:
-            return Counter({"碎木": 1} if len(pickup) == 1 else {"热木": 3}), None
-        return Counter(), None
+            return Counter({"碎木": 1} if len(pickup) == 1 else {"热木": 3}), strip
+        return Counter(), np.zeros_like(strip)
 
     c.adapter.wait.side_effect = c.rt.sleep.side_effect = wait
     c.adapter._down.side_effect = lambda key: presses.append((key.code, now))
@@ -409,14 +695,14 @@ def test_selected_tree_round_trip_counts_only_new_wood_then_skips_on_restart(tmp
 
     c.prompt = prompt
     monkeypatch.setattr(action, "time", SimpleNamespace(monotonic=lambda: now))
-    monkeypatch.setattr(tc, "ensure_axe_equipped", lambda *a: True)
-    monkeypatch.setattr(tc, "_ensure_walk_mode", lambda *a: None)
+    monkeypatch.setattr(action, "ensure_axe_equipped", lambda *a: True)
+    monkeypatch.setattr(action.controls, "ensure_walk_mode", lambda *a: None)
     assert c.execute()
     assert [k for k, _ in presses if k != "right"] == ["interact", "primary_action", "interact"]
     snapshot = json.loads((tmp_path / "last_run.json").read_text("utf8"))
     assert snapshot["confirmed"] == {"T01": {"热木": 3}}
     assert snapshot["unassigned"] == {"碎木": 1}
-    c.ledger, c.book = action.Ledger(tmp_path), HarvestLog()
+    c.book = HarvestLog()
     before = presses.copy()
     assert c.execute() and not c.book.total and presses == before
     c.map_frame.assert_called_once()

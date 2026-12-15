@@ -4,11 +4,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .account_state import account_state_lock, account_state_path, load_account_state
-from .daily.clock import server_day_key
+from .account_state import account_state_lock, account_state_path
 from .file_io import write_json
 from .orchard import OrchardError, Point, Tree
 from .orchard_harvest import HarvestLog
@@ -21,25 +21,30 @@ def orchard_dir() -> Path:
     return Path(value).resolve() if value else account_state_path().parent / "orchard"
 
 
+def _account_hash(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
 class Ledger:
     """输入前持久化预留次数。每日按当前账号和参考地图坐标合并相邻树位。"""
-    def __init__(self, folder: Path):
-        self.day = server_day_key()
-        self.blocked: set[str] = set()
+    def __init__(self, folder: Path, uid: str, day_key: Callable[[], str]):
+        if not uid or not uid.isascii() or not uid.isdigit():
+            raise OrchardError("未确认游戏账号，停止输入")
+        self._day_key = day_key
+        self.day = day_key()
+        self._deferred: set[str] = set()
         self.folder = folder
-        self.account = self._account()
+        self.account = _account_hash(f"CN:{uid}")
         self.file = folder / f"daily-{self.account}.json"
+        self._bare = folder / f"daily-{_account_hash(uid)}.json"
+        self._anonymous = folder / f"daily-{_account_hash('default')}.json"
 
-    @staticmethod
-    def _account() -> str:
-        return hashlib.sha256(str(load_account_state().get("current_uid") or "default").encode()).hexdigest()[:16]
-
-    def _read(self) -> dict[str, Any]:
-        if self.day != server_day_key() or self._account() != self.account:
-            raise OrchardError("账号或游戏日发生变化，请重新启动任务")
+    def _load(self, path: Path) -> dict[str, Any]:
+        if self.day != self._day_key():
+            raise OrchardError("游戏日发生变化，请重新启动任务")
         try:
-            if self.file.exists():
-                data = json.loads(self.file.read_text(encoding="utf8"))
+            if path.exists():
+                data = json.loads(path.read_text(encoding="utf8"))
                 if data["day"] == self.day:
                     rows = data["trees"]
                     for key, n in rows.items():
@@ -57,6 +62,16 @@ class Ledger:
         except (AttributeError, KeyError, TypeError, ValueError) as error:
             raise OrchardError("当日树位记录损坏，停止输入以免重复挥斧") from error
         return {"day": self.day, "trees": {}}
+
+    def _read(self) -> dict[str, Any]:
+        data = self._load(self.file)
+        # 同一账号的旧记录可能使用纯数字 UID，合并时以新账本的复查状态为准。
+        if self._bare.exists():
+            legacy = self._load(self._bare)
+            for name in ("trees", "results", "returns"):
+                if name in legacy:
+                    data[name] = legacy[name] | data.get(name, {})
+        return data
 
     @staticmethod
     def _tree_key(rows: dict[str, int], center: Point) -> str:
@@ -84,14 +99,18 @@ class Ledger:
                 key = self._tree_key(data["trees"], a.tree.center)
                 if key not in data["trees"]:
                     raise OrchardError("找不到本棵的预留记录，请核对当前账号和游戏日")
-                wood = a.direct.total() + a.recovered.total()
-                results[key] = [token, a.status, wood]
-                # 0 表示已经复查。再次写入同一轮进度时不能重新登记。
-                if (a.observed_cost or 0) > wood:
+                results[key] = [token, a.status, a.wood]
+                # 收到木材时可能仍有掉落，只有现场复核才能结清。0 表示已复核。
+                if a.hit:
                     pending.setdefault(key, [token, a.tree.side])
-                else:
-                    pending.pop(key, None)
             write_json(self.file, data)
+
+    def defer(self, tree: Tree) -> None:
+        """已登记的待办留到下次启动，避免本轮不断折返。"""
+        self._deferred.add(tree.name)
+
+    def has_deferred(self) -> bool:
+        return bool(self._deferred)
 
     def returns(self, token: str, trees: list[Tree], remaining: dict[str, Point]) -> list[Tree]:
         """只复查当前选区、当前底图和游戏日内已预留的目标，按登记的反序折返。"""
@@ -99,7 +118,7 @@ class Ledger:
             data = self._read()
             rows = data["trees"]
             selected = {self._tree_key(rows, t.center): t for t in trees
-                        if t.name not in remaining and t.name not in self.blocked}
+                        if t.name not in remaining and t.name not in self._deferred}
             result = []
             for key, (origin, side) in reversed(data.get("returns", {}).items()):
                 if origin == token and side in (-1, 1) and key in selected and rows.get(key):
@@ -111,12 +130,16 @@ class Ledger:
         """分开返回当日尝试过、在本张地图上已有木材凭证的树位。"""
         with account_state_lock():
             data = self._read()
+            anonymous = self._load(self._anonymous)["trees"]
             attempted: set[str] = set()
             verified: set[str] = set()
             used: set[str] = set()
             for tree in trees:
                 key = self._tree_key(data["trees"], tree.center)
                 if key not in data["trees"]:
+                    # 旧匿名预留只用于防重，不分配到账或补捡记录。
+                    if self._tree_key(anonymous, tree.center) in anonymous:
+                        attempted.add(tree.name)
                     continue
                 if key in used:
                     raise OrchardError("两个选中点匹配到同一棵已登记的树，请重新选择")
@@ -156,16 +179,25 @@ class Ledger:
                 "reserved": ("已预留", "Reserved"),
             })
 
-    def count(self, tree: Tree, *, reserve: bool = False, batch: int = 1) -> int:
+    def count(self, tree: Tree) -> int:
+        with account_state_lock():
+            rows = self._read()["trees"]
+            return int(rows.get(self._tree_key(rows, tree.center), 0))
+
+    def reserve_remaining(self, tree: Tree, uid: str | None) -> int:
+        """在同一把锁内核对当日剩余额度并落盘，输入中断也不重放。"""
+        if not uid or _account_hash(f"CN:{uid}") != self.account:
+            raise OrchardError("无法确认仍为同一游戏账号，未挥斧")
         with account_state_lock():
             data = self._read()
             rows = data["trees"]
             key = self._tree_key(rows, tree.center)
-            n = int(rows.get(key, 0))
-            if reserve:
-                if not 1 <= batch <= 3 or n + batch > 3:
-                    raise OrchardError("此树位今天已尝试三次")
-                n += batch
-                rows[key] = n
-                write_json(self.file, data)
-            return n
+            anonymous = self._load(self._anonymous)["trees"]
+            if self._tree_key(anonymous, tree.center) in anonymous:
+                raise OrchardError("旧版已匿名预留此树位，今天不再挥斧")
+            remaining = 3 - int(rows.get(key, 0))
+            if remaining <= 0:
+                raise OrchardError("此树位已达到当日上限")
+            rows[key] = 3
+            write_json(self.file, data)
+            return remaining

@@ -163,6 +163,12 @@ class ForegroundInput:
         if session is not None:
             session.register(self)
 
+    def check_continuous_focus(self) -> None:
+        from maapetit.agent.task_control import active_session
+        session = active_session()
+        if session is not None:
+            session.check_continuous_focus(self)
+
     def window_alive(self) -> bool:
         raise NotImplementedError
 
@@ -296,6 +302,23 @@ class ForegroundInput:
             self.wait(seconds)
         finally:
             self._up(binding)
+
+    @contextmanager
+    def pressed(self, action: str) -> Generator[None, None, None]:
+        """Release only the input acquired here, even if a stop interrupts the press."""
+        binding = self.bindings.get(action)
+        if binding.code in (self.buttons if binding.kind == "mouse" else self.held):
+            self.check()
+            yield
+            return
+        try:
+            self._down(binding)
+            yield
+        finally:
+            if binding.kind == "mouse":
+                self.release_mouse(binding.code)
+            else:
+                self.release_key(binding.code)
 
     def _down(self, binding):
         self.check()
@@ -717,7 +740,14 @@ class Win32ForegroundInput(ForegroundInput):
         return bool(self.user32.IsIconic(self.hwnd))
 
     def foreground(self) -> bool:
-        return bool(self.user32.IsWindow(self.hwnd) and self.user32.GetForegroundWindow() == self.hwnd)
+        focused = bool(self.user32.IsWindow(self.hwnd) and self.user32.GetForegroundWindow() == self.hwnd)
+        if not focused:
+            # Drag readiness and cleanup also poll this directly, outside session.wait().
+            from maapetit.agent.task_control import active_session
+            session = active_session()
+            if session is not None:
+                session.note_focus_loss()
+        return focused
 
     def _process_basename(self, pid: int) -> str | None:
         """Return only the executable basename for a PID (never full user paths)."""
@@ -890,7 +920,7 @@ class Win32ForegroundInput(ForegroundInput):
                 and c_top <= int(mon.top)
                 and c_right >= int(mon.right)
                 and c_bottom >= int(mon.bottom)
-                and int(self.user32.GetForegroundWindow() or 0) == int(self.hwnd)
+                and self.foreground()
             )
             if is_fullscreen_fg:
                 return left, top, right, bottom
@@ -929,6 +959,7 @@ class Win32ForegroundInput(ForegroundInput):
         if self.user32 is None:
             return None
         bounds = self._clickable_screen_bounds(margin_px=margin_px, check_work_area=True)
+        self.check_continuous_focus()
         if bounds is None:
             return None
         left, top, right, bottom = bounds
@@ -1024,7 +1055,7 @@ class Win32ForegroundInput(ForegroundInput):
             yield
         finally:
             try:
-                if not clipped:
+                if not clipped and self.foreground():
                     self._ensure_cursor_in_bounds(bounds)
             finally:
                 if clipped:
@@ -1588,14 +1619,14 @@ class Win32ForegroundInput(ForegroundInput):
         if button not in (0, 1, 2, 3, 4):
             raise NavigationError("鼠标按键未登记。")
         self.check()
-        self.buttons.add(button)
         # Maa Seize touch_down relocates the cursor before pressing. Scene
         # buttons must only press, otherwise that warp can turn the camera.
         # Only recenter when the OS cursor has escaped the game's safe client bounds
         # (e.g. over the taskbar or another window), otherwise pressing would steal focus.
         if not self._ensure_cursor_in_bounds():
-            self.buttons.discard(button)
             raise NavigationError("游戏窗口当前无安全可点击区域，已取消鼠标按下以防误触外部窗口。")
+        self.check_continuous_focus()
+        self.buttons.add(button)
         flags = {0: 0x0002, 1: 0x0008, 2: 0x0020, 3: 0x0080, 4: 0x0080}[button]
         if not send_mouse(self.user32, flags, data=button-2 if button >= 3 else 0):
             self.buttons.discard(button)
@@ -1710,6 +1741,7 @@ def _send_relative_move_once(controller: ControllerProtocol, adapter: Foreground
     if dx == 0 and dy == 0:
         return True
     with adapter._confined_cursor_to_game(dx=dx, dy=dy):
+        adapter.check_continuous_focus()
         if controller.post_relative_move(dx, dy).wait().succeeded:
             return True
         if not adapter.foreground():

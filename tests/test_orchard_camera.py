@@ -5,7 +5,6 @@ import cv2
 import numpy as np
 import pytest
 
-from maapetit.agent.game_view import REFERENCE_VIEWPORT
 from maapetit.agent.orchard import OrchardError, Point, Pulse, Tree
 from maapetit.agent.orchard_camera import SceneTrack, look_while_walking
 from maapetit.agent.orchard_harvest import Attempt
@@ -44,9 +43,9 @@ def test_tilt_is_balanced_and_only_on_long_legs():
 
 def test_pitch_probe_uses_both_sides_and_never_backs_away_from_a_limit():
     frame = woods()
-    anchor = SceneTrack(frame, REFERENCE_VIEWPORT)
-    assert abs(anchor.pitch_response(SceneTrack(shifted(frame, 0, 20), REFERENCE_VIEWPORT))) == pytest.approx(10, abs=1)
-    assert anchor.pitch_response(SceneTrack(frame*0, REFERENCE_VIEWPORT)) is None
+    anchor = SceneTrack(frame)
+    assert abs(anchor.pitch_response(SceneTrack(shifted(frame, 0, 20)))) == pytest.approx(10, abs=1)
+    assert anchor.pitch_response(SceneTrack(frame*0)) is None
     c = fake_controller()
     c.hud = MagicMock(return_value=frame)
     c.prompt = MagicMock(return_value=False)

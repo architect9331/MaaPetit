@@ -4,14 +4,12 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from .game_view import GameViewport
 from .img_types import Frame
-from .orchard import Pulse, reference_view
+from .orchard import Pulse
 
 
-def visible_score(frame: Frame, viewport: GameViewport) -> float:
+def visible_score(frame: Frame) -> float:
     """视角评分只衡量角色附近的遮挡，不能用来断定树龄或是否命中。"""
-    frame = reference_view(frame, viewport)
     h, s, _ = cv2.split(cv2.cvtColor(frame[322:470, 585:695], cv2.COLOR_BGR2HSV))
     return 1. - float(((h > 24) & (h < 100) & (s > 38)).mean())
 
@@ -29,8 +27,7 @@ def look_while_walking(steps: tuple[Pulse, ...]) -> tuple[Pulse, ...]:
 class SceneTrack:
     """跟踪角色两侧树干及地表角点。剔除固定界面和角色动画，再用往返光流排除误配。"""
 
-    def __init__(self, frame: Frame, viewport: GameViewport):
-        frame = reference_view(frame, viewport)
+    def __init__(self, frame: Frame):
         view = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
         self.gray = cv2.cvtColor(view, cv2.COLOR_BGR2GRAY)
         mask = np.zeros_like(self.gray)

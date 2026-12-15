@@ -1,17 +1,18 @@
 """林区木材核验。同一轮的全部通知、树位关联和当日动作预算分别记账。"""
 from __future__ import annotations
 
+import json
+import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import cache
-import json
-import re
 
 import cv2
 import numpy as np
 
 from maapetit.paths import app_root
+
 from .img_types import Frame
 from .orchard import OrchardError, Point, Tree
 
@@ -35,6 +36,10 @@ class Attempt:
     @property
     def confirmed(self) -> bool:
         return self.hit and bool(self.direct or self.recovered)
+
+    @property
+    def wood(self) -> int:
+        return self.direct.total() + self.recovered.total()
 
     @property
     def observed_cost(self) -> int | None:
@@ -184,27 +189,25 @@ def _page_left(previous: Frame, current: Frame) -> bool:
 
 class Receipts:
     """先记录拾取前基线，只接受连续两帧稳定出现的新增木材。"""
-    def __init__(self, baseline: Counter[str], strip: Frame | None = None) -> None:
+    def __init__(self, baseline: Counter[str], strip: Frame) -> None:
         self.previous = baseline
         self.credited = baseline.copy()
-        self.total: Counter[str] = Counter()
         self.anchor = strip if baseline else None
         self.blank = 0
 
-    def observe(self, rows: Counter[str], strip: Frame | None = None) -> None:
+    def observe(self, rows: Counter[str], strip: Frame) -> Counter[str]:
+        """返回本帧首次核实的增量。同一页短暂漏读不会重置已记数量。"""
         self.blank = 0 if rows else self.blank + 1
         if rows:
             self.anchor = strip
-        elif self.anchor is not None and strip is not None:
-            if _page_left(self.anchor, strip):
-                self.credited.clear()
-                self.anchor = None
-        elif self.blank >= 4:
+        elif self.anchor is not None and _page_left(self.anchor, strip):
             self.credited.clear()
+            self.anchor = None
         stable = rows & self.previous
-        self.total.update(stable - self.credited)
+        added = stable - self.credited
         self.credited |= stable
         self.previous = rows
+        return added
 
     def settled(self, elapsed: float) -> bool:
         """混合掉落的第三页可能在按 F 后约 3.9 秒才稳定，短暂失读时仍保留锚点。"""

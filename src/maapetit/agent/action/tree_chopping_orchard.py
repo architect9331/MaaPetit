@@ -1,33 +1,80 @@
 """按用户确认的树位逐棵巡收。留空选树码仅扫描地图。"""
 from __future__ import annotations
 
+import json
+import re
+import sys
+import time
 from collections import Counter
 from collections.abc import Callable, Generator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-import json
-import sys
-import time
 
 import cv2
 
-from maapetit.agent.daily.exploration import PICKUP_LABEL_PICK
+from maapetit.agent.daily.clock import server_day_key
+from maapetit.agent.daily.exploration import (
+    PICKUP_LABEL_PICK,
+    DialogueDetector,
+    PickupDetector,
+)
+from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.file_io import write_json
-from maapetit.agent.game_view import RATIO_TOLERANCE, scale_bottom_anchored_roi, scale_vertical_roi
+from maapetit.agent.food_vision import FoodVision
+from maapetit.agent.game_view import (
+    RATIO_TOLERANCE,
+    scale_bottom_anchored_roi,
+    scale_vertical_roi,
+)
 from maapetit.agent.img_types import Frame
-from maapetit.agent.navigation.controller import is_win32_controller_info
-from maapetit.agent.navigation.map_player_locator import locate_map_player, plan_pan_direction
+from maapetit.agent.navigation.controller import (
+    is_win32_controller_info,
+    relative_camera,
+)
+from maapetit.agent.navigation.map_player_locator import (
+    locate_map_player,
+    plan_pan_direction,
+)
 from maapetit.agent.navigation.map_return import locate_player_on_map_4way
 from maapetit.agent.navigation.map_session import MAP_HEADER_ROI, MAP_TABS_ROI
-from maapetit.agent.orchard import OrchardError, Point, Pulse, Tree, bottom_nameplate_hint, map_open, map_point, player, reference_view
+from maapetit.agent.navigation.orchard_view import (
+    OrchardLocator,
+    map_open,
+    map_point,
+    player,
+    reference_view,
+)
+from maapetit.agent.orchard import (
+    OrchardError,
+    Point,
+    Pulse,
+    Tree,
+    bottom_nameplate_hint,
+)
 from maapetit.agent.orchard_camera import SceneTrack, look_while_walking, visible_score
-from maapetit.agent.orchard_harvest import Attempt, HarvestLog, Receipts, read_receipt, wood_names
+from maapetit.agent.orchard_harvest import (
+    Attempt,
+    HarvestLog,
+    Receipts,
+    read_receipt,
+    wood_names,
+)
 from maapetit.agent.orchard_ledger import Ledger, orchard_dir
-from maapetit.agent.orchard_map import Atlas, NoStand, RouteBlocked, Selection, publish, terrain, version
+from maapetit.agent.orchard_map import (
+    Atlas,
+    NoStand,
+    RouteBlocked,
+    Selection,
+    publish,
+    terrain,
+    version,
+)
 from maapetit.agent.orchard_navigation import Approach, Route, Travel
 from maapetit.agent.progress_overlay import progress_overlay
-from maapetit.agent.task_control import TaskStopped
-from . import tree_chopping as tc
+from maapetit.agent.task_control import TaskStopped, active_session
+from maapetit.agent.tree_chopping_vision import TreeChoppingVision, ensure_axe_equipped
+
+from . import tree_chopping_controls as controls
 
 
 @dataclass(frozen=True)
@@ -58,17 +105,16 @@ class Controller:
     food_ready_at = 0.
     language_checked = False
 
-    def __init__(self, rt: tc.Runtime, options: Options):
+    def __init__(self, rt: Runtime, options: Options):
         self.rt = rt
         self.opts = options
         self.adapter = rt._foreground_input()
         self.generation = self.adapter.generation
-        self.vision = tc.TreeChoppingVision(profile=rt.display_profile)
-        self.pickup = tc.PickupDetector(exact_labels=(PICKUP_LABEL_PICK,))
-        self.food = tc.FoodVision()
-        self.dialogue = tc.DialogueDetector(vertical_scale_fn=lambda: rt.capture_vertical_scale)
+        self.vision = TreeChoppingVision(profile=rt.display_profile)
+        self.pickup = PickupDetector(exact_labels=(PICKUP_LABEL_PICK,))
+        self.food = FoodVision()
+        self.dialogue = DialogueDetector(vertical_scale_fn=lambda: rt.capture_vertical_scale)
         self.folder = orchard_dir()
-        self.ledger = Ledger(self.folder)
         self.book = HarvestLog()
 
     @property
@@ -96,13 +142,14 @@ class Controller:
             **self.book.snapshot(),
         })
 
-
     def guard(self) -> None:
         if self.rt.stopped:
             raise TaskStopped("已停止林区任务")
-        if not self.adapter.foreground() or self.adapter.generation != self.generation:
-            raise OrchardError("焦点或会话已变化，请重新定位")
+        if not self.adapter.foreground():
+            raise TaskStopped("游戏已失去焦点，请重新定位")
         self.adapter.check()
+        if self.adapter.generation != self.generation:
+            raise OrchardError("会话已变化，请重新定位")
 
     def pulse(self, pulse: Pulse) -> None:
         """WASD 和相对镜头位移共享短时钟。先释放到期轴，异常退出也释放其余输入。"""
@@ -113,11 +160,9 @@ class Controller:
                                            (pulse.forward_ms, "forward", "backward")):
                 if ms:
                     self.guard()
-                    binding = self.adapter.bindings.get(positive if ms > 0 else negative)
                     release = stack.enter_context(ExitStack())
-                    release.callback(tc._release_binding, self.adapter, binding)
+                    release.enter_context(self.adapter.pressed(positive if ms > 0 else negative))
                     held.append((abs(ms), release))
-                    self.adapter._down(binding)
             steps = max(1, pulse.duration_ms // 16) if pulse.dx or pulse.dy else 1
             boundaries = {round(pulse.duration_ms * i / steps) for i in range(1, steps + 1)}
             prev = 0
@@ -125,7 +170,7 @@ class Controller:
                 self.guard()
                 dx, dy = (round(v * end / pulse.duration_ms) - round(v * prev / pulse.duration_ms)
                           for v in (pulse.dx, pulse.dy))
-                if (dx or dy) and not tc.relative_camera(self.rt.controller, dx, dy, humanize=False):
+                if (dx or dy) and not relative_camera(self.rt.controller, dx, dy, humanize=False):
                     raise OrchardError("镜头输入未生效")
                 self.adapter.wait((end - prev) / 1000, restore=False)
                 for ms, release in held:
@@ -139,6 +184,28 @@ class Controller:
         if self.rt.viewport.aspect_dev > 1 + RATIO_TOLERANCE:
             raise OrchardError("地图选树暂仅支持 16:9 或 16:10，请调整游戏窗口")
         return frame
+
+    def read_uid(self, frame: Frame) -> str | None:
+        # 夜间快捷栏图标会把 UID 标签与数字分开。只采信右下角有标签的完整读数。
+        roi = scale_bottom_anchored_roi((1120, 695, 160, 25), self.rt.capture_vertical_scale)
+        hits = self.rt.ocr(roi=roi, frame=frame, unfiltered=True)
+        # 不能丢掉低置信度的末位再把前缀当成另一个账号。
+        if any(h.score < .85 for h in hits):
+            return None
+        label = "".join(h.text for h in sorted(hits, key=lambda h: h.box[0]))
+        match = re.fullmatch(r"UID[:：]?([0-9]{9,15})", "".join(label.split()).upper())
+        return str(match[1]) if match else None
+
+    def identify_account(self) -> str | None:
+        previous = None
+        for i in range(3):
+            if i:
+                self.rt.sleep(.08)
+            uid = self.read_uid(self.capture())
+            if uid and previous:
+                return uid if uid == previous else None
+            previous = uid
+        return None
 
     def hud(self) -> Frame:
         self.guard()
@@ -184,7 +251,7 @@ class Controller:
         self.guard()
         if not map_open(self.capture(), self.rt.viewport):
             raise OrchardError("未确认地图，拒绝切换")
-        tc._hold_binding_timed(self.adapter, "map", .14)
+        controls.hold_binding_timed(self.adapter, "map", .14)
         self.rt.sleep(.10)
         self._wait_map(False)
         self.hud()
@@ -227,9 +294,9 @@ class Controller:
     def _on_exit(self, cleanup: Callable[[], None], *, requires_focus: bool = False) -> Generator[None, None, None]:
         """恢复操作独立失败时照常报错，已有根因时追加说明。停止后只做无输入的收尾。"""
         def finish() -> None:
-            if not requires_focus or (not self.rt.stopped and self.adapter.foreground()
-                                      and self.adapter.generation == self.generation):
-                cleanup()
+            if requires_focus:
+                self.guard()
+            cleanup()
 
         try:
             yield
@@ -241,6 +308,7 @@ class Controller:
                     raise stop from primary
                 except Exception as error:
                     primary.add_note(f"收尾时另有错误，{error}")
+                    raise primary from error
             raise
         else:
             finish()
@@ -257,7 +325,7 @@ class Controller:
         self.guard()
         if not map_open(self.capture(), self.rt.viewport):
             self.hud()
-            tc._hold_binding_timed(self.adapter, "map", .14)
+            controls.hold_binding_timed(self.adapter, "map", .14)
             self.rt.sleep(.12)
         with self._on_exit(self._close_if_open, requires_focus=True):
             frame = self._wait_map(True)
@@ -300,10 +368,13 @@ class Controller:
             self.rt.log(f"地图扫描 {i}/{len(offsets)}，已拼接 {len(atlas.frames)} 个视野", detail=i % 4 != 0)
         publish(self.folder, atlas, start)
         token = version((self.folder / "base.png").read_bytes(), (self.folder / "atlas.png").read_bytes())
-        self.ledger.refresh_picker(token)
+        uid = self.identify_account()
+        if uid:
+            Ledger(self.folder, uid, server_day_key).refresh_picker(token)
+        else:
+            self.rt.log("未确认账号，本次选树页不显示当日进度")
         self.rt.log(f"扫描完成，{len(atlas.frames)} 个视野，{len(atlas.points)} 个候选。"
                     "请打开林区目录的 picker.html，选树后将选树码粘贴回本任务。")
-
 
     def play(self, pulses: tuple[Pulse, ...]) -> None:
         for i, pulse in enumerate(pulses):
@@ -314,7 +385,7 @@ class Controller:
             self.rt.sleep(.20)
 
     def view_steps(self, steps: tuple[Pulse, ...]) -> tuple[Pulse, ...]:
-        if len(steps) >= 3 and visible_score(self.hud(), self.rt.viewport) < .25:
+        if len(steps) >= 3 and visible_score(reference_view(self.hud(), self.rt.viewport)) < .25:
             return look_while_walking(steps)
         return steps
 
@@ -343,37 +414,37 @@ class Controller:
             return 0 if not readings or readings == [0] else None
         return readings[0] if len(readings) == 1 else None
 
-    def collect(self, frame: Frame, attempt: Attempt | None = None, *, recovery: bool = False) -> Counter[str]:
+    def collect(self, frame: Frame, attempt: Attempt | None = None, *, recovery: bool = False) -> int:
         if not self.prompt(frame):
-            return Counter()
+            return 0
         tracker = Receipts(*self.read_feed(frame))
+        received = 0
         self.status("拾取并核对到账提示")
         self.guard()
         start = time.monotonic()
-        tc._hold_binding_timed(self.adapter, "interact", 1.05)
+        controls.hold_binding_timed(self.adapter, "interact", 1.05)
         for _ in range(32):
             self.rt.sleep(.11)
             current = self.hud()
-            previous = tracker.total.copy()
-            tracker.observe(*self.read_feed(current))
-            added = tracker.total - previous
+            added = tracker.observe(*self.read_feed(current))
             if added:
                 # 某一页到账之后即使切出，也不能丢失已核实的收获。
                 self.book.receive(added, attempt, recovery=recovery)
                 self.save_progress()
-                self.status(f"本次拾取木材 {tracker.total.total()} 份")
+                received += added.total()
+                self.status(f"本次拾取木材 {received} 份")
             elapsed = time.monotonic() - start
             if elapsed >= 6.2:
                 break
             if tracker.settled(elapsed) and not self.prompt(current):
                 break
-        return tracker.total
+        return received
 
     def probe_canopy(self, frame: Frame, attempt: Attempt | None = None) -> None:
         """仅在树旁调整镜头。小步观察两侧背景，检测到俯视限位时不再下压。"""
         self.status("检查树冠遮挡" if attempt is None else "检查树下掉落")
         undo: list[Pulse] = []
-        anchor = SceneTrack(frame, self.rt.viewport)
+        anchor = SceneTrack(reference_view(frame, self.rt.viewport))
         amount = 60
         with self._on_exit(lambda: self._restore_view(undo), requires_focus=True):
             for _ in range(2):
@@ -381,12 +452,12 @@ class Controller:
                 undo.append(Pulse(dy=-amount, duration_ms=100))
                 self.rt.sleep(.14)
                 view = self.hud()
-                track = SceneTrack(view, self.rt.viewport)
+                track = SceneTrack(reference_view(view, self.rt.viewport))
                 response = anchor.pitch_response(track)
                 if response is not None and abs(response) < .8:
                     self.rt.sleep(.12)
                     view = self.hud()
-                    track = SceneTrack(view, self.rt.viewport)
+                    track = SceneTrack(reference_view(view, self.rt.viewport))
                     response = anchor.pitch_response(track)
                 limited = response is not None and abs(response) < .8 and anchor.unchanged(track)
                 if limited:
@@ -436,7 +507,7 @@ class Controller:
                 if not self.opts.auto_eat or not status.food_configured:
                     raise OrchardError("体力不足三次，未启用补给或快捷栏缺少食物")
                 self.guard()
-                ok, eaten, _ = tc._ensure_stamina(
+                ok, eaten, _ = controls.ensure_stamina(
                     self.rt, self.adapter, self.vision, self.food, frame, auto_eat=self.opts.auto_eat,
                     force_eat=True, dialogue_detector=self.dialogue,
                 )
@@ -459,20 +530,14 @@ class Controller:
         if not self.vision.is_axe_equipped(frame, runtime=self.rt):
             raise OrchardError("未识别到镐斧")
         tree = attempt.tree
-        available = 3 - self.ledger.count(tree)
-        if available <= 0:
-            raise OrchardError("此树位已达到当日上限")
-        # 中断也不退还已预留的次数，避免切出后重放同一段连击。
-        self.ledger.count(tree, reserve=True, batch=available)
+        available = self.ledger.reserve_remaining(tree, self.read_uid(frame))
         attempt.reserved = available
         self.save_progress()
         self.status(f"{tree.name} · 挥斧，最多 {available} 次")
         samples = [frame]
-        key = self.adapter.bindings.get("primary_action")
         self.guard()
         duration = (.16, 1.34, 2.60)[available - 1]
-        try:
-            self.adapter._down(key)
+        with self.adapter.pressed("primary_action"):
             start = time.monotonic()
             # 按实际经过时间调度。在松开鼠标之后才做数字 OCR 和写盘。
             checks = (.65, .92, 1.12, 1.28, 1.80, 1.94, 2.22, duration)
@@ -491,8 +556,6 @@ class Controller:
                     samples.append(sample)
                 if exhausted:
                     break
-        finally:
-            tc._release_binding(self.adapter, key)
         self.rt.sleep(.28)
         for _ in range(16):
             self.guard()
@@ -526,7 +589,7 @@ class Controller:
                 self.collect(frame, recovery=True)
             raise
         except NoStand as error:
-            self.ledger.blocked.add(tree.name)
+            self.ledger.defer(tree)
             self.rt.log(f"{tree.name} 背面暂无安全站位，下次只复查掉落")
             return error.at
         frame = self.hud()
@@ -540,7 +603,7 @@ class Controller:
                 items = self.collect(frame, linked, recovery=True)
                 frame = self.hud()
                 if self.prompt(frame):
-                    self.ledger.blocked.add(tree.name)
+                    self.ledger.defer(tree)
                     self.rt.log(f"{tree.name} 仍有拾取提示，保留待捡记录")
                     return position
                 if items:
@@ -559,34 +622,35 @@ class Controller:
     @contextmanager
     def swing_view(self, tree: Tree, frame: Frame) -> Generator[Frame, None, None]:
         """站定后才横转镜头。保留较清晰的角度挥斧，在下一次移动之前回正。"""
-        initial = visible_score(frame, self.rt.viewport)
+        reference = reference_view(frame, self.rt.viewport)
+        initial = visible_score(reference)
         if initial >= .25:
             yield frame
             return
         self.status(f"{tree.name} · 侧看树干")
         direction = tree.side * self.opts.heading
-        anchor = SceneTrack(frame, self.rt.viewport)
+        anchor = SceneTrack(reference)
         for sign in (direction, -direction):
             undo: list[Pulse] = []
-            with self._on_exit(lambda: self._restore_view(undo), requires_focus=True):
+            with self._on_exit(lambda undo=undo: self._restore_view(undo), requires_focus=True):
                 for _ in range(2):
                     self.pulse(Pulse(dx=sign * 144, duration_ms=110))
                     undo.append(Pulse(dx=-sign * 144, duration_ms=110))
                 self.rt.sleep(.14)
                 view = self.hud()
                 threshold = max(.25, initial + .08)
-                if visible_score(view, self.rt.viewport) >= threshold:
+                if visible_score(reference_view(view, self.rt.viewport)) >= threshold:
                     self.rt.sleep(.08)
                     view = self.hud()
-                    if visible_score(view, self.rt.viewport) >= threshold:
+                    if visible_score(reference_view(view, self.rt.viewport)) >= threshold:
                         if self.prompt(view) or self.feed(view):
                             raise OrchardError("侧看时发现旧掉落或通知，未挥斧")
                         yield view
                         return
             self.guard()
-            if not anchor.restored(SceneTrack(self.hud(), self.rt.viewport)):
+            if not anchor.restored(SceneTrack(reference_view(self.hud(), self.rt.viewport))):
                 self.rt.sleep(.12)
-                if not anchor.restored(SceneTrack(self.hud(), self.rt.viewport)):
+                if not anchor.restored(SceneTrack(reference_view(self.hud(), self.rt.viewport))):
                     raise OrchardError("未确认镜头回正，停止转向，未挥斧")
         raise CanopyBlocked("两侧仍有遮挡，请调整镜头后继续，未挥斧")
 
@@ -594,7 +658,8 @@ class Controller:
         tree = visit.tree
         self.ensure_stamina()
         self.collect(self.hud())  # 原有掉落只加入整场总量。
-        for retry in range(2):
+        realigned = False
+        while True:
             self.status(f"{tree.name} · 正对树干")
             self.play(visit.facing)
             frame = self.hud()
@@ -609,18 +674,17 @@ class Controller:
                     after = self.swing(attempt, aimed)
                 break
             except CanopyBlocked:
-                if retry or self.ledger.count(tree):
+                if realigned or self.ledger.count(tree):
                     raise
                 self.guard()
                 self.status(f"{tree.name} · 退回通道重新对齐")
                 visit = route.realign(visit, travel)
-        else:
-            raise OrchardError("未能确认挥斧站位")
+                realigned = True
         frame = after if aimed is frame else self.hud()
         if not self.prompt(frame):
             self.rt.sleep(.36)
             frame = self.hud()
-        if attempt.hit and not self.prompt(frame) and visible_score(frame, self.rt.viewport) < .25:
+        if attempt.hit and not self.prompt(frame) and visible_score(reference_view(frame, self.rt.viewport)) < .25:
             self.probe_canopy(frame, attempt)
             frame = self.hud()
         self.collect(frame, attempt)
@@ -629,9 +693,12 @@ class Controller:
             current = self.hud()
             if self.prompt(current):
                 self.collect(current, attempt, recovery=True)
+                current = self.hud()
             if not attempt.confirmed:
                 at = travel((), tree.foot())
                 measured = self.check_other_side(tree, at, route, travel, immediate=attempt)
+            elif attempt.wood >= (attempt.observed_cost or 0) and not self.prompt(current):
+                self.ledger.checked(self.selection.version, tree)
         self.save_progress()
         if not attempt.confirmed:
             reason = "未确认体力下降" if not attempt.hit else "未核实木材到账"
@@ -641,9 +708,23 @@ class Controller:
                 raise OrchardError("连续三棵未确认命中，请检查朝向、地形与可用体力")
             return measured
         self.status(f"{tree.name} · 已确认到账")
-        count = attempt.direct.total() + attempt.recovered.total()
-        self.rt.log(f"{tree.name} 到账 {count} 份，已确认 {len(self.book.confirmed)} 棵，本场木材 {self.book.total.total()} 份")
+        self.rt.log(f"{tree.name} 到账 {attempt.wood} 份，已确认 {len(self.book.confirmed)} 棵，本场木材 {self.book.total.total()} 份")
         return measured
+
+    def run(self) -> bool:
+        try:
+            session = active_session()
+            if session is None:
+                raise OrchardError("缺少前台任务会话，无法安全执行地图选树")
+            with (session.continuous_foreground(),
+                  progress_overlay(self.rt, on_focus_loss=session.note_focus_loss) as display):
+                self.display = display
+                return self.execute()
+        finally:
+            self.adapter.release()
+            if self.opts.selection is not None:
+                details = "、".join(f"{k}×{n}" for k, n in self.book.total.items()) or "无"
+                self.rt.log(f"林区本次确认 {len(self.book.confirmed)} 棵，全部木材通知 {details}", after_stop=True)
 
     def execute(self) -> bool:
         self.guard()
@@ -651,6 +732,10 @@ class Controller:
             self.map_frame(scan=True)
             return True
         wood_names()
+        uid = self.identify_account()
+        if not uid:
+            raise OrchardError("未能连续确认当前账号，请检查右下角 UID 是否可见")
+        self.ledger = Ledger(self.folder, uid, server_day_key)
         selection = self.selection
         base, canvas = selection.load(self.folder)
         grid, floor = terrain(canvas, selection)
@@ -669,17 +754,18 @@ class Controller:
                 self.rt.log("部分树位已尝试但没有可归属的木材凭证，今天不再挥斧")
             return len(credited) == len(trees)
 
-        at = selection.position(base, self.map_frame(), canvas)
+        locator = OrchardLocator(base, canvas, selection.edge_hints)
+        at = locator.position(self.map_frame())
         self.guard()
-        if self.goal and not tc.ensure_axe_equipped(self.rt, self.adapter, self.vision):
+        if self.goal and not ensure_axe_equipped(self.rt, self.adapter, self.vision):
             raise OrchardError("请先装备镐斧")
         self.guard()
-        tc._ensure_walk_mode(self.rt, self.adapter, self.hud())
+        controls.ensure_walk_mode(self.rt, self.adapter, self.hud())
         self.save_progress()
 
         def travel(pulses: tuple[Pulse, ...], goal: Point) -> Point:
             self.play(pulses)
-            return selection.position(base, self.map_frame(), canvas, goal)
+            return locator.position(self.map_frame(), goal)
 
         with self._on_exit(lambda: self.ledger.refresh_picker(selection.version)):
             for i in range(self.goal):
@@ -694,19 +780,15 @@ class Controller:
                 at = self.check_other_side(tree, at, navigator, travel)
             if pending:
                 self.save_progress()
-            return not self.ledger.blocked and len(credited) + len(self.book.confirmed) == len(trees)
+            return not self.ledger.has_deferred() and len(credited) + len(self.book.confirmed) == len(trees)
 
 
-def run_orchard(rt: tc.Runtime, params: Mapping[str, object]) -> bool:
+def run_orchard(rt: Runtime, params: Mapping[str, object]) -> bool:
     if sys.platform != "win32" or not is_win32_controller_info(rt.controller.info):
         rt.log("地图选树仅支持 Windows 前台游戏窗口，请切换控制器或选择已有路线。")
         return False
-    controller = None
     try:
-        controller = Controller(rt, Options.parse(params))
-        with progress_overlay(rt) as display:
-            controller.display = display
-            return controller.execute()
+        return Controller(rt, Options.parse(params)).run()
     except (OrchardError, OSError, json.JSONDecodeError, cv2.error) as error:
         if isinstance(error, PermissionError):
             rt.log("林区任务暂停，请检查配置目录的读取和写入权限，或关闭正在占用地图文件的程序。")
@@ -715,9 +797,3 @@ def run_orchard(rt: tc.Runtime, params: Mapping[str, object]) -> bool:
         for note in getattr(error, "__notes__", ()):
             rt.log(note, detail=True)
         return False
-    finally:
-        if controller is not None:
-            controller.adapter.release()
-            if controller.opts.selection is not None:
-                details = "、".join(f"{k}×{n}" for k, n in controller.book.total.items()) or "无"
-                rt.log(f"林区本次确认 {len(controller.book.confirmed)} 棵，全部木材通知 {details}", after_stop=True)
