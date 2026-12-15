@@ -65,6 +65,8 @@ def _make_stage(tmp_path: Path, platform: str = "windows-x86_64") -> Path:
     (root / "Uninstall.exe").write_bytes(b"UNINST")
     (root / "Desktop.INI").write_text("[.ShellClassInfo]\n", encoding="utf-8")
     (site_packages / "bundled.pth").write_text("./extra\n", encoding="utf-8")
+    # Bare bytecode outside __pycache__ is loadable by CPython and must stay covered.
+    (site_packages / "evil.pyc").write_bytes(b"\x00\x01")
     return root
 
 
@@ -106,6 +108,7 @@ def test_build_manifest_option_b_tiers_and_blacklist(tmp_path: Path):
     assert "Uninstall.exe" not in manifest["tier2"]
     assert "Desktop.INI" not in manifest["tier2"]
     assert "python/Lib/site-packages/bundled.pth" in manifest["tier1"]
+    assert "python/Lib/site-packages/evil.pyc" in manifest["tier2"]
     for excluded in ("config/", "cache/", "logs/", "debug/", "debug_exports/", "assets/", "exports/"):
         assert not any(k.startswith(excluded) for k in manifest["tier2"]), f"Unexpected {excluded} in tier2"
 
@@ -113,10 +116,13 @@ def test_build_manifest_option_b_tiers_and_blacklist(tmp_path: Path):
     watched_by_dir = {w["dir"]: w for w in manifest["watched_dirs"]}
     assert watched_by_dir["python/Lib/site-packages"]["recursive"] is False
     assert "pth" in watched_by_dir["python/Lib/site-packages"]["extensions"]
+    assert "pyc" in watched_by_dir["python/Lib/site-packages"]["extensions"]
     assert "sitecustomize.py" in watched_by_dir["python/Lib/site-packages"]["filenames"]
     assert "pyd" in watched_by_dir["python/Lib/site-packages/maapetit"]["extensions"]
     assert "so" in watched_by_dir["python/Lib/site-packages/maapetit"]["extensions"]
     assert watched_by_dir["python"]["recursive"] is False
+    assert watched_by_dir["python/Lib"]["recursive"] is False
+    assert "sitecustomize.py" in watched_by_dir["python/Lib"]["filenames"]
 
 
 def test_generate_and_sign_with_openssl3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

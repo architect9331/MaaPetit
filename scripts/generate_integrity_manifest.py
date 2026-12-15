@@ -25,6 +25,7 @@ import stat
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
 
 SCHEMA_VERSION = 1
 HASH_ALG = "sha256"
@@ -60,7 +61,7 @@ IGNORED_FILE_NAMES = frozenset({
     MANIFEST_FILENAME,
     SIGNATURE_FILENAME,
 })
-IGNORED_SUFFIXES = frozenset({".pyc", ".pyo", ".pdb"})
+IGNORED_SUFFIXES = frozenset({".pdb"})
 
 ROOT_TIER1_FILES = (
     "interface.json",
@@ -158,7 +159,7 @@ def build_manifest(
     version: str,
     client_version: str,
     commit: str,
-) -> dict:
+) -> dict[str, Any]:
     root = root.resolve()
     site_packages = _detect_site_packages_dir(root, platform)
     maapetit_pkg = f"{site_packages}/maapetit"
@@ -183,17 +184,27 @@ def build_manifest(
         },
         {
             "dir": site_packages,
-            "extensions": ["pth"],
+            "extensions": ["pth", "pyc"],
             "filenames": sorted(SITE_PACKAGES_HOOK_FILES),
             "recursive": False,
         },
         {
             "dir": "python",
-            "extensions": ["py", "pyd", "so", "dylib", "pth", "_pth"],
+            "extensions": ["py", "pyc", "pyd", "so", "dylib", "pth", "_pth"],
             "filenames": sorted(SITE_PACKAGES_HOOK_FILES | {"maapetit"}),
             "recursive": False,
         },
     ]
+    lib_version_dir = site_packages.rsplit("/", 1)[0]
+    if lib_version_dir != "python":
+        watched_dirs.append(
+            {
+                "dir": lib_version_dir,
+                "extensions": ["py", "pyc", "pyd", "so", "dylib", "pth"],
+                "filenames": sorted(SITE_PACKAGES_HOOK_FILES),
+                "recursive": False,
+            }
+        )
 
     tier1_paths: dict[str, Path] = {}
     for rel in ROOT_TIER1_FILES:

@@ -29,6 +29,11 @@ const sampleModified: IntegrityReport = {
   extraFiles: ['tasks/custom.json'],
 };
 
+const makeReport = (overrides: Partial<IntegrityReport>): IntegrityReport => ({
+  ...sampleModified,
+  ...overrides,
+});
+
 describe('integrity helpers and diagnostic pipeline', () => {
   it('formats privacy-safe summaries without exposing file paths', () => {
     const summary = formatIntegritySummary(sampleModified);
@@ -57,9 +62,11 @@ describe('integrity helpers and diagnostic pipeline', () => {
     const feedback = captureFeedback(
       {
         activeInstanceId: 'inst-1',
-        instances: [{ id: 'inst-1', name: 'Default' }],
+        instances: [{ id: 'inst-1', name: 'Default', selectedTasks: [] }],
         tasks: [],
         instanceLogs: {},
+        instanceTaskRunStatus: {},
+        externalNotification: { delivery: {}, configs: [] },
       } as never,
       snapshot,
     );

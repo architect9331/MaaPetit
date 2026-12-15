@@ -176,6 +176,16 @@ uv run python scripts/optimize_onnx_models.py --check
 
 `--check` verifies the Opset floor, FP32 I/O, `Conv.kernel_shape`, Cast coverage for FP16-B, and conversion idempotency; commit the models and `build/resource-models.lock.json` only after every model reports `PASS`. `--validate-runtime` requires a usable ONNX Runtime or `cv2.dnn` backend and fails when neither can produce reference evidence.
 
+## Integrity Manifest and Signature
+
+Release packaging (scripts/release.py, scripts/release_macos.py, scripts/package_linux.py) writes integrity-manifest.json into the staging tree. It records Tier 1 (core files hashed on startup and before task runs), Tier 2 (the remaining static shipped files), and the injection-watching watched_dirs, then signs the manifest with an Ed25519 key as integrity-manifest.sig. The client verifies it offline and only shows a notice; it never blocks startup or tasks.
+
+- Signing needs OpenSSL 3. The scripts try OPENSSL_BIN, openssl, /opt/homebrew/opt/openssl@3/bin/openssl, and similar paths; the LibreSSL shipped with macOS does not support Ed25519 pkeyutl -rawin.
+- Generate the key pair once: openssl genpkey -algorithm ED25519 -out integrity_private.pem, take the last 32 bytes printed by openssl pkey -in integrity_private.pem -pubout -outform DER, and put them into the public-key constant in client/src-tauri/crates/maapetit-core/src/integrity.rs; store the private key in the GitHub Actions secret INTEGRITY_SIGNING_KEY.
+- Without the secret, packaging skips signing with a warning and still succeeds. While the public key is the all-zero placeholder, clients classify release packages as unofficial_build. Set MAAPETIT_REQUIRE_INTEGRITY_SIGNATURE=1 for real releases so a missing signature fails the build.
+- Verification covers manifest files plus files with the extensions listed in watched_dirs. Runtime directories such as config/, cache/, logs/, debug/, debug_exports/, assets/, and exports/ are excluded; __pycache__/ and .pdb are ignored, while bare .pyc files outside __pycache__ stay in the manifest.
+- Local debug builds (debug_assertions) report dev_build and are never treated as official packages.
+
 ## Build Caches, Licenses & Clean-Machine Prerequisites
 
 - **Ignored build workspaces**: `.build/` (including `.build/downloads/` and `.build/runtime/`) and `artifacts/` are excluded by `.gitignore`. Packaging staging directories are removed automatically on completion.

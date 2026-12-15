@@ -56,7 +56,9 @@ const IGNORED_FILES: &[&str] = &[
     SIGNATURE_FILENAME,
 ];
 
-const IGNORED_SUFFIXES: &[&str] = &[".pyc", ".pyo", ".pdb"];
+// Bare .pyc/.pyo files outside __pycache__ are shipped files: CPython can load
+// them as sourceless modules, so they must stay visible to the watcher and manifest.
+const IGNORED_SUFFIXES: &[&str] = &[".pdb"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1347,7 +1349,7 @@ mod tests {
                 },
                 {
                     "dir": "python/Lib/site-packages",
-                    "extensions": ["pth"],
+                    "extensions": ["pth", "pyc"],
                     "filenames": ["sitecustomize.py", "usercustomize.py"],
                     "recursive": false
                 }
@@ -1400,6 +1402,7 @@ mod tests {
 ").unwrap();
         fs::write(root.join("python/Lib/site-packages/numpy/sitecustomize.py"), b"ignored nested
 ").unwrap();
+        fs::write(root.join("python/Lib/site-packages/evil.pyc"), b"\x00\x01").unwrap();
 
         let tampered = verify_directory_with_params(
             root,
@@ -1413,6 +1416,7 @@ mod tests {
         assert!(tampered.extra_files.contains(&"python/Lib/site-packages/sitecustomize.py".to_string()));
         assert!(tampered.extra_files.contains(&"python/Lib/site-packages/evil.pth".to_string()));
         assert!(tampered.extra_files.contains(&"python/Lib/site-packages/maapetit/config/evil.py".to_string()));
+        assert!(tampered.extra_files.contains(&"python/Lib/site-packages/evil.pyc".to_string()));
         assert!(!tampered.extra_files.contains(&"python/Lib/site-packages/numpy/sitecustomize.py".to_string()));
     }
 

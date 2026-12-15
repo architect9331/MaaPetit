@@ -205,6 +205,16 @@ uv run python scripts/optimize_onnx_models.py --check
 
 `--check` 校验 Opset、FP32 输入输出、`Conv.kernel_shape`、FP16-B 的 `Cast` 完整性以及转换幂等性；全部 `PASS` 后再提交模型与 `build/resource-models.lock.json`。`--validate-runtime` 需要当前环境存在可用的 ONNX Runtime 或 `cv2.dnn` 后端，否则判定失败。
 
+## 完整性清单与签名（integrity-manifest）
+
+正式打包（scripts/release.py、scripts/release_macos.py、scripts/package_linux.py）会在 staging 目录生成 integrity-manifest.json，记录 Tier 1（启动与跑任务前必算 SHA-256 的核心文件）、Tier 2（其余静态出厂文件）以及防注入的 watched_dirs，随后用 Ed25519 私钥签出 integrity-manifest.sig。客户端离线验签，只提示、不阻断启动或任务。
+
+- 签名需要 OpenSSL 3：脚本依次尝试 OPENSSL_BIN、openssl、/opt/homebrew/opt/openssl@3/bin/openssl 等路径；macOS 自带的 LibreSSL 不支持 Ed25519 的 pkeyutl -rawin。
+- 首次发版前生成一次密钥对：openssl genpkey -algorithm ED25519 -out integrity_private.pem，再从 openssl pkey -in integrity_private.pem -pubout -outform DER 的输出取最后 32 字节公钥，填入 client/src-tauri/crates/maapetit-core/src/integrity.rs 的公钥常量；私钥全文存入 GitHub Actions Secret INTEGRITY_SIGNING_KEY。
+- 未配置 secret 时打包脚本跳过签名并打印警告，构建不会失败；公钥仍为全 0 占位时，客户端会把发布包判为 unofficial_build。正式发版建议设置 MAAPETIT_REQUIRE_INTEGRITY_SIGNATURE=1，让缺签名直接失败。
+- 校验只覆盖清单内文件与 watched_dirs 中列出扩展名的文件；config/、cache/、logs/、debug/、debug_exports/、assets/、exports/ 等运行时目录不参与，__pycache__/ 与 .pdb 忽略，__pycache__ 之外的裸 .pyc 仍纳入清单。
+- 本地调试构建（debug_assertions）显示 dev_build，不参与官方签名判定。
+
 ## 许可证收集与目标机器环境
 
 - **许可证自动归档**：打包脚本在生成运行包时，会完整保留嵌入式 Python 及各 wheel 自带的 `*.dist-info` 许可文件、MaaFramework SDK 许可证、`licenses/` 目录与 `THIRD_PARTY_NOTICES.md`，并自动扫描已安装的前端 npm 包以及本次构建用到的 Rust crates 许可文件，统一写入运行包的 `licenses/dependencies/` 目录及清单文件。

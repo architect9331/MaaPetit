@@ -131,6 +131,8 @@ class InstallerPackagingTests(unittest.TestCase):
         for mode, compiler in (("auto", None), ("skip", None), ("auto", Path("fake.exe")), ("required", Path("fake.exe"))):
             with self.subTest(mode=mode, compiler=compiler), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
+                (root / "client").mkdir()
+                (root / "client/package.json").write_text('{"version":"2.7.1"}', encoding="utf-8")
                 stage = self.stage(root)
                 executable = root / 'mxu.exe'
                 executable.write_bytes(b'MZ-fixture-client')
