@@ -205,7 +205,19 @@ pub fn run() {
             } else {
                 std::time::Duration::from_secs(1)
             };
-            let app_config = Arc::new(AppConfigState::acquire_with_timeout(&base, &data_dir, timeout)?);
+            let config = AppConfigState::acquire_with_timeout(&base, &data_dir, timeout);
+            #[cfg(windows)]
+            if let Err(err) = &config {
+                if err.kind() == std::io::ErrorKind::WouldBlock && !runtime::is_autostart() {
+                    use winsafe::{co::MB, prelude::*, HWND};
+                    let _ = HWND::NULL.MessageBox(
+                        "此目录已有 MaaPetit 服务在运行。请先退出 maapetitd 或其他正在使用此目录的实例，再打开桌面端。\n\nAnother MaaPetit host is using this directory. Stop it before opening the desktop app.",
+                        "MaaPetit",
+                        MB::OK | MB::ICONWARNING,
+                    );
+                }
+            }
+            let app_config = Arc::new(config?);
 
             // 创建统一领域事件总线（容量 256，同时桥接 Tauri WebView 与 WebSocket 客户端）
             let events = Arc::new(maapetit_maa::EventBus::with_sink(
@@ -275,8 +287,7 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     restart.await;
                     tauri::async_runtime::spawn_blocking(move || {
-                        commands::system::cleanup_before_exit(&app_handle);
-                        app_handle.restart();
+                        commands::system::relaunch(&app_handle);
                     });
                 });
             }

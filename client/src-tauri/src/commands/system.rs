@@ -65,8 +65,12 @@ pub fn restart_app(
     if after_update == Some(true) {
         maapetit_maa::verify_update_restart(&state)?;
     }
-    info!("restart_app: shutting down services before relaunch");
-    cleanup_before_exit(&app_handle);
+    relaunch(&app_handle)
+}
+
+pub(crate) fn relaunch(app_handle: &tauri::AppHandle) -> ! {
+    info!("Shutting down services before relaunch");
+    cleanup_before_exit(app_handle);
     // Windows 下传递当前 PID 给新进程做重启交接兜底（Unix 在多线程环境下不调用 set_var，且锁已同步释放）。
     #[cfg(windows)]
     std::env::set_var(
