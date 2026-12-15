@@ -3594,4 +3594,34 @@ export default {
       },
     },
   },
+  integrity: {
+    badge: {
+      unofficial: '비공식 빌드',
+      modified: '수정됨',
+    },
+    status: {
+      officialClean: '공식 빌드 (검증됨)',
+      devBuild: '개발 빌드',
+      checking: '무결성 확인 중...',
+    },
+    banner: {
+      unofficial: '비공식 빌드(직접 빌드 또는 커뮤니티 수정판 등)를 실행 중입니다. AGPL-3.0에 따라 자유롭게 수정할 수 있지만 공식 지원은 공식 릴리스에만 제공됩니다.',
+      modified: '로컬 파일이 공식 릴리스 매니페스트와 다릅니다(수정 {{modified}}건, 누락 {{missing}}건, 추가 {{extra}}건). 직접 수정하지 않았다면 다운로드 출처를 확인하세요. 수정된 빌드에는 공식 문제 해결 지원이 제공되지 않습니다.',
+    },
+    dialog: {
+      details: '자세히 보기',
+      statusLabel: '상태',
+      reasonLabel: '사유',
+      manifestVersion: '매니페스트 버전',
+      manifestCommit: '매니페스트 커밋',
+      modifiedFiles: '수정된 파일',
+      missingFiles: '누락된 파일',
+      extraFiles: '추가된 파일',
+      moreFiles: '... (외 {{count}}건)',
+      copySummary: '요약 복사',
+      copied: '복사됨',
+      recheck: '다시 확인',
+      officialReleases: '공식 릴리스 페이지',
+    },
+  },
 };

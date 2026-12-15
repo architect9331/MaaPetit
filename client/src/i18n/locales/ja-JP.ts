@@ -3606,4 +3606,34 @@ export default {
       },
     },
   },
+  integrity: {
+    badge: {
+      unofficial: '非公式ビルド',
+      modified: '変更あり',
+    },
+    status: {
+      officialClean: '公式ビルド（検証済み）',
+      devBuild: '開発ビルド',
+      checking: '整合性を検証中...',
+    },
+    banner: {
+      unofficial: '非公式ビルド（独自ビルドやコミュニティ改変版など）を実行しています。AGPL-3.0 に基づき自由に改変できますが、公式サポートは公式リリースのみ対象です。',
+      modified: 'ローカルファイルが公式リリースマニフェストと一致しません（変更 {{modified}} 件、欠落 {{missing}} 件、追加 {{extra}} 件）。心当たりがない場合は入手元を確認してください。改変版への公式トラブルシューティングは提供できません。',
+    },
+    dialog: {
+      details: '詳細を見る',
+      statusLabel: 'ステータス',
+      reasonLabel: '理由',
+      manifestVersion: 'マニフェスト版',
+      manifestCommit: 'マニフェストコミット',
+      modifiedFiles: '変更されたファイル',
+      missingFiles: '欠落しているファイル',
+      extraFiles: '追加されたファイル',
+      moreFiles: '...（他 {{count}} 件）',
+      copySummary: '概要をコピー',
+      copied: 'コピーしました',
+      recheck: '再検証',
+      officialReleases: '公式リリースページ',
+    },
+  },
 };

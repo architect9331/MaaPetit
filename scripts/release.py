@@ -720,6 +720,13 @@ def package(executable: Path, *, client_cache: Path | None = None, save_cache: P
             if save_cache is not None:
                 save_client_cache(save_cache, executable, stage / "licenses/dependencies")
                 print(f"Saved prebuilt desktop client cache: {save_cache}", flush=True)
+        import generate_integrity_manifest as gim
+        gim.generate_and_sign(
+            stage,
+            platform="windows-x86_64",
+            version=version,
+            client_version=expected_client_version(ROOT),
+        )
         # Runtime checks produce logs; only selected release files enter the archive.
         release_files = staged_release_files(stage)
         out = ROOT / "artifacts"

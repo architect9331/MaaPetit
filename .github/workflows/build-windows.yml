@@ -117,6 +117,7 @@ jobs:
         shell: pwsh
         env:
           CARGO_INCREMENTAL: '0'
+          INTEGRITY_SIGNING_KEY: ${{ secrets.INTEGRITY_SIGNING_KEY }}
         run: |
           $compiler = uv run --no-project python -c "import sys; sys.path.insert(0, 'scripts'); import release; print(release.find_makensis() or '')"
           if ($compiler) {
@@ -198,6 +199,7 @@ jobs:
     with:
       ref: ${{ needs.prepare.outputs.sha }}
       release_tag: v${{ needs.prepare.outputs.version }}
+    secrets: inherit
 
   macos:
     needs: [prepare, publish]
@@ -208,3 +210,4 @@ jobs:
     with:
       ref: ${{ needs.prepare.outputs.sha }}
       release_tag: v${{ needs.prepare.outputs.version }}
+    secrets: inherit

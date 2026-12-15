@@ -272,6 +272,13 @@ def package(runtime, executable, output, *, identity="-", notary_profile=None, s
         patch["sha256"] = release.sha256(installed/patch["file"])
     manifest_path.write_text(json.dumps(manifest, indent=2)+"\n", encoding="utf-8")
     integrity(resources/"runtime")
+    import generate_integrity_manifest as gim
+    gim.generate_and_sign(
+        resources/"runtime",
+        platform="macos-aarch64",
+        version=release.read_json(ROOT/"interface.json")["version"],
+        client_version=release.expected_client_version(ROOT),
+    )
     sign(app, identity, executable=True, self_signed=self_signed)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
     verify_runtime(resources/"runtime")

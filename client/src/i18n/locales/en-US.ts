@@ -3646,4 +3646,34 @@ export default {
       },
     },
   },
+  integrity: {
+    badge: {
+      unofficial: 'Unofficial Build',
+      modified: 'Modified',
+    },
+    status: {
+      officialClean: 'Official Build (Verified)',
+      devBuild: 'Dev Build',
+      checking: 'Verifying integrity...',
+    },
+    banner: {
+      unofficial: 'You are running an unofficial build (such as a self-compiled or community-modified version). Under AGPL-3.0 you are free to modify the software, but official support is only provided for official releases.',
+      modified: 'Local files differ from the official release manifest ({{modified}} modified, {{missing}} missing, {{extra}} extra). If you did not make these changes, please verify the download source; official troubleshooting is unavailable for modified builds.',
+    },
+    dialog: {
+      details: 'View Details',
+      statusLabel: 'Status',
+      reasonLabel: 'Reason',
+      manifestVersion: 'Manifest Version',
+      manifestCommit: 'Manifest Commit',
+      modifiedFiles: 'Modified Files',
+      missingFiles: 'Missing Files',
+      extraFiles: 'Extra Files',
+      moreFiles: '... ({{count}} more)',
+      copySummary: 'Copy Summary',
+      copied: 'Copied',
+      recheck: 'Recheck',
+      officialReleases: 'Official Releases',
+    },
+  },
 };

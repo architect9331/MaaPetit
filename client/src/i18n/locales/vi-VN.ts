@@ -3682,4 +3682,34 @@ export default {
       },
     },
   },
+  integrity: {
+    badge: {
+      unofficial: 'Bản không chính thức',
+      modified: 'Đã chỉnh sửa',
+    },
+    status: {
+      officialClean: 'Bản chính thức (Đã xác minh)',
+      devBuild: 'Bản phát triển',
+      checking: 'Đang kiểm tra tính toàn vẹn...',
+    },
+    banner: {
+      unofficial: 'Bạn đang chạy bản dựng không chính thức (tự biên dịch hoặc bản sửa đổi từ cộng đồng). Theo AGPL-3.0 bạn có quyền chỉnh sửa, nhưng hỗ trợ chính thức chỉ áp dụng cho bản phát hành gốc.',
+      modified: 'Tệp cục bộ khác với bảng kê phát hành chính thức ({{modified}} sửa đổi, {{missing}} thiếu, {{extra}} thêm mới). Nếu bạn không tự sửa, hãy kiểm tra nguồn tải; hỗ trợ chính thức không áp dụng cho bản đã chỉnh sửa.',
+    },
+    dialog: {
+      details: 'Xem chi tiết',
+      statusLabel: 'Trạng thái',
+      reasonLabel: 'Lý do',
+      manifestVersion: 'Phiên bản bảng kê',
+      manifestCommit: 'Commit bảng kê',
+      modifiedFiles: 'Tệp đã sửa đổi',
+      missingFiles: 'Tệp bị thiếu',
+      extraFiles: 'Tệp thêm mới',
+      moreFiles: '... (còn {{count}} tệp)',
+      copySummary: 'Sao chép tóm tắt',
+      copied: 'Đã sao chép',
+      recheck: 'Kiểm tra lại',
+      officialReleases: 'Trang phát hành chính thức',
+    },
+  },
 };

@@ -3576,4 +3576,34 @@ export default {
       },
     },
   },
+  integrity: {
+    badge: {
+      unofficial: '非官方构建',
+      modified: '已修改',
+    },
+    status: {
+      officialClean: '官方原版（已校验）',
+      devBuild: '开发构建',
+      checking: '正在校验完整性...',
+    },
+    banner: {
+      unofficial: '当前运行的是非官方构建版本（如自行编译或社区衍生版）。依据 AGPL-3.0 协议你可以自由修改，但官方仅对原版发布提供技术支持。',
+      modified: '检测到本地文件与官方发布清单不一致（修改 {{modified}} 项、缺失 {{missing}} 项、新增 {{extra}} 项）。如非本人修改，建议核对来源；官方无法为已修改版本提供排查支持。',
+    },
+    dialog: {
+      details: '查看详情',
+      statusLabel: '状态',
+      reasonLabel: '原因',
+      manifestVersion: '清单版本',
+      manifestCommit: '清单提交',
+      modifiedFiles: '已修改文件',
+      missingFiles: '缺失文件',
+      extraFiles: '新增文件',
+      moreFiles: '...（其余 {{count}} 项）',
+      copySummary: '复制摘要',
+      copied: '已复制',
+      recheck: '重新校验',
+      officialReleases: '前往官方发布页',
+    },
+  },
 };

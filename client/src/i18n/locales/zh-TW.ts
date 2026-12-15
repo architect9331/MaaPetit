@@ -3561,4 +3561,34 @@ export default {
       },
     },
   },
+  integrity: {
+    badge: {
+      unofficial: '非官方建置',
+      modified: '已修改',
+    },
+    status: {
+      officialClean: '官方原版（已驗證）',
+      devBuild: '開發建置',
+      checking: '正在驗證完整性...',
+    },
+    banner: {
+      unofficial: '目前執行的是非官方建置版本（如自行編譯或社群衍生版）。依據 AGPL-3.0 授權你可以自由修改，但官方僅對原版發布提供技術支援。',
+      modified: '偵測到本機檔案與官方發布清單不一致（修改 {{modified}} 項、缺失 {{missing}} 項、新增 {{extra}} 項）。若非本人修改，建議核對來源；官方無法為已修改版本提供排查支援。',
+    },
+    dialog: {
+      details: '檢視詳情',
+      statusLabel: '狀態',
+      reasonLabel: '原因',
+      manifestVersion: '清單版本',
+      manifestCommit: '清單提交',
+      modifiedFiles: '已修改檔案',
+      missingFiles: '缺失檔案',
+      extraFiles: '新增檔案',
+      moreFiles: '...（其餘 {{count}} 項）',
+      copySummary: '複製摘要',
+      copied: '已複製',
+      recheck: '重新驗證',
+      officialReleases: '前往官方發布頁',
+    },
+  },
 };

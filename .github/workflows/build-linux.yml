@@ -98,6 +98,8 @@ jobs:
           ls -lh client/src-tauri/target/release/mxu
 
       - name: Package and verify portable Linux tar.gz
+        env:
+          INTEGRITY_SIGNING_KEY: ${{ secrets.INTEGRITY_SIGNING_KEY }}
         run: |
           uv run --no-project python scripts/package_linux.py package
           ls -lh artifacts/

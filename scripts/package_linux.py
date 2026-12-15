@@ -340,6 +340,13 @@ def package_linux(
         os.chmod(launcher_dst, 0o755)
 
         release.collect_dependency_licenses(stage)
+        import generate_integrity_manifest as gim
+        gim.generate_and_sign(
+            stage,
+            platform="linux-x86_64",
+            version=version,
+            client_version=release.expected_client_version(ROOT),
+        )
 
         entries = collect_tar_entries(stage)
         out = (output_dir or (ROOT / "artifacts")).resolve()
