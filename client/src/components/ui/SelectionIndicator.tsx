@@ -108,22 +108,6 @@ export function SelectionIndicator({
     const isRunning = () =>
       currentAnimation !== null && currentAnimation.playState === 'running';
 
-    const findScrollContainers = (root: Element): HTMLElement[] => {
-      const result: HTMLElement[] = [];
-      const walk = (el: Element) => {
-        if (typeof (el as HTMLElement).getBoundingClientRect !== 'function') return;
-        const htmlEl = el as HTMLElement;
-        const style = getComputedStyle(htmlEl);
-        const isScroll =
-          (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
-          htmlEl.scrollHeight > htmlEl.clientHeight + 1;
-        if (isScroll) result.push(htmlEl);
-        for (const child of Array.from(el.children)) walk(child);
-      };
-      walk(root);
-      return result;
-    };
-
     const update = () => {
       if (disposed) return;
 
@@ -214,10 +198,9 @@ export function SelectionIndicator({
       typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleUpdate);
     resizeObserver?.observe(container);
 
-    const scrollContainers = findScrollContainers(container);
-    scrollContainers.forEach((scrollContainer) =>
-      scrollContainer.addEventListener('scroll', scheduleUpdate, { passive: true }),
-    );
+    // Capture catches scrolling in the navigation list even when it only becomes scrollable
+    // after a height change; scroll itself does not bubble.
+    container.addEventListener('scroll', scheduleUpdate, { capture: true, passive: true });
     window.addEventListener('resize', scheduleUpdate);
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     reducedMotion.addEventListener?.('change', scheduleUpdate);
@@ -230,9 +213,7 @@ export function SelectionIndicator({
       if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);
       currentAnimation?.cancel();
       resizeObserver?.disconnect();
-      scrollContainers.forEach((scrollContainer) =>
-        scrollContainer.removeEventListener('scroll', scheduleUpdate),
-      );
+      container.removeEventListener('scroll', scheduleUpdate, { capture: true });
       window.removeEventListener('resize', scheduleUpdate);
       reducedMotion.removeEventListener?.('change', scheduleUpdate);
       if (updateRef.current === update) updateRef.current = null;

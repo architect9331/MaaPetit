@@ -66,6 +66,9 @@ describe('ordered navigation selection motion', () => {
     expect(indicator).toContain('composeSelectionTraversalPoses(');
     expect(indicator).toContain('getCurrentPose(containerRect)');
     expect(indicator).toContain('traverseOrdered = false');
+    expect(indicator).toContain(
+      "container.addEventListener('scroll', scheduleUpdate, { capture: true, passive: true })",
+    );
     expect(indicator).not.toContain('isClippedByScrollPort');
     expect(indicator).not.toContain('motionInterruptedRef');
     expect(motion).toContain('MAX_SELECTION_TRAVERSAL_DURATION');
