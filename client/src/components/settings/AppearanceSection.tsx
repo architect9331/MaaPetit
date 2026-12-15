@@ -83,7 +83,7 @@ export function AppearanceSection({
   );
 
   const handleLanguageChange = (
-    lang: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR',
+    lang: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'vi-VN',
   ) => {
     setLanguage(lang);
   };
@@ -106,6 +106,7 @@ export function AppearanceSection({
               { value: 'en-US', label: 'English' },
               { value: 'ja-JP', label: '日本語' },
               { value: 'ko-KR', label: '한국어' },
+              { value: 'vi-VN', label: 'Tiếng Việt' },
             ] as const
           ).map((opt) => {
             const active = language === opt.value;

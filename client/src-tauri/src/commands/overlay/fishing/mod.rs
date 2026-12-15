@@ -24,6 +24,8 @@ const DEFAULT_POSITION: &str = "top-right";
 pub struct FishingOverlayOptions {
     pub enabled: bool,
     pub visible: bool,
+    #[serde(default = "super::default_anti_capture")]
+    pub anti_capture: bool,
     #[serde(default = "default_position")]
     pub position: String,
     #[serde(default)]
@@ -71,6 +73,7 @@ impl Default for FishingOverlayOptions {
         Self {
             enabled: false,
             visible: false,
+            anti_capture: super::default_anti_capture(),
             position: default_position(),
             custom_x: None,
             custom_y: None,

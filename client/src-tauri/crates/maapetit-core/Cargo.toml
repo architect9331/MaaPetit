@@ -15,6 +15,7 @@ chrono.workspace = true
 clap.workspace = true
 flate2.workspace = true
 libc.workspace = true
+sha2.workspace = true
 log.workspace = true
 os_info = "3"
 regex.workspace = true

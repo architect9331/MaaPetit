@@ -1,5 +1,6 @@
 //! Host integration and lifecycle for desktop and daemon.
 mod commands;
+pub mod single_instance;
 
 pub use commands::file_ops::{
     check_exe_path, cleanup_expired_logs, clear_log_files, export_logs, get_cwd, get_data_dir,
@@ -15,7 +16,7 @@ pub use commands::storage_cleanup::{
 pub use commands::system::migrate_legacy_autostart;
 pub use commands::system::{
     autostart_disable, autostart_enable, autostart_is_enabled, cleanup_core_before_exit, get_arch,
-    get_os, get_start_instance, get_system_info_with_runtime,
+    get_os, get_replace_pid, get_start_instance, get_system_info_with_runtime,
     get_webview2_dir, has_quit_after_run_flag, init_cli, maybe_run_maintenance_cli, is_autostart, is_elevated,
     is_workstation_locked, set_mouse_hotkeys,
     MouseHotkeyBinding,

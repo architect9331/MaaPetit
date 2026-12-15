@@ -1040,6 +1040,7 @@ fn first_placement_commits_before_emit_and_cannot_acknowledge_a_replacement() {
         plan.effect(),
         Place {
             show: true,
+            anti_capture: true,
             resize: Some(_),
             position: Some(_)
         }

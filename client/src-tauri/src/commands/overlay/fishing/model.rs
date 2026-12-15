@@ -147,6 +147,7 @@ enum ReconcileAction {
     ShowAndUpdate {
         generation: u64,
         need_show: bool,
+        anti_capture: bool,
         resize: Option<(u32, u32)>,
         position: Option<(i32, i32)>,
         anchor: ScreenRect,
@@ -637,7 +638,8 @@ impl OverlayState {
 
         let lifecycle_changed = self.options.enabled != options.enabled
             || self.options.visible != options.visible
-            || self.options.preview != options.preview;
+            || self.options.preview != options.preview
+            || self.options.anti_capture != options.anti_capture;
         let position_changed = self.options.position != options.position
             || self.options.custom_x != options.custom_x
             || self.options.custom_y != options.custom_y;
@@ -825,6 +827,7 @@ impl OverlayState {
         ShowAndUpdate {
             generation: self.lifecycle_gen,
             need_show,
+            anti_capture: self.options.anti_capture,
             resize,
             position: if moved { Some(pos) } else { None },
             anchor,
@@ -1029,6 +1032,7 @@ pub(super) enum Effect {
     Hide,
     Place {
         show: bool,
+        anti_capture: bool,
         resize: Option<(u32, u32)>,
         position: Option<(i32, i32)>,
     },
@@ -1046,11 +1050,13 @@ impl Plan<'_> {
             Hide { .. } => HideWindow,
             ShowAndUpdate {
                 need_show,
+                anti_capture,
                 resize,
                 position,
                 ..
             } => Place {
                 show: need_show,
+                anti_capture,
                 resize,
                 position,
             },

@@ -80,11 +80,11 @@ fn create_overlay_window_for_coordinator(app: &AppHandle) {
             destroyed(id);
         }
     });
-    configure_overlay_window(&window, "fishing_overlay");
+
     let _ = window.set_ignore_cursor_events(true);
 }
 
-fn apply_plan(plan: Plan<'_>, window: &WebviewWindow) {
+fn apply_plan(plan: Plan<'_>, window: &WebviewWindow, applied_capture: &mut Option<bool>) {
     if !plan.is_current() {
         return;
     }
@@ -96,11 +96,13 @@ fn apply_plan(plan: Plan<'_>, window: &WebviewWindow) {
         }
         Place {
             show,
+            anti_capture,
             resize,
             position,
         } => {
-            if show {
-                configure_overlay_window(window, "fishing_overlay");
+            if show || *applied_capture != Some(anti_capture) {
+                configure_overlay_window(window, "fishing_overlay", anti_capture);
+                *applied_capture = Some(anti_capture);
             }
             if let Some((w, h)) = resize {
                 if window
@@ -135,6 +137,7 @@ fn ensure_coordinator_running(app: &AppHandle) {
     let _ = ThreadBuilder::new()
         .name("maapetit-fishing-overlay".into())
         .spawn(move || {
+            let mut applied_capture = None;
             let mut last_ignore: Option<bool> = None;
             let mut tick: u32 = 0;
 
@@ -167,12 +170,13 @@ fn ensure_coordinator_running(app: &AppHandle) {
                             last_ignore = None;
                         }
                         Create => {
+                            applied_capture = None;
                             create_overlay_window_for_coordinator(&app_handle);
                             last_ignore = None;
                         }
                         Hide | Place { .. } => {
                             if let Some(window) = existing.as_ref() {
-                                apply_plan(plan, window);
+                                apply_plan(plan, window, &mut applied_capture);
                             }
                         }
                     }
