@@ -1,19 +1,22 @@
 import { useTranslation } from 'react-i18next';
 import { SwitchButton } from '@/components/FormControls';
 import { useOptionalShell } from '@/components/shell/ShellContext';
+import { catchPreviewLanguage } from '@/notifications/reportPreview';
 import { fishingInterval, fishingProgressSpec } from '@/notifications/fishingInterval';
 import { useAppStore } from '@/stores/appStore';
 
 type Props = {
+  language: string;
   enabled: boolean;
   onChange: (enabled: boolean) => void;
   automatic: boolean;
   targets?: string[];
 };
 
-export function FishingNotifications({ enabled, onChange, automatic, targets }: Props) {
+export function FishingNotifications({ language, enabled, onChange, automatic, targets }: Props) {
   const { t } = useTranslation();
   const shell = useOptionalShell();
+  const sample = { lng: catchPreviewLanguage(language) };
   const instance = useAppStore(state =>
     state.instances.find(item => item.id === state.activeInstanceId) ?? state.instances[0],
   );
@@ -64,8 +67,8 @@ export function FishingNotifications({ enabled, onChange, automatic, targets }: 
           {(!enabled || !automatic || targets) && <p>{t('notification.receivers', { names: enabled && automatic ? targets?.join(' · ') || t('notification.none') : t('notification.off') })}</p>}
           <div className="rounded-lg bg-bg-canvas p-3 leading-5">
             <span className="text-text-muted">{t('notificationReport.previewTitle')}</span>
-            <div className="font-medium text-text-primary">{t('radiantCatch.notificationTitle')}</div>
-            {t('radiantCatch.notificationFallback')}
+            <div className="font-medium text-text-primary">{t('radiantCatch.notificationTitle', sample)}</div>
+            {t('radiantCatch.notificationFallback', sample)}
           </div>
         </div>
         <p className="px-4 py-3 text-xs font-semibold border-t border-border">

@@ -12,9 +12,9 @@ await createInstance().use(initReactI18next).init({
   lng: 'zh-CN', resources: { 'zh-CN': { translation: zhCN } },
 });
 
-const history = vi.hoisted(() => ({ pendingTests: new Map<string, number>(), channels: {} as Record<string, unknown> }));
+const history = vi.hoisted(() => ({ enabled: true, pendingTests: new Map<string, number>(), channels: {} as Record<string, unknown> }));
 vi.mock('@/stores/appStore', () => ({
-  useAppStore: (select: (state: unknown) => unknown) => select({ notificationDeliveryHistory: history }),
+  useAppStore: (select: (state: unknown) => unknown) => select({ notificationDeliveryHistory: history, externalNotification: { delivery: { enable: history.enabled } } }),
 }));
 
 vi.mock('@tauri-apps/api/core', async importOriginal => ({
@@ -22,6 +22,7 @@ vi.mock('@tauri-apps/api/core', async importOriginal => ({
 }));
 
 afterEach(() => {
+  history.enabled = true;
   history.channels = {};
   history.pendingTests.clear();
   vi.resetAllMocks();
@@ -33,11 +34,13 @@ it('does not start binding or expose a recipient on mount', () => {
   vi.stubEnv('VITE_CLAWBOT_LAB', '0');
   const markup = renderPanel();
   expect(markup).toContain('未绑定');
+  expect(markup).toMatch(/微信扫码.*发送校验码.*确认单聊/);
   expect(markup).toContain('微信 ClawBot（实验性功能）');
   expect(markup).toMatch(/<aside[^>]*text-left[^>]*>.*使用提醒.*隐私说明.*<\/aside>/);
   expect(markup).toContain('仅支持向微信ClawBot发送通知。');
   expect(markup).toContain('不读取微信通讯录');
-  expect(markup).toContain('配置名、定时策略名、任务结果和钓鱼统计');
+  expect(markup).toContain('任务结果、用时、钓鱼统计和鱼名');
+  expect(markup).not.toContain('定时策略名');
   expect(markup).toContain('不保存消息正文');
   expect(markup).not.toContain('>删除<');
   expect(markup).not.toMatch(/App ID|申请讨论|联系插件维护者|type="text"/);
@@ -217,3 +220,27 @@ it('keeps the previous session only when confirmation expired before writing', a
   expect(currentWeixin()).toBeNull();
   expect(retry).toHaveBeenCalledOnce();
 });
+
+it.each([[false, false], [false, true], [true, false], [true, true]])(
+  'separates binding and delivery when master=%s and WeChat=%s', (master, automatic) => {
+    history.enabled = master;
+    setWeixinSession('fixture', automatic);
+    const html = renderPanel();
+    expect(html).toContain('已绑定');
+    expect(html).toContain('发送测试');
+    expect(html.includes('mp-pill-ok')).toBe(master && automatic);
+    expect(html).toContain(master && automatic ? '自动接收' : '未开启');
+    expect(invoke).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR'])(
+  'provides the binding and notification controls without language fallback in %s', async language => {
+    const locale = (await import(`../src/i18n/locales/${language}.ts`)).default;
+    const fields = locale.notification;
+    expect(Object.keys(fields.binding).sort()).toEqual(Object.keys(zhCN.notification.binding).sort());
+    for (const name of Object.keys(zhCN.notification)) expect(fields[name]).toBeTruthy();
+    expect(locale.aggregator.priceSubscriptions.title).toBeTruthy();
+    expect(fields.binding.details).not.toContain('定时策略名');
+  },
+);

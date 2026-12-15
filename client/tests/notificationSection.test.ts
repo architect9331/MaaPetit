@@ -1,12 +1,14 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
-import { reportPreview } from '@/notifications/reportPreview';
+import { inspectChannel } from '@/notifications/channel';
+import { reportPreview, catchPreviewLanguage } from '@/notifications/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
 import { defaultExternalNotificationSettings } from '@/types/config';
 
 const settings = vi.hoisted(() => ({
   desktop: true,
+  body: '{}',
   tasks: false,
   webhook: false,
   locked: false,
@@ -64,7 +66,7 @@ vi.mock('@/stores/appStore', async () => {
           { id: 'sample', type: 'qqBot', appId: '', appSecret: '', userOpenid: '', format: 'markdown' },
         ] : settings.webhook ? ['first', 'second'].map((id) => ({
           id, type: 'customWebhook', enabled: id === 'second',
-          url: settings.desktop ? `https://user:private@example.org/private/${id}?token=private` : '', headers: '', body: '',
+          url: settings.desktop ? `https://user:private@example.org/private/${id}?token=private` : '', headers: '', body: settings.body,
         })) : [],
         delivery: { ...defaultExternalNotificationSettings.delivery, enable: !settings.desktop, sendOnRadiantCatch: settings.special, detailLevel: settings.detailLevel },
       },
@@ -217,3 +219,43 @@ it('matches the host language fallback and omits disabled statistics', () => {
   });
   expect(reportPreview('system', 'compact', false).content).toBe('用时 612s · 成功 1/2');
 });
+
+const hook = { type: 'customWebhook' as const, url: 'https://example.org/private', headers: '', body: '{"text":"{title} {content} {time}"}' };
+it.each([
+  [{ url: 'file:///private' }, 'badUrl'],
+  [{ url: 'https://' }, 'badUrl'],
+  [{ url: 'https:example.org' }, 'badUrl'],
+  [{ headers: 'broken' }, 'badHeaders'],
+  [{ headers: 'X-Test: one\nx-test: two' }, 'badHeaders'],
+  [{ headers: 'bad key: data' }, 'badHeaders'],
+  [{ headers: 'X: a\u0000b' }, 'badHeaders'],
+  [{ body: '' }, 'badBody'],
+  [{ body: '{"text":{content}}' }, 'badBody'],
+  [{ body: '[{"{title}":1}]' }, 'badBody'],
+] as const)('rejects an invalid webhook field without echoing it (%j)', (fields, issue) => {
+  expect(inspectChannel({ ...hook, ...fields })).toEqual({ issue });
+});
+
+it('accepts nested templates, CRLF and colons in header values', () => {
+  expect(inspectChannel({ ...hook, headers: 'X-Test: a:b\r\nAccept: application/json' }))
+    .toEqual({ summary: 'https://example.org' });
+});
+
+it('keeps invalid templates folded and out of manual and automatic delivery', () => {
+  settings.webhook = true;
+  settings.body = 'private-template';
+  try {
+    const html = renderToStaticMarkup(createElement(NotificationSection));
+    expect(html).toContain('notification.badBody');
+    expect(html).not.toMatch(/private|notification\.(sendTest|active)/);
+  } finally {
+    settings.webhook = false;
+    settings.body = '{}';
+  }
+});
+
+it.each(['system', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR'])(
+  'uses the host catch language for %s', language => {
+    expect(catchPreviewLanguage(language)).toBe(language === 'system' ? 'zh-CN' : language);
+  },
+);

@@ -11,3 +11,8 @@ export function reportPreview(
   if (includeFishingStats !== false) lines.push(zh ? '抛竿 12 · 渔获 8' : 'Casts 12 · Catches 8');
   return { title, content: lines.join('\n') };
 }
+
+// The catch event has a different language table from scheduled reports.
+export function catchPreviewLanguage(language: string) {
+  return ['en-US', 'zh-TW', 'ja-JP', 'ko-KR'].includes(language) ? language : 'zh-CN';
+}

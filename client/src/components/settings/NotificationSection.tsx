@@ -12,7 +12,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { generateId } from '@/stores/helpers';
 import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
-import { isChannelConfigured } from '@/notifications/channel';
+import { inspectChannel } from '@/notifications/channel';
 import { FishingNotifications, SubscriptionLinks } from './notification/FishingNotifications';
 import { ChannelAutomatic } from './notification/ChannelAutomatic';
 import { useWeixinPanel } from './notification/weixin/useWeixinPanel';
@@ -40,20 +40,6 @@ const bindingLabels = {
 const inputClassName =
   'w-full rounded-[8px] border border-border-strong bg-bg-elevated px-3 py-2 text-xs font-mono text-text-primary placeholder:text-text-muted outline-none focus:border-accent';
 const labelClassName = 'inline-flex items-center gap-1 text-xs font-semibold text-text-secondary mb-1';
-
-function channelSummary(config: ExternalNotificationConfig) {
-  if (!isChannelConfigured(config)) return { valid: false };
-  if (config.type === 'qqBot') {
-    return { valid: true, summary: `AppID ${config.appId} · OpenID …${config.userOpenid.slice(-6)}` };
-  }
-  try {
-    const { protocol, origin } = new URL(config.url);
-    if (protocol === 'https:' || protocol === 'http:') return { valid: true, summary: origin };
-  } catch {
-    // Never echo an invalid URL: it may contain credentials.
-  }
-  return { valid: false };
-}
 
 export function NotificationSection() {
   const { t, i18n } = useTranslation();
@@ -102,19 +88,19 @@ export function NotificationSection() {
     };
   }, []);
 
-  const isChannelExpanded = (config: ExternalNotificationConfig): boolean => {
+  const isChannelExpanded = (config: ExternalNotificationConfig, configured: boolean): boolean => {
     const bindPhase = bindStates[config.id]?.phase;
     if (bindPhase === 'waiting' || bindPhase === 'scanned') return true;
     if (config.id in expandedOverrides) return expandedOverrides[config.id];
-    return !isChannelConfigured(config);
+    return !configured && (config.type === 'qqBot' || !config.url.trim());
   };
 
   const pinChannelExpanded = (id: string) => {
     setExpandedOverrides((prev) => (prev[id] === true ? prev : { ...prev, [id]: true }));
   };
 
-  const toggleChannelExpanded = (config: ExternalNotificationConfig) => {
-    const next = !isChannelExpanded(config);
+  const toggleChannelExpanded = (config: ExternalNotificationConfig, configured: boolean) => {
+    const next = !isChannelExpanded(config, configured);
     if (!next && bindStates[config.id]) {
       stopBindPolling(config.id);
       setBindStates((prev) => {
@@ -285,12 +271,12 @@ export function NotificationSection() {
     const repeated = configs.some(other => other !== config && other.type === config.type);
     const label = repeated ? `${channelName(config)} #${index + 1}` : channelName(config);
     const channelLocked = isChannelLocked(lockedSecrets, config.id, index);
-    const { valid, summary } = channelLocked
-      ? { valid: false, summary: t('notification.lockedChannelSummary') }
-      : channelSummary(config);
-    const configured = channelLocked || isChannelConfigured(config);
-    const active = desktop && delivery.enable && valid && config.enabled !== false;
-    return { config, label, summary, channelLocked, configured, valid, active };
+    const { issue, summary } = channelLocked
+      ? { issue: undefined, summary: t('notification.lockedChannelSummary') }
+      : inspectChannel(config);
+    const configured = !issue;
+    const active = desktop && delivery.enable && configured && !channelLocked && config.enabled !== false;
+    return { config, label, summary, channelLocked, configured, issue, active };
   });
   const targets = channels.filter(channel => channel.active).map(channel => channel.label);
   const receivers = delivery.enable && weixin.automatic ? ['ClawBot', ...targets] : targets;
@@ -447,17 +433,17 @@ export function NotificationSection() {
       {desktop && weixin.panel}
 
       {/* 渠道卡片（已配默认折叠摘要，未配/新建/扫码中自动展开） */}
-      {channels.map(({ config, label, summary, channelLocked, configured, valid, active }, index) => {
+      {channels.map(({ config, label, summary, channelLocked, configured, issue, active }, index) => {
         const channelDelivery = Object.prototype.hasOwnProperty.call(notificationHistory.channels, config.id)
           ? notificationHistory.channels[config.id]
           : undefined;
         const testing = notificationHistory.pendingTests.has(config.id);
         const bindState = config.type === 'qqBot' ? bindStates[config.id] : undefined;
-        const expanded = !channelLocked && isChannelExpanded(config);
+        const expanded = !channelLocked && isChannelExpanded(config, configured);
         const statusText = channelLocked ? t('config.lockedBadge')
           : bindState ? t(bindingLabels[bindState.phase])
+          : issue && (desktop || issue !== 'missing') ? t(`notification.${issue}`)
           : !desktop ? t('notification.unavailable')
-          : !valid ? t('notification.missing')
           : active ? t('notification.active') : t('notification.off');
         const statusTone = active && !bindState ? 'ok' : 'warn';
 
@@ -532,7 +518,7 @@ export function NotificationSection() {
                   type="button"
                   disabled={channelLocked}
                   aria-expanded={expanded}
-                  onClick={() => toggleChannelExpanded(config)}
+                  onClick={() => toggleChannelExpanded(config, configured)}
                   className="mp-btn mp-btn-sm mp-btn-ghost"
                 >
                   <span>{expanded ? t('notification.collapse') : t('notification.edit')}</span>
@@ -830,7 +816,7 @@ export function NotificationSection() {
             ? JSON.stringify(preview, null, 2) : [preview.title, preview.content].join('\n')}
         </pre>
       </div>
-      <FishingNotifications enabled={delivery.sendOnRadiantCatch !== false} automatic={delivery.enable}
+      <FishingNotifications language={language} enabled={delivery.sendOnRadiantCatch !== false} automatic={delivery.enable}
         targets={desktop ? receivers : undefined}
         onChange={sendOnRadiantCatch => setExternalNotificationDelivery({ sendOnRadiantCatch })} />
       {desktop && <SubscriptionLinks />}
