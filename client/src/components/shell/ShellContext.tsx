@@ -97,7 +97,8 @@ export interface ShellContextValue {
   pushBackEntry: (entry: WorkbenchBackEntry) => void;
   popBackEntry: () => void;
   clearBackStack: () => void;
-  navigateRootPage: (page: PageView) => void;
+  aggregatorInitialPanel: 'channel' | 'subscriptions';
+  navigateRootPage: (page: PageView, panel?: 'subscriptions') => void;
 
   /** Persistent portal slots for unique Toolbar & ConnectionPanel hosts. */
   toolbarSlotEl: HTMLDivElement | null;
@@ -207,8 +208,10 @@ export function ShellProvider({
     }
   }, [setCurrentPage]);
 
+  const [aggregatorInitialPanel, setAggregatorInitialPanel] = useState<'channel' | 'subscriptions'>('channel');
   const navigateRootPage = useCallback(
-    (page: PageView) => {
+    (page: PageView, panel?: 'subscriptions') => {
+      setAggregatorInitialPanel(panel ?? 'channel');
       backStackRef.current = [];
       setBackStack([]);
       setFlowerJumpTarget(null);
@@ -336,6 +339,7 @@ export function ShellProvider({
       pushBackEntry,
       popBackEntry,
       clearBackStack,
+      aggregatorInitialPanel,
       navigateRootPage,
       toolbarSlotEl,
       setToolbarSlotEl,
@@ -384,6 +388,7 @@ export function ShellProvider({
       pushBackEntry,
       popBackEntry,
       clearBackStack,
+      aggregatorInitialPanel,
       navigateRootPage,
       toolbarSlotEl,
       connectionSlotEl,

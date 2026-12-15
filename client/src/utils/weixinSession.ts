@@ -37,7 +37,11 @@ export function subscribeWeixin(listener: () => void) {
 const snapshot = () => state;
 export function useWeixinSession() {
   const session = useSyncExternalStore(subscribeWeixin, snapshot, snapshot);
-  return { ...session, locked: session.error === directoryLocked || session.error === changed };
+  const locked = session.error === directoryLocked || session.error === changed;
+  const problem = session.error === revoked ? 'expired'
+    : locked ? 'sessionLocked'
+    : session.busy || session.error ? 'unavailable' : null;
+  return { ...session, locked, problem, canReceiveAutomatically: recipientFor(session, true) !== null };
 }
 export function setWeixinSession(id: string, automatic = false, recipient = '') {
   publish({ ...empty, id, automatic, recipient });
@@ -45,12 +49,16 @@ export function setWeixinSession(id: string, automatic = false, recipient = '') 
 export function isWeixinLab() {
   return import.meta.env.VITE_CLAWBOT_LAB === '1';
 }
+function recipientFor(session: typeof state, automatic: boolean) {
+  if (isWeixinLab() || !session.id) return null;
+  if (automatic && (session.busy || !session.automatic)) return null;
+  return { type: 'clawbotLive', id: session.id };
+}
 export function currentWeixin() {
-  return !isWeixinLab() && state.id
-    ? { type: 'clawbotLive', id: state.id } : null;
+  return recipientFor(state, false);
 }
 export function automaticWeixin() {
-  return !state.busy && state.automatic ? currentWeixin() : null;
+  return recipientFor(state, true);
 }
 
 export function handleWeixinResult(result: { id: string; type: string; safeErrorCode: string | null }) {

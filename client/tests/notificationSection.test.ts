@@ -5,10 +5,23 @@ import { NotificationSection } from '@/components/settings/NotificationSection';
 import { defaultExternalNotificationSettings } from '@/types/config';
 
 const settings = vi.hoisted(() => ({
+  tasks: false,
   webhook: false,
+  locked: false,
+  special: undefined as boolean | undefined,
   markdown: false,
   detailLevel: 'detailed' as 'detailed' | 'compact',
 }));
+
+function patrol(id: string, minutes: string) {
+  return {
+    taskName: 'fishing_coastal', id,
+    optionValues: {
+      CoastalFishing_IntervalNotify: { type: 'switch', value: true },
+      CoastalFishing_IntervalMinutes: { type: 'input', values: { minutes } },
+    },
+  };
+}
 
 vi.mock('@/utils/paths', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/utils/paths')>(),
@@ -16,13 +29,30 @@ vi.mock('@/utils/paths', async (importOriginal) => ({
 }));
 
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t(key: string, options?: { name?: string; minutes?: number }) {
+      if (key === 'notification.add') return '添加' + options?.name;
+      return options?.minutes ? key + ' ' + options.minutes : key;
+    },
+  }),
 }));
 
 vi.mock('@/stores/appStore', async () => {
   const { defaultExternalNotificationSettings } = await import('@/types/config');
   return {
     useAppStore: (select: (state: unknown) => unknown) => select({
+      activeInstanceId: 'current',
+      instances: settings.tasks ? [
+        { id: 'other', selectedTasks: [patrol('other', '90')] },
+        { id: 'current', selectedTasks: [
+          patrol('first', '30'), patrol('second', '60'), patrol('invalid', '0'),
+          { taskName: 'fishing_inland_lake', id: 'pond', optionValues: {} },
+        ] },
+      ] : [],
+      lockedSecrets: settings.locked ? [{
+        field: 'headers', reason: 'keyMissing',
+        scope: { kind: 'externalNotification', channelId: 'second', index: 1 },
+      }] : [],
       notificationDeliveryHistory: {
         generation: 0, pendingTests: new Map(), channels: {},
         latest: settings.webhook ? { at: 0, source: 'test', results: [] } : null,
@@ -34,7 +64,7 @@ vi.mock('@/stores/appStore', async () => {
           id, type: 'customWebhook', enabled: id === 'second',
           url: `https://user:private@example.org/private/${id}?token=private`, headers: '', body: '',
         })) : [],
-        delivery: { ...defaultExternalNotificationSettings.delivery, detailLevel: settings.detailLevel },
+        delivery: { ...defaultExternalNotificationSettings.delivery, sendOnRadiantCatch: settings.special, detailLevel: settings.detailLevel },
       },
     }),
   };
@@ -96,7 +126,9 @@ it('marks the chosen QQ format and shows its experimental preview', () => {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
     expect(markup).toMatch(/aria-pressed="true"[^>]*>Markdown [(]β[)]/);
     expect(markup).toContain('notification.qqExperiment');
-    expect(markup).toContain('🎣');
+    expect(markup).toContain('QQ Markdown');
+    expect(markup).toContain('Webhook JSON');
+    expect(markup.match(/<pre /g)).toHaveLength(1);
   } finally {
     settings.markdown = false;
   }
@@ -107,11 +139,52 @@ it('exposes the offline lab only in explicit validation builds', () => {
     for (const flag of [undefined, '0', '1']) {
       vi.stubEnv('VITE_CLAWBOT_LAB', flag);
       const markup = renderToStaticMarkup(createElement(NotificationSection));
-      expect(markup.includes('添加微信 ClawBot（实验性功能）')).toBe(flag !== '1');
+      expect(markup.includes('添加notification.wxName')).toBe(flag !== '1');
       expect(markup.includes('微信 ClawBot · 离线验证')).toBe(flag === '1');
       expect(markup).not.toContain('模拟测试发送');
     }
   } finally {
     vi.unstubAllEnvs();
+  }
+});
+
+it.each([undefined, true, false])('shows the legacy special catch preference %s independently of the master switch', value => {
+  settings.special = value;
+  try {
+    const markup = renderToStaticMarkup(createElement(NotificationSection));
+    const toggle = markup.match(/<button[^>]*aria-label="notification.special"[^>]*>/)?.[0];
+    expect(toggle).toContain(`aria-checked="${value !== false}"`);
+    expect(toggle).not.toContain('disabled');
+    expect(markup).toContain('notification.noTasks');
+    expect(markup).toContain('notification.addWarning');
+    expect(markup).toContain('notification.compatibility');
+  } finally {
+    settings.special = undefined;
+  }
+});
+
+it('hides all fields and disables testing when only the headers are locked', () => {
+  settings.webhook = settings.locked = true;
+  try {
+    const markup = renderToStaticMarkup(createElement(NotificationSection));
+    const [first, locked] = markup.match(/<article.*?<\/article>/gs)!;
+    expect(first).toContain('https://example.org');
+    expect(locked).toContain('notification.lockedChannelSummary');
+    expect(locked).not.toMatch(/example.org|private|<input|<textarea/);
+    expect(locked.match(/<button[^>]+>/g)?.every(button => button.includes('disabled'))).toBe(true);
+    expect(markup).not.toContain('notification.addWarning');
+  } finally {
+    settings.webhook = settings.locked = false;
+  }
+});
+
+it('lists each interval in the current profile, including disabled and invalid values', () => {
+  settings.tasks = true;
+  try {
+    const markup = renderToStaticMarkup(createElement(NotificationSection));
+    expect(markup).toMatch(/coastal #1.*every 30.*coastal #2.*every 60.*coastal #3.*notification.invalid.*inland_lake #1.*notification.off/s);
+    expect(markup).not.toContain('every 90');
+  } finally {
+    settings.tasks = false;
   }
 });

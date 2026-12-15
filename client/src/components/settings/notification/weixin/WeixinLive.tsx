@@ -1,3 +1,4 @@
+import { DeliveryReceipt } from '../DeliveryReceipt';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, ChevronDown, ChevronUp, LoaderCircle, QrCode, Send } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -7,7 +8,6 @@ import { handleWeixinStartError, confirmWeixin, currentWeixin, restoreWeixinSess
 import { useAppStore } from '@/stores/appStore';
 import { testWeixinNotification } from '@/utils/sendExternalNotification';
 
-export const weixinName = '微信 ClawBot（实验性功能）';
 
 const stages = {
   idle: '未绑定', starting: '正在获取二维码', wait: '请使用本人微信扫码',
@@ -66,29 +66,29 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
           <span className={'h-2 w-2 shrink-0 rounded-full ' + (id ? 'bg-success' : 'bg-warning')} />
           <div className="flex min-w-0 flex-col gap-0.5">
             <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold text-text-primary">{weixinName}</span>
+              <span className="text-sm font-semibold text-text-primary">{t('notification.wxName')}</span>
               <span className={'mp-pill ' + (id ? 'mp-pill-ok' : 'mp-pill-warn')}>
-                {error ? '恢复异常' : id ? '已绑定' : '未绑定'}
+                {t(error ? 'notification.unavailable' : id ? 'notification.bound' : 'notification.unbound')}
               </span>
             </div>
             <span className="truncate text-xs text-text-muted">
-              {id ? '微信单聊 · 本机直连' : error ? '微信通知已暂停' : '扫码验证本人单聊，确认后保存到系统凭据库'}
+              {t(id ? 'notification.wxDirect' : error ? 'notification.wxPaused' : 'notification.wxBind')}
             </span>
             {id && <span className="text-xs text-text-muted">
-              启用后向已绑定的微信发送任务报告。
+              {t('notification.wxHint')}{' '}
               <button type="button" className="text-accent hover:underline" onClick={() =>
                 document.getElementById('notification-report-preview')?.scrollIntoView({ block: 'nearest' })}>
-                预览报告
+                {t('notificationReport.previewTitle')}
               </button>
             </span>}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {id && <>
-            <ChannelAutomatic channel={weixinName} value={automatic} disabled={disabled} onChange={saveWeixinAutomatic} />
+            <ChannelAutomatic channel={t('notification.wxName')} value={automatic} disabled={disabled} onChange={saveWeixinAutomatic} />
             <button type="button" className={button} disabled={disabled} onClick={() => void testWeixinNotification(id, i18n.resolvedLanguage)}>
               {testing ? <LoaderCircle className="animate-spin" size={14} /> : <Send size={14} />}
-              <span>{testing ? '发送中…' : '发送测试'}</span>
+              <span>{testing ? t('notification.testSending') : t('notification.sendTest')}</span>
             </button>
           </>}
           {expanded && !locked && (id || error) && action === 'view' && (
@@ -98,7 +98,7 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
           {id ? (
             <button type="button" className={button + ' mp-btn-ghost'} disabled={busy} aria-expanded={expanded}
               onClick={() => { setEditing(!editing); setAction('view'); }}>
-              <span>{expanded ? '收起' : '展开编辑'}</span><Chevron className="h-3.5 w-3.5" />
+              <span>{expanded ? t('notification.collapse') : t('notification.edit')}</span><Chevron className="h-3.5 w-3.5" />
             </button>
           ) : !error && (
             <button type="button" className={button + ' mp-btn-ghost'} disabled={busy} onClick={onClose}>收起<ChevronUp size={14} /></button>
@@ -141,9 +141,11 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
         {(!id || rebinding) && !error && <BindingSteps saving={busy} replaceId={id || undefined}
           onCancel={() => setAction('view')} />}
       </div>}
-      {id && (testing || feedback) && (
+      {id && (testing || feedback || result) && (
         <div role="status" className="px-4 py-2 border-t border-border bg-bg-elevated text-xs text-text-secondary">
-          {testing ? t('notification.testSending', '正在发送测试消息…') : feedback}
+          {testing ? t('notification.testSending') : result && (
+            <DeliveryReceipt result={result} feedback={feedback} />
+          )}
         </div>
       )}
     </article>

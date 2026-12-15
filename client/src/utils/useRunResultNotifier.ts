@@ -1,3 +1,4 @@
+import { fishingInterval, fishingProgressSpec, type ProgressSpec } from '@/notifications/fishingInterval';
 import { automaticWeixin, subscribeWeixin } from '@/utils/weixinSession';
 import { useEffect } from 'react';
 
@@ -395,26 +396,6 @@ export function createRunResultNotifier(): () => void {
 
   // The queue can contain several tasks. Start the interval only when the
   // backend marks a supported fishing patrol task as running.
-  const INTERVAL_NOTIFY_SPECS = [
-    {
-      taskName: 'fishing_coastal',
-      toggleKey: 'CoastalFishing_IntervalNotify',
-      minutesKey: 'CoastalFishing_IntervalMinutes',
-      scope: 'coastal_progress' as const,
-      mode: 'coastal' as const,
-      warnMessage: '[notifier] 海岸巡逻进度通知生成失败',
-    },
-    {
-      taskName: 'fishing_inland_lake',
-      toggleKey: 'InlandLakeFishing_IntervalNotify',
-      minutesKey: 'InlandLakeFishing_IntervalMinutes',
-      scope: 'inland_lake_progress' as const,
-      mode: 'inland_lake' as const,
-      warnMessage: '[notifier] 鱼塘自动钓鱼进度通知生成失败',
-    },
-  ] as const;
-
-  type ProgressSpec = (typeof INTERVAL_NOTIFY_SPECS)[number];
   interface Patrol {
     taskId: string;
     spec: ProgressSpec;
@@ -444,16 +425,13 @@ export function createRunResultNotifier(): () => void {
     for (const { id, isRunning, selectedTasks } of instances) {
       if (!isRunning) continue;
       const task = selectedTasks.find((item) => instanceTaskRunStatus[id]?.[item.id] === 'running' &&
-        INTERVAL_NOTIFY_SPECS.some((spec) => spec.taskName === item.taskName));
+        fishingProgressSpec(item.taskName));
       if (!task) continue;
-      const spec = INTERVAL_NOTIFY_SPECS.find((item) => item.taskName === task.taskName);
+      const spec = fishingProgressSpec(task.taskName);
       if (!spec) continue;
       active.add(id);
-      const toggle = task.optionValues[spec.toggleKey];
-      const input = task.optionValues[spec.minutesKey];
-      const value = input?.type === 'input' ? input.values.minutes ?? '30' : '30';
-      const minutes = enabled && hasRunnableChannel && toggle?.type === 'switch' && toggle.value && /^[1-9][0-9]{0,3}$/.test(value)
-        ? Number(value) : undefined;
+      const interval = fishingInterval(task.optionValues, spec);
+      const minutes = enabled && hasRunnableChannel && typeof interval === 'number' ? interval : undefined;
       const previous = patrols.get(id);
       const sameTask = previous?.taskId === task.id && previous.spec === spec;
       if (sameTask && previous.minutes === minutes) continue;

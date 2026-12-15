@@ -1,9 +1,16 @@
+import { createInstance } from 'i18next';
+import { initReactI18next } from 'react-i18next';
+import zhCN from '@/i18n/locales/zh-CN';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { VerificationCode, WeixinLive } from '@/components/settings/notification/weixin/WeixinLive';
 import { invoke } from '@tauri-apps/api/core';
 import { handleWeixinStartError, handleWeixinResult, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, confirmWeixin, automaticWeixin, currentWeixin, setWeixinSession } from '@/utils/weixinSession';
+
+await createInstance().use(initReactI18next).init({
+  lng: 'zh-CN', resources: { 'zh-CN': { translation: zhCN } },
+});
 
 const history = vi.hoisted(() => ({ pendingTests: new Map<string, number>(), channels: {} as Record<string, unknown> }));
 vi.mock('@/stores/appStore', () => ({
@@ -74,7 +81,7 @@ it('keeps one channel switch before manual testing and collapses binding details
   const manual = renderPanel();
   expect(manual).toContain('微信单聊 · 本机直连');
   expect(manual.match(/role="switch"/g)).toHaveLength(1);
-  expect(manual).toContain('是否启用');
+  expect(manual).toContain('自动发送');
   expect(manual).toMatch(/aria-checked="false".*发送测试.*展开编辑/);
   expect(manual).not.toMatch(/自动发送任务报告|通知条件|钓鱼统计|解除本地绑定|>删除<|隐私说明/);
   setWeixinSession('fixture', true);
@@ -154,9 +161,9 @@ it('replaces the delivery handle only after confirmation and resets automatic de
 it('restores pending tests and shows only the current binding’s delivery feedback', () => {
   setWeixinSession('current');
   history.pendingTests.set('current', 1);
-  expect(renderPanel()).toContain('发送中…');
+  expect(renderPanel()).toContain('正在发送…');
   history.pendingTests.clear();
-  history.channels.current = { source: 'run', result: { safeErrorCode: 'weixin_candidate' } };
+  history.channels.current = { source: 'run', result: { status: 'unknown', totalSegments: null, safeErrorCode: 'weixin_candidate' } };
   expect(renderPanel()).toMatch(/role="status"[^>]*border-t[^>]*>.*请在手机上确认是否收到任务报告.*<\/div><\/article>$/);
   setWeixinSession('next');
   expect(renderPanel()).not.toContain('请在手机上确认');
@@ -194,7 +201,7 @@ it('publishes the confirmed replacement even if the old delivery is revoked duri
   finish();
   expect(await saving).toBe(true);
   expect(currentWeixin()?.id).toBe('new');
-  expect(renderPanel()).toContain('预览报告');
+  expect(renderPanel()).toContain('通知示意预览');
   expect(renderPanel()).toContain('启用后向已绑定的微信发送任务报告');
 });
 
