@@ -242,6 +242,8 @@ pub struct InstanceRuntime {
     /// Replaced whenever a connection or reservation supersedes an in-flight attempt.
     pub(super) connection: Option<Arc<()>>,
     pub resource: Option<Resource>,
+    /// Ordered native bundle submissions for this resource, including controller overlays.
+    pub(super) bundles: Vec<(PathBuf, i64)>,
     pub controller: Option<ManagedController>,
     /// 当前控制器的配置（用于 ControllerPool 引用管理）
     pub controller_config: Option<ControllerConfig>,

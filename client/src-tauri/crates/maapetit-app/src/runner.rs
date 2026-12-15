@@ -147,23 +147,13 @@ impl Runner {
             .connect(&self.maa, &self.events, run_id, queue.launch)
             .await?;
         permit.check()?;
-        if !maa::is_resource_loaded(&self.maa, id)? {
+        let paths = saved.resource_paths()?;
+        if !maa::matches_resource(&self.maa, id, &paths)? {
+            maa::destroy_resource(&self.maa, id, Some(run_id))?;
             let events = Arc::clone(&self.events);
             let callback = Arc::new(move |message: &str, details: &str| {
                 maa::emit_callback_event(&events, message, details)
             });
-            let paths = items(&resource["path"])
-                .iter()
-                .chain(items(&controller["attach_resource_path"]))
-                .map(|path| {
-                    path.as_str()
-                        .map(|v| self.config.base().join(v).to_string_lossy().into_owned())
-                        .ok_or("无效的项目资源路径")
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            if paths.is_empty() {
-                return Err("项目缺少资源路径".into());
-            }
             let jobs = maa::load_resource(
                 &self.maa,
                 id,
@@ -181,7 +171,7 @@ impl Runner {
             loop {
                 permit.check()?;
                 let state = maa::get_instance_state(&self.maa, id)?;
-                if state.connected && state.resource_loaded {
+                if state.connected && state.resource_loaded && maa::matches_resource(&self.maa, id, &paths)? {
                     return Ok::<(), String>(());
                 }
                 tokio::time::sleep(Duration::from_millis(150)).await;

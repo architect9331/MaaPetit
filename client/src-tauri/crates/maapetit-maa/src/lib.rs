@@ -17,7 +17,7 @@ pub use commands::maa_agent::{resolve_agent_exec_path, stop_agent};
 pub use commands::maa_core::{
     check_version, connect_controller, create_instance, destroy_instance, destroy_resource,
     get_cached_image, get_connection_status, get_resource_hash, get_task_status, get_version, init,
-    is_resource_loaded, is_running, load_resource, override_pipeline, post_click, post_screencap,
+    is_resource_loaded, is_running, load_resource, matches_resource, override_pipeline, post_click, post_screencap,
     release_controller, request_stop, run_task, set_hdr_capture_settings, set_resource_dir,
     stop_task, ReleaseControllerOutcome, StopOutcome,
 };

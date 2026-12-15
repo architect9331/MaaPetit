@@ -26,6 +26,7 @@ use maa_framework::{
     controller::{AdbControllerBuilder, Controller},
     resource::Resource,
     toolkit::Toolkit,
+    MaaStatus,
 };
 use maapetit_config::reject_sealed_payload;
 use maapetit_hdr::{
@@ -918,19 +919,55 @@ pub fn load_resource(
     let mut res_ids = Vec::new();
 
     for path in paths {
-        let normalized = normalize_path(path).to_string_lossy().to_string();
-        match resource.post_bundle(&normalized) {
+        let normalized = normalize_path(path);
+        match resource.post_bundle(&normalized.to_string_lossy()) {
             Ok(job) => {
-                info!("Posted resource bundle: {} -> id: {}", normalized, job.id);
+                info!("Posted resource bundle: {} -> id: {}", normalized.display(), job.id);
+                instance.bundles.push((normalized, job.id));
                 res_ids.push(job.id);
             }
             Err(e) => {
-                warn!("Failed to post resource bundle {}: {}", normalized, e);
+                warn!("Failed to post resource bundle {}: {}", normalized.display(), e);
             }
         }
     }
 
     Ok(res_ids)
+}
+
+/// Reuse only the complete ordered set. A previous partial load may still report loaded.
+pub fn matches_resource(state: &MaaState, id: &str, paths: &[String]) -> Result<bool, String> {
+    let instances = state.instances.lock().map_err(|e| e.to_string())?;
+    let instance = instances.get(id).ok_or("Instance not found")?;
+    Ok(instance.resource.as_ref().is_some_and(|resource| {
+        resource.loaded()
+            && bundles_match(&instance.bundles, paths, |job| resource.status(job) == MaaStatus::SUCCEEDED)
+    }))
+}
+
+/// Require every layer to have completed successfully in the expected order.
+fn bundles_match(
+    bundles: &[(PathBuf, i64)],
+    paths: &[String],
+    succeeded: impl Fn(i64) -> bool,
+) -> bool {
+    !paths.is_empty()
+        && bundles.len() == paths.len()
+        && bundles.iter().zip(paths).all(|((path, job), expected)| {
+            *path == normalize_path(expected) && succeeded(*job)
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn resource_reuse_requires_all_layers_in_order() {
+    let paths = ["base".to_owned(), "overlay".to_owned()];
+    let mut bundles = [(normalize_path("base"), 1), (normalize_path("overlay"), 2)];
+    assert!(bundles_match(&bundles, &paths, |_| true));
+    assert!(!bundles_match(&bundles, &paths, |job| job != 2));
+    assert!(!bundles_match(&bundles, &paths[..1], |_| true));
+    bundles.reverse();
+    assert!(!bundles_match(&bundles, &paths, |_| true));
 }
 
 /// 检查资源是否已加载的内部实现（通过 MaaResourceLoaded API 查询）。
@@ -970,6 +1007,7 @@ pub fn destroy_resource(
 
         instance.check_setup(run_id)?;
         // 移出旧 tasker 与资源到锁外析构，避免持锁等待回调线程。
+        instance.bundles.clear();
         (instance.tasker.take(), instance.resource.take())
     };
     drop(old_tasker);

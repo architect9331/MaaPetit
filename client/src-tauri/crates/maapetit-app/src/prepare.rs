@@ -173,6 +173,25 @@ impl<'a> Saved<'a> {
         super::device::check(self.options.controller)
     }
 
+    /// Resource identity includes the controller overlays, in submission order.
+    pub(super) fn resource_paths(&self) -> Result<Vec<String>, String> {
+        let resource = self.options.resource;
+        let controller = self.options.controller;
+        let paths = items(&resource["path"])
+            .iter()
+            .chain(items(&controller["attach_resource_path"]))
+            .map(|path| {
+                path.as_str()
+                    .map(|v| self.store.base().join(v).to_string_lossy().into_owned())
+                    .ok_or("无效的项目资源路径")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if paths.is_empty() {
+            return Err("项目缺少资源路径".into());
+        }
+        Ok(paths)
+    }
+
     pub(super) async fn connect(
         &self,
         maa: &Arc<MaaState>,
@@ -206,37 +225,36 @@ impl<'a> Saved<'a> {
             }
         }
         check()?;
-        if reconnect || !maa::get_instance_state(maa, id)?.connected {
-            let config = super::device::ready(
-                maa,
-                self.options.controller,
-                &self.instance["savedDevice"],
-                reconnect.then_some(&self.snapshot.value["settings"]),
-                &stop,
-            )
-            .await?;
-            check()?;
-            let bus = Arc::clone(events);
-            maa::connect_controller(
-                Arc::clone(maa),
-                id.to_owned(),
-                Some(run),
-                config,
-                Arc::new(move |message, details| maa::emit_callback_event(&bus, message, details)),
-            )
-            .await?;
-            tokio::time::timeout(Duration::from_secs(60), async {
-                while !maa::get_instance_state(maa, id)?.connected {
-                    if stop.requested() || maa.runs.is_closed() {
-                        return Err("MXU_PRE_ACTION_CANCELLED".to_string());
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
+        // Rediscover the selected target. The controller pool reuses exact native configurations.
+        let config = super::device::ready(
+            maa,
+            self.options.controller,
+            &self.instance["savedDevice"],
+            reconnect.then_some(&self.snapshot.value["settings"]),
+            &stop,
+        )
+        .await?;
+        check()?;
+        let bus = Arc::clone(events);
+        maa::connect_controller(
+            Arc::clone(maa),
+            id.to_owned(),
+            Some(run),
+            config,
+            Arc::new(move |message, details| maa::emit_callback_event(&bus, message, details)),
+        )
+        .await?;
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while !maa::get_instance_state(maa, id)?.connected {
+                if stop.requested() || maa.runs.is_closed() {
+                    return Err("MXU_PRE_ACTION_CANCELLED".to_string());
                 }
-                Ok(())
-            })
-            .await
-            .map_err(|_| "控制器连接超时")??;
-        }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| "控制器连接超时")??;
         check()
     }
 }
@@ -262,7 +280,11 @@ pub async fn saved(
     for task in &queue.tasks {
         super::check_entry(store, &task.entry, true)?;
     }
-    saved.connect(maa, events, run, queue.launch).await
+    saved.connect(maa, events, run, queue.launch).await?;
+    if !maa::matches_resource(maa, id, &saved.resource_paths()?)? {
+        maa::destroy_resource(maa, id, Some(run))?;
+    }
+    Ok(())
 }
 
 impl super::RunPlan {
