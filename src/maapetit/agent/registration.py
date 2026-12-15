@@ -41,6 +41,7 @@ _TELEMETRY_SILENT_ACTIONS = frozenset(
         "PressConfiguredKeyAction",
         "maapetit.daily_config",
         "maapetit.feature_settings",
+        "maapetit.shop_item_scan",
         "maapetit.game_key",
     }
 )

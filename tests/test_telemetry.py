@@ -312,6 +312,7 @@ class TestStructuredTelemetry(unittest.TestCase):
             "PressConfiguredKeyAction",
             "maapetit.daily_config",
             "maapetit.feature_settings",
+            "maapetit.shop_item_scan",
             "maapetit.game_key",
         ):
             self.assertIn(helper_action, reg_mod._TELEMETRY_SILENT_ACTIONS)
