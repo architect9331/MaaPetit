@@ -534,7 +534,7 @@ protected_routes! {
     get "/logs" => logs::get_all_logs,
     post "/logs/:id" => logs::push_log,
     delete "/logs/:id" => logs::clear_instance_logs,
-    get "/heartbeat" => handle_heartbeat,
+    get "/heartbeat" => session::browser_heartbeat,
     get "/system/is-elevated" => handle_is_elevated,
     get "/assets/project" => assets::project_asset,
     get "/sessions" => session::list,
@@ -625,12 +625,6 @@ fn router(state: WebState) -> Router {
         .allow_headers([header::CONTENT_TYPE, header::ACCEPT, header::AUTHORIZATION]);
 
     app.layer(cors).layer(middleware::from_fn(normalize_host))
-}
-
-/// GET /api/heartbeat
-/// 轻量心跳端点，供 Web 客户端检测后端是否存活
-async fn handle_heartbeat() -> impl IntoResponse {
-    Json(serde_json::json!({ "ok": true })).into_response()
 }
 
 /// GET /api/system/is-elevated

@@ -322,7 +322,7 @@ pub fn web_sessions(web: State<'_, Web>) -> Result<maapetit_web::SessionSnapshot
 #[tauri::command]
 pub fn revoke_session(web: State<'_, Web>, id: String) -> Result<(), String> {
     if let Some(server) = web.lock().map_err(|e| e.to_string())?.as_ref() {
-        server.revoke(&id);
+        server.revoke(&id).map_err(|e| e.to_string())?;
     }
     Ok(())
 }

@@ -1,13 +1,19 @@
 //! One-use pairing secrets and revocable browser sessions.
 use super::*;
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::PathBuf,
+    sync::Mutex,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use subtle::ConstantTimeEq;
 use tokio::{sync::watch, time::Instant};
 
-/// A session expires even while the WebSocket is busy.
+/// Revocation interrupts live sockets and outstanding preparations.
 #[derive(Clone)]
 pub(super) struct Lease {
-    until: Instant,
     revoked: watch::Receiver<()>,
     renewal: watch::Sender<Option<(String, Instant)>>,
 }
@@ -39,12 +45,13 @@ impl Lease {
 
     /// Sender drop revokes all open sockets for this session.
     pub async fn expired(mut self) {
-        tokio::select! { _=self.revoked.changed()=>{}, _=tokio::time::sleep_until(self.until)=>{} }
+        let _ = self.revoked.changed().await;
     }
 }
 /// Only the owning host may issue a new pairing code.
 #[derive(Default)]
 pub(super) struct Sessions {
+    path: Option<PathBuf>,
     registry: Mutex<Registry>,
     /// Wakes the terminal host to provide the next one-use pairing code.
     pub redeemed: tokio::sync::Notify,
@@ -53,19 +60,34 @@ pub(super) struct Sessions {
 #[derive(Default)]
 struct Registry {
     pair: Option<(String, Instant)>,
-    active: HashMap<String, Active>,
+    active: BTreeMap<String, Active>,
     failures: u8,
     cooldown: Option<Instant>,
     closed: bool,
 }
 
 /// Internal revocation key is independent of the bearer credential.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Active {
     id: String,
-    until: Instant,
     device: String,
+    paired_at: u64,
+    #[serde(skip, default = "revocation")]
     tx: watch::Sender<()>,
+    #[serde(skip, default = "heartbeat")]
     renewal: watch::Sender<Option<(String, Instant)>>,
+}
+
+fn revocation() -> watch::Sender<()> {
+    watch::channel(()).0
+}
+fn heartbeat() -> watch::Sender<Option<(String, Instant)>> {
+    watch::channel(None).0
+}
+
+// Only a verifier of the random 256-bit credential belongs on disk.
+fn verifier(key: &str) -> String {
+    format!("{:x}", Sha256::digest(key.as_bytes()))
 }
 
 /// Desktop snapshot. The pairing secret is only returned once by pair_web.
@@ -83,7 +105,7 @@ pub struct SessionInfo {
     id: String,
     device: String,
     current: bool,
-    seconds_left: u64,
+    paired_at: u64,
 }
 
 /// Randomness comes from the operating system.
@@ -95,6 +117,45 @@ fn secret() -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 impl Sessions {
+    pub(super) fn open(path: PathBuf) -> io::Result<Self> {
+        let active = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|err| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{}: {err}", path.display()),
+                )
+            })?,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(err) => return Err(err),
+        };
+        Ok(Self {
+            path: Some(path),
+            registry: Mutex::new(Registry {
+                active,
+                ..Registry::default()
+            }),
+            redeemed: Default::default(),
+        })
+    }
+
+    // Serialize mutations with shutdown. Publish only after a successful atomic replacement.
+    fn update(
+        &self,
+        state: &mut Registry,
+        change: impl FnOnce(&mut BTreeMap<String, Active>),
+    ) -> io::Result<()> {
+        if state.closed {
+            return Err(io::Error::other("Web service stopped"));
+        }
+        let mut next = state.active.clone();
+        change(&mut next);
+        if let Some(path) = &self.path {
+            maapetit_storage::write_atomic(path, serde_json::to_vec(&next)?)?;
+        }
+        state.active = next;
+        Ok(())
+    }
+
     /// Invalidate the previous unused code.
     pub fn issue(&self) -> String {
         let code = secret();
@@ -114,25 +175,25 @@ impl Sessions {
         state.pair = None;
         state.active.clear();
     }
-    /// Expired sessions are pruned without disclosing bearer keys.
+    /// List paired devices without disclosing credentials or verifiers.
     pub(super) fn list(&self, caller: Option<&str>) -> SessionSnapshot {
-        let mut state = self
+        let state = self
             .registry
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = Instant::now();
-        state.active.retain(|_, v| v.until > now);
+        let caller = caller.map(verifier);
         let mut visible: Vec<_> = state
             .active
             .iter()
             .map(|(key, v)| SessionInfo {
                 id: v.id.clone(),
                 device: v.device.clone(),
-                current: Some(key.as_str()) == caller,
-                seconds_left: (v.until - now).as_secs(),
+                current: Some(key) == caller.as_ref(),
+                paired_at: v.paired_at,
             })
             .collect();
-        visible.sort_by_key(|v| v.seconds_left);
+        visible.sort_by_key(|v| v.paired_at);
         SessionSnapshot {
             devices: visible,
             pairing_seconds_left: state.pair.as_ref().and_then(|(_, until)| {
@@ -141,22 +202,27 @@ impl Sessions {
         }
     }
     /// Dropping the sender also closes existing WebSocket leases.
-    pub(super) fn revoke(&self, id: &str) {
+    pub(super) fn revoke(&self, id: &str) -> io::Result<()> {
         let mut state = self
             .registry
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.active.retain(|_, v| id != "all" && v.id != id);
+        self.update(&mut state, |active| {
+            active.retain(|_, v| id != "all" && v.id != id)
+        })
     }
-    fn redeem(&self, code: &str, device: &str) -> Option<String> {
-        let mut state = self.registry.lock().ok()?;
+    fn redeem(&self, code: &str, device: &str) -> Result<String, StatusCode> {
+        let mut state = self
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state
             .cooldown
             .is_some_and(|deadline| deadline > Instant::now())
         {
-            return None;
+            return Err(StatusCode::UNAUTHORIZED);
         }
-        let (expected, until) = state.pair.as_ref()?;
+        let (expected, until) = state.pair.as_ref().ok_or(StatusCode::UNAUTHORIZED)?;
         let now = Instant::now();
         if state.closed || now >= *until || !bool::from(expected.as_bytes().ct_eq(code.as_bytes()))
         {
@@ -165,37 +231,44 @@ impl Sessions {
                 state.failures = 0;
                 state.cooldown = Some(now + Duration::from_secs(5));
             }
-            return None;
+            return Err(StatusCode::UNAUTHORIZED);
         }
         state.failures = 0;
         state.cooldown = None;
+        let session = secret();
+        self.update(&mut state, |active| {
+            active.insert(
+                verifier(&session),
+                Active {
+                    id: secret(),
+                    device: device.chars().take(128).collect(),
+                    paired_at: SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs(),
+                    tx: revocation(),
+                    renewal: heartbeat(),
+                },
+            );
+        })
+        .map_err(storage_error)?;
         state.pair = None;
         self.redeemed.notify_one();
-        state.active.retain(|_, v| v.until > now);
-        let session = secret();
-        state.active.insert(
-            session.clone(),
-            Active {
-                id: secret(),
-                device: device.chars().take(128).collect(),
-                until: now + Duration::from_secs(43200),
-                tx: watch::channel(()).0,
-                renewal: watch::channel(None).0,
-            },
-        );
-        Some(session)
+        Ok(session)
     }
     fn lease(&self, key: &str) -> Option<Lease> {
         let state = self.registry.lock().ok()?;
-        let Active {
-            until, tx, renewal, ..
-        } = state.active.get(key)?;
-        (Instant::now() < *until).then(|| Lease {
-            until: *until,
-            revoked: tx.subscribe(),
-            renewal: renewal.clone(),
+        let active = state.active.get(&verifier(key))?;
+        Some(Lease {
+            revoked: active.tx.subscribe(),
+            renewal: active.renewal.clone(),
         })
     }
+}
+
+fn storage_error(error: io::Error) -> StatusCode {
+    log::error!("Could not save paired Web devices: {error}");
+    StatusCode::INTERNAL_SERVER_ERROR
 }
 
 /// Non-browser clients can present the same revocable session as a bearer credential.
@@ -222,6 +295,7 @@ pub(super) async fn require(
     };
     request.extensions_mut().insert(lease);
     let mut response = next.run(request).await;
+
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -233,20 +307,48 @@ pub(super) async fn login(
     headers: HeaderMap,
     Json(code): Json<String>,
 ) -> axum::response::Response {
-    let Some(key) = state.sessions.redeem(
+    match state.sessions.redeem(
         &code,
         headers
             .get(header::USER_AGENT)
             .and_then(|v| v.to_str().ok())
             .unwrap_or("API"),
-    ) else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
-    let cookie = format!(
-        "maapetit_session={key}; HttpOnly; SameSite=Strict; Path=/api; Max-Age=43200"
-    );
-    (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response()
+    ) {
+        Ok(key) => (
+            StatusCode::NO_CONTENT,
+            [
+                (header::SET_COOKIE, cookie(&key)),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            ],
+        )
+            .into_response(),
+        Err(status) => status.into_response(),
+    }
 }
+
+/// Refresh the browser cookie without turning bearer authentication into a cookie.
+pub(super) async fn browser_heartbeat(headers: HeaderMap) -> axum::response::Response {
+    let mut response = Json(serde_json::json!({ "ok": true })).into_response();
+    if !headers.contains_key(header::AUTHORIZATION) {
+        if let Some(key) = credential(&headers) {
+            response
+                .headers_mut()
+                .insert(header::SET_COOKIE, cookie(key));
+        }
+    }
+    response
+}
+
+// Browser retention rolls forward with use. The host has no time-based device expiry.
+fn cookie(key: &str) -> HeaderValue {
+    let mut value = HeaderValue::from_str(&format!(
+        "maapetit_session={key}; HttpOnly; SameSite=Strict; Path=/api; Max-Age=31536000"
+    ))
+    .expect("URL-safe credential");
+    value.set_sensitive(true);
+    value
+}
+
 /// List active browsers, including the caller.
 pub(super) async fn list(State(state): State<WebState>, headers: HeaderMap) -> impl IntoResponse {
     Json(state.sessions.list(credential(&headers)).devices)
@@ -262,14 +364,29 @@ pub(super) async fn revoke(
     State(state): State<WebState>,
     Json(target): Json<Revocation>,
 ) -> StatusCode {
-    state.sessions.revoke(&target.id);
-    StatusCode::NO_CONTENT
+    match state.sessions.revoke(&target.id) {
+        Ok(()) => StatusCode::NO_CONTENT,
+        Err(err) => storage_error(err),
+    }
 }
 
 /// Revoke the current browser session, including upgraded connections.
-pub(super) async fn logout(State(state): State<WebState>, headers: HeaderMap) -> impl IntoResponse {
-    if let (Some(key), Ok(mut registry)) = (credential(&headers), state.sessions.registry.lock()) {
-        registry.active.remove(key);
+pub(super) async fn logout(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    let Some(key) = credential(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let mut registry = state
+        .sessions
+        .registry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Err(err) = state.sessions.update(&mut registry, |active| {
+        active.remove(&verifier(key));
+    }) {
+        return storage_error(err).into_response();
     }
     (
         StatusCode::NO_CONTENT,
@@ -278,6 +395,7 @@ pub(super) async fn logout(State(state): State<WebState>, headers: HeaderMap) ->
             "maapetit_session=; HttpOnly; SameSite=Strict; Path=/api; Max-Age=0",
         )],
     )
+        .into_response()
 }
 
 #[cfg(test)]
@@ -285,6 +403,64 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use tower::ServiceExt;
+
+    #[tokio::test(start_paused = true)]
+    async fn pairing_survives_restart_but_codes_and_revoked_devices_do_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("devices.json");
+        let open = || Sessions::open(path.clone()).unwrap();
+        let original = open();
+        let first = original.redeem(&original.issue(), "first").unwrap();
+        let second = original.redeem(&original.issue(), "second").unwrap();
+        let unused = original.issue();
+        let stored = std::fs::read_to_string(&path).unwrap();
+        for secret in [&first, &second, &unused] {
+            assert!(!stored.contains(secret));
+        }
+        let lease = original.lease(&first).unwrap();
+        tokio::time::advance(Duration::from_secs(86400)).await;
+        assert!(original.lease(&first).is_some());
+        let pending = original.issue();
+        original.close();
+        lease.expired().await;
+        let restored = open();
+        assert!(restored.redeem(&pending, "third").is_err());
+        assert!(restored.lease(&first).is_some());
+        let id = restored
+            .list(Some(&first))
+            .devices
+            .into_iter()
+            .find(|row| row.current)
+            .unwrap()
+            .id;
+        restored.revoke(&id).unwrap();
+        restored.close();
+        let next = open();
+        assert!(next.lease(&first).is_none());
+        assert!(next.lease(&second).is_some());
+        next.revoke("all").unwrap();
+        assert!(open().list(None).devices.is_empty());
+    }
+
+    #[test]
+    fn failed_write_keeps_code_and_does_not_claim_revocation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("devices.json");
+        let sessions = Sessions::open(path.clone()).unwrap();
+        let code = sessions.issue();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(
+            sessions.redeem(&code, "browser"),
+            Err(StatusCode::INTERNAL_SERVER_ERROR)
+        );
+        assert!(sessions.list(None).devices.is_empty());
+        std::fs::remove_dir(&path).unwrap();
+        let key = sessions.redeem(&code, "browser").unwrap();
+        std::fs::rename(&path, dir.path().join("saved")).unwrap();
+        std::fs::create_dir(path).unwrap();
+        assert!(sessions.revoke("all").is_err());
+        assert!(sessions.lease(&key).is_some());
+    }
 
     #[tokio::test(start_paused = true)]
     async fn only_the_original_session_and_run_extend_preparation() {
@@ -318,7 +494,9 @@ mod tests {
             .header("host", "192.168.1.50")
             .header("origin", "http://192.168.1.50")
             .header("content-type", "application/json")
-            .body(Body::from(serde_json::to_string(&sessions.issue()).unwrap()))
+            .body(Body::from(
+                serde_json::to_string(&sessions.issue()).unwrap(),
+            ))
             .unwrap();
         let response = router(state).oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
@@ -427,7 +605,7 @@ mod tests {
         assert!(sessions.list(None).pairing_seconds_left.is_some());
         let key = sessions.redeem(&code, "browser").unwrap();
         assert!(sessions.list(None).pairing_seconds_left.is_none());
-        assert!(sessions.redeem(&code, "browser").is_none());
+        assert!(sessions.redeem(&code, "browser").is_err());
         let lease = sessions.lease(&key).unwrap();
         for path in [
             "/api/local-file?path=interface.json",
@@ -469,13 +647,15 @@ mod tests {
         let visible = sessions.list(Some(&first)).devices;
         assert!(!serde_json::to_string(&visible).unwrap().contains(&first));
         let lease = sessions.lease(&first).unwrap();
-        sessions.revoke(&visible.iter().find(|v| v.current).unwrap().id);
+        sessions
+            .revoke(&visible.iter().find(|v| v.current).unwrap().id)
+            .unwrap();
         tokio::time::timeout(Duration::from_secs(1), lease.expired())
             .await
             .unwrap();
         assert!(sessions.lease(&first).is_none());
         assert!(sessions.lease(&second).is_some());
-        sessions.revoke("all");
+        sessions.revoke("all").unwrap();
         assert!(sessions.list(None).devices.is_empty());
     }
 }

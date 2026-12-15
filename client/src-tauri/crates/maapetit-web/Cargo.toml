@@ -10,6 +10,7 @@ maapetit-app.workspace = true
 maapetit-notification.workspace = true
 maapetit-assets.workspace = true
 rand = "0.8"
+sha2.workspace = true
 subtle = "2"
 maapetit-account.workspace = true
 maapetit-aggregator.workspace = true
@@ -34,5 +35,6 @@ tower-http = { version = "0.5", features = ["cors", "fs"] }
 windows = { workspace = true, features = ["Win32_Foundation"] }
 
 [dev-dependencies]
+tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 tower = {version="0.5",features=["util"]}

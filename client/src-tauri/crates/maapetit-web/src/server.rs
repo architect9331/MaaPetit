@@ -73,7 +73,7 @@ impl WebServer {
             }
         };
         let address = listener.local_addr()?;
-        let sessions = Arc::new(session::Sessions::default());
+        let sessions = Arc::new(session::Sessions::open(app_config.data().join("config/web-devices.json"))?);
         let restart = Arc::new(tokio::sync::Notify::new());
         let router = router(WebState {
             restart: restart.clone(),
@@ -128,7 +128,7 @@ impl ServerHandle {
         self.sessions.list(None)
     }
     /// Disconnect a device by its public identifier.
-    pub fn revoke(&self, id: &str) {
+    pub fn revoke(&self, id: &str) -> io::Result<()> {
         self.sessions.revoke(id)
     }
     /// Show only through local IPC or the controlling terminal.
