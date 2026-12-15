@@ -25,8 +25,8 @@ export function MobileNavTrigger({ className }: MobileNavTriggerProps) {
       data-testid="mobile-nav-trigger"
       onClick={shell.toggleMobileDrawer}
       aria-expanded={shell.mobileDrawerOpen}
-      aria-label={t('redesign.nav.sidebarLabel', '打开导航菜单')}
-      title={t('redesign.nav.sidebarLabel', '打开导航菜单')}
+      aria-label={t('redesign.nav.openMenu')}
+      title={t('redesign.nav.openMenu')}
       className={clsx(
         'relative w-9 h-9 rounded-[8px] border border-border-strong bg-bg-elevated text-text-secondary',
         'inline-flex items-center justify-center shrink-0 shadow-[var(--mp-shadow-ctrl)]',

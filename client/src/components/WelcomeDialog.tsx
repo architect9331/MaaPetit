@@ -208,7 +208,7 @@ export function ManualWelcomeDialog({ onClose }: ManualWelcomeDialogProps) {
       html={content.html}
       isLoading={content.status === 'loading'}
       title={content.title}
-      footerHint={t('welcome.fromSettingsHint', '来自设置 · 关于「查看欢迎信息」')}
+      footerHint={t('welcome.fromSettingsHint')}
       onClose={onClose}
     />
   );

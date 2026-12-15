@@ -620,6 +620,8 @@ export default {
     copySuffix: ' (복사)',
     desktopOnly: '데스크톱 전용',
     reset: '초기화',
+    more: '더보기',
+    retry: '다시 시도',
   },
 
   // 타이틀바
@@ -636,6 +638,14 @@ export default {
     closeTabConfirmMessage: '"{{name}}"을(를) 닫으시겠습니까?',
     closeMultiTabConfirmTitle: '탭 여러 개 닫기',
     closeMultiTabConfirmMessage: '{{count}}개의 탭을 닫으시겠습니까?',
+  },
+
+  // 흐름 닫기 확인
+  confirm: {
+    closeFlowTitle: '흐름 닫기',
+    closeFlowMessage: '"{{name}}"을(를) 닫으시겠습니까? 닫은 흐름은 "최근에 닫은 탭"에서 복원할 수 있습니다.',
+    closeFlowsTitle: '여러 흐름 닫기',
+    closeFlowsMessage: '선택한 흐름 {{count}}개를 닫으시겠습니까? 닫은 흐름은 "최근에 닫은 탭"에서 복원할 수 있습니다.',
   },
 
   // 창 컨트롤
@@ -1118,6 +1128,7 @@ export default {
     exportShareHint: '{{projectName}} 의 「{{tabName}}」 설정 공유해요~',
     exportShareFooter:
       '👆 이 메시지를 복사해서 {{projectName}} 에서 새 탭을 만들고 「설정 가져오기」를 누르면 바로 사용할 수 있어요',
+    fromPreset: '내장 프리셋에서 만들기',
   },
 
   // 컨트롤러
@@ -1206,6 +1217,8 @@ export default {
     version: '버전',
     needConnection: '먼저 기기를 연결하세요',
     needResource: '먼저 리소스를 로드하세요',
+    downloadFullPackage: '전체 패키지 다운로드',
+    initSucceeded: '프레임워크를 불러왔습니다',
   },
 
   // 로그
@@ -1521,6 +1534,7 @@ export default {
   welcome: {
     dismiss: '확인했습니다',
     viewAgain: '환영 메시지 보기',
+    fromSettingsHint: '설정 · 정보의 "환영 메시지 보기"에서',
   },
 
   // 신규 사용자 가이드
@@ -1547,6 +1561,10 @@ export default {
     gotIt: '알겠습니다',
     skip: '안내 건너뛰기',
     skipDev: '건너뛰기 (DEV)',
+    sidebarTitle: '흐름 진입점',
+    sidebarMessage: '왼쪽 사이드바 상단은 "흐름" 메인 작업 공간이며, 아래 그룹에는 계획, 도감, 커뮤니티 허브, 상주 지원, 통계 등의 독립 페이지가 모여 있습니다.',
+    startTitle: '작업 실행 시작',
+    startMessage: '작업과 예약 정책을 설정한 뒤 오른쪽 위의 "작업 시작"을 클릭하면 대기열 순서대로 자동 실행됩니다. 실행 중에는 하단 로그 서랍이 자동으로 열립니다.',
   },
 
   // 인스턴스
@@ -1821,6 +1839,8 @@ export default {
     runSingleTask: '이 작업만 실행',
     runOnceTask: '1회 실행',
     clearRunOnceTask: '1회 실행 취소',
+    renameInstance: '이름 변경',
+    duplicateInstance: '흐름 복제',
   },
 
   // 버전 경고
@@ -2781,6 +2801,8 @@ export default {
     unselectAll: '전체 선택 해제',
     selectAllCategory: '분류 전체 선택',
     categoryCompleted: '이 분류의 레시피를 모두 해금했습니다!',
+    customSlotTitle: '슬롯 재료 선택 (비용과 가성비 실시간 계산)',
+    resetDishCustom: '기본값으로 복원',
   },
   redesign: {
     nav: {
@@ -2799,6 +2821,9 @@ export default {
       collapseSidebar: '사이드바 접기',
       newInstance: '새 흐름',
       running: '실행 중',
+      blankInstance: '빈 흐름 새로 만들기',
+      sidebarLabel: '탐색',
+      openMenu: '탐색 메뉴 열기',
     },
     status: {
       dailyReset: '06:00 일일 초기화까지 {{time}}',

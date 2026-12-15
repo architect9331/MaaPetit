@@ -138,7 +138,7 @@ export function CookingHandbookDetail({
           <div className="rounded-[8px] border border-border bg-bg-canvas p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-text-secondary">
-                {t('cookingWorkbench.customSlotTitle', '槽位选材（实时计算成本与性价比）')}
+                {t('cookingWorkbench.customSlotTitle')}
               </span>
               {hasCustomSlots && onResetSlots && (
                 <button
@@ -147,7 +147,7 @@ export function CookingHandbookDetail({
                   className="inline-flex items-center gap-1 text-xs text-accent hover:underline"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  {t('cookingWorkbench.resetDishCustom', '恢复默认')}
+                  {t('cookingWorkbench.resetDishCustom')}
                 </button>
               )}
             </div>

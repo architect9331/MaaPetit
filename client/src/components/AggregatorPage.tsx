@@ -326,7 +326,7 @@ export default function AggregatorPage() {
         {isMobile ? (
           <>
             <button className="mp-icon-btn" disabled={activePanel !== 'channel' || feed.loading || cooldown > 0 || feed.resetPending} onClick={() => void feed.load(true)} title={cooldown ? `${cooldown}s` : t('aggregator.refresh')} aria-label={t('aggregator.refresh')}><RefreshCw className={`w-3.5 h-3.5 ${feed.loading ? 'animate-spin' : ''}`} /></button>
-            <button className="mp-icon-btn" onClick={() => setMobileMoreOpen(true)} title={t('common.more', '更多')} aria-label={t('common.more', '更多')}><MoreHorizontal className="w-4 h-4" /></button>
+            <button className="mp-icon-btn" onClick={() => setMobileMoreOpen(true)} title={t('common.more')} aria-label={t('common.more')}><MoreHorizontal className="w-4 h-4" /></button>
             <button className="mp-btn mp-btn-sm mp-btn-primary aggregator-primary !px-2.5" onClick={() => setOverlay({ type: 'publish' })}><Plus className="w-3.5 h-3.5" /><span>{t('aggregator.publish')}</span></button>
           </>
         ) : (

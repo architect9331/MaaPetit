@@ -620,6 +620,8 @@ export default {
     copySuffix: '（コピー）',
     desktopOnly: 'デスクトップ版のみ',
     reset: 'リセット',
+    more: 'その他',
+    retry: '再試行',
   },
 
   // タイトルバー
@@ -636,6 +638,14 @@ export default {
     closeTabConfirmMessage: '「{{name}}」を閉じてもよろしいですか？',
     closeMultiTabConfirmTitle: '設定を複数閉じる',
     closeMultiTabConfirmMessage: '{{count}} 個の設定を閉じてもよろしいですか？',
+  },
+
+  // フローを閉じる確認
+  confirm: {
+    closeFlowTitle: 'フローを閉じる',
+    closeFlowMessage: '「{{name}}」を閉じてもよろしいですか？閉じたフローは「最近閉じたタブ」から復元できます。',
+    closeFlowsTitle: '複数のフローを閉じる',
+    closeFlowsMessage: '選択した {{count}} 個のフローを閉じてもよろしいですか？閉じたフローは「最近閉じたタブ」から復元できます。',
   },
 
   // ウィンドウコントロール
@@ -1120,6 +1130,7 @@ export default {
     exportShareHint: '{{projectName}} の「{{tabName}}」設定をシェアするよ～',
     exportShareFooter:
       '👆 このメッセージをコピーして、{{projectName}} で新しいタブを開き「設定をインポート」を押すだけでOK',
+    fromPreset: '内蔵プリセットから作成',
   },
 
   // コントローラー
@@ -1211,6 +1222,8 @@ export default {
     version: 'バージョン',
     needConnection: '先にデバイスを接続してください',
     needResource: '先にリソースを読み込んでください',
+    downloadFullPackage: 'フルパッケージをダウンロード',
+    initSucceeded: 'フレームワークを読み込みました',
   },
 
   // ログ
@@ -1528,6 +1541,7 @@ export default {
   welcome: {
     dismiss: '了解しました',
     viewAgain: 'ウェルカムメッセージを表示',
+    fromSettingsHint: '設定 ·「このアプリについて」の「ウェルカムメッセージを表示」から',
   },
 
   // 新規ユーザーガイド
@@ -1555,6 +1569,10 @@ export default {
     gotIt: '了解しました',
     skip: 'ガイドをスキップ',
     skipDev: 'スキップ (DEV)',
+    sidebarTitle: 'フローの入り口',
+    sidebarMessage: '左サイドバーの上部が「フロー」のメインワークスペースで、その下のグループに計画・図鑑・コミュニティハブ・常駐アシスト・統計などの独立ページがまとまっています。',
+    startTitle: 'タスクの実行開始',
+    startMessage: 'タスクとスケジュールを設定したら、右上の「実行開始」をクリックするとキューの順に自動実行されます。実行中は下部のログドロワーが自動的に開きます。',
   },
 
   // インスタンス
@@ -1831,6 +1849,8 @@ export default {
     runSingleTask: 'このタスクのみ実行',
     runOnceTask: '単発実行',
     clearRunOnceTask: '単発実行を解除',
+    renameInstance: '名前を変更',
+    duplicateInstance: 'フローを複製',
   },
 
   // バージョン警告
@@ -2793,6 +2813,8 @@ export default {
     unselectAll: 'すべて解除',
     selectAllCategory: 'このカテゴリを全選択',
     categoryCompleted: 'このカテゴリのレシピはすべて解放済みです！',
+    customSlotTitle: 'スロット選択（コストとコスパをリアルタイム計算）',
+    resetDishCustom: '既定に戻す',
   },
   redesign: {
     nav: {
@@ -2811,6 +2833,9 @@ export default {
       collapseSidebar: 'サイドバーを折りたたむ',
       newInstance: '新規フロー',
       running: '実行中',
+      blankInstance: '空のフローを新規作成',
+      sidebarLabel: 'ナビゲーション',
+      openMenu: 'ナビゲーションメニューを開く',
     },
     status: {
       dailyReset: '06:00 リセットまで {{time}}',

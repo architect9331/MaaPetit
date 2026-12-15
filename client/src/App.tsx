@@ -872,7 +872,7 @@ function App() {
                 duration: Infinity,
                 action: failure.recovery === 'download_full_package'
                   ? {
-                    label: t('framework.downloadFullPackage', '下载完整包'),
+                    label: t('maa.downloadFullPackage'),
                     onClick: () => {
                       void import('@tauri-apps/plugin-opener')
                         .then(({ openUrl }) => openUrl('https://github.com/architect9331/MaaPetit/releases'))
@@ -880,10 +880,10 @@ function App() {
                     },
                   }
                   : {
-                    label: t('common.retry', '重试'),
+                    label: t('common.retry'),
                     onClick: () => {
                       void maaService.init()
-                        .then(() => toast.success(t('framework.loaded', '框架加载成功')))
+                        .then(() => toast.success(t('maa.initSucceeded')))
                         .catch((error) => toast.error(String(error)));
                     },
                   },

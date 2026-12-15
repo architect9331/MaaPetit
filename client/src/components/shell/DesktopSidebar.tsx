@@ -267,7 +267,7 @@ export function DesktopSidebar() {
           ref={drawerRef}
           role="dialog"
           aria-modal="true"
-          aria-label={t('redesign.nav.sidebarLabel', 'Navigation')}
+          aria-label={t('redesign.nav.sidebarLabel')}
           className="relative z-10 w-[min(212px,70vw)] max-w-[100vw] h-full bg-bg-chrome border-r border-border-chrome shadow-[var(--mp-shadow-dialog)] flex flex-col min-h-0"
         >
           {/* Drawer header */}
@@ -330,7 +330,7 @@ export function DesktopSidebar() {
     <aside
       id="desktop-sidebar"
       data-collapsed={sidebarCollapsed ? 'true' : 'false'}
-      aria-label={t('redesign.nav.sidebarLabel', 'Navigation')}
+      aria-label={t('redesign.nav.sidebarLabel')}
       className={clsx(
         'relative shrink-0 bg-bg-chrome border-r border-border-chrome flex flex-col min-h-0 select-none',
         sidebarCollapsed

@@ -620,6 +620,8 @@ export default {
     resizeOrCollapse: '拖动调整宽度，向右拖动到底可折叠',
     copySuffix: '（副本）',
     desktopOnly: '仅桌面端可用',
+    more: '更多',
+    retry: '重试',
   },
 
   // 标题栏
@@ -636,6 +638,14 @@ export default {
     closeTabConfirmMessage: '确定要关闭「{{name}}」吗？',
     closeMultiTabConfirmTitle: '关闭多个配置',
     closeMultiTabConfirmMessage: '确定要关闭 {{count}} 个配置吗？',
+  },
+
+  // 关闭自动流确认
+  confirm: {
+    closeFlowTitle: '关闭自动流',
+    closeFlowMessage: '确定要关闭「{{name}}」吗？关闭后可在「最近关闭」中恢复。',
+    closeFlowsTitle: '关闭多个自动流',
+    closeFlowsMessage: '确定要关闭选中的 {{count}} 个自动流吗？关闭后可在「最近关闭」中恢复。',
   },
 
   // 窗口控制按钮
@@ -1111,6 +1121,7 @@ export default {
     exportFileFailed: '导出失败：无法写入文件',
     exportShareHint: '「{{tabName}}」的 {{projectName}} 配置，发给你啦~',
     exportShareFooter: '👆 复制这段文字，在 {{projectName}} 里新建标签页，点「导入配置」就能直接用',
+    fromPreset: '从内置预设新建',
   },
 
   // 控制器
@@ -1193,6 +1204,8 @@ export default {
     version: '版本',
     needConnection: '请先连接设备',
     needResource: '请先加载资源',
+    downloadFullPackage: '下载完整包',
+    initSucceeded: '框架加载成功',
   },
 
   // 日志/信息流
@@ -1501,6 +1514,7 @@ export default {
   welcome: {
     dismiss: '我知道了',
     viewAgain: '查看欢迎信息',
+    fromSettingsHint: '来自设置 · 关于「查看欢迎信息」',
   },
 
   // 新用户引导
@@ -1524,6 +1538,10 @@ export default {
     gotIt: '知道了',
     skip: '跳过引导',
     skipDev: '跳过（DEV）',
+    sidebarTitle: '自动流入口',
+    sidebarMessage: '左侧边栏顶部为「自动流」主工作台，下方分组收纳规划、图鉴、聚合站、常驻辅助与统计等独立页面。',
+    startTitle: '开始运行任务',
+    startMessage: '配置好任务与定时策略后，点击右上角「开始任务」即可按队列顺序自动执行；运行期间底部日志抽屉会自动展开。',
   },
 
   // 实例
@@ -1804,6 +1822,8 @@ export default {
     runSingleTask: '单独运行',
     runOnceTask: '单次运行',
     clearRunOnceTask: '取消单次运行',
+    renameInstance: '重命名',
+    duplicateInstance: '复制自动流',
   },
 
   // 版本警告
@@ -2766,6 +2786,8 @@ export default {
     unselectAll: '取消全选',
     selectAllCategory: '全选本分类',
     categoryCompleted: '本分类已全部解锁完成！',
+    customSlotTitle: '槽位选材（实时计算成本与性价比）',
+    resetDishCustom: '恢复默认',
   },
   redesign: {
     nav: {
@@ -2784,6 +2806,9 @@ export default {
       collapseSidebar: '收起侧边栏',
       newInstance: '新建自动流',
       running: '运行中',
+      blankInstance: '新建空白自动流',
+      sidebarLabel: '导航',
+      openMenu: '打开导航菜单',
     },
     status: {
       dailyReset: '距 06:00 日切 {{time}}',

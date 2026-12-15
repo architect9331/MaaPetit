@@ -139,11 +139,8 @@ export function OnboardingOverlay() {
                 {
                   element: '#sidebar-autoflow-entry',
                   popover: {
-                    title: t('onboarding.sidebarTitle', '自动流入口'),
-                    description: t(
-                      'onboarding.sidebarMessage',
-                      '左侧边栏顶部为「自动流」主工作台，下方分组收纳规划、图鉴、聚合站、常驻辅助与统计等独立页面。',
-                    ),
+                    title: t('onboarding.sidebarTitle'),
+                    description: t('onboarding.sidebarMessage'),
                     side: 'right' as const,
                     align: 'start' as const,
                     showButtons: ['previous', 'next'] as ('previous' | 'next')[],
@@ -212,11 +209,8 @@ export function OnboardingOverlay() {
                 {
                   element: '[data-role="start-stop-button"]',
                   popover: {
-                    title: t('onboarding.startTitle', '开始运行任务'),
-                    description: t(
-                      'onboarding.startMessage',
-                      '配置好任务与定时策略后，点击右上角「开始任务」即可按队列顺序自动执行；运行期间底部日志抽屉会自动展开。',
-                    ),
+                    title: t('onboarding.startTitle'),
+                    description: t('onboarding.startMessage'),
                     side: 'bottom' as const,
                     align: 'end' as const,
                     showButtons: ['previous', 'next'] as ('previous' | 'next')[],

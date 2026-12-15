@@ -911,7 +911,7 @@ export function DesktopMainWorkspace() {
     const items: MenuItem[] = [
       {
         id: 'rename',
-        label: t('contextMenu.renameInstance', '重命名'),
+        label: t('contextMenu.renameInstance'),
         shortcut: '双击',
         onClick: () => {
           setEditingId(inst.id);
@@ -920,7 +920,7 @@ export function DesktopMainWorkspace() {
       },
       {
         id: 'duplicate',
-        label: t('contextMenu.duplicateInstance', '复制自动流'),
+        label: t('contextMenu.duplicateInstance'),
         onClick: () => duplicateInstance(inst.id),
       },
       { id: 'div-move', label: '', divider: true },
@@ -1469,7 +1469,7 @@ export function DesktopMainWorkspace() {
             <div className="pt-1">
               <button type="button" onClick={handleCreateBlankFlow} className="mp-btn mp-btn-sm mp-btn-primary">
                 <Plus className="w-4 h-4" />
-                <span>{t('redesign.nav.blankInstance', '新建空白自动流')}</span>
+                <span>{t('redesign.nav.blankInstance')}</span>
               </button>
             </div>
           </div>
@@ -1477,7 +1477,7 @@ export function DesktopMainWorkspace() {
           {presets.length > 0 && (
             <div className="w-full max-w-[640px] flex flex-col gap-3">
               <div className="flex items-center justify-between px-1 text-xs font-semibold text-text-muted">
-                <span>{t('preset.fromPreset', '从内置预设新建')}</span>
+                <span>{t('preset.fromPreset')}</span>
                 <span className="font-normal">新建后可随时增删任务与修改参数</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1690,13 +1690,13 @@ export function DesktopMainWorkspace() {
               className="w-full h-9 px-2 rounded-[4px] text-left text-[13px] font-semibold text-text-primary hover:bg-bg-hover transition-colors flex items-center gap-2"
             >
               <Plus className="w-4 h-4 text-text-secondary shrink-0" />
-              <span>{t('redesign.nav.blankInstance', '新建空白自动流')}</span>
+              <span>{t('redesign.nav.blankInstance')}</span>
             </button>
             {presets.length > 0 && (
               <>
                 <div className="my-1 h-px bg-border" />
                 <div className="px-2 py-1 text-[12px] font-semibold text-text-muted">
-                  {t('preset.fromPreset', '从内置预设新建')}
+                  {t('preset.fromPreset')}
                 </div>
                 {presets.map((preset) => {
                   const label = resolveI18nText(preset.label, translations) || preset.name;
@@ -1870,7 +1870,7 @@ export function DesktopMainWorkspace() {
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
-                              aria-label={t('contextMenu.rename', '重命名')}
+                              aria-label={t('contextMenu.renameInstance')}
                               onClick={() => {
                                 setEditingId(inst.id);
                                 setEditName(inst.name);
@@ -1925,7 +1925,7 @@ export function DesktopMainWorkspace() {
                         className="w-full h-10 px-2.5 rounded-[8px] flex items-center gap-2.5 text-[13px] font-medium text-text-primary hover:bg-bg-hover text-left"
                       >
                         <Copy className="w-4 h-4 text-text-secondary shrink-0" />
-                        <span>{t('contextMenu.duplicateInstance', '复制自动流')}</span>
+                        <span>{t('contextMenu.duplicateInstance')}</span>
                       </button>
                       {instances.length > 1 && (
                         <div className="grid grid-cols-2 gap-1.5 pt-0.5 pb-1">
@@ -1993,7 +1993,7 @@ export function DesktopMainWorkspace() {
                 className="w-full h-10 px-2.5 rounded-[8px] flex items-center gap-2.5 text-[13px] font-semibold text-accent hover:bg-bg-hover text-left"
               >
                 <Plus className="w-4 h-4 shrink-0" />
-                <span>{t('redesign.nav.blankInstance', '新建空白自动流')}</span>
+                <span>{t('redesign.nav.blankInstance')}</span>
               </button>
               {presets.map((preset) => {
                 const label = resolveI18nText(preset.label, translations) || preset.name;
@@ -2068,14 +2068,15 @@ export function DesktopMainWorkspace() {
       {closeConfirm && (
         <ConfirmDialog
           open
-          title={t('confirm.closeTabTitle', '关闭自动流')}
+          title={
+            closeConfirm.name
+              ? t('confirm.closeFlowTitle')
+              : t('confirm.closeFlowsTitle')
+          }
           message={
             closeConfirm.name
-              ? t('confirm.closeTabMessage', {
-                  name: closeConfirm.name,
-                  defaultValue: `确定要关闭「${closeConfirm.name}」吗？关闭后可在「最近关闭」中恢复。`,
-                })
-              : `确定要关闭选中的 ${closeConfirm.ids.length} 个自动流吗？关闭后可在「最近关闭」中恢复。`
+              ? t('confirm.closeFlowMessage', { name: closeConfirm.name })
+              : t('confirm.closeFlowsMessage', { count: closeConfirm.ids.length })
           }
           confirmText={t('common.confirm')}
           cancelText={t('common.cancel')}

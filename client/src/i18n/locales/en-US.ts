@@ -620,6 +620,8 @@ export default {
     resizeOrCollapse: 'Drag to resize, drag to the right edge to collapse',
     copySuffix: ' (Copy)',
     desktopOnly: 'Desktop only',
+    more: 'More',
+    retry: 'Retry',
   },
 
   // Title bar
@@ -636,6 +638,14 @@ export default {
     closeTabConfirmMessage: 'Are you sure you want to close "{{name}}"?',
     closeMultiTabConfirmTitle: 'Close Tabs',
     closeMultiTabConfirmMessage: 'Are you sure you want to close {{count}} tabs?',
+  },
+
+  // Close flow confirmation
+  confirm: {
+    closeFlowTitle: 'Close Flow',
+    closeFlowMessage: 'Close "{{name}}"? You can restore it from Recently Closed.',
+    closeFlowsTitle: 'Close Flows',
+    closeFlowsMessage: 'Close the {{count}} selected flows? You can restore them from Recently Closed.',
   },
 
   // Window controls
@@ -1124,6 +1134,7 @@ export default {
     exportShareHint: 'Sharing my {{projectName}} config "{{tabName}}" with you~',
     exportShareFooter:
       '👆 Copy this message, open {{projectName}}, create a new tab, and tap "Import Config" to use it instantly',
+    fromPreset: 'Start from a built-in preset',
   },
 
   // Controller
@@ -1211,6 +1222,8 @@ export default {
     version: 'Version',
     needConnection: 'Please connect a device first',
     needResource: 'Please load resources first',
+    downloadFullPackage: 'Download Full Package',
+    initSucceeded: 'Framework loaded',
   },
 
   // Logs
@@ -1531,6 +1544,7 @@ export default {
   welcome: {
     dismiss: 'Got it',
     viewAgain: 'View welcome message',
+    fromSettingsHint: 'From Settings · About "View welcome message"',
   },
 
   // Onboarding
@@ -1557,6 +1571,10 @@ export default {
     gotIt: 'Got it',
     skip: 'Skip tour',
     skipDev: 'Skip (DEV)',
+    sidebarTitle: 'Flow workspace',
+    sidebarMessage: 'The top of the left sidebar is the Flows workspace; the groups below hold standalone pages such as Planning, Handbook, Community Hub, Resident Assist and Statistics.',
+    startTitle: 'Start running tasks',
+    startMessage: 'Once tasks and the schedule are set, click "Start Tasks" at the top right to run them in queue order. The log drawer at the bottom opens automatically while running.',
   },
 
   // Instance
@@ -1831,6 +1849,8 @@ export default {
     runSingleTask: 'Run This Task Only',
     runOnceTask: 'Run Once',
     clearRunOnceTask: 'Clear Run Once',
+    renameInstance: 'Rename',
+    duplicateInstance: 'Duplicate Flow',
   },
 
   // Version warning
@@ -2833,6 +2853,8 @@ export default {
     unselectAll: 'Unselect All',
     selectAllCategory: 'Select All',
     categoryCompleted: 'All recipes in this category unlocked!',
+    customSlotTitle: 'Slot picker (live cost and value)',
+    resetDishCustom: 'Reset to default',
   },
   redesign: {
     nav: {
@@ -2851,6 +2873,9 @@ export default {
       collapseSidebar: 'Collapse sidebar',
       newInstance: 'New Flow',
       running: 'Running',
+      blankInstance: 'New blank flow',
+      sidebarLabel: 'Navigation',
+      openMenu: 'Open navigation menu',
     },
     status: {
       dailyReset: 'Daily reset in {{time}}',
