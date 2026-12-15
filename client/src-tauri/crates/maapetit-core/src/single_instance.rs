@@ -791,7 +791,12 @@ mod platform {
                 ptr::null_mut(),
             )
         };
-        if write_ok == 0 || written != 1 {
+        if write_ok != 0 && written != 1 {
+            // 同步句柄上写 1 字节不可能短写；真出现说明连接状态异常，交给上层重试。
+            return NotifyAttempt::Busy;
+        }
+        if write_ok == 0 {
+            // GetLastError 必须早于 CloseHandle：关句柄会覆盖线程的 last-error。
             let err = unsafe { GetLastError() };
             drop(handle);
             return match err {
@@ -1340,6 +1345,9 @@ mod platform {
                 }
             }
             Err(ErrorKind::NotFound | ErrorKind::ConnectionRefused) => NotifyOutcome::NotRunning,
+            Err(
+                ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted,
+            ) => NotifyOutcome::NotRunning,
             Err(kind) => NotifyOutcome::Failed(format!(
                 "Single instance unix notify failed: {:?}",
                 kind
@@ -1469,13 +1477,14 @@ mod platform {
 
             // 另一进程刚持锁可能尚未完成 bind，或恰在此刻退出释放锁。
             let mut saw_missing_sock = false;
+            let mut woke_but_gone = false;
             let mut last_err: Option<ErrorKind> = None;
             for attempt in 0..5 {
                 match send_wake_to_socket(&sock_path, action) {
                     Ok(()) => {
                         if sock_target_gone(&sock_path) {
-                            // 唤醒已送达但目标随后消失（正在退出）：记录原因并退到外层重抢锁。
-                            last_err = Some(ErrorKind::ConnectionAborted);
+                            // 唤醒已送达但目标随后消失（正在退出）：退到外层重抢锁。
+                            woke_but_gone = true;
                             saw_missing_sock = true;
                             break;
                         }
@@ -1489,6 +1498,16 @@ mod platform {
                             saw_missing_sock = true;
                         }
                     }
+                    Err(
+                        kind @ (ErrorKind::BrokenPipe
+                        | ErrorKind::ConnectionReset
+                        | ErrorKind::ConnectionAborted),
+                    ) => {
+                        // 连接建好了却写不进去：对端在握手途中退出，与 Windows 的断管等价。
+                        last_err = Some(kind);
+                        saw_missing_sock = true;
+                        break;
+                    }
                     Err(kind) => {
                         last_err = Some(kind);
                         break;
@@ -1501,10 +1520,15 @@ mod platform {
                 std::thread::sleep(Duration::from_millis(20 * (round as u64 + 1)));
                 continue;
             }
-            return PlatformAcquire::HandedOff(Some(format!(
-                "Single instance: lock is held but the existing instance could not be woken ({:?}); exiting to avoid a second instance",
-                last_err
-            )));
+            return PlatformAcquire::HandedOff(Some(if woke_but_gone {
+                "Single instance: the running instance was woken but exited before the handoff completed"
+                    .to_string()
+            } else {
+                format!(
+                    "Single instance: lock is held but the existing instance could not be woken ({:?}); exiting to avoid a second instance",
+                    last_err
+                )
+            }));
         }
         if !locked {
             return PlatformAcquire::Degraded("flock exhausted retry rounds".to_string());
