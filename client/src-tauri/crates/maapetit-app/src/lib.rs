@@ -244,5 +244,7 @@ mod options;
 pub mod preflight;
 pub mod prepare;
 mod runner;
+pub mod qq_commands;
+pub use runner::start_now;
 pub mod schedule;
 pub use runner::{begin_manual, begin_manual_until, shutdown, start_interactive, unattended};

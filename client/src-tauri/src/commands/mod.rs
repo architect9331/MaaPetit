@@ -44,6 +44,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::save_user_route,
         core_bridge::delete_user_route,
         // Maa 核心命令
+        core_bridge::qq_stats_reply,
         core_bridge::maa_init,
         core_bridge::maa_set_resource_dir,
         core_bridge::maa_get_version,

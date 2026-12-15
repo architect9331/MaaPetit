@@ -347,6 +347,28 @@ pub fn run() {
                 },
             ));
             app.manage(std::sync::OnceLock::from(clock));
+            // QQ 指令网关：有已配置的 QQ 机器人渠道时自动连 QQ 网关收私聊指令
+            let qq_handle = app.handle().clone();
+            let qq_start: maapetit_app::qq_commands::StartNotifier = Arc::new(move |instance_id| {
+                let _ = qq_handle.emit(
+                    "qq-command-start",
+                    serde_json::json!({ "instanceId": instance_id }),
+                );
+            });
+            let qq_stats_handle = app.handle().clone();
+            let qq_stats: maapetit_app::qq_commands::StatNotifier = Arc::new(move |kind| {
+                let _ = qq_stats_handle.emit(
+                    "qq-stats-request",
+                    serde_json::json!({ "kind": kind }),
+                );
+            });
+            tauri::async_runtime::spawn(maapetit_app::qq_commands::run(
+                app_config.clone(),
+                maa_state.clone(),
+                events.clone(),
+                qq_start,
+                qq_stats,
+            ));
             app.manage(maa_state);
 
             // 创建主窗口前清理可重建的 WebView2 磁盘缓存（此时 WebView2 尚未锁定文件）

@@ -1284,3 +1284,13 @@ pub fn reset_locked_config_secrets(
     maapetit_maa::emit_config_changed(&events, next, Some(change));
     Ok(next)
 }
+
+/// 前端按内置格式生成钓鱼统计小结后，由 QQ 指令网关主动发回私聊。
+#[tauri::command]
+pub async fn qq_stats_reply(
+    project: State<'_, Arc<AppConfigState>>,
+    plain: String,
+    markdown: Option<String>,
+) -> Result<(), String> {
+    maapetit_app::qq_commands::send_active_message(&project, &plain, markdown.as_deref()).await
+}
