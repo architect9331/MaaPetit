@@ -62,7 +62,7 @@ export function ScheduleButton({
                     '!border-accent !bg-[var(--mp-accent-soft)] !text-accent',
                 )
               : clsx(
-                  'mp-btn mp-btn-sm relative',
+                  'mp-btn mp-btn-sm mp-header-action relative',
                   scheduleExecution && '!bg-success !text-white !border-transparent',
                   !scheduleExecution &&
                     showPanel &&

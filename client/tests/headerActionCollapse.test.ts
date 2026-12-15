@@ -45,4 +45,26 @@ describe('narrow desktop header action collapse', () => {
     expect(schedule).toContain('title={titleText}');
     expect(toolbar).toContain('title={getButtonTitle() ?? startStopLabel}');
   });
+
+  it('defines a 32px square rule for collapsed header actions and icon-only actions', () => {
+    expect(css).toMatch(
+      /@media\s*\(max-width:\s*1023px\)\s*\{\s*\.mp-header-action\s*\{[^}]*width:\s*2rem;[^}]*min-width:\s*2rem;[^}]*padding-inline:\s*0;[^}]*justify-content:\s*center;/s,
+    );
+    expect(css).toMatch(
+      /\.mp-header-icon-action\s*\{[^}]*width:\s*2rem;[^}]*min-width:\s*2rem;[^}]*padding-inline:\s*0;/s,
+    );
+  });
+
+  it('applies the square rule so every collapsed header action shares one width', () => {
+    expect(workspace.match(/mp-header-action h-8 px-2 rounded-\[8px\]/g)).toHaveLength(2);
+    expect(minimap).toContain("'mp-btn mp-btn-sm mp-header-action relative whitespace-nowrap'");
+    expect(minimap.match(/'mp-btn mp-btn-sm mp-header-icon-action'/g)).toHaveLength(2);
+    expect(schedule).toContain("'mp-btn mp-btn-sm mp-header-action relative'");
+    expect(toolbar).toContain("!isMobile && 'mp-header-action'");
+  });
+
+  it('keeps the mobile start/stop button out of the square rule', () => {
+    expect(toolbar).not.toContain("'mp-btn mp-btn-sm mp-header-action relative whitespace-nowrap shrink-0'");
+    expect(toolbar).toContain("desktopHeaderMode && isMobile && 'truncate min-w-0'");
+  });
 });

@@ -249,6 +249,25 @@ html.dark .mp-icon-btn:hover:not(:disabled) {
   }
 }
 
+/* 顶部操作按钮在窄窗收起文字后统一为 32px 圆角方形，避免同一行出现
+   mp-btn-sm / !px-2 / h-8 px-2 三种不同宽度（图标按钮对齐同一网格）。
+   放在 @layer 之外，靠优先级压过 Tailwind 的 px-* / w-* 工具类。 */
+@media (max-width: 1023px) {
+  .mp-header-action {
+    width: 2rem;
+    min-width: 2rem;
+    padding-inline: 0;
+    justify-content: center;
+  }
+}
+
+/* 始终只有图标的顶部按钮（小地图编辑/窗口模式），任何宽度下都是 32px 方形。 */
+.mp-header-icon-action {
+  width: 2rem;
+  min-width: 2rem;
+  padding-inline: 0;
+}
+
 /* Artideck 64px unified page header & flush underline tabs */
 .mp-page-header {
   height: 56px;

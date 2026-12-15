@@ -1888,6 +1888,7 @@ export function Toolbar({
         desktopHeaderMode
           ? clsx(
               'mp-btn mp-btn-sm relative whitespace-nowrap shrink-0',
+              !isMobile && 'mp-header-action',
               isMobile && 'max-w-[116px] overflow-hidden',
             )
           : 'flex items-center gap-1.5 px-3.5 h-9 rounded-[8px] text-sm font-semibold whitespace-nowrap shrink-0 transition-all',
