@@ -9,6 +9,10 @@ from .runtime import FULL_ROI, OCRHit, Runtime
 
 EXIT_DIALOG_KEYWORDS = ("退出游戏", "返回登录", "确定退出", "离开游戏")
 CANCEL_KEYWORDS = ("取消", "继续游戏", "返回")
+# The Android overworld HUD also shows many of the same words as phone apps
+# (活动中心 / 星湾 / 络米足迹 …).  Count phone apps only inside the actual
+# phone-overlay region, as the claim helpers already do on Windows.
+PHONE_APPS_ROI = (90, 140, 410, 440)
 POPUP_DISMISS_KEYWORDS = (
     "点击任意处领取奖励",
     "点击任意位置领取奖励",
@@ -55,7 +59,7 @@ class GameUI:
         return bool(detail and detail.hit)
 
     def is_phone_open(self, frame: Frame | None = None) -> bool:
-        hits = self.runtime.ocr(frame=frame)
+        hits = self.runtime.ocr(frame=frame, roi=PHONE_APPS_ROI)
         matched_apps = set()
         for app_id, labels in PHONE_APPS.items():
             for hit in hits:

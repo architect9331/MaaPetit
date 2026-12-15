@@ -1262,6 +1262,107 @@
         }
       }
     },
+    "InlandLakeFishing_PathTile": {
+      "type": "select",
+      "label": "$option.InlandLakeFishing_PathTile.label",
+      "description": "$option.InlandLakeFishing_PathTile.description",
+      "default_case": "urban_asphalt",
+      "cases": [
+        {
+          "name": "urban_asphalt",
+          "label": "$option.InlandLakeFishing_PathTile.case.urban_asphalt",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "path_tile": "urban_asphalt"
+              }
+            }
+          }
+        },
+        {
+          "name": "retro_street",
+          "label": "$option.InlandLakeFishing_PathTile.case.retro_street",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "path_tile": "retro_street"
+              }
+            }
+          }
+        },
+        {
+          "name": "multi_road",
+          "label": "$option.InlandLakeFishing_PathTile.case.multi_road",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "path_tile": "multi_road"
+              }
+            }
+          }
+        },
+        {
+          "name": "square_stone",
+          "label": "$option.InlandLakeFishing_PathTile.case.square_stone",
+          "icon": "resource/icons/tree_chopping/square_stone.png",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "path_tile": "square_stone"
+              }
+            }
+          }
+        },
+        {
+          "name": "fan_stone",
+          "label": "$option.InlandLakeFishing_PathTile.case.fan_stone",
+          "icon": "resource/icons/tree_chopping/fan_stone.png",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "path_tile": "fan_stone"
+              }
+            }
+          }
+        },
+        {
+          "name": "custom",
+          "label": "$option.InlandLakeFishing_PathTile.case.custom",
+          "option": [
+            "InlandLakeFishing_PathTileCustomHsv"
+          ],
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "path_tile": "custom"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "InlandLakeFishing_PathTileCustomHsv": {
+      "type": "input",
+      "label": "$option.InlandLakeFishing_PathTileCustomHsv.label",
+      "description": "$option.InlandLakeFishing_PathTileCustomHsv.description",
+      "inputs": [
+        {
+          "name": "hsv",
+          "label": "$option.InlandLakeFishing_PathTileCustomHsv.input.hsv.label",
+          "default": "98-179, 0-120, 22-158",
+          "placeholder": "98-179, 0-120, 22-158",
+          "verify": "^\\s*\\d{1,3}\\s*-\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*-\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*-\\s*\\d{1,3}(\\s*;\\s*\\d{1,3}\\s*-\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*-\\s*\\d{1,3}\\s*,\\s*\\d{1,3}\\s*-\\s*\\d{1,3})*\\s*$",
+          "pattern_msg": "$option.InlandLakeFishing_PathTileCustomHsv.pattern_msg"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_InlandLakeFishing": {
+          "custom_action_param": {
+            "custom_path_hsv": "{hsv}"
+          }
+        }
+      }
+    },
     "CoastalPatrolTest_Profile": {
       "type": "select",
       "label": "$option.CoastalPatrolTest_Profile.label",
@@ -1481,6 +1582,7 @@
       "entry": "MaaPetit_CoastalFishing",
       "controller": [
         "petit_windows",
+        "petit_mumu",
         "petit_linux_gamescope",
         "petit_linux_portal"
       ],
@@ -1505,15 +1607,12 @@
       "label": "$task.fishing_bazaar_bridge.label",
       "description": "$task.fishing_bazaar_bridge.description",
       "group": [
-        "periodic"
+        "developer"
       ],
+      "developer_only": true,
       "default_check": false,
       "entry": "MaaPetit_BazaarBridgeFishing",
-      "controller": [
-        "petit_windows",
-        "petit_linux_gamescope",
-        "petit_linux_portal"
-      ],
+      "controller": [],
       "option": [
         "BazaarFishing_MaxCatches",
         "BazaarFishing_AvoidCompetition",
@@ -1539,6 +1638,45 @@
         "InlandLakeFishing_MaxCatches",
         "InlandLakeFishing_CustomStop",
         "InlandLakeFishing_IntervalNotify",
+        "InlandLakeFishing_NoCatchStop",
+        "InlandLakeFishing_TargetQuality",
+        "InlandLakeFishing_CastStrategy",
+        "InlandLakeFishing_RouteEndMode",
+        "InlandLakeFishing_EnableSprint",
+        "InlandLakeFishing_SunHours",
+        "InlandLakeFishing_AutoEat",
+        "InlandLakeFishing_RecordHarvest",
+        "InlandLakeFishing_AutoRadiantScreenshot",
+        "InlandLakeFishing_AutoClaimFootprints"
+      ]
+    },
+    {
+      "name": "fishing_ring_pond",
+      "label": "$task.fishing_ring_pond.label",
+      "description": "$task.fishing_ring_pond.description",
+      "group": [
+        "periodic"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_InlandLakeFishing",
+      "controller": [
+        "petit_windows",
+        "petit_mumu",
+        "petit_linux_gamescope",
+        "petit_linux_portal"
+      ],
+      "pipeline_override": {
+        "MaaPetit_InlandLakeFishing": {
+          "custom_action_param": {
+            "route_surface": "asphalt",
+            "path_tile": "urban_asphalt"
+          }
+        }
+      },
+      "option": [
+        "InlandLakeFishing_PathTile",
+        "InlandLakeFishing_MaxCatches",
+        "InlandLakeFishing_CustomStop",
         "InlandLakeFishing_NoCatchStop",
         "InlandLakeFishing_TargetQuality",
         "InlandLakeFishing_CastStrategy",
@@ -1602,6 +1740,7 @@
       "entry": "MaaPetit_InspectUI",
       "controller": [
         "petit_windows",
+        "petit_mumu",
         "petit_linux_gamescope",
         "petit_linux_portal"
       ],

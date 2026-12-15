@@ -580,8 +580,11 @@ class Runtime:
     ) -> bool:
         self._foreground_guard()
         use_bg = self._use_background_input()
+        from maapetit.agent.navigation.mumu_android import is_adb_controller
+
+        use_adapter = use_bg or is_adb_controller(self.controller)
         if isinstance(target, int):
-            if use_bg:
+            if use_adapter:
                 adapter = self._foreground_input()
                 succeeded = bool(
                     adapter.pulse_key_brief_focus(target)
@@ -596,8 +599,8 @@ class Runtime:
                 self._foreground_guard(require_foreground=True)
                 succeeded = self._foreground_input().click_mouse(binding.code)
             elif target == "food":
-                succeeded = self._tap_food(binding.code, background=use_bg)
-            elif use_bg:
+                succeeded = self._tap_food(binding.code, background=use_adapter)
+            elif use_adapter:
                 adapter = self._foreground_input()
                 succeeded = bool(
                     adapter.pulse_key_brief_focus(binding.code)

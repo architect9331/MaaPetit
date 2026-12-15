@@ -5,6 +5,16 @@ Patrols automatically along a white-line soil road around home ponds or inland l
 > [!IMPORTANT]
 > Lay a **one-tile-wide, unbroken white-line road** (Tilled Soil Road + "Green Field" print) right against the pond bank. Because the game's terrain (pond) grid and road grid are naturally offset by **0.5 tiles**, paving right next to the bank leaves a **0.5-tile** grass strip (there is no integer 1-tile or 2-tile spacing). Keep **nothing obstructing the track beside the pond**. You can connect the ends into a **closed loop** for endless AFK patrol, or lay an **open shore line** that automatically turns 180° back and forth at each end.
 
+## Ring Pond (Asphalt) Mode
+
+If the ponds are surrounded by a black asphalt ring and there is no Tilled Soil white line, there is no need to repave it: choose the **Ring Pond Auto-Fishing** preset when creating a new tab, or add the **Ring Pond Auto-Fishing** task to a flow. It shares the Pond Auto-Fishing vision stack—local AI pond-water segmentation, fish-shadow detection, bank air-wall approach, closed-loop reticle casting, auto-eat, stop limits, and the "Pond fishing" statistics bucket—and swaps the white-line follower for a paved-ribbon follower.
+
+- **Where it applies**: ring-shaped pond farms with an asphalt road surrounding a central area and water outside the road on all sides (for example, the top-left ring of segmented ponds in the reference blueprint). Keep using **Pond Auto-Fishing** for white-line ponds.
+- **Paving requirements**: keep the ring continuous and closed; one tile wide is enough. Do not leave gaps or T-junction/crossroad forks, and keep tree crowns, buildings, lantern bases, or tall flowers from covering the road. If you laid another paving style, select it under **Ring Path Surface Style** (or use a custom HSV range).
+- **How to start**: stand on any straight stretch of the asphalt ring, turn the camera so the road runs up the screen, equip the fishing rod with food in the quick bar, then start the task. The character lowers the camera to a top-down view and aligns itself automatically.
+- **How it runs**: the task detects the asphalt ribbon under the player and loops around the closed ring, steering smoothly through bends. It scans both sides of the ring for fish shadows; when a castable shadow appears, it stops, steps to the bank air-wall, aims and casts, reels in, then returns to the road and resumes the loop. The default is an endless loop; 90° corners and diagonal/stepped diagonal bends are supported. Pond Auto-Fishing options for fish priority, cast strategy, custom stop conditions, auto-eat, radiant screenshots, and automatic Loomi Footprints claims work the same way.
+- **Surface styles**: **Urban Asphalt (dark)** is the default; Retro Street, Mixed Road, Square Stone, Fan-Patterned Brick, and a custom HSV range are also available. See [Auto-Fishing](fishing.md).
+
 ## Legend
 
 ![Legend: white-line road, pond water, sunken pond, fish shadow, start, dead end, low shrub, and wrong-position marker](../../../images/pond-fishing/legend-en.png)
@@ -143,6 +153,7 @@ The task stops when reaching the target catch count or custom stop limit, when t
 
 | Option | Default | Description |
 | --- | --- | --- |
+| **Ring Path Surface Style** | `Urban Asphalt (dark)` | Ring Pond Auto-Fishing only. Choose Urban Asphalt, Retro Street, Mixed Road, Square Stone, Fan-Patterned Brick, or a custom HSV range. |
 | **Target Catch Count** | `Unlimited patrol (Recommended)` | Patrols continuously until the backpack is full, food runs out, or another stop condition triggers; can also be set to 20, 50, or 100 fish. |
 | **Custom Stop Condition** | `Off` | When enabled, lets you specify a custom target catch count and/or max duration (minutes); whichever is reached first stops cleanly. |
 | **Interval notifications** | `Off` | When enabled, lets you configure an interval (default `30` minutes) to send periodic pond fishing progress updates through your configured external notification channels only while Pond Auto-Fishing is running; stops automatically when the task ends, fails, or is stopped manually. |

@@ -153,6 +153,7 @@ from maapetit.agent.fishing_vision import (
 from maapetit.agent.food_vision import FoodVision, dismiss_overeat_confirm
 from maapetit.agent.game_keys import Binding
 from maapetit.agent.navigation import controller as _nav_ctrl
+from maapetit.agent.navigation.android_control import AndroidControlSession, is_android_adapter
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.navigation.map_return import return_to_coast_via_map
 from maapetit.agent.navigation.smooth_turn import SmoothTurnConfig, SmoothTurnServo
@@ -3104,6 +3105,18 @@ class CoastalFishingAction(CustomAction):
         )
         sampler = CoastalSampleCollector(controller=runtime.controller)
         adapter = runtime._foreground_input()
+        android_mode = is_android_adapter(adapter)
+        if android_mode:
+            # Android HUD assets differ from the Windows tool-tab/rod templates.
+            # Inland fishing already proved this handoff: disable the PC tab
+            # templates and let is_android_idle_hud be the idle predicate, while
+            # the shared cast/reel path uses the Android bite/reel checks.
+            from maapetit.agent.mumu_fishing import is_android_idle_hud
+
+            fishing_vision._tool_tab = None
+            fishing_vision._rod_action_templates = []
+            fishing_vision._android_idle_predicate = is_android_idle_hud
+            runtime.log("MuMu 安卓海岸模式：使用 Android HUD/瞄准/收线链路。", detail=True)
 
         params = parse_custom_param(argv.custom_action_param)
         node_name = argv.node_name or ""
@@ -3121,7 +3134,15 @@ class CoastalFishingAction(CustomAction):
         unified_pier_contour = use_contour_2d and pier_bypass_mode != "3dof"
         legacy_v0117 = patrol_profile == "v0117"
         legacy_steering = patrol_profile in ("v0117", "v0118")
-        enable_sprint = always_sprint or (patrol_profile in ("current", "contour_2d"))
+        # The Windows sprint detector reads a PC HUD icon.  On Android that
+        # icon never becomes "sprinting", so the sync loop kept toggling the
+        # same sprint key every min_interval, repeatedly starting/stopping the
+        # character and triggering false "landmark did not advance" U-turns.
+        # Keep patrol walking-only until an Android sprint indicator/touch
+        # control is calibrated.
+        enable_sprint = (not android_mode) and (
+            always_sprint or (patrol_profile in ("current", "contour_2d"))
+        )
         stop_policy = parse_fishing_stop_policy(params, mode="coastal", patrol_only=patrol_only)
         if stop_policy.is_invalid_custom:
             runtime.log("已启用自定义停止条件，但未设置有效的钓获条数或最长执行时长，海岸巡逻自动钓鱼安全停止。")
@@ -3152,10 +3173,10 @@ class CoastalFishingAction(CustomAction):
         allow_start_map_return = not auto_recover and not legacy_steering and bool(params.get("allow_start_map_return", False))
 
         if not patrol_only:
-            if not fishing_vision.bite_ready:
+            if not android_mode and not fishing_vision.bite_ready:
                 runtime.log("缺少咬钩图标模板 resource/image/fishing/bite_icon.png，无法启动海岸巡逻钓鱼。")
                 return False
-            if not coastal_vision.reticle_ready:
+            if not android_mode and not coastal_vision.reticle_ready:
                 runtime.log("缺少抛竿落点模板 resource/image/fishing/cast_bobber_*.png，无法启动海岸巡逻钓鱼。")
                 return False
 
@@ -4241,25 +4262,49 @@ class CoastalFishingAction(CustomAction):
                                         )
                                         post_catch_wait_count += 1
                                         last_catch_at = None
-                                    if cast_strategy.direct_first_move:
+                                    # Flick calibration learned on the Windows
+                                    # reticle loop is not applied to the Android
+                                    # tower; default center_recheck is unaffected.
+                                    if cast_strategy.direct_first_move and not android_mode:
                                         adaptive_tracker.begin_flick(runtime, "coastal")
                                     with timed("cast"):
-                                        aim_res = aim_and_cast_reticle(
-                                            runtime,
-                                            adapter,
-                                            coastal_vision,
-                                            fishing_vision,
-                                            mode="strict",
-                                            initial_target=best_fish,
-                                            ocean_side=ocean_side,
-                                            target_quality=target_quality,
-                                            tracker=adaptive_tracker,
-                                            abort_check=lambda _frame, _ret: stop_ctrl.timed_stop(),
-                                            verify_fish_before_release=cast_strategy.verify_fish_before_release,
-                                            predictive_lead=cast_strategy.predictive_lead,
-                                            direct_first_move=cast_strategy.direct_first_move,
-                                        )
-                                    if cast_strategy.direct_first_move:
+                                        if android_mode:
+                                            from maapetit.agent.mumu_fishing import aim_and_cast_mumu
+
+                                            def _coast_targets(img: Frame) -> list[FishShadow]:
+                                                return detect_fish_shadows(
+                                                    img,
+                                                    ocean_mask=ocean,
+                                                    max_y=COASTAL_FISH_MAX_Y,
+                                                    tracker=adaptive_tracker,
+                                                    pier_mask=pier_mask,
+                                                )
+
+                                            aim_res = aim_and_cast_mumu(
+                                                runtime,
+                                                adapter,
+                                                best_fish,
+                                                pre_aim_frame,
+                                                abort_check=lambda: stop_ctrl.timed_stop(),
+                                                detect_targets=_coast_targets,
+                                            )
+                                        else:
+                                            aim_res = aim_and_cast_reticle(
+                                                runtime,
+                                                adapter,
+                                                coastal_vision,
+                                                fishing_vision,
+                                                mode="strict",
+                                                initial_target=best_fish,
+                                                ocean_side=ocean_side,
+                                                target_quality=target_quality,
+                                                tracker=adaptive_tracker,
+                                                abort_check=lambda _frame, _ret: stop_ctrl.timed_stop(),
+                                                verify_fish_before_release=cast_strategy.verify_fish_before_release,
+                                                predictive_lead=cast_strategy.predictive_lead,
+                                                direct_first_move=cast_strategy.direct_first_move,
+                                            )
+                                    if cast_strategy.direct_first_move and not android_mode:
                                         adaptive_tracker.finish_flick(runtime, aim_res)
                                     if aim_res.status == "stopped" or runtime.stopped:
                                         return False
@@ -4286,9 +4331,13 @@ class CoastalFishingAction(CustomAction):
                                             drop_xy=aim_res.drop_xy,
                                             tracker=adaptive_tracker,
                                             detect_reticle=(
-                                                (lambda img: detect_runtime_reticle(coastal_vision, runtime, img))
-                                                if coastal_vision.reticle_ready
-                                                else None
+                                                None
+                                                if android_mode
+                                                else (
+                                                    (lambda img: detect_runtime_reticle(coastal_vision, runtime, img))
+                                                    if coastal_vision.reticle_ready
+                                                    else None
+                                                )
                                             ),
                                             duration_expired_fn=_timed_stop_pending,
                                             network_guard=network_guard,

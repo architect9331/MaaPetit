@@ -21,6 +21,7 @@ from maapetit.agent.fishing_vision import (
 )
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation import controller as _nav_ctrl
+from maapetit.agent.navigation.android_control import is_android_adapter
 from maapetit.agent.network_recovery import (
     NetworkFatal,
     NetworkOk,
@@ -148,6 +149,22 @@ def ensure_stamina(
     dialogue_detector: DialogueDetectorProtocol | None = None,
 ) -> EnsureStaminaOutcome:
     """Ensure character is not at 0 hunger, returning a typed stamina outcome."""
+    if is_android_adapter(adapter):
+        # The Android HUD has no PC [Z] keycap.  Route every fishing mode
+        # through the same orange-zero + bowl-tap helper (it also waits for
+        # the idle rod HUD before reporting success).
+        from maapetit.agent.mumu_fishing import ensure_android_stamina
+
+        android_stamina = ensure_android_stamina(
+            runtime, adapter, frame, auto_eat=auto_eat
+        )
+        if android_stamina.state in ("exhausted", "stopped"):
+            return StaminaExhausted(frame=android_stamina.frame)
+        return StaminaReady(
+            frame=android_stamina.frame,
+            eats_added=android_stamina.eaten,
+            released=android_stamina.released,
+        )
     if not food_vision.ready:
         return StaminaReady(frame=frame)
     food_st = food_vision.inspect(frame)
@@ -939,6 +956,12 @@ def finish_cast_and_reel(
         if reel_result.dialogue_frame is not None:
             dialogue_catch_frame = reel_result.dialogue_frame
         toast_catch_frames = reel_result.catch_toast_frames
+        if is_android_adapter(adapter):
+            runtime.log(
+                f"MuMu 收线回执：outcome={reel_outcome}，红线事件 {reel_result.red_events}，"
+                f"鱼获提示={bool(reel_result.toast_detected)}，提示帧 {len(toast_catch_frames)}",
+                detail=True,
+            )
 
     if runtime.stopped or reel_outcome == "stopped":
         return CastStopped()

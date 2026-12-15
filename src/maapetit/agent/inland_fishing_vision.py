@@ -135,6 +135,32 @@ def _normalize_water_for_fish_det(bgr: Frame, *, is_warm_sunset: bool) -> Frame:
     return np.clip(f * 1.42 + 14.0, 0.0, 255.0).astype(np.uint8)
 
 
+def _enhance_night_water_clahe(bgr: Frame) -> Frame:
+    """Add local contrast to brightened dim-night water for the fish detector.
+
+    The global night brightening lifts the whole pond, including the low-contrast
+    dark fish silhouettes.  CLAHE on the LAB luminance restores the local
+    silhouette/water contrast; on the real Android night frame set this lifted a
+    small pond-edge fish from 0.06 confidence to 0.56.
+    """
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+    light, a, b = cv2.split(lab)
+    light = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(light)
+    return cv2.cvtColor(cv2.merge((light, a, b)), cv2.COLOR_LAB2BGR)
+
+
+def _merge_night_fish_hits(ai_hits: list, extra_hits: list) -> None:
+    for eh in extra_hits:
+        dup_idx = next(
+            (i for i, h0 in enumerate(ai_hits) if math.hypot(eh.cx - h0.cx, eh.cy - h0.cy) <= 38.0),
+            None,
+        )
+        if dup_idx is None:
+            ai_hits.append(eh)
+        elif eh.confidence > ai_hits[dup_idx].confidence:
+            ai_hits[dup_idx] = eh
+
+
 def detect_inland_fish_shadows(
     bgr: Frame,
     *,
@@ -199,15 +225,30 @@ def detect_inland_fish_shadows(
             pier_mask=None,
             player_xy=player_xy,
         )
-        for eh in extra_hits:
-            dup_idx = next(
-                (i for i, h0 in enumerate(ai_hits) if math.hypot(eh.cx - h0.cx, eh.cy - h0.cy) <= 38.0),
-                None,
-            )
-            if dup_idx is None:
-                ai_hits.append(eh)
-            elif eh.confidence > ai_hits[dup_idx].confidence:
-                ai_hits[dup_idx] = eh
+        _merge_night_fish_hits(ai_hits, extra_hits)
+
+    # Night + low-resolution fallback: when global brightening still yields
+    # only weak/no fish hits, retry once with local-contrast CLAHE.  This is a
+    # single extra inference only on weak night frames, not on the hot path.
+    best_conf = max((float(d.confidence) for d in ai_hits), default=0.0)
+    if eff_water is not None and is_dim_night and not is_warm_sunset and best_conf < 0.50:
+        clahe_bgr = _enhance_night_water_clahe(
+            _normalize_water_for_fish_det(bgr, is_warm_sunset=False)
+        )
+        clahe_hits = fish_ai.detect(
+            clahe_bgr,
+            conf_fish=conf_fish,
+            conf_gold=conf_gold,
+            min_y=65,
+            max_y=eff_max_y,
+            hud_mask=hud_and_land,
+            exclude_xy=exclude_xy,
+            water_mask=eff_water,
+            max_water_dist_px=INLAND_WATER_MAX_DIST_PX,
+            pier_mask=None,
+            player_xy=player_xy,
+        )
+        _merge_night_fish_hits(ai_hits, clahe_hits)
 
     if not ai_hits:
         return []

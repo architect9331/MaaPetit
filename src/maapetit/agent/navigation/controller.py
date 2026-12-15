@@ -14,6 +14,7 @@ from maapetit.agent.task_control import task_time as time
 
 from .models import GameWindowClosed, NavigationError
 from maapetit.agent.game_keys import Binding, GameKeys
+from .android_control import is_android_adapter
 
 
 class _JobLike(Protocol):
@@ -137,6 +138,14 @@ class ForegroundInput:
 
     def __new__(cls, *args, **kwargs):
         if cls is ForegroundInput:
+            controller = args[0] if args else kwargs.get("controller")
+            try:
+                from .mumu_android import is_adb_controller, MuMuAndroidForegroundInput
+            except ImportError:
+                is_adb_controller = lambda _: False  # type: ignore[assignment]
+                MuMuAndroidForegroundInput = None  # type: ignore[assignment]
+            if controller is not None and is_adb_controller(controller):
+                return super().__new__(MuMuAndroidForegroundInput)
             target = Win32ForegroundInput if os.name == "nt" else LinuxForegroundInput
             return super().__new__(target)
         return super().__new__(cls)
@@ -1744,6 +1753,8 @@ def relative_camera(controller: ControllerProtocol, dx: int, dy: int, *, humaniz
         adapter.check()
     if not adapter.foreground():
         return False
+    if is_android_adapter(adapter):
+        return bool(adapter.relative_move(dx, dy))
     profile = _resolve_motion_profile(humanize, session)
     if profile is None:
         return _send_relative_move_once(controller, adapter, dx, dy)
@@ -1933,6 +1944,3 @@ def scroll_controller(
                 return False
 
     return not is_stopped() and bool(is_ready())
-
-
-

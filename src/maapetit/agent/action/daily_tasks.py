@@ -16,6 +16,7 @@ from maapetit.agent.daily.clock import (
 )
 from maapetit.agent.daily.modules import DEFAULT_MODULE_ORDER, MODULE_REGISTRY
 from maapetit.agent.daily.runtime import Executors
+from maapetit.agent.daily.ui import PHONE_APPS_ROI
 from maapetit.agent.diagnostics import save_image
 from maapetit.agent.file_io import write_json
 from maapetit.agent.registration import agent_action
@@ -141,11 +142,16 @@ class InspectUIAction(CustomAction):
         phone = runtime.ui.is_phone_open(frame=frame)
         hits = runtime.ocr(frame=frame)
 
-        detected_apps = [
-            app_id
-            for app_id, labels in PHONE_APPS.items()
-            if any(any(lbl in hit.text for lbl in labels) for hit in hits)
-        ]
+        phone_hits = runtime.ocr(frame=frame, roi=PHONE_APPS_ROI) if phone else []
+        detected_apps = (
+            [
+                app_id
+                for app_id, labels in PHONE_APPS.items()
+                if any(any(lbl in hit.text for lbl in labels) for hit in phone_hits)
+            ]
+            if phone
+            else []
+        )
         detected_missions = [
             {"text": hit.text, "tier": tier, "box": list(hit.box)}
             for hit in hits

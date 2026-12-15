@@ -59,6 +59,13 @@
       }
     },
     {
+      "name": "petit_mumu",
+      "label": "$controller.petit_mumu.label",
+      "description": "$controller.petit_mumu.description",
+      "type": "Adb",
+      "display_short_side": 720
+    },
+    {
       "name": "petit_linux_gamescope",
       "label": "$controller.petit_linux_gamescope.label",
       "description": "$controller.petit_linux_gamescope.description",
@@ -95,6 +102,7 @@
       ],
       "controller": [
         "petit_windows",
+        "petit_mumu",
         "petit_linux_gamescope",
         "petit_linux_portal"
       ]

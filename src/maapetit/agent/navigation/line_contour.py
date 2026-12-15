@@ -69,14 +69,15 @@ class LineContour2DPlan:
     mask_px: int = 0
 
 
-def _mask_hud_and_player(mask: Frame) -> Frame:
+def _mask_hud_and_player(mask: Frame, *, mask_player: bool = True) -> Frame:
     h, w = mask.shape[:2]
     clean = mask.copy()
     clean[0 : int(round(h * 115.0 / 720.0)), 0 : int(round(w * 190.0 / 1280.0))] = 0
     clean[0 : int(round(h * 110.0 / 720.0)), int(round(w * 0.58)) : w] = 0
     clean[int(round(h * 0.72)) : h, int(round(w * 0.86)) : w] = 0
     clean[int(round(h * 0.85)) : h, 0 : int(round(w * 0.17))] = 0
-    clean[build_player_sprite_mask(h, w) > 0] = 0
+    if mask_player:
+        clean[build_player_sprite_mask(h, w) > 0] = 0
     return clean
 
 
@@ -278,8 +279,15 @@ def plan_white_line_contour_2d(
     line_mask: Frame | None = None,
     seg_white_line_mask: Frame | None = None,
     preferred_side_sign: int = 0,
+    keep_player_area: bool = False,
 ) -> LineContour2DPlan:
-    """Compute a 2D Pure Pursuit steering plan from the white-line ribbon in `frame`."""
+    """Compute a 2D Pure Pursuit steering plan from a route ribbon in `frame`.
+
+    The default inputs are the white-line mask.  Wider paved routes (for example the asphalt
+    ring-road patrol) can pass an already sprite-bridged `line_mask` and set
+    `keep_player_area=True`, because the paved mask intentionally fills the player occlusion
+    instead of cutting the ribbon at the character's silhouette.
+    """
     if frame.ndim < 2 or frame.size == 0:
         return LineContour2DPlan(found=False, at_dead_end=False)
     h, w = frame.shape[:2]
@@ -295,7 +303,7 @@ def plan_white_line_contour_2d(
         raw_mask = seg_white_line_mask
     else:
         raw_mask = detect_route_line(frame)
-    clean = _mask_hud_and_player(raw_mask)
+    clean = _mask_hud_and_player(raw_mask, mask_player=not keep_player_area)
     mask_px = int(np.count_nonzero(clean))
     if mask_px < 120:
         return LineContour2DPlan(found=False, at_dead_end=False, mask_px=mask_px)

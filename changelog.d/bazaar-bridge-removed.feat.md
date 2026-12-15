@@ -1,0 +1,1 @@
+- 停用并隐藏星空街市绕桥自动钓鱼：移除 BazaarBridgeFishing 预设，`fishing_bazaar_bridge` 变为仅开发、无可用控制器；实现源码保留但不再对外提供。

@@ -25,7 +25,7 @@ MaaPetit 采用 MaaFramework ProjectInterface v2 规范（`interface_version: 2`
 | `tasks/CloseGame.json` | `option`, `task` | 队列收尾关闭游戏任务 `close_game` |
 | `tasks/Daily.json` | `option`, `task` | 开发中占位任务（`daily_routine`、`crop_market_check`、`galactic_bazaar_daily`）及其子模块选项 |
 | `tasks/Exploration.json` | `global_option`, `setting`, `option` | 11 项常驻辅助开关与自动拾取过滤规则（通过设置项与 `MaaPetit_Exploration` 会话生效，不含队列 `task`） |
-| `tasks/Presets.json` | `preset` | 新建配置页时可选的 6 套内置任务预设 |
+| `tasks/Presets.json` | `preset` | 新建配置页时可选的 7 套内置任务预设 |
 | `tasks/AutoRecovery.json` | `option`, `task` | 独立自动复位任务，通过友呼拜访好友星球，确认回家加载完成后按配置移动或等待 |
 
 ## interface.json 顶层字段
@@ -143,12 +143,13 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 
 ## 内置预设全表
 
-`tasks/Presets.json` 定义了新建配置页时的 6 套预设模板（前置 `start_game` 会由客户端按默认规则自动挂载）：
+`tasks/Presets.json` 定义了新建配置页时的 7 套预设模板（前置 `start_game` 会由客户端按默认规则自动挂载）：
 
 | 预设 `name` | 中文标签 | 图标 | 默认启用的任务（`enabled: true`） | 默认附带但未勾选的任务（`enabled: false`） |
 | --- | --- | --- | --- | --- |
 | `DailyClaims` | 日常领奖 | `Gift` | `claim_mail`, `claim_events`, `claim_footprints`, `claim_encyclopedia` | `close_game` |
 | `InlandLakeFishing` | 鱼塘自动钓鱼 | `Compass` | `fishing_inland_lake` | `close_game` |
+| `RingPondFishing` | 环形鱼塘自动钓鱼 | `Compass` | `fishing_ring_pond` | `close_game` |
 | `AutoCook` | 自动做菜 | `ChefHat` | `auto_cook` | `close_game` |
 | `TreeChopping` | 自动砍树 | `TreePine` | `tree_chopping` | `close_game` |
 | `CoastalFishing` | 海岸巡逻自动钓鱼 | `Compass` | `fishing_coastal` | `close_game` |

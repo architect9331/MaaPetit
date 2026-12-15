@@ -1,6 +1,6 @@
 # Auto-Fishing
 
-Choose Coastal Patrol, [Pond Auto-Fishing](pond-fishing.md), or Bazaar Bridge from the `+` menu on the top bar. To cast manually and reel in automatically, enable Auto-Reel Fishing in Resident Assist.
+Choose Coastal Patrol, [Pond Auto-Fishing](pond-fishing.md), [Ring Pond Auto-Fishing](pond-fishing.md#ring-pond-asphalt-mode), or Bazaar Bridge from the `+` menu on the top bar. To cast manually and reel in automatically, enable Auto-Reel Fishing in Resident Assist.
 
 ![Coastal Patrol Auto-Fishing preset and options](../../../images/fishing-coastal-en.png)
 
@@ -10,10 +10,11 @@ Choose Coastal Patrol, [Pond Auto-Fishing](pond-fishing.md), or Bazaar Bridge fr
 | --- | --- | --- | --- |
 | **Coastal Patrol Auto-Fishing** | **Home-planet or island ocean beaches and shallows** | Stand on the beach or shallow shore; zoom camera out slightly and turn off GPU filter overlays | Auto-equips the rod, tilts top-down along the shoreline, runs offline ONNX vision across day, dusk, night, and Windows HDR to detect sea, wooden piers, and ordinary/golden-rim shadows, aims with closed-loop reticle lock, and patrols back and forth |
 | **Pond Auto-Fishing** | **Home ponds, sunken ponds, or inland lakes** | Pave a 1-tile Tilled Soil + "Green Field" white-line track right against the bank (natural 0.5-tile grid offset; closed loop or turnaround line) and start standing on it; see [Pond Auto-Fishing](pond-fishing.md) | Uses a lightweight local ONNX segmenter for pond water and white line, patrols smoothly through 90° corners and Z-bends, separates adjacent ponds across grass land bridges, adapts to 1-tile sunken ponds, approaches the bank air-wall to aim/cast, and recasts quickly on grazed casts |
+| **Ring Pond Auto-Fishing** | **Ring-shaped pond farms surrounded by an asphalt ring** (such as the top-left ring pond) | Pave a continuous closed paved ring around the ponds (Urban Asphalt by default; Retro Street, Square Stone, Fan Stone, mixed road, or custom HSV are also supported), stand on it and point the road up the screen; see [Ring Pond (Asphalt) Mode](pond-fishing.md#ring-pond-asphalt-mode) | Shares the AI pond-water/fish-shadow vision and bank-cast loop with Pond Auto-Fishing, but tracks the paved ribbon around a closed loop without a white line; handles 90° and diagonal bends and returns to the road after each catch |
 | **Galactic Bazaar Bridge Auto-Fishing** | **Galactic Bazaar canal arch bridge** | Stand near the arch bridge entrance or any of the four bridge corner ledges | Auto-equips the rod, calibrates top-down view from the bridge, loops all four corners in an H-shaped route with canal-tuned shadow detection, yields occupied spots (**Avoid Stealing Fish**), and retracts drifting bobbers in real time |
 
 > [!IMPORTANT]
-> Do not start **Coastal Patrol Auto-Fishing** inside town plazas or beside inland freshwater rivers/ponds. By default, if started in town or at a freshwater spot, Coastal Patrol stops safely in place and logs a prompt telling you to switch to **Pond Auto-Fishing** (for pondside white-line patrol), or **Bazaar Bridge Auto-Fishing** at the Galactic Bazaar.
+> Do not start **Coastal Patrol Auto-Fishing** inside town plazas or beside inland freshwater rivers/ponds. By default, if started in town or at a freshwater spot, Coastal Patrol stops safely in place and logs a prompt telling you to switch to **Pond Auto-Fishing** (for pondside white-line patrol), **Ring Pond Auto-Fishing** for an asphalt road ring around the ponds, or **Bazaar Bridge Auto-Fishing** at the Galactic Bazaar.
 
 ## Coastal Patrol Navigation & Recovery
 
@@ -31,15 +32,17 @@ Coastal Patrol is built for long AFK sessions across starter and expanded Level 
 
 | Option | Applies To | Values (Default First) | Description |
 | --- | --- | --- | --- |
-| **Target Catch Count** | All 3 modes | `Unlimited` (default), `20 fish`, `50 fish`, `100 fish` | Continues until your backpack fills up, quick-slot food runs out, or the chosen catch count is reached |
-| **Cast Strategy** | Coastal Patrol, Pond Auto-Fishing | Center Recheck (default), Flick Cast | Center Recheck approaches in steady smaller steps and rechecks before release. Flick Cast rapidly approaches a confirmed distant fish, waits for the reticle to settle, then corrects and rechecks before release. Flick Cast saves stable gains separately for each mode and game resolution. Only reliable hits update them. Out-of-range attempts, timeouts and repeated corrections retain the previous values. Earlier test caches are ignored on upgrade. To reset, stop the task and delete the matching JSON file in `config/flick_calibration/`. |
-| **Fish Shadow Priority** | Coastal Patrol, Pond Auto-Fishing | `All fish shadows (Default)`, `Prioritize golden-rim fish shadows`, `Golden-rim fish shadows only` | Controls whether normal shadows are caught, deprioritized behind golden-rim shadows, or skipped entirely |
+| **Target Catch Count** | All 4 modes | `Unlimited` (default), `20 fish`, `50 fish`, `100 fish` | Continues until your backpack fills up, quick-slot food runs out, or the chosen catch count is reached |
+| **Cast Strategy** | Coastal Patrol, Pond & Ring Pond Auto-Fishing | Center Recheck (default), Flick Cast | Center Recheck approaches in steady smaller steps and rechecks before release. Flick Cast rapidly approaches a confirmed distant fish, waits for the reticle to settle, then corrects and rechecks before release. Flick Cast saves stable gains separately for each mode and game resolution. Only reliable hits update them. Out-of-range attempts, timeouts and repeated corrections retain the previous values. Earlier test caches are ignored on upgrade. To reset, stop the task and delete the matching JSON file in `config/flick_calibration/`. |
+| **Fish Shadow Priority** | Coastal Patrol, Pond & Ring Pond Auto-Fishing | `All fish shadows (Default)`, `Prioritize golden-rim fish shadows`, `Golden-rim fish shadows only` | Controls whether normal shadows are caught, deprioritized behind golden-rim shadows, or skipped entirely |
 | **Avoid Stealing Fish** | Bazaar Bridge | `Enabled (Recommended)` (default), `Disabled` | Cancels aiming and moves to the next bridge corner immediately if another player casts into the current spot |
-| **Auto-Eat Food at 0 Stamina** | All 3 modes | `Enabled` (default), `Disabled` | Eats quick-slot food (`Z`) at `0` stamina before casting; stops safely when no food remains |
-| **Log Caught Fish Names** | All 3 modes | `Enabled` (default), `Disabled` | Recognizes caught species names and writes session totals to logs and the Fishing Report |
-| **Custom Stop Condition** | Coastal Patrol & Pond Auto-Fishing | `Disabled` (default), `Enabled` (Target Catches / Max Duration in minutes) | Enter one or both positive integers; whichever is reached first ends the task safely (focus-loss pause and queue wait are excluded from duration; empty casts and line snaps are excluded from catches) |
+| **Auto-Eat Food at 0 Stamina** | All 4 modes | `Enabled` (default), `Disabled` | Eats quick-slot food (`Z`) at `0` stamina before casting; stops safely when no food remains |
+| **Log Caught Fish Names** | All 4 modes | `Enabled` (default), `Disabled` | Recognizes caught species names and writes session totals to logs and the Fishing Report |
+| **Custom Stop Condition** | Coastal Patrol, Pond & Ring Pond Auto-Fishing | `Disabled` (default), `Enabled` (Target Catches / Max Duration in minutes) | Enter one or both positive integers; whichever is reached first ends the task safely (focus-loss pause and queue wait are excluded from duration; empty casts and line snaps are excluded from catches) |
 | **Stop When No Fish Are Caught** | Coastal Patrol | Minutes (default: 5; 0 disables) | The timer starts with the task and resets on each catch, excluding queue time and focus-loss pauses. By default a timeout stops patrol. If recovery is enabled and available, a timeout starts a recovery or uses one already in progress. The timer restarts at the coast. Reaching the session duration or catch target ends the task successfully. |
-| **Auto-Claim Loomi Footprints** | Coastal Patrol & Pond Auto-Fishing | `Disabled` (default), `Enabled` | Checks the top-right Loomi Footprints gift badge on startup and between catches, claims ready permanent/daily rewards, and restores the camera to keep fishing |
+| **Auto-Claim Loomi Footprints** | Coastal Patrol, Pond & Ring Pond Auto-Fishing | `Disabled` (default), `Enabled` | Checks the top-right Loomi Footprints gift badge on startup and between catches, claims ready permanent/daily rewards, and restores the camera to keep fishing |
+
+Ring Pond Auto-Fishing supports the shared options above and the Pond Auto-Fishing stopping and target options, but does not include interval notifications.
 
 ## Shared Protections
 

@@ -29,6 +29,7 @@ import numpy.typing as npt
 from maa.custom_action import CustomAction
 
 from maapetit.agent import debug_hud
+from maapetit.agent.navigation.android_control import is_android_adapter
 from maapetit.agent.claim_assist import (
     CollectionAssistVision,
     HudFootprintsClaimState,
@@ -148,6 +149,16 @@ from maapetit.agent.network_recovery import (
     NetworkRecovered,
     NetworkStopped,
 )
+from maapetit.agent.path_tile_vision import (
+    PathLabCalibration,
+    PathTilePreset,
+    build_path_preset,
+    calibrate_path_lab_anchor,
+    isolate_active_road_component,
+    segment_path_and_markers,
+    segment_path_for_steering,
+    smooth_active_path_corridor,
+)
 from maapetit.agent.registration import agent_action
 from maapetit.agent.task_control import active_clock, task_time
 from maapetit.agent.tree_chopping_line import (
@@ -165,8 +176,13 @@ from maapetit.agent.tree_chopping_line import (
 PATROL_TICK_S: float = 0.12
 STEP_UNIT_S: float = 0.24
 FISH_CONFIRM_SETTLE_S: float = 0.12
-FISH_CONFIRM_MATCH_PX: float = 95.0
-ESCAPE_CHECK_AFTER_S: float = 2.6
+FISH_CONFIRM_RETRY_GAP_S: float = 0.10
+FISH_CONFIRM_MATCH_PX: float = 120.0
+# Android daytime bites observed at 7.0-9.0s (successful 30552 casts), while
+# the old 2.6s check retracted at ~4.5s.  5.5s got 2 caught in the 5-minute
+# 30552 run.  A follow-up 10s trial (28192) got stuck in "line still out" with
+# 0 casts, so keep the tested 5.5s value rather than the unverified 10s.
+ESCAPE_CHECK_AFTER_S: float = 5.5
 ESCAPE_EMPTY_CHECK_AFTER_S: float = 11.5
 ESCAPE_STALE_CHECK_AFTER_S: float = 7.5
 ESCAPE_CHECK_INTERVAL_S: float = 0.35
@@ -178,6 +194,9 @@ ESCAPE_MISS_STREAK: int = 3
 ESCAPE_EMPTY_MISS_STREAK: int = 5
 ESCAPE_MIN_WATER_PX_FOR_EMPTY: int = 10000
 RECAST_SEARCH_RADIUS_PX: float = 300.0
+MISS_RETRY_SKIP_TTL_S: float = 2.5
+CANCEL_RETRY_SKIP_GRACE_S: float = 0.8
+NO_RETICLE_RETRY_SKIP_TTL_S: float = 0.6
 MAX_CHAINED_SCHOOL_CATCHES: int = 5
 MAX_MISSING_LINE_TICKS: int = 12
 MAX_TURNAROUND_STREAK: int = 2
@@ -211,9 +230,9 @@ _INLAND_MODE_CONFIG = FishingModeConfig(
 )
 
 _INLAND_CAST_REEL_POLICY = CastReelPolicy(
-    unconfirmed_cast_log_fmt="第 {cast_idx} 次抛竿未确认入水，继续沿白线巡逻。",
+    unconfirmed_cast_log_fmt="第 {cast_idx} 次抛竿未确认入水，继续沿路线巡逻。",
     escaped_retract_log_fmt="第 {cast_idx} 竿落点附近鱼影已游走，提前收竿重寻。",
-    incomplete_reel_log_fmt="第 {cast_idx} 竿收线未完成（{reel_outcome}），继续沿白线巡逻。",
+    incomplete_reel_log_fmt="第 {cast_idx} 竿收线未完成（{reel_outcome}），继续沿路线巡逻。",
     red_line_bounds=COAST_RED_LINE_ROI,
 )
 
@@ -563,6 +582,75 @@ def _normalize_route_end_mode(raw: object) -> RouteEndMode:
     return "stop" if val == "stop" else "turnaround"
 
 
+RouteSurface = Literal["white_line", "asphalt"]
+
+
+def _normalize_route_surface(raw: object) -> RouteSurface:
+    """Resolve the patrol route renderer: planted white line or a paved asphalt ring."""
+    val = str(raw or "white_line").strip().lower()
+    if val in {"asphalt", "paved", "paved_path", "ring", "ring_asphalt"}:
+        return "asphalt"
+    return "white_line"
+
+
+def _build_asphalt_route_preset(params: dict[str, Any]) -> PathTilePreset:
+    """Build the paved-path colour preset for the asphalt ring patrol.
+
+    The default `urban_asphalt` style is tuned for the dark 「城市柏油路」 paving used by
+    ring-shaped fish farms.  Other selectable paving styles share the same segmented ribbon
+    and Pure-Pursuit planner, so a light stone ring works without code changes.
+    """
+    return build_path_preset(
+        path_tile=str(params.get("path_tile") or "urban_asphalt").strip(),
+        custom_path_hsv=str(params.get("custom_path_hsv") or "").strip() or None,
+    )
+
+
+@dataclass
+class _AsphaltRoutePlanner:
+    """Stateful asphalt-ribbon planner for the inland-lake Pure-Pursuit patrol."""
+
+    preset: PathTilePreset
+    calibration: PathLabCalibration | None = None
+    ticks: int = 0
+    recalibrate_every: int = 80
+
+    def plan(self, frame: Frame, *, preferred_side_sign: int = 0) -> LineContour2DPlan:
+        self.ticks += 1
+        if self.calibration is None or self.ticks % self.recalibrate_every == 0:
+            fresh = calibrate_path_lab_anchor(frame, preset=self.preset)
+            if fresh is not None:
+                self.calibration = fresh
+
+        h, w = frame.shape[:2]
+        # The full-frame segmenter costs ~150 ms per frame.  The paved-path module's steering
+        # ROI is the same detector computed at half resolution over the central corridor (~10 ms),
+        # which leaves enough budget for fish detection while preserving the ribbon geometry.
+        steering_mask, _lighting = segment_path_for_steering(
+            frame, preset=self.preset, calibration=self.calibration
+        )
+        path_mask = cv2.resize(steering_mask, (w, h), interpolation=cv2.INTER_NEAREST)
+        active = isolate_active_road_component(path_mask)
+        if not np.any(active):
+            # Off-route recovery / narrow side views can fall outside the steering crop: use the
+            # full-frame detector only on these rare frames.
+            path_mask, _, _ = segment_path_and_markers(
+                frame, preset=self.preset, calibration=self.calibration
+            )
+            active = isolate_active_road_component(path_mask)
+        active = smooth_active_path_corridor(active)
+        if not np.any(active):
+            return LineContour2DPlan(found=False, at_dead_end=False)
+        # The paved mask is already sprite-bridged, so keep the area behind the character's
+        # torso; cutting it again with the narrow-white-line sprite mask would sever wide roads.
+        return plan_white_line_contour_2d(
+            frame,
+            line_mask=active,
+            preferred_side_sign=preferred_side_sign,
+            keep_player_area=True,
+        )
+
+
 def _timed_stop_label(stop_ctrl: FishingStopController) -> str:
     if stop_ctrl.timed_stop() == "no_catch_reached":
         return stop_ctrl.no_catch_reason_label()
@@ -579,11 +667,13 @@ class _ContinuousLinePatrol:
         camera_move_fn: Callable[..., object] | None = None,
         sunrise_h: float = GAME_DEFAULT_SUNRISE_H,
         sunset_h: float = GAME_DEFAULT_SUNSET_H,
+        route_surface: RouteSurface = "white_line",
     ) -> None:
         self._plan_fn = plan_fn
         self._cam = (lambda *a, **kw: relative_camera(*a, **kw)) if camera_move_fn is None else camera_move_fn
         self._sunrise_h: float = float(sunrise_h)
         self._sunset_h: float = float(sunset_h)
+        self.route_surface: RouteSurface = route_surface
         self.walking: bool = False
         self.walk_seconds: float = 0.0
         self.last_bearing_deg: float = 0.0
@@ -711,14 +801,25 @@ class _ContinuousLinePatrol:
             pitch_to_top_down(runtime, adapter, steps=2, dy_step=160, camera_move_fn=self._cam)
 
         if not plan.found or plan.at_dead_end:
-            runtime.log(
-                "未在角色脚下找到白线。鱼塘自动钓鱼需要在鱼塘岸边铺设「耕种土路」并在路中间印上"
-                "「印花 → 绿茵场」白线（可铺成环湖闭环，也可沿湖岸铺成往返折返线）；"
-                "请站在白线上并确认前方一段不被树冠挡住后重试。"
-            )
+            if self.route_surface == "asphalt":
+                runtime.log(
+                    "未在角色脚下找到柏油环路。环形鱼塘自动钓鱼需要沿鱼塘岸边铺设连续闭合的柏油路面"
+                    "（默认识别「城市柏油路」；如铺设的是其他路面，请在任务参数中选择对应路面款式），"
+                    "请站在路面上并确认前方路段不被树冠或建筑遮挡后重试。"
+                )
+            else:
+                runtime.log(
+                    "未在角色脚下找到白线。鱼塘自动钓鱼需要在鱼塘岸边铺设「耕种土路」并在路中间印上"
+                    "「印花 → 绿茵场」白线（可铺成环湖闭环，也可沿湖岸铺成往返折返线）；"
+                    "请站在白线上并确认前方一段不被树冠挡住后重试。"
+                )
             return (False, "no_start_line", frame, light)
         if not align_camera and abs(plan.bearing_deg) > 45.0:
-            runtime.log("白线没有朝屏幕上方延伸，且未开启自动转镜头：请把镜头转到白线朝前的方向再启动。")
+            route_zh = "柏油路" if self.route_surface == "asphalt" else "白线"
+            runtime.log(
+                f"{route_zh}没有朝屏幕上方延伸，且未开启自动转镜头："
+                f"请把镜头转到{route_zh}朝前的方向再启动。"
+            )
             return (False, "no_camera", frame, light)
 
         self.last_bearing_deg = plan.bearing_deg
@@ -760,7 +861,8 @@ class _ContinuousLinePatrol:
                 self.dead_end_ticks = 0
                 self.missing_ticks = 0
                 self.last_bearing_deg = 0.0
-                runtime.log("已到达白线终点，平滑旋转 180° 掉头沿白线往返巡逻。", detail=True)
+                route_zh = "柏油路" if self.route_surface == "asphalt" else "白线"
+                runtime.log(f"已到达{route_zh}终点，平滑旋转 180° 掉头沿{route_zh}往返巡逻。", detail=True)
                 smooth_white_line_turnaround(
                     runtime,
                     adapter,
@@ -880,28 +982,35 @@ def _confirm_inland_fish(
     target_quality: str,
     skip_zones: list[SkipZone],
 ) -> tuple[FishShadow, Frame] | None:
-    """Confirm a candidate fish shadow on a second settled frame without turning the camera."""
-    runtime.sleep(FISH_CONFIRM_SETTLE_S)
-    if runtime.stopped:
-        return None
-    frame2 = runtime.capture()
-    if frame2 is None:
-        return None
-    fishes2 = filter_castable_inland_fishes(
-        detect_fish(frame2),
-        target_quality=target_quality,
-        skip_zones=skip_zones,
-        now=task_time.monotonic(),
-    )
-    matched = match_fish_shadow(
-        fishes2,
-        (candidate.cx, candidate.cy),
-        max_distance=FISH_CONFIRM_MATCH_PX,
-        is_gold=candidate.is_gold,
-    )
-    if matched is None:
-        return None
-    return (matched, frame2)
+    """Confirm a candidate fish shadow on a settled frame without turning the camera.
+
+    A walking fish can fall out of the detector for a single frame.  The old
+    single 0.12s re-check abandoned it immediately ("鱼影候选二次确认时消失").
+    Retry two more times with a slightly wider 120px match gate so a transient
+    miss doesn't cause the patrol to walk past a real fish.
+    """
+    for attempt in range(3):
+        runtime.sleep(FISH_CONFIRM_SETTLE_S if attempt == 0 else FISH_CONFIRM_RETRY_GAP_S)
+        if runtime.stopped:
+            return None
+        frame2 = runtime.capture()
+        if frame2 is None:
+            continue
+        fishes2 = filter_castable_inland_fishes(
+            detect_fish(frame2),
+            target_quality=target_quality,
+            skip_zones=skip_zones,
+            now=task_time.monotonic(),
+        )
+        matched = match_fish_shadow(
+            fishes2,
+            (candidate.cx, candidate.cy),
+            max_distance=FISH_CONFIRM_MATCH_PX,
+            is_gold=candidate.is_gold,
+        )
+        if matched is not None:
+            return (matched, frame2)
+    return None
 
 
 def _make_inland_escape_checker(
@@ -1076,28 +1185,42 @@ def _fish_confirmed_target(
             counters.stop_reason = _timed_stop_label(stop_ctrl)
             return _FishAttemptOutcome("stop")
 
-        if direct_first_move:
+        android_aim = is_android_adapter(adapter)
+        # The Windows flick calibration is not used by the Android aim tower.
+        if direct_first_move and not android_aim:
             adaptive_tracker.begin_flick(runtime, "pond")
-        ocean_side, cancel_dir = infer_cancel_hint(cur_target)
-        aim_res: AimResult = aim_and_cast_reticle(
-            runtime,
-            adapter,
-            coastal_vision,
-            fishing_vision,
-            mode="strict",
-            initial_target=cur_target,
-            ocean_side=ocean_side,
-            cancel_direction=cancel_dir,
-            target_quality=target_quality,
-            fish_detector=detect_fish,
-            tracker=adaptive_tracker,
-            abort_check=lambda _frame, _ret: stop_ctrl.timed_stop(),
-            verify_fish_before_release=verify_fish_before_release,
-            predictive_lead=predictive_lead,
-            direct_first_move=direct_first_move,
-            unhide_upward_on_miss=True,
-        )
-        if direct_first_move:
+        if android_aim:
+            from maapetit.agent.mumu_fishing import aim_and_cast_mumu
+
+            aim_res: AimResult = aim_and_cast_mumu(
+                runtime,
+                adapter,
+                cur_target,
+                cur_frame,
+                abort_check=lambda: stop_ctrl.timed_stop(),
+                detect_targets=detect_fish,
+            )
+        else:
+            ocean_side, cancel_dir = infer_cancel_hint(cur_target)
+            aim_res: AimResult = aim_and_cast_reticle(
+                runtime,
+                adapter,
+                coastal_vision,
+                fishing_vision,
+                mode="strict",
+                initial_target=cur_target,
+                ocean_side=ocean_side,
+                cancel_direction=cancel_dir,
+                target_quality=target_quality,
+                fish_detector=detect_fish,
+                tracker=adaptive_tracker,
+                abort_check=lambda _frame, _ret: stop_ctrl.timed_stop(),
+                verify_fish_before_release=verify_fish_before_release,
+                predictive_lead=predictive_lead,
+                direct_first_move=direct_first_move,
+                unhide_upward_on_miss=True,
+            )
+        if direct_first_move and not android_aim:
             adaptive_tracker.finish_flick(runtime, aim_res)
         if aim_res.status == "stopped" or runtime.stopped:
             counters.stop_reason = "手动停止"
@@ -1122,10 +1245,19 @@ def _fish_confirmed_target(
                 # Defer the skip zone: the same fish must remain detectable on the route.
                 return _FishAttemptOutcome("retry_route", cancel_reason=reason)
             runtime.log(
-                f"鱼塘鱼影瞄准未锁定实线（{reason}），已跳过该位置并继续沿白线巡逻。",
+                f"鱼塘鱼影瞄准未锁定实线（{reason}），已跳过该位置并继续沿路线巡逻。",
                 detail=True,
             )
-            skip_ttl = SKIP_ZONE_OUT_OF_RANGE_TTL_S if reason == "out_of_range" else SKIP_ZONE_TTL_S
+            # Only pause this spot, then let the a little forward walk produce a
+            # different angle and retry a still-visible fish.  Old 8s/14s TTLs
+            # made the bot walk straight past fish it had just failed on.
+            if reason == "no_reticle":
+                # The fallback path already spent ~2.8s holding + ~3s cleanup.
+                # Short the post-cleanup exclusion so a temporarily missing
+                # reticle ring can be retried at once from the now-idle state.
+                skip_ttl = NO_RETICLE_RETRY_SKIP_TTL_S
+            else:
+                skip_ttl = inland_cancel_cooldown_s(reason) + CANCEL_RETRY_SKIP_GRACE_S
             skip_zones.append((cur_target.cx, cur_target.cy, task_time.monotonic() + skip_ttl))
             return _FishAttemptOutcome("cancelled", cancel_reason=reason)
 
@@ -1300,7 +1432,9 @@ def _fish_confirmed_target(
                 runtime.log("鱼影游离落点，收竿后原地快速补抛一次。", detail=True)
                 cur_target, cur_frame = refreshed
                 continue
-        skip_zones.append((cur_target.cx, cur_target.cy, task_time.monotonic() + SKIP_ZONE_TTL_S))
+        # Wait only briefly instead of black-listing the spot for 14s: after a
+        # step or two from a new angle, retry if the fish is still visible.
+        skip_zones.append((cur_target.cx, cur_target.cy, task_time.monotonic() + MISS_RETRY_SKIP_TTL_S))
         return _FishAttemptOutcome("miss")
 
 
@@ -1955,10 +2089,13 @@ def _run_confirmed_school_session(
                             cancel_switches += 1
                             cur_target, cur_frame = alt_confirmed
                             continue
-            next_skip_until = task_time.monotonic() + inland_cancel_cooldown_s(outcome.cancel_reason)
+            # Keep scanning while walking away.  The just-failed fish is held
+            # out by its short skip-zone TTL, but other fish that become ready
+            # during the cooldown must not be invisible to the patrol.
+            next_skip_until = 0.0
             break
         if outcome.status == "miss":
-            next_skip_until = task_time.monotonic() + 1.0
+            next_skip_until = 0.0
             patrol.restore_pitch_quick(runtime, adapter)
             break
 
@@ -2027,6 +2164,18 @@ def run_inland_lake_fishing(
         if fishing_vision is None
         else fishing_vision
     )
+    if is_android_adapter(adapter):
+        # The Android client uses a different bottom-right HUD.  Keeping the
+        # Windows tool-tab/rod templates marked as "ready" would make every
+        # patrol frame look like an unknown blocking modal and abort the run.
+        # Keep the Android idle HUD predicate as the tool-tab signal instead:
+        # the cream rod-tool circle returns only after a successful catch and
+        # lets the shared reel loop detect completion on Android.
+        from maapetit.agent.mumu_fishing import is_android_idle_hud
+
+        f_vision._tool_tab = None
+        f_vision._rod_action_templates = []
+        f_vision._android_idle_predicate = is_android_idle_hud
     c_vision = CoastalVision() if coastal_vision is None else coastal_vision
     fd_vision = (
         FoodVision(horizontal_scale_fn=lambda: runtime.capture_horizontal_scale)
@@ -2063,7 +2212,18 @@ def run_inland_lake_fishing(
         if inland_segmenter is not None
         else (get_inland_segmenter() if fish_detector_fn is None else None)
     )
+    route_surface = _normalize_route_surface(params.get("route_surface", "white_line"))
     use_default_plan = plan_line_fn is plan_white_line_contour_2d
+    asphalt_route: _AsphaltRoutePlanner | None = None
+    route_preset_name = "white_line"
+    if route_surface == "asphalt" and use_default_plan:
+        try:
+            asphalt_preset = _build_asphalt_route_preset(params)
+        except (TypeError, ValueError) as exc:
+            runtime.log(f"柏油环路路面款式或 HSV 参数无效（{exc}），已回退为默认「城市柏油路」。")
+            asphalt_preset = build_path_preset(path_tile="urban_asphalt")
+        asphalt_route = _AsphaltRoutePlanner(asphalt_preset)
+        route_preset_name = asphalt_preset.name
 
     def _segment_frame(img: Frame) -> InlandSegResult | None:
         return inland_seg.segment(img) if inland_seg is not None else None
@@ -2076,9 +2236,11 @@ def run_inland_lake_fishing(
     def _plan_frame(img: Frame, seg_res: InlandSegResult | None = None) -> LineContour2DPlan:
         if not use_default_plan:
             return plan_line_fn(img)
+        pref = patrol_ref[0].pivot_lock_sign if patrol_ref else 0
+        if asphalt_route is not None:
+            return asphalt_route.plan(img, preferred_side_sign=pref)
         sr = _segment_frame(img) if seg_res is None else seg_res
         wl_m = sr.white_line_mask if (sr is not None and sr.white_line_px >= 600) else None
-        pref = patrol_ref[0].pivot_lock_sign if patrol_ref else 0
         return plan_white_line_contour_2d(img, seg_white_line_mask=wl_m, preferred_side_sign=pref)
 
     detect_fish: FishDetectorFn
@@ -2140,6 +2302,7 @@ def run_inland_lake_fishing(
         camera_move_fn=lambda *a, **kw: relative_camera(*a, **kw),
         sunrise_h=sunrise_h,
         sunset_h=sunset_h,
+        route_surface=route_surface,
     )
     patrol_ref.append(patrol)
     counters = _SessionCounters()
@@ -2154,6 +2317,8 @@ def run_inland_lake_fishing(
                 "target_quality": target_quality,
                 "cast_strategy": cast_strategy.key,
                 "route_end_mode": route_end_mode,
+                "route_surface": route_surface,
+                "path_tile": route_preset_name,
                 "patrol_profile": "line_contour_2d",
                 "maa_task_id": maa_task_id,
             },
@@ -2174,8 +2339,9 @@ def run_inland_lake_fishing(
             harvest_counts, counters.catches, fish_rarity=tracker.fish_rarity
         )
         harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
+        route_zh = "柏油环路" if route_surface == "asphalt" else "白线"
         return (
-            f"鱼塘自动钓鱼{ending}{reason_tag}：沿白线走 {patrol.grid_steps} 步，"
+            f"鱼塘自动钓鱼{ending}{reason_tag}：沿{route_zh}走 {patrol.grid_steps} 步，"
             f"共抛竿 {counters.casts} 次，完成收竿 {counters.catches} 条{eat_note}{fp_note}{harvest_note}。"
         )
 
@@ -2241,14 +2407,29 @@ def run_inland_lake_fishing(
 
         stop_ctrl.start()
         tracker.try_detect_account(runtime, frame=start_frame)
-        end_mode_zh = "终点自动掉头往返" if route_end_mode == "turnaround" else "到达白线终点停止"
+        route_zh = "柏油环路" if route_surface == "asphalt" else "白线"
+        end_mode_zh = (
+            "终点自动掉头往返"
+            if route_end_mode == "turnaround"
+            else ("到达柏油路终点停止" if route_surface == "asphalt" else "到达白线终点停止")
+        )
         quality_zh = {
             "all": "全部鱼影",
             "gold_priority": "优先金边",
             "gold_only": "仅钓金边",
         }.get(target_quality, target_quality)
         sprint_zh = "直道自动奔跑" if enable_sprint else "全程步行"
-        seg_zh = f"AI 语义分割({inland_seg.backend})" if inland_seg is not None else "纯白线视觉"
+        seg_zh = (
+            f"AI 语义分割({inland_seg.backend})"
+            if inland_seg is not None
+            else ("纯柏油路视觉" if route_surface == "asphalt" else "纯白线视觉")
+        )
+        if asphalt_route is not None:
+            route_mode_zh = f"柏油环路视觉循迹（{asphalt_route.preset.label_zh}）"
+        elif route_surface == "asphalt":
+            route_mode_zh = "柏油环路视觉循迹（自定义规划函数）"
+        else:
+            route_mode_zh = "2D 连续沿线追踪"
         if footprints_vision is not None and footprints_vision.ready:
             fp_zh = (
                 f"，每日 {footprints_state.normalized_scheduled_time} 定时领足迹"
@@ -2260,7 +2441,7 @@ def run_inland_lake_fishing(
         runtime.log(
             f"鱼塘自动钓鱼已启动（{stop_policy.startup_target_note()}，抛竿策略：{cast_strategy.label_zh}，"
             f"{quality_zh}，{end_mode_zh}，{sprint_zh}{fp_zh}；"
-            f"2D 连续沿线追踪 + {seg_zh}，{light_zh(light, sunrise_h, sunset_h)}）。"
+            f"{route_mode_zh} + {seg_zh}，{light_zh(light, sunrise_h, sunset_h)}）。"
         )
 
         while not runtime.stopped:
@@ -2440,6 +2621,12 @@ def run_inland_lake_fishing(
                                 school_status,
                             )
                         continue
+                    else:
+                        runtime.log(
+                            f"鱼影候选二次确认时消失（位置 {int(best_fish.cx)},{int(best_fish.cy)}），"
+                            "继续巡逻。",
+                            detail=True,
+                        )
                 else:
                     approaching_fish = True
 
@@ -2476,12 +2663,13 @@ def run_inland_lake_fishing(
             elif step_status == "corner_needs_camera":
                 counters.stop_reason = "需要自动转镜头"
                 counters.telemetry_stop_reason = "corner_needs_camera"
-                runtime.log("白线在此转弯或到达终点，但未开启自动转镜头，鱼塘自动钓鱼停止。")
+                runtime.log(f"{route_zh}在此转弯或到达终点，但未开启自动转镜头，鱼塘自动钓鱼停止。")
                 return InlandLakeFishingResult(
                     False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "corner_needs_camera"
                 )
             elif step_status == "line_lost":
-                counters.stop_reason = "丢失白线"
+                line_lost_reason = "丢失柏油路" if route_surface == "asphalt" else "丢失白线"
+                counters.stop_reason = line_lost_reason
                 counters.telemetry_stop_reason = "line_lost"
                 sampler.submit(
                     frame,
@@ -2490,8 +2678,12 @@ def run_inland_lake_fishing(
                     priority=True,
                 )
                 runtime.log(
-                    f"看不到脚下的白线，鱼塘自动钓鱼停止（共钓获 {counters.catches} 条）。"
-                    "请检查白线是否连续、有没有被物件挡住。"
+                    f"看不到脚下的{route_zh}，鱼塘自动钓鱼停止（共钓获 {counters.catches} 条）。"
+                    + (
+                        "请检查柏油路是否连续闭合、有没有被树冠、建筑或家具挡住。"
+                        if route_surface == "asphalt"
+                        else "请检查白线是否连续、有没有被物件挡住。"
+                    )
                 )
                 return InlandLakeFishingResult(
                     False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "line_lost"
@@ -2532,9 +2724,10 @@ def run_inland_lake_fishing(
     finally:
         patrol.close(adapter)
         adapter.release()
+        line_lost_reason = "丢失柏油路" if route_surface == "asphalt" else "丢失白线"
         finish_status = (
             "stopped"
-            if runtime.stopped or counters.stop_reason in ("手动停止", "丢失白线")
+            if runtime.stopped or counters.stop_reason in ("手动停止", line_lost_reason)
             else (
                 "interrupted"
                 if counters.telemetry_stop_reason in ("overlay_blocked", "network_disconnected")
@@ -2572,6 +2765,8 @@ def run_inland_lake_fishing(
             target_quality=target_quality,
             cast_strategy=cast_strategy.key,
             route_end_mode=route_end_mode,
+            route_surface=route_surface,
+            path_tile=route_preset_name,
             enable_sprint=enable_sprint,
             seg_backend=seg_backend,
             stop_reason=t_stop_reason,
@@ -2588,10 +2783,45 @@ class InlandLakeFishingAction(CustomAction):
 
     def run(self, context, argv) -> bool:
         runtime = Runtime(context)
-        adapter = runtime._foreground_input()
         params = parse_custom_param(argv.custom_action_param)
-        result = run_inland_lake_fishing(
-            runtime, adapter, params, context=context,
-            maa_task_id=getattr(getattr(argv, "task_detail", None), "task_id", None),
-        )
-        return bool(result.succeeded)
+        original_controller = runtime.controller
+        mumu_adb = False
+        try:
+            from maapetit.agent.navigation.mumu_android import prepare_mumu_runtime
+
+            mumu_adb = bool(prepare_mumu_runtime(runtime))
+        except Exception as exc:
+            runtime.log(f"MuMu 安卓适配初始化失败：{exc}")
+            return False
+        if mumu_adb:
+            # These helpers automate Windows-only HUDs/key effects.  Leave them
+            # off on the Android profile; the core patrol/cast/reel loop stays on.
+            params["enable_sprint"] = False
+            params["record_harvest"] = False
+            params["auto_claim_footprints"] = False
+            params["auto_radiant_screenshot"] = False
+            runtime.log(
+                "MuMu 安卓模式已启用：高速 EmulatorExtras 截图 + 虚拟摇杆/触屏输入；"
+                "请先手动装备好钓鱼竿，并让角色站在环形柏油路上朝向上方。"
+                "自动切竿、冲刺和渔获识别在本模式关闭；自动进食通过轻点安卓快捷食物碗执行。"
+            )
+        adapter = runtime._foreground_input()
+        try:
+            result = run_inland_lake_fishing(
+                runtime, adapter, params, context=context,
+                maa_task_id=getattr(getattr(argv, "task_detail", None), "task_id", None),
+            )
+            return bool(result.succeeded)
+        finally:
+            if mumu_adb:
+                runtime.controller = original_controller
+                runtime._input = None
+                try:
+                    from maapetit.agent.task_control import active_session
+
+                    session = active_session()
+                    if session is not None:
+                        session._controller = original_controller
+                        session._adapter = None
+                except Exception:
+                    pass

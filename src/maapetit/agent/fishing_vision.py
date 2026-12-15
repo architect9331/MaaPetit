@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 
 from maapetit.agent.img_types import Frame
+from maapetit.agent.navigation.android_control import is_android_adapter
 from maapetit.agent.time_budget import timed_fn
 from maapetit.agent.daily.runtime import FULL_ROI, OCRHit, RESOURCE, capture_original_frame
 from maapetit.agent import debug_hud
@@ -1368,6 +1369,7 @@ class FishingVision:
         self._image_root = image_root
         self._horizontal_scale_fn = horizontal_scale_fn
         self._horizontal_scale = 1.0
+        self._android_idle_predicate: Callable[[Frame], bool] | None = None
         self._bite_templates: list[tuple[float, Frame]] = []
         self._bite_templates_half: list[tuple[float, Frame]] = []
         self._max_bite_dim: int = 32
@@ -1462,7 +1464,7 @@ class FishingVision:
 
     @property
     def tool_tab_ready(self) -> bool:
-        return self._tool_tab is not None
+        return self._tool_tab is not None or self._android_idle_predicate is not None
 
     @property
     def rod_action_ready(self) -> bool:
@@ -1630,6 +1632,8 @@ class FishingVision:
         allow_ocr: bool = False,
     ) -> bool:
         """Return True when the bottom-right `Tab` tool indicator is visible (idle / not fishing)."""
+        if self._android_idle_predicate is not None:
+            return bool(self._android_idle_predicate(frame))
         if self._tool_tab is not None:
             cc_score, sq_score = self.tool_tab_scores(frame)
             if cc_score >= TOOL_TAB_CC_THRESHOLD and sq_score >= TOOL_TAB_SQ_THRESHOLD:
@@ -3634,6 +3638,12 @@ def ensure_fishing_rod_equipped(
     holding a fishing rod). Supports both hold-and-release and toggle wheel behavior,
     as well as both locked-pointer and unlocked-cursor selection.
     """
+    if is_android_adapter(adapter):
+        # The Android HUD is different from the Windows HUD and these assets do
+        # not contain an Android rod-wheel resource set yet.  The MuMu profile is
+        # deliberately hands-off: the player equips the rod before starting.
+        runtime.log("MuMu 安卓模式：跳过自动切竿，请先手动装备钓鱼竿。", detail=True)
+        return True
     if not vision.rod_action_ready:
         return True
 
