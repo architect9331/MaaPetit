@@ -128,7 +128,7 @@ Windows 开启系统 HDR 后，传统 8-bit 截图路径会出现高光裁切、
 
 Rust 宿主在独立的 Tokio 异步任务中启动基于 Axum 0.7 的 HTTP 与 WebSocket 服务，不阻塞桌面主窗口启动：
 
-- **绑定地址与端口**：默认端口 `DEFAULT_PORT = 12701`；若端口已被占用，自动顺延尝试 `12702`、`12703` 直至绑定成功。`allowLanAccess` 关闭（默认）时仅绑定 `127.0.0.1`；开启后绑定 `0.0.0.0`，允许同一局域网内的手机或平板浏览器访问。修改端口或局域网开关后需重启客户端生效。
+- **绑定地址与端口**　默认监听 `127.0.0.1:12701`。桌面端可在端口占用时顺延，确认开启 `allowLanHttp` 后重启才会监听 `0.0.0.0`。独立宿主使用指定端口，只有传入 `--allow-lan` 时才对外监听。两者均使用明文 HTTP。
 - **核心路由**　下列路径省略了共同前缀 `/api`。实例、任务和截图由 `maa/mod.rs` 组装，和其他业务路由共用会话验证。
   - 配置与业务数据：`GET /interface`、`GET|PUT|POST /config`、`GET /account-state`、`GET /fishing-stats`、`POST /fishing-stats/clear`、`GET /background-image` 以及日志与心跳查询接口。
   - MaaFramework 控制：`GET /maa/state`、`GET /maa/initialized`、`GET /maa/devices`、`GET /maa/windows`、`PUT|DELETE /maa/instances/:id`，以及实例级子路由 `/maa/instances/:id/connect`、`/resource/load`、`/tasks/run`、`/tasks/start`、`/tasks/stop` 和截图预览接口。
