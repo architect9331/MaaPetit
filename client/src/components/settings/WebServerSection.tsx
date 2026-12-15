@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { isTauri, loggers } from '@/utils';
 import { useAppStore } from '@/stores/appStore.ts';
 import { useShallow } from 'zustand/react/shallow';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { SwitchButton } from '@/components/FormControls.tsx';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
@@ -26,7 +27,7 @@ export function getAddressOptions(info: WebServerInfo | null) {
     : [{ ip: '127.0.0.1', name: '' }];
   return addresses.map(({ ip, name }) => ({
     value: ip,
-    label: `${info.allowLanAccess ? 'https' : 'http'}://${ip}:${info.port}`,
+    label: `http://${ip}:${info.port}`,
     description: name,
   }));
 }
@@ -105,21 +106,22 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
   const selected = options.find(({ value }) => value === selectedIp) ?? options[0];
   const listeningAddress = isTauri() ? selected?.label : window.location.origin;
 
-  const handleLanAccessToggle = useCallback(
-    (v: boolean) => {
-      setAllowLanAccess(v);
-      if (isTauri()) setShowRestartPrompt(true);
-    },
-    [setAllowLanAccess],
-  );
+  const [pendingLan, setPendingLan] = useState<'lan' | 'server' | null>(null);
 
-  const handleWebServerToggle = useCallback(
-    (v: boolean) => {
-      setWebServerEnabled(v);
-      if (isTauri()) setShowRestartPrompt(true);
-    },
-    [setWebServerEnabled],
-  );
+  function changeAccess(target: 'lan' | 'server', enabled: boolean) {
+    if (enabled && (target === 'lan' || allowLanAccess)) {
+      setPendingLan(target);
+      return;
+    }
+    applyAccess(target, enabled);
+  }
+
+  function applyAccess(target: 'lan' | 'server', enabled: boolean) {
+    if (target === 'lan') setAllowLanAccess(enabled);
+    else setWebServerEnabled(enabled);
+    setPendingLan(null);
+    setShowRestartPrompt(true);
+  }
 
   const handlePortBlur = useCallback(() => {
     const parsed = parseInt(portInput, 10);
@@ -207,7 +209,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
             </div>
           </div>
           <div className="mp-set-row-right">
-            <SwitchButton value={webServerEnabled} onChange={handleWebServerToggle} />
+            <SwitchButton value={webServerEnabled} onChange={value => changeAccess('server', value)} />
           </div>
         </div>
 
@@ -309,10 +311,22 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
           </div>
           <div className="mp-set-row-right">
             {allowLanAccess && <small>{t('webserver.allowLanAccessHint')}</small>}
-            <SwitchButton value={allowLanAccess} onChange={handleLanAccessToggle} />
+            <SwitchButton value={allowLanAccess} onChange={value => changeAccess('lan', value)} />
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={pendingLan !== null}
+        title={t('webserver.lanWarningTitle')}
+        message={t('webserver.lanWarning')}
+        confirmText={t('webserver.enableLanHttp')}
+        cancelText={t('common.cancel')}
+        destructive
+        confirmOnEnter={false}
+        onCancel={() => setPendingLan(null)}
+        onConfirm={() => pendingLan && applyAccess(pendingLan, true)}
+      />
 
       {showRestartPrompt && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[8px] border border-accent/30 bg-accent/6 px-4 py-3 text-[13px]">

@@ -14,15 +14,15 @@ const info: WebServerInfo = {
 describe('Web server addresses', () => {
   it('preserves the recommendation and uses the bound port for all interfaces', () => {
     expect(getAddressOptions(info)).toEqual([
-      { value: '192.168.1.5', label: 'https://192.168.1.5:12703', description: 'Wi-Fi' },
-      { value: '10.0.0.2', label: 'https://10.0.0.2:12703', description: 'Ethernet' },
+      { value: '192.168.1.5', label: 'http://192.168.1.5:12703', description: 'Wi-Fi' },
+      { value: '10.0.0.2', label: 'http://10.0.0.2:12703', description: 'Ethernet' },
     ]);
   });
 
   it('only offers loopback for local listeners or when no LAN IP is available', () => {
     for (const override of [{ allowLanAccess: false }, { lanAddresses: [] }]) {
       expect(getAddressOptions({ ...info, ...override }).map(o => o.label))
-        .toEqual([override.allowLanAccess === false ? 'http://127.0.0.1:12703' : 'https://127.0.0.1:12703']);
+        .toEqual(['http://127.0.0.1:12703']);
     }
   });
 
