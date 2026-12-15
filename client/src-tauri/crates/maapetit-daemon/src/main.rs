@@ -65,7 +65,7 @@ struct Cli {
     #[arg(long, value_name = "U16", value_parser = clap::value_parser!(u16).range(1..))]
     port: Option<u16>,
 
-    /// Allow binding `0.0.0.0` (explicit opt-in, independent of desktop)
+    /// Listen on all IPv4 interfaces over unencrypted HTTP. Use only on a trusted LAN.
     #[arg(long)]
     allow_lan: bool,
 
@@ -200,6 +200,9 @@ async fn serve_until_shutdown(
         if !web_settings.enabled {
             tokio::select!{()=clock=>return Err("Scheduler exited unexpectedly".into()),()=wait_for_shutdown_signal()=>{}}
             return Ok(false);
+        }
+        if web_settings.allow_lan {
+            eprintln!("Warning: LAN HTTP is unencrypted. Pairing codes, sessions and screenshots may be intercepted. Use only on a trusted network.");
         }
         let mut server = maapetit_web::WebServer::bind(
             web_settings,

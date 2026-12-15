@@ -1,6 +1,5 @@
 //! Host-owned listener and shutdown.
 use super::*;
-use axum_server::tls_rustls::RustlsConfig;
 use std::io;
 use tokio::{net::TcpListener, task::JoinHandle};
 
@@ -25,44 +24,7 @@ impl WebSettings {
                 .and_then(|v| u16::try_from(v).ok())
                 .filter(|&v| v != 0)
                 .unwrap_or(DEFAULT_PORT),
-            allow_lan: settings["allowLanAccess"].as_bool().unwrap_or(false),
-        }
-    }
-}
-/// The only non-loopback variant owns an initialized TLS configuration.
-enum Transport {
-    Local,
-    Lan(RustlsConfig),
-}
-
-impl Transport {
-    async fn resolve(
-        settings: WebSettings,
-        cert: Option<std::ffi::OsString>,
-        key: Option<std::ffi::OsString>,
-    ) -> io::Result<Self> {
-        if !settings.enabled || settings.port == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "disabled listener or zero port",
-            ));
-        }
-        if !settings.allow_lan {
-            return Ok(Self::Local);
-        }
-        let (Some(cert), Some(key)) = (cert, key) else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "LAN requires MAAPETIT_TLS_CERT and MAAPETIT_TLS_KEY",
-            ));
-        };
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        Ok(Self::Lan(RustlsConfig::from_pem_file(cert, key).await?))
-    }
-    fn address(&self) -> Ipv4Addr {
-        match self {
-            Self::Local => Ipv4Addr::LOCALHOST,
-            Self::Lan(_) => Ipv4Addr::UNSPECIFIED,
+            allow_lan: settings["allowLanHttp"].as_bool().unwrap_or(false),
         }
     }
 }
@@ -70,7 +32,6 @@ impl Transport {
 /// A bound listener with a fully configured application.
 pub struct WebServer {
     restart: Arc<tokio::sync::Notify>,
-    transport: Transport,
     pub(super) sessions: Arc<session::Sessions>,
     pub(super) listener: TcpListener,
     pub(super) router: Router,
@@ -87,13 +48,17 @@ impl WebServer {
         events: Arc<EventBus>,
         aggregator: Arc<AggregatorState>,
     ) -> io::Result<Self> {
-        let transport = Transport::resolve(
-            settings,
-            std::env::var_os("MAAPETIT_TLS_CERT"),
-            std::env::var_os("MAAPETIT_TLS_KEY"),
-        )
-        .await?;
-        let ip = transport.address();
+        if !settings.enabled || settings.port == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "disabled listener or zero port",
+            ));
+        }
+        let ip = if settings.allow_lan {
+            Ipv4Addr::UNSPECIFIED
+        } else {
+            Ipv4Addr::LOCALHOST
+        };
         let mut port = settings.port;
         let end = if fallback {
             port.saturating_add(MAX_PORT_ATTEMPTS - 1)
@@ -123,7 +88,6 @@ impl WebServer {
         log::info!("Web server listening on {address}");
         Ok(Self {
             restart,
-            transport,
             sessions,
             listener,
             router,
@@ -134,15 +98,7 @@ impl WebServer {
     /// Start the server on the current runtime.
     pub fn spawn(self) -> ServerHandle {
         let address = self.address;
-        let task = tokio::spawn(async move {
-            if let Transport::Lan(tls) = self.transport {
-                axum_server::from_tcp_rustls(self.listener.into_std()?, tls)
-                    .serve(self.router.into_make_service())
-                    .await
-            } else {
-                axum::serve(self.listener, self.router).await
-            }
-        });
+        let task = tokio::spawn(async move { axum::serve(self.listener, self.router).await });
         ServerHandle {
             restart: self.restart,
             address,
@@ -216,21 +172,17 @@ impl Drop for ServerHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[tokio::test]
-    async fn lan_requires_both_tls_inputs_before_binding() {
-        let settings = WebSettings {
-            enabled: true,
-            port: DEFAULT_PORT,
-            allow_lan: true,
-        };
-        assert!(Transport::resolve(settings, None, None).await.is_err());
-        assert!(Transport::resolve(settings, Some("cert".into()), None)
-            .await
-            .is_err());
-        assert!(Transport::resolve(settings, None, Some("key".into()))
-            .await
-            .is_err());
+    #[test]
+    fn desktop_requires_explicit_http_consent_after_upgrade() {
+        let mut config = serde_json::json!({"settings": {
+            "webServerEnabled": true,
+            "allowLanAccess": true
+        }});
+        assert!(!WebSettings::desktop(&config).allow_lan);
+        config["settings"]["allowLanHttp"] = true.into();
+        assert!(WebSettings::desktop(&config).allow_lan);
     }
+
     #[tokio::test]
     async fn lifecycle_shutdown_releases_listener_immediately() {
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
@@ -241,7 +193,6 @@ mod tests {
             listener,
             router: Router::new(),
             address: addr,
-            transport: Transport::Local,
             sessions: Arc::default(),
         }
         .spawn();

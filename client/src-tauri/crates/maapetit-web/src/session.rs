@@ -229,12 +229,10 @@ pub(super) async fn login(
     ) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    let secure = if state.allow_lan_access {
-        "; Secure"
-    } else {
-        ""
-    };
-    (StatusCode::NO_CONTENT,[(header::SET_COOKIE,format!("maapetit_session={key}; HttpOnly; SameSite=Strict; Path=/api; Max-Age=43200{secure}"))]).into_response()
+    let cookie = format!(
+        "maapetit_session={key}; HttpOnly; SameSite=Strict; Path=/api; Max-Age=43200"
+    );
+    (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response()
 }
 /// List active browsers, including the caller.
 pub(super) async fn list(State(state): State<WebState>, headers: HeaderMap) -> impl IntoResponse {
@@ -298,16 +296,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lan_http_pairing_accepts_default_port_and_issues_a_browser_cookie() {
+        let sessions = Arc::new(Sessions::default());
+        let mut state = state(sessions.clone());
+        state.allow_lan_access = true;
+        state.actual_port = 80;
+        let request = axum::http::Request::post("/api/session/pair")
+            .header("host", "192.168.1.50")
+            .header("origin", "http://192.168.1.50")
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::to_string(&sessions.issue()).unwrap()))
+            .unwrap();
+        let response = router(state).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let cookie = response.headers()["set-cookie"].to_str().unwrap();
+        assert!(cookie.contains("HttpOnly; SameSite=Strict; Path=/api"));
+        assert!(!cookie.contains("Secure"));
+    }
+
+    #[tokio::test]
     async fn http2_reaches_session_authentication() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let sessions = Arc::new(Sessions::default());
         let key = sessions.redeem(&sessions.issue(), "browser").unwrap();
         let mut state = state(sessions);
         state.actual_port = addr.port();
         state.allow_lan_access = true;
-        let server =
-            tokio::spawn(axum_server::from_tcp(listener).serve(router(state).into_make_service()));
+        let server = tokio::spawn(async move { axum::serve(listener, router(state)).await });
         let client = reqwest::Client::builder()
             .no_proxy()
             .http2_prior_knowledge()

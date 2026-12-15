@@ -458,9 +458,7 @@ async fn enforce_api_origin(
         .and_then(|v| v.parse::<axum::http::uri::Authority>().ok());
     let valid_host = host.as_ref().is_some_and(|h| {
         (is_loopback_host(h.host()) || (state.allow_lan_access && is_lan_host(h.host())))
-            && h.port_u16()
-                .unwrap_or(if state.allow_lan_access { 443 } else { 80 })
-                == state.actual_port
+            && h.port_u16().unwrap_or(80) == state.actual_port
     });
     if !valid_host
         || headers
