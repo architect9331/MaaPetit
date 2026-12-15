@@ -16,7 +16,8 @@ from maapetit.agent.game_view import REFERENCE_VIEWPORT, GameViewport
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.orchard import OrchardError, Point, Pulse, Tree
 from maapetit.agent.orchard_harvest import Attempt, HarvestLog
-from maapetit.agent.task_control import TaskStopped, task_session
+from maapetit.agent.task_control import FocusLost, TaskStopped, task_session
+from maapetit.agent.telemetry import telemetry_scope
 from tests.test_focus_lost_debounce import _FakeContext
 from tests.test_orchard_map import scene
 
@@ -108,7 +109,7 @@ def test_focus_change_during_input_check_never_sends_old_movement():
     c.adapter._down.assert_not_called()
 
 
-@pytest.mark.parametrize("nested", ["movement", "mouse", "swipe", "food"])
+@pytest.mark.parametrize("nested", ["guard", "movement", "mouse", "swipe", "food", "camera", "drag"])
 def test_nested_input_aborts_on_focus_loss_even_if_next_poll_recovers(monkeypatch, nested):
     from maapetit.agent.daily.runtime import Runtime
     from maapetit.agent.game_keys import Binding
@@ -135,6 +136,27 @@ def test_nested_input_aborts_on_focus_loss_even_if_next_poll_recovers(monkeypatc
     sent = MagicMock()
 
     def issue(self):
+        if nested in ("camera", "drag"):
+            # 前置检查时游戏还在前台，只有手势就绪探测能观察到本次失焦。
+            def interrupt():
+                adapter.foreground.side_effect = [False, True, True]
+                return ForegroundInput.poll_input_focus(adapter)
+
+            adapter.foreground.side_effect = None
+            adapter.foreground.return_value = True
+            adapter.poll_input_focus = interrupt
+            if nested == "camera":
+                with patch.object(inputs, "ForegroundInput", return_value=adapter):
+                    self.pulse(Pulse(dy=40, duration_ms=128))
+            else:
+                self.capture = scene
+                rt.frame_viewport = REFERENCE_VIEWPORT
+                with patch.object(action, "map_open", return_value=True):
+                    self.drag((320, 250), (640, 250))
+            return True
+        if nested == "guard":
+            self.guard()
+            return True
         if nested == "swipe":
             return rt.swipe(320, 250, 640, 250)
         if nested == "food":
@@ -148,9 +170,14 @@ def test_nested_input_aborts_on_focus_loss_even_if_next_poll_recovers(monkeypatc
     with task_session(_FakeContext(), 1) as session, patch.object(action, "progress_overlay"):
         session.mark_started()
         session._adapter = adapter
-        with pytest.raises(TaskStopped):
-            run_orchard(rt, {"route_style": "orchard_select"})
+        with telemetry_scope() as metrics:
+            assert not run_orchard(rt, {"route_style": "orchard_select"})
+        assert metrics["orchard_pause_reason"] == "focus_lost"
+        message = rt.log.call_args.args[0]
+        assert "暂停" in message and "失去焦点" in message and "重新定位" in message
         adapter.controller.post_key_down.assert_not_called()
+        adapter.controller.post_relative_move.assert_not_called()
+        adapter.controller.post_touch_down.assert_not_called()
         rt._tap_food.assert_not_called()
         sent.assert_not_called()
         adapter.release.assert_called()
@@ -164,30 +191,33 @@ def test_focus_loss_never_replays_cleanup_or_continues_after_skipped_cleanup(in_
     c = fake_controller()
     c.adapter.foreground.side_effect = [False, True, True]
     cleanup = MagicMock()
-    with pytest.raises(TaskStopped):
+    with pytest.raises(FocusLost):
         with c._on_exit(cleanup, requires_focus=True):
             if in_body:
                 c.guard()
     cleanup.assert_not_called()
 
 
-def test_swipe_focus_probe_invalidates_later_input_but_does_not_prevent_release():
+def test_only_an_explicit_input_probe_latches_focus_loss_and_still_allows_release():
     from maapetit.agent.navigation.controller import Win32ForegroundInput
 
     adapter = object.__new__(Win32ForegroundInput)
     adapter.user32 = MagicMock()
     adapter.hwnd = 42
-    adapter.user32.GetForegroundWindow.side_effect = [0, 42, 42]
+    adapter.user32.GetForegroundWindow.side_effect = [0, 0, 42, 42]
     adapter.stopped = lambda: False
     adapter.controller = MagicMock()
     adapter.held = {87}
     with task_session(_FakeContext(), 1) as session:
         session.mark_started()
         with session.continuous_foreground():
+            before = session.generation
             assert not adapter.foreground()
+            assert session.generation == before
+            assert not adapter.poll_input_focus()
             adapter.release_key(87)
             adapter.controller.post_key_up.assert_called_once_with(87)
-            with pytest.raises(TaskStopped):
+            with pytest.raises(FocusLost):
                 adapter.check()
 
 
@@ -208,7 +238,7 @@ def test_fullscreen_focus_loss_in_bounds_check_cancels_before_mouse_input(camera
           patch.object(inputs, "ForegroundInput", return_value=adapter),
           patch.object(inputs, "send_mouse") as send):
         session.mark_started()
-        with session.continuous_foreground(), pytest.raises(TaskStopped):
+        with session.continuous_foreground(), pytest.raises(FocusLost):
             if camera:
                 inputs.relative_camera(device, 20, 0, humanize=False)
             else:
@@ -237,7 +267,7 @@ def test_overlay_focus_loss_prevents_next_input_even_if_game_is_back(monkeypatch
             return True
 
         c.execute = issue
-        with pytest.raises(TaskStopped):
+        with pytest.raises(FocusLost):
             c.run()
         window.Overlay.return_value.hide.assert_called_once()
         c.adapter._down.assert_not_called()
@@ -628,6 +658,7 @@ def test_write_permission_hint_or_manual_stop_always_releases_inputs(monkeypatch
         else:
             with pytest.raises(TaskStopped, match="stop"):
                 run_orchard(rt, {"route_style": "orchard_select"})
+            rt.log.assert_not_called()
         rt._foreground_input.return_value.release.assert_called_once()
 
 

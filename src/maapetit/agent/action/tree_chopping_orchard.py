@@ -71,7 +71,8 @@ from maapetit.agent.orchard_map import (
 )
 from maapetit.agent.orchard_navigation import Approach, Route, Travel
 from maapetit.agent.progress_overlay import progress_overlay
-from maapetit.agent.task_control import TaskStopped, active_session
+from maapetit.agent.task_control import FocusLost, TaskStopped, active_session
+from maapetit.agent.telemetry import record_task_metrics
 from maapetit.agent.tree_chopping_vision import TreeChoppingVision, ensure_axe_equipped
 
 from . import tree_chopping_controls as controls
@@ -146,7 +147,7 @@ class Controller:
         if self.rt.stopped:
             raise TaskStopped("已停止林区任务")
         if not self.adapter.foreground():
-            raise TaskStopped("游戏已失去焦点，请重新定位")
+            raise FocusLost()
         self.adapter.check()
         if self.adapter.generation != self.generation:
             raise OrchardError("会话已变化，请重新定位")
@@ -171,6 +172,7 @@ class Controller:
                 dx, dy = (round(v * end / pulse.duration_ms) - round(v * prev / pulse.duration_ms)
                           for v in (pulse.dx, pulse.dy))
                 if (dx or dy) and not relative_camera(self.rt.controller, dx, dy, humanize=False):
+                    self.guard()
                     raise OrchardError("镜头输入未生效")
                 self.adapter.wait((end - prev) / 1000, restore=False)
                 for ms, release in held:
@@ -263,6 +265,7 @@ class Controller:
         view = self.rt.viewport
         if not self.rt.swipe(*map_point(view, *start), *map_point(view, *end),
                              duration_ms=275, end_hold_ms=135, post_delay=.52):
+            self.guard()
             raise OrchardError("地图拖动失败")
 
     def _short_pan(self, frame: Frame) -> Frame | None:
@@ -301,10 +304,10 @@ class Controller:
         try:
             yield
         except Exception as primary:
-            if not requires_focus or not isinstance(primary, TaskStopped):
+            if not requires_focus or not isinstance(primary, (TaskStopped, FocusLost)):
                 try:
                     finish()
-                except TaskStopped as stop:
+                except (TaskStopped, FocusLost) as stop:
                     raise stop from primary
                 except Exception as error:
                     primary.add_note(f"收尾时另有错误，{error}")
@@ -789,7 +792,9 @@ def run_orchard(rt: Runtime, params: Mapping[str, object]) -> bool:
         return False
     try:
         return Controller(rt, Options.parse(params)).run()
-    except (OrchardError, OSError, json.JSONDecodeError, cv2.error) as error:
+    except (FocusLost, OrchardError, OSError, json.JSONDecodeError, cv2.error) as error:
+        if isinstance(error, FocusLost):
+            record_task_metrics(orchard_pause_reason="focus_lost")
         if isinstance(error, PermissionError):
             rt.log("林区任务暂停，请检查配置目录的读取和写入权限，或关闭正在占用地图文件的程序。")
         else:

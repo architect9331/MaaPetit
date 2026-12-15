@@ -32,6 +32,13 @@ class TaskStopped(NavigationError):
     pass
 
 
+class FocusLost(NavigationError):
+    """A position-dependent task cannot resume its previous actions."""
+
+    def __init__(self) -> None:
+        super().__init__("游戏失去焦点或会话已变化，请切回游戏并重新定位后再启动。")
+
+
 _ACTIVE: ContextVar[ForegroundSession | None] = ContextVar("foreground_task", default=None)
 REFOCUS_INTERVAL = 3
 DEFAULT_STOP_POLL_INTERVAL = 0.1
@@ -512,7 +519,7 @@ class ForegroundSession:
         if self.waiting or self.generation != self._required_generation or not active.foreground():
             self.note_focus_loss()
             self.release_inputs()
-            raise TaskStopped("游戏失去焦点或会话已变化，重新定位后再试。")
+            raise FocusLost()
 
     def wait(
         self,

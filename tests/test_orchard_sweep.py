@@ -12,7 +12,7 @@ from maapetit.agent.action import tree_chopping_orchard as action
 from maapetit.agent.orchard import OrchardError, Point, Tree
 from maapetit.agent.orchard_map import OX, OY, RouteBlocked, Selection, cell, terrain
 from maapetit.agent.orchard_navigation import Route
-from maapetit.agent.task_control import TaskStopped
+from maapetit.agent.task_control import FocusLost, TaskStopped
 from tests.test_orchard import config, fake_controller
 from tests.test_orchard_map import scene
 
@@ -199,7 +199,7 @@ def test_blocked_return_does_not_interact_after_focus_loss_or_without_a_pickup_p
         c.check_other_side(tree, tree.stand(), route, MagicMock())
     c.adapter.foreground.return_value = False
     c.prompt.return_value = True
-    with pytest.raises(TaskStopped, match="焦点"):
+    with pytest.raises(FocusLost, match="焦点"):
         c.check_other_side(tree, tree.stand(), route, MagicMock())
     c.collect.assert_not_called()
     assert c.hud.call_count == 1

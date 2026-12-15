@@ -169,6 +169,16 @@ class ForegroundInput:
         if session is not None:
             session.check_continuous_focus(self)
 
+    def poll_input_focus(self) -> bool:
+        """Latch loss during a gesture without interrupting its mandatory release."""
+        if self.foreground():
+            return True
+        from maapetit.agent.task_control import active_session
+        session = active_session()
+        if session is not None:
+            session.note_focus_loss()
+        return False
+
     def window_alive(self) -> bool:
         raise NotImplementedError
 
@@ -742,14 +752,7 @@ class Win32ForegroundInput(ForegroundInput):
         return bool(self.user32.IsIconic(self.hwnd))
 
     def foreground(self) -> bool:
-        focused = bool(self.user32.IsWindow(self.hwnd) and self.user32.GetForegroundWindow() == self.hwnd)
-        if not focused:
-            # Drag readiness and cleanup also poll this directly, outside session.wait().
-            from maapetit.agent.task_control import active_session
-            session = active_session()
-            if session is not None:
-                session.note_focus_loss()
-        return focused
+        return bool(self.user32.IsWindow(self.hwnd) and self.user32.GetForegroundWindow() == self.hwnd)
 
     def _process_basename(self, pid: int) -> str | None:
         """Return only the executable basename for a PID (never full user paths)."""
@@ -922,7 +925,7 @@ class Win32ForegroundInput(ForegroundInput):
                 and c_top <= int(mon.top)
                 and c_right >= int(mon.right)
                 and c_bottom >= int(mon.bottom)
-                and self.foreground()
+                and self.poll_input_focus()
             )
             if is_fullscreen_fg:
                 return left, top, right, bottom
@@ -1057,7 +1060,7 @@ class Win32ForegroundInput(ForegroundInput):
             yield
         finally:
             try:
-                if not clipped and self.foreground():
+                if not clipped and self.poll_input_focus():
                     self._ensure_cursor_in_bounds(bounds)
             finally:
                 if clipped:
@@ -1564,7 +1567,7 @@ class Win32ForegroundInput(ForegroundInput):
         if key not in self.held:
             return
         try:
-            if self.foreground():
+            if self.poll_input_focus():
                 try:
                     released = self.controller.post_key_up(key).wait().succeeded
                 except (OSError, RuntimeError, ValueError):
@@ -1580,7 +1583,7 @@ class Win32ForegroundInput(ForegroundInput):
         if button not in self.buttons:
             return
         try:
-            if self.foreground():
+            if self.poll_input_focus():
                 try:
                     released = self.controller.post_touch_up(button).wait().succeeded
                 except (OSError, RuntimeError, ValueError):
@@ -1748,7 +1751,7 @@ def _send_relative_move_once(controller: ControllerProtocol, adapter: Foreground
         adapter.check_continuous_focus()
         if controller.post_relative_move(dx, dy).wait().succeeded:
             return True
-        if not adapter.foreground():
+        if not adapter.poll_input_focus():
             return False
         return adapter._relative_move_fallback(dx, dy)
 
@@ -1775,7 +1778,7 @@ def relative_camera(controller: ControllerProtocol, dx: int, dy: int, *, humaniz
     session = active_session()
     if session is not None:
         adapter.check()
-    if not adapter.foreground():
+    if not adapter.poll_input_focus():
         return False
     profile = _resolve_motion_profile(humanize, session)
     if profile is None:
@@ -1789,7 +1792,7 @@ def relative_camera(controller: ControllerProtocol, dx: int, dy: int, *, humaniz
                 # sub-steps no longer reflect a continuous motion, so stop rather than
                 # dump the remaining stale delta onto whatever the camera is now at.
                 return False
-        if not adapter.foreground():
+        if not adapter.poll_input_focus():
             return False
         if not _send_relative_move_once(controller, adapter, step_dx, step_dy):
             return False
