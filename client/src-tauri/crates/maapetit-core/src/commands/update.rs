@@ -303,7 +303,7 @@ fn remove_path(path: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
-fn ensure_mutable_installation(target: &std::path::Path) -> Result<(), String> {
+pub(crate) fn ensure_mutable_installation(target: &std::path::Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     if target.ancestors().any(|path| path.extension().is_some_and(|ext| ext == "app")) {
         return Err("macOS 应用包需要通过 DMG 整体替换，请下载 macOS 完整安装包。".to_string());

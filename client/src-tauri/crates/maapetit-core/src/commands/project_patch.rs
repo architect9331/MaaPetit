@@ -279,6 +279,7 @@ pub async fn apply_project_patch_impl(
     tokio::task::spawn_blocking(move || {
         let extract = std::fs::canonicalize(extract_dir).map_err(|e| e.to_string())?;
         let target = std::fs::canonicalize(target_dir).map_err(|e| e.to_string())?;
+        super::update::ensure_mutable_installation(&target)?;
         apply(&extract, &target, &new_version)?;
         if let Err(error) = super::update::sync_windows_uninstall_version(&target, &new_version) {
             log::warn!("Unable to synchronize installer version: {error}");

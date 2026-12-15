@@ -180,8 +180,9 @@ class TestMacGachaHost(unittest.TestCase):
              mock.patch.object(macgacha.time, "sleep"), \
              mock.patch.object(macgacha.os, "kill") as kill:
             self.assertTrue(self.host.close(42, force=True, graceful_wait=0.2))
+            expected_sigkill = int(getattr(signal, "SIGKILL", signal.SIGTERM))
             self.assertEqual([call.args for call in kill.call_args_list],
-                             [(7, signal.SIGTERM), (7, signal.SIGKILL)])
+                             [(7, signal.SIGTERM), (7, expected_sigkill)])
 
 
 class TestMacHostRegistryAndExtensionPoint(unittest.TestCase):

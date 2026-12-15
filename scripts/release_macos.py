@@ -50,9 +50,9 @@ def native_host():
         raise RuntimeError("macOS runtime packaging requires an Apple Silicon Mac")
 
 
-def sign(path, identity="-", *, executable=False):
+def sign(path, identity="-", *, executable=False, self_signed=False):
     args = ["codesign", "--force", "--sign", identity]
-    if identity != "-":
+    if identity != "-" and not self_signed:
         args += ["--timestamp", "--options", "runtime"]
     if executable:
         args += ["--entitlements", str(ENTITLEMENTS)]
@@ -225,9 +225,9 @@ def notarize(path, profile):
         raise RuntimeError(f"Apple notarization failed: {status}")
 
 
-def package(runtime, executable, output, *, identity="-", notary_profile=None):
+def package(runtime, executable, output, *, identity="-", notary_profile=None, self_signed=False):
     native_host()
-    if notary_profile and identity == "-":
+    if notary_profile and (identity == "-" or self_signed):
         raise ValueError("Notarization requires a Developer ID signing identity")
     runtime, executable = runtime.resolve(), executable.resolve()
     if not executable.is_file():
@@ -262,7 +262,7 @@ def package(runtime, executable, output, *, identity="-", notary_profile=None):
     # Sign libraries and Python before sealing the outer bundle. No --deep signing.
     for path in sorted(app.rglob("*"), key=lambda p: len(p.parts), reverse=True):
         if is_macho(path):
-            sign(path, identity, executable=path.name in {"MaaPetit", "python3.12"})
+            sign(path, identity, executable=path.name in {"MaaPetit", "python3.12"}, self_signed=self_signed)
     installed = resources/"runtime"
     update_records(installed/"python/lib/python3.12/site-packages")
     manifest_path = installed/"runtime-manifest.json"
@@ -271,7 +271,7 @@ def package(runtime, executable, output, *, identity="-", notary_profile=None):
         patch["sha256"] = release.sha256(installed/patch["file"])
     manifest_path.write_text(json.dumps(manifest, indent=2)+"\n", encoding="utf-8")
     integrity(resources/"runtime")
-    sign(app, identity, executable=True)
+    sign(app, identity, executable=True, self_signed=self_signed)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
     verify_runtime(resources/"runtime")
     version = release.read_json(ROOT/"interface.json")["version"]
@@ -292,7 +292,7 @@ def package(runtime, executable, output, *, identity="-", notary_profile=None):
     dmg = output/(stem+".dmg")
     subprocess.run(["hdiutil", "create", "-volname", "MaaPetit", "-srcfolder", str(dmg_source), "-format", "UDZO", str(dmg)], check=True)
     if identity != "-":
-        sign(dmg, identity)
+        sign(dmg, identity, self_signed=self_signed)
     if notary_profile:
         notarize(dmg, notary_profile)
         subprocess.run(["xcrun", "stapler", "staple", str(dmg)], check=True)
@@ -318,6 +318,12 @@ def main():
     pack.add_argument("--output", type=Path, default=ROOT/"artifacts/macos")
     pack.add_argument("--identity", default=os.environ.get("MAAPETIT_SIGNING_IDENTITY") or "-")
     pack.add_argument("--notary-profile", default=os.environ.get("MAAPETIT_NOTARY_PROFILE"))
+    pack.add_argument(
+        "--self-signed",
+        action="store_true",
+        default=os.environ.get("MAAPETIT_SIGNING_SELF_SIGNED", "").strip().lower() in {"1", "true", "yes"},
+        help="Sign with a fixed self-signed certificate (omits --timestamp and hardened runtime flags).",
+    )
     args = parser.parse_args()
     if args.action == "check":
         read_lock()
@@ -327,7 +333,14 @@ def main():
     elif args.action == "verify":
         verify_runtime(args.runtime)
     else:
-        package(args.runtime, args.executable, args.output, identity=args.identity, notary_profile=args.notary_profile)
+        package(
+            args.runtime,
+            args.executable,
+            args.output,
+            identity=args.identity,
+            notary_profile=args.notary_profile,
+            self_signed=args.self_signed,
+        )
 
 
 if __name__ == "__main__":

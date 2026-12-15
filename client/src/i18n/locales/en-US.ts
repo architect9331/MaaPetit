@@ -1549,6 +1549,7 @@ export default {
     viewDetails: 'View Details',
     noDownloadUrl: 'No download URL available. Please fill in CDK or check network environment',
     platformNoPackage: 'No installable update package is published for Linux yet; "Check for updates" here only compares upstream version numbers. To upgrade, watch the Linux tar.gz builds on GitHub Releases.',
+    platformNoPackageMacOS: '"Check for updates" on macOS compares and notifies upstream versions only. To upgrade, download the latest macOS DMG from GitHub Releases, quit MaaPetit, and replace MaaPetit.app (user data is preserved).',
     githubToken: 'GitHub Token (optional)',
     githubTokenPlaceholder: 'ghp_... or github_pat_...',
     githubTokenHint:

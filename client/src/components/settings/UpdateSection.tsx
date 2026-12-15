@@ -29,7 +29,7 @@ import {
 import { createProxySettings } from '@/services/proxyService';
 import { resolveI18nText } from '@/services/contentResolver';
 import { getInterfaceLangKey } from '@/i18n';
-import { isTauri } from '@/utils/paths';
+import { detectPlatform, isTauri } from '@/utils/paths';
 import { InstallErrorAlert, ReleaseNotes, DownloadProgressBar } from '../UpdateInfoCard';
 import {
   startUpdateDownload,
@@ -546,11 +546,15 @@ export function UpdateSection() {
         </button>
       </div>
 
-      {/* Linux 目前不发布可安装的更新包：把「检查更新」的语义说清楚，别让它看起来像能一键升级 */}
+      {/* Linux / macOS 不走应用内静默覆盖升级：明确说明当前「检查更新」仅比对版本 */}
       {!platformCanInstall && (
         <div className="flex items-start gap-2 rounded-[8px] border border-border bg-bg-secondary px-3 py-2 text-xs leading-5 text-text-secondary">
           <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-text-muted" aria-hidden="true" />
-          <span>{t('mirrorChyan.platformNoPackage')}</span>
+          <span>
+            {detectPlatform() === 'macos'
+              ? t('mirrorChyan.platformNoPackageMacOS')
+              : t('mirrorChyan.platformNoPackage')}
+          </span>
         </div>
       )}
 

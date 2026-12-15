@@ -35,7 +35,7 @@ MaaPetit 的 macOS 运行包使用原生 ARM64 客户端、Python Agent 和 MaaF
 
 资源、模型和运行时位于 `MaaPetit.app/Contents/Resources/runtime`。配置、账号状态、钓鱼统计和日志位于 `~/Library/Application Support/MXU`，沿用旧原生客户端的数据目录。客户端启动 Agent 和前任务时通过 `MAAPETIT_DATA_DIR` 传递该目录。可独立运行的开发副本默认继续使用仓库内数据目录。
 
-更新时下载并打开 macOS DMG，退出旧客户端后整体替换 `.app`，用户数据保留。客户端优先选择 DMG，禁止把 Windows 增量包或资源包直接覆盖进已签名的 `.app`。ZIP 是完整应用的备用分发形式，用 Archive Utility 或 `ditto` 解压以保留符号链接和执行权限。
+客户端的「检查更新」在 macOS 上仅用于比对并提示上游新版本，不自动后台下载或就地覆盖已签名的 `.app`（Rust 后端也会拒绝向 `.app` 内写入增量/全量补丁）。需要升级时请从 GitHub Releases 下载新版 macOS DMG，退出旧客户端后整体替换 `MaaPetit.app`，用户数据保留在 `~/Library/Application Support/MXU`。ZIP 是完整应用的备用分发形式，用 Archive Utility 或 `ditto` 解压以保留符号链接和执行权限。
 
 ## 构建
 
@@ -54,6 +54,18 @@ python3.12 scripts/release_macos.py package
 
 macOS 使用 headless OpenCV。锁定 wheel 与 MaaFramework 都定义 Objective-C `CaptureDelegate`；构建过程将 wheel 中该类及对应符号等长改名为 `MPCaptureHelper`，重新签名并更新 wheel RECORD。原始下载保持不变，修改前后哈希写入 `runtime-manifest.json`；验证同时加载两套库并拒绝重复类警告。
 
-默认包使用 ad-hoc 签名，适用于本地开发；公开分发应通过 `--identity 'Developer ID Application: …' --notary-profile PROFILE` 签名和公证。脚本先签原生依赖和内置解释器，再签外层应用，验证签名后生成 DMG。没有开发者证书时不会声称已完成 Apple 公证。
+默认包使用 ad-hoc 签名（`-`），适用于首次试跑与无证书 CI 构建；但 ad-hoc 签名按二进制哈希绑定 macOS TCC 权限，每次重编或升级替换 `.app` 后，都可能出现“系统设置已勾选但应用仍提示无权限”的情况：
+
+- **本地开发调试**：建议在「钥匙串访问 → 证书助理 → 创建证书」中建立一份本地固定自签「代码签名」证书，并在打包时指定该证书：
+
+```sh
+MAAPETIT_SIGNING_IDENTITY="<证书名或 SHA-1 指纹>" MAAPETIT_SIGNING_SELF_SIGNED=1 \
+  python3.12 scripts/release_macos.py package
+```
+
+  （也可直接传 `--identity "<证书名或 SHA-1 指纹>" --self-signed`。）首次从 ad-hoc 切换为固定自签证书后，若系统仍保留旧的无效权限记录，可先在系统设置中删掉旧的 MaaPetit 条目（或执行 `tccutil reset ScreenCapture org.maapetit.desktop && tccutil reset Accessibility org.maapetit.desktop`）再重新授权。
+- **CI 正式发版**：建议维护者在 GitHub Secrets 中配置并妥善保管一份项目专属的**固定自签代码签名证书**（`.p12`），在 CI 打包阶段同样传入 `--identity` 与 `--self-signed`（或对应环境变量），以在版本升级时尽量保持签名身份一致、减少用户权限失效。
+
+脚本先签原生依赖和内置解释器，再签外层应用，验证签名后生成 DMG。
 
 `Build macOS ARM64` 工作流支持独立手动构建和 `workflow_call`，输出相同的运行包。客户端测试暂不加入这个工作流。

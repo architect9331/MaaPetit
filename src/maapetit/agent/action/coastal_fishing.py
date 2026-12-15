@@ -136,7 +136,6 @@ from maapetit.agent.fishing_stop import (
 from maapetit.agent.fishing_vision import (
     MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS,
     CENTER_TOAST_ROI,
-    has_center_toast_cue,
     FishingVision,
     detect_incoming_call_popup,
     dismiss_fishing_blocking_popup,
@@ -3742,13 +3741,10 @@ class CoastalFishingAction(CustomAction):
                         case _ as unreachable:
                             assert_never(unreachable)
 
-                # 1. Periodic multiplayer vitality stop guard (pre-filtered to avoid 600ms+ OCR stalls while walking).
+                # 1. Periodic multiplayer vitality stop guard (scoped to toast ROI to avoid full-screen OCR stalls).
                 if (not patrol_only) and now - last_bag_check_at >= 3.0:
                     last_bag_check_at = now
-                    if (
-                        has_center_toast_cue(frame)
-                        and runtime.find_text(MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None
-                    ):
+                    if runtime.find_text(MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
                         stop_reason = "联机生机值已耗尽"
                         runtime.log("检测到「联机生机值已耗尽」，海岸巡逻钓鱼安全停止。")
                         break

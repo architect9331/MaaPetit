@@ -145,7 +145,7 @@ PHONE_MENU_APP_KEYWORDS = (
     "备忘录",
     "小街角",
 )
-QUICK_FOOD_PANEL_KEYWORDS = ("力气耗尽时可依次食用", "可依次食用")
+QUICK_FOOD_PANEL_KEYWORDS = ("力气耗尽时可依次食用",)
 # Feature-guide dialogs (e.g. 「什么是「印象灯塔」？」) end in a single safe acknowledgement pill.
 # Matched as a whole OCR line (never as a substring) so ordinary body text can never trigger it.
 GUIDE_CONFIRM_BUTTON_KEYWORDS = (
@@ -163,28 +163,6 @@ GUIDE_CONFIRM_FORBID_KEYWORDS = (
 )
 
 CENTER_TOAST_ROI = (260, 110, 760, 250)
-
-
-def has_center_toast_cue(frame) -> bool:
-    """Fast (<0.5ms) pre-filter before running CENTER_TOAST_ROI OCR during patrol.
-
-    Avoids triggering full PaddleOCR every 3s over the left quest tracker when no
-    centered dark/cream toast banner is present on screen. Non-ndarray or tiny
-    mock frames safely return True so unit tests still exercise the OCR path.
-    """
-    if not isinstance(frame, np.ndarray) or frame.ndim != 3 or frame.shape[0] < 360 or frame.shape[1] < 1020:
-        return True
-    crop = frame[120:300, 430:850]
-    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    bright_low_sat = (hsv[:, :, 2] >= 215) & (hsv[:, :, 1] <= 55)
-    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-    sobel_x = cv2.Sobel(gray, cv2.CV_16S, 1, 0, ksize=3)
-    row_edges = (np.abs(sobel_x) >= 90).sum(axis=1)
-    row_bright = bright_low_sat.sum(axis=1)
-    win_edges = np.convolve(row_edges, np.ones(28, dtype=np.int32), mode="valid")
-    win_bright = np.convolve(row_bright, np.ones(28, dtype=np.int32), mode="valid")
-    best_i = int(np.argmax(win_edges))
-    return int(win_edges[best_i]) >= 220 and int(win_bright[best_i]) >= 90
 BLOCKING_PROMPT_ROI = (300, 540, 680, 175)
 BLOCKING_MODAL_ROI = (200, 90, 880, 480)
 BLOCKING_DISMISS_POINT = (640, 675)
@@ -2392,7 +2370,6 @@ def run_reel_loop(
     bg_ignore_segments: list[tuple[int, int, int, int]] = []
     last_bg_sample_at = -1e9
     tab_visible_streak = 0
-    last_reticle_check_at = -1e9
     red_active = False
     red_clear_streak = 0
     red_events = 0
@@ -2740,22 +2717,12 @@ def run_reel_loop(
                 elif bg_model is not None:
                     bg_model.observe_safe(now, frame)
 
-                # Anti-recast guard (all platforms, not just Windows HDR):
-                # A cast-aiming reticle never exists while reeling a hooked fish.
-                if (
-                    not red_active
-                    and detect_reticle is not None
-                    and (now - last_reticle_check_at) >= 0.25
-                ):
-                    last_reticle_check_at = now
-                    if detect_reticle(frame) is not None:
-                        _hold(False)
-                        outcome = "caught"
-                        break
-
                 if use_hdr_heartbeat:
                     held_s = (now - hold_started_at) if hold_started_at is not None else 0.0
                     if held_s >= eff_hb_hold:
+                        # A cast-aiming reticle never exists while reeling a hooked fish; if one
+                        # is visible while LMB is held, we accidentally started aiming from idle
+                        # -> release and exit immediately instead of looping cast/retract.
                         if detect_reticle is not None and detect_reticle(frame) is not None:
                             _hold(False)
                             outcome = "caught"

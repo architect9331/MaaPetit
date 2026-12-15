@@ -150,6 +150,7 @@ def configure(options: dict[str, Any] | None = None) -> MacGameHost:
     global _ACTIVE
     from maapetit.agent.client_config import mxu_config
 
+    _ensure_builtin_providers()
     opts = options or {}
     config = mxu_config(ROOT) or {}
     saved_globals = config.get("globalOptionValues") or {}

@@ -35,7 +35,7 @@ Key configuration retains semantic actions and Windows VK values; the native bou
 
 Bundled resources live in `MaaPetit.app/Contents/Resources/runtime`. Configuration, account state, fishing statistics and logs remain in `~/Library/Application Support/MXU`, preserving the older native client's data location. The client passes this directory to helpers through `MAAPETIT_DATA_DIR`; standalone source checkouts remain portable.
 
-Updates select the macOS DMG. Quit the old client and replace the complete app; user data remains outside it. Updating individual resources inside the signed bundle is rejected. The ZIP is an alternative full-app distribution; extract it with Archive Utility or `ditto` to preserve symlinks and executable permissions.
+On macOS, "Check for updates" compares and notifies upstream versions only—it does not silently download packages or mutate signed `.app` bundles in place (the Rust backend also blocks incremental/full patch writes into `.app`). To upgrade, download the latest macOS DMG from GitHub Releases, quit the old client, and replace `MaaPetit.app`; user data remains in `~/Library/Application Support/MXU`. The ZIP is an alternative full-app distribution; extract it with Archive Utility or `ditto` to preserve symlinks and executable permissions.
 
 ## Build
 
@@ -54,6 +54,18 @@ The app, DMG, ZIP and checksums are generated under `artifacts/macos`. Use a fre
 
 The pinned headless OpenCV wheel and MaaFramework both define the Objective-C `CaptureDelegate` class. Preparation renames the wheel's class and related symbols to the equal-length `MPCaptureHelper`, re-signs the binary and updates its RECORD. Original downloads remain unchanged; before/after hashes are recorded in the runtime manifest. Verification loads both libraries and rejects duplicate-class warnings.
 
-Development builds use ad-hoc signatures. Public distributions can use `--identity 'Developer ID Application: …' --notary-profile PROFILE`. Dependencies and embedded Python are signed before the outer app; signatures are verified before creating the DMG. Ad-hoc builds are not Apple-notarized.
+Default builds use ad-hoc signing (`-`), suitable for quick first runs and secret-free CI builds. However, ad-hoc signatures bind macOS TCC permissions to the binary cdhash, so rebuilding or replacing `.app` can leave System Settings toggles enabled while the app still reports missing permissions:
+
+- **Local development**: Create a fixed local self-signed **Code Signing** certificate in Keychain Access (**Certificate Assistant → Create a Certificate**) and sign local packages with it:
+
+```sh
+MAAPETIT_SIGNING_IDENTITY="<cert-name-or-sha1>" MAAPETIT_SIGNING_SELF_SIGNED=1 \
+  python3.12 scripts/release_macos.py package
+```
+
+  (Or pass `--identity "<cert-name-or-sha1>" --self-signed` directly.) When switching from ad-hoc builds to a fixed self-signed certificate for the first time, remove stale MaaPetit entries in System Settings (or run `tccutil reset ScreenCapture org.maapetit.desktop && tccutil reset Accessibility org.maapetit.desktop`) and re-grant access.
+- **Official CI releases**: Maintainers are encouraged to generate a **fixed project self-signed code-signing certificate** (`.p12`), store it securely in GitHub Secrets, and pass `--identity` with `--self-signed` (or the matching environment variables) during CI packaging so the signing identity stays consistent across upgrades.
+
+Dependencies and embedded Python are signed before the outer app; signatures are verified before creating the DMG.
 
 The `Build macOS ARM64` workflow supports manual builds and `workflow_call`, producing the same packages without running desktop client tests.

@@ -1133,7 +1133,7 @@ async fn discover_desktop_windows(
 
             windows
                 .into_iter()
-                .filter(|w| {
+                .filter(|#[cfg_attr(not(target_os = "macos"), allow(unused_variables))] w| {
                     #[cfg(target_os = "macos")]
                     if class_re.is_none() && is_ignored_macos_window_class(&w.class_name) {
                         return false;

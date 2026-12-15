@@ -447,36 +447,6 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
             for call in matches:
                 self.assertIn("roi=CENTER_TOAST_ROI", call, f"{rel}: {call}")
 
-    def test_has_center_toast_cue_prefilter(self) -> None:
-        import cv2
-        import numpy as np
-        from maapetit.agent.fishing_vision import has_center_toast_cue
-
-        # Clean ocean/beach scene has no center toast banner.
-        clean = np.full((720, 1280, 3), (185, 165, 110), dtype=np.uint8)
-        self.assertFalse(has_center_toast_cue(clean))
-
-        # Dark translucent toast banner with bright white text in upper-center triggers OCR.
-        dark_toast = clean.copy()
-        dark_toast[165:210, 500:780] = (32, 30, 28)
-        cv2.putText(
-            dark_toast, "VITALITY EXHAUSTED", (520, 196),
-            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (245, 245, 245), 2, cv2.LINE_AA,
-        )
-        self.assertTrue(has_center_toast_cue(dark_toast))
-
-        # Bright cream toast banner with dark text in upper-center triggers OCR.
-        cream_toast = clean.copy()
-        cream_toast[165:210, 500:780] = (232, 240, 246)
-        cv2.putText(
-            cream_toast, "VITALITY EXHAUSTED", (520, 196),
-            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (45, 40, 35), 2, cv2.LINE_AA,
-        )
-        self.assertTrue(has_center_toast_cue(cream_toast))
-
-        # Non-ndarray mock frames fail open so unit tests using stub frames still run OCR.
-        self.assertTrue(has_center_toast_cue(object()))
-
 
 class TestCoastalCastStrategyOption(unittest.TestCase):
     def test_normalize_and_resolve_cast_strategy(self) -> None:
@@ -2701,66 +2671,6 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         self.assertEqual(res.outcome, "caught")
         self.assertLess(adapter.now, 2.0)
         self.assertEqual(len([ts for ts, kind in adapter.events if kind == "down"]), 1)
-        self.assertNotIn(0, adapter.buttons)
-
-    def test_accidental_aim_reticle_aborts_reel_loop_in_sdr_mode(self) -> None:
-        """SDR/macOS reel loops also abort immediately when a cast-aiming reticle appears."""
-        adapter = self._FakeClockAdapter()
-
-        def _sleep(sec: float) -> bool:
-            adapter.now += sec
-            return True
-
-        vision = SimpleNamespace(
-            rod_action_ready=False,
-            tool_tab_ready=True,
-            is_tool_visible=lambda _f: False,
-            detect_red_line=lambda _f, region=None: None,
-        )
-        ret_obj = object()
-        res = fv_mod.run_reel_loop(
-            adapter,
-            vision,
-            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
-            sleep_fn=_sleep,
-            is_stopped=lambda: False,
-            now_fn=lambda: adapter.now,
-            detect_reticle=lambda _f: ret_obj if adapter.now >= 1.15 else None,
-            reel_timeout=45.0,
-            hdr_guard=False,
-        )
-        self.assertEqual(res.outcome, "caught")
-        self.assertLess(adapter.now, 2.5)
-        self.assertNotIn(0, adapter.buttons)
-
-    def test_active_rod_hud_during_normal_reeling_does_not_abort_early(self) -> None:
-        """The active rod icon remains visible during normal reeling and must not trigger early timeout."""
-        adapter = self._FakeClockAdapter()
-
-        def _sleep(sec: float) -> bool:
-            adapter.now += sec
-            return True
-
-        vision = SimpleNamespace(
-            tool_tab_ready=True,
-            rod_action_ready=True,
-            is_tool_visible=lambda _f: adapter.now >= 4.0,
-            is_fishing_rod_equipped=lambda _f: adapter.now >= 4.0,
-            is_fishing_rod_active=lambda _f: adapter.now < 4.0,
-            detect_red_line=lambda _f, region=None: None,
-        )
-        res = fv_mod.run_reel_loop(
-            adapter,
-            vision,
-            capture_frame=lambda: np.zeros((4, 4, 3), dtype=np.uint8),
-            sleep_fn=_sleep,
-            is_stopped=lambda: False,
-            now_fn=lambda: adapter.now,
-            reel_timeout=45.0,
-            hdr_guard=False,
-        )
-        self.assertEqual(res.outcome, "caught")
-        self.assertGreaterEqual(adapter.now, 4.0)
         self.assertNotIn(0, adapter.buttons)
 
     def test_detect_red_line_rejects_wet_shore_purple_bridge_and_red_outfit(self) -> None:

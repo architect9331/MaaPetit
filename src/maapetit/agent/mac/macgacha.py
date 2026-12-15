@@ -31,6 +31,8 @@ def _decode_install_path(raw: str | None) -> Path | None:
         if parsed.scheme != "file":
             return None
         path_text = unquote(parsed.path)
+        if re.match(r"^/[A-Za-z]:/", path_text):
+            path_text = path_text[1:]
         return Path(path_text).resolve() if path_text else None
     return Path(text).expanduser().resolve()
 

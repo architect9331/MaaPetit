@@ -24,10 +24,12 @@ class TestMacPackaging(unittest.TestCase):
 
     def test_bundle_and_source_data_locations(self):
         source = Path("/tmp/maapetit-source")
-        with mock.patch.dict("os.environ", {}, clear=True):
+        fake_home = Path("/tmp/maapetit-home")
+        with mock.patch.dict("os.environ", {}, clear=True), \
+             mock.patch.object(Path, "home", return_value=fake_home):
             self.assertEqual(data_directory(source), source)
             app = Path("/Applications/MaaPetit.app/Contents/Resources/runtime")
-            self.assertEqual(data_directory(app), Path.home()/"Library/Application Support/MXU")
+            self.assertEqual(data_directory(app), fake_home / "Library/Application Support/MXU")
         with mock.patch.dict("os.environ", {"MAAPETIT_DATA_DIR": "/tmp/maapetit-data"}):
             self.assertEqual(data_directory(source), Path("/tmp/maapetit-data"))
 
@@ -51,6 +53,15 @@ class TestMacPackaging(unittest.TestCase):
         with mock.patch.object(release_macos.subprocess, "run", return_value=mock.Mock(stdout='{"status": "Invalid"}')):
             with self.assertRaises(RuntimeError):
                 release_macos.notarize(Path("MaaPetit.zip"), "notary-profile")
+
+    def test_sign_supports_fixed_self_signed_certificate_without_timestamp(self):
+        with mock.patch.object(release_macos.subprocess, "run") as run:
+            release_macos.sign(Path("MaaPetit.app"), "MaaPetit Release Cert", executable=True, self_signed=True)
+        cmd = run.call_args.args[0]
+        self.assertIn("MaaPetit Release Cert", cmd)
+        self.assertIn("--entitlements", cmd)
+        self.assertNotIn("--timestamp", cmd)
+        self.assertNotIn("runtime", cmd)
 
     def test_native_release_checksums_accept_only_complete_mac_packages(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(publish_release, "ROOT", Path(folder)):
