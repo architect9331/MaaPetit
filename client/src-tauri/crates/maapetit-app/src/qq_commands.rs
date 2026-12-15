@@ -59,10 +59,6 @@ fn qq_targets(config: &AppConfigState) -> Vec<Target> {
     let value = &snapshot.value;
     let project = config.loaded_project_name().unwrap_or_default().to_string();
     let mut targets = Vec::new();
-    // 通知设置里的「QQ 指令控制」开关；旧配置没有该字段时默认开启
-    if value["settings"]["externalNotification"]["delivery"]["qqCommands"] == false {
-        return targets;
-    }
     let Some(list) = value["settings"]["externalNotification"]["configs"].as_array() else {
         return targets;
     };
@@ -92,6 +88,13 @@ fn qq_targets(config: &AppConfigState) -> Vec<Target> {
         });
     }
     targets
+}
+
+/// 通知设置里的「QQ 指令控制」开关；旧配置没有该字段时默认开启。
+/// 关闭时网关仍然保持在线，但收到指令只回复"已关闭"，不执行任何操作。
+fn commands_enabled(config: &AppConfigState) -> bool {
+    let snapshot = config.snapshot();
+    snapshot.value["settings"]["externalNotification"]["delivery"]["qqCommands"] != false
 }
 
 /// Run the background command gateway forever. The caller must spawn this on the
@@ -206,6 +209,14 @@ async fn run_gateway(
                                     }
                                     let msg_id = event["id"].as_str().unwrap_or("");
                                     note(&format!("received: {content}"));
+                                    if !commands_enabled(config) {
+                                        let reply = "QQ 指令控制已关闭\n请在 MaaPetit 设置 → 通知设置 中打开「QQ 指令控制」后再试。".to_string();
+                                        match send_reply(&token, target, msg_id, &mut msg_seq, &reply, None).await {
+                                            Ok(()) => note("reply sent (command control disabled)"),
+                                            Err(error) => note(&format!("reply failed: {error}")),
+                                        }
+                                        continue;
+                                    }
                                     let (reply, keyboard) = handle_command(content, config, maa_state, events, on_start, on_stats);
                                     if reply.is_empty() {
                                         // 统计类指令由界面按内置格式生成并发送，这里不再回复
@@ -509,6 +520,9 @@ pub async fn send_active_message(
     plain: &str,
     markdown: Option<&str>,
 ) -> Result<(), String> {
+    if !commands_enabled(config) {
+        return Err("QQ 指令控制已关闭".into());
+    }
     let target = qq_targets(config)
         .into_iter()
         .next()
