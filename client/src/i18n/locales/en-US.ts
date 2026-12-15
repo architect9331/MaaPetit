@@ -740,7 +740,7 @@ export default {
     showOptionPreviewHint: 'Display quick preview of options in the task list',
     interfaceMotionEnabled: 'Interface micro-motion',
     interfaceMotionEnabledHint:
-      'Enable subtle button, page-switch, and switch-relocation transitions. Your system Reduce motion setting always takes precedence.',
+      'Enable subtle button, page-switch, and selection-indicator transitions. Your system Reduce motion setting always takes precedence.',
     openLogDir: 'Open Log Directory',
     // Custom accents
     customAccents: 'Custom Accents',

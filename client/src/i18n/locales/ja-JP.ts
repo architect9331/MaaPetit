@@ -740,7 +740,7 @@ export default {
     showOptionPreviewHint: 'タスクリストにオプションのクイックプレビューを表示します',
     interfaceMotionEnabled: 'インターフェースのマイクロモーション',
     interfaceMotionEnabledHint:
-      'ボタンの押下、ページ切り替え、スイッチの移動などの軽量なトランジションを有効にします。OSの「視覚効果を減らす」設定が常に優先されます。',
+      'ボタンの押下、ページ切り替え、選択枠の移動などの軽量なトランジションを有効にします。OSの「視覚効果を減らす」設定が常に優先されます。',
     openLogDir: 'ログフォルダを開く',
     // カスタムアクセント
     customAccents: 'カスタムアクセント',

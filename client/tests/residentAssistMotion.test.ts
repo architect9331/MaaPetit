@@ -27,22 +27,6 @@ vi.mock('@/stores/appStore', async (importOriginal) => {
   return { ...actual, useAppStore: useStore };
 });
 
-vi.mock('@/hooks/useIsMobile', () => ({
-  useIsMobile: () => false,
-}));
-
-vi.mock('@/components/ui/Modal', () => ({
-  useModalFocusTrap: () => {},
-}));
-
-vi.mock('@/components/shell/ShellContext', () => ({
-  useShell: () => ({
-    navigateRootPage: vi.fn(),
-    mobileDrawerOpen: false,
-    setMobileDrawerOpen: vi.fn(),
-  }),
-}));
-
 vi.mock('@/services/explorationService', async () => {
   const { create } = await import('zustand');
   const store = create<{ enabled: boolean; status: string; error: string }>(() => ({
@@ -95,6 +79,9 @@ describe('resident assist master switch layout', () => {
 
     const offHtml = renderPage();
     expect(offHtml).toContain('data-testid="resident-assist-master-input"');
+    expect(offHtml).toMatch(
+      /mp-page-header-right[\s\S]*mp-kbd[\s\S]*resident-assist-master-input/,
+    );
     expect(offHtml).not.toContain('inert=""');
     expect(offHtml).not.toContain('mp-assist-disabled-scrim');
     expect(offHtml).not.toContain('data-master-placement');
