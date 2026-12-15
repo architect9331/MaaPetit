@@ -171,6 +171,8 @@ struct OverlayState {
     applied_reposition_revision: u64,
     config_seq: u64,
     has_live_window: bool,
+    /// 已实际应用到原生窗口的防截屏策略（避免拖动不透明度等无关同步重复调用 `SetWindowDisplayAffinity`）
+    applied_anti_capture: Option<bool>,
     /// 已实际应用到原生窗口的隐藏状态（仅在原生 hide/show 执行成功后提交，且先于事件广播供快照查询读取）
     window_is_hidden: bool,
     hidden_by_game_state: bool,
@@ -213,6 +215,7 @@ impl Default for OverlayState {
             applied_reposition_revision: 0,
             config_seq: 0,
             has_live_window: false,
+            applied_anti_capture: None,
             window_is_hidden: true,
             hidden_by_game_state: false,
             window_destroying: false,
@@ -245,7 +248,7 @@ enum ReconcileAction {
     ShowAndUpdate {
         generation: u64,
         need_show: bool,
-        anti_capture: bool,
+        apply_anti_capture: Option<bool>,
         resize: Option<(u32, u32)>,
         position: Option<(i32, i32)>,
         anchor: ScreenRect,
@@ -515,6 +518,9 @@ fn plan_reconcile_step(
 ) -> ReconcileAction {
     st.wakeup_requested = false;
     st.has_live_window = window_exists;
+    if !window_exists {
+        st.applied_anti_capture = None;
+    }
 
     if st.shutdown {
         if window_exists && !st.window_destroying {
@@ -546,6 +552,7 @@ fn plan_reconcile_step(
             st.pending_layout_event = None;
             st.last_anchor = None;
             st.last_placed = None;
+            st.applied_anti_capture = None;
             st.window_is_hidden = true;
             st.window_destroying = true;
             st.destroying_since = Some(Instant::now());
@@ -663,11 +670,16 @@ fn plan_reconcile_step(
     let layout_event = st.pending_layout_event.clone();
 
     let need_config_emit = need_show || needs_config_emit(st, true);
+    let apply_anti_capture = if need_show || st.applied_anti_capture != Some(st.options.anti_capture) {
+        Some(st.options.anti_capture)
+    } else {
+        None
+    };
 
     ReconcileAction::ShowAndUpdate {
         generation: st.lifecycle_gen,
         need_show,
-        anti_capture: st.options.anti_capture,
+        apply_anti_capture,
         resize,
         position: if moved { Some(pos) } else { None },
         anchor,
@@ -745,6 +757,13 @@ fn confirm_config_emitted(st: &mut OverlayState, emitted_revision: u64, emitted_
     }
     st.emitted_options_revision = st.emitted_options_revision.max(emitted_revision);
     st.emitted_visibility = Some(emitted_visible);
+}
+
+fn confirm_anti_capture_applied(st: &mut OverlayState, anti_capture: bool) {
+    if st.shutdown {
+        return;
+    }
+    st.applied_anti_capture = Some(anti_capture);
 }
 
 fn record_create_failure(st: &mut OverlayState, now: Instant) -> Duration {
@@ -829,6 +848,7 @@ fn create_overlay_window_for_coordinator(app: &AppHandle, generation: u64) {
                 st.has_live_window = false;
                 st.window_destroying = false;
                 st.destroying_since = None;
+                st.applied_anti_capture = None;
                 st.window_is_hidden = true;
                 st.emitted_visibility = None;
                 st.wakeup_requested = true;
@@ -847,6 +867,7 @@ fn create_overlay_window_for_coordinator(app: &AppHandle, generation: u64) {
             st.window_destroying = true;
             st.destroying_since = Some(Instant::now());
             st.has_live_window = false;
+            st.applied_anti_capture = None;
             st.window_is_hidden = true;
             st.emitted_visibility = None;
             drop(st);
@@ -854,6 +875,7 @@ fn create_overlay_window_for_coordinator(app: &AppHandle, generation: u64) {
             return;
         }
         st.has_live_window = true;
+        st.applied_anti_capture = None;
         st.window_is_hidden = true;
         st.emitted_visibility = None;
         if st.lifecycle_gen != generation || !st.options.visible {
@@ -877,13 +899,16 @@ fn create_overlay_window_for_coordinator(app: &AppHandle, generation: u64) {
             st.window_destroying = true;
             st.destroying_since = Some(Instant::now());
             st.has_live_window = false;
+            st.applied_anti_capture = None;
             st.window_is_hidden = true;
             st.emitted_visibility = None;
             None
         } else if st.lifecycle_gen != generation || !st.options.visible {
+            confirm_anti_capture_applied(&mut st, anti_capture);
             st.wakeup_requested = true;
             Some((false, None, 0, 0))
         } else {
+            confirm_anti_capture_applied(&mut st, anti_capture);
             let should_display = should_display_for_anchor(
                 &st.options,
                 anchor_state,
@@ -1083,7 +1108,7 @@ fn ensure_coordinator_running(app: &AppHandle) {
                         ReconcileAction::ShowAndUpdate {
                             generation,
                             need_show,
-                            anti_capture,
+                            apply_anti_capture,
                             resize,
                             position,
                             anchor,
@@ -1094,12 +1119,15 @@ fn ensure_coordinator_running(app: &AppHandle) {
                         } => {
                             if let Some(window) = existing.as_ref() {
                                 if is_generation_current(generation) {
-                                    if need_config_emit {
+                                    if let Some(anti_capture) = apply_anti_capture {
                                         win32_overlay::configure_overlay_window(
                                             window,
                                             "fishing_overlay",
                                             anti_capture,
                                         );
+                                        let (lock, _) = state_pair();
+                                        let mut st = lock.lock().unwrap();
+                                        confirm_anti_capture_applied(&mut st, anti_capture);
                                     }
                                     if let Some((w_px, h_px)) = resize {
                                         apply_physical_size_if_needed(window, w_px, h_px, true);
@@ -1548,9 +1576,43 @@ mod tests {
                 ReconcileAction::ShowAndUpdate {
                     need_show: false,
                     need_config_emit: true,
-                    anti_capture: requested,
+                    apply_anti_capture: Some(requested),
                     ..
                 } if requested == anti_capture
+            ));
+            let rev = st.options_revision;
+            confirm_anti_capture_applied(&mut st, anti_capture);
+            confirm_config_emitted(&mut st, rev, true);
+
+            // 无关配置（如透明度）同步不应重复触发 SetWindowDisplayAffinity
+            assert!(apply_synced_options(
+                &mut st,
+                FishingOverlayOptions {
+                    enabled: true,
+                    visible: true,
+                    anti_capture,
+                    opacity: 0.72,
+                    ..Default::default()
+                },
+            ));
+            let unrelated = plan_reconcile_step(
+                &mut st,
+                true,
+                Some(true),
+                OverlayAnchor::GameActive(test_rect()),
+                1.0,
+                true,
+                false,
+                false,
+            );
+            assert!(matches!(
+                unrelated,
+                ReconcileAction::ShowAndUpdate {
+                    need_show: false,
+                    need_config_emit: true,
+                    apply_anti_capture: None,
+                    ..
+                }
             ));
             let rev = st.options_revision;
             confirm_config_emitted(&mut st, rev, true);

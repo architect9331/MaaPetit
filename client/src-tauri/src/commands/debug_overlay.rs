@@ -160,6 +160,7 @@ struct OverlayState {
     geometry: OverlayGeometryState,
     dragging: bool,
     hidden_by_minimize: bool,
+    applied_anti_capture: Option<bool>,
     tracker_stop: Option<Arc<AtomicBool>>,
     last_anchor: Option<ScreenRect>,
     last_placed: Option<(i32, i32)>,
@@ -176,6 +177,7 @@ impl Default for OverlayState {
             ),
             dragging: false,
             hidden_by_minimize: false,
+            applied_anti_capture: None,
             tracker_stop: None,
             last_anchor: None,
             last_placed: None,
@@ -656,6 +658,7 @@ fn create_overlay_window(
         let pos = compute_debug_anchor_position(anchor, width_px, height_px, scale, options);
         st.last_anchor = Some(anchor);
         st.last_placed = Some(pos);
+        st.applied_anti_capture = Some(options.anti_capture);
         (pos, outcome.resolved.width_px, outcome.resolved.height_px)
     };
     apply_physical_size_if_needed(&window, init_w_px, init_h_px, false);
@@ -676,6 +679,7 @@ pub fn destroy_overlay(app: &AppHandle) {
         st.geometry.reset();
         st.dragging = false;
         st.hidden_by_minimize = false;
+        st.applied_anti_capture = None;
         st.last_anchor = None;
         st.last_placed = None;
     }
@@ -700,7 +704,7 @@ pub async fn sync_debug_overlay(
     let should_exist = options.enabled;
     let should_show = options.enabled && options.visible;
 
-    let effective_options = {
+    let (effective_options, need_affinity_update) = {
         let mut st = state_lock().lock().unwrap();
         apply_synced_options(&mut st, options.clone());
         if !should_show {
@@ -708,7 +712,8 @@ pub async fn sync_debug_overlay(
             st.hidden_by_minimize = false;
             st.last_placed = None;
         }
-        st.options.clone()
+        let need_affinity_update = st.applied_anti_capture != Some(st.options.anti_capture);
+        (st.options.clone(), need_affinity_update)
     };
 
     if !should_exist {
@@ -726,7 +731,15 @@ pub async fn sync_debug_overlay(
     }
 
     let window = if let Some(existing) = app.get_webview_window(OVERLAY_WINDOW_LABEL) {
-        win32_overlay::configure_overlay_window(&existing, "debug_overlay", options.anti_capture);
+        if need_affinity_update {
+            win32_overlay::configure_overlay_window(
+                &existing,
+                "debug_overlay",
+                effective_options.anti_capture,
+            );
+            let mut st = state_lock().lock().unwrap();
+            st.applied_anti_capture = Some(effective_options.anti_capture);
+        }
         existing
     } else {
         create_overlay_window(&app, &effective_options)?
