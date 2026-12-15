@@ -1469,7 +1469,7 @@ export default {
 
   transfer: { conflict: '其他客户端已修改配置，本次更改未保存。正在重新同步。', title: '配置迁移',backup: '备份',restore: '恢复',import: '导入',export: '导出',confirm: '替换实例、任务和共享设置？操作前将自动备份。凭据、通知渠道和本地路径不会迁移。',done: '完成'},
   webserver: {
-    devices: '已配对设备和到期时间',
+    devices: '已配对设备',
     revokeAll: '全部退出',
     deviceError: '无法管理设备',
     running: '运行中',
@@ -1485,7 +1485,7 @@ export default {
     port: 'Web 服务端口',
     portHint: '自定义 Web 服务器监听端口（默认 12701，重启生效）',
     allowLanAccess: '允许局域网访问',
-    pair: '生成单次配对码（10 分钟有效）',
+    pair: '生成配对码',
     logout: '退出 Web 会话',
     pairPrompt: '请输入桌面设置或终端中的配对码',
     connect: '连接',
@@ -1496,10 +1496,17 @@ export default {
     lanWarning: '同一网络中的其他人可能截获配对码、会话和游戏截图，甚至控制 MaaPetit。请只在可信的家庭网络中开启，切勿暴露到公网。',
     enableLanHttp: '开启局域网 HTTP',
     localSettings: '请在运行 MaaPetit 的电脑上修改监听设置。',
-    restartMessage: '更改 Web 服务设置需要重启才能生效，是否立即重启？',
+    restartMessage: '重启后生效',
     restartHintShort: '修改端口或启停后需重启生效',
     restartLater: '稍后重启',
     restartNow: '立即重启',
+    pairing: '设备配对',
+    regenerate: '重新生成',
+    code: '一次性配对码',
+    expires: '{{time}} 到期',
+    empty: '暂无已配对设备',
+    revoke: '断开',
+    copyError: '复制失败',
   },
 
   // 配置自愈提示

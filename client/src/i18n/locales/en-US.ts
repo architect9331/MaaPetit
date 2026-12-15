@@ -1496,7 +1496,7 @@ export default {
 
   transfer: { conflict: 'Another client changed the configuration. Your edit was not saved. Refreshing settings.', title: 'Transfer configuration',backup: 'Back up',restore: 'Restore',import: 'Import',export: 'Export',confirm: 'Replace instances, tasks and shared settings? A backup will be created first. Credentials, notification channels and local paths are excluded.',done: 'Done'},
   webserver: {
-    devices: 'Paired devices and expiry',
+    devices: 'Paired devices',
     revokeAll: 'Sign out all',
     deviceError: 'Could not manage devices',
     running: 'Running',
@@ -1511,7 +1511,7 @@ export default {
     port: 'Web Server Port',
     portHint: 'Custom Web server listening port (default 12701, restart required)',
     allowLanAccess: 'Allow LAN Access',
-    pair: 'Generate a one-time code (valid for 10 minutes)',
+    pair: 'Generate pairing code',
     logout: 'Sign out of Web UI',
     pairPrompt: 'Enter the pairing code from desktop settings or the terminal',
     connect: 'Connect',
@@ -1522,11 +1522,18 @@ export default {
     lanWarning: 'Others on the network could intercept pairing codes, sessions and game screenshots or take control of MaaPetit. Use only on a trusted home network. Never expose this service to the internet.',
     enableLanHttp: 'Enable LAN HTTP',
     localSettings: 'Change listener settings on the computer running MaaPetit.',
-    restartMessage: 'Changing Web server settings requires a restart to take effect. Restart now?',
+    restartMessage: 'Restart to apply changes',
     restartHintShort: 'Restart required after changing port or toggling server',
     restartLater: 'Later',
     restartNow: 'Restart Now',
     address: 'Web Server Address',
+    pairing: 'Device pairing',
+    regenerate: 'Regenerate code',
+    code: 'One-time code',
+    expires: 'Expires {{time}}',
+    empty: 'No paired devices',
+    revoke: 'Disconnect',
+    copyError: 'Copy failed',
   },
 
   // Config self-heal notices

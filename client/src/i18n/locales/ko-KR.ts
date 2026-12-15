@@ -1487,7 +1487,7 @@ export default {
 
   transfer: { conflict: '다른 기기에서 설정을 변경했습니다. 변경 사항을 저장하지 않고 다시 동기화합니다。', title: '설정 이전',backup: '백업',restore: '복원',import: '가져오기',export: '내보내기',confirm: '인스턴스, 작업 및 공유 설정을 바꿀까요? 먼저 백업합니다. 자격 증명, 알림 채널 및 로컬 경로는 제외됩니다.',done: '완료'},
   webserver: {
-    devices: '기기 및 만료 시간',
+    devices: '페어링된 기기',
     revokeAll: '모두 로그아웃',
     deviceError: '기기를 관리할 수 없습니다',
     running: '실행 중',
@@ -1502,7 +1502,7 @@ export default {
     port: 'Web 서버 포트',
     portHint: 'Web 서버 수신 포트를 사용자 지정합니다 (기본값 12701, 재시작 필요)',
     allowLanAccess: 'LAN 접근 허용',
-    pair: '일회용 코드 생성 (10분간 유효)',
+    pair: '페어링 코드 생성',
     logout: '웹 UI에서 로그아웃',
     pairPrompt: '데스크톱 설정 또는 터미널의 페어링 코드를 입력하세요',
     connect: '연결',
@@ -1513,11 +1513,18 @@ export default {
     lanWarning: '같은 네트워크의 다른 사람이 페어링 코드, 세션, 게임 화면을 가로채거나 MaaPetit을 제어할 수 있습니다. 신뢰할 수 있는 홈 네트워크에서만 켜고 인터넷에 공개하지 마세요.',
     enableLanHttp: 'LAN HTTP 켜기',
     localSettings: 'MaaPetit이 실행 중인 컴퓨터에서 수신 설정을 변경하세요.',
-    restartMessage: 'Web 서버 설정 변경을 적용하려면 재시작이 필요합니다. 지금 재시작하시겠습니까?',
+    restartMessage: '다시 시작하면 적용됩니다',
     restartHintShort: '포트 변경 또는 켜기/끄기 후 재시작이 필요합니다',
     restartLater: '나중에',
     restartNow: '지금 재시작',
     address: 'Web 서버 주소',
+    pairing: '기기 페어링',
+    regenerate: '다시 생성',
+    code: '일회용 코드',
+    expires: '{{time}} 만료',
+    empty: '페어링된 기기가 없습니다',
+    revoke: '연결 해제',
+    copyError: '복사 실패',
   },
 
   // 설정 자동 복구 알림

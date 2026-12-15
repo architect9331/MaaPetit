@@ -1470,7 +1470,7 @@ export default {
 
   transfer: { conflict: '其他用戶端已修改設定，本次變更未儲存。正在重新同步。', title: '設定轉移',backup: '備份',restore: '還原',import: '匯入',export: '匯出',confirm: '取代實例、任務和共用設定？操作前將自動備份。憑證、通知管道和本機路徑不會轉移。',done: '完成'},
   webserver: {
-    devices: '配對裝置與到期時間',
+    devices: '已配對裝置',
     revokeAll: '全部登出',
     deviceError: '無法管理裝置',
     running: '執行中',
@@ -1486,7 +1486,7 @@ export default {
     port: 'Web 服務連接埠',
     portHint: '自訂 Web 伺服器監聽連接埠（預設 12701，重啟生效）',
     allowLanAccess: '允許區域網路存取',
-    pair: '產生單次配對碼（10 分鐘有效）',
+    pair: '產生配對碼',
     logout: '登出 Web 工作階段',
     pairPrompt: '請輸入桌面設定或終端機中的配對碼',
     connect: '連線',
@@ -1497,10 +1497,17 @@ export default {
     lanWarning: '同一網路中的其他人可能攔截配對碼、工作階段與遊戲截圖，甚至控制 MaaPetit。請只在信任的家用網路中開啟，切勿暴露至公網。',
     enableLanHttp: '開啟區域網路 HTTP',
     localSettings: '請在執行 MaaPetit 的電腦上修改監聽設定。',
-    restartMessage: '變更 Web 服務設定需要重啟才能生效，是否立即重啟？',
+    restartMessage: '重新啟動後生效',
     restartHintShort: '修改連接埠或啟停後需重新啟動生效',
     restartLater: '稍後重啟',
     restartNow: '立即重啟',
+    pairing: '裝置配對',
+    regenerate: '重新產生',
+    code: '一次性配對碼',
+    expires: '{{time}} 到期',
+    empty: '尚無已配對裝置',
+    revoke: '中斷連線',
+    copyError: '複製失敗',
   },
 
   // 設定自我修復提示

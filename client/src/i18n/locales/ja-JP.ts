@@ -1493,7 +1493,7 @@ export default {
 
   transfer: { conflict: '別の端末で設定が変更されました。未保存の変更を破棄して再同期します。', title: '設定の移行',backup: 'バックアップ',restore: '復元',import: 'インポート',export: 'エクスポート',confirm: 'インスタンス、タスクと共有設定を置換しますか？先にバックアップを作成します。認証情報、通知先とローカルパスは対象外です。',done: '完了'},
   webserver: {
-    devices: '端末と有効期限',
+    devices: 'ペアリング済みの端末',
     revokeAll: 'すべてログアウト',
     deviceError: '端末を管理できません',
     running: '実行中',
@@ -1508,7 +1508,7 @@ export default {
     port: 'Web サーバーポート',
     portHint: 'Web サーバーのリッスンポートをカスタマイズ（デフォルト 12701、再起動後に反映）',
     allowLanAccess: 'LAN アクセスを許可',
-    pair: 'ペアリングコードを発行（10 分間有効）',
+    pair: 'ペアリングコードを発行',
     logout: 'Web UI からログアウト',
     pairPrompt: 'デスクトップ設定または端末のペアリングコードを入力',
     connect: '接続',
@@ -1519,11 +1519,18 @@ export default {
     lanWarning: '同じネットワーク上の第三者にペアリングコード、セッション、ゲーム画面を傍受され、MaaPetit を操作される恐れがあります。信頼できる家庭内ネットワークでのみ有効にし、インターネットに公開しないでください。',
     enableLanHttp: 'LAN HTTP を有効化',
     localSettings: 'MaaPetit を実行している端末で接続設定を変更してください。',
-    restartMessage: 'Web サーバー設定の変更を反映するには再起動が必要です。今すぐ再起動しますか？',
+    restartMessage: '再起動後に反映されます',
     restartHintShort: 'ポート変更や有効化切替は再起動後に反映されます',
     restartLater: '後で',
     restartNow: '今すぐ再起動',
     address: 'Web サーバーアドレス',
+    pairing: '端末のペアリング',
+    regenerate: '再発行',
+    code: 'ワンタイムコード',
+    expires: '{{time}} まで有効',
+    empty: 'ペアリング済みの端末はありません',
+    revoke: '切断',
+    copyError: 'コピー失敗',
   },
 
   // 設定の自動修復通知

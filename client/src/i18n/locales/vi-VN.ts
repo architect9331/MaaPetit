@@ -1443,10 +1443,10 @@ export default {
   },
 
   webserver: {
-    devices: 'Thiết bị đã ghép nối và thời hạn',
+    devices: 'Thiết bị đã ghép nối',
     revokeAll: 'Đăng xuất tất cả',
     deviceError: 'Không thể quản lý thiết bị',
-    pair: 'Tạo mã ghép nối dùng một lần (10 phút)',
+    pair: 'Tạo mã ghép nối',
     logout: 'Đăng xuất khỏi phiên web',
     pairPrompt: 'Nhập mã ghép nối từ phần cài đặt trên máy tính hoặc cửa sổ dòng lệnh',
     connect: 'Kết nối',
@@ -1469,11 +1469,18 @@ export default {
     lanWarningTitle: 'Cho phép truy cập qua LAN bằng HTTP?',
     lanWarning: 'Người khác trên mạng có thể chặn mã ghép nối, phiên đăng nhập và ảnh chụp trò chơi hoặc điều khiển MaaPetit. Chỉ bật trên mạng gia đình đáng tin cậy. Không mở dịch vụ ra Internet.',
     enableLanHttp: 'Bật HTTP qua LAN',
-    restartMessage: 'Thay đổi cài đặt máy chủ Web cần khởi động lại để có hiệu lực. Khởi động lại ngay?',
+    restartMessage: 'Khởi động lại để áp dụng',
     restartHintShort: 'Cần khởi động lại sau khi đổi cổng hoặc bật/tắt máy chủ',
     restartLater: 'Để sau',
     restartNow: 'Khởi động lại ngay',
     address: 'Địa chỉ máy chủ Web',
+    pairing: 'Ghép nối thiết bị',
+    regenerate: 'Tạo mã mới',
+    code: 'Mã dùng một lần',
+    expires: 'Hết hạn lúc {{time}}',
+    empty: 'Chưa có thiết bị ghép nối',
+    revoke: 'Ngắt kết nối',
+    copyError: 'Sao chép thất bại',
   },
 
   // Config self-heal notices
