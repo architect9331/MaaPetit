@@ -137,6 +137,13 @@ impl ServerHandle {
     }
     /// Rotate after redemption or expiry without blocking the serving task.
     pub async fn serve_terminal(&mut self, mut display: impl FnMut(String)) -> io::Result<()> {
+        let port = self.address.port();
+        eprintln!("MaaPetit Web: http://127.0.0.1:{port}/");
+        if self.address.ip().is_unspecified() {
+            for address in web_server_info(self.listener()).lan_addresses {
+                eprintln!("MaaPetit LAN: http://{}:{port}/ ({})", address.ip, address.name);
+            }
+        }
         loop {
             display(self.pair());
             tokio::select! {
