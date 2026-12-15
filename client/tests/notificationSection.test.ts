@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
+import { reportPreview } from '@/notifications/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
 import { defaultExternalNotificationSettings } from '@/types/config';
 
@@ -207,4 +208,12 @@ it('does not infer missing credentials or expose desktop-only links on the web',
     settings.desktop = true;
     settings.webhook = false;
   }
+});
+
+it('matches the host language fallback and omits disabled statistics', () => {
+  expect(reportPreview('ja-JP', 'detailed', false)).toEqual({
+    title: 'MaaPetit · Scheduled · Failed',
+    content: 'Duration 612s · Succeeded 1/2\nFailed jobs [2]',
+  });
+  expect(reportPreview('system', 'compact', false).content).toBe('用时 612s · 成功 1/2');
 });

@@ -274,7 +274,11 @@ export function NotificationSection() {
     t(config.type === 'customWebhook' ? 'notification.channelCustomWebhook' : 'notification.channelQqBot');
 
   const desktop = isTauri();
-  const preview = useMemo(() => reportPreview(language, delivery), [language, delivery]);
+  const { detailLevel, includeFishingStats } = delivery;
+  const preview = useMemo(
+    () => reportPreview(language, detailLevel, includeFishingStats),
+    [language, detailLevel, includeFishingStats],
+  );
   const weixin = useWeixinPanel(preview);
   const [previewFormat, setPreviewFormat] = useState<'plain' | 'markdown' | 'json'>('plain');
   const channels = configs.map((config, index) => {
