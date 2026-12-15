@@ -1551,7 +1551,10 @@ class BazaarBridgeFishingAction(CustomAction):
         stats_tracker = FishingSessionTracker(
             "bazaar_bridge",
             record_harvest=record_harvest,
-            meta={"avoid_competition": avoid_competition},
+            meta={
+                "avoid_competition": avoid_competition,
+                "maa_task_id": getattr(getattr(argv, "task_detail", None), "task_id", None),
+            },
             clock=active_clock(),
         )
 

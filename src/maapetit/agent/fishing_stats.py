@@ -21,6 +21,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+import json
 import os
 from pathlib import Path
 import re
@@ -1500,6 +1501,18 @@ def try_upsert_fishing_session(**kwargs) -> bool:
         return False
 
 
+def _run_plan_id() -> str | None:
+    """The host starts a fresh Agent for the task group and supplies its run ID."""
+    try:
+        plan = json.loads(os.environ.get("PI_MAAPETIT_RUN_PLAN", "null"))
+    except ValueError:
+        return None
+    if not isinstance(plan, dict) or plan.get("schema_version") != 1:
+        return None
+    run_id = plan.get("id")
+    return run_id if isinstance(run_id, str) and run_id else None
+
+
 class FishingSessionTracker:
     """Incremental live tracker for a single fishing session (active or resident assist)."""
 
@@ -1517,6 +1530,11 @@ class FishingSessionTracker:
         self.mode = mode if mode in VALID_MODES else "spot"
         self.record_harvest = bool(record_harvest)
         self.meta: dict[str, Any] = dict(meta or {})
+        self.meta.pop("maa_run_id", None)
+        native_id = self.meta.get("maa_task_id")
+        if type(native_id) is int and native_id > 0:
+            if (run_id := _run_plan_id()) is not None:
+                self.meta["maa_run_id"] = run_id
         self.root = root
         self.account_key = normalize_account_key(account_key)
         self._account_resolver = ResidentAccountResolver(root=root)

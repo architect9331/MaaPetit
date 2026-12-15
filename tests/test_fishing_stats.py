@@ -608,6 +608,28 @@ class CatchOcrFilteringTests(unittest.TestCase):
 
 
 class FishingStatsLedgerTests(unittest.TestCase):
+    def test_tracker_persists_host_run_only_with_a_native_task_id(self) -> None:
+        cases = [
+            ('{"schema_version":1,"id":"run-a"}', 7, "run-a"),
+            ('{"schema_version":1,"id":"run-b"}', 7, "run-b"),
+            ('{"schema_version":1,"id":"run-a"}', None, None),
+            ('{"schema_version":2,"id":"run-a"}', 7, None),
+            ('malformed', 7, None),
+        ]
+        for plan, native_id, expected in cases:
+            with self.subTest(plan=plan, native_id=native_id), tempfile.TemporaryDirectory() as directory:
+                with patch.dict("os.environ", {"PI_MAAPETIT_RUN_PLAN": plan, "PI_MAAPETIT_FISHING_STATS": "1"}):
+                    tracker = fs_mod.FishingSessionTracker(
+                        "coastal", root=Path(directory),
+                        meta={"maa_task_id": native_id, "maa_run_id": "untrusted"},
+                    )
+                    tracker.casts = 1
+                    self.assertTrue(tracker.flush(force=True))
+                ledger = json.loads(fs_mod.stats_path(Path(directory), "default").read_text(encoding="utf-8"))
+                [entry] = ledger["days"][tracker.day_key]["sessions"]
+                self.assertEqual(entry.get("meta", {}).get("maa_run_id"), expected)
+                self.assertEqual(entry.get("meta", {}).get("maa_task_id"), native_id)
+
     def test_live_upsert_and_totals_recomputation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
