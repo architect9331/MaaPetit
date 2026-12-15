@@ -254,6 +254,28 @@ class TestMacFocus(TestCase):
             self.assertTrue(ctrl.post_click_key(ord("Z")).succeeded)
         self.assertEqual(events, [(6, True), ("sleep", 0.045), (6, False)])
 
+    def test_set_left_hold_is_idempotent_and_bg_left_up_does_not_release_foreground_hold(self):
+        from maapetit.agent.fishing_vision import set_left_hold
+
+        events = []
+        win_info = {"kCGWindowOwnerPID": 42, "kCGWindowName": "星布谷地"}
+        with mock.patch("maapetit.agent.mac.controller.window.window_info", return_value=win_info), \
+             mock.patch("maapetit.agent.mac.input.window.window_info", return_value=win_info), \
+             mock.patch("maapetit.agent.mac.controller.window.foreground", return_value=True), \
+             mock.patch("maapetit.agent.mac.input.window.foreground", return_value=True), \
+             mock.patch("maapetit.agent.mac.controller.pointer.button", side_effect=lambda btn, down: events.append((btn, down)) or True):
+            ctrl = MacController(SimpleNamespace(info={"type": "macos", "window_id": 1}))
+            adapter = MacForegroundInput(ctrl, stopped=lambda: False)
+            for _ in range(5):
+                self.assertTrue(set_left_hold(adapter, True))
+            self.assertFalse(adapter.bg_left_down())
+            self.assertTrue(adapter.bg_left_up())
+            self.assertEqual(events, [(0, True)])
+            self.assertIn(0, adapter.buttons)
+            self.assertTrue(set_left_hold(adapter, False))
+            self.assertEqual(events, [(0, True), (0, False)])
+            self.assertNotIn(0, adapter.buttons)
+
 
 if __name__ == "__main__":
     unittest.main()

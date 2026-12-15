@@ -172,12 +172,9 @@ class MacForegroundInput(ForegroundInput):
         return scroll_controller(self.controller, x, y, dx, dy, steps=steps,
                                  step_interval=step_interval, stopped=self.stopped, ready=self.foreground)
 
-    def bg_left_down(self):
-        self.mouse_down(0)
-        self._bg_left_held = True
-        return True
+    def bg_left_down(self) -> bool:
+        return False
 
-    def bg_left_up(self):
-        self.mouse_up(0)
+    def bg_left_up(self) -> bool:
         self._bg_left_held = False
         return True
