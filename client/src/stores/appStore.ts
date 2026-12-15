@@ -568,7 +568,6 @@ export const useAppStore = create<AppState>()(
     backgroundOpacity: 50,
     confirmBeforeDelete: false,
     interfaceMotionEnabled: true,
-    showAssistDisabledIndicator: true,
     maxLogsPerInstance: DEFAULT_MAX_LOGS_PER_INSTANCE,
     autoClearLogsOnLaunch: true,
     logRetentionDays: DEFAULT_LOG_RETENTION_DAYS,
@@ -617,7 +616,6 @@ export const useAppStore = create<AppState>()(
     },
     setConfirmBeforeDelete: (enabled) => set({ confirmBeforeDelete: enabled }),
     setInterfaceMotionEnabled: (enabled) => set({ interfaceMotionEnabled: enabled }),
-    setShowAssistDisabledIndicator: (enabled) => set({ showAssistDisabledIndicator: enabled }),
     setMaxLogsPerInstance: (value) => {
       set({
         maxLogsPerInstance: Math.max(100, Math.min(10000, Math.floor(value))),
@@ -1780,7 +1778,6 @@ export const useAppStore = create<AppState>()(
         backgroundOpacity: effectiveBgOpacity,
         confirmBeforeDelete: config.settings.confirmBeforeDelete ?? false,
         interfaceMotionEnabled: config.settings.interfaceMotionEnabled ?? true,
-        showAssistDisabledIndicator: config.settings.showAssistDisabledIndicator ?? true,
         maxLogsPerInstance: config.settings.maxLogsPerInstance ?? DEFAULT_MAX_LOGS_PER_INSTANCE,
         autoClearLogsOnLaunch: config.settings.autoClearLogsOnLaunch ?? true,
         ...resolveLogRetentionPolicy(
@@ -3048,7 +3045,6 @@ function generateConfig(): MxuConfig {
           backgroundOpacity: ba?.backgroundOpacity ?? state.backgroundOpacity,
           confirmBeforeDelete: state.confirmBeforeDelete,
           interfaceMotionEnabled: state.interfaceMotionEnabled,
-          showAssistDisabledIndicator: state.showAssistDisabledIndicator,
           maxLogsPerInstance: state.maxLogsPerInstance,
           autoClearLogsOnLaunch: state.autoClearLogsOnLaunch,
           logRetentionDays: state.logRetentionDays,
@@ -3337,7 +3333,6 @@ useAppStore.subscribe(
       }),
       confirmBeforeDelete: state.confirmBeforeDelete,
       interfaceMotionEnabled: state.interfaceMotionEnabled,
-      showAssistDisabledIndicator: state.showAssistDisabledIndicator,
       maxLogsPerInstance: state.maxLogsPerInstance,
       autoClearLogsOnLaunch: state.autoClearLogsOnLaunch,
       logRetentionDays: state.logRetentionDays,

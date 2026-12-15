@@ -741,9 +741,6 @@ export default {
     interfaceMotionEnabled: 'Interface micro-motion',
     interfaceMotionEnabledHint:
       'Enable subtle button, page-switch, and switch-relocation transitions. Your system Reduce motion setting always takes precedence.',
-    showAssistDisabledIndicator: 'Resident Assist red-dot indicator',
-    showAssistDisabledIndicatorHint:
-      'Show a red dot beside Resident Assist in the left navigation while it is off.',
     openLogDir: 'Open Log Directory',
     // Custom accents
     customAccents: 'Custom Accents',

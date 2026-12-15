@@ -741,9 +741,6 @@ export default {
     interfaceMotionEnabled: '인터페이스 마이크로 모션',
     interfaceMotionEnabledHint:
       '버튼 누름, 페이지 전환과 스위치 위치 복귀 같은 가벼운 전환을 사용합니다. 시스템의 동작 줄이기 설정이 항상 우선합니다.',
-    showAssistDisabledIndicator: '상주 어시스트 빨간 점 알림',
-    showAssistDisabledIndicatorHint:
-      '상주 어시스트가 꺼져 있을 때 왼쪽 탐색 메뉴 항목 옆에 빨간 점을 표시합니다.',
     openLogDir: '로그 폴더 열기',
     // 사용자 지정 강조 색상
     customAccents: '사용자 지정 강조 색상',

@@ -61,7 +61,6 @@ vi.mock('@/services/explorationService', async () => {
 });
 
 import * as ResidentAssistModule from '@/components/ResidentAssistModal';
-import { DesktopSidebar } from '@/components/shell/DesktopSidebar';
 import { useAppStore } from '@/stores/appStore';
 import { useExplorationStore } from '@/services/explorationService';
 import {
@@ -111,39 +110,13 @@ describe('resident assist master switch layout', () => {
   });
 });
 
-describe('resident assist disabled navigation indicator', () => {
-  it('shows only while assist is off and the preference is enabled', () => {
-    useAppStore.setState({ showAssistDisabledIndicator: true } as Parameters<
-      typeof useAppStore.setState
-    >[0]);
-    const offHtml = renderToStaticMarkup(createElement(DesktopSidebar));
-    expect(offHtml).toContain('data-testid="assist-disabled-dot"');
-
-    useExplorationStore.setState({ enabled: true, status: 'running', error: '' });
-    expect(renderToStaticMarkup(createElement(DesktopSidebar))).not.toContain(
-      'data-testid="assist-disabled-dot"',
-    );
-
-    useExplorationStore.setState({ enabled: false, status: 'off', error: '' });
-    useAppStore.setState({ showAssistDisabledIndicator: false } as Parameters<
-      typeof useAppStore.setState
-    >[0]);
-    expect(renderToStaticMarkup(createElement(DesktopSidebar))).not.toContain(
-      'data-testid="assist-disabled-dot"',
-    );
-  });
-});
-
 describe('interface motion preferences', () => {
-  it('defaults both preferences on and updates them through store actions', () => {
+  it('defaults interface motion on and updates it through the store action', () => {
     const state = useAppStore.getState();
     expect(state.interfaceMotionEnabled).toBe(true);
-    expect(state.showAssistDisabledIndicator).toBe(true);
 
     state.setInterfaceMotionEnabled(false);
-    state.setShowAssistDisabledIndicator(false);
     expect(useAppStore.getState().interfaceMotionEnabled).toBe(false);
-    expect(useAppStore.getState().showAssistDisabledIndicator).toBe(false);
   });
 });
 
