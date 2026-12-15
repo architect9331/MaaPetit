@@ -447,7 +447,7 @@ fn handle_command(
             menu_text(config.as_ref(), maa_state.as_ref()),
             Some(keyboard(config.as_ref(), maa_state.as_ref())),
         ),
-        "开始" | "开始自动流" | "启动" | "start" => CommandResult::Reply(
+        "开始" | "开始自动流" | "启动" | "start" | "sart" => CommandResult::Reply(
             start_instance(arg, config, maa_state, events, on_start),
             None,
         ),
