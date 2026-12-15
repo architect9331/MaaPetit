@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { getSelectionTraversalPath } from '@/utils/interfaceMotion';
+import {
+  composeSelectionTraversalPoses,
+  getNearestSelectionStop,
+  getSelectionTraversalPath,
+  type SelectionIndicatorPose,
+} from '@/utils/interfaceMotion';
 
 const indicator = readFileSync(
   new URL('../src/components/ui/SelectionIndicator.tsx', import.meta.url),
@@ -56,12 +61,54 @@ describe('ordered navigation selection motion', () => {
   });
 
   it('wires ordered traversal only into the navigation indicator', () => {
-    expect(indicator).toContain('getSelectionTraversalPath(visibleStops, previousKey, activeKey)');
+    expect(indicator).toContain('getSelectionTraversalPath(stops, anchor.key, targetKey)');
     expect(indicator).toContain('playSelectionTraversal(');
-    expect(indicator).toContain('isClippedByScrollPort(element)');
+    expect(indicator).toContain('composeSelectionTraversalPoses(');
+    expect(indicator).toContain('getCurrentPose(containerRect)');
     expect(indicator).toContain('traverseOrdered = false');
+    expect(indicator).not.toContain('isClippedByScrollPort');
+    expect(indicator).not.toContain('motionInterruptedRef');
     expect(motion).toContain('MAX_SELECTION_TRAVERSAL_DURATION');
     expect(motion).toContain('SELECTION_TRAVERSAL_HOP_DURATION');
+  });
+
+  it('continues a rapid selection change from the highlight currently on screen', () => {
+    const pose = (y: number): SelectionIndicatorPose => ({
+      x: 0,
+      y,
+      width: 180,
+      height: 32,
+    });
+    const orderedStops = [
+      { key: 'main', pose: pose(0) },
+      { key: 'crop', pose: pose(40) },
+      { key: 'flower', pose: pose(80) },
+      { key: 'statistics', pose: pose(160) },
+    ];
+    const midFlight = pose(70);
+
+    expect(getNearestSelectionStop(orderedStops, midFlight)?.key).toBe('flower');
+
+    const remainingPath = getSelectionTraversalPath(orderedStops, 'flower', 'statistics');
+    const poses = composeSelectionTraversalPoses(
+      midFlight,
+      remainingPath.map((stop) => stop.pose),
+    );
+    expect(poses[0]).toEqual(midFlight);
+    expect(poses[poses.length - 1]).toEqual(pose(160));
+    expect(poses).toHaveLength(3);
+  });
+
+  it('collapses a start pose that already matches the first path stop', () => {
+    const pose = (y: number): SelectionIndicatorPose => ({
+      x: 0,
+      y,
+      width: 180,
+      height: 32,
+    });
+    const path = [pose(0), pose(40), pose(80)];
+    expect(composeSelectionTraversalPoses(pose(0), path)).toHaveLength(3);
+    expect(composeSelectionTraversalPoses(null, path)).toEqual(path);
   });
 
   it('respects the app motion switch and the system reduced-motion preference', () => {

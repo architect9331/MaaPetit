@@ -2,9 +2,11 @@ import { useEffect, useRef, type RefObject } from 'react';
 import clsx from 'clsx';
 import { useAppStore } from '@/stores/appStore';
 import {
+  composeSelectionTraversalPoses,
+  getNearestSelectionStop,
+  getSelectionTraversalPath,
   playSelectionIndicator,
   playSelectionTraversal,
-  getSelectionTraversalPath,
   type SelectionIndicatorPose,
 } from '@/utils/interfaceMotion';
 
@@ -18,6 +20,11 @@ interface SelectionIndicatorProps {
   traverseOrdered?: boolean;
 }
 
+interface SelectionStop {
+  key: string;
+  pose: SelectionIndicatorPose;
+}
+
 export function SelectionIndicator({
   containerRef,
   activeKey,
@@ -26,11 +33,14 @@ export function SelectionIndicator({
   traverseOrdered = false,
 }: SelectionIndicatorProps) {
   const indicatorRef = useRef<HTMLDivElement>(null);
-  const previousPoseRef = useRef<SelectionIndicatorPose | null>(null);
-  const previousKeyRef = useRef(activeKey);
-  const motionInterruptedRef = useRef(false);
+  const updateRef = useRef<(() => void) | null>(null);
+  const activeKeyRef = useRef(activeKey);
   const interfaceMotionEnabled = useAppStore((state) => state.interfaceMotionEnabled);
+  const motionEnabledRef = useRef(interfaceMotionEnabled);
+  const traverseOrderedRef = useRef(traverseOrdered);
 
+  // The measuring/listening graph stays alive while only the selection changes. Recreating it per
+  // selection used to fire a fresh ResizeObserver notification during the opening animation.
   useEffect(() => {
     const container = containerRef.current;
     const indicator = indicatorRef.current;
@@ -41,42 +51,67 @@ export function SelectionIndicator({
       typeof container.getBoundingClientRect !== 'function'
     ) return;
 
-    let currentAnimation: Animation | null = null;
     let disposed = false;
-    const motionInterrupted = motionInterruptedRef.current;
-    motionInterruptedRef.current = false;
+    let currentAnimation: Animation | null = null;
+    let observedElement: Element | null = null;
+    let lastSignature: string | null = null;
+    let lastTargetKey = activeKeyRef.current;
+    let pendingFrame: number | null = null;
 
     const findElement = (key: string) =>
       Array.from(container.querySelectorAll<HTMLElement>('[data-selection-key]')).find(
         (element) => element.getAttribute('data-selection-key') === key,
       );
-    const findActive = () => findElement(activeKey);
 
-    const isClippedByScrollPort = (element: Element) => {
+    const measure = (element: Element, containerRect: DOMRect): SelectionIndicatorPose => {
       const rect = element.getBoundingClientRect();
-      const centerY = rect.top + rect.height / 2;
-      let parent = element.parentElement;
-      while (parent) {
-        const style = getComputedStyle(parent);
-        if (
-          (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
-          parent.scrollHeight > parent.clientHeight + 1
-        ) {
-          const viewport = parent.getBoundingClientRect();
-          if (centerY < viewport.top || centerY > viewport.bottom) return true;
-        }
-        if (parent === container) break;
-        parent = parent.parentElement;
-      }
-      return false;
+      return {
+        x: rect.left - containerRect.left + container.scrollLeft,
+        y: rect.top - containerRect.top + container.scrollTop,
+        width: rect.width,
+        height: rect.height,
+      };
     };
+
+    const getCurrentPose = (containerRect: DOMRect): SelectionIndicatorPose | null => {
+      if (indicator.style.opacity === '0') return null;
+      const rect = indicator.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      return {
+        x: rect.left - containerRect.left + container.scrollLeft,
+        y: rect.top - containerRect.top + container.scrollTop,
+        width: rect.width,
+        height: rect.height,
+      };
+    };
+
+    const applyPose = (pose: SelectionIndicatorPose) => {
+      indicator.style.width = `${pose.width}px`;
+      indicator.style.height = `${pose.height}px`;
+      indicator.style.transform = `translate3d(${pose.x}px, ${pose.y}px, 0)`;
+      indicator.style.opacity = '1';
+    };
+
+    const hide = () => {
+      currentAnimation?.cancel();
+      currentAnimation = null;
+      indicator.style.opacity = '0';
+      lastSignature = null;
+    };
+
+    const canAnimate = () =>
+      motionEnabledRef.current &&
+      typeof window !== 'undefined' &&
+      typeof indicator.animate === 'function' &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const isRunning = () =>
+      currentAnimation !== null && currentAnimation.playState === 'running';
 
     const findScrollContainers = (root: Element): HTMLElement[] => {
       const result: HTMLElement[] = [];
       const walk = (el: Element) => {
-        if (
-          typeof (el as HTMLElement).getBoundingClientRect !== 'function'
-        ) return;
+        if (typeof (el as HTMLElement).getBoundingClientRect !== 'function') return;
         const htmlEl = el as HTMLElement;
         const style = getComputedStyle(htmlEl);
         const isScroll =
@@ -91,108 +126,125 @@ export function SelectionIndicator({
 
     const update = () => {
       if (disposed) return;
-      const active = findActive();
+
+      const targetKey = activeKeyRef.current;
+      const active = findElement(targetKey);
       if (!active) {
-        indicator.style.opacity = '0';
-        previousPoseRef.current = null;
-        previousKeyRef.current = activeKey;
+        hide();
+        lastTargetKey = targetKey;
         return;
       }
 
       const containerRect = container.getBoundingClientRect();
-      const measure = (element: Element): SelectionIndicatorPose => {
-        const rect = element.getBoundingClientRect();
-        return {
-          x: rect.left - containerRect.left + container.scrollLeft,
-          y: rect.top - containerRect.top + container.scrollTop,
-          width: rect.width,
-          height: rect.height,
-        };
-      };
-      const next = measure(active);
+      const next = measure(active, containerRect);
       if (next.width <= 0 || next.height <= 0) {
-        indicator.style.opacity = '0';
-        previousPoseRef.current = null;
-        previousKeyRef.current = activeKey;
+        hide();
+        lastTargetKey = targetKey;
         return;
       }
 
-      const previous = previousPoseRef.current;
-      const previousKey = previousKeyRef.current;
-      const selectionChanged = previousKey !== activeKey;
-      const animationInFlight =
-        currentAnimation !== null && currentAnimation.playState === 'running';
-      if (animationInFlight) {
+      const stops: SelectionStop[] = Array.from(
+        container.querySelectorAll<HTMLElement>('[data-selection-key]'),
+      ).flatMap((element) => {
+        const key = element.getAttribute('data-selection-key');
+        if (!key) return [];
+        const pose = measure(element, containerRect);
+        return pose.width > 0 && pose.height > 0 ? [{ key, pose }] : [];
+      });
+
+      const signature = `${containerRect.width.toFixed(2)}:${containerRect.height.toFixed(2)}|${targetKey}|${stops
+        .map(
+          (stop) =>
+            `${stop.key}:${stop.pose.x.toFixed(2)}:${stop.pose.y.toFixed(2)}:${stop.pose.width.toFixed(2)}:${stop.pose.height.toFixed(2)}`,
+        )
+        .join('|')}`;
+      const selectionChanged = lastTargetKey !== targetKey;
+      const motionAllowed = canAnimate();
+      const animationWasRunning = isRunning();
+
+      if (!motionAllowed) {
         currentAnimation?.cancel();
         currentAnimation = null;
       }
-      previousPoseRef.current = next;
-      previousKeyRef.current = activeKey;
 
-      indicator.style.width = `${next.width}px`;
-      indicator.style.height = `${next.height}px`;
-      indicator.style.transform = `translate3d(${next.x}px, ${next.y}px, 0)`;
-      indicator.style.opacity = '1';
+      // A fresh ResizeObserver notification looks exactly like this and must not kill the
+      // animation that was just opened for the new selection.
+      if (!selectionChanged && signature === lastSignature) return;
 
-      if (selectionChanged && previous && !animationInFlight && !motionInterrupted) {
-        if (traverseOrdered) {
-          const visibleStops = Array.from(
-            container.querySelectorAll<HTMLElement>('[data-selection-key]'),
-          ).flatMap((element) => {
-            if (isClippedByScrollPort(element)) return [];
-            const pose = measure(element);
-            if (pose.width <= 0 || pose.height <= 0) return [];
-            const key = element.getAttribute('data-selection-key');
-            return key ? [{ key, pose }] : [];
-          });
-          const path = getSelectionTraversalPath(visibleStops, previousKey, activeKey);
-          if (path.length > 2) {
-            currentAnimation = playSelectionTraversal(
-              indicator,
-              path.map((stop) => stop.pose),
-              interfaceMotionEnabled,
-            );
-          } else if (path.length === 2) {
-            currentAnimation = playSelectionIndicator(
-              indicator,
-              path[0].pose,
-              path[1].pose,
-              interfaceMotionEnabled,
-            );
-          }
-        } else {
-          currentAnimation = playSelectionIndicator(
-            indicator,
-            previous,
-            next,
-            interfaceMotionEnabled,
-          );
-        }
+      const currentPose = motionAllowed ? getCurrentPose(containerRect) : null;
+      currentAnimation?.cancel();
+      currentAnimation = null;
+      applyPose(next);
+      lastSignature = signature;
+      lastTargetKey = targetKey;
+
+      if (resizeObserver && observedElement !== active) {
+        if (observedElement) resizeObserver.unobserve(observedElement);
+        resizeObserver.observe(active);
+        observedElement = active;
+      }
+
+      if (!motionAllowed || !currentPose || !(selectionChanged || animationWasRunning)) return;
+
+      if (traverseOrderedRef.current) {
+        const anchor = getNearestSelectionStop(stops, currentPose) ?? {
+          key: targetKey,
+          pose: next,
+        };
+        const path = getSelectionTraversalPath(stops, anchor.key, targetKey);
+        const poses = composeSelectionTraversalPoses(
+          currentPose,
+          path.length > 0 ? path.map((stop) => stop.pose) : [next],
+        );
+        currentAnimation = playSelectionTraversal(indicator, poses, true);
+      } else {
+        currentAnimation = playSelectionIndicator(indicator, currentPose, next, true);
       }
     };
 
-    update();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
-    observer?.observe(container);
-    const active = findActive();
-    if (active) observer?.observe(active);
+    const scheduleUpdate = () => {
+      if (disposed || pendingFrame !== null) return;
+      pendingFrame = requestAnimationFrame(() => {
+        pendingFrame = null;
+        update();
+      });
+    };
+
+    const resizeObserver =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleUpdate);
+    resizeObserver?.observe(container);
 
     const scrollContainers = findScrollContainers(container);
-    scrollContainers.forEach((sc) => sc.addEventListener('scroll', update, { passive: true }));
+    scrollContainers.forEach((scrollContainer) =>
+      scrollContainer.addEventListener('scroll', scheduleUpdate, { passive: true }),
+    );
+    window.addEventListener('resize', scheduleUpdate);
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    reducedMotion.addEventListener?.('change', scheduleUpdate);
+
+    updateRef.current = update;
+    update();
 
     return () => {
       disposed = true;
-      observer?.disconnect();
-      if (
-        currentAnimation !== null &&
-        currentAnimation.playState === 'running'
-      ) {
-        motionInterruptedRef.current = true;
-      }
+      if (pendingFrame !== null) cancelAnimationFrame(pendingFrame);
       currentAnimation?.cancel();
-      scrollContainers.forEach((sc) => sc.removeEventListener('scroll', update));
+      resizeObserver?.disconnect();
+      scrollContainers.forEach((scrollContainer) =>
+        scrollContainer.removeEventListener('scroll', scheduleUpdate),
+      );
+      window.removeEventListener('resize', scheduleUpdate);
+      reducedMotion.removeEventListener?.('change', scheduleUpdate);
+      if (updateRef.current === update) updateRef.current = null;
     };
-  }, [activeKey, containerRef, interfaceMotionEnabled, layoutKey, traverseOrdered]);
+  }, [containerRef]);
+
+  useEffect(() => {
+    activeKeyRef.current = activeKey;
+    motionEnabledRef.current = interfaceMotionEnabled;
+    traverseOrderedRef.current = traverseOrdered;
+    updateRef.current?.();
+  }, [activeKey, interfaceMotionEnabled, layoutKey, traverseOrdered]);
 
   return (
     <div

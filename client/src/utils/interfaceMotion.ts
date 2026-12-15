@@ -39,9 +39,9 @@ export interface SelectionIndicatorPose {
 const activeSelections = new WeakMap<HTMLElement, Animation>();
 /** 远距离移动会形成突兀的横扫效果，因此直接落到新选项。 */
 export const MAX_SELECTION_INDICATOR_DISTANCE = 200;
-const SELECTION_TRAVERSAL_BASE_DURATION = 120;
-const SELECTION_TRAVERSAL_HOP_DURATION = 90;
-const MAX_SELECTION_TRAVERSAL_DURATION = 640;
+const SELECTION_TRAVERSAL_BASE_DURATION = 200;
+const SELECTION_TRAVERSAL_HOP_DURATION = 80;
+const MAX_SELECTION_TRAVERSAL_DURATION = 800;
 const roundMotionValue = (value: number) => Math.round(value * 1_000_000) / 1_000_000;
 const selectionTranslate = ({ x, y }: SelectionIndicatorPose) =>
   `translate3d(${roundMotionValue(x)}px, ${roundMotionValue(y)}px, 0)`;
@@ -53,8 +53,7 @@ const selectionDistance = (previous: SelectionIndicatorPose, next: SelectionIndi
 
 /**
  * Returns every rendered stop between the previous and next selection in visual order.
- * The caller supplies only stops that should participate, so hidden entries and clipped rows
- * are skipped without maintaining a second navigation order.
+ * The caller supplies the rendered stops, so no second navigation order has to be maintained.
  */
 export function getSelectionTraversalPath<T extends { key: string }>(
   stops: readonly T[],
@@ -72,6 +71,47 @@ export function getSelectionTraversalPath<T extends { key: string }>(
     if (index === nextIndex) break;
   }
   return path;
+}
+
+/** Finds where an in-flight highlight currently belongs in the rendered order. */
+export function getNearestSelectionStop<T extends { key: string; pose: SelectionIndicatorPose }>(
+  stops: readonly T[],
+  pose: SelectionIndicatorPose,
+): T | null {
+  let nearest: T | null = null;
+  let nearestDistance = Number.POSITIVE_INFINITY;
+  for (const stop of stops) {
+    const distance = selectionDistance(pose, stop.pose);
+    if (distance < nearestDistance) {
+      nearest = stop;
+      nearestDistance = distance;
+    }
+  }
+  return nearest;
+}
+
+const isSameSelectionPose = (left: SelectionIndicatorPose, right: SelectionIndicatorPose) =>
+  Math.abs(left.x - right.x) < 0.5 &&
+  Math.abs(left.y - right.y) < 0.5 &&
+  Math.abs(left.width - right.width) < 0.5 &&
+  Math.abs(left.height - right.height) < 0.5;
+
+/**
+ * Starts from the highlight's real current box, then walks the remaining stops. Consecutive
+ * duplicates are collapsed so a click that interrupts an animation continues smoothly.
+ */
+export function composeSelectionTraversalPoses(
+  current: SelectionIndicatorPose | null,
+  stops: readonly SelectionIndicatorPose[],
+): SelectionIndicatorPose[] {
+  const poses: SelectionIndicatorPose[] = [];
+  const append = (pose: SelectionIndicatorPose) => {
+    const last = poses[poses.length - 1];
+    if (!last || !isSameSelectionPose(last, pose)) poses.push(pose);
+  };
+  if (current) append(current);
+  stops.forEach(append);
+  return poses;
 }
 
 const getSelectionTraversalDuration = (stopCount: number) =>
