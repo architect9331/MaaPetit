@@ -1147,6 +1147,12 @@ export default {
     savedDeviceNotFound: 'Previous device not found, please check connection or select another',
     savedWindowNotFound: 'Previous window not found, please check connection or select another',
     connectedLog: 'Connected controller [{{name}}]',
+    selectGameWindow: 'Select game window',
+    gameWindowNotFound: 'No game window found',
+    rescan: 'Rescan',
+    noMatchingWindow: 'No matching game window detected. Make sure the game is running and has reached its main window.',
+    noMatchingWindowHint: 'If the game is still on the launcher or on another virtual desktop, switch back to the main game screen and click Rescan. On dual monitors, use borderless window mode and run as Administrator.',
+    goToGeneralSettings: 'Go to Settings › General',
   },
 
   // Resource

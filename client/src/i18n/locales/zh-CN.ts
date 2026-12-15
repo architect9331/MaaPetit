@@ -1130,6 +1130,12 @@ export default {
     savedDeviceNotFound: '未找到上次的设备，请检查连接或重新选择',
     savedWindowNotFound: '未找到上次的窗口，请检查连接或重新选择',
     connectedLog: '已连接控制器 [{{name}}]',
+    selectGameWindow: '选择游戏窗口',
+    gameWindowNotFound: '未找到游戏窗口',
+    rescan: '重新扫描',
+    noMatchingWindow: '未检测到匹配的游戏窗口，请检查游戏是否已启动并进入主窗口。',
+    noMatchingWindowHint: '若仅停留在启动器或位于其他虚拟桌面，请切回游戏主画面后点击「重新扫描」，双屏建议设为无边框窗口并以管理员身份运行。',
+    goToGeneralSettings: '前往设置 › 通用',
   },
 
   // 资源

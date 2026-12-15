@@ -1131,6 +1131,12 @@ export default {
     savedDeviceNotFound: '未找到上次的裝置，請檢查連接或重新選擇',
     savedWindowNotFound: '未找到上次的視窗，請檢查連接或重新選擇',
     connectedLog: '已連接控制器 [{{name}}]',
+    selectGameWindow: '選擇遊戲視窗',
+    gameWindowNotFound: '未找到遊戲視窗',
+    rescan: '重新掃描',
+    noMatchingWindow: '未偵測到符合的遊戲視窗，請確認遊戲已啟動並進入主視窗。',
+    noMatchingWindowHint: '若仍停留在啟動器或位於其他虛擬桌面，請切回遊戲主畫面後點擊「重新掃描」；雙螢幕建議設為無邊框視窗並以系統管理員身分執行。',
+    goToGeneralSettings: '前往設定 › 一般',
   },
 
   // 資源

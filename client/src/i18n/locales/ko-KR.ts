@@ -1142,6 +1142,12 @@ export default {
     savedWindowNotFound:
       '이전 윈도우를 찾을 수 없습니다. 연결을 확인하거나 다른 윈도우를 선택하세요',
     connectedLog: '컨트롤러에 연결되었습니다 [{{name}}]',
+    selectGameWindow: '게임 창 선택',
+    gameWindowNotFound: '게임 창을 찾을 수 없음',
+    rescan: '다시 검색',
+    noMatchingWindow: '일치하는 게임 창을 찾지 못했습니다. 게임이 실행되어 메인 화면에 들어갔는지 확인하세요.',
+    noMatchingWindowHint: '런처에 머물러 있거나 다른 가상 데스크톱에 있다면 게임 메인 화면으로 돌아간 뒤 「다시 검색」을 클릭하세요. 듀얼 모니터에서는 테두리 없는 창 모드와 관리자 권한 실행을 권장합니다.',
+    goToGeneralSettings: '설정 › 일반으로 이동',
   },
 
   // 리소스

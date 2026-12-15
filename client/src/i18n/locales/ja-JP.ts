@@ -1147,6 +1147,12 @@ export default {
     savedWindowNotFound:
       '前回のウィンドウが見つかりません。接続を確認するか、別のウィンドウを選択してください',
     connectedLog: 'コントローラーに接続しました [{{name}}]',
+    selectGameWindow: 'ゲームウィンドウを選択',
+    gameWindowNotFound: 'ゲームウィンドウが見つかりません',
+    rescan: '再スキャン',
+    noMatchingWindow: '一致するゲームウィンドウが検出されませんでした。ゲームが起動してメイン画面に入っているか確認してください。',
+    noMatchingWindowHint: 'ランチャーのままか別の仮想デスクトップにある場合は、ゲームのメイン画面に戻してから「再スキャン」をクリックしてください。デュアルモニターではボーダーレスウィンドウにし、管理者として実行することをおすすめします。',
+    goToGeneralSettings: '設定 › 一般 へ',
   },
 
   // リソース
