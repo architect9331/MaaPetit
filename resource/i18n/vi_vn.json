@@ -270,7 +270,6 @@
   "option.CoastalFishing_PierBypassMode.description": "Chọn cách tuần tra bờ biển đi vòng qua cầu tàu gỗ: mặc định là Bám đường viền 2D (gộp hình bóng cầu tàu đã nới rộng vào đường viền bờ để rẽ mượt), hoặc quay về Đi vòng vào đất liền 3-DOF cổ điển trong các trường hợp đặc biệt.",
   "option.CoastalFishing_PierBypassMode.case.contour_2d": "Bám đường viền 2D (Khuyến nghị)",
   "option.CoastalFishing_PierBypassMode.case.3dof": "Đi vòng vào đất liền 3-DOF cổ điển (Dự phòng)",
-  "option.CoastalFishing_PierBypassMode.case.coast_arc": "Vào cua nhanh mới là tốc độ thật",
   "option.CoastalFishing_SprintMode.label": "Chế độ chạy nhanh khi tuần tra",
   "option.CoastalFishing_SprintMode.description": "Điều khiển việc chạy nhanh bằng Shift khi tuần tra bờ biển: Tốc độ thông minh theo khúc cua (mặc định) chạy nhanh trên đoạn thẳng thoáng và giảm tốc ở khúc cua và cầu tàu; Luôn chạy nhanh bằng Shift giữ chạy nhanh suốt quá trình tuần tra (tự phanh khi thấy cá, xoay gấp hoặc bị kẹt) để quét cá nhanh hơn.",
   "option.CoastalFishing_SprintMode.case.smart": "Tốc độ thông minh theo khúc cua (Mặc định)",
