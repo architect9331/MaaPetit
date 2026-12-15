@@ -151,6 +151,8 @@ export default {
     enable: '啟用外部通知',
     enableHint: '執行期間可推送進度，結束時可推送結果。',
     sendWhenStopped: '手動停止任務時發送',
+    qqCommands: 'QQ 指令控制',
+    qqCommandsHint: '允許透過 QQ 機器人私聊發送 /選單、/開始自動流、/釣魚小結 等指令控制本機自動流；需先綁定 QQ 機器人頻道。',
     progressStatsUnavailable: '暫未取得本次釣魚統計。',
     progressTitle: '海岸巡邏釣魚中',
     pondProgressTitle: '魚塘自動釣魚中',

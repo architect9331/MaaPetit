@@ -151,6 +151,8 @@ export default {
     enable: '外部通知を有効化',
     enableHint: '実行中の進捗や終了時の結果を送信します。',
     sendWhenStopped: '手動停止時に送信',
+    qqCommands: 'QQ コマンド制御',
+    qqCommandsHint: 'バインド済みの QQ ボットが /メニュー などのプライベートチャットコマンドで自動フローを制御できるようにします。QQ ボットチャネルの登録が必要です。',
     progressStatsUnavailable: '今回の釣果統計はまだ取得できていません。',
     progressTitle: '海岸巡回釣り実行中',
     pondProgressTitle: '釣り堀の自動釣り実行中',

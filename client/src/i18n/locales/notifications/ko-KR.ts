@@ -151,6 +151,8 @@ export default {
     enable: '외부 알림 사용',
     enableHint: '실행 중 진행 상황과 종료 시 결과를 전송합니다.',
     sendWhenStopped: '수동 중지 시 전송',
+    qqCommands: 'QQ 명령 제어',
+    qqCommandsHint: '바인딩된 QQ 봇이 /메뉴 같은 1:1 채팅 명령으로 자동 흐름을 제어할 수 있게 합니다. QQ 봇 채널 등록이 필요합니다.',
     progressStatsUnavailable: '이번 낚시 통계를 아직 가져오지 못했습니다.',
     progressTitle: '해안 순찰 낚시 진행 중',
     pondProgressTitle: '연못 자동 낚시 진행 중',

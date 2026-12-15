@@ -151,6 +151,8 @@ export default {
     enable: 'Enable external notifications',
     enableHint: 'Send progress during a run and results when it ends.',
     sendWhenStopped: 'Send when stopped manually',
+    qqCommands: 'QQ command control',
+    qqCommandsHint: 'Let the bound QQ bot accept private-chat commands such as /菜单 to control auto-flows. Requires a QQ bot channel.',
     progressStatsUnavailable: 'Fishing stats for this session are not yet available.',
     progressTitle: 'Coastal Patrol fishing in progress',
     pondProgressTitle: 'Pond Auto-Fishing in progress',

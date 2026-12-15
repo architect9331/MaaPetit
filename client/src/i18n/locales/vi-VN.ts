@@ -2370,6 +2370,8 @@ export default {
     enable: 'Bật thông báo bên ngoài',
     enableHint: 'Gửi tiến độ trong khi chạy và kết quả khi kết thúc.',
     sendWhenStopped: 'Gửi khi dừng thủ công',
+    qqCommands: 'Điều khiển bằng lệnh QQ',
+    qqCommandsHint: 'Cho phép bot QQ đã liên kết nhận lệnh trò chuyện riêng như /菜单 để điều khiển luồng tự động. Cần kênh bot QQ.',
     progressStatsUnavailable: "Chưa có thống kê câu cá cho phiên này.",
     progressTitle: 'Đang câu cá Tuần tra ven biển',
     pondProgressTitle: "Đang tự động câu cá ở ao",

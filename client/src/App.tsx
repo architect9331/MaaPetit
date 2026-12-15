@@ -52,6 +52,9 @@ import {
 import { initTelemetry, isTelemetryBlockedByBuild } from '@/services/telemetryService';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { taskStartService } from '@/services/taskStartService';
+import { sendQqStats, type QqStatsKind } from '@/utils/qqStatsReport';
 import { useShallow } from 'zustand/react/shallow';
 import { bindGlobalHotkeys, isGlobalHotkeyActive } from '@/services/globalHotkeys';
 import { logClientDiagnosticContext, loggers } from '@/utils/logger';
@@ -228,6 +231,52 @@ function App() {
 
   useEffect(() => {
     void startGlobalCallbackListener().catch(() => {});
+  }, []);
+
+  // QQ 统计指令：用内置的钓鱼小结格式生成并回发
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<{ kind?: QqStatsKind }>('qq-stats-request', (event) => {
+      const kind = event.payload?.kind;
+      if (!kind) return;
+      void sendQqStats(kind).catch((err) => log.error('QQ 统计指令处理失败', err));
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // QQ 指令：切换到指定自动流，并走和点击「开始任务」一样的启动流程
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<{ instanceId?: string }>('qq-command-start', (event) => {
+      const id = event.payload?.instanceId;
+      if (!id) return;
+      const state = useAppStore.getState();
+      const target = state.instances.find((inst) => inst.id === id);
+      if (!target) return;
+      state.setActiveInstance(id);
+      state.setCurrentPage('main');
+      void taskStartService
+        .start(target)
+        .then((outcome) => log.info(`QQ 指令启动 ${target.name}: ${outcome}`))
+        .catch((err) => log.error(`QQ 指令启动 ${target.name} 失败`, err));
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
 
   const {

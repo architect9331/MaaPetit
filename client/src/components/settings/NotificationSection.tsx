@@ -350,6 +350,21 @@ export function NotificationSection() {
             />
           </div>
         </div>
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('notification.qqCommands')}</span>
+              <HelpTip alwaysVisible content={t('notification.qqCommandsHint')} />
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              ariaLabel={t('notification.qqCommands')}
+              value={delivery.qqCommands !== false}
+              onChange={(v) => setExternalNotificationDelivery({ qqCommands: v })}
+            />
+          </div>
+        </div>
       </div>
 
       {hasLocked && (
