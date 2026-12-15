@@ -174,6 +174,15 @@ describe('desktop navigation collapse', () => {
     expect(statusBar).toContain('aria-label={sidebarCollapsed ? connectionPill.label : undefined}');
   });
 
+  it('keeps the daily-reset readout on the mobile status bar now that the drawer is gone', () => {
+    // The removed mobile drawer was the only <768px readout; assert the narrow status bar carries it.
+    const mobileBranch = statusBar.slice(
+      statusBar.indexOf('if (isMobile) {'),
+      statusBar.indexOf('return (\n    <footer className="h-8'),
+    );
+    expect(mobileBranch).toContain("t('redesign.status.dailyReset', { time: resetCountdown })");
+  });
+
   it('repositions the open connection popover when the sidebar width changes', () => {
     expect(connectPopover).toMatch(/connectAnchorRef,[\s\S]*sidebarCollapsed,/);
     expect(connectPopover).toMatch(/setConnectionSlotEl,\s*sidebarCollapsed,\s*\]\);/);

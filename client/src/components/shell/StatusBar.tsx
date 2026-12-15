@@ -181,7 +181,7 @@ export function StatusBar() {
 
   if (isMobile) {
     return (
-      <footer className="min-h-10 shrink-0 bg-bg-chrome border-t border-border-chrome px-3 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-2 text-xs text-text-secondary select-none">
+      <footer className="min-h-10 shrink-0 bg-bg-chrome border-t border-border-chrome px-3 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] flex items-center gap-2 text-xs text-text-secondary select-none">
         <button
           id="connection-panel"
           ref={connectAnchorRef}
@@ -190,7 +190,7 @@ export function StatusBar() {
           onClick={(e) => toggleConnectPopover(e.currentTarget)}
           aria-expanded={connectPopoverOpen}
           className={clsx(
-            'mp-conn-pill min-w-0 max-w-[calc(100%-48px)] !h-7',
+            'mp-conn-pill min-w-0 flex-1 !h-7',
             connectionPill.className,
           )}
           title={connectionTitle}
@@ -205,6 +205,12 @@ export function StatusBar() {
             <ChevronUp className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
           )}
         </button>
+
+        {/* The removed mobile drawer used to be the only daily-reset readout below 768px, so the
+            narrow status bar carries it now. It keeps its full width and the pill truncates first. */}
+        <span className="tabular-nums whitespace-nowrap text-text-muted shrink-0">
+          {t('redesign.status.dailyReset', { time: resetCountdown })}
+        </span>
 
         <button
           type="button"
