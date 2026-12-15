@@ -39,9 +39,10 @@ export interface SelectionIndicatorPose {
 const activeSelections = new WeakMap<HTMLElement, Animation>();
 /** 远距离移动会形成突兀的横扫效果，因此直接落到新选项。 */
 export const MAX_SELECTION_INDICATOR_DISTANCE = 200;
-const SELECTION_TRAVERSAL_BASE_DURATION = 200;
-const SELECTION_TRAVERSAL_HOP_DURATION = 80;
-const MAX_SELECTION_TRAVERSAL_DURATION = 800;
+const SELECTION_TRAVERSAL_BASE_DURATION = 280;
+const SELECTION_TRAVERSAL_HOP_DURATION = 20;
+const MAX_SELECTION_TRAVERSAL_DURATION = 480;
+const SELECTION_TRAVERSAL_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const roundMotionValue = (value: number) => Math.round(value * 1_000_000) / 1_000_000;
 const selectionTranslate = ({ x, y }: SelectionIndicatorPose) =>
   `translate3d(${roundMotionValue(x)}px, ${roundMotionValue(y)}px, 0)`;
@@ -122,8 +123,33 @@ const getSelectionTraversalDuration = (stopCount: number) =>
   );
 
 /**
- * Moves the highlight through each rendered row instead of crossing a long distance in one
- * sweep. Intermediate stops make the travel follow the navigation order.
+ * Distributes keyframe offsets by traveled distance so the highlight keeps a continuous speed
+ * through the whole route. The single easing curve then shapes the complete sweep instead of
+ * restarting at every navigation row.
+ */
+export function getSelectionTraversalOffsets(
+  stops: readonly SelectionIndicatorPose[],
+): number[] {
+  if (stops.length <= 1) return stops.map(() => 0);
+
+  const offsets = [0];
+  for (let index = 1; index < stops.length; index += 1) {
+    const previous = stops[index - 1];
+    const next = stops[index];
+    offsets.push(
+      offsets[index - 1] +
+        selectionDistance(previous, next) +
+        Math.hypot(previous.width - next.width, previous.height - next.height),
+    );
+  }
+  const total = offsets[offsets.length - 1];
+  if (!(total > 0)) return stops.map((_, index) => index / (stops.length - 1));
+  return offsets.map((offset) => offset / total);
+}
+
+/**
+ * Sweeps the highlight through the rendered rows as one continuous motion. Stops only shape
+ * the route; they are not individual animation phases, so there is no per-row easing or pause.
  */
 export function playSelectionTraversal(
   element: HTMLElement | null,
@@ -146,14 +172,14 @@ export function playSelectionTraversal(
   }
 
   const target = stops[stops.length - 1];
+  const offsets = getSelectionTraversalOffsets(stops);
   const keyframes: Keyframe[] = stops.map((stop, index) => ({
     transform: `${selectionTranslate(stop)} scale(${roundMotionValue(stop.width / target.width)}, ${roundMotionValue(stop.height / target.height)})`,
-    offset: index / (stops.length - 1),
-    easing:
-      index === stops.length - 1 ? 'linear' : 'cubic-bezier(0.4, 0, 0.2, 1)',
+    offset: offsets[index],
   }));
   const animation = element.animate(keyframes, {
     duration: getSelectionTraversalDuration(stops.length),
+    easing: SELECTION_TRAVERSAL_EASING,
   });
   activeSelections.set(element, animation);
   return animation;

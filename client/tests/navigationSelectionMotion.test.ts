@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   composeSelectionTraversalPoses,
   getNearestSelectionStop,
+  getSelectionTraversalOffsets,
   getSelectionTraversalPath,
   type SelectionIndicatorPose,
 } from '@/utils/interfaceMotion';
@@ -112,6 +113,27 @@ describe('ordered navigation selection motion', () => {
     const path = [pose(0), pose(40), pose(80)];
     expect(composeSelectionTraversalPoses(pose(0), path)).toHaveLength(3);
     expect(composeSelectionTraversalPoses(null, path)).toEqual(path);
+  });
+
+  it('gives uneven row gaps a single continuous, distance-based speed profile', () => {
+    const pose = (y: number): SelectionIndicatorPose => ({
+      x: 0,
+      y,
+      width: 180,
+      height: 32,
+    });
+    const offsets = getSelectionTraversalOffsets([pose(0), pose(20), pose(100)]);
+    expect(offsets[0]).toBe(0);
+    expect(offsets[1]).toBeCloseTo(0.2);
+    expect(offsets[2]).toBeCloseTo(1);
+  });
+
+  it('uses one easing curve for the whole sweep instead of easing each row', () => {
+    const start = motion.indexOf('export function playSelectionTraversal');
+    const traversal = motion.slice(start, motion.indexOf('export function', start + 1));
+    expect(traversal).toContain('easing: SELECTION_TRAVERSAL_EASING');
+    expect(traversal.match(/easing\s*:/g)).toHaveLength(1);
+    expect(traversal).not.toContain('cubic-bezier(0.4, 0, 0.2, 1)');
   });
 
   it('respects the app motion switch and the system reduced-motion preference', () => {
