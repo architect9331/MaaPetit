@@ -1,3 +1,4 @@
+import { migrateSharedTab } from '@/utils/spotFishingMigration';
 import { useCallback, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -49,6 +50,10 @@ import {
 } from '@/utils/tabExportImport';
 import { generateId, initializeAllOptionValues, sanitizeOptionValues } from '@/stores/helpers';
 import { decryptPasswordOptionValues } from '@/utils/passwordOptionValues';
+import {
+  hasLegacyUnidentifiedLockedPreAction,
+  stripPlaintextSecretsForDegradedImport,
+} from '@/utils/lockedSecrets';
 import { isPretaskName } from '@/types/pretasks';
 import { loggers } from '@/utils/logger';
 import { toast } from 'sonner';
@@ -178,7 +183,9 @@ function useImportConfigActions(instanceId: string) {
           : await importTabConfigFromClipboard(projectName);
       if (!result) return;
 
-      const { tabName, payload } = result;
+      const { tabName } = result;
+      const migration = migrateSharedTab(result.payload, useAppStore.getState(), instanceId);
+      const { payload } = migration;
 
       const specialTaskDefs = getAllMxuSpecialTasks().map((t) => t.taskDef);
       const specialTaskOptions = getAllMxuSpecialTasksOptions();
@@ -216,17 +223,26 @@ function useImportConfigActions(instanceId: string) {
         })
         .filter((task): task is SavedTask & { expanded: boolean } => task !== null);
 
+      const degradedImport =
+        useAppStore.getState().lockedSecrets.length > 0
+          ? stripPlaintextSecretsForDegradedImport(importedTasks, payload.preActions, mergedOptions)
+          : { tasks: importedTasks, preActions: payload.preActions, stripped: false };
+
       // 任务写入后 PresetSelector 自动消失，无需调用 skipPreset（避免触发 showAddTaskPanel）
       updateInstance(instanceId, {
-        selectedTasks: importedTasks,
+        selectedTasks: degradedImport.tasks,
         ...(payload.controllerName !== undefined && {
           controllerName: payload.controllerName,
         }),
         ...(payload.resourceName !== undefined && {
           resourceName: payload.resourceName,
         }),
-        preActions: payload.preActions,
+        preActions: degradedImport.preActions,
+        ...(migration.migrated && { schedulePolicies: migration.schedulePolicies }),
       });
+      if (degradedImport.stripped) {
+        toast.warning(t('config.lockedImportSecretsStripped'));
+      }
 
       if (payload.controllerName) {
         setSelectedController(instanceId, payload.controllerName);
@@ -235,8 +251,13 @@ function useImportConfigActions(instanceId: string) {
         setSelectedResource(instanceId, payload.resourceName);
       }
 
+      const displayName = tabName || t('instance.defaultName');
       renameInstance(instanceId, tabName);
-      toast.success(t('preset.importSuccess'));
+      if (migration.migrated) {
+        toast.warning(t('config.spotFishingRetired', { names: displayName }));
+      } else {
+        toast.success(t('preset.importSuccess'));
+      }
     } catch (err) {
       const errorType = getImportErrorType(err);
       if (errorType === 'project_mismatch') {
@@ -527,6 +548,12 @@ export function TaskList({
 
   const handlePreActionDragEnd = (event: DragEndEvent) => {
     if (isInstanceRunning) return;
+    if (
+      instance &&
+      hasLegacyUnidentifiedLockedPreAction(useAppStore.getState().lockedSecrets, instance.id)
+    ) {
+      return;
+    }
     const { active, over } = event;
     if (over && active.id !== over.id && instance?.preActions) {
       const oldIndex = instance.preActions.findIndex((a) => a.id === active.id);
