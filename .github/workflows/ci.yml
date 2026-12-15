@@ -252,6 +252,37 @@ jobs:
         if: matrix.mode == 'test'
         run: cargo test --workspace --locked
 
+  rust-macos-check:
+    name: Rust Check (macOS arm64)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: client/src-tauri
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        run: |
+          mkdir -p ../dist
+          touch ../dist/index.html
+          rustup show
+      - name: Restore Rust compilation cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client/src-tauri
+          prefix-key: v1-rust-ci-macos-arm64
+          cache-on-failure: false
+      - name: Check Rust workspace and all targets (locked)
+        run: cargo check --workspace --all-targets --locked --target aarch64-apple-darwin
+
   ci-gate:
     name: CI Gate
     needs: [changes, preflight, python-checks, client-checks, rust-checks]

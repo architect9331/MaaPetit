@@ -63,6 +63,8 @@ cargo test --locked
 
 `pnpm test` 按 `client/vitest.config.ts` 的配置运行匹配 `tests/**/*.test.ts` 的测试。CI 的 `client-checks` 运行前端测试与构建，`python-checks` 运行 `uv run --frozen ty check` 和 pytest。文档改动还会在 `preflight` 运行 `test_docs_and_mcp.py`，核对双语文档的导航、链接与锚点。
 
+Rust 相关变更还会在 Apple Silicon runner 上运行 `rust-macos-check`，用锁定依赖检查原生 ARM64 工作区和所有编译目标。该检查独立显示在 PR 中，覆盖编译兼容性。
+
 ## GitHub Actions 工作流一览
 
 `.github/workflows/` 下的核心工作流如下：
