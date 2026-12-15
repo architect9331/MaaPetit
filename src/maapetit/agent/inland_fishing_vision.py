@@ -26,7 +26,7 @@ from maapetit.agent.coastal_vision import (
     _has_nearby_bullseye_beacon,
     select_fish_shadows,
 )
-from maapetit.agent.img_types import Frame
+from maapetit.agent.img_types import F32Array, Frame
 from maapetit.agent.inland_ai import get_inland_segmenter
 from maapetit.agent.tree_chopping_line import detect_route_line
 from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY, build_player_sprite_mask
@@ -420,6 +420,9 @@ def detect_inland_bobber(
     red = cv2.morphologyEx(red, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
     num, _labels, stats, centroids = cv2.connectedComponentsWithStats(red)
 
+    water_med_computed = False
+    water_med_bgr: F32Array | None = None
+
     best_xy: tuple[int, int] | None = None
     best_score = 0.0
     for lbl in range(1, num):
@@ -438,13 +441,14 @@ def detect_inland_bobber(
         if water_ring < 0.52:
             continue
         # Require open water on all 4 cardinal sides so a character sleeve/hand at the bank edge never matches.
-        sides_in_water = 0
-        for sx0, sx1, sy0, sy1 in (
+        cardinal_strips = (
             (max(0, ix - 56), max(0, ix - 14), max(0, iy - 18), min(h, iy + 19)),
             (min(w, ix + 14), min(w, ix + 56), max(0, iy - 18), min(h, iy + 19)),
             (max(0, ix - 18), min(w, ix + 19), max(0, iy - 56), max(0, iy - 14)),
             (max(0, ix - 18), min(w, ix + 19), min(h, iy + 14), min(h, iy + 56)),
-        ):
+        )
+        sides_in_water = 0
+        for sx0, sx1, sy0, sy1 in cardinal_strips:
             if sx1 > sx0 and sy1 > sy0 and float(np.mean(wm_roi[sy0:sy1, sx0:sx1] > 0)) >= 0.22:
                 sides_in_water += 1
         if sides_in_water < 4:
@@ -454,6 +458,38 @@ def detect_inland_bobber(
         white_px = int(np.count_nonzero((s_ch[ly0:ly1, lx0:lx1] <= 70) & (v_ch[ly0:ly1, lx0:lx1] >= 155)))
         if white_px < 40:
             continue
+        # Lazily compute current-frame pond water median BGR (reused across candidates in this frame; zero cost on
+        # empty frames) and verify the 113x113 neighborhood visually matches pond water (allowing darker fish shadows)
+        # so shore/character regions that bleed into `water_mask` when the camera pans off-center are rejected.
+        if not water_med_computed:
+            water_med_computed = True
+            sub_wm = wm_roi[::4, ::4] > 0
+            if int(np.count_nonzero(sub_wm)) >= 120:
+                water_med_bgr = np.median(bgr[::4, ::4][sub_wm], axis=0).astype(np.float32)
+        if water_med_bgr is not None:
+            patch_f = bgr[y0:y1, x0:x1].astype(np.float32)
+            l1 = np.abs(patch_f - water_med_bgr).sum(axis=2)
+            darker_or_shadow = (
+                (patch_f[:, :, 0] <= water_med_bgr[0] + 20.0)
+                & (patch_f[:, :, 1] <= water_med_bgr[1] + 20.0)
+                & (patch_f[:, :, 2] <= water_med_bgr[2] + 20.0)
+            )
+            wc = (l1 <= 95.0) | darker_or_shadow
+            if float(np.mean(wc)) < 0.65:
+                continue
+            sides_wc_22 = 0
+            sides_wc_50 = 0
+            for sx0, sx1, sy0, sy1 in cardinal_strips:
+                px0, px1 = sx0 - x0, sx1 - x0
+                py0, py1 = sy0 - y0, sy1 - y0
+                if px1 > px0 and py1 > py0:
+                    side_ratio = float(np.mean(wc[py0:py1, px0:px1]))
+                    if side_ratio >= 0.22:
+                        sides_wc_22 += 1
+                    if side_ratio >= 0.50:
+                        sides_wc_50 += 1
+            if sides_wc_22 < 4 or sides_wc_50 < 3:
+                continue
         score = min(float(area), 180.0) + min(float(white_px), 240.0) + water_ring * 120.0
         if score > best_score:
             best_score = score

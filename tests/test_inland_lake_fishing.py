@@ -2233,6 +2233,75 @@ class InlandLakeBlockingPopupTests(unittest.TestCase):
         self.assertEqual(counters.telemetry_stop_reason, "overlay_blocked")
         self.assertEqual(rt.diagnostics, [("inland_hidden_hud_stuck", "主界面工具栏持续被未知界面遮挡")])
 
+    def test_detect_inland_bobber_water_color_consistency_rejects_shore_keeps_near_bank(self) -> None:
+        import math
+        import cv2
+
+        def _make_water_and_mask(water_bgr: tuple[int, int, int]) -> tuple[np.ndarray, np.ndarray]:
+            img = np.full((720, 1280, 3), water_bgr, dtype=np.uint8)
+            wm = np.zeros((720, 1280), dtype=np.uint8)
+            wm[140:610, 200:1120] = 255
+            return img, wm
+
+        def _draw_bobber(img: np.ndarray, xy: tuple[int, int]) -> None:
+            cx, cy = xy
+            cv2.circle(img, (cx, cy), 15, (220, 230, 220), 2)
+            cv2.circle(img, (cx, cy + 3), 7, (215, 225, 220), -1)
+            cv2.circle(img, (cx, cy - 2), 6, (55, 78, 175), -1)
+
+        def _draw_bright_shore_char(img: np.ndarray, xy: tuple[int, int], *, water_side: str) -> None:
+            cx, cy = xy
+            x0, x1 = (cx - 12, cx + 80) if water_side == "left" else (cx - 80, cx + 12)
+            img[max(0, cy - 60) : min(720, cy + 75), max(0, x0) : min(1280, x1)] = (175, 198, 205)
+            cv2.rectangle(img, (cx - 10, cy + 16), (cx + 22, cy + 48), (42, 52, 70), -1)
+            cv2.ellipse(img, (cx, cy), (9, 7), 0, 0, 360, (68, 92, 138), -1)
+
+        def _draw_dark_shore_char(img: np.ndarray, xy: tuple[int, int], *, water_side: str) -> None:
+            cx, cy = xy
+            x0, x1 = (cx - 10, cx + 80) if water_side == "left" else (cx - 80, cx + 10)
+            img[max(0, cy - 60) : min(720, cy + 75), max(0, x0) : min(1280, x1)] = (125, 92, 108)
+            cv2.rectangle(img, (cx - 16, cy - 12), (cx - 4, cy + 12), (215, 220, 225), -1)
+            cv2.ellipse(img, (cx, cy), (9, 7), 0, 0, 360, (68, 92, 138), -1)
+
+        # 1. Both bright-shore and dark-shore off-center character patches under a leaked water_mask are rejected.
+        for draw_fn in (_draw_bright_shore_char, _draw_dark_shore_char):
+            img, wm = _make_water_and_mask((55, 100, 58))
+            draw_fn(img, (919, 416), water_side="left")
+            self.assertIsNone(detect_inland_bobber(img, wm))
+
+        # 2. Same frame with both true bobber and shore distractor picks the true bobber in both L/R orientations.
+        for bobber_xy, shore_xy, side in (
+            ((460, 480), (711, 253), "left"),
+            ((860, 480), (360, 320), "right"),
+        ):
+            both, wm_b = _make_water_and_mask((55, 100, 58))
+            _draw_bobber(both, bobber_xy)
+            _draw_bright_shore_char(both, shore_xy, water_side=side)
+            got = detect_inland_bobber(both, wm_b)
+            self.assertIsNotNone(got)
+            assert got is not None
+            self.assertLessEqual(math.hypot(got[0] - bobber_xy[0], got[1] - bobber_xy[1]), 15.0)
+
+        # 3. Normal near-bank casts (25px and 35px from bright bank) and sunset + fish shadow remain detected.
+        for dist_px in (35, 25):
+            nb, wm_nb = _make_water_and_mask((55, 100, 58))
+            bx, by = 920 - dist_px, 360
+            nb[:, 920:] = (175, 198, 205)
+            wm_nb[:, 920:] = 0
+            _draw_bobber(nb, (bx, by))
+            got_nb = detect_inland_bobber(nb, wm_nb)
+            self.assertIsNotNone(got_nb, f"near-bank {dist_px}px should remain detected")
+            assert got_nb is not None
+            self.assertLessEqual(math.hypot(got_nb[0] - bx, got_nb[1] - by), 15.0)
+
+        sunset, wm_s = _make_water_and_mask((32, 76, 86))
+        cv2.ellipse(sunset, (495, 360), (30, 14), 0, 0, 360, (18, 36, 34), -1)
+        _draw_bobber(sunset, (450, 360))
+        got_s = detect_inland_bobber(sunset, wm_s)
+        self.assertIsNotNone(got_s)
+        assert got_s is not None
+        self.assertLessEqual(math.hypot(got_s[0] - 450, got_s[1] - 360), 15.0)
+
 
 if __name__ == "__main__":
     unittest.main()
