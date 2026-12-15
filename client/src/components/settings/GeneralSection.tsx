@@ -23,6 +23,8 @@ export function GeneralSection() {
     setConfirmBeforeDelete,
     interfaceMotionEnabled,
     setInterfaceMotionEnabled,
+    showAssistDisabledIndicator,
+    setShowAssistDisabledIndicator,
     minimizeToTray,
     setMinimizeToTray,
     releaseWindowWhenIdle,
@@ -67,6 +69,8 @@ export function GeneralSection() {
       setConfirmBeforeDelete: state.setConfirmBeforeDelete,
       interfaceMotionEnabled: state.interfaceMotionEnabled,
       setInterfaceMotionEnabled: state.setInterfaceMotionEnabled,
+      showAssistDisabledIndicator: state.showAssistDisabledIndicator,
+      setShowAssistDisabledIndicator: state.setShowAssistDisabledIndicator,
       minimizeToTray: state.minimizeToTray,
       setMinimizeToTray: state.setMinimizeToTray,
       releaseWindowWhenIdle: state.releaseWindowWhenIdle,
@@ -337,6 +341,22 @@ export function GeneralSection() {
               value={interfaceMotionEnabled}
               onChange={setInterfaceMotionEnabled}
               ariaLabel={t('settings.interfaceMotionEnabled')}
+            />
+          </div>
+        </div>
+
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('settings.showAssistDisabledIndicator')}</span>
+              <HelpTip alwaysVisible content={t('settings.showAssistDisabledIndicatorHint')} />
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              value={showAssistDisabledIndicator}
+              onChange={setShowAssistDisabledIndicator}
+              ariaLabel={t('settings.showAssistDisabledIndicator')}
             />
           </div>
         </div>
