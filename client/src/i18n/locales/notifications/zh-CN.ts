@@ -152,7 +152,7 @@ export default {
     enableHint: '运行期间可推送进度，结束时可推送结果。',
     sendWhenStopped: '手动停止任务时发送',
     botCommands: 'Bot 指令控制',
-    botCommandsHint: '允许通过 QQ / 微信机器人私聊发送 /菜单、/开始自动流、/钓鱼小结 等指令控制本机自动流；需先绑定对应渠道。',
+    botCommandsHint: '允许通过 QQ / 微信机器人私聊发送 /菜单、/开始自动流、/钓鱼小结 等指令控制本机自动流；需先绑定对应渠道。启动任务需以管理员身份运行 MaaPetit。',
     progressStatsUnavailable: '暂未获取到本次钓鱼统计。',
     progressTitle: '海岸巡逻钓鱼中',
     pondProgressTitle: '鱼塘自动钓鱼中',

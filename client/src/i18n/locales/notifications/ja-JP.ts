@@ -152,7 +152,7 @@ export default {
     enableHint: '実行中の進捗や終了時の結果を送信します。',
     sendWhenStopped: '手動停止時に送信',
     botCommands: 'Bot コマンド制御',
-    botCommandsHint: 'バインド済みの QQ / WeChat ボットが /メニュー などのプライベートチャットコマンドで自動フローを制御できるようにします。対応チャネルの登録が必要です。',
+    botCommandsHint: 'バインド済みの QQ / WeChat ボットが /メニュー などのプライベートチャットコマンドで自動フローを制御できるようにします。対応チャネルの登録が必要です。 タスクの開始には MaaPetit を管理者として実行する必要があります。',
     progressStatsUnavailable: '今回の釣果統計はまだ取得できていません。',
     progressTitle: '海岸巡回釣り実行中',
     pondProgressTitle: '釣り堀の自動釣り実行中',
