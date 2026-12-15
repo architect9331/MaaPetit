@@ -259,7 +259,8 @@ class Route:
         if back_of is None:
             tree, path = self._successor(self.grid, at)
         else:
-            tree, path = next_stop(self.grid, at, targets, trees=self.trees, required_side=required_side)
+            tree, path = next_stop(self.grid, at, targets, trees=self.trees,
+                                   required_side=required_side, can_face=check_face)
         stalls = 0
         approaching = False
         backed_out = False

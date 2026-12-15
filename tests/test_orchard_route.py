@@ -447,3 +447,21 @@ def test_realign_near_rounded_trunk_uses_measured_ground_and_stays_on_same_side(
     corrected = route.realign(visit, travel)
     assert corrected.at == after and corrected.tree == tree
     assert all(step.right_ms < 0 for step in corrected.facing)
+
+
+def test_initial_return_uses_the_same_stand_check_as_later_route_updates(monkeypatch):
+    t = Tree("return", Point(650, 205), 1, 40.)
+    grid, floor = landscape([t.center])
+    route = Route([t], {t.name}, heading=1, interval=160, grid=grid, floor=floor)
+    # 已到默认背面站位，但该位置不可用，相邻格仍能复查。
+    unsuitable = Point(662, 220)
+    validate = route._can_recheck
+    monkeypatch.setattr(route, "_can_recheck", lambda tree, at: at.distance(unsuitable) > 4 and validate(tree, at))
+    targets = []
+    def travel(steps, goal):
+        targets.append(goal)
+        return goal
+
+    visit = route.approach(unsuitable, travel, back_of=t)
+    assert not visit.facing and route._can_recheck(visit.tree, visit.at)
+    assert targets and unsuitable not in targets
