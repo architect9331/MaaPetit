@@ -720,7 +720,10 @@ def package(executable: Path, *, client_cache: Path | None = None, save_cache: P
             if save_cache is not None:
                 save_client_cache(save_cache, executable, stage / "licenses/dependencies")
                 print(f"Saved prebuilt desktop client cache: {save_cache}", flush=True)
-        import generate_integrity_manifest as gim
+        _build_dir = str(ROOT / "build")
+        if _build_dir not in sys.path:
+            sys.path.insert(0, _build_dir)
+        import integrity_manifest as gim
         gim.generate_and_sign(
             stage,
             platform="windows-x86_64",

@@ -191,7 +191,7 @@ export function StatusBar() {
           onClick={(e) => toggleConnectPopover(e.currentTarget)}
           aria-expanded={connectPopoverOpen}
           className={clsx(
-            'mp-conn-pill flex-1 min-w-0 !h-7',
+            'mp-conn-pill min-w-0 !h-7',
             connectionPill.className,
           )}
           title={connectionTitle}

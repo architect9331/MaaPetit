@@ -27,6 +27,8 @@ const ED25519_SIGNATURE_LEN: usize = 64;
 const MAX_REPORTED_FILES: usize = 50;
 const STREAM_BUF_SIZE: usize = 64 * 1024;
 const FAST_RECHECK_COOLDOWN: Duration = Duration::from_secs(10);
+const FULL_RECHECK_COOLDOWN: Duration = Duration::from_secs(5);
+const FULL_EXPORT_REUSE_WINDOW: Duration = Duration::from_secs(30);
 
 /// Official Ed25519 public key (32 raw bytes) compiled directly into the binary.
 ///
@@ -231,12 +233,16 @@ struct IntegrityManifest {
     tier1: BTreeMap<String, ManifestEntry>,
     #[serde(default)]
     tier2: BTreeMap<String, ManifestEntry>,
+    #[serde(default)]
+    symlinks: BTreeMap<String, String>,
 }
 
 struct CheckState {
     last_fast_check: Option<Instant>,
-    /// Untruncated Tier 2 paths previously caught by a Full check; re-hashed on subsequent
-    /// Fast checks so Fast mode never silently erases a same-size Tier 2 modification.
+    last_full_check: Option<Instant>,
+    /// Untruncated Tier 2 paths previously caught (modified or missing) by verification;
+    /// re-hashed on subsequent Fast checks so Fast mode never silently erases a same-size
+    /// Tier 2 modification or a missing-then-tampered-restore swap.
     pinned_tier2_paths: HashSet<String>,
 }
 
@@ -264,6 +270,7 @@ impl IntegrityState {
             snapshot: RwLock::new(None),
             check_state: Mutex::new(CheckState {
                 last_fast_check: None,
+                last_full_check: None,
                 pinned_tier2_paths: HashSet::new(),
             }),
         }
@@ -299,9 +306,88 @@ impl IntegrityState {
         let (report, tier2_modified) =
             verify_directory_with_pinned(root, mode, &state.pinned_tier2_paths);
         Self::update_pinned_tier2(&mut state, &report, tier2_modified, mode);
-        if mode == IntegrityMode::Fast {
-            state.last_fast_check = Some(Instant::now());
+        let now = Instant::now();
+        state.last_fast_check = Some(now);
+        if mode == IntegrityMode::Full {
+            state.last_full_check = Some(now);
         }
+        let changed = self.store_report(report.clone());
+        (report, changed)
+    }
+
+    /// Run a Full verification subject to a freshness/cooldown window and optional non-blocking lock.
+    ///
+    /// When `non_blocking` is true (explicit desktop/WebUI rechecks), an already-running check
+    /// returns the cached report immediately instead of queueing blocking threads. When a Full
+    /// check completed within `min_age`, the cached Full report is reused without re-hashing.
+    pub fn check_full_with_policy(
+        &self,
+        root: &Path,
+        min_age: Duration,
+        non_blocking: bool,
+        only_reuse_when_clean: bool,
+    ) -> (IntegrityReport, bool) {
+        self.check_full_with_policy_with(
+            Instant::now,
+            min_age,
+            non_blocking,
+            only_reuse_when_clean,
+            |pinned| verify_directory_with_pinned(root, IntegrityMode::Full, pinned),
+        )
+    }
+
+    fn check_full_with_policy_with<C, F>(
+        &self,
+        now_fn: C,
+        min_age: Duration,
+        non_blocking: bool,
+        only_reuse_when_clean: bool,
+        verifier: F,
+    ) -> (IntegrityReport, bool)
+    where
+        C: Fn() -> Instant,
+        F: FnOnce(&HashSet<String>) -> (IntegrityReport, HashSet<String>),
+    {
+        let mut state = if non_blocking {
+            match self.check_state.try_lock() {
+                Ok(guard) => guard,
+                Err(std::sync::TryLockError::Poisoned(err)) => err.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if let Some(report) = self.cached() {
+                        return (report, false);
+                    }
+                    // Initial startup check is in flight with no snapshot yet; wait once
+                    // rather than fabricating a false UnofficialBuild/IoError report.
+                    let guard = self.check_state.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(report) = self.cached() {
+                        return (report, false);
+                    }
+                    guard
+                }
+            }
+        } else {
+            self.check_state.lock().unwrap_or_else(|e| e.into_inner())
+        };
+
+        let check_started = now_fn();
+        if let Some(prev) = state.last_full_check {
+            if check_started.saturating_duration_since(prev) < min_age {
+                if let Some(cached) = self.cached() {
+                    let reusable = cached.mode == IntegrityMode::Full.as_str()
+                        && (!only_reuse_when_clean
+                            || cached.status == IntegrityStatus::OfficialClean);
+                    if reusable {
+                        return (cached, false);
+                    }
+                }
+            }
+        }
+
+        let (report, tier2_flagged) = verifier(&state.pinned_tier2_paths);
+        Self::update_pinned_tier2(&mut state, &report, tier2_flagged, IntegrityMode::Full);
+        let finished = now_fn();
+        state.last_full_check = Some(finished);
+        state.last_fast_check = Some(finished);
         let changed = self.store_report(report.clone());
         (report, changed)
     }
@@ -337,13 +423,15 @@ impl IntegrityState {
     fn update_pinned_tier2(
         state: &mut CheckState,
         report: &IntegrityReport,
-        tier2_modified: HashSet<String>,
+        tier2_flagged: HashSet<String>,
         mode: IntegrityMode,
     ) {
         if mode == IntegrityMode::Full {
-            state.pinned_tier2_paths = tier2_modified;
+            state.pinned_tier2_paths = tier2_flagged;
         } else if report.status == IntegrityStatus::OfficialClean {
             state.pinned_tier2_paths.clear();
+        } else {
+            state.pinned_tier2_paths.extend(tier2_flagged);
         }
     }
 
@@ -588,7 +676,7 @@ fn verify_directory_with_params_and_pinned(
     }
 
     let hash_all_tier2 = mode == IntegrityMode::Full;
-    let mut tier2_modified = HashSet::new();
+    let mut tier2_flagged = HashSet::new();
     for (rel, entry) in &manifest.tier2 {
         let Some(rel_path) = validate_rel_path(rel) else {
             return (IntegrityReport::simple(
@@ -598,7 +686,8 @@ fn verify_directory_with_params_and_pinned(
             ), HashSet::new());
         };
         let hash_this = hash_all_tier2 || pinned_tier2.contains(rel);
-        let before_len = modified_all.len();
+        let before_modified = modified_all.len();
+        let before_missing = missing_all.len();
         check_tracked_file(
             &root.join(rel_path),
             rel,
@@ -607,15 +696,40 @@ fn verify_directory_with_params_and_pinned(
             &mut modified_all,
             &mut missing_all,
         );
-        if modified_all.len() > before_len {
-            tier2_modified.insert(rel.clone());
+        if modified_all.len() > before_modified || missing_all.len() > before_missing {
+            tier2_flagged.insert(rel.clone());
         }
+    }
+
+    for (rel, expected_target) in &manifest.symlinks {
+        let Some(rel_path) = validate_rel_path(rel) else {
+            return (IntegrityReport::simple(
+                IntegrityStatus::UnofficialBuild,
+                IntegrityReason::ManifestCorrupted,
+                mode,
+            ), HashSet::new());
+        };
+        if !is_safe_relative_symlink_target(&rel_path, expected_target) {
+            return (IntegrityReport::simple(
+                IntegrityStatus::UnofficialBuild,
+                IntegrityReason::ManifestCorrupted,
+                mode,
+            ), HashSet::new());
+        }
+        check_tracked_symlink(
+            &root.join(rel_path),
+            rel,
+            expected_target,
+            &mut modified_all,
+            &mut missing_all,
+        );
     }
 
     let known_tracked: HashSet<String> = manifest
         .tier1
         .keys()
         .chain(manifest.tier2.keys())
+        .chain(manifest.symlinks.keys())
         .map(|k| normalize_key(k, case_insensitive_fs))
         .collect();
 
@@ -688,7 +802,7 @@ fn verify_directory_with_params_and_pinned(
             missing_files: missing_all,
             extra_files: extra_all,
         },
-        tier2_modified,
+        tier2_flagged,
     )
 }
 
@@ -794,6 +908,70 @@ fn check_tracked_file(
     }
 }
 
+fn is_safe_relative_symlink_target(rel_path: &Path, target: &str) -> bool {
+    if target.is_empty()
+        || target.starts_with('/')
+        || target.contains('\\')
+        || target.contains('\0')
+    {
+        return false;
+    }
+    let bytes = target.as_bytes();
+    if bytes.len() >= 2 && bytes[1] == b':' {
+        return false;
+    }
+    let mut depth = rel_path
+        .parent()
+        .map(|p| p.components().count())
+        .unwrap_or(0) as isize;
+    for part in target.split('/') {
+        match part {
+            "" | "." => continue,
+            ".." => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            _ => depth += 1,
+        }
+    }
+    true
+}
+
+fn check_tracked_symlink(
+    full_path: &Path,
+    rel: &str,
+    expected_target: &str,
+    modified: &mut Vec<String>,
+    missing: &mut Vec<String>,
+) {
+    let meta = match fs::symlink_metadata(full_path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            missing.push(rel.to_string());
+            return;
+        }
+        Err(_) => {
+            modified.push(rel.to_string());
+            return;
+        }
+    };
+    if !meta.file_type().is_symlink() {
+        modified.push(rel.to_string());
+        return;
+    }
+    match fs::read_link(full_path) {
+        Ok(actual) => {
+            let actual_norm = actual.to_string_lossy().replace('\\', "/");
+            if actual_norm != expected_target {
+                modified.push(rel.to_string());
+            }
+        }
+        Err(_) => modified.push(rel.to_string()),
+    }
+}
+
 fn sha256_hex_bounded(path: &Path, expected_size: u64) -> std::io::Result<Option<String>> {
     let file = File::open(path)?;
     let opened_meta = file.metadata()?;
@@ -881,9 +1059,11 @@ fn scan_watched_dir(dir: &Path, rel_prefix: &str, ctx: &WatchScanContext<'_>, ex
         let rel = format!("{rel_prefix}/{name}");
         let norm_name = normalize_key(&name, ctx.case_insensitive_fs);
 
-        // Clean releases ship no symlinks inside watched directories; flag any symlink entry.
+        // Allow manifest-tracked symlinks (verified via manifest.symlinks); flag any untracked symlink.
         if file_type.is_symlink() {
-            extra.push(rel);
+            if !ctx.known_tracked.contains(&normalize_key(&rel, ctx.case_insensitive_fs)) {
+                extra.push(rel);
+            }
             continue;
         }
 
@@ -973,7 +1153,12 @@ where
 /// Run an explicit Full recheck and emit `IntegrityChanged` when the semantic outcome changes.
 pub fn run_explicit_recheck(events: &maapetit_maa::EventBus) -> IntegrityReport {
     let (report, changed) = match maapetit_storage::get_exe_directory() {
-        Ok(root) => IntegrityState::shared().check_now(&root, IntegrityMode::Full),
+        Ok(root) => IntegrityState::shared().check_full_with_policy(
+            &root,
+            FULL_RECHECK_COOLDOWN,
+            true,
+            true,
+        ),
         Err(_) => (
             IntegrityReport::simple(
                 IntegrityStatus::UnofficialBuild,
@@ -1019,10 +1204,13 @@ pub fn get_or_check_fast_runtime() -> IntegrityReport {
     }
 }
 
-/// Run a Full verification (used during diagnostic log export) and refresh the shared cache.
+/// Run a Full verification (used during diagnostic log export) and refresh the shared cache,
+/// reusing a Full check completed within `FULL_EXPORT_REUSE_WINDOW`.
 pub fn run_full_check_and_update() -> IntegrityReport {
     match maapetit_storage::get_exe_directory() {
-        Ok(root) => IntegrityState::shared().check_now(&root, IntegrityMode::Full).0,
+        Ok(root) => IntegrityState::shared()
+            .check_full_with_policy(&root, FULL_EXPORT_REUSE_WINDOW, false, false)
+            .0,
         Err(_) => IntegrityReport::simple(
             IntegrityStatus::UnofficialBuild,
             IntegrityReason::IoError,
@@ -1051,6 +1239,8 @@ fn sanitize_path_line(value: &str) -> String {
 }
 
 /// Format a compact, privacy-safe `[Integrity]` section for `export-manifest.txt`.
+/// Includes sanitized install-relative paths (never absolute local paths or usernames),
+/// unlike `IntegrityReport::summary()` which omits file paths altogether.
 pub fn format_manifest_section(report: &IntegrityReport) -> String {
     use std::fmt::Write as _;
     let mut out = String::from("\n[Integrity]\n");
@@ -1538,5 +1728,243 @@ mod tests {
         });
         assert_eq!(modes_unofficial, vec![IntegrityMode::Fast]);
         assert_eq!(report2.status, IntegrityStatus::UnofficialBuild);
+    }
+
+    #[test]
+    fn missing_tier2_file_stays_pinned_against_same_size_tampered_restore() {
+        let dir = temp_dir("pin_missing_tier2");
+        let (sk, pk) = gen_keypair();
+        write_signed_fixture(&dir, &sk, "windows-x86_64", "2.7.1-maapetit.29");
+
+        let state = IntegrityState::new();
+        let tier2_path = dir.join("resource/image/a.png");
+
+        fs::remove_file(&tier2_path).unwrap();
+        let (full_report, tier2_flagged) = verify_directory_with_params_and_pinned(
+            &dir,
+            IntegrityMode::Full,
+            &pk,
+            "windows-x86_64",
+            "2.7.1-maapetit.29",
+            false,
+            &HashSet::new(),
+        );
+        assert_eq!(full_report.status, IntegrityStatus::OfficialModified);
+        assert!(full_report.missing_files.contains(&"resource/image/a.png".to_string()));
+        assert!(tier2_flagged.contains("resource/image/a.png"));
+        {
+            let mut guard = state.check_state.lock().unwrap();
+            IntegrityState::update_pinned_tier2(&mut guard, &full_report, tier2_flagged, IntegrityMode::Full);
+        }
+
+        fs::write(&tier2_path, b"XXXXXXXXXXX").unwrap();
+
+        let (fast_report, _) = {
+            let guard = state.check_state.lock().unwrap();
+            verify_directory_with_params_and_pinned(
+                &dir,
+                IntegrityMode::Fast,
+                &pk,
+                "windows-x86_64",
+                "2.7.1-maapetit.29",
+                false,
+                &guard.pinned_tier2_paths,
+            )
+        };
+        assert_eq!(fast_report.status, IntegrityStatus::OfficialModified);
+        assert!(fast_report.modified_files.contains(&"resource/image/a.png".to_string()));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn full_recheck_cooldown_and_export_reuse_are_deterministic() {
+        let state = IntegrityState::new();
+        let t0 = Instant::now();
+        let mut runs = 0usize;
+
+        let (r1, changed1) = state.check_full_with_policy_with(|| t0, FULL_RECHECK_COOLDOWN, true, true, |_| {
+            runs += 1;
+            (
+                IntegrityReport::simple(IntegrityStatus::OfficialClean, IntegrityReason::Ok, IntegrityMode::Full),
+                HashSet::new(),
+            )
+        });
+        assert_eq!(r1.status, IntegrityStatus::OfficialClean);
+        assert!(changed1);
+        assert_eq!(runs, 1);
+
+        let (r2, changed2) = state.check_full_with_policy_with(
+            || t0 + Duration::from_secs(2),
+            FULL_RECHECK_COOLDOWN,
+            true,
+            true,
+            |_| {
+                runs += 1;
+                panic!("should reuse cached OfficialClean Full report within cooldown")
+            },
+        );
+        assert_eq!(r2.status, IntegrityStatus::OfficialClean);
+        assert!(!changed2);
+        assert_eq!(runs, 1);
+
+        let (r3, changed3) = state.check_full_with_policy_with(
+            || t0 + Duration::from_secs(15),
+            FULL_EXPORT_REUSE_WINDOW,
+            false,
+            false,
+            |_| {
+                runs += 1;
+                panic!("should reuse cached Full report within export window")
+            },
+        );
+        assert_eq!(r3.status, IntegrityStatus::OfficialClean);
+        assert!(!changed3);
+        assert_eq!(runs, 1);
+
+        let (r4, changed4) = state.check_full_with_policy_with(
+            || t0 + Duration::from_secs(6),
+            FULL_RECHECK_COOLDOWN,
+            true,
+            true,
+            |_| {
+                runs += 1;
+                (
+                    IntegrityReport::simple(
+                        IntegrityStatus::OfficialModified,
+                        IntegrityReason::FilesTampered,
+                        IntegrityMode::Full,
+                    ),
+                    HashSet::new(),
+                )
+            },
+        );
+        assert_eq!(r4.status, IntegrityStatus::OfficialModified);
+        assert!(changed4);
+        assert_eq!(runs, 2);
+
+        // Explicit recheck right after OfficialModified is NOT throttled so user fixes verify immediately.
+        let (r4b, changed4b) = state.check_full_with_policy_with(
+            || t0 + Duration::from_secs(7),
+            FULL_RECHECK_COOLDOWN,
+            true,
+            true,
+            |_| {
+                runs += 1;
+                (
+                    IntegrityReport::simple(IntegrityStatus::OfficialClean, IntegrityReason::Ok, IntegrityMode::Full),
+                    HashSet::new(),
+                )
+            },
+        );
+        assert_eq!(r4b.status, IntegrityStatus::OfficialClean);
+        assert!(changed4b);
+        assert_eq!(runs, 3);
+
+        let _held = state.check_state.lock().unwrap();
+        let (r5, changed5) = state.check_full_with_policy_with(
+            || t0 + Duration::from_secs(60),
+            FULL_RECHECK_COOLDOWN,
+            true,
+            true,
+            |_| panic!("should not run while lock is held"),
+        );
+        assert_eq!(r5.status, IntegrityStatus::OfficialClean);
+        assert!(!changed5);
+
+        assert!(is_safe_relative_symlink_target(Path::new("python/bin/python3"), "../lib/libpython.so"));
+        assert!(!is_safe_relative_symlink_target(Path::new("python/bin/python3"), "../../../etc/passwd"));
+        assert!(!is_safe_relative_symlink_target(Path::new("python/bin/python3"), "foo\0bar"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn manifest_symlinks_verified_on_fast_and_full() {
+        use std::os::unix::fs::symlink;
+        let dir = temp_dir("symlinks_check");
+        let (sk, pk) = gen_keypair();
+        fs::create_dir_all(dir.join("python/bin")).unwrap();
+        fs::create_dir_all(dir.join("tasks")).unwrap();
+        fs::write(dir.join("interface.json"), br#"{"version":"1.0"}"#).unwrap();
+        fs::write(dir.join("tasks/daily.json"), br#"{"a":1}"#).unwrap();
+        fs::write(dir.join("python/bin/python3.12"), b"ELFpy").unwrap();
+        symlink("python3.12", dir.join("python/bin/python3")).unwrap();
+
+        let manifest = serde_json::json!({
+            "schema_version": 1,
+            "version": "0.2.6",
+            "client_version": "2.7.1-maapetit.29",
+            "commit": "abc1234",
+            "platform": "linux-x86_64",
+            "hash_alg": "sha256",
+            "watched_dirs": [
+                {"dir": "tasks", "extensions": ["json"], "recursive": true}
+            ],
+            "tier1": {
+                "interface.json": {"size": 17, "sha256": sha256_hex(&dir.join("interface.json")).unwrap()},
+                "tasks/daily.json": {"size": 7, "sha256": sha256_hex(&dir.join("tasks/daily.json")).unwrap()}
+            },
+            "tier2": {
+                "python/bin/python3.12": {"size": 5, "sha256": sha256_hex(&dir.join("python/bin/python3.12")).unwrap()}
+            },
+            "symlinks": {
+                "python/bin/python3": "python3.12"
+            }
+        });
+        let raw = serde_json::to_vec(&manifest).unwrap();
+        fs::write(dir.join(MANIFEST_FILENAME), &raw).unwrap();
+        let mut payload = Vec::from(DOMAIN_PREFIX);
+        payload.extend_from_slice(&raw);
+        fs::write(dir.join(SIGNATURE_FILENAME), sk.sign(&payload).as_ref()).unwrap();
+
+        let clean = verify_directory_with_params(
+            &dir,
+            IntegrityMode::Fast,
+            &pk,
+            "linux-x86_64",
+            "2.7.1-maapetit.29",
+            false,
+        );
+        assert_eq!(clean.status, IntegrityStatus::OfficialClean);
+
+        fs::remove_file(dir.join("python/bin/python3")).unwrap();
+        symlink("/bin/sh", dir.join("python/bin/python3")).unwrap();
+        let retargeted = verify_directory_with_params(
+            &dir,
+            IntegrityMode::Fast,
+            &pk,
+            "linux-x86_64",
+            "2.7.1-maapetit.29",
+            false,
+        );
+        assert_eq!(retargeted.status, IntegrityStatus::OfficialModified);
+        assert!(retargeted.modified_files.contains(&"python/bin/python3".to_string()));
+
+        fs::remove_file(dir.join("python/bin/python3")).unwrap();
+        fs::write(dir.join("python/bin/python3"), b"fake").unwrap();
+        let replaced = verify_directory_with_params(
+            &dir,
+            IntegrityMode::Full,
+            &pk,
+            "linux-x86_64",
+            "2.7.1-maapetit.29",
+            false,
+        );
+        assert_eq!(replaced.status, IntegrityStatus::OfficialModified);
+        assert!(replaced.modified_files.contains(&"python/bin/python3".to_string()));
+
+        fs::remove_file(dir.join("python/bin/python3")).unwrap();
+        let missing = verify_directory_with_params(
+            &dir,
+            IntegrityMode::Fast,
+            &pk,
+            "linux-x86_64",
+            "2.7.1-maapetit.29",
+            false,
+        );
+        assert_eq!(missing.status, IntegrityStatus::OfficialModified);
+        assert!(missing.missing_files.contains(&"python/bin/python3".to_string()));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -25,6 +25,7 @@ import stat
 import subprocess
 import tempfile
 from pathlib import Path
+from collections.abc import Mapping
 from typing import Any
 
 SCHEMA_VERSION = 1
@@ -142,6 +143,104 @@ def _walk_regular_files(root: Path, rel_dir: str, *, apply_top_level_ignores: bo
     return files
 
 
+def _resolve_relative_symlink_target(root: Path, link_path: Path) -> str:
+    raw_target = os.readlink(link_path)
+    target_posix = raw_target.replace("\\", "/")
+    rel_link = link_path.relative_to(root)
+    if (
+        not target_posix
+        or "\x00" in target_posix
+        or os.path.isabs(raw_target)
+        or target_posix.startswith("/")
+        or (len(target_posix) >= 2 and target_posix[1] == ":")
+    ):
+        raise ValueError(
+            f"Symlink {rel_link.as_posix()!r} points to unsafe/absolute target {raw_target!r}"
+        )
+    depth = len(rel_link.parent.parts)
+    for part in target_posix.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            depth -= 1
+            if depth < 0:
+                raise ValueError(
+                    f"Symlink {rel_link.as_posix()!r} escapes release root ({raw_target!r})"
+                )
+        else:
+            depth += 1
+    resolved = (link_path.parent / raw_target).resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(
+            f"Symlink {rel_link.as_posix()!r} escapes release root ({raw_target!r})"
+        ) from exc
+    if not resolved.exists():
+        raise ValueError(
+            f"Symlink {rel_link.as_posix()!r} points to missing target ({raw_target!r})"
+        )
+    return target_posix
+
+
+def _walk_symlinks(root: Path) -> dict[str, str]:
+    symlinks: dict[str, str] = {}
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        current = Path(dirpath)
+        at_root = current == root
+        kept_dirs: list[str] = []
+        for d in sorted(dirnames):
+            d_lower = d.lower()
+            if d_lower in RECURSIVE_IGNORED_DIRS_LOWER:
+                continue
+            if at_root and d_lower in TOP_LEVEL_IGNORED_DIRS_LOWER:
+                continue
+            dir_path = current / d
+            if dir_path.is_symlink():
+                rel = dir_path.relative_to(root).as_posix()
+                symlinks[rel] = _resolve_relative_symlink_target(root, dir_path)
+                continue
+            kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+
+        for name in sorted(filenames):
+            if _is_ignored_file(name):
+                continue
+            path = current / name
+            if path.is_symlink():
+                rel = path.relative_to(root).as_posix()
+                symlinks[rel] = _resolve_relative_symlink_target(root, path)
+    return dict(sorted(symlinks.items()))
+
+
+def _validate_strict_manifest(
+    *,
+    platform: str,
+    site_packages: str,
+    tier1: Mapping[str, object],
+    tier2: Mapping[str, object],
+) -> None:
+    missing_reasons: list[str] = []
+    if "interface.json" not in tier1:
+        missing_reasons.append("missing required Tier 1 file 'interface.json'")
+    maapetit_prefix = f"{site_packages}/maapetit/"
+    if not any(rel.startswith(maapetit_prefix) for rel in tier1):
+        missing_reasons.append(f"no files found under '{maapetit_prefix}'")
+    for req_dir in ("tasks/", "options/", "resource/pipeline/"):
+        if not any(rel.startswith(req_dir) for rel in tier1):
+            missing_reasons.append(f"no files found under '{req_dir}'")
+    if platform.startswith("windows") and "MaaPetit.exe" not in tier2:
+        missing_reasons.append("missing required Windows executable 'MaaPetit.exe' in tier2")
+    elif platform.startswith("linux") and "MaaPetit" not in tier2:
+        missing_reasons.append("missing required Linux executable 'MaaPetit' in tier2")
+    # Note: on macOS, Contents/MacOS/MaaPetit sits outside Contents/Resources/runtime
+    # and is sealed by Apple bundle codesign + notarization instead of this manifest.
+    if missing_reasons:
+        raise ValueError(
+            "Refusing to build incomplete integrity manifest: " + "; ".join(missing_reasons)
+        )
+
+
 def _assert_no_case_collisions(paths: list[str], context: str) -> None:
     seen: dict[str, str] = {}
     for rel in paths:
@@ -159,6 +258,7 @@ def build_manifest(
     version: str,
     client_version: str,
     commit: str,
+    strict: bool = True,
 ) -> dict[str, Any]:
     root = root.resolve()
     site_packages = _detect_site_packages_dir(root, platform)
@@ -252,15 +352,26 @@ def build_manifest(
             tier2_paths[rel] = path
     _assert_no_case_collisions(all_shipped_rels, "release root")
 
-    tier1 = {}
+    tier1: dict[str, dict[str, int | str]] = {}
     for rel in sorted(tier1_paths):
         size, digest = sha256_file(tier1_paths[rel])
         tier1[rel] = {"size": size, "sha256": digest}
 
-    tier2 = {}
+    tier2: dict[str, dict[str, int | str]] = {}
     for rel in sorted(tier2_paths):
         size, digest = sha256_file(tier2_paths[rel])
         tier2[rel] = {"size": size, "sha256": digest}
+
+    symlinks = _walk_symlinks(root)
+    _assert_no_case_collisions(all_shipped_rels + list(symlinks.keys()), "release root + symlinks")
+
+    if strict:
+        _validate_strict_manifest(
+            platform=platform,
+            site_packages=site_packages,
+            tier1=tier1,
+            tier2=tier2,
+        )
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -272,6 +383,7 @@ def build_manifest(
         "watched_dirs": watched_dirs,
         "tier1": tier1,
         "tier2": tier2,
+        "symlinks": symlinks,
     }
 
 
@@ -418,6 +530,7 @@ def generate_and_sign(
     commit: str | None = None,
     signing_key_pem: str | None = None,
     require_signature: bool | None = None,
+    strict: bool = True,
 ) -> tuple[Path, Path | None]:
     """Generate integrity-manifest.json and optionally sign integrity-manifest.sig."""
     root = root.resolve()
@@ -427,6 +540,7 @@ def generate_and_sign(
         version=version,
         client_version=client_version,
         commit=commit or resolve_git_commit(Path(__file__).resolve().parent.parent),
+        strict=strict,
     )
     manifest_bytes = (
         json.dumps(manifest, separators=(",", ":"), ensure_ascii=False) + "\n"
@@ -475,6 +589,7 @@ def main() -> None:
     parser.add_argument("--client-version", required=True, help="Client version")
     parser.add_argument("--commit", default="", help="Git commit SHA")
     parser.add_argument("--require-signature", action="store_true", help="Fail if signing key is missing")
+    parser.add_argument("--no-strict", action="store_true", help="Allow incomplete staging directories")
     args = parser.parse_args()
 
     generate_and_sign(
@@ -484,6 +599,7 @@ def main() -> None:
         client_version=args.client_version,
         commit=args.commit or None,
         require_signature=args.require_signature or None,
+        strict=not args.no_strict,
     )
 
 

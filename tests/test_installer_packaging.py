@@ -134,6 +134,15 @@ class InstallerPackagingTests(unittest.TestCase):
                 (root / "client").mkdir()
                 (root / "client/package.json").write_text('{"version":"2.7.1"}', encoding="utf-8")
                 stage = self.stage(root)
+                for rel, data in {
+                    "python/Lib/site-packages/maapetit/__init__.py": b"",
+                    "tasks/main.json": b"{}",
+                    "options/Runtime.json": b"{}",
+                    "resource/pipeline/core.json": b"{}",
+                }.items():
+                    p = stage / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_bytes(data)
                 executable = root / 'mxu.exe'
                 executable.write_bytes(b'MZ-fixture-client')
                 (root / 'maapetitd.exe').write_bytes(b'MZ-fixture-daemon')

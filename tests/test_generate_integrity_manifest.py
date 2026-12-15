@@ -1,17 +1,18 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+BUILD_DIR = Path(__file__).resolve().parent.parent / "build"
+if str(BUILD_DIR) not in sys.path:
+    sys.path.insert(0, str(BUILD_DIR))
 
-import generate_integrity_manifest as gim  # noqa: E402
+import integrity_manifest as gim  # noqa: E402
 
 
 def _make_stage(tmp_path: Path, platform: str = "windows-x86_64") -> Path:
@@ -61,7 +62,10 @@ def _make_stage(tmp_path: Path, platform: str = "windows-x86_64") -> Path:
     (root / "ai" / "mcp_server.py").write_text("pass\n", encoding="utf-8")
     (root / "docs" / "guide.md").write_text("# Guide\n", encoding="utf-8")
     (root / "licenses" / "LICENSE.md").write_text("AGPL\n", encoding="utf-8")
-    (root / "MaaPetit.exe").write_bytes(b"MZ")
+    if platform.startswith("windows"):
+        (root / "MaaPetit.exe").write_bytes(b"MZ")
+    elif platform.startswith("linux"):
+        (root / "MaaPetit").write_bytes(b"\x7fELF")
     (root / "Uninstall.exe").write_bytes(b"UNINST")
     (root / "Desktop.INI").write_text("[.ShellClassInfo]\n", encoding="utf-8")
     (site_packages / "bundled.pth").write_text("./extra\n", encoding="utf-8")
@@ -199,3 +203,59 @@ def test_generate_without_key_skips_or_fails_when_required(tmp_path: Path, monke
             client_version="2.7.1-maapetit.29",
             require_signature=True,
         )
+
+
+def test_symlinks_are_recorded_and_escaping_symlinks_rejected(tmp_path: Path) -> None:
+    if os.name == "nt":
+        pytest.skip("symlink test requires POSIX")
+    stage = _make_stage(tmp_path / "stage", "linux-x86_64")
+    bin_dir = stage / "python" / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    (bin_dir / "python3.12").write_bytes(b"\x7fELFpy")
+    (bin_dir / "python3").symlink_to("python3.12")
+
+    manifest = gim.build_manifest(
+        stage,
+        platform="linux-x86_64",
+        version="0.2.6-beta.7",
+        client_version="2.7.1-maapetit.29",
+        commit="abc123def456",
+    )
+    assert manifest["symlinks"]["python/bin/python3"] == "python3.12"
+    assert "python/bin/python3" not in manifest["tier1"]
+    assert "python/bin/python3" not in manifest["tier2"]
+
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"evil")
+    (bin_dir / "evil_link").symlink_to(os.path.relpath(outside, bin_dir))
+    with pytest.raises(ValueError, match="escapes release root"):
+        gim.build_manifest(
+            stage,
+            platform="linux-x86_64",
+            version="0.2.6-beta.7",
+            client_version="2.7.1-maapetit.29",
+            commit="abc123def456",
+        )
+
+
+def test_strict_validation_rejects_missing_core_files(tmp_path: Path) -> None:
+    stage = _make_stage(tmp_path / "stage", "windows-x86_64")
+    (stage / "interface.json").unlink()
+    with pytest.raises(ValueError, match="interface.json"):
+        gim.build_manifest(
+            stage,
+            platform="windows-x86_64",
+            version="0.2.6-beta.7",
+            client_version="2.7.1-maapetit.29",
+            commit="abc123def456",
+        )
+
+    manifest = gim.build_manifest(
+        stage,
+        platform="windows-x86_64",
+        version="0.2.6-beta.7",
+        client_version="2.7.1-maapetit.29",
+        commit="abc123def456",
+        strict=False,
+    )
+    assert "interface.json" not in manifest["tier1"]

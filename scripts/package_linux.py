@@ -340,7 +340,10 @@ def package_linux(
         os.chmod(launcher_dst, 0o755)
 
         release.collect_dependency_licenses(stage)
-        import generate_integrity_manifest as gim
+        _build_dir = str(ROOT / "build")
+        if _build_dir not in sys.path:
+            sys.path.insert(0, _build_dir)
+        import integrity_manifest as gim
         gim.generate_and_sign(
             stage,
             platform="linux-x86_64",

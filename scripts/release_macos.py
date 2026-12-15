@@ -16,6 +16,7 @@ import platform
 import plistlib
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import zipfile
@@ -272,7 +273,12 @@ def package(runtime, executable, output, *, identity="-", notary_profile=None, s
         patch["sha256"] = release.sha256(installed/patch["file"])
     manifest_path.write_text(json.dumps(manifest, indent=2)+"\n", encoding="utf-8")
     integrity(resources/"runtime")
-    import generate_integrity_manifest as gim
+    # Contents/MacOS/MaaPetit sits outside Contents/Resources/runtime and is sealed
+    # by Apple bundle codesign + notarization right after manifest signing.
+    _build_dir = str(ROOT / "build")
+    if _build_dir not in sys.path:
+        sys.path.insert(0, _build_dir)
+    import integrity_manifest as gim
     gim.generate_and_sign(
         resources/"runtime",
         platform="macos-aarch64",
