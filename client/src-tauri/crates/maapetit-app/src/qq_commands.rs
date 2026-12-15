@@ -6,18 +6,21 @@
 //! (`/自动流菜单`, `/开始自动流 1`, `/停止自动流`, `/状态`) and drives the
 //! saved instances through the same launch/stop path as the UI.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use maapetit_config::AppConfigState;
 use maapetit_maa::{self as maa, EventBus, MaaState};
 use maapetit_notification::qq_command_api;
+use maapetit_notification::weixin;
 use maapetit_notification::NotificationConfig;
 use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
+use uuid::Uuid;
 
 const QQ_INTENTS_GROUP_AND_C2C: u32 = 1 << 25;
 
@@ -26,8 +29,37 @@ const QQ_INTENTS_GROUP_AND_C2C: u32 = 1 << 25;
 pub type StartNotifier = Arc<dyn Fn(String) + Send + Sync>;
 
 /// Callback asking the desktop UI to produce a built-in fishing summary report
-/// ("progress" / "summary") and send it back as a QQ reply.
-pub type StatNotifier = Arc<dyn Fn(&'static str) + Send + Sync>;
+/// ("progress" / "summary"); receives the request id used when the UI replies.
+pub type StatNotifier = Arc<dyn Fn(&'static str, String) + Send + Sync>;
+
+/// Where an asynchronous stats reply must be sent.
+enum ReplyTarget {
+    Qq { app_id: String, app_secret: String, openid: String, markdown: bool },
+    Weixin { context_token: String },
+}
+
+struct PendingStat {
+    _kind: &'static str,
+    target: ReplyTarget,
+}
+
+static PENDING_STATS: LazyLock<Mutex<HashMap<String, PendingStat>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn queue_stats(kind: &'static str, target: ReplyTarget, on_stats: &StatNotifier) -> String {
+    let id = Uuid::new_v4().simple().to_string();
+    if let Ok(mut map) = PENDING_STATS.lock() {
+        map.insert(id.clone(), PendingStat { _kind: kind, target });
+    }
+    (on_stats)(kind, id.clone());
+    id
+}
+
+/// Result of a parsed command.
+enum CommandResult {
+    Reply(String, Option<Value>),
+    Stats(&'static str),
+}
 
 /// 把关键事件同时写进 logs/qq_gateway.log，方便在界面上看不到日志时排查。
 fn note(line: &str) {
@@ -90,11 +122,12 @@ fn qq_targets(config: &AppConfigState) -> Vec<Target> {
     targets
 }
 
-/// 通知设置里的「QQ 指令控制」开关；旧配置没有该字段时默认开启。
+/// 通知设置里的「Bot 指令控制」开关（QQ 与微信共用）；旧配置没有该字段时默认开启。
 /// 关闭时网关仍然保持在线，但收到指令只回复"已关闭"，不执行任何操作。
 fn commands_enabled(config: &AppConfigState) -> bool {
     let snapshot = config.snapshot();
-    snapshot.value["settings"]["externalNotification"]["delivery"]["qqCommands"] != false
+    let delivery = &snapshot.value["settings"]["externalNotification"]["delivery"];
+    delivery["botCommands"] != false && delivery["qqCommands"] != false
 }
 
 /// Run the background command gateway forever. The caller must spawn this on the
@@ -210,21 +243,32 @@ async fn run_gateway(
                                     let msg_id = event["id"].as_str().unwrap_or("");
                                     note(&format!("received: {content}"));
                                     if !commands_enabled(config) {
-                                        let reply = "QQ 指令控制已关闭\n请在 MaaPetit 设置 → 通知设置 中打开「QQ 指令控制」后再试。".to_string();
+                                        let reply = "Bot 指令控制已关闭\n请在 MaaPetit 设置 → 通知设置 中打开「Bot 指令控制」后再试。".to_string();
                                         match send_reply(&token, target, msg_id, &mut msg_seq, &reply, None).await {
                                             Ok(()) => note("reply sent (command control disabled)"),
                                             Err(error) => note(&format!("reply failed: {error}")),
                                         }
                                         continue;
                                     }
-                                    let (reply, keyboard) = handle_command(content, config, maa_state, events, on_start, on_stats);
-                                    if reply.is_empty() {
-                                        // 统计类指令由界面按内置格式生成并发送，这里不再回复
-                                        continue;
-                                    }
-                                    match send_reply(&token, target, msg_id, &mut msg_seq, &reply, keyboard).await {
-                                        Ok(()) => note("reply sent"),
-                                        Err(error) => note(&format!("reply failed: {error}")),
+                                    match handle_command(content, config, maa_state, events, on_start, on_stats) {
+                                        CommandResult::Reply(reply, keyboard) => {
+                                            match send_reply(&token, target, msg_id, &mut msg_seq, &reply, keyboard).await {
+                                                Ok(()) => note("reply sent"),
+                                                Err(error) => note(&format!("reply failed: {error}")),
+                                            }
+                                        }
+                                        CommandResult::Stats(kind) => {
+                                            queue_stats(
+                                                kind,
+                                                ReplyTarget::Qq {
+                                                    app_id: target.app_id.clone(),
+                                                    app_secret: target.app_secret.clone(),
+                                                    openid: target.openid.clone(),
+                                                    markdown: target.markdown,
+                                                },
+                                                on_stats,
+                                            );
+                                        }
                                     }
                                 }
                             }
@@ -392,35 +436,37 @@ fn handle_command(
     events: &Arc<EventBus>,
     on_start: &StartNotifier,
     on_stats: &StatNotifier,
-) -> (String, Option<Value>) {
+) -> CommandResult {
     let text = content.trim().replace('／', "/");
     let mut parts = text.split_whitespace();
     let command = parts.next().unwrap_or("").trim_start_matches('/').to_lowercase();
     let arg = parts.next().unwrap_or("");
 
     match command.as_str() {
-        "菜单" | "自动流菜单" | "menu" | "帮助" | "help" | "?" => (
+        "菜单" | "自动流菜单" | "menu" | "帮助" | "help" | "?" => CommandResult::Reply(
             menu_text(config.as_ref(), maa_state.as_ref()),
             Some(keyboard(config.as_ref(), maa_state.as_ref())),
         ),
-        "开始" | "开始自动流" | "启动" | "start" => (
+        "开始" | "开始自动流" | "启动" | "start" => CommandResult::Reply(
             start_instance(arg, config, maa_state, events, on_start),
             None,
         ),
-        "停止" | "停止自动流" | "结束" | "stop" => (stop_instance(arg, config.as_ref(), maa_state.as_ref()), None),
-        "状态" | "status" => (
+        "停止" | "停止自动流" | "结束" | "stop" => {
+            CommandResult::Reply(stop_instance(arg, config.as_ref(), maa_state.as_ref()), None)
+        }
+        "状态" | "status" => CommandResult::Reply(
             status_text(config.as_ref(), maa_state.as_ref()),
             Some(keyboard(config.as_ref(), maa_state.as_ref())),
         ),
         "钓鱼进度" | "进度" | "钓鱼" | "fish" | "fishing" => {
-            (on_stats)("progress");
-            (String::new(), None)
+            let _ = on_stats;
+            CommandResult::Stats("progress")
         }
         "钓鱼小结" | "小结" | "今日小结" | "当天小结" | "钓鱼统计" | "summary" => {
-            (on_stats)("summary");
-            (String::new(), None)
+            let _ = on_stats;
+            CommandResult::Stats("summary")
         }
-        _ => ("未知指令，发 /菜单 看看能用什么。".into(), None),
+        _ => CommandResult::Reply("未知指令，发 /菜单 看看能用什么。".into(), None),
     }
 }
 
@@ -514,35 +560,114 @@ fn stop_instance(arg: &str, config: &AppConfigState, maa_state: &MaaState) -> St
     }
 }
 
-/// 由界面按内置格式生成统计文本后，主动发到绑定的 QQ（无 msg_id 的主动消息）。
-pub async fn send_active_message(
-    config: &Arc<AppConfigState>,
+/// 界面按内置格式生成统计文本后，按发起指令的通道把结果发回去。
+pub async fn complete_stats(
+    request_id: &str,
     plain: &str,
     markdown: Option<&str>,
 ) -> Result<(), String> {
-    if !commands_enabled(config) {
-        return Err("QQ 指令控制已关闭".into());
-    }
-    let target = qq_targets(config)
-        .into_iter()
-        .next()
-        .ok_or_else(|| "未配置可用的 QQ 机器人渠道（或 QQ 指令控制已关闭）".to_string())?;
-    let token = qq_command_api::qq_access_token(&target.app_id, &target.app_secret).await?;
-    let seq = (chrono::Utc::now().timestamp_millis() as u64 % 0xFFFF_FFFF) + 1;
-    if target.markdown {
-        if let Some(md) = markdown {
-            if qq_command_api::qq_send_reply(&token, &target.openid, None, seq, plain, Some(md), None)
+    let pending = PENDING_STATS
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(request_id));
+    let Some(pending) = pending else {
+        return Err("统计请求已过期".into());
+    };
+    match pending.target {
+        ReplyTarget::Qq { app_id, app_secret, openid, markdown: markdown_ok } => {
+            let token = qq_command_api::qq_access_token(&app_id, &app_secret).await?;
+            let seq = (chrono::Utc::now().timestamp_millis() as u64 % 0xFFFF_FFFF) + 1;
+            if markdown_ok {
+                if let Some(md) = markdown {
+                    if qq_command_api::qq_send_reply(
+                        &token, &openid, None, seq, plain, Some(md), None,
+                    )
+                    .await
+                    .is_ok()
+                    {
+                        note("stats reply sent (markdown)");
+                        return Ok(());
+                    }
+                }
+            }
+            qq_command_api::qq_send_reply(&token, &openid, None, seq, plain, None, None)
                 .await
-                .is_ok()
-            {
-                note("stats reply sent (markdown)");
-                return Ok(());
+                .map_err(|e| e.to_string())?;
+            note("stats reply sent (text)");
+            Ok(())
+        }
+        ReplyTarget::Weixin { context_token } => {
+            weixin::reply_command(&context_token, plain).await?;
+            note("weixin stats reply sent");
+            Ok(())
+        }
+    }
+}
+
+/// 微信 ClawBot 指令网关：长轮询绑定用户的私聊消息，执行 /菜单 等指令。
+pub async fn run_weixin(
+    config: Arc<AppConfigState>,
+    maa_state: Arc<MaaState>,
+    events: Arc<EventBus>,
+    on_start: StartNotifier,
+    on_stats: StatNotifier,
+) {
+    let mut cursor = String::new();
+    let mut connected_noted = false;
+    let mut last_error = String::new();
+    loop {
+        match weixin::poll_commands(&cursor).await {
+            Ok(None) => {
+                cursor.clear();
+                connected_noted = false;
+                tokio::time::sleep(Duration::from_secs(15)).await;
+            }
+            Ok(Some(update)) => {
+                cursor = update.cursor;
+                last_error.clear();
+                if !connected_noted {
+                    connected_noted = true;
+                    note("weixin command gateway connected");
+                }
+                for message in update.messages {
+                    let text = message.text.trim();
+                    // 微信只响应斜杠指令，避免把普通聊天/历史校验码当命令
+                    if !(text.starts_with('/') || text.starts_with('／')) {
+                        continue;
+                    }
+                    note(&format!("weixin received: {text}"));
+                    if !commands_enabled(&config) {
+                        let _ = weixin::reply_command(
+                            &message.context_token,
+                            "Bot 指令控制已关闭\n请在 MaaPetit 设置 → 通知设置 中打开「Bot 指令控制」后再试。",
+                        )
+                        .await;
+                        continue;
+                    }
+                    match handle_command(text, &config, &maa_state, &events, &on_start, &on_stats) {
+                        CommandResult::Reply(reply, _) => {
+                            if let Err(error) = weixin::reply_command(&message.context_token, &reply).await {
+                                note(&format!("weixin reply failed: {error}"));
+                            }
+                        }
+                        CommandResult::Stats(kind) => {
+                            queue_stats(
+                                kind,
+                                ReplyTarget::Weixin { context_token: message.context_token.clone() },
+                                &on_stats,
+                            );
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                connected_noted = false;
+                if error != last_error {
+                    note(&format!("weixin command gateway: {error}"));
+                    last_error = error;
+                }
+                tokio::time::sleep(Duration::from_secs(10)).await;
             }
         }
     }
-    qq_command_api::qq_send_reply(&token, &target.openid, None, seq, plain, None, None)
-        .await
-        .map_err(|e| e.to_string())?;
-    note("stats reply sent (text)");
-    Ok(())
 }

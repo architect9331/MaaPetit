@@ -663,6 +663,129 @@ pub(super) async fn send(id: &str, req: reqwest::RequestBuilder) -> SendOutcome 
     outcome
 }
 
+/// 微信 ClawBot 指令通道：当前绑定凭据（正在绑定/验证时暂不轮询）。
+async fn active_bot() -> std::result::Result<Option<(String, String, String, String)>, String> {
+    transaction(|state| {
+        if state.pending.is_some() {
+            return Ok(None);
+        }
+        let Some(active) = state.active.as_ref() else {
+            return Ok(None);
+        };
+        let identity = active.identity;
+        let id = active.id.clone();
+        let binding = vault::with_held(|store| store.verified(&identity))?;
+        Ok(Some((id, binding.token, binding.owner, binding.bot)))
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+pub struct CommandMessage {
+    pub text: String,
+    pub context_token: String,
+}
+
+pub struct CommandUpdate {
+    pub messages: Vec<CommandMessage>,
+    pub cursor: String,
+}
+
+/// 长轮询微信 getupdates，返回绑定用户的私聊文本消息。没有绑定/正在重新绑定时返回 None。
+pub async fn poll_commands(cursor: &str) -> std::result::Result<Option<CommandUpdate>, String> {
+    let Some((_id, token, owner, bot)) = active_bot().await? else {
+        return Ok(None);
+    };
+    let reply = response(
+        request("getupdates", false)
+            .map_err(|e| e.to_string())?
+            .bearer_auth(&token)
+            .json(&json!({"base_info": metadata(), "get_updates_buf": cursor})),
+    )
+    .await;
+    let batch = match reply {
+        Ok(value) => value,
+        Err(LONG_POLL_TIMEOUT) => {
+            return Ok(Some(CommandUpdate { messages: Vec::new(), cursor: cursor.to_string() }))
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut messages = Vec::new();
+    if let Some(items) = batch["msgs"].as_array() {
+        for message in items {
+            if message.get("group_id").is_some_and(|g| g != "") {
+                continue;
+            }
+            if message["message_type"] != 1 {
+                continue;
+            }
+            if message["from_user_id"].as_str() != Some(owner.as_str())
+                || message["to_user_id"].as_str() != Some(bot.as_str())
+            {
+                continue;
+            }
+            let Some(context_token) = message["context_token"]
+                .as_str()
+                .filter(|token| !token.is_empty())
+            else {
+                continue;
+            };
+            let mut parts = Vec::new();
+            if let Some(list) = message["item_list"].as_array() {
+                for item in list {
+                    if item["type"] == 1 {
+                        if let Some(text) = item["text_item"]["text"].as_str() {
+                            parts.push(text);
+                        }
+                    }
+                }
+            }
+            if parts.is_empty() {
+                continue;
+            }
+            messages.push(CommandMessage {
+                text: parts.join("\n"),
+                context_token: context_token.to_string(),
+            });
+        }
+    }
+    let next_cursor = batch["get_updates_buf"]
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| cursor.to_string());
+    Ok(Some(CommandUpdate { messages, cursor: next_cursor }))
+}
+
+/// 回复一条微信私聊消息（使用该消息的 context_token）。
+pub async fn reply_command(context_token: &str, text: &str) -> std::result::Result<(), String> {
+    if context_token.is_empty() {
+        return Err("微信消息缺少会话上下文".into());
+    }
+    let Some((id, token, owner, _bot)) = active_bot().await? else {
+        return Err("微信未绑定".into());
+    };
+    let body: String = text.chars().take(1800).collect();
+    let req = request("sendmessage", false)
+        .map_err(|e| e.to_string())?
+        .bearer_auth(&token)
+        .json(&json!({
+            "base_info": metadata(),
+            "msg": {
+                "from_user_id": "", "to_user_id": owner,
+                "client_id": random().map_err(|e| e.to_string())?,
+                "message_type": 2, "message_state": 2,
+                "context_token": context_token,
+                "item_list": [{"type": 1, "text_item": {"text": body}}]
+            }
+        }));
+    match send(&id, req).await {
+        SendOutcome::Candidate => Ok(()),
+        SendOutcome::Revoked => Err("微信会话已失效".into()),
+        SendOutcome::Rejected(code) => Err(format!("微信拒绝（{code}）")),
+        SendOutcome::Unknown(message) => Err(message),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

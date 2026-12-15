@@ -353,15 +353,15 @@ export function NotificationSection() {
         <div className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
-              <span>{t('notification.qqCommands')}</span>
-              <HelpTip alwaysVisible content={t('notification.qqCommandsHint')} />
+              <span>{t('notification.botCommands')}</span>
+              <HelpTip alwaysVisible content={t('notification.botCommandsHint')} />
             </div>
           </div>
           <div className="mp-set-row-right">
             <SwitchButton
-              ariaLabel={t('notification.qqCommands')}
-              value={delivery.qqCommands !== false}
-              onChange={(v) => setExternalNotificationDelivery({ qqCommands: v })}
+              ariaLabel={t('notification.botCommands')}
+              value={delivery.botCommands !== false}
+              onChange={(v) => setExternalNotificationDelivery({ botCommands: v })}
             />
           </div>
         </div>

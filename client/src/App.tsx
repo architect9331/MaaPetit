@@ -238,10 +238,11 @@ function App() {
     if (!isTauri()) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    void listen<{ kind?: QqStatsKind }>('qq-stats-request', (event) => {
+    void listen<{ kind?: QqStatsKind; requestId?: string }>('qq-stats-request', (event) => {
       const kind = event.payload?.kind;
-      if (!kind) return;
-      void sendQqStats(kind).catch((err) => log.error('QQ 统计指令处理失败', err));
+      const requestId = event.payload?.requestId;
+      if (!kind || !requestId) return;
+      void sendQqStats(kind, requestId).catch((err) => log.error('统计指令处理失败', err));
     }).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;
