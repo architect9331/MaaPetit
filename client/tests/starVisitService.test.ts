@@ -336,7 +336,7 @@ describe('startOneClickStarVisit orchestration', () => {
 
     // Cleanup ran in full
     expect(mocks.unlistenCallback).toHaveBeenCalledTimes(1);
-    expect(mocks.stopInstanceTasks).toHaveBeenCalledWith(STAR_VISIT_INSTANCE_ID, 'visit-run');
+    expect(mocks.stopInstanceTasks).toHaveBeenCalledWith(STAR_VISIT_INSTANCE_ID, 'visit-run', 'collect');
     expect(mocks.releaseWindowHold).toHaveBeenCalledTimes(1);
     expect(mocks.maa.destroyInstance).toHaveBeenCalledWith(STAR_VISIT_INSTANCE_ID);
     expect(mocks.releaseExploration).toHaveBeenCalledTimes(1);
@@ -474,7 +474,7 @@ describe('startOneClickStarVisit orchestration', () => {
     await vi.waitFor(() => expect(mocks.maa.startTasks).toHaveBeenCalledTimes(1));
     stopStarVisit();
     expect(await runPromise).toBe(false);
-    expect(mocks.stopInstanceTasks).toHaveBeenCalledWith(STAR_VISIT_INSTANCE_ID, 'visit-run');
+    expect(mocks.stopInstanceTasks).toHaveBeenCalledWith(STAR_VISIT_INSTANCE_ID, 'visit-run', 'stop');
     expect(mocks.maa.destroyInstance).toHaveBeenCalledWith(STAR_VISIT_INSTANCE_ID);
     expect(mocks.toastInfo).toHaveBeenCalledTimes(1);
   });

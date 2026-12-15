@@ -19,7 +19,7 @@ import {
 } from '@/components/connection/callbackCache';
 import { maaService } from './maaService';
 import { dailyWindowReserved, reserveDailyWindow } from './explorationService';
-import { stopInstanceTasks } from './taskStopService';
+import { stopInstanceTasks, type RunCleanup } from './taskStopService';
 
 const INSTANCE_ID = 'maapetit-minimap-nav';
 
@@ -54,6 +54,7 @@ async function runMinimapNav(signal: AbortSignal): Promise<void> {
   let release: (() => void) | undefined;
   let created = false;
   let runId: string | undefined;
+  let cleanup: RunCleanup = 'preparationFailed';
   const check = () => {
     if (signal.aborted) throw new Error('定点寻路已停止');
   };
@@ -151,16 +152,19 @@ async function runMinimapNav(signal: AbortSignal): Promise<void> {
       { name: controller.name, type: controller.type },
       undefined, runId,
     );
+    cleanup = 'stop';
     ids.forEach((value) => state.registerTaskIdName(value, '小地图定点寻路测试'));
     if (ids.length !== 1) throw new Error('定点寻路任务提交失败。');
     await waitForTaskResult(ids[0], { signal });
+    cleanup = 'collect';
   } catch (error) {
     if (!signal.aborted) {
       toast.error(String(error instanceof Error ? error.message : error));
     }
   } finally {
     try {
-      if (runId && !await stopInstanceTasks(INSTANCE_ID, runId)) throw new Error("小地图导航尚未停止");
+      if (runId && !await stopInstanceTasks(INSTANCE_ID, runId,
+        cleanup === 'preparationFailed' && signal.aborted ? 'preparationCancelled' : cleanup)) throw new Error("小地图导航尚未停止");
       if (created) await maaService.destroyInstance(INSTANCE_ID);
     } catch {
       // 忽略清理异常

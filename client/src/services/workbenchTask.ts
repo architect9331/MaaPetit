@@ -16,7 +16,7 @@ import { startGlobalCallbackListener, waitForCtrlResult, waitForResResult, waitF
 import { maaService } from './maaService';
 import { syncDisplayProfile } from './displayProfileService';
 import { dailyWindowReserved, reserveDailyWindow } from './explorationService';
-import { stopInstanceTasks } from './taskStopService';
+import { stopInstanceTasks, type RunCleanup } from './taskStopService';
 
 /** Borrow the game window for a single interactive task without touching the user's queue. */
 export async function runWorkbenchTask({
@@ -36,6 +36,7 @@ export async function runWorkbenchTask({
   let release: (() => void) | undefined;
   let created = false;
   let runId: string | undefined;
+  let cleanup: RunCleanup = 'preparationFailed';
   let timer: number | undefined;
   const check = () => { if (signal.aborted) throw new Error(`${label}已停止`); };
   try {
@@ -93,11 +94,13 @@ export async function runWorkbenchTask({
     const ids = await maaService.startTasks(instanceId, [{ entry, task_name: taskName, selected_task_id: instanceId,
       pipeline_override: JSON.stringify([...override, { [entry]: { custom_action_param: params } }]) }],
     normalizeAgentConfigs(pi.agent), state.basePath, state.tcpCompatMode, envs, { name: controller.name, type: controller.type }, undefined, runId);
+    cleanup = 'stop';
     ids.forEach((value) => state.registerTaskIdName(value, label));
     if (ids.length !== 1) throw new Error(`${label}提交失败。`);
     onStarted?.();
     if (poll) timer = window.setInterval(() => void poll(), 400);
     const outcome = await waitForTaskResult(ids[0], { signal });
+    cleanup = 'collect';
     check();
     if (outcome !== 'succeeded') throw new Error((await failureDetail?.()) || `${label}未完成，请查看日志。`);
     if (onSuccess) await onSuccess();
@@ -107,7 +110,8 @@ export async function runWorkbenchTask({
   } finally {
     window.clearInterval(timer);
     try {
-      if (runId && !await stopInstanceTasks(instanceId, runId)) toast.error(`${label}尚未停止，请稍后再试。`);
+      if (runId && !await stopInstanceTasks(instanceId, runId,
+        cleanup === 'preparationFailed' && signal.aborted ? 'preparationCancelled' : cleanup)) toast.error(`${label}尚未停止，请稍后再试。`);
       if (created) await maaService.destroyInstance(instanceId);
     } catch (error) {
       toast.error(String(error instanceof Error ? error.message : error));

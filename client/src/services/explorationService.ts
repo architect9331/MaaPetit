@@ -59,11 +59,12 @@ function dailyBusy() {
   return dailyReservations > 0 || useAppStore.getState().instances.some((instance) => instance.isRunning);
 }
 
-async function stop(destroy = false) {
+async function stop(destroy = false, failed = false) {
   if (!created) return;
   // Await the Python action's finally blocks (input release and overlay close)
   // before allowing a daily controller to acquire the window.
-  if (pendingRun && !await stopInstanceTasks(instanceId, pendingRun)) throw new Error(i18n.t('residentAssist.error.stopTimeout'));
+  if (pendingRun && !await stopInstanceTasks(instanceId, pendingRun,
+    active ? 'stop' : failed ? 'preparationFailed' : 'preparationCancelled')) throw new Error(i18n.t('residentAssist.error.stopTimeout'));
   active = false;
   pendingRun = undefined;
   appliedSettings = '';
@@ -246,7 +247,7 @@ async function reconcileSafely() {
       } catch (stopError) { error = stopError; }
     }
     useExplorationStore.setState({ enabled: false });
-    try { await stop(true); } catch (cleanupError) { loggers.task.error('辅助功能停止失败:', cleanupError); }
+    try { await stop(true, true); } catch (cleanupError) { loggers.task.error('辅助功能停止失败:', cleanupError); }
     const message = String(error instanceof Error ? error.message : error);
     useExplorationStore.setState({ status: 'error', error: message });
     useAppStore.getState().addLog(instanceId, { type: 'error', message });

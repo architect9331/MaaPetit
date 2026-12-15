@@ -84,6 +84,17 @@ describe('taskStopService & maaService.isRunning (Issue #207)', () => {
     expect(stop).toHaveBeenCalledExactlyOnceWith('inst-1', 'A');
   });
 
+  it('waits for collection without changing a terminal result into cancellation', async () => {
+    const stop = vi.spyOn(maaService, 'stopTask');
+    vi.spyOn(maaService, 'getAllStates')
+      .mockResolvedValueOnce({ instances: { 'inst-1': { isRunning: true, activeRun: { id: 'A' } } } } as Awaited<ReturnType<typeof maaService.getAllStates>>)
+      .mockResolvedValue({ instances: {} } as Awaited<ReturnType<typeof maaService.getAllStates>>);
+    const waiting = stopInstanceTasks('inst-1', 'A', 'collect');
+    await vi.advanceTimersByTimeAsync(250);
+    expect(await waiting).toBe(true);
+    expect(stop).not.toHaveBeenCalled();
+  });
+
   it('never stops or clears a replacement run', async () => {
     const stop = vi.spyOn(maaService, 'stopTask').mockResolvedValue('noLongerActive');
     vi.spyOn(maaService, 'getAllStates').mockResolvedValue({

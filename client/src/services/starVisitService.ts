@@ -31,7 +31,7 @@ import {
 import { maaService, type MaaCallbackDetails } from '@/services/maaService';
 import { dailyWindowReserved, reserveDailyWindow } from '@/services/explorationService';
 import { syncDisplayProfile } from '@/services/displayProfileService';
-import { stopInstanceTasks } from '@/services/taskStopService';
+import { stopInstanceTasks, type RunCleanup } from '@/services/taskStopService';
 
 export const STAR_VISIT_INSTANCE_ID = 'maapetit-star-visit';
 export const STAR_VISIT_TASK_NAME = 'star_visit';
@@ -273,6 +273,7 @@ async function runOneClickStarVisit(
   let unlistenCallback: (() => void) | undefined;
   let created = false;
   let runId: string | undefined;
+  let cleanup: RunCleanup = 'preparationFailed';
   let submittedTaskId: number | null = null;
   let lastFailureMessage = '';
 
@@ -458,6 +459,7 @@ async function runOneClickStarVisit(
       [code],
       runId,
     );
+    cleanup = 'stop';
     ids.forEach((id) => state.registerTaskIdName(id, taskLabel));
     if (ids.length !== 1) {
       throw new Error(i18n.t('aggregator.starVisit.submitFailed'));
@@ -468,6 +470,7 @@ async function runOneClickStarVisit(
       signal,
       timeoutMs: STAR_VISIT_TASK_TIMEOUT_MS,
     });
+    cleanup = 'collect';
     checkAborted();
 
     if (outcome !== 'succeeded') {
@@ -496,7 +499,8 @@ async function runOneClickStarVisit(
     }
     try {
       if (runId) {
-        await stopInstanceTasks(STAR_VISIT_INSTANCE_ID, runId);
+        await stopInstanceTasks(STAR_VISIT_INSTANCE_ID, runId,
+        cleanup === 'preparationFailed' && signal.aborted ? 'preparationCancelled' : cleanup);
       }
     } catch {
       // ignore cleanup error
