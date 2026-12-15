@@ -298,7 +298,7 @@ export default function AggregatorPage() {
             <button type="button" className="mp-btn mp-btn-sm mp-header-action" onClick={() => setOverlay({ type: 'identity' })} title={t('aggregator.identityTitle')} aria-label={t('aggregator.identityTitle')}><UserRound className="w-3.5 h-3.5" /><span className="mp-header-action-label">{t('aggregator.identityTitle')}</span></button>
             <button type="button" className="mp-btn mp-btn-sm mp-header-action" onClick={() => setOverlay({ type: 'my_posts' })} title={t('aggregator.myPosts.title')} aria-label={t('aggregator.myPosts.title')}><ClipboardList className="w-3.5 h-3.5" /><span className="mp-header-action-label">{t('aggregator.myPosts.title')}</span></button>
             <button type="button" className="mp-icon-btn" title={t('aggregator.openSite')} aria-label={t('aggregator.openSite')} onClick={() => void openExternalUrl(CHANNEL_SITE_URLS[channel]).catch(() => toast.error(t('aggregator.operationFailed')))}><ExternalLink className="w-3.5 h-3.5" /></button>
-            <button type="button" className="mp-btn mp-btn-sm mp-btn-primary aggregator-primary" onClick={() => setOverlay({ type: 'publish' })}><Plus className="w-3.5 h-3.5" /><span>{t('aggregator.publish')}</span></button>
+            <button type="button" className="mp-btn mp-btn-sm mp-btn-primary aggregator-primary mp-header-action" onClick={() => setOverlay({ type: 'publish' })} title={t('aggregator.publish')}><Plus className="w-3.5 h-3.5" /><span className="mp-header-action-label">{t('aggregator.publish')}</span></button>
           </>
         )}
       </div>

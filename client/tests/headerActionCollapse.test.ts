@@ -90,9 +90,10 @@ describe('narrow desktop header action collapse', () => {
   });
 
   it('applies the same contract to the page-level header actions', () => {
-    // 聚合站：刷新 / 身份 / 我的发布
+    // 聚合站：刷新 / 身份 / 我的发布（含主色发布按钮，class 中间夹 primary 单独断言）
     expect(aggregator.match(/mp-btn mp-btn-sm mp-header-action/g)).toHaveLength(3);
-    expect(aggregator.match(/mp-header-action-label/g)).toHaveLength(3);
+    expect(aggregator.match(/aggregator-primary mp-header-action/g)).toHaveLength(1);
+    expect(aggregator.match(/mp-header-action-label/g)).toHaveLength(4);
     // 本地相册：选择游戏目录（断点由 sm 统一到 1024px）
     expect(albumHeader).toContain('mp-btn mp-btn-sm mp-header-action');
     expect(albumHeader).toContain('mp-header-action-label">{t(\'photoAlbum.selectGameDir\')}');
