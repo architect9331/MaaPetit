@@ -13,6 +13,12 @@ This guide covers setting up a Windows x64 build machine, compiling the Tauri de
 - **Python & uv**: [uv](https://docs.astral.sh/uv/) (automatically provisions CPython `3.12.10` from `.python-version` and installs locked wheels from `uv.lock`), or Python `>= 3.11` with `uv` on `PATH` when assembling runtimes. The packaged release embeds standalone CPython `3.12.10`.
 - **Shell & Network**: PowerShell (`pwsh` 7+ or Windows PowerShell) and HTTPS access to `npmjs.org`, `crates.io`, `pypi.org` (`files.pythonhosted.org`), `python.org`, and `github.com`.
 
+## Headless development
+
+From `client/`, run `pnpm run dev:daemon` to start both Vite and the Rust daemon. Open the printed MaaPetit Web URL and enter the one-time code. Use `pnpm run dev:daemon --allow-lan` only on a trusted network. Restart the command after Rust changes.
+
+The development hosts share the repository data directory by default. Stop the current host before switching. To reuse a running desktop development server, run `cargo run -p maapetit-daemon -- --port 12702 --data-dir <separate-directory>` from `client/src-tauri/`.
+
 ## Linux Development & Runtime (Experimental)
 
 Linux supports compiling and running the Tauri 2 (`WebKitGTK`) desktop client, connecting Linux controllers, and executing Python Agent tasks. The release workflow packages Linux separately from the Windows build script.
@@ -157,6 +163,18 @@ Optional parameters on `scripts/build.ps1`:
 ### `build/resource-models.lock.json`
 
 OCR assets in `resource/model/ocr/` (`det.onnx`, `rec.onnx`, `keys.txt`, PP-OCRv6 small from `MaaCommonAssets`) are checked against byte sizes and SHA-256 digests in `build/resource-models.lock.json`. If you update any OCR file, update `build/resource-models.lock.json` and `THIRD_PARTY_NOTICES.md` together.
+
+### Bundled Model Conversion & Validation (`scripts/optimize_onnx_models.py`)
+
+All six ONNX models under `resource/model/` use Opset >= 13 with FP16-B weight storage (FP16 weights plus in-graph `Cast(to=FLOAT)`, while compute and I/O stay FP32). After replacing or re-exporting a model, run from the repository root:
+
+```bash
+uv sync
+uv run python scripts/optimize_onnx_models.py --in-place --update-lock
+uv run python scripts/optimize_onnx_models.py --check
+```
+
+`--check` verifies the Opset floor, FP32 I/O, `Conv.kernel_shape`, Cast coverage for FP16-B, and conversion idempotency; commit the models and `build/resource-models.lock.json` only after every model reports `PASS`. `--validate-runtime` requires a usable ONNX Runtime or `cv2.dnn` backend and fails when neither can produce reference evidence.
 
 ## Build Caches, Licenses & Clean-Machine Prerequisites
 

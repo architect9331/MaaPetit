@@ -19,6 +19,9 @@
 
   /* Flat visual tokens aligned with Artideck v00-palette / visual/themes.css (Cool Light) */
   --mp-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --mp-motion-press: 120ms;
+  --mp-motion-fade: 200ms;
+  --mp-motion-relay: 300ms;
   --mp-btn-bg: var(--color-bg-elevated, #ffffff);
   --mp-btn-border-bottom: var(--color-border-strong);
   --mp-shadow-ctrl: 0 1px 2px rgb(15 23 42 / 0.04);
@@ -52,6 +55,7 @@
 
   /* Responsive desktop shell dimensions (Chapter 8 Scheme 1 / Scheme A) */
   --mp-sidebar-width: 180px;
+  --mp-sidebar-collapsed-width: 56px;
   --mp-queue-width: 320px;
   --mp-log-height: 256px;
 }
@@ -140,7 +144,7 @@ button, input, select, textarea { font-family: inherit; }
   font-weight: 500;
   white-space: nowrap;
   box-shadow: var(--mp-shadow-ctrl);
-  transition: background-color 120ms var(--mp-ease), border-color 120ms var(--mp-ease), box-shadow 120ms var(--mp-ease), opacity 120ms var(--mp-ease);
+  transition: background-color var(--mp-motion-press) var(--mp-ease), border-color var(--mp-motion-press) var(--mp-ease), box-shadow var(--mp-motion-press) var(--mp-ease), opacity var(--mp-motion-press) var(--mp-ease), transform var(--mp-motion-press) var(--mp-ease);
 }
 .mp-btn:hover:not(:disabled) {
   border-color: var(--color-border-strong);
@@ -217,7 +221,7 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: background-color 120ms var(--mp-ease), color 120ms var(--mp-ease), border-color 120ms var(--mp-ease);
+  transition: background-color var(--mp-motion-press) var(--mp-ease), color var(--mp-motion-press) var(--mp-ease), border-color var(--mp-motion-press) var(--mp-ease), transform var(--mp-motion-press) var(--mp-ease);
 }
 .mp-icon-btn:hover:not(:disabled) {
   color: var(--color-text-primary);
@@ -229,6 +233,27 @@ html.dark .mp-icon-btn:hover:not(:disabled) {
 .mp-icon-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* 顶部操作按钮的窄窗收起契约（<1024px，与悬浮小地图按钮的收起断点一致）：
+   - .mp-header-action-label：文字视觉隐藏，保留读屏名称（勿用 hidden lg:inline，
+     display:none 会连读屏名称一起移除）。
+   - .mp-header-action：按钮收为 32px 方形（定义在 @layer components 之后）。
+   适用于主工作区顶部（新建自动流/最近关闭/小地图/定时/开始停止），
+   以及页面级 .mp-page-header-right 操作区（聚合站、统计、本地相册、常驻辅助）。
+   新增顶部图标按钮时请复用这两个类，不要另造断点。 */
+@media (max-width: 1023px) {
+  .mp-header-action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
 }
 
 /* Artideck 64px unified page header & flush underline tabs */
@@ -359,6 +384,7 @@ html.dark .mp-tab.active .mp-tab-count {
 
 /* Artideck flat segmented control */
 .mp-segmented {
+  position: relative;
   display: inline-flex;
   align-items: center;
   padding: 2px;
@@ -403,6 +429,37 @@ html.dark :is(.mp-seg-item, .mp-segmented-item):is(.active, .is-active) {
   background: #2f3544;
   color: var(--color-text-primary);
   box-shadow: inset 0 0 0 1px var(--color-border-strong);
+}
+
+.mp-selection-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  transform-origin: top left;
+}
+.mp-selection-indicator-nav {
+  border-radius: 8px;
+  background: var(--mp-selected-bg);
+  box-shadow: inset 0 0 0 1px var(--mp-selected-border);
+}
+.mp-selection-indicator-segmented {
+  border-radius: 6px;
+  background: var(--color-bg-elevated, var(--color-bg-secondary));
+  box-shadow: var(--mp-shadow-thumb);
+}
+html.dark .mp-selection-indicator-segmented {
+  background: #2f3544;
+  box-shadow: inset 0 0 0 1px var(--color-border-strong);
+}
+.mp-segmented.mp-has-selection-indicator :is(.mp-seg-item, .mp-segmented-item):is(.active, .is-active),
+.mp-rail-scroll.mp-has-selection-indicator > .mp-rail-tab:is(.active, .is-active) {
+  background: transparent;
+  box-shadow: none;
+}
+.mp-flow-rail-scroll > .mp-selection-indicator-segmented {
+  border-radius: 4px;
 }
 
 /* Artideck recessed medallion badges */
@@ -994,6 +1051,66 @@ html.dark .mp-conn-pill-connecting {
   background: var(--color-accent);
 }
 
+/* 导航栏收起为图标栏时的分组标记：文字标题退化为居中细横线，
+   与侧栏内其它发丝线（分隔线、滚动条）同色系，双主题自适应。 */
+.mp-nav-group-rule {
+  display: block;
+  width: 20px;
+  height: 1px;
+  border-radius: 1px;
+  background: var(--color-border-strong);
+}
+
+/* Desktop navigation seam collapse handle (hover/focus reveal, no scrollbar overlap) */
+.mp-sidebar-toggle-zone {
+  position: absolute;
+  inset-block: 0;
+  left: 100%;
+  width: 12px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+}
+.mp-sidebar-toggle {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border-chrome);
+  border-left: 0;
+  border-radius: 0 6px 6px 0;
+  background: var(--mxu-bg-chrome, var(--color-bg-chrome));
+  color: var(--color-text-secondary);
+  box-shadow: var(--mp-shadow-ctrl);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms var(--mp-ease), color 120ms var(--mp-ease),
+    background-color 120ms var(--mp-ease);
+}
+.mp-sidebar-toggle-zone:hover .mp-sidebar-toggle,
+.mp-sidebar-toggle-zone:focus-within .mp-sidebar-toggle {
+  opacity: 1;
+  pointer-events: auto;
+}
+.mp-sidebar-toggle:hover:not(:disabled) {
+  color: var(--color-text-primary);
+  filter: brightness(0.985);
+}
+html.dark .mp-sidebar-toggle:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+@media (any-hover: none) {
+  .mp-sidebar-toggle {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 /* Chapter 8 Pill Modifiers / Dex Card / Search Primitives (dual-theme; base .mp-pill defined above) */
 .mp-pill.neutral {
   background: var(--color-bg-panel);
@@ -1293,6 +1410,29 @@ html.dark .mp-welcome-prose a {
 }
 } /* end @layer components */
 
+/* 顶部操作按钮在窄窗收起文字后统一为 32px 圆角方形，避免同一行出现
+   mp-btn-sm / !px-2 / h-8 px-2 三种不同宽度（图标按钮对齐同一网格）。
+   顺带建立定位上下文，让 mp-header-action-label 的绝对定位收敛在按钮内，
+   调用点无需再各自补 relative。
+   必须留在 layer 之外：Tailwind 的 px-* / w-* 在 @layer utilities，
+   会盖掉 @layer components 里的同名声明。 */
+@media (max-width: 1023px) {
+  .mp-header-action {
+    position: relative;
+    width: 2rem;
+    min-width: 2rem;
+    padding-inline: 0;
+    justify-content: center;
+  }
+}
+
+/* 始终只有图标的顶部按钮（小地图编辑/窗口模式），任何宽度下都是 32px 方形。 */
+.mp-header-icon-action {
+  width: 2rem;
+  min-width: 2rem;
+  padding-inline: 0;
+}
+
 /* Defensive custom chevron fallback if any native single-line <select> is rendered. */
 select:not([multiple]):not([size]) {
   appearance: none;
@@ -1500,5 +1640,135 @@ html.dark .mp-ing-chip-purple {
     animation: none !important;
     transition: none !important;
     transform: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-mp-motion='off']) :is(.mp-btn, .mp-icon-btn):not(:disabled):active {
+    transform: scale(0.97);
+  }
+
+  html:not([data-mp-motion='off']) .mp-motion-scope
+    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close) {
+    transition:
+      color 120ms var(--mp-ease),
+      background-color 120ms var(--mp-ease),
+      border-color 120ms var(--mp-ease),
+      box-shadow 120ms var(--mp-ease),
+      opacity 120ms var(--mp-ease),
+      translate 140ms var(--mp-ease),
+      scale 120ms var(--mp-ease);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  html:not([data-mp-motion='off']) .mp-motion-scope
+    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close):hover {
+    translate: 0 -1px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-mp-motion='off']) .mp-motion-scope
+    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close):active {
+    translate: 0 0;
+    scale: 0.98;
+  }
+}
+
+.mp-assist-page[data-assist-enabled='false'] .mp-assist-page-content {
+  pointer-events: none;
+  user-select: none;
+}
+.mp-assist-disabled-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  visibility: hidden;
+  opacity: 0;
+  background: color-mix(in srgb, var(--color-bg-canvas) 20%, transparent);
+  transition: opacity var(--mp-motion-fade) var(--mp-ease), visibility 0s linear var(--mp-motion-fade);
+}
+[data-assist-enabled='false'] > .mp-assist-disabled-scrim {
+  visibility: visible;
+  opacity: 1;
+  -webkit-backdrop-filter: blur(1.5px);
+  backdrop-filter: blur(1.5px);
+  transition-delay: 0s;
+}
+.mp-assist-master-switch {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 31;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  transform-origin: top left;
+  transition: transform var(--mp-motion-relay) var(--mp-ease);
+  will-change: transform;
+}
+.mp-assist-master-switch::before {
+  content: '';
+  position: absolute;
+  inset: -12px -14px;
+  z-index: -1;
+  pointer-events: none;
+  border: 1px solid var(--mp-selected-border);
+  border-radius: var(--radius-xl);
+  background: color-mix(in srgb, var(--color-bg-elevated) 92%, transparent);
+  box-shadow: var(--mp-shadow-popover);
+  opacity: 0;
+  transition: opacity var(--mp-motion-fade) var(--mp-ease);
+}
+.mp-assist-master-switch[data-master-placement='center']::before {
+  opacity: 1;
+}
+.mp-assist-disabled-indicator-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 16px;
+  user-select: none;
+  white-space: nowrap;
+}
+.mp-assist-disabled-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--color-error);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-error) 12%, transparent);
+  animation: mp-assist-dot-in var(--mp-motion-fade) var(--mp-ease);
+}
+@keyframes mp-assist-dot-in {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+html[data-mp-motion='off'] *:not(.animate-spin):not([class*='spin-']),
+html[data-mp-motion='off'] *:not(.animate-spin):not([class*='spin-'])::before,
+html[data-mp-motion='off'] *:not(.animate-spin):not([class*='spin-'])::after {
+  scroll-behavior: auto !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

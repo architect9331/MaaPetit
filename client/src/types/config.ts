@@ -161,6 +161,7 @@ export interface DebugOverlaySettings {
   customY?: number;
   collapsed: boolean;
   clickThroughLocked: boolean;
+  antiCapture: boolean;
   /** 背景不透明度百分比（35–100，默认 86） */
   opacity: number;
   /** 是否显示 detail=True 的详细调试日志 */
@@ -175,6 +176,7 @@ export const defaultDebugOverlaySettings: DebugOverlaySettings = {
   position: 'top-left',
   collapsed: false,
   clickThroughLocked: false,
+  antiCapture: true,
   opacity: 86,
   showDetailLogs: true,
   maxLogLines: 60,
@@ -224,6 +226,7 @@ export function normalizeDebugOverlaySettings(
     customY,
     collapsed: Boolean(raw?.collapsed),
     clickThroughLocked: Boolean(raw?.clickThroughLocked),
+    antiCapture: raw?.antiCapture !== false,
     opacity,
     showDetailLogs:
       typeof raw?.showDetailLogs === 'boolean'
@@ -342,6 +345,7 @@ export interface FishingOverlaySettings {
   collapsed: boolean;
   /** 鼠标穿透锁定：true 全窗穿透（按住 Alt 悬停抬头临时解锁）；false 智能抬头交互 */
   clickThroughLocked: boolean;
+  antiCapture: boolean;
   /** 背景不透明度百分比（45-95，默认 84） */
   opacity: number;
 }
@@ -352,6 +356,7 @@ export const defaultFishingOverlaySettings: FishingOverlaySettings = {
   position: 'top-right',
   collapsed: false,
   clickThroughLocked: false,
+  antiCapture: true,
   opacity: 84,
 };
 
@@ -390,7 +395,7 @@ export interface AppSettings {
   explorationEnabled?: boolean;
   theme: 'light' | 'dark' | 'system';
   accentColor?: AccentColor; // 强调色
-  language: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR';
+  language: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'vi-VN';
   backgroundImage?: string; // 背景图片路径
   backgroundOpacity?: number; // 背景图片不透明度 (0-100)
   /** 删除等危险操作是否需要二次确认 */
@@ -408,6 +413,10 @@ export interface AppSettings {
   mirrorChyan?: MirrorChyanSettings;
   proxy?: ProxySettings; // 代理设置
   showOptionPreview?: boolean; // 是否在任务列表显示选项预览
+  /** 是否启用界面轻动效（默认 true；系统减少动态效果优先） */
+  interfaceMotionEnabled?: boolean;
+  /** 常驻辅助关闭时是否在左侧导航显示红点（默认 true） */
+  showAssistDisabledIndicator?: boolean;
   sidePanelExpanded?: boolean; // 右侧面板是否展开（连接+截图）
   connectionPanelExpanded?: boolean; // 连接设置卡片是否展开
   screenshotPanelExpanded?: boolean; // 实时截图卡片是否展开
@@ -425,7 +434,7 @@ export interface AppSettings {
   minimap?: import('../windows/minimapTypes').MinimapSettings;
   tcpCompatMode?: boolean; // 通信兼容模式，强制使用 TCP 而非 IPC
   webServerEnabled?: boolean; // Web 服务器是否启用（默认 false，重启生效）
-  allowLanAccess?: boolean; // Web UI 允许局域网访问（绑定 0.0.0.0，重启生效）
+  allowLanHttp?: boolean; // 已确认通过明文 HTTP 允许局域网访问（绑定 0.0.0.0，重启生效）
   webServerPort?: number; // Web 服务器监听端口（默认 12701，重启生效）
   minimizeToTray?: boolean; // 关闭时最小化到托盘（默认 false）
   releaseWindowWhenIdle?: boolean; // 没有任务时断开游戏窗口，开始任务时再连接（默认 true）
@@ -529,6 +538,8 @@ export const defaultConfig: MxuConfig = {
     accentColor: defaultAccentColor,
     language: 'system',
     confirmBeforeDelete: false,
+    interfaceMotionEnabled: true,
+    showAssistDisabledIndicator: true,
     maxLogsPerInstance: DEFAULT_MAX_LOGS_PER_INSTANCE,
     autoClearLogsOnLaunch: true,
     logRetentionDays: 7,

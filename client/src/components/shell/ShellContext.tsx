@@ -52,6 +52,10 @@ export interface ShellContextValue {
   sidebarExpandedOverlay: boolean;
   setSidebarExpandedOverlay: (open: boolean) => void;
 
+  /** Desktop navigation rail collapsed state (shared by sidebar and status bar). */
+  sidebarCollapsed: boolean;
+  toggleSidebarCollapsed: () => void;
+
   /** Mobile (<768px) slide-out navigation drawer state. */
   mobileDrawerOpen: boolean;
   setMobileDrawerOpen: (open: boolean) => void;
@@ -129,6 +133,7 @@ export function ShellProvider({
   const [connectPopoverOpen, setConnectPopoverOpen] = useState(false);
   const [activeConnectAnchorEl, setActiveConnectAnchorEl] = useState<HTMLElement | null>(null);
   const [sidebarExpandedOverlay, setSidebarExpandedOverlay] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const [cropInitialTab, setCropInitialTab] = useState<CropWorkbenchTab>('handbook');
@@ -167,6 +172,7 @@ export function ShellProvider({
   }, []);
 
   const toggleLogs = useCallback(() => setLogsOpen((prev) => !prev), []);
+  const toggleSidebarCollapsed = useCallback(() => setSidebarCollapsed((prev) => !prev), []);
   const toggleMobileDrawer = useCallback(() => setMobileDrawerOpen((prev) => !prev), []);
   const toggleConnectPopover = useCallback((anchor?: HTMLElement | null) => {
     const next = !connectPopoverOpenRef.current;
@@ -306,6 +312,8 @@ export function ShellProvider({
       activeConnectAnchorEl,
       sidebarExpandedOverlay,
       setSidebarExpandedOverlay,
+      sidebarCollapsed,
+      toggleSidebarCollapsed,
       mobileDrawerOpen,
       setMobileDrawerOpen,
       toggleMobileDrawer,
@@ -356,6 +364,8 @@ export function ShellProvider({
       toggleConnectPopover,
       activeConnectAnchorEl,
       sidebarExpandedOverlay,
+      sidebarCollapsed,
+      toggleSidebarCollapsed,
       mobileDrawerOpen,
       toggleMobileDrawer,
       showAddTaskPanel,

@@ -21,6 +21,12 @@ pnpm run dev:app
 - Windows 下若《星布谷地》以管理员权限运行，请从管理员终端（或 `sudo pnpm run dev:app`）启动以获取截屏与输入权限。
 - 离线验证：Python `uv run --frozen ty check` 与 `uv run --frozen pytest` · 前端 `cd client && pnpm test` · Rust `cargo test --manifest-path client/src-tauri/Cargo.toml --lib` · 清单校验 `uv run --no-project python scripts/release.py check`。
 
+### 无头模式
+
+在 `client/` 下运行 `pnpm run dev:daemon`，会一并启动 Vite 和 Rust 守护进程。打开终端打印的 MaaPetit Web 地址，输入一次性配对码。可信局域网内可使用 `pnpm run dev:daemon --allow-lan`。修改 Rust 后需要重新启动命令。
+
+桌面端和守护进程默认共用仓库根目录下的数据。切换前先退出当前宿主。若桌面开发版已经启动了 Vite，可在 `client/src-tauri/` 下运行 `cargo run -p maapetit-daemon -- --port 12702 --data-dir <独立数据目录>` 复用同一个 Vite 服务。
+
 ## 构建环境要求
 
 - **操作系统**：Windows 10 / 11 x64。
@@ -186,6 +192,18 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build.ps1 -Action Build
 ### OCR 模型锁定（`build/resource-models.lock.json`）
 
 `resource/model/ocr/` 下的 PP-OCRv6 small 模型（`det.onnx`、`rec.onnx`）与字符字典（`keys.txt`）取自 `MaaCommonAssets`，由 `build/resource-models.lock.json` 锁定精确字节大小和 SHA-256。更换或微调 OCR 模型时，须同步更新 `build/resource-models.lock.json` 的来源、大小、哈希值以及根目录 `THIRD_PARTY_NOTICES.md`。
+
+### 内置模型转换与校验（`scripts/optimize_onnx_models.py`）
+
+`resource/model/` 下的 6 个 ONNX 模型统一使用 Opset >= 13 与 FP16-B 权重存储（FP16 权重 + 图内 `Cast(to=FLOAT)`，计算与输入输出保持 FP32）。更换或重新导出模型后，在仓库根目录执行：
+
+```bash
+uv sync
+uv run python scripts/optimize_onnx_models.py --in-place --update-lock
+uv run python scripts/optimize_onnx_models.py --check
+```
+
+`--check` 校验 Opset、FP32 输入输出、`Conv.kernel_shape`、FP16-B 的 `Cast` 完整性以及转换幂等性；全部 `PASS` 后再提交模型与 `build/resource-models.lock.json`。`--validate-runtime` 需要当前环境存在可用的 ONNX Runtime 或 `cv2.dnn` 后端，否则判定失败。
 
 ## 许可证收集与目标机器环境
 

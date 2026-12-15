@@ -59,7 +59,7 @@ export interface LogEntry {
 }
 
 export type Theme = 'light' | 'dark' | 'system';
-export type Language = 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR';
+export type Language = 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'vi-VN';
 export type PageView =
   | 'main'
   | 'settings'
@@ -211,6 +211,12 @@ export interface AppState {
   backgroundOpacity: number;
   /** 删除等危险操作是否需要二次确认 */
   confirmBeforeDelete: boolean;
+  /** 界面轻动效；系统的减少动态效果设置始终优先 */
+  interfaceMotionEnabled: boolean;
+  setInterfaceMotionEnabled: (enabled: boolean) => void;
+  /** 常驻辅助关闭时在左侧导航显示红点 */
+  showAssistDisabledIndicator: boolean;
+  setShowAssistDisabledIndicator: (enabled: boolean) => void;
   /** 每个实例最多保留的日志条数（超出自动丢弃最旧的） */
   maxLogsPerInstance: number;
   autoClearLogsOnLaunch: boolean;
@@ -433,6 +439,7 @@ export interface AppState {
           resourceLoaded: boolean;
           taskerInited: boolean;
           isRunning: boolean;
+          activeRun?: import('@/services/maaService').ActiveRun;
           taskRunState: {
             statuses: Record<string, string>;
             mappings: Record<string, string>;
@@ -670,7 +677,6 @@ export interface AppState {
 
   // 定时执行状态
   scheduleExecutions: Record<string, ScheduleExecutionInfo>;
-  setScheduleExecution: (instanceId: string, info: ScheduleExecutionInfo | null) => void;
   clearScheduleExecution: (instanceId: string) => void;
 
   // 日志管理

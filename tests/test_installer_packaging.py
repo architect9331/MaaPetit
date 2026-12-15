@@ -134,6 +134,7 @@ class InstallerPackagingTests(unittest.TestCase):
                 stage = self.stage(root)
                 executable = root / 'mxu.exe'
                 executable.write_bytes(b'MZ-fixture-client')
+                (root / 'maapetitd.exe').write_bytes(b'MZ-fixture-daemon')
                 (root / "interface.json").write_text('{"version":"0.2.2"}')
                 source = root / "source.py"
                 source.write_text('pass')
@@ -227,23 +228,21 @@ class InstallerPackagingTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0)
                     self.assertEqual(actual, [expected, "ACCEPT"])
                     self.assertFalse(Path(expected).exists(), "Probe must not create its install target")
-            (root / 'input.txt').unlink(missing_ok=True)
             rejected_candidates = (
                 '', 'D:/', 'D:relative', 'relative', '//server/share/MaaPetit',
                 '1:/MaaPetit', 'D:/foo/..', 'C:/Windows/MaaPetit',
                 'C:/Program Files/MaaPetit', f'D:/Games/literal"/{suffix}',
                 'D:/' + 'a' * 1100,
             )
-            rejected_procs = [
-                (candidate, subprocess.Popen(f'"{executable}" /S /D={candidate}', cwd=root))
-                for candidate in rejected_candidates
-            ]
-            for candidate, proc in rejected_procs:
+            # Concurrent NSIS probes can intermittently accept invalid /D= values.
+            for candidate in rejected_candidates:
                 with self.subTest(rejected=candidate):
-                    rc = proc.wait(timeout=30)
-                    print(f"NSIS /D= rejected={candidate!r}, exit={rc}")
-                    self.assertEqual(rc, 1)
-            self.assertFalse((root / 'input.txt').exists(), 'Invalid /D= must abort before the section')
+                    (root / 'input.txt').unlink(missing_ok=True)
+                    result = subprocess.run(f'"{executable}" /S /D={candidate}',
+                                            cwd=root, timeout=30)
+                    print(f"NSIS /D= rejected={candidate!r}, exit={result.returncode}")
+                    self.assertEqual(result.returncode, 1)
+                    self.assertFalse((root / 'input.txt').exists(), 'Invalid /D= must abort before the section')
             # Preserve default selection and ignore /D= embedded in a quoted earlier argument.
             for options in ('/S', '/S "/NOTE=ignore /D=D:/wrong"'):
                 result = subprocess.run(f'"{executable}" {options}', cwd=root, timeout=30)
@@ -300,8 +299,10 @@ class InstallerPackagingTests(unittest.TestCase):
             compiled = subprocess.run([str(release.find_makensis()), '/INPUTCHARSET', 'UTF8', str(source)],
                                       cwd=root, capture_output=True, text=True, timeout=30)
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
-            for candidate in (f'D:/Games/{suffix}', f'D:\\Games/{suffix}',
-                              f'D:\\Games\\{suffix}', f'D:/星布谷地/Name (space)/{suffix}/'):
+            # The real MUI page queries free space. A missing drive opens a modal dialog.
+            drive = root.drive
+            for candidate in (f'{drive}/Games/{suffix}', f'{drive}\\Games/{suffix}',
+                              f'{drive}\\Games\\{suffix}', f'{drive}/星布谷地/Name (space)/{suffix}/'):
                 with self.subTest(candidate=candidate):
                     (root / 'candidate.txt').write_text(candidate, encoding='utf-16-le')
                     result = subprocess.run([str(executable)], cwd=root, timeout=30)

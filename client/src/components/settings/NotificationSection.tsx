@@ -4,7 +4,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { isTauri } from '@/utils/paths';
 import { hasLockedSecrets, isChannelLocked } from '@/utils/lockedSecrets';
 import { ChevronDown, ChevronUp, Plus, QrCode, Send } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
+import { command } from '@/services/hostClient';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import clsx from 'clsx';
 
@@ -175,7 +175,7 @@ export function NotificationSection() {
     const seq = bindSeqRef.current[config.id];
     let start: { sessionId: string; qrUrl: string; qrImage: string };
     try {
-      start = await invoke('qq_bind_start');
+      start = await command('qq_bind_start', '/notifications/qq/start');
     } catch (error) {
       if (!mountedRef.current || bindSeqRef.current[config.id] !== seq) return;
       setBindStates((prev) => ({
@@ -210,7 +210,7 @@ export function NotificationSection() {
           userOpenid?: string | null;
         };
         try {
-          result = await invoke('qq_bind_poll', { sessionId: start.sessionId });
+          result = await command('qq_bind_poll', '/notifications/qq/poll', { sessionId: start.sessionId });
         } catch {
           // 单次轮询失败不中断绑定流程，等下一轮
           return;
@@ -296,11 +296,9 @@ export function NotificationSection() {
     [delivery, sample],
   );
 
-  // 通知发送依赖桌面端命令，Web UI 下整个分区不渲染（导航项在 SettingsPage 同步门控）
-  if (!isTauri()) return null;
-
   return (
     <section id="section-notification" className="space-y-4">
+      {!isTauri() && <p className="text-xs text-text-secondary">{t('notification.hiddenFields')}</p>}
       <h2 className="text-base font-bold text-text-primary">{t('notification.title')}</h2>
 
       {/* 投递条件白卡 */}
@@ -421,7 +419,7 @@ export function NotificationSection() {
           {t('notification.channels', { configured: configuredCount, active: receivers.length })}
         </h3>
         <div className="flex flex-wrap items-center gap-2">
-          {weixin.trigger}
+          {isTauri() && weixin.trigger}
           <button
             type="button"
             onClick={handleAdd}
@@ -429,7 +427,7 @@ export function NotificationSection() {
             className="mp-btn mp-btn-sm disabled:opacity-50"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>{t('notification.add', { name: t('notification.channelCustomWebhook') })}</span>
+            <span>{t('notification.addChannel', { name: t('notification.channelCustomWebhook') })}</span>
           </button>
           <button
             type="button"
@@ -438,12 +436,12 @@ export function NotificationSection() {
             className="mp-btn mp-btn-sm disabled:opacity-50"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>{t('notification.add', { name: t('notification.channelQqBot') })}</span>
+            <span>{t('notification.addChannel', { name: t('notification.channelQqBot') })}</span>
           </button>
         </div>
       </div>
 
-      {weixin.panel}
+      {isTauri() && weixin.panel}
 
       {/* 渠道卡片（已配默认折叠摘要，未配/新建/扫码中自动展开） */}
       {channels.map(({ config, label, summary, channelLocked, configured, active }, index) => {
@@ -700,7 +698,7 @@ export function NotificationSection() {
                                 {bindState.qrUrl && (
                                   <button
                                     type="button"
-                                    onClick={() => void openUrl(bindState.qrUrl)}
+                                    onClick={() => isTauri() ? void openUrl(bindState.qrUrl) : void window.open(bindState.qrUrl, '_blank', 'noopener,noreferrer')}
                                     className="mp-btn mp-btn-sm"
                                   >
                                     {t('notification.qqOpenBindPage')}
@@ -828,7 +826,7 @@ export function NotificationSection() {
             ? JSON.stringify(preview, null, 2) : [preview.title, preview.content].join('\n')}
         </pre>
       </div>
-      <FishingNotifications enabled={delivery.sendOnRadiantCatch !== false} targets={targets}
+      <FishingNotifications enabled={delivery.sendOnRadiantCatch !== false} targets={receivers}
         onChange={sendOnRadiantCatch => setExternalNotificationDelivery({ sendOnRadiantCatch })} />
     </section>
   );

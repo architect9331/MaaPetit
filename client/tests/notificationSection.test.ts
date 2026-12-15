@@ -31,7 +31,7 @@ vi.mock('@/utils/paths', async (importOriginal) => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t(key: string, options?: { name?: string; minutes?: number }) {
-      if (key === 'notification.add') return '添加' + options?.name;
+      if (key === 'notification.addChannel') return '添加' + options?.name;
       return options?.minutes ? key + ' ' + options.minutes : key;
     },
   }),
