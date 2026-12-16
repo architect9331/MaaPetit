@@ -266,18 +266,40 @@ function App() {
     if (!isTauri()) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    void listen<{ instanceId?: string }>('qq-command-start', (event) => {
+    void listen<{ instanceId?: string; requestId?: string }>('qq-command-start', (event) => {
       const id = event.payload?.instanceId;
-      if (!id) return;
+      const requestId = event.payload?.requestId;
+      if (!id || !requestId) return;
       const state = useAppStore.getState();
       const target = state.instances.find((inst) => inst.id === id);
-      if (!target) return;
+      if (!target) {
+        void invoke('qq_start_result', {
+          requestId,
+          status: 'failed',
+          reason: 'missing',
+        }).catch(() => {});
+        return;
+      }
       state.setActiveInstance(id);
       state.setCurrentPage('main');
       void taskStartService
-        .start(target)
-        .then((outcome) => log.info(`QQ 指令启动 ${target.name}: ${outcome}`))
-        .catch((err) => log.error(`QQ 指令启动 ${target.name} 失败`, err));
+        .startWithPreflight(target)
+        .then(async (outcome) => {
+          log.info(`QQ 指令启动 ${target.name}: ${outcome.status}`);
+          await invoke('qq_start_result', {
+            requestId,
+            status: outcome.status,
+            reason: outcome.status === 'failed' ? outcome.reason : undefined,
+          });
+        })
+        .catch(async (err) => {
+          log.error(`QQ 指令启动 ${target.name} 失败`, err);
+          await invoke('qq_start_result', {
+            requestId,
+            status: 'failed',
+            reason: 'start',
+          }).catch(() => {});
+        });
     }).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;

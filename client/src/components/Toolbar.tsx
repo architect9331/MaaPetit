@@ -76,6 +76,7 @@ import {
   taskStartService,
   type TaskStartOptions,
   type TaskStartOutcome,
+  type TaskStartRequestOutcome,
   type AutoConnectPhase,
 } from '@/services/taskStartService';
 import { reserveDailyWindow } from '@/services/explorationService';
@@ -1562,6 +1563,55 @@ export function Toolbar({
     taskStartService.setHandler((instance, options) => startTasksForInstance(instance, options));
     return () => taskStartService.setHandler(null);
   }, [startTasksForInstance]);
+
+  // 远程启动与手动「开始」按钮共用 preflight 和权限检查，但不弹出对话框。
+  useEffect(() => {
+    taskStartService.setRequestHandler(async (targetInstance): Promise<TaskStartRequestOutcome> => {
+      if (startingRef.current) return { status: 'failed', reason: 'busy' };
+      startingRef.current = true;
+      try {
+        let issues;
+        try {
+          issues = await preflightIssues(targetInstance);
+        } catch (err) {
+          log.error('命令启动前置检查异常:', err);
+          return { status: 'failed', reason: 'start' };
+        }
+        if (issues.length) return { status: 'failed', reason: 'preflight' };
+
+        const controllerName =
+          targetInstance.controllerName || projectInterface?.controller[0]?.name;
+        const controller = projectInterface?.controller.find((c) => c.name === controllerName);
+        if (
+          controller?.permission_required &&
+          !(await maaService.isElevated().catch(() => false))
+        ) {
+          return { status: 'failed', reason: 'permission' };
+        }
+
+        setIsStarting(true);
+        setAutoConnectError(null);
+        try {
+          const outcome = await startTasksForInstance(targetInstance, {
+            onPhaseChange: setAutoConnectPhase,
+          });
+          if (outcome === 'started') return { status: 'started' };
+          if (outcome === 'cancelled') return { status: 'cancelled' };
+          return { status: 'failed', reason: 'start' };
+        } catch (err) {
+          log.error('命令启动任务异常:', err);
+          setAutoConnectError(err instanceof Error ? err.message : String(err));
+          setAutoConnectPhase('idle');
+          return { status: 'failed', reason: 'start' };
+        } finally {
+          setIsStarting(false);
+        }
+      } finally {
+        startingRef.current = false;
+      }
+    });
+    return () => taskStartService.setRequestHandler(null);
+  }, [projectInterface, startTasksForInstance]);
 
   const addLogRef = useRef(addLog);
   addLogRef.current = addLog;

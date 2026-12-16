@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useAccountStateStore, petitServerDayKey } from '@/stores/accountStateStore';
+import { useAppStore } from '@/stores/appStore';
 import { loggers } from '@/utils/logger';
+import { escapeQqLine } from '@/utils/notificationRenderers';
 import type { FishingSessionEntry, FishingStatsResponse } from '@/components/FishingReportPanel';
 import {
   aggregateFishingSessions,
@@ -12,15 +14,24 @@ export type QqStatsKind = 'progress' | 'summary';
 
 const log = loggers.app;
 
-async function loadSessions(kind: QqStatsKind): Promise<FishingSessionEntry[]> {
-  const accountKey = useAccountStateStore.getState().data?.account_key ?? null;
-  const stats = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey });
-  const today = petitServerDayKey();
+export function selectQqStatsSessions(
+  kind: QqStatsKind,
+  stats: FishingStatsResponse,
+  activeRunId: string | undefined,
+  today: string,
+): FishingSessionEntry[] {
   const sessions: FishingSessionEntry[] = [];
   for (const [dayKey, day] of Object.entries(stats.stats.days ?? {})) {
     for (const session of day.sessions ?? []) {
       if (kind === 'progress') {
-        if (session.status === 'running') sessions.push(session);
+        // 只取当前活动实例正在运行的那一轮，避免异常残留的 running 场次混算。
+        if (
+          activeRunId &&
+          session.status === 'running' &&
+          session.meta?.maa_run_id === activeRunId
+        ) {
+          sessions.push(session);
+        }
       } else if (dayKey === today) {
         sessions.push(session);
       }
@@ -29,11 +40,20 @@ async function loadSessions(kind: QqStatsKind): Promise<FishingSessionEntry[]> {
   return sessions;
 }
 
+async function loadSessions(kind: QqStatsKind): Promise<FishingSessionEntry[]> {
+  const accountKey = useAccountStateStore.getState().data?.account_key ?? null;
+  const stats = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey });
+  const app = useAppStore.getState();
+  const activeRunId =
+    app.instances.find((instance) => instance.id === app.activeInstanceId)?.activeRunId;
+  return selectQqStatsSessions(kind, stats, activeRunId, petitServerDayKey());
+}
+
 /**
  * QQ 指令 /钓鱼进度、/钓鱼小结：复用内置的钓鱼小结格式。
- * - progress：当前正在进行的钓鱼场次（过程中的）
- * - summary：今天（06:00 游戏日）的全部场次（当天的小结）
- * 文本由内置的 formatFishingSummary / qqFishingLines 生成，网关再按渠道的纯文本/Markdown 选项发送。
+ * - progress：当前活动自动流本轮（按 activeRunId 锁定）
+ * - summary：今天（06:00 游戏日）的全部场次
+ * 详略跟随通知设置里的 detailLevel。
  */
 export async function sendQqStats(kind: QqStatsKind, requestId: string): Promise<void> {
   let sessions: FishingSessionEntry[];
@@ -49,13 +69,18 @@ export async function sendQqStats(kind: QqStatsKind, requestId: string): Promise
   }
   if (sessions.length === 0) {
     const text =
-      kind === 'progress' ? '当前没有正在进行的钓鱼任务。' : '今天（06:00 起）还没有钓鱼记录。';
+      kind === 'progress'
+        ? '当前没有正在进行的钓鱼任务。'
+        : '今天（06:00 起）还没有钓鱼记录。';
     await invoke('qq_stats_reply', { requestId, plain: text });
     return;
   }
+  const compact = useAppStore.getState().externalNotification?.delivery?.detailLevel === 'compact';
   const aggregate = aggregateFishingSessions(sessions);
-  const title = kind === 'progress' ? 'MaaPetit · 钓鱼进度' : 'MaaPetit · 今日钓鱼小结';
-  const plain = `${title}\n${formatFishingSummary(aggregate, false)}`;
-  const markdown = `**${title}**\n${qqFishingLines(aggregate, false).join('\n')}`;
+  const title = kind === 'progress' ? 'MaaPetit · 当前自动流钓鱼进度' : 'MaaPetit · 今日钓鱼小结（06:00 起）';
+  const plain = `${title}\n${formatFishingSummary(aggregate, compact)}`;
+  const markdown = `**${escapeQqLine(title)}**\n${qqFishingLines(aggregate, compact)
+    .map(escapeQqLine)
+    .join('\n')}`;
   await invoke('qq_stats_reply', { requestId, plain, markdown });
 }

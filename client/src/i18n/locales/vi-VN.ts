@@ -2495,7 +2495,7 @@ export default {
     enableHint: 'Gửi tiến độ trong khi chạy và kết quả khi kết thúc.',
     sendWhenStopped: 'Gửi khi dừng thủ công',
     botCommands: 'Điều khiển bằng lệnh Bot',
-    botCommandsHint: 'Cho phép bot QQ / WeChat đã liên kết nhận lệnh trò chuyện riêng như /菜单 để điều khiển luồng tự động. Cần kênh tương ứng. Khởi chạy tác vụ cần chạy MaaPetit bằng quyền quản trị.',
+    botCommandsHint: 'Cho phép bot QQ / WeChat đã liên kết nhận lệnh trò chuyện riêng như /menu để điều khiển luồng tự động. Cần kênh tương ứng. Khởi chạy tác vụ cần chạy MaaPetit bằng quyền quản trị. Tính năng này được bật theo mặc định.',
     progressStatsUnavailable: "Chưa có thống kê câu cá cho phiên này.",
     progressTitle: 'Đang câu cá Tuần tra ven biển',
     pondProgressTitle: "Đang tự động câu cá ở ao",
