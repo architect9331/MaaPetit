@@ -488,6 +488,30 @@ class InlandFishingVisionTests(unittest.TestCase):
             camera_move_fn=lambda _c, dx, _dy=0: cam_moves.append(int(dx)),
         )
         runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: None, log=lambda *_a, **_kw: None)
+        adapter = SimpleNamespace(foreground=lambda: True, bindings={}, wait=lambda *_a, **_kw: None,
+                                  _down=lambda *_a, **_kw: None, _up=lambda *_a, **_kw: None)
+        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for i, bearing in enumerate((-82.0, 82.0, 65.0)):
+            plan = LineContour2DPlan(found=True, at_dead_end=False, bearing_deg=bearing,
+                                     preview_bearing_deg=bearing, reach_px=180.0)
+            patrol.step(runtime, adapter, blank, plan, now=1.0+i*0.2, align_camera=True,
+                        loop_at_end=True, has_fish_candidate=False, enable_sprint=False)
+            if i < 2:
+                self.assertLess(cam_moves[-1], 0)
+            else:
+                self.assertGreater(cam_moves[-1], 0)
+
+    def test_pivot_lock_does_not_force_180_uturn_on_zbend_or_overshoot(self) -> None:
+        from types import SimpleNamespace
+        from maapetit.agent.action.inland_lake_fishing import _ContinuousLinePatrol
+        from maapetit.agent.navigation.line_contour import LineContour2DPlan
+
+        cam_moves: list[int] = []
+        patrol = _ContinuousLinePatrol(
+            plan_fn=lambda _f: LineContour2DPlan(found=False, at_dead_end=False),
+            camera_move_fn=lambda _c, dx, _dy=0: cam_moves.append(int(dx)),
+        )
+        runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: None, log=lambda *_a, **_kw: None)
         adapter = SimpleNamespace(
             foreground=lambda: True,
             bindings={},
