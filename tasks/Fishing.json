@@ -992,32 +992,6 @@
         }
       ]
     },
-    "InlandLakeFishing_PatrolRouteProfile": {
-      "type": "select",
-      "label": "$option.InlandLakeFishing_PatrolRouteProfile.label",
-      "description": "$option.InlandLakeFishing_PatrolRouteProfile.description",
-      "default_case": "open",
-      "cases": [
-        {
-          "name": "open",
-          "label": "$option.InlandLakeFishing_PatrolRouteProfile.case.open",
-          "pipeline_override": {
-            "MaaPetit_InlandLakeFishing": {
-              "custom_action_param": { "patrol_route_profile": "open" }
-            }
-          }
-        },
-        {
-          "name": "snowy_ring",
-          "label": "$option.InlandLakeFishing_PatrolRouteProfile.case.snowy_ring",
-          "pipeline_override": {
-            "MaaPetit_InlandLakeFishing": {
-              "custom_action_param": { "patrol_route_profile": "snowy_ring" }
-            }
-          }
-        }
-      ]
-    },
     "InlandLakeFishing_RouteEndMode": {
       "type": "select",
       "label": "$option.InlandLakeFishing_RouteEndMode.label",
@@ -1629,7 +1603,6 @@
         "InlandLakeFishing_CastStrategy",
         "InlandLakeFishing_TrialCastMode",
         "InlandLakeFishing_LineModel",
-        "InlandLakeFishing_PatrolRouteProfile",
         "InlandLakeFishing_RouteEndMode",
         "InlandLakeFishing_EnableSprint",
         "InlandLakeFishing_SunHours",

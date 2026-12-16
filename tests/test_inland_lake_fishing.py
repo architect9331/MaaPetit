@@ -477,6 +477,38 @@ class InlandFishingVisionTests(unittest.TestCase):
         self.assertFalse(plan_end.found)
         self.assertTrue(plan_end.at_dead_end)
 
+    def test_pivot_lock_does_not_force_180_uturn_on_zbend_or_overshoot(self) -> None:
+        from types import SimpleNamespace
+        from maapetit.agent.action.inland_lake_fishing import _ContinuousLinePatrol
+        from maapetit.agent.navigation.line_contour import LineContour2DPlan
+
+        cam_moves: list[int] = []
+        patrol = _ContinuousLinePatrol(
+            plan_fn=lambda _f: LineContour2DPlan(found=False, at_dead_end=False),
+            camera_move_fn=lambda _c, dx, _dy=0: cam_moves.append(int(dx)),
+        )
+        runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: None, log=lambda *_a, **_kw: None)
+        adapter = SimpleNamespace(
+            foreground=lambda: True,
+            bindings={},
+            wait=lambda *_a, **_kw: None,
+            _down=lambda *_a, **_kw: None,
+            _up=lambda *_a, **_kw: None,
+        )
+        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+        # Tick 1: sharp left corner (-82 deg) locks left (-1)
+        p_left = LineContour2DPlan(found=True, at_dead_end=False, bearing_deg=-82.0, preview_bearing_deg=-82.0, reach_px=180.0)
+        patrol.step(runtime, adapter, blank, p_left, now=1.0, align_camera=True, loop_at_end=True, has_fish_candidate=False, enable_sprint=False)
+        self.assertLess(cam_moves[-1], 0)
+        # Tick 2: symmetric horizontal opposite arm (+82 deg) stays monotonic left (anti-oscillation)
+        p_sym = LineContour2DPlan(found=True, at_dead_end=False, bearing_deg=82.0, preview_bearing_deg=82.0, reach_px=180.0)
+        patrol.step(runtime, adapter, blank, p_sym, now=1.2, align_camera=True, loop_at_end=True, has_fish_candidate=False, enable_sprint=False)
+        self.assertLess(cam_moves[-1], 0)
+        # Tick 3: after corner completes, a Z-bend / overshoot arm at +65 deg (< 75 deg) MUST unlock and turn right (NOT keep spinning left 180°!)
+        p_zbend = LineContour2DPlan(found=True, at_dead_end=False, bearing_deg=65.0, preview_bearing_deg=65.0, reach_px=180.0)
+        patrol.step(runtime, adapter, blank, p_zbend, now=1.4, align_camera=True, loop_at_end=True, has_fish_candidate=False, enable_sprint=False)
+        self.assertGreater(cam_moves[-1], 0)
+
     def test_issue_497_cv_spatial_gating_drops_disconnected_bridge_island_and_keeps_connected_corner(self) -> None:
         wl_nn = np.zeros((720, 1280), dtype=np.uint8)
         wl_nn[300:680, 632:648] = 255  # true neural white line along shore
@@ -504,129 +536,6 @@ class InlandFishingVisionTests(unittest.TestCase):
         self.assertTrue(plan.found)
         self.assertFalse(plan.at_dead_end)
         self.assertGreater(plan.bearing_deg, 60.0)
-
-
-class InlandLinePatrolTests(unittest.TestCase):
-    def setUp(self) -> None:
-        from ._fishing_fakes import FakeRuntime
-
-        self.runtime = FakeRuntime()
-        self.adapter = _VirtualTileWorld({})
-        self.frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        self.moves: list[int] = []
-        self.patrol = ilf._ContinuousLinePatrol(snowy_ring=True, camera_move_fn=lambda _c, dx, _dy: self.moves.append(dx))
-
-    def tick(self, bearing=0.0, *, preview=0.0, found=True, dead=False, water=0, loop=False):
-        plan = LineContour2DPlan(found=found, at_dead_end=dead, bearing_deg=bearing,
-                                 preview_bearing_deg=preview, reach_px=180.0)
-        return self.patrol.step(self.runtime, self.adapter, self.frame, plan, now=1.0,
-                                align_camera=True, loop_at_end=loop, has_fish_candidate=False,
-                                enable_sprint=False, water_side_turn_sign=water)
-
-    def test_walk_steering_deadband_and_cap(self) -> None:
-        for sign in (-1, 1):
-            for angle in (7.99, 8.0, 54.99):
-                with self.subTest(sign=sign, angle=angle):
-                    self.moves.clear()
-                    self.assertEqual(self.tick(sign * angle)[0], 'moved')
-                    self.assertTrue(self.patrol.walking)
-                    if angle < 8.0:
-                        self.assertEqual(self.moves, [])
-                    elif angle == 8.0:
-                        self.assertEqual(len(self.moves), 1)
-                        self.assertTrue(0 < self.moves[0] * sign <= 45)
-                    else:
-                        self.assertEqual(self.moves, [45 * sign])
-
-    def test_ring_stops_if_turning_never_reacquires_line(self) -> None:
-        for _ in range(30):
-            status, _ = self.tick(90.0, water=1)
-            if status == 'line_lost':
-                break
-        self.assertEqual(status, 'line_lost')
-        self.assertFalse(self.patrol.walking)
-
-    def test_pivot_keeps_direction_until_realigned_on_zbend(self) -> None:
-        for bearing in (-55.0, 82.0, 65.0, 55.0, 38.01):
-            self.assertEqual(self.tick(bearing), ('pivoted', 0.0))
-            self.assertFalse(self.patrol.walking)
-            self.assertTrue(-210 <= self.moves[-1] <= -140)
-        self.assertEqual(self.runtime.sleeps, [0.03] * 5)
-        self.assertEqual(self.tick(38.0)[0], 'moved')
-        self.assertEqual(self.tick(65.0), ('pivoted', 0.0))
-        self.assertTrue(140 <= self.moves[-1] <= 210)
-
-    def test_pivot_budget_allows_new_direction_after_1800_dx(self) -> None:
-        total = 0
-        while total < 1800:
-            self.assertEqual(self.tick(-72.0 if not total else 72.0)[0], 'pivoted')
-            self.assertTrue(-210 <= self.moves[-1] <= -140)
-            total += abs(self.moves[-1])
-        self.assertEqual(self.tick(72.0, water=-1)[0], 'pivoted')
-        self.assertTrue(-210 <= self.moves[-1] <= -140)
-
-    def test_water_side_overrides_bearing_when_entering_pivot(self) -> None:
-        mask = np.zeros((100, 200), np.uint8)
-        self.assertEqual(ilf._pond_turn_hint(None), 0)
-        self.assertEqual(ilf._pond_turn_hint(mask), 0)
-        mask[:40, :100] = 255
-        mask[0, 0] = 0  # 3999 pixels: insufficient water even with a clear lead
-        self.assertEqual(ilf._pond_turn_hint(mask), 0)
-        mask[0, 0] = 255
-        mask[:15, 100:] = 255  # exactly 4000 vs. 1500
-        self.assertEqual(ilf._pond_turn_hint(mask), 1)
-        mask[15, 100] = 255  # lead shrinks below 2500
-        self.assertEqual(ilf._pond_turn_hint(mask), 0)
-        mask[15, 100] = 0
-        water = ilf._pond_turn_hint(mask[:, ::-1])
-        self.assertEqual(water, -1)
-        self.assertEqual(self.tick(70.0, preview=35.0, water=water)[0], 'pivoted')
-        self.assertLess(self.moves[-1], 0)
-
-    def test_dead_end_walks_then_searches_before_stop_or_turnaround(self) -> None:
-        for loop in (False, True):
-            with self.subTest(loop=loop), patch.object(ilf, 'smooth_white_line_turnaround') as turn:
-                # Recover between runs; water preference must outlast its originating frame.
-                self.tick(preview=25.0, water=-1)
-                self.moves.clear()
-                self.assertEqual(self.tick(found=False, dead=True, loop=loop), ('moved', 24.0))
-                self.assertTrue(self.patrol.walking)
-                self.assertEqual(self.moves, [])
-                self.runtime.sleeps.clear()
-                for _ in range(2, 13):
-                    self.assertEqual(self.tick(found=False, dead=True, loop=loop), ('pivoted', 0.0))
-                    self.assertFalse(self.patrol.walking)
-                self.assertEqual(self.moves, [-180] * 11)
-                self.assertEqual(self.runtime.sleeps, [0.03] * 11)
-                turn.assert_not_called()
-                status, _ = self.tick(found=False, dead=True, loop=loop)
-                self.assertEqual(status, 'turned_around' if loop else 'route_end')
-                self.assertEqual(turn.call_count, int(loop))
-                self.assertEqual(self.moves, [-180] * 11)
-
-    def test_ring_pond_turn_preserves_monotonic_camera_direction_through_180_flip(self) -> None:
-        # Symmetric right-angle line detection can flip bearing sign while the
-        # camera is still turning. Keep the water-side direction locked until
-        # heading is genuinely aligned with the new leg.
-        signs = [1, 1, 1, 1, -1, -1, -1, -1]
-        results = [self.tick(sign * 90.0, water=1 if i == 0 else 0)[0] for i, sign in enumerate(signs)]
-        self.assertEqual(results, ["pivoted"] * len(signs))
-        self.assertTrue(all(dx >= 140 for dx in self.moves))
-        self.assertEqual(self.runtime.sleeps, [0.03] * len(signs))
-
-    def test_missing_ticks_search_in_remembered_preview_direction(self) -> None:
-        self.tick(25.0, preview=-18.0)  # meaningful preview overrides opposite bearing
-        self.tick(preview=17.99)  # jitter must not replace that memory
-        self.moves.clear()
-        for _ in range(6):
-            self.assertEqual(self.tick(found=False)[0], 'moved')
-        self.assertEqual(self.moves, [])
-        for _ in range(7, 11):
-            self.assertEqual(self.tick(found=False), ('pivoted', 0.0))
-            self.assertFalse(self.patrol.walking)
-        self.assertEqual(self.moves, [-110] * 4)
-        self.tick(found=False)
-        self.assertEqual(self.moves, [-110] * 4)
 
 
 class InlandLakeFishingLoopTests(unittest.TestCase):

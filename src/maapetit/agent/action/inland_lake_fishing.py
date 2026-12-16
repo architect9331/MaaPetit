@@ -187,19 +187,18 @@ ESCAPE_APPROACHING_MIN_STEP_PX: float = 12.0
 ESCAPE_MISS_STREAK: int = 3
 ESCAPE_EMPTY_MISS_STREAK: int = 5
 ESCAPE_MIN_WATER_PX_FOR_EMPTY: int = 10000
-RECAST_SEARCH_RADIUS_PX: float = 260.0
-MAX_CHAINED_SCHOOL_CATCHES: int = 4
+RECAST_SEARCH_RADIUS_PX: float = 300.0
+MAX_CHAINED_SCHOOL_CATCHES: int = 5
 MAX_MISSING_LINE_TICKS: int = 12
 MAX_TURNAROUND_STREAK: int = 2
-DEAD_END_CONFIRM_TICKS: int = 8
-CORNER_SEARCH_LAST_TICK: int = 12
+DEAD_END_CONFIRM_TICKS: int = 3
 SHORE_APPROACH_MAX_PULSES: int = 6
 SHORE_APPROACH_FIRST_PULSE_S: float = 0.36
 SHORE_APPROACH_PULSE_S: float = 0.24
-SHORE_APPROACH_SETTLE_S: float = 0.02
+SHORE_APPROACH_SETTLE_S: float = 0.04
 SHORE_AIRWALL_STALL_PX: float = 9.0
 SHORE_AIRWALL_CONFIRM_STREAK: int = 2
-SHORE_ALREADY_AT_EDGE_PX: float = 115.0
+SHORE_ALREADY_AT_EDGE_PX: float = 90.0
 SHORE_APPROACH_MAX_DISPLACEMENT_PX: float = 220.0
 SHORE_APPROACH_MAX_LINE_DIST_PX: float = 290.0
 SHORE_APPROACH_CLOSE_FISH_PX: float = 155.0
@@ -586,17 +585,6 @@ def _timed_stop_label(stop_ctrl: FishingStopController) -> str:
     return stop_ctrl.duration_reason_label()
 
 
-def _pond_turn_hint(water_mask: Frame | None) -> int:
-    if water_mask is None:
-        return 0
-    mid = water_mask.shape[1] // 2
-    lw = int(np.count_nonzero(water_mask[:, :mid]))
-    rw = int(np.count_nonzero(water_mask[:, mid:]))
-    if max(lw, rw) < 4000 or abs(lw - rw) < 2500:
-        return 0
-    return 1 if lw > rw else -1
-
-
 class _ContinuousLinePatrol:
     """Continuous `W` + Pure Pursuit + smart `Shift` sprint controller for white-line routes."""
 
@@ -607,17 +595,13 @@ class _ContinuousLinePatrol:
         camera_move_fn: Callable[..., object] | None = None,
         sunrise_h: float = GAME_DEFAULT_SUNRISE_H,
         sunset_h: float = GAME_DEFAULT_SUNSET_H,
-        dead_end_confirm_ticks: int = 3,
-        snowy_ring: bool = False,
+        dead_end_confirm_ticks: int = DEAD_END_CONFIRM_TICKS,
     ) -> None:
         self._plan_fn = plan_fn
         self._cam = (lambda *a, **kw: relative_camera(*a, **kw)) if camera_move_fn is None else camera_move_fn
         self._sunrise_h: float = float(sunrise_h)
         self._sunset_h: float = float(sunset_h)
         self._dead_end_confirm_ticks: int = max(1, int(dead_end_confirm_ticks))
-        self._snowy_ring = snowy_ring
-        self._pivot_lock_ticks = 0
-        self._stationary_pivot_dx = 0
         self.walking: bool = False
         self.walk_seconds: float = 0.0
         self.last_bearing_deg: float = 0.0
@@ -630,7 +614,7 @@ class _ContinuousLinePatrol:
         self.last_sprint_frame: Frame | None = None
         self.currently_sprinting: bool = False
         self.pivot_lock_sign: int = 0
-        self.preferred_turn_sign: int = 0
+        self._pivot_lock_ticks: int = 0
         self._pivot_cum_dx: int = 0
 
     @property
@@ -643,7 +627,6 @@ class _ContinuousLinePatrol:
         return light
 
     def start_walk(self, adapter: ForegroundInput) -> None:
-        self._stationary_pivot_dx = 0
         if self.walking:
             return
         adapter.check()
@@ -721,6 +704,7 @@ class _ContinuousLinePatrol:
                 if (plan.found and not plan.at_dead_end and abs(plan.bearing_deg) > 40.0)
                 else 1
             )
+            self._pivot_lock_ticks = 0
             while scanned < 24 and not runtime.stopped:
                 if plan.found and not plan.at_dead_end and abs(plan.bearing_deg) <= 22.0 and plan.reach_px >= 90.0:
                     break
@@ -741,6 +725,7 @@ class _ContinuousLinePatrol:
                 frame = nxt
                 plan = self._plan_fn(frame)
             self.pivot_lock_sign = 0
+            self._pivot_lock_ticks = 0
             pitch_to_top_down(runtime, adapter, steps=2, dy_step=160, camera_move_fn=self._cam)
 
         if not plan.found or plan.at_dead_end:
@@ -757,24 +742,6 @@ class _ContinuousLinePatrol:
         self.last_bearing_deg = plan.bearing_deg
         return (True, "", frame, light)
 
-    def _open_pivot(self, bearing: float, dx: int) -> int:
-        """Short lock for ambiguous horizontal arms, but allow a genuine Z-bend to reverse."""
-        sign = 1 if bearing >= 0.0 else -1
-        if not self.pivot_lock_sign:
-            self.pivot_lock_sign = sign
-            self._pivot_lock_ticks = self._pivot_cum_dx = 0
-        self._pivot_lock_ticks += 1
-        if dx * self.pivot_lock_sign < 0:
-            if abs(bearing) >= 75 and self._pivot_cum_dx < 700 and self._pivot_lock_ticks <= 5:
-                dx = self.pivot_lock_sign * max(160, abs(dx))
-            else:
-                self.pivot_lock_sign = sign
-                self._pivot_lock_ticks, self._pivot_cum_dx = 1, 0
-        self._pivot_cum_dx += abs(dx)
-        if self._pivot_lock_ticks >= 6 or self._pivot_cum_dx >= 900:
-            self.pivot_lock_sign = self._pivot_lock_ticks = self._pivot_cum_dx = 0
-        return dx
-
     def step(
         self,
         runtime: Runtime,
@@ -787,37 +754,21 @@ class _ContinuousLinePatrol:
         loop_at_end: bool,
         has_fish_candidate: bool,
         enable_sprint: bool,
-        water_side_turn_sign: int = 0,
         tick_s: float = PATROL_TICK_S,
     ) -> tuple[Literal["moved", "pivoted", "turned_around", "route_end", "corner_needs_camera", "line_lost"], float]:
         """Execute one continuous Pure Pursuit step; returns `(status, approx_forward_px)`."""
-        if water_side_turn_sign:
-            self.preferred_turn_sign = water_side_turn_sign
-        elif plan.found and not plan.at_dead_end:
-            hint = plan.preview_bearing_deg if abs(plan.preview_bearing_deg) >= 18.0 else plan.bearing_deg
-            if abs(hint) >= 18.0:
-                self.preferred_turn_sign = 1 if hint > 0 else -1
-        search_sign = self.preferred_turn_sign or self.pivot_lock_sign or 1
         if plan.at_dead_end:
-            if not self._snowy_ring:
-                self.pivot_lock_sign = self._pivot_lock_ticks = self._pivot_cum_dx = 0
-            self.missing_ticks = 0
+            self.pivot_lock_sign = 0
+            self._pivot_lock_ticks = 0
+            self._pivot_cum_dx = 0
             self.dead_end_ticks += 1
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)
-            if self._snowy_ring and self.dead_end_ticks == 1:
-                self.start_walk(adapter)
-                adapter.wait(tick_s, restore=False)
-                self.walk_seconds += tick_s
-                return ("moved", 24.0)
-            self.stop_walk(adapter)
-            if self._snowy_ring and align_camera and self.dead_end_ticks <= CORNER_SEARCH_LAST_TICK:
-                self._cam(runtime.controller, search_sign * 180, 0)
-                runtime.sleep(0.03)
-                return ("pivoted", 0.0)
             if self.dead_end_ticks < self._dead_end_confirm_ticks:
+                self.stop_walk(adapter)
                 runtime.sleep(0.06)
                 return ("pivoted", 0.0)
+            self.stop_walk(adapter)
             if loop_at_end:
                 if not align_camera:
                     return ("corner_needs_camera", 0.0)
@@ -827,7 +778,6 @@ class _ContinuousLinePatrol:
                 self.dead_end_ticks = 0
                 self.missing_ticks = 0
                 self.last_bearing_deg = 0.0
-                self.pivot_lock_sign = self.preferred_turn_sign = self._pivot_cum_dx = 0
                 runtime.log("已到达白线终点，平滑旋转 180° 掉头沿白线往返巡逻。", detail=True)
                 smooth_white_line_turnaround(
                     runtime,
@@ -840,8 +790,9 @@ class _ContinuousLinePatrol:
 
         self.dead_end_ticks = 0
         if not plan.found:
-            if not self._snowy_ring:
-                self.pivot_lock_sign = self._pivot_lock_ticks = self._pivot_cum_dx = 0
+            self.pivot_lock_sign = 0
+            self._pivot_lock_ticks = 0
+            self._pivot_cum_dx = 0
             self.missing_ticks += 1
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)
@@ -852,7 +803,7 @@ class _ContinuousLinePatrol:
                 return ("moved", 26.0)
             self.stop_walk(adapter)
             if align_camera and self.missing_ticks <= 10:
-                peek_dx = search_sign * 110 if self._snowy_ring else (110 if self.missing_ticks % 2 else -140)
+                peek_dx = 110 if (self.missing_ticks % 2 == 1) else -140
                 self._cam(runtime.controller, peek_dx, 0)
                 runtime.sleep(0.07)
                 return ("pivoted", 0.0)
@@ -867,38 +818,44 @@ class _ContinuousLinePatrol:
 
         need_pivot, yaw_dx = white_line_steer_step(plan.bearing_deg, self.last_bearing_deg)
         self.last_bearing_deg = plan.bearing_deg
-        angle = abs(plan.bearing_deg)
-        if angle <= 38.0:
-            self.pivot_lock_sign = self._pivot_lock_ticks = self._pivot_cum_dx = 0
-        if self._snowy_ring:
-            need_pivot = need_pivot or angle >= 55.0 or bool(self.pivot_lock_sign)
         if need_pivot:
             if not align_camera:
+                self.pivot_lock_sign = 0
+                self._pivot_lock_ticks = 0
+                self._pivot_cum_dx = 0
                 self.stop_walk(adapter)
                 return ("corner_needs_camera", 0.0)
-            if self._snowy_ring:
-                if self.pivot_lock_sign == 0:
-                    self.pivot_lock_sign = water_side_turn_sign or self.preferred_turn_sign or (1 if plan.bearing_deg >= 0 else -1)
-                yaw_dx = self.pivot_lock_sign * max(140, min(210, round(angle * 2.5)))
-                self._pivot_cum_dx += abs(yaw_dx)
-                if self._pivot_cum_dx >= 1800:
-                    self.pivot_lock_sign = self._pivot_cum_dx = 0
-                # Walking-based limits cannot terminate a stationary oscillation.
-                self._stationary_pivot_dx += abs(yaw_dx)
-                if self._stationary_pivot_dx > 3600:
-                    self.stop_walk(adapter)
-                    return ("line_lost", 0.0)
-            else:
-                yaw_dx = self._open_pivot(plan.bearing_deg, yaw_dx)
+            if self.pivot_lock_sign == 0:
+                self.pivot_lock_sign = 1 if plan.bearing_deg >= 0.0 else -1
+                self._pivot_lock_ticks = 0
+                self._pivot_cum_dx = 0
+            self._pivot_lock_ticks += 1
+            if yaw_dx * self.pivot_lock_sign < 0:
+                # Only hold monotonic direction during genuine ~80-90° symmetric horizontal-line
+                # flip-flops within a single corner budget (~700 dx / <= 5 ticks). Beyond that,
+                # unlock immediately so Z-bends (L->R) or slight 90° overshoots NEVER spin 180°!
+                if abs(plan.bearing_deg) >= 75.0 and self._pivot_cum_dx < 700 and self._pivot_lock_ticks <= 5:
+                    yaw_dx = self.pivot_lock_sign * max(160, abs(yaw_dx))
+                else:
+                    self.pivot_lock_sign = 1 if plan.bearing_deg >= 0.0 else -1
+                    self._pivot_lock_ticks = 1
+                    self._pivot_cum_dx = 0
+            self._pivot_cum_dx += abs(yaw_dx)
+            if self._pivot_lock_ticks >= 6 or self._pivot_cum_dx >= 900:
+                self.pivot_lock_sign = 0
+                self._pivot_lock_ticks = 0
+                self._pivot_cum_dx = 0
             self.stop_walk(adapter)
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)
             self._cam(runtime.controller, yaw_dx, 0)
-            runtime.sleep(0.03 if self._snowy_ring else 0.055)
+            runtime.sleep(0.055)
             return ("pivoted", 0.0)
 
-        if self._snowy_ring:
-            yaw_dx = 0 if angle < 8.0 else max(-45, min(45, yaw_dx))
+        if abs(plan.bearing_deg) <= 38.0:
+            self.pivot_lock_sign = 0
+            self._pivot_lock_ticks = 0
+            self._pivot_cum_dx = 0
 
         self.start_walk(adapter)
         if (
@@ -2346,7 +2303,6 @@ def run_inland_lake_fishing(
     target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
     cast_strategy = resolve_coastal_cast_strategy(params.get("cast_strategy"))
     route_end_mode = _normalize_route_end_mode(params.get("route_end_mode", "turnaround"))
-    snowy_ring = params.get("patrol_route_profile") == "snowy_ring"
     max_grid_steps = max(0, int(params.get("max_grid_steps", 0)))
     footprints_vision = CollectionAssistVision() if bool(params.get("auto_claim_footprints", False)) else None
     footprints_state = HudFootprintsClaimState.from_params(params)
@@ -2364,8 +2320,7 @@ def run_inland_lake_fishing(
         camera_move_fn=lambda *a, **kw: relative_camera(*a, **kw),
         sunrise_h=sunrise_h,
         sunset_h=sunset_h,
-        snowy_ring=snowy_ring,
-        dead_end_confirm_ticks=DEAD_END_CONFIRM_TICKS if snowy_ring else (2 if active_line_model == "v4" else 3),
+        dead_end_confirm_ticks=2 if active_line_model == "v4" else DEAD_END_CONFIRM_TICKS,
     )
     patrol_ref.append(patrol)
     counters = _SessionCounters()
@@ -2493,7 +2448,7 @@ def run_inland_lake_fishing(
             fp_zh = ""
         runtime.log(
             f"鱼塘自动钓鱼已启动（{stop_policy.startup_target_note()}，抛竿策略：{cast_strategy.label_zh}，"
-            f"巡逻路线：{'雪地闭环' if snowy_ring else '开放路线'}，试投模式：{'七格' if trial_cast_mode == 'seven_tiles' else '原版'}，{quality_zh}，{end_mode_zh}，{sprint_zh}{fp_zh}；"
+            f"试投模式：{'七格' if trial_cast_mode == 'seven_tiles' else '原版'}，{quality_zh}，{end_mode_zh}，{sprint_zh}{fp_zh}；"
             f"2D 连续沿线追踪 + {seg_zh}，{light_zh(light, sunrise_h, sunset_h)}）。"
         )
 
@@ -2680,8 +2635,6 @@ def run_inland_lake_fishing(
                     approaching_fish = True
 
             plan = _plan_frame(frame, seg_res=seg_res)
-            if snowy_ring and plan.found and plan.dist_to_line_px > 165.0:
-                plan = LineContour2DPlan(found=False, at_dead_end=True, rear_px=plan.rear_px, mask_px=plan.mask_px)
             if debug_hud.is_active():
                 debug_hud.update_fishing(
                     mode="inland_lake",
@@ -2706,7 +2659,6 @@ def run_inland_lake_fishing(
                     loop_at_end=(route_end_mode == "turnaround"),
                     has_fish_candidate=approaching_fish or bool(castable),
                     enable_sprint=enable_sprint and counters.range_retry is None,
-                    water_side_turn_sign=_pond_turn_hint(water_mask) if snowy_ring else 0,
                 )
             if step_status == "moved":
                 skip_zones = shift_skip_zones(skip_zones, shift_dy=fwd_px, now=task_time.monotonic())
