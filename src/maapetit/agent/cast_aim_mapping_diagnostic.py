@@ -83,6 +83,19 @@ def _store_gain_y(sent_dy: int, observed_dy: float, vertical_scale: float) -> fl
     return None if gain is None else gain * float(vertical_scale)
 
 
+# A local raster search used only while the reticle is completely undetectable.
+# The game reticle can blend into red paving/grass, so moving it to a nearby
+# contrasting surface is often the only way to recover observation.
+_RETICLE_SEARCH_MOVES: tuple[tuple[int, int], ...] = (
+    ((-300, 0),) * 8
+    + ((300, 0),) * 16
+    + ((-300, 0),) * 8
+    + ((0, -250),) * 5
+    + ((0, 250),) * 10
+    + ((0, -250),) * 5
+)
+
+
 def build_local_points(samples: Iterable[MappingSample]) -> tuple[LocalGainPoint, ...]:
     """Group samples by target point and return median local gain points."""
     grouped: dict[tuple[int, int], list[MappingSample]] = {}
@@ -220,6 +233,39 @@ def run_input_mapping_diagnostic(
             return frame, None
         return frame, ret
 
+    def search_for_reticle(
+        moves: Iterable[tuple[int, int]],
+    ) -> tuple[CastReticle | None, str]:
+        """Move the reticle until it is visible again.
+
+        This is a best-effort recovery for red reticles that blend into red
+        paving/grass.  Every attempted position is observed; a stop or input
+        failure is reported distinctly so callers can cancel without writing
+        a calibration cache.
+        """
+        for dx, dy in moves:
+            if runtime.stopped:
+                return None, "stopped"
+            if not relative_camera(runtime.controller, dx, dy, humanize=False):
+                return None, "stopped" if runtime.stopped else "input_lost"
+            runtime.sleep(sleep_s)
+            if runtime.stopped:
+                return None, "stopped"
+            frame = runtime.capture()
+            ret = detect(frame)
+            if ret is None:
+                runtime.sleep(sleep_s)
+                if runtime.stopped:
+                    return None, "stopped"
+                frame = runtime.capture()
+                ret = detect(frame)
+            evidence.last_frame, evidence.last_ret = frame, ret
+            if runtime.stopped:
+                return None, "stopped"
+            if ret is not None:
+                return ret, "found"
+        return None, "reticle_missing"
+
     def recover_back(
         dx: int,
         dy: int,
@@ -243,6 +289,13 @@ def run_input_mapping_diagnostic(
         if runtime.stopped:
             return frame, None, "stopped"
         if ret is None:
+            searched, search_status = search_for_reticle(_RETICLE_SEARCH_MOVES)
+            if runtime.stopped or search_status == "stopped":
+                return evidence.last_frame, None, "stopped"
+            if search_status == "input_lost":
+                return evidence.last_frame, None, "input_lost"
+            if searched is not None:
+                return evidence.last_frame, searched, "recovered"
             return frame, None, "reticle_missing"
         return frame, ret, "recovered"
 
@@ -286,7 +339,8 @@ def run_input_mapping_diagnostic(
                 if not relative_camera(
                     runtime.controller, side * 300, 0, humanize=False
                 ):
-                    cancelled, reason = True, "input_lost"
+                    cancelled = True
+                    reason = "stopped" if runtime.stopped else "input_lost"
                     break
                 runtime.sleep(sleep_s)
                 frame = runtime.capture()
@@ -301,6 +355,25 @@ def run_input_mapping_diagnostic(
                         detail=True,
                     )
                     break
+        if not cancelled and previous is None:
+            runtime.log(
+                "初始准星仍未找到，移动准星搜索可检测位置。",
+                detail=True,
+            )
+            candidate, search_status = search_for_reticle(_RETICLE_SEARCH_MOVES)
+            if runtime.stopped or search_status == "stopped":
+                cancelled, reason = True, "stopped"
+            elif search_status == "input_lost":
+                cancelled, reason = True, "input_lost"
+            elif candidate is not None:
+                previous = candidate
+                ret = candidate
+                runtime.log(
+                    f"移动准星后找到初始落点 "
+                    f"({candidate.cx:.0f},{candidate.cy:.0f})，"
+                    f"状态 {candidate.state}。",
+                    detail=True,
+                )
         if cancelled or previous is None:
             cancelled = True
             reason = reason or "reticle_not_found"

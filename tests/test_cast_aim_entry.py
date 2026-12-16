@@ -580,6 +580,90 @@ class MappingDiagnosticTests(TestCase):
         self.assertGreater(moves[0][0], 0)
         self.assertTrue(result.samples)
 
+    def test_pond_missing_initial_reticle_searches_for_visible_surface(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x = 600.0
+        moves: list[tuple[int, int]] = []
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x
+            moves.append((dx, dy))
+            x += dx / 3.2
+            return True
+
+        def detect(*_args, **_kwargs):
+            if x >= 400.0:
+                return None
+            return cv_mod.CastReticle("miss", x, 300, 0.9, 0.4, 8, 50)
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+            patch.object(diagnostic_mod, "detect_runtime_reticle", side_effect=detect),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: detect()),
+                target_points=((300, 300),),
+                calibration_mode="pond",
+                step_px=20,
+            )
+        self.assertFalse(result.cancelled, result.reason)
+        self.assertTrue(moves)
+        self.assertLess(moves[0][0], 0)
+        self.assertTrue(result.samples)
+
+    def test_recovery_search_recovers_from_camouflaged_reticle(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x = 500.0
+        started = False
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x, started
+            if dx > 0:
+                started = True
+            x += dx / 3.2
+            return True
+
+        def detect(*_args, **_kwargs):
+            if started and x >= 400.0:
+                return None
+            return cv_mod.CastReticle("miss", x, 300, 0.9, 0.4, 8, 50)
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+            patch.object(diagnostic_mod, "detect_runtime_reticle", side_effect=detect),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: detect()),
+                target_points=((700, 300), (300, 300)),
+                step_px=20,
+            )
+        self.assertFalse(result.cancelled, result.reason)
+        self.assertTrue(result.samples)
+
     def test_local_points_drop_out_of_range_axes(self) -> None:
         samples = (
             diagnostic_mod.MappingSample(100, 100, 80, 0, 10.0, 0.0, 6.0, None),
