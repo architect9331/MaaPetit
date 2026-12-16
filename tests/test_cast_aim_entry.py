@@ -704,7 +704,7 @@ class ClearCastAimCacheTests(TestCase):
                         task_detail=SimpleNamespace(task_id=0),
                     ),
                 )
-            self.assertTrue(ok)
+            self.assertFalse(ok)
             self.assertTrue(cache_file.exists())
             self.assertTrue(any("已跳过清空标定缓存" in line for line in logs))
 

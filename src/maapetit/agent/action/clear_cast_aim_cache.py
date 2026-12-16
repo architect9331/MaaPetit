@@ -61,7 +61,7 @@ class ClearCastAimCacheAction(CustomAction):
                 "避免删除本局刚生成或正在使用的标定；请将清空任务放在"
                 "标定/钓鱼之前，或单独运行清空任务。"
             )
-            return True
+            return False
         removed, failed = clear_cast_aim_cache_files()
         if failed:
             runtime.log(
