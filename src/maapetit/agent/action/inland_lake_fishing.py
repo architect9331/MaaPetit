@@ -1075,6 +1075,7 @@ def _fish_confirmed_target(
     footprints_state: HudFootprintsClaimState,
     sampler: CoastalSampleCollector | None = None,
     cast_strategy_key: str = "",
+    independent_tracker: CoastalAdaptiveTracker | None = None,
     recast_used: bool = False,
 ) -> _FishAttemptOutcome:
     """Run strict reticle aim -> cast -> bite wait -> reel -> settle for one confirmed inland fish."""
@@ -1129,6 +1130,7 @@ def _fish_confirmed_target(
                     direct_first_move=direct_first_move,
                     unhide_upward_on_miss=True,
                     calibration_mode="pond",
+                    session_tracker=independent_tracker,
                 )
             else:
                 aim_res = aim_and_cast_reticle(
@@ -1884,6 +1886,7 @@ def _run_confirmed_school_session(
     footprints_state: HudFootprintsClaimState,
     sampler: CoastalSampleCollector | None = None,
     cast_strategy_key: str = "",
+    independent_tracker: CoastalAdaptiveTracker | None = None,
 ) -> tuple[Literal["continue", "stop", "stopped", "network_disconnected", "rod_equip_failed"], float]:
     """Approach shoreline air-wall, chain catches in the same pond, then step back onto the white line."""
     retrying_range = counters.range_retry is not None
@@ -1953,6 +1956,7 @@ def _run_confirmed_school_session(
             footprints_state=footprints_state,
             sampler=sampler,
             cast_strategy_key=cast_strategy_key,
+            independent_tracker=independent_tracker,
             recast_used=retrying_range,
         )
         retrying_range = False
@@ -2301,6 +2305,9 @@ def run_inland_lake_fishing(
     approach_shore = bool(params.get("approach_shore", True))
     target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
     cast_strategy = resolve_coastal_cast_strategy(params.get("cast_strategy"))
+    independent_tracker = (
+        CoastalAdaptiveTracker() if cast_strategy.aim_engine == "independent" else None
+    )
     route_end_mode = _normalize_route_end_mode(params.get("route_end_mode", "turnaround"))
     max_grid_steps = max(0, int(params.get("max_grid_steps", 0)))
     footprints_vision = CollectionAssistVision() if bool(params.get("auto_claim_footprints", False)) else None
@@ -2611,6 +2618,7 @@ def run_inland_lake_fishing(
                             footprints_state=footprints_state,
                             sampler=sampler,
                             cast_strategy_key=cast_strategy.key,
+                            independent_tracker=independent_tracker,
                         )
                         if new_skip_until > skip_fish_until:
                             skip_fish_until = new_skip_until

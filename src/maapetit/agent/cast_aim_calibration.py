@@ -24,7 +24,17 @@ OBSERVER_VERSION = "cast_reticle_v1"
 class GainSeed:
     x: float
     y: float
+    observed_x: bool
+    observed_y: bool
     source: str
+
+
+@dataclass(frozen=True)
+class GainCacheState:
+    x: float | None
+    y: float | None
+    observed_x: bool
+    observed_y: bool
 
 
 class CastAimGainStore:
@@ -54,10 +64,10 @@ class CastAimGainStore:
                 / f"{mode}-{int(width)}x{int(height)}.json"
             )
         self.path = Path(path)
-        self._saved: tuple[float, float] | None = None
+        self._saved: tuple[float | None, float | None] | None = None
+        self._saved_observed: tuple[bool, bool] = (False, False)
 
-    def load(self) -> tuple[float, float] | None:
-        """Load this entry's own cache. Invalid data is treated as absent."""
+    def load_state(self) -> GainCacheState | None:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
@@ -70,14 +80,28 @@ class CastAimGainStore:
                 return None
             if data.get("content_size") not in (None, list(self.content_size)):
                 return None
-            x, y = data["x"], data["y"]
+            x, y = data.get("x"), data.get("y")
+            observed = data.get("observed", [True, True])
+            if not isinstance(observed, list) or len(observed) != 2:
+                observed = [True, True]
+            observed_x, observed_y = bool(observed[0]), bool(observed[1])
             for value in (x, y):
-                if type(value) not in (int, float) or not 0.5 <= float(value) <= 10.0:
+                if value is not None and (type(value) not in (int, float) or not 0.5 <= float(value) <= 10.0):
                     return None
-            self._saved = (float(x), float(y))
-            return self._saved
+            if x is None and y is None:
+                return None
+            self._saved = (None if x is None else float(x), None if y is None else float(y))
+            self._saved_observed = (observed_x, observed_y)
+            return GainCacheState(self._saved[0], self._saved[1], observed_x, observed_y)
         except (OSError, ValueError, KeyError, RecursionError):
             return None
+
+    def load(self) -> tuple[float, float] | None:
+        """Load complete cached gains; partial caches are reported by load_state."""
+        state = self.load_state()
+        if state is None or state.x is None or state.y is None:
+            return None
+        return (state.x, state.y)
 
     def load_legacy_seed(self) -> GainSeed | None:
         """Read the legacy flick cache without importing or changing its state."""
@@ -92,19 +116,36 @@ class CastAimGainStore:
             return None
         if not (0.5 <= float(x) <= 10.0 and 0.5 <= float(y) <= 10.0):
             return None
-        return GainSeed(float(x), float(y), "legacy_flick_readonly")
+        return GainSeed(float(x), float(y), True, True, "legacy_flick_readonly")
 
     def load_seed(self) -> GainSeed | None:
-        own = self.load()
-        if own is not None:
-            return GainSeed(own[0], own[1], "cast_aim_v2")
+        state = self.load_state()
+        if state is not None:
+            return GainSeed(
+                state.x if state.x is not None else 3.2,
+                state.y if state.y is not None else 3.2,
+                state.observed_x,
+                state.observed_y,
+                "cast_aim_v2",
+            )
         return self.load_legacy_seed()
 
-    def save(self, gain: tuple[float, float]) -> bool:
-        x, y = (float(gain[0]), float(gain[1]))
-        if not (0.5 <= x <= 10.0 and 0.5 <= y <= 10.0):
+    def save(
+        self,
+        gain: tuple[float, float],
+        *,
+        observed: tuple[bool, bool] = (True, True),
+    ) -> bool:
+        previous = self._saved or (None, None)
+        x = float(gain[0]) if observed[0] else previous[0]
+        y = float(gain[1]) if observed[1] else previous[1]
+        if x is not None and not (0.5 <= x <= 10.0):
             return False
-        if self._saved == (x, y):
+        if y is not None and not (0.5 <= y <= 10.0):
+            return False
+        if x is None and y is None:
+            return False
+        if self._saved == (x, y) and self._saved_observed == (observed[0], observed[1]):
             return True
         tmp: Path | None = None
         try:
@@ -121,6 +162,7 @@ class CastAimGainStore:
                         "content_size": list(self.content_size),
                         "x": x,
                         "y": y,
+                        "observed": [bool(observed[0]), bool(observed[1])],
                     },
                     stream,
                     allow_nan=False,
@@ -128,6 +170,7 @@ class CastAimGainStore:
             os.replace(tmp, self.path)
             tmp = None
             self._saved = (x, y)
+            self._saved_observed = (bool(observed[0]), bool(observed[1]))
             return True
         except (OSError, ValueError):
             return False

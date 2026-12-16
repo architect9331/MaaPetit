@@ -3147,6 +3147,9 @@ class CoastalFishingAction(CustomAction):
             warn_if_invalid_scheduled_footprints_time(runtime, footprints_state)
         target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
         cast_strategy = resolve_coastal_cast_strategy(params.get("cast_strategy"))
+        independent_tracker = (
+            CoastalAdaptiveTracker() if cast_strategy.aim_engine == "independent" else None
+        )
         desired_offset_px = max(-40.0, min(260.0, float(params.get("coast_offset_px", 45.0))))
         auto_recover = not patrol_only and params.get("auto_recover") is True
         allow_start_map_return = not auto_recover and not legacy_steering and bool(params.get("allow_start_map_return", False))
@@ -4261,6 +4264,7 @@ class CoastalFishingAction(CustomAction):
                                                 predictive_lead=cast_strategy.predictive_lead,
                                                 direct_first_move=cast_strategy.direct_first_move,
                                                 calibration_mode="coastal",
+                                                session_tracker=independent_tracker,
                                             )
                                         else:
                                             aim_res = aim_and_cast_reticle(

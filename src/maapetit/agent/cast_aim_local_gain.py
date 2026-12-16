@@ -122,6 +122,8 @@ class CastAimLocalGainTable:
         if self.path is None or not points:
             return False
         for point in points:
+            if not (0.0 <= point.x <= 1280.0 and 0.0 <= point.y <= 720.0):
+                return False
             if not (0.5 <= point.mouse_per_screen_px_x <= 10.0 and 0.5 <= point.mouse_per_screen_px_y <= 10.0):
                 return False
             if not (0.0 <= point.confidence <= 1.0) or point.samples < 1:

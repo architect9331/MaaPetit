@@ -9,6 +9,11 @@ selected explicitly and rolled back at the entry boundary.
 The source of truth for the first slice is still the existing reticle detector
 (``detect_cast_reticle``).  A future independent reticle observer can replace it
 only after recalibrating the input mapping and validating hit/miss/red states.
+
+This module is a deliberate independent fork of the legacy aim loop.  Legacy
+fixes do not automatically propagate here; the parity test in
+``tests/test_cast_aim_entry.py`` is the required behavior-alignment gate for
+changes that affect both entries.
 """
 from __future__ import annotations
 
@@ -21,6 +26,7 @@ import numpy as np
 from maapetit.agent import debug_hud
 from maapetit.agent.cast_aim_calibration import CastAimGainStore
 from maapetit.agent.cast_aim_local_gain import CastAimLocalGainTable
+from maapetit.agent.flick_calibration import FlickTrial, GainHistory
 from maapetit.agent.coastal_vision import (
     AimResult,
     COASTAL_FISH_MAX_Y,
@@ -939,6 +945,17 @@ def _aim_and_cast_reticle_v2_core(
     )
 
 
+class _CastAimFlickAdapter:
+    """Adapter letting the shared per-cast trial logic write the new cache."""
+
+    def __init__(self, store: CastAimGainStore) -> None:
+        self.store = store
+        self.key = (store.mode, *store.content_size)
+
+    def save(self, gain: tuple[float, float], observed: tuple[bool, bool]) -> bool:
+        return self.store.save(gain, observed=observed)
+
+
 def aim_and_cast_reticle_v2(
     runtime: RuntimeProtocol,
     adapter: ForegroundInputProtocol,
@@ -959,13 +976,15 @@ def aim_and_cast_reticle_v2(
     direct_first_move: bool = False,
     unhide_upward_on_miss: bool = False,
     calibration_mode: Literal["coastal", "pond"] = "coastal",
+    session_tracker: CoastalAdaptiveTracker | None = None,
 ) -> AimResult:
     """Production entry for the independent cast-aim path.
 
-    The entry owns a fresh tracker and a private gain cache.  It never writes
-    the legacy flick cache and never shares the legacy aim's mutable tracker.
+    ``session_tracker`` must be a fresh new-entry tracker shared across casts of
+    this action.  Passing the legacy tracker is not supported.  The entry never
+    writes the legacy flick cache.
     """
-    active_tracker = CoastalAdaptiveTracker()
+    active_tracker = session_tracker if session_tracker is not None else CoastalAdaptiveTracker()
     viewport = getattr(runtime, "frame_viewport", None)
     content_size = getattr(viewport, "content_size", None)
     store = (
@@ -973,10 +992,14 @@ def aim_and_cast_reticle_v2(
         if content_size is not None
         else None
     )
-    if store is not None:
+    if store is not None and active_tracker.reticle_gain is None:
         seed = store.load_seed()
         if seed is not None:
-            active_tracker.record_reticle_gain(seed.x, seed.y)
+            active_tracker.record_reticle_gain(
+                seed.x,
+                seed.y,
+                observed=(seed.observed_x, seed.observed_y),
+            )
             runtime.log(f"独立瞄准已加载{seed.source}倍率：{active_tracker.reticle_gain}。", detail=True)
     local_query: Callable[[float, float], tuple[float, float] | None] | None = None
     if store is not None:
@@ -988,6 +1011,17 @@ def aim_and_cast_reticle_v2(
         if local_table.load():
             local_query = local_table.query
             runtime.log("独立瞄准已加载局部增益表。", detail=True)
+    if store is not None:
+        cache = getattr(active_tracker, "_flick_cache", None)
+        if not isinstance(cache, _CastAimFlickAdapter) or cache.store.path != store.path:
+            active_tracker._gain_history = GainHistory(active_tracker.reticle_gain or (None, None))
+            setattr(active_tracker, "_flick_cache", _CastAimFlickAdapter(store))
+    previous_trial = getattr(active_tracker, "_flick_trial", None)
+    if previous_trial is not None:
+        active_tracker._correction_gain = previous_trial.previous_candidates
+    active_tracker._flick_trial = FlickTrial(
+        {k: v.copy() for k, v in active_tracker._correction_gain.items()}
+    )
     result: AimResult | None = None
     try:
         result = _aim_and_cast_reticle_v2_core(
@@ -1012,13 +1046,9 @@ def aim_and_cast_reticle_v2(
             local_gain=local_query,
         )
     finally:
-        if (
-            result is not None
-            and result.status == "hit_cast"
-            and not runtime.stopped
-            and store is not None
-        ):
-            gain = active_tracker.reticle_gain
-            if gain is not None and not store.save(gain):
-                runtime.log("独立瞄准倍率缓存写入失败，本次继续使用内存校准。", detail=True)
+        if getattr(active_tracker, "_flick_trial", None) is not None:
+            if result is None:
+                active_tracker._flick_trial = None
+            else:
+                active_tracker.finish_flick(runtime, result)
     return result

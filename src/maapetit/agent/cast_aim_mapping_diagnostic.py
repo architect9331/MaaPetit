@@ -9,11 +9,16 @@ gain cache.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import median
 from typing import Iterable, Sequence
 
+from maapetit.agent.bobber_reticle_motion import (
+    BobberReticleDetector,
+    BobberReticleMotionTracker,
+    BobberReticleSample,
+)
 from maapetit.agent.cast_aim_entry import _CastAimReticleServo
 from maapetit.agent.cast_aim_local_gain import CastAimLocalGainTable, LocalGainPoint
 from maapetit.agent.coastal_vision import (
@@ -55,6 +60,7 @@ class MappingDiagnosticResult:
     needs_local: bool
     cancelled: bool
     reason: str = ""
+    observer_samples: tuple[BobberReticleSample, ...] = field(default_factory=tuple)
 
 
 def _safe_gain(sent: int, observed: float) -> float | None:
@@ -64,6 +70,12 @@ def _safe_gain(sent: int, observed: float) -> float | None:
     if sent * observed <= 0 or not (0.35 <= magnitude <= 12.0):
         return None
     return float(magnitude)
+
+
+def _store_gain_y(sent_dy: int, observed_dy: float, vertical_scale: float) -> float | None:
+    """Convert a normalized-frame y gain to the pre-viewport store unit."""
+    gain = _safe_gain(sent_dy, observed_dy)
+    return None if gain is None else gain * float(vertical_scale)
 
 
 def build_local_points(samples: Iterable[MappingSample]) -> tuple[LocalGainPoint, ...]:
@@ -137,17 +149,22 @@ def run_input_mapping_diagnostic(
     if calibration_mode not in ("coastal", "pond"):
         raise ValueError(f"Unsupported diagnostic mode: {calibration_mode}")
     targets = tuple(target_points or ((640.0, 420.0),))
+    first_frame = runtime.capture()
+    vertical_scale = float(runtime.capture_vertical_scale)
     viewport = getattr(runtime, "frame_viewport", None)
     content_size = getattr(viewport, "content_size", None)
     tracker = CoastalAdaptiveTracker()
-    servo = _CastAimReticleServo(tracker, runtime.capture_vertical_scale)
-    evidence = _AimEvidence(last_frame=runtime.capture())
+    servo = _CastAimReticleServo(tracker, vertical_scale)
+    evidence = _AimEvidence(last_frame=first_frame)
     samples: list[MappingSample] = []
     cancelled = False
     reason = ""
     held = False
 
+    observer_tracker = BobberReticleMotionTracker(BobberReticleDetector())
+
     def detect(frame: Frame, hint: tuple[int, int] | None = None) -> CastReticle | None:
+        observer_tracker.observe(frame)
         return detect_runtime_reticle(coastal, runtime, frame, hint_xy=hint)
 
     def close() -> None:
@@ -180,7 +197,15 @@ def run_input_mapping_diagnostic(
         if cancelled or previous is None:
             cancelled = True
             reason = reason or "reticle_not_found"
-            return _result(samples, calibration_mode, content_size, local_table_path, cancelled, reason)
+            return _result(
+                samples,
+                calibration_mode,
+                content_size,
+                local_table_path,
+                cancelled,
+                reason,
+                observer_tracker.samples,
+            )
 
         probes = ((step_px, 0), (0, step_px), (step_px, step_px))
         for tx, ty in targets:
@@ -213,6 +238,11 @@ def run_input_mapping_diagnostic(
             if base is None:
                 cancelled, reason = True, "reticle_lost"
                 break
+            if abs(base.cx - tx) > 8.0 or abs(base.cy - ty) > 8.0:
+                # A target that never converged would silently label probes with
+                # the requested point instead of the actual reticle position.
+                continue
+            sample_target_x, sample_target_y = base.cx, base.cy
             for probe_dx, probe_dy in probes:
                 if runtime.stopped:
                     cancelled, reason = True, "stopped"
@@ -233,14 +263,16 @@ def run_input_mapping_diagnostic(
                     break
                 samples.append(
                     MappingSample(
-                        target_x=tx,
-                        target_y=ty,
+                        target_x=sample_target_x,
+                        target_y=sample_target_y,
                         sent_dx=probe_dx,
                         sent_dy=probe_dy,
                         observed_dx=after.cx - before.cx,
                         observed_dy=after.cy - before.cy,
                         gain_x=_safe_gain(probe_dx, after.cx - before.cx),
-                        gain_y=_safe_gain(probe_dy, after.cy - before.cy),
+                        # Global/local y values are stored before viewport
+                        # scaling; the production servo divides them again.
+                        gain_y=_store_gain_y(probe_dy, after.cy - before.cy, vertical_scale),
                     )
                 )
                 # Return to the base reticle so the next probe starts from the
@@ -276,7 +308,15 @@ def run_input_mapping_diagnostic(
                 )
         finally:
             close()
-    return _result(samples, calibration_mode, content_size, local_table_path, cancelled, reason)
+    return _result(
+        samples,
+        calibration_mode,
+        content_size,
+        local_table_path,
+        cancelled,
+        reason,
+        observer_tracker.samples,
+    )
 
 
 def _result(
@@ -286,10 +326,11 @@ def _result(
     table_path: Path | None,
     cancelled: bool,
     reason: str,
+    observer_samples: tuple[BobberReticleSample, ...] = (),
 ) -> MappingDiagnosticResult:
     global_x, global_y, needs_local = analyze_samples(samples)
     points = build_local_points(samples) if needs_local else ()
-    if points and table_path is not None and content_size is not None:
+    if points and table_path is not None and content_size is not None and not cancelled:
         table = CastAimLocalGainTable(mode, content_size, path=table_path)
         table.save(points)
     return MappingDiagnosticResult(
@@ -300,4 +341,5 @@ def _result(
         needs_local=needs_local,
         cancelled=cancelled,
         reason=reason,
+        observer_samples=observer_samples,
     )

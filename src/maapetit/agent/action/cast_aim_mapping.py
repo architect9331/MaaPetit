@@ -50,11 +50,21 @@ class CastAimMappingDiagnosticAction(CustomAction):
     def run(self, context, argv):
         runtime = Runtime(context)
         params = parse_custom_param(getattr(argv, "custom_action_param", None), "抛竿映射诊断参数")
+        # Runtime.frame_viewport is populated by the first capture.  Do not read
+        # it before a frame exists or the diagnostic cannot create its stores.
+        runtime.capture()
         viewport = getattr(runtime, "frame_viewport", None)
         content_size = getattr(viewport, "content_size", None)
+        calibration_mode = str(params.get("calibration_mode") or "coastal").strip().lower()
+        if calibration_mode not in ("coastal", "pond"):
+            calibration_mode = "coastal"
+        try:
+            step_px = max(20, min(240, int(params.get("step_px", 80))))
+        except (TypeError, ValueError):
+            step_px = 80
         table_path = None
         if content_size is not None:
-            store = CastAimGainStore("coastal", content_size)
+            store = CastAimGainStore(calibration_mode, content_size)
             table_path = store.path.with_name(f"local-{store.path.name}")
         else:
             store = None
@@ -65,8 +75,8 @@ class CastAimMappingDiagnosticAction(CustomAction):
             CoastalVision(),
             target_points=_target_points(params.get("target_points")),
             ocean_side=str(params.get("ocean_side") or "right"),
-            step_px=max(20, min(240, int(params.get("step_px", 80)))),
-            calibration_mode="coastal",
+            step_px=step_px,
+            calibration_mode=calibration_mode,
             local_table_path=table_path,
         )
         if (
