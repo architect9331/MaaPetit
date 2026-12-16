@@ -103,7 +103,7 @@
   "task.pier_bypass_test.label": "Kiểm thử đi vòng cầu tàu gỗ (Không câu cá)",
   "task.pier_bypass_test.description": "Tác vụ kiểm thử dành cho nhà phát triển: bắt đầu gần một cầu tàu gỗ ven biển, đi vòng qua nó dọc bãi biển, đi thêm một đoạn ngắn rồi quay mượt 180 độ để đi qua lại hai bên cầu tàu, đồng thời ghi thống kê lượt vượt 3-DOF so với phương án dự phòng mà không câu cá.",
   "task.cast_aim_mapping_diagnostic.label": "Chẩn đoán ánh xạ quăng cần (Nhà phát triển)",
-  "task.cast_aim_mapping_diagnostic.description": "Tác vụ kiểm thử dành cho nhà phát triển: chuyển sang cần câu trước, sau đó giữ chuột trái tại vị trí câu hiện tại, phát các phép thử ánh xạ đầu vào tại các điểm tâm ngắm được kiểm soát, rồi hủy bằng đường kéo an toàn lên bờ. Không thả cần thật và không phải tác vụ câu cá thông thường. Hãy bắt đầu ở vị trí câu bờ biển hoặc ao an toàn.",
+  "task.cast_aim_mapping_diagnostic.description": "Tác vụ kiểm thử dành cho nhà phát triển: chuyển sang cần câu trước, sau đó giữ chuột trái tại vị trí câu hiện tại và phát các phép thử ánh xạ đầu vào trong hình quạt phía trước của góc nhìn thứ ba; nếu điểm đích không tới được sẽ dùng vị trí tâm ngắm thực tế. Kết thúc bằng đường kéo an toàn lên bờ, không thả cần thật và không phải tác vụ câu cá thông thường. Hãy bắt đầu ở vị trí câu bờ biển hoặc ao an toàn.",
   "task.inspect_daily_ui.label": "Xuất ảnh chụp giao diện & Hiệu chỉnh OCR",
   "task.inspect_daily_ui.description": "Lưu ảnh chụp màn hình 1280×720 đã che UID cùng tọa độ OCR toàn màn hình vào debug/calibration/ để hiệu chỉnh mẫu nhanh chóng.",
   "task.daily_routine.label": "Chuỗi việc hằng ngày trọn gói (Giữ chỗ cho nhà phát triển)",

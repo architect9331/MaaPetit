@@ -103,7 +103,7 @@
   "task.pier_bypass_test.label": "木码头往返绕行测试（不钓鱼）",
   "task.pier_bypass_test.description": "开发者调试任务：在木码头附近海边启动后自动绕过木码头，过码头后再沿海岸续行一小段即自动平滑掉头折返，在木码头左右两侧持续来回跑并实时统计 3-DOF 位姿与兜底绕行成功率，不切钓竿也不钓鱼。",
   "task.cast_aim_mapping_diagnostic.label": "抛竿映射诊断（开发）",
-  "task.cast_aim_mapping_diagnostic.description": "开发者调试任务：会先切换到鱼竿，再在当前钓鱼位置按住左键，对受控准星点做开环输入映射探测，结束后走安全回拉取消；不会实际松手抛竿，也不是正常钓鱼任务。请先在海边或鱼塘安全位置启动。",
+  "task.cast_aim_mapping_diagnostic.description": "开发者调试任务：会先切换到鱼竿，再在当前钓鱼位置按住左键，在第三人称前方扇形内对受控准星点做开环输入映射探测；目标点不可达时改用当前实际准星位置。结束后走安全回拉取消，不会实际松手抛竿，也不是正常钓鱼任务。请先在海边或鱼塘安全位置启动。",
   "task.inspect_daily_ui.label": "一键采图与 OCR 校准导出",
   "task.inspect_daily_ui.description": "保存当前 1280×720（自动遮挡 UID）截图及全屏 OCR 坐标到 debug/calibration/，便于快速校准模板。",
   "task.daily_routine.label": "日常一条龙（开发中占位）",

@@ -1,8 +1,10 @@
 """Developer action for the 0A cast-reticle input-mapping diagnostic.
 
-This action is intentionally not wired into the normal fishing task/UI.  It
-holds the cast button, probes the reticle at controlled screen points, and uses
-the existing land-pull cancel path before releasing.
+The fishing cast area is a third-person forward fan, not the full screen.  The
+default probe points are sampled inside that fan; unmatched targets fall back to
+the actual reticle position instead of being silently discarded.  The action
+holds the cast button, probes the reticle, and uses the existing land-pull
+cancel path before releasing.
 """
 from __future__ import annotations
 
@@ -20,12 +22,16 @@ from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.registration import agent_action
 
 
+# Player screen center is ~(640, 420).  The cast reticle only reaches a
+# forward fan around this apex; these points stay inside a conservative
+# +-35 degree/0-240 px sector and avoid the HUD/player body.
 DEFAULT_TARGET_POINTS = (
-    (320.0, 300.0),
     (640.0, 300.0),
-    (960.0, 300.0),
-    (640.0, 420.0),
-    (640.0, 560.0),
+    (571.0, 322.0),
+    (709.0, 322.0),
+    (640.0, 180.0),
+    (502.0, 223.0),
+    (778.0, 223.0),
 )
 
 
