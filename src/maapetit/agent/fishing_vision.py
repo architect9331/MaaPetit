@@ -166,7 +166,10 @@ CENTER_TOAST_ROI = (260, 110, 760, 250)
 BLOCKING_PROMPT_ROI = (300, 540, 680, 175)
 BLOCKING_MODAL_ROI = (200, 90, 880, 480)
 BLOCKING_DISMISS_POINT = (640, 675)
-BLOCKING_DISMISS_ALT_POINTS = ((640, 590), (640, 675))
+# Avoid item icons in the middle of the daily card and its reward grid.
+REWARD_BLANK_POINT = (160, 540)
+_ITEM_OWNED_ROI = (740, 210, 220, 150)
+_ITEM_DETAIL_MAX_CLICKS = 2
 FRIEND_SUMMARY_TITLE_ROI = (190, 80, 450, 155)
 FRIEND_SUMMARY_CLOSE_ROI = (1024, 78, 72, 130)
 FRIEND_SUMMARY_CLOSE_POINT = (1062, 123)
@@ -3217,26 +3220,6 @@ def _dismiss_friendship_completion(runtime: RuntimeProtocol, frame: Frame, *, ma
     return False, latest
 
 
-def _find_safe_prompt_click_xy(hits: Sequence[OCRHitLike]) -> tuple[int, int] | None:
-    """Return the center of a safe claim/continue prompt hit inside `BLOCKING_PROMPT_ROI`, if any."""
-    px0, py0, pw, ph = BLOCKING_PROMPT_ROI
-    for hit in hits:
-        text = hit.text.strip()
-        if not text:
-            continue
-        if any(bad in text for bad in BLOCKING_OVERLAY_FORBID_KEYWORDS):
-            continue
-        if not any(kw in text for kw in BLOCKING_OVERLAY_PROMPT_KEYWORDS):
-            continue
-        bx, by, bw, bh = hit.box
-        if bw <= 0 or bh <= 0:
-            continue
-        cx, cy = bx + bw // 2, by + bh // 2
-        if px0 <= cx <= (px0 + pw) and py0 <= cy <= (py0 + ph):
-            return (cx, cy)
-    return None
-
-
 def _find_guide_confirm_click_xy(hits: Sequence[OCRHitLike]) -> tuple[int, int] | None:
     """Return the center of an acknowledgement pill OCR hit inside `BLOCKING_PROMPT_ROI`, if any."""
     px0, py0, pw, ph = BLOCKING_PROMPT_ROI
@@ -3326,12 +3309,9 @@ def dismiss_fishing_blocking_popup(
     curr = runtime.capture() if frame is None else frame
 
     dismissed_any = False
-    card_attempts = 0
     friend_summary_attempts = 0
     guide_attempts = 0
     guide_hint_logged = False
-    prev_overlay_kind: str | None = None
-    same_overlay_attempts = 0
     steps = max(1, int(max_steps))
     for step in range(steps):
         if runtime.stopped:
@@ -3345,13 +3325,10 @@ def dismiss_fishing_blocking_popup(
             if not closed:
                 break
             dismissed_any = True
-            prev_overlay_kind = None
-            same_overlay_attempts = 0
             continue
 
         visual_close_xy = detect_friend_summary_popup(curr)
         kind: str | None = None
-        prompt_click_xy: tuple[int, int] | None = None
         guide_click_xy: tuple[int, int] | None = None
         if visual_close_xy is not None:
             title_hits = runtime.ocr(roi=FRIEND_SUMMARY_TITLE_ROI, frame=curr)
@@ -3360,8 +3337,6 @@ def dismiss_fishing_blocking_popup(
         if kind is None:
             if dismiss_overeat_confirm(runtime, curr):
                 dismissed_any = True
-                prev_overlay_kind = None
-                same_overlay_attempts = 0
                 curr = runtime.capture()
                 continue
             prompt_hits = runtime.ocr(roi=BLOCKING_PROMPT_ROI, frame=curr)
@@ -3369,7 +3344,6 @@ def dismiss_fishing_blocking_popup(
             modal_hits = runtime.ocr(roi=BLOCKING_MODAL_ROI, frame=curr)
             modal_texts = [h.text for h in modal_hits]
             kind = _matches_blocking_overlay_texts((*prompt_texts, *modal_texts))
-            prompt_click_xy = _find_safe_prompt_click_xy(prompt_hits)
             if kind == "guide_confirm":
                 guide_click_xy = _find_guide_confirm_click_xy((*prompt_hits, *modal_hits))
             if kind in ("phone_menu", "quick_food_panel"):
@@ -3382,8 +3356,6 @@ def dismiss_fishing_blocking_popup(
             break
 
         if kind == "guide_confirm":
-            prev_overlay_kind = None
-            same_overlay_attempts = 0
             target_xy = guide_click_xy if guide_click_xy is not None else GUIDE_CONFIRM_BUTTON_POINT
             if guide_attempts == 0:
                 runtime.click(target_xy[0], target_xy[1], post_delay=0.60)
@@ -3407,8 +3379,6 @@ def dismiss_fishing_blocking_popup(
             return dismissed_any or closed, curr
 
         if kind == "friend_summary":
-            prev_overlay_kind = None
-            same_overlay_attempts = 0
             close_xy = visual_close_xy
             if close_xy is None:
                 close_xy = locate_friend_summary_close_button(curr)
@@ -3426,63 +3396,14 @@ def dismiss_fishing_blocking_popup(
             curr = runtime.capture()
             continue
 
-        if kind == "monthly_card" and defer_monthly_card_with_skip:
-            # Coastal patrol hands stacked guides to the full-screen recovery loop.
-            # Keep this path bounded too: clicking is not proof of dismissal.
-            if card_attempts >= _DAILY_CARD_MAX_CLICKS:
-                return (False, curr)
-            hits = runtime.ocr(roi=FULL_ROI, frame=curr)
-            labels = [_overlay_label(hit.text) for hit in hits]
-            if runtime.stopped or _OVERLAY_SKIP_BUTTONS.intersection(labels):
-                return (False, curr)
-            target_xy = _daily_card_target(hits, labels, retry=card_attempts > 0)
-            if target_xy is None:
-                return (False, curr)
-            clicked = runtime.click(*target_xy, post_delay=0.75, hold_alt=card_attempts > 0)
-            card_attempts += 1
-            if runtime.stopped:
-                return (False, curr)
-            curr = runtime.capture()
-            if not clicked:
-                return (False, curr)
-            prev_overlay_kind = None
-            same_overlay_attempts = 0
-            # The next pass only scans limited ROIs. Check the whole new frame for risks
-            # before allowing any follow-up action or reporting a successful dismissal.
-            remaining = runtime.ocr(roi=FULL_ROI, frame=curr)
-            remaining_labels = [_overlay_label(hit.text) for hit in remaining]
-            if runtime.stopped or _OVERLAY_SKIP_BUTTONS.intersection(remaining_labels):
-                return (False, curr)
-            remaining_kind = _matches_blocking_overlay_texts(hit.text for hit in remaining)
-            if _unknown_overlay_unsafe(remaining_labels):
-                if remaining_kind != "monthly_card" or _daily_card_target(remaining, remaining_labels, retry=True) is None:
-                    return (False, curr)
-            if step == steps - 1:
-                return (remaining_kind is None, curr)
-            runtime.log("检测到月卡/季卡每日领奖提示，已点击并重新检查画面。", detail=True)
-            dismissed_any = True
-            continue
-
-        if kind == prev_overlay_kind:
-            same_overlay_attempts += 1
-        else:
-            prev_overlay_kind = kind
-            same_overlay_attempts = 0
-
-        if same_overlay_attempts == 0:
-            runtime.click(*BLOCKING_DISMISS_POINT, post_delay=0.75, hold_alt=False)
-        elif same_overlay_attempts == 1:
-            # First click didn't dismiss (e.g. locked cursor or non-clickable margin): unlock with Alt and click prompt/lower-center.
-            target_xy = prompt_click_xy if prompt_click_xy is not None else BLOCKING_DISMISS_ALT_POINTS[0]
-            runtime.click(target_xy[0], target_xy[1], post_delay=0.75, hold_alt=True)
-        else:
-            alt_idx = min(same_overlay_attempts - 1, len(BLOCKING_DISMISS_ALT_POINTS) - 1)
-            runtime.click(*BLOCKING_DISMISS_ALT_POINTS[alt_idx], post_delay=0.75, hold_alt=True)
-
-        dismissed_any = True
-        label = "月卡/季卡每日领奖弹窗" if kind == "monthly_card" else "获得物品/提示弹窗"
-        runtime.log(f"检测到{label}遮挡画面，已自动点击领取/关闭并继续挂机。", detail=True)
-        curr = runtime.capture()
+        # A stacked guide is handled by the full-screen recovery loop, not by a blind click.
+        hits = runtime.ocr(roi=FULL_ROI, frame=curr)
+        cleared, curr = dismiss_reward_layers(
+            runtime, curr, hits, max_steps=steps - step, strict_card=defer_monthly_card_with_skip,
+        )
+        if cleared:
+            runtime.log("已点击侧边空白处并复核月卡/季卡或物品奖励弹窗。", detail=True)
+        return cleared, curr
     return (dismissed_any, curr)
 
 
@@ -3532,10 +3453,8 @@ def _unknown_overlay_button_xy(
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
-def _daily_card_target(
-    hits: Sequence[OCRHit], labels: Sequence[str], *, retry: bool,
-) -> tuple[int, int] | None:
-    """Prefer one verified bottom prompt. Only daily titles justify a missing prompt."""
+def _can_claim_daily_card(hits: Sequence[OCRHit], labels: Sequence[str]) -> bool:
+    """Validate the claim prompt or daily title without targeting the reward itself."""
     compact = [label.replace(" ", "") for label in labels]
     x, y, w, h = BLOCKING_MODAL_ROI
     titles = {
@@ -3549,7 +3468,7 @@ def _daily_card_target(
         if not (titled and re.fullmatch(r"剩余[0-9]+天可?(?:前往)?续费", key))
     ]
     if _unknown_overlay_unsafe(checked):
-        return None
+        return False
     renewal_hint = len(checked) != len(labels)
     english = " ".join(labels)
     english_card = "planet nurturing pass" in english and "daily reward" in english
@@ -3559,16 +3478,73 @@ def _daily_card_target(
     ]
     if prompts:
         if len(prompts) != 1:
-            return None
+            return False
         hit = prompts[0]
         x, y, w, h = BLOCKING_PROMPT_ROI
         bx, by, bw, bh = hit.box
         if not (hit.score >= 0.70 and 0 < bw <= w and 0 < bh <= 80
                 and 0 <= bx < bx + bw <= 1280 and 0 <= by < by + bh <= 720
                 and x <= hit.center[0] < x + w and y <= hit.center[1] < y + h):
-            return None
-        return BLOCKING_DISMISS_POINT if retry and not renewal_hint else hit.center
-    return BLOCKING_DISMISS_POINT if titled and not renewal_hint else None
+            return False
+        return True
+    return titled and not renewal_hint
+
+
+def _has_reward_item_detail(hits: Sequence[OCRHit]) -> bool:
+    """Only meaningful after a reward click. Never classify an inventory by 持有 alone."""
+    x, y, w, h = _ITEM_OWNED_ROI
+    return any(
+        re.fullmatch(r"持有[:：]?[0-9,，]*", "".join(hit.text.split()))
+        and hit.score >= 0.70
+        and x <= hit.center[0] < x + w and y <= hit.center[1] < y + h
+        for hit in hits
+    )
+
+
+def dismiss_reward_layers(
+    runtime: RuntimeProtocol, frame: Frame, hits: Sequence[OCRHit], *,
+    max_steps: int = 6, strict_card: bool = True,
+    is_blocked: Callable[[Frame], bool] | None = None,
+) -> tuple[bool, Frame]:
+    """Recheck each click. Full-screen recovery also requires the HUD to return."""
+    attempts: Counter[str] = Counter()
+    for step in range(max_steps + 1):
+        labels = [_overlay_label(hit.text) for hit in hits]
+        if runtime.stopped or _OVERLAY_SKIP_BUTTONS.intersection(labels):
+            return False, frame
+        kind = _matches_blocking_overlay_texts(hit.text for hit in hits)
+        unsafe = _unknown_overlay_unsafe(labels)
+        if attempts and _has_reward_item_detail(hits):
+            if unsafe or kind not in (None, "monthly_card", "reward_overlay"):
+                return False, frame
+            kind = "item_detail"
+        elif kind == "monthly_card":
+            if (strict_card or unsafe) and not _can_claim_daily_card(hits, labels):
+                return False, frame
+        elif unsafe:
+            return False, frame
+        elif kind != "reward_overlay":
+            return is_blocked is None and bool(attempts) and kind is None, frame
+        limit = _ITEM_DETAIL_MAX_CLICKS if kind == "item_detail" else _DAILY_CARD_MAX_CLICKS
+        if step >= max_steps or attempts[kind] >= limit:
+            return False, frame
+        if kind == "item_detail":
+            runtime.log("领奖后检测到「持有」，点击侧边空白关闭物品详情。", detail=True)
+        delay = 0.45 if is_blocked is not None else 0.75
+        clicked = runtime.click(
+            *REWARD_BLANK_POINT, post_delay=0.50 if kind == "item_detail" else delay,
+            hold_alt=is_blocked is not None or kind == "item_detail" or attempts[kind] > 0,
+        )
+        if not clicked or runtime.stopped:
+            return False, frame
+        attempts[kind] += 1
+        frame = runtime.capture()
+        if runtime.stopped or _is_map_blocking(runtime, frame):
+            return False, frame
+        if is_blocked is not None and not is_blocked(frame):
+            return True, frame
+        hits = runtime.ocr(roi=FULL_ROI, frame=frame)
+    return False, frame
 
 
 def recover_unknown_fishing_overlay(
@@ -3578,43 +3554,35 @@ def recover_unknown_fishing_overlay(
     is_blocked: Callable[[Frame], bool],
 ) -> bool:
     """Recheck the HUD after at most five OCR rounds; never click without a safe label."""
-    skipped_stacked_guide = False
-    claim_attempts = 0
-    for _ in range(5):
+    for step in range(5):
         if runtime.stopped:
             return False
         if not is_blocked(frame):
             return True
         xy = None
-        skipping_stacked_guide = False
-        claiming_card = False
         if not is_map_overlay_frame(frame):
             hits = runtime.ocr(roi=FULL_ROI, frame=frame)
-            texts = [hit.text for hit in hits]
-            labels = [_overlay_label(t) for t in texts]
-            kind = _matches_blocking_overlay_texts(texts)
-            if kind == "monthly_card":
-                if _OVERLAY_SKIP_BUTTONS.intersection(labels):
-                    # A verified claim can excuse a time-left reminder, not a purchase
-                    # action. While the guide is visible, only its Skip button is eligible.
-                    if not _unknown_overlay_unsafe(labels) or _daily_card_target(hits, labels, retry=False) is not None:
-                        xy = _unknown_overlay_button_xy(hits, labels, _OVERLAY_SKIP_BUTTONS)
-                        skipping_stacked_guide = xy is not None
-                elif claim_attempts < _DAILY_CARD_MAX_CLICKS:
-                    xy = _daily_card_target(hits, labels, retry=skipped_stacked_guide or claim_attempts > 0)
-                    claiming_card = xy is not None
-            elif not _unknown_overlay_unsafe(labels):
-                actions = _UNKNOWN_OVERLAY_ACTIONS
-                if claim_attempts and kind == "reward_overlay" and {"获得物品", "恭喜获得"}.intersection(labels):
-                    actions = actions.union(_REWARD_CONTINUE_PROMPTS)
-                xy = _unknown_overlay_button_xy(hits, labels, actions)
+            labels = [_overlay_label(hit.text) for hit in hits]
+            kind = _matches_blocking_overlay_texts(hit.text for hit in hits)
+            unsafe = _unknown_overlay_unsafe(labels)
+            if kind == "monthly_card" and _OVERLAY_SKIP_BUTTONS.intersection(labels):
+                # Only the guide can be skipped while it still obscures the card.
+                if not unsafe or _can_claim_daily_card(hits, labels):
+                    xy = _unknown_overlay_button_xy(hits, labels, _OVERLAY_SKIP_BUTTONS)
+            elif kind == "monthly_card" or (
+                kind == "reward_overlay" and any(
+                    title in labels for title in ("获得物品", "恭喜获得", *_ENGLISH_REWARD_TITLES)
+                )
+            ):
+                cleared, _ = dismiss_reward_layers(
+                    runtime, frame, hits, max_steps=5 - step, is_blocked=is_blocked,
+                )
+                return cleared
+            elif not unsafe:
+                xy = _unknown_overlay_button_xy(hits, labels, _UNKNOWN_OVERLAY_ACTIONS)
         if runtime.stopped:
             return False
-        if claiming_card:
-            claim_attempts += 1
-        if xy is not None and runtime.click(*xy, post_delay=0.45, hold_alt=True):
-            skipped_stacked_guide |= skipping_stacked_guide
-        else:
+        if xy is None or not runtime.click(*xy, post_delay=0.45, hold_alt=True):
             runtime.sleep(0.45)
         if runtime.stopped:
             return False

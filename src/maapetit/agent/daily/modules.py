@@ -19,6 +19,13 @@ def run_vip_card(runtime: Runtime, config: dict[str, Any]) -> ModuleResult:
     actions = 0
     frame = runtime.capture()
     hits = runtime.ocr(frame=frame)
+    from maapetit.agent.fishing_vision import _matches_blocking_overlay_texts, dismiss_reward_layers
+
+    if _matches_blocking_overlay_texts(hit.text for hit in hits) in ("monthly_card", "reward_overlay"):
+        cleared, _ = dismiss_reward_layers(runtime, frame, hits)
+        if not cleared:
+            return ModuleResult("种星月卡", "not_found", "未确认月卡/季卡奖励弹窗关闭，已停止点击")
+        return ModuleResult("种星月卡", "done", "已处理月卡/季卡及物品奖励弹窗")
     vip_visible = any(
         any(kw in hit.text for kw in ("种星月卡", "月卡", "露芽", "每日福利"))
         for hit in hits
