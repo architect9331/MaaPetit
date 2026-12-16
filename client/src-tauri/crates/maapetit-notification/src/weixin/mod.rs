@@ -620,7 +620,10 @@ fn classify(reply: Result<Value>) -> SendOutcome {
     };
     match check_response(&value) {
         Err(REVOKED) => return SendOutcome::Revoked,
-        Ok(()) if value["ret"] == 0 || value["errcode"] == 0 => return SendOutcome::Candidate,
+        // 实测 sendmessage 成功时只返回 {"message_id": ...}（没有 ret/errcode）
+        Ok(()) if value["ret"] == 0 || value["errcode"] == 0 || !value["message_id"].is_null() => {
+            return SendOutcome::Candidate
+        }
         _ => (),
     }
     // Never expose server-supplied error text or arbitrary JSON to the UI.
