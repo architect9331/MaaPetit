@@ -152,13 +152,28 @@ const VALID_OVERLAY_POSITIONS: readonly FishingOverlayPosition[] = [
   'custom',
 ];
 
-function normalizeFishingOverlaySettings(raw?: Partial<FishingOverlaySettings> | null): FishingOverlaySettings {
+const VALID_ISLAND_THEMES = ['dark', 'light', 'aurora', 'system'] as const;
+const VALID_ISLAND_COLLAPSE_MODES = ['auto-dot', 'hover-only', 'never'] as const;
+
+export function normalizeFishingOverlaySettings(
+  raw?: Partial<FishingOverlaySettings> | null,
+): FishingOverlaySettings {
   if (!raw || typeof raw !== 'object') {
     return { ...defaultFishingOverlaySettings };
   }
+  const hasLegacyConfig = Object.keys(raw).length > 0;
+  // 方案 A：新用户（无历史配置）默认体验灵动岛 + 顶部居中；存量老用户配置（缺 uiMode）默认保留原版经典样式，零破坏迁移。
+  const uiMode: FishingOverlaySettings['uiMode'] =
+    raw.uiMode === 'classic' || raw.uiMode === 'dynamic-island'
+      ? raw.uiMode
+      : hasLegacyConfig
+        ? 'classic'
+        : defaultFishingOverlaySettings.uiMode;
+  const defaultPosition: FishingOverlayPosition =
+    uiMode === 'classic' ? 'top-right' : defaultFishingOverlaySettings.position;
   const position = VALID_OVERLAY_POSITIONS.includes(raw.position as FishingOverlayPosition)
     ? (raw.position as FishingOverlayPosition)
-    : defaultFishingOverlaySettings.position;
+    : defaultPosition;
   const showMode = raw.showMode === 'always' ? 'always' : 'fishing';
   const rawOpacity = Number(raw.opacity);
   const opacity = Number.isFinite(rawOpacity)
@@ -168,6 +183,18 @@ function normalizeFishingOverlaySettings(raw?: Partial<FishingOverlaySettings> |
     typeof raw.customX === 'number' && Number.isFinite(raw.customX) ? Math.round(raw.customX) : undefined;
   const customY =
     typeof raw.customY === 'number' && Number.isFinite(raw.customY) ? Math.round(raw.customY) : undefined;
+  const islandTheme = (VALID_ISLAND_THEMES as readonly string[]).includes(raw.islandTheme ?? '')
+    ? (raw.islandTheme as FishingOverlaySettings['islandTheme'])
+    : defaultFishingOverlaySettings.islandTheme;
+  const islandCollapseMode = (VALID_ISLAND_COLLAPSE_MODES as readonly string[]).includes(
+    raw.islandCollapseMode ?? '',
+  )
+    ? (raw.islandCollapseMode as FishingOverlaySettings['islandCollapseMode'])
+    : defaultFishingOverlaySettings.islandCollapseMode;
+  const rawAutoCollapse = Number(raw.islandAutoCollapseSec);
+  const islandAutoCollapseSec = Number.isFinite(rawAutoCollapse)
+    ? Math.max(5, Math.min(120, Math.round(rawAutoCollapse)))
+    : defaultFishingOverlaySettings.islandAutoCollapseSec;
 
   return {
     enabled: Boolean(raw.enabled),
@@ -179,6 +206,12 @@ function normalizeFishingOverlaySettings(raw?: Partial<FishingOverlaySettings> |
     clickThroughLocked: Boolean(raw.clickThroughLocked),
     antiCapture: raw.antiCapture !== false,
     opacity,
+    uiMode,
+    islandTheme,
+    islandCollapseMode,
+    islandAutoCollapseSec,
+    islandAutoExpandOnFishing: raw.islandAutoExpandOnFishing === true,
+    islandRareCatchToast: raw.islandRareCatchToast !== false,
   };
 }
 
@@ -1861,6 +1894,7 @@ export const useAppStore = create<AppState>()(
           ...(config.settings.minimap ?? {}),
         },
         releaseWindowWhenIdle: config.settings.releaseWindowWhenIdle ?? true,
+        multiAccountStats: config.settings.multiAccountStats ?? true,
         hdrCaptureMode: normalizeHdrCaptureMode(config.settings.hdrCaptureMode),
         hdrBrightness: clampHdrBrightness(config.settings.hdrBrightness),
         fishingOverlay: normalizeFishingOverlaySettings(config.settings.fishingOverlay),
@@ -2520,6 +2554,22 @@ export const useAppStore = create<AppState>()(
     releaseWindowWhenIdle: true,
     setReleaseWindowWhenIdle: (enabled) => set({ releaseWindowWhenIdle: enabled }),
 
+    // 多账号统计隔离（默认开启；关闭后统一写入默认记录）
+    multiAccountStats: true,
+    setMultiAccountStats: (enabled) => {
+      if (get().multiAccountStats === enabled) return;
+      set({ multiAccountStats: enabled });
+      // 立即落盘并在桌面端广播统计刷新事件，避免 500ms 防抖窗口内切页或独立悬浮窗读到旧磁盘配置。
+      void flushSaveConfigAsync()
+        .then(() => {
+          if (!isTauri()) return;
+          return import('@tauri-apps/api/event').then(({ emit }) =>
+            emit('fishing-stats-changed', { multiAccountStats: enabled }),
+          );
+        })
+        .catch(() => {});
+    },
+
     // Windows HDR 画面兼容设置（亮度与 auto<->force 热更新，无需重连）
     hdrCaptureMode: 'auto',
     hdrBrightness: 100,
@@ -2565,7 +2615,7 @@ export const useAppStore = create<AppState>()(
       set((state) => ({
         fishingOverlay: normalizeFishingOverlaySettings({
           ...state.fishingOverlay,
-          position: 'top-right',
+          position: state.fishingOverlay.uiMode === 'dynamic-island' ? 'top-center' : 'top-right',
           customX: undefined,
           customY: undefined,
         }),
@@ -3085,6 +3135,7 @@ function generateConfig(): MxuConfig {
           autoStartRemovedInstanceName: state.autoStartRemovedInstanceName,
           minimizeToTray: state.minimizeToTray,
           releaseWindowWhenIdle: state.releaseWindowWhenIdle,
+          multiAccountStats: state.multiAccountStats,
           hdrCaptureMode: state.hdrCaptureMode,
           hdrBrightness: state.hdrBrightness,
           fishingOverlay: state.fishingOverlay,
@@ -3366,6 +3417,7 @@ useAppStore.subscribe(
       autoStartRemovedInstanceName: state.autoStartRemovedInstanceName,
       minimizeToTray: state.minimizeToTray,
       releaseWindowWhenIdle: state.releaseWindowWhenIdle,
+      multiAccountStats: state.multiAccountStats,
       hdrCaptureMode: state.hdrCaptureMode,
       hdrBrightness: state.hdrBrightness,
       fishingOverlay: state.fishingOverlay,

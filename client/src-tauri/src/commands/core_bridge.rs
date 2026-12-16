@@ -99,6 +99,11 @@ pub async fn get_account_state() -> Result<Value, String> {
 }
 
 #[tauri::command]
+pub async fn read_album_sync(session: String) -> Result<Option<Value>, String> {
+    maapetit_account::read_album_sync(session).await
+}
+
+#[tauri::command]
 pub async fn get_redeem_codes_state(
     account_key: Option<String>,
     force_refresh: Option<bool>,
@@ -135,6 +140,15 @@ pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, Str
 }
 
 #[tauri::command]
+pub fn reset_flick_calibration(
+    state: State<'_, Arc<MaaState>>,
+    mode: String,
+    confirmed: bool,
+) -> Result<usize, String> {
+    maapetit_maa::reset_flick_calibration(&state, &mode, confirmed)
+}
+
+#[tauri::command]
 pub async fn clear_fishing_stats(
     events: State<'_, Arc<EventBus>>,
     account_key: Option<String>,
@@ -165,6 +179,21 @@ pub async fn clear_harvest_stats(
         },
         account_key,
         kind,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_stats_account(
+    events: State<'_, Arc<EventBus>>,
+    account_key: String,
+) -> Result<Value, String> {
+    maapetit_account::delete_stats_account(
+        || {
+            events.emit(maapetit_maa::CoreEvent::FishingStatsChanged);
+            events.emit(maapetit_maa::CoreEvent::HarvestStatsChanged);
+        },
+        account_key,
     )
     .await
 }
@@ -705,6 +734,26 @@ pub async fn export_logs(
     client_context: Option<ExportClientContext>,
 ) -> Result<String, String> {
     runtime::export_logs(project_name, project_version, client_context).await
+}
+
+#[tauri::command]
+pub async fn get_integrity_status() -> Result<runtime::integrity::IntegrityReport, String> {
+    if let Some(report) = runtime::integrity::IntegrityState::shared().cached() {
+        return Ok(report);
+    }
+    tokio::task::spawn_blocking(runtime::integrity::get_or_check_fast_runtime)
+        .await
+        .map_err(|e| format!("完整性校验执行失败: {e}"))
+}
+
+#[tauri::command]
+pub async fn recheck_integrity(
+    events: State<'_, Arc<EventBus>>,
+) -> Result<runtime::integrity::IntegrityReport, String> {
+    let events = Arc::clone(events.inner());
+    tokio::task::spawn_blocking(move || runtime::integrity::run_explicit_recheck(&events))
+        .await
+        .map_err(|e| format!("完整性校验执行失败: {e}"))
 }
 
 #[tauri::command]

@@ -63,12 +63,31 @@ def _draw_quantity_bar(
     btn_left: int = 1052,
     btn_cy: int = 668,
     radius_y: int = 17,
+    knob_offset: int | None = None,
+    draw_fill_bar: bool = False,
+    fill_bar_half_h: int = 9,
+    draw_floating_bubble: bool = False,
 ) -> tuple[int, int]:
     """Draw a synthetic cooking quantity slider capsule with active or dimmed `+` button."""
     cx = btn_left - 66
     cy = btn_cy + 1
     # Dark capsule background behind slider + buttons
     cv2.rectangle(canvas, (cx - 255, cy - 22), (cx + 28, cy + 22), (48, 52, 56), -1)
+    if knob_offset is not None:
+        track_left = cx - 190
+        track_right = cx - 37
+        knob_cx = cx - knob_offset
+        # Dark slider groove (~19 px in 16:10, up to ~21 px in 16:9)
+        cv2.rectangle(canvas, (track_left, cy - fill_bar_half_h), (track_right, cy + fill_bar_half_h), (28, 34, 33), -1)
+        if draw_fill_bar and knob_cx > track_left:
+            cv2.rectangle(canvas, (track_left, cy - fill_bar_half_h), (knob_cx, cy + fill_bar_half_h), (87, 205, 251), -1)
+        if draw_floating_bubble:
+            # Floating quantity badge (~30 px above knob center)
+            cv2.rectangle(canvas, (knob_cx - 22, cy - 38), (knob_cx + 22, cy - 21), (87, 205, 251), -1)
+            cv2.rectangle(canvas, (knob_cx - 2, cy - 35), (knob_cx + 2, cy - 24), (45, 55, 65), -1)
+        # Orange circular slider knob (outer golden ring + inner amber core)
+        cv2.ellipse(canvas, (knob_cx, cy), (17, radius_y), 0, 0, 360, (87, 205, 251), -1)
+        cv2.ellipse(canvas, (knob_cx, cy), (7, max(4, radius_y - 10)), 0, 0, 360, (52, 160, 211), -1)
     if plus_enabled:
         cv2.ellipse(canvas, (cx, cy), (17, radius_y), 0, 0, 360, (238, 246, 248), -1)
         cross_color = (72, 78, 86)
@@ -1532,6 +1551,283 @@ class TestCookingVision(unittest.TestCase):
         self.assertEqual(res_off.quantity_clicks, 0)
         self.assertGreater(rt_off.clicks[0][0], 1050)
 
+    def test_quantity_slider_knob_detection_ignores_bubble_and_fill_bar(self) -> None:
+        purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+
+        # 1. Qty=1 at left end with floating number bubble ~30 px above knob.
+        f_left = self._make_main_screen([purple_bgr, purple_bgr], enabled=True)
+        plus_pt = _draw_quantity_bar(
+            f_left,
+            plus_enabled=True,
+            knob_offset=187,
+            draw_floating_bubble=True,
+        )
+        plus = self.vision.detect_quantity_plus_button(f_left)
+        knob = self.vision.detect_quantity_slider_knob(f_left)
+        self.assertIsNotNone(plus)
+        self.assertIsNotNone(knob)
+        assert plus is not None and knob is not None
+        self.assertLessEqual(abs(knob.center[0] - (plus_pt[0] - 187)), 2)
+        self.assertLessEqual(abs(knob.center[1] - plus_pt[1]), 2)
+        self.assertLess(knob.drag_end[0], plus.box[0])
+        self.assertEqual(knob.drag_end[1], plus.click_point[1])
+
+        # 2. Qty=3 mid-track with an attached orange fill bar to the left (both 19 px and 21 px tall).
+        for fill_half_h in (9, 10):
+            f_mid = self._make_main_screen([purple_bgr, purple_bgr], enabled=True)
+            _draw_quantity_bar(
+                f_mid,
+                plus_enabled=True,
+                knob_offset=105,
+                draw_fill_bar=True,
+                fill_bar_half_h=fill_half_h,
+                draw_floating_bubble=True,
+            )
+            knob_mid = self.vision.detect_quantity_slider_knob(f_mid)
+            self.assertIsNotNone(knob_mid)
+            assert knob_mid is not None
+            self.assertLessEqual(abs(knob_mid.center[0] - (plus_pt[0] - 105)), 2)
+            self.assertLessEqual(abs(knob_mid.center[1] - plus_pt[1]), 2)
+
+        # 3. 16:10 vertically compressed knob (radius_y=15) also detected cleanly.
+        f_16_10 = self._make_main_screen([purple_bgr, purple_bgr], enabled=True)
+        _draw_quantity_bar(
+            f_16_10,
+            plus_enabled=True,
+            radius_y=15,
+            knob_offset=187,
+            draw_floating_bubble=True,
+        )
+        self.assertIsNotNone(self.vision.detect_quantity_slider_knob(f_16_10))
+
+        # 4. Dimmed `+` (MAX) or disabled `开始烹饪` or missing knob returns None.
+        f_max = self._make_main_screen([purple_bgr, purple_bgr], enabled=True)
+        _draw_quantity_bar(f_max, plus_enabled=False, knob_offset=37)
+        self.assertIsNone(self.vision.detect_quantity_slider_knob(f_max))
+
+        f_no_knob = self._make_main_screen([purple_bgr, purple_bgr], enabled=True)
+        _draw_quantity_bar(f_no_knob, plus_enabled=True)
+        self.assertIsNone(self.vision.detect_quantity_slider_knob(f_no_knob))
+
+    def test_auto_cook_loop_maximizes_batch_by_dragging_slider_knob(self) -> None:
+        class _SwipeRuntime(_FakeAutoCookRuntime):
+            def __init__(self, frames: list[np.ndarray]):
+                super().__init__(frames)
+                self.swipes: list[tuple[int, int, int, int]] = []
+                self.moves: list[tuple[int, int]] = []
+
+            def swipe(
+                self,
+                x1: int,
+                y1: int,
+                x2: int,
+                y2: int,
+                *,
+                duration_ms: int = 160,
+                end_hold_ms: int = 300,
+                post_delay: float = 0.0,
+                contact: int = 0,
+            ) -> bool:
+                del duration_ms, end_hold_ms, post_delay, contact
+                self.swipes.append((int(x1), int(y1), int(x2), int(y2)))
+                return True
+
+            def move(self, x: int, y: int) -> bool:
+                self.moves.append((int(x), int(y)))
+                return True
+
+        normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+        f_p_qty1 = self._make_main_screen([purple_bgr, purple_bgr], button_variant="hq")
+        plus_pt = _draw_quantity_bar(
+            f_p_qty1, plus_enabled=True, knob_offset=187, draw_floating_bubble=True
+        )
+        f_p_qty4 = self._make_main_screen([purple_bgr, purple_bgr], button_variant="hq")
+        _draw_quantity_bar(
+            f_p_qty4, plus_enabled=True, knob_offset=65, draw_fill_bar=True, draw_floating_bubble=True
+        )
+        f_p_max = self._make_main_screen([purple_bgr, purple_bgr], button_variant="hq")
+        _draw_quantity_bar(f_p_max, plus_enabled=False, knob_offset=37, draw_fill_bar=True)
+        f_modal = np.zeros((720, 1280, 3), dtype=np.uint8)
+        _draw_hq_modal(f_modal, self.hq_title_bgr, self.hq_cancel_bgr)
+        f_skip = self._make_skip_screen()
+        f_reward = self._make_reward_screen()
+        f_ins = self._make_main_screen([], enabled=False, button_variant="insufficient")
+
+        # Round 1: single slider drag jumps straight from qty=1 to 5x MAX (0 `+` clicks).
+        # Round 2: partial drag stops at qty=4, then cursor-safe `+` click finishes to MAX.
+        rt = _SwipeRuntime(
+            [
+                # Preflight
+                f_p_qty1,
+                # Round 1: frame1(qty=1) -> 1 drag -> frame1(MAX) -> frame2(MAX)
+                f_p_qty1,
+                f_p_max,
+                f_p_max,
+                # Round 1 post-click
+                f_modal,
+                f_skip,
+                f_reward,
+                f_p_qty1,
+                # Round 2: frame1(qty=1) -> 1 drag -> qty=4 -> 1 `+` click -> frame1(MAX) -> frame2(MAX)
+                f_p_qty1,
+                f_p_qty4,
+                f_p_max,
+                f_p_max,
+                # Round 2 post-click -> insufficient
+                f_modal,
+                f_skip,
+                f_reward,
+                f_ins,
+                f_ins,
+            ]
+        )
+        res = run_auto_cook_loop(
+            rt,
+            self.vision,
+            max_rounds=5,
+            max_quality="purple",
+            auto_max_batch=True,
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+            hq_confirm_retry_sec=0.0,
+            quantity_click_delay_sec=0.0,
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 2)
+        self.assertEqual(res.hq_confirms, 2)
+        self.assertEqual(res.quantity_clicks, 3)  # Round 1: 1 drag; Round 2: 1 drag + 1 `+` fallback
+        self.assertEqual(len(rt.swipes), 2)
+        for sx1, sy1, sx2, sy2 in rt.swipes:
+            self.assertLessEqual(abs(sx1 - (plus_pt[0] - 187)), 2)
+            self.assertLessEqual(abs(sy1 - plus_pt[1]), 2)
+            self.assertGreater(sx2, sx1 + 120)
+            self.assertLess(sx2, plus_pt[0] - 20)
+            self.assertEqual(sy2, plus_pt[1])
+        # Round 1 first click must be `开始烹饪` (no `+` click); cursor parked well left of `+`
+        # after each drag and after the Round 2 `+` fallback click.
+        self.assertGreater(rt.clicks[0][0], 1050)
+        self.assertEqual(len(rt.moves), 3)
+        for mx, my in rt.moves:
+            self.assertLess(mx, plus_pt[0] - 60)
+            self.assertEqual(my, plus_pt[1])
+
+        # Safety: if dragging the slider pulls a purple slot into a `blue`-capped run, abort before Start.
+        f_n_qty1 = self._make_main_screen([normal_bgr, normal_bgr])
+        _draw_quantity_bar(f_n_qty1, plus_enabled=True, knob_offset=187, draw_floating_bubble=True)
+        rt_block = _SwipeRuntime([f_n_qty1, f_n_qty1, f_p_max])
+        res_block = run_auto_cook_loop(
+            rt_block,
+            self.vision,
+            max_quality="blue",
+            auto_max_batch=True,
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+            quantity_click_delay_sec=0.0,
+        )
+        self.assertTrue(res_block.succeeded)
+        self.assertEqual(res_block.rounds, 0)
+        self.assertEqual(res_block.quantity_clicks, 1)
+        self.assertEqual(res_block.stop_reason, "purple_slot")
+        self.assertEqual(len(rt_block.swipes), 1)
+        self.assertEqual(rt_block.clicks, [])
+
+    def test_auto_cook_plus_fallback_parks_cursor_to_avoid_occlusion(self) -> None:
+        """Regression for Issue #666: fallback `+` clicks must move the cursor off `+` before capturing."""
+        purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+        f_base_plus = self._make_main_screen([purple_bgr, purple_bgr], button_variant="hq")
+        plus_pt = _draw_quantity_bar(f_base_plus, plus_enabled=True)
+        f_base_max = self._make_main_screen([purple_bgr, purple_bgr], button_variant="hq")
+        _draw_quantity_bar(f_base_max, plus_enabled=False)
+        f_modal = np.zeros((720, 1280, 3), dtype=np.uint8)
+        _draw_hq_modal(f_modal, self.hq_title_bgr, self.hq_cancel_bgr)
+        f_skip = self._make_skip_screen()
+        f_reward = self._make_reward_screen()
+        f_ins = self._make_main_screen([], enabled=False, button_variant="insufficient")
+
+        class _CursorOccludingRuntime:
+            """Renders an opaque cursor on `+` whenever the pointer remains over `+`."""
+
+            def __init__(self) -> None:
+                self.stopped = False
+                self.qty = 1
+                self.cursor = (640, 360)
+                self.phase = "main"
+                self.clicks: list[tuple[int, int]] = []
+                self.moves: list[tuple[int, int]] = []
+                self.keys: list[int] = []
+                self.logs: list[str] = []
+
+            def capture(self) -> np.ndarray:
+                if self.phase == "modal":
+                    return f_modal
+                if self.phase == "skip":
+                    self.phase = "reward"
+                    return f_skip
+                if self.phase == "reward":
+                    self.phase = "done"
+                    return f_reward
+                if self.phase == "done":
+                    return f_ins
+                frame = (f_base_plus if self.qty < 5 else f_base_max).copy()
+                # Draw a realistic top-left-hotspot in-game cursor extending down-right from `self.cursor`.
+                cx, cy = self.cursor
+                cv2.rectangle(frame, (cx, cy), (cx + 26, cy + 28), (40, 160, 230), -1)
+                return frame
+
+            def click(self, x: int, y: int, *, post_delay: float = 0.0) -> bool:
+                del post_delay
+                self.cursor = (int(x), int(y))
+                self.clicks.append(self.cursor)
+                if self.phase == "main" and abs(x - plus_pt[0]) <= 18 and abs(y - plus_pt[1]) <= 18:
+                    self.qty = min(5, self.qty + 1)
+                elif self.phase == "main" and x > 1050:
+                    self.phase = "modal"
+                elif self.phase == "modal":
+                    self.phase = "skip"
+                return True
+
+            def move(self, x: int, y: int) -> bool:
+                self.cursor = (int(x), int(y))
+                self.moves.append(self.cursor)
+                return True
+
+            def press_key(self, target, *, post_delay: float = 0.0) -> bool:
+                del post_delay
+                self.keys.append(int(target))
+                return True
+
+            def sleep(self, seconds: float) -> None:
+                del seconds
+
+            def log(self, text: str, *, detail: bool = False, ui_text=None) -> None:
+                del detail, ui_text
+                self.logs.append(text)
+
+        rt = _CursorOccludingRuntime()
+        res = run_auto_cook_loop(
+            rt,
+            self.vision,
+            max_rounds=1,
+            max_quality="purple",
+            auto_max_batch=True,
+            settle_sec=0.0,
+            double_check_sec=0.0,
+            poll_sec=0.0,
+            hq_confirm_retry_sec=0.0,
+            quantity_click_delay_sec=0.0,
+        )
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 1)
+        self.assertEqual(rt.qty, 5)
+        self.assertEqual(res.quantity_clicks, 4)
+        self.assertEqual(len(rt.moves), 4)
+        for mx, my in rt.moves:
+            self.assertLess(mx, plus_pt[0] - 60)
+            self.assertEqual(my, plus_pt[1])
+
 
 class TestCookingSkipMasksOnUltrawide(unittest.TestCase):
     """Esc/icon masks must be resized with their templates on a squeezed frame."""
@@ -1641,6 +1937,349 @@ class TestIngredientSlotsOnUltrawide(unittest.TestCase):
 
         # A 16:9 detector with no squeeze cannot find these edge-anchored ellipses.
         self.assertEqual(CookingVision().inspect_slots(self._make_frame([normal, blue])).blocked_reason, "no_slots")
+
+
+class TestAutoCookStallAnd16x10(unittest.TestCase):
+    """Regressions for 16:10 vertical squeeze and AutoCook stalling after 8s menu gate expiry."""
+
+    SCALE_Y = 0.9  # 1152x720 (e.g. 2560x1600 16:10 fullscreen) normalized to 1280x720
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.vision_16x9 = CookingVision()
+        cls.tpl_dir = ROOT / "resource" / "image" / "exploration"
+        cls.esc_rgba = cv2.imdecode(
+            np.fromfile(str(cls.tpl_dir / "cook_skip_esc.png"), dtype=np.uint8),
+            cv2.IMREAD_UNCHANGED,
+        )
+        cls.ico_rgba = cv2.imdecode(
+            np.fromfile(str(cls.tpl_dir / "cook_skip_icon.png"), dtype=np.uint8),
+            cv2.IMREAD_UNCHANGED,
+        )
+        cls.title_bgr = cv2.imdecode(
+            np.fromfile(str(cls.tpl_dir / "cook_reward_title.png"), dtype=np.uint8),
+            cv2.IMREAD_COLOR,
+        )
+        cls.cont_bgr = cv2.imdecode(
+            np.fromfile(str(cls.tpl_dir / "cook_reward_continue.png"), dtype=np.uint8),
+            cv2.IMREAD_COLOR,
+        )
+        cls.start_btn_bgr = cv2.imdecode(
+            np.fromfile(str(cls.tpl_dir / "cook_start_btn.png"), dtype=np.uint8),
+            cv2.IMREAD_COLOR,
+        )
+        cls.hq_title_bgr = cv2.imdecode(
+            np.fromfile(str(cls.tpl_dir / "cook_hq_title.png"), dtype=np.uint8),
+            cv2.IMREAD_COLOR,
+        )
+        cls.hq_cancel_bgr = cv2.imdecode(
+            np.fromfile(str(cls.tpl_dir / "cook_hq_cancel.png"), dtype=np.uint8),
+            cv2.IMREAD_COLOR,
+        )
+
+    def _make_main_16x9(self) -> np.ndarray:
+        frame = np.full((720, 1280, 3), (210, 214, 218), dtype=np.uint8)
+        bh, bw = self.start_btn_bgr.shape[:2]
+        frame[658 : 658 + bh, 1058 : 1058 + bw] = self.start_btn_bgr
+        normal = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        _draw_slot(frame, 1206, 322, normal)
+        _draw_slot(frame, 1206, 415, normal)
+        return frame
+
+    def _make_reward_16x9(self, *, with_continue: bool = True) -> np.ndarray:
+        frame = np.full((720, 1280, 3), (42, 60, 68), dtype=np.uint8)
+        th, tw = self.title_bgr.shape[:2]
+        frame[158 : 158 + th, 615 : 615 + tw] = self.title_bgr
+        if with_continue:
+            ch, cw = self.cont_bgr.shape[:2]
+            frame[649 : 649 + ch, 590 : 590 + cw] = self.cont_bgr
+        return frame
+
+    def test_auto_cook_dismisses_reward_after_8s_when_stage1_skip_misses(self) -> None:
+        """AutoCook must still dismiss `获得物品` even if Stage 1 missed and >8s elapsed."""
+        f_menu = self._make_main_16x9()
+        f_cutscene_no_skip = np.full((720, 1280, 3), (85, 110, 130), dtype=np.uint8)
+        f_reward = self._make_reward_16x9(with_continue=True)
+
+        class _ClockedRuntime(_FakeAutoCookRuntime):
+            def __init__(self, frames: list[np.ndarray]):
+                super().__init__(frames)
+                self.clock = 100.0
+
+        # 3 initial menu frames (preflight + 2 settled slot frames), then 10 cutscene frames
+        # advancing clock by +1.0s each (10s > old 8s menu arm window), then reward, then menu.
+        frames = [f_menu, f_menu, f_menu] + [f_cutscene_no_skip] * 10 + [f_reward, f_menu]
+        rt = _ClockedRuntime(frames)
+
+        def _fake_monotonic() -> float:
+            rt.clock += 1.0
+            return rt.clock
+
+        with patch("maapetit.agent.action.cooking.task_time.monotonic", side_effect=_fake_monotonic):
+            res = run_auto_cook_loop(
+                rt,
+                self.vision_16x9,
+                max_rounds=1,
+                auto_max_batch=False,
+                settle_sec=0.0,
+                double_check_sec=0.0,
+                poll_sec=0.0,
+            )
+
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 1)
+        self.assertEqual(res.stop_reason, "max_rounds_reached")
+        self.assertEqual(rt.keys, [])
+        self.assertEqual(len(rt.clicks), 2)
+        self.assertGreater(rt.clicks[0][0], 1050)
+        self.assertEqual(rt.clicks[1], (590, 660))
+
+    def test_auto_cook_dismisses_title_only_reward_after_fade_hold_when_skip_misses(self) -> None:
+        """If `点击屏幕继续` stays faded after Stage 1 missed, golden `获得物品` still recovers after hold."""
+        f_menu = self._make_main_16x9()
+        f_cutscene = np.full((720, 1280, 3), (85, 110, 130), dtype=np.uint8)
+        f_reward_title_only = self._make_reward_16x9(with_continue=False)
+
+        # Resident assist (`allow_standalone_reward=False`) must continue ignoring title-only reward in idle.
+        resident_ctrl = CookingSkipController(self.vision_16x9, require_menu_gate=True)
+        resident_ctrl.arm_from_cook_menu(0.0)
+        self.assertEqual(resident_ctrl.step(f_reward_title_only, 1.0).action, "none")
+        self.assertEqual(resident_ctrl.step(f_reward_title_only, 2.5).action, "none")
+
+        class _ClockedRuntime(_FakeAutoCookRuntime):
+            def __init__(self, frames: list[np.ndarray]):
+                super().__init__(frames)
+                self.clock = 200.0
+
+        # Cutscene passes >8s, then golden title holds across >=0.7s before clicking continue.
+        frames = [f_menu, f_menu, f_menu] + [f_cutscene] * 10 + [f_reward_title_only, f_reward_title_only, f_reward_title_only, f_menu]
+        rt = _ClockedRuntime(frames)
+
+        def _fake_monotonic() -> float:
+            rt.clock += 1.0
+            return rt.clock
+
+        with patch("maapetit.agent.action.cooking.task_time.monotonic", side_effect=_fake_monotonic):
+            res = run_auto_cook_loop(
+                rt,
+                self.vision_16x9,
+                max_rounds=1,
+                auto_max_batch=False,
+                settle_sec=0.0,
+                double_check_sec=0.0,
+                poll_sec=0.0,
+            )
+
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 1)
+        self.assertEqual(res.stop_reason, "max_rounds_reached")
+        self.assertEqual(rt.clicks[-1], (590, 660))
+
+    def test_auto_cook_caps_deadline_on_unclosable_reward_screen(self) -> None:
+        """Repeated reward dismissals must still hit a hard timeout if the screen never closes."""
+        f_menu = self._make_main_16x9()
+        f_reward = self._make_reward_16x9(with_continue=True)
+
+        class _ClockedRuntime(_FakeAutoCookRuntime):
+            def __init__(self, frames: list[np.ndarray]):
+                super().__init__(frames)
+                self.clock = 300.0
+
+        rt = _ClockedRuntime([f_menu, f_menu, f_menu, f_reward])
+
+        def _fake_monotonic() -> float:
+            rt.clock += 1.0
+            return rt.clock
+
+        with patch("maapetit.agent.action.cooking.task_time.monotonic", side_effect=_fake_monotonic):
+            res = run_auto_cook_loop(
+                rt,
+                self.vision_16x9,
+                max_rounds=1,
+                auto_max_batch=False,
+                settle_sec=0.0,
+                double_check_sec=0.0,
+                poll_sec=0.0,
+                round_clear_timeout_sec=10.0,
+            )
+
+        self.assertTrue(res.succeeded)
+        self.assertEqual(res.rounds, 0)
+        self.assertEqual(res.stop_reason, "round_timeout")
+
+    def test_auto_cook_caps_deadline_on_unclosable_skip_screen(self) -> None:
+        """Continuous `[Esc] 跳过` hits must still hit hard deadlines in both preflight and round loops."""
+        f_menu = self._make_main_16x9()
+        f_skip = np.full((720, 1280, 3), (60, 70, 80), dtype=np.uint8)
+        _paste_rgba(f_skip, self.esc_rgba, 1127, 31)
+        _paste_rgba(f_skip, self.ico_rgba, 1229, 30)
+
+        class _ClockedRuntime(_FakeAutoCookRuntime):
+            def __init__(self, frames: list[np.ndarray]):
+                super().__init__(frames)
+                self.clock = 400.0
+
+        # Case 1: stuck skip screen during round loop hits hard `round_timeout`.
+        rt_round = _ClockedRuntime([f_menu, f_menu, f_menu, f_skip])
+
+        def _tick_round() -> float:
+            rt_round.clock += 1.0
+            return rt_round.clock
+
+        with patch("maapetit.agent.action.cooking.task_time.monotonic", side_effect=_tick_round):
+            res_round = run_auto_cook_loop(
+                rt_round,
+                self.vision_16x9,
+                max_rounds=1,
+                auto_max_batch=False,
+                settle_sec=0.0,
+                double_check_sec=0.0,
+                poll_sec=0.0,
+                round_clear_timeout_sec=10.0,
+            )
+
+        self.assertTrue(res_round.succeeded)
+        self.assertEqual(res_round.rounds, 0)
+        self.assertEqual(res_round.stop_reason, "round_timeout")
+        self.assertGreater(res_round.esc_presses, 0)
+
+        # Case 2: stuck skip screen during preflight hits hard `cooking_ui_not_found`.
+        rt_preflight = _ClockedRuntime([f_skip])
+
+        def _tick_preflight() -> float:
+            rt_preflight.clock += 1.0
+            return rt_preflight.clock
+
+        with patch("maapetit.agent.action.cooking.task_time.monotonic", side_effect=_tick_preflight):
+            res_preflight = run_auto_cook_loop(
+                rt_preflight,
+                self.vision_16x9,
+                max_rounds=1,
+                auto_max_batch=False,
+                settle_sec=0.0,
+                double_check_sec=0.0,
+                poll_sec=0.0,
+                start_wait_sec=3.0,
+            )
+
+        self.assertFalse(res_preflight.succeeded)
+        self.assertEqual(res_preflight.stop_reason, "cooking_ui_not_found")
+        self.assertGreater(res_preflight.esc_presses, 0)
+
+    def test_skip_detected_over_bright_snow_on_16x10(self) -> None:
+        """16:10 vertical squeeze (0.9y) must scale `[Esc]` & `⏭` templates/masks so bright sky/snow still matches."""
+        from maapetit.agent.vision import anisotropic_scale
+
+        vision_16x10 = CookingVision(vertical_scale_fn=lambda: self.SCALE_Y)
+        skip = vision_16x10._scaled_skip()
+        assert skip is not None
+        self.assertEqual(skip.esc_bgr.shape[:2], skip.esc_mask3.shape[:2])
+        self.assertEqual(skip.icon_gray.shape[:2], skip.icon_alpha.shape[:2])
+        if skip.icon_fill_mask is not None and skip.icon_outline_mask is not None:
+            self.assertEqual(skip.icon_fill_mask.shape, skip.icon_gray.shape[:2])
+            self.assertEqual(skip.icon_outline_mask.shape, skip.icon_gray.shape[:2])
+
+        for bg_bgr in ((235, 235, 230), (255, 255, 255), (110, 120, 130), (35, 45, 60)):
+            frame = np.full((720, 1280, 3), bg_bgr, dtype=np.uint8)
+            _paste_rgba(frame, anisotropic_scale(self.esc_rgba, scale_y=self.SCALE_Y), 1127, round(31 * self.SCALE_Y))
+            _paste_rgba(frame, anisotropic_scale(self.ico_rgba, scale_y=self.SCALE_Y), 1229, round(30 * self.SCALE_Y))
+            hit = vision_16x10.detect_skip(frame)
+            self.assertIsNotNone(hit, f"expected 16:10 skip hit over bg={bg_bgr}")
+            assert hit is not None
+            self.assertEqual(hit.kind, "skip")
+            if bg_bgr == (235, 235, 230):
+                # Without vertical scaling, the taller 16:9 template spills onto bright snow and misses.
+                self.assertIsNone(self.vision_16x9.detect_skip(frame))
+
+    def test_reward_and_start_button_detected_on_16x10(self) -> None:
+        from maapetit.agent.vision import anisotropic_scale
+
+        vision_16x10 = CookingVision(vertical_scale_fn=lambda: self.SCALE_Y)
+        t9 = anisotropic_scale(self.title_bgr, scale_y=self.SCALE_Y)
+        c9 = anisotropic_scale(self.cont_bgr, scale_y=self.SCALE_Y)
+        # Test both center-anchored and bottom-anchored `点击屏幕继续` positions on 16:10.
+        for cont_y in (round(360 + (649 - 360) * self.SCALE_Y), round(720 - (720 - 649) * self.SCALE_Y)):
+            frame = np.full((720, 1280, 3), (45, 60, 68), dtype=np.uint8)
+            title_y = round(360 + (158 - 360) * self.SCALE_Y)
+            frame[title_y : title_y + t9.shape[0], 615 : 615 + t9.shape[1]] = t9
+            frame[cont_y : cont_y + c9.shape[0], 590 : 590 + c9.shape[1]] = c9
+            hit = vision_16x10.detect_reward(frame)
+            self.assertIsNotNone(hit, f"expected 16:10 reward hit at cont_y={cont_y}")
+
+        # `开始烹饪` vertically squashed over a high-contrast dark background.
+        b9 = anisotropic_scale(self.start_btn_bgr, scale_y=self.SCALE_Y)
+        btn_frame = np.full((720, 1280, 3), (40, 45, 50), dtype=np.uint8)
+        btn_y = round(720 - (720 - 658) * self.SCALE_Y)
+        btn_frame[btn_y : btn_y + b9.shape[0], 1058 : 1058 + b9.shape[1]] = b9
+        btn = vision_16x10.detect_cook_button(btn_frame)
+        self.assertIsNotNone(btn)
+        assert btn is not None
+        self.assertTrue(btn.enabled)
+
+    def test_squeezed_vertical_slots_and_hq_modal_on_16x10(self) -> None:
+        from maapetit.agent.vision import anisotropic_scale
+
+        vision_16x10 = CookingVision(vertical_scale_fn=lambda: self.SCALE_Y)
+        normal = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        blue = tuple(int(c) for c in SLOT_SWATCH_BLUE_BGR)
+        purple = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+
+        def _make_16x10_slots(colors: list[tuple[int, int, int]]) -> np.ndarray:
+            frame = np.full((720, 1280, 3), (120, 130, 140), dtype=np.uint8)
+            for idx, color in enumerate(colors):
+                cy = 322 + round(93 * self.SCALE_Y) * idx
+                cv2.ellipse(frame, (1206, cy), (36, round(36 * self.SCALE_Y)), 0, 0, 360, (230, 244, 246), -1)
+                cv2.ellipse(frame, (1206, cy), (31, round(31 * self.SCALE_Y)), 0, 0, 360, color, -1)
+                cv2.ellipse(frame, (1206, cy), (17, round(17 * self.SCALE_Y)), 0, 0, 360, (190, 110, 40), -1)
+            return frame
+
+        rep_ok = vision_16x10.inspect_slots(_make_16x10_slots([normal, blue]), max_quality="blue")
+        self.assertTrue(rep_ok.allowed, rep_ok.blocked_reason)
+        self.assertEqual([s.rarity for s in rep_ok.slots], ["normal", "blue"])
+
+        rep_block = vision_16x10.inspect_slots(_make_16x10_slots([normal, purple]), max_quality="blue")
+        self.assertFalse(rep_block.allowed)
+        self.assertEqual(rep_block.blocked_reason, "purple_slot")
+
+        # Centered 16:10 HQ confirmation modal.
+        modal_16x9 = np.zeros((720, 1280, 3), dtype=np.uint8)
+        _draw_hq_modal(modal_16x9, self.hq_title_bgr, self.hq_cancel_bgr)
+        squashed_modal = anisotropic_scale(modal_16x9, scale_y=self.SCALE_Y)
+        modal_16x10 = np.full((720, 1280, 3), (40, 42, 44), dtype=np.uint8)
+        y_off = (720 - squashed_modal.shape[0]) // 2
+        modal_16x10[y_off : y_off + squashed_modal.shape[0], :] = squashed_modal
+        hq_hit = vision_16x10.detect_high_quality_warning(modal_16x10, allow_structural_fallback=True)
+        self.assertIsNotNone(hq_hit)
+        assert hq_hit is not None
+        self.assertTrue(hq_hit.structural_match)
+
+    def test_auto_cook_action_wires_vertical_and_horizontal_scales(self) -> None:
+        from maapetit.agent.action.cooking import AutoCookAction, AutoCookResult
+
+        fake_rt = SimpleNamespace(capture_horizontal_scale=1.0, capture_vertical_scale=0.9)
+        seen_kwargs: dict[str, object] = {}
+
+        def _capture_vision(**kwargs):
+            seen_kwargs.update(kwargs)
+            return self.vision_16x9
+
+        argv = SimpleNamespace(custom_action_param='{"max_rounds": 1}', node_name="MaaPetit_AutoCook")
+        action = AutoCookAction()
+        with (
+            patch("maapetit.agent.action.cooking.Runtime", return_value=fake_rt),
+            patch("maapetit.agent.action.cooking.CookingVision", side_effect=_capture_vision),
+            patch(
+                "maapetit.agent.action.cooking.run_auto_cook_loop",
+                return_value=AutoCookResult(True, 1, "max_rounds_reached", 0, 0),
+            ),
+            patch("maapetit.agent.telemetry.record_task_metrics"),
+        ):
+            self.assertTrue(AutoCookAction.run.__wrapped__(action, SimpleNamespace(), argv))
+
+        self.assertIn("horizontal_scale_fn", seen_kwargs)
+        self.assertIn("vertical_scale_fn", seen_kwargs)
+        self.assertAlmostEqual(seen_kwargs["horizontal_scale_fn"](), 1.0)
+        self.assertAlmostEqual(seen_kwargs["vertical_scale_fn"](), 0.9)
 
 
 if __name__ == "__main__":
