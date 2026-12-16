@@ -275,6 +275,8 @@ def run_input_mapping_diagnostic(
             nonlocal cancelled, reason
             current = start
             no_motion = 0
+            edge_boundary = False
+            frame_width = int(content_size[0]) if content_size is not None else 1280
             for _ in range(12):
                 if runtime.stopped:
                     cancelled, reason = True, "stopped"
@@ -289,8 +291,26 @@ def run_input_mapping_diagnostic(
                 current = detect(frame)
                 evidence.last_frame, evidence.last_ret = frame, current
                 if current is None:
-                    cancelled, reason = True, "reticle_lost"
-                    return None, False
+                    # The far edge can sit behind/at the top HUD (the legacy
+                    # reticle detector masks y < 90).  The last visible reticle
+                    # is then the usable visible boundary, not a lost target.
+                    near_visible_edge = (
+                        (uy < 0 and before.cy <= 190.0)
+                        or (ux < 0 and before.cx <= 70.0)
+                        or (ux > 0 and before.cx >= frame_width - 70.0)
+                    )
+                    if not near_visible_edge:
+                        cancelled, reason = True, "reticle_lost"
+                        return None, False
+                    runtime.log(
+                        f"可达边界探测到达可见/HUD 边缘：最后一帧准星 "
+                        f"({before.cx:.0f},{before.cy:.0f})，按可见边界处理。",
+                        detail=True,
+                    )
+                    current = before
+                    evidence.last_ret = current
+                    edge_boundary = True
+                    break
                 moved = math.hypot(current.cx - before.cx, current.cy - before.cy)
                 if moved < 3.0:
                     no_motion += 1
@@ -302,7 +322,7 @@ def run_input_mapping_diagnostic(
             # reticle may still be moving inside the fan (higher real gain
             # means each 180-count input moves less).  Do not publish such an
             # interior point as a range endpoint.
-            if no_motion < 2:
+            if no_motion < 2 and not edge_boundary:
                 cancelled, reason = True, "range_boundary_not_found"
                 return None, False
             return current, True
@@ -321,6 +341,10 @@ def run_input_mapping_diagnostic(
                 ("up_left", -1.0, -1.0),
             )
             endpoints: list[tuple[str, float, float]] = []
+            runtime.log(
+                f"可达范围测量开始：准星锚点 ({anchor.cx:.0f},{anchor.cy:.0f})。",
+                detail=True,
+            )
             for name, ux, uy in direction_specs:
                 if cancelled:
                     break

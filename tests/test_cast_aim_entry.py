@@ -284,6 +284,55 @@ class MappingDiagnosticTests(TestCase):
         self.assertIsNone(result.range_anchor)
         self.assertEqual(result.samples, ())
 
+    def test_auto_range_accepts_visible_boundary_when_top_hud_hides_reticle(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x, y = 640.0, 300.0
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x, y
+            x = max(400.0, min(880.0, x + dx / 3.2))
+            y = max(60.0, min(380.0, y + dy / 3.2))
+            return True
+
+        def detect(*_args, **_kwargs):
+            if y < 130.0:
+                return None
+            return cv_mod.CastReticle("miss", x, y, 0.9, 0.4, 8, 50)
+
+        class FakeObserverTracker:
+            def __init__(self, detector, **kwargs) -> None:
+                self.samples = ()
+
+            def observe(self, frame, *, hint_xy=None):
+                return None
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "BobberReticleMotionTracker", FakeObserverTracker),
+            patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+            patch.object(diagnostic_mod, "detect_runtime_reticle", side_effect=detect),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: None),
+                auto_range=True,
+                step_px=80,
+            )
+        self.assertFalse(result.cancelled)
+        self.assertTrue(result.samples)
+        up = next(point for point in result.range_endpoints if point[0] == "up")
+        self.assertLessEqual(up[2], 190.0)
+
     def test_auto_range_iteration_exhaustion_is_not_a_boundary(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         x, y = 640.0, 300.0
