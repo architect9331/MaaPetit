@@ -126,7 +126,7 @@ export default {
     channelsTitle: "通知チャンネル（{{count}}）",
     addChannel: "{{name}}を追加",
     addWarning: "QQ Bot または Webhook を追加すると自動通知がオンになり、既存の通知先への送信も再開する場合があります。",
-    compatibility: "WeChat は実行報告、釣りの進捗、特別な釣果に対応します。買い物と野菜価格の通知は現在 QQ Bot と Webhook のみです。",
+    compatibility: "WeChat は実行報告、釣りの進捗、特別な釣果、買い物と野菜価格の通知に対応します。",
     noTargets: "自動受信先がありません。下で通知先を追加・設定し、自動送信をオンにしてください。",
     paused: "自動通知はオフです。利用可能な通知先は個別にテストできます。",
     receivers: "自動受信先：{{names}}",

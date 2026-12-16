@@ -10,7 +10,7 @@ import {
   removeAggregatorItemSubscription,
   toDateTimeLocalValue,
   type AggregatorItemSubscription,
-} from './aggregatorItemSubscriptions';
+} from '@/aggregator/aggregatorItemSubscriptions';
 import { buttonClass, Field, inputClass, primaryClass } from './AggregatorDialog';
 import { CatalogItemNameInput } from './CatalogItemNameInput';
 

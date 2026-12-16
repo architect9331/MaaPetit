@@ -26,6 +26,7 @@ const hookHarness = vi.hoisted(() => {
 const notifier = vi.hoisted(() => ({
   fetch: vi.fn(),
   dispatch: vi.fn(),
+  begin: vi.fn(),
   settings: {
     delivery: { enable: true },
     configs: [{ id: 'hook', type: 'customWebhook', url: 'https://example.com', headers: '', body: '' }],
@@ -35,13 +36,7 @@ const notifier = vi.hoisted(() => ({
 }));
 
 vi.mock('react', () => ({ useRef: hookHarness.useRef, useEffect: hookHarness.useEffect }));
-vi.mock('@/stores/appStore', () => ({ useAppStore: { getState: () => ({ externalNotification: notifier.settings }) } }));
 vi.mock('@/utils/paths', () => ({ isTauri: () => true }));
-vi.mock('@/utils/sendExternalNotification', () => ({ dispatchExternalNotification: notifier.dispatch }));
-vi.mock('@/utils/notificationConfig', () => ({
-  getConfiguredExternalNotificationConfigs: (settings: typeof notifier.settings) =>
-    settings.delivery.enable ? settings.configs.filter((config) => config.url.trim()) : [],
-}));
 vi.mock('@/services/aggregatorService', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/aggregatorService')>();
   return {
@@ -52,7 +47,11 @@ vi.mock('@/services/aggregatorService', async (importOriginal) => {
 });
 vi.mock('@/utils/logger', () => ({ loggers: { app: { warn: vi.fn() } } }));
 
-import { useAggregatorItemSubscriptionNotifier } from '@/utils/useAggregatorItemSubscriptionNotifier';
+vi.mock('@/components/app/subscriptionNotifications/subscriptionNotification', () => ({
+  beginSubscriptionNotification: notifier.begin,
+}));
+
+import { useAggregatorItemSubscriptionNotifier } from '@/components/app/subscriptionNotifications/useAggregatorItemSubscriptionNotifier';
 
 const storageKey = 'maapetit.aggregator.itemSubscriptions';
 
@@ -91,6 +90,7 @@ describe('aggregator item subscription notifier', () => {
       windowKey: 'shop_items',
       data: { items: [{ id: 1, item_name: '小麦', star_code: 'AA11BB22' }] },
     });
+    notifier.begin.mockResolvedValue({ submit: notifier.dispatch, cancel: vi.fn() });
     notifier.dispatch.mockResolvedValue(true);
 
     hookHarness.begin();
@@ -110,7 +110,7 @@ describe('aggregator item subscription notifier', () => {
     expect(notifier.dispatch).toHaveBeenCalledTimes(1);
   });
 
-  it('rechecks notification settings after completing the shop lookup', async () => {
+  it('keeps the subscription pending when the host invalidates its plan', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     vi.setSystemTime(Date.parse('2026-12-14T09:00:00+08:00'));
     const subscription = { id: 'due', itemName: '小麦', remindAt: Date.now() - 1 };
@@ -134,19 +134,16 @@ describe('aggregator item subscription notifier', () => {
       notifier.settings.delivery.enable = false;
       return { stale: false, windowKey: 'shop_items', data: { items: [] } };
     });
-    notifier.dispatch.mockImplementation(async (configs: unknown[]) => configs.length > 0);
+    notifier.begin.mockResolvedValue({ submit: notifier.dispatch, cancel: vi.fn() });
+    notifier.dispatch.mockImplementation(async () => notifier.settings.delivery.enable);
 
     hookHarness.begin();
     useAggregatorItemSubscriptionNotifier();
     hookHarness.flush();
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(notifier.dispatch).toHaveBeenCalledWith(
-      [],
-      expect.any(String),
-      expect.any(String),
-      'run',
-      { multilineContent: true },
-    );
+    expect(notifier.begin).toHaveBeenCalledWith('shopping');
+    expect(notifier.dispatch).toHaveBeenCalledWith(expect.any(String), expect.any(String));
+    expect(localStorage.setItem).not.toHaveBeenCalled();
   });
 });

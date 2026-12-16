@@ -1,6 +1,6 @@
-import type { AggregatorItem } from '@/types/aggregator';
-import { isValidStarCode, normalizeStarCode } from '@/services/aggregatorService';
-import { loadAggregatorFavorites } from './aggregatorFavorites';
+import type { AggregatorItem } from '@/market/contract';
+import { isValidStarCode, normalizeStarCode } from '@/market/listingRules';
+import { loadAggregatorFavorites } from '@/aggregator/aggregatorFavorites';
 
 export interface AggregatorItemSubscription {
   id: string;

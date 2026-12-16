@@ -1333,3 +1333,31 @@ pub fn reset_locked_config_secrets(
     maapetit_maa::emit_config_changed(&events, next, Some(change));
     Ok(next)
 }
+
+#[tauri::command]
+pub fn subscription_notification_available(state: State<'_, Arc<AppConfigState>>) -> bool {
+    maapetit_app::subscription_notification_available(&state)
+}
+
+#[tauri::command]
+pub fn begin_subscription_notification(
+    state: State<'_, Arc<AppConfigState>>,
+    kind: maapetit_app::SubscriptionKind,
+) -> Option<maapetit_app::SubscriptionNotification> {
+    maapetit_app::begin_subscription_notification(&state, kind)
+}
+
+#[tauri::command]
+pub async fn submit_subscription_notification(
+    state: State<'_, Arc<AppConfigState>>,
+    token: String,
+    title: String,
+    body: String,
+) -> Result<Vec<maapetit_notification::ChannelDeliveryResult>, String> {
+    Ok(maapetit_app::submit_subscription_notification(&state, &token, title, body).await)
+}
+
+#[tauri::command]
+pub fn cancel_subscription_notification(token: String) {
+    maapetit_app::cancel_subscription_notification(&token);
+}

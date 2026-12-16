@@ -12,7 +12,7 @@ import {
   sanitizeAggregatorVegetablePriceSubscriptions,
   selectAggregatorVegetablePriceAlertBatch,
   saveAggregatorVegetablePriceSubscriptions,
-} from '../src/components/aggregator/aggregatorVegetablePriceSubscriptions';
+} from '@/aggregator/aggregatorVegetablePriceSubscriptions';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -206,6 +206,26 @@ describe('aggregator vegetable price subscriptions', () => {
     expect(failed.delivered).toEqual([]);
     expect(failed.sendFailed).toBe(true);
     expect(failed.hasMore).toBe(true);
+  });
+
+  it('returns an accepted price for persistence when the view unmounts during delivery', async () => {
+    const checkedAt = Date.parse('2026-12-14T12:01:00+08:00');
+    const subscription = { id: 'wheat', crop: '小麦' };
+    let active = true;
+    const result = await dispatchAggregatorVegetablePriceSubscriptions(
+      [subscription],
+      checkedAt,
+      async () => ({
+        items: [{ id: 1, crops_data: '小麦:24' }] as never,
+        stale: false,
+        windowKey: aggregatorWindowKey('vegetable_prices', checkedAt),
+      }),
+      async () => { active = false; return true; },
+      () => 'notice',
+      () => [subscription],
+      { isActive: () => active },
+    );
+    expect(result.delivered).toMatchObject([{ subscription, price: 24 }]);
   });
 
   it('blocks duplicate or lower-price re-alerts in the same window via session highs while allowing new highs', async () => {

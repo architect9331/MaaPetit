@@ -126,7 +126,7 @@ export default {
     channelsTitle: "推送渠道（{{count}}）",
     addChannel: "添加{{name}}",
     addWarning: "添加 QQ 机器人或 Webhook 会开启自动通知，已有自动渠道也可能恢复发送。",
-    compatibility: "微信支持运行报告、钓鱼进度和渔获特殊通知。购物和菜价提醒目前仅支持 QQ 机器人和 Webhook。",
+    compatibility: "微信支持运行报告、钓鱼进度、渔获特殊通知、购物和菜价提醒。",
     noTargets: "暂无自动接收渠道。请在下方添加渠道、完成配置或打开自动发送。",
     paused: "自动通知已关闭，仍可单独测试可用渠道。",
     receivers: "当前自动接收渠道：{{names}}",

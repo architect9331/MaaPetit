@@ -68,6 +68,17 @@ pub struct Snapshot {
     pub revision: u64,
     /// Immutable contents shared with readers.
     pub value: Arc<Value>,
+    notification: crate::notification_revisions::NotificationRevisions,
+}
+
+impl Snapshot {
+    pub fn notification_channel_revision(&self, key: &str) -> u64 {
+        self.notification.channel(key)
+    }
+
+    pub fn notification_switch_revision(&self, key: &str) -> u64 {
+        self.notification.switch(key)
+    }
 }
 
 /// 备份目录（位于 `{data_path}/cache/` 下）
@@ -285,6 +296,10 @@ impl AppConfigState {
         &self.base
     }
     /// Persistent data directory.
+    pub fn translation_for(&self, locale: &str) -> &Value {
+        self.translations.get(locale).unwrap_or(&Value::Null)
+    }
+
     pub fn data(&self) -> &Path {
         &self.data
     }
@@ -641,6 +656,9 @@ impl AppConfigState {
 
         *current = Snapshot {
             revision: next,
+            notification: current
+                .notification
+                .advance(&current.value, &config, project, next),
             value: Arc::new(config),
         };
         Ok(CommitReceipt {
