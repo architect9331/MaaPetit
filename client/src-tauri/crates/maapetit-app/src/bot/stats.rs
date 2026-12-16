@@ -8,6 +8,7 @@ use maapetit_config::AppConfigState;
 use uuid::Uuid;
 
 use super::channel::{send_target_message, ReplyTarget};
+use super::i18n::Lang;
 use super::{note, StatNotifier};
 
 const STATS_PENDING_TTL: Duration = Duration::from_secs(60);
@@ -56,6 +57,7 @@ pub async fn request_stats(
     target: ReplyTarget,
     on_stats: &StatNotifier,
 ) {
+    let lang = Lang::from_config(&config);
     let id = Uuid::new_v4().simple().to_string();
     let inserted = PENDING_STATS.lock().ok().is_some_and(|mut map| {
         insert_pending(
@@ -70,7 +72,7 @@ pub async fn request_stats(
     });
     if !inserted {
         note("stats request rejected: pending queue is full");
-        send_error(&config, target, "⚠️ 统计请求过多，请稍后重试。").await;
+        send_error(&config, target, lang.stats_queue_full()).await;
         return;
     }
     if !(on_stats)(kind, id.clone()) {
@@ -78,8 +80,7 @@ pub async fn request_stats(
             map.remove(&id);
         }
         note("stats request failed to reach the desktop frontend");
-        send_error(&config, target, "❌ 统计请求发送失败：桌面端可能尚未就绪，请稍后重试。")
-            .await;
+        send_error(&config, target, lang.stats_emit_failed()).await;
         return;
     }
     tokio::spawn(async move {
@@ -96,10 +97,11 @@ pub async fn request_stats(
         });
         if let Some(pending) = expired {
             note(&format!("stats timeout kind={}", pending.kind));
+            let lang = Lang::from_config(&config);
             if let Err(error) = send_target_message(
                 &config,
                 &pending.target,
-                "⏱️ 统计查询超时，请稍后重试。",
+                lang.stats_timeout(),
                 None,
             )
             .await

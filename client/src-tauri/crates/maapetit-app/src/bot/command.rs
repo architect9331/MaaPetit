@@ -9,6 +9,9 @@ use maapetit_config::AppConfigState;
 use maapetit_maa::{self as maa, MaaState};
 use serde_json::{json, Value};
 
+use super::i18n::Lang;
+use super::note;
+
 #[derive(Clone, Copy)]
 pub enum StatsKind {
     Progress,
@@ -73,9 +76,8 @@ fn parse_name(name: &str) -> Command {
         }
         "停止" | "停止自动流" | "结束" | "stop" | "終了" | "停止自動流" | "중지" => Command::Stop,
         "状态" | "status" | "狀態" | "ステータス" | "상태" => Command::Status,
-        "钓鱼进度" | "进度" | "钓鱼" | "fish" | "fishing" | "釣魚進度" | "釣り進捗" => {
-            Command::StatsProgress
-        }
+        "钓鱼进度" | "进度" | "钓鱼" | "fish" | "fishing" | "釣魚進度" | "釣り進捗" | "낚시"
+        | "진행" => Command::StatsProgress,
         "钓鱼小结" | "小结" | "今日小结" | "当天小结" | "钓鱼统计" | "summary" | "釣魚小結"
         | "釣り小結" | "요약" => Command::StatsSummary,
         _ => Command::Unknown,
@@ -115,39 +117,39 @@ fn is_running(maa_state: &MaaState, id: &str) -> bool {
     maa::get_instance_state(maa_state, id).is_ok_and(|state| state.is_running)
 }
 
-fn running_label(maa_state: &MaaState, id: &str) -> &'static str {
+fn running_label(maa_state: &MaaState, id: &str, lang: Lang) -> &'static str {
     if is_running(maa_state, id) {
-        "运行中"
+        lang.running()
     } else {
-        "空闲"
+        lang.idle()
     }
 }
 
 /// Parse a 1-based instance index; non-numeric values return None.
-fn resolve_instance_index(arg: &str, len: usize) -> Option<Result<usize, String>> {
+fn resolve_instance_index(arg: &str, len: usize, lang: Lang) -> Option<Result<usize, String>> {
     let index = arg.parse::<usize>().ok()?;
     if index == 0 {
-        return Some(Err(format!("编号必须从 1 开始（共 {len} 个）")));
+        return Some(Err(lang.index_from_one(len)));
     }
     if index > len {
-        return Some(Err(format!("没有编号 {arg} 的实例（共 {len} 个）")));
+        return Some(Err(lang.index_out_of_range(arg, len)));
     }
     Some(Ok(index - 1))
 }
 
-fn pick_instance(config: &AppConfigState, arg: &str) -> Result<(String, String), String> {
+fn pick_instance(config: &AppConfigState, arg: &str, lang: Lang) -> Result<(String, String), String> {
     let list = instances(config);
     if list.is_empty() {
-        return Err("MaaPetit 配置里没有实例".into());
+        return Err(lang.no_instances().to_string());
     }
     if !arg.is_empty() {
-        if let Some(result) = resolve_instance_index(arg, list.len()) {
+        if let Some(result) = resolve_instance_index(arg, list.len(), lang) {
             return result.map(|index| list[index].clone());
         }
         if let Some(found) = list.iter().find(|(id, name)| id == arg || name == arg) {
             return Ok(found.clone());
         }
-        return Err(format!("找不到实例：{arg}"));
+        return Err(lang.instance_not_found(arg));
     }
     let snapshot = config.snapshot();
     if let Some(active) = snapshot.value["lastActiveInstanceId"].as_str() {
@@ -158,7 +160,7 @@ fn pick_instance(config: &AppConfigState, arg: &str) -> Result<(String, String),
     Ok(list[0].clone())
 }
 
-fn button(label: &str, data: &str) -> Value {
+fn button(lang: Lang, label: &str, data: &str) -> Value {
     json!({
         "id": format!("{}-{}", label.chars().map(|c| c as u32).sum::<u32>(), data.len()),
         "render_data": {"label": label, "visited_label": label, "style": 1},
@@ -168,18 +170,20 @@ fn button(label: &str, data: &str) -> Value {
             "data": data,
             "enter": true,
             "reply": false,
-            "unsupport_tips": "请升级 QQ 客户端",
+            "unsupport_tips": lang.upgrade_qq_tips(),
         }
     })
 }
 
 pub fn keyboard(config: &AppConfigState) -> Value {
+    let lang = Lang::from_config(config);
     let list = instances(config);
     let mut rows = Vec::new();
     let mut row_buttons = Vec::new();
     for index in 0..list.len().min(6) {
         row_buttons.push(button(
-            &format!("开始 {}", index + 1),
+            lang,
+            &lang.button_start(index + 1),
             &format!("/开始自动流 {}", index + 1),
         ));
     }
@@ -188,40 +192,50 @@ pub fn keyboard(config: &AppConfigState) -> Value {
     }
     if !rows.is_empty() {
         rows.push(json!({"buttons": [
-            button("■ 停止当前", "/停止自动流"),
-            button("状态", "/状态"),
-            button("菜单", "/菜单"),
+            button(lang, lang.button_stop(), "/停止自动流"),
+            button(lang, lang.button_status(), "/状态"),
+            button(lang, lang.button_menu(), "/菜单"),
         ]}));
         rows.push(json!({"buttons": [
-            button("钓鱼进度", "/钓鱼进度"),
-            button("钓鱼小结", "/钓鱼小结"),
+            button(lang, lang.button_progress(), "/钓鱼进度"),
+            button(lang, lang.button_summary(), "/钓鱼小结"),
         ]}));
     }
     Value::Array(rows)
 }
 
-fn menu_text(config: &AppConfigState, maa_state: &MaaState) -> String {
+fn menu_text(config: &AppConfigState, maa_state: &MaaState, lang: Lang) -> String {
     let mut lines = vec![
-        "MaaPetit 指令：".to_string(),
-        "/菜单              显示本菜单".into(),
-        "/状态              自动流运行状态".into(),
-        "/开始自动流 [编号]  启动（默认当前自动流）".into(),
-        "/停止自动流        停止".into(),
-        "/钓鱼进度          本轮钓鱼进度小结".into(),
-        "/钓鱼小结          今日钓鱼小结".into(),
+        lang.menu_header().to_string(),
+        format!("{} — {}", lang.cmd_menu(), lang.desc_menu()),
+        format!("{} — {}", lang.cmd_status(), lang.desc_status()),
+        format!("{} — {}", lang.cmd_start_example(), lang.desc_start()),
+        format!("{} — {}", lang.cmd_stop(), lang.desc_stop()),
+        format!("{} — {}", lang.cmd_progress(), lang.desc_progress()),
+        format!("{} — {}", lang.cmd_summary(), lang.desc_summary()),
         "".into(),
-        "自动流：".into(),
+        lang.flows_header().to_string(),
     ];
     for (index, (id, name)) in instances(config).iter().enumerate() {
-        lines.push(format!("{}. {}  [{}]", index + 1, name, running_label(maa_state, id)));
+        lines.push(format!(
+            "{}. {} — {}",
+            index + 1,
+            name,
+            running_label(maa_state, id, lang)
+        ));
     }
     lines.join("\n")
 }
 
-fn status_text(config: &AppConfigState, maa_state: &MaaState) -> String {
-    let mut lines = vec!["MaaPetit 状态：".to_string()];
+fn status_text(config: &AppConfigState, maa_state: &MaaState, lang: Lang) -> String {
+    let mut lines = vec![lang.status_header().to_string()];
     for (index, (id, name)) in instances(config).iter().enumerate() {
-        lines.push(format!("{}. {}  [{}]", index + 1, name, running_label(maa_state, id)));
+        lines.push(format!(
+            "{}. {} — {}",
+            index + 1,
+            name,
+            running_label(maa_state, id, lang)
+        ));
     }
     lines.join("\n")
 }
@@ -252,40 +266,44 @@ fn needs_admin(config: &AppConfigState, instance_id: &str) -> bool {
     controller["permission_required"] == true
 }
 
-fn stop_instance(arg: &str, config: &AppConfigState, maa_state: &MaaState) -> String {
-    let (id, name) = match pick_instance(config, arg) {
+fn stop_instance(arg: &str, config: &AppConfigState, maa_state: &MaaState, lang: Lang) -> String {
+    let (id, name) = match pick_instance(config, arg, lang) {
         Ok(found) => found,
         Err(error) => return format!("❌ {error}"),
     };
     let Ok(states) = maa::get_all_states(maa_state) else {
-        return "❌ 读取运行状态失败".into();
+        return lang.read_state_failed().to_string();
     };
     let Some(state) = states.instances.get(&id) else {
-        return format!("❌ 实例未初始化：{name}");
+        return lang.instance_not_initialized(&name);
     };
     let Some(active) = &state.active_run else {
-        return format!("当前没有在运行：{name}");
+        return lang.not_running(&name);
     };
     match maa::stop_task(maa_state, &id, &active.id) {
-        Ok(_) => format!("✅ 已发送停止：{name}"),
-        Err(error) => format!("❌ 停止失败：{error}"),
+        Ok(_) => lang.stop_sent(&name),
+        Err(error) => {
+            note(&format!("stop command failed: {error}"));
+            lang.stop_failed(&name)
+        }
     }
 }
 
 /// Parse and plan a command. Start commands return a `Start` action only after
 /// the host-side checks pass; the channel layer then queues the actual request.
 pub fn plan(content: &str, config: &Arc<AppConfigState>, maa_state: &Arc<MaaState>) -> CommandAction {
+    let lang = Lang::from_config(config);
     let (name, arg) = split_command(content);
     match parse_name(&name) {
         Command::Menu => CommandAction::Reply {
-            text: menu_text(config, maa_state),
+            text: menu_text(config, maa_state, lang),
             keyboard: true,
         },
         Command::Status => CommandAction::Reply {
-            text: status_text(config, maa_state),
+            text: status_text(config, maa_state, lang),
             keyboard: true,
         },
-        Command::Start => match pick_instance(config, &arg) {
+        Command::Start => match pick_instance(config, &arg, lang) {
             Err(error) => CommandAction::Reply {
                 text: format!("❌ {error}"),
                 keyboard: false,
@@ -293,14 +311,12 @@ pub fn plan(content: &str, config: &Arc<AppConfigState>, maa_state: &Arc<MaaStat
             Ok((id, name)) => {
                 if is_running(maa_state, &id) {
                     CommandAction::Reply {
-                        text: format!("⚠️ {name} 已经在运行了"),
+                        text: lang.already_running(&name),
                         keyboard: false,
                     }
                 } else if needs_admin(config, &id) && !maapetit_core::is_elevated() {
                     CommandAction::Reply {
-                        text: format!(
-                            "⚠️ 启动失败：{name} 需要管理员权限，请以管理员身份运行 MaaPetit 后再试。"
-                        ),
+                        text: lang.start_permission(&name),
                         keyboard: false,
                     }
                 } else {
@@ -309,13 +325,13 @@ pub fn plan(content: &str, config: &Arc<AppConfigState>, maa_state: &Arc<MaaStat
             }
         },
         Command::Stop => CommandAction::Reply {
-            text: stop_instance(&arg, config, maa_state),
+            text: stop_instance(&arg, config, maa_state, lang),
             keyboard: false,
         },
         Command::StatsProgress => CommandAction::Stats(StatsKind::Progress),
         Command::StatsSummary => CommandAction::Stats(StatsKind::Summary),
         Command::Unknown => CommandAction::Reply {
-            text: "未知指令，发 /菜单 看看能用什么。".into(),
+            text: lang.unknown_command().into(),
             keyboard: false,
         },
     }
@@ -343,6 +359,7 @@ mod tests {
         assert_eq!(command_kind("/stop"), "stop");
         assert_eq!(command_kind("/状态"), "status");
         assert_eq!(command_kind("/钓鱼进度"), "stats-progress");
+        assert_eq!(command_kind("/낚시"), "stats-progress");
         assert_eq!(command_kind("/钓鱼统计"), "stats-summary");
         assert_eq!(command_kind("/unknown-argument-secret"), "unknown");
     }
@@ -364,12 +381,16 @@ mod tests {
 
     #[test]
     fn instance_index_is_one_based() {
-        assert_eq!(resolve_instance_index("1", 3), Some(Ok(0)));
-        assert_eq!(resolve_instance_index("3", 3), Some(Ok(2)));
-        assert!(resolve_instance_index("0", 3).unwrap().is_err());
-        assert!(resolve_instance_index("4", 3).unwrap().is_err());
-        assert!(resolve_instance_index("name", 3).is_none());
-        assert!(resolve_instance_index("", 3).is_none());
+        assert_eq!(resolve_instance_index("1", 3, Lang::ZhCn), Some(Ok(0)));
+        assert_eq!(resolve_instance_index("3", 3, Lang::ZhCn), Some(Ok(2)));
+        assert!(resolve_instance_index("0", 3, Lang::ZhCn).unwrap().is_err());
+        assert!(resolve_instance_index("4", 3, Lang::ZhCn).unwrap().is_err());
+        assert!(resolve_instance_index("name", 3, Lang::ZhCn).is_none());
+        assert!(resolve_instance_index("", 3, Lang::ZhCn).is_none());
+        assert!(resolve_instance_index("0", 3, Lang::En)
+            .unwrap()
+            .unwrap_err()
+            .contains("start at 1"));
     }
 
     #[test]

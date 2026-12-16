@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 pub mod channel;
 pub mod command;
+pub mod i18n;
 pub mod start;
 pub mod stats;
 pub mod qq;

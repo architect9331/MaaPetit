@@ -3,6 +3,7 @@ import { useAccountStateStore, petitServerDayKey } from '@/stores/accountStateSt
 import { useAppStore } from '@/stores/appStore';
 import { loggers } from '@/utils/logger';
 import { escapeQqLine } from '@/utils/notificationRenderers';
+import i18n from '@/i18n';
 import type { FishingSessionEntry, FishingStatsResponse } from '@/components/FishingReportPanel';
 import {
   aggregateFishingSessions,
@@ -63,21 +64,22 @@ export async function sendQqStats(kind: QqStatsKind, requestId: string): Promise
     log.warn('读取钓鱼统计失败', err);
     await invoke('qq_stats_reply', {
       requestId,
-      plain: '钓鱼统计读取失败，请稍后重试。',
+      plain: i18n.t('notification.botStatsReadFailed'),
     });
     return;
   }
   if (sessions.length === 0) {
-    const text =
-      kind === 'progress'
-        ? '当前没有正在进行的钓鱼任务。'
-        : '今天（06:00 起）还没有钓鱼记录。';
+    const text = i18n.t(
+      kind === 'progress' ? 'notification.botStatsEmptyProgress' : 'notification.botStatsEmptySummary',
+    );
     await invoke('qq_stats_reply', { requestId, plain: text });
     return;
   }
   const compact = useAppStore.getState().externalNotification?.delivery?.detailLevel === 'compact';
   const aggregate = aggregateFishingSessions(sessions);
-  const title = kind === 'progress' ? 'MaaPetit · 当前自动流钓鱼进度' : 'MaaPetit · 今日钓鱼小结（06:00 起）';
+  const title = i18n.t(
+    kind === 'progress' ? 'notification.botStatsTitleProgress' : 'notification.botStatsTitleSummary',
+  );
   const plain = `${title}\n${formatFishingSummary(aggregate, compact)}`;
   const markdown = `**${escapeQqLine(title)}**\n${qqFishingLines(aggregate, compact)
     .map(escapeQqLine)

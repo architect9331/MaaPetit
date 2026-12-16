@@ -9,6 +9,7 @@ use maapetit_notification::weixin::{self, CommandUpdate};
 
 use super::channel::{commands_enabled, ReplyTarget};
 use super::command::{self, CommandAction};
+use super::i18n::Lang;
 use super::{note, start, stats, StartNotifier, StatNotifier};
 
 /// Cursor and binding identity for the long-poll loop.
@@ -85,7 +86,7 @@ pub async fn run(
                         let _ = weixin::reply_command(
                             &update.binding_id,
                             &message.context_token,
-                            "Bot 指令控制已关闭\n请在 MaaPetit 设置 → 通知设置 中打开「Bot 指令控制」后再试。",
+                            Lang::from_config(&config).commands_disabled(),
                         )
                         .await;
                         continue;

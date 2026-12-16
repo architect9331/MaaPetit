@@ -16,6 +16,7 @@ use super::channel::{
     self, commands_enabled, qq_targets, send_qq_reply, target_still_valid, ReplyTarget, Target,
 };
 use super::command::{self, CommandAction};
+use super::i18n::Lang;
 use super::{note, start, stats, StartNotifier, StatNotifier};
 
 const QQ_INTENTS_GROUP_AND_C2C: u32 = 1 << 25;
@@ -140,7 +141,7 @@ async fn run_gateway(
                                 let msg_id = event["id"].as_str().unwrap_or("");
                                 note(&format!("received command: {}", command::command_kind(content)));
                                 if !commands_enabled(config) {
-                                    let reply = "Bot 指令控制已关闭\n请在 MaaPetit 设置 → 通知设置 中打开「Bot 指令控制」后再试。";
+                                    let reply = Lang::from_config(config).commands_disabled();
                                     match send_qq_reply(&mut token, target, msg_id, &mut msg_seq, reply, None, None).await {
                                         Ok(()) => note("reply sent (command control disabled)"),
                                         Err(error) => note(&format!("reply failed: {}", error.safe_message())),
