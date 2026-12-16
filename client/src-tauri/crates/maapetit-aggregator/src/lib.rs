@@ -17,6 +17,8 @@ use std::{
 };
 use tokio::sync::{Mutex, Semaphore};
 
+mod gameta;
+
 const ORIGIN: &str = "https://xbgd.sanha2333.cn";
 const CAPACITY: usize = 120;
 const CATALOG_CAPACITY: usize = 32;
@@ -100,6 +102,9 @@ pub struct AggregatorFetchRequest {
     pub owner_token: Option<String>,
     /// Only for `my_posts`: owner tokens this device holds, grouped like the site expects.
     pub owner_tokens: Option<AggregatorOwnerTokens>,
+    /// Data source: `"cn"` (default xbgd.sanha2333.cn) or `"gameta_asia"` / `"gameta_us"` / `"gameta_eu"` / `"gameta_cht"`.
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -320,7 +325,12 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
             text("cursor", &r.cursor, 128);
         }
         AggregatorEndpoint::FeaturedFlowers => text("flower", &r.flower, 32),
-        AggregatorEndpoint::VegetablePrices => text("crop", &r.crop, 32),
+        AggregatorEndpoint::VegetablePrices => {
+            text("crop", &r.crop, 32);
+            if gameta::gameta_server_code(r.source.as_deref()).is_some() {
+                text("search", &r.search, 64);
+            }
+        }
         _ => {}
     }
     if habitat {
@@ -351,8 +361,12 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
         AggregatorEndpoint::VegetableExport => 30_000,
         AggregatorEndpoint::WantedOffers | AggregatorEndpoint::MyPosts => 0,
     };
+    let source_prefix = match r.source.as_deref().map(str::trim) {
+        Some(s) if !s.is_empty() && s != "cn" => format!("{s}:"),
+        _ => String::new(),
+    };
     let key = format!(
-        "{}:{}",
+        "{source_prefix}{}:{}",
         e.name(),
         serde_json::to_string(&q).map_err(|_| AggregatorError::invalid("Invalid query"))?
     );
@@ -1225,7 +1239,12 @@ impl AggregatorState {
     }
     async fn clear_endpoints(&self, endpoints: &[AggregatorEndpoint]) {
         let mut i = self.inner.lock().await;
-        if endpoints.is_empty() { i.generation += 1; i.entries.clear(); i.flights.clear(); }
+        if endpoints.is_empty() {
+            i.generation += 1;
+            i.entries.clear();
+            i.flights.clear();
+            gameta::clear_gameta_cache().await;
+        }
         else {
             for endpoint in endpoints { *i.endpoint_generations.entry(endpoint.name()).or_default() += 1; }
             i.entries.retain(|_, v| !endpoints.contains(&v.response.endpoint));
@@ -1450,6 +1469,9 @@ impl AggregatorState {
     ) -> Result<AggregatorFetchResponse, AggregatorError> {
         let n = normalize(&request)?;
         let now = self.now();
+        if let Some(server) = gameta::gameta_server_code(request.source.as_deref()) {
+            return gameta::fetch_gameta(&self.client, &request, server, n.key.clone(), now).await;
+        }
         let mut i = self.inner.lock().await;
         if purge_windows(&mut i, now) {
             i.dirty = true; drop(i); self.persist_now().await; i = self.inner.lock().await;

@@ -42,6 +42,7 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
           subscriptions,
           checkedAt,
           async (crop) => {
+            const source = useAppStore.getState().aggregatorSource;
             const response = await aggregatorFetch<AggregatorListData>({
               endpoint: 'vegetable_prices',
               crop: crop ?? undefined,
@@ -49,6 +50,7 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
               order: 'desc',
               page: 1,
               limit: 50,
+              ...(source && source !== 'cn' ? { source } : {}),
             });
             return {
               items: response.data.items ?? [],

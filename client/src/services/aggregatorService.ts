@@ -73,7 +73,8 @@ export function normalizeAggregatorRequest(r: AggregatorFetchRequest) {
   if (e === 'my_posts') {
     return { endpoint: e, path: paths[e], query: {}, key: 'my_posts', page, limit, habitat, ttl, search: '', body: { tokens: normalizeAggregatorOwnerTokens(r.ownerTokens) } };
   }
-  return { endpoint: e, path: paths[e], query: sorted, key: `${e}:${JSON.stringify(sorted)}`, page, limit, habitat, ttl, search: text(r.search, 64).toLocaleLowerCase() };
+  const sourcePrefix = r.source && r.source !== 'cn' ? `${r.source}:` : '';
+  return { endpoint: e, path: paths[e], query: sorted, key: `${sourcePrefix}${e}:${JSON.stringify(sorted)}`, page, limit, habitat, ttl, search: text(r.search, 64).toLocaleLowerCase() };
 }
 
 /** UTC+8 server clock; before 06:00 belongs to the previous evening/day. */

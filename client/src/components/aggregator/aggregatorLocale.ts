@@ -99,3 +99,61 @@ export function catalogTagLabel(tag: string, t: TFunction): string {
   if (quality) return t(`aggregator.catalogQuality.${quality}`);
   return tag;
 }
+
+function stripViMarks(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase();
+}
+
+/**
+ * Expands a Vietnamese market search term into matching canonical Chinese item names
+ * joined with `|` (bounded to 64 chars) so the gameta backend can match Vietnamese queries.
+ */
+export function expandLocalizedMarketSearch(query: string, language: string): string {
+  const trimmed = query.trim();
+  if (!trimmed || !isVietnameseLanguage(language)) return trimmed;
+  const needle = stripViMarks(trimmed);
+  if (!needle) return trimmed;
+  const exactMatches: string[] = [];
+  const partialMatches: string[] = [];
+  const seen = new Set<string>();
+  const scan = (table: Record<string, string | undefined>) => {
+    for (const [zh, vi] of Object.entries(table)) {
+      if (!vi || seen.has(zh)) continue;
+      const norm = stripViMarks(vi);
+      if (norm === needle) {
+        seen.add(zh);
+        exactMatches.push(zh);
+      } else if (norm.includes(needle) && partialMatches.length < 6) {
+        seen.add(zh);
+        partialMatches.push(zh);
+      }
+    }
+  };
+  scan(handbookNames.names);
+  scan(MARKET_VI_NAMES);
+  const matches = [...exactMatches, ...partialMatches].slice(0, 6);
+  if (matches.length === 0) return trimmed;
+  let combined = trimmed;
+  let added = 0;
+  for (const zh of matches) {
+    const next = `${combined}|${zh}`;
+    if (Array.from(next).length > 64) break;
+    combined = next;
+    added += 1;
+  }
+  if (added === 0) {
+    let fallback = '';
+    for (const zh of matches) {
+      const next = fallback ? `${fallback}|${zh}` : zh;
+      if (Array.from(next).length > 64) break;
+      fallback = next;
+    }
+    return fallback || trimmed;
+  }
+  return combined;
+}

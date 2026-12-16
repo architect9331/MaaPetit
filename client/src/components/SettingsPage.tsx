@@ -23,6 +23,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { OptionEditor } from './OptionEditor';
 import {
   AppearanceSection,
+  AggregatorSection,
   HotkeySection,
   GeneralSection,
   NotificationSection,
@@ -258,6 +259,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       items.push({ id: 'task-settings', labelKey: 'settings.taskSettings' });
     }
     items.push({ id: 'general', labelKey: 'settings.general' });
+    items.push({ id: 'aggregator', labelKey: 'settings.aggregatorSource.navLabel' });
     items.push({ id: 'notification', labelKey: 'notification.title' });
     items.push({ id: 'hotkeys', labelKey: 'settings.hotkeys' });
     if (tauriRuntime) {
@@ -432,6 +434,8 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
             )}
 
             {effectiveSection === 'general' && <GeneralSection />}
+
+            {effectiveSection === 'aggregator' && <AggregatorSection />}
 
             {effectiveSection === 'notification' && <NotificationSection />}
 

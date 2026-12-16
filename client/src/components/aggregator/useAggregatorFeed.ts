@@ -24,8 +24,9 @@ export function useAggregatorFeed(request: AggregatorFetchRequest) {
   const latestRequest = useRef(request); latestRequest.current = request;
   useEffect(() => { alive.current = true; return () => { alive.current = false; sequence.current++; }; }, []);
   useEffect(() => {
-    if (lastMetadataEndpoint.current !== request.endpoint) {
-      lastMetadataEndpoint.current = request.endpoint;
+    const metaKey = `${request.source ?? 'cn'}:${request.endpoint}`;
+    if (lastMetadataEndpoint.current !== metaKey) {
+      lastMetadataEndpoint.current = metaKey;
       setCrops([]);
     }
     if (!visible) return;
@@ -33,13 +34,16 @@ export function useAggregatorFeed(request: AggregatorFetchRequest) {
     void (async () => {
       try {
         if (request.endpoint === 'vegetable_prices') {
-          const r = await aggregatorFetch<VegetablePresetData>({ endpoint: 'vegetable_preset' });
+          const r = await aggregatorFetch<VegetablePresetData>({
+            endpoint: 'vegetable_preset',
+            ...(request.source && request.source !== 'cn' ? { source: request.source } : {}),
+          });
           if (!cancelled && responseBelongsToWindow(r, Date.now())) setCrops(r.data.crops ?? []);
         }
       } catch { /* optional metadata must not interrupt the feed */ }
     })();
     return () => { cancelled = true; };
-  }, [request.endpoint, visible, metadataReset]);
+  }, [request.endpoint, request.source, visible, metadataReset]);
   const load = useCallback(async (forceRefresh = false) => {
     if (!alive.current || latestRequest.current !== request || document.visibilityState === 'hidden' || pendingReset.current?.endpoint === request.endpoint) return;
     const id = ++sequence.current; inFlight.current = true; setLoading(true); setError('');

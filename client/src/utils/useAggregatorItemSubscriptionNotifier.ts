@@ -40,11 +40,13 @@ export function useAggregatorItemSubscriptionNotifier(): void {
           subscriptions,
           Date.now(),
           async (itemName) => {
+            const source = useAppStore.getState().aggregatorSource;
             const response = await aggregatorFetch<AggregatorListData>({
               endpoint: 'shop_items',
               search: itemName,
               page: 1,
               limit: 50,
+              ...(source && source !== 'cn' ? { source } : {}),
             });
             if (response.stale || response.windowKey !== aggregatorWindowKey('shop_items')) {
               throw new Error('Shop item data is stale');
