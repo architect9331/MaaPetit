@@ -918,7 +918,10 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                                            (200 ** 2 + (y - 420) ** 2) ** 0.5)]
 
                     def aim(*_args, initial_target, **_kw):
-                        self.assertEqual(_kw["direct_first_move"], strategy == "flick_cast")
+                        self.assertEqual(
+                            _kw["direct_first_move"],
+                            strategy in ("flick_cast", "independent_reticle"),
+                        )
                         aimed.append(initial_target)
                         if len(aimed) == 1 or second_result == "cancelled":
                             return AimResult("cancelled", world.capture(), cancel_reason="out_of_range")

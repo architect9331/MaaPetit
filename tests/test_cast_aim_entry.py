@@ -114,6 +114,18 @@ class CastAimLocalGainTests(TestCase):
         self.assertGreater(abs(local_delta[0]), abs(direct_delta[0]))
         self.assertFalse(servo._used_local)
 
+    def test_direct_fraction_cap_limits_first_move(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.record_reticle_gain(4.0, 4.0)
+        servo = entry_mod._CastAimReticleServo(
+            tracker,
+            1.0,
+            direct_fraction_cap=0.80,
+        )
+        ret = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
+        delta = servo.approach_move(ret, 1000, 340, 500, direct=True)
+        self.assertEqual(delta, (1600, 0))
+
     def test_local_and_global_y_use_vertical_scale_once(self) -> None:
         tracker = cv_mod.CoastalAdaptiveTracker()
         tracker.record_reticle_gain(4.0, 4.5)

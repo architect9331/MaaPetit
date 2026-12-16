@@ -168,10 +168,10 @@ COASTAL_CAST_STRATEGY_SPECS: dict[str, CoastalCastStrategySpec] = {
         label_zh="独立标定瞄准（预览）",
         verify_fish_before_release=True,
         predictive_lead=False,
-        # The first locked-camera move is deliberately segmented here: the
-        # full-distance first flick repeatedly crossed the fish and then
-        # timed out at the cast boundary.
-        direct_first_move=False,
+        # Use a capped direct first move (80% in the independent entry) so far
+        # targets are reached in far fewer feedback steps without the old
+        # full-distance flick that could cross the fish and time out.
+        direct_first_move=True,
         aim_engine="independent",
     ),
 }

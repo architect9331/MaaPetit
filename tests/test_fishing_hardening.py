@@ -1338,7 +1338,10 @@ class TestManualStopSummary(unittest.TestCase):
             return (closer if target == closer else verified, -65)
 
         def aim(*_a, initial_target, **_kw):
-            self.assertEqual(_kw["direct_first_move"], strategy == "flick_cast")
+            self.assertEqual(
+                _kw["direct_first_move"],
+                strategy in ("flick_cast", "independent_reticle"),
+            )
             aimed.append(initial_target)
             if len(aimed) <= 2:
                 return cv_mod.AimResult("cancelled", self.frame, cancel_reason="out_of_range")

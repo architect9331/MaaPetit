@@ -146,10 +146,12 @@ class _CastAimReticleServo:
         *,
         flick: bool = False,
         local_gain: Callable[[float, float], tuple[float, float] | None] | None = None,
+        direct_fraction_cap: float | None = None,
     ) -> None:
         self.flick = flick
         self._local_gain = local_gain
         self._used_local = False
+        self._direct_fraction_cap = direct_fraction_cap
         # A long or short first move alone does not prove that sensitivity changed.
         # Require agreement from the next independent correction in this cast.
         self._gain_candidate: dict[int, tuple[int, float]] = {}
@@ -355,6 +357,8 @@ class _CastAimReticleServo:
             # single-input limits separate from the total travel budget.
             dx, dy = ex * self.gain_x, ey * self.gain_y
             fraction = self._tracker.direct_fraction(ex, ey)
+            if self._direct_fraction_cap is not None:
+                fraction = min(fraction, self._direct_fraction_cap)
             # On high-sensitivity devices retain a margin while reversing overshoot.
             if self._tracker.flick_overran:
                 fraction = min(fraction, 0.90)
@@ -516,6 +520,7 @@ def _aim_and_cast_reticle_v2_core(
         runtime.capture_vertical_scale,
         flick=trace_approach,
         local_gain=local_gain,
+        direct_fraction_cap=0.80,
     )
     if trace_approach and not active_tracker.allow_flick():
         direct_pending = False

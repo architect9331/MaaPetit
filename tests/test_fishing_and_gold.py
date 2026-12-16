@@ -477,7 +477,7 @@ class TestCoastalCastStrategyOption(unittest.TestCase):
 
         independent = resolve_coastal_cast_strategy("independent_reticle")
         self.assertEqual(independent.aim_engine, "independent")
-        self.assertFalse(independent.direct_first_move)
+        self.assertTrue(independent.direct_first_move)
         self.assertTrue(independent.verify_fish_before_release)
         self.assertFalse(independent.predictive_lead)
 
