@@ -1180,11 +1180,11 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         cv2.circle(ripple, center, 30, (220, 220, 220), 5)
         far = FishShadow(cx=1060.0, cy=350.0, area_px=900, peak_contrast=75.0, box=(1020, 325, 80, 50),
                          dist_to_player=420.0, is_gold=False, source="ai_fish")
-        for at in (2.1, 3.5, None):
+        for at in (1.5, 3.5, None):
             with self.subTest(ripple_at=at):
                 check, reset = ilf._make_inland_escape_checker(lambda _: [far], center, segment_frame=lambda _: seg)
                 self.assertFalse(check(ripple, 0.25, 0.0))  # initial splash
-                for t in (2.1, 2.7, 3.1, 3.5):
+                for t in (1.5, 2.7, 3.1, 3.5):
                     self.assertEqual(check(ripple if t == at else frame, t, 0.0), at is None and t == 3.5)
                 if at is not None:
                     reset()  # clearing a popup does not start a new cast
@@ -1317,10 +1317,26 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             with (
                 self.subTest(dx=dx),
                 patch.object(ilf, "detect_inland_bobber", return_value=center) as bobber,
-                patch.object(ilf, "detect_inland_fish_shadows", return_value=[far, replace(far, cx=850+dx, peak_contrast=18)]) as weak,
+                patch.object(
+                    ilf,
+                    "detect_inland_fish_shadows",
+                    return_value=[far, replace(far, cx=850 + dx, peak_contrast=18)],
+                ) as weak,
             ):
+                # Mirror run_inland_lake_fishing: detect_fish is a wrapper closure, not detect_inland_fish_shadows.
                 check, _ = ilf._make_inland_escape_checker(
-                    weak, center, flick=True, segment_frame=lambda _: seg, detect_fish_with_water=lambda *_: [far],
+                    lambda img: weak(img),
+                    center,
+                    flick=True,
+                    segment_frame=lambda _: seg,
+                    detect_fish_with_water=lambda *_: [far],
+                    detect_weak_fish=lambda img, wm: weak(
+                        img,
+                        water_mask=wm,
+                        mask_route_line=False,
+                        use_inland_seg=False,
+                        conf_fish=ilf.ESCAPE_WEAK_RECHECK_CONF_FISH,
+                    ),
                 )
                 for t in (1.1, 1.5, 2.7, 3.1, 3.5):
                     frame[300:310, 830:840] += 1
@@ -1330,6 +1346,112 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 frame[300:310, 830:840] += 1
                 self.assertEqual(check(frame, 3.56, 0.0), dx == 180)
                 self.assertEqual(weak.call_count, 1)
+                self.assertEqual(weak.call_args.kwargs.get("conf_fish"), ilf.ESCAPE_WEAK_RECHECK_CONF_FISH)
+                self.assertIs(weak.call_args.kwargs.get("mask_route_line"), False)
+                self.assertIs(weak.call_args.kwargs.get("use_inland_seg"), False)
+
+    def test_run_inland_lake_fishing_wires_weak_recheck_callback(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        water = np.full(frame.shape[:2], 255, dtype=np.uint8)
+        wl = np.zeros(frame.shape[:2], dtype=np.uint8)
+        wl[100:520, 628:652] = 255
+        seg_res = InlandSegResult(
+            white_line_mask=wl,
+            water_mask=water,
+            white_line_px=int(np.count_nonzero(wl)),
+            water_px=water.size,
+        )
+        fake_seg = SimpleNamespace(backend="onnxruntime", segment=lambda *_a, **_kw: seg_res)
+        fish = FishShadow(820, 340, 900, 75, (780, 315, 80, 50), 260)
+        captured_weak: list[object] = []
+
+        def _fake_school(*_a: object, **kw: object) -> tuple[str, float]:
+            captured_weak.append(kw.get("detect_weak_fish"))
+            return ("stop", 0.0)
+
+        class _MinimalRuntime:
+            display_profile = ilf.DisplayProfile.WINDOWED
+            capture_horizontal_scale = 1.0
+            capture_vertical_scale = 1.0
+            stopped = False
+            controller = object()
+
+            def capture(self) -> np.ndarray:
+                return frame
+
+            def sleep(self, _s: float) -> None:
+                return None
+
+            def log(self, _msg: str, **_kw: object) -> None:
+                return None
+
+            def find_text(self, *_a: object, **_kw: object) -> None:
+                return None
+
+        class _MinimalAdapter:
+            bindings = SimpleNamespace(get=lambda _k: SimpleNamespace(kind="key", code=87))
+
+            def check(self) -> None:
+                return None
+
+            def foreground(self) -> bool:
+                return False
+
+            def _down(self, _b: object) -> None:
+                return None
+
+            def release_key(self, _code: int) -> None:
+                return None
+
+            def wait(self, _s: float, **_kw: object) -> None:
+                return None
+
+            def release(self) -> None:
+                return None
+
+        fake_tracker = SimpleNamespace(
+            try_detect_account=lambda *_a, **_kw: None,
+            finish=lambda **_kw: True,
+            fish_rarity={},
+            account_key="default",
+        )
+        with (
+            patch.object(ilf, "get_inland_segmenter", return_value=fake_seg),
+            patch.object(ilf, "get_fish_detector", return_value=object()),
+            patch.object(ilf, "detect_inland_fish_shadows", return_value=[fish]) as mock_det,
+            patch.object(ilf, "is_ready_to_cast_inland", return_value=True),
+            patch.object(ilf, "_confirm_inland_fish", return_value=(fish, frame)),
+            patch.object(ilf, "_run_confirmed_school_session", side_effect=_fake_school),
+            patch.object(ilf, "ensure_fishing_rod_equipped", return_value=True),
+            patch.object(ilf, "_clear_startup_blocking_popup", return_value=False),
+            patch.object(ilf, "ensure_walk_mode", return_value=None),
+            patch.object(ilf, "pitch_to_top_down", return_value=None),
+            patch.object(ilf, "relative_camera", return_value=None),
+            patch.object(ilf, "FishingSessionTracker", return_value=fake_tracker),
+            patch.object(ilf, "CoastalSampleCollector", return_value=SimpleNamespace(submit=lambda *_a, **_kw: False)),
+            patch("maapetit.agent.telemetry.record_task_metrics"),
+        ):
+            ilf.run_inland_lake_fishing(
+                _MinimalRuntime(),  # type: ignore[arg-type]
+                _MinimalAdapter(),  # type: ignore[arg-type]
+                {"cast_strategy": "flick_direct", "auto_eat": False},
+                plan_line_fn=ilf.plan_white_line_contour_2d,
+                fishing_vision=SimpleNamespace(bite_ready=True, tool_tab_ready=False, rod_action_ready=False),  # type: ignore[arg-type]
+                coastal_vision=SimpleNamespace(reticle_ready=True),  # type: ignore[arg-type]
+                food_vision=SimpleNamespace(ready=False),  # type: ignore[arg-type]
+                dialogue_detector=SimpleNamespace(detect=lambda _f: None),  # type: ignore[arg-type]
+                network_guard=SimpleNamespace(check_and_recover=lambda _rt, f, **_kw: ilf.NetworkOk(frame=f)),  # type: ignore[arg-type]
+            )
+            self.assertEqual(len(captured_weak), 1)
+            weak_fn = captured_weak[0]
+            self.assertTrue(callable(weak_fn))
+            mock_det.reset_mock()
+            weak_fn(frame, water)  # type: ignore[operator]
+            mock_det.assert_called_once()
+            self.assertEqual(mock_det.call_args.kwargs.get("conf_fish"), ilf.ESCAPE_WEAK_RECHECK_CONF_FISH)
+            self.assertIs(mock_det.call_args.kwargs.get("mask_route_line"), False)
+            self.assertIs(mock_det.call_args.kwargs.get("use_inland_seg"), False)
+            self.assertIs(mock_det.call_args.kwargs.get("inland_segmenter"), fake_seg)
 
     def test_grazed_cast_escape_checker_triggers_fast_and_recasts_once(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

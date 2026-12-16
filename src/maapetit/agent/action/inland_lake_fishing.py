@@ -188,6 +188,7 @@ ESCAPE_APPROACHING_MIN_STEP_PX: float = 12.0
 ESCAPE_MISS_STREAK: int = 3
 ESCAPE_EMPTY_MISS_STREAK: int = 5
 ESCAPE_MIN_WATER_PX_FOR_EMPTY: int = 10000
+ESCAPE_WEAK_RECHECK_CONF_FISH: float = 0.16
 RECAST_SEARCH_RADIUS_PX: float = 300.0
 MAX_CHAINED_SCHOOL_CATCHES: int = 5
 MAX_MISSING_LINE_TICKS: int = 12
@@ -951,6 +952,7 @@ def _make_inland_escape_checker(
     *,
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
+    detect_weak_fish: Callable[[Frame, Frame], list[FishShadow]] | None = None,
     runtime: Runtime | None = None,
     flick: bool = False,
     gold_target: bool = False,
@@ -1037,7 +1039,6 @@ def _make_inland_escape_checker(
             if flick and recent_water is not None and now_b - water_at <= ESCAPE_CHECK_INTERVAL_S:
                 _contact(frame, recent_water, elapsed)
             return False
-        next_ripple_at = elapsed + (0.12 if landing_ring else 0.25)
 
         if flick:
             # Exclude the HUD and the clock. Compare the image itself, not capture timestamps.
@@ -1092,6 +1093,8 @@ def _make_inland_escape_checker(
                 if _contact(frame, water_mask, elapsed):
                     return False
 
+        if elapsed < ESCAPE_CHECK_AFTER_S:
+            next_ripple_at = elapsed + (0.12 if landing_ring else 0.25)
         if flick and segment_frame is not None and water_mask is None:
             _reset()
             return False
@@ -1101,13 +1104,10 @@ def _make_inland_escape_checker(
         if ref_xy is None:
             return False
         dx0, dy0 = ref_xy
-        if confirming and water_mask is not None and detect_fish is detect_inland_fish_shadows:
+        if confirming and water_mask is not None and detect_weak_fish is not None:
             # Replace (not repeat) this frame's normal model pass. Weak detections
             # may veto an escape locally, but must never supply distant evidence.
-            candidates = detect_inland_fish_shadows(
-                frame, water_mask=water_mask, mask_route_line=False, use_inland_seg=False,
-                conf_fish=0.16,
-            )
+            candidates = detect_weak_fish(frame, water_mask)
             detected = []
             for fish in candidates:
                 if fish.is_gold or fish.peak_contrast >= 100 * INLAND_AI_ESCAPE_CONF_FISH:
@@ -1198,6 +1198,7 @@ def _fish_confirmed_target(
     detect_fish: FishDetectorFn,
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
+    detect_weak_fish: Callable[[Frame, Frame], list[FishShadow]] | None = None,
     target_quality: str,
     verify_fish_before_release: bool,
     predictive_lead: bool,
@@ -1307,6 +1308,7 @@ def _fish_confirmed_target(
                 aim_res.drop_xy,
                 segment_frame=segment_frame,
                 detect_fish_with_water=detect_fish_with_water,
+                detect_weak_fish=detect_weak_fish,
                 runtime=runtime,
                 flick=direct_first_move,
                 gold_target=cur_target.is_gold or target_quality == "gold_only",
@@ -1978,6 +1980,7 @@ def _run_confirmed_school_session(
     plan_frame: Callable[[Frame], LineContour2DPlan],
     detect_fish: FishDetectorFn,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]],
+    detect_weak_fish: Callable[[Frame, Frame], list[FishShadow]] | None = None,
     c_vision: CoastalVision,
     f_vision: FishingVision,
     detector: DialogueDetector,
@@ -2058,6 +2061,7 @@ def _run_confirmed_school_session(
             detect_fish=detect_fish,
             segment_frame=segment_frame,
             detect_fish_with_water=detect_fish_with_water,
+            detect_weak_fish=detect_weak_fish,
             target_quality=target_quality,
             verify_fish_before_release=verify_fish_before_release,
             predictive_lead=predictive_lead,
@@ -2392,17 +2396,36 @@ def run_inland_lake_fishing(
         water_mask: Frame | None = None,
         *,
         for_escape: bool = False,
+        conf_fish: float | None = None,
     ) -> list[FishShadow]:
         if fish_detector_fn is not None:
             return detect_fish(img)
+        eff_conf = (
+            conf_fish
+            if conf_fish is not None
+            else (INLAND_AI_ESCAPE_CONF_FISH if for_escape else INLAND_AI_CONF_FISH)
+        )
         return detect_inland_fish_shadows(
             img,
-            conf_fish=INLAND_AI_ESCAPE_CONF_FISH if for_escape else INLAND_AI_CONF_FISH,
+            conf_fish=eff_conf,
             mask_route_line=not for_escape,
             water_mask=water_mask,
             use_inland_seg=(water_mask is None and inland_seg is not None),
             inland_segmenter=inland_seg,
         )
+
+    detect_weak_fish: Callable[[Frame, Frame], list[FishShadow]] | None = (
+        (
+            lambda img, wm: _detect_fish_with_water(
+                img,
+                water_mask=wm,
+                for_escape=True,
+                conf_fish=ESCAPE_WEAK_RECHECK_CONF_FISH,
+            )
+        )
+        if fish_detector_fn is None
+        else None
+    )
 
     bite_timeout = max(8.0, min(40.0, float(params.get("bite_timeout", 20.0))))
     reel_timeout = max(15.0, min(60.0, float(params.get("reel_timeout", 45.0))))
@@ -2705,6 +2728,7 @@ def run_inland_lake_fishing(
                             detect_fish_with_water=lambda img, wm: _detect_fish_with_water(
                                 img, water_mask=wm, for_escape=True
                             ),
+                            detect_weak_fish=detect_weak_fish,
                             c_vision=c_vision,
                             f_vision=f_vision,
                             detector=detector,
