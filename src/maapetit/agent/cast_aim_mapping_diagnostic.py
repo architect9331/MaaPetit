@@ -295,6 +295,13 @@ def run_input_mapping_diagnostic(
                 current = detect(frame)
                 if current is None:
                     current = detect(frame, expected_hint)
+                for _ in range(5):
+                    if current is not None or runtime.stopped:
+                        break
+                    runtime.sleep(sleep_s)
+                    frame = runtime.capture()
+                    current = detect(frame, expected_hint)
+                    evidence.last_frame, evidence.last_ret = frame, current
                 evidence.last_frame, evidence.last_ret = frame, current
                 if current is None:
                     cancelled, reason = True, "reticle_lost"
@@ -335,8 +342,18 @@ def run_input_mapping_diagnostic(
                         int(round(before.cy + dy / max(servo.gain_y, 1.0))),
                     )
                     current = detect(frame, expected_hint)
+                for _ in range(5):
+                    if current is not None or runtime.stopped:
+                        break
+                    runtime.sleep(sleep_s)
+                    frame = runtime.capture()
+                    current = detect(frame, expected_hint)
+                    evidence.last_frame, evidence.last_ret = frame, current
                 evidence.last_frame, evidence.last_ret = frame, current
                 if current is None:
+                    if runtime.stopped:
+                        cancelled, reason = True, "stopped"
+                        return None, False
                     # The far edge can sit behind/at the top HUD (the legacy
                     # reticle detector masks y < 90).  The last visible reticle
                     # is then the usable visible boundary, not a lost target.
@@ -349,10 +366,26 @@ def run_input_mapping_diagnostic(
                         (ocean_side == "right" and ux < 0)
                         or (ocean_side == "left" and ux > 0)
                     )
-                    if not near_visible_edge and not lost_toward_shore:
+                    # A red marker means the current landing point is out of
+                    # range.  If the game stops drawing it as the scan moves
+                    # farther, that last red position is the range boundary,
+                    # not a failed detection.  This is common when the player
+                    # is facing inland/away from the sea.
+                    lost_red_range_edge = before.state == "red"
+                    if (
+                        not near_visible_edge
+                        and not lost_toward_shore
+                        and not lost_red_range_edge
+                    ):
                         cancelled, reason = True, "reticle_lost"
                         return None, False
-                    if lost_toward_shore:
+                    if lost_red_range_edge:
+                        runtime.log(
+                            f"红色准星在扫描中持续不可见，最后一帧 "
+                            f"({before.cx:.0f},{before.cy:.0f})，按可达边界处理。",
+                            detail=True,
+                        )
+                    elif lost_toward_shore:
                         runtime.log(
                             f"向岸方向扫描时准星变为不可见/不可抛，最后一帧 "
                             f"({before.cx:.0f},{before.cy:.0f})，按边界处理。",
@@ -485,7 +518,20 @@ def run_input_mapping_diagnostic(
                     break
                 runtime.sleep(sleep_s)
                 frame = runtime.capture()
+                expected_hint = (
+                    int(round(ret.cx + dx / max(servo.gain_x, 1.0))),
+                    int(round(ret.cy + dy / max(servo.gain_y, 1.0))),
+                )
                 ret = detect(frame)
+                if ret is None:
+                    ret = detect(frame, expected_hint)
+                for _ in range(5):
+                    if ret is not None or runtime.stopped:
+                        break
+                    runtime.sleep(sleep_s)
+                    frame = runtime.capture()
+                    ret = detect(frame, expected_hint)
+                    evidence.last_frame, evidence.last_ret = frame, ret
                 if ret is None:
                     cancelled, reason = True, "reticle_lost"
                     break
