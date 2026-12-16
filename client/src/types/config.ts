@@ -161,6 +161,7 @@ export interface DebugOverlaySettings {
   customY?: number;
   collapsed: boolean;
   clickThroughLocked: boolean;
+  antiCapture: boolean;
   /** 背景不透明度百分比（35–100，默认 86） */
   opacity: number;
   /** 是否显示 detail=True 的详细调试日志 */
@@ -175,6 +176,7 @@ export const defaultDebugOverlaySettings: DebugOverlaySettings = {
   position: 'top-left',
   collapsed: false,
   clickThroughLocked: false,
+  antiCapture: true,
   opacity: 86,
   showDetailLogs: true,
   maxLogLines: 60,
@@ -224,6 +226,7 @@ export function normalizeDebugOverlaySettings(
     customY,
     collapsed: Boolean(raw?.collapsed),
     clickThroughLocked: Boolean(raw?.clickThroughLocked),
+    antiCapture: raw?.antiCapture !== false,
     opacity,
     showDetailLogs:
       typeof raw?.showDetailLogs === 'boolean'
@@ -326,6 +329,15 @@ export type FishingOverlayPosition =
 /** 钓鱼悬浮窗显示时机 */
 export type FishingOverlayShowMode = 'fishing' | 'always';
 
+/** 钓鱼悬浮窗 UI 样式：原版数据面板 / 灵动岛（极光液态玻璃） */
+export type FishingOverlayUiMode = 'classic' | 'dynamic-island';
+
+/** 灵动岛磨砂玻璃主题 */
+export type FishingIslandTheme = 'dark' | 'light' | 'aurora' | 'system';
+
+/** 灵动岛收缩与唤醒方式 */
+export type FishingIslandCollapseMode = 'auto-dot' | 'hover-only' | 'never';
+
 /** 钓鱼数据悬浮窗设置 */
 export interface FishingOverlaySettings {
   /** 是否启用屏幕钓鱼数据悬浮窗（默认关闭） */
@@ -342,17 +354,37 @@ export interface FishingOverlaySettings {
   collapsed: boolean;
   /** 鼠标穿透锁定：true 全窗穿透（按住 Alt 悬停抬头临时解锁）；false 智能抬头交互 */
   clickThroughLocked: boolean;
+  antiCapture: boolean;
   /** 背景不透明度百分比（45-95，默认 84） */
   opacity: number;
+  /** UI 样式：原版保留不变，通过下拉框切换灵动岛 */
+  uiMode: FishingOverlayUiMode;
+  /** 灵动岛磨砂玻璃主题 */
+  islandTheme: FishingIslandTheme;
+  /** 灵动岛收缩/唤醒方式 */
+  islandCollapseMode: FishingIslandCollapseMode;
+  /** 无操作自动收缩为灵动点的时长（秒，5–120，默认 15） */
+  islandAutoCollapseSec: number;
+  /** 游戏启动自动化钓鱼时自动展开灵动岛全图（默认关闭） */
+  islandAutoExpandOnFishing: boolean;
+  /** 收缩为点时钓获金/紫/焕彩鱼短暂弹出微通知（默认开启） */
+  islandRareCatchToast: boolean;
 }
 
 export const defaultFishingOverlaySettings: FishingOverlaySettings = {
   enabled: false,
   showMode: 'fishing',
-  position: 'top-right',
+  position: 'top-center',
   collapsed: false,
   clickThroughLocked: false,
+  antiCapture: true,
   opacity: 84,
+  uiMode: 'dynamic-island',
+  islandTheme: 'dark',
+  islandCollapseMode: 'never',
+  islandAutoCollapseSec: 15,
+  islandAutoExpandOnFishing: false,
+  islandRareCatchToast: true,
 };
 
 /**
@@ -390,11 +422,13 @@ export interface AppSettings {
   explorationEnabled?: boolean;
   theme: 'light' | 'dark' | 'system';
   accentColor?: AccentColor; // 强调色
-  language: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR';
+  language: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'vi-VN';
   backgroundImage?: string; // 背景图片路径
   backgroundOpacity?: number; // 背景图片不透明度 (0-100)
   /** 删除等危险操作是否需要二次确认 */
   confirmBeforeDelete?: boolean;
+  /** 是否按游戏 UID 分账号隔离钓鱼与收获统计（默认 true；关闭后统一写入默认记录） */
+  multiAccountStats?: boolean;
   /** 每个实例最多保留的日志条数（超出自动丢弃最旧的） */
   maxLogsPerInstance?: number;
   autoClearLogsOnLaunch?: boolean;
@@ -408,6 +442,8 @@ export interface AppSettings {
   mirrorChyan?: MirrorChyanSettings;
   proxy?: ProxySettings; // 代理设置
   showOptionPreview?: boolean; // 是否在任务列表显示选项预览
+  /** 是否启用界面轻动效（默认 true；系统减少动态效果优先） */
+  interfaceMotionEnabled?: boolean;
   sidePanelExpanded?: boolean; // 右侧面板是否展开（连接+截图）
   connectionPanelExpanded?: boolean; // 连接设置卡片是否展开
   screenshotPanelExpanded?: boolean; // 实时截图卡片是否展开
@@ -425,7 +461,7 @@ export interface AppSettings {
   minimap?: import('../windows/minimapTypes').MinimapSettings;
   tcpCompatMode?: boolean; // 通信兼容模式，强制使用 TCP 而非 IPC
   webServerEnabled?: boolean; // Web 服务器是否启用（默认 false，重启生效）
-  allowLanAccess?: boolean; // Web UI 允许局域网访问（绑定 0.0.0.0，重启生效）
+  allowLanHttp?: boolean; // 已确认通过明文 HTTP 允许局域网访问（绑定 0.0.0.0，重启生效）
   webServerPort?: number; // Web 服务器监听端口（默认 12701，重启生效）
   minimizeToTray?: boolean; // 关闭时最小化到托盘（默认 false）
   releaseWindowWhenIdle?: boolean; // 没有任务时断开游戏窗口，开始任务时再连接（默认 true）
@@ -529,6 +565,8 @@ export const defaultConfig: MxuConfig = {
     accentColor: defaultAccentColor,
     language: 'system',
     confirmBeforeDelete: false,
+    multiAccountStats: true,
+    interfaceMotionEnabled: true,
     maxLogsPerInstance: DEFAULT_MAX_LOGS_PER_INSTANCE,
     autoClearLogsOnLaunch: true,
     logRetentionDays: 7,

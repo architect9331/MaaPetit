@@ -50,6 +50,15 @@
           }
         },
         {
+          "slug": "manual/macos",
+          "file": "manual/macos.md",
+          "title": { "zh-cn": "macOS 适配与配置", "en-us": "macOS Setup & Build" },
+          "description": {
+            "zh-cn": "Apple Silicon macOS 原生客户端安装、权限授权、MacGacha 托管配置与构建说明。",
+            "en-us": "Apple Silicon macOS native client installation, permissions, MacGacha host setup, and packaging."
+          }
+        },
+        {
           "slug": "manual/features",
           "file": "manual/features/README.md",
           "title": { "zh-cn": "功能与任务队列", "en-us": "Features & Task Queue" },
@@ -259,6 +268,15 @@
           "description": {
             "zh-cn": "分支协作、提交规范、改动边界、实机验收与开源许可注意事项。",
             "en-us": "Branch workflow, commit conventions, scope guidelines, in-game verification, and licensing."
+          }
+        },
+        {
+          "slug": "develop/non-goals",
+          "file": "develop/non-goals.md",
+          "title": { "zh-cn": "功能永久不予实现声明", "en-us": "Permanent Non-Goals Statement" },
+          "description": {
+            "zh-cn": "明确七项永久不予实现的功能红线、决策效力与项目长期维护立场。",
+            "en-us": "Seven permanently out-of-scope features, technical red lines, and long-term project stance."
           }
         },
         {

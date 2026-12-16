@@ -9,6 +9,7 @@ import {
   ClipboardList,
   Compass,
   CookingPot,
+  ExternalLink,
   Fish,
   Footprints,
   Gift,
@@ -36,6 +37,7 @@ import {
   type ExplorationFeature,
 } from '@/types/exploration';
 import { SwitchTrack } from './ui/SwitchTrack';
+import { openDocsPage } from '@/utils/docsLinks';
 
 export interface AssistItemMeta {
   key: ExplorationFeature;
@@ -106,6 +108,7 @@ export function ResidentAssistModal({
   variant = 'modal',
 }: ResidentAssistModalProps) {
   const { t } = useTranslation();
+  const language = useAppStore((state) => state.language);
   const explorationSettings = useAppStore((state) => state.explorationSettings);
   const pickupModeOption = useAppStore((state) => state.globalOptionValues.AssistPickupMode);
   const pickupMode: PickupMode =
@@ -164,7 +167,9 @@ export function ResidentAssistModal({
     }
     const store = useAppStore.getState();
     const hasAny = explorationFeatures.some(({ key }) => !!store.explorationSettings[key]);
-    if (!hasAny) return;
+    if (!hasAny) {
+      handleResetDefaults();
+    }
     setExplorationEnabled(true);
   };
 
@@ -233,9 +238,25 @@ export function ResidentAssistModal({
       </div>
 
       <div className="mp-page-header-right">
-        <button type="button" onClick={handleResetDefaults} className="mp-btn mp-btn-sm">
+        <button
+          type="button"
+          data-testid="resident-assist-docs-link"
+          onClick={() => void openDocsPage('manual/features/resident-assist/', language)}
+          title={t('docs.openTutorialHint', '在文档中心查看对应教程')}
+          className="mp-btn mp-btn-sm mp-header-action"
+        >
+          <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+          <span className="mp-header-action-label">{t('docs.tutorial', '教程文档')}</span>
+          <ExternalLink className="h-3 w-3 opacity-70 mp-header-action-label" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          onClick={handleResetDefaults}
+          title={t('residentAssist.resetDefaults')}
+          className="mp-btn mp-btn-sm mp-header-action"
+        >
           <RotateCcw className="h-3.5 w-3.5" />
-          <span>{t('residentAssist.resetDefaults')}</span>
+          <span className="mp-header-action-label">{t('residentAssist.resetDefaults')}</span>
         </button>
         <button
           type="button"
@@ -250,18 +271,15 @@ export function ResidentAssistModal({
           <kbd className="mp-kbd">{hotkeyLabel}</kbd>
         </span>
         <label
-          className={clsx(
-            'relative flex cursor-pointer items-center gap-2 text-[13px] font-medium text-text-primary whitespace-nowrap',
-            selectedCount === 0 && !assistEnabled && 'opacity-50 cursor-not-allowed',
-          )}
+          className="relative flex cursor-pointer items-center gap-2 text-[13px] font-medium text-text-primary whitespace-nowrap"
           title={t('residentAssist.masterTooltip')}
         >
           <span>{t('residentAssist.masterSwitchLabel')}</span>
           <input
             type="checkbox"
             role="switch"
+            data-testid="resident-assist-master-input"
             className="peer sr-only"
-            disabled={selectedCount === 0 && !assistEnabled}
             checked={assistEnabled}
             onChange={(event) => handleToggleMaster(event.target.checked)}
           />

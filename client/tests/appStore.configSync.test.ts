@@ -4,7 +4,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   saved: [] as Array<{ dataPath: string; config: Record<string, unknown>; projectName: string }>,
   saveImpl: null as
-    | ((dataPath: string, config: Record<string, unknown>, projectName: string) => Promise<boolean>)
+    | ((
+        dataPath: string,
+        config: Record<string, unknown>,
+        projectName: string,
+      ) => Promise<
+        | boolean
+        | {
+            ok: boolean;
+            lockedSecrets?: unknown[];
+            storeError?: string | null;
+            errorKind?: string;
+            errorMessage?: string;
+          }
+      >)
+    | null,
+  loadImpl: null as null | (() => Promise<{ config: Record<string, unknown>; lockedSecrets: unknown[]; storeError?: string | null }>),
+  resetImpl: null as
+    | ((
+        dataPath?: string,
+        projectName?: string,
+      ) => Promise<{ config: Record<string, unknown>; lockedSecrets: unknown[]; storeError?: string | null }>)
     | null,
   credentialCalls: [] as Array<{ op: 'set' | 'delete'; kind: string; value?: string }>,
 }));
@@ -26,7 +46,18 @@ vi.mock('@/services/configService', () => ({
       return await h.saveImpl(dataPath, config, projectName);
     }
     h.saved.push({ dataPath, config, projectName });
-    return true;
+    // 与生产返回结构一致，确保 drainConfigSaveQueue 的锁定状态/合成键分支被真正执行
+    return { ok: true, lockedSecrets: [] };
+  },
+  refreshConfiguration: async (apply: (config: unknown, status: unknown) => boolean) => {
+    const status = await h.loadImpl!();
+    return apply(status.config, status);
+  },
+  resetLockedConfigSecrets: async (dataPath?: string, projectName?: string) => {
+    if (h.resetImpl) {
+      return await h.resetImpl(dataPath, projectName);
+    }
+    return { config: {}, lockedSecrets: [], storeError: null };
   },
 }));
 
@@ -176,6 +207,8 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     useAppStore.setState(initialState, true);
     h.saved.length = 0;
     h.saveImpl = null;
+    h.loadImpl = null;
+    h.resetImpl = null;
     h.credentialCalls.length = 0;
 
     useAppStore.setState({
@@ -198,6 +231,24 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     } else {
       delete (globalThis as Record<string, unknown>).localStorage;
     }
+  });
+
+  it('persists interface motion preference and keeps legacy defaults enabled', async () => {
+    setTauriEnv(true);
+    useAppStore.getState().importConfig(makeConfig());
+    expect(useAppStore.getState().interfaceMotionEnabled).toBe(true);
+
+    useAppStore.getState().setInterfaceMotionEnabled(false);
+    useAppStore.getState().setConfigPersistenceReady(true);
+    await flushSaveConfigAsync();
+
+    expect(h.saved).toHaveLength(1);
+    const saved = h.saved[0].config as unknown as MxuConfig;
+    expect(saved.settings.interfaceMotionEnabled).toBe(false);
+
+    useAppStore.getState().setInterfaceMotionEnabled(true);
+    useAppStore.getState().importConfig(saved);
+    expect(useAppStore.getState().interfaceMotionEnabled).toBe(false);
   });
 
   it('removes retired spot fishing without changing other tasks or switching fishing modes', () => {
@@ -340,6 +391,27 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(h.saved).toHaveLength(0);
   });
 
+  it('defaults legacy overlays to protected and persists their capture settings independently', async () => {
+    const config = makeConfig();
+    const { importConfig, setFishingOverlay, setDebugOverlay } = useAppStore.getState();
+    importConfig(config);
+    useAppStore.getState().setConfigPersistenceReady(true);
+    expect(useAppStore.getState().debugOverlay.antiCapture).toBe(true);
+    expect(useAppStore.getState().fishingOverlay.antiCapture).toBe(true);
+    setFishingOverlay({ antiCapture: false });
+    expect(useAppStore.getState().debugOverlay.antiCapture).toBe(true);
+    await flushSaveConfigAsync();
+    expect(h.saved).toHaveLength(1);
+    const saved = h.saved[0].config as unknown as MxuConfig;
+    setDebugOverlay({ antiCapture: false });
+    setFishingOverlay({ antiCapture: true });
+    expect(useAppStore.getState().debugOverlay.antiCapture).toBe(false);
+    expect(useAppStore.getState().fishingOverlay.antiCapture).toBe(true);
+    importConfig(saved);
+    expect(useAppStore.getState().debugOverlay.antiCapture).toBe(true);
+    expect(useAppStore.getState().fishingOverlay.antiCapture).toBe(false);
+  });
+
   it('does not echo saveConfig when applying external config-changed via importConfig', async () => {
     setTauriEnv(false);
     useAppStore.getState().importConfig(makeConfig());
@@ -376,10 +448,16 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(useAppStore.getState().instances[0].selectedTasks[0].enabled).toBe(false);
   });
 
-  it('skips saveConfig when only runtime-only isRunning changes via restoreBackendStates', async () => {
+  it('restores a scheduled run on reconnect without echoing runtime state to config', async () => {
     setTauriEnv(true);
     useAppStore.getState().importConfig(makeConfig());
     useAppStore.getState().setConfigPersistenceReady(true);
+
+    useAppStore.getState().updateInstance('tab-1', {
+      isRunning: true, activeRunId: 'previous', runFrameSize: '1280×720',
+    });
+    useAppStore.getState().importConfig(makeConfig(), { preserveLocalState: true });
+    expect(useAppStore.getState().instances[0].runFrameSize).toBe('1280×720');
 
     useAppStore.getState().restoreBackendStates({
       instances: {
@@ -388,6 +466,7 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
           resourceLoaded: true,
           taskerInited: true,
           isRunning: true,
+          activeRun: { id: 'run-1', policy: 'daily', startedAt: 42, trigger: 'schedule' },
           taskRunState: {
             statuses: { 'task-1': 'running' },
             mappings: { '101': 'task-1' },
@@ -404,6 +483,13 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     });
 
     expect(useAppStore.getState().instances[0].isRunning).toBe(true);
+    expect(useAppStore.getState().instances[0].activeRunId).toBe('run-1');
+    expect(useAppStore.getState().instances[0].runFrameSize).toBeUndefined();
+    expect(useAppStore.getState().scheduleExecutions['tab-1']).toEqual({
+      policyName: 'daily', startTime: 42,
+    });
+    useAppStore.getState().importConfig(makeConfig(), { preserveLocalState: true });
+    expect(useAppStore.getState().instances[0].activeRunId).toBe('run-1');
     expect(hasPendingConfigSave()).toBe(false);
 
     await vi.advanceTimersByTimeAsync(1000);
@@ -448,6 +534,7 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     useAppStore.getState().importConfig(makeConfig({ lastActiveInstanceId: 'tab-1' }));
     useAppStore.getState().setConfigPersistenceReady(true);
 
+    useAppStore.setState({ dataPath: '' });
     // Clicking tab-2 on WebUI stores preference locally and does NOT trigger saveConfig
     useAppStore.getState().setActiveInstance('tab-2');
     expect(useAppStore.getState().activeInstanceId).toBe('tab-2');
@@ -616,6 +703,46 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(events.indexOf('save:done')).toBeLessThan(events.indexOf('cred:done'));
   });
 
+  it('persists edits made while a save with lockedSecrets is in flight', async () => {
+    setTauriEnv(true);
+    useAppStore.getState().importConfig(makeConfig());
+    useAppStore.getState().setConfigPersistenceReady(true);
+
+    let releaseFirstSave!: () => void;
+    let firstSaveStarted!: () => void;
+    const firstSaveStartedPromise = new Promise<void>((res) => {
+      firstSaveStarted = res;
+    });
+    const firstSaveGate = new Promise<void>((res) => {
+      releaseFirstSave = res;
+    });
+    let saveCount = 0;
+
+    h.saveImpl = async (dataPath, config, projectName) => {
+      saveCount++;
+      if (saveCount === 1) {
+        firstSaveStarted();
+        await firstSaveGate;
+      }
+      h.saved.push({ dataPath, config, projectName });
+      return { ok: true, lockedSecrets: [] };
+    };
+
+    useAppStore.getState().setWebServerPort(18081);
+    await vi.advanceTimersByTimeAsync(500);
+    await firstSaveStartedPromise;
+
+    // 保存请求在途期间产生的新编辑不能被当成已落盘
+    useAppStore.getState().setTheme('light');
+    releaseFirstSave();
+    await flushSaveConfigAsync();
+
+    expect(saveCount).toBe(2);
+    const last = h.saved[h.saved.length - 1].config as { settings: { theme: string } };
+    expect(last.settings.theme).toBe('light');
+    expect(hasPendingConfigSave()).toBe(false);
+  });
+
   it('does not advance the persisted baseline when saveConfig returns false, allowing a subsequent retry', async () => {
     setTauriEnv(true);
     useAppStore.getState().importConfig(makeConfig());
@@ -723,7 +850,7 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     // Queue an immediate flush without changing state while save 1 is still in flight.
     const flushPromise = flushSaveConfigAsync();
     releaseFirstSave();
-    await flushPromise;
+    await expect(flushPromise).rejects.toThrow('Failed to persist host configuration');
 
     // Must not spin-retry the identical failed snapshot inside the same drain cycle.
     expect(attempt).toBe(1);
@@ -785,5 +912,171 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(windowPin.opacity).toBe(100);
     expect(windowPin.opacityCustomized).toBe(false);
     expect(windowPin.clickThrough).toBe(false);
+  });
+
+  it('keeps edits made while the host is reopening locked fields', async () => {
+    setTauriEnv(true);
+    useAppStore.getState().importConfig(makeConfig());
+    useAppStore.getState().setLockedSecretStatus({ lockedSecrets: [], storeError: 'offline' });
+    useAppStore.getState().setConfigPersistenceReady(true);
+    h.loadImpl = async () => {
+      useAppStore.getState().setTheme('dark');
+      return { config: makeConfig({ settings: { theme: 'light' } }) as unknown as Record<string, unknown>, lockedSecrets: [] };
+    };
+    useAppStore.getState().setTheme('light');
+    await vi.advanceTimersByTimeAsync(600);
+    expect(useAppStore.getState().theme).toBe('dark');
+    expect(useAppStore.getState().secretStoreError).toBe('offline');
+  });
+
+  it('reloads full config when saveConfig returns staleDegradedView or exits degraded mode', async () => {
+    setTauriEnv(true);
+    useAppStore.getState().importConfig(makeConfig());
+    useAppStore.getState().setLockedSecretStatus({
+      lockedSecrets: [
+        {
+          scope: {
+            kind: 'preAction',
+            container: 'instances',
+            instanceId: 'tab-1',
+            actionKey: 'pa-1',
+            legacyWithoutId: false,
+            index: 0,
+          },
+          field: 'args',
+          reason: 'storeUnavailable',
+        },
+      ],
+      storeError: 'keychain locked',
+    });
+    useAppStore.getState().setConfigPersistenceReady(true);
+
+    let loadCalls = 0;
+    h.loadImpl = async () => {
+      loadCalls++;
+      return {
+        config: makeConfig({ settings: { theme: 'light' } }) as unknown as Record<string, unknown>,
+        lockedSecrets: [],
+        storeError: null,
+      };
+    };
+    h.saveImpl = async () => ({ ok: false, errorKind: 'staleDegradedView', errorMessage: 'stale' });
+
+    useAppStore.getState().setTheme('light');
+    await vi.advanceTimersByTimeAsync(600);
+
+    expect(loadCalls).toBe(1);
+    expect(useAppStore.getState().lockedSecrets).toEqual([]);
+    expect(useAppStore.getState().secretStoreError).toBeNull();
+  });
+
+  it('blocks reopenRecentlyClosed immediately after removeInstance and flushes before reset', async () => {
+    setTauriEnv(true);
+    useAppStore.getState().importConfig(makeConfig());
+    useAppStore.getState().setLockedSecretStatus({
+      lockedSecrets: [
+        {
+          scope: {
+            kind: 'preAction',
+            container: 'instances',
+            instanceId: 'tab-2',
+            actionKey: 'pa-1',
+            legacyWithoutId: false,
+            index: 0,
+          },
+          field: 'args',
+          reason: 'keyMissing',
+        },
+      ],
+      storeError: null,
+    });
+    useAppStore.getState().setConfigPersistenceReady(true);
+
+    // Close tab-2 and immediately attempt to reopen BEFORE 500ms debounce fires
+    useAppStore.getState().removeInstance('tab-2');
+    expect(useAppStore.getState().reopenRecentlyClosed('tab-2')).toBeNull();
+
+    // Edit theme (within 500ms debounce) then immediately call resetLockedConfigSecrets
+    const callOrder: string[] = [];
+    h.saveImpl = async (dataPath, config, projectName) => {
+      callOrder.push('save');
+      h.saved.push({ dataPath, config, projectName });
+      return { ok: true, lockedSecrets: useAppStore.getState().lockedSecrets };
+    };
+    h.resetImpl = async () => {
+      callOrder.push('reset');
+      return {
+        config: makeConfig({ settings: { theme: 'dark' } }) as unknown as Record<string, unknown>,
+        lockedSecrets: [],
+        storeError: null,
+      };
+    };
+
+    useAppStore.getState().setTheme('light');
+    const ok = await useAppStore.getState().resetLockedConfigSecrets();
+    expect(ok).toBe(true);
+    expect(callOrder).toEqual(['save', 'reset']);
+  });
+
+  it('reloads config with allowFallback=false when exiting degraded view after save clears lockedSecrets', async () => {
+    setTauriEnv(true);
+    useAppStore.getState().importConfig(makeConfig());
+    useAppStore.getState().setLockedSecretStatus({
+      lockedSecrets: [
+        {
+          scope: {
+            kind: 'preAction',
+            container: 'instances',
+            instanceId: 'tab-2',
+            actionKey: 'pa-1',
+            legacyWithoutId: false,
+            index: 0,
+          },
+          field: 'args',
+          reason: 'keyMissing',
+        },
+      ],
+      storeError: null,
+    });
+    useAppStore.getState().setConfigPersistenceReady(true);
+
+    let loadCalls = 0;
+    h.saveImpl = async () => ({ ok: true, lockedSecrets: [] });
+    h.loadImpl = async () => {
+      loadCalls++;
+      return {
+        config: makeConfig({ settings: { theme: 'light' } }) as unknown as Record<string, unknown>,
+        lockedSecrets: [],
+        storeError: null,
+      };
+    };
+
+    useAppStore.getState().setTheme('light');
+    await vi.advanceTimersByTimeAsync(600);
+
+    expect(loadCalls).toBe(1);
+    expect(useAppStore.getState().lockedSecrets).toEqual([]);
+    expect(useAppStore.getState().secretStoreError).toBeNull();
+  });
+
+  it('flushes multiAccountStats toggle immediately without waiting for the 500ms debounce', async () => {
+    setTauriEnv(false);
+    useAppStore.getState().importConfig(makeConfig());
+    useAppStore.getState().setConfigPersistenceReady(true);
+    h.saved.length = 0;
+
+    useAppStore.getState().setMultiAccountStats(false);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(h.saved.length).toBe(1);
+    expect((h.saved[0].config.settings as { multiAccountStats?: boolean }).multiAccountStats).toBe(false);
+
+    useAppStore.getState().setMultiAccountStats(true);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(h.saved.length).toBe(2);
+    expect((h.saved[1].config.settings as { multiAccountStats?: boolean }).multiAccountStats).toBe(true);
   });
 });

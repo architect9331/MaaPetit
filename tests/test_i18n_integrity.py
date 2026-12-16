@@ -7,20 +7,35 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
-TRANSLATABLE_FIELDS = {"welcome", "description", "contact", "label", "pattern_msg", "min_filled_msg"}
+TRANSLATABLE_FIELDS = {"welcome", "description", "contact", "label", "pattern_msg", "min_filled_msg", "placeholder"}
 LOCALE_ENTRY_RE = re.compile(
-    r"""^[ \t]*(?:(?P<key>[\w$]+|"[\w$]+"|'[\w$]+'):\s*"""
+    # A locale may define several sibling fields on one line. Consume quoted
+    # values whole so braces and commas in translations stay inside the value.
+    r"""(?:^|(?<=[{,]))[ \t]*(?:(?P<key>[\w$]+|"[\w$]+"|'[\w$]+'):\s*"""
     r"""(?:(?P<object>\{)|(?P<value>'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"))"""
-    r"""|(?P<end>\}),?[ \t]*$)""",
+    r""")|(?P<end>\})(?=,|[ \t]*$)""",
     re.MULTILINE,
 )
 INTERPOLATION_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 
 
 def _client_locale_placeholders(locale: str) -> dict[str, list[str]]:
+    return {key: sorted(INTERPOLATION_RE.findall(value)) for key, value in _client_locale_values(locale).items()}
+
+
+def _client_locale_values(locale: str) -> dict[str, str]:
     source = (ROOT / f"client/src/i18n/locales/{locale}.ts").read_text(encoding="utf-8")
+    # Include the notification namespace spread into the main locale object.
+    if "...notifications," in source:
+        module = ROOT / f"client/src/i18n/locales/notifications/{locale}.ts"
+        fields = module.read_text(encoding="utf-8").strip().removeprefix("export default {").removesuffix("};")
+        source = source.replace("...notifications,", fields)
+    return _locale_fields(source)
+
+
+def _locale_fields(source: str) -> dict[str, str]:
     path: list[str] = []
-    translations: dict[str, list[str]] = {}
+    translations: dict[str, str] = {}
     # The locale modules contain nested objects with string leaves.
     for entry in LOCALE_ENTRY_RE.finditer(source):
         if entry["end"]:
@@ -31,7 +46,7 @@ def _client_locale_placeholders(locale: str) -> dict[str, list[str]]:
         if entry["object"]:
             path.append(key)
         else:
-            translations[".".join([*path, key])] = sorted(INTERPOLATION_RE.findall(entry["value"]))
+            translations[".".join([*path, key])] = entry["value"]
     return translations
 
 
@@ -56,6 +71,19 @@ def _collect_dollar_keys(node, found: set[str], raw_cjk: list[tuple[str, str]], 
 
 
 class I18nIntegrityTests(unittest.TestCase):
+    def test_inline_fields_do_not_capture_following_siblings(self):
+        fields = _locale_fields(
+            'notification: { status: { ok: "OK, {{count}}", failed: "Failed" }, title: "Title" },'
+        )
+        self.assertEqual(
+            fields,
+            {
+                "notification.status.ok": '"OK, {{count}}"',
+                "notification.status.failed": '"Failed"',
+                "notification.title": '"Title"',
+            },
+        )
+
     def test_client_locales_match_keys_and_interpolations(self):
         reference = _client_locale_placeholders("zh-CN")
         self.assertIn("logs.messages.scheduleStarted", reference)
@@ -65,6 +93,21 @@ class I18nIntegrityTests(unittest.TestCase):
                 self.assertSetEqual(set(actual), set(reference))
                 differences = {key: actual[key] for key in reference if actual[key] != reference[key]}
                 self.assertEqual(differences, {}, "Interpolation placeholders differ from zh-CN")
+
+    def test_community_client_locales_keep_interpolations(self):
+        # Community-maintained locales may lag behind: missing keys fall back to en-US at runtime,
+        # so only the keys they do translate must keep zh-CN's interpolation placeholders.
+        reference = _client_locale_placeholders("zh-CN")
+        for locale in ("vi-VN",):
+            with self.subTest(locale=locale):
+                actual = _client_locale_placeholders(locale)
+                differences = {key: value for key, value in actual.items() if key in reference and value != reference[key]}
+                self.assertEqual(differences, {}, "Interpolation placeholders differ from zh-CN")
+                orphans = sorted(set(actual) - set(reference))
+                self.assertEqual(orphans, [], "Keys missing from zh-CN (typo or removed key)")
+                values = _client_locale_values(locale)
+                cjk = {key: value for key, value in values.items() if CJK_RE.search(value)}
+                self.assertEqual(cjk, {}, "Untranslated Chinese text in a community locale")
 
     def test_interface_languages_complete_and_clean(self):
         interface = _read_json(ROOT / "interface.json")
@@ -81,6 +124,11 @@ class I18nIntegrityTests(unittest.TestCase):
         cjk_in_en = {k: v for k, v in en.items() if CJK_RE.search(v)}
         self.assertEqual(cjk_in_en, {}, f"Unexpected CJK characters in en_us.json: {cjk_in_en}")
 
+        # vi_vn is community-maintained: untranslated keys fall back to en_us in the client.
+        vi = _read_json(ROOT / languages["vi_vn"])
+        cjk_in_vi = {k: v for k, v in vi.items() if CJK_RE.search(v)}
+        self.assertEqual(cjk_in_vi, {}, f"Unexpected CJK characters in vi_vn.json: {cjk_in_vi}")
+
         referenced: set[str] = set()
         raw_cjk: list[tuple[str, str]] = []
         _collect_dollar_keys(interface, referenced, raw_cjk, "interface.json")
@@ -94,6 +142,8 @@ class I18nIntegrityTests(unittest.TestCase):
         self.assertEqual(missing_zh, set(), f"Missing keys in zh_cn.json: {sorted(missing_zh)}")
         self.assertEqual(missing_en, set(), f"Missing keys in en_us.json: {sorted(missing_en)}")
         self.assertEqual(unused_zh, set(), f"Unused keys in zh_cn.json: {sorted(unused_zh)}")
+        unused_vi = set(vi.keys()) - referenced
+        self.assertEqual(unused_vi, set(), f"Unused keys in vi_vn.json (typo or removed key): {sorted(unused_vi)}")
 
     def test_cuisine_recipes_en_covers_all_dishes(self):
         recipes = _read_json(ROOT / "resource/data/cuisine_recipes.json")

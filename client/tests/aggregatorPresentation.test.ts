@@ -16,7 +16,7 @@ vi.mock('react', async importOriginal => {
     return actual.useState(initial as never);
   } };
 });
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'zh-CN' } }) }));
 vi.mock('../src/components/aggregator/useAggregatorFeed', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/components/aggregator/useAggregatorFeed')>();
   return { ...actual, useAggregatorFeed: () => ({ response: fixture.response, loading: false, error: '', reset: fixture.reset, now: fixture.now, status: null, crops: [], hot: [], load: vi.fn(), updateItem: vi.fn(), resetPending: fixture.reset }) };
@@ -50,7 +50,7 @@ describe('F-02 catalog price and metadata', () => {
   it.each(['card', 'list'])('renders catalog fallback and category in %s without null or fabricated zero', view => {
     fixture.view = view; fixture.response = response('shop_items', [{ id: 'catalog', item_name: 'fixture', price: null, catalog_price: 540, catalog_category: '家具', notes: null }]);
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html).toContain('540'); expect(html).toContain('aggregator.currency'); expect(html).toContain('家具'); expect(html).not.toContain('null');
+    expect(html).toContain('540'); expect(html).toContain('aggregator.currency'); expect(html).toContain('aggregator.catalogCategory.furniture'); expect(html).not.toContain('null');
     fixture.response = response('shop_items', [{ id: 'no-price', item_name: 'fixture', price: null, catalog_price: null, notes: null }]);
     expect(renderToStaticMarkup(createElement(AggregatorPage))).not.toContain('aggregator.price');
   });
@@ -58,6 +58,33 @@ describe('F-02 catalog price and metadata', () => {
     expect(getItemDisplayPrice({ id: 1, price: 0, catalog_price: 540 })).toBe(0);
     expect(getItemDisplayPrice({ id: 1, price: '100', catalog_price: 540 })).toBe(100);
     for (const item of [{ id: 1 }, { id: 1, price: null }, { id: 1, price: '' }, { id: 1, price: ' ' }, { id: 1, price: 'NaN' }]) expect(getItemDisplayPrice(item)).toBeNull();
+  });
+  it('renders the shop multi-condition filter bar and item attribute chips only on the shop channel', () => {
+    fixture.channel = 'shop';
+    fixture.response = response('shop_items', [{
+      id: 'item-1',
+      item_name: '冬日雪宴发饰',
+      catalog_category: '服饰',
+      catalog_subcategory: '饰品',
+      catalog_item_type: '头饰',
+      catalog_colors: '|蓝色|粉色|',
+      catalog_materials: '|布艺|',
+      catalog_style: '浪漫',
+      catalog_quality: '紫色',
+    }]);
+    const shopHtml = renderToStaticMarkup(createElement(AggregatorPage));
+    expect(shopHtml).toContain('data-testid="aggregator-shop-filter-bar"');
+    expect(shopHtml).toContain('aggregator.catalogCategory.clothing');
+    expect(shopHtml).toContain('data-shop-item-attrs="true"');
+    expect(shopHtml).toContain('aggregator.catalogColor.blue');
+    expect(shopHtml).toContain('aggregator.catalogColor.pink');
+    expect(shopHtml).toContain('aggregator.catalogMaterial.fabric');
+    expect(shopHtml).toContain('aggregator.catalogStyle.romantic');
+
+    fixture.channel = 'wanted';
+    fixture.response = response('wanted_items', [{ id: 'w-1', item_name: '求购木材' }]);
+    const wantedHtml = renderToStaticMarkup(createElement(AggregatorPage));
+    expect(wantedHtml).not.toContain('data-testid="aggregator-shop-filter-bar"');
   });
 });
 describe('F-03 player grouping retains all original interactions', () => {
@@ -85,8 +112,8 @@ describe('F-03 player grouping retains all original interactions', () => {
       { id: 'v2', author_name: 'Alice', star_code: 'AB12CD34', crops_data: '番茄:46', content: '开岛到晚市前' },
     ]);
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html).toContain('<h3 class="font-semibold text-sm leading-5 break-words line-clamp-3">辣椒</h3>');
-    expect(html).toContain('<h3 class="font-semibold text-sm leading-5 break-words line-clamp-3">番茄</h3>');
+    expect(html).toMatch(/<h3[^>]*>辣椒<\/h3>/);
+    expect(html).toMatch(/<h3[^>]*>番茄<\/h3>/);
     expect(html).not.toContain('星空码: NQHY2P8G');
     expect(html).toContain('开岛到晚市前');
   });

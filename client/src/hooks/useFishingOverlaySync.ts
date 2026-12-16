@@ -93,6 +93,7 @@ interface FishingOverlaySyncPayload {
   customX: number | null;
   customY: number | null;
   collapsed: boolean;
+  antiCapture: boolean;
   clickThroughLocked: boolean;
   opacity: number;
   headerHeight: number;
@@ -100,6 +101,13 @@ interface FishingOverlaySyncPayload {
   preview: boolean;
   previewResetNonce: number;
   language: string;
+  uiMode: string;
+  islandTheme: string;
+  islandCollapseMode: string;
+  islandAutoCollapseSec: number;
+  islandAutoExpandOnFishing: boolean;
+  islandRareCatchToast: boolean;
+  appTheme: string;
 }
 
 /**
@@ -115,6 +123,7 @@ export function useFishingOverlaySync(ready: boolean) {
     fishingOverlayPreviewResetNonce,
     setFishingOverlay,
     language,
+    theme,
     backendOS,
   } = useAppStore(
     useShallow((state) => ({
@@ -123,6 +132,7 @@ export function useFishingOverlaySync(ready: boolean) {
       fishingOverlayPreviewResetNonce: state.fishingOverlayPreviewResetNonce,
       setFishingOverlay: state.setFishingOverlay,
       language: state.language,
+      theme: state.theme,
       backendOS: state.backendOS,
     })),
   );
@@ -239,6 +249,7 @@ export function useFishingOverlaySync(ready: boolean) {
       customX: fishingOverlay.customX ?? null,
       customY: fishingOverlay.customY ?? null,
       collapsed: fishingOverlay.collapsed,
+      antiCapture: fishingOverlay.antiCapture,
       clickThroughLocked: fishingOverlay.clickThroughLocked,
       opacity: fishingOverlay.opacity / 100,
       headerHeight: 36,
@@ -246,6 +257,13 @@ export function useFishingOverlaySync(ready: boolean) {
       preview,
       previewResetNonce: fishingOverlayPreviewResetNonce,
       language,
+      uiMode: fishingOverlay.uiMode,
+      islandTheme: fishingOverlay.islandTheme,
+      islandCollapseMode: fishingOverlay.islandCollapseMode,
+      islandAutoCollapseSec: fishingOverlay.islandAutoCollapseSec,
+      islandAutoExpandOnFishing: fishingOverlay.islandAutoExpandOnFishing,
+      islandRareCatchToast: fishingOverlay.islandRareCatchToast,
+      appTheme: theme,
     });
 
     hasActivatedRef.current = fishingOverlay.enabled;
@@ -256,5 +274,6 @@ export function useFishingOverlaySync(ready: boolean) {
     fishingOverlayPreviewResetNonce,
     fishingActive,
     language,
+    theme,
   ]);
 }

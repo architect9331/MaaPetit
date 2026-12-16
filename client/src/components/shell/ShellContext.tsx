@@ -52,6 +52,10 @@ export interface ShellContextValue {
   sidebarExpandedOverlay: boolean;
   setSidebarExpandedOverlay: (open: boolean) => void;
 
+  /** Desktop navigation rail collapsed state (shared by sidebar and status bar). */
+  sidebarCollapsed: boolean;
+  toggleSidebarCollapsed: () => void;
+
   /** Mobile (<768px) slide-out navigation drawer state. */
   mobileDrawerOpen: boolean;
   setMobileDrawerOpen: (open: boolean) => void;
@@ -97,7 +101,8 @@ export interface ShellContextValue {
   pushBackEntry: (entry: WorkbenchBackEntry) => void;
   popBackEntry: () => void;
   clearBackStack: () => void;
-  navigateRootPage: (page: PageView) => void;
+  aggregatorInitialPanel: 'channel' | SubscriptionPanel;
+  navigateRootPage: (page: PageView, panel?: SubscriptionPanel) => void;
 
   /** Persistent portal slots for unique Toolbar & ConnectionPanel hosts. */
   toolbarSlotEl: HTMLDivElement | null;
@@ -128,6 +133,7 @@ export function ShellProvider({
   const [connectPopoverOpen, setConnectPopoverOpen] = useState(false);
   const [activeConnectAnchorEl, setActiveConnectAnchorEl] = useState<HTMLElement | null>(null);
   const [sidebarExpandedOverlay, setSidebarExpandedOverlay] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const [cropInitialTab, setCropInitialTab] = useState<CropWorkbenchTab>('handbook');
@@ -166,6 +172,7 @@ export function ShellProvider({
   }, []);
 
   const toggleLogs = useCallback(() => setLogsOpen((prev) => !prev), []);
+  const toggleSidebarCollapsed = useCallback(() => setSidebarCollapsed((prev) => !prev), []);
   const toggleMobileDrawer = useCallback(() => setMobileDrawerOpen((prev) => !prev), []);
   const toggleConnectPopover = useCallback((anchor?: HTMLElement | null) => {
     const next = !connectPopoverOpenRef.current;
@@ -207,8 +214,10 @@ export function ShellProvider({
     }
   }, [setCurrentPage]);
 
+  const [aggregatorInitialPanel, setAggregatorInitialPanel] = useState<'channel' | SubscriptionPanel>('channel');
   const navigateRootPage = useCallback(
-    (page: PageView) => {
+    (page: PageView, panel?: SubscriptionPanel) => {
+      setAggregatorInitialPanel(panel ?? 'channel');
       backStackRef.current = [];
       setBackStack([]);
       setFlowerJumpTarget(null);
@@ -303,6 +312,8 @@ export function ShellProvider({
       activeConnectAnchorEl,
       sidebarExpandedOverlay,
       setSidebarExpandedOverlay,
+      sidebarCollapsed,
+      toggleSidebarCollapsed,
       mobileDrawerOpen,
       setMobileDrawerOpen,
       toggleMobileDrawer,
@@ -336,6 +347,7 @@ export function ShellProvider({
       pushBackEntry,
       popBackEntry,
       clearBackStack,
+      aggregatorInitialPanel,
       navigateRootPage,
       toolbarSlotEl,
       setToolbarSlotEl,
@@ -352,6 +364,8 @@ export function ShellProvider({
       toggleConnectPopover,
       activeConnectAnchorEl,
       sidebarExpandedOverlay,
+      sidebarCollapsed,
+      toggleSidebarCollapsed,
       mobileDrawerOpen,
       toggleMobileDrawer,
       showAddTaskPanel,
@@ -384,6 +398,7 @@ export function ShellProvider({
       pushBackEntry,
       popBackEntry,
       clearBackStack,
+      aggregatorInitialPanel,
       navigateRootPage,
       toolbarSlotEl,
       connectionSlotEl,
@@ -404,3 +419,5 @@ export function useShell(): ShellContextValue {
 export function useOptionalShell(): ShellContextValue | null {
   return useContext(ShellContext);
 }
+
+type SubscriptionPanel = 'subscriptions' | 'priceSubscriptions';

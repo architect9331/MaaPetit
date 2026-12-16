@@ -56,6 +56,7 @@ import { getInterfaceLangKey } from '@/i18n';
 import { resolveI18nText } from '@/services/contentResolver';
 import { isTaskAvailable } from '@/utils/developerTasks';
 import { decryptPasswordOptionValues } from '@/utils/passwordOptionValues';
+import { stripPlaintextSecretsForDegradedImport } from '@/utils/lockedSecrets';
 import {
   exportFileWithToast,
   exportWithToast,
@@ -70,6 +71,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { useShell } from './ShellContext';
 import { MobileNavTrigger } from './MobileNavTrigger';
 import { MobileSheet } from './MobileSheet';
+import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
 
 const LazyRecentlyClosedPanel = lazy(async () => {
   const module = await import('@/components/RecentlyClosedPanel');
@@ -136,17 +138,7 @@ export function computeTabRailScrollLeftForItem({
   return current;
 }
 
-/** Translate vertical mouse-wheel deltas into horizontal scroll offsets when the rail overflows. */
-export function computeTabRailWheelScrollDelta(
-  deltaX: number,
-  deltaY: number,
-  deltaMode: number,
-): number {
-  if (deltaY === 0) return 0;
-  if (deltaX !== 0 && Math.abs(deltaX) >= Math.abs(deltaY)) return 0;
-  const scale = deltaMode === 1 ? 24 : deltaMode === 2 ? 160 : 1;
-  return deltaY * scale;
-}
+export { computeTabRailWheelScrollDelta } from '@/utils/tabBarWheelScroll';
 
 export interface FlowTabCloseState {
   openInstanceCount: number;
@@ -256,31 +248,6 @@ export function FlowQuickPickMenu({
     </>
   );
 }
-
-/** Persist per-instance run start timestamps globally across route switches and unmounted periods. */
-const instanceRunStartedAt = new Map<string, number>();
-
-function syncInstanceRunTimestamps(instances: Array<{ id: string; isRunning: boolean }>) {
-  const runningIds = new Set<string>();
-  for (const inst of instances) {
-    if (inst.isRunning) {
-      runningIds.add(inst.id);
-      if (!instanceRunStartedAt.has(inst.id)) {
-        instanceRunStartedAt.set(inst.id, Date.now());
-      }
-    } else {
-      instanceRunStartedAt.delete(inst.id);
-    }
-  }
-  for (const id of Array.from(instanceRunStartedAt.keys())) {
-    if (!runningIds.has(id)) {
-      instanceRunStartedAt.delete(id);
-    }
-  }
-}
-
-syncInstanceRunTimestamps(useAppStore.getState().instances);
-useAppStore.subscribe((state) => state.instances, syncInstanceRunTimestamps);
 
 type CloseConfirmData = { ids: string[]; name?: string } | null;
 
@@ -545,27 +512,6 @@ export function DesktopMainWorkspace() {
     }
   }, [railOverflow, quickPickOpen]);
 
-  // Support vertical mouse-wheel scrolling along the horizontal flow tab rail
-  useEffect(() => {
-    if (isMobile || instances.length === 0) return;
-    const el = tabRailRef.current;
-    if (!el) return;
-    const onWheel = (event: WheelEvent) => {
-      const maxScroll = el.scrollWidth - el.clientWidth;
-      if (maxScroll <= 1) return;
-      const delta = computeTabRailWheelScrollDelta(event.deltaX, event.deltaY, event.deltaMode);
-      if (delta === 0) return;
-      event.preventDefault();
-      const nextScrollLeft = Math.max(0, Math.min(maxScroll, el.scrollLeft + delta));
-      if (nextScrollLeft !== el.scrollLeft) {
-        el.scrollLeft = nextScrollLeft;
-        updateRailFade();
-      }
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [isMobile, instances.length, updateRailFade]);
-
   // Ensure a flow tab (and its close button) scrolls fully into view inside the rail
   const scrollTabIntoView = useCallback(
     (tabId: string) => {
@@ -790,13 +736,20 @@ export function DesktopMainWorkspace() {
         })
         .filter((task): task is SavedTask & { expanded: boolean } => task !== null);
 
+      const degradedImport =
+        useAppStore.getState().lockedSecrets.length > 0
+          ? stripPlaintextSecretsForDegradedImport(importedTasks, payload.preActions, mergedOptions)
+          : { tasks: importedTasks, preActions: payload.preActions, stripped: false };
+      if (degradedImport.stripped) {
+        toast.warning(t('config.lockedImportSecretsStripped'));
+      }
       const displayName = tabName || t('instance.defaultName');
       const newId = createInstance(displayName, true, { blank: true });
       updateInstance(newId, {
-        selectedTasks: importedTasks,
+        selectedTasks: degradedImport.tasks,
         ...(payload.controllerName !== undefined && { controllerName: payload.controllerName }),
         ...(payload.resourceName !== undefined && { resourceName: payload.resourceName }),
-        ...(payload.preActions !== undefined && { preActions: payload.preActions }),
+        ...(degradedImport.preActions !== undefined && { preActions: degradedImport.preActions }),
       });
       if (payload.controllerName) {
         setSelectedController(newId, payload.controllerName);
@@ -1002,31 +955,9 @@ export function DesktopMainWorkspace() {
 
   const isRunning = Boolean(activeInstance?.isRunning);
   const prevRunningRef = useRef(isRunning);
-  const activeId = activeInstance?.id;
-  const [runElapsedSec, setRunElapsedSec] = useState(() => {
-    if (!activeId || !isRunning) return 0;
-    const started = instanceRunStartedAt.get(activeId);
-    return started ? Math.max(0, Math.floor((Date.now() - started) / 1000)) : 0;
-  });
-
-  useEffect(() => {
-    const runningIds = new Set<string>();
-    for (const inst of instances) {
-      if (inst.isRunning) {
-        runningIds.add(inst.id);
-        if (!instanceRunStartedAt.has(inst.id)) {
-          instanceRunStartedAt.set(inst.id, Date.now());
-        }
-      } else {
-        instanceRunStartedAt.delete(inst.id);
-      }
-    }
-    for (const id of Array.from(instanceRunStartedAt.keys())) {
-      if (!runningIds.has(id)) {
-        instanceRunStartedAt.delete(id);
-      }
-    }
-  }, [instances]);
+  const startedAt = isRunning ? activeInstance?.activeRunStartedAt : undefined;
+  const [now, setNow] = useState(Date.now);
+  const runElapsedSec = startedAt === undefined ? 0 : Math.max(0, Math.floor((now - startedAt) / 1000));
 
   // Auto-open log drawer when starting execution
   useEffect(() => {
@@ -1037,21 +968,12 @@ export function DesktopMainWorkspace() {
   }, [isRunning, setLogsOpen]);
 
   useEffect(() => {
-    if (!isRunning || !activeId) {
-      setRunElapsedSec(0);
-      return;
-    }
-    if (!instanceRunStartedAt.has(activeId)) {
-      instanceRunStartedAt.set(activeId, Date.now());
-    }
-    const updateElapsed = () => {
-      const startedAt = instanceRunStartedAt.get(activeId);
-      setRunElapsedSec(startedAt ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000)) : 0);
-    };
-    updateElapsed();
-    const timer = window.setInterval(updateElapsed, 1000);
+    if (startedAt === undefined) return;
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
-  }, [isRunning, activeId]);
+  }, [startedAt]);
 
   const enabledCount = useMemo(
     () => tasks.filter((task) => task.enabled || task.runOnce).length,
@@ -1098,9 +1020,13 @@ export function DesktopMainWorkspace() {
 
   const presets = projectInterface?.preset ?? [];
   const hasFlows = instances.length > 0;
+  const flowTabLayoutKey = useMemo(
+    () => instances.map((instance) => `${instance.id}:${instance.name}`).join('|'),
+    [instances],
+  );
 
   return (
-    <div key="main-view" className="flex-1 min-h-0 flex flex-col overflow-hidden bg-bg-canvas">
+    <div key="main-view" className="mp-motion-scope flex-1 min-h-0 flex flex-col overflow-hidden bg-bg-canvas">
       {/* Chapter 8 Scheme A 56px Page Header (Mobile: compact 52px header with ☰ + flow picker + ⋯ + Start/Stop) */}
       <header className={clsx('mp-page-header', !isMobile && '!px-5')}>
         <div
@@ -1137,8 +1063,14 @@ export function DesktopMainWorkspace() {
                   onScroll={updateRailFade}
                   role="tablist"
                   aria-label={t('redesign.nav.instances', '自动流')}
-                  className="mp-rail-scroll mp-flow-rail-scroll"
+                  className="relative mp-rail-scroll mp-flow-rail-scroll mp-has-selection-indicator"
                 >
+                  <SelectionIndicator
+                    containerRef={tabRailRef}
+                    activeKey={activeInstance?.id ?? ''}
+                    variant="segmented"
+                    layoutKey={flowTabLayoutKey}
+                  />
                   {instances.map((inst) => {
                     const isActive = inst.id === activeInstance?.id;
                     const isEditing = editingId === inst.id;
@@ -1167,6 +1099,7 @@ export function DesktopMainWorkspace() {
                           }
                         }}
                         data-instance-id={inst.id}
+                        data-selection-key={inst.id}
                         role="tab"
                         aria-selected={isActive}
                         onMouseDown={(e) => {
@@ -1206,7 +1139,7 @@ export function DesktopMainWorkspace() {
                           openInstanceContextMenu(e, inst.id);
                         }}
                         className={clsx(
-                          'group mp-rail-tab max-w-[168px]',
+                          'relative z-[1] group mp-rail-tab max-w-[168px]',
                           isActive && 'active',
                           !isEditing && (canClose || isClosing) && 'mp-rail-tab-closable',
                           isCloseVisible && 'is-close-visible',
@@ -1331,14 +1264,16 @@ export function DesktopMainWorkspace() {
                   aria-expanded={addFlowOpen}
                   title={t('redesign.nav.newInstance', '新建自动流')}
                   className={clsx(
-                    'h-8 px-2 rounded-[8px] inline-flex items-center gap-1 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0',
+                    'mp-header-action h-8 px-2 rounded-[8px] inline-flex items-center gap-1 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0',
                     addFlowOpen
                       ? 'bg-bg-panel text-text-primary'
                       : 'text-text-secondary hover:bg-bg-panel hover:text-text-primary',
                   )}
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t('redesign.nav.newInstance', '新建自动流')}</span>
+                  <span className="mp-header-action-label">
+                    {t('redesign.nav.newInstance', '新建自动流')}
+                  </span>
                 </button>
               )}
 
@@ -1350,14 +1285,16 @@ export function DesktopMainWorkspace() {
                   aria-expanded={showRecentlyClosed}
                   title={t('recentlyClosed.title', '最近关闭')}
                   className={clsx(
-                    'h-8 px-2 rounded-[8px] inline-flex items-center gap-1 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0',
+                    'mp-header-action h-8 px-2 rounded-[8px] inline-flex items-center gap-1 text-[13px] font-medium transition-colors whitespace-nowrap shrink-0',
                     showRecentlyClosed
                       ? 'bg-bg-panel text-text-primary'
                       : 'text-text-secondary hover:bg-bg-panel hover:text-text-primary',
                   )}
                 >
                   <History className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t('recentlyClosed.title', '最近关闭')}</span>
+                  <span className="mp-header-action-label">
+                    {t('recentlyClosed.title', '最近关闭')}
+                  </span>
                 </button>
               )}
 

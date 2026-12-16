@@ -20,6 +20,7 @@ import {
   Unplug,
 } from 'lucide-react';
 import clsx from 'clsx';
+import { MacOSPermissionNotice } from './connection/MacOSPermissionNotice';
 import { maaService } from '@/services/maaService';
 import { queueWindowWork } from '@/services/explorationService';
 import { syncDisplayProfile } from '@/services/displayProfileService';
@@ -42,7 +43,6 @@ import {
   isDesktopWindowControllerType,
 } from '@/utils/controller';
 import { getInterfaceLangKey } from '@/i18n';
-import { isTauri } from '@/utils/paths';
 import {
   isResourceDirty,
   releaseResourceSafely,
@@ -1002,7 +1002,6 @@ export function ConnectionPanel({
         requestedPathCount: resourcePaths.length,
         resIds,
         waitForResult: (resId) => waitForResResult(resId),
-        isDesktopRuntime: isTauri(),
         destroyResource: (id) => maaService.destroyResource(id),
       });
 
@@ -1084,17 +1083,11 @@ export function ConnectionPanel({
       return;
     }
 
-    // WebUI 后端不支持释放已加载资源，禁止热切换以免新旧资源包混用
-    if (!isTauri() && (isResourceLoaded || lastLoadedResourceRef.current !== null)) {
-      setResourceError(t('resource.webuiHotSwitchUnsupported'));
-      return;
-    }
-
     // 更新选中状态
     setSelectedResource(instanceId, resource.name);
 
     // 如果之前已加载过资源，需要先销毁再加载
-    if (lastLoadedResourceRef.current !== null) {
+    if (isResourceLoaded || lastLoadedResourceRef.current !== null) {
       await switchResource(resource);
     } else {
       // 首次加载
@@ -1841,6 +1834,10 @@ export function ConnectionPanel({
         </button>
       )}
 
+      {controllerType === 'MacOS' && (
+        <MacOSPermissionNotice disabled={isRunning || isConnecting} onReady={handleSearch} />
+      )}
+
       {/* 可折叠内容 - 使用 grid 动画实现平滑展开/折叠 */}
       <div
         className="grid transition-[grid-template-rows] duration-150 ease-out"
@@ -2012,7 +2009,7 @@ export function ConnectionPanel({
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[14px] font-semibold text-text-primary">
-                    {deviceList.some((d) => !d.isHistorical) ? '选择游戏窗口' : '未找到游戏窗口'}
+                    {deviceList.some((d) => !d.isHistorical) ? t('controller.selectGameWindow') : t('controller.gameWindowNotFound')}
                   </span>
                   <div className="flex items-center gap-3">
                   {isConnected && !isRunning && (
@@ -2037,7 +2034,7 @@ export function ConnectionPanel({
                     ) : (
                       <RefreshCw className="w-3.5 h-3.5" />
                     )}
-                    <span>重新扫描</span>
+                    <span>{t('controller.rescan')}</span>
                   </button>
                   </div>
                 </div>
@@ -2080,10 +2077,10 @@ export function ConnectionPanel({
                 ) : (
                   <div className="space-y-2.5">
                     <div className="rounded-[8px] border border-warning/40 bg-warning/10 px-3 py-2.5 text-xs leading-5 text-warning">
-                      {deviceError || '未检测到匹配的游戏窗口，请检查游戏是否已启动并进入主窗口。'}
+                      {deviceError || t('controller.noMatchingWindow')}
                     </div>
                     <p className="text-[12px] leading-5 text-text-secondary">
-                      若仅停留在启动器或位于其他虚拟桌面，请切回游戏主画面后点击「重新扫描」，双屏建议设为无边框窗口并以管理员身份运行。
+                      {t('controller.noMatchingWindowHint')}
                     </p>
                   </div>
                 )}
@@ -2101,11 +2098,10 @@ export function ConnectionPanel({
                         isLoadingResource ||
                         activeInstance?.isRunning ||
                         resourceDirty ||
-                        (!isTauri() && isResourceLoaded) ||
                         false
                       }
                       title={
-                        resourceDirty || (!isTauri() && isResourceLoaded)
+                        resourceDirty
                           ? t('resource.webuiHotSwitchUnsupported')
                           : undefined
                       }
@@ -2141,7 +2137,7 @@ export function ConnectionPanel({
                     }}
                     className="w-full flex items-center justify-between text-[12.5px] font-medium text-accent hover:text-accent-hover transition-colors py-0.5"
                   >
-                    <span>前往设置 › 通用</span>
+                    <span>{t('controller.goToGeneralSettings')}</span>
                     <ChevronRight className="w-4 h-4 shrink-0" />
                   </button>
                 </div>
@@ -2305,7 +2301,7 @@ export function ConnectionPanel({
                   : { isIncompatible: false, reason: '' };
                 const isSelectedIncompatible = selectedResourceCompatibility.isIncompatible;
 
-                const webuiHotSwitchBlocked = resourceDirty || (!isTauri() && isResourceLoaded);
+                const webuiHotSwitchBlocked = resourceDirty;
                 const resourceDisabled = Boolean(
                   isLoadingResource || activeInstance?.isRunning || webuiHotSwitchBlocked,
                 );

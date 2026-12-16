@@ -10,7 +10,7 @@ MaaPetit/
 |-- tasks/                    # 模块化任务、预任务与内置预设定义（*.json）
 |-- options/                  # 全局游戏键位、对话策略与窗口失焦/画面配置（*.json）
 |-- resource/
-|   |-- i18n/                 # 任务与选项的多语言字典（zh_cn.json / en_us.json）
+|   |-- i18n/                 # 任务与选项的多语言字典（zh_cn.json / en_us.json / 社区维护的 vi_vn.json）
 |   |-- image/                # UI 模板匹配素材
 |   |-- model/                # PP-OCRv6 small 模型及鱼影检测、海岸分割 ONNX 模型
 |   `-- pipeline/             # MaaFramework 流水线节点定义（*.json）
@@ -50,5 +50,5 @@ MaaPetit/
 - **在本地搭环境、编译前端或热更新根目录 `MaaPetit.exe`**：阅读 [本地构建与打包](build.md)。
 - **新增自动化任务、编写 Python 自定义动作、调用寻路或 ONNX 模型**：阅读 [Agent 扩展开发](custom-agent.md)，并配合查阅 [Interface 与任务配置](../protocol/interface-schema.md) 及 [Pipeline 与模型约定](../protocol/pipeline-schema.md)。
 - **运行本地单元测试、排查 CI 失败、了解发版与增量补丁机制**：阅读 [测试、CI 与发布](testing-and-ci.md)。
-- **准备提交 Pull Request、核对三端版本号与更新日志格式**：阅读 [参与贡献与 PR 指南](contributing.md)。
+- **准备提交 Pull Request、核对三端版本号与更新日志格式**：阅读 [参与贡献与 PR 指南](contributing.md)，并在构思新功能前先确认未触及 [功能永久不予实现声明](non-goals.md)。
 - **修改使用手册、开发文档或 `docs/nav.json` 导航树**：阅读 [文档编写规范](documentation-guidelines.md)。

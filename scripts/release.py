@@ -30,7 +30,8 @@ CACHE = ROOT / ".build" / "downloads"
 SOURCE_DIRS = ("src", "ai", "client", "resource", "tasks", "options", "docs", "build", "scripts", "tests", "licenses", "changelog.d", ".github")
 SOURCE_FILES = ("interface.json", ".gitignore", ".gitattributes", ".node-version",
                 ".python-version", "rust-toolchain.toml", "pyproject.toml", "uv.lock",
-                "AGENTS.md", "README.md", "README.en.md", "CHANGELOG.md",
+                "AGENTS.md", "requirements.macos.txt", "requirements.macos.lock",
+                "README.md", "README.en.md", "CHANGELOG.md",
                 "THIRD_PARTY_NOTICES.md", "LICENSE", "LICENSE.md")
 RUNTIME_DIRS = ("ai", "resource", "tasks", "options")
 GENERATED_DIRS = {"node_modules", "target", "dist", "__pycache__", ".git", "schemas", ".cloudflare", ".wrangler"}
@@ -548,7 +549,7 @@ def validate_client_cache(cache_dir: Path) -> tuple[Path, Path]:
     exe_path = cache_dir / "mxu.exe"
     licenses_dir = cache_dir / "licenses/dependencies"
     meta_path = cache_dir / "meta.json"
-    for required in (exe_path, licenses_dir / "index.json", meta_path):
+    for required in (exe_path, cache_dir / "maapetitd.exe", licenses_dir / "index.json", meta_path):
         if not required.is_file():
             raise ValueError(f"Client cache missing {required.name}: {required}")
     meta = read_json(meta_path)
@@ -566,6 +567,7 @@ def save_client_cache(cache_dir: Path, executable: Path, licenses_dir: Path) -> 
         shutil.rmtree(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(executable, cache_dir / "mxu.exe")
+    shutil.copy2(executable.with_name("maapetitd.exe"), cache_dir / "maapetitd.exe")
     shutil.copytree(licenses_dir, cache_dir / "licenses/dependencies")
     meta = {
         "client_version": expected_client_version(),
@@ -592,7 +594,7 @@ def staged_release_files(stage_dir: Path) -> list[Path]:
         and p.relative_to(stage_root).parts[0].lower() not in {"debug", "debug_exports", "cache", "config", "logs"}
         and "__pycache__" not in p.relative_to(stage_root).parts
         and p.resolve().is_relative_to(stage_root)
-        and p.suffix.lower() not in GENERATED_SUFFIXES
+        and p.suffix.lower() != ".pdb"
         and not is_local_helper(p, root=stage_root)
     )
 
@@ -692,7 +694,9 @@ def installer_from_input(input_path: Path, output: Path | None = None) -> Path:
 
 
 def package(executable: Path, *, client_cache: Path | None = None, save_cache: Path | None = None,
-            installer_mode: Literal["auto", "required", "skip"] = "auto"):
+            installer_mode: Literal["auto", "required", "skip"] = "auto",
+            signing_key_pem: str | None = None) -> None:
+    signing_key = signing_key_pem if signing_key_pem is not None else os.environ.get("INTEGRITY_SIGNING_KEY", "")
     if installer_mode not in {"auto", "required", "skip"}:
         raise ValueError("Invalid installer mode")
     compiler = None if installer_mode == "skip" else find_makensis()
@@ -709,6 +713,7 @@ def package(executable: Path, *, client_cache: Path | None = None, save_cache: P
     try:
         stage = prepare(stage, verify=False)
         shutil.copy2(executable, stage / "MaaPetit.exe")
+        shutil.copy2(executable.with_name("maapetitd.exe"), stage / "maapetitd.exe")
         if cached_licenses is not None:
             shutil.copytree(cached_licenses, stage / "licenses/dependencies", dirs_exist_ok=True)
             print(f"Reused verified prebuilt desktop client cache: {client_cache}", flush=True)
@@ -717,8 +722,24 @@ def package(executable: Path, *, client_cache: Path | None = None, save_cache: P
             if save_cache is not None:
                 save_client_cache(save_cache, executable, stage / "licenses/dependencies")
                 print(f"Saved prebuilt desktop client cache: {save_cache}", flush=True)
+        _build_dir = str(ROOT / "build")
+        if _build_dir not in sys.path:
+            sys.path.insert(0, _build_dir)
+        import integrity_manifest as gim
+        manifest_path, _ = gim.generate_and_sign(
+            stage,
+            platform="windows-x86_64",
+            version=version,
+            client_version=expected_client_version(ROOT),
+            signing_key_pem=signing_key,
+        )
         # Runtime checks produce logs; only selected release files enter the archive.
         release_files = staged_release_files(stage)
+        stage_resolved = stage.resolve()
+        gim.assert_archive_covers_manifest(
+            manifest_path,
+            (p.relative_to(stage_resolved).as_posix() for p in release_files),
+        )
         out = ROOT / "artifacts"
         binary_zip = out / f"MaaPetit-v{version}-win-x86_64.zip"
         source_zip = out / f"MaaPetit-v{version}-source.zip"
@@ -773,11 +794,13 @@ def main():
     elif args.command == "installer":
         print(f"Installer: {installer_from_input(args.input, args.output)}", flush=True)
     else:
+        signing_key = os.environ.pop("INTEGRITY_SIGNING_KEY", "")
         package(
             args.executable.resolve(),
             client_cache=args.client_cache.resolve() if args.client_cache else None,
             save_cache=args.save_client_cache.resolve() if args.save_client_cache else None,
             installer_mode=args.installer,
+            signing_key_pem=signing_key,
         )
 
 

@@ -19,6 +19,7 @@
 
   /* Flat visual tokens aligned with Artideck v00-palette / visual/themes.css (Cool Light) */
   --mp-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --mp-motion-press: 120ms;
   --mp-btn-bg: var(--color-bg-elevated, #ffffff);
   --mp-btn-border-bottom: var(--color-border-strong);
   --mp-shadow-ctrl: 0 1px 2px rgb(15 23 42 / 0.04);
@@ -52,6 +53,7 @@
 
   /* Responsive desktop shell dimensions (Chapter 8 Scheme 1 / Scheme A) */
   --mp-sidebar-width: 180px;
+  --mp-sidebar-collapsed-width: 56px;
   --mp-queue-width: 320px;
   --mp-log-height: 256px;
 }
@@ -140,7 +142,7 @@ button, input, select, textarea { font-family: inherit; }
   font-weight: 500;
   white-space: nowrap;
   box-shadow: var(--mp-shadow-ctrl);
-  transition: background-color 120ms var(--mp-ease), border-color 120ms var(--mp-ease), box-shadow 120ms var(--mp-ease), opacity 120ms var(--mp-ease);
+  transition: background-color var(--mp-motion-press) var(--mp-ease), border-color var(--mp-motion-press) var(--mp-ease), box-shadow var(--mp-motion-press) var(--mp-ease), opacity var(--mp-motion-press) var(--mp-ease), transform var(--mp-motion-press) var(--mp-ease);
 }
 .mp-btn:hover:not(:disabled) {
   border-color: var(--color-border-strong);
@@ -217,7 +219,7 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: background-color 120ms var(--mp-ease), color 120ms var(--mp-ease), border-color 120ms var(--mp-ease);
+  transition: background-color var(--mp-motion-press) var(--mp-ease), color var(--mp-motion-press) var(--mp-ease), border-color var(--mp-motion-press) var(--mp-ease), transform var(--mp-motion-press) var(--mp-ease);
 }
 .mp-icon-btn:hover:not(:disabled) {
   color: var(--color-text-primary);
@@ -229,6 +231,27 @@ html.dark .mp-icon-btn:hover:not(:disabled) {
 .mp-icon-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* 顶部操作按钮的窄窗收起契约（<1024px，与悬浮小地图按钮的收起断点一致）：
+   - .mp-header-action-label：文字视觉隐藏，保留读屏名称（勿用 hidden lg:inline，
+     display:none 会连读屏名称一起移除）。
+   - .mp-header-action：按钮收为 32px 方形（定义在 @layer components 之后）。
+   适用于主工作区顶部（新建自动流/最近关闭/小地图/定时/开始停止），
+   以及页面级 .mp-page-header-right 操作区（聚合站、统计、本地相册、常驻辅助）。
+   新增顶部图标按钮时请复用这两个类，不要另造断点。 */
+@media (max-width: 1023px) {
+  .mp-header-action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
 }
 
 /* Artideck 64px unified page header & flush underline tabs */
@@ -275,6 +298,8 @@ html.dark .mp-page-header {
   height: 56px;
   min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior: contain;
   scrollbar-width: none;
 }
 .mp-tabs::-webkit-scrollbar {
@@ -359,6 +384,7 @@ html.dark .mp-tab.active .mp-tab-count {
 
 /* Artideck flat segmented control */
 .mp-segmented {
+  position: relative;
   display: inline-flex;
   align-items: center;
   padding: 2px;
@@ -403,6 +429,37 @@ html.dark :is(.mp-seg-item, .mp-segmented-item):is(.active, .is-active) {
   background: #2f3544;
   color: var(--color-text-primary);
   box-shadow: inset 0 0 0 1px var(--color-border-strong);
+}
+
+.mp-selection-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  transform-origin: top left;
+}
+.mp-selection-indicator-nav {
+  border-radius: 8px;
+  background: var(--mp-selected-bg);
+  box-shadow: inset 0 0 0 1px var(--mp-selected-border);
+}
+.mp-selection-indicator-segmented {
+  border-radius: 6px;
+  background: var(--color-bg-elevated, var(--color-bg-secondary));
+  box-shadow: var(--mp-shadow-thumb);
+}
+html.dark .mp-selection-indicator-segmented {
+  background: #2f3544;
+  box-shadow: inset 0 0 0 1px var(--color-border-strong);
+}
+.mp-segmented.mp-has-selection-indicator :is(.mp-seg-item, .mp-segmented-item):is(.active, .is-active),
+.mp-rail-scroll.mp-has-selection-indicator > .mp-rail-tab:is(.active, .is-active) {
+  background: transparent;
+  box-shadow: none;
+}
+.mp-flow-rail-scroll > .mp-selection-indicator-segmented {
+  border-radius: 4px;
 }
 
 /* Artideck recessed medallion badges */
@@ -604,6 +661,8 @@ html.dark .mp-select-trigger:hover:not(:disabled) {
   gap: 4px;
   min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior: contain;
   scrollbar-width: none;
 }
 .mp-rail-scroll.mp-flow-rail-scroll {
@@ -994,6 +1053,66 @@ html.dark .mp-conn-pill-connecting {
   background: var(--color-accent);
 }
 
+/* 导航栏收起为图标栏时的分组标记：文字标题退化为居中细横线，
+   与侧栏内其它发丝线（分隔线、滚动条）同色系，双主题自适应。 */
+.mp-nav-group-rule {
+  display: block;
+  width: 20px;
+  height: 1px;
+  border-radius: 1px;
+  background: var(--color-border-strong);
+}
+
+/* Desktop navigation seam collapse handle (hover/focus reveal, no scrollbar overlap) */
+.mp-sidebar-toggle-zone {
+  position: absolute;
+  inset-block: 0;
+  left: 100%;
+  width: 12px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+}
+.mp-sidebar-toggle {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border-chrome);
+  border-left: 0;
+  border-radius: 0 6px 6px 0;
+  background: var(--mxu-bg-chrome, var(--color-bg-chrome));
+  color: var(--color-text-secondary);
+  box-shadow: var(--mp-shadow-ctrl);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms var(--mp-ease), color 120ms var(--mp-ease),
+    background-color 120ms var(--mp-ease);
+}
+.mp-sidebar-toggle-zone:hover .mp-sidebar-toggle,
+.mp-sidebar-toggle-zone:focus-within .mp-sidebar-toggle {
+  opacity: 1;
+  pointer-events: auto;
+}
+.mp-sidebar-toggle:hover:not(:disabled) {
+  color: var(--color-text-primary);
+  filter: brightness(0.985);
+}
+html.dark .mp-sidebar-toggle:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+@media (any-hover: none) {
+  .mp-sidebar-toggle {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 /* Chapter 8 Pill Modifiers / Dex Card / Search Primitives (dual-theme; base .mp-pill defined above) */
 .mp-pill.neutral {
   background: var(--color-bg-panel);
@@ -1293,6 +1412,61 @@ html.dark .mp-welcome-prose a {
 }
 } /* end @layer components */
 
+/* 顶部操作按钮在窄窗收起文字后统一为 32px 圆角方形，避免同一行出现
+   mp-btn-sm / !px-2 / h-8 px-2 三种不同宽度（图标按钮对齐同一网格）。
+   顺带建立定位上下文，让 mp-header-action-label 的绝对定位收敛在按钮内，
+   调用点无需再各自补 relative。
+   必须留在 layer 之外：Tailwind 的 px-* / w-* 在 @layer utilities，
+   会盖掉 @layer components 里的同名声明。 */
+@media (max-width: 1023px) {
+  .mp-header-action {
+    position: relative;
+    width: 2rem;
+    min-width: 2rem;
+    padding-inline: 0;
+    justify-content: center;
+  }
+}
+
+/* 始终只有图标的顶部按钮（小地图编辑/窗口模式），任何宽度下都是 32px 方形。 */
+.mp-header-icon-action {
+  width: 2rem;
+  min-width: 2rem;
+  padding-inline: 0;
+}
+
+/* 相邻按钮合并为一组的容器（小地图开关/编辑/窗口模式等紧凑工具组）：
+   首尾保留 8px 圆角，中间无缝共享边框，悬停/聚焦项抬高层级避免边框被邻项遮挡。 */
+.mp-btn-group {
+  display: inline-flex;
+  align-items: center;
+}
+.mp-btn-group > * + * {
+  margin-left: -1px;
+}
+.mp-btn-group > :first-child:not(:last-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  /* 激活态首按钮的右描边不能被相邻按钮盖住。 */
+  position: relative;
+  z-index: 1;
+}
+.mp-btn-group > :last-child:not(:first-child) {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.mp-btn-group > :not(:first-child):not(:last-child) {
+  border-radius: 0;
+}
+.mp-btn-group > :is(button, a):not(:disabled):is(:hover, :active) {
+  position: relative;
+  z-index: 2;
+}
+.mp-btn-group > :is(button, a):focus-visible {
+  position: relative;
+  z-index: 3;
+}
+
 /* Defensive custom chevron fallback if any native single-line <select> is rendered. */
 select:not([multiple]):not([size]) {
   appearance: none;
@@ -1477,28 +1651,639 @@ html.dark .mp-heart-btn {
 
 /* Cooking Recipe Ingredient Rarity Chips */
 .mp-ing-chip-gold {
-  background: rgba(245, 177, 74, 0.14);
-  border: 1px solid rgba(245, 177, 74, 0.38);
+  background: #fff8e6;
+  border: 1px solid #f0cf82;
   color: #925c0b;
 }
 html.dark .mp-ing-chip-gold {
-  color: #f6c473;
+  background: rgba(245, 177, 74, 0.14);
+  border-color: rgba(245, 177, 74, 0.38);
+  color: #f7ca7c;
 }
 .mp-ing-chip-purple {
-  background: rgba(168, 122, 255, 0.14);
-  border: 1px solid rgba(168, 122, 255, 0.36);
+  background: #f5effe;
+  border: 1px solid #d8c2f8;
   color: #6d31c8;
 }
 html.dark .mp-ing-chip-purple {
-  color: #c9abff;
+  background: rgba(168, 122, 255, 0.15);
+  border-color: rgba(168, 122, 255, 0.38);
+  color: #d1b5ff;
+}
+
+/* Artideck Cooking Recipe Catalog (Grid + Container-Query L1/L2/Mobile List) */
+.mp-cook-thumb-normal {
+  background: #edf5ff;
+  border: 1px solid #c5ddfc;
+}
+html.dark .mp-cook-thumb-normal {
+  background: rgba(96, 165, 250, 0.16);
+  border-color: rgba(96, 165, 250, 0.36);
+}
+.mp-cook-thumb-purple {
+  background: #f5effe;
+  border: 1px solid #d8c2f8;
+}
+html.dark .mp-cook-thumb-purple {
+  background: rgba(168, 122, 255, 0.15);
+  border-color: rgba(168, 122, 255, 0.38);
+}
+.mp-cook-thumb-gold {
+  background: #fff8e6;
+  border: 1px solid #f0cf82;
+}
+html.dark .mp-cook-thumb-gold {
+  background: rgba(245, 177, 74, 0.14);
+  border-color: rgba(245, 177, 74, 0.38);
+}
+
+.mp-cook-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 500;
+  background: var(--color-bg-panel);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.mp-cook-tag.is-normal {
+  background: #edf5ff;
+  color: #2563eb;
+  font-weight: 600;
+}
+html.dark .mp-cook-tag.is-normal {
+  background: rgba(96, 165, 250, 0.16);
+  color: #93c5fd;
+}
+.mp-cook-tag.is-purple {
+  background: #f5effe;
+  color: #6d31c8;
+  font-weight: 600;
+}
+html.dark .mp-cook-tag.is-purple {
+  background: rgba(168, 122, 255, 0.15);
+  color: #d1b5ff;
+}
+.mp-cook-tag.is-gold {
+  background: #fff8e6;
+  color: #925c0b;
+  font-weight: 600;
+}
+html.dark .mp-cook-tag.is-gold {
+  background: rgba(245, 177, 74, 0.14);
+  color: #f7ca7c;
+}
+.mp-cook-tag.is-custom {
+  background: var(--mp-accent-soft);
+  color: var(--color-accent-hover);
+  font-weight: 600;
+}
+html.dark .mp-cook-tag.is-custom {
+  color: var(--color-accent);
+}
+
+.mp-cook-check {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 140ms var(--mp-ease), border-color 140ms var(--mp-ease), color 140ms var(--mp-ease), box-shadow 140ms var(--mp-ease);
+}
+.mp-cook-check.on {
+  background: var(--color-accent);
+  color: var(--color-on-accent, #ffffff);
+  border: none;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--color-accent) 30%, transparent);
+}
+html.dark .mp-cook-check.on {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+.mp-cook-check.off {
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+html.dark .mp-cook-check.off {
+  border-color: var(--color-border-strong);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+.mp-cook-check.off:hover {
+  border-color: var(--color-accent);
+  color: var(--color-text-primary);
+}
+
+.mp-cook-ing-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 7.5px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  line-height: 22px;
+  font-weight: 500;
+  white-space: nowrap;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+}
+html.dark .mp-cook-ing-chip {
+  background: var(--color-bg-tertiary);
+}
+.mp-cook-ing-chip.is-purple {
+  background: #f5effe;
+  border-color: #d8c2f8;
+  color: #6d31c8;
+}
+html.dark .mp-cook-ing-chip.is-purple {
+  background: rgba(168, 122, 255, 0.15);
+  border-color: rgba(168, 122, 255, 0.38);
+  color: #d1b5ff;
+}
+.mp-cook-ing-chip.is-gold {
+  background: #fff8e6;
+  border-color: #f0cf82;
+  color: #925c0b;
+}
+html.dark .mp-cook-ing-chip.is-gold {
+  background: rgba(245, 177, 74, 0.14);
+  border-color: rgba(245, 177, 74, 0.38);
+  color: #f7ca7c;
+}
+
+.mp-cook-list-stage {
+  container-type: inline-size;
+  container-name: cooklist;
+  width: 100%;
+}
+.mp-cook-l1-head,
+.mp-cook-list-row {
+  display: grid;
+  grid-template-columns: 292px 84px minmax(0, 1fr) 114px 82px 128px 34px;
+  align-items: center;
+  gap: 14px;
+}
+.mp-cook-l1-head {
+  padding: 2px 16px 6px;
+}
+.mp-cook-list-row {
+  grid-template-areas: 'dish app ings buff stamina econ check';
+  padding: 10px 16px;
+}
+.mp-cook-list-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mp-cook-row-dish {
+  grid-area: dish;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.mp-cook-row-thumb {
+  width: 54px;
+  height: 54px;
+  border-radius: 9px;
+  padding: 3px;
+}
+.mp-cook-row-info {
+  flex: 1;
+  min-width: 0;
+  padding-top: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.mp-cook-row-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mp-cook-row-name {
+  font-size: 15px;
+  line-height: 20px;
+}
+.mp-cook-row-app {
+  grid-area: app;
+  min-width: 0;
+}
+.mp-cook-row-ings {
+  grid-area: ings;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.mp-cook-row-bottom,
+.mp-cook-row-benefit {
+  display: contents;
+}
+.mp-cook-row-buff {
+  grid-area: buff;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.mp-cook-row-stamina {
+  grid-area: stamina;
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.mp-cook-row-econ {
+  grid-area: econ;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.mp-cook-row-sep {
+  display: none;
+}
+.mp-cook-row-check {
+  grid-area: check;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+@container cooklist (min-width: 1400px) {
+  .mp-cook-l1-head,
+  .mp-cook-list-row {
+    grid-template-columns: 332px 92px minmax(0, 1fr) 130px 96px 146px 40px;
+    gap: 20px;
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+  .mp-cook-row-thumb {
+    width: 58px;
+    height: 58px;
+  }
+}
+@container cooklist (min-width: 940px) and (max-width: 1119px) {
+  .mp-cook-l1-head,
+  .mp-cook-list-row {
+    grid-template-columns: 262px 78px minmax(0, 1fr) 106px 78px 118px 30px;
+    gap: 12px;
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .mp-cook-row-thumb {
+    width: 50px;
+    height: 50px;
+  }
+}
+@container cooklist (min-width: 480px) and (max-width: 939px) {
+  .mp-cook-l1-head {
+    display: none;
+  }
+  .mp-cook-list-rows {
+    padding: 8px 8px 0 0;
+    gap: 14px;
+  }
+  .mp-cook-list-row {
+    grid-template-columns: 72px minmax(0, 1fr);
+    grid-template-areas:
+      'dish dish'
+      'app ings'
+      'bottom bottom';
+    align-items: start;
+    row-gap: 11px;
+    column-gap: 16px;
+    padding: 14px 18px 12px;
+  }
+  .mp-cook-row-dish {
+    gap: 16px;
+  }
+  .mp-cook-row-thumb {
+    width: 72px;
+    height: 72px;
+    border-radius: 10px;
+    padding: 4px;
+  }
+  .mp-cook-row-info {
+    padding-top: 1px;
+    gap: 6px;
+  }
+  .mp-cook-row-title-line {
+    gap: 8px;
+    padding-right: 16px;
+  }
+  .mp-cook-row-name {
+    font-size: 16px;
+    line-height: 22px;
+  }
+  .mp-cook-row-app {
+    width: 72px;
+  }
+  .mp-cook-row-bottom {
+    grid-area: bottom;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-top: 9px;
+    border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+  }
+  .mp-cook-row-benefit {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .mp-cook-row-stamina {
+    width: 72px;
+    justify-content: flex-start;
+    flex-shrink: 0;
+  }
+  .mp-cook-row-econ {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--color-text-muted);
+  }
+  .mp-cook-row-sep {
+    display: inline;
+  }
+  .mp-cook-row-check {
+    position: absolute;
+    top: -7px;
+    right: -7px;
+    z-index: 10;
+  }
+}
+@container cooklist (max-width: 479px) {
+  .mp-cook-l1-head {
+    display: none;
+  }
+  .mp-cook-list-rows {
+    padding: 8px 8px 0 0;
+    gap: 14px;
+  }
+  .mp-cook-list-row {
+    grid-template-columns: 72px minmax(0, 1fr);
+    grid-template-areas:
+      'dish dish'
+      'app ings'
+      'benefit benefit'
+      'econ econ';
+    align-items: start;
+    row-gap: 12px;
+    column-gap: 16px;
+    padding: 14px 18px;
+  }
+  .mp-cook-row-dish {
+    gap: 16px;
+  }
+  .mp-cook-row-thumb {
+    width: 72px;
+    height: 72px;
+    border-radius: 10px;
+    padding: 4px;
+  }
+  .mp-cook-row-info {
+    padding-top: 1px;
+    gap: 5px;
+  }
+  .mp-cook-row-title-line {
+    padding-right: 14px;
+  }
+  .mp-cook-row-name {
+    font-size: 16px;
+    line-height: 22px;
+  }
+  .mp-cook-row-app {
+    width: 72px;
+  }
+  .mp-cook-row-bottom {
+    display: contents;
+  }
+  .mp-cook-row-benefit {
+    grid-area: benefit;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .mp-cook-row-stamina {
+    width: 72px;
+    justify-content: flex-start;
+    flex-shrink: 0;
+  }
+  .mp-cook-row-econ {
+    grid-area: econ;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 9px;
+    border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+    font-size: 11.5px;
+    color: var(--color-text-muted);
+  }
+  .mp-cook-row-sep {
+    display: none;
+  }
+  .mp-cook-row-check {
+    position: absolute;
+    top: -7px;
+    right: -7px;
+    z-index: 10;
+  }
+}
+
+/* Cozy Petit Planet Fishing Dashboard surfaces & lightweight Pond micro-motion */
+.mp-fish-card {
+  border-radius: 14px;
+  box-shadow:
+    0 1px 2px rgb(15 23 42 / 0.04),
+    0 6px 18px rgb(14 116 144 / 0.045);
+}
+html.dark .mp-fish-card {
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.22),
+    inset 0 1px 0 rgb(255 255 255 / 0.03);
+}
+.mp-fish-banner {
+  background:
+    radial-gradient(120% 110% at 0% 0%, color-mix(in srgb, var(--color-accent) 9%, transparent), transparent 56%),
+    radial-gradient(90% 110% at 100% 100%, rgb(56 189 248 / 0.11), transparent 58%),
+    var(--color-bg-elevated, #ffffff);
+}
+html.dark .mp-fish-banner {
+  background:
+    radial-gradient(120% 110% at 0% 0%, color-mix(in srgb, var(--color-accent) 12%, transparent), transparent 56%),
+    radial-gradient(90% 110% at 100% 100%, rgb(56 189 248 / 0.09), transparent 58%),
+    var(--color-bg-elevated);
+}
+.mp-fish-kpi {
+  transition: border-color 160ms var(--mp-ease), box-shadow 180ms var(--mp-ease), transform 160ms var(--mp-ease);
+}
+.mp-fish-kpi:hover {
+  border-color: var(--color-border-strong);
+  box-shadow:
+    0 2px 6px rgb(15 23 42 / 0.06),
+    0 8px 22px rgb(14 116 144 / 0.075);
+}
+html.dark .mp-fish-kpi:hover {
+  box-shadow:
+    0 4px 14px rgb(0 0 0 / 0.3),
+    inset 0 1px 0 rgb(255 255 255 / 0.05);
+}
+.mp-fish-empty {
+  border-style: dashed;
+  border-color: var(--color-border-strong);
+  background:
+    radial-gradient(70% 60% at 50% 24%, rgb(56 189 248 / 0.09), transparent 72%),
+    var(--color-bg-elevated, #ffffff);
+}
+html.dark .mp-fish-empty {
+  background:
+    radial-gradient(70% 60% at 50% 24%, rgb(56 189 248 / 0.08), transparent 72%),
+    var(--color-bg-elevated);
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  html:not([data-mp-motion='off']) .mp-fish-kpi:hover,
+  html:not([data-mp-motion='off']) .mp-fish-chip:hover {
+    transform: translateY(-1px);
+  }
+}
+
+@keyframes mpFishBubbleFloat {
+  0%, 100% {
+    transform: translateY(0);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+@keyframes mpFishBob {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(2.5px);
+  }
+}
+@keyframes mpFishSwim {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  50% {
+    transform: translateX(3.5px);
+  }
+}
+@keyframes mpFishRipple {
+  0%, 100% {
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+.mp-fish-bubble {
+  animation: mpFishBubbleFloat 4.2s ease-in-out infinite;
+}
+.mp-fish-bubble-delay {
+  animation-delay: 1.1s;
+}
+.mp-fish-bubble-slow {
+  animation-duration: 5.4s;
+  animation-delay: 0.5s;
+}
+.mp-fish-bob {
+  animation: mpFishBob 3.2s ease-in-out infinite;
+}
+.mp-fish-swim {
+  animation: mpFishSwim 4.6s ease-in-out infinite;
+}
+.mp-fish-ripple {
+  animation: mpFishRipple 3.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .mp-starsea-aurora,
   .mp-starsea-aurora::before,
-  .mp-heart-btn.is-liked svg {
+  .mp-heart-btn.is-liked svg,
+  .mp-fish-kpi,
+  .mp-fish-chip,
+  .mp-fish-bubble,
+  .mp-fish-bob,
+  .mp-fish-swim,
+  .mp-fish-ripple {
     animation: none !important;
     transition: none !important;
     transform: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-mp-motion='off']) :is(.mp-btn, .mp-icon-btn):not(:disabled):active {
+    transform: scale(0.97);
+  }
+
+  html:not([data-mp-motion='off']) .mp-motion-scope
+    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close) {
+    transition:
+      color 120ms var(--mp-ease),
+      background-color 120ms var(--mp-ease),
+      border-color 120ms var(--mp-ease),
+      box-shadow 120ms var(--mp-ease),
+      opacity 120ms var(--mp-ease),
+      translate 140ms var(--mp-ease),
+      scale 120ms var(--mp-ease);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  html:not([data-mp-motion='off']) .mp-motion-scope
+    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close):hover {
+    translate: 0 -1px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-mp-motion='off']) .mp-motion-scope
+    button:not(:disabled):not([data-selection-key]):not([role='switch']):not(.mp-btn):not(.mp-icon-btn):not(.mp-rail-tab-close):not([data-close-btn]):not(.mp-chip-close):active {
+    translate: 0 0;
+    scale: 0.98;
+  }
+}
+
+html[data-mp-motion='off'] *:not(.animate-spin):not([class*='spin-']),
+html[data-mp-motion='off'] *:not(.animate-spin):not([class*='spin-'])::before,
+html[data-mp-motion='off'] *:not(.animate-spin):not([class*='spin-'])::after {
+  scroll-behavior: auto !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

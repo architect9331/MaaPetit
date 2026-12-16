@@ -10,6 +10,14 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import {
+  hasLockedSecrets,
+  isDesktopSealedSecretValue,
+  isGlobalPasswordOptionLocked,
+  isPasswordOptionLocked,
+  isSealedSecretValue,
+  isSpecialTaskLocked,
+} from '@/utils/lockedSecrets';
 import { useAppStore } from '@/stores/appStore';
 import { isControllerAllowed, isResourceAllowed } from '@/stores/helpers';
 import { useShallow } from 'zustand/react/shallow';
@@ -42,6 +50,7 @@ import { screenshotDirectories } from '@/utils/screenshotFolder';
 import { stripInlineRichText } from '@/utils/richText';
 import { matchesPinyinQuery } from '@/utils/pinyinSearch';
 import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput } from './FormControls';
+import { FlickResetButton } from './FlickResetButton';
 import { GameKeyInput } from './GameKeyInput';
 import { MovementStepsEditor } from './MovementStepsEditor';
 import {
@@ -541,6 +550,7 @@ export function OptionEditor({
     projectInterface,
     setTaskOptionValue,
     globalOptionValues,
+    lockedSecrets,
     setGlobalOptionValue,
     resolveI18nText,
     language,
@@ -552,6 +562,7 @@ export function OptionEditor({
       projectInterface: state.projectInterface,
       setTaskOptionValue: state.setTaskOptionValue,
       globalOptionValues: state.globalOptionValues,
+      lockedSecrets: state.lockedSecrets,
       setGlobalOptionValue: state.setGlobalOptionValue,
       resolveI18nText: state.resolveI18nText,
       language: state.language,
@@ -917,7 +928,30 @@ export function OptionEditor({
         {!inline && <div className="max-w-[60%]">{labelContent}</div>}
         {fields.map((input) => {
           const rawVal = inputValues[input.name] ?? input.default ?? '';
-          const inputValue = typeof rawVal === 'string' ? rawVal : normalizeInputFieldValue(rawVal);
+          const rawInputValue = typeof rawVal === 'string' ? rawVal : normalizeInputFieldValue(rawVal);
+          const isSensitiveSpecialField =
+            (optionKey === '__MXU_WEBHOOK_OPTION__' && input.name === 'url') ||
+            (optionKey === '__MXU_LAUNCH_OPTION__' && input.name === 'args');
+          const isFieldLocked =
+            isDesktopSealedSecretValue(rawInputValue) ||
+            (isSensitiveSpecialField &&
+              isSpecialTaskLocked(lockedSecrets, instanceId, taskId, optionKey)) ||
+            (input.password === true &&
+              (globalScope
+                ? isGlobalPasswordOptionLocked(lockedSecrets, optionKey, input.name)
+                : isPasswordOptionLocked(lockedSecrets, instanceId, taskId, optionKey, input.name)));
+          const isDegradedSensitiveField =
+            (isSensitiveSpecialField || input.password === true) && hasLockedSecrets(lockedSecrets);
+          const fieldDisabled = effectiveDisabled || isFieldLocked || isDegradedSensitiveField;
+          const inputValue = isSealedSecretValue(rawInputValue) ? '' : rawInputValue;
+          const displayInput =
+            isFieldLocked || isDegradedSensitiveField
+              ? {
+                  ...input,
+                  default: undefined,
+                  placeholder: isMxuOption ? 'config.lockedSecretPlaceholder' : t('config.lockedSecretPlaceholder'),
+                }
+              : input;
           const isHotkey = optionDef.type === 'hotkey';
           if (inline && input.input_type === 'movement_steps') {
             return (
@@ -939,14 +973,14 @@ export function OptionEditor({
           return (
             <InputField
               key={input.password ? [instanceId, taskId, optionKey, input.name].join(':') : input.name}
-              input={input}
+              input={displayInput}
               defaultDirectory={screenshotDirectories.get(optionKey)}
               labelContent={inline ? labelContent : undefined}
               value={inputValue}
               isHotkey={isHotkey}
               forceError={isBelowMinFilled}
               onChange={(newVal) => {
-                if (effectiveDisabled) return;
+                if (fieldDisabled) return;
                 commitOptionValue({
                   type: isHotkey ? 'hotkey' : 'input',
                   values: { ...inputValues, [input.name]: newVal },
@@ -955,7 +989,7 @@ export function OptionEditor({
               langKey={langKey}
               resolveI18nText={resolveI18nText}
               basePath={basePath}
-              disabled={effectiveDisabled}
+              disabled={fieldDisabled}
               isMxuOption={isMxuOption}
               t={t}
             />
@@ -979,6 +1013,9 @@ export function OptionEditor({
 
   // 选项超过 4 个时使用 ComboBox（带搜索功能）
   const useComboBox = optionDef.cases.length > 4;
+  const flickMode = selectedCaseName !== 'flick_cast' ? null
+    : optionKey === 'CoastalFishing_CastStrategy' ? 'coastal'
+    : optionKey === 'InlandLakeFishing_CastStrategy' ? 'pond' : null;
   const SelectComponent = useComboBox ? OptionSelectComboBox : OptionSelectDropdown;
 
   return (
@@ -1008,9 +1045,12 @@ export function OptionEditor({
             disabled={effectiveDisabled}
           />
         )}
+        {flickMode && (
+          <FlickResetButton key={flickMode} mode={flickMode} disabled={effectiveDisabled} />
+        )}
         <SelectComponent
-          // 有子选项时由箭头承担 ml-auto 贴右；无子选项时下拉框自身贴右
-          className={clsx('w-[40%] max-w-xs flex-shrink-0', nestedOptionKeys.length === 0 && 'ml-auto')}
+          // 折叠箭头或校准按钮存在时，由它们将整组控件贴右。
+          className={clsx('w-[40%] max-w-xs flex-shrink-0', !flickMode && nestedOptionKeys.length === 0 && 'ml-auto')}
           ariaLabel={stripInlineRichText(optionLabel)}
           value={selectedCaseName}
           disabled={effectiveDisabled}

@@ -18,6 +18,7 @@ import { isTauri } from '@/utils/paths';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useShell } from './ShellContext';
 import { WindowPinControl } from './WindowPinControl';
+import { IntegrityBadge } from './IntegrityNotice';
 
 const LazyUpdatePanel = lazy(async () => {
   const module = await import('@/components/UpdatePanel');
@@ -27,8 +28,13 @@ const LazyUpdatePanel = lazy(async () => {
 export function StatusBar() {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
-  const { connectAnchorRef, connectPopoverOpen, toggleConnectPopover, navigateRootPage } =
-    useShell();
+  const {
+    connectAnchorRef,
+    connectPopoverOpen,
+    toggleConnectPopover,
+    navigateRootPage,
+    sidebarCollapsed,
+  } = useShell();
   const updateLinkRef = useRef<HTMLButtonElement>(null);
   const [showStatusUpdatePanel, setShowStatusUpdatePanel] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -185,7 +191,7 @@ export function StatusBar() {
           onClick={(e) => toggleConnectPopover(e.currentTarget)}
           aria-expanded={connectPopoverOpen}
           className={clsx(
-            'mp-conn-pill min-w-0 max-w-[calc(100%-48px)] !h-7',
+            'mp-conn-pill min-w-0 !h-7',
             connectionPill.className,
           )}
           title={connectionTitle}
@@ -201,23 +207,33 @@ export function StatusBar() {
           )}
         </button>
 
-        <button
-          type="button"
-          onClick={() => setTheme(isDark ? 'light' : 'dark')}
-          aria-label={isDark ? t('settings.themeLight', '浅色模式') : t('settings.themeDark', '深色模式')}
-          title={isDark ? t('settings.themeLight', '浅色模式') : t('settings.themeDark', '深色模式')}
-          className="w-7 h-7 rounded-[6px] border border-border-strong bg-bg-elevated inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors shrink-0"
-        >
-          {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <IntegrityBadge compact />
+          <button
+            type="button"
+            onClick={() => setTheme(isDark ? 'light' : 'dark')}
+            aria-label={isDark ? t('settings.themeLight', '浅色模式') : t('settings.themeDark', '深色模式')}
+            title={isDark ? t('settings.themeLight', '浅色模式') : t('settings.themeDark', '深色模式')}
+            className="w-7 h-7 rounded-[6px] border border-border-strong bg-bg-elevated inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors shrink-0"
+          >
+            {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          </button>
+        </div>
       </footer>
     );
   }
 
   return (
     <footer className="h-8 shrink-0 bg-bg-chrome border-t border-border-chrome flex items-stretch text-xs text-text-secondary select-none">
-      {/* Left 180px block flush-aligned with DesktopSidebar seam (Option B: x=12px pill edge, x=20px dot aligned to nav icons) */}
-      <div className="w-[var(--mp-sidebar-width)] shrink-0 border-r border-border-chrome px-3 flex items-center justify-start min-w-0">
+      {/* Left block flush-aligned with DesktopSidebar seam; follows the rail width when collapsed */}
+      <div
+        className={clsx(
+          'shrink-0 border-r border-border-chrome flex items-center min-w-0',
+          sidebarCollapsed
+            ? 'w-[var(--mp-sidebar-collapsed-width)] justify-center px-0'
+            : 'w-[var(--mp-sidebar-width)] justify-start px-3',
+        )}
+      >
         <button
           id="connection-panel"
           ref={connectAnchorRef}
@@ -225,18 +241,24 @@ export function StatusBar() {
           data-connect-trigger="true"
           onClick={(e) => toggleConnectPopover(e.currentTarget)}
           aria-expanded={connectPopoverOpen}
-          className={clsx('mp-conn-pill min-w-0', connectionPill.className)}
-          title={connectionTitle}
+          aria-label={sidebarCollapsed ? connectionPill.label : undefined}
+          className={clsx(
+            'mp-conn-pill min-w-0',
+            connectionPill.className,
+            sidebarCollapsed && '!w-6 !px-0 !gap-0 justify-center',
+          )}
+          title={sidebarCollapsed ? (connectionTitle ?? connectionPill.label) : connectionTitle}
         >
           <span
             className={clsx('w-[7px] h-[7px] rounded-full shrink-0', connectionPill.dotClassName)}
           />
-          <span className="truncate">{connectionPill.label}</span>
-          {connectPopoverOpen ? (
-            <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
-          ) : (
-            <ChevronUp className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
-          )}
+          {!sidebarCollapsed && <span className="truncate">{connectionPill.label}</span>}
+          {!sidebarCollapsed &&
+            (connectPopoverOpen ? (
+              <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
+            ) : (
+              <ChevronUp className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
+            ))}
         </button>
       </div>
 
@@ -267,6 +289,7 @@ export function StatusBar() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          <IntegrityBadge />
           {tauriRuntime && updateState !== 'hidden' && (
             <>
               <button

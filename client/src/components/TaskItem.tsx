@@ -1,5 +1,6 @@
 import { useAccountStateStore, periodCompleted, periodTaskLabel, crownTargetStars, crownProgress } from '@/stores/accountStateStore';
-import { summarizeRedeemCodes, useRedeemCodesStore } from '@/stores/redeemCodesStore';
+import { useRedeemCodesStore } from '@/stores/redeemCodesStore';
+import { FailureFeedbackButton } from './FailureFeedbackButton';
 import { RedeemCodesPanel } from './RedeemCodesPanel';
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -22,6 +23,7 @@ import {
   CalendarCheck,
   Compass,
   BookOpen,
+  ExternalLink,
   Store,
   Ticket,
   Sparkles,
@@ -70,9 +72,11 @@ import { isMxuSpecialTask, getMxuSpecialTask, findMxuOptionByKey } from '@/types
 import { isPretaskName, getPretaskItem, buildPretaskDef } from '@/types/pretasks';
 import { getInterfaceLangKey } from '@/i18n';
 import { stripInlineRichText } from '@/utils/richText';
+import { getTaskDocsPath, openDocsPage } from '@/utils/docsLinks';
 import clsx from 'clsx';
 import { loggers } from '@/utils/logger';
 import { isPasswordInput } from '@/utils/passwordOptionValues';
+import { isSealedSecretValue } from '@/utils/lockedSecrets';
 
 /** Artideck circular medallion / system icon badge for desktop queue rows, add-task catalog, and detail header */
 export function TaskMedallion({
@@ -559,10 +563,7 @@ export function TaskItem({
       void fetchRedeemState({ silent: true });
     }
   }, [isRedeemTask, redeemInitialized, fetchRedeemState]);
-  const redeemSummary = useMemo(
-    () => (isRedeemTask ? summarizeRedeemCodes(redeemData) : null),
-    [isRedeemTask, redeemData],
-  );
+  const redeemSummary = isRedeemTask ? redeemData?.summary : null;
   const redeemCustomCodesText = useMemo(() => {
     if (!isRedeemTask) return '';
     const opt = task.optionValues?.Redeem_Codes;
@@ -948,7 +949,10 @@ export function TaskItem({
             previews.push({
               key: optionKey,
               label: optionLabel,
-              value: isPasswordInput(firstInput) ? '••••' : inputValue,
+              value:
+                isPasswordInput(firstInput) || isSealedSecretValue(inputValue)
+                  ? '••••'
+                  : inputValue,
               type: 'input',
             });
           }
@@ -2125,6 +2129,7 @@ export function TaskDetailPanel({
     ? t(taskDef?.label || task.taskName)
     : resolveI18nText(taskDef?.label, langKey) || task.taskName;
   const displayName = task.customName || originalLabel;
+  const taskDocsPath = getTaskDocsPath(task.taskName);
   const hasOptions = Boolean(taskDef?.option && taskDef.option.length > 0);
   const hasDescription = Boolean(rawDescription);
   const canEditOptions =
@@ -2181,7 +2186,7 @@ export function TaskDetailPanel({
           <div className="flex items-center gap-3.5 min-w-0">
             <TaskMedallion taskName={task.taskName} size="lg" />
             <div className="min-w-0">
-              <div className="flex items-center gap-2 min-w-0">
+              <div className={clsx('flex items-center gap-2 min-w-0', taskRunStatus === 'failed' && 'flex-wrap')}>
                 <h2 className="text-[18px] font-semibold leading-6 tracking-[-0.01em] text-text-primary truncate">
                   {displayName}
                 </h2>
@@ -2201,6 +2206,12 @@ export function TaskDetailPanel({
                     {t(`taskItem.status.${taskRunStatus}`)}
                   </span>
                 )}
+                {taskRunStatus === 'failed' && (
+                  <FailureFeedbackButton
+                    instanceId={instanceId}
+                    source={{ selectedTaskId: task.id, taskName: task.taskName }}
+                  />
+                )}
               </div>
               <p className="text-[13px] text-text-secondary truncate mt-0.5 max-w-[64ch]">
                 {!canEditOptions
@@ -2215,22 +2226,35 @@ export function TaskDetailPanel({
             </div>
           </div>
 
-          {hasDescription && (
+          <div className="shrink-0 flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setDescOpen((prev) => !prev)}
-              aria-expanded={descOpen}
-              className="shrink-0 inline-flex items-center gap-1 text-[13px] font-medium text-text-secondary hover:text-text-primary px-2 py-1 rounded-[6px] hover:bg-bg-hover transition-colors"
+              data-testid="task-detail-docs-link"
+              onClick={() => void openDocsPage(taskDocsPath, language)}
+              title={t('docs.openTutorialHint', '在文档中心查看对应教程')}
+              className="inline-flex items-center gap-1 text-[13px] font-medium text-text-secondary hover:text-text-primary px-2 py-1 rounded-[6px] hover:bg-bg-hover transition-colors"
             >
-              <span>{t('taskItem.usageGuide', '使用说明')}</span>
-              <ChevronDown
-                className={clsx(
-                  'w-3.5 h-3.5 transition-transform duration-150',
-                  descOpen && 'rotate-180',
-                )}
-              />
+              <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('docs.tutorial', '教程文档')}</span>
+              <ExternalLink className="w-3 h-3 opacity-70 shrink-0" aria-hidden="true" />
             </button>
-          )}
+            {hasDescription && (
+              <button
+                type="button"
+                onClick={() => setDescOpen((prev) => !prev)}
+                aria-expanded={descOpen}
+                className="inline-flex items-center gap-1 text-[13px] font-medium text-text-secondary hover:text-text-primary px-2 py-1 rounded-[6px] hover:bg-bg-hover transition-colors"
+              >
+                <span>{t('taskItem.usageGuide', '使用说明')}</span>
+                <ChevronDown
+                  className={clsx(
+                    'w-3.5 h-3.5 transition-transform duration-150',
+                    descOpen && 'rotate-180',
+                  )}
+                />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Collapsible description disclosure */}

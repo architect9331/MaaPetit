@@ -36,9 +36,11 @@ from maapetit.agent.fishing_stats import (
     ResidentAccountResolver,
     _UidOcrRuntime,
     detect_account_key,
+    is_multi_account_stats_enabled,
     normalize_account_key,
 )
 from maapetit.agent.img_types import Frame
+from maapetit.agent.runtime_paths import data_directory
 from maapetit.paths import app_root
 
 ROOT = app_root()
@@ -50,7 +52,7 @@ STALE_RUNNING_GRACE_SECS = 600
 
 
 def harvest_stats_dir(root: Path | None = None) -> Path:
-    base = Path(root) if root is not None else ROOT
+    base = Path(root) if root is not None else data_directory(ROOT)
     return base / "config" / "harvest_stats"
 
 
@@ -715,7 +717,11 @@ class HarvestSessionTracker:
         self.kind: HarvestKind = kind
         self.meta: dict[str, Any] = dict(meta or {})
         self.root = root
-        self.account_key = normalize_account_key(account_key)
+        self.account_key = (
+            normalize_account_key(account_key)
+            if is_multi_account_stats_enabled(self.root)
+            else "default"
+        )
         self._account_resolver = ResidentAccountResolver(root=self.root)
         if self.account_key != "default":
             self._account_resolver.confirmed_key = self.account_key
@@ -806,6 +812,8 @@ class HarvestSessionTracker:
         return max(1, int(round(self._clock() - self._start_clock)))
 
     def bind_account_key(self, account_key: str | None) -> bool:
+        if not is_multi_account_stats_enabled(self.root):
+            return False
         normalized = normalize_account_key(account_key)
         if normalized == "default" or self.account_key != "default" or self._flushed_once:
             return False
@@ -821,9 +829,11 @@ class HarvestSessionTracker:
         *,
         resolver: ResidentAccountResolver | None = None,
     ) -> str:
+        if not is_multi_account_stats_enabled(self.root):
+            return self.account_key
         if self.account_key == "default" and not self._flushed_once:
             active_resolver = resolver if resolver is not None else self._account_resolver
-            raw_detected = detect_account_key(runtime, frame=frame)
+            raw_detected = detect_account_key(runtime, frame=frame, root=self.root)
             detected = active_resolver.resolve(raw_detected)
             if detected:
                 self.bind_account_key(detected)

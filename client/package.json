@@ -1,7 +1,7 @@
 {
   "name": "maapetit-client",
   "private": true,
-  "version": "2.7.1-maapetit.26",
+  "version": "2.7.1-maapetit.30",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
     "test:watch": "vitest",
     "tauri": "tauri",
     "build:app": "tauri build --no-bundle -- --locked",
+    "dev:daemon": "node devDaemon.mjs",
     "dev:app": "tauri dev"
   },
   "dependencies": {
@@ -31,6 +32,7 @@
     "clsx": "^2.1.1",
     "dompurify": "^3.3.1",
     "driver.js": "^1.4.0",
+    "fflate": "0.8.2",
     "i18next": "^25.7.4",
     "jsonc-parser": "^3.3.1",
     "loglevel": "^1.9.2",

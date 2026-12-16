@@ -1,4 +1,6 @@
 import { useAccountStateStore } from '@/stores/accountStateStore';
+import { useIntegrityStore } from '@/stores/integrityStore';
+import { IntegrityBanner } from '@/components/shell/IntegrityNotice';
 import { useFishingOverlaySync } from '@/hooks/useFishingOverlaySync';
 import { useWindowPinSync } from '@/hooks/useWindowPinSync';
 import {
@@ -24,11 +26,12 @@ import type { BadPathType } from '@/components';
 import {
   autoLoadInterface,
   loadConfig,
-  consumeSelfSave,
-  markSelfSave,
+  needsConfigRefresh,
+  refreshConfiguration,
+  configChange,
+  type ConfigEvent,
   resolveI18nText,
   maaService,
-  stopInstanceTasksAndExitApp,
 } from '@/services';
 import type { ConfigRecoveryNotice } from '@/services';
 import { clearIconDataUrlCache, loadIconAsDataUrl } from '@/services/contentResolver';
@@ -46,7 +49,6 @@ import {
   checkForSilentUpdate,
   MANDATORY_AUTO_UPDATE_INTERVAL_MINUTES,
   scheduleAutoUpdateChecks,
-  setAutoTaskLaunchPending,
   tryAutoInstallUpdate,
 } from '@/services/silentUpdater';
 import { initTelemetry, isTelemetryBlockedByBuild } from '@/services/telemetryService';
@@ -54,18 +56,20 @@ import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { useShallow } from 'zustand/react/shallow';
 import { bindGlobalHotkeys, isGlobalHotkeyActive } from '@/services/globalHotkeys';
-import { flushFileLogs, logClientDiagnosticContext, loggers } from '@/utils/logger';
+import { logClientDiagnosticContext, loggers } from '@/utils/logger';
 import { collectRuntimeDiagnosticContext } from '@/utils/diagnosticContext';
-import { setBackendPort, getApiBase, apiGet } from '@/utils/backendApi';
+import { getApiBase } from '@/utils/backendApi';
 import { getAllLogsFromBackend, type LogEntryDto } from '@/utils/logStdout';
 import { cleanupExpiredLogs, cleanupOrphanCache, trimLogBudgets } from '@/utils/logRetention';
 import { useMaaCallbackLogger, useMaaAgentLogger } from '@/utils/useMaaCallbackLogger';
 import { subscribeBackendEvent } from '@/utils/backendEvent';
 import i18n, { getInterfaceLangKey } from '@/i18n';
 import { applyTheme, resolveThemeMode, registerCustomAccent, clearCustomAccents } from '@/themes';
+import { isWeixinLab, restoreWeixinSession } from '@/utils/weixinSession';
 import { Toaster, toast } from 'sonner';
 import { loadWebUIAppearance, loadWebUILayout } from '@/services/appearanceStorage';
 import {
+  STARTUP_FREE_NOTICE_LOG_ID,
   clearPersistedRuntimeLogs,
   flushPersistedRuntimeLogs,
   loadPersistedRuntimeLogs,
@@ -83,19 +87,32 @@ import {
   focusWindow,
   showWindow,
 } from '@/utils/windowUtils';
+import { resolveRestoredWindowBounds } from '@/utils/windowBounds';
+import { loadLastPage } from '@/utils/pageMemory';
 import { LoadingScreen } from './components/app';
-import { useRunResultNotifier } from '@/utils/useRunResultNotifier';
-import { useRadiantCatchNotifier } from '@/utils/useRadiantCatchNotifier';
+import { useAggregatorItemSubscriptionNotifier } from '@/utils/useAggregatorItemSubscriptionNotifier';
+import { useAggregatorVegetablePriceSubscriptionNotifier } from '@/utils/useAggregatorVegetablePriceSubscriptionNotifier';
 import { DebugOverlaySyncBridge } from '@/components/DebugOverlaySyncBridge';
 import { RadiantCatchAurora } from '@/components/RadiantCatchAurora';
 
 /** Keep in step with SETUP_VERSION in FirstRunSetup, which stays lazily loaded. */
 const SETUP_VERSION = 1;
-const STARTUP_FREE_NOTICE_LOG_ID = 'maapetit-startup-free-notice';
 import { startGlobalCallbackListener } from './components/connection/callbackCache';
 import { defaultConfig, defaultWindowSize, isValidMxuConfig } from '@/types/config';
 
 const log = loggers.app;
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  'button',
+  'checkbox',
+  'color',
+  'file',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+]);
 
 type LoadingState = 'loading' | 'success' | 'error';
 
@@ -164,6 +181,17 @@ function App() {
   useEffect(() => monitorExploration(), []);
   useEffect(() => monitorIdleRelease(), []);
   const [loadingState, setLoadingState] = useState<LoadingState>('loading');
+  useEffect(() => {
+    if (isTauri() || loadingState !== 'success') return;
+    wsService.connect();
+    return wsService.disconnect;
+  }, [loadingState]);
+  useEffect(() => {
+    if (loadingState !== 'success') return;
+    const stop = useIntegrityStore.getState().initListener();
+    void useIntegrityStore.getState().refresh();
+    return stop;
+  }, [loadingState]);
   useFishingOverlaySync(loadingState === 'success');
   useWindowPinSync(loadingState === 'success');
   useEffect(() => {
@@ -202,8 +230,8 @@ function App() {
 
   // 启用 MAA 回调日志监听
   useMaaCallbackLogger();
-  useRunResultNotifier();
-  useRadiantCatchNotifier();
+  useAggregatorItemSubscriptionNotifier();
+  useAggregatorVegetablePriceSubscriptionNotifier();
   useMaaAgentLogger();
 
   useEffect(() => {
@@ -219,8 +247,10 @@ function App() {
     setConfigPersistenceReady,
     basePath,
     importConfig,
+    setLockedSecretStatus,
     createInstance,
     theme,
+    interfaceMotionEnabled,
     currentPage,
     setCurrentPage,
     projectInterface,
@@ -257,8 +287,10 @@ function App() {
       setConfigPersistenceReady: state.setConfigPersistenceReady,
       basePath: state.basePath,
       importConfig: state.importConfig,
+      setLockedSecretStatus: state.setLockedSecretStatus,
       createInstance: state.createInstance,
       theme: state.theme,
+      interfaceMotionEnabled: state.interfaceMotionEnabled,
       currentPage: state.currentPage,
       setCurrentPage: state.setCurrentPage,
       projectInterface: state.projectInterface,
@@ -309,10 +341,13 @@ function App() {
 
         if (isTauri()) {
           const { readFile } = await import('@tauri-apps/plugin-fs');
-          fileData = await readFile(backgroundImage);
+          fileData = /^[a-f0-9]{64}\.\w+$/i.test(backgroundImage)
+            ? new Uint8Array(await invoke<ArrayBuffer>('read_background', { name: backgroundImage }))
+            : await readFile(backgroundImage);
           ext = backgroundImage.split('.').pop()?.toLowerCase() || 'png';
         } else {
-          const resp = await fetch(`${getApiBase()}/background-image`);
+          const suffix = /^[a-f0-9]{64}\.\w+$/i.test(backgroundImage) ? `?name=${backgroundImage}` : '';
+          const resp = await fetch(`${getApiBase()}/background-image${suffix}`);
           if (!resp.ok) {
             setBackgroundImageDataUrl(undefined);
             return;
@@ -373,7 +408,45 @@ function App() {
   }, [setCurrentPage]);
 
   const initialized = useRef(false);
+  // 启动阶段（LoadingScreen）与主界面是两棵不同的树，Toaster 会随切换重挂；
+  // 加载期间弹出的 toast 会随之丢失，因此先记录，等主界面挂载后再提示。
+  const pendingLockedBannerRef = useRef(0);
+  const pendingRecoveryRef = useRef<ConfigRecoveryNotice | null>(null);
   const [updateStartupReady, setUpdateStartupReady] = useState(false);
+
+  useEffect(() => {
+    if (loadingState !== 'success') return;
+    const lockedCount = pendingLockedBannerRef.current;
+    if (lockedCount > 0) {
+      pendingLockedBannerRef.current = 0;
+      toast.warning(
+        i18n.t('config.lockedSecretsBanner', { count: lockedCount }),
+        isTauri()
+          ? {
+              duration: 10000,
+              action: {
+                label: i18n.t('config.resetLockedSecretsButton'),
+                onClick: () => {
+                  useAppStore.getState().setSettingsTargetSection('notification');
+                  useAppStore.getState().setCurrentPage('settings');
+                },
+              },
+            }
+          : undefined,
+      );
+    }
+    const recovery = pendingRecoveryRef.current;
+    if (recovery) {
+      pendingRecoveryRef.current = null;
+      if (recovery.kind === 'restored') {
+        toast.warning(
+          i18n.t('config.recoveredFromBackup', { time: recovery.backupTime ?? '' }),
+        );
+      } else {
+        toast.error(i18n.t('config.recoveryFailed'));
+      }
+    }
+  }, [loadingState]);
   useEffect(() => {
     if (
       !updateStartupReady
@@ -543,13 +616,19 @@ function App() {
 
       // 加载用户配置（mxu-{项目名}.json）- 从数据目录加载
       const projectName = result.interface.name;
-      let config = await loadConfig(result.dataPath, projectName);
+      const loaded = await loadConfig(result.dataPath, projectName);
+      let config = loaded.config;
 
       // loadConfig 已保证返回结构有效，这里再兜一层，避免任何路径把非法值传到下游
       if (!isValidMxuConfig(config)) {
         log.error('配置结构异常，回退到默认配置');
         config = defaultConfig;
       }
+
+      setLockedSecretStatus({
+        lockedSecrets: loaded.lockedSecrets,
+        storeError: loaded.storeError,
+      });
 
       let recovery: ConfigRecoveryNotice | null = null;
       if (isTauri()) {
@@ -561,16 +640,20 @@ function App() {
           log.debug('获取后端配置自愈通知失败:', err);
         }
       }
-      if (recovery?.kind === 'restored') {
-        toast.warning(t('config.recoveredFromBackup', { time: recovery.backupTime ?? '' }));
-      } else if (recovery?.kind === 'reset') {
-        toast.error(t('config.recoveryFailed'));
+      if (recovery) {
+        pendingRecoveryRef.current = recovery;
       }
 
-      // 应用配置
-      const migratedFlows = config.instances.length || config.recentlyClosed?.length
-        ? importConfig(config)
-        : [];
+      pendingLockedBannerRef.current = loaded.lockedSecrets.length;
+
+      // 应用配置（含空实例但存在锁定项/外部通知/全局选项的场景）
+      const shouldImport =
+        config.instances.length > 0 ||
+        (config.recentlyClosed?.length ?? 0) > 0 ||
+        loaded.lockedSecrets.length > 0 ||
+        (config.settings.externalNotification?.configs?.length ?? 0) > 0 ||
+        Object.keys(config.globalOptionValues ?? {}).length > 0;
+      const migratedFlows = shouldImport ? importConfig(config) : [];
 
       // 初始化匿名遥测（仅当 interface 声明了 telemetry.sentry.dsn 且非调试 / 开发版本）
       // 即便用户当前关闭，也传入配置以便后端缓存，用户在设置中开启时无需重启
@@ -597,46 +680,79 @@ function App() {
         });
       }
 
-      // 应用保存的窗口大小和位置
-      if (config.settings.windowSize) {
-        const { width, height } = config.settings.windowSize;
-        if (isValidWindowSize(width, height)) {
-          await setWindowSize(width, height);
-        } else {
-          log.warn('保存的窗口大小无效，已回退默认值:', { width, height });
-          setWindowSizeStore(defaultWindowSize);
-          await setWindowSize(defaultWindowSize.width, defaultWindowSize.height);
-        }
-      }
-      if (config.settings.windowPosition && isTauri()) {
-        const { x, y } = config.settings.windowPosition;
-        // 先检查位置是否在可见显示器范围内
+      // 应用保存的窗口大小和位置（按目标显示器 workArea 钳制尺寸与坐标，避免越界或被任务栏遮挡）
+      if (isTauri()) {
         try {
-          const { getCurrentWindow, availableMonitors } = await import('@tauri-apps/api/window');
-          const monitors = await availableMonitors();
-          // monitor.position/size 与保存的坐标均为物理像素，直接比较
-          // 允许窗口左上角稍微超出屏幕边缘（标题栏仍可见）
-          const isOnScreen = monitors.some((m) => {
-            const mx = m.position.x;
-            const my = m.position.y;
-            const mw = m.size.width;
-            const mh = m.size.height;
-            return x >= mx - 100 && x < mx + mw && y >= my - 50 && y < my + mh;
+          const { getCurrentWindow, availableMonitors, primaryMonitor } = await import(
+            '@tauri-apps/api/window'
+          );
+          const currentWindow = getCurrentWindow();
+          const [monitors, primary, frameInset] = await Promise.all([
+            availableMonitors(),
+            primaryMonitor().catch(() => null),
+            Promise.all([currentWindow.outerSize(), currentWindow.innerSize()])
+              .then(([outer, inner]) => ({
+                width: Math.max(0, outer.width - inner.width),
+                height: Math.max(0, outer.height - inner.height),
+              }))
+              .catch(() => ({ width: 0, height: 0 })),
+          ]);
+          const bounds = resolveRestoredWindowBounds({
+            savedSize: config.settings.windowSize,
+            savedPosition: config.settings.windowPosition,
+            defaultSize: defaultWindowSize,
+            monitors,
+            primaryMonitor: primary,
+            frameInset,
           });
-          if (isOnScreen) {
-            await setWindowPosition(x, y);
+
+          if (
+            config.settings.windowSize &&
+            !isValidWindowSize(config.settings.windowSize.width, config.settings.windowSize.height)
+          ) {
+            log.warn('保存的窗口大小无效，已回退默认值:', config.settings.windowSize);
+          }
+
+          await setWindowSize(bounds.size.width, bounds.size.height, { allowBelowMin: true });
+          if (bounds.sizeAdjusted) {
+            setWindowSizeStore(bounds.size);
+          }
+
+          if (bounds.position) {
+            await setWindowPosition(bounds.position.x, bounds.position.y);
+            if (bounds.centered) {
+              setWindowPositionStore(undefined);
+            } else if (bounds.positionAdjusted) {
+              setWindowPositionStore(bounds.position);
+            }
           } else {
             await getCurrentWindow().center();
             setWindowPositionStore(undefined);
           }
         } catch (err) {
-          log.warn('检查窗口位置失败，居中显示:', err);
+          log.warn('恢复窗口大小或位置失败，回退默认尺寸并居中显示:', err);
+          const fallbackSize =
+            config.settings.windowSize &&
+            isValidWindowSize(config.settings.windowSize.width, config.settings.windowSize.height)
+              ? config.settings.windowSize
+              : defaultWindowSize;
+          if (fallbackSize === defaultWindowSize && config.settings.windowSize) {
+            setWindowSizeStore(defaultWindowSize);
+          }
+          await setWindowSize(fallbackSize.width, fallbackSize.height);
           try {
             const { getCurrentWindow } = await import('@tauri-apps/api/window');
             await getCurrentWindow().center();
+            setWindowPositionStore(undefined);
           } catch {
             // 浏览器环境忽略
           }
+        }
+      } else if (config.settings.windowSize) {
+        const { width, height } = config.settings.windowSize;
+        if (!isValidWindowSize(width, height)) {
+          log.warn('保存的窗口大小无效，已回退默认值:', { width, height });
+          setWindowSizeStore(defaultWindowSize);
         }
       }
 
@@ -694,7 +810,9 @@ function App() {
           }));
         }
 
-        if (store.autoClearLogsOnLaunch) {
+        // A browser reload attaches to an existing host. Only a desktop launch
+        // may clear the shared buffer, which other clients can still be reading.
+        if (store.autoClearLogsOnLaunch && isTauri()) {
           for (const instanceId of new Set([
             ...Object.keys(backendLogs || {}), ...Object.keys(store.instanceLogs),
           ])) {
@@ -703,7 +821,10 @@ function App() {
           clearPersistedRuntimeLogs();
           log.info('已清空前端日志展示');
         } else {
-          const restoredPersistentLogs = loadPersistedRuntimeLogs(store.maxLogsPerInstance);
+          if (store.autoClearLogsOnLaunch) clearPersistedRuntimeLogs();
+          const restoredPersistentLogs = store.autoClearLogsOnLaunch
+            ? {}
+            : loadPersistedRuntimeLogs(store.maxLogsPerInstance);
           const mergedLogs = mergeRuntimeLogs(
             store.maxLogsPerInstance,
             store.instanceLogs,
@@ -806,8 +927,17 @@ function App() {
         }
       }
 
+      if (isTauri() && !isWeixinLab() && !await restoreWeixinSession()) {
+        toast.error('微信绑定恢复失败，请在通知设置中重试。');
+      }
       log.info('加载完成, 项目:', result.interface.name);
       setLoadingState('success');
+      // 浏览器 Web 端刷新后恢复当前标签页页面；必须等 interface / 配置加载完成，
+      // 避免初始化或报错阶段被 settings / statistics 页面绕过 LoadingScreen。
+      if (!isTauri()) {
+        const lastPage = loadLastPage();
+        if (lastPage) setCurrentPage(lastPage);
+      }
       // 完成配置加载后，允许后续状态变更自动保存
       setConfigPersistenceReady(true);
       if (migratedFlows.length > 0) {
@@ -822,15 +952,6 @@ function App() {
         .catch((err) => log.warn('采集排障环境快照失败:', err));
       if (isTauri()) {
         initializeExploration(useAppStore.getState().explorationEnabled);
-      }
-
-      // 浏览器环境：设置后端直连端口并建立 WebSocket 连接
-      if (!isTauri() && result.webServerPort) {
-        setBackendPort(result.webServerPort);
-        wsService.setServerPort(result.webServerPort);
-        wsService.connect();
-      } else if (!isTauri()) {
-        wsService.connect();
       }
 
       // 检查是否缺少 VC++ 运行库
@@ -871,93 +992,14 @@ function App() {
         }
       }, 0);
 
-      // 检查是否为开机自启动，若配置了自动执行的实例则激活并启动任务
-      // 或者手动启动时，如果勾选了"手动启动时也自动执行"，也自动执行
-      // 更新检查与下载不会阻塞本次自动任务启动。
-      let autoStartTasksPending = false;
+      // The native host owns launch and scheduling. Reloads only restore selection.
       if (isTauri()) {
-        try {
-          // 复用启动早期已检测的自启动结果，避免重复调用 is_autostart
-          if (isAutoStart) {
-            useAppStore.getState().setIsAutoStartMode(true);
-          }
-
-          // 检查 -i/--instance 命令行参数指定的实例（仅 autostart 模式生效）
-          let cliInstanceId: string | undefined;
-          if (isAutoStart) {
-            const startInstance = await invoke<string | null>('get_start_instance');
-            if (startInstance) {
-              const matched = useAppStore
-                .getState()
-                .instances.find((i) => i.name === startInstance);
-              if (matched) {
-                log.info('命令行 --instance 参数：匹配实例:', startInstance);
-                cliInstanceId = matched.id;
-              } else {
-                log.warn('命令行 --instance 参数：未找到名为', startInstance, '的实例');
-              }
-            }
-          }
-
-          const { autoStartInstanceId, autoRunOnLaunch } = useAppStore.getState();
-          // 命令行指定的实例优先，否则使用配置中的自动执行实例
-          const targetInstanceId = cliInstanceId || autoStartInstanceId;
-          // 开机自启动 或 手动启动且勾选了"手动启动时也自动执行"
-          const shouldAutoRun = isAutoStart || autoRunOnLaunch;
-          if (shouldAutoRun && targetInstanceId) {
-            const targetInstance = useAppStore
-              .getState()
-              .instances.find((i) => i.id === targetInstanceId);
-            if (targetInstance) {
-              const source = isAutoStart ? '开机自启动' : '手动启动';
-              log.info(`${source}：激活配置并启动任务:`, targetInstance.name);
-              useAppStore.getState().setActiveInstance(targetInstanceId);
-
-              // 检查 -q/--quit-after-run 参数：任务完成后关闭自身
-              const shouldQuit = await invoke<boolean>('has_quit_after_run_flag');
-              if (shouldQuit) {
-                log.info('命令行 --quit-after-run 参数：任务完成后将关闭自身');
-                const unsub = useAppStore.subscribe(
-                  (state) => state.instances.find((i) => i.id === targetInstanceId)?.isRunning,
-                  (isRunning, prevIsRunning) => {
-                    if (prevIsRunning && !isRunning) {
-                      log.info('自动执行任务完成，关闭自身');
-                      unsub();
-                      void flushFileLogs(1500).then(() =>
-                        import('@tauri-apps/plugin-process').then(({ exit }) => exit(0)),
-                      );
-                    }
-                  },
-                );
-              }
-
-              autoStartTasksPending = true;
-            } else {
-              log.warn('自动执行：目标实例不存在，跳过自动执行');
-            }
-          }
-        } catch (err) {
-          log.warn('检查开机自启动状态失败:', err);
+        const target = await invoke<string | null>('get_start_instance');
+        const store = useAppStore.getState();
+        if (target && store.instances.some(item => item.id === target)) {
+          store.setActiveInstance(target);
         }
       }
-
-      const dispatchPendingAutoStartTasks = () => {
-        if (!autoStartTasksPending) return;
-        autoStartTasksPending = false;
-        setAutoTaskLaunchPending(true);
-        setTimeout(() => {
-          document.dispatchEvent(
-            new CustomEvent('mxu-start-tasks', {
-              detail: {
-                source: 'autostart',
-                onSettled: () => {
-                  setAutoTaskLaunchPending(false);
-                },
-              },
-            }),
-          );
-        }, 500);
-      };
 
       // Interactive startup alone consumes update notes. Unattended startup preserves them.
       const autoStart = useAppStore.getState().isAutoStartMode;
@@ -1025,7 +1067,6 @@ function App() {
         }
       }
 
-      dispatchPendingAutoStartTasks();
       setUpdateStartupReady(true);
     } catch (err) {
       log.error('加载 interface.json 失败:', err);
@@ -1124,10 +1165,9 @@ function App() {
         // 避免单纯刷新或关闭网页用旧内存快照覆盖桌面端配置并触发全局广播
         const config = flushPendingConfig();
         if (!config) return;
-        const payload = JSON.stringify(config);
+        const payload = JSON.stringify(configChange(config));
         const url = `${getApiBase()}/config`;
         const blob = new Blob([payload], { type: 'application/json' });
-        markSelfSave();
         const sent = navigator.sendBeacon?.(url, blob) ?? false;
         if (!sent) {
           void fetch(url, {
@@ -1148,31 +1188,23 @@ function App() {
   // 监听 config-changed 事件（其他客户端修改配置后重新拉取）
   // Tauri 桌面端通过 Tauri 事件接收，浏览器 WebUI 通过 WebSocket 接收
   useEffect(() => {
-    const handleConfigChanged = async () => {
-      if (consumeSelfSave()) {
-        log.debug('跳过本客户端自身触发的 config-changed');
-        return;
-      }
+    let request = 0;
+    const handleConfigChanged = async (event?: ConfigEvent) => {
+      if (!needsConfigRefresh(event)) return;
+      const generation = ++request;
       if (hasPendingConfigSave()) {
         log.debug('本端存在防抖窗口内尚未落盘的修改，跳过在途旧配置快照');
         return;
       }
       log.info('收到 config-changed（来自其他客户端），重新拉取配置...');
       try {
-        const config = isTauri()
-          ? await loadConfig(
-              useAppStore.getState().dataPath,
-              useAppStore.getState().projectInterface?.name,
-            )
-          : await apiGet<import('@/types/config').MxuConfig>('/config');
-        if (hasPendingConfigSave()) {
-          log.debug('拉取配置期间本端产生新的未落盘修改，跳过旧快照导入');
-          return;
-        }
-        if (config) {
+        const applied = await refreshConfiguration((config, status) => {
+          if (generation !== request || hasPendingConfigSave()) return false;
+          useAppStore.getState().setLockedSecretStatus(status);
           useAppStore.getState().importConfig(config, { preserveLocalState: true });
-          log.info(isTauri() ? '配置已从磁盘重新同步' : '配置已从后端重新同步');
-        }
+          return true;
+        });
+        if (!applied) return;
         // importConfig 后立即从后端刷新真实运行时状态
         await refreshBackendStates(true);
       } catch (err) {
@@ -1180,13 +1212,23 @@ function App() {
       }
     };
 
-    return subscribeBackendEvent(
+    const conflict = () => {
+      toast.warning(t('transfer.conflict'));
+      void handleConfigChanged();
+    };
+    window.addEventListener('config-conflict', conflict);
+    const unsubscribe = subscribeBackendEvent<ConfigEvent>(
       'config-changed-external',
-      () => void handleConfigChanged(),
+      (event) => void handleConfigChanged(event),
       () => wsService.onConfigChanged(handleConfigChanged),
       (err) => log.warn('注册 config-changed 监听失败:', err),
     );
-  }, []);
+    return () => {
+      ++request;
+      window.removeEventListener('config-conflict', conflict);
+      unsubscribe();
+    };
+  }, [refreshBackendStates, t]);
 
   // 监听 state-changed 事件（后端状态变更后通知刷新，包含任务进度更新）
   // Tauri 桌面端通过 Tauri 事件接收，浏览器 WebUI 通过 WebSocket 接收
@@ -1197,8 +1239,10 @@ function App() {
     let pendingTaskKind = false;
 
     const isTaskKind = (kind: string) =>
+      kind === 'run-finished' ||
       kind === 'task-started' ||
-      kind === 'task-stopped' ||
+      kind === 'preparing' ||
+      kind === 'stopping' ||
       kind === 'task-progress' ||
       kind === 'tasks-completed';
 
@@ -1255,6 +1299,14 @@ function App() {
       log.warn('检查 VC++ 运行库缺失失败:', err);
     }
   }, []);
+
+  useEffect(() => {
+    if (interfaceMotionEnabled) {
+      delete document.documentElement.dataset.mpMotion;
+    } else {
+      document.documentElement.dataset.mpMotion = 'off';
+    }
+  }, [interfaceMotionEnabled]);
 
   // 主题变化时更新 DOM
   useEffect(() => {
@@ -1388,7 +1440,11 @@ function App() {
       if (!el) return false;
       // 输入场景不触发（避免在输入框/文本编辑时误触）
       const tag = el.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+      if (tag === 'input') {
+        const type = (el as HTMLInputElement).type?.toLowerCase() ?? '';
+        return !NON_TEXT_INPUT_TYPES.has(type);
+      }
+      if (tag === 'textarea' || tag === 'select') return true;
       if (el.isContentEditable) return true;
       const role = el.getAttribute?.('role');
       if (role === 'textbox') return true;
@@ -1486,10 +1542,9 @@ function App() {
         if (next) {
           const hasAny = explorationFeatures.some(({ key }) => !!store.explorationSettings[key]);
           if (!hasAny) {
-            toast.warning(t('residentAssist.toastNoneSelected'), {
-              id: 'dialogue-hotkey-toggle',
-            });
-            return;
+            for (const feature of explorationFeatures) {
+              store.setExplorationFeature(feature.key, feature.defaultValue);
+            }
           }
           setExplorationEnabled(true);
         } else {
@@ -1577,10 +1632,9 @@ function App() {
         if (next) {
           const hasAny = explorationFeatures.some(({ key }) => !!store.explorationSettings[key]);
           if (!hasAny) {
-            toast.warning(t('residentAssist.toastNoneSelected'), {
-              id: 'dialogue-hotkey-toggle',
-            });
-            return;
+            for (const feature of explorationFeatures) {
+              store.setExplorationFeature(feature.key, feature.defaultValue);
+            }
           }
           setExplorationEnabled(true);
         } else {
@@ -1724,36 +1778,6 @@ function App() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!isTauri()) return;
-
-    let unlisten: (() => void) | null = null;
-
-    const setupSelfStopListener = async () => {
-      try {
-        unlisten = await maaService.onSelfStopRequested(async ({ instanceId }) => {
-          log.info(`[self-stop#${instanceId}] 收到停止自身请求`);
-          try {
-            const stopped = await stopInstanceTasksAndExitApp(instanceId);
-            if (!stopped) {
-              log.warn(`[self-stop#${instanceId}] 停止超时，取消退出应用`);
-            }
-          } catch (error) {
-            log.error(`[self-stop#${instanceId}] 停止自身流程失败:`, error);
-          }
-        });
-      } catch (error) {
-        log.warn('注册停止自身事件监听失败:', error);
-      }
-    };
-
-    void setupSelfStopListener();
-
-    return () => {
-      if (unlisten) unlisten();
-    };
-  }, []);
-
   const toaster = (
     <Toaster
       theme={resolveThemeMode(theme)}
@@ -1863,15 +1887,28 @@ function App() {
     </>
   );
 
-  const desktopTopBanner = versionWarning ? (
-    <Suspense fallback={null}>
-      <LazyVersionWarningModal
-        current={versionWarning.current}
-        minimum={versionWarning.minimum}
-        onClose={() => setVersionWarning(null)}
-      />
-    </Suspense>
-  ) : null;
+  const canShowIntegrityBanner =
+    !showBadPathModal &&
+    !showVCRedistModal &&
+    setupVersion >= SETUP_VERSION &&
+    onboardingCompleted &&
+    !showInstallConfirmModal &&
+    installStatus !== 'installing';
+
+  const desktopTopBanner = (
+    <>
+      {versionWarning && (
+        <Suspense fallback={null}>
+          <LazyVersionWarningModal
+            current={versionWarning.current}
+            minimum={versionWarning.minimum}
+            onClose={() => setVersionWarning(null)}
+          />
+        </Suspense>
+      )}
+      {canShowIntegrityBanner && <IntegrityBanner />}
+    </>
+  );
 
   return (
     <ShellProvider

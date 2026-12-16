@@ -1,7 +1,27 @@
 import { migrateSpotFlow } from '@/utils/spotFishingMigration';
 import { beginDelivery, finishDelivery } from '@/utils/notificationDeliveryHistory';
 import i18n, { getInterfaceLangKey, setLanguage as setI18nLanguage } from '@/i18n';
-import { saveConfig } from '@/services/configService';
+import { toast } from 'sonner';
+import {
+  refreshConfiguration,
+  resetLockedConfigSecrets as resetLockedConfigSecretsApi,
+  saveConfig,
+} from '@/services/configService';
+import {
+  isPreActionLocked,
+  isInstanceLocked,
+  isRecentlyClosedLocked,
+  LEGACY_PREACTION_INDEX_PREFIX,
+  LEGACY_PREACTION_KEY,
+  makeLegacyChannelId,
+  parseLegacyChannelIndex,
+  remapLegacyChannelIds,
+  stripLockedSecretsFromInstance,
+  stripLockedSecretsFromPreAction,
+  stripLockedSecretsFromTask,
+  type ConfigContainer,
+  type LockedSecretEntry,
+} from '@/utils/lockedSecrets';
 import {
   deleteCredential,
   getCredentialStatus,
@@ -93,6 +113,7 @@ import {
   patchWebUILayout,
 } from '@/services/appearanceStorage';
 import { isTauri } from '@/utils/paths';
+import { saveLastPage } from '@/utils/pageMemory';
 import {
   convertPresetOptionValue,
   generateId,
@@ -131,13 +152,28 @@ const VALID_OVERLAY_POSITIONS: readonly FishingOverlayPosition[] = [
   'custom',
 ];
 
-function normalizeFishingOverlaySettings(raw?: Partial<FishingOverlaySettings> | null): FishingOverlaySettings {
+const VALID_ISLAND_THEMES = ['dark', 'light', 'aurora', 'system'] as const;
+const VALID_ISLAND_COLLAPSE_MODES = ['auto-dot', 'hover-only', 'never'] as const;
+
+export function normalizeFishingOverlaySettings(
+  raw?: Partial<FishingOverlaySettings> | null,
+): FishingOverlaySettings {
   if (!raw || typeof raw !== 'object') {
     return { ...defaultFishingOverlaySettings };
   }
+  const hasLegacyConfig = Object.keys(raw).length > 0;
+  // 方案 A：新用户（无历史配置）默认体验灵动岛 + 顶部居中；存量老用户配置（缺 uiMode）默认保留原版经典样式，零破坏迁移。
+  const uiMode: FishingOverlaySettings['uiMode'] =
+    raw.uiMode === 'classic' || raw.uiMode === 'dynamic-island'
+      ? raw.uiMode
+      : hasLegacyConfig
+        ? 'classic'
+        : defaultFishingOverlaySettings.uiMode;
+  const defaultPosition: FishingOverlayPosition =
+    uiMode === 'classic' ? 'top-right' : defaultFishingOverlaySettings.position;
   const position = VALID_OVERLAY_POSITIONS.includes(raw.position as FishingOverlayPosition)
     ? (raw.position as FishingOverlayPosition)
-    : defaultFishingOverlaySettings.position;
+    : defaultPosition;
   const showMode = raw.showMode === 'always' ? 'always' : 'fishing';
   const rawOpacity = Number(raw.opacity);
   const opacity = Number.isFinite(rawOpacity)
@@ -147,6 +183,18 @@ function normalizeFishingOverlaySettings(raw?: Partial<FishingOverlaySettings> |
     typeof raw.customX === 'number' && Number.isFinite(raw.customX) ? Math.round(raw.customX) : undefined;
   const customY =
     typeof raw.customY === 'number' && Number.isFinite(raw.customY) ? Math.round(raw.customY) : undefined;
+  const islandTheme = (VALID_ISLAND_THEMES as readonly string[]).includes(raw.islandTheme ?? '')
+    ? (raw.islandTheme as FishingOverlaySettings['islandTheme'])
+    : defaultFishingOverlaySettings.islandTheme;
+  const islandCollapseMode = (VALID_ISLAND_COLLAPSE_MODES as readonly string[]).includes(
+    raw.islandCollapseMode ?? '',
+  )
+    ? (raw.islandCollapseMode as FishingOverlaySettings['islandCollapseMode'])
+    : defaultFishingOverlaySettings.islandCollapseMode;
+  const rawAutoCollapse = Number(raw.islandAutoCollapseSec);
+  const islandAutoCollapseSec = Number.isFinite(rawAutoCollapse)
+    ? Math.max(5, Math.min(120, Math.round(rawAutoCollapse)))
+    : defaultFishingOverlaySettings.islandAutoCollapseSec;
 
   return {
     enabled: Boolean(raw.enabled),
@@ -156,7 +204,14 @@ function normalizeFishingOverlaySettings(raw?: Partial<FishingOverlaySettings> |
     ...(customY !== undefined ? { customY } : {}),
     collapsed: Boolean(raw.collapsed),
     clickThroughLocked: Boolean(raw.clickThroughLocked),
+    antiCapture: raw.antiCapture !== false,
     opacity,
+    uiMode,
+    islandTheme,
+    islandCollapseMode,
+    islandAutoCollapseSec,
+    islandAutoExpandOnFishing: raw.islandAutoExpandOnFishing === true,
+    islandRareCatchToast: raw.islandRareCatchToast !== false,
   };
 }
 
@@ -289,15 +344,29 @@ function normalizeSchedulePolicies(inst: {
 }
 
 /** 向后兼容：将旧版单个 preAction 迁移为 preActions 数组 */
-function migratePreActions(inst: {
-  preActions?: ActionConfig[];
-  preAction?: LegacyActionConfig;
-}): ActionConfig[] | undefined {
+function migratePreActions(
+  inst: {
+    id?: string;
+    preActions?: ActionConfig[];
+    preAction?: LegacyActionConfig;
+  },
+  container: ConfigContainer = 'instances',
+  lockedSecrets: readonly LockedSecretEntry[] = [],
+): ActionConfig[] | undefined {
+  const instId = inst.id ?? '';
   if (inst.preActions && inst.preActions.length > 0) {
-    return inst.preActions.map((a) => (a.id ? a : { ...a, id: generateId() }));
+    return inst.preActions.map((a, idx) => {
+      if (a.id) return a;
+      const syntheticKey = `${LEGACY_PREACTION_INDEX_PREFIX}${idx}__`;
+      const preserveKey =
+        instId && isPreActionLocked(lockedSecrets, instId, syntheticKey, container);
+      return { ...a, id: preserveKey ? syntheticKey : generateId() };
+    });
   }
   if (inst.preAction) {
-    return [{ ...inst.preAction, id: generateId() }];
+    const preserveKey =
+      instId && isPreActionLocked(lockedSecrets, instId, LEGACY_PREACTION_KEY, container);
+    return [{ ...inst.preAction, id: preserveKey ? LEGACY_PREACTION_KEY : generateId() }];
   }
   return undefined;
 }
@@ -475,6 +544,55 @@ export const useAppStore = create<AppState>()(
     configPersistenceReady: false,
     setConfigPersistenceReady: (ready) => set({ configPersistenceReady: ready }),
 
+    lockedSecrets: [],
+    secretStoreError: null,
+    setLockedSecretStatus: (status) =>
+      set({
+        lockedSecrets: status.lockedSecrets,
+        secretStoreError: status.storeError ?? null,
+      }),
+    applyLegacyChannelIdRemap: (remap) => {
+      const prevImporting = _isImportingConfig;
+      _isImportingConfig = true;
+      try {
+        set((state) => {
+          if (remap.size === 0) return state;
+          const configs = state.externalNotification.configs;
+          const next = remapLegacyChannelIds(configs, remap);
+          if (next.every((config, index) => config === configs[index])) return state;
+          return { externalNotification: { ...state.externalNotification, configs: next } };
+        });
+      } finally {
+        _isImportingConfig = prevImporting;
+      }
+    },
+    resetLockedConfigSecrets: async () => {
+      await flushPendingConfigBeforeCredentialChange();
+      try {
+        const currentState = get();
+        const opened = await resetLockedConfigSecretsApi(
+          currentState.dataPath,
+          currentState.projectInterface?.name,
+        );
+        set({
+          lockedSecrets: opened.lockedSecrets,
+          secretStoreError: opened.storeError ?? null,
+        });
+        get().importConfig(opened.config, { preserveLocalState: true });
+        return true;
+      } catch (err) {
+        loggers.config.error('重置已锁定加密配置失败:', err);
+        let detail = '';
+        if (err instanceof Error) {
+          detail = err.message;
+        } else if (typeof err === 'string') {
+          detail = err;
+        }
+        toast.error(detail.trim() || i18n.t('config.resetLockedSecretsFailed'));
+        return false;
+      }
+    },
+
     // 主题和语言
     theme: 'light',
     accentColor: 'quece',
@@ -482,6 +600,7 @@ export const useAppStore = create<AppState>()(
     backgroundImage: undefined,
     backgroundOpacity: 50,
     confirmBeforeDelete: false,
+    interfaceMotionEnabled: true,
     maxLogsPerInstance: DEFAULT_MAX_LOGS_PER_INSTANCE,
     autoClearLogsOnLaunch: true,
     logRetentionDays: DEFAULT_LOG_RETENTION_DAYS,
@@ -529,6 +648,7 @@ export const useAppStore = create<AppState>()(
       if (!isTauri()) patchWebUIAppearance({ backgroundOpacity: clamped });
     },
     setConfirmBeforeDelete: (enabled) => set({ confirmBeforeDelete: enabled }),
+    setInterfaceMotionEnabled: (enabled) => set({ interfaceMotionEnabled: enabled }),
     setMaxLogsPerInstance: (value) => {
       set({
         maxLogsPerInstance: Math.max(100, Math.min(10000, Math.floor(value))),
@@ -560,6 +680,16 @@ export const useAppStore = create<AppState>()(
     setHelpImproveCoastalSamples: (enabled) => {
       const blocked = isTelemetryBlockedByBuild(get().projectInterface);
       set({ helpImproveCoastalSamples: blocked ? false : enabled });
+    },
+    setAllHelpImprove: (enabled) => {
+      const blocked = isTelemetryBlockedByBuild(get().projectInterface);
+      const next = blocked ? false : enabled;
+      set({
+        helpImproveSoftware: next,
+        helpImproveUsageTelemetry: next,
+        helpImproveCoastalSamples: next,
+      });
+      setTelemetryEnabled(next, false);
     },
     addCustomAccent: (accent) => {
       set((state) => ({
@@ -640,7 +770,7 @@ export const useAppStore = create<AppState>()(
     globalHotkeyError: null,
     setGlobalHotkeyError: (err) => set({ globalHotkeyError: err }),
 
-    // 当前页面
+    // 当前页面（浏览器端刷新后会等 interface 加载完成再恢复 sessionStorage 中的页面）
     currentPage: 'main',
     setCurrentPage: (page) => set({ currentPage: page }),
 
@@ -823,10 +953,28 @@ export const useAppStore = create<AppState>()(
           autoStartUpdate.autoStartRemovedInstanceName = instanceToClose?.name;
         }
 
+        const remappedLockedSecrets = state.lockedSecrets.map((entry) => {
+          const scope = entry.scope;
+          if (
+            (scope.kind === 'specialTask' ||
+              scope.kind === 'preAction' ||
+              scope.kind === 'passwordOption') &&
+            scope.container === 'instances' &&
+            scope.instanceId === id
+          ) {
+            return {
+              ...entry,
+              scope: { ...scope, container: 'recentlyClosed' as const },
+            };
+          }
+          return entry;
+        });
+
         return {
           instances: newInstances,
           activeInstanceId: newActiveId,
           recentlyClosed: newRecentlyClosed,
+          lockedSecrets: remappedLockedSecrets,
           ...autoStartUpdate,
         };
       });
@@ -1174,15 +1322,20 @@ export const useAppStore = create<AppState>()(
         newCustomName = `${originalLabel}${copySuffix}`;
       }
 
+      const sanitizedOriginal = stripLockedSecretsFromTask(
+        originalTask,
+        instanceId,
+        state.lockedSecrets,
+      );
       const newTask: SelectedTask = {
-        ...originalTask,
+        ...sanitizedOriginal,
         id: generateId(),
         customName: newCustomName,
         runOnce: false,
-        enabledByController: originalTask.enabledByController
-          ? { ...originalTask.enabledByController }
+        enabledByController: sanitizedOriginal.enabledByController
+          ? { ...sanitizedOriginal.enabledByController }
           : undefined,
-        optionValues: { ...originalTask.optionValues },
+        optionValues: { ...sanitizedOriginal.optionValues },
       };
 
       const tasks = [...instance.selectedTasks];
@@ -1244,18 +1397,22 @@ export const useAppStore = create<AppState>()(
       const newId = generateId();
       const instanceNumber = state.nextInstanceNumber;
 
+      const sanitizedSource = stripLockedSecretsFromInstance(
+        sourceInstance,
+        state.lockedSecrets,
+      );
       const newInstance: Instance = {
-        ...sourceInstance,
+        ...sanitizedSource,
         id: newId,
-        name: `${sourceInstance.name}${i18n.t('common.copySuffix')}`,
-        selectedTasks: sourceInstance.selectedTasks.map((t) => ({
+        name: `${sanitizedSource.name}${i18n.t('common.copySuffix')}`,
+        selectedTasks: sanitizedSource.selectedTasks.map((t) => ({
           ...t,
           id: generateId(),
           enabledByController: t.enabledByController ? { ...t.enabledByController } : undefined,
           optionValues: { ...t.optionValues },
         })),
         isRunning: false,
-        preActions: sourceInstance.preActions?.map((a) => ({ ...a, id: generateId() })),
+        preActions: sanitizedSource.preActions?.map((a) => ({ ...a, id: generateId() })),
       };
 
       // 复制源实例的控制器和资源选择
@@ -1374,12 +1531,11 @@ export const useAppStore = create<AppState>()(
       // 折叠与运行期瞬态本地优先：其他客户端修改配置触发 importConfig 时沿用内存中的值，
       // 只有冷启动（内存为空）才回落到配置里持久化的值，避免别的端把当前正在看的面板收起来。
       // 运行状态则纯属本地，不随配置同步。
-      const prevRunningByInstance = new Map<string, boolean>();
+      const prevRunningByInstance = new Map(currentState.instances.map(item => [item.id, item]));
       const prevExpandedByTask = new Map<string, boolean>();
       const prevCollapsedByTask = new Map<string, Record<string, boolean> | undefined>();
       const prevRunOnceByTask = new Map<string, boolean>();
       for (const inst of currentState.instances) {
-        prevRunningByInstance.set(inst.id, inst.isRunning);
         for (const t of inst.selectedTasks) {
           prevExpandedByTask.set(t.id, t.expanded);
           prevCollapsedByTask.set(t.id, t.collapsedOptions);
@@ -1542,9 +1698,12 @@ export const useAppStore = create<AppState>()(
           resourceName: inst.resourceName,
           savedDevice: inst.savedDevice,
           selectedTasks: savedTasks,
-          isRunning: prevRunningByInstance.get(inst.id) ?? false,
+          isRunning: prevRunningByInstance.get(inst.id)?.isRunning ?? false,
+          activeRunId: prevRunningByInstance.get(inst.id)?.activeRunId,
+          activeRunStartedAt: prevRunningByInstance.get(inst.id)?.activeRunStartedAt,
+          runFrameSize: prevRunningByInstance.get(inst.id)?.runFrameSize,
           schedulePolicies: normalizeSchedulePolicies(inst),
-          preActions: migratePreActions(inst),
+          preActions: migratePreActions(inst, 'instances', currentState.lockedSecrets),
         };
       });
 
@@ -1652,6 +1811,7 @@ export const useAppStore = create<AppState>()(
         backgroundImage: effectiveBgImage,
         backgroundOpacity: effectiveBgOpacity,
         confirmBeforeDelete: config.settings.confirmBeforeDelete ?? false,
+        interfaceMotionEnabled: config.settings.interfaceMotionEnabled ?? true,
         maxLogsPerInstance: config.settings.maxLogsPerInstance ?? DEFAULT_MAX_LOGS_PER_INSTANCE,
         autoClearLogsOnLaunch: config.settings.autoClearLogsOnLaunch ?? true,
         ...resolveLogRetentionPolicy(
@@ -1713,7 +1873,7 @@ export const useAppStore = create<AppState>()(
         devMode: config.settings.devMode ?? false,
         debugOverlay: normalizeDebugOverlaySettings(config.settings.debugOverlay),
         tcpCompatMode: config.settings.tcpCompatMode ?? false,
-        allowLanAccess: config.settings.allowLanAccess ?? false,
+        allowLanAccess: config.settings.allowLanHttp === true,
         webServerEnabled: config.settings.webServerEnabled ?? false,
         webServerPort: config.settings.webServerPort ?? 12701,
         autoStartInstanceId: config.settings.autoStartInstanceId,
@@ -1734,6 +1894,7 @@ export const useAppStore = create<AppState>()(
           ...(config.settings.minimap ?? {}),
         },
         releaseWindowWhenIdle: config.settings.releaseWindowWhenIdle ?? true,
+        multiAccountStats: config.settings.multiAccountStats ?? true,
         hdrCaptureMode: normalizeHdrCaptureMode(config.settings.hdrCaptureMode),
         hdrBrightness: clampHdrBrightness(config.settings.hdrBrightness),
         fishingOverlay: normalizeFishingOverlaySettings(config.settings.fishingOverlay),
@@ -1753,6 +1914,7 @@ export const useAppStore = create<AppState>()(
         externalNotification: loadExternalNotificationSettings(
           config.settings,
           get().projectInterface?.name,
+          currentState.lockedSecrets,
         ),
         preActionConnectDelaySec: config.settings.preActionConnectDelaySec ?? 5,
         hotkeys: config.settings.hotkeys ?? {
@@ -2028,7 +2190,11 @@ export const useAppStore = create<AppState>()(
           if (!i.preActions) return i;
           const idx = i.preActions.findIndex((a) => a.id === actionId);
           if (idx === -1) return i;
-          const source = i.preActions[idx];
+          const source = stripLockedSecretsFromPreAction(
+            i.preActions[idx],
+            instanceId,
+            state.lockedSecrets,
+          );
           const copy: ActionConfig = { ...source, id: generateId() };
           const items = [...i.preActions];
           items.splice(idx + 1, 0, copy);
@@ -2062,24 +2228,38 @@ export const useAppStore = create<AppState>()(
         const instancePendingTaskIds: Record<string, number[]> = {};
         const instanceCurrentTaskIndex: Record<string, number> = {};
 
-        // 更新实例的 isRunning 状态（仅当有实例的 isRunning 发生变化时才构造新数组）
+        // Keep the host timestamp across reloads and when a new run replaces a running one.
         let instancesChanged = false;
         const mappedInstances = currentState.instances.map((instance) => {
-          const backendState = states.instances[instance.id];
-          if (backendState) {
-            const isRunning = skipRunning(instance.id) ? instance.isRunning : backendState.isRunning;
-            if (isRunning !== instance.isRunning) {
-              instancesChanged = true;
-              return { ...instance, isRunning };
-            }
+          const backend = states.instances[instance.id];
+          if (!backend || skipRunning(instance.id)) return instance;
+          const { isRunning, activeRun } = backend;
+          const activeRunId = activeRun?.id;
+          const activeRunStartedAt = activeRun?.startedAt;
+          if (
+            isRunning !== instance.isRunning ||
+            activeRunId !== instance.activeRunId ||
+            activeRunStartedAt !== instance.activeRunStartedAt
+          ) {
+            instancesChanged = true;
+            const runFrameSize = isRunning && activeRunId === instance.activeRunId
+              ? instance.runFrameSize : undefined;
+            return { ...instance, isRunning, activeRunId, activeRunStartedAt, runFrameSize };
           }
           return instance;
         });
         const updatedInstances = instancesChanged ? mappedInstances : currentState.instances;
+        const scheduleExecutions: AppState['scheduleExecutions'] = {};
 
         for (const [instanceId, state] of Object.entries(states.instances)) {
           connectionStatus[instanceId] = state.connected ? 'Connected' : 'Disconnected';
           resourceLoaded[instanceId] = state.resourceLoaded;
+          if (state.activeRun?.trigger === 'schedule' && state.activeRun.policy != null) {
+            scheduleExecutions[instanceId] = {
+              policyName: state.activeRun.policy,
+              startTime: state.activeRun.startedAt,
+            };
+          }
 
           // 从后端 task_run_state 恢复任务运行状态
           const trs = state.taskRunState;
@@ -2126,6 +2306,7 @@ export const useAppStore = create<AppState>()(
 
         return {
           instances: updatedInstances,
+          scheduleExecutions,
           instanceConnectionStatus: connectionStatus,
           instanceResourceLoaded: resourceLoaded,
           instanceTaskStatus: taskStatus,
@@ -2373,6 +2554,22 @@ export const useAppStore = create<AppState>()(
     releaseWindowWhenIdle: true,
     setReleaseWindowWhenIdle: (enabled) => set({ releaseWindowWhenIdle: enabled }),
 
+    // 多账号统计隔离（默认开启；关闭后统一写入默认记录）
+    multiAccountStats: true,
+    setMultiAccountStats: (enabled) => {
+      if (get().multiAccountStats === enabled) return;
+      set({ multiAccountStats: enabled });
+      // 立即落盘并在桌面端广播统计刷新事件，避免 500ms 防抖窗口内切页或独立悬浮窗读到旧磁盘配置。
+      void flushSaveConfigAsync()
+        .then(() => {
+          if (!isTauri()) return;
+          return import('@tauri-apps/api/event').then(({ emit }) =>
+            emit('fishing-stats-changed', { multiAccountStats: enabled }),
+          );
+        })
+        .catch(() => {});
+    },
+
     // Windows HDR 画面兼容设置（亮度与 auto<->force 热更新，无需重连）
     hdrCaptureMode: 'auto',
     hdrBrightness: 100,
@@ -2418,7 +2615,7 @@ export const useAppStore = create<AppState>()(
       set((state) => ({
         fishingOverlay: normalizeFishingOverlaySettings({
           ...state.fishingOverlay,
-          position: 'top-right',
+          position: state.fishingOverlay.uiMode === 'dynamic-island' ? 'top-center' : 'top-right',
           customX: undefined,
           customY: undefined,
         }),
@@ -2478,20 +2675,28 @@ export const useAppStore = create<AppState>()(
           configs: [...state.externalNotification.configs, config],
         },
       })),
-    updateExternalNotificationConfig: (id, config) =>
+    updateExternalNotificationConfig: (id, config) => {
+      if (!id) return;
       set((state) => ({
         externalNotification: {
           ...state.externalNotification,
           configs: state.externalNotification.configs.map((c) => (c.id === id ? config : c)),
         },
-      })),
-    removeExternalNotificationConfig: (id) =>
-      set((state) => ({
-        externalNotification: {
-          ...state.externalNotification,
-          configs: state.externalNotification.configs.filter((c) => c.id !== id),
-        },
-      })),
+      }));
+    },
+    removeExternalNotificationConfig: (id, index) => {
+      set((state) => {
+        const configs = state.externalNotification.configs;
+        let next: typeof configs | null = null;
+        if (id) {
+          next = configs.filter((c) => c.id !== id);
+        } else if (typeof index === 'number' && index >= 0 && index < configs.length) {
+          next = configs.filter((_, i) => i !== index);
+        }
+        if (!next) return {};
+        return { externalNotification: { ...state.externalNotification, configs: next } };
+      });
+    },
     notificationDeliveryHistory: { generation: 0, pendingTests: new Map(), channels: {}, latest: null },
     beginNotificationDispatch: (ids, source) => {
       const history = beginDelivery(get().notificationDeliveryHistory, ids, source);
@@ -2583,6 +2788,13 @@ export const useAppStore = create<AppState>()(
       const state = get();
       const closedInstance = state.recentlyClosed.find((i) => i.id === id);
       if (!closedInstance) return null;
+      if (
+        isRecentlyClosedLocked(state.lockedSecrets, id) ||
+        isInstanceLocked(state.lockedSecrets, id)
+      ) {
+        toast.warning(i18n.t('config.lockedRecentlyClosedBlocked'));
+        return null;
+      }
 
       const pi = state.projectInterface;
 
@@ -2607,7 +2819,7 @@ export const useAppStore = create<AppState>()(
         })),
         isRunning: false,
         schedulePolicies: normalizeSchedulePolicies(closedInstance),
-        preActions: migratePreActions(closedInstance),
+        preActions: migratePreActions(closedInstance, 'recentlyClosed', state.lockedSecrets),
       };
 
       // 恢复选中的控制器和资源状态
@@ -2713,15 +2925,6 @@ export const useAppStore = create<AppState>()(
 
     // 定时执行状态
     scheduleExecutions: {},
-
-    setScheduleExecution: (instanceId, info) =>
-      set((state) => ({
-        scheduleExecutions: info
-          ? { ...state.scheduleExecutions, [instanceId]: info }
-          : Object.fromEntries(
-              Object.entries(state.scheduleExecutions).filter(([id]) => id !== instanceId),
-            ),
-      })),
 
     clearScheduleExecution: (instanceId) =>
       set((state) => ({
@@ -2839,8 +3042,7 @@ function canPersistConfig(state: AppState): state is AppState & { projectInterfa
   return Boolean(
     state.configPersistenceReady &&
       state.projectInterface?.name &&
-      state.dataPath &&
-      state.dataPath !== '.',
+      (!isTauri() || (state.dataPath && state.dataPath !== '.')),
   );
 }
 
@@ -2881,7 +3083,7 @@ function generateConfig(): MxuConfig {
         })),
       ),
       schedulePolicies: inst.schedulePolicies,
-      preActions: inst.preActions,
+      preActions: inst.preActions ?? (isWebUI ? [] : undefined),
     })),
     // WebUI 模式下保留后端原始的外观 & 布局设置，避免覆盖桌面端偏好
     ...(() => {
@@ -2895,6 +3097,7 @@ function generateConfig(): MxuConfig {
           backgroundImage: ba?.backgroundImage ?? state.backgroundImage,
           backgroundOpacity: ba?.backgroundOpacity ?? state.backgroundOpacity,
           confirmBeforeDelete: state.confirmBeforeDelete,
+          interfaceMotionEnabled: state.interfaceMotionEnabled,
           maxLogsPerInstance: state.maxLogsPerInstance,
           autoClearLogsOnLaunch: state.autoClearLogsOnLaunch,
           logRetentionDays: state.logRetentionDays,
@@ -2924,7 +3127,7 @@ function generateConfig(): MxuConfig {
           tcpCompatMode: state.tcpCompatMode,
           explorationEnabled: state.explorationEnabled,
           exploration: state.explorationSettings,
-          allowLanAccess: state.allowLanAccess,
+          allowLanHttp: state.allowLanAccess,
           webServerEnabled: state.webServerEnabled,
           webServerPort: state.webServerPort,
           autoStartInstanceId: state.autoStartInstanceId,
@@ -2932,6 +3135,7 @@ function generateConfig(): MxuConfig {
           autoStartRemovedInstanceName: state.autoStartRemovedInstanceName,
           minimizeToTray: state.minimizeToTray,
           releaseWindowWhenIdle: state.releaseWindowWhenIdle,
+          multiAccountStats: state.multiAccountStats,
           hdrCaptureMode: state.hdrCaptureMode,
           hdrBrightness: state.hdrBrightness,
           fishingOverlay: state.fishingOverlay,
@@ -2939,9 +3143,7 @@ function generateConfig(): MxuConfig {
           onboardingCompleted: state.onboardingCompleted,
           setupVersion: state.setupVersion,
           preflightAcks: state.preflightAcks,
-          externalNotification: isWebUI
-            ? undefined
-            : serializeExternalNotificationSettings(state.externalNotification),
+          externalNotification: serializeExternalNotificationSettings(state.externalNotification, state.lockedSecrets),
           preActionConnectDelaySec: state.preActionConnectDelaySec,
           hotkeys: state.hotkeys,
           minimap: state.minimapSettings,
@@ -2971,8 +3173,20 @@ function generateConfig(): MxuConfig {
   };
 }
 
+function reloadAfterSecretChange(generation: number, expected: string) {
+  return refreshConfiguration((config, status) => {
+    if (generation !== _configPersistenceGeneration || JSON.stringify(generateConfig()) !== expected) {
+      return false;
+    }
+    const state = useAppStore.getState();
+    state.setLockedSecretStatus({ lockedSecrets: status.lockedSecrets, storeError: status.storeError });
+    state.importConfig(config, { preserveLocalState: true });
+    return true;
+  });
+}
+
 async function drainConfigSaveQueue(): Promise<boolean> {
-  let lastSaved = false;
+  let lastSaved = true;
   let lastFailedSnapshot: string | null = null;
   while (true) {
     _queuedImmediateFlush = false;
@@ -2982,17 +3196,56 @@ async function drainConfigSaveQueue(): Promise<boolean> {
     }
     const config = generateConfig();
     const serialized = JSON.stringify(config);
+    // 上传快照里旧版无 id 渠道的数组下标就是落盘后的新下标；保存成功后据此重映射合成键。
+    // 只记录真正发生变化的映射，避免每次保存都写回相同的对象。
+    const uploadedChannels = config.settings.externalNotification?.configs ?? [];
+    const legacyIdRemap = new Map<string, string>();
+    for (const [index, channel] of uploadedChannels.entries()) {
+      if (parseLegacyChannelIndex(channel.id) === undefined) continue;
+      const nextId = makeLegacyChannelId(index);
+      if (nextId !== channel.id) legacyIdRemap.set(channel.id, nextId);
+    }
+    const legacyIdRemapChanged = legacyIdRemap.size > 0;
     if (serialized === _lastPersistedConfigJson) {
       break;
     }
     if (serialized === lastFailedSnapshot) {
       return false;
     }
+    const hadLockedBeforeSave = state.lockedSecrets.length > 0;
+    const hadStoreErrorBeforeSave = Boolean(state.secretStoreError);
     const generation = _configPersistenceGeneration;
-    const ok = await saveConfig(state.dataPath, config, state.projectInterface.name);
-    if (ok === false) {
+    const rawRes = await saveConfig(state.dataPath, config, state.projectInterface.name);
+    const res =
+      rawRes && typeof rawRes === 'object'
+        ? rawRes
+        : { ok: rawRes !== false };
+    if (!res.ok) {
       lastSaved = false;
       lastFailedSnapshot = serialized;
+      if (
+        res.errorKind === 'mixedKeyRejected' ||
+        res.errorKind === 'lockedDeleteForbidden' ||
+        res.errorKind === 'staleDegradedView'
+      ) {
+        if (res.errorKind === 'lockedDeleteForbidden') {
+          toast.error(i18n.t('config.lockedDeleteForbidden'));
+        } else if (res.errorKind === 'mixedKeyRejected') {
+          toast.error(i18n.t('config.lockedMixedKeyRejected'));
+        }
+        try {
+          if (!await reloadAfterSecretChange(generation, serialized)) return false;
+          if (res.errorKind === 'staleDegradedView') {
+            toast.info(i18n.t('config.staleDegradedViewReloaded'));
+          }
+        } catch (reloadErr) {
+          loggers.config.warn('保存被锁定守卫拒绝后回滚配置失败:', reloadErr);
+          if (res.errorKind === 'staleDegradedView') {
+            toast.error(i18n.t('config.loadFailed'));
+          }
+        }
+        return false;
+      }
       // 若在途期间已有新修改/立即刷盘排队，继续循环排空最新快照；
       // 同一份失败快照会由上方的 `serialized === lastFailedSnapshot` 拦住，避免无限死循环重试。
       if (!_queuedImmediateFlush) {
@@ -3001,8 +3254,44 @@ async function drainConfigSaveQueue(): Promise<boolean> {
       continue;
     }
     lastFailedSnapshot = null;
+    const exitedDegraded =
+      res.lockedSecrets !== undefined &&
+      ((hadLockedBeforeSave && res.lockedSecrets.length === 0) ||
+        (hadStoreErrorBeforeSave && !res.storeError));
+    if (res.lockedSecrets !== undefined && generation === _configPersistenceGeneration) {
+      const latestState = useAppStore.getState();
+      // 退出降级模式时等待重载成功后再清空锁定态，避免重载失败却误判已退出降级。
+      if (!exitedDegraded) {
+        latestState.setLockedSecretStatus({
+          lockedSecrets: res.lockedSecrets,
+          storeError: res.storeError ?? null,
+        });
+      }
+      // 保存后磁盘数组顺序即新的运行期下标：按上传快照重映射旧版无 id 渠道的合成键，
+      // 否则删除前序渠道后下一次保存会按旧下标匹配，导致锁定状态/密文错位。
+      if (legacyIdRemapChanged) {
+        latestState.applyLegacyChannelIdRemap(legacyIdRemap);
+        // 基准快照只能用「本次上传的快照 + 新合成键」，不能用 live state：
+        // 保存请求在途期间用户可能已经产生新的编辑，否则会被误判为已落盘而丢失。
+        for (const [index, channel] of uploadedChannels.entries()) {
+          if (parseLegacyChannelIndex(channel.id) !== undefined) {
+            channel.id = makeLegacyChannelId(index);
+          }
+        }
+      }
+    }
     if (generation === _configPersistenceGeneration) {
-      _lastPersistedConfigJson = serialized;
+      _lastPersistedConfigJson =
+        legacyIdRemapChanged && res.lockedSecrets !== undefined
+          ? JSON.stringify(config)
+          : serialized;
+      if (exitedDegraded) {
+        try {
+          await reloadAfterSecretChange(generation, _lastPersistedConfigJson);
+        } catch (reloadErr) {
+          loggers.config.warn('退出降级模式后重载配置失败:', reloadErr);
+        }
+      }
     }
     lastSaved = true;
     // 普通防抖保存写完后退出，让后续高频改动继续走 500ms 防抖；
@@ -3064,6 +3353,13 @@ useAppStore.subscribe(
   },
 );
 
+// 页面记忆：浏览器 Web 端把根页面记入 sessionStorage，仅同一标签页 F5 刷新后恢复；
+// 桌面 Tauri 端与关闭重开标签页不持久化，始终回到默认主界面。
+useAppStore.subscribe(
+  (state) => state.currentPage,
+  (page) => saveLastPage(page),
+);
+
 // 订阅需要保存的状态变化
 // WebUI 模式下外观、布局及当前选中的 Tab 已独立存 localStorage，不参与 config 保存订阅
 useAppStore.subscribe(
@@ -3090,6 +3386,7 @@ useAppStore.subscribe(
         connectionPanelExpanded: state.connectionPanelExpanded,
       }),
       confirmBeforeDelete: state.confirmBeforeDelete,
+      interfaceMotionEnabled: state.interfaceMotionEnabled,
       maxLogsPerInstance: state.maxLogsPerInstance,
       autoClearLogsOnLaunch: state.autoClearLogsOnLaunch,
       logRetentionDays: state.logRetentionDays,
@@ -3099,7 +3396,12 @@ useAppStore.subscribe(
       helpImproveSoftware: state.helpImproveSoftware,
       helpImproveUsageTelemetry: state.helpImproveUsageTelemetry,
       helpImproveCoastalSamples: state.helpImproveCoastalSamples,
-      mirrorChyanSettings: state.mirrorChyanSettings,
+      // Credential metadata is already persisted by the host.
+      channel: state.mirrorChyanSettings.channel,
+      autoUpdate: state.mirrorChyanSettings.autoUpdate,
+      autoCheckIntervalMinutes: state.mirrorChyanSettings.autoCheckIntervalMinutes,
+      customMirrors: state.mirrorChyanSettings.customMirrors,
+      customMirrorsOnly: state.mirrorChyanSettings.customMirrorsOnly,
       proxySettings: state.proxySettings,
       welcomeShownHash: state.welcomeShownHash,
       devMode: state.devMode,
@@ -3115,6 +3417,7 @@ useAppStore.subscribe(
       autoStartRemovedInstanceName: state.autoStartRemovedInstanceName,
       minimizeToTray: state.minimizeToTray,
       releaseWindowWhenIdle: state.releaseWindowWhenIdle,
+      multiAccountStats: state.multiAccountStats,
       hdrCaptureMode: state.hdrCaptureMode,
       hdrBrightness: state.hdrBrightness,
       fishingOverlay: state.fishingOverlay,
@@ -3233,5 +3536,7 @@ export async function flushSaveConfigAsync(): Promise<void> {
     }
     return;
   }
-  await persistConfigIfDirty(state, { immediate: true });
+  if (!(await persistConfigIfDirty(state, { immediate: true }))) {
+    throw new Error('Failed to persist host configuration');
+  }
 }

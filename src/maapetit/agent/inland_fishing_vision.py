@@ -27,7 +27,7 @@ from maapetit.agent.coastal_vision import (
     select_fish_shadows,
 )
 from maapetit.agent.img_types import Frame
-from maapetit.agent.inland_ai import get_inland_segmenter
+from maapetit.agent.inland_ai import InlandSegmenterAI, get_inland_segmenter
 from maapetit.agent.tree_chopping_line import detect_route_line
 from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY, build_player_sprite_mask
 
@@ -39,8 +39,9 @@ INLAND_SIDE_READY_MIN_Y: float = 275.0
 INLAND_SIDE_READY_MAX_DIST_PX: float = 395.0
 INLAND_LOWER_READY_MIN_Y: float = 430.0
 INLAND_LOWER_READY_MAX_DIST_PX: float = 520.0
+INLAND_BOTTOM_FIRST_Y_WEIGHT: float = 1.5
 
-INLAND_AI_CONF_FISH: float = 0.30
+INLAND_AI_CONF_FISH: float = 0.35
 INLAND_AI_CONF_GOLD: float = 0.36
 INLAND_AI_ESCAPE_CONF_FISH: float = 0.22
 INLAND_WATER_MAX_DIST_PX: float = 28.0
@@ -52,6 +53,13 @@ SKIP_ZONE_TTL_S: float = 14.0
 SKIP_ZONE_OUT_OF_RANGE_TTL_S: float = 8.0
 AHEAD_CANCEL_HALF_W_PX: float = 90.0
 AHEAD_CANCEL_MAX_Y_PX: float = 380.0
+
+# 浮漂周围水波纹：亮白色环带（低饱和、高亮度）落在浮漂外侧的窄环内。
+_RIPPLE_INNER_RADIUS_PX: float = 14.0
+_RIPPLE_OUTER_RADIUS_PX: float = 45.0
+_RIPPLE_WHITE_S_MAX: int = 120
+_RIPPLE_WHITE_V_MIN: int = 140
+_RIPPLE_MIN_RATIO: float = 0.11
 
 SkipZone = tuple[float, float, float]  # (cx, cy, expire_at_monotonic)
 
@@ -145,6 +153,7 @@ def detect_inland_fish_shadows(
     mask_route_line: bool = True,
     water_mask: Frame | None = None,
     use_inland_seg: bool = True,
+    inland_segmenter: InlandSegmenterAI | None = None,
 ) -> list[FishShadow]:
     """Detect fish shadows and gold-rimmed fish on an inland lake (using `inland_seg` water mask if present)."""
     fish_ai = get_fish_detector()
@@ -153,7 +162,7 @@ def detect_inland_fish_shadows(
 
     eff_water = water_mask
     if eff_water is None and use_inland_seg:
-        seg = get_inland_segmenter()
+        seg = inland_segmenter if inland_segmenter is not None else get_inland_segmenter()
         if seg is not None:
             seg_res = seg.segment(bgr)
             if seg_res is not None and seg_res.water_px >= 2500:
@@ -242,6 +251,17 @@ def detect_inland_fish_shadows(
     return filtered
 
 
+def _inland_cast_priority_key(fish: FishShadow, *, prioritize_gold: bool) -> tuple[int, float, float]:
+    """Rank ready inland fish bottom-to-top within each quality tier.
+
+    Patrol always advances upward (`-y`), so fish lower on screen (larger `cy`) will scroll out
+    of view first if we step forward, whereas fish higher on screen lie along our upcoming path.
+    """
+    tier = 0 if (prioritize_gold and fish.is_gold) else 1
+    score = float(fish.dist_to_player) - float(fish.cy) * INLAND_BOTTOM_FIRST_Y_WEIGHT
+    return (tier, score, float(fish.dist_to_player))
+
+
 def filter_castable_inland_fishes(
     fishes: Sequence[FishShadow],
     *,
@@ -249,7 +269,7 @@ def filter_castable_inland_fishes(
     skip_zones: Iterable[SkipZone] = (),
     now: float = 0.0,
 ) -> list[FishShadow]:
-    """Apply quality policy, cast-reach limits, and active spatial skip zones."""
+    """Apply quality policy, cast-reach limits, active spatial skip zones, and bottom-to-top ordering."""
     active_zones = [(zx, zy) for zx, zy, exp in skip_zones if exp > now]
     ranked = select_fish_shadows(list(fishes), target_quality=target_quality)
     out: list[FishShadow] = []
@@ -259,6 +279,8 @@ def filter_castable_inland_fishes(
         if any(math.hypot(fish.cx - zx, fish.cy - zy) <= SKIP_ZONE_RADIUS_PX for zx, zy in active_zones):
             continue
         out.append(fish)
+    prioritize_gold = str(target_quality or "all").strip().lower() == "gold_priority"
+    out.sort(key=lambda f: _inland_cast_priority_key(f, prioritize_gold=prioritize_gold))
     return out
 
 
@@ -445,6 +467,84 @@ def detect_inland_bobber(
             best_score = score
             best_xy = (int(round(cx)), int(round(cy)))
     return best_xy
+
+
+def detect_inland_bobber_ripple(
+    bgr: Frame,
+    water_mask: Frame | None,
+    bobber_xy: tuple[int, int],
+) -> bool:
+    """Detect bright water-ripple rings around the floating bobber.
+
+    The bobber itself is excluded by the inner radius; only bright, low-saturation
+    pixels on water inside the surrounding annulus count toward the ripple score.
+    """
+    if (
+        bgr.ndim != 3
+        or bgr.size == 0
+        or water_mask is None
+        or water_mask.ndim != 2
+        or water_mask.size == 0
+    ):
+        return False
+    h, w = bgr.shape[:2]
+    wm = (
+        water_mask
+        if water_mask.shape[:2] == (h, w)
+        else cv2.resize(water_mask, (w, h), interpolation=cv2.INTER_NEAREST)
+    )
+    scale = float(h) / 720.0
+    rin = _RIPPLE_INNER_RADIUS_PX * scale
+    rout = _RIPPLE_OUTER_RADIUS_PX * scale
+    cx, cy = bobber_xy
+    x0 = max(0, int(math.floor(cx - rout)))
+    x1 = min(w, int(math.ceil(cx + rout)) + 1)
+    y0 = max(0, int(math.floor(cy - rout)))
+    y1 = min(h, int(math.ceil(cy + rout)) + 1)
+    if x1 <= x0 or y1 <= y0:
+        return False
+    roi = bgr[y0:y1, x0:x1]
+    wm_roi = wm[y0:y1, x0:x1] > 0
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    dist2 = (xx - cx) ** 2 + (yy - cy) ** 2
+    annulus = (dist2 >= rin * rin) & (dist2 <= rout * rout) & wm_roi
+    total = int(np.count_nonzero(annulus))
+    # A sliver of water or uniform glare is not evidence of a ripple.
+    if total < max(64, 0.4 * math.pi * (rout * rout - rin * rin)):
+        return False
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    s = hsv[:, :, 1]
+    v = hsv[:, :, 2]
+    white = (s <= _RIPPLE_WHITE_S_MAX) & (v >= _RIPPLE_WHITE_V_MIN) & annulus
+    count = int(np.count_nonzero(white))
+    ratio = count / total
+    if ratio >= 0.75:
+        return False
+    if ratio >= _RIPPLE_MIN_RATIO:
+        return True
+
+    # Contact produces narrow cyan arcs, often above the red cap. Count angular
+    # coverage rather than fill, so a bright fishing line cannot qualify alone.
+    blue = (hsv[:, :, 0] >= 86) & (hsv[:, :, 0] <= 116) & (s >= 42) & (v >= 145)
+    if np.count_nonzero(blue & wm_roi) < 12:
+        return False
+    local = cv2.blur(v, (9, 9))
+    bright = blue & wm_roi & (cv2.subtract(v, local) >= 18)
+    row, col = np.nonzero(bright)
+    if len(row) < max(14, round(30 * scale)):
+        return False
+    dx = (col + x0 - cx) / scale
+    for offset in (0, 7, 14, 21):
+        dy = (row + y0 - cy) / scale + offset
+        # Foreshortened rings project as ellipses on the water plane.
+        radius = np.hypot(dx, dy * 1.35)
+        sectors = np.floor(np.arctan2(dy * 1.35, dx) * (6 / math.pi)).astype(int) % 12
+        for inner in (7, 12, 17, 22, 27, 32):
+            band = (radius >= inner) & (radius < inner + 10)
+            bins = np.bincount(sectors[band], minlength=12)
+            if np.count_nonzero(bins >= max(2, round(3 * scale))) >= 7:
+                return True
+    return False
 
 
 def shift_skip_zones(

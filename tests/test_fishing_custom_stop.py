@@ -136,6 +136,8 @@ class _FakeStatsTracker:
         self.clock = clock
         self.new_catches = 0
         self.finished_kwargs: dict | None = None
+        self.meta = meta
+        self.progress: list[tuple[int, int, int, int]] = []
 
     def record_catch(self, *args, **kwargs) -> None:
         pass
@@ -150,10 +152,10 @@ class _FakeStatsTracker:
         pass
 
     def sync(self, *args, **kwargs) -> None:
-        pass
+        self.snapshot = (kwargs["casts"], kwargs["catches"], kwargs["escaped"], kwargs["timeouts"])
 
     def flush(self, *, force: bool = False) -> None:
-        pass
+        self.progress.append(self.snapshot)
 
     def finish(self, **kwargs) -> None:
         self.finished_kwargs = kwargs
@@ -381,7 +383,7 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
         with ExitStack() as stack:
             for ctx in patches:
                 stack.enter_context(ctx)
-            argv = SimpleNamespace(custom_action_param=json.dumps(params), node_name="MaaPetit_CoastalFishing")
+            argv = SimpleNamespace(custom_action_param=json.dumps(params), node_name="MaaPetit_CoastalFishing", task_detail=SimpleNamespace(task_id=101))
             result = action.run(SimpleNamespace(), argv)
 
         return result, runtime, adapter, stats_holder[0] if stats_holder else None
@@ -488,6 +490,8 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
             outcomes=["miss", "escaped", "caught"] * 15,
         )
         self.assertTrue(result)
+        self.assertEqual(stats.meta["maa_task_id"], 101)
+        self.assertEqual(stats.progress[:3], [(1, 0, 0, 1), (2, 0, 1, 1), (3, 1, 1, 1)])
         self.assertEqual(stats.finished_kwargs["catches"], 13)
         self.assertGreater(stats.finished_kwargs["casts"], 20)
         self.assertEqual(stats.finished_kwargs["stop_reason"], "已钓够 13 条")
@@ -523,6 +527,20 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
         self.assertEqual(stats.finished_kwargs["status"], "interrupted")
         self.assertEqual(stats.finished_kwargs["stop_reason"], "连续 5 分钟未有鱼获")
         self.assertTrue(any("异常停止：连续 5 分钟未有鱼获" in log for log in runtime.logs))
+
+    def test_unlimited_patrol_reports_failed_coast_search_as_interrupted(self) -> None:
+        with (
+            patch.object(cf_mod.CoastalFishingAction, "_walk_guarded", return_value="stalled"),
+            patch.object(cf_mod.CoastalFishingAction, "_reacquire_lost_coast", return_value=(None, False)),
+        ):
+            result, runtime, _, stats = self._run_coastal(
+                {"auto_recover": False, "no_catch_stop_minutes": 0},
+                clock=_FakeClock(), outcomes=[], lost_coast=True,
+            )
+        self.assertEqual(stats.finished_kwargs["status"], "interrupted")
+        self.assertIn("海岸巡逻安全停止", stats.finished_kwargs["stop_reason"])
+        self.assertIn(stats.finished_kwargs["stop_reason"], runtime.logs)
+        self.assertFalse(result)
 
     def test_repeated_coast_loss_is_bounded_even_without_a_no_catch_timer(self) -> None:
         for minutes in (0, 5):

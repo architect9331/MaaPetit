@@ -255,6 +255,26 @@ def is_food_bag(frame: Frame, horizontal_scale: float = 1.0) -> bool:
 
 
 @dataclass
+class FoodBagBackoff:
+    """Count confirmed bag openings across eat sessions, not individual Esc retries."""
+
+    openings: int = 0
+    LIMIT = 3
+
+    @property
+    def paused(self) -> bool:
+        return self.openings >= self.LIMIT
+
+    def record(self, runtime: _FoodRuntime) -> None:
+        self.openings += 1
+        if self.openings == self.LIMIT:
+            runtime.log("连续 3 次进食打开食物背包，已暂停自动进食，请手动进食并检查游戏键位。")
+
+    def reset(self) -> None:
+        self.openings = 0
+
+
+@dataclass
 class FoodBagGuard:
     """One post-Z window. Three consecutive matches per Esc, at most two Esc presses."""
 
@@ -504,6 +524,13 @@ def dismiss_overeat_confirm(runtime: _FoodRuntime, frame: Frame) -> bool:
 
 
 @dataclass
+class EatDiagnostics:
+    """仅记录本次进食失败的原因，不参与按键、重试或恢复判断。"""
+
+    stop_reason: str = "进食后未能确认体力恢复"
+
+
+@dataclass
 class _SafeEatSession:
     """Explicit state machine backing `perform_safe_eat` without nested `nonlocal` closures."""
 
@@ -519,11 +546,16 @@ class _SafeEatSession:
     pre_eat_timeout_s: float = 2.6
     pre_eat_settle_s: float = 0.0
     eat_rejected_fn: Callable[[Frame], bool] | None = None
+    diagnostics: EatDiagnostics = field(default_factory=EatDiagnostics)
     ref_st: FoodStatus = field(init=False)
     started_from_toast: bool = field(init=False, default=False)
     saw_animation: bool = field(init=False, default=False)
 
+    bag_backoff: FoodBagBackoff = field(init=False)
+
     def __post_init__(self) -> None:
+        # 每个任务复用自己的检测器；不在不同实例或任务间共享失败计数。
+        self.bag_backoff = getattr(self.food_vision, "bag_backoff", None) or FoodBagBackoff()
         self.ref_st = self.food_vision.inspect(self.latest)
         self.started_from_toast = bool(
             self.stamina_toast_active_fn is not None
@@ -697,7 +729,8 @@ class _SafeEatSession:
                 # 触发，不能仅因数值非零跳过该分支。先看恢复，再判断最后一份是否用完。
                 st_pre = self.food_vision.inspect(self.latest)
                 if (
-                    self.ref_st.hunger_zero
+                    (not self.bag_backoff.openings or settled or self.pre_eat_settle_s <= 0.0)
+                    and self.ref_st.hunger_zero
                     and not self.started_from_toast
                     and not st_pre.low_stamina_toast
                     and (st_pre.hud_visible or self.saw_animation)
@@ -705,6 +738,7 @@ class _SafeEatSession:
                 ):
                     return (True, int(self.saw_animation), self.latest)
                 if st_pre.hud_visible and not st_pre.food_configured:
+                    self.diagnostics.stop_reason = "快捷栏未配置食物"
                     return (False, 0, self.latest)
                 if self.pre_eat_settle_s <= 0.0 or settled:
                     return None
@@ -731,6 +765,7 @@ class _SafeEatSession:
                 return (False, 0, self.latest)
             self.latest = self.runtime.capture()
         if not self.runtime.stopped:
+            self.diagnostics.stop_reason = "进食前等待工具空闲或界面恢复超时"
             reason = "当前状态无法打开界面" if blocked else "工具未空闲、快捷栏不可见或界面被遮挡"
             self.runtime.log(f"进食前等待超时（{reason}），第 {attempt_idx} 次尝试跳过按 Z。")
         return (False, 0, self.latest)
@@ -781,7 +816,10 @@ class _SafeEatSession:
                 continue
             if self.pre_eat_ready_fn is not None and not self.pre_eat_ready_fn(self.latest):
                 continue
+            if not st.food_configured:
+                self.diagnostics.stop_reason = "快捷栏已无食物"
             return st.food_configured
+        self.diagnostics.stop_reason = "退出食物背包后未确认快捷栏恢复"
         self.runtime.log("食物背包退出后未确认快捷栏恢复，跳过补按。")
         return False
 
@@ -802,16 +840,21 @@ class _SafeEatSession:
             if early is not None:
                 return (False, early)
 
+        if self.bag_backoff.paused:
+            self.diagnostics.stop_reason = "连续误开食物背包，自动进食已暂停"
+            return (False, (False, 0, self.latest))
         self.saw_animation = False
         bag = FoodBagGuard()
         press_at = task_time.monotonic()
         sent = self.runtime.press_key("food", post_delay=0.0)
         if sent is False:
+            self.diagnostics.stop_reason = "进食按键发送失败"
             self.runtime.log(f"第 {attempt_idx} 次进食按键发送失败。")
             if self.runtime.stopped:
                 return (False, (False, 0, self.latest))
             self.latest = self.runtime.capture()
             return (False, None)
+        self.diagnostics.stop_reason = "进食后未能确认体力恢复"
         self.runtime.log(f"已发送第 {attempt_idx} 次进食按键，等待体力恢复。", detail=True)
         deadline = task_time.monotonic() + max(0.5, float(self.settle_timeout_s))
         saw_modal = False
@@ -835,7 +878,12 @@ class _SafeEatSession:
             in_bag = not z_hud_up and is_food_bag(curr, horizontal_scale_of(self.runtime))
             if bag.should_close(in_bag, task_time.monotonic()):
                 self.saw_animation = False
+                self.diagnostics.stop_reason = "进食误开食物背包"
+                self.bag_backoff.record(self.runtime)
                 if not self._close_food_bag(bag):
+                    return (True, (False, 0, self.latest))
+                if self.bag_backoff.paused:
+                    self.diagnostics.stop_reason = "连续误开食物背包，自动进食已暂停"
                     return (True, (False, 0, self.latest))
                 return (True, None)
             if in_bag:
@@ -846,6 +894,7 @@ class _SafeEatSession:
             st = self.food_vision.inspect(curr)
             if self.eat_rejected_fn is not None and self.eat_rejected_fn(curr):
                 self.saw_animation = False
+                self.diagnostics.stop_reason = "当前状态无法进食"
                 self.runtime.log(f"第 {attempt_idx} 次进食被游戏拒绝：当前状态无法打开界面。")
                 # 交回下一次按键前的守卫，等提示消失再复核，不额外增加按键次数。
                 return (False, None)
@@ -909,6 +958,8 @@ class _SafeEatSession:
                 return (False, 0, self.latest)
             saw_modal, result = self._run_single_attempt(attempt_idx)
             if result is not None:
+                if result[0] and result[1] > 0:
+                    self.bag_backoff.reset()
                 return result
             if saw_modal:
                 continue
@@ -921,6 +972,7 @@ class _SafeEatSession:
             # Re-check slot before sending a second Z in case food just ran out.
             st_retry = self.food_vision.inspect(self.latest)
             if st_retry.hud_visible and not st_retry.food_configured:
+                self.diagnostics.stop_reason = "快捷栏已无食物"
                 return (False, 0, self.latest)
         return (False, 0, self.latest)
 
@@ -939,6 +991,7 @@ def perform_safe_eat(
     pre_eat_timeout_s: float = 2.6,
     pre_eat_settle_s: float = 0.0,
     eat_rejected_fn: Callable[[Frame], bool] | None = None,
+    diagnostics: EatDiagnostics | None = None,
 ) -> tuple[bool, int, Frame]:
     """Press `[Z]` patiently to recover from 0 hunger while preventing double-Z overeat popups.
 
@@ -966,6 +1019,7 @@ def perform_safe_eat(
         pre_eat_timeout_s=pre_eat_timeout_s,
         pre_eat_settle_s=pre_eat_settle_s,
         eat_rejected_fn=eat_rejected_fn,
+        diagnostics=diagnostics or EatDiagnostics(),
     ).run()
 
 
@@ -1028,6 +1082,7 @@ class FoodVision:
         self._horizontal_scale_fn = horizontal_scale_fn
         self._squeezed_cache: dict[float, _SqueezedFood] = {}
         self._idle_zero_at: float | None = None
+        self.bag_backoff = FoodBagBackoff()
         self._z_tpl = self._load_bgr("food_z_key.png")
         self._empty_gray = self._load_gray("food_empty.png")
         self._zero_mask = self._load_gray("food_zero_mask.png")

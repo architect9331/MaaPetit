@@ -460,8 +460,19 @@
       "type": "select",
       "label": "$option.CoastalFishing_CastStrategy.label",
       "description": "$option.CoastalFishing_CastStrategy.description",
-      "default_case": "flick_cast",
+      "default_case": "center_recheck",
       "cases": [
+        {
+          "name": "center_recheck",
+          "label": "$option.CoastalFishing_CastStrategy.case.center_recheck",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "cast_strategy": "center_recheck"
+              }
+            }
+          }
+        },
         {
           "name": "flick_cast",
           "label": "$option.CoastalFishing_CastStrategy.case.flick_cast",
@@ -474,12 +485,12 @@
           }
         },
         {
-          "name": "center_recheck",
-          "label": "$option.CoastalFishing_CastStrategy.case.center_recheck",
+          "name": "independent_reticle",
+          "label": "$option.CoastalFishing_CastStrategy.case.independent_reticle",
           "pipeline_override": {
             "MaaPetit_CoastalFishing": {
               "custom_action_param": {
-                "cast_strategy": "center_recheck"
+                "cast_strategy": "independent_reticle"
               }
             }
           }
@@ -510,17 +521,6 @@
             "MaaPetit_CoastalFishing": {
               "custom_action_param": {
                 "pier_bypass_mode": "3dof"
-              }
-            }
-          }
-        },
-        {
-          "name": "coast_arc",
-          "label": "$option.CoastalFishing_PierBypassMode.case.coast_arc",
-          "pipeline_override": {
-            "MaaPetit_CoastalFishing": {
-              "custom_action_param": {
-                "pier_bypass_mode": "coast_arc"
               }
             }
           }
@@ -921,8 +921,19 @@
       "type": "select",
       "label": "$option.CoastalFishing_CastStrategy.label",
       "description": "$option.CoastalFishing_CastStrategy.description",
-      "default_case": "flick_cast",
+      "default_case": "center_recheck",
       "cases": [
+        {
+          "name": "center_recheck",
+          "label": "$option.CoastalFishing_CastStrategy.case.center_recheck",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "cast_strategy": "center_recheck"
+              }
+            }
+          }
+        },
         {
           "name": "flick_cast",
           "label": "$option.CoastalFishing_CastStrategy.case.flick_cast",
@@ -935,12 +946,53 @@
           }
         },
         {
-          "name": "center_recheck",
-          "label": "$option.CoastalFishing_CastStrategy.case.center_recheck",
+          "name": "independent_reticle",
+          "label": "$option.CoastalFishing_CastStrategy.case.independent_reticle",
           "pipeline_override": {
             "MaaPetit_InlandLakeFishing": {
               "custom_action_param": {
-                "cast_strategy": "center_recheck"
+                "cast_strategy": "independent_reticle"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "InlandLakeFishing_LineModel": {
+      "type": "select",
+      "label": "$option.InlandLakeFishing_LineModel.label",
+      "description": "$option.InlandLakeFishing_LineModel.description",
+      "default_case": "v7",
+      "cases": [
+        {
+          "name": "v7",
+          "label": "$option.InlandLakeFishing_LineModel.case.v7",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "line_model": "v7"
+              }
+            }
+          }
+        },
+        {
+          "name": "v6",
+          "label": "$option.InlandLakeFishing_LineModel.case.v6",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "line_model": "v6"
+              }
+            }
+          }
+        },
+        {
+          "name": "v4",
+          "label": "$option.InlandLakeFishing_LineModel.case.v4",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "line_model": "v4"
               }
             }
           }
@@ -1493,7 +1545,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "option": [
         "CoastalFishing_MaxCatches",
@@ -1523,7 +1576,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "option": [
         "BazaarFishing_MaxCatches",
@@ -1544,7 +1598,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "option": [
         "InlandLakeFishing_MaxCatches",
@@ -1553,6 +1608,7 @@
         "InlandLakeFishing_NoCatchStop",
         "InlandLakeFishing_TargetQuality",
         "InlandLakeFishing_CastStrategy",
+        "InlandLakeFishing_LineModel",
         "InlandLakeFishing_RouteEndMode",
         "InlandLakeFishing_EnableSprint",
         "InlandLakeFishing_SunHours",
@@ -1575,7 +1631,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "option": [
         "CoastalPatrolTest_Profile"
@@ -1594,7 +1651,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "option": [
         "PierBypassTest_Mode",
@@ -1614,10 +1672,59 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "option": [
         "Inspect_Tag"
+      ]
+    },
+    {
+      "name": "cast_aim_calibration_coastal",
+      "label": "$task.cast_aim_calibration_coastal.label",
+      "description": "$task.cast_aim_calibration_coastal.description",
+      "group": [
+        "experimental"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_CastAimCalibrationCoastal",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal",
+        "petit_macos"
+      ]
+    },
+    {
+      "name": "cast_aim_calibration_pond",
+      "label": "$task.cast_aim_calibration_pond.label",
+      "description": "$task.cast_aim_calibration_pond.description",
+      "group": [
+        "experimental"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_CastAimCalibrationPond",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal",
+        "petit_macos"
+      ]
+    },
+    {
+      "name": "clear_cast_aim_cache",
+      "label": "$task.clear_cast_aim_cache.label",
+      "description": "$task.clear_cast_aim_cache.description",
+      "group": [
+        "experimental"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_ClearCastAimCache",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal",
+        "petit_macos"
       ]
     }
   ]

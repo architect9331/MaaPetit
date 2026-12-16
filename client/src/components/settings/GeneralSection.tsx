@@ -1,3 +1,4 @@
+import { ConfigTransfer } from './ConfigTransfer';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle, Eye, EyeOff } from 'lucide-react';
@@ -20,6 +21,10 @@ export function GeneralSection() {
     setShowOptionPreview,
     confirmBeforeDelete,
     setConfirmBeforeDelete,
+    multiAccountStats,
+    setMultiAccountStats,
+    interfaceMotionEnabled,
+    setInterfaceMotionEnabled,
     minimizeToTray,
     setMinimizeToTray,
     releaseWindowWhenIdle,
@@ -53,6 +58,7 @@ export function GeneralSection() {
     setHelpImproveSoftware,
     setHelpImproveUsageTelemetry,
     setHelpImproveCoastalSamples,
+    setAllHelpImprove,
     projectInterface,
     backendOS,
   } = useAppStore(
@@ -61,6 +67,10 @@ export function GeneralSection() {
       setShowOptionPreview: state.setShowOptionPreview,
       confirmBeforeDelete: state.confirmBeforeDelete,
       setConfirmBeforeDelete: state.setConfirmBeforeDelete,
+      multiAccountStats: state.multiAccountStats,
+      setMultiAccountStats: state.setMultiAccountStats,
+      interfaceMotionEnabled: state.interfaceMotionEnabled,
+      setInterfaceMotionEnabled: state.setInterfaceMotionEnabled,
       minimizeToTray: state.minimizeToTray,
       setMinimizeToTray: state.setMinimizeToTray,
       releaseWindowWhenIdle: state.releaseWindowWhenIdle,
@@ -94,6 +104,7 @@ export function GeneralSection() {
       setHelpImproveSoftware: state.setHelpImproveSoftware,
       setHelpImproveUsageTelemetry: state.setHelpImproveUsageTelemetry,
       setHelpImproveCoastalSamples: state.setHelpImproveCoastalSamples,
+      setAllHelpImprove: state.setAllHelpImprove,
       projectInterface: state.projectInterface,
       backendOS: state.backendOS,
     })),
@@ -108,6 +119,9 @@ export function GeneralSection() {
 
   // 调试 / 开发版本禁用遥测开关（不可开启）
   const telemetryBlocked = isTelemetryBlockedByBuild(projectInterface);
+  const anyTelemetryEnabled =
+    !telemetryBlocked &&
+    (helpImproveSoftware || helpImproveUsageTelemetry || helpImproveCoastalSamples);
 
   // 开机自启动状态（直接从 Tauri 插件查询，不走 store）
   const [autoStartEnabled, setAutoStartEnabled] = useState(false);
@@ -197,9 +211,10 @@ export function GeneralSection() {
     <section id="section-general" className="space-y-4">
       <h2 className="text-base font-bold text-text-primary">{t('settings.general')}</h2>
 
+      <ConfigTransfer />
       {/* 启动、托盘与交互 */}
       <div className="mp-card">
-        <DesktopOnlyWrapper embedded>
+
           <div>
             {isTauri() && (
               <div className="mp-set-row">
@@ -270,7 +285,7 @@ export function GeneralSection() {
               </div>
             </div>
 
-            <div className="mp-set-row">
+            {isTauri() && (<div className="mp-set-row">
               <div className="mp-set-row-left">
                 <div className="mp-set-row-label">
                   <span>{t('settings.minimizeToTray')}</span>
@@ -280,7 +295,7 @@ export function GeneralSection() {
               <div className="mp-set-row-right">
                 <SwitchButton value={minimizeToTray} onChange={(v) => setMinimizeToTray(v)} />
               </div>
-            </div>
+            </div>)}
 
             {/* 截图捕获导致掉帧的问题只在 Windows 上出现 */}
             {isWindowsOS(backendOS) && (
@@ -300,7 +315,7 @@ export function GeneralSection() {
               </div>
             )}
           </div>
-        </DesktopOnlyWrapper>
+
 
         <div className="mp-set-row border-t border-border">
           <div className="mp-set-row-left">
@@ -311,6 +326,22 @@ export function GeneralSection() {
           </div>
           <div className="mp-set-row-right">
             <SwitchButton value={showOptionPreview} onChange={(v) => setShowOptionPreview(v)} />
+          </div>
+        </div>
+
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('settings.interfaceMotionEnabled')}</span>
+              <HelpTip alwaysVisible content={t('settings.interfaceMotionEnabledHint')} />
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              value={interfaceMotionEnabled}
+              onChange={setInterfaceMotionEnabled}
+              ariaLabel={t('settings.interfaceMotionEnabled')}
+            />
           </div>
         </div>
 
@@ -343,30 +374,64 @@ export function GeneralSection() {
             />
           </div>
         </div>
+
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('settings.multiAccountStats')}</span>
+              <HelpTip alwaysVisible content={t('settings.multiAccountStatsHint')} />
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              value={multiAccountStats}
+              onChange={(v) => setMultiAccountStats(v)}
+              ariaLabel={t('settings.multiAccountStats')}
+            />
+          </div>
+        </div>
       </div>
 
-      {/* 帮助改进软件（三个独立子开关） */}
+      {/* 帮助改进软件（支持一键关闭全部，也可分项独立开关） */}
       <div className="mp-card">
-        <div className="mp-card-head">
-          <div className="inline-flex items-center gap-1">
+        <div className="mp-card-head flex items-center justify-between gap-3">
+          <div className="inline-flex items-center gap-1 min-w-0">
             <h3 className="mp-card-title">{t('settings.helpImproveSoftware')}</h3>
             <HelpTip
               alwaysVisible
               content={
                 telemetryBlocked
                   ? t('settings.helpImproveSoftwareDisabledHint')
-                  : '自动遮罩右下角 UID，可随时独立开关'
+                  : t('settings.helpImproveCardHint')
               }
             />
           </div>
+          {!telemetryBlocked && (
+            <button
+              type="button"
+              onClick={() => setAllHelpImprove(!anyTelemetryEnabled)}
+              className={clsx(
+                'mp-btn mp-btn-sm shrink-0',
+                anyTelemetryEnabled
+                  ? 'mp-btn-ghost text-text-secondary hover:text-error'
+                  : 'mp-btn-ghost text-accent',
+              )}
+            >
+              {anyTelemetryEnabled
+                ? t('settings.helpImproveDisableAll')
+                : t('settings.helpImproveEnableAll')}
+            </button>
+          )}
         </div>
 
         <div className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
               <span>{t('settings.helpImproveDiagnostics')}</span>
-              <HelpTip alwaysVisible content={t('settings.helpImproveDiagnosticsHint')} />
             </div>
+            <p className="text-xs text-text-muted mt-0.5 leading-relaxed">
+              {t('settings.helpImproveDiagnosticsHint')}
+            </p>
           </div>
           <div className="mp-set-row-right">
             <SwitchButton
@@ -381,8 +446,10 @@ export function GeneralSection() {
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
               <span>{t('settings.helpImproveUsageTelemetry')}</span>
-              <HelpTip alwaysVisible content={t('settings.helpImproveUsageTelemetryHint')} />
             </div>
+            <p className="text-xs text-text-muted mt-0.5 leading-relaxed">
+              {t('settings.helpImproveUsageTelemetryHint')}
+            </p>
           </div>
           <div className="mp-set-row-right">
             <SwitchButton
@@ -397,8 +464,10 @@ export function GeneralSection() {
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
               <span>{t('settings.helpImproveCoastalSamples')}</span>
-              <HelpTip alwaysVisible content={t('settings.helpImproveCoastalSamplesHint')} />
             </div>
+            <p className="text-xs text-text-muted mt-0.5 leading-relaxed">
+              {t('settings.helpImproveCoastalSamplesHint')}
+            </p>
           </div>
           <div className="mp-set-row-right">
             <SwitchButton
@@ -413,10 +482,9 @@ export function GeneralSection() {
       {/* Windows HDR、钓鱼数据悬浮窗与窗口布局 */}
       {(isTauri() || isWindowsOS(backendOS)) && (
       <div className="mp-card">
-        <DesktopOnlyWrapper embedded>
           {/* HDR 截取与色调映射只在 Windows WGC 采集链路上存在，
               非 Windows 平台显示这两个开关只会让人以为打开了什么。 */}
-          {isTauri() && isWindowsOS(backendOS) && (
+          {isWindowsOS(backendOS) && (
             <>
               <div className="mp-set-row">
                 <div className="mp-set-row-left">
@@ -492,6 +560,7 @@ export function GeneralSection() {
             </>
           )}
 
+        <DesktopOnlyWrapper embedded>
           {/* 钓鱼数据悬浮窗（#183 Windows 桌面端专属，与调试悬浮窗保持一致平台边界） */}
           {isWindowsOS(backendOS) && (
             <>
@@ -512,6 +581,196 @@ export function GeneralSection() {
 
               {fishingOverlay.enabled && (
             <div className="px-4 py-4 border-t border-border bg-bg-canvas space-y-4">
+              {/* 0. 悬浮窗 UI 样式切换下拉框（保留原版，切换灵动岛） */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <span className="font-semibold text-text-primary">
+                      {t('settings.fishingOverlayUiMode')}
+                    </span>
+                    <HelpTip alwaysVisible content={t('settings.fishingOverlayUiModeHint')} />
+                  </div>
+                </div>
+                <SelectDropdown
+                  ariaLabel={t('settings.fishingOverlayUiMode')}
+                  value={fishingOverlay.uiMode}
+                  onChange={(val) => {
+                    const nextMode = val === 'dynamic-island' ? 'dynamic-island' : 'classic';
+                    const patch: Partial<typeof fishingOverlay> = { uiMode: nextMode };
+                    if (nextMode === 'dynamic-island' && fishingOverlay.position === 'top-right') {
+                      patch.position = 'top-center';
+                      patch.customX = undefined;
+                      patch.customY = undefined;
+                    }
+                    setFishingOverlay(patch);
+                    if (fishingOverlayPreview) {
+                      bumpFishingOverlayPreviewReset();
+                    }
+                  }}
+                  className="w-[216px]"
+                  triggerClassName="!h-8 text-[12.5px]"
+                  minMenuWidth={216}
+                  options={[
+                    { value: 'classic', label: t('settings.fishingOverlayUiClassic') },
+                    { value: 'dynamic-island', label: t('settings.fishingOverlayUiIsland') },
+                  ]}
+                />
+              </div>
+
+              {/* 灵动岛专属外观与交互设置 */}
+              {fishingOverlay.uiMode === 'dynamic-island' && (
+                <div className="rounded-xl border border-border bg-bg-elevated/70 p-3.5 space-y-3.5">
+                  {/* 灵动岛主题 */}
+                  <div className="space-y-2">
+                    <span className="text-xs font-semibold text-text-primary block">
+                      {t('settings.fishingIslandTheme')}
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {(
+                        [
+                          { value: 'dark', label: t('settings.fishingIslandThemeDark') },
+                          { value: 'light', label: t('settings.fishingIslandThemeLight') },
+                          { value: 'aurora', label: t('settings.fishingIslandThemeAurora') },
+                          { value: 'system', label: t('settings.fishingIslandThemeSystem') },
+                        ] as const
+                      ).map((opt) => {
+                        const active = fishingOverlay.islandTheme === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setFishingOverlay({ islandTheme: opt.value })}
+                            className={clsx(
+                              'px-2.5 py-1.5 text-xs font-medium rounded-[8px] border transition-colors text-center',
+                              active
+                                ? 'bg-[var(--mp-selected-bg)] border-accent text-accent font-semibold'
+                                : 'bg-bg-elevated border-border text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 收缩 / 唤醒方式 */}
+                  <div className="pt-3 border-t border-border space-y-2">
+                    <span className="text-xs font-semibold text-text-primary block">
+                      {t('settings.fishingIslandCollapseMode')}
+                    </span>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {(
+                        [
+                          {
+                            value: 'auto-dot',
+                            label: t('settings.fishingIslandCollapseAutoDot'),
+                          },
+                          {
+                            value: 'hover-only',
+                            label: t('settings.fishingIslandCollapseHoverOnly'),
+                          },
+                          {
+                            value: 'never',
+                            label: t('settings.fishingIslandCollapseNever'),
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const active = fishingOverlay.islandCollapseMode === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setFishingOverlay({ islandCollapseMode: opt.value })}
+                            className={clsx(
+                              'px-2.5 py-1.5 text-xs font-medium rounded-[8px] border transition-colors text-left',
+                              active
+                                ? 'bg-[var(--mp-selected-bg)] border-accent text-accent font-semibold'
+                                : 'bg-bg-elevated border-border text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {fishingOverlay.islandCollapseMode === 'auto-dot' && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5">
+                        <span className="text-[11px] text-text-secondary">
+                          {t('settings.fishingIslandAutoCollapseSec')}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {([5, 10, 15, 30, 60] as const).map((sec) => {
+                            const active = fishingOverlay.islandAutoCollapseSec === sec;
+                            return (
+                              <button
+                                key={sec}
+                                type="button"
+                                onClick={() => setFishingOverlay({ islandAutoCollapseSec: sec })}
+                                className={clsx(
+                                  'px-2 py-1 text-[11px] font-medium rounded-[7px] border tabular-nums transition-colors',
+                                  active
+                                    ? 'bg-[var(--mp-selected-bg)] border-accent text-accent font-semibold'
+                                    : 'bg-bg-elevated border-border text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                                )}
+                              >
+                                {sec}s
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 自动化自动展开 & 稀有鱼灵动微通知 */}
+                  <div className="pt-3 border-t border-border space-y-2.5">
+                    <div className="flex items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-text-primary">
+                          {t('settings.fishingIslandAutoExpand')}
+                        </span>
+                        <HelpTip alwaysVisible content={t('settings.fishingIslandAutoExpandHint')} />
+                      </div>
+                      <SwitchButton
+                        ariaLabel={t('settings.fishingIslandAutoExpand')}
+                        value={fishingOverlay.islandAutoExpandOnFishing}
+                        onChange={(v) => setFishingOverlay({ islandAutoExpandOnFishing: v })}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-text-primary">
+                          {t('settings.fishingIslandRareToast')}
+                        </span>
+                        <HelpTip alwaysVisible content={t('settings.fishingIslandRareToastHint')} />
+                      </div>
+                      <SwitchButton
+                        ariaLabel={t('settings.fishingIslandRareToast')}
+                        value={fishingOverlay.islandRareCatchToast}
+                        onChange={(v) => setFishingOverlay({ islandRareCatchToast: v })}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-semibold text-text-primary">
+                    {t('settings.overlayAntiCapture')}
+                  </span>
+                  <HelpTip alwaysVisible content={t('settings.overlayAntiCaptureHint')} />
+                </div>
+                <SwitchButton
+                  ariaLabel={t('settings.overlayAntiCapture')}
+                  value={fishingOverlay.antiCapture}
+                  onChange={(v) => setFishingOverlay({ antiCapture: v })}
+                />
+              </div>
+
               {/* 1. 显示时机 */}
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -631,38 +890,45 @@ export function GeneralSection() {
                 )}
               </div>
 
-              {/* 3 & 4. 默认展开形态 & 鼠标穿透交互 */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-border">
-                <div className="space-y-2">
-                  <span className="text-xs font-semibold text-text-primary block">
-                    {t('settings.fishingOverlayDefaultState')}
-                  </span>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(
-                      [
-                        { value: false, label: t('settings.fishingOverlayExpanded') },
-                        { value: true, label: t('settings.fishingOverlayCollapsed') },
-                      ] as const
-                    ).map((opt) => {
-                      const active = fishingOverlay.collapsed === opt.value;
-                      return (
-                        <button
-                          key={String(opt.value)}
-                          type="button"
-                          onClick={() => setFishingOverlay({ collapsed: opt.value })}
-                          className={clsx(
-                            'px-2.5 py-1.5 text-xs font-medium rounded-[8px] border transition-colors text-center',
-                            active
-                              ? 'bg-[var(--mp-selected-bg)] border-accent text-accent font-semibold'
-                              : 'bg-bg-elevated border-border text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
+              {/* 3 & 4. 默认展开形态（仅原版） & 鼠标穿透交互 */}
+              <div
+                className={clsx(
+                  'grid grid-cols-1 gap-3 pt-3 border-t border-border',
+                  fishingOverlay.uiMode === 'classic' && 'sm:grid-cols-2',
+                )}
+              >
+                {fishingOverlay.uiMode === 'classic' && (
+                  <div className="space-y-2">
+                    <span className="text-xs font-semibold text-text-primary block">
+                      {t('settings.fishingOverlayDefaultState')}
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { value: false, label: t('settings.fishingOverlayExpanded') },
+                          { value: true, label: t('settings.fishingOverlayCollapsed') },
+                        ] as const
+                      ).map((opt) => {
+                        const active = fishingOverlay.collapsed === opt.value;
+                        return (
+                          <button
+                            key={String(opt.value)}
+                            type="button"
+                            onClick={() => setFishingOverlay({ collapsed: opt.value })}
+                            className={clsx(
+                              'px-2.5 py-1.5 text-xs font-medium rounded-[8px] border transition-colors text-center',
+                              active
+                                ? 'bg-[var(--mp-selected-bg)] border-accent text-accent font-semibold'
+                                : 'bg-bg-elevated border-border text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <div className="space-y-2">
                   <span className="text-xs font-semibold text-text-primary block">
@@ -702,7 +968,11 @@ export function GeneralSection() {
                   htmlFor="fishing-overlay-opacity-slider"
                   className="inline-flex items-center gap-1 text-xs font-semibold text-text-primary"
                 >
-                  <span>{t('settings.fishingOverlayOpacity')}</span>
+                  <span>
+                    {fishingOverlay.uiMode === 'dynamic-island'
+                      ? t('settings.fishingIslandOpacity')
+                      : t('settings.fishingOverlayOpacity')}
+                  </span>
                   <HelpTip alwaysVisible content={t('settings.fishingOverlayOpacityHint')} />
                 </label>
                 <div className="flex items-center gap-2">

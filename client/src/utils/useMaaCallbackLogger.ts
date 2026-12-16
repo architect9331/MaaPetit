@@ -6,7 +6,8 @@
 import { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { maaService, type MaaCallbackDetails } from '@/services/maaService';
-import { useAppStore, type LogType } from '@/stores/appStore';
+import type { AppState } from '@/stores/types';
+import { useAppStore } from '@/stores/appStore';
 import { EXPLORATION_INSTANCE_ID } from '@/types/exploration';
 import { loggers } from '@/utils/logger';
 import i18n, { getInterfaceLangKey } from '@/i18n';
@@ -20,6 +21,7 @@ import {
   markdownToHtmlWithLocalImages,
 } from '@/services/contentResolver';
 import { hasRichTextFeatures } from '@/utils/richText';
+import { taskCallbackOwner, trackFeedbackNode, type FeedbackRun } from './taskFailureFeedback';
 import { buildTaskFailureHint } from '@/utils/taskFailureHints';
 import { withTimeout } from '@/utils/withTimeout';
 import { subscribeBackendEvent } from '@/utils/backendEvent';
@@ -224,6 +226,7 @@ export function useMaaCallbackLogger() {
   const { t } = useTranslation();
   const addLog = useAppStore((state) => state.addLog);
   const unlistenRef = useRef<(() => void) | null>(null);
+  const runs = useRef(new Map<string, FeedbackRun>()).current;
 
   useEffect(() => {
     let cancelled = false;
@@ -231,16 +234,36 @@ export function useMaaCallbackLogger() {
     // 设置回调监听
     const setupListener = async () => {
       try {
-        const unlisten = await maaService.onCallback((message, details) => {
+        const unlisten = await maaService.onCallback((message, details, sourceInstanceId) => {
           // 组件已卸载则忽略
           if (cancelled) return;
 
-          // 获取当前活动实例 ID
+          // 回调所属实例可能与用户当前查看的页签不同。
           const state = useAppStore.getState();
           const explorationEvent = details.entry === 'MaaPetit_Exploration' ||
             (details.task_id !== undefined && state.maaTaskIdMapping[EXPLORATION_INSTANCE_ID]?.[details.task_id]);
-          const currentActiveId = explorationEvent ? EXPLORATION_INSTANCE_ID : state.activeInstanceId;
+          const owner = message.startsWith('Tasker.Task.')
+            ? taskCallbackOwner(state.maaTaskIdMapping, details.task_id, sourceInstanceId)
+            : undefined;
+          const currentActiveId = sourceInstanceId ??
+            (explorationEvent ? EXPLORATION_INSTANCE_ID : owner ?? state.activeInstanceId);
           if (!currentActiveId) return;
+
+          let run = sourceInstanceId ? runs.get(sourceInstanceId) : undefined;
+          if (sourceInstanceId && owner && details.task_id !== undefined) {
+            if (message === 'Tasker.Task.Starting' && details.entry !== 'MaaTaskerPostStop') {
+              const instance = state.instances.find((item) => item.id === owner);
+              runs.set(owner, {
+                taskId: details.task_id, children: new Set(),
+                display: instance?.isRunning ? instance.runFrameSize : undefined,
+              });
+            } else if (run?.taskId === details.task_id &&
+              (message === 'Tasker.Task.Failed' || message === 'Tasker.Task.Succeeded')) {
+              runs.delete(owner);
+            } else {
+              run = undefined;
+            }
+          }
 
           // 根据消息类型处理
           handleCallback(
@@ -249,6 +272,9 @@ export function useMaaCallbackLogger() {
             details as MaaCallbackDetails & Record<string, unknown>,
             t,
             addLog,
+            owner === currentActiveId,
+            run,
+            sourceInstanceId,
           );
         });
 
@@ -272,7 +298,7 @@ export function useMaaCallbackLogger() {
         unlistenRef.current = null;
       }
     };
-  }, [t, addLog]);
+  }, [t, addLog, runs]);
 }
 
 /**
@@ -324,23 +350,38 @@ function getTaskDisplayName(
   return undefined;
 }
 
+// 富文本解析可能晚于下一任务开始。先记下消息到达时的位置，避免按写入时间误归属。
+function feedbackOriginAtReceipt(instanceId: string, taskId?: number) {
+  const entries = useAppStore.getState().instanceLogs[instanceId];
+  if (!entries?.length) return;
+  return { afterId: entries[entries.length - 1].id, taskId };
+}
+
 function handleCallback(
   instanceId: string,
   message: string,
   details: MaaCallbackDetails & Record<string, unknown>,
   t: (key: string, options?: Record<string, unknown>) => string,
-  addLog: (instanceId: string, log: { type: LogType; message: string; html?: string }) => void,
+  addLog: AppState['addLog'],
+  ownerConfirmed: boolean,
+  run: FeedbackRun | undefined,
+  sourceInstanceId?: string,
 ) {
   // 获取 ID 名称映射函数
-  const { getCtrlName, getCtrlType, getResName, getResBatchInfo } = useAppStore.getState();
+  const { getCtrlName, getCtrlType, getResName, getResBatchInfo, maaTaskIdMapping: mapping } = useAppStore.getState();
 
   // 首先检查是否有 focus 字段，有展示内容则优先处理 focus 消息
   // （v2.9.1 起对象可以只配 trace 不配 content，这种没有展示内容，落回常规消息处理）
   const focus = details.focus as Record<string, FocusTemplate> | undefined;
   const focusTemplateEntry = focus?.[message];
   const focusEntry = focusTemplateEntry ? parseFocusEntry(focusTemplateEntry) : undefined;
+  const parentId = run && (focusEntry || message.startsWith('Node.PipelineNode.'))
+    ? trackFeedbackNode(run, message, details, mapping[instanceId]) : undefined;
   if (focusEntry) {
     const { content: focusTemplate, displayChannels } = focusEntry;
+    const owner = taskCallbackOwner(mapping, details.task_id, sourceInstanceId);
+    const feedbackOrigin = owner === instanceId
+      ? feedbackOriginAtReceipt(instanceId, parentId ?? details.task_id) : undefined;
 
     // 日志条目不支持原地更新，因此 {image} 占位符也等截图解析完成后再写入完整日志
     // （截图获取有超时保护），避免只留下“加载中”的占位文本而丢失真正的内容。
@@ -351,7 +392,7 @@ function handleCallback(
           switch (channel) {
             case 'log':
               addLog(instanceId, {
-                type: 'focus',
+                type: 'focus', feedbackOrigin,
                 message: resolved.message,
                 html: resolved.html,
               });
@@ -363,7 +404,7 @@ function handleCallback(
             case 'dialog':
             case 'modal':
               // dialog 和 modal 当前都作为 log 处理，将来可扩展为弹窗
-              addLog(instanceId, { type: 'focus', message: resolved.message, html: resolved.html });
+              addLog(instanceId, { type: 'focus', feedbackOrigin, message: resolved.message, html: resolved.html });
               break;
           }
         }
@@ -372,7 +413,7 @@ function handleCallback(
         log.warn('Failed to resolve focus content:', err);
         if (displayChannels.includes('log')) {
           addLog(instanceId, {
-            type: 'focus',
+            type: 'focus', feedbackOrigin,
             message: replaceFocusPlaceholders(focusTemplate, details).replace(/\{image\}/g, ''),
           });
         }
@@ -512,6 +553,7 @@ function handleCallback(
       const taskName = getTaskDisplayName(instanceId, details.task_id, details.entry);
       addLog(instanceId, {
         type: 'info',
+        taskEvent: ownerConfirmed ? { kind: 'started', taskId: details.task_id } : { kind: 'unassigned' },
         message: t('logs.messages.taskStarting', {
           name: taskName || details.entry || '',
         }),
@@ -531,6 +573,7 @@ function handleCallback(
       const taskName = getTaskDisplayName(instanceId, details.task_id, details.entry);
       addLog(instanceId, {
         type: 'success',
+        taskEvent: ownerConfirmed ? { kind: 'succeeded', taskId: details.task_id } : { kind: 'unassigned' },
         message: t('logs.messages.taskSucceeded', {
           name: taskName || details.entry || '',
         }),
@@ -543,23 +586,33 @@ function handleCallback(
       if (details.entry === 'MaaTaskerPostStop') {
         addLog(instanceId, {
           type: 'error',
+          taskEvent: { kind: 'unassigned' },
           message: t('logs.messages.taskFailed', { name: t('logs.messages.stopTask') }),
         });
         break;
       }
       const taskName = getTaskDisplayName(instanceId, details.task_id, details.entry);
-      addLog(instanceId, {
-        type: 'error',
-        message: t('logs.messages.taskFailed', {
-          name: taskName || details.entry || '',
-        }),
-      });
       const state = useAppStore.getState();
       const selectedTaskId =
         details.task_id !== undefined ? state.maaTaskIdMapping[instanceId]?.[details.task_id] : undefined;
       const selectedTask = state.instances
         .find((instance) => instance.id === instanceId)
         ?.selectedTasks.find((task) => task.id === selectedTaskId);
+      addLog(instanceId, {
+        type: 'error',
+        taskEvent: ownerConfirmed ? {
+          kind: 'failed',
+          phase: run?.phase,
+          display: run?.display,
+          sourceInstanceId,
+          taskId: details.task_id,
+          name: selectedTask?.taskName || details.entry,
+          error: typeof details.error === 'string' ? details.error.slice(0, 2000) : undefined,
+        } : { kind: 'unassigned' },
+        message: t('logs.messages.taskFailed', {
+          name: taskName || details.entry || '',
+        }),
+      });
       if (selectedTask) {
         const hint = buildTaskFailureHint({
           entryName: selectedTask.taskName,
@@ -672,6 +725,7 @@ export function useMaaAgentLogger() {
   const agentLogQueueRef = useRef<Map<string, Promise<void>>>(new Map());
 
   const emitAgentLog = (instanceId: string, mergedLine: string) => {
+    const feedbackOrigin = feedbackOriginAtReceipt(instanceId);
     const resolution = resolveFocusContent(
       mergedLine,
       {} as MaaCallbackDetails & Record<string, unknown>,
@@ -689,7 +743,7 @@ export function useMaaAgentLogger() {
     const next = previous
       .then(() => resolution)
       .then((entry) => {
-        addLog(instanceId, { type: 'agent', message: entry.message, html: entry.html });
+        addLog(instanceId, { type: 'agent', feedbackOrigin, message: entry.message, html: entry.html });
       })
       .catch((err) => {
         log.warn('Failed to append agent log:', err);
