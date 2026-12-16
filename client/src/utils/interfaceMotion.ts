@@ -51,6 +51,10 @@ const selectionDistance = (previous: SelectionIndicatorPose, next: SelectionIndi
     next.x + next.width / 2 - (previous.x + previous.width / 2),
     next.y + next.height / 2 - (previous.y + previous.height / 2),
   );
+const selectionCenter = (pose: SelectionIndicatorPose) => ({
+  x: pose.x + pose.width / 2,
+  y: pose.y + pose.height / 2,
+});
 
 /**
  * Returns every rendered stop between the previous and next selection in visual order.
@@ -89,6 +93,44 @@ export function getNearestSelectionStop<T extends { key: string; pose: Selection
     }
   }
   return nearest;
+}
+
+/**
+ * Returns the rendered stops still ahead of an in-flight highlight. The nearest stop is only a
+ * visual anchor: if the highlight has already passed it in the direction of the new target,
+ * including it again would make the highlight reverse or overshoot before continuing.
+ */
+export function getRemainingSelectionTraversalPath<
+  T extends { key: string; pose: SelectionIndicatorPose },
+>(
+  stops: readonly T[],
+  currentPose: SelectionIndicatorPose,
+  targetKey: string,
+): T[] {
+  const target = stops.find((stop) => stop.key === targetKey);
+  if (!target) return [];
+
+  const current = selectionCenter(currentPose);
+  const targetCenter = selectionCenter(target.pose);
+  const directionX = targetCenter.x - current.x;
+  const directionY = targetCenter.y - current.y;
+  if (Math.hypot(directionX, directionY) < 0.5) return [target];
+
+  const anchor = getNearestSelectionStop(stops, currentPose);
+  if (!anchor) return [target];
+
+  const path = getSelectionTraversalPath(stops, anchor.key, targetKey);
+  if (path.length === 0) return [target];
+
+  const remaining = path.filter((stop) => {
+    const center = selectionCenter(stop.pose);
+    const projection =
+      (center.x - current.x) * directionX + (center.y - current.y) * directionY;
+    return projection >= 0;
+  });
+
+  if (!remaining.some((stop) => stop.key === targetKey)) remaining.push(target);
+  return remaining;
 }
 
 const isSameSelectionPose = (left: SelectionIndicatorPose, right: SelectionIndicatorPose) =>

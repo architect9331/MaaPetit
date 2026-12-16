@@ -82,6 +82,9 @@ describe('desktop navigation collapse', () => {
     expect(css).toMatch(
       /html\[data-mp-motion='off'\]\s*:is\(\.mp-nav-rail,[\s\S]*?transition:\s*none !important;/s,
     );
+    expect(css).toMatch(
+      /:is\(\.mp-nav-rail,[\s\S]*?\.mp-nav-swap,\s*\.mp-nav-swap-collapsed\)\s*\{\s*transition:\s*none !important;/s,
+    );
   });
 
   it('scopes the shared collapse rhythm to one shell wrapper', () => {
@@ -246,6 +249,9 @@ describe('desktop navigation collapse', () => {
       statusBar.indexOf('return (\n    <footer className="h-8'),
     );
     expect(mobileBranch).toContain("t('redesign.status.dailyReset', { time: resetCountdown })");
+    expect(mobileBranch).toContain("'mp-conn-pill min-w-0 mr-auto !h-7'");
+    expect(mobileBranch).not.toContain("'mp-conn-pill min-w-0 flex-1 !h-7'");
+    expect(mobileBranch).toContain('<IntegrityBadge compact />');
   });
 
   it('repositions the open connection popover when the sidebar width changes', () => {

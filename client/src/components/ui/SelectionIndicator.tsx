@@ -3,8 +3,7 @@ import clsx from 'clsx';
 import { useAppStore } from '@/stores/appStore';
 import {
   composeSelectionTraversalPoses,
-  getNearestSelectionStop,
-  getSelectionTraversalPath,
+  getRemainingSelectionTraversalPath,
   playSelectionIndicator,
   playSelectionTraversal,
   type SelectionIndicatorPose,
@@ -57,6 +56,7 @@ export function SelectionIndicator({
     let lastSignature: string | null = null;
     let lastTargetKey = activeKeyRef.current;
     let pendingFrame: number | null = null;
+    let pendingGeometryRefresh = false;
 
     const findElement = (key: string) =>
       Array.from(container.querySelectorAll<HTMLElement>('[data-selection-key]')).find(
@@ -95,15 +95,21 @@ export function SelectionIndicator({
     const hide = () => {
       currentAnimation?.cancel();
       currentAnimation = null;
+      pendingGeometryRefresh = false;
       indicator.style.opacity = '0';
       lastSignature = null;
     };
+
+    const reducedMotion =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
 
     const canAnimate = () =>
       motionEnabledRef.current &&
       typeof window !== 'undefined' &&
       typeof indicator.animate === 'function' &&
-      !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      !(reducedMotion?.matches ?? false);
 
     const isRunning = () =>
       currentAnimation !== null && currentAnimation.playState === 'running';
@@ -149,12 +155,22 @@ export function SelectionIndicator({
       if (!motionAllowed) {
         currentAnimation?.cancel();
         currentAnimation = null;
+        pendingGeometryRefresh = false;
       }
 
       // A fresh ResizeObserver notification looks exactly like this and must not kill the
       // animation that was just opened for the new selection.
-      if (!selectionChanged && signature === lastSignature) return;
+      if (!selectionChanged && signature === lastSignature && !pendingGeometryRefresh) return;
 
+      // A width transition moves every row without changing the selection. Let the current
+      // sweep finish at its own pace, then re-measure and continue from where it landed.
+      if (animationWasRunning && !selectionChanged && motionAllowed) {
+        pendingGeometryRefresh = true;
+        return;
+      }
+
+      const continueLayoutMotion = pendingGeometryRefresh;
+      pendingGeometryRefresh = false;
       const currentPose = motionAllowed ? getCurrentPose(containerRect) : null;
       currentAnimation?.cancel();
       currentAnimation = null;
@@ -168,14 +184,14 @@ export function SelectionIndicator({
         observedElement = active;
       }
 
-      if (!motionAllowed || !currentPose || !(selectionChanged || animationWasRunning)) return;
+      if (
+        !motionAllowed ||
+        !currentPose ||
+        !(selectionChanged || animationWasRunning || continueLayoutMotion)
+      ) return;
 
       if (traverseOrderedRef.current) {
-        const anchor = getNearestSelectionStop(stops, currentPose) ?? {
-          key: targetKey,
-          pose: next,
-        };
-        const path = getSelectionTraversalPath(stops, anchor.key, targetKey);
+        const path = getRemainingSelectionTraversalPath(stops, currentPose, targetKey);
         const poses = composeSelectionTraversalPoses(
           currentPose,
           path.length > 0 ? path.map((stop) => stop.pose) : [next],
@@ -183,6 +199,12 @@ export function SelectionIndicator({
         currentAnimation = playSelectionTraversal(indicator, poses, true);
       } else {
         currentAnimation = playSelectionIndicator(indicator, currentPose, next, true);
+      }
+      if (currentAnimation) {
+        const animation = currentAnimation;
+        animation.onfinish = () => {
+          if (!disposed && currentAnimation === animation) scheduleUpdate();
+        };
       }
     };
 
@@ -202,8 +224,7 @@ export function SelectionIndicator({
     // after a height change; scroll itself does not bubble.
     container.addEventListener('scroll', scheduleUpdate, { capture: true, passive: true });
     window.addEventListener('resize', scheduleUpdate);
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    reducedMotion.addEventListener?.('change', scheduleUpdate);
+    reducedMotion?.addEventListener?.('change', scheduleUpdate);
 
     updateRef.current = update;
     update();
@@ -215,7 +236,7 @@ export function SelectionIndicator({
       resizeObserver?.disconnect();
       container.removeEventListener('scroll', scheduleUpdate, { capture: true });
       window.removeEventListener('resize', scheduleUpdate);
-      reducedMotion.removeEventListener?.('change', scheduleUpdate);
+      reducedMotion?.removeEventListener?.('change', scheduleUpdate);
       if (updateRef.current === update) updateRef.current = null;
     };
   }, [containerRef]);

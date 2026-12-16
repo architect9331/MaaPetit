@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   composeSelectionTraversalPoses,
   getNearestSelectionStop,
+  getRemainingSelectionTraversalPath,
   getSelectionTraversalOffsets,
   getSelectionTraversalPath,
   type SelectionIndicatorPose,
@@ -62,10 +63,17 @@ describe('ordered navigation selection motion', () => {
   });
 
   it('wires ordered traversal only into the navigation indicator', () => {
-    expect(indicator).toContain('getSelectionTraversalPath(stops, anchor.key, targetKey)');
+    expect(indicator).toContain(
+      'getRemainingSelectionTraversalPath(stops, currentPose, targetKey)',
+    );
     expect(indicator).toContain('playSelectionTraversal(');
     expect(indicator).toContain('composeSelectionTraversalPoses(');
     expect(indicator).toContain('getCurrentPose(containerRect)');
+    expect(indicator).toContain('pendingGeometryRefresh');
+    expect(indicator).toContain('animation.onfinish');
+    expect(indicator).not.toContain('getNearestSelectionStop');
+    expect(indicator).toContain("typeof window.matchMedia === 'function'");
+    expect(indicator).toContain('reducedMotion?.addEventListener');
     expect(indicator).toContain('traverseOrdered = false');
     expect(indicator).toContain(
       "container.addEventListener('scroll', scheduleUpdate, { capture: true, passive: true })",
@@ -93,7 +101,12 @@ describe('ordered navigation selection motion', () => {
 
     expect(getNearestSelectionStop(orderedStops, midFlight)?.key).toBe('flower');
 
-    const remainingPath = getSelectionTraversalPath(orderedStops, 'flower', 'statistics');
+    const remainingPath = getRemainingSelectionTraversalPath(
+      orderedStops,
+      midFlight,
+      'statistics',
+    );
+    expect(keys(remainingPath)).toEqual(['flower', 'statistics']);
     const poses = composeSelectionTraversalPoses(
       midFlight,
       remainingPath.map((stop) => stop.pose),
@@ -101,6 +114,83 @@ describe('ordered navigation selection motion', () => {
     expect(poses[0]).toEqual(midFlight);
     expect(poses[poses.length - 1]).toEqual(pose(160));
     expect(poses).toHaveLength(3);
+  });
+
+  it('drops a nearest stop that has already been passed while moving in the same direction', () => {
+    const pose = (y: number): SelectionIndicatorPose => ({
+      x: 0,
+      y,
+      width: 180,
+      height: 32,
+    });
+    const orderedStops = [
+      { key: 'main', pose: pose(0) },
+      { key: 'crop', pose: pose(40) },
+      { key: 'flower', pose: pose(80) },
+      { key: 'statistics', pose: pose(160) },
+    ];
+    const midFlight = pose(55);
+
+    expect(getNearestSelectionStop(orderedStops, midFlight)?.key).toBe('crop');
+    const remainingPath = getRemainingSelectionTraversalPath(
+      orderedStops,
+      midFlight,
+      'statistics',
+    );
+    expect(keys(remainingPath)).toEqual(['flower', 'statistics']);
+    expect(
+      composeSelectionTraversalPoses(
+        midFlight,
+        remainingPath.map((stop) => stop.pose),
+      ).map((stop) => stop.y),
+    ).toEqual([55, 80, 160]);
+  });
+
+  it('does not overshoot when an in-flight movement is reversed', () => {
+    const pose = (y: number): SelectionIndicatorPose => ({
+      x: 0,
+      y,
+      width: 180,
+      height: 32,
+    });
+    const orderedStops = [
+      { key: 'main', pose: pose(0) },
+      { key: 'crop', pose: pose(40) },
+      { key: 'flower', pose: pose(80) },
+      { key: 'statistics', pose: pose(160) },
+    ];
+    const midFlight = pose(65);
+
+    expect(getNearestSelectionStop(orderedStops, midFlight)?.key).toBe('flower');
+    const remainingPath = getRemainingSelectionTraversalPath(orderedStops, midFlight, 'main');
+    expect(keys(remainingPath)).toEqual(['crop', 'main']);
+    expect(
+      composeSelectionTraversalPoses(
+        midFlight,
+        remainingPath.map((stop) => stop.pose),
+      ).map((stop) => stop.y),
+    ).toEqual([65, 40, 0]);
+  });
+
+  it('returns only the target once it is the nearest stop or is missing from the route', () => {
+    const pose = (y: number): SelectionIndicatorPose => ({
+      x: 0,
+      y,
+      width: 180,
+      height: 32,
+    });
+    const orderedStops = [
+      { key: 'main', pose: pose(0) },
+      { key: 'crop', pose: pose(40) },
+      { key: 'flower', pose: pose(80) },
+    ];
+
+    expect(
+      keys(getRemainingSelectionTraversalPath(orderedStops, pose(75), 'flower')),
+    ).toEqual(['flower']);
+    expect(
+      getRemainingSelectionTraversalPath(orderedStops, pose(40), 'missing'),
+    ).toEqual([]);
   });
 
   it('collapses a start pose that already matches the first path stop', () => {

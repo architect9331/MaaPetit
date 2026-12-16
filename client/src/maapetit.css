@@ -1186,12 +1186,12 @@ html.dark .mp-conn-pill-connecting {
 
 /* 关闭「界面轻动效」或系统要求减少动态效果时，收起/展开恢复为瞬间切换（含延迟）。 */
 @media (prefers-reduced-motion: reduce) {
-  :is(.mp-nav-rail, .mp-nav-row, .mp-nav-row-primary, .mp-nav-fade, .mp-nav-fade-collapsed, .mp-nav-seam, .mp-nav-conn) {
+  :is(.mp-nav-rail, .mp-nav-row, .mp-nav-row-primary, .mp-nav-fade, .mp-nav-fade-collapsed, .mp-nav-seam, .mp-nav-conn, .mp-nav-swap, .mp-nav-swap-collapsed) {
     transition: none !important;
   }
 }
 html[data-mp-motion='off']
-  :is(.mp-nav-rail, .mp-nav-row, .mp-nav-row-primary, .mp-nav-fade, .mp-nav-fade-collapsed, .mp-nav-seam, .mp-nav-conn) {
+  :is(.mp-nav-rail, .mp-nav-row, .mp-nav-row-primary, .mp-nav-fade, .mp-nav-fade-collapsed, .mp-nav-seam, .mp-nav-conn, .mp-nav-swap, .mp-nav-swap-collapsed) {
   transition: none !important;
 }
 
