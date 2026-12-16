@@ -58,24 +58,31 @@ const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
 
 /**
  * Icon-rail geometry shared by every rail row: the 56px rail minus `nav.p-3` padding leaves
- * 32px of usable width, so each row is a 32x32 square and every glyph is 18px. Keeping this in
- * one place stops the next nav item from reintroducing a 34/36px row or a 16/17px icon.
+ * 32px of usable width. Rows keep one horizontal layout in both states — `.mp-nav-row` owns the
+ * padding/gap interpolation and the row height — so the glyph stays put while the rail's right
+ * edge slides past it and the collapse transition never makes the icons jump.
  */
-const RAIL_ITEM = 'h-8 justify-center px-0';
+const RAIL_ROW = 'mp-nav-row';
 const RAIL_ICON = 'w-[18px] h-[18px] shrink-0';
+const RAIL_GLYPH = 'w-[17px] h-[17px] shrink-0';
+const RAIL_LABEL = 'mp-nav-fade flex-1 min-w-0 truncate';
 
-/** 导航分组标题：展开时显示文字，收起为图标栏时退化为一条居中细横线，保持分组间距节奏一致。 */
-function NavGroupHeading({ label, collapsed }: { label: string; collapsed: boolean }) {
-  if (collapsed) {
-    return (
-      <div className="h-5 flex items-center justify-center" aria-hidden="true">
+/**
+ * 导航分组标题：展开时显示文字，收起为图标栏时退化为一条居中细横线。两层标记同时常驻，
+ * 由 `.mp-nav-fade` / `.mp-nav-fade-collapsed` 交错淡入淡出，切换时不会闪烁或跳高。
+ */
+function NavGroupHeading({ label }: { label: string }) {
+  return (
+    <div className="relative h-5">
+      <div className="mp-nav-fade absolute inset-y-0 left-2 right-0 flex items-center text-[12px] font-semibold text-text-muted tracking-[0.01em]">
+        {label}
+      </div>
+      <div
+        className="mp-nav-fade-collapsed absolute inset-0 flex items-center justify-center"
+        aria-hidden="true"
+      >
         <span className="mp-nav-group-rule" />
       </div>
-    );
-  }
-  return (
-    <div className="px-2 h-5 flex items-center text-[12px] font-semibold text-text-muted tracking-[0.01em]">
-      {label}
     </div>
   );
 }
@@ -121,8 +128,8 @@ export function DesktopSidebar() {
         data-selection-key={item.page}
         title={collapsed ? label : undefined}
         className={clsx(
-          'w-full rounded-[8px] flex items-center text-[13px] transition-colors select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
-          collapsed ? RAIL_ITEM : 'h-8 gap-2 px-2',
+          'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
+          RAIL_ROW,
           active
             ? 'text-accent font-semibold'
             : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
@@ -137,15 +144,12 @@ export function DesktopSidebar() {
           />
         ) : item.icon ? (
           <item.icon
-            className={clsx(
-              collapsed ? RAIL_ICON : 'w-[17px] h-[17px] shrink-0',
-              active ? 'text-accent' : 'text-text-muted',
-            )}
+            className={clsx(RAIL_GLYPH, active ? 'text-accent' : 'text-text-muted')}
             strokeWidth={1.8}
             aria-hidden="true"
           />
         ) : null}
-        <span className={collapsed ? 'sr-only' : 'flex-1 min-w-0 truncate'}>{label}</span>
+        <span className={RAIL_LABEL}>{label}</span>
       </button>
     );
   };
@@ -163,9 +167,7 @@ export function DesktopSidebar() {
             data-selection-key="main"
             title={collapsed ? t('redesign.nav.instances', '自动流') : undefined}
             className={clsx(
-              'w-full rounded-[8px] flex items-center text-[14px] transition-colors text-left focus-visible:outline-2 focus-visible:outline-accent',
-              // The rail uses the shared 32px square so this row lines up with the groups below.
-              collapsed ? `relative ${RAIL_ITEM}` : 'h-9 gap-2 px-2',
+              'mp-nav-row mp-nav-row-primary relative w-full rounded-[8px] flex items-center text-[14px] text-left focus-visible:outline-2 focus-visible:outline-accent',
               currentPage === 'main'
                 ? 'text-accent font-semibold'
                 : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
@@ -177,48 +179,51 @@ export function DesktopSidebar() {
               aria-hidden="true"
               className={clsx(RAIL_ICON, 'object-contain select-none')}
             />
-            <span className={collapsed ? 'sr-only' : 'flex-1 min-w-0 truncate'}>
-              {t('redesign.nav.instances', '自动流')}
-            </span>
-            {runningCount > 0 &&
-              (collapsed ? (
-                <>
-                  <span
-                    className="absolute right-1 top-1 w-1.5 h-1.5 rounded-full bg-accent task-running-indicator"
-                    aria-hidden="true"
-                  />
-                  <span className="sr-only">{t('redesign.nav.running', '运行中')}</span>
-                </>
-              ) : (
+            <span className={RAIL_LABEL}>{t('redesign.nav.instances', '自动流')}</span>
+            {runningCount > 0 && (
+              <>
+                {/* 折叠态圆点与展开态徽标同时常驻，交错淡入淡出，收起过程中不会闪空。 */}
                 <span
-                  className="inline-flex items-center gap-1 px-1.5 h-5 rounded-full bg-[var(--mp-accent-soft)] border border-[var(--mp-selected-border)] text-accent text-[12px] font-semibold tabular-nums shrink-0"
+                  className="mp-nav-fade-collapsed absolute right-1 top-1 w-1.5 h-1.5 rounded-full bg-accent task-running-indicator"
+                  aria-hidden="true"
+                />
+                <span
+                  className="mp-nav-fade mp-nav-fade-badge shrink-0"
                   title={t('redesign.nav.running')}
+                  aria-hidden="true"
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-accent task-running-indicator" />
-                  <span>{runningCount > 1 ? runningCount : t('redesign.nav.running', '运行中')}</span>
+                  <span className="inline-flex items-center gap-1 px-1.5 h-5 rounded-full bg-[var(--mp-accent-soft)] border border-[var(--mp-selected-border)] text-accent text-[12px] font-semibold tabular-nums">
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent task-running-indicator shrink-0" />
+                    <span className="truncate">
+                      {runningCount > 1 ? runningCount : t('redesign.nav.running', '运行中')}
+                    </span>
+                  </span>
                 </span>
-              ))}
+                <span className="sr-only">
+                  {runningCount > 1
+                    ? `${t('redesign.nav.running', '运行中')} ${runningCount}`
+                    : t('redesign.nav.running', '运行中')}
+                </span>
+              </>
+            )}
           </button>
         </div>
 
         {/* Group 1: 规划 */}
         <div className="space-y-1">
-          <NavGroupHeading label={t('redesign.nav.planning', '规划')} collapsed={collapsed} />
+          <NavGroupHeading label={t('redesign.nav.planning', '规划')} />
           <div className="space-y-1">{PLANNING_ITEMS.map(renderNavItem)}</div>
         </div>
 
         {/* Group 2: 图鉴 */}
         <div className="space-y-1">
-          <NavGroupHeading label={t('handbook.menu', '图鉴')} collapsed={collapsed} />
+          <NavGroupHeading label={t('handbook.menu', '图鉴')} />
           <div className="space-y-1">{HANDBOOK_ITEMS.map(renderNavItem)}</div>
         </div>
 
         {/* Group 3: 社区与工具 */}
         <div className="space-y-1">
-          <NavGroupHeading
-            label={t('redesign.nav.communityAndTools', '社区与工具')}
-            collapsed={collapsed}
-          />
+          <NavGroupHeading label={t('redesign.nav.communityAndTools', '社区与工具')} />
           <div className="space-y-1">{visibleTools.map(renderNavItem)}</div>
         </div>
       </nav>
@@ -232,23 +237,18 @@ export function DesktopSidebar() {
           data-selection-key="settings"
           title={collapsed ? t('settings.title', '设置') : undefined}
           className={clsx(
-            'w-full rounded-[8px] flex items-center text-[13px] transition-colors text-left focus-visible:outline-2 focus-visible:outline-accent',
-            collapsed ? RAIL_ITEM : 'h-8 gap-2 px-2',
+            'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
+            RAIL_ROW,
             currentPage === 'settings'
               ? 'text-accent font-semibold'
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
           )}
         >
           <Settings
-            className={clsx(
-              collapsed ? RAIL_ICON : 'w-4 h-4 shrink-0',
-              currentPage === 'settings' ? 'text-accent' : 'text-text-muted',
-            )}
+            className={clsx(RAIL_GLYPH, currentPage === 'settings' ? 'text-accent' : 'text-text-muted')}
             strokeWidth={1.75}
           />
-          <span className={collapsed ? 'sr-only' : 'flex-1 min-w-0 truncate'}>
-            {t('settings.title', '设置')}
-          </span>
+          <span className={RAIL_LABEL}>{t('settings.title', '设置')}</span>
         </button>
       </div>
     </>
@@ -261,7 +261,7 @@ export function DesktopSidebar() {
       data-collapsed={collapsed ? 'true' : 'false'}
       aria-label={t('redesign.nav.sidebarLabel', 'Navigation')}
       className={clsx(
-        'relative shrink-0 bg-bg-chrome flex flex-col min-h-0 select-none border-r border-border-chrome',
+        'mp-nav-rail relative shrink-0 bg-bg-chrome flex flex-col min-h-0 select-none border-r border-border-chrome',
         sidebarCollapsed
           ? 'w-[var(--mp-sidebar-collapsed-width)]'
           : 'w-[var(--mp-sidebar-width)]',
@@ -296,11 +296,10 @@ export function DesktopSidebar() {
           data-testid="sidebar-collapse-toggle"
           className="mp-sidebar-toggle"
         >
-          {!collapsed ? (
-            <PanelLeftClose className="w-3.5 h-3.5" />
-          ) : (
-            <PanelLeftOpen className="w-3.5 h-3.5" />
-          )}
+          <span className="inline-grid place-items-center">
+            <PanelLeftClose className="mp-nav-swap w-3.5 h-3.5" aria-hidden="true" />
+            <PanelLeftOpen className="mp-nav-swap-collapsed w-3.5 h-3.5" aria-hidden="true" />
+          </span>
         </button>
       </div>
     </aside>

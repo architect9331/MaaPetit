@@ -230,10 +230,10 @@ export function StatusBar() {
       {/* Left block flush-aligned with DesktopSidebar seam; follows the rail width when collapsed */}
       <div
         className={clsx(
-          'shrink-0 border-r border-border-chrome flex items-center min-w-0',
+          'mp-nav-rail mp-nav-seam shrink-0 border-r border-border-chrome flex items-center min-w-0 overflow-hidden',
           sidebarCollapsed
-            ? 'w-[var(--mp-sidebar-collapsed-width)] justify-center px-0'
-            : 'w-[var(--mp-sidebar-width)] justify-start px-3',
+            ? 'w-[var(--mp-sidebar-collapsed-width)]'
+            : 'w-[var(--mp-sidebar-width)]',
         )}
       >
         <button
@@ -244,23 +244,21 @@ export function StatusBar() {
           onClick={(e) => toggleConnectPopover(e.currentTarget)}
           aria-expanded={connectPopoverOpen}
           aria-label={sidebarCollapsed ? connectionPill.label : undefined}
-          className={clsx(
-            'mp-conn-pill min-w-0',
-            connectionPill.className,
-            sidebarCollapsed && '!w-6 !px-0 !gap-0 justify-center',
-          )}
+          className={clsx('mp-conn-pill mp-nav-conn', connectionPill.className)}
           title={sidebarCollapsed ? (connectionTitle ?? connectionPill.label) : connectionTitle}
         >
           <span
             className={clsx('w-[7px] h-[7px] rounded-full shrink-0', connectionPill.dotClassName)}
           />
-          {!sidebarCollapsed && <span className="truncate">{connectionPill.label}</span>}
-          {!sidebarCollapsed &&
-            (connectPopoverOpen ? (
+          {/* 收起时文字与箭头跟着胶囊一起收拢，而不是瞬间从 DOM 消失。 */}
+          <span className="mp-nav-fade mp-nav-fade-conn inline-flex items-center gap-1.5 min-w-0">
+            <span className="min-w-0 truncate">{connectionPill.label}</span>
+            {connectPopoverOpen ? (
               <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
             ) : (
               <ChevronUp className="w-3.5 h-3.5 shrink-0 opacity-75" aria-hidden="true" />
-            ))}
+            )}
+          </span>
         </button>
       </div>
 
