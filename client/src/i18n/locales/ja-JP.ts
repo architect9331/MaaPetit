@@ -635,6 +635,11 @@ export default {
 },
   // 共通
   common: {
+    retry: "Retry",
+    more: "More",
+    show: "Show",
+    hide: "Hide",
+    backToTasks: "Back to task list",
     workbenchSaveFailed: 'コレクションの進捗を保存できませんでした。アプリを閉じると今回の変更が失われる可能性があります。',
     confirm: '確定',
     cancel: 'キャンセル',
@@ -699,6 +704,10 @@ export default {
 
   // 設定
   settings: {
+    hotkeyStartDesc: "Click the key box on the right and press a key or shortcut to record",
+    hotkeyStopDesc: "Immediately stops the running flow (must differ from Start hotkey)",
+    hotkeyToggleDesc: "Supports keyboard keys, shortcuts, and mouse Side 1 / Side 2 / Middle buttons",
+    pressEscCancel: "Press Esc to cancel",
     title: '設定',
     autoSaveHint: 'すべての変更は自動保存されます',
     appearance: '外観',
@@ -996,6 +1005,21 @@ export default {
 
   // タスク項目
   taskItem: {
+    crownCompleted: "Completed",
+    crownClaimable: "Ready to claim",
+    crownPending: "Pending",
+    crownDisabled: "Unchecked",
+    crownSummary: "{{stars}}/{{total}}★ this cycle · {{status}}",
+    accountStateFailed: "Failed to read account state: {{error}}",
+    accountStateFailedShort: "State read failed",
+    accountSkipHint: "Stays checked, auto-skipped this cycle, and resumes next cycle.",
+    accountRecheckHint: "Account state will be rechecked before running.",
+    readonlyWhileRunning: "Options are read-only while running; stop to edit",
+    currentStep: "Current step",
+    queueProgress: "Queue progress",
+    queueProgressValue: "{{current}} / {{total}}",
+    elapsedDuration: "Elapsed",
+    noExtraParams: "{{name}} · No extra options",
     usageGuide: '使い方',
     options: 'オプション設定',
     noOptions: '設定可能なオプションはありません',
@@ -1134,6 +1158,14 @@ export default {
 
   // プリセット
   preset: {
+    fromPreset: "Create from built-in preset",
+    taskItemCount: "{{count}} tasks",
+    importToCreate: "Import configuration",
+    presetHint: "You can add, remove, or edit tasks anytime after creating",
+    emptyFlowsTitle: "No flows yet",
+    emptyFlowsDesc: "Create a blank flow to arrange tasks freely, or start with one click from a built-in preset below",
+    resizeQueueHint: "Drag to resize queue width, double-click to reset",
+    closeMultipleFlowsConfirm: "Close the {{count}} selected flows? You can restore them from Recently Closed.",
     title: 'プリセットを選択',
     hint: 'ワンクリックでタスク構成を適用し、すぐに開始できます',
     emptyTitle: 'このインスタンスにはまだタスクがありません',
@@ -1270,6 +1302,7 @@ export default {
     skipped: 'スキップ',
   },
   logs: {
+    resizeHeightHint: "Drag to resize log height, double-click to reset",
     title: '実行ログ',
     clear: 'クリア',
     autoscroll: '自動スクロール',
@@ -1362,6 +1395,12 @@ export default {
 
   // デバッグ
   debug: {
+    appVersion: "{{name}} Version",
+    runtimeEnv: "Runtime",
+    cwdLabel: "Working directory",
+    exeDirLabel: "App directory",
+    webview2DirLabel: "WebView2 directory",
+    cleanupHint: "Removes orphaned installers and temporary cache without affecting configs, workbench progress, or logins",
     logRetention: 'ログファイルの保存期間',
     logRetentionHint: '毎日アイドル時に確認し、ディスク圧迫を防ぐ容量上限保護も常に有効です',
     keepAllLogs: 'すべて保持',
@@ -1618,12 +1657,17 @@ export default {
 
   // ウェルカムダイアログ
   welcome: {
+    fromSettingsHint: "From Settings · About → View Welcome Message",
     dismiss: '了解しました',
     viewAgain: 'ウェルカムメッセージを表示',
   },
 
   // 新規ユーザーガイド
   onboarding: {
+    sidebarTitle: "Automation Flows",
+    sidebarMessage: "Automation Flows sit at the top of the left sidebar, followed by Planning, Handbook, Community Market, Resident Assist, and Statistics.",
+    startTitle: "Start running tasks",
+    startMessage: "After configuring tasks and schedules, click Start Tasks in the top-right to run them in queue order; the bottom log drawer opens automatically while running.",
     title: 'デバイスを接続',
     message:
       '右側の「接続設定」パネルでデバイスを選択し、リソースを読み込めば、タスクを実行する準備が整います。',
@@ -1683,6 +1727,8 @@ export default {
 
   // MirrorChyan アップデート
   mirrorChyan: {
+    updateReady: "Update ready {{version}}",
+    channelHint: "Stable prioritizes reliability; Beta includes early handbook updates, new algorithms, and experimental fixes",
     title: 'アップデート',
     debugModeNotice: 'デバッグバージョンのため、自動更新機能が無効になっています',
     channel: '更新チャンネル',
@@ -1834,6 +1880,24 @@ export default {
 
   // スケジュール
   schedule: {
+    weekdaysMonToFri: "Mon–Fri",
+    addPolicyBtn: "Add schedule",
+    clickPolicyHint: "Click a schedule to edit",
+    editPolicyTitle: "Edit schedule",
+    addPolicyTitle: "Add schedule",
+    dialogDesc: "Applies to “{{name}}” · Missed or failed runs are logged automatically",
+    deletePolicyBtn: "Delete schedule",
+    savePolicyBtn: "Save schedule",
+    enablePolicy: "Enable schedule",
+    multiTimesHint: "Multiple times supported ({{tz}})",
+    currentSummary: "Summary",
+    shortWeekday0: "Su",
+    shortWeekday1: "Mo",
+    shortWeekday2: "Tu",
+    shortWeekday3: "We",
+    shortWeekday4: "Th",
+    shortWeekday5: "Fr",
+    shortWeekday6: "Sa",
     title: 'スケジュール実行',
     button: 'スケジュール',
     addPolicy: 'スケジュールを追加',
@@ -1876,6 +1940,10 @@ export default {
 
   // コンテキストメニュー
   contextMenu: {
+    renameInstance: "Rename",
+    duplicateInstance: "Duplicate flow",
+    rename: "Rename",
+    doubleClick: "Double-click",
     // タブのコンテキストメニュー
     newTab: '新しいタブ',
     duplicateTab: 'タブを複製',
@@ -1940,6 +2008,7 @@ export default {
 
   // 権限プロンプト
   permission: {
+    dialogDesc: "The selected controller requires Administrator privileges to capture the screen and send input",
     title: '管理者権限が必要です',
     message:
       '現在のコントローラーは、対象ウィンドウを操作するために管理者権限が必要です。管理者として再起動してください。',
@@ -1957,6 +2026,9 @@ export default {
 
   // VC++ ランタイム
   vcredist: {
+    missingBadge: "Missing Runtime",
+    downloadingFile: "Downloading {{filename}}",
+    downloadBlockedHint: "If the download is blocked, click Retry below or download directly from Microsoft.",
     title: 'ランタイム不足またはバージョン不足',
     description: 'MaaFramework を正しく動作させるには、最新版の Microsoft Visual C++ ランタイムが必要です。',
     downloading: 'ランタイムをダウンロード中...',
@@ -2305,6 +2377,7 @@ export default {
 
   // 起動前チェック
   preflight: {
+    dialogDesc: "Please review the following configuration or environment items before starting",
     title: '開始前の確認',
     onceHint: 'この案内は一度だけ表示され、「続行」を押すと次回以降は表示されません。',
     fixFirst: '先に修正する',
@@ -2621,6 +2694,16 @@ export default {
 
   // 作物・堆肥プランナーワークベンチ
   cropWorkbench: {
+    durationZero: "0m",
+    durationHoursMinutes: "{{h}}h {{m}}m",
+    durationHours: "{{h}}h",
+    durationMinutes: "{{m}}m",
+    rankNormal: "Normal",
+    rankGood: "Good",
+    rankPurple: "Purple",
+    rankGold: "Gold",
+    stageRounds: "{{stages}}d · {{rounds}} harvests",
+    currency: "coins",
     recommendationSafetyNote: "推奨配合には余裕分のスコアを加えています。表示閾値と推計には従来の段階ルールを使うため、実際のゲーム内出力をご確認ください。",
     exactFertilizerTier: '目標の袋数にぴったり一致',
     fertilizerTierDiffers: '実際の袋数が目標の {{count}} 袋と異なります',
@@ -2728,6 +2811,13 @@ export default {
 
   // 料理レシピワークベンチ
   cookingWorkbench: {
+    customSlotTitle: "Slot ingredients (live cost & value)",
+    resetDishCustom: "Reset to default",
+    customOnlyFilter: "Customized only ({{count}})",
+    resetAllCustom: "Reset all custom ({{count}})",
+    resetAllCustomTitle: "Reset all custom slots",
+    resetAllCustomMessage: "Clear custom ingredients for all {{count}} dishes? This restores default lowest-cost ingredients (including dishes outside the current filter).",
+    confirmReset: "Reset",
     pantryExactOnly: "この食材が明示されたレシピのみ",
     customizedBadge: "カスタマイズ済み",
     ingredientCost: "材料費 {{price}} コイン",
@@ -2827,6 +2917,8 @@ export default {
   },
   redesign: {
     nav: {
+      blankInstance: "New blank flow",
+      sidebarLabel: "Open navigation menu",
       instances: 'インスタンス',
       planning: 'プランニング',
       communityAndTools: 'コミュニティ＆ツール',
@@ -3018,6 +3110,8 @@ export default {
   },
 
   minimap: {
+    renderError: "Minimap render error",
+    retryRender: "Retry render",
     toggleTitle: 'ミニマップ',
     open: 'ミニマップを表示（キャプチャ除外・クリック透過）',
     close: 'ミニマップを隠す（バックグラウンド測位は継続）',
@@ -3605,5 +3699,74 @@ export default {
         monthLine: '今月 金 {{gold}} · 紫 {{purple}} · 輝色 {{radiant}}',
       },
     },
+  },
+  framework: {
+    downloadFullPackage: "Download full package",
+    loaded: "Framework loaded",
+  },
+  confirm: {
+    closeTabTitle: "Close flow",
+  },
+  fishingOverlay: {
+    headerHint: "Click header to expand/collapse, drag to move",
+    title: "Fishing Report",
+    unitFish: "fish",
+    perHourShort: "/hr",
+    tierGoldShort: "G",
+    tierPurpleShort: "P",
+    tierNormalShort: "N",
+    radiantShort: "Radiant",
+    statusLive: "Fishing",
+    statusPreview: "Preview",
+    statusConnected: "Connected",
+    lockTooltipLocked: "Click-through locked (hold Alt over header to unlock)",
+    lockTooltipSmart: "Smart click-through (body passes through; click to lock full window)",
+    expandTooltip: "Expand details",
+    collapseTooltip: "Collapse to compact bar",
+    kpiCatches: "Total Catches",
+    sessionsCount: "{{n}} sessions",
+    kpiCasts: "Casts",
+    unitCast: "",
+    avgPerSession: "Avg {{n}}/run",
+    kpiEfficiency: "{{mode}} Rate",
+    unitPerHour: "/hr",
+    kpiCatchRate: "Catch Rate",
+    escapedTimeouts: "Esc {{escaped}} · T/O {{timeouts}}",
+    kpiRevenue: "Est. Revenue",
+    currency: "coins",
+    avgPerFish: "Avg {{n}}/fish",
+    pendingStats: "Pending",
+    actualBadge: "Actual",
+    prevHourLabel: "Prev hour {{range}}",
+    noRecord: "No record",
+    prevHourMeta: "{{catches}} fish · {{mins}}m active · normalized/hr",
+    prevHourEmpty: "No catches in previous hour",
+    estimateBadge: "Est.",
+    curHourLabel: "This hour {{range}}",
+    curHourMeta: "{{catches}} fish · ~{{mins}}m elapsed · current sample",
+    curHourEmpty: "No catches this hour yet",
+    hourlyTitle: "Hourly actual since 06:00 · catches · /hr",
+    hourlySince: "Since {{hour}} · ",
+    hourlyHours: "{{n}}h",
+    rarityLabel: "Rarity",
+    goldLabel: "Gold",
+    purpleLabel: "Purple",
+    radiantLabel: "Radiant",
+    normalLabel: "Normal",
+    todaySpecies: "Today: {{species}} species · {{catches}} fish",
+    revenueFormula: "Est. = handbook max price × 0.8",
+    emptyToday: "No catches today yet; updates live once fishing starts",
+    moreSpeciesHint: "+{{n}} more species in main Fishing Report",
+    latestBadge: "Latest",
+    castNo: "· Cast #{{n}}",
+    lockedAltHint: "Locked (Alt to unlock)",
+    sinceSixAm: "from 06:00",
+    minUnit: "{{n}}m",
+    secUnit: "{{n}}s",
+    modeCoastal: "Coast",
+    modeBazaar: "Bazaar",
+    modeInland: "Pond",
+    modeSpot: "Spot",
+    modeAssist: "Assist",
   },
 };

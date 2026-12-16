@@ -6,7 +6,7 @@ import { HandbookBack, HandbookChoice, HandbookLayoutToggle, HandbookProgressPil
   WorkbenchNavigationBack, handbookControl, handbookSelected, type HandbookLayout, type ProgressFilter } from './handbook/HandbookUI';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import { cropDetails } from '@/utils/handbookCrops';
-import { localizedItemName, matchesHandbookQuery, matchesProgress, readKnownProgress } from '@/utils/handbook';
+import { isVietnameseLanguage, localizedItemName, matchesHandbookQuery, matchesProgress, readKnownProgress } from '@/utils/handbook';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -48,6 +48,7 @@ import {
   getColorTagDisplay,
   getColorTagInfo,
   getFertilizerTiersForLevel,
+  localizeCropPlantName,
   recommendFertilizerCombos,
   type FertilizerId,
   type FertilizerInputItem,
@@ -107,18 +108,13 @@ function loadCropMeta(): StoredCropMeta {
   return { plantingLevel: 6, pityCount: 0 };
 }
 
-function formatDuration(minutes: number, isZh: boolean): string {
-  if (minutes <= 0) return isZh ? '0 分钟' : '0m';
+function formatDuration(minutes: number, t: (key: string, opts?: Record<string, unknown>) => string): string {
+  if (minutes <= 0) return t('cropWorkbench.durationZero');
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  if (isZh) {
-    if (h > 0 && m > 0) return `${h} 小时 ${m} 分钟`;
-    if (h > 0) return `${h} 小时`;
-    return `${m} 分钟`;
-  }
-  if (h > 0 && m > 0) return `${h}h ${m}m`;
-  if (h > 0) return `${h}h`;
-  return `${m}m`;
+  if (h > 0 && m > 0) return t('cropWorkbench.durationHoursMinutes', { h, m });
+  if (h > 0) return t('cropWorkbench.durationHours', { h });
+  return t('cropWorkbench.durationMinutes', { m });
 }
 
 export function CropWorkbenchModal({
@@ -134,8 +130,11 @@ export function CropWorkbenchModal({
   onJumpToRecipe,
 }: CropWorkbenchModalProps) {
   const { t, i18n } = useTranslation();
-  const isZh = (i18n.language || 'zh-CN').toLowerCase().startsWith('zh');
-  const cropName = (crop: { seedId: number; name: string }) => localizedItemName(crop.name, cropDetails[crop.seedId]?.enName, i18n.language || 'zh-CN');
+  const lang = i18n.language || 'zh-CN';
+  const isZh = lang.toLowerCase().startsWith('zh');
+  const isVi = isVietnameseLanguage(lang);
+  const pickLoc = <T,>(zh: T, en: T, vi: T): T => (isVi ? vi : isZh ? zh : en);
+  const cropName = (crop: { seedId: number; name: string }) => localizedItemName(crop.name, cropDetails[crop.seedId]?.enName, lang);
   const isPage = variant === 'page';
 
   const dialog = useRef<HTMLDivElement>(null);
@@ -355,7 +354,12 @@ export function CropWorkbenchModal({
 
   if (!open) return null;
 
-  const rankLabels = isZh ? ['普通', '良', '特优(紫)', '特等(金)'] : ['Normal', 'Good', 'Purple', 'Gold'];
+  const rankLabels = [
+    t('cropWorkbench.rankNormal'),
+    t('cropWorkbench.rankGood'),
+    t('cropWorkbench.rankPurple'),
+    t('cropWorkbench.rankGold'),
+  ];
 
   const cropTabs = [
     { id: 'handbook', label: t('handbook.crops'), icon: Sprout },
@@ -869,7 +873,7 @@ export function CropWorkbenchModal({
                   <div className="rounded-2xl border border-border bg-bg-primary p-4 space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-sm font-semibold text-text-primary">
-                        {t('cropWorkbench.radiantVariantsTitle', { name: selectedCrop.name })}
+                        {t('cropWorkbench.radiantVariantsTitle', { name: cropName(selectedCrop) })}
                       </h3>
                       <span className="text-xs text-text-secondary">
                         {t('cropWorkbench.clickVariantHint')}
@@ -1063,7 +1067,7 @@ export function CropWorkbenchModal({
                       <div className="flex items-center gap-2">
                         <Flower2 className="h-4.5 w-4.5 text-accent" />
                         <h3 className="text-sm font-semibold text-text-primary">
-                          {t('cropWorkbench.inducePlantsTitle', { name: selectedMutant.name })}
+                          {t('cropWorkbench.inducePlantsTitle', { name: localizedItemName(selectedMutant.name, undefined, lang) })}
                         </h3>
                       </div>
 
@@ -1114,7 +1118,7 @@ export function CropWorkbenchModal({
                                 <span className="font-semibold text-text-primary">
                                   {t('cropWorkbench.tagTreesLabel')}：
                                 </span>
-                                {info.treesAndBushes.slice(0, 6).join('、')}
+                                {info.treesAndBushes.slice(0, 6).map((item) => localizeCropPlantName(item, lang)).join(isZh ? '、' : ', ')}
                               </p>
                             )}
 
@@ -1123,7 +1127,7 @@ export function CropWorkbenchModal({
                                 <span className="font-semibold text-text-primary">
                                   {t('cropWorkbench.tagCropsLabel')}：
                                 </span>
-                                {info.crops.slice(0, 6).join('、')}
+                                {info.crops.slice(0, 6).map((item) => localizeCropPlantName(item, lang)).join(isZh ? '、' : ', ')}
                               </p>
                             )}
 
@@ -1231,9 +1235,9 @@ export function CropWorkbenchModal({
                                   }
                                 >
                                   {isColor
-                                    ? <span className="rounded bg-bg-primary px-1 text-text-primary">{getColorTagDisplay(primaryTag).replace('变异', '')}</span>
+                                    ? <span className="rounded bg-bg-primary px-1 text-[11px] leading-tight text-text-primary">{getColorTagDisplay(primaryTag).replace(/^(?:变异|Mutant\s+|Đột biến\s+)/, '')}</span>
                                     : label === 'A' || label === 'A*'
-                                      ? selectedCrop.name.slice(0, 2)
+                                      ? <span className="leading-tight text-[11px]">{isZh ? selectedCrop.name.slice(0, 2) : cropName(selectedCrop)}</span>
                                       : label === 'B'
                                         ? t('cropWorkbench.otherCropShort')
                                         : label === '丰硕'
@@ -1317,7 +1321,7 @@ export function CropWorkbenchModal({
                             : 'border-border bg-bg-secondary text-text-secondary hover:text-text-primary',
                         )}
                       >
-                        {isZh ? ft.zhName : ft.enName}
+                        {pickLoc(ft.zhName, ft.enName, ft.viName)}
                       </button>
                     ))}
                   </div>
@@ -1342,7 +1346,7 @@ export function CropWorkbenchModal({
                         label: t('cropWorkbench.tierOption', {
                           bags: tr.bags,
                           score: tr.scoreBar,
-                          time: formatDuration(tr.minutes, isZh),
+                          time: formatDuration(tr.minutes, t),
                         }),
                       }))}
                   />
@@ -1368,7 +1372,7 @@ export function CropWorkbenchModal({
                           {t('cropWorkbench.fermentTimeLabel')}
                         </p>
                         <p className="mt-0.5 text-base font-bold text-text-primary tabular-nums">
-                          {formatDuration(blendEval.fermentMinutes, isZh)}
+                          {formatDuration(blendEval.fermentMinutes, t)}
                         </p>
                       </div>
                       <div className="rounded-xl border border-border/70 bg-bg-secondary/75 px-3 py-2.5">
@@ -1461,8 +1465,8 @@ export function CropWorkbenchModal({
                         const boosted = blendEval.triggeredBonus === ft.id;
                         return (
                           <div key={ft.id} className="flex items-center gap-2.5 text-xs">
-                            <span className="w-24 shrink-0 font-semibold text-text-primary truncate">
-                              {isZh ? ft.zhName : ft.enName}
+                            <span className="w-36 shrink-0 font-semibold text-text-primary truncate">
+                              {pickLoc(ft.zhName, ft.enName, ft.viName)}
                             </span>
                             <div className="h-3.5 flex-1 overflow-hidden rounded-md bg-bg-tertiary">
                               <div
@@ -1538,7 +1542,7 @@ export function CropWorkbenchModal({
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="text-xs font-semibold text-text-primary">
-                                  {isZh ? mat.zhName : mat.enName}
+                                  {pickLoc(mat.zhName, mat.enName, mat.viName)}
                                 </span>
                                 <span className="text-[11px] font-mono text-text-secondary">
                                   N:{mat.nByRank[0]} P:{mat.pByRank[0]} K:{mat.kByRank[0]} ·{' '}
@@ -1546,7 +1550,7 @@ export function CropWorkbenchModal({
                                 </span>
                               </div>
                               <p className="text-[11px] text-text-secondary truncate">
-                                {isZh ? mat.examplesZh : mat.examplesEn}
+                                {pickLoc(mat.examplesZh, mat.examplesEn, mat.examplesVi)}
                               </p>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
@@ -1610,10 +1614,10 @@ export function CropWorkbenchModal({
                           <div className="flex items-start justify-between gap-2">
                             <div>
                               <h4 className="text-sm font-bold text-text-primary">
-                                {isZh ? combo.titleZh : combo.titleEn}
+                                {pickLoc(combo.titleZh, combo.titleEn, combo.titleVi)}
                               </h4>
                               <p className="mt-0.5 text-xs text-text-secondary leading-relaxed">
-                                {isZh ? combo.noteZh : combo.noteEn}
+                                {pickLoc(combo.noteZh, combo.noteEn, combo.noteVi)}
                               </p>
                             </div>
                             <button
@@ -1632,7 +1636,7 @@ export function CropWorkbenchModal({
                                   key={i}
                                   className="rounded-lg border border-border bg-bg-primary px-2 py-0.5 text-xs font-medium text-text-primary"
                                 >
-                                  {mat ? (isZh ? mat.zhName : mat.enName) : it.materialId} (
+                                  {mat ? pickLoc(mat.zhName, mat.enName, mat.viName) : it.materialId} (
                                   {rankLabels[it.rank]}) ×{it.count}
                                 </span>
                               );
@@ -1681,15 +1685,15 @@ export function CropWorkbenchModal({
                         className="rounded-xl border border-border/75 bg-bg-secondary/65 p-3 space-y-1 text-xs"
                       >
                         <div className="font-bold text-text-primary">
-                          {isZh ? ft.zhName : ft.enName}
+                          {pickLoc(ft.zhName, ft.enName, ft.viName)}
                         </div>
                         <p className="text-text-secondary">
-                          {isZh ? ft.condSummaryZh : ft.condSummaryEn}
+                          {pickLoc(ft.condSummaryZh, ft.condSummaryEn, ft.condSummaryVi)}
                         </p>
-                        <p className="text-text-primary">{isZh ? ft.effectZh : ft.effectEn}</p>
+                        <p className="text-text-primary">{pickLoc(ft.effectZh, ft.effectEn, ft.effectVi)}</p>
                         <p className="text-text-primary flex items-start gap-1">
                           <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-                          <span>{isZh ? ft.pitfallZh : ft.pitfallEn}</span>
+                          <span>{pickLoc(ft.pitfallZh, ft.pitfallEn, ft.pitfallVi)}</span>
                         </p>
                       </div>
                     ))}
@@ -1863,7 +1867,7 @@ export function CropWorkbenchModal({
                   >
                     <Coins className="h-5 w-5 mt-0.5 shrink-0" />
                     <span className="font-medium">
-                      {isZh ? marketPlan.adviceZh : marketPlan.adviceEn}
+                      {pickLoc(marketPlan.adviceZh, marketPlan.adviceEn, marketPlan.adviceVi)}
                     </span>
                   </div>
 
@@ -1999,10 +2003,10 @@ export function CropWorkbenchModal({
                         </div>
                         <p className="text-[11px] text-text-primary font-medium">
                           {t('cropWorkbench.reqPrefix')}：
-                          {(isZh ? lv.requirements : lv.enRequirements).join(' + ')}
+                          {pickLoc(lv.requirements, lv.enRequirements, lv.viRequirements).join(' + ')}
                         </p>
                         <p className="text-[11px] text-text-secondary leading-relaxed">
-                          {(isZh ? lv.unlocks : lv.enUnlocks).join(' · ')}
+                          {pickLoc(lv.unlocks, lv.enUnlocks, lv.viUnlocks).join(' · ')}
                         </p>
                       </button>
                     );
@@ -2058,7 +2062,7 @@ export function CropWorkbenchModal({
                             >
                               {checked && <Check className="h-3 w-3" />}
                               <HandbookItemIcon name={f.name} size={23} />
-                              <span>{f.name}</span>
+                              <span>{localizedItemName(f.name, undefined, lang)}</span>
                             </button>
                           );
                         })}
@@ -2075,7 +2079,7 @@ export function CropWorkbenchModal({
         <DialogFrame
           open
           onClose={() => setDetailSeed(null)}
-          title={detailCrop.name}
+          title={cropName(detailCrop)}
           width={760}
           closeLabel={t('common.close')}
         >

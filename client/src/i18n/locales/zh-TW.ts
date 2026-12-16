@@ -635,6 +635,11 @@ export default {
 },
   // 通用
   common: {
+    retry: "重试",
+    more: "更多",
+    show: "显示",
+    hide: "隐藏",
+    backToTasks: "返回任务列表",
     workbenchSaveFailed: '收藏進度儲存失敗。本次變更可能在關閉用戶端後遺失。',
     confirm: '確定',
     cancel: '取消',
@@ -699,6 +704,10 @@ export default {
 
   // 設定
   settings: {
+    hotkeyStartDesc: "点击右侧按键框后直接按下目标按键或组合键完成录制",
+    hotkeyStopDesc: "立即停止当前正在运行的自动流任务（不应与开始任务快捷键相同）",
+    hotkeyToggleDesc: "支持键盘按键、组合键以及鼠标侧键 1 / 侧键 2 / 中键",
+    pressEscCancel: "按 Esc 取消",
     title: '設定',
     autoSaveHint: '所有變更自動儲存',
     appearance: '外觀',
@@ -989,6 +998,21 @@ export default {
 
   // 任務项
   taskItem: {
+    crownCompleted: "已完成",
+    crownClaimable: "待领奖",
+    crownPending: "将挑战",
+    crownDisabled: "未勾选",
+    crownSummary: "本期 {{stars}}/{{total}} 星 · {{status}}",
+    accountStateFailed: "账号状态读取失败：{{error}}",
+    accountStateFailedShort: "状态读取失败",
+    accountSkipHint: "保留勾选，当前周期自动跳过；下个周期自动恢复。",
+    accountRecheckHint: "执行前会再次读取账号状态。",
+    readonlyWhileRunning: "运行期间参数只读，停止后可修改",
+    currentStep: "当前环节",
+    queueProgress: "队列进度",
+    queueProgressValue: "第 {{current}} / {{total}} 项",
+    elapsedDuration: "已运行时长",
+    noExtraParams: "{{name}} · 无额外参数",
     usageGuide: '使用說明',
     options: '設定選項',
     noOptions: '無可設定選項',
@@ -1126,6 +1150,14 @@ export default {
 
   // 預設設定
   preset: {
+    fromPreset: "从内置预设新建",
+    taskItemCount: "{{count}} 项",
+    importToCreate: "导入配置新建",
+    presetHint: "新建后可随时增删任务与修改参数",
+    emptyFlowsTitle: "还没有自动流",
+    emptyFlowsDesc: "新建一个空白自动流自由编排任务，或从下方内置预设一键开始",
+    resizeQueueHint: "拖拽调整队列宽度，双击复位",
+    closeMultipleFlowsConfirm: "确定要关闭选中的 {{count}} 个自动流吗？关闭后可在「最近关闭」中恢复。",
     title: '選擇預設方案',
     hint: '一鍵套用預定義的任務設定，快速開始',
     emptyTitle: '目前實例還沒有任務',
@@ -1252,6 +1284,7 @@ export default {
     skipped: '已略過',
   },
   logs: {
+    resizeHeightHint: "拖拽调整日志高度，双击复位",
     title: '執行日誌',
     clear: '清空',
     autoscroll: '自動捲動',
@@ -1342,6 +1375,12 @@ export default {
 
   // 除錯
   debug: {
+    appVersion: "{{name}} 版本",
+    runtimeEnv: "运行环境",
+    cwdLabel: "当前工作目录",
+    exeDirLabel: "程序所在目录",
+    webview2DirLabel: "WebView2 目录",
+    cleanupHint: "清理孤立旧安装包与临时缓存，不影响配置、工作台进度和登录状态",
     logRetention: '日誌檔案保留時間',
     logRetentionHint: '每日空閒時自動檢查，同時預設啟用容量上限保護以防止日誌或除錯截圖佔滿磁碟',
     keepAllLogs: '保留全部',
@@ -1592,12 +1631,17 @@ export default {
 
   // 欢迎彈窗
   welcome: {
+    fromSettingsHint: "来自设置 · 关于「查看欢迎信息」",
     dismiss: '我知道了',
     viewAgain: '查看歡迎資訊',
   },
 
   // 新用戶引導
   onboarding: {
+    sidebarTitle: "自动流入口",
+    sidebarMessage: "左侧边栏顶部为「自动流」主工作台，下方分组收纳规划、图鉴、聚合站、常驻辅助与统计等独立页面。",
+    startTitle: "开始运行任务",
+    startMessage: "配置好任务与定时策略后，点击右上角「开始任务」即可按队列顺序自动执行；运行期间底部日志抽屉会自动展开。",
     title: '連接裝置',
     message: '在右側「連接設定」面板中選擇裝置並載入資源，完成後即可開始執行任務。',
     desktopMessage: '點擊右上角「連接設定」選擇遊戲視窗並載入資源包，底部狀態列也可隨時查看或切換連接。',
@@ -1653,6 +1697,8 @@ export default {
 
   // MirrorChyan 更新
   mirrorChyan: {
+    updateReady: "更新已就绪 {{version}}",
+    channelHint: "正式版注重稳定；公测版可提前体验新图鉴、新算法与实验性修复",
     title: '更新',
     debugModeNotice: '目前為除錯版本，已停用自動更新功能',
     channel: '更新頻道',
@@ -1797,6 +1843,24 @@ export default {
 
   // 定時執行
   schedule: {
+    weekdaysMonToFri: "周一至周五",
+    addPolicyBtn: "新增策略",
+    clickPolicyHint: "点击策略弹出编辑窗口",
+    editPolicyTitle: "编辑定时策略",
+    addPolicyTitle: "新增定时策略",
+    dialogDesc: "作用于当前实例「{{name}}」· 错过或失败记录自动写入运行日志",
+    deletePolicyBtn: "删除策略",
+    savePolicyBtn: "保存策略",
+    enablePolicy: "启用策略",
+    multiTimesHint: "支持多时间点 ({{tz}})",
+    currentSummary: "当前摘要",
+    shortWeekday0: "日",
+    shortWeekday1: "一",
+    shortWeekday2: "二",
+    shortWeekday3: "三",
+    shortWeekday4: "四",
+    shortWeekday5: "五",
+    shortWeekday6: "六",
     title: '定時執行',
     button: '定時',
     addPolicy: '新增定時策略',
@@ -1839,6 +1903,10 @@ export default {
 
   // 右鍵選單
   contextMenu: {
+    renameInstance: "重命名",
+    duplicateInstance: "复制自动流",
+    rename: "重命名",
+    doubleClick: "双击",
     // Tab 右鍵選單
     newTab: '新增標籤頁',
     duplicateTab: '複製標籤頁',
@@ -1902,6 +1970,7 @@ export default {
 
   // 權限提示
   permission: {
+    dialogDesc: "所选控制器需管理员权限以截图及发送键鼠输入",
     title: '需要管理員權限',
     message: '目前控制器需要管理員權限才能正常操作目標視窗。請以管理員身分重啟應用程式。',
     hint: '重啟後將自動恢復目前設定。',
@@ -1918,6 +1987,9 @@ export default {
 
   // VC++ 執行库
   vcredist: {
+    missingBadge: "缺少运行库",
+    downloadingFile: "正在下载 {{filename}}",
+    downloadBlockedHint: "若下载受阻，可点击下方按钮手动重试或前往微软官方页面获取。",
     title: '缺少執行庫或版本過舊',
     description: 'MaaFramework 需要最新版本的 Microsoft Visual C++ 執行庫才能正常工作。',
     downloading: '正在下載執行库...',
@@ -2263,6 +2335,7 @@ export default {
 
   // 啟動前環境檢查
   preflight: {
+    dialogDesc: "点击「开始运行」前检测到以下配置或环境待确认项",
     title: '開始前請確認',
     onceHint: '這項只提醒一次，點「繼續執行」後不再出現。',
     fixFirst: '先去處理',
@@ -2579,6 +2652,16 @@ export default {
 
   // 農作物與堆肥規劃工作台
   cropWorkbench: {
+    durationZero: "0 分钟",
+    durationHoursMinutes: "{{h}} 小时 {{m}} 分钟",
+    durationHours: "{{h}} 小时",
+    durationMinutes: "{{m}} 分钟",
+    rankNormal: "普通",
+    rankGood: "良",
+    rankPurple: "特优(紫)",
+    rankGold: "特等(金)",
+    stageRounds: "{{stages}} 天熟 · {{rounds}} 茬",
+    currency: "碎钱",
     recommendationSafetyNote: "推薦配方額外預留分數餘量；下拉門檻與估算仍沿用現有分檔規則，請以遊戲實際產出為準。",
     exactFertilizerTier: '恰好達到目標檔位',
     fertilizerTierDiffers: '實際產量與目標 {{count}} 袋不同',
@@ -2686,6 +2769,13 @@ export default {
 
   // 料理食譜工作台
   cookingWorkbench: {
+    customSlotTitle: "槽位选材（实时计算成本与性价比）",
+    resetDishCustom: "恢复默认",
+    customOnlyFilter: "仅看已自定义 ({{count}})",
+    resetAllCustom: "重置全部自定义 ({{count}})",
+    resetAllCustomTitle: "重置全部自定义槽位",
+    resetAllCustomMessage: "确定要清除全部 {{count}} 道菜品的自定义选材吗？清除后将恢复默认最低价口径（包含当前筛选范围外的菜品）。",
+    confirmReset: "确认重置",
     pantryExactOnly: "僅看明確指定該食材",
     customizedBadge: "已自訂",
     ingredientCost: "材料價 {{price}} 碎錢",
@@ -2785,6 +2875,8 @@ export default {
   },
   redesign: {
     nav: {
+      blankInstance: "新建空白自动流",
+      sidebarLabel: "打开导航菜单",
       instances: '實例',
       planning: '規劃',
       communityAndTools: '社群與工具',
@@ -2973,6 +3065,8 @@ export default {
   },
 
   minimap: {
+    renderError: "小地图渲染异常",
+    retryRender: "重试渲染",
     toggleTitle: '小地圖',
     open: '開啟懸浮小地圖（防截圖穿透）',
     close: '隱藏懸浮小地圖（背景定位照常執行）',
@@ -3560,5 +3654,74 @@ export default {
         monthLine: '本月 金 {{gold}} · 紫 {{purple}} · 煥彩 {{radiant}}',
       },
     },
+  },
+  framework: {
+    downloadFullPackage: "下载完整包",
+    loaded: "框架加载成功",
+  },
+  confirm: {
+    closeTabTitle: "关闭自动流",
+  },
+  fishingOverlay: {
+    headerHint: "单击抬头展开/收起，按住拖动位置",
+    title: "钓鱼日报",
+    unitFish: "条",
+    perHourShort: "/时",
+    tierGoldShort: "金",
+    tierPurpleShort: "紫",
+    tierNormalShort: "白",
+    radiantShort: "焕彩",
+    statusLive: "挂机中",
+    statusPreview: "预览中",
+    statusConnected: "已连接",
+    lockTooltipLocked: "已锁定全窗穿透（按住 Alt 悬停抬头可解锁）",
+    lockTooltipSmart: "智能穿透中（主体穿透，点击锁定全窗穿透）",
+    expandTooltip: "展开详情",
+    collapseTooltip: "收起为紧凑条",
+    kpiCatches: "实际总上鱼",
+    sessionsCount: "{{n}} 场",
+    kpiCasts: "收竿次数",
+    unitCast: "次",
+    avgPerSession: "场均 {{n}} 次",
+    kpiEfficiency: "{{mode}}效率",
+    unitPerHour: "条/时",
+    kpiCatchRate: "上鱼率",
+    escapedTimeouts: "跑鱼 {{escaped}} · 超时 {{timeouts}}",
+    kpiRevenue: "预估收益",
+    currency: "碎钱",
+    avgPerFish: "平均 {{n}}/条",
+    pendingStats: "待统计",
+    actualBadge: "实际",
+    prevHourLabel: "上一小时 {{range}}",
+    noRecord: "暂无记录",
+    prevHourMeta: "{{catches}} 条 · 有效 {{mins}} 分 · 折算 1 小时",
+    prevHourEmpty: "上一小时无渔获记录",
+    estimateBadge: "预估",
+    curHourLabel: "本小时 {{range}}",
+    curHourMeta: "{{catches}} 条 · 已约 {{mins}} 分 · 按本小时样本",
+    curHourEmpty: "本小时尚未上鱼",
+    hourlyTitle: "6点后 每小时实际 · 条数 · 条/时",
+    hourlySince: "{{hour}} 起 · ",
+    hourlyHours: "{{n}} 小时",
+    rarityLabel: "稀有度",
+    goldLabel: "金",
+    purpleLabel: "紫",
+    radiantLabel: "焕彩",
+    normalLabel: "普通",
+    todaySpecies: "今日鱼种 {{species}} 种 · {{catches}} 条",
+    revenueFormula: "收益 = 图鉴最高售价 × 0.8 估算",
+    emptyToday: "今日暂无上鱼记录，开始钓鱼后将自动实时刷新",
+    moreSpeciesHint: "其余 {{n}} 种请在主界面渔获统计查看",
+    latestBadge: "最新",
+    castNo: "· 第 {{n}} 竿",
+    lockedAltHint: "已锁定穿透 (Alt解锁)",
+    sinceSixAm: "06:00起",
+    minUnit: "{{n}}分",
+    secUnit: "{{n}}秒",
+    modeCoastal: "海岸",
+    modeBazaar: "街市",
+    modeInland: "鱼塘",
+    modeSpot: "定点",
+    modeAssist: "常驻",
   },
 };

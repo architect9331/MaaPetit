@@ -11,7 +11,7 @@ import { CROP_CATALOG } from '@/utils/cropPlanting';
 import i18n from '@/i18n';
 import { CUISINE_RECIPES, filterRecipes, getApplianceLabel, getBuffFamilyLabel, getCategoryLabel, getQualityLabel, getRecipeBuffLabel, getRecipeDetailNote, getRecipeName, getRecipeNote, getRecipeTagLabel, getSlotLabel } from '@/utils/cuisineRecipes';
 import { FLOWER_FAMILIES, FLOWER_RECIPES, getColorName, getFamilyColorTiers, getFamilyName, getFamilyRecipes, getFlowerDisplayName, getFlowerIconName } from '@/utils/flowerHybrid';
-import { daysUntilBirthday, handbookName, localizedItemName, matchesHandbookQuery, neighborBondUnlock, neighborText, readKnownProgress, vietnameseName } from '@/utils/handbook';
+import { daysUntilBirthday, handbookCreatureDescription, handbookName, handbookRecipeDescription, localizedItemName, matchesHandbookQuery, neighborBondUnlock, neighborText, readKnownProgress, vietnameseName } from '@/utils/handbook';
 import { cookingDetails, cookingItems, cuisineByName, recipeUsesItem } from '@/utils/handbookCooking';
 import { creatures, creatureSets, filterCreatures, type CreatureFilters } from '@/utils/handbookCreatures';
 import { cropDetails, recipesForCrop } from '@/utils/handbookCrops';
@@ -247,6 +247,28 @@ describe('Vietnamese handbook names', () => {
       for (const { color } of getFamilyColorTiers(family.id)) {
         expect(vietnameseName(getFlowerIconName(family.id, color)), `${family.id}:${color}`).toBeTruthy();
       }
+    }
+  });
+
+  it('covers every creature and enriched recipe description in Vietnamese without Chinese', () => {
+    const han = /[\u4e00-\u9fff]/;
+    for (const item of creatures) {
+      expect(item.description, item.id).toBeTruthy();
+      const viDesc = handbookCreatureDescription(item.id, item.description!, 'vi-VN');
+      expect(viDesc, item.id).toBeTruthy();
+      expect(viDesc, item.id).not.toBe(item.description!.en);
+      expect(viDesc, item.id).not.toMatch(han);
+      expect(handbookCreatureDescription(item.id, item.description!, 'en-US')).toBe(item.description!.en);
+      expect(handbookCreatureDescription(item.id, item.description!, 'zh-CN')).toBe(item.description!['zh-CN']);
+    }
+    for (const [name, detail] of Object.entries(cookingDetails)) {
+      expect(detail.description, name).toBeTruthy();
+      const viDesc = handbookRecipeDescription(name, detail.description, 'vi-VN');
+      expect(viDesc, name).toBeTruthy();
+      expect(viDesc, name).not.toBe(detail.description.en);
+      expect(viDesc, name).not.toMatch(han);
+      expect(handbookRecipeDescription(name, detail.description, 'en-US')).toBe(detail.description.en);
+      expect(handbookRecipeDescription(name, detail.description, 'zh-CN')).toBe(detail.description['zh-CN']);
     }
   });
 

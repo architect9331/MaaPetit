@@ -5,7 +5,7 @@ import { SelectDropdown } from './ui/SelectDropdown';
 import { Check, Pin, RotateCcw, Target } from 'lucide-react';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
 import { useIsMobile } from '@/hooks/useIsMobile';
-import { handbookName } from '@/utils/handbook';
+import { handbookCreatureDescription, handbookName, isVietnameseLanguage } from '@/utils/handbook';
 import {
   creatureAreaFilters,
   creatureAreas,
@@ -69,6 +69,28 @@ function creatureRankTagClass(rank: number) {
   return 'bg-[#edf5ff] text-[#2563eb] dark:bg-[rgba(96,165,250,0.16)] dark:text-[#93c5fd] font-semibold';
 }
 /** Creature catalog sources are published in Chinese; unknown ones are shown as-is. */
+const HIGHLIGHT_LABELS_VI: Readonly<Record<string, string>> = {
+  可能有毒: 'Có thể có độc',
+  有毒: 'Có độc',
+  有毒刺: 'Có gai độc',
+  毒刺: 'Gai độc',
+  毒性: 'Có độc tính',
+};
+
+const HIGHLIGHT_LABELS_EN: Readonly<Record<string, string>> = {
+  可能有毒: 'Possibly venomous',
+  有毒: 'Venomous',
+  有毒刺: 'Venomous spines',
+  毒刺: 'Venomous spine',
+  毒性: 'Toxic',
+};
+
+function localizeHighlight(tag: string, language: string): string {
+  if (language.toLowerCase().startsWith('zh')) return tag;
+  if (isVietnameseLanguage(language)) return HIGHLIGHT_LABELS_VI[tag] ?? tag;
+  return HIGHLIGHT_LABELS_EN[tag] ?? tag;
+}
+
 const SOURCE_LABEL_KEYS: Record<string, string> = {
   钓鱼: 'sourceFishing', 捕虫: 'sourceBugCatching', 赶海: 'sourceClamming',
   海岸区域捕获: 'sourceCoastalCatch', 河域钓取: 'sourceRiverFishing', 海域钓取: 'sourceSeaFishing',
@@ -324,7 +346,7 @@ export function CreatureWorkbenchModal({
         name={handbookName(creature.names, language)}
         icon={creature.names['zh-CN']}
         tone={creature.kind === 'fish' ? 'accent' : creature.kind === 'shore' ? 'warning' : 'success'}
-        caption={`${creature.names.en} · ${creature.names['zh-TW']}`}
+        caption={isVietnameseLanguage(language) ? undefined : `${creature.names.en} · ${creature.names['zh-TW']}`}
       >
         <p className="text-sm">
           {label(creature.kind)} · {'★'.repeat(creature.rank)}
@@ -332,11 +354,11 @@ export function CreatureWorkbenchModal({
           {creature.price != null ? ` · ${t('handbook.price', { price: creature.price })}` : ''}
         </p>
         <p className="text-sm text-text-secondary">
-          {creature.description && handbookName(creature.description, language)}
+          {creature.description && handbookCreatureDescription(creature.id, creature.description, language)}
         </p>
         {creature.highlights.length > 0 && (
           <p className="rounded-[8px] border border-accent/35 bg-[var(--mp-accent-soft)] p-2 text-sm text-text-primary">
-            {creature.highlights.join(' · ')}
+            {creature.highlights.map((h) => localizeHighlight(h, language)).join(' · ')}
           </p>
         )}
         <div className="flex flex-wrap gap-2">

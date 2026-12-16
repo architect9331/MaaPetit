@@ -464,6 +464,13 @@ const EN_FLOWER_CATEGORIES: Record<FlowerCategoryId | 'all', string> = {
   seasonal: 'Seasonal',
 };
 
+const VI_FLOWER_CATEGORIES: Record<FlowerCategoryId | 'all', string> = {
+  all: 'Tất cả họ hoa',
+  permanent: 'Thường trú',
+  starsea: 'Biển Sao',
+  seasonal: 'Theo mùa',
+};
+
 const EN_FLOWER_FAMILY_NAMES: Record<FlowerFamilyId, string> = {
   daisy: 'Daisy',
   moon_rose: 'Moon Rose',
@@ -542,6 +549,7 @@ function isViLocale(): boolean {
 }
 
 export function getFlowerCategoryLabel(id: FlowerCategoryId | 'all'): string {
+  if (isViLocale()) return VI_FLOWER_CATEGORIES[id];
   if (!isZhLocale()) return EN_FLOWER_CATEGORIES[id];
   return FLOWER_CATEGORIES.find((c) => c.id === id)?.label ?? id;
 }

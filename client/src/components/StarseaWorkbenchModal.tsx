@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Check, ChevronRight, MapPin, X } from 'lucide-react';
 import clsx from 'clsx';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
-import { handbookName, neighborText } from '@/utils/handbook';
+import { handbookName, isVietnameseLanguage, neighborText } from '@/utils/handbook';
 import { creatureById } from '@/utils/handbookCreatures';
 import { getCompanions, neighborById } from '@/utils/handbookNeighbors';
 import { flowerTargets } from '@/utils/handbookFlowers';
@@ -38,6 +38,43 @@ import {
 } from './handbook/HandbookUI';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import { StarseaMap } from './handbook/StarseaMap';
+
+const VI_GALAXY_INFO: Readonly<Record<string, { landform: string; tree: string; desc: string }>> = {
+  hexia: {
+    landform: 'Đồng bằng xanh',
+    tree: 'Mận',
+    desc: 'Một sắc xanh tươi mát hiếm có giữa Biển Sao đã dệt nên 「Hexia」. Gió nhẹ lướt qua vùng đất màu mỡ của Hexia, chén trà sớm mai ẩn chứa phong vị của vạn vật.\n「Hexia」 trù phú sản vật: bạn có thể bắt gặp khung cảnh lá tre đung đưa, hoặc men theo làn sóng lúa thơm ngát để thu hoạch lúa nước.',
+  },
+  taffeh: {
+    landform: 'Thảo nguyên vàng',
+    tree: 'Xoài',
+    desc: 'Những hạt cát bụi do các vì sao rơi xuống tạo thành đã trải nên thảo nguyên của 「Taffeh」. Sắc rực rỡ của Taffeh chính là ánh tà dương của tinh tú. Ngô vàng óng, xoài chín và hoa hướng dương nhiệt tình hưởng ứng vô vàn kỳ tích nơi vùng đất huyền thoại này; mỗi sớm mai hay hoàng hôn đều lấp lánh ánh vàng.\n「Taffeh」 trù phú sản vật: bạn có thể bắt gặp những cây Huyết Rồng cao vút như tán ô, hoặc vô tình lạc bước vào những rặng ngô đã nuôi dưỡng vùng đất Taffeh.',
+  },
+};
+
+const VI_STAR_ITEM_FALLBACK: Readonly<Record<string, string>> = {
+  碎石: 'Đá Vụn',
+  石英: 'Thạch Anh',
+  铁矿石: 'Quặng Sắt',
+  流金石: 'Đá Lưu Kim',
+  贝壳: 'Vỏ Sò',
+  银杏树: 'Cây Ngân Hạnh',
+  栀子花丛: 'Bụi Hoa Dành Dành',
+  竹子: 'Tre',
+  杜鹃花丛: 'Bụi Hoa Đỗ Quyên',
+  龙血树: 'Cây Huyết Rồng',
+  仙人掌: 'Xương Rồng',
+  迎客松: 'Tùng Nghênh Khách',
+  沙漠玫瑰丛: 'Bụi Hồng Sa Mạc',
+  鹤望兰丛: 'Bụi Thiên Điểu',
+};
+
+function starItemLabel(item: { 'zh-CN': string; 'zh-TW': string; en: string }, locale: string): string {
+  if (isVietnameseLanguage(locale)) {
+    return VI_STAR_ITEM_FALLBACK[item['zh-CN']] ?? handbookName(item, locale);
+  }
+  return handbookName(item, locale);
+}
 
 const IDS = new Set(isletById.keys());
 type StarView = 'map' | 'grid' | 'list';
@@ -296,7 +333,7 @@ function IsletDetails({
                       )}
                     >
                       <HandbookItemIcon name={item['zh-CN']} size={16} />
-                      <span>{handbookName(item, locale)}</span>
+                      <span>{starItemLabel(item, locale)}</span>
                       {!target && (
                         <span className="text-text-muted">
                           {label(kind === 'ore' ? 'mineral' : kind)}
@@ -372,9 +409,11 @@ function IsletDetails({
               {islet.plus ? ' +' : ''}
             </p>
             <h3 className={compact ? 'text-lg font-bold' : 'text-xl font-bold'}>{name}</h3>
-            <p className="text-xs text-text-secondary">
-              {islet.names.en} · {islet.names['zh-TW']}
-            </p>
+            {!isVietnameseLanguage(locale) && (
+              <p className="text-xs text-text-secondary">
+                {islet.names.en} · {islet.names['zh-TW']}
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
@@ -490,7 +529,7 @@ function IsletDetails({
                       : undefined
                   }
                 >
-                  {handbookName(item, locale)} · {label(kind === 'ore' ? 'mineral' : kind)}{' '}
+                  {starItemLabel(item, locale)} · {label(kind === 'ore' ? 'mineral' : kind)}{' '}
                   {target && ' ›'}
                 </HandbookLink>
               )
@@ -549,14 +588,19 @@ function IsletDetails({
         </div>
       </HandbookSection>
 
-      {galaxy && (
-        <HandbookSection title={handbookName(galaxy.names, locale)}>
-          <p className="text-sm font-semibold">
-            {galaxy.landform} · {galaxy.tree}
-          </p>
-          <p className="whitespace-pre-line text-xs text-text-secondary">{galaxy.desc}</p>
-        </HandbookSection>
-      )}
+      {galaxy && (() => {
+        const viGalaxy = isVietnameseLanguage(locale) ? VI_GALAXY_INFO[galaxy.id] : undefined;
+        return (
+          <HandbookSection title={handbookName(galaxy.names, locale)}>
+            <p className="text-sm font-semibold">
+              {viGalaxy ? `${viGalaxy.landform} · ${viGalaxy.tree}` : `${galaxy.landform} · ${galaxy.tree}`}
+            </p>
+            <p className="whitespace-pre-line text-xs text-text-secondary">
+              {viGalaxy ? viGalaxy.desc : galaxy.desc}
+            </p>
+          </HandbookSection>
+        );
+      })()}
     </div>
   );
 }

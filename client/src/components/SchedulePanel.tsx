@@ -28,9 +28,9 @@ function formatPolicyWeekdays(weekdays: number[], weekdayLabels: string[], t: (k
   if (weekdays.length === 0) return t('schedule.noWeekdays');
   if (weekdays.length === 7) return t('schedule.everyday');
   if (weekdays.length === 5 && [1, 2, 3, 4, 5].every((d) => weekdays.includes(d))) {
-    return '周一至周五';
+    return t('schedule.weekdaysMonToFri');
   }
-  return weekdays.map((d) => weekdayLabels[d]).join('、');
+  return weekdays.map((d) => weekdayLabels[d]).join(', ');
 }
 
 function formatPolicyTimes(times: string[], t: (k: string) => string): string {
@@ -158,9 +158,9 @@ export function ScheduleQuickPopover({
         className="inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:text-accent-hover transition-colors"
       >
         <Plus className="w-3.5 h-3.5" />
-        <span>新增策略</span>
+        <span>{t('schedule.addPolicyBtn')}</span>
       </button>
-      <span className="text-xs text-text-muted">点击策略弹出编辑窗口</span>
+      <span className="text-xs text-text-muted">{t('schedule.clickPolicyHint')}</span>
     </div>
   );
 
@@ -253,7 +253,15 @@ function SinglePolicyEditorModal({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const weekdayLabels = t('schedule.weekdays', { returnObjects: true }) as string[];
-  const shortWeekdayLabels = ['日', '一', '二', '三', '四', '五', '六'];
+  const shortWeekdayLabels = [
+    t('schedule.shortWeekday0'),
+    t('schedule.shortWeekday1'),
+    t('schedule.shortWeekday2'),
+    t('schedule.shortWeekday3'),
+    t('schedule.shortWeekday4'),
+    t('schedule.shortWeekday5'),
+    t('schedule.shortWeekday6'),
+  ];
   const tzOffset = -new Date().getTimezoneOffset() / 60;
   const tzLabel = `UTC${tzOffset >= 0 ? '+' : ''}${tzOffset}`;
 
@@ -313,8 +321,8 @@ function SinglePolicyEditorModal({
         onClose={onClose}
         width={540}
         closeLabel={t('common.close')}
-        title={existing ? '编辑定时策略' : '新增定时策略'}
-        description={`作用于当前实例「${instance?.name || ''}」· 错过或失败记录自动写入运行日志`}
+        title={existing ? t('schedule.editPolicyTitle') : t('schedule.addPolicyTitle')}
+        description={t('schedule.dialogDesc', { name: instance?.name || '' })}
         footer={
           <>
             {existing && (
@@ -326,7 +334,7 @@ function SinglePolicyEditorModal({
                 }}
                 className="mp-btn mp-btn-sm mp-btn-ghost !text-error mr-auto"
               >
-                删除策略
+                {t('schedule.deletePolicyBtn')}
               </button>
             )}
             <button type="button" onClick={onClose} className="mp-btn mp-btn-sm">
@@ -337,7 +345,7 @@ function SinglePolicyEditorModal({
               onClick={handleSave}
               className="mp-btn mp-btn-sm mp-btn-primary"
             >
-              保存策略
+              {t('schedule.savePolicyBtn')}
             </button>
           </>
         }
@@ -345,7 +353,7 @@ function SinglePolicyEditorModal({
         <div>
           {/* 启用策略 */}
           <div className="mp-s-row">
-            <div className="mp-s-label">启用策略</div>
+            <div className="mp-s-label">{t('schedule.enablePolicy')}</div>
             <div className="mp-s-ctrl">
               <SwitchButton value={enabled} onChange={setEnabled} />
             </div>
@@ -409,7 +417,7 @@ function SinglePolicyEditorModal({
           <div className="mp-s-row">
             <div className="min-w-0">
               <div className="mp-s-label">{t('schedule.startTime')}</div>
-              <p className="mp-s-desc">支持多时间点 ({tzLabel})</p>
+              <p className="mp-s-desc">{t('schedule.multiTimesHint', { tz: tzLabel })}</p>
             </div>
             <div className="mp-s-ctrl flex-wrap gap-1.5 justify-end">
               {times.map((tm) => (
@@ -468,7 +476,7 @@ function SinglePolicyEditorModal({
 
           {/* 当前摘要 */}
           <div className="mp-s-row">
-            <span className="text-xs text-text-muted">当前摘要</span>
+            <span className="text-xs text-text-muted">{t('schedule.currentSummary')}</span>
             <span className="text-[13px] font-medium text-text-primary tabular-nums">
               {formatPolicyWeekdays(weekdays, weekdayLabels, t)} · {formatPolicyTimes(times, t)}
             </span>

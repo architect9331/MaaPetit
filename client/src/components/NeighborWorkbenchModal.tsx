@@ -309,7 +309,11 @@ export function NeighborWorkbenchModal({
       <HandbookHero
         name={name}
         icon={neighbor.names['zh-CN']}
-        caption={`${neighbor.names.en} · ${neighbor.names['zh-TW']} · ${nt(neighbor.nickname)}`}
+        caption={
+          isVietnameseLanguage(language)
+            ? nt(neighbor.nickname)
+            : `${neighbor.names.en} · ${neighbor.names['zh-TW']} · ${nt(neighbor.nickname)}`
+        }
       >
         <p className="text-sm">
           {neighbor.hobbies
@@ -383,7 +387,8 @@ export function NeighborWorkbenchModal({
           icon={neighbor.recipe.names['zh-CN']}
           onClick={recipe ? () => setPeekRecipeId(recipe.id) : undefined}
         >
-          {handbookName(neighbor.recipe.names, language)} · {neighbor.recipe.names.en}
+          {handbookName(neighbor.recipe.names, language)}
+          {!isVietnameseLanguage(language) ? ` · ${neighbor.recipe.names.en}` : ''}
           {recipe ? ` · ${t('handbook.viewRecipe')} ›` : ''}
         </HandbookLink>
       </HandbookSection>
@@ -405,7 +410,8 @@ export function NeighborWorkbenchModal({
         </div>
         {neighbor.bestieOutfit && (
           <HandbookLink icon={neighbor.bestieOutfit.names['zh-CN']}>
-            {handbookName(neighbor.bestieOutfit.names, language)} · {neighbor.bestieOutfit.names.en}
+            {handbookName(neighbor.bestieOutfit.names, language)}
+            {!isVietnameseLanguage(language) ? ` · ${neighbor.bestieOutfit.names.en}` : ''}
           </HandbookLink>
         )}
       </HandbookSection>

@@ -1,3 +1,4 @@
+import viDescriptions from '@/data/handbook/viDescriptions.json';
 import viNames from '@/data/handbook/viNames.json';
 import i18n from '@/i18n';
 import { matchesPinyinQuery } from './pinyinSearch';
@@ -13,6 +14,10 @@ const VI_NAMES: Readonly<Record<string, string>> = viNames.names;
 export const VI_FLOWER_FAMILY_NAMES: Readonly<Record<string, string>> = viNames.flowerFamilies;
 /** Vietnamese neighbor handbook texts (nicknames, hobbies, gifts, abilities, quests) keyed by Chinese text. */
 const VI_NEIGHBOR_TEXTS: Readonly<Record<string, string>> = viNames.neighborTexts;
+/** Official Vietnamese creature lore descriptions keyed by creature ID (gameta.gg/petit-planet/vi/). */
+const VI_CREATURE_DESCRIPTIONS: Readonly<Record<string, string>> = viDescriptions.creatures;
+/** Official Vietnamese recipe lore descriptions keyed by Simplified Chinese recipe name (gameta.gg/petit-planet/vi/). */
+const VI_RECIPE_DESCRIPTIONS: Readonly<Record<string, string>> = viDescriptions.recipes;
 
 export function isVietnameseLanguage(language: string): boolean {
   return language.toLowerCase().startsWith('vi');
@@ -53,6 +58,16 @@ export function handbookName(names: HandbookNames, language: string): string {
   if (isVietnameseLanguage(language)) return VI_NAMES[names['zh-CN']] || names.en || names['zh-CN'];
   const key = language === 'zh-TW' ? 'zh-TW' : language.startsWith('zh') ? 'zh-CN' : 'en';
   return names[key] || names['zh-CN'];
+}
+
+export function handbookCreatureDescription(id: string, description: HandbookNames, language: string): string {
+  if (isVietnameseLanguage(language)) return VI_CREATURE_DESCRIPTIONS[id] || description.en || description['zh-CN'];
+  return handbookName(description, language);
+}
+
+export function handbookRecipeDescription(zhName: string, description: HandbookNames, language: string): string {
+  if (isVietnameseLanguage(language)) return VI_RECIPE_DESCRIPTIONS[zhName] || description.en || description['zh-CN'];
+  return handbookName(description, language);
 }
 
 function stripVietnameseMarks(value: string): string {
