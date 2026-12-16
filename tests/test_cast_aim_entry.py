@@ -85,6 +85,18 @@ class CastAimLocalGainTests(TestCase):
         self.assertGreater(abs(local_delta[0]), abs(direct_delta[0]))
         self.assertFalse(servo._used_local)
 
+    def test_local_and_global_y_use_vertical_scale_once(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.record_reticle_gain(4.0, 4.5)
+        global_servo = entry_mod._CastAimReticleServo(tracker, 0.9)
+        self.assertAlmostEqual(global_servo.gain_y, 5.0)
+        local_servo = entry_mod._CastAimReticleServo(
+            tracker, 0.9, local_gain=lambda _x, _y: (5.0, 5.0),
+        )
+        ret = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
+        delta = local_servo.approach_move(ret, 600, 380, 116.6)
+        self.assertEqual(delta[1], 151)
+
 
 class MappingDiagnosticTests(TestCase):
     def test_model_analysis_and_local_points(self) -> None:
@@ -268,7 +280,7 @@ class IndependentCastAimEntryTests(TestCase):
         )
 
         def fake_core(*args, tracker=None, **kwargs):
-            trial = tracker._flick_trial
+            trial = tracker.current_flick_trial
             self.assertIsNotNone(trial)
             trial.values[0] = 4.2
             return cv_mod.AimResult("hit_cast", frame)
@@ -348,7 +360,7 @@ class IndependentCastAimEntryTests(TestCase):
         seen: list[bool] = []
 
         def fake_core(*args, tracker=None, **kwargs):
-            seen.append(getattr(tracker, "_flick_trial", None) is not None)
+            seen.append(tracker.current_flick_trial is not None)
             return cv_mod.AimResult("hit_cast", frame)
 
         with patch.object(entry_mod, "_aim_and_cast_reticle_v2_core", side_effect=fake_core):
@@ -358,7 +370,7 @@ class IndependentCastAimEntryTests(TestCase):
             )
         self.assertEqual(result.status, "hit_cast")
         self.assertEqual(seen, [True])
-        self.assertIsNone(session._flick_trial)
+        self.assertIsNone(session.current_flick_trial)
 
     def test_entry_uses_own_tracker_and_reaches_hit(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

@@ -479,6 +479,33 @@ class CoastalAdaptiveTracker:
         if cache is not None and not cache.save(stable, observed):
             runtime.log("甩狙倍率缓存写入失败，本次任务继续使用内存校准。", detail=True)
 
+    def start_aim_session(self, cache: object | None = None) -> None:
+        """Start a per-cast session with an optional independent cache adapter.
+
+        This is the public extension point for the independent cast entry.  It
+        keeps the trial/history/correction state on the tracker instead of
+        letting callers assemble private fields.
+        """
+        if self._flick_trial is not None:
+            self._correction_gain = self._flick_trial.previous_candidates
+        if cache is None:
+            self._flick_cache = None
+        else:
+            new_key = getattr(cache, "key", None)
+            old_key = self._flick_cache.key if self._flick_cache is not None else None
+            if new_key != old_key:
+                self._gain_history = GainHistory(self.reticle_gain or (None, None))
+                setattr(self, "_flick_cache", cache)
+        self._flick_trial = FlickTrial({k: v.copy() for k, v in self._correction_gain.items()})
+
+    def abort_aim_session(self) -> None:
+        """Discard an unfinished cast trial without publishing its gains."""
+        self._flick_trial = None
+
+    @property
+    def current_flick_trial(self) -> FlickTrial | None:
+        return self._flick_trial
+
     def direct_confidence(self, ex: float, ey: float) -> int:
         """An unobserved minor axis must not throttle an otherwise calibrated cast."""
         sx, sy = self._reticle_samples

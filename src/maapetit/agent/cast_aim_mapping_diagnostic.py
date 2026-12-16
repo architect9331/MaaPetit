@@ -161,7 +161,9 @@ def run_input_mapping_diagnostic(
     reason = ""
     held = False
 
-    observer_tracker = BobberReticleMotionTracker(BobberReticleDetector())
+    observer_tracker = BobberReticleMotionTracker(
+        BobberReticleDetector(vertical_scale=vertical_scale)
+    )
 
     def detect(frame: Frame, hint: tuple[int, int] | None = None) -> CastReticle | None:
         observer_tracker.observe(frame)

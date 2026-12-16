@@ -26,7 +26,6 @@ import numpy as np
 from maapetit.agent import debug_hud
 from maapetit.agent.cast_aim_calibration import CastAimGainStore
 from maapetit.agent.cast_aim_local_gain import CastAimLocalGainTable
-from maapetit.agent.flick_calibration import FlickTrial, GainHistory
 from maapetit.agent.coastal_vision import (
     AimResult,
     COASTAL_FISH_MAX_Y,
@@ -503,7 +502,7 @@ def _aim_and_cast_reticle_v2_core(
 
     init_now = task_time.monotonic()
     active_tracker = tracker if tracker is not None else CoastalAdaptiveTracker()
-    trial = active_tracker._flick_trial if trace_approach else None
+    trial = active_tracker.current_flick_trial if trace_approach else None
     evidence = _AimEvidence(last_frame=runtime.capture())
     servo = _CastAimReticleServo(
         active_tracker,
@@ -1011,16 +1010,8 @@ def aim_and_cast_reticle_v2(
         if local_table.load():
             local_query = local_table.query
             runtime.log("独立瞄准已加载局部增益表。", detail=True)
-    if store is not None:
-        cache = getattr(active_tracker, "_flick_cache", None)
-        if not isinstance(cache, _CastAimFlickAdapter) or cache.store.path != store.path:
-            active_tracker._gain_history = GainHistory(active_tracker.reticle_gain or (None, None))
-            setattr(active_tracker, "_flick_cache", _CastAimFlickAdapter(store))
-    previous_trial = getattr(active_tracker, "_flick_trial", None)
-    if previous_trial is not None:
-        active_tracker._correction_gain = previous_trial.previous_candidates
-    active_tracker._flick_trial = FlickTrial(
-        {k: v.copy() for k, v in active_tracker._correction_gain.items()}
+    active_tracker.start_aim_session(
+        _CastAimFlickAdapter(store) if store is not None else None
     )
     result: AimResult | None = None
     try:
@@ -1046,9 +1037,9 @@ def aim_and_cast_reticle_v2(
             local_gain=local_query,
         )
     finally:
-        if getattr(active_tracker, "_flick_trial", None) is not None:
+        if active_tracker.current_flick_trial is not None:
             if result is None:
-                active_tracker._flick_trial = None
+                active_tracker.abort_aim_session()
             else:
                 active_tracker.finish_flick(runtime, result)
     return result

@@ -86,8 +86,17 @@ class CastAimMappingDiagnosticAction(CustomAction):
             and result.global_gain_y is not None
         ):
             store.save((result.global_gain_x, result.global_gain_y))
+        observer_note = ""
+        if result.observer_samples:
+            first = result.observer_samples[0]
+            last = result.observer_samples[-1]
+            observer_note = (
+                f"独立观测 {len(result.observer_samples)} 条，"
+                f"首末准星 ({first.x:.0f},{first.y:.0f})→({last.x:.0f},{last.y:.0f})，"
+            )
         runtime.log(
             f"抛竿映射诊断完成：样本 {len(result.samples)}，"
+            f"{observer_note}"
             f"全局倍率 ({result.global_gain_x},{result.global_gain_y})，"
             f"需要局部表={result.needs_local}，取消={result.cancelled}。",
             detail=True,
