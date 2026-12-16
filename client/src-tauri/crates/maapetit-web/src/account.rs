@@ -71,6 +71,21 @@ pub(super) async fn get_fishing_stats(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct FlickReset {
+    mode: String,
+    confirmed: bool,
+}
+
+pub(super) async fn reset_flick_calibration(
+    State(state): State<WebState>,
+    Json(request): Json<FlickReset>,
+) -> Result<Json<usize>, (StatusCode, String)> {
+    maapetit_maa::reset_flick_calibration(&state.maa_state, &request.mode, request.confirmed)
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
 pub(super) async fn clear_fishing_stats(
     State(state): State<WebState>,
     Query(query): Query<FishingStatsQuery>,
@@ -102,6 +117,27 @@ pub(super) async fn get_harvest_stats(
         .await
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct AlbumSyncQuery {
+    session: String,
+}
+
+pub(super) async fn read_album_sync(
+    Query(query): Query<AlbumSyncQuery>,
+) -> Result<Json<Option<serde_json::Value>>, (StatusCode, String)> {
+    maapetit_account::read_album_sync(query.session)
+        .await
+        .map(Json)
+        .map_err(|e| {
+            let status = if e.contains("会话无效") {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            (status, e)
+        })
 }
 
 pub(super) async fn clear_harvest_stats(
