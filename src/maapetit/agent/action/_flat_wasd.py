@@ -179,7 +179,7 @@ def _region_grid_on(frame: Frame, horizontal_scale: float = 1.0) -> bool:
 
 
 def _raw_device_resolution(runtime: Any, frame: Frame) -> tuple[int, int]:
-    """读取未经截帧缩放的设备原始分辨率，失败时退回识别帧尺寸。"""
+    """读取未经截帧缩放的设备原始分辨率，失败时退回视口/识别帧尺寸。"""
     controller = getattr(runtime, "controller", None)
     try:
         size = getattr(controller, "resolution", None)
@@ -191,6 +191,15 @@ def _raw_device_resolution(runtime: Any, frame: Frame) -> tuple[int, int]:
                 return width, height
     except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
         pass
+    viewport = getattr(runtime, "frame_viewport", None)
+    size = getattr(viewport, "frame_size", None)
+    if size is not None:
+        try:
+            width, height = int(size[0]), int(size[1])
+            if width > 0 and height > 0:
+                return width, height
+        except (TypeError, ValueError):
+            pass
     h, w = frame.shape[:2]
     return int(w), int(h)
 
