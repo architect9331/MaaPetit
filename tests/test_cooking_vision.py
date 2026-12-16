@@ -557,6 +557,24 @@ class TestCookingVision(unittest.TestCase):
         main_frame = self._make_main_screen([normal_bgr, normal_bgr])
         self.assertIsNone(self.vision.detect_high_quality_warning(main_frame, allow_structural_fallback=True))
 
+    def test_english_warning_and_missing_ingredients(self) -> None:
+        def template(name: str) -> np.ndarray:
+            path = self.tpl_dir / f"cook_{name}_en.png"
+            return cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        frame[130:162, 458:822] = template("hq_title")
+        frame[568:608, 429:627] = template("hq_cancel")
+        warning = self.vision.detect_high_quality_warning(frame)
+        self.assertIsNotNone(warning)
+        self.assertEqual(warning.cancel_point, (528, 588))
+        self.assertEqual(warning.confirm_point, (752, 588))
+        frame.fill(0)
+        frame[647:689, 1054:1234] = template("insufficient_btn")
+        button = self.vision.detect_cook_button(frame)
+        self.assertEqual(button.kind, "insufficient")
+        self.assertFalse(button.enabled)
+
     def test_english_result_titles_bypass_ocr(self) -> None:
         from maapetit.agent.action.cooking import _MiracleFeastScreenshot
 

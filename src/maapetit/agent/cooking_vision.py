@@ -354,9 +354,15 @@ class CookingVision:
             template for name in ("explore_btn", "explore_btn_en")
             if (template := self._gray(name)) is not None
         )
-        self._insufficient_btn_gray = self._gray("insufficient_btn")
-        self._hq_title_gray = self._gray("hq_title")
-        self._hq_cancel_gray = self._gray("hq_cancel")
+        self._insufficient = tuple(
+            template for suffix in ("", "_en")
+            if (template := self._gray(f"insufficient_btn{suffix}")) is not None
+        )
+        self._warnings = tuple(
+            (title, cancel) for suffix in ("", "_en")
+            if (title := self._gray(f"hq_title{suffix}")) is not None
+            and (cancel := self._gray(f"hq_cancel{suffix}")) is not None
+        )
 
     def horizontal_scale(self) -> float:
         """Ultrawide horizontal squeeze of the frames this detector is fed."""
@@ -585,11 +591,7 @@ class CookingVision:
 
     @property
     def auto_cook_ready(self) -> bool:
-        return (
-            self.ready
-            and self._hq_title_gray is not None
-            and self._hq_cancel_gray is not None
-        )
+        return self.ready and bool(self._warnings)
 
     @property
     def ready(self) -> bool:
@@ -794,11 +796,13 @@ class CookingVision:
                 dimmed_yellow_ratio=dimmed_yellow_ratio,
             )
 
-        disabled = self._scaled(self._insufficient_btn_gray)
-        if disabled is None:
+        if not self._insufficient:
             return None
+        (score, lx, ly), disabled = max(
+            ((self._safe_match_max(crop_gray, tpl), tpl) for tpl in map(self._scaled, self._insufficient)),
+            key=lambda hit: hit[0][0],
+        )
         th, tw = disabled.shape[:2]
-        score, lx, ly = self._safe_match_max(crop_gray, disabled)
         if score < COOK_START_CC_THRESHOLD:
             # Localized labels differ. The fork badge remains in place, but also
             # appears on enabled buttons, so require its disabled brightness too.
@@ -1228,33 +1232,33 @@ class CookingVision:
         if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
 
-        title_cc = 0.0
+        if not self._warnings:
+            return None
         scale = self.horizontal_scale()
-        hq_title_gray = self._scaled(self._hq_title_gray)
-        if hq_title_gray is not None:
-            tx, ty, tw, th = self.panel_roi(HQ_TITLE_ROI, vertical_anchors=(360,))
-            t_gray = cv2.cvtColor(frame[ty : ty + th, tx : tx + tw], cv2.COLOR_BGR2GRAY)
-            title_cc, _, _ = self._safe_match_max(t_gray, hq_title_gray)
-
-        cancel_cc = 0.0
+        tx, ty, tw, th = self.panel_roi(HQ_TITLE_ROI, vertical_anchors=(360,))
+        cx, cy, cw, ch = self.panel_roi(HQ_CANCEL_ROI, vertical_anchors=(360,))
+        t_gray = cv2.cvtColor(frame[ty : ty + th, tx : tx + tw], cv2.COLOR_BGR2GRAY)
+        c_gray = cv2.cvtColor(frame[cy : cy + ch, cx : cx + cw], cv2.COLOR_BGR2GRAY)
+        # Keep each title paired with its own localized cancel button.
+        title_cc, cancel_template = max(
+            ((self._safe_match_max(t_gray, self._scaled(title))[0], cancel) for title, cancel in self._warnings),
+            key=lambda pair: pair[0],
+        )
+        hq_cancel_gray = self._scaled(cancel_template)
+        cancel_cc, lx, ly = self._safe_match_max(c_gray, hq_cancel_gray)
         cancel_point = HQ_CANCEL_FALLBACK
         confirm_point = HQ_CONFIRM_FALLBACK
-        hq_cancel_gray = self._scaled(self._hq_cancel_gray)
-        if hq_cancel_gray is not None:
-            cx, cy, cw, ch = self.panel_roi(HQ_CANCEL_ROI, vertical_anchors=(360,))
-            c_gray = cv2.cvtColor(frame[cy : cy + ch, cx : cx + cw], cv2.COLOR_BGR2GRAY)
-            cancel_cc, lx, ly = self._safe_match_max(c_gray, hq_cancel_gray)
-            if cancel_cc >= HQ_STRUCTURAL_CANCEL_CC:
-                cth, ctw = hq_cancel_gray.shape[:2]
-                cancel_point = (int(cx + lx + ctw // 2), int(cy + ly + cth // 2))
-                # Both buttons live inside the centred panel: scale the offset and the
-                # clamp bounds with the same horizontal squeeze used for the ROI above.
-                dx = panel_x(HQ_CONFIRM_BUTTON_DX, scale) - panel_x(0, scale)
-                confirm_point = (
-                    int(min(panel_x(840, scale), max(panel_x(665, scale),
-                                                      cancel_point[0] + dx))),
-                    int(cancel_point[1]),
-                )
+        if cancel_cc >= HQ_STRUCTURAL_CANCEL_CC:
+            cth, ctw = hq_cancel_gray.shape[:2]
+            cancel_point = (int(cx + lx + ctw // 2), int(cy + ly + cth // 2))
+            # Both buttons live inside the centred panel: scale the offset and the
+            # clamp bounds with the same horizontal squeeze used for the ROI above.
+            dx = panel_x(HQ_CONFIRM_BUTTON_DX, scale) - panel_x(0, scale)
+            confirm_point = (
+                int(min(panel_x(840, scale), max(panel_x(665, scale),
+                                                  cancel_point[0] + dx))),
+                int(cancel_point[1]),
+            )
 
         structural_scale = self._match_hq_modal_scale(frame)
         structural = structural_scale is not None
