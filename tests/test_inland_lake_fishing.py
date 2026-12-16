@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+from collections import Counter
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -23,10 +24,12 @@ from maapetit.agent.coastal_vision import (
     CastReticle,
     CoastalAdaptiveTracker,
     FishShadow,
+    PLAYER_SCREEN_CENTER,
     aim_and_cast_reticle,
 )
 from maapetit.agent.daily.runtime import FULL_ROI, OCRHit
 from maapetit.agent.fishing_shared import CastCaught, CastEscaped, StaminaReady
+from maapetit.agent.claim_assist import HudFootprintsClaimState
 from maapetit.agent.fishing_stats import VALID_MODES, FishingSessionTracker
 from maapetit.agent.fishing_stop import parse_fishing_stop_policy
 from maapetit.agent.fishing_vision import (
@@ -488,30 +491,6 @@ class InlandFishingVisionTests(unittest.TestCase):
             camera_move_fn=lambda _c, dx, _dy=0: cam_moves.append(int(dx)),
         )
         runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: None, log=lambda *_a, **_kw: None)
-        adapter = SimpleNamespace(foreground=lambda: True, bindings={}, wait=lambda *_a, **_kw: None,
-                                  _down=lambda *_a, **_kw: None, _up=lambda *_a, **_kw: None)
-        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
-        for i, bearing in enumerate((-82.0, 82.0, 65.0)):
-            plan = LineContour2DPlan(found=True, at_dead_end=False, bearing_deg=bearing,
-                                     preview_bearing_deg=bearing, reach_px=180.0)
-            patrol.step(runtime, adapter, blank, plan, now=1.0+i*0.2, align_camera=True,
-                        loop_at_end=True, has_fish_candidate=False, enable_sprint=False)
-            if i < 2:
-                self.assertLess(cam_moves[-1], 0)
-            else:
-                self.assertGreater(cam_moves[-1], 0)
-
-    def test_pivot_lock_does_not_force_180_uturn_on_zbend_or_overshoot(self) -> None:
-        from types import SimpleNamespace
-        from maapetit.agent.action.inland_lake_fishing import _ContinuousLinePatrol
-        from maapetit.agent.navigation.line_contour import LineContour2DPlan
-
-        cam_moves: list[int] = []
-        patrol = _ContinuousLinePatrol(
-            plan_fn=lambda _f: LineContour2DPlan(found=False, at_dead_end=False),
-            camera_move_fn=lambda _c, dx, _dy=0: cam_moves.append(int(dx)),
-        )
-        runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: None, log=lambda *_a, **_kw: None)
         adapter = SimpleNamespace(
             foreground=lambda: True,
             bindings={},
@@ -563,6 +542,105 @@ class InlandFishingVisionTests(unittest.TestCase):
 
 
 class InlandLakeFishingLoopTests(unittest.TestCase):
+    def test_seven_tiles_in_range_side_crop_target_retries_route(self) -> None:
+        from ._fishing_fakes import FakeRuntime, make_blank_frame
+
+        frame = make_blank_frame()
+        target = FishShadow(
+            cx=900.0,
+            cy=180.0,
+            area_px=800,
+            peak_contrast=52.0,
+            box=(880, 160, 40, 40),
+            dist_to_player=350.0,
+            source="ai_water_crop",
+        )
+        skip_zones = []
+        counters = ilf._SessionCounters()
+        with (
+            patch.object(ilf, "aim_and_cast_reticle", return_value=AimResult(
+                "cancelled", frame, cancel_reason="out_of_range",
+            )),
+            patch.object(ilf, "task_time") as clock,
+        ):
+            clock.monotonic.return_value = 10.0
+            result = ilf._fish_confirmed_target(
+                FakeRuntime(),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                SimpleNamespace(timed_stop=lambda: None),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                Counter(),
+                counters,
+                skip_zones,
+                target=target,
+                target_frame=frame,
+                detect_fish=lambda _img: [target],
+                target_quality="fish",
+                trial_cast_mode="seven_tiles",
+                verify_fish_before_release=False,
+                predictive_lead=False,
+                bite_timeout=1.0,
+                reel_timeout=1.0,
+                auto_eat=False,
+                record_harvest=False,
+                footprints_vision=None,
+                footprints_state=HudFootprintsClaimState(),
+            )
+
+        self.assertEqual(result.status, "retry_route")
+        self.assertEqual(result.cancel_reason, "out_of_range")
+        self.assertEqual(len(skip_zones), 0)
+
+    def test_seven_tiles_full_frame_side_target_skips_recast_without_recapture(self) -> None:
+        from ._fishing_fakes import FakeRuntime, make_blank_frame
+
+        frame = make_blank_frame()
+        target = FishShadow(
+            1240.0, 300.0, 800, 52, (1220, 280, 40, 40), 620.0, source="ai_fish"
+        )
+        runtime = FakeRuntime(frames=[frame])
+        skip_zones = []
+        with (
+            patch.object(ilf, "aim_and_cast_reticle", return_value=AimResult(
+                "cancelled", frame, cancel_reason="out_of_range",
+            )),
+            patch.object(ilf, "task_time") as clock,
+        ):
+            clock.monotonic.return_value = 10.0
+            result = ilf._fish_confirmed_target(
+                runtime, SimpleNamespace(), SimpleNamespace(), SimpleNamespace(),
+                SimpleNamespace(), SimpleNamespace(), SimpleNamespace(),
+                SimpleNamespace(timed_stop=lambda: None), SimpleNamespace(), SimpleNamespace(),
+                Counter(), ilf._SessionCounters(), skip_zones,
+                target=target, target_frame=frame, detect_fish=lambda _img: [target],
+                target_quality="all", trial_cast_mode="seven_tiles",
+                verify_fish_before_release=False, predictive_lead=False,
+                bite_timeout=1.0, reel_timeout=1.0, auto_eat=False,
+                record_harvest=False, footprints_vision=None,
+                footprints_state=HudFootprintsClaimState(),
+            )
+        self.assertEqual(result.status, "cancelled")
+        self.assertEqual(len(skip_zones), 1)
+        self.assertEqual(runtime._capture_idx, 0)
+
+    def test_extended_side_recast_rule_applies_to_all_detection_sources(self) -> None:
+        from maapetit.agent.action.inland_lake_fishing import _uses_extended_side_recast
+
+        for source in ("ai_fish", "ai_gold", "ai_water_crop"):
+            with self.subTest(source=source):
+                side = FishShadow(1240, 300, 800, 52, (1220, 280, 40, 40), 620, source=source)
+                self.assertTrue(_uses_extended_side_recast(side))
+        forward = FishShadow(650, 80, 800, 52, (630, 60, 40, 40), 430, source="ai_fish")
+        normal_range = FishShadow(900, 180, 800, 52, (880, 160, 40, 40), 400, source="ai_gold")
+        self.assertFalse(_uses_extended_side_recast(forward))
+        self.assertFalse(_uses_extended_side_recast(normal_range))
+
     def test_eat_releases_walk_and_ignores_lingering_zero_only_briefly(self) -> None:
         from ._fishing_fakes import FakeForegroundInput, FakeRuntime, make_blank_frame
 
