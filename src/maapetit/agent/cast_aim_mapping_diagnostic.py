@@ -1,0 +1,303 @@
+"""Controlled input-mapping diagnostic for the independent cast-aim entry.
+
+The diagnostic holds the cast button, positions the reticle at controlled
+screen points, sends open-loop probes, and records the observed reticle motion.
+It never aims at a fish and always attempts the existing safe land-pull cancel
+before releasing the button.  It uses the legacy reticle detector only as the
+authoritative observation for this diagnostic; it does not write the legacy
+gain cache.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from statistics import median
+from typing import Iterable, Sequence
+
+from maapetit.agent.cast_aim_entry import _CastAimReticleServo
+from maapetit.agent.cast_aim_local_gain import CastAimLocalGainTable, LocalGainPoint
+from maapetit.agent.coastal_vision import (
+    CastReticle,
+    CoastalAdaptiveTracker,
+    _AimEvidence,
+    _ExitNeedCancelPull,
+    _execute_cancel_pull,
+    detect_runtime_reticle,
+)
+from maapetit.agent.fishing_vision import set_left_hold
+from maapetit.agent.img_types import Frame
+from maapetit.agent.navigation.controller import relative_camera
+from maapetit.agent.protocols import (
+    CoastalVisionProtocol,
+    ForegroundInputProtocol,
+    RuntimeProtocol,
+)
+
+
+@dataclass(frozen=True)
+class MappingSample:
+    target_x: float
+    target_y: float
+    sent_dx: int
+    sent_dy: int
+    observed_dx: float
+    observed_dy: float
+    gain_x: float | None
+    gain_y: float | None
+
+
+@dataclass(frozen=True)
+class MappingDiagnosticResult:
+    samples: tuple[MappingSample, ...]
+    points: tuple[LocalGainPoint, ...]
+    global_gain_x: float | None
+    global_gain_y: float | None
+    needs_local: bool
+    cancelled: bool
+    reason: str = ""
+
+
+def _safe_gain(sent: int, observed: float) -> float | None:
+    if abs(sent) < 20 or abs(observed) < 4.0:
+        return None
+    magnitude = abs(sent) / abs(observed)
+    if sent * observed <= 0 or not (0.35 <= magnitude <= 12.0):
+        return None
+    return float(magnitude)
+
+
+def build_local_points(samples: Iterable[MappingSample]) -> tuple[LocalGainPoint, ...]:
+    """Group samples by target point and return median local gain points."""
+    grouped: dict[tuple[int, int], list[MappingSample]] = {}
+    for sample in samples:
+        key = (int(round(sample.target_x)), int(round(sample.target_y)))
+        grouped.setdefault(key, []).append(sample)
+    points: list[LocalGainPoint] = []
+    for (x, y), group in sorted(grouped.items()):
+        gx = [s.gain_x for s in group if s.gain_x is not None]
+        gy = [s.gain_y for s in group if s.gain_y is not None]
+        if not gx or not gy:
+            continue
+        count = min(len(gx), len(gy))
+        confidence = min(1.0, count / 5.0)
+        points.append(
+            LocalGainPoint(
+                float(x),
+                float(y),
+                float(median(gx)),
+                float(median(gy)),
+                confidence,
+                count,
+            )
+        )
+    return tuple(points)
+
+
+def analyze_samples(samples: Sequence[MappingSample]) -> tuple[float | None, float | None, bool]:
+    """Compute a global model and flag a meaningful spatial residual.
+
+    A position-dependent table is only recommended when repeated target points
+    differ from the global median by more than 15%.  This is a diagnostic
+    heuristic, not a hit-rate promise; callers should inspect the raw samples.
+    """
+    gx = [s.gain_x for s in samples if s.gain_x is not None]
+    gy = [s.gain_y for s in samples if s.gain_y is not None]
+    if not gx or not gy:
+        return None, None, False
+    global_x = float(median(gx))
+    global_y = float(median(gy))
+    points = build_local_points(samples)
+    if len(points) < 2:
+        return global_x, global_y, False
+    spatial = max(
+        max(abs(p.mouse_per_screen_px_x / global_x - 1.0), abs(p.mouse_per_screen_px_y / global_y - 1.0))
+        for p in points
+    )
+    return global_x, global_y, spatial > 0.15
+
+
+def run_input_mapping_diagnostic(
+    runtime: RuntimeProtocol,
+    adapter: ForegroundInputProtocol,
+    coastal: CoastalVisionProtocol,
+    *,
+    target_points: Sequence[tuple[float, float]] | None = None,
+    ocean_side: str = "right",
+    step_px: int = 80,
+    calibration_mode: str = "coastal",
+    local_table_path: Path | None = None,
+    sleep_s: float = 0.075,
+) -> MappingDiagnosticResult:
+    """Run the 0A controlled reticle probe without casting.
+
+    ``runtime`` and ``adapter`` follow the same foreground input contract as
+    the normal aiming entry.  If the game leaves the foreground or stops, the
+    function releases the button and reports a cancelled result.
+    """
+    if calibration_mode not in ("coastal", "pond"):
+        raise ValueError(f"Unsupported diagnostic mode: {calibration_mode}")
+    targets = tuple(target_points or ((640.0, 420.0),))
+    viewport = getattr(runtime, "frame_viewport", None)
+    content_size = getattr(viewport, "content_size", None)
+    tracker = CoastalAdaptiveTracker()
+    servo = _CastAimReticleServo(tracker, runtime.capture_vertical_scale)
+    evidence = _AimEvidence(last_frame=runtime.capture())
+    samples: list[MappingSample] = []
+    cancelled = False
+    reason = ""
+    held = False
+
+    def detect(frame: Frame, hint: tuple[int, int] | None = None) -> CastReticle | None:
+        return detect_runtime_reticle(coastal, runtime, frame, hint_xy=hint)
+
+    def close() -> None:
+        nonlocal held
+        if held:
+            set_left_hold(adapter, False, allow_background=False)
+            held = False
+
+    try:
+        adapter.release()
+        adapter.check()
+        set_left_hold(adapter, True, allow_background=False)
+        held = True
+        # Wait for the first stable reticle frame rather than sampling the
+        # camera pan/zoom transition.
+        previous: CastReticle | None = None
+        for _ in range(18):
+            if runtime.stopped:
+                cancelled = True
+                reason = "stopped"
+                break
+            frame = runtime.capture()
+            ret = detect(frame)
+            evidence.last_frame, evidence.last_ret = frame, ret
+            if ret is not None:
+                if previous is not None and abs(ret.cx - previous.cx) <= 2 and abs(ret.cy - previous.cy) <= 2:
+                    break
+                previous = ret
+            runtime.sleep(sleep_s)
+        if cancelled or previous is None:
+            cancelled = True
+            reason = reason or "reticle_not_found"
+            return _result(samples, calibration_mode, content_size, local_table_path, cancelled, reason)
+
+        probes = ((step_px, 0), (0, step_px), (step_px, step_px))
+        for tx, ty in targets:
+            ret = detect(runtime.capture())
+            if ret is None:
+                cancelled, reason = True, "reticle_lost"
+                break
+            for _ in range(8):
+                if runtime.stopped:
+                    cancelled, reason = True, "stopped"
+                    break
+                ex, ey = tx - ret.cx, ty - ret.cy
+                if abs(ex) <= 6 and abs(ey) <= 6:
+                    break
+                dx = int(max(-240, min(240, round(ex * servo.gain_x))))
+                dy = int(max(-200, min(200, round(ey * servo.gain_y))))
+                if not relative_camera(runtime.controller, dx, dy, humanize=False):
+                    cancelled, reason = True, "input_lost"
+                    break
+                runtime.sleep(sleep_s)
+                frame = runtime.capture()
+                ret = detect(frame)
+                if ret is None:
+                    cancelled, reason = True, "reticle_lost"
+                    break
+                evidence.last_frame, evidence.last_ret = frame, ret
+            if cancelled:
+                break
+            base = ret
+            if base is None:
+                cancelled, reason = True, "reticle_lost"
+                break
+            for probe_dx, probe_dy in probes:
+                if runtime.stopped:
+                    cancelled, reason = True, "stopped"
+                    break
+                frame = runtime.capture()
+                before = detect(frame)
+                if before is None:
+                    cancelled, reason = True, "reticle_lost"
+                    break
+                if not relative_camera(runtime.controller, probe_dx, probe_dy, humanize=False):
+                    cancelled, reason = True, "input_lost"
+                    break
+                runtime.sleep(sleep_s)
+                frame = runtime.capture()
+                after = detect(frame)
+                if after is None:
+                    cancelled, reason = True, "reticle_lost"
+                    break
+                samples.append(
+                    MappingSample(
+                        target_x=tx,
+                        target_y=ty,
+                        sent_dx=probe_dx,
+                        sent_dy=probe_dy,
+                        observed_dx=after.cx - before.cx,
+                        observed_dy=after.cy - before.cy,
+                        gain_x=_safe_gain(probe_dx, after.cx - before.cx),
+                        gain_y=_safe_gain(probe_dy, after.cy - before.cy),
+                    )
+                )
+                # Return to the base reticle so the next probe starts from the
+                # same controlled position.  Do not add this return move as a
+                # calibration sample.
+                if not relative_camera(runtime.controller, -probe_dx, -probe_dy, humanize=False):
+                    cancelled, reason = True, "input_lost"
+                    break
+                runtime.sleep(sleep_s)
+                evidence.last_frame = runtime.capture()
+                evidence.last_ret = detect(evidence.last_frame)
+                if evidence.last_ret is None:
+                    cancelled, reason = True, "reticle_lost"
+                    break
+            if cancelled:
+                break
+    finally:
+        # Always attempt the existing land-pull cancel while the button is held.
+        try:
+            if held and not runtime.stopped:
+                _execute_cancel_pull(
+                    _ExitNeedCancelPull(reason="input_mapping_diagnostic", abort_triggered=True, target=None),
+                    runtime=runtime,
+                    servo=servo,
+                    evidence=evidence,
+                    detect_reticle=lambda frame, hint=None: detect(frame, hint),
+                    move_fn=relative_camera,
+                    ocean_side=ocean_side,
+                    cancel_direction=None,
+                    verify_fish_before_release=True,
+                    quality_policy="all",
+                    track_coastal_target=False,
+                )
+        finally:
+            close()
+    return _result(samples, calibration_mode, content_size, local_table_path, cancelled, reason)
+
+
+def _result(
+    samples: list[MappingSample],
+    mode: str,
+    content_size: tuple[int, int] | None,
+    table_path: Path | None,
+    cancelled: bool,
+    reason: str,
+) -> MappingDiagnosticResult:
+    global_x, global_y, needs_local = analyze_samples(samples)
+    points = build_local_points(samples) if needs_local else ()
+    if points and table_path is not None and content_size is not None:
+        table = CastAimLocalGainTable(mode, content_size, path=table_path)
+        table.save(points)
+    return MappingDiagnosticResult(
+        samples=tuple(samples),
+        points=points,
+        global_gain_x=global_x,
+        global_gain_y=global_y,
+        needs_local=needs_local,
+        cancelled=cancelled,
+        reason=reason,
+    )

@@ -1,0 +1,85 @@
+"""Developer action for the 0A cast-reticle input-mapping diagnostic.
+
+This action is intentionally not wired into the normal fishing task/UI.  It
+holds the cast button, probes the reticle at controlled screen points, and uses
+the existing land-pull cancel path before releasing.
+"""
+from __future__ import annotations
+
+from typing import Any, cast
+
+from maa.custom_action import CustomAction
+
+from maapetit.agent.client_config import parse_custom_param
+from maapetit.agent.cast_aim_calibration import CastAimGainStore
+from maapetit.agent.cast_aim_mapping_diagnostic import run_input_mapping_diagnostic
+from maapetit.agent.coastal_vision import CoastalVision
+from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.registration import agent_action
+
+
+DEFAULT_TARGET_POINTS = (
+    (320.0, 300.0),
+    (640.0, 300.0),
+    (960.0, 300.0),
+    (640.0, 420.0),
+    (640.0, 560.0),
+)
+
+
+def _target_points(raw: object) -> tuple[tuple[float, float], ...]:
+    if not isinstance(raw, (list, tuple)):
+        return DEFAULT_TARGET_POINTS
+    points: list[tuple[float, float]] = []
+    for item in raw:
+        if not isinstance(item, (list, tuple)) or len(item) != 2:
+            continue
+        try:
+            x, y = float(cast(Any, item[0])), float(cast(Any, item[1]))
+        except (TypeError, ValueError):
+            continue
+        if 0.0 <= x <= 1280.0 and 0.0 <= y <= 720.0:
+            points.append((x, y))
+    return tuple(points) or DEFAULT_TARGET_POINTS
+
+
+@agent_action("maapetit.cast_aim_mapping_diagnostic")
+class CastAimMappingDiagnosticAction(CustomAction):
+    """Hold LMB, sample reticle input mapping, then safely cancel."""
+
+    def run(self, context, argv):
+        runtime = Runtime(context)
+        params = parse_custom_param(getattr(argv, "custom_action_param", None), "抛竿映射诊断参数")
+        viewport = getattr(runtime, "frame_viewport", None)
+        content_size = getattr(viewport, "content_size", None)
+        table_path = None
+        if content_size is not None:
+            store = CastAimGainStore("coastal", content_size)
+            table_path = store.path.with_name(f"local-{store.path.name}")
+        else:
+            store = None
+            table_path = None
+        result = run_input_mapping_diagnostic(
+            runtime,
+            runtime._foreground_input(),
+            CoastalVision(),
+            target_points=_target_points(params.get("target_points")),
+            ocean_side=str(params.get("ocean_side") or "right"),
+            step_px=max(20, min(240, int(params.get("step_px", 80)))),
+            calibration_mode="coastal",
+            local_table_path=table_path,
+        )
+        if (
+            store is not None
+            and not result.cancelled
+            and result.global_gain_x is not None
+            and result.global_gain_y is not None
+        ):
+            store.save((result.global_gain_x, result.global_gain_y))
+        runtime.log(
+            f"抛竿映射诊断完成：样本 {len(result.samples)}，"
+            f"全局倍率 ({result.global_gain_x},{result.global_gain_y})，"
+            f"需要局部表={result.needs_local}，取消={result.cancelled}。",
+            detail=True,
+        )
+        return bool(result.samples) and not result.cancelled

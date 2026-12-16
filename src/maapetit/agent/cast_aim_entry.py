@@ -20,6 +20,7 @@ import numpy as np
 
 from maapetit.agent import debug_hud
 from maapetit.agent.cast_aim_calibration import CastAimGainStore
+from maapetit.agent.cast_aim_local_gain import CastAimLocalGainTable
 from maapetit.agent.coastal_vision import (
     AimResult,
     COASTAL_FISH_MAX_Y,
@@ -126,8 +127,17 @@ class _CastAimReticleHistory:
 class _CastAimReticleServo(_ReticleServo):
     """Encapsulates mouse-delta -> screen-pixel gain calibration, clamping, and reticle moves."""
 
-    def __init__(self, tracker: CoastalAdaptiveTracker, vertical_scale: float, *, flick: bool = False) -> None:
+    def __init__(
+        self,
+        tracker: CoastalAdaptiveTracker,
+        vertical_scale: float,
+        *,
+        flick: bool = False,
+        local_gain: Callable[[float, float], tuple[float, float] | None] | None = None,
+    ) -> None:
         self.flick = flick
+        self._local_gain = local_gain
+        self._used_local = False
         # A long or short first move alone does not prove that sensitivity changed.
         # Require agreement from the next independent correction in this cast.
         self._gain_candidate: dict[int, tuple[int, float]] = {}
@@ -156,6 +166,10 @@ class _CastAimReticleServo(_ReticleServo):
         self._gain_candidate.clear()
 
     def calibrate(self, ret: CastReticle, *, direct: bool = False) -> None:
+        if self._used_local:
+            # Local-gain corrections must not also train the global gain.
+            self._sample_consumed = True
+            return
         motion_sample = self._history.motion_sample(ret)
         if motion_sample is None or self._sample_consumed:
             return
@@ -323,6 +337,7 @@ class _CastAimReticleServo(_ReticleServo):
         ex = aim_x - ret.cx
         ey = aim_y - ret.cy
         if direct and dist > _CAST_DIRECT_MIN_DISTANCE:
+            self._used_local = False
             # Use one feedback interval, even if the vertical input needs splitting.
             # Budget more chunks only after observing the relevant axes. Keep the
             # single-input limits separate from the total travel budget.
@@ -355,9 +370,17 @@ class _CastAimReticleServo(_ReticleServo):
         if not self.calibrated:
             scale_boost = min(scale_boost, 0.78)
             max_dx = min(max_dx, 360)
-        dx = int(max(-max_dx, min(max_dx, round(ex * self.gain_x * scale_boost))))
+        local = (
+            self._local_gain(ret.cx, ret.cy)
+            if self._local_gain is not None and dist <= 220.0
+            else None
+        )
+        self._used_local = local is not None
+        gain_x = local[0] if local is not None else self.gain_x
+        gain_y = (local[1] / self._vertical_scale) if local is not None else self.gain_y
+        dx = int(max(-max_dx, min(max_dx, round(ex * gain_x * scale_boost))))
         # Note: relative_camera caps |dy| <= 300; stay safely within +-260.
-        dy = int(max(-max_dy, min(max_dy, round(ey * self.gain_y * scale_boost))))
+        dy = int(max(-max_dy, min(max_dy, round(ey * gain_y * scale_boost))))
         if dx == 0 and abs(ex) >= 5.0:
             dx = 24 if ex > 0 else -24
         if dy == 0 and abs(ey) >= 5.0:
@@ -365,6 +388,7 @@ class _CastAimReticleServo(_ReticleServo):
         return (dx, dy)
 
     def probe_move(self, ret: CastReticle, phase: _MicroProbing) -> tuple[int, int]:
+        self._used_local = False
         off_x, off_y = _MICRO_SWEEP_OFFSETS[phase.step - 1]
         probe_x = phase.anchor[0] + off_x * phase.scale
         probe_y = phase.anchor[1] + off_y * phase.scale
@@ -385,6 +409,7 @@ class _CastAimReticleServo(_ReticleServo):
         accept_back: Callable[[CastReticle], bool] = _accept_any_reticle,
     ) -> _NudgeOutcome:
         """Apply a bounded solid-lock nudge and step back immediately if it slips off solid."""
+        self._used_local = False
         self.send_single(runtime.controller, ret, dx, dy, move_fn=move_fn)
         runtime.sleep(0.065)
         post = runtime.capture()
@@ -427,6 +452,7 @@ def _aim_and_cast_reticle_v2_core(
     predictive_lead: bool = True,
     direct_first_move: bool = False,
     unhide_upward_on_miss: bool = False,
+    local_gain: Callable[[float, float], tuple[float, float] | None] | None = None,
 ) -> AimResult:
     """Hold Left Mouse Button and closed-loop steer the cast reticle onto a fish until solid HIT.
 
@@ -473,7 +499,12 @@ def _aim_and_cast_reticle_v2_core(
     active_tracker = tracker if tracker is not None else CoastalAdaptiveTracker()
     trial = active_tracker._flick_trial if trace_approach else None
     evidence = _AimEvidence(last_frame=runtime.capture())
-    servo = _CastAimReticleServo(active_tracker, runtime.capture_vertical_scale, flick=trace_approach)
+    servo = _CastAimReticleServo(
+        active_tracker,
+        runtime.capture_vertical_scale,
+        flick=trace_approach,
+        local_gain=local_gain,
+    )
     if trace_approach and not active_tracker.allow_flick():
         direct_pending = False
         runtime.log("连续两次首段过冲，本次改用分段瞄准。", detail=True)
@@ -947,6 +978,16 @@ def aim_and_cast_reticle_v2(
         if seed is not None:
             active_tracker.record_reticle_gain(seed.x, seed.y)
             runtime.log(f"独立瞄准已加载{seed.source}倍率：{active_tracker.reticle_gain}。", detail=True)
+    local_query: Callable[[float, float], tuple[float, float] | None] | None = None
+    if store is not None:
+        local_table = CastAimLocalGainTable(
+            calibration_mode,
+            store.content_size,
+            path=store.path.with_name(f"local-{store.path.name}"),
+        )
+        if local_table.load():
+            local_query = local_table.query
+            runtime.log("独立瞄准已加载局部增益表。", detail=True)
     result: AimResult | None = None
     try:
         result = _aim_and_cast_reticle_v2_core(
@@ -968,6 +1009,7 @@ def aim_and_cast_reticle_v2(
             predictive_lead=predictive_lead,
             direct_first_move=direct_first_move,
             unhide_upward_on_miss=unhide_upward_on_miss,
+            local_gain=local_query,
         )
     finally:
         if (
