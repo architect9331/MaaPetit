@@ -6,6 +6,8 @@
 //! - `command`: command parsing, permissions and menu/status text
 //! - `start` / `stats`: request ownership, timeout and delayed results
 //! - `channel`: binding validation and shared reply delivery
+//!
+//! 维护说明、前后端契约和新增功能步骤见同目录 `README.MD`。
 
 use std::sync::Arc;
 
