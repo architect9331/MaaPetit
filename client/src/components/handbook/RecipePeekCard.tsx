@@ -11,7 +11,6 @@ import { useTranslation } from 'react-i18next';
 import { Flame, X, Zap } from 'lucide-react';
 
 import { cookingDetails, cuisineById } from '@/utils/handbookCooking';
-import { isVietnameseLanguage } from '@/utils/handbook';
 import {
   getApplianceLabel,
   getCategoryLabel,
@@ -46,7 +45,7 @@ export function RecipePeekCard({ recipeId, onClose, onOpenWorkbench }: Props) {
   const name = getRecipeName(recipe);
   // cookingDetails is keyed by the Chinese recipe name; only show the English name as a caption when it adds info.
   const enName = cookingDetails[recipe.name]?.enName;
-  const caption = !isVietnameseLanguage(i18n.language || '') && enName && enName !== name ? enName : undefined;
+  const caption = (i18n.language || '').toLowerCase().startsWith('zh') && enName && enName !== name ? enName : undefined;
 
   const qualitySuffix = (slot: IngredientSlot) =>
     slot.quality === 'purple'

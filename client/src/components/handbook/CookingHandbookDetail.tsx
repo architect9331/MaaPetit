@@ -83,12 +83,8 @@ export function CookingHandbookDetail({
         name={name}
         icon={recipe.name}
         caption={
-          detail
-            ? isVietnameseLanguage(language)
-              ? undefined
-              : language.toLowerCase().startsWith('zh')
-                ? [detail.enName, detail.twName].filter(Boolean).join(' · ')
-                : detail.enName && detail.enName !== name ? detail.enName : undefined
+          detail && language.toLowerCase().startsWith('zh')
+            ? [detail.enName, detail.twName].filter(Boolean).join(' · ')
             : undefined
         }
       >

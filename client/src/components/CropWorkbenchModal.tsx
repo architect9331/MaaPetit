@@ -535,7 +535,7 @@ export function CropWorkbenchModal({
                   <HandbookSearch
                     value={query}
                     onChange={setQuery}
-                    placeholder={isZh ? '搜索作物名称或拼音' : t('handbook.search')}
+                    placeholder={isZh ? (extraCropLocale === 'zh-TW' ? '搜尋作物名稱或拼音' : '搜索作物名称或拼音') : t('handbook.search')}
                   />
                   <HandbookChoice
                     value={progressFilter}
@@ -1664,7 +1664,7 @@ export function CropWorkbenchModal({
                                   key={i}
                                   className="rounded-lg border border-border bg-bg-primary px-2 py-0.5 text-xs font-medium text-text-primary"
                                 >
-                                  {mat ? pickLoc(mat.zhName, mat.enName, mat.viName) : it.materialId} (
+                                  {mat ? matName(mat) : it.materialId} (
                                   {rankLabels[it.rank]}) ×{it.count}
                                 </span>
                               );
