@@ -2433,6 +2433,31 @@ def run_inland_lake_fishing(
             },
         )
 
+        if independent_tracker is not None:
+            from maapetit.agent.action.cast_aim_mapping import run_cast_aim_calibration
+
+            calibration = run_cast_aim_calibration(
+                runtime,
+                adapter,
+                f_vision,
+                c_vision,
+                mode="pond",
+                ocean_side="right",
+                cancel_direction="down",
+                tracker=independent_tracker,
+            )
+            if runtime.stopped:
+                counters.stop_reason = "手动停止"
+                counters.telemetry_stop_reason = "stopped"
+                return InlandLakeFishingResult(False, 0, 0, 0, 0, "stopped")
+            if calibration.result is not None:
+                patrol.restore_pitch_quick(runtime, adapter)
+            if not calibration.succeeded:
+                runtime.log(
+                    "鱼塘抛竿瞄准自动标定未完成，本次先使用现有/默认倍率继续钓鱼。",
+                    detail=True,
+                )
+
         stop_ctrl.start()
         tracker.try_detect_account(runtime, frame=start_frame)
         end_mode_zh = "终点自动掉头往返" if route_end_mode == "turnaround" else "到达白线终点停止"

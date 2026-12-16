@@ -145,6 +145,7 @@ def run_input_mapping_diagnostic(
     sleep_s: float = 0.075,
     navigation_gain: tuple[float, float] | None = None,
     auto_range: bool = False,
+    cancel_direction: str | None = None,
 ) -> MappingDiagnosticResult:
     """Run the 0A controlled reticle probe without casting.
 
@@ -514,7 +515,7 @@ def run_input_mapping_diagnostic(
                     detect_reticle=lambda frame, hint=None: detect(frame, hint),
                     move_fn=relative_camera,
                     ocean_side=ocean_side,
-                    cancel_direction=None,
+                    cancel_direction=cancel_direction,
                     verify_fish_before_release=True,
                     quality_policy="all",
                     track_coastal_target=False,

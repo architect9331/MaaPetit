@@ -1579,6 +1579,36 @@
           }
         }
       ]
+    },
+    "CastAimMapping_Force": {
+      "type": "select",
+      "label": "$option.CastAimMapping_Force.label",
+      "description": "$option.CastAimMapping_Force.description",
+      "default_case": "auto",
+      "cases": [
+        {
+          "name": "auto",
+          "label": "$option.CastAimMapping_Force.case.auto",
+          "pipeline_override": {
+            "MaaPetit_CastAimMappingDiagnostic": {
+              "custom_action_param": {
+                "force": false
+              }
+            }
+          }
+        },
+        {
+          "name": "force",
+          "label": "$option.CastAimMapping_Force.case.force",
+          "pipeline_override": {
+            "MaaPetit_CastAimMappingDiagnostic": {
+              "custom_action_param": {
+                "force": true
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "task": [
@@ -1733,9 +1763,8 @@
       "label": "$task.cast_aim_mapping_diagnostic.label",
       "description": "$task.cast_aim_mapping_diagnostic.description",
       "group": [
-        "developer"
+        "periodic"
       ],
-      "developer_only": true,
       "default_check": false,
       "entry": "MaaPetit_CastAimMappingDiagnostic",
       "controller": [
@@ -1746,7 +1775,8 @@
       ],
       "option": [
         "CastAimMapping_Mode",
-        "CastAimMapping_OceanSide"
+        "CastAimMapping_OceanSide",
+        "CastAimMapping_Force"
       ]
     }
   ]

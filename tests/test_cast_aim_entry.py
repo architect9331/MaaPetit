@@ -496,6 +496,134 @@ class BobberReticleMotionTests(TestCase):
 
 
 class CastAimMappingActionTests(TestCase):
+    def test_existing_cache_skips_calibration_and_seeds_tracker(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+        class FakeRuntime:
+            def __init__(self) -> None:
+                self.frame_viewport = None
+                self.stopped = False
+
+            def capture(self):
+                self.frame_viewport = SimpleNamespace(content_size=(1280, 720))
+                return frame
+
+            def log(self, *args, **kwargs) -> None:
+                pass
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            store = CastAimGainStore("coastal", (1280, 720))
+            self.assertTrue(store.save((4.2, 4.4)))
+            tracker = cv_mod.CoastalAdaptiveTracker()
+            with patch.object(action_mod, "run_input_mapping_diagnostic") as diagnostic:
+                run = action_mod.run_cast_aim_calibration(
+                    FakeRuntime(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    mode="coastal",
+                    tracker=tracker,
+                )
+            self.assertTrue(run.skipped)
+            self.assertTrue(run.succeeded)
+            self.assertIsNone(run.result)
+            diagnostic.assert_not_called()
+            self.assertEqual(tracker.reticle_gain, (4.2, 4.4))
+
+    def test_force_recalibrates_even_when_cache_exists(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+        class FakeRuntime:
+            def __init__(self) -> None:
+                self.frame_viewport = None
+                self.stopped = False
+
+            def capture(self):
+                self.frame_viewport = SimpleNamespace(content_size=(1280, 720))
+                return frame
+
+            def log(self, *args, **kwargs) -> None:
+                pass
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            store = CastAimGainStore("coastal", (1280, 720))
+            self.assertTrue(store.save((4.2, 4.4)))
+            result = diagnostic_mod.MappingDiagnosticResult(
+                samples=(diagnostic_mod.MappingSample(640, 420, 80, 0, 20, 0, 4.0, 4.0),),
+                points=(),
+                global_gain_x=5.0,
+                global_gain_y=5.5,
+                needs_local=False,
+                cancelled=False,
+            )
+            with (
+                patch.object(action_mod, "ensure_fishing_rod_equipped", return_value=True),
+                patch.object(
+                    action_mod,
+                    "run_input_mapping_diagnostic",
+                    return_value=result,
+                ) as diagnostic,
+            ):
+                run = action_mod.run_cast_aim_calibration(
+                    FakeRuntime(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    mode="coastal",
+                    force=True,
+                )
+            diagnostic.assert_called_once()
+            self.assertFalse(run.skipped)
+            self.assertTrue(run.succeeded)
+            self.assertEqual(store.load(), (5.0, 5.5))
+
+    def test_empty_cache_triggers_calibration(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+        class FakeRuntime:
+            def __init__(self) -> None:
+                self.frame_viewport = None
+                self.stopped = False
+
+            def capture(self):
+                self.frame_viewport = SimpleNamespace(content_size=(1280, 720))
+                return frame
+
+            def log(self, *args, **kwargs) -> None:
+                pass
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            store = CastAimGainStore("coastal", (1280, 720))
+            store.path.parent.mkdir(parents=True, exist_ok=True)
+            store.path.write_text("", encoding="utf-8")
+            result = diagnostic_mod.MappingDiagnosticResult(
+                samples=(diagnostic_mod.MappingSample(640, 420, 80, 0, 20, 0, 4.0, 4.0),),
+                points=(),
+                global_gain_x=5.0,
+                global_gain_y=5.5,
+                needs_local=False,
+                cancelled=False,
+            )
+            with (
+                patch.object(action_mod, "ensure_fishing_rod_equipped", return_value=True),
+                patch.object(
+                    action_mod,
+                    "run_input_mapping_diagnostic",
+                    return_value=result,
+                ) as diagnostic,
+            ):
+                run = action_mod.run_cast_aim_calibration(
+                    FakeRuntime(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    mode="coastal",
+                )
+            diagnostic.assert_called_once()
+            self.assertFalse(run.skipped)
+            self.assertTrue(run.succeeded)
+            self.assertEqual(store.load(), (5.0, 5.5))
+
     def test_action_captures_before_viewport_and_writes_both_files(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
 
