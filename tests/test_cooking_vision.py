@@ -630,7 +630,8 @@ class TestCookingVision(unittest.TestCase):
         for enabled, mask_uid in ((False, None), (True, None), (True, False)):
             with self.subTest(enabled=enabled, mask_uid=mask_uid), TemporaryDirectory() as tmp:
                 # Keep the stage-2 result visible over two polls to exercise the once-per-round latch.
-                frames = [menu, menu, menu, skip, showcase, screenshot, showcase, reward, menu]
+                # The skip glyph persists during the transition. A second Esc would dismiss the result.
+                frames = [menu, menu, menu, skip, skip, showcase, showcase, screenshot, showcase, reward, menu]
                 rt = _FakeAutoCookRuntime(frames)
                 sleeps = []
                 rt.sleep = sleeps.append
@@ -643,6 +644,8 @@ class TestCookingVision(unittest.TestCase):
                         settle_sec=0.0, double_check_sec=0.0, poll_sec=0.0, **mask_override)
                 self.assertEqual(result.rounds, 1)
                 self.assertIn(SAFE_CONTINUE_CLICK, rt.clicks)
+                if enabled:
+                    self.assertEqual(rt.keys, [27])
                 files = list(directory.glob("*.png"))
                 self.assertEqual(len(files), int(enabled))
                 self.assertEqual(sleeps.count(1.5), int(enabled))

@@ -378,10 +378,13 @@ def run_auto_cook_loop(
     # Wait briefly for the cooking screen (or clear a leftover cutscene/reward if started mid-cook).
     start_deadline = task_time.monotonic() + max(0.2, start_wait_sec)
     hard_start_deadline = start_deadline + 12.0
+    # The skip icon may linger while the result opens. A second Esc can
+    # dismiss the showcase before its fork has appeared.
+    skip_cooldown = 0.60 if miracle_feast_screenshot_dir is not None else SKIP_COOLDOWN_SEC
     preflight_ctrl = CookingSkipController(
         vision,
         require_menu_gate=False,
-        skip_cooldown=SKIP_COOLDOWN_SEC,
+        skip_cooldown=skip_cooldown,
         stage2_cooldown=STAGE2_COOLDOWN_SEC,
         reward_cooldown=REWARD_COOLDOWN_SEC,
     )
@@ -565,7 +568,7 @@ def run_auto_cook_loop(
         skip_ctrl = CookingSkipController(
             vision,
             require_menu_gate=False,
-            skip_cooldown=SKIP_COOLDOWN_SEC,
+            skip_cooldown=skip_cooldown,
             stage2_cooldown=STAGE2_COOLDOWN_SEC,
             reward_cooldown=REWARD_COOLDOWN_SEC,
         )
