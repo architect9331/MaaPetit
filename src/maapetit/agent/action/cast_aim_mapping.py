@@ -32,6 +32,7 @@ from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_vision import FishingVision, ensure_fishing_rod_equipped
 from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.navigation.controller import ForegroundInput
+from maapetit.agent.navigation.line_contour import plan_white_line_contour_2d
 from maapetit.agent.registration import agent_action
 
 
@@ -73,6 +74,26 @@ def cast_aim_cache_ready(
     return CastAimGainStore(mode, content_size).load_state() is not None  # type: ignore[arg-type]
 
 
+def _check_calibration_water_edge(
+    runtime: Runtime,
+    mode: str,
+) -> tuple[bool, str | None]:
+    """Reuse the existing shoreline / pond-route checks before calibrating."""
+    frame = runtime.capture()
+    if mode == "coastal":
+        ocean = segment_open_ocean(frame, tracker=CoastalAdaptiveTracker())
+        if int(ocean.sum()) < 1000:
+            runtime.log("抛竿标定未检测到海岸水边，任务终止。")
+            return False, None
+        side = detect_ocean_side(frame, ocean_mask=ocean)
+        return True, side
+    plan = plan_white_line_contour_2d(frame)
+    if not plan.found or float(plan.dist_to_line_px) > 220.0:
+        runtime.log("抛竿标定未检测到鱼塘水边路线，任务终止。")
+        return False, None
+    return True, None
+
+
 def _seed_tracker_from_store(
     tracker: CoastalAdaptiveTracker | None,
     store: CastAimGainStore,
@@ -101,6 +122,7 @@ def run_cast_aim_calibration(
     step_px: int = 80,
     force: bool = False,
     tracker: CoastalAdaptiveTracker | None = None,
+    require_location: bool = True,
 ) -> CastAimCalibrationRun:
     """Run the independent cast calibration once, or reuse an existing cache.
 
@@ -124,22 +146,24 @@ def run_cast_aim_calibration(
             "跳过标定，直接继续后续任务。",
         )
         return CastAimCalibrationRun(True, True)
-    runtime.log(
-        "标定期间请勿移动鼠标，等待标定完成；完成后将自动继续已添加的后续任务。"
-    )
+    if require_location:
+        water_ok, detected_side = _check_calibration_water_edge(runtime, mode)
+        if not water_ok:
+            return CastAimCalibrationRun(False, False)
+        if mode == "coastal" and ocean_side in (None, "auto"):
+            ocean_side = detected_side or "right"
+            runtime.log(
+                f"抛竿标定自动识别海洋方向：{'左' if ocean_side == 'left' else '右'}。",
+                detail=True,
+            )
+    if ocean_side is None:
+        ocean_side = "right"
     if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
         runtime.log("抛竿瞄准标定未切换到鱼竿，任务中止。", detail=True)
         return CastAimCalibrationRun(False, False)
-    if mode == "coastal" and (ocean_side is None or ocean_side == "auto"):
-        side_frame = runtime.capture()
-        ocean_mask = segment_open_ocean(side_frame, tracker=CoastalAdaptiveTracker())
-        ocean_side = detect_ocean_side(side_frame, ocean_mask=ocean_mask) or "right"
-        runtime.log(
-            f"抛竿标定自动识别海洋方向：{'左' if ocean_side == 'left' else '右'}。",
-            detail=True,
-        )
-    if ocean_side is None:
-        ocean_side = "right"
+    runtime.log(
+        "标定期间请勿移动鼠标，等待标定完成；完成后将自动继续已添加的后续任务。"
+    )
 
     seed = store.load_seed()
     navigation_gain = (seed.x, seed.y) if seed is not None else None
