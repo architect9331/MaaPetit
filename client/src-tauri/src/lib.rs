@@ -362,10 +362,12 @@ pub fn run() {
             let qq_stats_handle = app.handle().clone();
             let qq_stats: maapetit_app::qq_commands::StatNotifier =
                 Arc::new(move |kind, request_id| {
-                    let _ = qq_stats_handle.emit(
-                        "qq-stats-request",
-                        serde_json::json!({ "kind": kind, "requestId": request_id }),
-                    );
+                    qq_stats_handle
+                        .emit(
+                            "qq-stats-request",
+                            serde_json::json!({ "kind": kind, "requestId": request_id }),
+                        )
+                        .is_ok()
                 });
             tauri::async_runtime::spawn(maapetit_app::qq_commands::run(
                 app_config.clone(),

@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use maapetit_config::AppConfigState;
@@ -30,28 +30,98 @@ pub type StartNotifier = Arc<dyn Fn(String) + Send + Sync>;
 
 /// Callback asking the desktop UI to produce a built-in fishing summary report
 /// ("progress" / "summary"); receives the request id used when the UI replies.
-pub type StatNotifier = Arc<dyn Fn(&'static str, String) + Send + Sync>;
+pub type StatNotifier = Arc<dyn Fn(&'static str, String) -> bool + Send + Sync>;
 
 /// Where an asynchronous stats reply must be sent.
+#[derive(Clone)]
 enum ReplyTarget {
     Qq { app_id: String, app_secret: String, openid: String, markdown: bool },
-    Weixin { context_token: String },
+    Weixin { binding_id: String, context_token: String },
 }
 
 struct PendingStat {
     _kind: &'static str,
     target: ReplyTarget,
+    created_at: Instant,
 }
+
+const STATS_PENDING_TTL: Duration = Duration::from_secs(60);
+const STATS_PENDING_LIMIT: usize = 16;
 
 static PENDING_STATS: LazyLock<Mutex<HashMap<String, PendingStat>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+fn prune_pending(map: &mut HashMap<String, PendingStat>) {
+    map.retain(|_, pending| pending.created_at.elapsed() < STATS_PENDING_TTL);
+}
+
+fn insert_pending(map: &mut HashMap<String, PendingStat>, id: String, pending: PendingStat) {
+    prune_pending(map);
+    if map.len() >= STATS_PENDING_LIMIT {
+        if let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, pending)| pending.created_at)
+            .map(|(key, _)| key.clone())
+        {
+            map.remove(&oldest);
+        }
+    }
+    map.insert(id, pending);
+}
+
+fn next_active_seq() -> u64 {
+    (chrono::Utc::now().timestamp_millis() as u64 % 0xFFFF_FFFF) + 1
+}
+
+async fn send_stats_timeout(target: ReplyTarget) {
+    const TEXT: &str = "钓鱼统计查询超时，请稍后重试。";
+    match target {
+        ReplyTarget::Qq { app_id, app_secret, openid, .. } => {
+            if let Ok(token) = qq_command_api::qq_access_token(&app_id, &app_secret).await {
+                let _ = qq_command_api::qq_send_reply(
+                    &token, &openid, None, next_active_seq(), TEXT, None, None,
+                )
+                .await;
+                note("stats timeout reply sent");
+            }
+        }
+        ReplyTarget::Weixin { binding_id, context_token } => {
+            if weixin::binding_valid(&binding_id) {
+                let _ = weixin::reply_command(&binding_id, &context_token, TEXT).await;
+                note("weixin stats timeout reply sent");
+            }
+        }
+    }
+}
+
 fn queue_stats(kind: &'static str, target: ReplyTarget, on_stats: &StatNotifier) -> String {
     let id = Uuid::new_v4().simple().to_string();
     if let Ok(mut map) = PENDING_STATS.lock() {
-        map.insert(id.clone(), PendingStat { _kind: kind, target });
+        insert_pending(
+            &mut map,
+            id.clone(),
+            PendingStat { _kind: kind, target: target.clone(), created_at: Instant::now() },
+        );
     }
-    (on_stats)(kind, id.clone());
+    if !(on_stats)(kind, id.clone()) {
+        if let Ok(mut map) = PENDING_STATS.lock() {
+            map.remove(&id);
+        }
+        return id;
+    }
+    let timeout_id = id.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(STATS_PENDING_TTL).await;
+        let expired = PENDING_STATS.lock().ok().and_then(|mut map| {
+            map.get(&timeout_id)
+                .is_some_and(|pending| pending.created_at.elapsed() >= STATS_PENDING_TTL)
+                .then(|| map.remove(&timeout_id))
+                .flatten()
+        });
+        if let Some(pending) = expired {
+            send_stats_timeout(pending.target).await;
+        }
+    });
     id
 }
 
@@ -122,12 +192,58 @@ fn qq_targets(config: &AppConfigState) -> Vec<Target> {
     targets
 }
 
-/// 通知设置里的「Bot 指令控制」开关（QQ 与微信共用）；旧配置没有该字段时默认开启。
+fn commands_enabled_value(delivery: &Value) -> bool {
+    // 新键优先；旧配置只有 qqCommands 时兼容读取；都没有则默认开启
+    delivery["botCommands"]
+        .as_bool()
+        .or_else(|| delivery["qqCommands"].as_bool())
+        .unwrap_or(true)
+}
+
+/// 通知设置里的「Bot 指令控制」开关（QQ 与微信共用）。
 /// 关闭时网关仍然保持在线，但收到指令只回复"已关闭"，不执行任何操作。
 fn commands_enabled(config: &AppConfigState) -> bool {
     let snapshot = config.snapshot();
-    let delivery = &snapshot.value["settings"]["externalNotification"]["delivery"];
-    delivery["botCommands"] != false && delivery["qqCommands"] != false
+    commands_enabled_value(&snapshot.value["settings"]["externalNotification"]["delivery"])
+}
+
+/// 指令消息必须以 / 或全角 ／ 开头；普通聊天不处理也不回复。
+fn is_command_message(content: &str) -> bool {
+    let text = content.trim_start();
+    text.starts_with('/') || text.starts_with('／')
+}
+
+fn command_name(content: &str) -> String {
+    let text = content.trim().replace('／', "/");
+    text.split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_start_matches('/')
+        .to_lowercase()
+}
+
+/// 只用于日志的指令分类，不记录用户原文或参数。
+fn command_kind(content: &str) -> &'static str {
+    match command_name(content).as_str() {
+        "菜单" | "自动流菜单" | "menu" | "帮助" | "help" | "?" => "menu",
+        "开始" | "开始自动流" | "启动" | "start" | "sart" => "start",
+        "停止" | "停止自动流" | "结束" | "stop" => "stop",
+        "状态" | "status" => "status",
+        "钓鱼进度" | "进度" | "钓鱼" | "fish" | "fishing" => "stats-progress",
+        "钓鱼小结" | "小结" | "今日小结" | "当天小结" | "钓鱼统计" | "summary" => {
+            "stats-summary"
+        }
+        _ => "unknown",
+    }
+}
+
+/// 当前配置里是否仍然存在与这条连接完全一致的启用渠道。
+fn target_still_valid(config: &AppConfigState, target: &Target) -> bool {
+    qq_targets(config).into_iter().any(|current| {
+        current.app_id == target.app_id
+            && current.app_secret == target.app_secret
+            && current.openid == target.openid
+    })
 }
 
 /// Run the background command gateway forever. The caller must spawn this on the
@@ -231,6 +347,10 @@ async fn run_gateway(
                                     last_seq = Some(seq);
                                 }
                                 if payload["t"].as_str() == Some("C2C_MESSAGE_CREATE") {
+                                    // 换绑/删除渠道后旧连接在心跳前仍可能收到消息，先确认身份仍有效
+                                    if !target_still_valid(config, target) {
+                                        return Err("QQ 机器人绑定已变更，重连".into());
+                                    }
                                     let event = &payload["d"];
                                     let content = event["content"].as_str().unwrap_or("");
                                     let author = event["author"]["user_openid"].as_str()
@@ -240,8 +360,12 @@ async fn run_gateway(
                                         log::debug!("QQ command gateway: ignoring message from another user");
                                         continue;
                                     }
+                                    if !is_command_message(content) {
+                                        // 普通私聊不解析、不记录、不回复
+                                        continue;
+                                    }
                                     let msg_id = event["id"].as_str().unwrap_or("");
-                                    note(&format!("received: {content}"));
+                                    note(&format!("received command: {}", command_kind(content)));
                                     if !commands_enabled(config) {
                                         let reply = "Bot 指令控制已关闭\n请在 MaaPetit 设置 → 通知设置 中打开「Bot 指令控制」后再试。".to_string();
                                         match send_reply(&token, target, msg_id, &mut msg_seq, &reply, None).await {
@@ -365,15 +489,26 @@ fn running_label(maa_state: &MaaState, id: &str) -> &'static str {
     if is_running(maa_state, id) { "运行中" } else { "空闲" }
 }
 
+/// 解析 1 起始的实例编号；非数字返回 None（继续按名称匹配）。
+fn resolve_instance_index(arg: &str, len: usize) -> Option<Result<usize, String>> {
+    let index = arg.parse::<usize>().ok()?;
+    if index == 0 {
+        return Some(Err(format!("编号必须从 1 开始（共 {len} 个）")));
+    }
+    if index > len {
+        return Some(Err(format!("没有编号 {arg} 的实例（共 {len} 个）")));
+    }
+    Some(Ok(index - 1))
+}
+
 fn pick_instance(config: &AppConfigState, arg: &str) -> Result<(String, String), String> {
     let list = instances(config);
     if list.is_empty() {
         return Err("MaaPetit 配置里没有实例".into());
     }
     if !arg.is_empty() {
-        if let Ok(index) = arg.parse::<usize>() {
-            return list.get(index.saturating_sub(1)).cloned()
-                .ok_or_else(|| format!("没有编号 {arg} 的实例（共 {} 个）", list.len()));
+        if let Some(result) = resolve_instance_index(arg, list.len()) {
+            return result.map(|index| list[index].clone());
         }
         if let Some(found) = list.iter().find(|(id, name)| id == arg || name == arg) {
             return Ok(found.clone());
@@ -530,14 +665,12 @@ fn start_instance(
     if is_running(maa_state.as_ref(), &id) {
         return format!("⚠️ {name} 已经在运行了");
     }
+    if needs_admin(config.as_ref(), &id) && !maapetit_core::is_elevated() {
+        return format!("⚠️ 启动失败：{name} 需要管理员权限，请以管理员身份运行 MaaPetit 后再试。");
+    }
     // 交给桌面界面：切换到该自动流并走和「开始任务」按钮一样的启动流程
     (on_start)(id.clone());
-    if needs_admin(config.as_ref(), &id) && !maapetit_core::is_elevated() {
-        return format!(
-            "✅ 已请求开始：{name}\n⚠️ 当前 MaaPetit 未以管理员身份运行，Win32 控制器启动会失败；请关闭后右键「以管理员身份运行」再发指令。"
-        );
-    }
-    format!("✅ 已请求开始：{name}（界面已切换并开始任务）")
+    format!("✅ 已提交启动请求：{name}")
 }
 
 fn stop_instance(arg: &str, config: &AppConfigState, maa_state: &MaaState) -> String {
@@ -562,6 +695,7 @@ fn stop_instance(arg: &str, config: &AppConfigState, maa_state: &MaaState) -> St
 
 /// 界面按内置格式生成统计文本后，按发起指令的通道把结果发回去。
 pub async fn complete_stats(
+    config: &Arc<AppConfigState>,
     request_id: &str,
     plain: &str,
     markdown: Option<&str>,
@@ -573,10 +707,23 @@ pub async fn complete_stats(
     let Some(pending) = pending else {
         return Err("统计请求已过期".into());
     };
+    if pending.created_at.elapsed() >= STATS_PENDING_TTL {
+        return Err("统计请求已过期".into());
+    }
+    if !commands_enabled(config) {
+        return Err("Bot 指令控制已关闭".into());
+    }
     match pending.target {
         ReplyTarget::Qq { app_id, app_secret, openid, markdown: markdown_ok } => {
+            if !qq_targets(config).into_iter().any(|current| {
+                current.app_id == app_id
+                    && current.app_secret == app_secret
+                    && current.openid == openid
+            }) {
+                return Err("QQ 机器人绑定已变更".into());
+            }
             let token = qq_command_api::qq_access_token(&app_id, &app_secret).await?;
-            let seq = (chrono::Utc::now().timestamp_millis() as u64 % 0xFFFF_FFFF) + 1;
+            let seq = next_active_seq();
             if markdown_ok {
                 if let Some(md) = markdown {
                     if qq_command_api::qq_send_reply(
@@ -596,8 +743,11 @@ pub async fn complete_stats(
             note("stats reply sent (text)");
             Ok(())
         }
-        ReplyTarget::Weixin { context_token } => {
-            weixin::reply_command(&context_token, plain).await?;
+        ReplyTarget::Weixin { binding_id, context_token } => {
+            if !weixin::binding_valid(&binding_id) {
+                return Err("微信绑定已变更".into());
+            }
+            weixin::reply_command(&binding_id, &context_token, plain).await?;
             note("weixin stats reply sent");
             Ok(())
         }
@@ -615,45 +765,79 @@ pub async fn run_weixin(
     let mut cursor = String::new();
     let mut connected_noted = false;
     let mut last_error = String::new();
+    let mut last_binding: Option<String> = None;
     loop {
         match weixin::poll_commands(&cursor).await {
             Ok(None) => {
                 cursor.clear();
+                last_binding = None;
                 connected_noted = false;
                 tokio::time::sleep(Duration::from_secs(15)).await;
             }
             Ok(Some(update)) => {
+                // 绑定变化时丢弃这一批并重置游标，下一次用新绑定重新拉取
+                if last_binding.as_deref() != Some(update.binding_id.as_str()) {
+                    let changed = last_binding.is_some();
+                    last_binding = Some(update.binding_id.clone());
+                    connected_noted = false;
+                    if changed {
+                        cursor.clear();
+                        continue;
+                    }
+                }
                 cursor = update.cursor;
                 last_error.clear();
                 if !connected_noted {
                     connected_noted = true;
                     note("weixin command gateway connected");
                 }
+                if !weixin::binding_valid(&update.binding_id) {
+                    cursor.clear();
+                    last_binding = None;
+                    connected_noted = false;
+                    continue;
+                }
                 for message in update.messages {
                     let text = message.text.trim();
-                    // 微信只响应斜杠指令，避免把普通聊天/历史校验码当命令
-                    if !(text.starts_with('/') || text.starts_with('／')) {
+                    // 只响应斜杠指令，普通聊天/历史校验码直接忽略
+                    if !is_command_message(text) {
                         continue;
                     }
-                    note(&format!("weixin received: {text}"));
+                    note(&format!("weixin received command: {}", command_kind(text)));
                     if !commands_enabled(&config) {
                         let _ = weixin::reply_command(
+                            &update.binding_id,
                             &message.context_token,
                             "Bot 指令控制已关闭\n请在 MaaPetit 设置 → 通知设置 中打开「Bot 指令控制」后再试。",
                         )
                         .await;
                         continue;
                     }
+                    if !weixin::binding_valid(&update.binding_id) {
+                        cursor.clear();
+                        last_binding = None;
+                        connected_noted = false;
+                        break;
+                    }
                     match handle_command(text, &config, &maa_state, &events, &on_start, &on_stats) {
                         CommandResult::Reply(reply, _) => {
-                            if let Err(error) = weixin::reply_command(&message.context_token, &reply).await {
+                            if let Err(error) = weixin::reply_command(
+                                &update.binding_id,
+                                &message.context_token,
+                                &reply,
+                            )
+                            .await
+                            {
                                 note(&format!("weixin reply failed: {error}"));
                             }
                         }
                         CommandResult::Stats(kind) => {
                             queue_stats(
                                 kind,
-                                ReplyTarget::Weixin { context_token: message.context_token.clone() },
+                                ReplyTarget::Weixin {
+                                    binding_id: update.binding_id.clone(),
+                                    context_token: message.context_token.clone(),
+                                },
                                 &on_stats,
                             );
                         }
@@ -669,5 +853,86 @@ pub async fn run_weixin(
                 tokio::time::sleep(Duration::from_secs(10)).await;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_messages_require_slash_prefix() {
+        for text in ["/菜单", "／菜单", "  /start", "／钓鱼小结"] {
+            assert!(is_command_message(text), "{text}");
+        }
+        for text in ["菜单", "开始", "停止", "start", "stop", "", "   ", "你好/菜单"] {
+            assert!(!is_command_message(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn command_kind_does_not_need_arguments() {
+        assert_eq!(command_kind("/菜单"), "menu");
+        assert_eq!(command_kind("／开始自动流 2"), "start");
+        assert_eq!(command_kind("/sart"), "start");
+        assert_eq!(command_kind("/stop"), "stop");
+        assert_eq!(command_kind("/状态"), "status");
+        assert_eq!(command_kind("/钓鱼进度"), "stats-progress");
+        assert_eq!(command_kind("/钓鱼统计"), "stats-summary");
+        assert_eq!(command_kind("/unknown-argument-secret"), "unknown");
+    }
+
+    #[test]
+    fn instance_index_is_one_based() {
+        assert_eq!(resolve_instance_index("1", 3), Some(Ok(0)));
+        assert_eq!(resolve_instance_index("3", 3), Some(Ok(2)));
+        assert!(resolve_instance_index("0", 3).unwrap().is_err());
+        assert!(resolve_instance_index("4", 3).unwrap().is_err());
+        assert!(resolve_instance_index("name", 3).is_none());
+        assert!(resolve_instance_index("", 3).is_none());
+    }
+
+    #[test]
+    fn old_and_new_command_switch_agree() {
+        assert!(commands_enabled_value(&json!({})));
+        assert!(commands_enabled_value(&json!({"qqCommands": true})));
+        assert!(!commands_enabled_value(&json!({"qqCommands": false})));
+        assert!(commands_enabled_value(&json!({"botCommands": true, "qqCommands": false})));
+        assert!(!commands_enabled_value(&json!({"botCommands": false, "qqCommands": true})));
+    }
+
+    #[test]
+    fn pending_stats_are_pruned_and_bounded() {
+        let mut map = HashMap::new();
+        let old = Instant::now() - STATS_PENDING_TTL - Duration::from_secs(1);
+        map.insert(
+            "old".to_string(),
+            PendingStat {
+                _kind: "progress",
+                target: ReplyTarget::Weixin {
+                    binding_id: "b".into(),
+                    context_token: "c".into(),
+                },
+                created_at: old,
+            },
+        );
+        prune_pending(&mut map);
+        assert!(map.is_empty());
+
+        for index in 0..(STATS_PENDING_LIMIT + 5) {
+            insert_pending(
+                &mut map,
+                format!("id-{index}"),
+                PendingStat {
+                    _kind: "summary",
+                    target: ReplyTarget::Weixin {
+                        binding_id: "b".into(),
+                        context_token: "c".into(),
+                    },
+                    created_at: Instant::now(),
+                },
+            );
+        }
+        assert_eq!(map.len(), STATS_PENDING_LIMIT);
     }
 }

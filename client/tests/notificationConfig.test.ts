@@ -43,6 +43,23 @@ describe('external notification config migration and normalization', () => {
     expect(serializeExternalNotificationSettings(migrated).configs[0]).toMatchObject({ url: 'old-key' });
   });
 
+  it('prefers botCommands over legacy qqCommands and defaults to enabled', () => {
+    const load = (delivery: Record<string, unknown>) => loadExternalNotificationSettings({
+      externalNotification: { delivery: { enable: true, ...delivery }, configs: [] },
+    } as unknown as AppSettings).delivery.botCommands;
+    expect(load({})).toBe(true);
+    expect(load({ qqCommands: false })).toBe(false);
+    expect(load({ botCommands: true, qqCommands: false })).toBe(true);
+    expect(load({ botCommands: false, qqCommands: true })).toBe(false);
+
+    const saved = serializeExternalNotificationSettings({
+      delivery: { ...defaultExternalNotificationSettings.delivery, botCommands: false, qqCommands: true },
+      configs: [],
+    }).delivery;
+    expect(saved.botCommands).toBe(false);
+    expect('qqCommands' in saved).toBe(false);
+  });
+
   it('defaults to disabled with empty configs when no settings exist', () => {
     const s = loadExternalNotificationSettings({});
     expect(s.configs).toHaveLength(0);

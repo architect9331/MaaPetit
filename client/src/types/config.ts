@@ -290,6 +290,8 @@ export interface ExternalNotificationDeliverySettings {
   sendWhenError: boolean; // 有任务失败时发送
   /** 是否允许通过 QQ/微信 机器人私聊指令控制自动流；旧配置缺省为开启 */
   botCommands?: boolean;
+  /** 旧版指令控制开关键，仅兼容读取 */
+  qqCommands?: boolean;
   /** Include coastal radiant catches in external notifications. Missing legacy values default to true. */
   sendOnRadiantCatch?: boolean;
   detailLevel: 'compact' | 'detailed';

@@ -689,11 +689,13 @@ pub struct CommandMessage {
 pub struct CommandUpdate {
     pub messages: Vec<CommandMessage>,
     pub cursor: String,
+    /// 接收这批消息时活动绑定的 ID；回复前用它确认绑定没有换过人。
+    pub binding_id: String,
 }
 
 /// 长轮询微信 getupdates，返回绑定用户的私聊文本消息。没有绑定/正在重新绑定时返回 None。
 pub async fn poll_commands(cursor: &str) -> std::result::Result<Option<CommandUpdate>, String> {
-    let Some((_id, token, owner, bot)) = active_bot().await? else {
+    let Some((binding_id, token, owner, bot)) = active_bot().await? else {
         return Ok(None);
     };
     let reply = response(
@@ -706,7 +708,11 @@ pub async fn poll_commands(cursor: &str) -> std::result::Result<Option<CommandUp
     let batch = match reply {
         Ok(value) => value,
         Err(LONG_POLL_TIMEOUT) => {
-            return Ok(Some(CommandUpdate { messages: Vec::new(), cursor: cursor.to_string() }))
+            return Ok(Some(CommandUpdate {
+                messages: Vec::new(),
+                cursor: cursor.to_string(),
+                binding_id,
+            }))
         }
         Err(error) => return Err(error.to_string()),
     };
@@ -753,17 +759,35 @@ pub async fn poll_commands(cursor: &str) -> std::result::Result<Option<CommandUp
         .as_str()
         .map(str::to_string)
         .unwrap_or_else(|| cursor.to_string());
-    Ok(Some(CommandUpdate { messages, cursor: next_cursor }))
+    Ok(Some(CommandUpdate { messages, cursor: next_cursor, binding_id }))
 }
 
-/// 回复一条微信私聊消息（使用该消息的 context_token）。
-pub async fn reply_command(context_token: &str, text: &str) -> std::result::Result<(), String> {
+/// 当前活动绑定是否仍是这个 ID（异步指令/统计回复前用于拒绝换绑后的旧请求）。
+pub fn binding_valid(binding_id: &str) -> bool {
+    STATE.lock().ok().is_some_and(|state| {
+        state.pending.is_none()
+            && state
+                .active
+                .as_ref()
+                .is_some_and(|active| active.id == binding_id)
+    })
+}
+
+/// 回复一条微信私聊消息（使用该消息的 context_token，且仅当绑定的仍是接收时那个）。
+pub async fn reply_command(
+    binding_id: &str,
+    context_token: &str,
+    text: &str,
+) -> std::result::Result<(), String> {
     if context_token.is_empty() {
         return Err("微信消息缺少会话上下文".into());
     }
     let Some((id, token, owner, _bot)) = active_bot().await? else {
         return Err("微信未绑定".into());
     };
+    if id != binding_id {
+        return Err("微信绑定已变更".into());
+    }
     let body: String = text.chars().take(1800).collect();
     let req = request("sendmessage", false)
         .map_err(|e| e.to_string())?

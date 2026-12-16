@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useAccountStateStore, petitServerDayKey } from '@/stores/accountStateStore';
+import { loggers } from '@/utils/logger';
 import type { FishingSessionEntry, FishingStatsResponse } from '@/components/FishingReportPanel';
 import {
   aggregateFishingSessions,
@@ -8,6 +9,8 @@ import {
 } from '@/utils/fishingSummary';
 
 export type QqStatsKind = 'progress' | 'summary';
+
+const log = loggers.app;
 
 async function loadSessions(kind: QqStatsKind): Promise<FishingSessionEntry[]> {
   const accountKey = useAccountStateStore.getState().data?.account_key ?? null;
@@ -33,11 +36,16 @@ async function loadSessions(kind: QqStatsKind): Promise<FishingSessionEntry[]> {
  * 文本由内置的 formatFishingSummary / qqFishingLines 生成，网关再按渠道的纯文本/Markdown 选项发送。
  */
 export async function sendQqStats(kind: QqStatsKind, requestId: string): Promise<void> {
-  let sessions: FishingSessionEntry[] = [];
+  let sessions: FishingSessionEntry[];
   try {
     sessions = await loadSessions(kind);
-  } catch {
-    sessions = [];
+  } catch (err) {
+    log.warn('读取钓鱼统计失败', err);
+    await invoke('qq_stats_reply', {
+      requestId,
+      plain: '钓鱼统计读取失败，请稍后重试。',
+    });
+    return;
   }
   if (sessions.length === 0) {
     const text =
