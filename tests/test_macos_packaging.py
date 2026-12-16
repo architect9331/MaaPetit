@@ -87,6 +87,10 @@ class TestMacPackaging(unittest.TestCase):
         self.assertIn("gh workflow run build-macos.yml", macos_wf)
         self.assertIn("primary_built:", macos_wf)
         self.assertIn("fallback_built:", macos_wf)
+        # In reusable workflows called from workflow_dispatch callers (build-windows.yml),
+        # github.event_name is still 'workflow_dispatch', so gating must check publish_release directly.
+        self.assertEqual(macos_wf.count("format('{0}', inputs.publish_release) != 'false'"), 2)
+        self.assertNotIn("github.event_name == 'workflow_dispatch'", macos_wf)
 
         # build-windows.yml: macos builds in parallel with Windows (needs: prepare),
         # grants permissions required by reusable workflow, and defers upload to macos-publish
