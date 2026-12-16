@@ -1,9 +1,19 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
-import { Check, Clock3, Copy, KeyRound, LoaderCircle, LogOut, Monitor, MonitorSmartphone, RefreshCw, Smartphone } from 'lucide-react';
+import { Check, Clock3, Copy, EyeOff, KeyRound, LoaderCircle, LogOut, Monitor, MonitorSmartphone, QrCode, RefreshCw, Smartphone, TriangleAlert } from 'lucide-react';
 import { command } from '@/services/hostClient';
 import { apiDelete, apiGet } from '@/utils/backendApi';
+import {
+  applyQrRenderResult,
+  buildPairingUrl,
+  CLOSED_QR_PANEL,
+  closeQrPanel,
+  reconcileQrPanel,
+  toggleQrPanel,
+  type LanPairingTarget,
+  type QrPanelState,
+} from '@/utils/pairingUrl';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Tooltip } from '@/components/ui/Tooltip';
 
@@ -20,7 +30,9 @@ interface SessionSnapshot {
 }
 
 type Pairing = { state: 'idle' } | { state: 'issuing' } | { state: 'issued'; code: string };
-type Mode = { desktop: true; children: ReactNode } | { desktop: false; children?: never };
+type Mode =
+  | { desktop: true; lanTarget?: LanPairingTarget | null; children: ReactNode }
+  | { desktop: false; lanTarget?: never; children?: never };
 
 export function CopyValue({ value }: { value: string }) {
   const { t } = useTranslation();
@@ -59,7 +71,7 @@ function deviceName(agent: string) {
   return `${browser} (${platform === 'Macintosh' ? 'macOS' : platform})`;
 }
 
-export function WebDevices({ desktop, children }: Mode) {
+export function WebDevices({ desktop, lanTarget = null, children }: Mode) {
   const { t, i18n } = useTranslation();
   const [devices, setDevices] = useState<Device[]>();
   const [pairing, setPairing] = useState<Pairing>({ state: 'idle' });
@@ -68,7 +80,11 @@ export function WebDevices({ desktop, children }: Mode) {
   const [actionError, setActionError] = useState(false);
   const [revoking, setRevoking] = useState<string>();
   const [pending, setPending] = useState<{ id: string; title: string }>();
+  const [qrPanel, setQrPanel] = useState<QrPanelState>(CLOSED_QR_PANEL);
   const issued = pairing.state === 'issued';
+  const pairingCode = pairing.state === 'issued' ? pairing.code : null;
+  const pairingUrl = pairingCode && lanTarget ? buildPairingUrl(lanTarget.address, pairingCode) : null;
+  const canShowQr = desktop && issued && !failed && Boolean(pairingUrl);
 
   useEffect(() => {
     if (revoking || pairing.state === 'issuing') return;
@@ -106,7 +122,37 @@ export function WebDevices({ desktop, children }: Mode) {
     };
   }, [desktop, pairing.state, issued, revoking]);
 
+  useEffect(() => {
+    setQrPanel(closeQrPanel());
+  }, [pairingCode]);
+
+  useEffect(() => {
+    setQrPanel((prev) => reconcileQrPanel(prev, { pairingUrl, canShow: canShowQr, hidden: document.hidden }));
+  }, [pairingUrl, canShowQr]);
+
+  useEffect(() => {
+    if (!desktop || !qrPanel.open || !pairingUrl || !canShowQr) return;
+    const hideWhenHidden = () => {
+      if (document.hidden) setQrPanel(closeQrPanel());
+    };
+    document.addEventListener('visibilitychange', hideWhenHidden);
+    let cancelled = false;
+    const targetUrl = pairingUrl;
+    void invoke<string>('render_pairing_qr', { url: targetUrl })
+      .then((image) => {
+        if (!cancelled) setQrPanel((prev) => applyQrRenderResult(prev, targetUrl, { ok: true, image }));
+      })
+      .catch(() => {
+        if (!cancelled) setQrPanel((prev) => applyQrRenderResult(prev, targetUrl, { ok: false }));
+      });
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', hideWhenHidden);
+    };
+  }, [desktop, qrPanel.open, pairingUrl, canShowQr]);
+
   async function issue() {
+    setQrPanel(closeQrPanel());
     setPairing({ state: 'issuing' });
     setExpires(undefined);
     setActionError(false);
@@ -156,17 +202,61 @@ export function WebDevices({ desktop, children }: Mode) {
       <div className="mp-card">
         {children && <div className="px-4 py-3">{children}</div>}
         {pairing.state === 'issued' && (
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-accent/5 px-4 py-3">
-            <div className="min-w-0 flex-1 space-y-1">
-              <span className="flex flex-wrap items-center gap-2 text-xs font-medium text-accent">
-                {t('webserver.code')}
-                {expires && <span className="inline-flex items-center gap-1 text-text-secondary">
-                  <Clock3 size={13} />{t('webserver.expires', { time: time.format(expires) })}
-                </span>}
-              </span>
-              <code className="block select-all break-all font-mono text-sm text-text-primary">{pairing.code}</code>
+          <div className="space-y-3 bg-accent/5 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1 space-y-1">
+                <span className="flex flex-wrap items-center gap-2 text-xs font-medium text-accent">
+                  {t('webserver.code')}
+                  {expires && <span className="inline-flex items-center gap-1 text-text-secondary">
+                    <Clock3 size={13} />{t('webserver.expires', { time: time.format(expires) })}
+                  </span>}
+                </span>
+                <code className="block select-all break-all font-mono text-sm text-text-primary">{pairing.code}</code>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {canShowQr && (
+                  <button
+                    type="button"
+                    onClick={() => setQrPanel((prev) => toggleQrPanel(prev, pairingUrl, canShowQr))}
+                    className="mp-btn mp-btn-sm"
+                    aria-expanded={qrPanel.open}
+                  >
+                    {qrPanel.open ? <EyeOff size={15} /> : <QrCode size={15} />}
+                    {t(qrPanel.open ? 'webserver.hideQr' : 'webserver.showQr')}
+                  </button>
+                )}
+                <CopyValue key={pairing.code} value={pairing.code} />
+              </div>
             </div>
-            <CopyValue key={pairing.code} value={pairing.code} />
+            {qrPanel.open && lanTarget && pairingUrl && canShowQr && (
+              <div className="flex flex-wrap items-start gap-4 rounded-lg border border-border bg-bg-primary/70 p-3">
+                <div className="flex h-[152px] w-[152px] shrink-0 items-center justify-center rounded-[8px] border border-border-strong bg-white p-2">
+                  {qrPanel.status === 'ready' && qrPanel.url === pairingUrl && qrPanel.image ? (
+                    <img
+                      src={qrPanel.image}
+                      alt={t('webserver.qrAlt')}
+                      className="h-full w-full object-contain"
+                    />
+                  ) : qrPanel.status === 'error' && qrPanel.url === pairingUrl ? (
+                    <span className="text-center text-xs text-error" role="alert">{t('webserver.qrError')}</span>
+                  ) : (
+                    <LoaderCircle size={20} className="animate-spin text-slate-500" />
+                  )}
+                </div>
+                <div className="min-w-[200px] flex-1 space-y-1.5">
+                  <div className="text-sm font-semibold text-text-primary">{t('webserver.qrTitle')}</div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-text-secondary">
+                    <code className="font-mono text-text-primary">{lanTarget.address}</code>
+                    {lanTarget.name && <span>({lanTarget.name})</span>}
+                  </div>
+                  <p className="text-xs leading-5 text-text-secondary">{t('webserver.qrCameraHint')}</p>
+                  <p className="flex items-start gap-1.5 text-xs leading-5 text-warning">
+                    <TriangleAlert size={14} className="mt-0.5 shrink-0" aria-hidden />
+                    <span>{t('webserver.qrPrivacyWarning')}</span>
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
         )}
         <div className={desktop ? 'border-t border-border px-4 py-3' : 'px-4 py-3'}>

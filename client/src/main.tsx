@@ -1,5 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { isTauri } from './utils/paths';
+import {
+  applyHeartbeatReady,
+  applyPairSubmitOutcome,
+  clearInviteState,
+  consumePairingCodeFromLocation,
+  createInitialInviteState,
+  receiveHashInvite,
+  type PairSubmitOutcome,
+  type PairingInviteState,
+} from './utils/pairingUrl';
+import { applyTheme, registerCustomAccent, resolveThemeMode } from './themes';
+import { loadWebUIAppearance } from './services/appearanceStorage';
 import ReactDOM from 'react-dom/client';
 import { AppTooltipProvider } from './components/ui/Tooltip';
 import '@fontsource-variable/noto-sans-sc';
@@ -17,6 +29,31 @@ const windowParam = new URLSearchParams(window.location.search).get('window');
 const isFishingOverlay = windowParam === 'fishing-overlay';
 const isMinimapWindow = windowParam === 'minimap';
 const isDebugOverlay = windowParam === 'debug-overlay';
+
+const isBrowserMainEntry = !isTauri() && !isFishingOverlay && !isMinimapWindow && !isDebugOverlay;
+
+function applyBrowserBootstrapTheme(): boolean {
+  const saved = loadWebUIAppearance();
+  if (saved?.customAccents?.length) {
+    for (const custom of saved.customAccents) {
+      registerCustomAccent(custom);
+    }
+  }
+  const preference = saved?.theme ?? 'system';
+  const accent = saved?.accentColor ?? 'quece';
+  const mode = preference === 'system'
+    ? (typeof window.matchMedia === 'function' ? resolveThemeMode('system') : 'light')
+    : resolveThemeMode(preference);
+  applyTheme(mode, accent);
+  return preference === 'system';
+}
+
+// Initialize browser theme and extract `#pair=<code>` once before React mounts
+// (prevents unstyled first paint and survives StrictMode double-mount).
+const browserFollowsSystemTheme = isBrowserMainEntry ? applyBrowserBootstrapTheme() : false;
+let initialPairingInvite: string | null = isBrowserMainEntry
+  ? consumePairingCodeFromLocation(window.location, window.history)
+  : null;
 
 class MinimapErrorBoundary extends React.Component<
   { children: React.ReactNode },
@@ -66,9 +103,42 @@ if (isFishingOverlay) {
 function BrowserSession() {
   const { t } = useTranslation();
   const [status, setStatus] = useState<'checking' | 'login' | 'ready' | 'error'>('checking');
-  const [error, setError] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [invite, setInvite] = useState<PairingInviteState>(() => createInitialInviteState(initialPairingInvite));
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const inviteRef = useRef(invite);
+  inviteRef.current = invite;
+  const connectingRef = useRef(false);
+
+  const dropInvite = () => {
+    initialPairingInvite = null;
+    setInvite((prev) => clearInviteState(prev));
+  };
+
+  useEffect(() => {
+    if (status === 'ready' || !browserFollowsSystemTheme) return;
+    const media = typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-color-scheme: dark)')
+      : null;
+    if (!media) return;
+    const syncTheme = () => { applyBrowserBootstrapTheme(); };
+    media.addEventListener?.('change', syncTheme);
+    return () => media.removeEventListener?.('change', syncTheme);
+  }, [status]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const next = consumePairingCodeFromLocation(window.location, window.history);
+      if (!next) return;
+      initialPairingInvite = null;
+      setInvite((prev) => receiveHashInvite(prev, next, statusRef.current === 'ready'));
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   useEffect(() => {
     let disposed = false;
     let checking = false;
@@ -79,7 +149,11 @@ function BrowserSession() {
         const response = await fetch('/api/heartbeat', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
         if (disposed) return;
         if (response.status === 401) setStatus('login');
-        else if (response.ok && response.headers.get('content-type')?.includes('json')) setStatus('ready');
+        else if (response.ok && response.headers.get('content-type')?.includes('json')) {
+          initialPairingInvite = null;
+          setInvite((prev) => applyHeartbeatReady(prev));
+          setStatus('ready');
+        }
         else setStatus(previous => previous === 'ready' ? previous : 'error');
       } catch { if (!disposed) setStatus(previous => previous === 'ready' ? previous : 'error'); }
       finally { checking = false; }
@@ -89,6 +163,58 @@ function BrowserSession() {
     window.addEventListener('online', check);
     return () => { disposed = true; window.clearInterval(timer); window.removeEventListener('online', check); };
   }, [retry]);
+
+  async function submitPairing(rawCode: string, fromInvite: boolean) {
+    if (connectingRef.current) return;
+    connectingRef.current = true;
+    const submittedVersion = inviteRef.current.version;
+    setConnecting(true);
+    setInvite((prev) => prev.version === submittedVersion ? { ...prev, errorKey: null } : prev);
+    try {
+      const response = await fetch('/api/session/pair', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(rawCode.trim()), signal: AbortSignal.timeout(15000),
+      });
+      if (response.status === 204) {
+        initialPairingInvite = null;
+        setInvite((prev) => applyPairSubmitOutcome(prev, {
+          submittedVersion,
+          fromInvite,
+          sessionReady: statusRef.current === 'ready',
+          outcome: 'success',
+        }));
+        window.location.reload();
+        return;
+      }
+      const outcome: PairSubmitOutcome = response.status === 401
+        ? 'invalidCode'
+        : response.status === 500
+          ? 'saveError'
+          : 'unavailable';
+      if (fromInvite && outcome === 'invalidCode' && inviteRef.current.version === submittedVersion) {
+        initialPairingInvite = null;
+      }
+      setInvite((prev) => applyPairSubmitOutcome(prev, {
+        submittedVersion,
+        fromInvite,
+        sessionReady: statusRef.current === 'ready',
+        outcome,
+      }));
+    } catch {
+      setInvite((prev) => applyPairSubmitOutcome(prev, {
+        submittedVersion,
+        fromInvite,
+        sessionReady: statusRef.current === 'ready',
+        outcome: 'unavailable',
+      }));
+    } finally {
+      connectingRef.current = false;
+      setConnecting(false);
+    }
+  }
+
+  const errorText = invite.errorKey ? t(`webserver.${invite.errorKey}`) : '';
+
   if (status === 'ready') return <App />;
   if (status === 'checking') return <main className="grid min-h-screen place-items-center bg-bg-primary text-text-secondary">{t('common.loading')}</main>;
   return (
@@ -100,32 +226,42 @@ function BrowserSession() {
           <button type="button" className="mp-btn mp-btn-primary" onClick={() => { setStatus('checking'); setRetry(n => n + 1); }}>
             {t('webserver.retry')}
           </button>
-        </> : (
+        </> : invite.code ? (
+          <div className="space-y-3">
+            <div className="space-y-1.5 rounded-lg border border-border bg-accent/5 p-3">
+              <p className="text-sm font-semibold text-text-primary">{t('webserver.inviteDetected')}</p>
+              <p className="text-xs text-text-secondary">{t('webserver.inviteHint')}</p>
+              <code className="block break-all font-mono text-xs text-text-primary">{window.location.host}</code>
+            </div>
+            <p className="text-xs text-text-secondary">{t('webserver.trustHint')}</p>
+            {errorText && <p role="alert" className="text-sm text-error">{errorText}</p>}
+            <button
+              type="button"
+              disabled={connecting}
+              className="mp-btn mp-btn-primary w-full"
+              onClick={() => void submitPairing(invite.code!, true)}
+            >
+              {t(connecting ? 'common.loading' : 'webserver.connect')}
+            </button>
+            <button
+              type="button"
+              disabled={connecting}
+              className="mp-btn mp-btn-ghost w-full"
+              onClick={dropInvite}
+            >
+              {t('webserver.enterManually')}
+            </button>
+          </div>
+        ) : (
           <form className="space-y-3" onSubmit={async event => {
             event.preventDefault();
-            if (connecting) return;
-            setConnecting(true);
-            setError('');
             const code = new FormData(event.currentTarget).get('code');
-            try {
-              const response = await fetch('/api/session/pair', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(String(code).trim()), signal: AbortSignal.timeout(15000),
-              });
-              if (response.status === 204) window.location.reload();
-              else if (response.status === 401) setError(t('webserver.invalidCode'));
-              else if (response.status === 500) setError(t('webserver.saveError'));
-              else setError(t('webserver.unavailable'));
-            } catch {
-              setError(t('webserver.unavailable'));
-            } finally {
-              setConnecting(false);
-            }
+            await submitPairing(String(code ?? ''), false);
           }}>
             <label className="block text-sm font-medium" htmlFor="code">{t('webserver.pairPrompt')}</label>
             <input className="mp-input w-full" id="code" name="code" required type="password" autoComplete="one-time-code" />
             <p className="text-xs text-text-secondary">{t('webserver.trustHint')}</p>
-            {error && <p role="alert" className="text-sm text-error">{error}</p>}
+            {errorText && <p role="alert" className="text-sm text-error">{errorText}</p>}
             <button disabled={connecting} className="mp-btn mp-btn-primary w-full">
               {t(connecting ? 'common.loading' : 'webserver.connect')}
             </button>

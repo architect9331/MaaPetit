@@ -7,6 +7,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { SwitchButton } from '@/components/FormControls.tsx';
 import { CopyValue, WebDevices } from './WebDevices';
+import { getLanPairingTarget } from '@/utils/pairingUrl';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
@@ -55,6 +56,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
   const [showRestartPrompt, setShowRestartPrompt] = useState(false);
   const [portInput, setPortInput] = useState(String(configuredPort));
   const [info, setInfo] = useState<WebServerInfo | null>(null);
+  const [infoFailed, setInfoFailed] = useState(false);
   const [selectedIp, setSelectedIp] = useState(preferredIp);
 
   useEffect(() => {
@@ -78,7 +80,9 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
           setSelectedIp(undefined);
         }
         setInfo(next);
+        setInfoFailed(false);
       } catch (err) {
+        if (!disposed) setInfoFailed(true);
         loggers.ui.error('获取 Web 服务状态失败:', err);
       } finally {
         loading = false;
@@ -105,6 +109,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
   const options = getAddressOptions(info);
   const selected = options.find(({ value }) => value === selectedIp) ?? options[0];
   const listeningAddress = selected?.label;
+  const lanTarget = getLanPairingTarget(info, selected?.value, infoFailed);
 
   const [pendingLan, setPendingLan] = useState<'lan' | 'server' | null>(null);
 
@@ -216,7 +221,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
         )}
       </div>
       {listeningAddress && (
-        <WebDevices desktop>
+        <WebDevices desktop lanTarget={lanTarget}>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <div className="mp-set-row-label">
               {t('webserver.address')}
