@@ -327,7 +327,7 @@ class CookingVision:
 
     def __init__(
         self,
-        image_root: Path = RESOURCE / "image" / "exploration",
+        image_root: Path = RESOURCE / "image" / "cooking",
         *,
         horizontal_scale_fn: Callable[[], float] | None = None,
         vertical_scale_fn: Callable[[], float] | None = None,

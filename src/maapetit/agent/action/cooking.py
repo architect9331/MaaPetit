@@ -350,7 +350,7 @@ def run_auto_cook_loop(
 ) -> AutoCookResult:
     """Execute the auto-cooking state machine on an active `Runtime`."""
     if not vision.auto_cook_ready:
-        runtime.log("缺少自动做菜识别模板（resource/image/exploration/cook_*.png），任务无法启动。")
+        runtime.log("缺少自动做菜识别模板（resource/image/cooking/cook_*.png），任务无法启动。")
         return AutoCookResult(False, 0, "missing_templates", 0, 0)
 
     tier = normalize_cook_max_quality(max_quality)

@@ -137,7 +137,7 @@ class TestCookingVision(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.vision = CookingVision()
-        cls.tpl_dir = ROOT / "resource" / "image" / "exploration"
+        cls.tpl_dir = ROOT / "resource" / "image" / "cooking"
         def template(name: str, flags: int = cv2.IMREAD_COLOR) -> np.ndarray:
             path = cls.tpl_dir / f"cook_{name}.png"
             return cv2.imdecode(np.fromfile(path, dtype=np.uint8), flags)
@@ -1952,7 +1952,7 @@ class TestCookingSkipMasksOnUltrawide(unittest.TestCase):
         from maapetit.agent.vision import anisotropic_scale
 
         vision = CookingVision(horizontal_scale_fn=lambda: self.SCALE)
-        tpl_dir = ROOT / "resource" / "image" / "exploration"
+        tpl_dir = ROOT / "resource" / "image" / "cooking"
         esc = cv2.imdecode(
             np.fromfile(str(tpl_dir / "cook_skip_esc.png"), dtype=np.uint8), cv2.IMREAD_UNCHANGED
         )
@@ -1977,7 +1977,7 @@ class TestCookingSkipMasksOnUltrawide(unittest.TestCase):
         vision = CookingVision(horizontal_scale_fn=lambda: self.SCALE)
         template = cv2.imdecode(
             np.fromfile(
-                str(ROOT / "resource" / "image" / "exploration" / "cook_start_btn.png"),
+                str(ROOT / "resource" / "image" / "cooking" / "cook_start_btn.png"),
                 dtype=np.uint8,
             ),
             cv2.IMREAD_COLOR,
@@ -1987,7 +1987,7 @@ class TestCookingSkipMasksOnUltrawide(unittest.TestCase):
         cook_frame[658 : 658 + squeezed.shape[0], hud_x(1058, self.SCALE) : hud_x(1058, self.SCALE) + squeezed.shape[1]] = squeezed
         self.assertIsNotNone(vision.detect_cook_button(cook_frame))
 
-        tpl_dir = ROOT / "resource" / "image" / "exploration"
+        tpl_dir = ROOT / "resource" / "image" / "cooking"
         esc = cv2.imdecode(np.fromfile(str(tpl_dir / "cook_skip_esc.png"), dtype=np.uint8), cv2.IMREAD_UNCHANGED)
         icon = cv2.imdecode(np.fromfile(str(tpl_dir / "cook_skip_icon.png"), dtype=np.uint8), cv2.IMREAD_UNCHANGED)
         skip_frame = np.full((720, 1280, 3), (45, 130, 65), dtype=np.uint8)
@@ -2046,7 +2046,7 @@ class TestAutoCookStallAnd16x10(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.vision_16x9 = CookingVision()
-        cls.tpl_dir = ROOT / "resource" / "image" / "exploration"
+        cls.tpl_dir = ROOT / "resource" / "image" / "cooking"
         cls.esc_rgba = cv2.imdecode(
             np.fromfile(str(cls.tpl_dir / "cook_skip_esc.png"), dtype=np.uint8),
             cv2.IMREAD_UNCHANGED,
