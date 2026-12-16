@@ -339,10 +339,10 @@ class MappingDiagnosticTests(TestCase):
 
         def move(_controller, dx, dy, humanize=False):
             nonlocal x, y
-            # High real gain: 180 counts only moves 18 px.  The 240 px lateral
-            # fan edge cannot be reached within the 12-iteration cap.
-            x = max(400.0, min(880.0, x + dx / 10.0))
-            y = max(180.0, min(380.0, y + dy / 10.0))
+            # Extreme gain: 180 counts only moves 3.6 px, so even the extended
+            # 40-iteration cap does not reach the 240 px lateral fan edge.
+            x = max(400.0, min(880.0, x + dx / 50.0))
+            y = max(0.0, min(380.0, y + dy / 50.0))
             return True
 
         class FakeObserverTracker:

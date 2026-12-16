@@ -243,7 +243,7 @@ def run_input_mapping_diagnostic(
         def navigate_to(tx: float, ty: float, start: CastReticle) -> CastReticle | None:
             nonlocal cancelled, reason
             current = start
-            for _ in range(10):
+            for _ in range(40):
                 if runtime.stopped:
                     cancelled, reason = True, "stopped"
                     return None
@@ -277,7 +277,7 @@ def run_input_mapping_diagnostic(
             no_motion = 0
             edge_boundary = False
             frame_width = int(content_size[0]) if content_size is not None else 1280
-            for _ in range(12):
+            for _ in range(40):
                 if runtime.stopped:
                     cancelled, reason = True, "stopped"
                     return None, False
@@ -348,6 +348,10 @@ def run_input_mapping_diagnostic(
             for name, ux, uy in direction_specs:
                 if cancelled:
                     break
+                runtime.log(
+                    f"可达范围扫描 {name}：起点 ({anchor.cx:.0f},{anchor.cy:.0f})。",
+                    detail=True,
+                )
                 edge, boundary_found = sweep_to_boundary(ux, uy, anchor)
                 if edge is None:
                     break
