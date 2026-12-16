@@ -287,26 +287,34 @@ class _MiracleFeastScreenshot:
     directory: Path | None
     mask_uid: bool = True
     handled: bool = False
+    ocr_failed: bool = False
 
-    def try_capture(self, runtime: Runtime, frame: Frame) -> bool:
+    def try_capture(self, runtime: Runtime, frame: Frame, vision: CookingVision) -> bool:
         """Hold on the result screen once, before the next continue click."""
         if self.directory is None or self.handled or runtime.stopped:
             return False
-        try:
-            hit = runtime.find_text(r"(?i)奇\s*[迹跡蹟]\s*的\s*盛\s*宴|miracle\s*feast", frame=frame, regex=True)
-        except TaskStopped:
-            raise
-        except Exception as exc:
+        title = vision.detect_result_title(frame)
+        if title == "perfect":
             self.handled = True
-            runtime.log(f"本轮奇迹盛宴 OCR 不可用，继续烹饪（{type(exc).__name__}）。")
             return False
-        if hit is None or runtime.stopped:
-            return False
+        if title is None:
+            if self.ocr_failed:
+                return False
+            try:
+                hit = runtime.find_text(r"(?i)奇\s*[迹跡蹟]\s*的\s*盛\s*宴|miracle\s*feast", frame=frame, regex=True)
+            except TaskStopped:
+                raise
+            except Exception as exc:
+                self.ocr_failed = True
+                runtime.log(f"本轮奇迹盛宴 OCR 不可用，继续使用模板识别（{type(exc).__name__}）。")
+                return False
+            if hit is None or runtime.stopped:
+                return False
         self.handled = True
         runtime.sleep(MIRACLE_FEAST_PAUSE_SEC)
         if runtime.stopped:
             return True
-        # The OCR frame predates the settlement animation. Even the fallback
+        # The detection frame predates the settlement animation. Even the fallback
         # must be a fresh capture after the pause.
         screenshot = capture_original_frame(getattr(runtime, "controller", None), frame)
         if screenshot is None and not runtime.stopped:
@@ -410,7 +418,7 @@ def run_auto_cook_loop(
         deadline_now = now
         if decision.action == "esc":
             if now >= next_esc_at:
-                if decision.kind == "stage2" and preflight_screenshot.try_capture(runtime, frame):
+                if decision.kind == "stage2" and preflight_screenshot.try_capture(runtime, frame, vision):
                     start_deadline = max(start_deadline, task_time.monotonic() + 4.0)
                     hard_start_deadline = max(hard_start_deadline, start_deadline + 12.0)
                     continue
@@ -647,7 +655,7 @@ def run_auto_cook_loop(
                 if decision.action == "esc":
                     seen_cook_overlay = True
                     if now >= next_esc_at:
-                        if decision.kind == "stage2" and round_screenshot.try_capture(runtime, frame):
+                        if decision.kind == "stage2" and round_screenshot.try_capture(runtime, frame, vision):
                             screenshot_deadline = task_time.monotonic() + 10.0
                             round_deadline = max(round_deadline, screenshot_deadline)
                             hard_round_deadline = max(hard_round_deadline, round_deadline + 12.0)

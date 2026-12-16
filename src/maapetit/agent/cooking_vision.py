@@ -41,6 +41,8 @@ from maapetit.agent.vision import anisotropic_scale
 
 # Normalized 1280x720 ROIs with generous margins around calibrated UI positions.
 SKIP_ROI = (1080, 10, 195, 75)
+RESULT_TITLE_ROI = (20, 12, 330, 80)
+RESULT_TITLE_CC_THRESHOLD = 0.80
 REWARD_TITLE_ROI = (520, 130, 240, 85)
 REWARD_CONTINUE_ROI = (530, 620, 220, 80)
 
@@ -334,6 +336,8 @@ class CookingVision:
         self._skip_cache: dict[tuple[float, float], _SkipTemplates] = {}
         self._skip: _SkipTemplates | None = None
         self._load_skip()
+        self._miracle_feast = self._gray("miracle_feast_en")
+        self._perfect = self._gray("perfect_en")
         self._rewards = tuple(
             pair for suffix in ("", "_en")
             if (pair := self._load_reward(suffix)) is not None
@@ -697,6 +701,22 @@ class CookingVision:
             y = max(0, min(crop.shape[0] - h, (ay + by) // 2))
             if self._has_gold_title_ink(crop[y : y + h, x : x + w]):
                 return min(a, b)
+        return None
+
+    def detect_result_title(self, frame: Frame) -> Literal["miracle_feast", "perfect"] | None:
+        """Unknown titles and animation frames still need OCR."""
+        x, y, w, h = self.hud_roi(RESULT_TITLE_ROI, vertical_anchors=(0,))
+        if frame.ndim != 3 or frame.shape[0] < y + h or frame.shape[1] < x + w:
+            return None
+        gray = cv2.cvtColor(frame[y : y + h, x : x + w], cv2.COLOR_BGR2GRAY)
+        if self._miracle_feast is not None:
+            score, _, _ = self._safe_match_max(gray, self._scaled(self._miracle_feast))
+            if score >= RESULT_TITLE_CC_THRESHOLD:
+                return "miracle_feast"
+        if self._perfect is not None:
+            score, _, _ = self._safe_match_max(gray, self._scaled(self._perfect))
+            if score >= RESULT_TITLE_CC_THRESHOLD:
+                return "perfect"
         return None
 
     def detect_reward_title(self, frame: Frame) -> float | None:

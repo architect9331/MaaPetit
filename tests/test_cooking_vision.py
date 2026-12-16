@@ -557,6 +557,39 @@ class TestCookingVision(unittest.TestCase):
         main_frame = self._make_main_screen([normal_bgr, normal_bgr])
         self.assertIsNone(self.vision.detect_high_quality_warning(main_frame, allow_structural_fallback=True))
 
+    def test_english_result_titles_bypass_ocr(self) -> None:
+        from maapetit.agent.action.cooking import _MiracleFeastScreenshot
+
+        for name, x in (("perfect", 42), ("miracle_feast", 88)):
+            with self.subTest(name=name), TemporaryDirectory() as tmp:
+                frame = np.zeros((720, 1280, 3), np.uint8)
+                path = self.tpl_dir / f"cook_{name}_en.png"
+                frame[35:70, x:304] = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                rt = _FakeAutoCookRuntime([frame])
+                rt.find_text = Mock()
+                rt.sleep = Mock()
+                state = _MiracleFeastScreenshot(Path(tmp))
+                self.assertEqual(state.try_capture(rt, frame, self.vision), name == "miracle_feast")
+                self.assertFalse(state.try_capture(rt, frame, self.vision))
+                rt.find_text.assert_not_called()
+                self.assertEqual(len(list(Path(tmp).glob("*.png"))), int(name == "miracle_feast"))
+
+    def test_ocr_failure_during_fade_keeps_template_detection_active(self) -> None:
+        from maapetit.agent.action.cooking import _MiracleFeastScreenshot
+
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        rt = _FakeAutoCookRuntime([frame])
+        rt.find_text = Mock(side_effect=RuntimeError("OCR unavailable"))
+        rt.sleep = Mock()
+        with TemporaryDirectory() as tmp:
+            state = _MiracleFeastScreenshot(Path(tmp))
+            self.assertFalse(state.try_capture(rt, frame, self.vision))
+            self.assertFalse(state.try_capture(rt, frame, self.vision))
+            path = self.tpl_dir / "cook_miracle_feast_en.png"
+            frame[35:70, 88:304] = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+            self.assertTrue(state.try_capture(rt, frame, self.vision))
+            rt.find_text.assert_called_once()
+
     def test_miracle_feast_screenshot_holds_stage2_and_saves_once(self) -> None:
         from maapetit.agent.action.cooking import SAFE_CONTINUE_CLICK
 
@@ -629,8 +662,8 @@ class TestCookingVision(unittest.TestCase):
 
                 rt.controller.post_screencap.side_effect = capture
                 state = _MiracleFeastScreenshot(Path(tmp))
-                self.assertTrue(state.try_capture(rt, before))
-                self.assertFalse(state.try_capture(rt, before))
+                self.assertTrue(state.try_capture(rt, before, self.vision))
+                self.assertFalse(state.try_capture(rt, before, self.vision))
                 rt.controller.post_screencap.assert_called_once()
                 self.assertEqual(rt.controller.set_screenshot_use_raw_size.call_args_list, [call(True), call(False)])
                 self.assertEqual(rt._idx, 0 if success else 1)
@@ -649,8 +682,8 @@ class TestCookingVision(unittest.TestCase):
         rt.find_text = lambda *_a, **_kw: SimpleNamespace(text="奇迹的盛宴")
         state = _MiracleFeastScreenshot(Path("unused"))
         with patch("maapetit.agent.action.cooking.save_image", side_effect=OSError("disk full")) as save:
-            self.assertTrue(state.try_capture(rt, picture))
-            self.assertFalse(state.try_capture(rt, picture))
+            self.assertTrue(state.try_capture(rt, picture, self.vision))
+            self.assertFalse(state.try_capture(rt, picture, self.vision))
             save.assert_called_once()
         self.assertTrue(any("截图保存失败" in msg for msg in rt.logs))
 
