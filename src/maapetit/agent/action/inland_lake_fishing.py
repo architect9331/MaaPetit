@@ -715,7 +715,8 @@ class _ContinuousLinePatrol:
         self._pivot_lock_ticks: int = 0
         self._pivot_cum_dx: int = 0
         self.pivoting: bool = False
-        # Last turn-in-place step: (dx, bearing before it, made standing still since the step before).
+        # Last turn-in-place step: (dx, bearing before it, made standing still since the step before and not just
+        # after a pause).
         self._last_pivot: tuple[int, float, bool] | None = None
         self._cam_px_per_deg_samples: list[float] = []
         self._one_shot_done: bool = False
@@ -756,7 +757,8 @@ class _ContinuousLinePatrol:
     def _calibrate_camera(self, last_pivot: tuple[int, float, bool] | None, bearing_deg: float) -> None:
         """Learn `cam_px_per_deg` from the bearing change after a turn in place (the character stood still).
 
-        The first step after walking is left out: the character is still sliding on, which also moves the bearing.
+        The first step after walking is left out: the character is still sliding on, which also moves the bearing. So
+        are a step from before a pause (fishing, a popup) and the first one after it.
         """
         if last_pivot is None:
             return
@@ -1046,9 +1048,16 @@ class _ContinuousLinePatrol:
         last_pivot, self._last_pivot = self._last_pivot, None
         self._after_pause = self._last_step_at is not None and float(now) - self._last_step_at > CORNER_PAUSE_S
         self._last_step_at = float(now)
+        if self._after_pause:
+            # Fishing or a popup since the last step may have moved the camera or the character: the bearing now is
+            # not that step's doing. A turn under way still ends standing, but starts again with the usual step.
+            last_pivot = None
+            self._one_shot_done = False
+            self._reset_pivot_lock()
         if not self.pivoting:
             self._one_shot_done = False
         if plan.at_dead_end:
+            self._corner_last_tap = None
             self._reset_pivot_lock()
             self.pivoting = False
             self.dead_end_ticks += 1
@@ -1080,11 +1089,17 @@ class _ContinuousLinePatrol:
                     camera_move_fn=self._cam,
                     turn_sign=self.preferred_side_sign or 1,
                 )
+                # Facing back now: the bend and the straight seen before are behind the character.
+                self.turn_hint_sign = 0
+                self._turn_hint_ticks = 0
+                self._last_seen_straight = False
+                self._dead_end_creep_ticks = 0
                 return ("turned_around", 0.0)
             return ("route_end", 0.0)
 
         self.dead_end_ticks = 0
         if not plan.found:
+            self._corner_last_tap = None
             self._reset_pivot_lock()
             self.pivoting = False
             self.missing_ticks += 1
@@ -1152,10 +1167,10 @@ class _ContinuousLinePatrol:
                 yaw_dx = one_shot_dx
             self._pivot_cum_dx += abs(yaw_dx)
             if self._pivot_lock_ticks >= 6 or self._pivot_cum_dx >= 900:
-                self.pivot_lock_sign = 0
-                self._pivot_lock_ticks = 0
-                self._pivot_cum_dx = 0
-            standing = self.pivoting
+                self._reset_pivot_lock()
+            # Left out of the camera measure like the first step after walking: just after a pause the character
+            # may still be settling where fishing left it.
+            standing = self.pivoting and not self._after_pause
             self.pivoting = True
             self.stop_walk(adapter)
             self.straight_ticks = 0

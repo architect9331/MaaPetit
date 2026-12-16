@@ -607,11 +607,25 @@ def plan_white_line_contour_2d(
         near_cells = max(28.0, float(lookahead_px) - gap_credit) / scale
         far_cells = max(48.0, float(preview_px) - gap_credit) / scale
         near_d = _best_frontier(
-            _frontier_points(dist_map, comp_mask, near_cells, player_xy=(px, py), scale=scale)
+            _frontier_points(
+                dist_map,
+                comp_mask,
+                near_cells,
+                player_xy=(px, py),
+                scale=scale,
+                preferred_side_sign=preferred_side_sign,
+            )
         )
         if near_d is not None:
             far_d = _best_frontier(
-                _frontier_points(dist_map, comp_mask, far_cells, player_xy=(px, py), scale=scale)
+                _frontier_points(
+                    dist_map,
+                    comp_mask,
+                    far_cells,
+                    player_xy=(px, py),
+                    scale=scale,
+                    preferred_side_sign=preferred_side_sign,
+                )
             )
             raw = max_d_cells * scale
             traced = _Trace(
@@ -628,9 +642,10 @@ def plan_white_line_contour_2d(
                 dead_end=raw < _MIN_FORWARD_REACH_PX,
             )
 
-    if traced is None and ends_ahead:
+    if traced is None and ends_ahead and rear_px >= _REAR_DEAD_END_MIN_PX:
         # The line runs on straight ahead and ends there: the character is on the route, not past a corner, so a
         # leg crossing just behind is the one it came along (walking on along a short last leg after a corner).
+        # With no line under the feet the stub may be something pale (an outfit part): look beside and behind first.
         return LineContour2DPlan(found=False, at_dead_end=True, rear_px=rear_px, mask_px=mask_px)
     if traced is None:
         overshot = _check_overshot_side_arm(

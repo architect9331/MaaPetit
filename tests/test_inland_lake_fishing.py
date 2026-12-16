@@ -782,6 +782,24 @@ class InlandFishingVisionTests(unittest.TestCase):
         self.assertTrue(plan.found)
         self.assertGreater(plan.bearing_deg, 60.0)
 
+    def test_issue_619_off_the_line_something_pale_above_the_character_does_not_end_the_route(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        # No line under the feet, and something pale (an outfit part) ~30 px out of the top of the character's zone.
+        stub = np.zeros((720, 1280), dtype=np.uint8)
+        stub[250:300, 631:649] = 255
+        # The line it left runs off behind it to one side: turn back onto it instead of ending the route there.
+        for side, cols in ((1, slice(850, 1150)), (-1, slice(130, 430))):
+            with self.subTest(side=side):
+                mask = stub.copy()
+                mask[480:498, cols] = 255
+                plan = plan_white_line_contour_2d(frame, line_mask=mask)
+                self.assertTrue(plan.found)
+                self.assertGreater(plan.bearing_deg * side, 60.0)
+        # Nothing else in view: the line ends there.
+        plan = plan_white_line_contour_2d(frame, line_mask=stub)
+        self.assertFalse(plan.found)
+        self.assertTrue(plan.at_dead_end)
+
 
 class InlandLakeFishingLoopTests(unittest.TestCase):
     def test_patrol_keeps_specific_food_stop_reason(self) -> None:
@@ -2381,8 +2399,11 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(_step(-2.0), "moved")
         self.assertIn("down", keys)
 
-    def _corner_rig(self) -> tuple[Callable[[ilf._ContinuousLinePatrol, float], str], Callable[..., list[list[int]]]]:
-        """`step(patrol, bearing)`, and `turn(patrol, cam, bearing, px_per_deg)` through one corner standing still."""
+    def _corner_rig(self) -> tuple[Callable[..., str], Callable[..., list[list[int]]]]:
+        """`step(patrol, bearing)`, and `turn(patrol, cam, bearing, px_per_deg)` through one corner standing still.
+
+        Both take `now=` (seconds, default 0): steps further apart than `CORNER_PAUSE_S` had a pause between them.
+        """
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         runtime = SimpleNamespace(stopped=False, controller=None, log=lambda *a, **kw: None, sleep=lambda *a, **kw: None)
         adapter = SimpleNamespace(
@@ -2394,7 +2415,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             wait=lambda _s, restore=False: None,
         )
 
-        def step(patrol: ilf._ContinuousLinePatrol, bearing: float) -> str:
+        def step(patrol: ilf._ContinuousLinePatrol, bearing: float, now: float = 0.0) -> str:
             plan = LineContour2DPlan(
                 found=True,
                 at_dead_end=False,
@@ -2410,7 +2431,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 adapter,
                 frame,
                 plan,
-                now=0.0,
+                now=now,
                 align_camera=True,
                 loop_at_end=True,
                 has_fish_candidate=False,
@@ -2418,12 +2439,14 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             )
             return status
 
-        def turn(patrol: ilf._ContinuousLinePatrol, cam: list[int], bearing: float, px_per_deg: float) -> list[list[int]]:
+        def turn(
+            patrol: ilf._ContinuousLinePatrol, cam: list[int], bearing: float, px_per_deg: float, now: float = 0.0
+        ) -> list[list[int]]:
             """Camera moves of each turn-in-place step, until it walks on."""
             steps: list[list[int]] = []
             for _ in range(20):
                 sent = len(cam)
-                if step(patrol, bearing) != "pivoted":
+                if step(patrol, bearing, now) != "pivoted":
                     return steps
                 steps.append(cam[sent:])
                 bearing -= sum(cam[sent:]) / px_per_deg  # standing still: the bearing moves with the camera only
@@ -2496,6 +2519,30 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         back = turn(patrol, cam, -2.0 - 300 / 19.6, 19.6)
         self.assertTrue(back)
         self.assertTrue(all(len(moves) == 1 and -300 <= moves[0] < 0 for moves in back))
+
+    def test_issue_619_a_pause_mid_turn_is_not_taken_for_the_turn_step_before_it(self) -> None:
+        step, turn = self._corner_rig()
+        cam: list[int] = []
+        patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, _dy=0: cam.append(int(dx)))
+        turn(patrol, cam, -82.0, 19.6)
+        self.assertEqual(step(patrol, -2.0), "moved")
+        # Fishing (`CORNER_PAUSE_S`) just after the first step of a corner, and the camera has moved meanwhile: the
+        # next step is the usual one again, not the big turn that the step before the pause would lead to.
+        self.assertEqual(step(patrol, -82.0, now=10.0), "pivoted")
+        sent = len(cam)
+        self.assertEqual(step(patrol, -70.0, now=20.0), "pivoted")
+        self.assertEqual(cam[sent:], [-300])
+        sent = len(cam)
+        self.assertEqual(step(patrol, -70.0 + 300 / 19.6, now=20.0), "pivoted")
+        self.assertLess(sum(cam[sent:]), -300)
+        # Fishing again just after that big turn: the bearing then is not the big turn's doing, and the first step
+        # after it is not measured either (the character may still be settling). It still ends the turn standing.
+        samples = len(patrol._cam_px_per_deg_samples)
+        rest = turn(patrol, cam, -30.0, 19.6, now=30.0)
+        self.assertTrue(rest)
+        self.assertEqual(rest[0], [-300])
+        self.assertEqual(len(patrol._cam_px_per_deg_samples), samples + len(rest) - 1)
+        self.assertTrue(all(abs(sample - 19.6) < 0.5 for sample in patrol._cam_px_per_deg_samples))
 
     def test_issue_619_walks_on_to_a_sharp_corner_and_turns_there(self) -> None:
         # Walking along at ~80 px a frame; the corner comes into view between two frames.
