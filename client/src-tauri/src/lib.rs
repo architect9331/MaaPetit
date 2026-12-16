@@ -353,14 +353,16 @@ pub fn run() {
             app.manage(std::sync::OnceLock::from(clock));
             // QQ 指令网关：有已配置的 QQ 机器人渠道时自动连 QQ 网关收私聊指令
             let qq_handle = app.handle().clone();
-            let qq_start: maapetit_app::qq_commands::StartNotifier = Arc::new(move |instance_id| {
-                let _ = qq_handle.emit(
-                    "qq-command-start",
-                    serde_json::json!({ "instanceId": instance_id }),
-                );
+            let qq_start: maapetit_app::bot::StartNotifier = Arc::new(move |instance_id, request_id| {
+                qq_handle
+                    .emit(
+                        "qq-command-start",
+                        serde_json::json!({ "instanceId": instance_id, "requestId": request_id }),
+                    )
+                    .is_ok()
             });
             let qq_stats_handle = app.handle().clone();
-            let qq_stats: maapetit_app::qq_commands::StatNotifier =
+            let qq_stats: maapetit_app::bot::StatNotifier =
                 Arc::new(move |kind, request_id| {
                     qq_stats_handle
                         .emit(
@@ -369,17 +371,15 @@ pub fn run() {
                         )
                         .is_ok()
                 });
-            tauri::async_runtime::spawn(maapetit_app::qq_commands::run(
+            tauri::async_runtime::spawn(maapetit_app::bot::run_qq(
                 app_config.clone(),
                 maa_state.clone(),
-                events.clone(),
                 qq_start.clone(),
                 qq_stats.clone(),
             ));
-            tauri::async_runtime::spawn(maapetit_app::qq_commands::run_weixin(
+            tauri::async_runtime::spawn(maapetit_app::bot::run_weixin(
                 app_config.clone(),
                 maa_state.clone(),
-                events.clone(),
                 qq_start,
                 qq_stats,
             ));

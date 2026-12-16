@@ -152,7 +152,7 @@ export default {
     enableHint: 'Send progress during a run and results when it ends.',
     sendWhenStopped: 'Send when stopped manually',
     botCommands: 'Bot command control',
-    botCommandsHint: 'Let bound QQ / WeChat bots accept private-chat commands such as /菜单 to control auto-flows. Requires the matching channel. Starting tasks requires running MaaPetit as administrator.',
+    botCommandsHint: 'Let bound QQ / WeChat bots accept private-chat commands such as /menu to control auto-flows. Requires the matching channel. Starting tasks requires running MaaPetit as administrator. Enabled by default.',
     progressStatsUnavailable: 'Fishing stats for this session are not yet available.',
     progressTitle: 'Coastal Patrol fishing in progress',
     pondProgressTitle: 'Pond Auto-Fishing in progress',

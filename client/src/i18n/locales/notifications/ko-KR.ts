@@ -152,7 +152,7 @@ export default {
     enableHint: '실행 중 진행 상황과 종료 시 결과를 전송합니다.',
     sendWhenStopped: '수동 중지 시 전송',
     botCommands: 'Bot 명령 제어',
-    botCommandsHint: '바인딩된 QQ / WeChat 봇이 /메뉴 같은 1:1 채팅 명령으로 자동 흐름을 제어할 수 있게 합니다. 해당 채널 등록이 필요합니다. 작업 시작에는 MaaPetit을 관리자 권한으로 실행해야 합니다.',
+    botCommandsHint: '바인딩된 QQ / WeChat 봇이 /메뉴 같은 1:1 채팅 명령으로 자동 흐름을 제어할 수 있게 합니다. 해당 채널 등록이 필요합니다. 작업 시작에는 MaaPetit을 관리자 권한으로 실행해야 합니다. 이 기능은 기본적으로 켜져 있습니다.',
     progressStatsUnavailable: '이번 낚시 통계를 아직 가져오지 못했습니다.',
     progressTitle: '해안 순찰 낚시 진행 중',
     pondProgressTitle: '연못 자동 낚시 진행 중',

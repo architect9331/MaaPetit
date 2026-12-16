@@ -304,6 +304,7 @@ const DELIVERY: &[&str] = &[
     "sendOnRadiantCatch",
     "detailLevel",
     "includeFishingStats",
+    "botCommands",
 ];
 
 impl AppConfigState {
@@ -566,6 +567,58 @@ mod tests {
         let view = task_view(&task, Some(&project));
         assert!(!view.to_string().contains("secret"));
         assert_eq!(view["optionValues"]["form"]["values"]["label"], "visible");
+    }
+
+    #[test]
+    fn delivery_projection_keeps_bot_command_switch() {
+        let delivery = select(
+            &json!({"enable":true,"botCommands":false,"qqCommands":true,"secret":"hidden"}),
+            DELIVERY,
+        );
+        assert_eq!(delivery["botCommands"], false);
+        assert!(delivery.get("qqCommands").is_none());
+        assert!(delivery.get("secret").is_none());
+    }
+
+    #[test]
+    fn web_round_trip_keeps_bot_command_switch_off() {
+        let dir = temp_dir().join(format!(
+            "maapetit-bot-switch-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&dir, &dir);
+        store
+            .save_config(
+                0,
+                json!({
+                    "version":"1.0",
+                    "instances":[],
+                    "settings":{"externalNotification":{
+                        "delivery":{"enable":true,"botCommands":false},
+                        "configs":[]
+                    }}
+                }),
+            )
+            .unwrap();
+        let config = store.web_config()["config"].take();
+        assert_eq!(
+            config["settings"]["externalNotification"]["delivery"]["botCommands"],
+            false
+        );
+        store
+            .apply_web(ConfigChange {
+                _locks: None,
+                revision: 1,
+                config,
+                change: None,
+            })
+            .unwrap();
+        assert_eq!(
+            store.snapshot().value["settings"]["externalNotification"]["delivery"]["botCommands"],
+            false
+        );
+        remove_dir_all(dir).unwrap();
     }
 
     #[test]

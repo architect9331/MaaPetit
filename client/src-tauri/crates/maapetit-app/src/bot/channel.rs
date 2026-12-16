@@ -1,0 +1,408 @@
+//! Channel bindings, validation and reply delivery shared by Bot commands.
+
+use maapetit_config::AppConfigState;
+use maapetit_notification::qq_command_api::{self, QqSendFailure};
+use maapetit_notification::NotificationConfig;
+use maapetit_notification::{qq_bot_markdown_chunks, qq_bot_text_chunks};
+use serde_json::Value;
+
+use super::note;
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Target {
+    pub app_id: String,
+    pub app_secret: String,
+    pub openid: String,
+    pub markdown: bool,
+}
+
+/// Where an asynchronous result (stats, start result or timeout) must go.
+#[derive(Clone)]
+pub enum ReplyTarget {
+    Qq {
+        app_id: String,
+        app_secret: String,
+        openid: String,
+        markdown: bool,
+    },
+    Weixin {
+        binding_id: String,
+        context_token: String,
+    },
+}
+
+impl ReplyTarget {
+    pub fn from_qq(target: &Target) -> Self {
+        Self::Qq {
+            app_id: target.app_id.clone(),
+            app_secret: target.app_secret.clone(),
+            openid: target.openid.clone(),
+            markdown: target.markdown,
+        }
+    }
+}
+
+/// Collect enabled QQ Bot channels that have complete credentials.
+pub fn qq_targets(config: &AppConfigState) -> Vec<Target> {
+    let snapshot = config.snapshot();
+    let value = &snapshot.value;
+    let project = config.loaded_project_name().unwrap_or_default().to_string();
+    let mut targets = Vec::new();
+    let Some(list) = value["settings"]["externalNotification"]["configs"].as_array() else {
+        return targets;
+    };
+    for item in list {
+        if item["enabled"] == false || item["type"] != "qqBot" {
+            continue;
+        }
+        let Ok(opened) = maapetit_config::notification(&project, item) else {
+            continue;
+        };
+        let Ok(channel) = serde_json::from_value::<NotificationConfig>(opened) else {
+            continue;
+        };
+        let (Some(app_id), Some(app_secret), Some(openid)) =
+            (channel.app_id, channel.app_secret, channel.user_openid)
+        else {
+            continue;
+        };
+        if app_id.trim().is_empty() || app_secret.trim().is_empty() || openid.trim().is_empty() {
+            continue;
+        }
+        targets.push(Target {
+            app_id,
+            app_secret,
+            openid,
+            markdown: channel.format.as_deref() == Some("markdown"),
+        });
+    }
+    targets
+}
+
+/// Which switch value wins when both the new and legacy keys exist.
+pub fn commands_enabled_value(delivery: &Value) -> bool {
+    delivery["botCommands"]
+        .as_bool()
+        .or_else(|| delivery["qqCommands"].as_bool())
+        .unwrap_or(true)
+}
+
+/// The shared Bot command switch (QQ and WeChat).
+pub fn commands_enabled(config: &AppConfigState) -> bool {
+    let snapshot = config.snapshot();
+    commands_enabled_value(&snapshot.value["settings"]["externalNotification"]["delivery"])
+}
+
+/// Does this QQ target still match an enabled channel in the latest config?
+pub fn target_still_valid(config: &AppConfigState, target: &Target) -> bool {
+    qq_targets(config).into_iter().any(|current| {
+        current.app_id == target.app_id
+            && current.app_secret == target.app_secret
+            && current.openid == target.openid
+    })
+}
+
+/// Validate a reply address against the latest config and switch.
+pub fn target_valid(config: &AppConfigState, target: &ReplyTarget) -> Result<(), String> {
+    if !commands_enabled(config) {
+        return Err("Bot 指令控制已关闭".into());
+    }
+    match target {
+        ReplyTarget::Qq {
+            app_id,
+            app_secret,
+            openid,
+            ..
+        } => {
+            let current = Target {
+                app_id: app_id.clone(),
+                app_secret: app_secret.clone(),
+                openid: openid.clone(),
+                markdown: false,
+            };
+            if target_still_valid(config, &current) {
+                Ok(())
+            } else {
+                Err("QQ 机器人绑定已变更".into())
+            }
+        }
+        ReplyTarget::Weixin { binding_id, .. } => {
+            if maapetit_notification::weixin::binding_valid(binding_id) {
+                Ok(())
+            } else {
+                Err("微信绑定已变更".into())
+            }
+        }
+    }
+}
+
+fn next_active_seq() -> u64 {
+    (chrono::Utc::now().timestamp_millis() as u64 % 0xFFFF_FFFF) + 1
+}
+
+struct SegmentError {
+    failure: QqSendFailure,
+    accepted: usize,
+}
+
+fn escape_qq_line(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for c in value.chars() {
+        if c.is_ascii_punctuation() {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped
+}
+
+/// Retry one authentication failure with a fresh token; never loop forever.
+fn should_refresh(failure: &QqSendFailure, refreshed: bool) -> bool {
+    failure.is_auth() && !refreshed
+}
+
+async fn send_qq_segments(
+    token: &mut String,
+    target: &Target,
+    msg_id: Option<&str>,
+    seq: &mut u64,
+    chunks: &[String],
+    markdown: bool,
+    keyboard: Option<Value>,
+) -> Result<(), SegmentError> {
+    for (index, chunk) in chunks.iter().enumerate() {
+        let mut refreshed = false;
+        loop {
+            *seq += 1;
+            let keyboard = if markdown && chunks.len() == 1 {
+                keyboard.clone()
+            } else {
+                None
+            };
+            match qq_command_api::qq_send_reply(
+                token,
+                &target.app_id,
+                &target.openid,
+                msg_id,
+                *seq,
+                chunk,
+                markdown.then_some(chunk.as_str()),
+                keyboard,
+            )
+            .await
+            {
+                Ok(()) => break,
+                Err(failure) if should_refresh(&failure, refreshed) => {
+                    match qq_command_api::qq_access_token(&target.app_id, &target.app_secret).await {
+                        Ok(fresh) => {
+                            *token = fresh;
+                            refreshed = true;
+                            note("QQ access token expired; retrying reply with a fresh token");
+                        }
+                        Err(_) => {
+                            return Err(SegmentError { failure, accepted: index });
+                        }
+                    }
+                }
+                Err(failure) => return Err(SegmentError { failure, accepted: index }),
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn send_qq_chunks(
+    token: &mut String,
+    target: &Target,
+    msg_id: Option<&str>,
+    seq: &mut u64,
+    chunks: &[String],
+    markdown: bool,
+    keyboard: Option<Value>,
+) -> Result<(), QqSendFailure> {
+    send_qq_segments(token, target, msg_id, seq, chunks, markdown, keyboard)
+        .await
+        .map_err(|error| {
+            if error.accepted > 0 {
+                note(&format!(
+                    "QQ reply partial: accepted {} of {} segments",
+                    error.accepted,
+                    chunks.len()
+                ));
+            }
+            error.failure
+        })
+}
+
+/// Send a command reply. `markdown_override` lets the stats path supply its
+/// own Markdown body; otherwise a bold title is added to `text`.
+///
+/// Fallbacks are attempted only after a confirmed rejection and only before
+/// any segment was accepted, so an ambiguous timeout never duplicates text.
+pub async fn send_qq_reply(
+    token: &mut String,
+    target: &Target,
+    msg_id: &str,
+    seq: &mut u64,
+    text: &str,
+    markdown_override: Option<&str>,
+    keyboard: Option<Value>,
+) -> Result<(), QqSendFailure> {
+    let msg_id = (!msg_id.is_empty()).then_some(msg_id);
+    if target.markdown {
+        let markdown = match markdown_override {
+            Some(markdown) => markdown.to_string(),
+            None => {
+                let mut lines = text.lines();
+                let title = escape_qq_line(lines.next().unwrap_or("MaaPetit"));
+                let rest = lines.map(escape_qq_line).collect::<Vec<_>>().join("\n");
+                if rest.is_empty() {
+                    format!("**{title}**")
+                } else {
+                    format!("**{title}**\n{rest}")
+                }
+            }
+        };
+        match qq_bot_markdown_chunks(&markdown) {
+            Ok(chunks) => {
+                let with_keyboard = keyboard.clone();
+                match send_qq_chunks(
+                    token,
+                    target,
+                    msg_id,
+                    seq,
+                    &chunks,
+                    true,
+                    with_keyboard,
+                )
+                .await
+                {
+                    Ok(()) => return Ok(()),
+                    Err(failure)
+                        if failure.allows_fallback() && chunks.len() == 1 && keyboard.is_some() =>
+                    {
+                        // A confirmed rejection means the Markdown+keyboard message
+                        // was not accepted; retry once without the keyboard first.
+                        match send_qq_chunks(
+                            token,
+                            target,
+                            msg_id,
+                            seq,
+                            &chunks,
+                            true,
+                            None,
+                        )
+                        .await
+                        {
+                            Ok(()) => return Ok(()),
+                            Err(plain_failure) if plain_failure.allows_fallback() => {
+                                return send_plain(token, target, msg_id, seq, text).await;
+                            }
+                            Err(failure) => return Err(failure),
+                        }
+                    }
+                    Err(failure) if failure.allows_fallback() && chunks.len() == 1 => {
+                        return send_plain(token, target, msg_id, seq, text).await;
+                    }
+                    Err(failure) => return Err(failure),
+                }
+            }
+            Err(_) => return send_plain(token, target, msg_id, seq, text).await,
+        }
+    }
+    send_plain(token, target, msg_id, seq, text).await
+}
+
+async fn send_plain(
+    token: &mut String,
+    target: &Target,
+    msg_id: Option<&str>,
+    seq: &mut u64,
+    text: &str,
+) -> Result<(), QqSendFailure> {
+    let chunks = qq_bot_text_chunks(text);
+    send_qq_chunks(token, target, msg_id, seq, &chunks, false, None).await
+}
+
+/// Send an asynchronous result (stats, start result or timeout) to the original
+/// requester after re-checking the current switch and binding.
+pub async fn send_target_message(
+    config: &AppConfigState,
+    target: &ReplyTarget,
+    text: &str,
+    markdown: Option<&str>,
+) -> Result<(), String> {
+    target_valid(config, target)?;
+    match target {
+        ReplyTarget::Qq {
+            app_id,
+            app_secret,
+            openid,
+            markdown: markdown_enabled,
+        } => {
+            let target = Target {
+                app_id: app_id.clone(),
+                app_secret: app_secret.clone(),
+                openid: openid.clone(),
+                markdown: *markdown_enabled,
+            };
+            let mut token = qq_command_api::qq_access_token(app_id, app_secret)
+                .await
+                .map_err(|error| error)?;
+            let mut seq = next_active_seq();
+            send_qq_reply(
+                &mut token,
+                &target,
+                "",
+                &mut seq,
+                text,
+                markdown,
+                None,
+            )
+            .await
+            .map_err(|error| error.safe_message())
+        }
+        ReplyTarget::Weixin {
+            binding_id,
+            context_token,
+        } => maapetit_notification::weixin::reply_command(binding_id, context_token, text)
+            .await
+            .map_err(|error| error),
+    }
+}
+
+/// Get an access token through the shared cache; kept here for the QQ loop.
+pub async fn token_for(target: &Target) -> Result<String, String> {
+    qq_command_api::qq_access_token(&target.app_id, &target.app_secret).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auth_failure_refreshes_token_only_once() {
+        let auth = QqSendFailure::Auth {
+            http: 401,
+            code: Some(11244),
+        };
+        assert!(should_refresh(&auth, false));
+        assert!(!should_refresh(&auth, true));
+        let rejected = QqSendFailure::Rejected {
+            http: 400,
+            code: Some(1),
+        };
+        assert!(!should_refresh(&rejected, false));
+        let unknown = QqSendFailure::Unknown {
+            http: None,
+            reason: "timeout",
+        };
+        assert!(!should_refresh(&unknown, false));
+    }
+
+    #[test]
+    fn qq_markdown_lines_escape_user_content() {
+        assert_eq!(escape_qq_line("a*b_c"), "a\\*b\\_c");
+        assert_eq!(escape_qq_line("中文"), "中文");
+    }
+}

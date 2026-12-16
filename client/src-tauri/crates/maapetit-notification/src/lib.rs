@@ -1293,6 +1293,46 @@ fn invalidate_qq_token(app_id: &str, token: &str) {
     }
 }
 
+/// Shared QQ Bot access token lookup for notification delivery and the command gateway.
+/// Uses the same cache and expiry handling as automatic notifications.
+pub async fn qq_bot_access_token(app_id: &str, app_secret: &str) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .retry(reqwest::retry::never())
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(15))
+        .user_agent(QQ_USER_AGENT)
+        .build()
+        .map_err(|_| "无法初始化 QQ 请求客户端".to_string())?;
+    qq_access_token(&client, QQ_TOKEN_URL, app_id, app_secret).await
+}
+
+/// Invalidate a cached QQ Bot token after the server rejected it.
+pub fn qq_bot_invalidate_token(app_id: &str, token: &str) {
+    invalidate_qq_token(app_id, token);
+}
+
+/// Split a QQ text reply with the same limits used by automatic notifications.
+pub fn qq_bot_text_chunks(content: &str) -> Vec<String> {
+    let chunks = chunk_text(content, QQ_TEXT_CHUNK_LIMIT - 16);
+    let total = chunks.len();
+    chunks
+        .into_iter()
+        .enumerate()
+        .map(|(index, chunk)| {
+            if total > 1 {
+                format!("[{}/{}]\n{chunk}", index + 1, total)
+            } else {
+                chunk
+            }
+        })
+        .collect()
+}
+
+/// Split a QQ Markdown reply with the same limits used by automatic notifications.
+pub fn qq_bot_markdown_chunks(content: &str) -> Result<Vec<String>, String> {
+    markdown_chunks(content).map_err(|_| "QQ Markdown 内容为空或单行过长".to_string())
+}
+
 // Local UTF-16 budget, independent of the plain text limit. Keep complete
 // lines together so inline formatting and escape sequences never span requests.
 const QQ_MARKDOWN_LIMIT: usize = 1800;

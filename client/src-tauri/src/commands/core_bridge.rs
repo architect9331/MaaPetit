@@ -1322,5 +1322,16 @@ pub async fn qq_stats_reply(
     plain: String,
     markdown: Option<String>,
 ) -> Result<(), String> {
-    maapetit_app::qq_commands::complete_stats(&project, &request_id, &plain, markdown.as_deref()).await
+    maapetit_app::bot::complete_stats(&project, &request_id, &plain, markdown.as_deref()).await
+}
+
+/// 桌面端完成 QQ/微信启动请求后回传真实结果。
+#[tauri::command]
+pub async fn qq_start_result(
+    project: State<'_, Arc<AppConfigState>>,
+    request_id: String,
+    status: String,
+    reason: Option<String>,
+) -> Result<(), String> {
+    maapetit_app::bot::complete_start(&project, &request_id, &status, reason.as_deref()).await
 }

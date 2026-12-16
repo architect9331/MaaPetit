@@ -1,0 +1,189 @@
+//! WeChat ClawBot command loop (inbound authentication and dispatch).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use maapetit_config::AppConfigState;
+use maapetit_maa::MaaState;
+use maapetit_notification::weixin::{self, CommandUpdate};
+
+use super::channel::{commands_enabled, ReplyTarget};
+use super::command::{self, CommandAction};
+use super::{note, start, stats, StartNotifier, StatNotifier};
+
+/// Cursor and binding identity for the long-poll loop.
+///
+/// A changed binding must clear the cursor and discard the current batch;
+/// otherwise the next poll can replay messages from the previous binding.
+#[derive(Default)]
+struct CursorState {
+    cursor: String,
+    binding: Option<String>,
+}
+
+impl CursorState {
+    fn accept(&mut self, update: &CommandUpdate) -> bool {
+        if self.binding.as_deref() != Some(update.binding_id.as_str()) {
+            let changed = self.binding.is_some();
+            self.binding = Some(update.binding_id.clone());
+            if changed {
+                self.cursor.clear();
+                return false;
+            }
+        }
+        if !update.cursor.is_empty() {
+            self.cursor = update.cursor.clone();
+        }
+        true
+    }
+
+    fn reset(&mut self) {
+        self.cursor.clear();
+        self.binding = None;
+    }
+}
+
+pub async fn run(
+    config: Arc<AppConfigState>,
+    maa_state: Arc<MaaState>,
+    on_start: StartNotifier,
+    on_stats: StatNotifier,
+) {
+    let mut state = CursorState::default();
+    let mut connected_noted = false;
+    let mut last_error = String::new();
+    loop {
+        match weixin::poll_commands(&state.cursor).await {
+            Ok(None) => {
+                state.reset();
+                connected_noted = false;
+                tokio::time::sleep(Duration::from_secs(15)).await;
+            }
+            Ok(Some(update)) => {
+                if !state.accept(&update) {
+                    connected_noted = false;
+                    continue;
+                }
+                last_error.clear();
+                if !connected_noted {
+                    connected_noted = true;
+                    note("weixin command gateway connected");
+                }
+                if !weixin::binding_valid(&update.binding_id) {
+                    state.reset();
+                    connected_noted = false;
+                    continue;
+                }
+                for message in update.messages {
+                    let text = message.text.trim();
+                    // 只响应斜杠指令，普通聊天/历史校验码直接忽略
+                    if !command::is_command_message(text) {
+                        continue;
+                    }
+                    note(&format!("weixin received command: {}", command::command_kind(text)));
+                    if !commands_enabled(&config) {
+                        let _ = weixin::reply_command(
+                            &update.binding_id,
+                            &message.context_token,
+                            "Bot 指令控制已关闭\n请在 MaaPetit 设置 → 通知设置 中打开「Bot 指令控制」后再试。",
+                        )
+                        .await;
+                        continue;
+                    }
+                    if !weixin::binding_valid(&update.binding_id) {
+                        state.reset();
+                        connected_noted = false;
+                        break;
+                    }
+                    match command::plan(text, &config, &maa_state) {
+                        CommandAction::Reply { text: reply, .. } => {
+                            if let Err(error) = weixin::reply_command(
+                                &update.binding_id,
+                                &message.context_token,
+                                &reply,
+                            )
+                            .await
+                            {
+                                note(&format!("weixin reply failed: {error}"));
+                            }
+                        }
+                        CommandAction::Start { id, name } => {
+                            let reply = start::queue_start(
+                                Arc::clone(&config),
+                                ReplyTarget::Weixin {
+                                    binding_id: update.binding_id.clone(),
+                                    context_token: message.context_token.clone(),
+                                },
+                                &id,
+                                &name,
+                                &on_start,
+                            )
+                            .await;
+                            if let Err(error) = weixin::reply_command(
+                                &update.binding_id,
+                                &message.context_token,
+                                &reply,
+                            )
+                            .await
+                            {
+                                note(&format!("weixin start acknowledgement failed: {error}"));
+                            }
+                        }
+                        CommandAction::Stats(kind) => {
+                            stats::request_stats(
+                                Arc::clone(&config),
+                                kind.as_str(),
+                                ReplyTarget::Weixin {
+                                    binding_id: update.binding_id.clone(),
+                                    context_token: message.context_token.clone(),
+                                },
+                                &on_stats,
+                            )
+                            .await;
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                connected_noted = false;
+                if error != last_error {
+                    note(&format!("weixin command gateway: {error}"));
+                    last_error = error;
+                }
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn update(binding: &str, cursor: &str) -> CommandUpdate {
+        CommandUpdate {
+            messages: Vec::new(),
+            cursor: cursor.to_string(),
+            binding_id: binding.to_string(),
+        }
+    }
+
+    #[test]
+    fn binding_change_discards_batch_and_resets_cursor() {
+        let mut state = CursorState::default();
+        assert!(state.accept(&update("a", "cursor-a")));
+        assert_eq!(state.cursor, "cursor-a");
+        assert!(!state.accept(&update("b", "cursor-b")));
+        assert_eq!(state.cursor, "");
+        assert!(state.accept(&update("b", "cursor-b2")));
+        assert_eq!(state.cursor, "cursor-b2");
+    }
+
+    #[test]
+    fn empty_cursor_keeps_previous_position() {
+        let mut state = CursorState::default();
+        assert!(state.accept(&update("a", "cursor-a")));
+        assert!(state.accept(&update("a", "")));
+        assert_eq!(state.cursor, "cursor-a");
+    }
+}
