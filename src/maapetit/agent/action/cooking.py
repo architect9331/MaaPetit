@@ -32,13 +32,12 @@ from maa.custom_action import CustomAction
 
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.cooking_vision import (
-    CookStartButton,
-    CookingSkipController,
-    HighQualityWarningHit,
-    CookingVision,
     DEFAULT_COOK_MAX_QUALITY,
-    HighQualityWarningHit,
     SAFE_CONTINUE_CLICK,
+    CookingSkipController,
+    CookingVision,
+    CookStartButton,
+    HighQualityWarningHit,
     normalize_cook_max_quality,
 )
 from maapetit.agent.daily.runtime import Runtime, capture_original_frame

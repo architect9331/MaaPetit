@@ -33,11 +33,16 @@ from typing import Literal, overload
 import cv2
 import numpy as np
 
-from maapetit.agent.game_view import hud_roi, hud_x, panel_roi, panel_x, scale_vertical_roi
-from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.daily.runtime import RESOURCE
+from maapetit.agent.game_view import (
+    hud_roi,
+    hud_x,
+    panel_roi,
+    panel_x,
+    scale_vertical_roi,
+)
+from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.vision import anisotropic_scale
-
 
 # Normalized 1280x720 ROIs with generous margins around calibrated UI positions.
 SKIP_ROI = (1080, 10, 195, 75)

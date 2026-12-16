@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
-from types import SimpleNamespace
-from tempfile import TemporaryDirectory
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 import cv2
@@ -13,12 +13,12 @@ import numpy as np
 
 from maapetit.agent.action.cooking import _slot_block_message, run_auto_cook_loop
 from maapetit.agent.cooking_vision import (
-    CookingSkipController,
-    CookingVision,
     SLOT_SWATCH_BLUE_BGR,
     SLOT_SWATCH_GOLD_BGR,
     SLOT_SWATCH_NORMAL_BGR,
     SLOT_SWATCH_PURPLE_BGR,
+    CookingSkipController,
+    CookingVision,
     normalize_cook_max_quality,
 )
 
@@ -315,7 +315,7 @@ class TestCookingVision(unittest.TestCase):
         bh, bw = btn.shape[:2]
         frame[647 : 647 + bh, 1052 : 1052 + bw] = btn
         ys = y_positions if y_positions is not None else [322 + 93 * i for i in range(len(slot_colors))]
-        for cy, color in zip(ys, slot_colors):
+        for cy, color in zip(ys, slot_colors, strict=True):
             _draw_slot(frame, 1206, cy, color)
         return frame
 
@@ -598,6 +598,18 @@ class TestCookingVision(unittest.TestCase):
         frame[27:72, 46:72] = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
         return frame
 
+    def test_miracle_fork_tracks_left_hud_and_ignores_icons_outside_banner(self) -> None:
+        frame = self._make_feast()
+        self.assertIsNone(self.vision.detect_result_title(np.roll(frame, 500, axis=0)))
+        for sx, sy in ((0.75, 1.0), (1.0, 0.9)):
+            with self.subTest(sx=sx, sy=sy):
+                vision = CookingVision(horizontal_scale_fn=lambda x=sx: x, vertical_scale_fn=lambda y=sy: y)
+                squeezed = cv2.resize(frame, None, fx=sx, fy=sy, interpolation=cv2.INTER_AREA)
+                canvas = np.zeros_like(frame)
+                h, w = squeezed.shape[:2]
+                canvas[:h, :w] = squeezed
+                self.assertEqual(vision.detect_result_title(canvas), "miracle_feast")
+
     def test_result_wait_is_bounded_and_fork_needs_no_text(self) -> None:
         from maapetit.agent.action.cooking import _MiracleFeastScreenshot
 
@@ -638,7 +650,7 @@ class TestCookingVision(unittest.TestCase):
                 directory = Path(tmp) / "nested"
                 tick = iter(i / 5 for i in range(100))
                 mask_override = {} if mask_uid is None else {"miracle_feast_screenshot_mask_uid": mask_uid}
-                with patch("maapetit.agent.action.cooking.task_time.monotonic", side_effect=lambda: next(tick)):
+                with patch("maapetit.agent.action.cooking.task_time.monotonic", side_effect=tick):
                     result = run_auto_cook_loop(rt, self.vision, max_rounds=1,
                         miracle_feast_screenshot_dir=directory if enabled else None,
                         settle_sec=0.0, double_check_sec=0.0, poll_sec=0.0, **mask_override)
@@ -671,9 +683,9 @@ class TestCookingVision(unittest.TestCase):
                 rt.sleep = Mock()
                 rt.controller = Mock(resolution=(1920, 1200), cached_image=raw)
 
-                def capture():
-                    rt.sleep.assert_called_once_with(1.5)
-                    return SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=success))
+                def capture(runtime=rt, succeeded=success):
+                    runtime.sleep.assert_called_once_with(1.5)
+                    return SimpleNamespace(wait=lambda: SimpleNamespace(succeeded=succeeded))
 
                 rt.controller.post_screencap.side_effect = capture
                 state = _MiracleFeastScreenshot(Path(tmp))
@@ -692,9 +704,8 @@ class TestCookingVision(unittest.TestCase):
     def test_miracle_feast_screenshot_failure_is_nonfatal(self) -> None:
         from maapetit.agent.action.cooking import _MiracleFeastScreenshot
 
-        picture = np.zeros((720, 1280, 3), dtype=np.uint8)
-        rt = _FakeAutoCookRuntime([picture])
         picture = self._make_feast()
+        rt = _FakeAutoCookRuntime([picture])
         state = _MiracleFeastScreenshot(Path("unused"))
         with patch("maapetit.agent.action.cooking.save_image", side_effect=OSError("disk full")) as save:
             self.assertTrue(state.try_capture(rt, picture, self.vision))
