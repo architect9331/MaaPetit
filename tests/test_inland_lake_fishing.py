@@ -514,7 +514,7 @@ class InlandLinePatrolTests(unittest.TestCase):
         self.adapter = _VirtualTileWorld({})
         self.frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         self.moves: list[int] = []
-        self.patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, _dy: self.moves.append(dx))
+        self.patrol = ilf._ContinuousLinePatrol(snowy_ring=True, camera_move_fn=lambda _c, dx, _dy: self.moves.append(dx))
 
     def tick(self, bearing=0.0, *, preview=0.0, found=True, dead=False, water=0, loop=False):
         plan = LineContour2DPlan(found=found, at_dead_end=dead, bearing_deg=bearing,
@@ -537,6 +537,14 @@ class InlandLinePatrolTests(unittest.TestCase):
                         self.assertTrue(0 < self.moves[0] * sign <= 45)
                     else:
                         self.assertEqual(self.moves, [45 * sign])
+
+    def test_ring_stops_if_turning_never_reacquires_line(self) -> None:
+        for _ in range(30):
+            status, _ = self.tick(90.0, water=1)
+            if status == 'line_lost':
+                break
+        self.assertEqual(status, 'line_lost')
+        self.assertFalse(self.patrol.walking)
 
     def test_pivot_keeps_direction_until_realigned_on_zbend(self) -> None:
         for bearing in (-55.0, 82.0, 65.0, 55.0, 38.01):
