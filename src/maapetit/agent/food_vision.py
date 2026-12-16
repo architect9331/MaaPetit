@@ -524,6 +524,14 @@ def dismiss_overeat_confirm(runtime: _FoodRuntime, frame: Frame) -> bool:
 
 
 @dataclass
+class EatVerification:
+    """单次进食的空槽确认策略与失败原因；保留 perform_safe_eat 的三元组接口。"""
+
+    empty_slot_frames: int = 1
+    stop_reason: str = "进食后未能确认体力恢复"
+
+
+@dataclass
 class _SafeEatSession:
     """Explicit state machine backing `perform_safe_eat` without nested `nonlocal` closures."""
 
@@ -539,6 +547,7 @@ class _SafeEatSession:
     pre_eat_timeout_s: float = 2.6
     pre_eat_settle_s: float = 0.0
     eat_rejected_fn: Callable[[Frame], bool] | None = None
+    verification: EatVerification = field(default_factory=EatVerification)
     ref_st: FoodStatus = field(init=False)
     started_from_toast: bool = field(init=False, default=False)
     saw_animation: bool = field(init=False, default=False)
@@ -707,11 +716,17 @@ class _SafeEatSession:
         step_s = max(0.10, min(0.20, float(self.poll_interval_s)))
         settled = False
         blocked = False
+        empty_hits = 0
+        # 出现疑似空槽后，即使由体力提示触发，也不能把快捷栏隐藏当成可以按 Z。
+        require_slot = (
+            self.verification.empty_slot_frames > 1 and self.ref_st.hud_visible and not self.ref_st.food_configured
+        )
         pre_deadline = task_time.monotonic() + max(0.0, float(self.pre_eat_timeout_s))
         while not self.runtime.stopped:
             # 仅靠体力条归零触发时，首次按键前必须仍能看见快捷栏；隐藏不是零体力。
-            needs_visible_slot = not self.saw_animation and (
-                attempt_idx > 1 or (self.ref_st.hunger_zero and not self.started_from_toast)
+            needs_visible_slot = require_slot or (
+                not self.saw_animation
+                and (attempt_idx > 1 or (self.ref_st.hunger_zero and not self.started_from_toast))
             )
             blocked = self.eat_rejected_fn is not None and self.eat_rejected_fn(self.latest)
             if not blocked and pre_eat_ready_fn(self.latest) and (
@@ -730,16 +745,25 @@ class _SafeEatSession:
                 ):
                     return (True, int(self.saw_animation), self.latest)
                 if st_pre.hud_visible and not st_pre.food_configured:
-                    return (False, 0, self.latest)
-                if self.pre_eat_settle_s <= 0.0 or settled:
+                    require_slot = True
+                    empty_hits += 1
+                    if empty_hits >= self.verification.empty_slot_frames:
+                        self.verification.stop_reason = "快捷栏未配置食物"
+                        return (False, 0, self.latest)
+                    # 仅连续、空闲且快捷栏可见的帧算空槽；重新有食物后仍需稳定复核。
+                    settled = False
+                elif self.pre_eat_settle_s <= 0.0 or settled:
                     return None
-                self.runtime.sleep(self.pre_eat_settle_s)
-                if self.runtime.stopped:
-                    return (False, 0, self.latest)
-                self.latest = self.runtime.capture()
-                settled = True
-                continue
+                else:
+                    empty_hits = 0
+                    self.runtime.sleep(self.pre_eat_settle_s)
+                    if self.runtime.stopped:
+                        return (False, 0, self.latest)
+                    self.latest = self.runtime.capture()
+                    settled = True
+                    continue
             else:
+                empty_hits = 0
                 settled = False
                 dismissed_pre, settled_pre = self._try_dismiss_blocking_dialog(
                     inspect_bubble=True, require_hud_hidden=True
@@ -756,6 +780,7 @@ class _SafeEatSession:
                 return (False, 0, self.latest)
             self.latest = self.runtime.capture()
         if not self.runtime.stopped:
+            self.verification.stop_reason = "进食前等待工具空闲或界面恢复超时"
             reason = "当前状态无法打开界面" if blocked else "工具未空闲、快捷栏不可见或界面被遮挡"
             self.runtime.log(f"进食前等待超时（{reason}），第 {attempt_idx} 次尝试跳过按 Z。")
         return (False, 0, self.latest)
@@ -806,7 +831,8 @@ class _SafeEatSession:
                 continue
             if self.pre_eat_ready_fn is not None and not self.pre_eat_ready_fn(self.latest):
                 continue
-            return st.food_configured
+            # 多帧模式下交回下一次按键前的守卫；此处只确认背包已关闭。
+            return st.food_configured or (self.pre_eat_ready_fn is not None and self.verification.empty_slot_frames > 1)
         self.runtime.log("食物背包退出后未确认快捷栏恢复，跳过补按。")
         return False
 
@@ -828,17 +854,20 @@ class _SafeEatSession:
                 return (False, early)
 
         if self.bag_backoff.paused:
+            self.verification.stop_reason = "连续误开食物背包，自动进食已暂停"
             return (False, (False, 0, self.latest))
         self.saw_animation = False
         bag = FoodBagGuard()
         press_at = task_time.monotonic()
         sent = self.runtime.press_key("food", post_delay=0.0)
         if sent is False:
+            self.verification.stop_reason = "进食按键发送失败"
             self.runtime.log(f"第 {attempt_idx} 次进食按键发送失败。")
             if self.runtime.stopped:
                 return (False, (False, 0, self.latest))
             self.latest = self.runtime.capture()
             return (False, None)
+        self.verification.stop_reason = "进食后未能确认体力恢复"
         self.runtime.log(f"已发送第 {attempt_idx} 次进食按键，等待体力恢复。", detail=True)
         deadline = task_time.monotonic() + max(0.5, float(self.settle_timeout_s))
         saw_modal = False
@@ -862,6 +891,7 @@ class _SafeEatSession:
             in_bag = not z_hud_up and is_food_bag(curr, horizontal_scale_of(self.runtime))
             if bag.should_close(in_bag, task_time.monotonic()):
                 self.saw_animation = False
+                self.verification.stop_reason = "进食误开食物背包"
                 self.bag_backoff.record(self.runtime)
                 if not self._close_food_bag(bag) or self.bag_backoff.paused:
                     return (True, (False, 0, self.latest))
@@ -874,6 +904,7 @@ class _SafeEatSession:
             st = self.food_vision.inspect(curr)
             if self.eat_rejected_fn is not None and self.eat_rejected_fn(curr):
                 self.saw_animation = False
+                self.verification.stop_reason = "当前状态无法进食"
                 self.runtime.log(f"第 {attempt_idx} 次进食被游戏拒绝：当前状态无法打开界面。")
                 # 交回下一次按键前的守卫，等提示消失再复核，不额外增加按键次数。
                 return (False, None)
@@ -948,6 +979,9 @@ class _SafeEatSession:
             )
             if settled_final is not None:
                 return settled_final
+            # 多帧模式统一在下一次按键前复核，避免这里又按单帧提前终止。
+            if self.pre_eat_ready_fn is not None and self.verification.empty_slot_frames > 1:
+                continue
             # Re-check slot before sending a second Z in case food just ran out.
             st_retry = self.food_vision.inspect(self.latest)
             if st_retry.hud_visible and not st_retry.food_configured:
@@ -969,6 +1003,7 @@ def perform_safe_eat(
     pre_eat_timeout_s: float = 2.6,
     pre_eat_settle_s: float = 0.0,
     eat_rejected_fn: Callable[[Frame], bool] | None = None,
+    verification: EatVerification | None = None,
 ) -> tuple[bool, int, Frame]:
     """Press `[Z]` patiently to recover from 0 hunger while preventing double-Z overeat popups.
 
@@ -996,6 +1031,7 @@ def perform_safe_eat(
         pre_eat_timeout_s=pre_eat_timeout_s,
         pre_eat_settle_s=pre_eat_settle_s,
         eat_rejected_fn=eat_rejected_fn,
+        verification=verification or EatVerification(),
     ).run()
 
 

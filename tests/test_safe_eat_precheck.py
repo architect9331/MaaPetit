@@ -376,6 +376,64 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
         retract.assert_not_called()
         self.assertEqual(rt.keys, [])
 
+    def test_fishing_empty_slot_requires_three_consecutive_idle_frames(self) -> None:
+        from tests._fishing_fakes import FakeFishingVision, FakeForegroundInput
+
+        food = _MapFoodVision({"empty": (True, True, False), "zero": (True, True, True),
+                               "hidden": (False, False, False), "full": (True, False, True)})
+        for toast in (False, True):
+            for frames, empty in (
+                (["empty", "empty"], True),
+                (["zero", "zero", "full"], False),
+                (["empty", "hidden", "empty", "zero", "zero", "full"], False),
+                (["zero", "empty", "zero", "zero", "full"], False),
+            ):
+                rt = _ClockRuntime(frames)
+                mode = fs_mod.FishingModeConfig("鱼塘")
+                fish = FakeFishingVision(tool_tab_ready=False, rod_action_ready=False)
+                with (
+                    self.subTest(toast=toast, frames=frames),
+                    patch.object(food_mod, "task_time", SimpleNamespace(monotonic=lambda: rt.now)),
+                    patch.object(fv_mod, "retract_if_line_still_active", return_value="empty"),
+                    patch.object(fv_mod, "make_pre_eat_ready_fn", return_value=lambda f: True),
+                ):
+                    if toast:
+                        result = fs_mod.try_fallback_eat(
+                            rt, food, "empty", auto_eat=True, exhausted_recoveries=0,
+                            reason="没有力气", mode=mode, fishing_vision=fish,
+                        )
+                    else:
+                        result = fs_mod.ensure_stamina(
+                            rt, FakeForegroundInput(), food, "empty", auto_eat=True, mode=mode, fishing_vision=fish,
+                        )
+                    if empty:
+                        self.assertEqual(result.stop_reason, "快捷栏未配置食物")
+                        self.assertEqual(rt._idx, 2)
+                        self.assertEqual(rt.keys, [])
+                    else:
+                        self.assertIsInstance(result, (fs_mod.StaminaReady, fs_mod.FallbackEatRecovered))
+                        self.assertEqual(rt.keys, [VK_Z])
+
+    def test_empty_recheck_honors_stop_and_recovery(self) -> None:
+        from tests._fishing_fakes import FakeFishingVision, FakeForegroundInput
+
+        food = _MapFoodVision({"empty": (True, True, False), "full": (True, False, False)})
+        for stop in (False, True):
+            rt = _ClockRuntime(["full"])
+            if stop:
+                rt.sleep = lambda _: setattr(rt, "stopped", True)
+            with patch.object(fv_mod, "make_pre_eat_ready_fn", return_value=lambda _: True):
+                result = fs_mod.ensure_stamina(
+                    rt, FakeForegroundInput(), food, "empty", auto_eat=True, mode=fs_mod.FishingModeConfig("鱼塘"),
+                    fishing_vision=FakeFishingVision(tool_tab_ready=False, rod_action_ready=False),
+                )
+            self.assertEqual(rt.keys, [])
+            if stop:
+                self.assertEqual(result, fs_mod.StaminaExhausted("empty", "手动停止"))
+                self.assertEqual(rt._idx, 0)
+            else:
+                self.assertEqual(result, fs_mod.StaminaReady("full", released=True))
+
     def test_patrol_persistent_tool_block_does_not_claim_two_keypresses(self) -> None:
         from tests._fishing_fakes import FakeFishingVision, FakeForegroundInput
 
@@ -388,6 +446,7 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
             )
         self.assertIsInstance(result, fs_mod.StaminaExhausted)
         self.assertEqual(rt.keys, [])
+        self.assertEqual(result.stop_reason, "进食前等待工具空闲或界面恢复超时")
         self.assertIn("工具空闲", rt.logs[-1])
         self.assertNotIn("连续 2 次", rt.logs[-1])
 
