@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -115,6 +115,68 @@ class _FakeFishAI:
 
 
 class InlandFishingVisionTests(unittest.TestCase):
+    def test_patrol_overlaps_directml_and_filters_with_the_same_water_mask(self) -> None:
+        from contextvars import ContextVar
+        from threading import Barrier
+        from maapetit.agent.ort_ctypes import OrtCtypesSession
+
+        frame = np.full((720, 1280, 3), 120, dtype=np.uint8)
+        water = np.zeros(frame.shape[:2], dtype=np.uint8)
+        water[:, :500] = 255
+        output = np.zeros((1, 6, 8), dtype=np.float32)
+        output[0, :, 0] = (170, 172, 30, 20, 0.8, 0)  # Fish at (340, 320) in water.
+        output[0, :, 1] = (480, 172, 30, 20, 0.9, 0)  # Higher confidence but on land.
+        context = ContextVar("action")
+        self.addCleanup(context.reset, context.set("pond"))
+        barrier = Barrier(2, timeout=3)
+
+        def infer(_blob):
+            self.assertEqual(context.get(), "pond")
+            barrier.wait()
+            return output
+
+        def segment(img):
+            self.assertIs(img, frame)
+            barrier.wait()
+            return SimpleNamespace(water_mask=water)
+
+        net = Mock(spec=OrtCtypesSession, backend_device="dml:0")
+        net.run.side_effect = infer
+        with patch("maapetit.agent.coastal_ai._load_onnx_net", return_value=net):
+            fish = ilf.FishDetectorAI()
+        seg = Mock(spec=ilf.InlandSegmenterAI, uses_directml=True)
+        pair = ilf._PatrolInference(fish, seg)
+        self.addCleanup(pair.close)
+        result, raw = pair.scan(Mock(), frame, segment)
+        with patch("maapetit.agent.inland_fishing_vision.get_fish_detector", return_value=fish):
+            hits = detect_inland_fish_shadows(frame, water_mask=result.water_mask, inference=raw)
+        self.assertEqual([(h.cx, h.cy) for h in hits], [(340, 320)])
+        net.run.assert_called_once()
+
+    def test_patrol_keeps_mixed_backends_serial_and_falls_back_once(self) -> None:
+        from maapetit.agent.task_control import TaskStopped
+
+        runtime, frame = Mock(), object()
+        fish = Mock(spec=ilf.FishDetectorAI, uses_directml=True)
+        seg = Mock(spec=ilf.InlandSegmenterAI, uses_directml=True)
+        for a, b in ((True, False), (False, True), (False, False)):
+            fish.uses_directml, seg.uses_directml = a, b
+            serial = ilf._PatrolInference(fish, seg)
+            self.addCleanup(serial.close)
+            self.assertEqual(serial.scan(runtime, frame, lambda img: img), (frame, None))
+        fish.infer.assert_not_called()
+        fish.uses_directml = seg.uses_directml = True
+        pair = ilf._PatrolInference(fish, seg)
+        self.addCleanup(pair.close)
+        with self.assertRaises(TaskStopped):
+            pair.scan(runtime, frame, Mock(side_effect=TaskStopped()))
+        fish.infer.reset_mock()
+        fish.infer.side_effect = RuntimeError("DML")
+        for _ in range(2):
+            self.assertEqual(pair.scan(runtime, frame, lambda img: img), (frame, None))
+        fish.infer.assert_called_once_with(frame)
+        runtime.log.assert_called_once()
+
     def test_detect_inland_fish_runs_without_ocean_mask_and_excludes_player_and_line(self) -> None:
         world = _VirtualTileWorld(
             {(0, y): "path" for y in range(0, -6, -1)},

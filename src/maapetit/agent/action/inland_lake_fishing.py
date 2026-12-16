@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextvars import copy_context
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
@@ -37,7 +39,7 @@ from maapetit.agent.claim_assist import (
     warn_if_invalid_scheduled_footprints_time,
 )
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.coastal_ai import get_fish_detector
+from maapetit.agent.coastal_ai import FishDetectorAI, FishInference, get_fish_detector
 from maapetit.agent.coastal_samples import CoastalSampleCollector, submit_aim_samples
 from maapetit.agent.coastal_vision import (
     COAST_RED_LINE_ROI,
@@ -2033,6 +2035,41 @@ def _run_confirmed_school_session(
     return ("continue", next_skip_until)
 
 
+class _PatrolInference:
+    """Overlap independent DirectML sessions, never successive captures."""
+
+    def __init__(self, fish: FishDetectorAI | None, seg: InlandSegmenterAI | None) -> None:
+        self._fish = fish
+        self._pool: ThreadPoolExecutor | None = None
+        if (
+            isinstance(fish, FishDetectorAI) and isinstance(seg, InlandSegmenterAI)
+            and fish.uses_directml and seg.uses_directml
+        ):
+            self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="PondFish")
+
+    def scan(
+        self, runtime: Runtime, frame: Frame, segment: Callable[[Frame], InlandSegResult | None],
+    ) -> tuple[InlandSegResult | None, FishInference | None]:
+        if self._pool is not None and self._fish is not None:
+            try:
+                pending = self._pool.submit(copy_context().run, self._fish.infer, frame)
+                try:
+                    water = segment(frame)
+                finally:
+                    # Capture buffers can be reused. Drain the worker even on a stop or error.
+                    wait((pending,))
+                return water, pending.result()
+            except (RuntimeError, OSError, cv2.error) as exc:
+                self.close()
+                runtime.log(f"鱼塘并行识别异常（{type(exc).__name__}），本帧起恢复串行识别。")
+        return segment(frame), None
+
+    def close(self) -> None:
+        if self._pool is not None:
+            self._pool.shutdown()
+            self._pool = None
+
+
 def _resolve_inland_segmenter(
     req_model: str,
     *,
@@ -2229,10 +2266,12 @@ def run_inland_lake_fishing(
         )
 
     detect_fish: FishDetectorFn
+    fish_ai = None
     if fish_detector_fn is not None:
         detect_fish = fish_detector_fn
     else:
-        if get_fish_detector() is None:
+        fish_ai = get_fish_detector()
+        if fish_ai is None:
             runtime.log("缺少鱼影识别 ONNX 模型 resource/model/fish/fish_det.onnx，无法启动鱼塘自动钓鱼。")
             return InlandLakeFishingResult(False, 0, 0, 0, 0, "missing_fish_model")
 
@@ -2250,11 +2289,13 @@ def run_inland_lake_fishing(
         water_mask: Frame | None = None,
         *,
         for_escape: bool = False,
+        inference: FishInference | None = None,
     ) -> list[FishShadow]:
         if fish_detector_fn is not None:
             return detect_fish(img)
         return detect_inland_fish_shadows(
             img,
+            inference=inference,
             conf_fish=INLAND_AI_ESCAPE_CONF_FISH if for_escape else INLAND_AI_CONF_FISH,
             mask_route_line=not for_escape,
             water_mask=water_mask,
@@ -2344,6 +2385,7 @@ def run_inland_lake_fishing(
 
     popup_state = _PatrolPopupState()
     budget: TimeBudget | None = None
+    patrol_inference = _PatrolInference(fish_ai, inland_seg)
 
     try:
         budget = start_budget()
@@ -2503,12 +2545,15 @@ def run_inland_lake_fishing(
                     patrol.restore_pitch_quick(runtime, adapter)
                     continue
 
-            seg_res = _segment_frame(frame)
-            water_mask = seg_res.water_mask if (seg_res is not None and seg_res.water_px >= 2000) else None
             can_scan_fish = now_t >= skip_fish_until
+            if can_scan_fish:
+                seg_res, inference = patrol_inference.scan(runtime, frame, _segment_frame)
+            else:
+                seg_res, inference = _segment_frame(frame), None
+            water_mask = seg_res.water_mask if (seg_res is not None and seg_res.water_px >= 2000) else None
             castable = (
                 filter_castable_inland_fishes(
-                    _detect_fish_with_water(frame, water_mask=water_mask),
+                    _detect_fish_with_water(frame, water_mask=water_mask, inference=inference),
                     target_quality=target_quality,
                     skip_zones=skip_zones,
                     now=now_t,
@@ -2700,6 +2745,7 @@ def run_inland_lake_fishing(
             False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "navigation_error"
         )
     finally:
+        patrol_inference.close()
         if budget is not None:
             stop_budget()
         patrol.close(adapter)

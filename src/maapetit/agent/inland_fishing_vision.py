@@ -18,7 +18,7 @@ import math
 import cv2
 import numpy as np
 
-from maapetit.agent.coastal_ai import get_fish_detector
+from maapetit.agent.coastal_ai import FishInference, get_fish_detector
 from maapetit.agent.coastal_vision import (
     PLAYER_SCREEN_CENTER,
     FishShadow,
@@ -154,6 +154,7 @@ def detect_inland_fish_shadows(
     water_mask: Frame | None = None,
     use_inland_seg: bool = True,
     inland_segmenter: InlandSegmenterAI | None = None,
+    inference: FishInference | None = None,
 ) -> list[FishShadow]:
     """Detect fish shadows and gold-rimmed fish on an inland lake (using `inland_seg` water mask if present)."""
     fish_ai = get_fish_detector()
@@ -178,6 +179,7 @@ def detect_inland_fish_shadows(
     ai_hits = list(
         fish_ai.detect(
             bgr,
+            inference=inference,
             conf_fish=conf_fish,
             conf_gold=conf_gold,
             min_y=65,

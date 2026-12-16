@@ -176,6 +176,9 @@ def _net_backend_name(net: _OnnxNet | None) -> str:
     return "opencv_dnn"
 
 
+type FishInference = tuple[Frame, float, int, int]  # output, scale, pad_x, pad_y
+
+
 class FishDetectorAI:
     """Thread-safe YOLOv8n ONNX fish & gold-fish detector (ORT CPU with `cv2.dnn` fallback)."""
 
@@ -203,6 +206,11 @@ class FishDetectorAI:
     def backend(self) -> str:
         return _net_backend_name(self._net)
 
+    @property
+    def uses_directml(self) -> bool:
+        net = self._net
+        return isinstance(net, OrtCtypesSession) and net.backend_device.startswith("dml:")
+
     def close(self) -> None:
         with self._lock:
             net = self._net
@@ -222,6 +230,20 @@ class FishDetectorAI:
         canvas[pad_y : pad_y + nh, pad_x : pad_x + nw] = resized
         return canvas, scale, pad_x, pad_y
 
+    def infer(self, bgr: Frame) -> FishInference | None:
+        """Run the model independently of the masks used during postprocessing."""
+        if self._net is None or bgr.size == 0:
+            return None
+        canvas, scale, pad_x, pad_y = self._letterbox(bgr)
+        blob = cv2.dnn.blobFromImage(
+            canvas, 1.0 / 255.0, (self.input_w, self.input_h), swapRB=True, crop=False
+        )
+        with self._lock:
+            net = self._net
+            if net is None:
+                return None
+            return _infer_net(net, blob), scale, pad_x, pad_y
+
     def detect(
         self,
         bgr: Frame,
@@ -237,21 +259,15 @@ class FishDetectorAI:
         max_water_dist_px: float | None = None,
         pier_mask: Frame | None = None,
         player_xy: tuple[float, float] = _DEFAULT_PLAYER_XY,
+        inference: FishInference | None = None,
     ) -> list[FishDetection]:
-        if self._net is None or bgr.size == 0:
+        if inference is None:
+            inference = self.infer(bgr)
+        if inference is None:
             return []
 
         h, w = bgr.shape[:2]
-        canvas, scale, pad_x, pad_y = self._letterbox(bgr)
-        blob = cv2.dnn.blobFromImage(
-            canvas, 1.0 / 255.0, (self.input_w, self.input_h), swapRB=True, crop=False
-        )
-        with self._lock:
-            net = self._net
-            if net is None:
-                return []
-            out = _infer_net(net, blob)
-
+        out, scale, pad_x, pad_y = inference
         if out.ndim == 3:
             out = out[0]
         if out.shape[0] < out.shape[1]:

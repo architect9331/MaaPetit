@@ -364,6 +364,11 @@ class InlandSegmenterAI:
     def backend(self) -> str:
         return _net_backend_name(self._net)
 
+    @property
+    def uses_directml(self) -> bool:
+        net = self._net
+        return isinstance(net, OrtCtypesSession) and net.backend_device.startswith("dml:")
+
     def close(self) -> None:
         with self._lock:
             net = self._net
