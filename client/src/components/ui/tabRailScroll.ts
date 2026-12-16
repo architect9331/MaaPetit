@@ -32,21 +32,6 @@ export function computeTabRailScrollLeftForItem({
 }
 
 /**
- * Translate vertical mouse-wheel deltas into horizontal scroll offsets while preserving
- * native horizontal gestures. Shift is intentionally not required.
- */
-export function computeTabRailWheelScrollDelta(
-  deltaX: number,
-  deltaY: number,
-  deltaMode: number,
-): number {
-  if (deltaY === 0) return 0;
-  if (deltaX !== 0 && Math.abs(deltaX) >= Math.abs(deltaY)) return 0;
-  const scale = deltaMode === 1 ? 24 : deltaMode === 2 ? 160 : 1;
-  return deltaY * scale;
-}
-
-/**
  * Resolve the next scroll target for a wheel gesture. Returns null when the rail cannot move
  * any further in the requested direction, so the event can fall through to normal page scroll.
  */

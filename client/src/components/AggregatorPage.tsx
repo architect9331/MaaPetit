@@ -578,7 +578,7 @@ export default function AggregatorPage() {
           ariaLabel={t('aggregator.channelsLabel')}
           activeId={activeAggregatorTabId}
           items={aggregatorRailItems}
-          layoutKey={`${activePanel}|${favorites.length}|${subscriptions.filter((item) => !item.sentAt).length}|${priceSubscriptions.length}|${isDesktopRuntime}`}
+          layoutKey={`${activePanel}|${favorites.length}|${subscriptions.filter((item) => !item.sentAt).length}|${priceSubscriptions.length}|${isDesktopRuntime}|${i18n.resolvedLanguage ?? i18n.language}`}
           onSelect={(id) => {
             if (id === 'favorites') setActivePanel('favorites');
             else if (id === 'subscriptions') {

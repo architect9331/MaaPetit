@@ -693,9 +693,9 @@ export function StarseaWorkbenchModal({
         </span>
       ),
     }));
-    const regionRailLayoutKey = regionRailItems
+    const regionRailLayoutKey = `${locale}|${regionRailItems
       .map((item) => `${item.id}:${filterIslets(item.id, '').length}`)
-      .join('|');
+      .join('|')}`;
     return (
       <HandbookModal
         open={open}

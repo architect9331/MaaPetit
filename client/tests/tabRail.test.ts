@@ -3,6 +3,7 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TabRail } from '@/components/ui/TabRail';
 import { resolveTabRailWheelTarget } from '@/components/ui/tabRailScroll';
+import { useAppStore } from '@/stores/appStore';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
 
 let dom: ReturnType<typeof makeWorkbenchDom>;
@@ -31,7 +32,7 @@ afterEach(async () => {
 
 async function render(element: React.ReactElement) {
   await React.act(async () => root.render(element));
-  dom.flushFrames();
+  await React.act(async () => dom.flushFrames());
 }
 
 function wheelEvent(deltaY: number, ctrlKey = false) {
@@ -90,6 +91,85 @@ describe('TabRail wheel and selection behavior', () => {
     expect(event.defaultPrevented).toBe(true);
     expect(scroll.scrollLeft).toBe(120);
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('converges and stops scheduling frames when scrollLeft is quantized', async () => {
+    useAppStore.setState({ interfaceMotionEnabled: true });
+    await render(
+      React.createElement(TabRail, {
+        ariaLabel: '测试标签',
+        activeId: 'a',
+        items: [
+          { id: 'a', content: 'A' },
+          { id: 'b', content: 'B' },
+          { id: 'c', content: 'C' },
+        ],
+        onSelect: vi.fn(),
+      }),
+    );
+
+    const scroll = dom.document.body
+      .elements('div')
+      .find((el) => el.getAttribute('role') === 'tablist')!;
+    Object.assign(scroll, { scrollWidth: 600, clientWidth: 300 });
+    let actualScrollLeft = 0;
+    Object.defineProperty(scroll, 'scrollLeft', {
+      configurable: true,
+      get: () => actualScrollLeft,
+      set: (value: number) => {
+        actualScrollLeft = Math.round(value);
+      },
+    });
+    (dom.document.defaultView as unknown as {
+      matchMedia: (query: string) => { matches: boolean };
+    }).matchMedia = () => ({ matches: false });
+
+    const event = wheelEvent(240);
+    await React.act(async () => {
+      scroll.dispatchEvent(event as never);
+    });
+    for (let round = 0; round < 20 && dom.pendingFrames() > 0; round += 1) {
+      await React.act(async () => {
+        for (let frame = 0; frame < 200 && dom.pendingFrames() > 0; frame += 1) {
+          dom.flushFrames();
+        }
+      });
+    }
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(actualScrollLeft).toBe(240);
+    expect(dom.pendingFrames()).toBe(0);
+  });
+
+  it('reveals the active tab again when the reveal token changes without changing activeId', async () => {
+    const props = {
+      ariaLabel: '测试标签',
+      activeId: 'a',
+      items: [
+        { id: 'a', content: 'A' },
+        { id: 'b', content: 'B' },
+      ],
+      onSelect: vi.fn(),
+    };
+    await render(React.createElement(TabRail, { ...props, revealToken: 0 }));
+
+    const scroll = dom.document.body
+      .elements('div')
+      .find((el) => el.getAttribute('role') === 'tablist')!;
+    const activeTab = dom.document.body
+      .elements('button')
+      .find((el) => el.getAttribute('data-mp-tab-id') === 'a')!;
+    Object.assign(scroll, { scrollWidth: 600, clientWidth: 200, scrollLeft: 200 });
+    Object.assign(scroll, {
+      getBoundingClientRect: () => ({ left: 0, width: 200 }),
+    });
+    Object.assign(activeTab, {
+      getBoundingClientRect: () => ({ left: -200, width: 100 }),
+    });
+
+    await render(React.createElement(TabRail, { ...props, revealToken: 1 }));
+
+    expect(scroll.scrollLeft).toBe(0);
   });
 
   it('does not consume a wheel event at the end of the scroll range', async () => {
@@ -214,6 +294,29 @@ describe('TabRail wheel and selection behavior', () => {
     expect(onSelect).toHaveBeenCalledWith('c');
   });
 
+  it('falls back to the first enabled tab for keyboard entry when activeId matches nothing', async () => {
+    await render(
+      React.createElement(TabRail, {
+        ariaLabel: '测试标签',
+        activeId: null,
+        items: [
+          { id: 'a', content: 'A' },
+          { id: 'b', content: 'B', disabled: true },
+          { id: 'c', content: 'C' },
+        ],
+        onSelect: vi.fn(),
+      }),
+    );
+
+    const tabs = dom.document.body
+      .elements('button')
+      .filter((el) => el.getAttribute('role') === 'tab');
+    const tabIndex = (el: (typeof tabs)[number]) =>
+      el.getAttribute('tabindex') ?? String((el as unknown as { tabIndex?: number }).tabIndex);
+
+    expect(tabs.map(tabIndex)).toEqual(['0', '-1', '-1']);
+  });
+
   it('keeps editable-tab context menus separate from selection', async () => {
     const onSelect = vi.fn();
     const onContextMenu = vi.fn();
@@ -271,7 +374,7 @@ describe('TabRail wheel and selection behavior', () => {
           {
             id: 'a',
             content: 'A',
-            close: { canClose: true, isClosable: true },
+            close: { canClose: true },
           },
           { id: 'b', content: 'B' },
         ],
@@ -288,6 +391,10 @@ describe('TabRail wheel and selection behavior', () => {
       .elements('button')
       .find((el) => el.getAttribute('aria-label') === '关闭');
     expect(closeButton).toBeDefined();
+    const tab = dom.document.body
+      .elements('div')
+      .find((el) => el.getAttribute('data-mp-tab-id') === 'a');
+    expect(tab?.getAttribute('class')).toContain('mp-rail-tab-closable');
     await React.act(async () => {
       closeButton!.click();
     });

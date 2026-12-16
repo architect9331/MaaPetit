@@ -320,6 +320,7 @@ export function DesktopMainWorkspace() {
   const [addFlowPos, setAddFlowPos] = useState({ top: 56, left: 200 });
   const [quickPickOpen, setQuickPickOpen] = useState(false);
   const [quickPickPos, setQuickPickPos] = useState({ top: 56, left: 200 });
+  const [flowRevealToken, setFlowRevealToken] = useState(0);
   const [showRecentlyClosed, setShowRecentlyClosed] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -1024,6 +1025,7 @@ export function DesktopMainWorkspace() {
                   flowTabCloseControllerRef.current?.handlePointerDown(id),
               }}
               layoutKey={flowTabLayoutKey}
+              revealToken={flowRevealToken}
               onOverflowChange={setRailOverflow}
               className="min-w-0"
               scrollClassName="mp-flow-rail-scroll"
@@ -1509,6 +1511,7 @@ export function DesktopMainWorkspace() {
               onSelect={(id) => {
                 setActiveInstance(id);
                 setQuickPickOpen(false);
+                setFlowRevealToken((token) => token + 1);
               }}
               onCloseInstance={(inst) => {
                 if (confirmBeforeDelete) {

@@ -500,7 +500,7 @@ export function CreatureWorkbenchModal({
                 </span>
               ),
             }))}
-            layoutKey={`${mode}|${counts.map(({ area, count }) => `${area}:${count}`).join('|')}`}
+            layoutKey={`${mode}|${counts.map(({ area, count }) => `${area}:${count}`).join('|')}|${language}`}
             onSelect={(area) => {
               if (mode === 'browse') change('area', area);
               else setPlannerArea(area);

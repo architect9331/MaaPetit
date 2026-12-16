@@ -12,9 +12,9 @@ import { X } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
 import { SelectionIndicator } from './SelectionIndicator';
 import { findNextEnabledOptionIndex } from './SelectDropdown';
+import { computeTabRailWheelScrollDelta } from '@/utils/tabBarWheelScroll';
 import {
   computeTabRailScrollLeftForItem,
-  computeTabRailWheelScrollDelta,
   resolveTabRailWheelTarget,
 } from './tabRailScroll';
 
@@ -72,6 +72,8 @@ export interface TabRailProps<T extends string> {
   scrollClassName?: string;
   showEdgeFades?: boolean;
   layoutKey?: string;
+  /** Increment to reveal the current tab again even when the active id did not change. */
+  revealToken?: number;
   trailing?: ReactNode;
   editable?: TabRailEditableOptions<T>;
   onOverflowChange?: (overflow: boolean) => void;
@@ -98,6 +100,7 @@ export function TabRail<T extends string>({
   scrollClassName,
   showEdgeFades = false,
   layoutKey,
+  revealToken = 0,
   trailing,
   editable,
   onOverflowChange,
@@ -106,6 +109,7 @@ export function TabRail<T extends string>({
   const scrollRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef(new Map<T, HTMLElement>());
   const scrollTargetRef = useRef<number | null>(null);
+  const scrollPositionRef = useRef<number | null>(null);
   const animationFrameRef = useRef<number | null>(null);
   const lastFrameRef = useRef(0);
   const overflowRef = useRef(false);
@@ -142,6 +146,7 @@ export function TabRail<T extends string>({
       animationFrameRef.current = null;
     }
     scrollTargetRef.current = null;
+    scrollPositionRef.current = null;
     lastFrameRef.current = 0;
   }, []);
 
@@ -172,20 +177,23 @@ export function TabRail<T extends string>({
 
       scrollTargetRef.current = target;
       if (animationFrameRef.current !== null) return;
+      scrollPositionRef.current = el.scrollLeft;
 
       const tick = (timestamp: number) => {
         const node = scrollRef.current;
         if (!node || scrollTargetRef.current === null) {
           animationFrameRef.current = null;
           scrollTargetRef.current = null;
+          scrollPositionRef.current = null;
           return;
         }
         const maxNow = Math.max(0, node.scrollWidth - node.clientWidth);
         const goal = Math.max(0, Math.min(maxNow, scrollTargetRef.current));
-        const current = node.scrollLeft;
+        const current = scrollPositionRef.current ?? node.scrollLeft;
         const diff = goal - current;
         if (Math.abs(diff) < 0.5) {
           node.scrollLeft = goal;
+          scrollPositionRef.current = null;
           scrollTargetRef.current = null;
           animationFrameRef.current = null;
           lastFrameRef.current = 0;
@@ -196,7 +204,9 @@ export function TabRail<T extends string>({
         const elapsed = Math.max(0, Math.min(64, timestamp - lastFrameRef.current));
         lastFrameRef.current = timestamp;
         const alpha = 1 - Math.exp(-Math.max(elapsed || 16, 1) / 95);
-        node.scrollLeft = current + diff * alpha;
+        const next = current + diff * alpha;
+        scrollPositionRef.current = next;
+        node.scrollLeft = next;
         updateOverflow();
         animationFrameRef.current = requestAnimationFrame(tick);
       };
@@ -301,7 +311,7 @@ export function TabRail<T extends string>({
         cancelAnimationFrame(frame);
       }
     };
-  }, [activeId, itemIdSignature, layoutKey, overflow, animateScrollTo]);
+  }, [activeId, itemIdSignature, layoutKey, overflow, revealToken, animateScrollTo]);
 
   useEffect(() => stopScrollAnimation, [stopScrollAnimation]);
 
@@ -354,6 +364,12 @@ export function TabRail<T extends string>({
     onSelect(item.id);
   };
 
+  const activeFocusableItem = items.find(
+    (item) => item.id === activeId && !isDisabledItem(item),
+  );
+  const focusableItemId =
+    activeFocusableItem?.id ?? items.find((item) => !isDisabledItem(item))?.id ?? null;
+
   return (
     <div className={clsx('mp-rail min-w-0', className)} data-mp-tab-rail="">
       <div className="relative min-w-0 flex-1 overflow-hidden flex items-center">
@@ -380,7 +396,9 @@ export function TabRail<T extends string>({
             const close = item.close;
             const showClose = Boolean(isEditable && close?.canClose && !editing);
             const hasCloseLayout = Boolean(
-              isEditable && !editing && (close?.isClosable || close?.isClosing),
+              isEditable &&
+                !editing &&
+                ((close?.isClosable ?? close?.canClose) || close?.isClosing),
             );
             const setItemRef = (node: HTMLElement | null) => {
               if (node) itemRefs.current.set(item.id, node);
@@ -398,7 +416,7 @@ export function TabRail<T extends string>({
                   aria-controls={item.controls}
                   aria-label={item.ariaLabel}
                   aria-disabled={item.disabled || undefined}
-                  tabIndex={active ? 0 : -1}
+                  tabIndex={item.id === focusableItemId ? 0 : -1}
                   data-selection-key={item.id}
                   data-mp-tab-id={item.id}
                   className={clsx(
@@ -504,7 +522,7 @@ export function TabRail<T extends string>({
                 aria-controls={item.controls}
                 aria-label={item.ariaLabel}
                 disabled={item.disabled}
-                tabIndex={active ? 0 : -1}
+                tabIndex={item.id === focusableItemId ? 0 : -1}
                 title={item.title}
                 data-selection-key={item.id}
                 data-mp-tab-id={item.id}
