@@ -132,7 +132,17 @@ jobs:
           } else {
             Write-Warning 'NSIS 3 makensis.exe is unavailable; Auto mode will skip the optional setup package.'
           }
-          if ('${{ steps.client-cache.outputs.cache-hit }}' -eq 'true') {
+          $useCache = '${{ steps.client-cache.outputs.cache-hit }}' -eq 'true'
+          if ($useCache) {
+            uv run --no-project python -c "import sys; sys.path.insert(0, 'scripts'); import release; release.validate_client_cache(release.ROOT / '.build/client-cache'); print('client cache ok')"
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning 'Client cache is unusable; rebuilding the desktop client from source.'
+              ./scripts/build.ps1 -Action Build
+              if ($LASTEXITCODE -ne 0) { throw 'Desktop client rebuild failed' }
+              $useCache = $false
+            }
+          }
+          if ($useCache) {
             uv run --no-project python scripts/release.py package --installer auto --client-cache .build/client-cache
           } else {
             uv run --no-project python scripts/release.py package --installer auto --save-client-cache .build/client-cache
