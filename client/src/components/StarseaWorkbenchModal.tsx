@@ -53,7 +53,7 @@ const VI_GALAXY_INFO: Readonly<Record<string, { landform: string; tree: string; 
 };
 
 const VI_STAR_ITEM_FALLBACK: Readonly<Record<string, string>> = {
-  碎石: 'Đá Vụn',
+  碎石: 'Đá Chế Tác',
   石英: 'Thạch Anh',
   铁矿石: 'Quặng Sắt',
   流金石: 'Đá Lưu Kim',

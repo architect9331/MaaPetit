@@ -114,7 +114,7 @@
   "option.common.on_recommended": "Bật (Khuyến nghị)",
   "option.common.off": "Tắt",
   "option.StartGameProgram.label": "Đường dẫn trình khởi chạy chính thức",
-  "option.StartGameProgram.description": "Để trống để tự động phát hiện trình khởi chạy, hoặc chọn launcher.exe trong thư mục cài đặt.",
+  "option.StartGameProgram.description": "Trên Windows, chọn hyp.exe / launcher.exe chính thức. Trên macOS (MacGacha), để trống để tự khởi chạy qua macgacha://play, hoặc cung cấp lối tắt .app / URL phát.",
   "option.StartGameProgram.input.path.label": "Trình khởi chạy chính thức",
   "option.StartGameTimeout.label": "Thời gian chờ khởi động (giây)",
   "option.StartGameTimeout.description": "Tổng thời gian chờ tối đa cho việc khởi động, cập nhật và vào game (mặc định 900 giây). Bộ đếm tạm dừng khi mất tiêu điểm.",

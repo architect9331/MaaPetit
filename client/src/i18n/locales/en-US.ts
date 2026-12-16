@@ -637,8 +637,6 @@ export default {
   common: {
     retry: "Retry",
     more: "More",
-    show: "Show",
-    hide: "Hide",
     backToTasks: "Back to task list",
     workbenchSaveFailed: 'Collection progress could not be saved. Your changes may be lost when the app closes.',
     confirm: 'Confirm',
@@ -1729,8 +1727,6 @@ export default {
 
   // MirrorChyan Update
   mirrorChyan: {
-    updateReady: "Update ready {{version}}",
-    channelHint: "Stable prioritizes reliability; Beta includes early handbook updates, new algorithms, and experimental fixes",
     title: 'Update',
     debugModeNotice: 'Debug version detected, auto-update is disabled',
     channel: 'Update Channel',
@@ -2736,8 +2732,6 @@ export default {
     rankGood: "Good",
     rankPurple: "Purple",
     rankGold: "Gold",
-    stageRounds: "{{stages}}d · {{rounds}} harvests",
-    currency: "coins",
     recommendationSafetyNote: "Presets include extra score headroom. Displayed thresholds and estimates keep the existing tier rules; actual in-game output takes precedence.",
     exactFertilizerTier: 'Exact target tier',
     fertilizerTierDiffers: 'Yield differs from the target of {{count}} bags',

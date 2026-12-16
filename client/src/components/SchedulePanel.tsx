@@ -24,13 +24,19 @@ import { MobileSheet } from './shell/MobileSheet';
 const generateId = () => Math.random().toString(36).substring(2, 9);
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
-function formatPolicyWeekdays(weekdays: number[], weekdayLabels: string[], t: (k: string) => string): string {
+function formatPolicyWeekdays(
+  weekdays: number[],
+  weekdayLabels: string[],
+  t: (k: string) => string,
+  language: string,
+): string {
   if (weekdays.length === 0) return t('schedule.noWeekdays');
   if (weekdays.length === 7) return t('schedule.everyday');
   if (weekdays.length === 5 && [1, 2, 3, 4, 5].every((d) => weekdays.includes(d))) {
     return t('schedule.weekdaysMonToFri');
   }
-  return weekdays.map((d) => weekdayLabels[d]).join(', ');
+  const sep = language.toLowerCase().startsWith('zh') ? '、' : ', ';
+  return weekdays.map((d) => weekdayLabels[d]).join(sep);
 }
 
 function formatPolicyTimes(times: string[], t: (k: string) => string): string {
@@ -53,7 +59,7 @@ export function ScheduleQuickPopover({
   onEditPolicy: (policyId: string) => void;
   onAddPolicy: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const isMobile = useIsMobile();
   const { instances, updateInstance } = useAppStore();
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -133,7 +139,7 @@ export function ScheduleQuickPopover({
                 {policy.name}
               </div>
               <div className="text-[12px] text-text-muted truncate mt-0.5 tabular-nums">
-                {formatPolicyWeekdays(policy.weekdays, weekdayLabels, t)} ·{' '}
+                {formatPolicyWeekdays(policy.weekdays, weekdayLabels, t, i18n.language)} ·{' '}
                 {formatPolicyTimes(policy.times, t)}
               </div>
             </button>
@@ -233,7 +239,7 @@ function SinglePolicyEditorModal({
   editingPolicyId: string | 'new';
   onClose: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { instances, updateInstance, confirmBeforeDelete } = useAppStore();
   const instance = instances.find((i) => i.id === instanceId);
   const policies = instance?.schedulePolicies || [];
@@ -478,7 +484,7 @@ function SinglePolicyEditorModal({
           <div className="mp-s-row">
             <span className="text-xs text-text-muted">{t('schedule.currentSummary')}</span>
             <span className="text-[13px] font-medium text-text-primary tabular-nums">
-              {formatPolicyWeekdays(weekdays, weekdayLabels, t)} · {formatPolicyTimes(times, t)}
+              {formatPolicyWeekdays(weekdays, weekdayLabels, t, i18n.language)} · {formatPolicyTimes(times, t)}
             </span>
           </div>
         </div>
@@ -515,7 +521,7 @@ function PolicyCard({
   isExpanded: boolean;
   onToggleExpand: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const confirmBeforeDelete = useAppStore((state) => state.confirmBeforeDelete);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [timeDraft, setTimeDraft] = useState('08:00');
@@ -661,7 +667,7 @@ function PolicyCard({
       ) : (
         <div className="px-3 pb-2">
           <p className="text-xs text-text-muted truncate">
-            {formatPolicyWeekdays(policy.weekdays, weekdayLabels, t)} ·{' '}
+            {formatPolicyWeekdays(policy.weekdays, weekdayLabels, t, i18n.language)} ·{' '}
             {formatPolicyTimes(policy.times, t)}
           </p>
         </div>

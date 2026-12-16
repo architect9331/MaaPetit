@@ -637,8 +637,6 @@ export default {
   common: {
     retry: "重试",
     more: "更多",
-    show: "显示",
-    hide: "隐藏",
     backToTasks: "返回任务列表",
     workbenchSaveFailed: '收藏进度保存失败。本次更改可能在关闭客户端后丢失。',
     confirm: '确定',
@@ -1696,8 +1694,6 @@ export default {
 
   // MirrorChyan 更新
   mirrorChyan: {
-    updateReady: "更新已就绪 {{version}}",
-    channelHint: "正式版注重稳定；公测版可提前体验新图鉴、新算法与实验性修复",
     title: '更新',
     debugModeNotice: '当前为调试版本，已禁用自动更新功能',
     channel: '更新频道',
@@ -2674,8 +2670,6 @@ export default {
     rankGood: "良",
     rankPurple: "特优(紫)",
     rankGold: "特等(金)",
-    stageRounds: "{{stages}} 天熟 · {{rounds}} 茬",
-    currency: "碎钱",
     recommendationSafetyNote: "推荐配方额外预留分数余量；下拉门槛与估算仍沿用现有分档规则，请以游戏实际产出为准。",
     exactFertilizerTier: '恰好达到目标档位',
     fertilizerTierDiffers: '实际产量与目标 {{count}} 袋不同',

@@ -1237,7 +1237,7 @@ export function CropWorkbenchModal({
                                   {isColor
                                     ? <span className="rounded bg-bg-primary px-1 text-[11px] leading-tight text-text-primary">{getColorTagDisplay(primaryTag).replace(/^(?:变异|Mutant\s+|Đột biến\s+)/, '')}</span>
                                     : label === 'A' || label === 'A*'
-                                      ? <span className="leading-tight text-[11px]">{isZh ? selectedCrop.name.slice(0, 2) : cropName(selectedCrop)}</span>
+                                      ? <span className="max-w-full line-clamp-2 break-words text-[10px] leading-tight" title={cropName(selectedCrop)}>{isZh ? selectedCrop.name.slice(0, 2) : cropName(selectedCrop)}</span>
                                       : label === 'B'
                                         ? t('cropWorkbench.otherCropShort')
                                         : label === '丰硕'

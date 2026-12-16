@@ -639,8 +639,6 @@ export default {
   common: {
     retry: "Thử lại",
     more: "Thêm",
-    show: "Hiện",
-    hide: "Ẩn",
     backToTasks: "Quay lại danh sách tác vụ",
     workbenchSaveFailed: 'Không thể lưu tiến độ thu thập. Thay đổi của bạn có thể bị mất khi đóng ứng dụng.',
     confirm: 'Xác nhận',
@@ -1705,8 +1703,6 @@ export default {
 
   // MirrorChyan Update
   mirrorChyan: {
-    updateReady: "Bản cập nhật sẵn sàng {{version}}",
-    channelHint: "Bản ổn định ưu tiên độ tin cậy; bản Beta cho trải nghiệm sớm sổ tay mới, thuật toán mới và bản vá thử nghiệm",
     title: 'Cập nhật',
     debugModeNotice: 'Phát hiện bản gỡ lỗi, đã tắt tự động cập nhật',
     channel: 'Kênh cập nhật',
@@ -2713,8 +2709,6 @@ export default {
     rankGood: "Tốt",
     rankPurple: "Tím",
     rankGold: "Vàng",
-    stageRounds: "{{stages}} ngày chín · {{rounds}} lượt thu",
-    currency: "xu",
     recommendationSafetyNote: "Công thức mẫu đã chừa thêm biên điểm. Ngưỡng và ước tính hiển thị vẫn theo quy tắc bậc hiện có; sản lượng thực tế trong game là chuẩn.",
     exactFertilizerTier: 'Đúng bậc mục tiêu',
     fertilizerTierDiffers: 'Sản lượng khác với mục tiêu {{count}} bao',
