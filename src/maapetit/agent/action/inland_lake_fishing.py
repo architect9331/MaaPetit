@@ -16,7 +16,7 @@ Combines two high-cohesion subsystems without requiring inland water segmentatio
 from __future__ import annotations
 
 from collections import Counter, deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
@@ -46,6 +46,7 @@ from maapetit.agent.coastal_vision import (
     CoastalAdaptiveTracker,
     CoastalVision,
     FishShadow,
+    PLAYER_SCREEN_CENTER,
     RouteRecast,
     aim_and_cast_reticle,
     detect_runtime_reticle,
@@ -119,11 +120,14 @@ from maapetit.agent.inland_ai import (
 from maapetit.agent.inland_fishing_vision import (
     INLAND_AI_CONF_FISH,
     INLAND_AI_ESCAPE_CONF_FISH,
+    INLAND_FISH_MAX_DIST_PX,
     INLAND_LOWER_READY_MIN_Y,
     INLAND_READY_MAX_DIST_PX,
+    InlandFishDetections,
     SKIP_ZONE_OUT_OF_RANGE_TTL_S,
     SKIP_ZONE_TTL_S,
     SkipZone,
+    TrialCastMode,
     detect_inland_bobber,
     detect_inland_bobber_ripple,
     detect_inland_fish_shadows,
@@ -132,6 +136,7 @@ from maapetit.agent.inland_fishing_vision import (
     inland_cancel_cooldown_s,
     is_fish_separated_by_land_barrier,
     is_ready_to_cast_inland,
+    normalize_trial_cast_mode,
     shift_skip_zones,
 )
 from maapetit.agent.navigation.beacon_nav import SPRINT_GLOW_ROI, VK_LSHIFT, _is_sprinting
@@ -537,6 +542,7 @@ def _approach_shore_airwall(
     detect_fish: FishDetectorFn,
     plan_line_fn: PlanLineFn,
     target_quality: str,
+    trial_cast_mode: TrialCastMode = "original",
     skip_zones: list[SkipZone],
     water_mask: Frame | None = None,
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
@@ -613,13 +619,17 @@ def _approach_shore_airwall(
 
     fishes = filter_castable_inland_fishes(
         detect_fish(prev_frame),
+        trial_cast_mode=trial_cast_mode,
         target_quality=target_quality,
         skip_zones=skip_zones,
         now=task_time.monotonic(),
     )
     matched = match_fish_shadow(fishes, (exp_x, exp_y), max_distance=185.0, is_gold=target.is_gold)
     if matched is None and fishes:
-        ready = [f for f in fishes if is_ready_to_cast_inland(f)]
+        # Only the extended range needs a fresh water mask here; preserve the stock fallback exactly.
+        seg = segment_frame(prev_frame) if trial_cast_mode == "seven_tiles" and segment_frame is not None else None
+        water = seg.water_mask if seg is not None and seg.water_px >= 2000 else None
+        ready = [f for f in fishes if is_ready_to_cast_inland(f, water_mask=water, trial_cast_mode=trial_cast_mode)]
         matched = ready[0] if ready else fishes[0]
     return _ShoreApproachResult(matched, prev_frame, keys, moved_pulses, cum_dx, cum_dy, hit_airwall)
 
@@ -1374,35 +1384,86 @@ def _confirm_inland_fish(
     target_quality: str,
     skip_zones: list[SkipZone],
     chain_frame_at: float | None = None,
+    trial_cast_mode: TrialCastMode = "original",
+    confirm_detector: FishDetectorFn | None = None,
 ) -> tuple[FishShadow, Frame] | None:
-    """Confirm a candidate fish shadow on a second settled frame without turning the camera."""
-    delay = FISH_CONFIRM_SETTLE_S
-    if chain_frame_at is not None:
-        # Already stationary after a catch. Count inference towards the frame interval,
-        # but still yield before capturing the confirmation frame on slow devices.
-        elapsed = max(0.0, task_time.monotonic() - chain_frame_at)
-        delay = max(FLICK_CHAIN_MIN_WAIT_S, FLICK_CHAIN_INTERVAL_S - elapsed)
-    runtime.sleep(delay)
-    if runtime.stopped:
-        return None
-    frame2 = runtime.capture()
-    if frame2 is None:
-        return None
-    fishes2 = filter_castable_inland_fishes(
-        detect_fish(frame2),
-        target_quality=target_quality,
-        skip_zones=skip_zones,
-        now=task_time.monotonic(),
+    """Confirm on a second settled frame; only seven-tile mode can retry a missed confirmation.
+
+    After a catch, `chain_frame_at` lets a confirmation count inference towards the frame
+    interval while still yielding before capturing on slow devices.
+    """
+    for _ in range(2 if trial_cast_mode == "seven_tiles" else 1):
+        delay = FISH_CONFIRM_SETTLE_S
+        if chain_frame_at is not None:
+            elapsed = max(0.0, task_time.monotonic() - chain_frame_at)
+            delay = max(FLICK_CHAIN_MIN_WAIT_S, FLICK_CHAIN_INTERVAL_S - elapsed)
+        runtime.sleep(delay)
+        if runtime.stopped:
+            return None
+        frame2 = runtime.capture()
+        if frame2 is None:
+            continue
+        fishes2 = filter_castable_inland_fishes(
+            (confirm_detector or detect_fish)(frame2),
+            target_quality=target_quality,
+            trial_cast_mode=trial_cast_mode,
+            skip_zones=skip_zones,
+            now=task_time.monotonic(),
+        )
+        matched = match_fish_shadow(
+            fishes2,
+            (candidate.cx, candidate.cy),
+            max_distance=FISH_CONFIRM_MATCH_PX,
+            is_gold=candidate.is_gold,
+        )
+        if matched is not None:
+            return (matched, frame2)
+    return None
+
+
+def _uses_extended_side_recast(target: FishShadow) -> bool:
+    """Only seven-tile targets beyond normal range and in the side band should skip route recast."""
+    dx = abs(target.cx - PLAYER_SCREEN_CENTER[0])
+    dy = abs(target.cy - PLAYER_SCREEN_CENTER[1])
+    return dx > dy and target.dist_to_player > 560.0
+
+
+def _select_inland_confirm_detector(
+    *,
+    detect_fish: FishDetectorFn,
+    detect_fish_with_water: Callable[..., list[FishShadow]],
+    best_fish: FishShadow,
+    patrol_detections: Sequence[FishShadow],
+    trial_cast_mode: TrialCastMode,
+    injected_detector: bool,
+) -> FishDetectorFn:
+    """Choose how to re-detect a target on the confirmation frame.
+
+    Full-frame targets and injected detectors keep their normal detector. A crop-only
+    target reuses its recorded crop index for a cheap recheck, but the built-in detector
+    must segment the *confirmation* frame itself: reusing the patrol frame's water mask
+    would leave it misaligned whenever the fish or camera moved.
+    """
+    if injected_detector or trial_cast_mode != "seven_tiles" or best_fish.source != "ai_water_crop":
+        return detect_fish
+    crop_index = (
+        patrol_detections.crop_indices.get((best_fish.cx, best_fish.cy))
+        if isinstance(patrol_detections, InlandFishDetections)
+        else None
     )
-    matched = match_fish_shadow(
-        fishes2,
-        (candidate.cx, candidate.cy),
-        max_distance=FISH_CONFIRM_MATCH_PX,
-        is_gold=candidate.is_gold,
-    )
-    if matched is None:
-        return None
-    return (matched, frame2)
+    if crop_index is None:
+        return detect_fish
+
+    def _confirm_with_crop(img: Frame) -> list[FishShadow]:
+        return detect_fish_with_water(
+            img,
+            water_mask=None,
+            zoom_water=True,
+            water_crop_index=crop_index,
+            crop_only=True,
+        )
+
+    return _confirm_with_crop
 
 
 def _make_inland_escape_checker(
@@ -1659,6 +1720,7 @@ def _fish_confirmed_target(
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
     detect_weak_fish: Callable[[Frame, Frame], list[FishShadow]] | None = None,
     target_quality: str,
+    trial_cast_mode: TrialCastMode = "original",
     verify_fish_before_release: bool,
     predictive_lead: bool,
     direct_first_move: bool = False,
@@ -1686,6 +1748,7 @@ def _fish_confirmed_target(
     def _retry_candidates(img: Frame) -> list[FishShadow]:
         return filter_castable_inland_fishes(
             detect_fish(img),
+            trial_cast_mode=trial_cast_mode,
             target_quality=target_quality,
             skip_zones=skip_zones,
             now=task_time.monotonic(),
@@ -1780,7 +1843,16 @@ def _fish_confirmed_target(
                     extra_meta={"cast_strategy": cast_strategy_key or None},
                     miss_event="inland_reticle_miss",
                 )
+            current_target = cur_target
             if reason == "out_of_range" and not recast_used:
+                if trial_cast_mode == "seven_tiles":
+                    # Extended reach is for targets along the patrol ray, not side
+                    # targets. Do not perform another capture/inference to decide it:
+                    # all sources (including full-frame ai_fish/ai_gold) use geometry.
+                    if _uses_extended_side_recast(current_target):
+                        skip_zones.append((current_target.cx, current_target.cy,
+                                           task_time.monotonic() + SKIP_ZONE_OUT_OF_RANGE_TTL_S))
+                        return _FishAttemptOutcome("cancelled", cancel_reason=reason)
                 # Defer the skip zone: the same fish must remain detectable on the route.
                 return _FishAttemptOutcome("retry_route", cancel_reason=reason)
             runtime.log(
@@ -1788,7 +1860,7 @@ def _fish_confirmed_target(
                 detail=True,
             )
             skip_ttl = SKIP_ZONE_OUT_OF_RANGE_TTL_S if reason == "out_of_range" else SKIP_ZONE_TTL_S
-            skip_zones.append((cur_target.cx, cur_target.cy, task_time.monotonic() + skip_ttl))
+            skip_zones.append((current_target.cx, current_target.cy, task_time.monotonic() + skip_ttl))
             return _FishAttemptOutcome("cancelled", cancel_reason=reason)
 
         loop_outcome: CastReelOutcome
@@ -2474,6 +2546,8 @@ def _run_confirmed_school_session(
     detect_fish: FishDetectorFn,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]],
     detect_weak_fish: Callable[[Frame, Frame], list[FishShadow]] | None = None,
+    detect_escape_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
+    trial_cast_mode: TrialCastMode = "original",
     c_vision: CoastalVision,
     f_vision: FishingVision,
     detector: DialogueDetector,
@@ -2517,6 +2591,7 @@ def _run_confirmed_school_session(
                 cur_frame,
                 detect_fish=detect_fish,
                 plan_line_fn=plan_frame,
+                trial_cast_mode=trial_cast_mode,
                 target_quality=target_quality,
                 skip_zones=skip_zones,
                 water_mask=water_mask,
@@ -2554,8 +2629,9 @@ def _run_confirmed_school_session(
             target_frame=cur_frame,
             detect_fish=detect_fish,
             segment_frame=segment_frame,
-            detect_fish_with_water=detect_fish_with_water,
+            detect_fish_with_water=detect_escape_with_water if detect_escape_with_water is not None else detect_fish_with_water,
             detect_weak_fish=detect_weak_fish,
+            trial_cast_mode=trial_cast_mode,
             target_quality=target_quality,
             verify_fish_before_release=verify_fish_before_release,
             predictive_lead=predictive_lead,
@@ -2611,17 +2687,19 @@ def _run_confirmed_school_session(
                         f
                         for f in filter_castable_inland_fishes(
                             detect_fish_with_water(alt_cap, alt_water),
+                            trial_cast_mode=trial_cast_mode,
                             target_quality=target_quality,
                             skip_zones=skip_zones,
                             now=task_time.monotonic(),
                         )
-                        if is_ready_to_cast_inland(f, water_mask=alt_water)
+                        if is_ready_to_cast_inland(f, water_mask=alt_water, trial_cast_mode=trial_cast_mode)
                     ]
                     if alt_ready:
                         alt_confirmed = _confirm_inland_fish(
                             runtime,
                             alt_ready[0],
                             detect_fish,
+                            trial_cast_mode=trial_cast_mode,
                             target_quality=target_quality,
                             skip_zones=skip_zones,
                         )
@@ -2652,11 +2730,12 @@ def _run_confirmed_school_session(
             f
             for f in filter_castable_inland_fishes(
                 detect_fish_with_water(after_cap, after_water),
+                trial_cast_mode=trial_cast_mode,
                 target_quality=target_quality,
                 skip_zones=skip_zones,
                 now=task_time.monotonic(),
             )
-            if is_ready_to_cast_inland(f, water_mask=after_water)
+            if is_ready_to_cast_inland(f, water_mask=after_water, trial_cast_mode=trial_cast_mode)
         ]
         if not nearby_ready:
             break
@@ -2664,6 +2743,7 @@ def _run_confirmed_school_session(
             runtime,
             nearby_ready[0],
             detect_fish,
+            trial_cast_mode=trial_cast_mode,
             target_quality=target_quality,
             skip_zones=skip_zones,
             chain_frame_at=chain_frame_at,
@@ -2839,6 +2919,7 @@ def run_inland_lake_fishing(
         runtime.log("缺少抛竿落点指示器模板，无法启动鱼塘自动钓鱼。")
         return InlandLakeFishingResult(False, 0, 0, 0, 0, "missing_reticle_template")
 
+    trial_cast_mode = normalize_trial_cast_mode(params.get("trial_cast_mode"))
     req_line_model = normalize_inland_line_model(params.get("line_model"))
     inland_seg, active_line_model, seg_backend = _resolve_inland_segmenter(
         req_line_model,
@@ -2876,22 +2957,32 @@ def run_inland_lake_fishing(
             fuse_cv_white_line=fuse_cv_white_line,
         )
 
-    detect_fish: FishDetectorFn
-    if fish_detector_fn is not None:
-        detect_fish = fish_detector_fn
-    else:
+    def _detect_fish_default(
+        img: Frame,
+        *,
+        water_mask: Frame | None = None,
+        zoom_water: bool = False,
+        water_crop_index: int = 0,
+        crop_only: bool = False,
+    ) -> list[FishShadow]:
+        return detect_inland_fish_shadows(
+            img,
+            trial_cast_mode=trial_cast_mode,
+            use_inland_seg=(water_mask is None and inland_seg is not None),
+            inland_segmenter=inland_seg,
+            water_mask=water_mask,
+            zoom_water=zoom_water,
+            water_crop_index=water_crop_index,
+            crop_only=crop_only,
+        )
+
+    if fish_detector_fn is None:
         if get_fish_detector() is None:
             runtime.log("缺少鱼影识别 ONNX 模型 resource/model/fish/fish_det.onnx，无法启动鱼塘自动钓鱼。")
             return InlandLakeFishingResult(False, 0, 0, 0, 0, "missing_fish_model")
-
-        def _detect_fish_default(img: Frame) -> list[FishShadow]:
-            return detect_inland_fish_shadows(
-                img,
-                use_inland_seg=(inland_seg is not None),
-                inland_segmenter=inland_seg,
-            )
-
-        detect_fish = _detect_fish_default
+        detect_fish: FishDetectorFn = _detect_fish_default
+    else:
+        detect_fish = fish_detector_fn
 
     def _detect_fish_with_water(
         img: Frame,
@@ -2899,8 +2990,13 @@ def run_inland_lake_fishing(
         *,
         for_escape: bool = False,
         conf_fish: float | None = None,
+        zoom_water: bool = False,
+        water_crop_index: int = 0,
+        crop_only: bool = False,
     ) -> list[FishShadow]:
         if fish_detector_fn is not None:
+            if crop_only:
+                return []
             return detect_fish(img)
         eff_conf = (
             conf_fish
@@ -2909,11 +3005,15 @@ def run_inland_lake_fishing(
         )
         return detect_inland_fish_shadows(
             img,
+            trial_cast_mode="original" if for_escape else trial_cast_mode,
             conf_fish=eff_conf,
             mask_route_line=not for_escape,
             water_mask=water_mask,
             use_inland_seg=(water_mask is None and inland_seg is not None),
             inland_segmenter=inland_seg,
+            zoom_water=zoom_water,
+            water_crop_index=water_crop_index,
+            crop_only=crop_only,
         )
 
     detect_weak_fish: Callable[[Frame, Frame], list[FishShadow]] | None = (
@@ -2928,6 +3028,56 @@ def run_inland_lake_fishing(
         if fish_detector_fn is None
         else None
     )
+
+    def _detect_escape_with_water(img: Frame, water_mask: Frame | None) -> list[FishShadow]:
+        return _detect_fish_with_water(img, water_mask, for_escape=True)
+
+    # Stock beta7 also used its escape scan for choosing the next fish in a school.
+    # Keep that legacy behavior only in original; seven_tiles uses the normal scan for new targets.
+    def detect_school_with_water(img: Frame, water_mask: Frame | None) -> list[FishShadow]:
+        return _detect_escape_with_water(img, water_mask) if trial_cast_mode == "original" else _detect_fish_with_water(img, water_mask)
+
+    patrol_crop_calls = 0
+    patrol_crop_last_at = -float("inf")
+
+    def _detect_for_patrol(
+        img: Frame,
+        water_mask: Frame | None,
+        fishes: list[FishShadow],
+        now: float,
+    ) -> list[FishShadow]:
+        nonlocal patrol_crop_calls, patrol_crop_last_at
+        if fish_detector_fn is not None or trial_cast_mode != "seven_tiles" or water_mask is None or fishes:
+            return fishes
+        # At most one crop-only pass per 0.8 s patrol interval; full-frame YOLO (and
+        # sunset/night normalization) was already run for this exact frame.
+        if now - patrol_crop_last_at < 0.8:
+            return fishes
+        patrol_crop_last_at = now
+        crop_hits = _detect_fish_with_water(
+            img,
+            water_mask,
+            zoom_water=True,
+            water_crop_index=patrol_crop_calls,
+            crop_only=True,
+        )
+        patrol_crop_calls += 1
+        if isinstance(fishes, InlandFishDetections):
+            combined = InlandFishDetections(fishes)
+            combined.crop_indices.update(fishes.crop_indices)
+        else:
+            combined = InlandFishDetections(fishes)
+        if isinstance(crop_hits, InlandFishDetections):
+            for target in crop_hits:
+                if any(math.hypot(hit.cx - target.cx, hit.cy - target.cy) <= 30.0 for hit in combined):
+                    continue
+                combined.append(target)
+                crop_index = crop_hits.crop_indices.get((target.cx, target.cy))
+                if crop_index is not None:
+                    combined.crop_indices[(target.cx, target.cy)] = crop_index
+        else:
+            combined.extend(crop_hits)
+        return combined
 
     bite_timeout = max(8.0, min(40.0, float(params.get("bite_timeout", 20.0))))
     reel_timeout = max(15.0, min(60.0, float(params.get("reel_timeout", 45.0))))
@@ -2979,6 +3129,7 @@ def run_inland_lake_fishing(
             record_harvest=record_harvest,
             meta={
                 "target_quality": target_quality,
+                "trial_cast_mode": trial_cast_mode,
                 "cast_strategy": cast_strategy.key,
                 "route_end_mode": route_end_mode,
                 "line_model": active_line_model,
@@ -3109,7 +3260,7 @@ def run_inland_lake_fishing(
             fp_zh = ""
         runtime.log(
             f"鱼塘自动钓鱼已启动（{stop_policy.startup_target_note()}，抛竿策略：{cast_strategy.label_zh}，"
-            f"{quality_zh}，{end_mode_zh}，{sprint_zh}{fp_zh}；"
+            f"试投模式：{'七格' if trial_cast_mode == 'seven_tiles' else '原版'}，{quality_zh}，{end_mode_zh}，{sprint_zh}{fp_zh}；"
             f"2D 连续沿线追踪 + {seg_zh}，{light_zh(light, sunrise_h, sunset_h)}）。"
         )
 
@@ -3192,9 +3343,15 @@ def run_inland_lake_fishing(
             seg_res = _segment_frame(frame)
             water_mask = seg_res.water_mask if (seg_res is not None and seg_res.water_px >= 2000) else None
             can_scan_fish = now_t >= skip_fish_until
+            patrol_detections = _detect_fish_with_water(frame, water_mask=water_mask) if can_scan_fish else []
+            if can_scan_fish:
+                # The crop supplement returns a new InlandFishDetections with provenance;
+                # write it back so confirmation can still reuse the discovered crop.
+                patrol_detections = _detect_for_patrol(frame, water_mask, patrol_detections, now_t)
             castable = (
                 filter_castable_inland_fishes(
-                    _detect_fish_with_water(frame, water_mask=water_mask),
+                    patrol_detections,
+                    trial_cast_mode=trial_cast_mode,
                     target_quality=target_quality,
                     skip_zones=skip_zones,
                     now=now_t,
@@ -3215,15 +3372,25 @@ def run_inland_lake_fishing(
                     castable = [closer] if closer is not None else []
             approaching_fish = counters.range_retry is not None
             if castable:
-                ready_fishes = [f for f in castable if is_ready_to_cast_inland(f, water_mask=water_mask)]
+                ready_fishes = [f for f in castable if is_ready_to_cast_inland(f, water_mask=water_mask, trial_cast_mode=trial_cast_mode)]
                 if ready_fishes:
                     best_fish = ready_fishes[0]
                     patrol.stop_walk(adapter)
                     patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
+                    confirm_detector = _select_inland_confirm_detector(
+                        detect_fish=detect_fish,
+                        detect_fish_with_water=_detect_fish_with_water,
+                        best_fish=best_fish,
+                        patrol_detections=patrol_detections,
+                        trial_cast_mode=trial_cast_mode,
+                        injected_detector=fish_detector_fn is not None,
+                    )
                     confirmed = _confirm_inland_fish(
                         runtime,
                         best_fish,
                         detect_fish,
+                        trial_cast_mode=trial_cast_mode,
+                        confirm_detector=confirm_detector,
                         target_quality=target_quality,
                         skip_zones=skip_zones,
                     )
@@ -3246,10 +3413,10 @@ def run_inland_lake_fishing(
                             segment_frame=_segment_water_only,
                             plan_frame=_plan_frame,
                             detect_fish=detect_fish,
-                            detect_fish_with_water=lambda img, wm: _detect_fish_with_water(
-                                img, water_mask=wm, for_escape=True
-                            ),
+                            detect_fish_with_water=detect_school_with_water,
                             detect_weak_fish=detect_weak_fish,
+                            detect_escape_with_water=_detect_escape_with_water,
+                            trial_cast_mode=trial_cast_mode,
                             c_vision=c_vision,
                             f_vision=f_vision,
                             detector=detector,

@@ -13,7 +13,9 @@ Registration-free module safe to import from actions and unit tests.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 import math
+from typing import Literal
 
 import cv2
 import numpy as np
@@ -29,10 +31,11 @@ from maapetit.agent.coastal_vision import (
 from maapetit.agent.img_types import Frame
 from maapetit.agent.inland_ai import InlandSegmenterAI, get_inland_segmenter
 from maapetit.agent.tree_chopping_line import detect_route_line
-from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY, build_player_sprite_mask
+from maapetit.agent.tree_chopping_vision import GRID_STEP_X, GRID_STEP_Y, PLAYER_TILE_CENTER_XY, build_player_sprite_mask
 
 INLAND_FISH_MIN_Y: float = 115.0
 INLAND_FISH_MAX_DIST_PX: float = 560.0
+INLAND_WIDE_TILES = 7.0
 INLAND_READY_MIN_Y: float = 255.0
 INLAND_READY_MAX_DIST_PX: float = 355.0
 INLAND_SIDE_READY_MIN_Y: float = 275.0
@@ -62,6 +65,19 @@ _RIPPLE_WHITE_V_MIN: int = 140
 _RIPPLE_MIN_RATIO: float = 0.11
 
 SkipZone = tuple[float, float, float]  # (cx, cy, expire_at_monotonic)
+TrialCastMode = Literal["original", "seven_tiles"]
+
+
+class InlandFishDetections(list[FishShadow]):
+    """Fish detections with optional source-crop provenance."""
+
+    def __init__(self, values: Iterable[FishShadow] = ()) -> None:
+        super().__init__(values)
+        self.crop_indices: dict[tuple[float, float], int] = {}
+
+
+def normalize_trial_cast_mode(raw: object) -> TrialCastMode:
+    return "seven_tiles" if raw == "seven_tiles" else "original"
 
 
 def _build_inland_exclusion_mask(
@@ -154,6 +170,10 @@ def detect_inland_fish_shadows(
     water_mask: Frame | None = None,
     use_inland_seg: bool = True,
     inland_segmenter: InlandSegmenterAI | None = None,
+    trial_cast_mode: TrialCastMode = "original",
+    zoom_water: bool = False,
+    water_crop_index: int = 0,
+    crop_only: bool = False,
 ) -> list[FishShadow]:
     """Detect fish shadows and gold-rimmed fish on an inland lake (using `inland_seg` water mask if present)."""
     fish_ai = get_fish_detector()
@@ -175,57 +195,100 @@ def detect_inland_fish_shadows(
         water_mask=eff_water,
     )
     eff_max_y = int(bgr.shape[0]) if max_y is None else int(max_y)
-    ai_hits = list(
-        fish_ai.detect(
-            bgr,
-            conf_fish=conf_fish,
-            conf_gold=conf_gold,
-            min_y=65,
-            max_y=eff_max_y,
-            hud_mask=hud_and_land,
-            exclude_xy=exclude_xy,
-            water_mask=eff_water,
-            max_water_dist_px=INLAND_WATER_MAX_DIST_PX if eff_water is not None else None,
-            pier_mask=None,
-            player_xy=player_xy,
-        )
+    crops_enabled = (
+        zoom_water
+        and trial_cast_mode == "seven_tiles"
+        and eff_water is not None
+        and eff_water.shape == bgr.shape[:2] == (720, 1280)
     )
+    if crop_only and not crops_enabled:
+        return InlandFishDetections()
+    if crop_only and eff_water is None:
+        return InlandFishDetections()
 
     is_warm_sunset, is_dim_night = _classify_water_lighting(bgr, eff_water)
-    if eff_water is not None and (is_warm_sunset or is_dim_night):
-        norm_bgr = _normalize_water_for_fish_det(bgr, is_warm_sunset=is_warm_sunset)
-        extra_hits = fish_ai.detect(
-            norm_bgr,
-            conf_fish=conf_fish,
-            conf_gold=conf_gold,
-            min_y=65,
-            max_y=eff_max_y,
-            hud_mask=hud_and_land,
-            exclude_xy=exclude_xy,
-            water_mask=eff_water,
-            max_water_dist_px=INLAND_WATER_MAX_DIST_PX,
-            pier_mask=None,
-            player_xy=player_xy,
-        )
-        for eh in extra_hits:
-            dup_idx = next(
-                (i for i, h0 in enumerate(ai_hits) if math.hypot(eh.cx - h0.cx, eh.cy - h0.cy) <= 38.0),
-                None,
+    ai_hits = []
+    crop_index_by_detection: dict[int, int] = {}
+    if not crop_only:
+        ai_hits = list(
+            fish_ai.detect(
+                bgr,
+                conf_fish=conf_fish,
+                conf_gold=conf_gold,
+                min_y=65,
+                max_y=eff_max_y,
+                hud_mask=hud_and_land,
+                exclude_xy=exclude_xy,
+                water_mask=eff_water,
+                max_water_dist_px=INLAND_WATER_MAX_DIST_PX if eff_water is not None else None,
+                pier_mask=None,
+                player_xy=player_xy,
             )
-            if dup_idx is None:
-                ai_hits.append(eh)
-            elif eh.confidence > ai_hits[dup_idx].confidence:
-                ai_hits[dup_idx] = eh
+        )
+        if eff_water is not None and (is_warm_sunset or is_dim_night):
+            norm_bgr = _normalize_water_for_fish_det(bgr, is_warm_sunset=is_warm_sunset)
+            extra_hits = fish_ai.detect(
+                norm_bgr,
+                conf_fish=conf_fish,
+                conf_gold=conf_gold,
+                min_y=65,
+                max_y=eff_max_y,
+                hud_mask=hud_and_land,
+                exclude_xy=exclude_xy,
+                water_mask=eff_water,
+                max_water_dist_px=INLAND_WATER_MAX_DIST_PX,
+                pier_mask=None,
+                player_xy=player_xy,
+            )
+            for eh in extra_hits:
+                dup_idx = next(
+                    (i for i, h0 in enumerate(ai_hits) if math.hypot(eh.cx - h0.cx, eh.cy - h0.cy) <= 38.0),
+                    None,
+                )
+                if dup_idx is None:
+                    ai_hits.append(eh)
+                elif eh.confidence > ai_hits[dup_idx].confidence:
+                    ai_hits[dup_idx] = eh
+
+    if crops_enabled:
+        left = np.count_nonzero(eff_water[:, :640]) >= np.count_nonzero(eff_water[:, 640:])
+        crops = ((0 if left else 560, 65), (280, 305))
+        crop_idx = int(water_crop_index) % len(crops)
+        x, y = crops[crop_idx]
+        crop = np.s_[y:y + 414, x:x + 720]
+        if y < eff_max_y and np.count_nonzero(eff_water[crop][::4, ::4]) >= 400:
+            excluded = None if exclude_xy is None else (exclude_xy[0] - x, exclude_xy[1] - y)
+            crop_bgr = bgr[crop]
+            if is_warm_sunset or is_dim_night:
+                crop_bgr = _normalize_water_for_fish_det(crop_bgr, is_warm_sunset=is_warm_sunset)
+            for hit in fish_ai.detect(
+                crop_bgr,
+                conf_fish=INLAND_AI_CONF_FISH,
+                conf_gold=conf_gold,
+                min_y=0,
+                max_y=min(414, eff_max_y - y),
+                hud_mask=hud_and_land[crop],
+                water_mask=eff_water[crop],
+                exclude_xy=excluded,
+                player_xy=(player_xy[0] - x, player_xy[1] - y),
+            ):
+                cx, cy = hit.cx + x, hit.cy + y
+                if any(math.hypot(d.cx - cx, d.cy - cy) <= 30 for d in ai_hits):
+                    continue
+                bx, by, bw, bh = hit.box
+                crop_hit = replace(hit, cx=cx, cy=cy, box=(bx + x, by + y, bw, bh))
+                ai_hits.append(crop_hit)
+                crop_index_by_detection[id(crop_hit)] = crop_idx
 
     if not ai_hits:
-        return []
+        return InlandFishDetections()
 
     hsv_ai = (
         cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
         if any(d.is_gold and max(d.box[2], d.box[3]) <= 45 for d in ai_hits)
         else None
     )
-    filtered: list[FishShadow] = []
+    filtered = InlandFishDetections()
     for d in ai_hits:
         if (
             d.is_gold
@@ -236,18 +299,22 @@ def detect_inland_fish_shadows(
             )
         ):
             continue
-        filtered.append(
-            FishShadow(
-                cx=d.cx,
-                cy=d.cy,
-                area_px=d.area_px,
-                peak_contrast=round(d.confidence * 100.0, 1),
-                box=d.box,
-                dist_to_player=d.dist_to_player,
-                is_gold=d.is_gold,
-                source="ai_gold" if d.is_gold else "ai_fish",
-            )
+        shadow = FishShadow(
+            cx=d.cx,
+            cy=d.cy,
+            area_px=d.area_px,
+            peak_contrast=round(d.confidence * 100.0, 1),
+            box=d.box,
+            dist_to_player=d.dist_to_player,
+            is_gold=d.is_gold,
+            source="ai_gold" if d.is_gold else (
+                "ai_water_crop" if id(d) in crop_index_by_detection else "ai_fish"
+            ),
         )
+        filtered.append(shadow)
+        crop_idx = crop_index_by_detection.get(id(d))
+        if crop_idx is not None:
+            filtered.crop_indices[(shadow.cx, shadow.cy)] = crop_idx
     return filtered
 
 
@@ -262,9 +329,16 @@ def _inland_cast_priority_key(fish: FishShadow, *, prioritize_gold: bool) -> tup
     return (tier, score, float(fish.dist_to_player))
 
 
+def _within_wide_side_band(fish: FishShadow) -> bool:
+    px, py = PLAYER_TILE_CENTER_XY
+    dx, dy = abs(fish.cx - px) / GRID_STEP_X, abs(fish.cy - py) / GRID_STEP_Y
+    return dx >= dy and math.hypot(dx, dy) <= INLAND_WIDE_TILES
+
+
 def filter_castable_inland_fishes(
     fishes: Sequence[FishShadow],
     *,
+    trial_cast_mode: TrialCastMode = "original",
     target_quality: str = "all",
     skip_zones: Iterable[SkipZone] = (),
     now: float = 0.0,
@@ -274,7 +348,10 @@ def filter_castable_inland_fishes(
     ranked = select_fish_shadows(list(fishes), target_quality=target_quality)
     out: list[FishShadow] = []
     for fish in ranked:
-        if not (fish.cy >= INLAND_FISH_MIN_Y and fish.dist_to_player <= INLAND_FISH_MAX_DIST_PX):
+        in_range = fish.dist_to_player <= INLAND_FISH_MAX_DIST_PX or (
+            trial_cast_mode == "seven_tiles" and _within_wide_side_band(fish)
+        )
+        if not (fish.cy >= INLAND_FISH_MIN_Y and in_range):
             continue
         if any(math.hypot(fish.cx - zx, fish.cy - zy) <= SKIP_ZONE_RADIUS_PX for zx, zy in active_zones):
             continue
@@ -357,7 +434,9 @@ def is_fish_separated_by_land_barrier(
     return False
 
 
-def is_ready_to_cast_inland(fish: FishShadow, *, water_mask: Frame | None = None) -> bool:
+def is_ready_to_cast_inland(
+    fish: FishShadow, *, water_mask: Frame | None = None, trial_cast_mode: TrialCastMode = "original",
+) -> bool:
     """Return True when the fish is inside the asymmetric cast band (tight upper for sunken ponds, unclipped lower)."""
     if is_fish_separated_by_land_barrier(fish, water_mask):
         return False
@@ -365,7 +444,16 @@ def is_ready_to_cast_inland(fish: FishShadow, *, water_mask: Frame | None = None
         return True
     if fish.cy >= INLAND_SIDE_READY_MIN_Y and fish.dist_to_player <= INLAND_SIDE_READY_MAX_DIST_PX:
         return True
-    return fish.cy >= INLAND_LOWER_READY_MIN_Y and fish.dist_to_player <= INLAND_LOWER_READY_MAX_DIST_PX
+    if fish.cy >= INLAND_LOWER_READY_MIN_Y and fish.dist_to_player <= INLAND_LOWER_READY_MAX_DIST_PX:
+        return True
+    if trial_cast_mode != "seven_tiles" or water_mask is None or water_mask.ndim != 2 or not water_mask.size:
+        return False
+    ahead = 160 <= fish.cy < INLAND_READY_MIN_Y and fish.dist_to_player <= INLAND_READY_MAX_DIST_PX
+    if not (ahead or _within_wide_side_band(fish)):
+        return False
+    h, w = water_mask.shape
+    x, y = int(fish.cx * w / 1280), int(fish.cy * h / 720)
+    return 0 <= x < w and 0 <= y < h and bool(water_mask[y, x])
 
 
 def inland_cancel_cooldown_s(cancel_reason: str | None) -> float:
