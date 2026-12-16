@@ -113,8 +113,9 @@ vi.mock('@/utils/piEnv', () => ({
   buildPiEnvVars: mocks.buildPiEnvVars,
 }));
 
-import { applyAlbumPlan, startAlbum, stopAlbum, useAlbum } from '@/services/albumService';
-import { planAlbumSync } from '@/utils/albumProgress';
+import { applyAlbumPlan, startAlbum, stopAlbum, toggleCreatureTab, useAlbum } from '@/services/albumService';
+import { planAlbumSync, readCreatureCounts } from '@/utils/albumProgress';
+import { creatures } from '@/utils/handbookCreatures';
 
 class MemoryStorage implements Storage {
   private readonly store = new Map<string, string>();
@@ -146,6 +147,8 @@ describe('albumService lifecycle', () => {
       speed: 1,
       overwrite: false,
       sections: ['dishes'],
+      creatureTabs: ['fish', 'land', 'star'],
+      skipUnchanged: false,
       lines: [],
       lastPlan: null,
       pendingPlan: null,
@@ -154,6 +157,55 @@ describe('albumService lifecycle', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  function sentParams() {
+    const [, tasks] = mocks.maaService.startTasks.mock.calls[0] as unknown as [string, { pipeline_override: string }[]];
+    const overrides = JSON.parse(tasks[0].pipeline_override);
+    return overrides[overrides.length - 1].MaaPetit_AlbumSync.custom_action_param;
+  }
+
+  it('counts unique known IDs by tab and handles a fully skipped scan without writing', async () => {
+    const insect = creatures.find((item) => item.kind === 'insect')!;
+    const raw = JSON.stringify([insect.id, insect.id, 'unknown']);
+    storage.setItem('maapetit-creature-owned-v1', raw);
+    useAlbum.setState({ sections: ['creature'], skipUnchanged: true });
+    toggleCreatureTab('fish');
+    toggleCreatureTab('star');
+    toggleCreatureTab('land'); // Cannot deselect the last tab.
+    mocks.waitForTaskResult.mockResolvedValueOnce('succeeded');
+    mocks.apiGet.mockResolvedValue({ status: 'succeeded', lines: [], results: {}, skipped: { land: 1 } });
+    await startAlbum();
+    expect(sentParams().creature_tabs).toEqual(['land']);
+    expect(sentParams().creature_counts).toEqual(readCreatureCounts());
+    expect(readCreatureCounts()).toMatchObject({ fish: { owned: 0 }, land: { owned: 1 }, star: { owned: 0 } });
+    expect(storage.getItem('maapetit-creature-owned-v1')).toBe(raw);
+    expect(useAlbum.getState().lastPlan).toBeNull();
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledOnce());
+  });
+
+  it('never sends skip counts in overwrite mode or presents a stale running report as success', async () => {
+    useAlbum.setState({ sections: ['creature'], overwrite: true, skipUnchanged: true });
+    mocks.waitForTaskResult.mockResolvedValueOnce('failed');
+    mocks.apiGet.mockResolvedValue({ status: 'running', lines: ['OCR in progress'], results: {} });
+    await startAlbum();
+    expect(sentParams().creature_counts).toBeUndefined();
+    expect(useAlbum.getState().lines).toHaveLength(2);
+    expect(mocks.toastError).toHaveBeenCalledOnce();
+  });
+
+  it('merges changed tabs only when another tab is skipped', async () => {
+    const fish = creatures.find((item) => item.kind === 'fish')!;
+    const shore = creatures.find((item) => item.kind === 'shore')!;
+    storage.setItem('maapetit-creature-owned-v1', JSON.stringify([fish.id]));
+    useAlbum.setState({ sections: ['creature'], skipUnchanged: true, creatureTabs: ['fish', 'star'] });
+    mocks.waitForTaskResult.mockResolvedValueOnce('succeeded');
+    mocks.apiGet.mockResolvedValue({ status: 'succeeded', lines: [], skipped: { fish: 1 },
+      results: { star: { count: 1, names: [shore.names['zh-CN']] } } });
+    await startAlbum();
+    expect(useAlbum.getState().lastPlan?.completedTabs).toEqual(['star']);
+    expect(JSON.parse(storage.getItem('maapetit-creature-owned-v1')!)).toEqual([fish.id, shore.id]);
   });
 
   it('propagates beginManual runId, syncs display profile, and collects run cleanly on success (including Web UI)', async () => {

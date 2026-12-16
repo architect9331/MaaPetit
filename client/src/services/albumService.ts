@@ -3,6 +3,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { randomUUID } from '@/utils/randomUUID';
 import {
   commitAlbumSync,
+  CREATURE_TABS,
+  readCreatureCounts,
+  type CreatureTab,
   planAlbumSync,
   type AlbumResults,
   type AlbumSectionKey,
@@ -21,6 +24,7 @@ export type AlbumSyncReport = {
   sections?: AlbumSectionKey[];
   lines: string[];
   results: AlbumResults | null;
+  skipped?: Partial<Record<CreatureTab, number>>;
 };
 
 type AlbumState = {
@@ -29,6 +33,8 @@ type AlbumState = {
   speed: number;
   overwrite: boolean;
   sections: AlbumSectionKey[];
+  creatureTabs: CreatureTab[];
+  skipUnchanged: boolean;
   lines: string[];
   lastPlan: AlbumSyncPlan | null;
   pendingPlan: AlbumSyncPlan | null;
@@ -40,6 +46,8 @@ export const useAlbum = create<AlbumState>(() => ({
   speed: 1,
   overwrite: false,
   sections: ['creature', 'plant', 'dishes'],
+  creatureTabs: [...CREATURE_TABS],
+  skipUnchanged: false,
   lines: [],
   lastPlan: null,
   pendingPlan: null,
@@ -67,6 +75,28 @@ export function toggleAlbumSection(section: AlbumSectionKey): void {
   if (exists && sections.length <= 1) return;
   const next = exists ? sections.filter((item) => item !== section) : [...sections, section];
   useAlbum.setState({ sections: next });
+}
+
+export function toggleCreatureTab(tab: CreatureTab): void {
+  const { creatureTabs, busy } = useAlbum.getState();
+  if (busy || (creatureTabs.includes(tab) && creatureTabs.length === 1)) return;
+  useAlbum.setState({
+    creatureTabs: creatureTabs.includes(tab)
+      ? creatureTabs.filter((key) => key !== tab)
+      : [...creatureTabs, tab],
+  });
+}
+
+function applyReport(report: AlbumSyncReport, overwrite: boolean) {
+  if (!report.results) throw new Error(i18n.t('album.noCache'));
+  if (!Object.keys(report.results).length && report.status === 'succeeded' &&
+      Object.keys(report.skipped ?? {}).length) {
+    const message = i18n.t('album.skippedAll');
+    useAlbum.setState({ lines: [...report.lines, message], lastPlan: null });
+    notifyToast('success', message);
+    return;
+  }
+  applyAlbumPlan(planAlbumSync(report.results, overwrite), report.lines);
 }
 
 export function applyAlbumPlan(plan: AlbumSyncPlan, reportLines?: string[]): void {
@@ -120,8 +150,7 @@ export async function retryAlbum(): Promise<void> {
     const session = localStorage.getItem(LAST_SESSION_KEY);
     const report = session ? await readAlbumReport(session) : null;
     if (!report?.results) throw new Error(i18n.t('album.noCache'));
-    const plan = planAlbumSync(report.results, useAlbum.getState().overwrite);
-    applyAlbumPlan(plan, report.lines);
+    applyReport(report, useAlbum.getState().overwrite);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     useAlbum.setState((state) => ({ lines: [...state.lines, message] }));
@@ -139,8 +168,12 @@ export function stopAlbum(): void {
 
 export async function startAlbum(): Promise<void> {
   if (cancellation || useAlbum.getState().busy) return;
-  const { speed, sections } = useAlbum.getState();
-  if (!sections.length) return;
+  const { speed, sections, creatureTabs, skipUnchanged, overwrite } = useAlbum.getState();
+  if (!sections.length || (sections.includes('creature') && !creatureTabs.length)) return;
+  const creatureOptions = sections.includes('creature') ? {
+    creature_tabs: creatureTabs,
+    ...(skipUnchanged && !overwrite ? { creature_counts: readCreatureCounts() } : {}),
+  } : {};
 
   const session = randomUUID().replace(/-/g, '');
   cancellation = new AbortController();
@@ -148,6 +181,7 @@ export async function startAlbum(): Promise<void> {
   useAlbum.setState({
     busy: true,
     stopping: false,
+    lastPlan: null,
     pendingPlan: null,
     lines: [i18n.t('album.connecting')],
   });
@@ -176,7 +210,7 @@ export async function startAlbum(): Promise<void> {
       taskName: 'album_sync',
       label: i18n.t('album.task'),
       entry: 'MaaPetit_AlbumSync',
-      params: { session, speed, sections },
+      params: { session, speed, sections, ...creatureOptions },
       signal,
       allowWeb: true,
       pollIntervalMs: 750,
@@ -189,7 +223,7 @@ export async function startAlbum(): Promise<void> {
         const report = await readAlbumReport(session).catch(() => null);
         if (report?.lines?.length) {
           useAlbum.setState({ lines: report.lines });
-          return report.lines[report.lines.length - 1] || i18n.t('album.failed');
+          if (report.status === 'failed') return report.lines[report.lines.length - 1] || i18n.t('album.failed');
         }
         return i18n.t('album.failed');
       },
@@ -198,9 +232,8 @@ export async function startAlbum(): Promise<void> {
         const report = await readAlbumReport(session);
         if (signal.aborted) return;
         if (report) useAlbum.setState({ lines: report.lines });
-        if (!report?.results) throw new Error(i18n.t('album.failed'));
-        const plan = planAlbumSync(report.results, useAlbum.getState().overwrite);
-        applyAlbumPlan(plan, report.lines);
+        if (!report?.results || report.status !== 'succeeded') throw new Error(i18n.t('album.failed'));
+        applyReport(report, overwrite);
       },
       onError: (message, aborted) => {
         finished = true;
