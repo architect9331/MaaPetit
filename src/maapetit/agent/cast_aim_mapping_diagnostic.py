@@ -271,26 +271,26 @@ def run_input_mapping_diagnostic(
 
         def sweep_to_boundary(
             ux: float, uy: float, start: CastReticle,
-        ) -> CastReticle | None:
+        ) -> tuple[CastReticle | None, bool]:
             nonlocal cancelled, reason
             current = start
             no_motion = 0
             for _ in range(12):
                 if runtime.stopped:
                     cancelled, reason = True, "stopped"
-                    return None
+                    return None, False
                 before = current
                 dx, dy = int(round(ux * 180.0)), int(round(uy * 180.0))
                 if not relative_camera(runtime.controller, dx, dy, humanize=False):
                     cancelled, reason = True, "input_lost"
-                    return None
+                    return None, False
                 runtime.sleep(sleep_s)
                 frame = runtime.capture()
                 current = detect(frame)
                 evidence.last_frame, evidence.last_ret = frame, current
                 if current is None:
                     cancelled, reason = True, "reticle_lost"
-                    return None
+                    return None, False
                 moved = math.hypot(current.cx - before.cx, current.cy - before.cy)
                 if moved < 3.0:
                     no_motion += 1
@@ -298,7 +298,14 @@ def run_input_mapping_diagnostic(
                         break
                 else:
                     no_motion = 0
-            return current
+            # Reaching the iteration cap is not evidence of a boundary: the
+            # reticle may still be moving inside the fan (higher real gain
+            # means each 180-count input moves less).  Do not publish such an
+            # interior point as a range endpoint.
+            if no_motion < 2:
+                cancelled, reason = True, "range_boundary_not_found"
+                return None, False
+            return current, True
 
         if auto_range:
             # Measure the reticle's reachable fan directly instead of assuming
@@ -317,8 +324,11 @@ def run_input_mapping_diagnostic(
             for name, ux, uy in direction_specs:
                 if cancelled:
                     break
-                edge = sweep_to_boundary(ux, uy, anchor)
+                edge, boundary_found = sweep_to_boundary(ux, uy, anchor)
                 if edge is None:
+                    break
+                if not boundary_found:
+                    cancelled, reason = True, "range_boundary_not_found"
                     break
                 endpoints.append((name, edge.cx, edge.cy))
                 observe(evidence.last_frame, edge)

@@ -239,8 +239,11 @@ class MappingDiagnosticTests(TestCase):
 
         def move(_controller, dx, dy, humanize=False):
             nonlocal x, y
-            x = max(400.0, min(880.0, x + dx / 20.0))
-            y = max(180.0, min(380.0, y + dy / 20.0))
+            # An inconsistent, much larger real response: the sweep reaches
+            # the fake boundary, but the default navigation gain overshoots
+            # and oscillates instead of returning to the anchor.
+            x = max(400.0, min(880.0, x + dx / 0.2))
+            y = max(180.0, min(380.0, y + dy / 0.2))
             return True
 
         class FakeObserverTracker:
@@ -278,6 +281,56 @@ class MappingDiagnosticTests(TestCase):
             )
         self.assertTrue(result.cancelled)
         self.assertEqual(result.reason, "range_return_not_converged")
+        self.assertIsNone(result.range_anchor)
+        self.assertEqual(result.samples, ())
+
+    def test_auto_range_iteration_exhaustion_is_not_a_boundary(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x, y = 640.0, 300.0
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x, y
+            # High real gain: 180 counts only moves 18 px.  The 240 px lateral
+            # fan edge cannot be reached within the 12-iteration cap.
+            x = max(400.0, min(880.0, x + dx / 10.0))
+            y = max(180.0, min(380.0, y + dy / 10.0))
+            return True
+
+        class FakeObserverTracker:
+            def __init__(self, detector, **kwargs) -> None:
+                self.samples = ()
+
+            def observe(self, frame, *, hint_xy=None):
+                return None
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "BobberReticleMotionTracker", FakeObserverTracker),
+            patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+            patch.object(
+                diagnostic_mod,
+                "detect_runtime_reticle",
+                side_effect=lambda *a, **kw: cv_mod.CastReticle("miss", x, y, 0.9, 0.4, 8, 50),
+            ),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: None),
+                auto_range=True,
+                step_px=80,
+            )
+        self.assertTrue(result.cancelled)
+        self.assertEqual(result.reason, "range_boundary_not_found")
         self.assertIsNone(result.range_anchor)
         self.assertEqual(result.samples, ())
 
