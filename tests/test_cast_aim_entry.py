@@ -768,38 +768,6 @@ class CastAimMappingActionTests(TestCase):
             diagnostic.assert_not_called()
             self.assertEqual(tracker.reticle_gain, (4.2, 4.4))
 
-    def test_water_edge_check_counts_actual_ocean_pixels(self) -> None:
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-
-        class FakeRuntime:
-            def capture(self):
-                return frame
-
-            def log(self, *args, **kwargs) -> None:
-                pass
-
-        for pixels, expected in ((4, False), (8000, True)):
-            with self.subTest(pixels=pixels):
-                ocean = np.zeros((720, 1280), dtype=np.uint8)
-                ocean.reshape(-1)[:pixels] = 255
-                with (
-                    patch.object(
-                        action_mod,
-                        "segment_open_ocean",
-                        return_value=ocean,
-                    ),
-                    patch.object(
-                        action_mod,
-                        "detect_ocean_side",
-                        return_value="right",
-                    ),
-                ):
-                    ok, side = action_mod._check_calibration_water_edge(
-                        FakeRuntime(), "coastal"
-                    )
-                self.assertEqual(ok, expected)
-                self.assertEqual(side, "right" if expected else None)
-
     def test_reset_reticle_gain_clears_overshoot_streak(self) -> None:
         tracker = cv_mod.CoastalAdaptiveTracker()
         tracker.record_flick_result(overshot=True)
@@ -857,48 +825,10 @@ class CastAimMappingActionTests(TestCase):
                     SimpleNamespace(),
                     SimpleNamespace(),
                     mode="coastal",
-                    require_location=False,
                 )
             diagnostic.assert_called_once()
             self.assertFalse(run.skipped)
             self.assertTrue(run.succeeded)
-
-    def test_water_edge_search_rotates_camera_to_find_sea(self) -> None:
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        ocean = np.zeros((720, 1280), dtype=np.uint8)
-        ocean.reshape(-1)[:8000] = 255
-
-        class FakeRuntime:
-            stopped = False
-            controller = object()
-
-            def __init__(self) -> None:
-                self.frames = iter((frame, frame))
-
-            def capture(self):
-                return next(self.frames)
-
-            def sleep(self, _seconds: float) -> None:
-                pass
-
-            def log(self, *args, **kwargs) -> None:
-                pass
-
-        with (
-            patch.object(
-                action_mod,
-                "segment_open_ocean",
-                side_effect=(np.zeros((720, 1280), dtype=np.uint8), ocean),
-            ),
-            patch.object(action_mod, "detect_ocean_side", return_value="right"),
-            patch.object(action_mod, "relative_camera", return_value=True) as move,
-        ):
-            ok, side = action_mod._check_calibration_water_edge(
-                FakeRuntime(), "coastal", search_rotation=True
-            )
-        self.assertTrue(ok)
-        self.assertEqual(side, "right")
-        move.assert_called_once()
 
     def test_force_recalibrates_even_when_cache_exists(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -941,7 +871,6 @@ class CastAimMappingActionTests(TestCase):
                     SimpleNamespace(),
                     mode="coastal",
                     force=True,
-                    require_location=False,
                 )
             diagnostic.assert_called_once()
             self.assertFalse(run.skipped)
@@ -999,7 +928,6 @@ class CastAimMappingActionTests(TestCase):
                     SimpleNamespace(),
                     mode="coastal",
                     force=True,
-                    require_location=False,
                 )
             self.assertTrue(run.succeeded)
             self.assertFalse(local_path.exists())
@@ -1057,7 +985,6 @@ class CastAimMappingActionTests(TestCase):
                     SimpleNamespace(),
                     mode="coastal",
                     force=True,
-                    require_location=False,
                 )
             state = store.load_state()
             self.assertTrue(run.succeeded)
@@ -1107,48 +1034,11 @@ class CastAimMappingActionTests(TestCase):
                     SimpleNamespace(),
                     SimpleNamespace(),
                     mode="coastal",
-                    require_location=False,
                 )
             diagnostic.assert_called_once()
             self.assertFalse(run.skipped)
             self.assertTrue(run.succeeded)
             self.assertEqual(store.load(), (5.0, 5.5))
-
-    def test_calibration_aborts_without_water_edge_before_rod_or_probing(self) -> None:
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-
-        class FakeRuntime:
-            def __init__(self) -> None:
-                self.frame_viewport = None
-                self.stopped = False
-
-            def capture(self):
-                self.frame_viewport = SimpleNamespace(content_size=(1280, 720))
-                return frame
-
-            def log(self, *args, **kwargs) -> None:
-                pass
-
-        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
-            with (
-                patch.object(
-                    action_mod,
-                    "_check_calibration_water_edge",
-                    return_value=(False, None),
-                ),
-                patch.object(action_mod, "ensure_fishing_rod_equipped") as ensure_rod,
-                patch.object(action_mod, "run_input_mapping_diagnostic") as diagnostic,
-            ):
-                run = action_mod.run_cast_aim_calibration(
-                    FakeRuntime(),
-                    SimpleNamespace(),
-                    SimpleNamespace(),
-                    SimpleNamespace(),
-                    mode="coastal",
-                )
-            self.assertFalse(run.succeeded)
-            ensure_rod.assert_not_called()
-            diagnostic.assert_not_called()
 
     def test_action_captures_before_viewport_and_writes_both_files(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -1200,11 +1090,6 @@ class CastAimMappingActionTests(TestCase):
                 patch.object(action_mod, "CoastalVision", return_value=object()),
                 patch.object(action_mod, "FishingVision", return_value=object()),
                 patch.object(action_mod, "ensure_fishing_rod_equipped", return_value=True),
-                patch.object(
-                    action_mod,
-                    "_check_calibration_water_edge",
-                    return_value=(True, "right"),
-                ),
                 patch.object(action_mod, "run_input_mapping_diagnostic", side_effect=fake_diagnostic),
             ):
                 ok = action_mod.CastAimMappingDiagnosticAction().run(

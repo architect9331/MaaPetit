@@ -15,8 +15,6 @@ import math
 from dataclasses import dataclass
 from typing import Any, cast
 
-import numpy as np
-
 from maa.custom_action import CustomAction
 
 from maapetit.agent.client_config import parse_custom_param
@@ -38,8 +36,7 @@ from maapetit.agent.coastal_vision import (
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_vision import FishingVision, ensure_fishing_rod_equipped
 from maapetit.agent.game_view import DisplayProfile
-from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
-from maapetit.agent.navigation.line_contour import plan_white_line_contour_2d
+from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.registration import agent_action
 
 
@@ -84,52 +81,6 @@ def cast_aim_cache_ready(
     return state is not None and state.complete
 
 
-def _check_calibration_water_edge(
-    runtime: Runtime,
-    mode: str,
-    *,
-    search_rotation: bool = False,
-) -> tuple[bool, str | None]:
-    """Reuse the existing shoreline / pond-route checks before calibrating.
-
-    When the player is at the water's edge but currently facing inland, the
-    current frame legitimately contains no water.  A calibration may rotate
-    the camera around the player to find the sea/pond before failing.
-    """
-    rotated_steps = 0
-    attempts = 12 if search_rotation else 1
-    for attempt in range(attempts):
-        frame = runtime.capture()
-        if mode == "coastal":
-            ocean = segment_open_ocean(frame, tracker=CoastalAdaptiveTracker())
-            if np.count_nonzero(ocean) >= 8000:
-                side = detect_ocean_side(frame, ocean_mask=ocean)
-                return True, side
-        else:
-            plan = plan_white_line_contour_2d(frame)
-            if plan.found and float(plan.dist_to_line_px) <= 220.0:
-                return True, None
-        if attempt + 1 >= attempts:
-            break
-        if runtime.stopped:
-            break
-        if not relative_camera(runtime.controller, 600, 0, humanize=False):
-            break
-        rotated_steps += 1
-        runtime.sleep(0.12)
-    if rotated_steps:
-        for _ in range(rotated_steps):
-            if runtime.stopped:
-                break
-            relative_camera(runtime.controller, -600, 0, humanize=False)
-            runtime.sleep(0.06)
-    if mode == "coastal":
-        runtime.log("抛竿标定未检测到海岸水边，任务终止。")
-    else:
-        runtime.log("抛竿标定未检测到鱼塘水边路线，任务终止。")
-    return False, None
-
-
 def _seed_tracker_from_store(
     tracker: CoastalAdaptiveTracker | None,
     store: CastAimGainStore,
@@ -158,14 +109,15 @@ def run_cast_aim_calibration(
     step_px: int = 80,
     force: bool = False,
     tracker: CoastalAdaptiveTracker | None = None,
-    require_location: bool = True,
 ) -> CastAimCalibrationRun:
     """Run the independent cast calibration once, or reuse an existing cache.
 
     The manual calibration task uses this helper.  A missing/partial cache
     triggers the measurement; a complete cache only seeds the in-memory tracker.
-    `force`, `require_location`, and `tracker` are internal test/advanced hooks,
-    not exposed by the experimental task UI.
+    `force` and `tracker` are internal test/advanced hooks, not exposed by the
+    experimental task UI.  Water/route discovery is intentionally left to the
+    fishing task's startup 360-degree search; calibration only needs the rod and
+    a usable reticle mapping.
     """
     if mode not in ("coastal", "pond"):
         raise ValueError(f"Unsupported calibration mode: {mode}")
@@ -186,18 +138,14 @@ def run_cast_aim_calibration(
             "跳过标定，直接继续后续任务。",
         )
         return CastAimCalibrationRun(True, True)
-    if require_location:
-        water_ok, detected_side = _check_calibration_water_edge(
-            runtime, mode, search_rotation=True
+    if mode == "coastal" and ocean_side in (None, "auto"):
+        side_frame = runtime.capture()
+        ocean_mask = segment_open_ocean(side_frame, tracker=CoastalAdaptiveTracker())
+        ocean_side = detect_ocean_side(side_frame, ocean_mask=ocean_mask) or "right"
+        runtime.log(
+            f"抛竿标定自动识别海洋方向：{'左' if ocean_side == 'left' else '右'}。",
+            detail=True,
         )
-        if not water_ok:
-            return CastAimCalibrationRun(False, False)
-        if mode == "coastal" and ocean_side in (None, "auto"):
-            ocean_side = detected_side or "right"
-            runtime.log(
-                f"抛竿标定自动识别海洋方向：{'左' if ocean_side == 'left' else '右'}。",
-                detail=True,
-            )
     if ocean_side is None:
         ocean_side = "right"
     if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
