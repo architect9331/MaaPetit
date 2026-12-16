@@ -488,10 +488,10 @@ fn verify_directory_with_pinned(
     #[cfg(debug_assertions)]
     {
         let _ = (root, pinned_tier2);
-        return (
+        (
             IntegrityReport::simple(IntegrityStatus::DevBuild, IntegrityReason::DevBuild, mode),
             HashSet::new(),
-        );
+        )
     }
 
     #[cfg(not(debug_assertions))]
@@ -1223,8 +1223,7 @@ pub fn run_full_check_and_update() -> IntegrityReport {
 fn sanitize_path_line(value: &str) -> String {
     const MAX_LINE_CHARS: usize = 160;
     let mut cleaned = String::with_capacity(value.len().min(MAX_LINE_CHARS));
-    let mut count = 0usize;
-    for ch in value.chars() {
+    for (count, ch) in value.chars().enumerate() {
         if count >= MAX_LINE_CHARS {
             cleaned.push_str("...");
             break;
@@ -1234,7 +1233,6 @@ fn sanitize_path_line(value: &str) -> String {
         } else {
             cleaned.push(ch);
         }
-        count += 1;
     }
     cleaned.trim().to_string()
 }
