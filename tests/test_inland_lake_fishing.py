@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -603,6 +604,40 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                     fish_detector_fn=fish_detector_fn,
                     stats_tracker=tracker,
                 )
+
+    def test_independent_strategy_missing_cache_fails_before_aim(self) -> None:
+        cells = {(0, y): "path" for y in range(0, -4, -1)}
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            enable_camera_yaw=True,
+            camera_yaw_deg=0.0,
+            route_style="line",
+        )
+        with (
+            tempfile.TemporaryDirectory() as cache_dir,
+            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
+            patch(
+                "maapetit.agent.cast_aim_entry.aim_and_cast_reticle_v2"
+            ) as independent_aim,
+        ):
+            res = self._run_world(
+                world,
+                params={
+                    "route_end_mode": "stop",
+                    "max_grid_steps": 10,
+                    "no_catch_stop_minutes": 0,
+                    "cast_strategy": "independent_reticle",
+                },
+                fish_detector_fn=lambda _frame: [],
+                aim_side_effect=lambda *_a, **_kw: self.fail(
+                    "independent aim must not run without a cache"
+                ),
+            )
+        self.assertFalse(res.succeeded)
+        self.assertEqual(res.stop_reason, "cast_aim_calibration_missing")
+        independent_aim.assert_not_called()
 
     def test_follows_l_shaped_white_line_fishes_both_legs_and_stops_at_end(self) -> None:
         cells = {

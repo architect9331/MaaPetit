@@ -31,6 +31,18 @@ export interface TaskRunFilterOptions {
   singleTaskId?: string;
 }
 
+/**
+ * Apply the calibration priority only for a normal full run. Starting from a
+ * specific task or running one task must preserve the explicit user choice.
+ */
+export function orderCastAimCalibrationTasksForRun<T extends { taskName: string }>(
+  tasks: readonly T[],
+  options?: Pick<TaskRunFilterOptions, 'startFromTaskId' | 'singleTaskId'>,
+): T[] {
+  if (options?.startFromTaskId || options?.singleTaskId) return [...tasks];
+  return prioritizeCastAimCalibrationTasks(tasks);
+}
+
 /** 判断任务是否应在常规启动时被包含 */
 export function isTaskSelectedForRun(task: SelectedTask): boolean {
   return task.enabled || Boolean(task.runOnce);

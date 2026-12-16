@@ -71,6 +71,26 @@ class CastAimLocalGainTests(TestCase):
             self.assertAlmostEqual(loaded[1], 4.6, delta=0.02)  # type: ignore[index]
             self.assertIsNone(table.query(1200, 700))
 
+    def test_local_table_requires_minimum_coverage(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "local.json"
+            table = CastAimLocalGainTable("coastal", (1280, 720), path=path)
+            self.assertFalse(table.save((LocalGainPoint(640, 420, 4.0, 4.0),)))
+            self.assertFalse(table.load())
+
+    def test_new_servo_approach_matches_legacy_without_local_gain(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.record_reticle_gain(4.0, 4.5)
+        new_servo = entry_mod._CastAimReticleServo(tracker, 0.9)
+        legacy_servo = cv_mod._ReticleServo(tracker, 0.9)
+        ret = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
+        for aim_x, aim_y, dist in ((700, 340, 200), (600, 340, 100), (530, 340, 30)):
+            with self.subTest(aim_x=aim_x):
+                self.assertEqual(
+                    new_servo.approach_move(ret, aim_x, aim_y, dist),
+                    legacy_servo.approach_move(ret, aim_x, aim_y, dist),
+                )
+
     def test_new_servo_uses_local_only_for_small_corrections(self) -> None:
         tracker = cv_mod.CoastalAdaptiveTracker()
         servo = entry_mod._CastAimReticleServo(
@@ -336,6 +356,75 @@ class MappingDiagnosticTests(TestCase):
         up = next(point for point in result.range_endpoints if point[0] == "up")
         self.assertLessEqual(up[2], 190.0)
 
+    def test_auto_range_accepts_right_visible_edge_for_non_reference_content_sizes(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x, y = 640.0, 300.0
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x, y
+            x = max(400.0, min(1245.0, x + dx * 145.0 / 300.0))
+            y = max(180.0, min(380.0, y + dy * 145.0 / 300.0))
+            return True
+
+        def detect(*_args, **_kwargs):
+            # Simulate the right HUD hiding the reticle after it reaches the
+            # normalized-frame right edge.  content_size is intentionally the
+            # original (pre-normalization) size.
+            if y > 200.0 and x > 1240.0:
+                return None
+            return cv_mod.CastReticle("miss", x, y, 0.9, 0.4, 8, 50)
+
+        class FakeObserverTracker:
+            def __init__(self, detector, **kwargs) -> None:
+                self.samples = ()
+
+            def observe(self, frame, *, hint_xy=None):
+                return None
+
+        for content_size in ((1920, 1080), (1920, 1200), (1280, 800)):
+            with self.subTest(content_size=content_size):
+                x, y = 640.0, 300.0
+
+                class FakeRuntime:
+                    def __init__(self) -> None:
+                        self.stopped = False
+                        self.controller = object()
+                        self.capture_vertical_scale = 1.0
+                        self.frame_viewport = None
+                        self.sleep = lambda _seconds: None
+                        self.log = lambda *a, **kw: None
+
+                    def capture(self):
+                        self.frame_viewport = SimpleNamespace(content_size=content_size)
+                        return frame
+
+                with (
+                    patch.object(diagnostic_mod, "set_left_hold"),
+                    patch.object(
+                        diagnostic_mod,
+                        "BobberReticleMotionTracker",
+                        FakeObserverTracker,
+                    ),
+                    patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+                    patch.object(diagnostic_mod, "detect_runtime_reticle", side_effect=detect),
+                    patch.object(diagnostic_mod, "_execute_cancel_pull"),
+                ):
+                    result = diagnostic_mod.run_input_mapping_diagnostic(
+                        FakeRuntime(),
+                        SimpleNamespace(release=lambda: None, check=lambda: None),
+                        SimpleNamespace(detect_cast_reticle=lambda *a, **kw: None),
+                        auto_range=True,
+                        step_px=80,
+                    )
+                self.assertFalse(
+                    result.cancelled,
+                    f"{content_size}: {result.reason} {result.range_endpoints}",
+                )
+                right = next(
+                    point for point in result.range_endpoints if point[0] == "right"
+                )
+                self.assertGreaterEqual(right[1], 1200.0)
+
     def test_auto_range_iteration_exhaustion_is_not_a_boundary(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         x, y = 640.0, 300.0
@@ -557,6 +646,92 @@ class CastAimMappingActionTests(TestCase):
             diagnostic.assert_not_called()
             self.assertEqual(tracker.reticle_gain, (4.2, 4.4))
 
+    def test_water_edge_check_counts_actual_ocean_pixels(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+        class FakeRuntime:
+            def capture(self):
+                return frame
+
+            def log(self, *args, **kwargs) -> None:
+                pass
+
+        for pixels, expected in ((4, False), (8000, True)):
+            with self.subTest(pixels=pixels):
+                ocean = np.zeros((720, 1280), dtype=np.uint8)
+                ocean.reshape(-1)[:pixels] = 255
+                with (
+                    patch.object(
+                        action_mod,
+                        "segment_open_ocean",
+                        return_value=ocean,
+                    ),
+                    patch.object(
+                        action_mod,
+                        "detect_ocean_side",
+                        return_value="right",
+                    ),
+                ):
+                    ok, side = action_mod._check_calibration_water_edge(
+                        FakeRuntime(), "coastal"
+                    )
+                self.assertEqual(ok, expected)
+                self.assertEqual(side, "right" if expected else None)
+
+    def test_cache_ready_requires_both_axes(self) -> None:
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            store = CastAimGainStore("coastal", (1280, 720))
+            self.assertTrue(store.save((5.0, 4.4), observed=(True, False)))
+            self.assertFalse(action_mod.cast_aim_cache_ready("coastal", (1280, 720)))
+            self.assertTrue(store.save((5.0, 4.4), observed=(True, True)))
+            self.assertTrue(action_mod.cast_aim_cache_ready("coastal", (1280, 720)))
+
+    def test_partial_cache_triggers_recalibration(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+        class FakeRuntime:
+            def __init__(self) -> None:
+                self.frame_viewport = None
+                self.stopped = False
+
+            def capture(self):
+                self.frame_viewport = SimpleNamespace(content_size=(1280, 720))
+                return frame
+
+            def log(self, *args, **kwargs) -> None:
+                pass
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            store = CastAimGainStore("coastal", (1280, 720))
+            self.assertTrue(store.save((5.0, 4.4), observed=(True, False)))
+            result = diagnostic_mod.MappingDiagnosticResult(
+                samples=(diagnostic_mod.MappingSample(640, 420, 80, 0, 20, 0, 4.0, 4.0),),
+                points=(),
+                global_gain_x=5.0,
+                global_gain_y=5.5,
+                needs_local=False,
+                cancelled=False,
+            )
+            with (
+                patch.object(action_mod, "ensure_fishing_rod_equipped", return_value=True),
+                patch.object(
+                    action_mod,
+                    "run_input_mapping_diagnostic",
+                    return_value=result,
+                ) as diagnostic,
+            ):
+                run = action_mod.run_cast_aim_calibration(
+                    FakeRuntime(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    mode="coastal",
+                    require_location=False,
+                )
+            diagnostic.assert_called_once()
+            self.assertFalse(run.skipped)
+            self.assertTrue(run.succeeded)
+
     def test_force_recalibrates_even_when_cache_exists(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
 
@@ -604,6 +779,62 @@ class CastAimMappingActionTests(TestCase):
             self.assertFalse(run.skipped)
             self.assertTrue(run.succeeded)
             self.assertEqual(store.load(), (5.0, 5.5))
+
+    def test_force_recalibration_removes_stale_local_table(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+        class FakeRuntime:
+            def __init__(self) -> None:
+                self.frame_viewport = None
+                self.stopped = False
+
+            def capture(self):
+                self.frame_viewport = SimpleNamespace(content_size=(1280, 720))
+                return frame
+
+            def log(self, *args, **kwargs) -> None:
+                pass
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            store = CastAimGainStore("coastal", (1280, 720))
+            self.assertTrue(store.save((4.2, 4.4)))
+            local_path = store.path.with_name(f"local-{store.path.name}")
+            table = CastAimLocalGainTable("coastal", (1280, 720), path=local_path)
+            self.assertTrue(
+                table.save(
+                    (
+                        LocalGainPoint(640, 420, 4.0, 4.0),
+                        LocalGainPoint(700, 420, 4.0, 4.0),
+                    )
+                )
+            )
+            result = diagnostic_mod.MappingDiagnosticResult(
+                samples=(diagnostic_mod.MappingSample(640, 420, 80, 0, 20, 0, 4.0, 4.0),),
+                points=(),
+                global_gain_x=5.0,
+                global_gain_y=5.5,
+                needs_local=False,
+                cancelled=False,
+            )
+            with (
+                patch.object(action_mod, "ensure_fishing_rod_equipped", return_value=True),
+                patch.object(
+                    action_mod,
+                    "run_input_mapping_diagnostic",
+                    return_value=result,
+                ),
+            ):
+                run = action_mod.run_cast_aim_calibration(
+                    FakeRuntime(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    mode="coastal",
+                    force=True,
+                    require_location=False,
+                )
+            self.assertTrue(run.succeeded)
+            self.assertFalse(local_path.exists())
 
     def test_empty_cache_triggers_calibration(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -718,14 +949,19 @@ class CastAimMappingActionTests(TestCase):
             table = CastAimLocalGainTable(
                 kwargs["calibration_mode"], (1280, 720), path=path,
             )
-            self.assertTrue(table.save((LocalGainPoint(640, 420, 4.0, 4.0),)))
+            local_points = (
+                LocalGainPoint(640, 420, 4.0, 4.0),
+                LocalGainPoint(700, 420, 4.0, 4.0),
+            )
+            self.assertTrue(table.save(local_points))
             return diagnostic_mod.MappingDiagnosticResult(
                 samples=(diagnostic_mod.MappingSample(640, 420, 80, 0, 20, 0, 4.0, 4.0),),
-                points=(LocalGainPoint(640, 420, 4.0, 4.0),),
+                points=local_points,
                 global_gain_x=4.0,
                 global_gain_y=4.0,
                 needs_local=True,
                 cancelled=False,
+                local_table_saved=True,
             )
 
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
@@ -768,20 +1004,12 @@ class IndependentCastAimEntryTests(TestCase):
             log=lambda *a, **kw: None,
         )
 
-        def fake_core(*args, tracker=None, **kwargs):
-            trial = tracker.current_flick_trial
-            self.assertIsNotNone(trial)
-            trial.values[0] = 4.2
-            return cv_mod.AimResult("hit_cast", frame)
-
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
-            with patch.object(entry_mod, "_aim_and_cast_reticle_v2_core", side_effect=fake_core):
-                result = entry_mod.aim_and_cast_reticle_v2(
-                    rt, None, None, None,  # type: ignore[arg-type]
-                    session_tracker=session,
-                )
-            state = CastAimGainStore("coastal", (1280, 720)).load_state()
-        self.assertEqual(result.status, "hit_cast")
+            store = CastAimGainStore("coastal", (1280, 720))
+            session.start_aim_session(entry_mod._CastAimFlickAdapter(store))
+            session.record_reticle_gain(4.2, 3.2, observed=(True, False))
+            session.finish_flick(rt, cv_mod.AimResult("hit_cast", frame))
+            state = store.load_state()
         self.assertIsNotNone(state)
         self.assertEqual((state.observed_x, state.observed_y), (True, False))  # type: ignore[union-attr]
         self.assertEqual(state.x, 4.2)  # type: ignore[union-attr]
@@ -802,7 +1030,7 @@ class IndependentCastAimEntryTests(TestCase):
         session = cv_mod.CoastalAdaptiveTracker()
         session.record_reticle_gain(4.0, 4.0)
         calls = 0
-        positions = iter((700, 700))
+        positions = iter((836, 880, 899))
 
         def detect(*args, **kwargs):
             nonlocal calls
@@ -815,9 +1043,18 @@ class IndependentCastAimEntryTests(TestCase):
             return cv_mod.CastReticle("hit", 900, 340, 0.95, 0.97, 0, 195)
 
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            self.assertTrue(
+                CastAimGainStore("coastal", (1280, 720)).save((4.0, 4.0))
+            )
             with (
                 patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
                 patch.object(fv_mod, "set_left_hold", return_value=True),
+                patch.object(
+                    entry_mod._CastAimFlickAdapter,
+                    "save",
+                    autospec=True,
+                    return_value=True,
+                ) as save_cache,
             ):
                 result = entry_mod.aim_and_cast_reticle_v2(
                     rt,
@@ -834,6 +1071,7 @@ class IndependentCastAimEntryTests(TestCase):
                     session_tracker=session,
                 )
         self.assertEqual(result.status, "hit_cast")
+        self.assertTrue(save_cache.called)
 
     def test_session_tracker_has_trial_and_clears_after_cast(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -849,7 +1087,7 @@ class IndependentCastAimEntryTests(TestCase):
         seen: list[bool] = []
 
         def fake_core(*args, tracker=None, **kwargs):
-            seen.append(tracker.current_flick_trial is not None)
+            seen.append(tracker.has_active_trial)
             return cv_mod.AimResult("hit_cast", frame)
 
         with patch.object(entry_mod, "_aim_and_cast_reticle_v2_core", side_effect=fake_core):
@@ -859,7 +1097,65 @@ class IndependentCastAimEntryTests(TestCase):
             )
         self.assertEqual(result.status, "hit_cast")
         self.assertEqual(seen, [True])
-        self.assertIsNone(session.current_flick_trial)
+        self.assertFalse(session.has_active_trial)
+
+    def test_entry_rejects_missing_cache_for_current_resolution(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        session = cv_mod.CoastalAdaptiveTracker()
+        rt = SimpleNamespace(
+            stopped=False,
+            frame_viewport=SimpleNamespace(content_size=(1920, 1080)),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            with patch.object(entry_mod, "_aim_and_cast_reticle_v2_core") as core:
+                result = entry_mod.aim_and_cast_reticle_v2(
+                    rt, None, None, None,  # type: ignore[arg-type]
+                    session_tracker=session,
+                )
+        self.assertEqual(result.status, "calibration_missing")
+        core.assert_not_called()
+
+    def test_entry_reloads_cache_after_resolution_change(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        session = cv_mod.CoastalAdaptiveTracker()
+        rt = SimpleNamespace(
+            stopped=False,
+            frame_viewport=SimpleNamespace(content_size=(1280, 720)),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        seen: list[tuple[float, float] | None] = []
+
+        def fake_core(*args, tracker=None, **kwargs):
+            seen.append(tracker.reticle_gain)
+            return cv_mod.AimResult("hit_cast", frame)
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            self.assertTrue(
+                CastAimGainStore("coastal", (1280, 720)).save((4.2, 4.4))
+            )
+            self.assertTrue(
+                CastAimGainStore("coastal", (1920, 1080)).save((5.0, 5.5))
+            )
+            with patch.object(
+                entry_mod, "_aim_and_cast_reticle_v2_core", side_effect=fake_core
+            ):
+                entry_mod.aim_and_cast_reticle_v2(
+                    rt, None, None, None,  # type: ignore[arg-type]
+                    session_tracker=session,
+                )
+                rt.frame_viewport = SimpleNamespace(content_size=(1920, 1080))
+                entry_mod.aim_and_cast_reticle_v2(
+                    rt, None, None, None,  # type: ignore[arg-type]
+                    session_tracker=session,
+                )
+        self.assertEqual(seen, [(4.2, 4.4), (5.0, 5.5)])
 
     def test_entry_uses_own_tracker_and_reaches_hit(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

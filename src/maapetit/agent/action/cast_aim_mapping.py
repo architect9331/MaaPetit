@@ -3,10 +3,11 @@
 The fishing cast area is a third-person forward fan, not the full screen.  When
 no explicit probe points are supplied, the calibration measures the reticle's
 reachable boundary first, then samples inside that measured fan.  Unmatched
-targets fall back to the actual reticle position.  A valid cache is reused by
-default; the normal fishing actions run this calibrator automatically when the
-cache is missing or empty.  The action holds the cast button, probes the
-reticle, and uses the existing land-pull cancel path before releasing.
+targets fall back to the actual reticle position.  This is a manual
+experimental task: a valid cache is reused by default, while normal fishing
+does not start calibration automatically and instead fails when the cache is
+missing.  The action holds the cast button, probes the reticle, and uses the
+existing land-pull cancel path before releasing.
 """
 from __future__ import annotations
 
@@ -14,10 +15,15 @@ import math
 from dataclasses import dataclass
 from typing import Any, cast
 
+import numpy as np
+
 from maa.custom_action import CustomAction
 
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.cast_aim_calibration import CastAimGainStore
+from maapetit.agent.cast_aim_calibration import (
+    CastAimGainStore,
+    normalize_cast_aim_mode,
+)
 from maapetit.agent.cast_aim_mapping_diagnostic import (
     MappingDiagnosticResult,
     run_input_mapping_diagnostic,
@@ -68,10 +74,13 @@ def cast_aim_cache_ready(
     mode: str,
     content_size: tuple[int, int] | None,
 ) -> bool:
-    """Return True only when the mode's global calibration cache is valid."""
+    """Return True only when the mode's global calibration has both axes."""
     if content_size is None or mode not in ("coastal", "pond"):
         return False
-    return CastAimGainStore(mode, content_size).load_state() is not None  # type: ignore[arg-type]
+    state = CastAimGainStore(
+        normalize_cast_aim_mode(mode), content_size
+    ).load_state()
+    return state is not None and state.complete
 
 
 def _check_calibration_water_edge(
@@ -82,7 +91,7 @@ def _check_calibration_water_edge(
     frame = runtime.capture()
     if mode == "coastal":
         ocean = segment_open_ocean(frame, tracker=CoastalAdaptiveTracker())
-        if int(ocean.sum()) < 1000:
+        if np.count_nonzero(ocean) < 8000:
             runtime.log("抛竿标定未检测到海岸水边，任务终止。")
             return False, None
         side = detect_ocean_side(frame, ocean_mask=ocean)
@@ -126,20 +135,23 @@ def run_cast_aim_calibration(
 ) -> CastAimCalibrationRun:
     """Run the independent cast calibration once, or reuse an existing cache.
 
-    The normal fishing actions call this at startup.  A missing/empty cache
-    triggers the measurement; a valid cache only seeds the in-memory tracker.
-    The manual calibration task uses the same helper and can force a rerun.
+    The manual calibration task uses this helper.  A missing/partial cache
+    triggers the measurement; a complete cache only seeds the in-memory tracker.
+    `force`, `require_location`, and `tracker` are internal test/advanced hooks,
+    not exposed by the experimental task UI.
     """
     if mode not in ("coastal", "pond"):
         raise ValueError(f"Unsupported calibration mode: {mode}")
+    calibration_mode = normalize_cast_aim_mode(mode)
     runtime.capture()
     viewport = getattr(runtime, "frame_viewport", None)
     content_size = getattr(viewport, "content_size", None)
     if content_size is None:
         runtime.log("无法读取游戏分辨率，跳过抛竿瞄准标定。", detail=True)
         return CastAimCalibrationRun(False, False)
-    store = CastAimGainStore(mode, content_size)  # type: ignore[arg-type]
-    if not force and store.load_state() is not None:
+    store = CastAimGainStore(calibration_mode, content_size)
+    state = store.load_state()
+    if not force and state is not None and state.complete:
         _seed_tracker_from_store(tracker, store)
         runtime.log(
             f"检测到已有 cast_aim_v2 标定（{mode} {content_size[0]}x{content_size[1]}），"
@@ -190,6 +202,11 @@ def run_cast_aim_calibration(
         saved = store.save((result.global_gain_x, result.global_gain_y))
         if saved:
             _seed_tracker_from_store(tracker, store)
+            if not result.local_table_saved:
+                try:
+                    table_path.unlink(missing_ok=True)
+                except OSError:
+                    runtime.log("旧局部增益表清理失败，将保留但不会覆盖新全局倍率。", detail=True)
     if result.cancelled:
         runtime.log("抛竿映射标定已取消，未写入新倍率。", detail=True)
     observer_note = ""

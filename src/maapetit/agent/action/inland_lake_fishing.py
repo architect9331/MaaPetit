@@ -1153,6 +1153,14 @@ def _fish_confirmed_target(
                 )
         if direct_first_move and aim_engine != "independent":
             adaptive_tracker.finish_flick(runtime, aim_res)
+        if aim_res.status == "calibration_missing":
+            counters.stop_reason = "缺少抛竿标定文件"
+            counters.telemetry_stop_reason = "cast_aim_calibration_missing"
+            runtime.log(
+                "当前分辨率没有完整的独立抛竿标定，请在实验性任务中重新运行"
+                "对应的抛竿标定任务。"
+            )
+            return _FishAttemptOutcome("stop")
         if aim_res.status == "stopped" or runtime.stopped:
             counters.stop_reason = "手动停止"
             return _FishAttemptOutcome("stopped")

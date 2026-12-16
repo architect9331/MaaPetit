@@ -1,9 +1,9 @@
 """Clear the independent cast-aim calibration caches.
 
-The normal coastal/pond fishing tasks calibrate automatically when their
-``cast_aim_v2`` cache is missing or empty.  This task is the single explicit
-way to remove both the coastal and pond caches so the next fishing start can
-calibrate again.
+The normal coastal/pond fishing tasks do not calibrate automatically.  This
+task is the single explicit way to remove both the coastal and pond caches so
+the player can manually add and run the matching experimental calibration task
+again.
 """
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def clear_cast_aim_cache_files() -> tuple[list[Path], list[Path]]:
 
 @agent_action("maapetit.clear_cast_aim_cache")
 class ClearCastAimCacheAction(CustomAction):
-    """Remove coastal and pond cast-aim caches for the next auto calibration."""
+    """Remove coastal and pond cast-aim caches for manual recalibration."""
 
     def run(self, context, argv):
         runtime = Runtime(context)

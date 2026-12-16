@@ -7,8 +7,10 @@ read-only while keeping all mutable aim state new, so the new entry can be
 selected explicitly and rolled back at the entry boundary.
 
 The source of truth for the first slice is still the existing reticle detector
-(``detect_cast_reticle``).  A future independent reticle observer can replace it
-only after recalibrating the input mapping and validating hit/miss/red states.
+(``detect_cast_reticle``).  The independent bobber/reticle motion tracker is
+currently used only by the calibration diagnostic as a cross-check; it has not
+entered the production control chain.  A future independent observer can replace
+it only after recalibrating the input mapping and validating hit/miss/red states.
 
 This module is a deliberate independent fork of the legacy aim loop.  Legacy
 fixes do not automatically propagate here; the parity test in
@@ -66,7 +68,6 @@ from maapetit.agent.coastal_vision import (
     _ReleasePlan,
     _ReleaseStamina,
     _ReleaseStopped,
-    _ReticleServo,
     _SteeringMove,
     _TrackedFish,
     _accept_any_reticle,
@@ -129,8 +130,14 @@ class _CastAimReticleHistory:
         self.prev_move = None
 
 
-class _CastAimReticleServo(_ReticleServo):
-    """Encapsulates mouse-delta -> screen-pixel gain calibration, clamping, and reticle moves."""
+class _CastAimReticleServo:
+    """Independent fork of the legacy reticle servo; no shared mutable state.
+
+    The legacy and independent entries intentionally own separate loops.  Any
+    safety/gain fix that must apply to both entries needs its own parity test
+    in ``tests/test_cast_aim_entry.py``; this class must not inherit the legacy
+    servo and silently claim shared behavior.
+    """
 
     def __init__(
         self,
@@ -502,7 +509,7 @@ def _aim_and_cast_reticle_v2_core(
 
     init_now = task_time.monotonic()
     active_tracker = tracker if tracker is not None else CoastalAdaptiveTracker()
-    trial = active_tracker.current_flick_trial if trace_approach else None
+    trial_active = trace_approach and active_tracker.has_active_trial
     evidence = _AimEvidence(last_frame=runtime.capture())
     servo = _CastAimReticleServo(
         active_tracker,
@@ -678,10 +685,10 @@ def _aim_and_cast_reticle_v2_core(
                 pixels = frame[::16, ::16]
                 duplicate = previous_pixels is not None and drift == 0 and np.array_equal(previous_pixels, pixels)
                 moving = drift > _CAST_DIRECT_DRIFT_PX
-                if trial is not None and previous is not None:
+                if trial_active and previous is not None:
                     prior_gap = math.hypot(previous.cx - cur_target.x, previous.cy - cur_target.y)
                     if gap - prior_gap >= 24.0:
-                        trial.rejected = "首段明显回弹"
+                        active_tracker.aim_trial_reject("首段明显回弹")
                 observe = ret.state != "hit" and (previous is None or moving or duplicate)
                 status = "重复画面" if duplicate else "继续观察" if observe else "结束观察"
                 runtime.log(
@@ -765,8 +772,10 @@ def _aim_and_cast_reticle_v2_core(
                 now_t = recheck_res.now_t
                 if recheck_res.center_nudge_used:
                     center_nudges_done += 1
-                    if trial is not None:
-                        trial.motion(direct=False, probing=False, retry=False)
+                    if trial_active:
+                        active_tracker.aim_trial_motion(
+                            direct=False, probing=False, retry=False
+                        )
                     if trace_approach:
                         response = _CastResponse(task_time.monotonic() + _CAST_RESPONSE_TIMEOUT_S, near=True)
                 if recheck_res.sleep_s is not None:
@@ -865,9 +874,10 @@ def _aim_and_cast_reticle_v2_core(
                     f"距离 {math.hypot(target.x - ret.cx, target.y - ret.cy):.0f}px，"
                     f"输入 {move_delta}，倍率 ({servo.gain_x:.2f},{servo.gain_y:.2f})。", detail=True,
                 )
-            if trial is not None:
-                trial.motion(
-                    direct=step_outcome.direct, retry=retry_now,
+            if trial_active:
+                active_tracker.aim_trial_motion(
+                    direct=step_outcome.direct,
+                    retry=retry_now,
                     probing=isinstance(phase, _MicroProbing) and phase.step > 0,
                 )
             servo.send_split(
@@ -903,8 +913,8 @@ def _aim_and_cast_reticle_v2_core(
         elif isinstance(loop_exit, _ExitHitLocked):
             plan = _ReleaseCastNow(kind="hit_cast", frame=loop_exit.aim_frame, target=loop_exit.target)
         else:
-            if trial is not None:
-                trial.rejected = "取消抛竿"
+            if trial_active:
+                active_tracker.aim_trial_reject("取消抛竿")
             plan = _execute_cancel_pull(
                 loop_exit,
                 runtime=runtime,
@@ -991,15 +1001,31 @@ def aim_and_cast_reticle_v2(
         if content_size is not None
         else None
     )
-    if store is not None and active_tracker.reticle_gain is None:
-        seed = store.load_seed()
-        if seed is not None:
-            active_tracker.record_reticle_gain(
-                seed.x,
-                seed.y,
-                observed=(seed.observed_x, seed.observed_y),
+    cache_adapter = _CastAimFlickAdapter(store) if store is not None else None
+    if store is not None:
+        cache_key = cache_adapter.key if cache_adapter is not None else None
+        if active_tracker.aim_cache_key != cache_key:
+            active_tracker.reset_reticle_gain()
+        state = store.load_state()
+        if state is None or not state.complete:
+            runtime.log(
+                "当前分辨率没有完整的独立抛竿标定文件，请清空缓存后在实验性任务中"
+                "重新运行对应的抛竿标定任务。",
             )
-            runtime.log(f"独立瞄准已加载{seed.source}倍率：{active_tracker.reticle_gain}。", detail=True)
+            return AimResult(
+                "calibration_missing",
+                runtime.capture(),
+                cancel_reason="cast_aim_calibration_missing",
+            )
+        if active_tracker.reticle_gain is None:
+            seed = store.load_seed()
+            if seed is not None:
+                active_tracker.record_reticle_gain(
+                    seed.x,
+                    seed.y,
+                    observed=(seed.observed_x, seed.observed_y),
+                )
+                runtime.log(f"独立瞄准已加载{seed.source}倍率：{active_tracker.reticle_gain}。", detail=True)
     local_query: Callable[[float, float], tuple[float, float] | None] | None = None
     if store is not None:
         local_table = CastAimLocalGainTable(
@@ -1010,9 +1036,7 @@ def aim_and_cast_reticle_v2(
         if local_table.load():
             local_query = local_table.query
             runtime.log("独立瞄准已加载局部增益表。", detail=True)
-    active_tracker.start_aim_session(
-        _CastAimFlickAdapter(store) if store is not None else None
-    )
+    active_tracker.start_aim_session(cache_adapter)
     result: AimResult | None = None
     try:
         result = _aim_and_cast_reticle_v2_core(
@@ -1037,7 +1061,7 @@ def aim_and_cast_reticle_v2(
             local_gain=local_query,
         )
     finally:
-        if active_tracker.current_flick_trial is not None:
+        if active_tracker.has_active_trial:
             if result is None:
                 active_tracker.abort_aim_session()
             else:

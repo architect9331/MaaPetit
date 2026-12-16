@@ -2,10 +2,11 @@
 
 The diagnostic holds the cast button, positions the reticle at controlled
 screen points, sends open-loop probes, and records the observed reticle motion.
-It never aims at a fish and always attempts the existing safe land-pull cancel
-before releasing the button.  It uses the legacy reticle detector only as the
-authoritative observation for this diagnostic; it does not write the legacy
-gain cache.
+It never aims at a fish and attempts the existing safe land-pull cancel before
+releasing the button on every non-user failure.  An explicit user stop releases
+LMB immediately and sends no further mouse input.  It uses the legacy reticle
+detector only as the authoritative observation for this diagnostic; it does not
+write the legacy gain cache.
 """
 from __future__ import annotations
 
@@ -278,7 +279,6 @@ def run_input_mapping_diagnostic(
             current = start
             no_motion = 0
             edge_boundary = False
-            frame_width = int(content_size[0]) if content_size is not None else 1280
             for _ in range(40):
                 if runtime.stopped:
                     cancelled, reason = True, "stopped"
@@ -303,7 +303,7 @@ def run_input_mapping_diagnostic(
                     near_visible_edge = (
                         (uy < 0 and before.cy <= 190.0)
                         or (ux < 0 and before.cx <= 70.0)
-                        or (ux > 0 and before.cx >= frame_width - 70.0)
+                        or (ux > 0 and before.cx >= float(frame.shape[1]) - 70.0)
                     )
                     if not near_visible_edge:
                         cancelled, reason = True, "reticle_lost"
@@ -504,7 +504,8 @@ def run_input_mapping_diagnostic(
             if cancelled:
                 break
     finally:
-        # Always attempt the existing land-pull cancel while the button is held.
+        # Every non-user failure performs the land-pull before releasing.  A user
+        # stop deliberately skips further mouse input and releases immediately.
         try:
             if held and not runtime.stopped:
                 _execute_cancel_pull(

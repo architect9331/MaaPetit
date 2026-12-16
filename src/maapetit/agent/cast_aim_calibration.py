@@ -11,10 +11,26 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from typing import Literal
+from typing import Literal, Protocol
 
 from maapetit.agent.flick_calibration import FlickCalibration
 from maapetit.paths import app_root
+
+CastAimMode = Literal["coastal", "pond"]
+
+
+class AimGainCache(Protocol):
+    """Per-mode cache adapter used by the shared per-cast trial lifecycle."""
+
+    key: tuple[CastAimMode, int, int]
+
+    def save(self, gain: tuple[float, float], observed: tuple[bool, bool]) -> bool: ...
+
+
+def normalize_cast_aim_mode(mode: str) -> CastAimMode:
+    if mode not in ("coastal", "pond"):
+        raise ValueError(f"Unsupported cast-aim calibration mode: {mode}")
+    return mode
 
 CACHE_VERSION = 1
 OBSERVER_VERSION = "cast_reticle_v1"
@@ -36,13 +52,18 @@ class GainCacheState:
     observed_x: bool
     observed_y: bool
 
+    @property
+    def complete(self) -> bool:
+        """A production-ready cache needs both axes; one-axis fallback is not ready."""
+        return self.x is not None and self.y is not None
+
 
 class CastAimGainStore:
     """Atomic per-mode/viewport gain storage for the new production entry."""
 
     def __init__(
         self,
-        mode: Literal["coastal", "pond"],
+        mode: CastAimMode,
         content_size: tuple[int, int],
         *,
         path: Path | None = None,

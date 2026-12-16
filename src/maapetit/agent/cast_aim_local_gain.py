@@ -3,7 +3,8 @@
 The table stores absolute ``mouse counts / screen pixel`` values at measured
 screen positions.  It is intentionally separate from the legacy flick cache and
 from the new entry's global gain cache.  An absent, malformed, or low-coverage
-table simply disables local gain and lets the new entry use its own global gain.
+table (fewer than two distinct measured points) simply disables local gain and
+lets the new entry use its own global gain.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import tempfile
 CACHE_VERSION = 1
 OBSERVER_VERSION = "cast_reticle_v1"
 MAX_QUERY_RADIUS_PX = 320.0
+MIN_LOCAL_POINTS = 2
 
 
 @dataclass(frozen=True)
@@ -88,7 +90,8 @@ class CastAimLocalGainTable:
                 if not (0.0 <= confidence <= 1.0):
                     return False
                 points.append(LocalGainPoint(x, y, gx, gy, confidence, samples))
-            if not points:
+            if len(points) < MIN_LOCAL_POINTS:
+                self._points = ()
                 return False
             self._points = tuple(points)
             return True
@@ -119,7 +122,7 @@ class CastAimLocalGainTable:
         return (gx / total, gy / total)
 
     def save(self, points: tuple[LocalGainPoint, ...]) -> bool:
-        if self.path is None or not points:
+        if self.path is None or len(points) < MIN_LOCAL_POINTS:
             return False
         for point in points:
             if not (0.0 <= point.x <= 1280.0 and 0.0 <= point.y <= 720.0):

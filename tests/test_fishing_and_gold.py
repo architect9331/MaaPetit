@@ -475,6 +475,12 @@ class TestCoastalCastStrategyOption(unittest.TestCase):
         self.assertTrue(recheck.verify_fish_before_release)
         self.assertFalse(recheck.predictive_lead)
 
+        independent = resolve_coastal_cast_strategy("independent_reticle")
+        self.assertEqual(independent.aim_engine, "independent")
+        self.assertFalse(independent.direct_first_move)
+        self.assertTrue(independent.verify_fish_before_release)
+        self.assertFalse(independent.predictive_lead)
+
         # Previously saved Classic selections fall back to the stable default.
         self.assertEqual(resolve_coastal_cast_strategy("classic"), recheck)
         fallback = resolve_coastal_cast_strategy("future_removed_strategy")
