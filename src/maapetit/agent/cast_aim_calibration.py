@@ -35,6 +35,24 @@ def normalize_cast_aim_mode(mode: str) -> CastAimMode:
 CACHE_VERSION = 1
 OBSERVER_VERSION = "cast_reticle_v1"
 
+_cast_aim_cache_used_in_process = False
+
+
+def mark_cast_aim_cache_used_in_process() -> None:
+    """Remember that this agent process ran calibration or independent fishing."""
+    global _cast_aim_cache_used_in_process
+    _cast_aim_cache_used_in_process = True
+
+
+def cast_aim_cache_used_in_process() -> bool:
+    return _cast_aim_cache_used_in_process
+
+
+def reset_cast_aim_cache_process_state() -> None:
+    """Test helper / clean boundary for a fresh logical task run."""
+    global _cast_aim_cache_used_in_process
+    _cast_aim_cache_used_in_process = False
+
 
 @dataclass(frozen=True)
 class GainSeed:

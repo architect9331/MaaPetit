@@ -16,7 +16,11 @@ from maapetit.agent import cast_aim_mapping_diagnostic as diagnostic_mod
 from maapetit.agent import cast_aim_entry as entry_mod
 from maapetit.agent import coastal_vision as cv_mod
 from maapetit.agent import fishing_vision as fv_mod
-from maapetit.agent.cast_aim_calibration import CastAimGainStore
+from maapetit.agent.cast_aim_calibration import (
+    CastAimGainStore,
+    mark_cast_aim_cache_used_in_process,
+    reset_cast_aim_cache_process_state,
+)
 from maapetit.agent.cast_aim_local_gain import CastAimLocalGainTable, LocalGainPoint
 from maapetit.paths import app_root
 
@@ -521,6 +525,49 @@ class MappingDiagnosticTests(TestCase):
         self.assertGreater(moves[0][0], 0)
         self.assertTrue(result.samples)
 
+    def test_missing_initial_reticle_searches_toward_ocean(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x = 569.0
+        moves: list[tuple[int, int]] = []
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x
+            moves.append((dx, dy))
+            x += dx / 3.2
+            return True
+
+        def detect(*_args, **_kwargs):
+            if x < 620.0:
+                return None
+            return cv_mod.CastReticle("miss", x, 300, 0.9, 0.4, 8, 50)
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+            patch.object(diagnostic_mod, "detect_runtime_reticle", side_effect=detect),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: detect()),
+                target_points=((640, 300),),
+                ocean_side="right",
+                step_px=20,
+            )
+        self.assertFalse(result.cancelled)
+        self.assertTrue(moves)
+        self.assertGreater(moves[0][0], 0)
+        self.assertTrue(result.samples)
+
     def test_local_points_drop_out_of_range_axes(self) -> None:
         samples = (
             diagnostic_mod.MappingSample(100, 100, 80, 0, 10.0, 0.0, 6.0, None),
@@ -632,6 +679,35 @@ class BobberReticleMotionTests(TestCase):
 
 
 class ClearCastAimCacheTests(TestCase):
+    def setUp(self) -> None:
+        reset_cast_aim_cache_process_state()
+
+    def test_clear_action_skips_after_calibration_or_fishing(self) -> None:
+        logs: list[str] = []
+
+        class FakeRuntime:
+            def log(self, message, *args, **kwargs) -> None:
+                logs.append(str(message))
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            root = Path(tmp) / "config" / "cast_aim_v2"
+            root.mkdir(parents=True)
+            cache_file = root / "coastal-1280x720.json"
+            cache_file.write_text("{}", encoding="utf-8")
+            mark_cast_aim_cache_used_in_process()
+            with patch.object(clear_cache_mod, "Runtime", return_value=FakeRuntime()):
+                ok = clear_cache_mod.ClearCastAimCacheAction().run(
+                    SimpleNamespace(),
+                    SimpleNamespace(
+                        node_name="test",
+                        custom_action_param={},
+                        task_detail=SimpleNamespace(task_id=0),
+                    ),
+                )
+            self.assertTrue(ok)
+            self.assertTrue(cache_file.exists())
+            self.assertTrue(any("已跳过清空标定缓存" in line for line in logs))
+
     def test_clear_removes_global_and_local_but_leaves_legacy(self) -> None:
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
             root = Path(tmp) / "config" / "cast_aim_v2"

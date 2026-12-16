@@ -227,6 +227,34 @@ def run_input_mapping_diagnostic(
                     break
                 previous = ret
             runtime.sleep(sleep_s)
+        if not cancelled and previous is None and calibration_mode == "coastal":
+            side = -1 if ocean_side == "left" else 1
+            runtime.log(
+                "未找到初始准星，尝试向海面方向搜索有效落点。",
+                detail=True,
+            )
+            for _ in range(10):
+                if runtime.stopped:
+                    cancelled, reason = True, "stopped"
+                    break
+                if not relative_camera(
+                    runtime.controller, side * 300, 0, humanize=False
+                ):
+                    cancelled, reason = True, "input_lost"
+                    break
+                runtime.sleep(sleep_s)
+                frame = runtime.capture()
+                candidate = detect(frame)
+                evidence.last_frame, evidence.last_ret = frame, candidate
+                if candidate is not None:
+                    previous = candidate
+                    if candidate.state in ("hit", "miss"):
+                        ret = candidate
+                        runtime.log(
+                            f"初始准星已搜索到有效落点 ({candidate.cx:.0f},{candidate.cy:.0f})。",
+                            detail=True,
+                        )
+                        break
         if cancelled or previous is None:
             cancelled = True
             reason = reason or "reticle_not_found"
@@ -364,14 +392,25 @@ def run_input_mapping_diagnostic(
                         or (ux < 0 and before.cx <= 70.0)
                         or (ux > 0 and before.cx >= float(frame.shape[1]) - 70.0)
                     )
-                    if not near_visible_edge:
+                    lost_toward_shore = calibration_mode == "coastal" and (
+                        (ocean_side == "right" and ux < 0)
+                        or (ocean_side == "left" and ux > 0)
+                    )
+                    if not near_visible_edge and not lost_toward_shore:
                         cancelled, reason = True, "reticle_lost"
                         return None, False
-                    runtime.log(
-                        f"可达边界探测到达可见/HUD 边缘：最后一帧准星 "
-                        f"({before.cx:.0f},{before.cy:.0f})，按可见边界处理。",
-                        detail=True,
-                    )
+                    if lost_toward_shore:
+                        runtime.log(
+                            f"向岸方向扫描时准星变为不可见/不可抛，最后一帧 "
+                            f"({before.cx:.0f},{before.cy:.0f})，按边界处理。",
+                            detail=True,
+                        )
+                    else:
+                        runtime.log(
+                            f"可达边界探测到达可见/HUD 边缘：最后一帧准星 "
+                            f"({before.cx:.0f},{before.cy:.0f})，按可见边界处理。",
+                            detail=True,
+                        )
                     current = before
                     evidence.last_ret = current
                     edge_boundary = True

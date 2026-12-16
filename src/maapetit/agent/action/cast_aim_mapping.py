@@ -22,6 +22,7 @@ from maa.custom_action import CustomAction
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.cast_aim_calibration import (
     CastAimGainStore,
+    mark_cast_aim_cache_used_in_process,
     normalize_cast_aim_mode,
 )
 from maapetit.agent.cast_aim_mapping_diagnostic import (
@@ -143,6 +144,7 @@ def run_cast_aim_calibration(
     if mode not in ("coastal", "pond"):
         raise ValueError(f"Unsupported calibration mode: {mode}")
     calibration_mode = normalize_cast_aim_mode(mode)
+    mark_cast_aim_cache_used_in_process()
     runtime.capture()
     viewport = getattr(runtime, "frame_viewport", None)
     content_size = getattr(viewport, "content_size", None)

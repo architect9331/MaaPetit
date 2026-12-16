@@ -2443,7 +2443,11 @@ def run_inland_lake_fishing(
 
         if independent_tracker is not None:
             from maapetit.agent.action.cast_aim_mapping import cast_aim_cache_ready
+            from maapetit.agent.cast_aim_calibration import (
+                mark_cast_aim_cache_used_in_process,
+            )
 
+            mark_cast_aim_cache_used_in_process()
             viewport = getattr(runtime, "frame_viewport", None)
             content_size = getattr(viewport, "content_size", None)
             if not cast_aim_cache_ready("pond", content_size):
