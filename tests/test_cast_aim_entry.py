@@ -219,6 +219,8 @@ class CastAimMappingActionTests(TestCase):
                 self.frame_viewport = None
                 self.stopped = False
                 self.controller = object()
+                self.display_profile = None
+                self.capture_horizontal_scale = 1.0
 
             def capture(self):
                 self.frame_viewport = SimpleNamespace(content_size=(1280, 720))
@@ -250,6 +252,8 @@ class CastAimMappingActionTests(TestCase):
             with (
                 patch.object(action_mod, "Runtime", FakeRuntime),
                 patch.object(action_mod, "CoastalVision", return_value=object()),
+                patch.object(action_mod, "FishingVision", return_value=object()),
+                patch.object(action_mod, "ensure_fishing_rod_equipped", return_value=True),
                 patch.object(action_mod, "run_input_mapping_diagnostic", side_effect=fake_diagnostic),
             ):
                 ok = action_mod.CastAimMappingDiagnosticAction().run(

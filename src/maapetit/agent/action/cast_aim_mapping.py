@@ -15,6 +15,8 @@ from maapetit.agent.cast_aim_calibration import CastAimGainStore
 from maapetit.agent.cast_aim_mapping_diagnostic import run_input_mapping_diagnostic
 from maapetit.agent.coastal_vision import CoastalVision
 from maapetit.agent.daily.runtime import Runtime
+from maapetit.agent.fishing_vision import FishingVision, ensure_fishing_rod_equipped
+from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.registration import agent_action
 
 
@@ -53,6 +55,14 @@ class CastAimMappingDiagnosticAction(CustomAction):
         # Runtime.frame_viewport is populated by the first capture.  Do not read
         # it before a frame exists or the diagnostic cannot create its stores.
         runtime.capture()
+        adapter = runtime._foreground_input()
+        fishing_vision = FishingVision(
+            fullscreen=runtime.display_profile == DisplayProfile.FULLSCREEN,
+            horizontal_scale_fn=lambda: runtime.capture_horizontal_scale,
+        )
+        if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
+            runtime.log("抛竿映射诊断未切换到鱼竿，任务中止。")
+            return False
         viewport = getattr(runtime, "frame_viewport", None)
         content_size = getattr(viewport, "content_size", None)
         calibration_mode = str(params.get("calibration_mode") or "coastal").strip().lower()
@@ -71,7 +81,7 @@ class CastAimMappingDiagnosticAction(CustomAction):
             table_path = None
         result = run_input_mapping_diagnostic(
             runtime,
-            runtime._foreground_input(),
+            adapter,
             CoastalVision(),
             target_points=_target_points(params.get("target_points")),
             ocean_side=str(params.get("ocean_side") or "right"),
