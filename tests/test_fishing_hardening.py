@@ -1397,6 +1397,18 @@ class TestManualStopSummary(unittest.TestCase):
         ):
             self.assertFalse(action.run(object(), argv))
 
+    def test_coastal_range_retry_after_camera_shift(self) -> None:
+        # Patrol at 04:50:33. The new position is 163 px from the last
+        # observation but 87 px closer to the player.
+        origin = FishShadow(964, 216, 2047, 38, (944, 196, 40, 40), 383)
+        shifted = FishShadow(806, 175, 2000, 89, (786, 155, 40, 40), 296)
+        miss = cf_mod._RangeMiss(origin, 10.0, 20.0, recast_used=False)
+        self.assertFalse(miss.allows(origin, 11.0))
+        self.assertTrue(miss.allows(shifted, 11.0))
+        self.assertFalse(miss.nearby(shifted))
+        self.assertTrue(miss.expired(11.7, 21.8))
+        self.assertTrue(miss.expired(10.0, 24.0))
+
     def test_coastal_range_retry_center_recheck(self) -> None:
         self._check_coastal_range_retry("center_recheck")
 
@@ -1407,6 +1419,7 @@ class TestManualStopSummary(unittest.TestCase):
         fish = FishShadow(410, 190, 500, 40, (390, 175, 40, 30), 325)
         verified = FishShadow(460, 210, 500, 40, (440, 195, 40, 30), 277)
         closer = FishShadow(410, 270, 500, 40, (390, 255, 40, 30), 275)
+        other = FishShadow(770, 210, 500, 40, (750, 195, 40, 30), 247)
         sea = np.zeros((720, 1280), dtype=np.uint8)
         sea[:, :560] = 255
         action = cf_mod.CoastalFishingAction()
@@ -1425,10 +1438,12 @@ class TestManualStopSummary(unittest.TestCase):
         def detect(*_a, **_kw):
             if len(aimed) == 1 and walked:
                 return [closer]
+            if len(aimed) == 2:
+                return [closer, other]
             return [fish]
 
         def verify(_rt, _ad, _side, target, **_kw):
-            return (closer if target == closer else verified, -65)
+            return (verified if target == fish else target, -65)
 
         def aim(*_a, initial_target, **_kw):
             self.assertEqual(
@@ -1455,8 +1470,8 @@ class TestManualStopSummary(unittest.TestCase):
                 aim_and_cast_reticle=aim,
             )
         self.assertTrue(walked)
-        self.assertEqual(aimed[:4], [verified, closer, verified, verified])
-        self.assertEqual(cooldowns, ["out_of_range", "timeout"])
+        self.assertEqual(aimed[:4], [verified, closer, other, verified])
+        self.assertEqual(cooldowns, ["timeout"])
         self.assertIn("共抛竿 2 次", self.summaries[0])
 
     def test_coastal_patrol_verifies_lower_fish_before_aiming(self) -> None:
