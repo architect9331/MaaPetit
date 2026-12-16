@@ -292,8 +292,10 @@ export function HandbookChoice<T extends string>({
 export function HandbookLayoutToggle({
   value,
   onChange,
+  children,
 }: {
-  value: HandbookLayout;
+  value: HandbookLayout | null;
+  children?: ReactNode;
   onChange: (layout: HandbookLayout) => void;
 }) {
   const { t } = useTranslation();
@@ -316,6 +318,7 @@ export function HandbookLayoutToggle({
           <Icon size={14} />
         </button>
       ))}
+      {children}
     </div>
   );
 }
