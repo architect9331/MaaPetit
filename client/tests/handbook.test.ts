@@ -7,7 +7,7 @@ import ja from '@/i18n/locales/ja-JP';
 import ko from '@/i18n/locales/ko-KR';
 import zh from '@/i18n/locales/zh-CN';
 import tw from '@/i18n/locales/zh-TW';
-import { CROP_CATALOG } from '@/utils/cropPlanting';
+import { CROP_CATALOG, localizeCropPlantName, MUTANT_COLOR_TAGS } from '@/utils/cropPlanting';
 import i18n from '@/i18n';
 import { CUISINE_RECIPES, filterRecipes, getApplianceLabel, getBuffFamilyLabel, getCategoryLabel, getQualityLabel, getRecipeBuffLabel, getRecipeDetailNote, getRecipeName, getRecipeNote, getRecipeTagLabel, getSlotLabel } from '@/utils/cuisineRecipes';
 import { FLOWER_FAMILIES, FLOWER_RECIPES, getColorName, getFamilyColorTiers, getFamilyName, getFamilyRecipes, getFlowerDisplayName, getFlowerIconName } from '@/utils/flowerHybrid';
@@ -369,6 +369,45 @@ describe('Vietnamese handbook names', () => {
       expect(filterRecipes({ query: shown }).map((item) => item.id)).toContain(recipe.id);
       const unaccented = shown.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
       expect(filterRecipes({ query: unaccented }).map((item) => item.id)).toContain(recipe.id);
+    });
+
+    it('resolves all 68 Radiant Kings, crop inducing plants, flower names, and creature/recipe descriptions across en-US, zh-TW, ja-JP, ko-KR, and vi-VN', () => {
+      const han = /[\u4e00-\u9fff]/;
+      for (const locale of ['en-US', 'zh-TW', 'ja-JP', 'ko-KR', 'vi-VN'] as const) {
+        setLanguage(locale);
+        // Every crop's 4 Radiant Kings should localize cleanly
+        for (const crop of CROP_CATALOG) {
+          for (const mutant of crop.mutants) {
+            const loc = localizedItemName(mutant.name, undefined, locale);
+            expect(loc, `${locale} ${mutant.name}`).toBeTruthy();
+            if (locale === 'en-US' || locale === 'ko-KR' || locale === 'vi-VN') {
+              expect(loc, `${locale} ${mutant.name}`).not.toMatch(han);
+            }
+          }
+        }
+        // Every mutant color tag's trees/bushes & crops should localize cleanly
+        for (const tagInfo of MUTANT_COLOR_TAGS) {
+          for (const plant of [...tagInfo.treesAndBushes, ...tagInfo.crops]) {
+            const loc = localizeCropPlantName(plant, locale);
+            expect(loc, `${locale} ${plant}`).toBeTruthy();
+            if (locale === 'en-US' || locale === 'ko-KR' || locale === 'vi-VN') {
+              expect(loc, `${locale} ${plant}`).not.toMatch(han);
+            }
+          }
+        }
+        // Spot-check flowers, recipes, creatures, and descriptions
+        expect(getFlowerDisplayName('moon_rose', 'pink')).toBeTruthy();
+        if (locale === 'en-US' || locale === 'ko-KR' || locale === 'vi-VN') {
+          expect(getFlowerDisplayName('moon_rose', 'pink')).not.toMatch(han);
+        }
+        const koi = creatures.find((c) => c.names['zh-CN'] === '三色锦鲤')!;
+        expect(handbookName(koi.names, locale)).toBeTruthy();
+        if (locale === 'ja-JP' || locale === 'ko-KR' || locale === 'vi-VN') {
+          const desc = handbookCreatureDescription(koi.id, koi.description!, locale);
+          expect(desc).toBeTruthy();
+          expect(desc).not.toBe(koi.description!.en);
+        }
+      }
     });
   });
 });

@@ -17,6 +17,7 @@ import {
   type MaterialPriceEntry,
 } from '@/utils/materialPrices';
 import { formatMaterialCost, getSlotLabel, type IngredientSlot } from '@/utils/cuisineRecipes';
+import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale } from '@/utils/cuisineRecipesLocales';
 import { VI_MATERIAL_FALLBACK_NAMES } from '@/utils/cuisineRecipesVi';
 import { isVietnameseLanguage, localizedItemName, matchesHandbookQuery } from '@/utils/handbook';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -46,10 +47,16 @@ export function CookingSlotPicker({
   const { t, i18n } = useTranslation();
   const lang = i18n.language || 'zh-CN';
   const displayMaterialName = useCallback(
-    (name: string) =>
-      isVietnameseLanguage(lang)
-        ? localizedItemName(name, VI_MATERIAL_FALLBACK_NAMES[name], lang)
-        : localizedItemName(name, undefined, lang),
+    (name: string) => {
+      if (isVietnameseLanguage(lang)) {
+        return localizedItemName(name, VI_MATERIAL_FALLBACK_NAMES[name], lang);
+      }
+      const extra = resolveExtraCookingLocale(lang);
+      if (extra) {
+        return localizedItemName(name, EXTRA_COOKING_LOCALES[extra].materialFallbacks[name], lang);
+      }
+      return localizedItemName(name, undefined, lang);
+    },
     [lang],
   );
   const isMobile = useIsMobile();

@@ -8,7 +8,13 @@
  * - BCropTradingCfg / BCropTradingLimitCfg / BCropTradingNumCfg
  */
 import i18n from '@/i18n';
-import { isVietnameseLanguage, localizedItemName } from './handbook';
+import { isVietnameseLanguage, localizedItemName, localizedPackName, resolveHandbookPackLocale } from './handbook';
+import {
+  EXTRA_COLOR_TAG_LABELS,
+  formatExtraMarketAdvice,
+  PLANT_NAME_FALLBACKS,
+  resolveExtraCropLocale,
+} from './cropPlantingLocales';
 import {
   MUTANT_COLOR_TAGS,
   PLANTING_LEVELS,
@@ -30,39 +36,22 @@ function isViLocale(): boolean {
   return isVietnameseLanguage(i18n.language || '');
 }
 
-const VI_PLANT_NAMES: Readonly<Record<string, string>> = {
-  中灌木丛: 'Bụi cây vừa',
-  南天竹丛: 'Bụi Nam Thiên Trúc',
-  南天竹丛苗: 'Cây giống Nam Thiên Trúc',
-  塔法花树: 'Cây hoa Taffeh',
-  大灌木丛: 'Bụi cây lớn',
-  奇异卷心菜丛: 'Bụi Bắp Cải Kỳ Dị',
-  小南天竹丛: 'Bụi Nam Thiên Trúc nhỏ',
-  小栀子花丛: 'Bụi Hoa Dành Dành nhỏ',
-  小灌木丛: 'Bụi cây nhỏ',
-  山莓丛: 'Bụi Mâm Xôi',
-  杉树: 'Cây Sam',
-  杜鹃花丛: 'Bụi Hoa Đỗ Quyên',
-  栀子花丛苗: 'Cây giống Hoa Dành Dành',
-  沙漠玫瑰丛: 'Bụi Hồng Sa Mạc',
-  灌木丛: 'Bụi cây',
-  禾夏花树: 'Cây hoa Hexia',
-  苹果树: 'Cây Táo',
-  超大灌木丛: 'Bụi cây đại',
-  银杏树: 'Cây Ngân Hạnh',
-  鹤望兰丛: 'Bụi Thiên Điểu',
-};
-
 export function localizeCropPlantName(zhName: string, language = i18n.language || 'zh-CN'): string {
-  if (isVietnameseLanguage(language)) {
-    return VI_PLANT_NAMES[zhName] ?? localizedItemName(zhName, undefined, language);
-  }
+  const packLocale = resolveHandbookPackLocale(language);
+  if (!packLocale) return zhName;
+  const official = localizedPackName(zhName, language);
+  if (official) return official;
+  const fallback = PLANT_NAME_FALLBACKS[packLocale][zhName];
+  if (fallback) return fallback;
   return localizedItemName(zhName, undefined, language);
 }
 
 export function getColorTagDisplay(tag: MutantColorTag): string {
   const info = MUTANT_COLOR_TAGS.find((t) => t.tag === tag);
   if (!info) return tag;
+  const lang = i18n.language || 'zh-CN';
+  const extra = resolveExtraCropLocale(lang);
+  if (extra) return EXTRA_COLOR_TAG_LABELS[extra][tag] ?? info.enLabel;
   if (isViLocale()) return info.viLabel;
   return isZhLocale() ? info.tag : info.enLabel;
 }
@@ -716,6 +705,7 @@ export interface MarketPlanResult {
   adviceZh: string;
   adviceEn: string;
   adviceVi: string;
+  adviceLocalized: (language: string) => string;
   adviceTone: 'success' | 'warning' | 'info';
 }
 
@@ -769,40 +759,62 @@ export function evaluateCropMarketPlan(params: {
   let adviceZh: string;
   let adviceEn: string;
   let adviceVi: string;
+  let adviceKind: 'limit' | 'off_period' | 'high_friend' | 'high_own' | 'mid' | 'low';
   let adviceTone: 'success' | 'warning' | 'info' = 'info';
 
   if (dailyRemain === 0) {
+    adviceKind = 'limit';
     adviceZh = '今日菜市出货额度已用完，剩余作物可留待额度刷新后再出售。';
     adviceEn = "Today's market selling limit has been reached. Sell the remaining crops after the limit resets.";
     adviceVi = 'Hạn mức bán nông sản hôm nay đã hết; hãy giữ phần còn lại chờ làm mới hạn mức rồi bán.';
     adviceTone = 'warning';
   } else if (!isCurrentPeriod) {
+    adviceKind = 'off_period';
     adviceZh = '非当期收获作物会直接打 5 折，不建议现在卖给菜市（留作烹饪/堆肥原料更划算）。';
     adviceEn = 'Off-period harvest suffers a 50% penalty; better keep for cooking or compost instead of selling.';
     adviceVi = 'Nông sản không thuộc đợt hiện tại sẽ bị giảm 50% giá; nên giữ để nấu ăn hoặc ủ phân sẽ lời hơn.';
     adviceTone = 'warning';
   } else if (Math.max(ownPricePct, friendPricePct) >= CROP_MARKET_CONSTANTS.profitHighlightPct) {
     if (friendPricePct > ownPricePct) {
+      adviceKind = 'high_friend';
       adviceZh = `好友/街市报价已达高利润区（${friendPricePct}%），建议优先串门出货 ${sellFriendCount} 颗，比本星多赚 ${friendExtraGain} 碎钱！`;
       adviceEn = `Friend/Bazaar price hit high-profit tier (${friendPricePct}%): sell ${sellFriendCount} there first for +${friendExtraGain} extra coins!`;
       adviceVi = `Giá ở đảo bạn bè/Chợ đã vào vùng lãi cao (${friendPricePct}%): nên sang đó bán trước ${sellFriendCount} quả, lãi hơn đảo nhà +${friendExtraGain} Xu Vụn!`;
     } else {
+      adviceKind = 'high_own';
       adviceZh = `本星报价已达高利润区（${ownPricePct}%），直接在本星出货 ${sellOwnCount} 颗落袋为安！`;
       adviceEn = `Home market hit high-profit tier (${ownPricePct}%): sell ${sellOwnCount} locally right away!`;
       adviceVi = `Giá tại đảo nhà đã vào vùng lãi cao (${ownPricePct}%): bán ngay ${sellOwnCount} quả tại nhà để chốt lời!`;
     }
     adviceTone = 'success';
   } else if (Math.max(ownPricePct, friendPricePct) >= 150) {
+    adviceKind = 'mid';
     adviceZh = '当前属于中等偏高价位，可按需出货，或顺手去星空街市公共菜价板看看有没有 200%+ 高价星。';
     adviceEn = 'Solid mid-high price: safe to sell, or check the Galactic Bazaar board for a 200%+ planet.';
     adviceVi = 'Mức giá khá ổn: có thể bán tùy nhu cầu, hoặc ghé bảng giá Chợ Ngân Hà tìm hành tinh thu mua trên 200%.';
     adviceTone = 'info';
   } else {
+    adviceKind = 'low';
     adviceZh = '当前报价偏低（<150%），建议留着等 12:00 / 20:00 刷价，或去星空街市公共菜价板找高价星出货。';
     adviceEn = 'Low price (<150%): wait for the 12:00 / 20:00 price reset or visit a higher-priced planet via Bazaar.';
     adviceVi = 'Giá đang thấp (<150%): nên chờ đợt làm mới giá lúc 12:00 / 20:00 hoặc sang Chợ Ngân Hà tìm đảo thu mua giá cao hơn.';
     adviceTone = 'warning';
   }
+
+  const adviceLocalized = (language: string): string => {
+    const extra = resolveExtraCropLocale(language);
+    if (extra) {
+      return formatExtraMarketAdvice(extra, adviceKind, {
+        friendPricePct,
+        ownPricePct,
+        sellFriendCount,
+        sellOwnCount,
+        friendExtraGain,
+      });
+    }
+    if (isVietnameseLanguage(language)) return adviceVi;
+    return language.toLowerCase().startsWith('zh') ? adviceZh : adviceEn;
+  };
 
   return {
     crop,
@@ -819,6 +831,7 @@ export function evaluateCropMarketPlan(params: {
     adviceZh,
     adviceEn,
     adviceVi,
+    adviceLocalized,
     adviceTone,
   };
 }

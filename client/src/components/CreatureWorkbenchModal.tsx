@@ -69,26 +69,53 @@ function creatureRankTagClass(rank: number) {
   return 'bg-[#edf5ff] text-[#2563eb] dark:bg-[rgba(96,165,250,0.16)] dark:text-[#93c5fd] font-semibold';
 }
 /** Creature catalog sources are published in Chinese; unknown ones are shown as-is. */
-const HIGHLIGHT_LABELS_VI: Readonly<Record<string, string>> = {
-  可能有毒: 'Có thể có độc',
-  有毒: 'Có độc',
-  有毒刺: 'Có gai độc',
-  毒刺: 'Gai độc',
-  毒性: 'Có độc tính',
-};
-
-const HIGHLIGHT_LABELS_EN: Readonly<Record<string, string>> = {
-  可能有毒: 'Possibly venomous',
-  有毒: 'Venomous',
-  有毒刺: 'Venomous spines',
-  毒刺: 'Venomous spine',
-  毒性: 'Toxic',
+const HIGHLIGHT_LABELS: Readonly<Record<'zh-TW' | 'en' | 'ja' | 'ko' | 'vi', Readonly<Record<string, string>>>> = {
+  'zh-TW': {
+    可能有毒: '可能有毒',
+    有毒: '有毒',
+    有毒刺: '有毒刺',
+    毒刺: '毒刺',
+    毒性: '毒性',
+  },
+  en: {
+    可能有毒: 'Possibly venomous',
+    有毒: 'Venomous',
+    有毒刺: 'Venomous spines',
+    毒刺: 'Venomous spine',
+    毒性: 'Toxic',
+  },
+  ja: {
+    可能有毒: '毒がある可能性',
+    有毒: '有毒',
+    有毒刺: '毒針あり',
+    毒刺: '毒針',
+    毒性: '毒性あり',
+  },
+  ko: {
+    可能有毒: '독이 있을 수 있음',
+    有毒: '유독',
+    有毒刺: '독가시 있음',
+    毒刺: '독가시',
+    毒性: '독성',
+  },
+  vi: {
+    可能有毒: 'Có thể có độc',
+    有毒: 'Có độc',
+    有毒刺: 'Có gai độc',
+    毒刺: 'Gai độc',
+    毒性: 'Có độc tính',
+  },
 };
 
 function localizeHighlight(tag: string, language: string): string {
-  if (language.toLowerCase().startsWith('zh')) return tag;
-  if (isVietnameseLanguage(language)) return HIGHLIGHT_LABELS_VI[tag] ?? tag;
-  return HIGHLIGHT_LABELS_EN[tag] ?? tag;
+  const lower = language.toLowerCase();
+  if (lower === 'zh-cn') return tag;
+  if (lower === 'zh-tw' || lower === 'zh-hk' || lower === 'zh-hant') return HIGHLIGHT_LABELS['zh-TW'][tag] ?? tag;
+  if (lower.startsWith('zh')) return tag;
+  if (isVietnameseLanguage(language)) return HIGHLIGHT_LABELS.vi[tag] ?? tag;
+  if (lower.startsWith('ja')) return HIGHLIGHT_LABELS.ja[tag] ?? tag;
+  if (lower.startsWith('ko')) return HIGHLIGHT_LABELS.ko[tag] ?? tag;
+  return HIGHLIGHT_LABELS.en[tag] ?? tag;
 }
 
 const SOURCE_LABEL_KEYS: Record<string, string> = {
@@ -346,7 +373,7 @@ export function CreatureWorkbenchModal({
         name={handbookName(creature.names, language)}
         icon={creature.names['zh-CN']}
         tone={creature.kind === 'fish' ? 'accent' : creature.kind === 'shore' ? 'warning' : 'success'}
-        caption={isVietnameseLanguage(language) ? undefined : `${creature.names.en} · ${creature.names['zh-TW']}`}
+        caption={language.toLowerCase().startsWith('zh') ? `${creature.names.en} · ${creature.names['zh-TW']}` : undefined}
       >
         <p className="text-sm">
           {label(creature.kind)} · {'★'.repeat(creature.rank)}

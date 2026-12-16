@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { Check } from 'lucide-react';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
-import { daysUntilBirthday, handbookName, hasNeighborText, isVietnameseLanguage, neighborBondUnlock, neighborText } from '@/utils/handbook';
+import { daysUntilBirthday, handbookName, hasNeighborText, neighborBondUnlock, neighborText } from '@/utils/handbook';
 import { cuisineByName } from '@/utils/handbookCooking';
 import { filterNeighbors, neighborById, neighbors } from '@/utils/handbookNeighbors';
 import { isletById } from '@/utils/handbookStarsea';
@@ -298,8 +298,9 @@ export function NeighborWorkbenchModal({
   const visible = filterNeighbors(query, mode, owned);
   const name = neighbor && handbookName(neighbor.names, language);
   const nt = (text: string) => neighborText(text, language);
-  // Player nicknames have no official Vietnamese source; show only translated ones there.
-  const playerNicknames = neighbor ? (isVietnameseLanguage(language) ? neighbor.playerNicknames.filter(hasNeighborText) : neighbor.playerNicknames).map(nt) : [];
+  const isZh = language.toLowerCase().startsWith('zh');
+  // Player nicknames have no official non-Chinese source; show only translated ones for non-zh locales.
+  const playerNicknames = neighbor ? (isZh ? neighbor.playerNicknames : neighbor.playerNicknames.filter((nick) => hasNeighborText(nick, language))).map(nt) : [];
   const recipe = neighbor && cuisineByName.get(neighbor.recipe.names['zh-CN']);
   const friend = neighbor?.friendId ? neighborById.get(neighbor.friendId) : undefined;
   const birthday = neighbor ? daysUntilBirthday(neighbor.birthday.month, neighbor.birthday.day) : 0;
@@ -310,9 +311,9 @@ export function NeighborWorkbenchModal({
         name={name}
         icon={neighbor.names['zh-CN']}
         caption={
-          isVietnameseLanguage(language)
-            ? nt(neighbor.nickname)
-            : `${neighbor.names.en} · ${neighbor.names['zh-TW']} · ${nt(neighbor.nickname)}`
+          isZh
+            ? `${neighbor.names.en} · ${neighbor.names['zh-TW']} · ${nt(neighbor.nickname)}`
+            : nt(neighbor.nickname)
         }
       >
         <p className="text-sm">
@@ -388,7 +389,7 @@ export function NeighborWorkbenchModal({
           onClick={recipe ? () => setPeekRecipeId(recipe.id) : undefined}
         >
           {handbookName(neighbor.recipe.names, language)}
-          {!isVietnameseLanguage(language) ? ` · ${neighbor.recipe.names.en}` : ''}
+          {isZh ? ` · ${neighbor.recipe.names.en}` : ''}
           {recipe ? ` · ${t('handbook.viewRecipe')} ›` : ''}
         </HandbookLink>
       </HandbookSection>
@@ -411,7 +412,7 @@ export function NeighborWorkbenchModal({
         {neighbor.bestieOutfit && (
           <HandbookLink icon={neighbor.bestieOutfit.names['zh-CN']}>
             {handbookName(neighbor.bestieOutfit.names, language)}
-            {!isVietnameseLanguage(language) ? ` · ${neighbor.bestieOutfit.names.en}` : ''}
+            {isZh ? ` · ${neighbor.bestieOutfit.names.en}` : ''}
           </HandbookLink>
         )}
       </HandbookSection>

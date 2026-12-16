@@ -35,6 +35,13 @@ import {
 } from 'lucide-react';
 import { cropMarketWindowInfo } from '@/stores/accountStateStore';
 import {
+  EXTRA_FERTILIZER_COMBOS,
+  EXTRA_FERTILIZER_MATERIALS,
+  EXTRA_FERTILIZER_TYPES,
+  EXTRA_PLANTING_LEVELS,
+  resolveExtraCropLocale,
+} from '@/utils/cropPlantingLocales';
+import {
   CROP_CATALOG,
   CROP_MARKET_CONSTANTS,
   FERTILIZER_MATERIALS,
@@ -133,7 +140,28 @@ export function CropWorkbenchModal({
   const lang = i18n.language || 'zh-CN';
   const isZh = lang.toLowerCase().startsWith('zh');
   const isVi = isVietnameseLanguage(lang);
+  const extraCropLocale = resolveExtraCropLocale(lang);
   const pickLoc = <T,>(zh: T, en: T, vi: T): T => (isVi ? vi : isZh ? zh : en);
+  const fertName = (ft: (typeof FERTILIZER_TYPES)[number]) =>
+    extraCropLocale ? EXTRA_FERTILIZER_TYPES[extraCropLocale][ft.id].name : pickLoc(ft.zhName, ft.enName, ft.viName);
+  const fertCond = (ft: (typeof FERTILIZER_TYPES)[number]) =>
+    extraCropLocale ? EXTRA_FERTILIZER_TYPES[extraCropLocale][ft.id].condSummary : pickLoc(ft.condSummaryZh, ft.condSummaryEn, ft.condSummaryVi);
+  const fertEffect = (ft: (typeof FERTILIZER_TYPES)[number]) =>
+    extraCropLocale ? EXTRA_FERTILIZER_TYPES[extraCropLocale][ft.id].effect : pickLoc(ft.effectZh, ft.effectEn, ft.effectVi);
+  const fertPitfall = (ft: (typeof FERTILIZER_TYPES)[number]) =>
+    extraCropLocale ? EXTRA_FERTILIZER_TYPES[extraCropLocale][ft.id].pitfall : pickLoc(ft.pitfallZh, ft.pitfallEn, ft.pitfallVi);
+  const matName = (mat: (typeof FERTILIZER_MATERIALS)[number]) =>
+    extraCropLocale ? (EXTRA_FERTILIZER_MATERIALS[extraCropLocale][mat.id]?.name ?? mat.enName) : pickLoc(mat.zhName, mat.enName, mat.viName);
+  const matExamples = (mat: (typeof FERTILIZER_MATERIALS)[number]) =>
+    extraCropLocale ? (EXTRA_FERTILIZER_MATERIALS[extraCropLocale][mat.id]?.examples ?? mat.examplesEn) : pickLoc(mat.examplesZh, mat.examplesEn, mat.examplesVi);
+  const comboTitle = (combo: (typeof recommendedCombos)[number]) =>
+    extraCropLocale ? (EXTRA_FERTILIZER_COMBOS[extraCropLocale][combo.id]?.title ?? combo.titleEn) : pickLoc(combo.titleZh, combo.titleEn, combo.titleVi);
+  const comboNote = (combo: (typeof recommendedCombos)[number]) =>
+    extraCropLocale ? (EXTRA_FERTILIZER_COMBOS[extraCropLocale][combo.id]?.note ?? combo.noteEn) : pickLoc(combo.noteZh, combo.noteEn, combo.noteVi);
+  const levelReqs = (lv: (typeof PLANTING_LEVELS)[number]) =>
+    extraCropLocale ? (EXTRA_PLANTING_LEVELS[extraCropLocale][lv.level]?.requirements ?? lv.enRequirements) : pickLoc(lv.requirements, lv.enRequirements, lv.viRequirements);
+  const levelUnlocks = (lv: (typeof PLANTING_LEVELS)[number]) =>
+    extraCropLocale ? (EXTRA_PLANTING_LEVELS[extraCropLocale][lv.level]?.unlocks ?? lv.enUnlocks) : pickLoc(lv.unlocks, lv.enUnlocks, lv.viUnlocks);
   const cropName = (crop: { seedId: number; name: string }) => localizedItemName(crop.name, cropDetails[crop.seedId]?.enName, lang);
   const isPage = variant === 'page';
 
@@ -1235,7 +1263,7 @@ export function CropWorkbenchModal({
                                   }
                                 >
                                   {isColor
-                                    ? <span className="rounded bg-bg-primary px-1 text-[11px] leading-tight text-text-primary">{getColorTagDisplay(primaryTag).replace(/^(?:变异|Mutant\s+|Đột biến\s+)/, '')}</span>
+                                    ? <span className="rounded bg-bg-primary px-1 text-[11px] leading-tight text-text-primary">{getColorTagDisplay(primaryTag).replace(/^(?:变异|變異|Mutant\s+|変異|변이\s+|Đột biến\s+)/, '')}</span>
                                     : label === 'A' || label === 'A*'
                                       ? <span className="max-w-full line-clamp-2 break-words text-[10px] leading-tight" title={cropName(selectedCrop)}>{isZh ? selectedCrop.name.slice(0, 2) : cropName(selectedCrop)}</span>
                                       : label === 'B'
@@ -1321,7 +1349,7 @@ export function CropWorkbenchModal({
                             : 'border-border bg-bg-secondary text-text-secondary hover:text-text-primary',
                         )}
                       >
-                        {pickLoc(ft.zhName, ft.enName, ft.viName)}
+                        {fertName(ft)}
                       </button>
                     ))}
                   </div>
@@ -1466,7 +1494,7 @@ export function CropWorkbenchModal({
                         return (
                           <div key={ft.id} className="flex items-center gap-2.5 text-xs">
                             <span className="w-36 shrink-0 font-semibold text-text-primary truncate">
-                              {pickLoc(ft.zhName, ft.enName, ft.viName)}
+                              {fertName(ft)}
                             </span>
                             <div className="h-3.5 flex-1 overflow-hidden rounded-md bg-bg-tertiary">
                               <div
@@ -1542,7 +1570,7 @@ export function CropWorkbenchModal({
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="text-xs font-semibold text-text-primary">
-                                  {pickLoc(mat.zhName, mat.enName, mat.viName)}
+                                  {matName(mat)}
                                 </span>
                                 <span className="text-[11px] font-mono text-text-secondary">
                                   N:{mat.nByRank[0]} P:{mat.pByRank[0]} K:{mat.kByRank[0]} ·{' '}
@@ -1550,7 +1578,7 @@ export function CropWorkbenchModal({
                                 </span>
                               </div>
                               <p className="text-[11px] text-text-secondary truncate">
-                                {pickLoc(mat.examplesZh, mat.examplesEn, mat.examplesVi)}
+                                {matExamples(mat)}
                               </p>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
@@ -1614,10 +1642,10 @@ export function CropWorkbenchModal({
                           <div className="flex items-start justify-between gap-2">
                             <div>
                               <h4 className="text-sm font-bold text-text-primary">
-                                {pickLoc(combo.titleZh, combo.titleEn, combo.titleVi)}
+                                {comboTitle(combo)}
                               </h4>
                               <p className="mt-0.5 text-xs text-text-secondary leading-relaxed">
-                                {pickLoc(combo.noteZh, combo.noteEn, combo.noteVi)}
+                                {comboNote(combo)}
                               </p>
                             </div>
                             <button
@@ -1685,15 +1713,15 @@ export function CropWorkbenchModal({
                         className="rounded-xl border border-border/75 bg-bg-secondary/65 p-3 space-y-1 text-xs"
                       >
                         <div className="font-bold text-text-primary">
-                          {pickLoc(ft.zhName, ft.enName, ft.viName)}
+                          {fertName(ft)}
                         </div>
                         <p className="text-text-secondary">
-                          {pickLoc(ft.condSummaryZh, ft.condSummaryEn, ft.condSummaryVi)}
+                          {fertCond(ft)}
                         </p>
-                        <p className="text-text-primary">{pickLoc(ft.effectZh, ft.effectEn, ft.effectVi)}</p>
+                        <p className="text-text-primary">{fertEffect(ft)}</p>
                         <p className="text-text-primary flex items-start gap-1">
                           <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-                          <span>{pickLoc(ft.pitfallZh, ft.pitfallEn, ft.pitfallVi)}</span>
+                          <span>{fertPitfall(ft)}</span>
                         </p>
                       </div>
                     ))}
@@ -1867,7 +1895,7 @@ export function CropWorkbenchModal({
                   >
                     <Coins className="h-5 w-5 mt-0.5 shrink-0" />
                     <span className="font-medium">
-                      {pickLoc(marketPlan.adviceZh, marketPlan.adviceEn, marketPlan.adviceVi)}
+                      {marketPlan.adviceLocalized(lang)}
                     </span>
                   </div>
 
@@ -2003,10 +2031,10 @@ export function CropWorkbenchModal({
                         </div>
                         <p className="text-[11px] text-text-primary font-medium">
                           {t('cropWorkbench.reqPrefix')}：
-                          {pickLoc(lv.requirements, lv.enRequirements, lv.viRequirements).join(' + ')}
+                          {levelReqs(lv).join(' + ')}
                         </p>
                         <p className="text-[11px] text-text-secondary leading-relaxed">
-                          {pickLoc(lv.unlocks, lv.enUnlocks, lv.viUnlocks).join(' · ')}
+                          {levelUnlocks(lv).join(' · ')}
                         </p>
                       </button>
                     );

@@ -15,6 +15,7 @@ import {
   getStaminaPerCoin,
   type CuisineRecipe,
 } from '@/utils/cuisineRecipes';
+import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale } from '@/utils/cuisineRecipesLocales';
 import { VI_MATERIAL_FALLBACK_NAMES } from '@/utils/cuisineRecipesVi';
 import { getSlotCandidateMaterials, type SlotSelections } from '@/utils/materialPrices';
 import { handbookName, handbookRecipeDescription, isVietnameseLanguage, localizedItemName } from '@/utils/handbook';
@@ -192,7 +193,14 @@ export function CookingHandbookDetail({
                       <HandbookLink key={id} icon={item.name} onClick={() => onIngredient(id)}>
                         {localizedItemName(
                           item.name,
-                          isVietnameseLanguage(language) ? (VI_MATERIAL_FALLBACK_NAMES[item.name] ?? item.enName) : item.enName,
+                          isVietnameseLanguage(language)
+                            ? (VI_MATERIAL_FALLBACK_NAMES[item.name] ?? item.enName)
+                            : (() => {
+                                const extra = resolveExtraCookingLocale(language);
+                                return extra
+                                  ? (EXTRA_COOKING_LOCALES[extra].materialFallbacks[item.name] ?? item.enName)
+                                  : item.enName;
+                              })(),
                           language,
                         )}{' '}
                         · {item.price}
