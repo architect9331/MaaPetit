@@ -56,6 +56,7 @@ class CastAimLocalGainTable:
         return self._points
 
     def load(self) -> bool:
+        self._points = ()
         if self.path is None:
             return False
         try:
