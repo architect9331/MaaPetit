@@ -1619,6 +1619,9 @@ class FishingSessionTracker:
         self._last_hourly_dt = now_dt
         self._last_flush_mono = 0.0
         self._flushed_once = False
+        # Set when the cross-day close could not be written, so flush() leaves the
+        # old slice alone and the next call retries instead of writing 06:00+ into it.
+        self._rollover_blocked = False
         self._finished = False
 
         self.casts = 0
@@ -1698,6 +1701,7 @@ class FishingSessionTracker:
         cur_dt = server_now(now_dt if now_dt is not None else self._now_dt())
         cur_day = server_day_key(cur_dt)
         if cur_day <= self.day_key:
+            self._rollover_blocked = False
             return cur_dt
 
         cur_clock = self._clock()
@@ -1725,7 +1729,7 @@ class FishingSessionTracker:
         prev_end_clock = self._last_hourly_clock + pre_active
         prev_duration_secs = max(1, int(round(prev_end_clock - self._start_clock)))
         if self.casts > 0 or self.catches > 0 or self._flushed_once:
-            self._flush_current(
+            closed = self._flush_current(
                 force=True,
                 status="completed",
                 stop_reason="跨日切换",
@@ -1733,6 +1737,12 @@ class FishingSessionTracker:
                 duration_secs=prev_duration_secs,
                 advance_hourly=False,
             )
+            if not closed:
+                # The old day is still unwritten: keep its slice, its clock and its
+                # counts so the next call retries, rather than writing 06:00+ into it.
+                self._rollover_blocked = True
+                return prev_dt
+        self._rollover_blocked = False
 
         self._offset_casts += self.casts
         self._offset_catches += self.catches
@@ -2121,6 +2131,8 @@ class FishingSessionTracker:
     def flush(self, *, force: bool = False, status: str = "running", stop_reason: str = "", ended_at: str | None = None) -> bool:
         if status == "running":
             self._rollover_if_needed()
+            if self._rollover_blocked:
+                return False
         return self._flush_current(
             force=force,
             status=status,
