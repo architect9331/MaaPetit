@@ -153,6 +153,21 @@ class CastAimLocalGainTests(TestCase):
         self.assertGreater(abs(local_delta[0]), abs(direct_delta[0]))
         self.assertFalse(servo._used_local)
 
+    def test_clamp_detection_uses_expected_travel_for_high_gain(self) -> None:
+        high_tracker = cv_mod.CoastalAdaptiveTracker()
+        high_tracker.record_reticle_gain(20.0, 20.0, max_gain=40.0)
+        high_servo = entry_mod._CastAimReticleServo(high_tracker, 1.0)
+        before = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
+        after = cv_mod.CastReticle("miss", 504, 340, 0.9, 0.4, 8, 50)
+        high_servo._history.record(before, (90, 0))
+        self.assertFalse(high_servo.is_clamped(after))
+
+        low_tracker = cv_mod.CoastalAdaptiveTracker()
+        low_tracker.record_reticle_gain(4.0, 4.0)
+        low_servo = entry_mod._CastAimReticleServo(low_tracker, 1.0)
+        low_servo._history.record(before, (90, 0))
+        self.assertTrue(low_servo.is_clamped(after))
+
     def test_direct_fraction_cap_limits_first_move(self) -> None:
         tracker = cv_mod.CoastalAdaptiveTracker()
         tracker.record_reticle_gain(4.0, 4.0)
@@ -627,6 +642,46 @@ class MappingDiagnosticTests(TestCase):
         self.assertTrue(moves)
         self.assertGreater(moves[0][0], 0)
         self.assertTrue(result.samples)
+
+    def test_small_probe_retries_with_larger_step_for_high_gain(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x, y = 640.0, 300.0
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x, y
+            x += dx / 40.0
+            y += dy / 40.0
+            return True
+
+        def detect(*_args, **_kwargs):
+            return cv_mod.CastReticle("miss", x, y, 0.9, 0.4, 8, 50)
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+            patch.object(diagnostic_mod, "detect_runtime_reticle", side_effect=detect),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: detect()),
+                target_points=((640, 300),),
+                ocean_side="right",
+                step_px=80,
+            )
+        self.assertFalse(result.cancelled)
+        self.assertAlmostEqual(result.global_gain_x or 0.0, 40.0, places=3)
+        self.assertAlmostEqual(result.global_gain_y or 0.0, 40.0, places=3)
+        self.assertTrue(any(sample.sent_dx == 160 for sample in result.samples))
 
     def test_missing_initial_reticle_searches_toward_ocean(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

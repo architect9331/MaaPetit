@@ -85,9 +85,9 @@ class CastAimLocalGainTable:
                 if not (0.0 <= x <= 1280.0 and 0.0 <= y <= 720.0):
                     return False
                 if not (
-            CAST_AIM_GAIN_MIN <= gx <= CAST_AIM_GAIN_MAX
-            and CAST_AIM_GAIN_MIN <= gy <= CAST_AIM_GAIN_MAX
-        ):
+                    CAST_AIM_GAIN_MIN <= gx <= CAST_AIM_GAIN_MAX
+                    and CAST_AIM_GAIN_MIN <= gy <= CAST_AIM_GAIN_MAX
+                ):
                     return False
                 samples = int(raw.get("samples", 1))
                 if samples < 1:
@@ -134,9 +134,9 @@ class CastAimLocalGainTable:
             if not (0.0 <= point.x <= 1280.0 and 0.0 <= point.y <= 720.0):
                 return False
             if not (
-            CAST_AIM_GAIN_MIN <= point.mouse_per_screen_px_x <= CAST_AIM_GAIN_MAX
-            and CAST_AIM_GAIN_MIN <= point.mouse_per_screen_px_y <= CAST_AIM_GAIN_MAX
-        ):
+                CAST_AIM_GAIN_MIN <= point.mouse_per_screen_px_x <= CAST_AIM_GAIN_MAX
+                and CAST_AIM_GAIN_MIN <= point.mouse_per_screen_px_y <= CAST_AIM_GAIN_MAX
+            ):
                 return False
             if not (0.0 <= point.confidence <= 1.0) or point.samples < 1:
                 return False

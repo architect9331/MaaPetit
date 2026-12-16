@@ -308,7 +308,15 @@ class _CastAimReticleServo:
         if motion_sample is None:
             return False
         sent_dx, sent_dy, drx, dry = motion_sample
-        return math.hypot(sent_dx, sent_dy) >= 90.0 and math.hypot(drx, dry) < 6.0
+        expected = math.hypot(
+            sent_dx / max(self.gain_x, 0.1),
+            sent_dy / max(self.gain_y, 0.1),
+        )
+        actual = math.hypot(drx, dry)
+        # At high sensitivity a small, legitimate correction can be only 2-5 px.
+        # Only call it clamped when this command should have moved much farther
+        # and the observed travel is clearly below that expectation.
+        return expected >= 6.0 and actual < expected * 0.5
 
     def has_motion_sample(self, ret: CastReticle) -> bool:
         return self._history.motion_sample(ret) is not None

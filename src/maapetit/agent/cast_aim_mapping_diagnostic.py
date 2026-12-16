@@ -73,13 +73,44 @@ class MappingDiagnosticResult:
     local_table_saved: bool = False
 
 
+_MIN_PROBE_OBSERVED_PX = 4.0
+
+
 def _safe_gain(sent: int, observed: float) -> float | None:
-    if abs(sent) < 20 or abs(observed) < 4.0:
+    if abs(sent) < 20 or abs(observed) < _MIN_PROBE_OBSERVED_PX:
         return None
     magnitude = abs(sent) / abs(observed)
     if sent * observed <= 0 or not (CAST_AIM_GAIN_MIN <= magnitude <= CAST_AIM_GAIN_MAX):
         return None
     return float(magnitude)
+
+
+def _probe_needs_larger_step(sent: int, observed: float) -> bool:
+    """Return True when the axis moved in the commanded direction but too little."""
+    if sent == 0 or abs(observed) >= _MIN_PROBE_OBSERVED_PX:
+        return False
+    return observed == 0.0 or sent * observed > 0.0
+
+
+def _grow_probe(value: int) -> int:
+    if value == 0:
+        return 0
+    return (1 if value > 0 else -1) * min(240, abs(value) * 2)
+
+
+def _gain_rejection_reason(sent: int, observed: float) -> str | None:
+    if sent == 0:
+        return None
+    if abs(sent) < 20:
+        return "输入量过小"
+    if abs(observed) < _MIN_PROBE_OBSERVED_PX:
+        return "位移过小"
+    if sent * observed <= 0:
+        return "方向相反"
+    magnitude = abs(sent) / abs(observed)
+    if not (CAST_AIM_GAIN_MIN <= magnitude <= CAST_AIM_GAIN_MAX):
+        return f"倍率 {magnitude:.2f} 超出范围"
+    return None
 
 
 def _store_gain_y(sent_dy: int, observed_dy: float, vertical_scale: float) -> float | None:
@@ -343,6 +374,162 @@ def run_input_mapping_diagnostic(
                 return evidence.last_frame, searched, "recovered"
             return frame, None, "reticle_missing"
         return frame, ret, "recovered"
+
+    def probe_direction(
+        direction_dx: int,
+        direction_dy: int,
+        target_x: float,
+        target_y: float,
+    ) -> str:
+        """Run one probe, retrying with a larger amplitude when travel is tiny.
+
+        Returns ``ok``, ``skip``, ``stop_sampling`` or ``cancelled``.  The
+        retries keep the calibration usable for high-DPI/high-sensitivity
+        setups where the default 80-count probe would only move 1-3 px and
+        would otherwise be rejected by the 4 px minimum.
+        """
+        nonlocal cancelled, reason
+        probe_dx, probe_dy = direction_dx, direction_dy
+        for attempt in range(3):
+            guard = input_guard()
+            if guard is not None:
+                cancelled, reason = True, guard
+                return "cancelled"
+            frame, before = detect_with_retry(runtime.capture())
+            if before is None:
+                if runtime.stopped:
+                    cancelled, reason = True, "stopped"
+                    return "cancelled"
+                reason = "reticle_lost"
+                runtime.log(
+                    "采样前准星不可检测，跳过剩余采样点；已收集的样本仍会保存。",
+                    detail=True,
+                )
+                return "stop_sampling"
+            if not relative_camera(
+                runtime.controller, probe_dx, probe_dy, humanize=False
+            ):
+                cancelled, reason = True, "input_lost"
+                return "cancelled"
+            runtime.sleep(sleep_s)
+            frame = runtime.capture()
+            expected_after = (
+                int(round(before.cx + probe_dx / max(servo.gain_x, 1.0))),
+                int(round(before.cy + probe_dy / max(servo.gain_y, 1.0))),
+            )
+            frame, after = detect_with_retry(frame, expected_after)
+            if after is None:
+                if runtime.stopped:
+                    cancelled, reason = True, "stopped"
+                    return "cancelled"
+                _, back, recovery = recover_back(
+                    probe_dx,
+                    probe_dy,
+                    (int(round(before.cx)), int(round(before.cy))),
+                )
+                if recovery in ("stopped", "input_lost"):
+                    cancelled, reason = True, recovery
+                    return "cancelled"
+                if back is None:
+                    reason = "reticle_missing"
+                    runtime.log(
+                        "采样后准星不可检测且无法原路返回，跳过剩余采样点；"
+                        "已收集的样本仍会保存。",
+                        detail=True,
+                    )
+                    return "stop_sampling"
+                runtime.log(
+                    f"采样移动 ({probe_dx},{probe_dy}) 后准星不可检测，"
+                    f"已原路返回 ({back.cx:.0f},{back.cy:.0f})，跳过该探针。",
+                    detail=True,
+                )
+                return "skip"
+            observed_dx = after.cx - before.cx
+            observed_dy = after.cy - before.cy
+            underobserved = _probe_needs_larger_step(
+                probe_dx, observed_dx
+            ) or _probe_needs_larger_step(probe_dy, observed_dy)
+            next_dx, next_dy = _grow_probe(probe_dx), _grow_probe(probe_dy)
+            retry = (
+                underobserved
+                and attempt < 2
+                and (next_dx != probe_dx or next_dy != probe_dy)
+            )
+            if not retry:
+                gain_x = _safe_gain(probe_dx, observed_dx)
+                # Global/local y values are stored before viewport scaling;
+                # the production servo divides them again.
+                gain_y = _store_gain_y(probe_dy, observed_dy, vertical_scale)
+                samples.append(
+                    MappingSample(
+                        target_x=target_x,
+                        target_y=target_y,
+                        sent_dx=probe_dx,
+                        sent_dy=probe_dy,
+                        observed_dx=observed_dx,
+                        observed_dy=observed_dy,
+                        gain_x=gain_x,
+                        gain_y=gain_y,
+                    )
+                )
+                rejection_x = _gain_rejection_reason(probe_dx, observed_dx)
+                rejection_y = _gain_rejection_reason(probe_dy, observed_dy)
+                if rejection_x is not None or rejection_y is not None:
+                    raw_x = (
+                        probe_dx / observed_dx
+                        if probe_dx and observed_dx
+                        else None
+                    )
+                    raw_y = (
+                        probe_dy / observed_dy * vertical_scale
+                        if probe_dy and observed_dy
+                        else None
+                    )
+                    shown_x = "未探测" if probe_dx == 0 else f"{raw_x:.2f}" if raw_x is not None else "无"
+                    shown_y = "未探测" if probe_dy == 0 else f"{raw_y:.2f}" if raw_y is not None else "无"
+                    runtime.log(
+                        f"探针 ({probe_dx},{probe_dy}) 在 "
+                        f"({before.cx:.0f},{before.cy:.0f}) 观测位移 "
+                        f"({observed_dx:.1f},{observed_dy:.1f})，原始倍率 "
+                        f"X={shown_x} Y={shown_y}；"
+                        f"X={rejection_x or ('有效' if probe_dx else '未探测')}，"
+                        f"Y={rejection_y or ('有效' if probe_dy else '未探测')}。",
+                        detail=True,
+                    )
+            # Return to the base reticle so the next probe starts from the
+            # same controlled position. Do not add this return move as a
+            # calibration sample.
+            if not relative_camera(
+                runtime.controller, -probe_dx, -probe_dy, humanize=False
+            ):
+                cancelled, reason = True, "input_lost"
+                return "cancelled"
+            runtime.sleep(sleep_s)
+            return_frame, return_ret = detect_with_retry(
+                runtime.capture(),
+                (int(round(before.cx)), int(round(before.cy))),
+            )
+            evidence.last_frame, evidence.last_ret = return_frame, return_ret
+            if return_ret is None:
+                if runtime.stopped:
+                    cancelled, reason = True, "stopped"
+                    return "cancelled"
+                reason = "reticle_lost"
+                runtime.log(
+                    "探针返回基准点后准星不可检测，跳过剩余采样点；"
+                    "已收集的样本仍会保存。",
+                    detail=True,
+                )
+                return "stop_sampling"
+            if not retry:
+                return "ok"
+            runtime.log(
+                f"探针 ({probe_dx},{probe_dy}) 观测位移不足，"
+                f"增至 ({next_dx},{next_dy}) 重试。",
+                detail=True,
+            )
+            probe_dx, probe_dy = next_dx, next_dy
+        return "ok"
 
     def close() -> None:
         nonlocal held
@@ -781,114 +968,17 @@ def run_input_mapping_diagnostic(
                 )
             sample_target_x, sample_target_y = base.cx, base.cy
             observe(evidence.last_frame, base)
-            for probe_dx, probe_dy in probes:
-                guard = input_guard()
-                if guard is not None:
-                    cancelled, reason = True, guard
-                    break
-                frame, before = detect_with_retry(runtime.capture())
-                if before is None:
-                    if runtime.stopped:
-                        cancelled, reason = True, "stopped"
-                    else:
-                        reason = "reticle_lost"
-                        runtime.log(
-                            "采样前准星不可检测，跳过剩余采样点；"
-                            "已收集的样本仍会保存。",
-                            detail=True,
-                        )
-                        stop_sampling = True
-                    break
-                if not relative_camera(
-                    runtime.controller, probe_dx, probe_dy, humanize=False
-                ):
-                    cancelled, reason = True, "input_lost"
-                    break
-                runtime.sleep(sleep_s)
-                frame = runtime.capture()
-                expected_after = (
-                    int(round(before.cx + probe_dx / max(servo.gain_x, 1.0))),
-                    int(round(before.cy + probe_dy / max(servo.gain_y, 1.0))),
+            for direction_dx, direction_dy in probes:
+                status = probe_direction(
+                    direction_dx,
+                    direction_dy,
+                    sample_target_x,
+                    sample_target_y,
                 )
-                frame, after = detect_with_retry(frame, expected_after)
-                if after is None:
-                    if runtime.stopped:
-                        cancelled, reason = True, "stopped"
-                        break
-                    _, back, recovery = recover_back(
-                        probe_dx,
-                        probe_dy,
-                        (int(round(before.cx)), int(round(before.cy))),
-                    )
-                    if recovery in ("stopped", "input_lost"):
-                        cancelled, reason = True, recovery
-                        break
-                    if back is None:
-                        reason = "reticle_missing"
-                        runtime.log(
-                            "采样后准星不可检测且无法原路返回，跳过剩余采样点；"
-                            "已收集的样本仍会保存。",
-                            detail=True,
-                        )
-                        stop_sampling = True
-                        break
-                    runtime.log(
-                        f"采样移动 ({probe_dx},{probe_dy}) 后准星不可检测，"
-                        f"已原路返回 ({back.cx:.0f},{back.cy:.0f})，跳过该探针。",
-                        detail=True,
-                    )
-                    continue
-                observed_dx = after.cx - before.cx
-                observed_dy = after.cy - before.cy
-                gain_x = _safe_gain(probe_dx, observed_dx)
-                # Global/local y values are stored before viewport scaling;
-                # the production servo divides them again.
-                gain_y = _store_gain_y(probe_dy, observed_dy, vertical_scale)
-                samples.append(
-                    MappingSample(
-                        target_x=sample_target_x,
-                        target_y=sample_target_y,
-                        sent_dx=probe_dx,
-                        sent_dy=probe_dy,
-                        observed_dx=observed_dx,
-                        observed_dy=observed_dy,
-                        gain_x=gain_x,
-                        gain_y=gain_y,
-                    )
-                )
-                if (probe_dx and gain_x is None) or (probe_dy and gain_y is None):
-                    runtime.log(
-                        f"探针 ({probe_dx},{probe_dy}) 在 "
-                        f"({before.cx:.0f},{before.cy:.0f}) 观测位移 "
-                        f"({observed_dx:.1f},{observed_dy:.1f})，"
-                        f"倍率 X={gain_x} Y={gain_y} 未通过范围过滤。",
-                        detail=True,
-                    )
-                # Return to the base reticle so the next probe starts from the
-                # same controlled position.  Do not add this return move as a
-                # calibration sample.
-                if not relative_camera(
-                    runtime.controller, -probe_dx, -probe_dy, humanize=False
-                ):
-                    cancelled, reason = True, "input_lost"
+                if status == "stop_sampling":
+                    stop_sampling = True
                     break
-                runtime.sleep(sleep_s)
-                return_frame, return_ret = detect_with_retry(
-                    runtime.capture(),
-                    (int(round(before.cx)), int(round(before.cy))),
-                )
-                evidence.last_frame, evidence.last_ret = return_frame, return_ret
-                if return_ret is None:
-                    if runtime.stopped:
-                        cancelled, reason = True, "stopped"
-                    else:
-                        reason = "reticle_lost"
-                        runtime.log(
-                            "探针返回基准点后准星不可检测，跳过剩余采样点；"
-                            "已收集的样本仍会保存。",
-                            detail=True,
-                        )
-                        stop_sampling = True
+                if status == "cancelled":
                     break
             if cancelled or stop_sampling:
                 break
