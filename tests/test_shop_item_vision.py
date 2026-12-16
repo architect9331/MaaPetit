@@ -59,7 +59,7 @@ class ShopItemExtractionTests(unittest.TestCase):
         self.assertTrue(is_noise_text("Tab"))
         self.assertTrue(is_noise_text("1,100"))
         self.assertFalse(is_noise_text("优雅紫色连衣裙"))
-        self.assertFalse(is_noise_text("胡萝卜"))
+        self.assertFalse(is_noise_text("测试商品"))
 
     def test_detects_yellow_selection_box_and_extracts_card_item_name(self):
         """Detects the yellow card border and extracts the selected card name."""
@@ -92,12 +92,13 @@ class ShopItemExtractionTests(unittest.TestCase):
             extract_selected_card_item_name(card_boxes), "黑色条纹连裤袜"
         )
 
+        # 仅验证单字 OCR 提取，合成字符不代表可发布的游戏商品。
         single_char_card = [
-            ShopOcrBox("奶", 520, 205, 18, 18),
+            ShopOcrBox("测", 520, 205, 18, 18),
             ShopOcrBox("10", 515, 228, 24, 16),
         ]
         self.assertEqual(
-            extract_selected_card_item_name(single_char_card), "奶"
+            extract_selected_card_item_name(single_char_card), "测"
         )
 
     def test_no_yellow_box_on_blank_frame(self):

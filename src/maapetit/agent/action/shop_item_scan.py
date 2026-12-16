@@ -11,7 +11,7 @@ from maa.custom_action import CustomAction
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.registration import agent_action
-from maapetit.agent.shop_item_scan import ShopItemScanRunner, collect_unique_texts
+from maapetit.agent.shop_item_scan import ShopItemScanRunner
 
 
 @agent_action("maapetit.shop_item_scan")
@@ -50,8 +50,8 @@ class ShopItemScanAction(CustomAction):
                     runtime.log(f"任务失败：{result.failure_reason}。")
                 return False
 
-            # 最终识别内容在真正上传前已经由 runner 输出；未进入上传步骤时在这里补输出。
-            texts = collect_unique_texts(result.samples, result.shop_items)
+            # 最终商品列表已由 runner 完成目录校验或本地兜底；未进入上传步骤时在这里补输出。
+            texts = result.shop_items
             if not result.summary_logged:
                 runtime.log(
                     "识别结果："

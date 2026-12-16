@@ -87,7 +87,7 @@
   "option.StarVisit_Code.label": "目标星空码",
   "option.StarVisit_Code.description": "输入 8 位字母或数字，至少包含一个字母。任务会临时使用 Windows 剪贴板并尝试恢复原文本，请勿中途复制其他内容。若剪贴板有图片或文件，请先自行保存并清空。",
   "task.shop_item_scan.label": "格连商店物品识别",
-  "task.shop_item_scan.description": "1.(可选)星空码uid与昵称\n2.站在格连商店门口确认有“进入格连商店选项”后启动：自动进入商店并识别家具服装与格连对话框内项目；若已配置聚合站则会直接发布到聚合站，否则将识别结果输出到日志内。",
+  "task.shop_item_scan.description": "1.(可选)星空码uid与昵称\n2.站在格连商店门口确认有“进入格连商店选项”后启动：自动进入商店并识别家具服装与格连对话框内项目；若已配置聚合站则会直接发布到聚合站，否则将识别结果输出到日志内。\n注意：当前流程会多次切换移动状态；实测进入房屋时会刷新移动状态，但为避免游戏后续更新改变该行为，启动前请保持默认移动状态（非慢走）。\n注意：自动发布的 clientToken 与 ownerToken 仅暂存在本地 config/aggregator/publish_state.json，暂未与桌面端聚合站「我的发布」合并；当前桌面端仍使用自己的 localStorage 数据。直接合并存在手动 token 被覆盖、关闭/删除状态不同步、06:00 窗口切换后旧 token 复活、超过每组 200 条上限、多频道查询串扰及缓存失效等风险。后续计划先改造手动聚合站的 ownerToken 存储与查询流程，再合并自动与手动的「我的发布」查询。",
   "option.ShopItemScan_PublishIdentity.label": "聚合站发布身份",
   "option.ShopItemScan_PublishIdentity.description": "自动把识别到的商品发布到聚合站的商店频道。星空码留空则不发布；名称超过 15 字或不在聚合站商品目录中的识别结果会被跳过。",
   "option.ShopItemScan_PublishIdentity.input.star_code.label": "星空码",
@@ -597,5 +597,6 @@
   "option.MacGacha.description": "填写 MacGacha 应用路径；游戏 ID（如 petit-planet-cn）和数据目录留空时自动识别唯一已安装的星布谷地记录。",
   "option.MacGacha.input.app.label": "MacGacha 应用路径",
   "option.MacGacha.input.game_id.label": "游戏 ID（留空自动识别）",
-  "option.MacGacha.input.data_dir.label": "MacGacha 数据目录（可选）"
+  "option.MacGacha.input.data_dir.label": "MacGacha 数据目录（可选）",
+  "option.ShopItemScan_PublishIdentity.input.author_name.placeholder": "最多 15 字"
 }

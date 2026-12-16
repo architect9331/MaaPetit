@@ -19,6 +19,7 @@ from maapetit.agent.aggregator_publish import (
     AggregatorConnectionError,
     AggregatorPublishError,
     _request_json,
+    check_shop_item_catalog,
     ORIGIN,
     extract_owner_entries,
     normalize_identity,
@@ -39,8 +40,8 @@ class AggregatorIdentityTests(unittest.TestCase):
 
     def test_normalize_identity_accepts_lowercase_and_optional_fields(self):
         """Normalizes a lowercase star code and trims optional UID/nickname fields."""
-        identity = normalize_identity("t2-hu_k2va", "123456789", " 昵称 ")
-        self.assertEqual(identity["starCode"], "T2HUK2VA")
+        identity = normalize_identity("test-12_34", "123456789", " 昵称 ")
+        self.assertEqual(identity["starCode"], "TEST1234")
         self.assertEqual(identity["authorUid"], "123456789")
         self.assertEqual(identity["authorName"], "昵称")
 
@@ -51,9 +52,9 @@ class AggregatorIdentityTests(unittest.TestCase):
         with self.assertRaises(AggregatorPublishError):
             normalize_identity("12345678", "", "")
         with self.assertRaises(AggregatorPublishError):
-            normalize_identity("T2HUK2VA", "12345", "")
+            normalize_identity("TEST1234", "12345", "")
         with self.assertRaises(AggregatorPublishError):
-            normalize_identity("T2HUK2VA", "", "x" * 16)
+            normalize_identity("TEST1234", "", "x" * 16)
 
 
 class OwnerTokenExtractionTests(unittest.TestCase):
@@ -148,7 +149,7 @@ class ShopPublishTests(unittest.TestCase):
             state_path = Path(tmp) / "state.json"
             result = publish_shop_items(
                 ["测试商品A", "测试商品B", "超长名称" * 5],
-                star_code="t2huk2va",
+                star_code="test1234",
                 author_uid="123456789",
                 author_name="昵称",
                 state_path=state_path,
@@ -168,7 +169,7 @@ class ShopPublishTests(unittest.TestCase):
         ]
         self.assertEqual(len(batch_calls), 1)
         body = batch_calls[0][2]
-        self.assertEqual(body["starCode"], "T2HUK2VA")
+        self.assertEqual(body["starCode"], "TEST1234")
         self.assertEqual(body["authorName"], "昵称")
         self.assertEqual(body["authorUid"], "123456789")
         self.assertEqual(body["itemNames"], ["测试商品A"])
@@ -192,7 +193,7 @@ class ShopPublishTests(unittest.TestCase):
             state_path = Path(tmp) / "state.json"
             result = publish_shop_items(
                 names,
-                star_code="T2HUK2VA",
+                star_code="TEST1234",
                 catalog_check=False,
                 state_path=state_path,
                 request_json=_fake_request_factory(calls, set()),
@@ -236,7 +237,7 @@ class ShopPublishTests(unittest.TestCase):
             )
             publish_shop_items(
                 ["测试商品A"],
-                star_code="T2HUK2VA",
+                star_code="TEST1234",
                 catalog_check=False,
                 state_path=state_path,
                 request_json=_fake_request_factory(calls, set()),
@@ -258,7 +259,7 @@ class ShopPublishTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             result = publish_shop_items(
                 ["不存在商品"],
-                star_code="T2HUK2VA",
+                star_code="TEST1234",
                 state_path=Path(tmp) / "state.json",
                 request_json=_fake_request_factory(calls, set()),
             )
@@ -285,6 +286,54 @@ class ShopPublishTests(unittest.TestCase):
         ):
             with self.assertRaises(AggregatorConnectionError):
                 _request_json("GET", "https://example.com")
+    def test_catalog_business_error_is_not_swallowed(self):
+        """An ordinary catalog HTTP/business error propagates for fallback handling."""
+        calls = []
+
+        def request_json(method, url, body=None):
+            calls.append(url)
+            raise AggregatorPublishError("上游返回 HTTP 503")
+
+        with self.assertRaises(AggregatorPublishError):
+            check_shop_item_catalog(
+                ["测试商品A", "测试商品B"],
+                request_json=request_json,
+                concurrency=1,
+            )
+        self.assertEqual(len(calls), 1)
+
+    def test_catalog_connection_error_is_not_swallowed_and_fails_fast(self):
+        """A connection failure during catalog lookup propagates and stops queued checks."""
+        calls = []
+
+        def request_json(method, url, body=None):
+            calls.append(url)
+            raise AggregatorConnectionError("timed out")
+
+        with self.assertRaises(AggregatorConnectionError):
+            check_shop_item_catalog(
+                ["测试商品A", "测试商品B", "测试商品C"],
+                request_json=request_json,
+                concurrency=1,
+            )
+        self.assertEqual(len(calls), 1)
+
+    def test_publish_stops_when_task_is_stopped_before_upload(self):
+        """Respects the task stop check before beginning the publish request."""
+        from maapetit.agent.task_control import TaskStopped
+
+        calls = []
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(TaskStopped):
+                publish_shop_items(
+                    ["测试商品A"],
+                    star_code="TEST1234",
+                    catalog_check=False,
+                    state_path=Path(tmp) / "state.json",
+                    request_json=lambda *args, **kwargs: calls.append(args) or {},
+                    stop_check=lambda: True,
+                )
+        self.assertEqual(calls, [])
 
 if __name__ == "__main__":
     unittest.main()

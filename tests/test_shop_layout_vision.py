@@ -1,34 +1,83 @@
-"""Tests for the fixed Glenn Shop layout definition (1280x720 reference coords).
-
-Title text is located dynamically by OCR, so the layout only stores title names.
-Card slots remain fixed; these tests check the title list, the 3x4 card grid, and
-the calculated card centers without requiring any image.
-"""
+﻿"""Tests for Glenn Shop title names and coin-icon card detection."""
 from __future__ import annotations
 
 import unittest
 
-from maapetit.agent.shop_layout_vision import FIXED_SHOP_LAYOUT, SHOP_TAB_TITLES
+import cv2
+import numpy as np
+
+from maapetit.agent.shop_layout_vision import (
+    COIN_TEMPLATE_PATH,
+    SHOP_TAB_TITLES,
+    detect_coin_centers,
+    group_coin_cards,
+)
 
 
-class FixedShopLayoutTests(unittest.TestCase):
-    """Tests the title names and fixed card slots used by shop_probe."""
+class ShopLayoutVisionTests(unittest.TestCase):
+    """Tests dynamic card location through the shop coin icon template."""
 
-    def test_fixed_layout_titles_and_card_centers(self):
-        """Fixed layout exposes the four title names and a valid 3x4 card grid."""
-        self.assertEqual(FIXED_SHOP_LAYOUT.titles, SHOP_TAB_TITLES)
+    def test_shop_titles(self):
+        """The four shop tab titles remain the stable UI anchor list."""
         self.assertEqual(
-            FIXED_SHOP_LAYOUT.titles,
+            SHOP_TAB_TITLES,
             ("备忘所需", "杂货小物", "缤纷园艺", "星球建设"),
         )
-        self.assertEqual(len(FIXED_SHOP_LAYOUT.titles), 4)
-        self.assertEqual(len(FIXED_SHOP_LAYOUT.cards), 12)
-        expected_card_cols = (667, 827, 987, 1146)
-        expected_card_rows = (225, 409, 593)
-        for card in FIXED_SHOP_LAYOUT.cards:
-            self.assertEqual(card.center[0], expected_card_cols[card.col])
-            self.assertEqual(card.center[1], expected_card_rows[card.row])
-        self.assertIsNotNone(FIXED_SHOP_LAYOUT.card(2, 3))
+
+    def _frame_with_template(self, template, centers, *, scale_x=1.0, scale_y=1.0):
+        height, width = template.shape[:2]
+        paste = cv2.resize(
+            template,
+            (max(1, round(width * scale_x)), max(1, round(height * scale_y))),
+            interpolation=cv2.INTER_AREA if (scale_x < 1 or scale_y < 1) else cv2.INTER_LINEAR,
+        )
+        ph, pw = paste.shape[:2]
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for cx, cy in centers:
+            left = cx - pw // 2
+            top = cy - ph // 2
+            frame[top:top + ph, left:left + pw] = paste
+        return frame
+
+    def _assert_cards(self, cards, expected_centers):
+        self.assertEqual(
+            [(card.row, card.col) for card in cards],
+            [(row, col) for row in range(2) for col in range(4)],
+        )
+        for card, expected in zip(cards, expected_centers):
+            self.assertLessEqual(abs(card.center[0] - expected[0]), 2)
+            self.assertLessEqual(abs(card.center[1] - expected[1]), 2)
+
+    def test_detects_coin_icons_and_groups_card_grid(self):
+        """Detects repeated coin icons and assigns stable row/column numbers."""
+        template = cv2.imread(str(COIN_TEMPLATE_PATH), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(template)
+        expected = [
+            (600, 300), (760, 300), (920, 300), (1080, 300),
+            (600, 485), (760, 485), (920, 485), (1080, 485),
+        ]
+        frame = self._frame_with_template(template, expected)
+        centers = detect_coin_centers(frame, template=template, threshold=0.95)
+        self.assertEqual(len(centers), len(expected))
+        self._assert_cards(group_coin_cards(centers), expected)
+
+    def test_detects_squeezed_template_for_ultrawide(self):
+        """Matches a horizontally squeezed template when the viewport reports 21:9."""
+        template = cv2.imread(str(COIN_TEMPLATE_PATH), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(template)
+        expected = [
+            (600, 300), (760, 300), (920, 300), (1080, 300),
+            (600, 485), (760, 485), (920, 485), (1080, 485),
+        ]
+        frame = self._frame_with_template(template, expected, scale_x=0.744)
+        centers = detect_coin_centers(
+            frame,
+            template=template,
+            horizontal_scale=0.744,
+            threshold=0.95,
+        )
+        self.assertEqual(len(centers), len(expected))
+        self._assert_cards(group_coin_cards(centers), expected)
 
 
 if __name__ == "__main__":

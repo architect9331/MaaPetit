@@ -8,24 +8,38 @@
 - 全部等待走 ``task_time`` 可中断睡眠，禁止长阻塞。
 - 额外支持 ``gate``（入口判断，失败即终止）、``wait``（停顿）、``keys``（多键同时按住）
   以及「按住 keys 的同时并行识别」。
+- 自动商品识别复用手动同源的 shop_ocr 规则；为避免影响手动识别，暂不修改手动侧
+  共享源码，公共物品/短名称与自动/手动统一规则建议与「我的发布」互通一起处理。
 """
 from __future__ import annotations
 
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
-import json
+from queue import Empty, SimpleQueue
 import time
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from maapetit.agent.file_io import read_json, write_json
+from maapetit.agent.runtime_paths import data_directory
 from maapetit.paths import app_root
 from maapetit.agent.scheduling import PeriodicSchedule
-from maapetit.agent.shop_item_vision import ShopItemRecognition, recognize_shop_item
-from maapetit.agent.shop_layout_vision import FIXED_SHOP_LAYOUT
+from maapetit.agent.shop_item_vision import (
+    ShopItemRecognition,
+    is_noise_text,
+    recognize_shop_item,
+)
+from maapetit.agent.shop_layout_vision import (
+    SHOP_TAB_TITLES,
+    detect_coin_centers,
+    group_coin_cards,
+)
 from maapetit.agent.shop_title_vision import recognize_shop_title
 from maapetit.agent.aggregator_publish import (
     AggregatorConnectionError,
     AggregatorPublishError,
+    check_shop_item_catalog_item,
     publish_shop_items,
 )
 from maapetit.agent.task_control import TaskStopped
@@ -33,22 +47,49 @@ from maapetit.agent.task_control import TaskStopped
 ROOT = app_root()
 DEFAULT_HISTORY_DIR = "config/shop_item_scan"
 
-# 单次 OCR 采样上限，避免单条记录过大。
-MAX_SAMPLES_PER_SECTION = 500
+# 读取缓存只保留较短一段，避免单条历史/内存过大；商品名另行独立收集。
+MAX_SAMPLES_PER_SECTION = 100
+# 任务历史文件只保留最近若干条，避免长期运行无限增长。
+MAX_HISTORY_ENTRIES = 50
 # 单次识别的 ROI 默认值（1280x720 参考坐标系）。
 FULL_ROI = (0, 0, 1280, 720)
 
-# 识别后数据清洗：丢弃过短文本与导航/交互提示文字。
+# 识别后兜底清洗：丢弃过短/过长文本与导航/交互提示文字。
 MIN_RECOGNIZED_TEXT_LEN = 4
+MAX_RECOGNIZED_TEXT_LEN = 15
 IGNORED_RECOGNITION_TEXTS = frozenset(
     {"格连", "打开货柜", "进入格连商店", "回收服饰", "查看展牌"}
 )
 
 
 def is_valid_recognition_text(text: Any) -> bool:
-    """过滤空文本、过短文本以及已知的导航/交互提示词。"""
+    """兜底过滤：丢弃空文本、过短/过长文本以及已知导航/交互提示词。"""
     value = str(text).strip()
-    return len(value) >= MIN_RECOGNIZED_TEXT_LEN and value not in IGNORED_RECOGNITION_TEXTS
+    return (
+        len(value) >= MIN_RECOGNIZED_TEXT_LEN
+        and len(value) <= MAX_RECOGNIZED_TEXT_LEN
+        and value not in IGNORED_RECOGNITION_TEXTS
+    )
+
+
+def is_catalog_publishable_text(text: Any) -> bool:
+    """目录命中后的最终过滤：只限制协议长度与固定界面词，不剔除短名。"""
+    value = str(text).strip()
+    return (
+        bool(value)
+        and len(value) <= MAX_RECOGNIZED_TEXT_LEN
+        and value not in IGNORED_RECOGNITION_TEXTS
+    )
+
+
+def is_catalog_candidate_text(text: Any) -> bool:
+    """判断文本是否作为商品候选进入目录校验，过滤界面词和明显噪声。"""
+    value = str(text).strip()
+    return (
+        bool(value)
+        and value not in IGNORED_RECOGNITION_TEXTS
+        and not is_noise_text(value)
+    )
 
 
 def _now_iso() -> str:
@@ -73,39 +114,17 @@ def prune_prefix_texts(texts: Sequence[str]) -> list[str]:
     ]
 
 
-def collect_unique_texts(
-    samples: Sequence[dict[str, Any]],
-    shop_items: Sequence[str],
-) -> list[str]:
-    """合并 OCR 采样与商品名识别结果，保序去重并去除前缀重复项。"""
-    texts: list[str] = []
-    for sample in samples:
-        for text in sample.get("texts") or []:
-            value = str(text).strip()
-            if is_valid_recognition_text(value) and value not in texts:
-                texts.append(value)
-    for raw in shop_items:
-        value = str(raw).strip()
-        if is_valid_recognition_text(value) and value not in texts:
-            texts.append(value)
-    return prune_prefix_texts(texts)
-
-
 @dataclass
 class KeyStep:
-    """``steps`` 中的一项：按键、识别区间、入口判断、等待或多键按住。"""
+    """``steps`` 中的一项：按键、入口判断、等待、多键按住或持续识别设置。"""
 
     key: str | None = None
     keys: tuple[str, ...] | None = None
     seconds: float | None = None
     post_delay: float = 0.0
-    # 识别区间字段
-    recognize: dict[str, Any] | None = None
+    # gate 识别预算与 start_recognize 的采样间隔。
     interval_s: float = 1.0
     duration_s: float = 0.0
-    # 命中识别文本后可选触发一次按键（默认不触发，只记录结果）。
-    on_match: dict[str, Any] | None = None
-    stop_on_match: bool = False
     # 入口判断：未识别到文本则流水线失败终止。
     gate: dict[str, Any] | None = None
     # 纯等待（秒）。
@@ -153,14 +172,28 @@ class ShopItemScanRunner:
     ) -> None:
         self.runtime = runtime
         self.name = (name or "default").strip() or "default"
-        self.history_dir = Path(history_dir) if history_dir else ROOT / DEFAULT_HISTORY_DIR
+        self.history_dir = (
+            Path(history_dir)
+            if history_dir
+            else data_directory(ROOT) / DEFAULT_HISTORY_DIR
+        )
         self.publish_identity = publish_identity or {}
         self.samples: list[dict[str, Any]] = []
+        # 读取缓存只保留短历史；候选商品名独立按出现顺序收集并在目录校验前去重。
+        self._pending_names: list[str] = []
+        self._pending_seen: set[str] = set()
+        self._items_resolved = False
+        self.pending_move_positions: list[tuple[int, int]] = []
         self.shop_items: list[str] = []
         self.publish_uploaded = False
         self.summary_logged = False
         self.publish_connection_failed = False
         self._active_recognition: dict[str, Any] | None = None
+        # 每个候选名只保留一个后台目录查询 future；缓存列表继续用于去重。
+        self._catalog_futures: dict[str, Future[bool]] = {}
+        self._catalog_executor: ThreadPoolExecutor | None = None
+        self._catalog_confirmed: SimpleQueue[str] = SimpleQueue()
+        self._confirmed_logged: set[str] = set()
 
     # ── 历史文件 ────────────────────────────────────────────────────────
     @property
@@ -168,32 +201,128 @@ class ShopItemScanRunner:
         return self.history_dir / f"{self.name}.json"
 
     def _append_history(self, entry: dict[str, Any]) -> None:
-        """向历史 JSON 数组追加一条记录；采用临时文件原子替换。
-
-        读取或写入失败时直接忽略：历史记录只是诊断数据，不能阻断按键流水线。
-        """
+        """向历史 JSON 数组追加最近记录；只保存当前流程需要的阶段结果。"""
         path = self.history_path
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            # 历史文件按列表保存；格式损坏或非列表时从空列表重新开始。
-            existing: list[dict[str, Any]] = []
-            if path.is_file():
-                try:
-                    loaded = json.loads(path.read_text(encoding="utf-8"))
-                    if isinstance(loaded, list):
-                        existing = loaded
-                except (OSError, ValueError):
-                    existing = []
+            existing = read_json(path, default=[])
+            if not isinstance(existing, list):
+                existing = []
             existing.append(entry)
-            # 先写临时文件再替换，避免中途退出时留下半个 JSON。
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(
-                json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
-            tmp.replace(path)
-        except OSError:
+            if len(existing) > MAX_HISTORY_ENTRIES:
+                existing = existing[-MAX_HISTORY_ENTRIES:]
+            write_json(path, existing)
+        except (OSError, TypeError, ValueError):
             # 历史写入失败不应阻断流水线。
             pass
+
+    # ── 商品名收集与目录校验 ─────────────────────────────────────────────
+    def _run_catalog_check(self, name: str) -> bool:
+        """后台查询单个名称；确认存在后放入结果队列，由主线程输出日志。"""
+        matched = check_shop_item_catalog_item(
+            name,
+            stop_check=lambda: self._stopped(),
+        )
+        if matched:
+            self._catalog_confirmed.put(name)
+        return matched
+
+    def _start_catalog_check(self, name: str) -> None:
+        """候选进入缓存后立即在后台提交目录查询，后续统一收集结果。"""
+        if self._catalog_executor is None:
+            self._catalog_executor = ThreadPoolExecutor(
+                max_workers=3, thread_name_prefix="shop-catalog"
+            )
+        self._catalog_futures[name] = self._catalog_executor.submit(
+            self._run_catalog_check, name
+        )
+
+    def _drain_catalog_confirmed(self) -> None:
+        """在主线程输出已由目录确认的名称，避免后台线程直接操作日志。"""
+        while True:
+            try:
+                name = self._catalog_confirmed.get_nowait()
+            except Empty:
+                return
+            if name in self._confirmed_logged:
+                continue
+            self._confirmed_logged.add(name)
+            self._log(f"识别到商品：{name}")
+
+    def _shutdown_catalog_checks(self) -> None:
+        """结束本轮后台目录查询并取消尚未开始的任务。"""
+        executor = self._catalog_executor
+        self._catalog_executor = None
+        self._catalog_futures.clear()
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+    def _reset_catalog_checks(self) -> None:
+        """开始新一轮流水线前清空上一轮的后台查询与确认日志状态。"""
+        self._shutdown_catalog_checks()
+        while True:
+            try:
+                self._catalog_confirmed.get_nowait()
+            except Empty:
+                break
+        self._confirmed_logged.clear()
+
+    def _remember_candidate(self, value: Any) -> None:
+        """候选入缓存并按出现顺序去重，同时在后台立即启动目录校验。"""
+        text = str(value).strip()
+        if (
+            not text
+            or text in self._pending_seen
+            or not is_catalog_candidate_text(text)
+        ):
+            return
+        self._pending_seen.add(text)
+        self._pending_names.append(text)
+        self._start_catalog_check(text)
+
+    def _remember_candidates(self, values: Sequence[Any]) -> None:
+        """批量记录一条 OCR 读取结果里的候选商品名。"""
+        for value in values:
+            self._remember_candidate(value)
+
+    def _fallback_shop_items(self, candidates: Sequence[str]) -> list[str]:
+        """目录无法确认商品时的本地兜底：剔除短名/过长名并裁剪前缀项。"""
+        valid = [str(name).strip() for name in candidates if is_valid_recognition_text(name)]
+        return prune_prefix_texts(valid)
+
+    def _resolve_shop_items(self, *, catalog_check: bool) -> None:
+        """把候选商品名写入最终列表；目录无法确认时整批回退本地兜底。"""
+        if self._items_resolved:
+            return
+        candidates = list(self._pending_names)
+        try:
+            if not candidates:
+                self.shop_items = []
+            elif not catalog_check:
+                self.shop_items = self._fallback_shop_items(candidates)
+            else:
+                valid_names: list[str] = []
+                try:
+                    for name in candidates:
+                        future = self._catalog_futures.get(name)
+                        if future is None:
+                            self._start_catalog_check(name)
+                            future = self._catalog_futures[name]
+                        if future.result():
+                            valid_names.append(name)
+                except AggregatorPublishError:
+                    # 任一候选无法确认时整批回退本地兜底，首条候选也重新筛选。
+                    self.shop_items = self._fallback_shop_items(candidates)
+                else:
+                    self.shop_items = [
+                        name
+                        for name in valid_names
+                        if is_catalog_publishable_text(name)
+                    ]
+                    self._drain_catalog_confirmed()
+        finally:
+            self._drain_catalog_confirmed()
+            self._shutdown_catalog_checks()
+        self._items_resolved = True
 
     # ── 执行 ─────────────────────────────────────────────────────────────
     def run(
@@ -205,17 +334,18 @@ class ShopItemScanRunner:
         """执行完整步骤列表并返回本次运行的汇总结果。
 
         每个步骤按配置优先级分派到 gate/start_recognize/hold_until/shop_probe/
-        publish_shop_items/wait/keys/recognize/单键流程。单个步骤的普通异常会转换为
+        publish_shop_items/wait/keys/单键流程。单个步骤的普通异常会转换为
         ``failed`` 结果并停止后续步骤；``TaskStopped`` 则向上抛出，交由外层任务控制。
         """
         result = PipelineResult(history_path=str(self.history_path))
         # 先把 JSON 字典统一转换为 KeyStep；解析失败会直接抛给调用方。
+        self._reset_catalog_checks()
         parsed = [self._coerce_step(item) for item in steps]
         self._active_recognition = None
+        self._items_resolved = False
         self.publish_uploaded = False
         self.summary_logged = False
         self.publish_connection_failed = False
-        started_recognition = False
 
         for step in parsed:
             # 每一步开始前检查任务停止；停止时保留已完成的采样并结束。
@@ -240,14 +370,34 @@ class ShopItemScanRunner:
                         "cfg": step.start_recognize,
                         "interval_s": step.interval_s,
                     }
-                    started_recognition = True
                     result.steps_run += 1
                 elif step.hold_until is not None:
-                    self._run_hold_until(step.hold_until, on_sample)
+                    matched = self._run_hold_until(step.hold_until, on_sample)
                     result.steps_run += 1
+                    if not matched:
+                        if self._stopped():
+                            result.stopped = True
+                        else:
+                            expected = str(
+                                (step.hold_until or {}).get("recognize", {}).get("text") or ""
+                            ).strip()
+                            result.failed = True
+                            result.failure_reason = (
+                                f"未识别到「{expected}」"
+                                if expected
+                                else "hold_until 未识别到指定文字"
+                            )
+                        break
                 elif step.shop_probe is not None:
-                    self._run_shop_probe(step.shop_probe)
+                    recognized_title = self._run_shop_probe(step.shop_probe)
                     result.steps_run += 1
+                    if not recognized_title:
+                        if self._stopped():
+                            result.stopped = True
+                        else:
+                            result.failed = True
+                            result.failure_reason = "未识别到任何商店标签标题"
+                        break
                 elif step.publish_shop_items is not None:
                     self._run_publish_shop_items(step.publish_shop_items)
                     result.steps_run += 1
@@ -257,14 +407,14 @@ class ShopItemScanRunner:
                 elif step.keys is not None:
                     self._run_keys_step(step, on_sample)
                     result.steps_run += 1
-                elif step.recognize is not None:
-                    self._run_recognize_section(step, on_sample)
-                    result.steps_run += 1
                 else:
                     self._run_key_step(step, on_sample)
                     result.steps_run += 1
+                self._drain_catalog_confirmed()
             except TaskStopped:
                 # 停止信号必须继续向上传递，不能被当成本步骤失败吞掉。
+                self._drain_catalog_confirmed()
+                self._shutdown_catalog_checks()
                 raise
             except Exception as error:
                 # 其他异常（配置错误、OCR 异常等）记录为失败并终止当前流水线。
@@ -272,22 +422,24 @@ class ShopItemScanRunner:
                 result.failure_reason = str(error) or error.__class__.__name__
                 break
 
-        # 如果本次运行曾开启持续识别，结束时补写一条汇总历史。
-        if started_recognition:
-            cfg = (
-                self._active_recognition.get("cfg")
-                if self._active_recognition is not None
-                else {"mode": "shop_item"}
-            )
-            self._append_history(
-                {
-                    "at": _now_iso(),
-                    "name": self.name,
-                    "start_recognize": dict(cfg or {}),
-                    "samples": list(self.samples),
-                }
-            )
+        # 没有 publish 步骤时也在结束时生成最终商品列表；连接失败则使用本地兜底。
+        if (
+            not self._items_resolved
+            and self._pending_names
+            and not result.failed
+            and not self._stopped()
+        ):
+            try:
+                self._resolve_shop_items(catalog_check=True)
+            except TaskStopped:
+                raise
+            except Exception as error:
+                result.failed = True
+                result.failure_reason = str(error) or error.__class__.__name__
 
+        self._drain_catalog_confirmed()
+        if not self._items_resolved:
+            self._shutdown_catalog_checks()
         result.samples = list(self.samples)
         result.shop_items = list(self.shop_items)
         result.publish_uploaded = self.publish_uploaded
@@ -352,44 +504,23 @@ class ShopItemScanRunner:
         if item.get("wait") is not None:
             return KeyStep(wait=float(item.get("wait", 0.0)))
 
-        # 优先级 7：多键同时按住（可选并行识别）。
+        # 优先级 7：多键同时按住（由 start_recognize 控制并行识别）。
         if item.get("keys") is not None:
             raw_keys = item.get("keys")
             if not isinstance(raw_keys, (list, tuple)) or not raw_keys:
                 raise ValueError("keys 必须是非空数组。")
-            recognize = item.get("recognize")
-            if recognize is not None and not isinstance(recognize, dict):
-                raise ValueError("recognize 必须是对象。")
             return KeyStep(
                 keys=tuple(str(k) for k in raw_keys),
                 seconds=(
                     float(item["seconds"]) if item.get("seconds") is not None else None
                 ),
                 post_delay=float(item.get("post_delay", 0.0)),
-                recognize=recognize,
-                interval_s=float(item.get("interval_s", 1.0)),
             )
 
-        # 优先级 8：仅识别区间（不需要按住按键）。
-        if item.get("recognize") is not None:
-            recognize = item.get("recognize")
-            if not isinstance(recognize, dict):
-                raise ValueError("recognize 必须是对象。")
-            on_match = item.get("on_match")
-            if on_match is not None and not isinstance(on_match, dict):
-                raise ValueError("on_match 必须是对象。")
-            return KeyStep(
-                recognize=recognize,
-                interval_s=float(item.get("interval_s", 1.0)),
-                duration_s=float(item.get("duration_s", 0.0)),
-                on_match=on_match,
-                stop_on_match=bool(item.get("stop_on_match", False)),
-            )
-
-        # 兜底：普通按键步骤，兼容 name/action/key/value 几种写法。
-        key = item.get("name") or item.get("action") or item.get("key") or item.get("value")
+        # 兜底：普通按键步骤。
+        key = item.get("action")
         if not key:
-            raise ValueError("按键步骤缺少 name/action/key。")
+            raise ValueError("按键步骤缺少 action。")
         return KeyStep(
             key=str(key),
             seconds=(
@@ -402,6 +533,8 @@ class ShopItemScanRunner:
         """读取 runtime.stopped；测试替身或异常情况下返回 False。"""
         try:
             return bool(self.runtime.stopped)
+        except TaskStopped:
+            raise
         except Exception:
             return False
 
@@ -419,21 +552,10 @@ class ShopItemScanRunner:
         target = str(step.key)
         if step.seconds is not None:
             seconds = float(step.seconds)
-            # 如果本步骤没有显式配置识别，但之前 start_recognize 已开启，
-            # 就把持续识别配置附加到这一次长按上。
-            cfg = step.recognize
-            interval = step.interval_s
-            if cfg is None and self._active_recognition is not None:
-                cfg = self._active_recognition.get("cfg")
-                interval = float(self._active_recognition.get("interval_s", interval))
-            if cfg is not None:
+            # start_recognize 开启后，把持续识别配置附加到这次长按上。
+            if self._active_recognition is not None:
                 self._run_keys_step(
-                    KeyStep(
-                        keys=(target,),
-                        seconds=seconds,
-                        interval_s=interval,
-                        recognize=cfg,
-                    ),
+                    KeyStep(keys=(target,), seconds=seconds),
                     on_sample,
                 )
                 return
@@ -460,29 +582,17 @@ class ShopItemScanRunner:
                 self.runtime.press_key(k, post_delay=step.post_delay)
             return
 
-        # 显式 recognize 优先于全局持续识别配置。
-        cfg = step.recognize
-        interval = step.interval_s
-        if cfg is None and self._active_recognition is not None:
-            cfg = self._active_recognition.get("cfg")
-            interval = float(self._active_recognition.get("interval_s", interval))
+        recognition = self._active_recognition
+        cfg = recognition.get("cfg") if recognition is not None else None
+        interval = (
+            float(recognition.get("interval_s", 1.0)) if recognition is not None else 1.0
+        )
 
-        # 先解析所有绑定再按下，避免中途因未知按键只按下了一部分。
-        adapter = self.runtime._foreground_input()
-        bindings = [adapter.bindings.get(k) for k in keys]
-        try:
-            for binding in bindings:
-                adapter._down(binding)
+        with self.runtime.pressed_keys(keys) as held:
             if cfg is not None:
-                self._poll_section(cfg, interval, seconds, on_sample)
+                self._poll_section(cfg, interval, seconds, on_sample, wait=held.wait)
             else:
-                self._sleep(seconds)
-        finally:
-            for binding in reversed(bindings):
-                try:
-                    adapter._up(binding)
-                except Exception:
-                    pass
+                held.wait(seconds)
 
     def _run_hold_until(
         self,
@@ -513,6 +623,8 @@ class ShopItemScanRunner:
             if on_sample is not None:
                 try:
                     on_sample(sample)
+                except TaskStopped:
+                    raise
                 except Exception:
                     pass
             if sample.get("matched"):
@@ -521,19 +633,15 @@ class ShopItemScanRunner:
                 return True
             return False
 
-        adapter = self.runtime._foreground_input()
-        bindings = [adapter.bindings.get(k) for k in keys]
-        try:
+        with self.runtime.pressed_keys(keys) as held:
             # 先全部按下，再在按住期间轮询 OCR，直到 handle 返回 True 或超时。
-            for binding in bindings:
-                adapter._down(binding)
-            self._poll_section(recognize, interval_s, timeout_s, handle)
-        finally:
-            for binding in reversed(bindings):
-                try:
-                    adapter._up(binding)
-                except Exception:
-                    pass
+            self._poll_section(
+                recognize,
+                interval_s,
+                timeout_s,
+                handle,
+                wait=held.wait,
+            )
 
         if matched:
             # 命中后停止持续识别（若之前已开启），再执行 on_match 按键。
@@ -546,9 +654,10 @@ class ShopItemScanRunner:
                     pass
         return matched
 
-    def _run_shop_probe(self, cfg: dict[str, Any]) -> None:
-        """先 OCR 识别标题文字再点击 → 逐张悬停卡片并调用 shop_ocr 识别商品名。
+    def _run_shop_probe(self, cfg: dict[str, Any]) -> bool:
+        """先 OCR 识别标题文字再点击 → 匹配金币图标定位卡片 → 悬停并调用 shop_ocr。
 
+        返回本次是否至少识别并点击了一个标题；全部标题未识别时由调用方终止后续点击。
         配置字段：``settle_s`` 点击标题后的等待，``hover_s`` 悬停卡片后的等待，
         ``title_timeout_s``/``title_interval_s`` 标题 OCR 的重试参数；可选 ``scan``
         映射用于只扫描指定标题及其行列。标题识别失败时跳过该标题，不做固定坐标盲点。
@@ -575,13 +684,13 @@ class ShopItemScanRunner:
                             except (TypeError, ValueError):
                                 continue
                     scan_map[str(name)] = coords
-        layout = FIXED_SHOP_LAYOUT
-
-        # 只遍历布局中配置的标题；scan_map 存在时还需命中过滤表。
-        titles = list(layout.titles)
+        # 只遍历标题列表；scan_map 存在时还需命中过滤表。
+        titles = list(SHOP_TAB_TITLES)
         if scan_map is not None:
             titles = [t for t in titles if t in scan_map]
         records: list[dict[str, Any]] = []
+        self.pending_move_positions = []
+        recognized_title = False
         for title in titles:
             if self._stopped():
                 break
@@ -595,18 +704,29 @@ class ShopItemScanRunner:
             if center is None:
                 continue
             tx, ty = center
+            recognized_title = True
             self.runtime.click(tx, ty)
             self._sleep(settle_s)
 
-            # 默认扫描该界面的全部 3×4 卡片；scan 配置了坐标列表时只保留指定槽位。
-            cards = list(FIXED_SHOP_LAYOUT.cards)
+            # 用金币图标检测替代固定卡片槽位；检测结果在归一化帧中，由 Runtime 反算。
+            frame = self.runtime.capture()
+            centers = detect_coin_centers(
+                frame,
+                horizontal_scale=float(getattr(self.runtime, "capture_horizontal_scale", 1.0)),
+                vertical_scale=float(getattr(self.runtime, "capture_vertical_scale", 1.0)),
+            )
+            cards = list(group_coin_cards(centers))
             if scan_map is not None:
                 spec = scan_map.get(title)
                 if spec is not None:
                     wanted = set(spec)
                     cards = [c for c in cards if (c.row, c.col) in wanted]
 
-            # 逐张卡片：移入中心 → 等待详情浮层出现 → 调用 F8 同款商品名识别。
+            # 多个金币图标的中心先全部进入待移动位置，再逐个悬停触发 shop_ocr。
+            pending_positions = [card.center for card in cards]
+            self.pending_move_positions.extend(pending_positions)
+
+            # 逐张卡片：移入金币图标中心 → 等待详情浮层出现 → 调用 F8 同款商品名识别。
             for card in cards:
                 if self._stopped():
                     break
@@ -614,11 +734,10 @@ class ShopItemScanRunner:
                 self.runtime.move(mx, my)
                 self._sleep(hover_s)
                 recognition = self._capture_shop_item()
-                # 只把通过最小长度/提示词过滤的名称加入最终商品列表；
+                # 名称先作为候选独立收集，最终经目录校验或兜底过滤后写入商品列表；
                 # raw_texts 仍会完整写入 records，便于问题排查。
                 item_name = recognition.item_name or ""
-                if is_valid_recognition_text(item_name) and item_name not in self.shop_items:
-                    self.shop_items.append(item_name)
+                self._remember_candidate(item_name)
                 # 每张卡片单独留档，记录源标题、行列、中心坐标、识别分支和原始 OCR。
                 records.append(
                     {
@@ -632,31 +751,32 @@ class ShopItemScanRunner:
                     }
                 )
 
-        # 扫描结束后去掉被更长结果包含的前缀项（如「殿黄恐龙」被「殿黄恐龙睡衣」覆盖）。
-        self.shop_items = prune_prefix_texts(self.shop_items)
         self._append_history(
             {
                 "at": _now_iso(),
                 "name": self.name,
                 "titles": list(titles),
+                "pending_positions": [list(point) for point in self.pending_move_positions],
                 "items": records,
             }
         )
+        return recognized_title
 
     def _run_publish_shop_items(self, cfg: dict[str, Any]) -> None:
         """将最终识别结果发布到聚合站商店频道（复用同一接口与校验）。
 
-        没有配置星空码时静默跳过；有效商品由 ``collect_unique_texts`` 统一清理。
-        ``catalog_check`` 控制是否查询商品目录过滤未知名称，发布异常会转换成 RuntimeError
-        交给上层记录为流水线失败，而不是在发布器内部吞掉。
+        先从短读取缓存的候选名去重，再按 ``catalog_check`` 查询聚合站目录并写入
+        商品列表；目录连接失败时回退本地短名/前缀兜底过滤。没有配置星空码时仍会
+        生成最终商品列表，但不上传；发布异常会转换成 RuntimeError 交给上层记录。
         """
         identity = self.publish_identity or {}
         star_code = str(identity.get("starCode") or "").strip()
+        catalog_check = bool(cfg.get("catalog_check", True))
+        self._resolve_shop_items(catalog_check=catalog_check)
         if not star_code:
             # 没有配置星空码时不发布；识别信息会在任务结束时统一输出。
             return
-        # 发布使用与最终日志相同的清理结果，避免把短文本/导航词当成商品。
-        items = collect_unique_texts(self.samples, self.shop_items)
+        items = list(self.shop_items)
         if not items:
             return
         # 上传前先输出最终识别内容，网络失败时也能看到已识别结果。
@@ -670,7 +790,8 @@ class ShopItemScanRunner:
                 star_code=star_code,
                 author_uid=str(identity.get("authorUid") or ""),
                 author_name=str(identity.get("authorName") or ""),
-                catalog_check=bool(cfg.get("catalog_check", True)),
+                catalog_check=False,
+                stop_check=lambda: self._stopped(),
             )
         except AggregatorConnectionError as error:
             self.publish_connection_failed = True
@@ -714,7 +835,7 @@ class ShopItemScanRunner:
                 return True
             return False
 
-        # 无论超时还是提前命中，都记录本次 gate 结果和采样，便于诊断入口判断。
+        # 只记录 gate 结果，不再重复写入整段采样；完整扫描结果由 shop_probe 留存。
         self._poll_section(cfg, step.interval_s, step.duration_s, handle)
         self._append_history(
             {
@@ -722,57 +843,19 @@ class ShopItemScanRunner:
                 "name": self.name,
                 "gate": expected,
                 "matched": matched,
-                "samples": list(self.samples),
             }
         )
         return matched
 
-    # ── 识别区间 ─────────────────────────────────────────────────────────
-    def _run_recognize_section(
-        self,
-        step: KeyStep,
-        on_sample: Callable[[dict[str, Any]], None] | None,
-    ) -> None:
-        """执行一段纯识别区间；可选 on_match 只触发一次，stop_on_match 控制提前结束。"""
-        cfg = step.recognize or {}
-        expected: str = str(cfg.get("text") or "")
-        matched_once = False
-
-        def handle(sample: dict[str, Any]) -> bool:
-            # matched_once 保证同一段识别区间最多执行一次 on_match 按键。
-            nonlocal matched_once
-            if on_sample is not None:
-                try:
-                    on_sample(sample)
-                except Exception:
-                    pass
-            if sample.get("matched") and step.on_match is not None and not matched_once:
-                matched_once = True
-                sample["triggered"] = True
-                try:
-                    self._run_key_step(self._coerce_step(step.on_match))
-                except (ValueError, TypeError, KeyError):
-                    pass
-                if step.stop_on_match or self._stopped():
-                    return True
-            return False
-
-        self._poll_section(cfg, step.interval_s, step.duration_s, handle)
-        self._append_history(
-            {
-                "at": _now_iso(),
-                "name": self.name,
-                "expected": expected,
-                "samples": self.samples,
-            }
-        )
-
+    # ── 轮询识别 ─────────────────────────────────────────────────────────
     def _poll_section(
         self,
         cfg: dict[str, Any],
         interval_s: float,
         duration_s: float,
         on_sample: Callable[[dict[str, Any]], bool | None] | None = None,
+        *,
+        wait: Callable[[float], None] | None = None,
     ) -> None:
         """按 interval 周期 OCR，直到 duration_s 用尽、命中回调返回 True 或任务停止。"""
         cfg = cfg or {}
@@ -795,10 +878,10 @@ class ShopItemScanRunner:
                 break
             if "ocr" not in schedule.due(now):
                 # 距离下次采样还有间隔：分段睡眠，保证可中断。
-                wait = max(0.05, min(interval * 0.25, 0.25))
+                pause = max(0.05, min(interval * 0.25, 0.25))
                 if duration > 0:
-                    wait = min(wait, max(0.0, deadline - now))
-                self._sleep(wait)
+                    pause = min(pause, max(0.0, deadline - now))
+                (wait or self._sleep)(pause)
                 continue
 
             if mode == "shop_item":
@@ -820,7 +903,9 @@ class ShopItemScanRunner:
                     "texts": hits,
                     "matched": self._match_expected(expected, hits),
                 }
-            # 保留最近 MAX_SAMPLES_PER_SECTION 条，防止长时间识别把历史/内存撑大。
+            # 读取缓存只保留最近一段；商品名已独立收集，不受缓存截断影响。
+            self._remember_candidates(hits)
+            self._drain_catalog_confirmed()
             self.samples.append(sample)
             if len(self.samples) > MAX_SAMPLES_PER_SECTION:
                 self.samples = self.samples[-MAX_SAMPLES_PER_SECTION:]
@@ -829,6 +914,8 @@ class ShopItemScanRunner:
             if on_sample is not None:
                 try:
                     should_stop = bool(on_sample(sample))
+                except TaskStopped:
+                    raise
                 except Exception:
                     should_stop = False
             if should_stop:
@@ -841,6 +928,8 @@ class ShopItemScanRunner:
         if callable(log):
             try:
                 log(text)
+            except TaskStopped:
+                raise
             except Exception:
                 pass
 
@@ -868,6 +957,8 @@ class ShopItemScanRunner:
         try:
             hits = self.runtime.ocr(roi=roi)
             return [h.text for h in hits if getattr(h, "text", "")]
+        except TaskStopped:
+            raise
         except Exception:
             return []
 
@@ -875,5 +966,7 @@ class ShopItemScanRunner:
         """按 shop_ocr.rs 的流程识别格连商店商品名（异常时返回未识别）。"""
         try:
             return recognize_shop_item(self.runtime)
+        except TaskStopped:
+            raise
         except Exception:
             return ShopItemRecognition(None, [], "error")

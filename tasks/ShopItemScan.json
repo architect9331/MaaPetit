@@ -9,7 +9,7 @@
           "name": "author_name",
           "label": "$option.ShopItemScan_PublishIdentity.input.author_name.label",
           "description": "$option.ShopItemScan_PublishIdentity.input.author_name.description",
-          "placeholder": "最多 15 字",
+          "placeholder": "$option.ShopItemScan_PublishIdentity.input.author_name.placeholder",
           "pipeline_type": "string",
           "verify": "^.{1,15}$",
           "pattern_msg": "$option.ShopItemScan_PublishIdentity.input.author_name.pattern_msg"
@@ -19,8 +19,9 @@
           "label": "$option.ShopItemScan_PublishIdentity.input.star_code.label",
           "description": "$option.ShopItemScan_PublishIdentity.input.star_code.description",
           "pipeline_type": "string",
-          "verify": "^[A-Za-z0-9]{8}$",
-          "pattern_msg": "$option.ShopItemScan_PublishIdentity.input.star_code.pattern_msg"
+          "verify": "^(?=.*[A-Za-z])[A-Za-z0-9]{8}$",
+          "pattern_msg": "$option.ShopItemScan_PublishIdentity.input.star_code.pattern_msg",
+          "password": true
         },
         {
           "name": "author_uid",
@@ -55,7 +56,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ],
       "pipeline_override": {
         "MaaPetit_ShopItemScan": {
@@ -121,7 +123,20 @@
                   "right",
                   "forward"
                 ],
-                "seconds": 20
+                "seconds": 10
+              },
+              {
+                "keys": [
+                  "right"
+                ],
+                "seconds": 3
+              },
+              {
+                "keys": [
+                  "right",
+                  "forward"
+                ],
+                "seconds": 5
               },
               {
                 "keys": [
@@ -261,7 +276,8 @@
                   "on_match": {
                     "action": "interact",
                     "post_delay": 0.9
-                  }
+                  },
+                  "timeout_s": 15
                 }
               },
               {
@@ -330,7 +346,7 @@
                 "wait": 3
               },
               {
-                "action": "esc"
+                "action": "menu"
               },
               {
                 "publish_shop_items": {

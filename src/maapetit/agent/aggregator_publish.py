@@ -7,14 +7,21 @@ authorClientToken，并解析响应里的条目 id 与 ownerToken。
 
 本地状态保存在 ``config/aggregator/publish_state.json``：clientToken 会长期复用，
 ownerToken 按商店窗口（每天 06:00 UTC+8 切换）保存；窗口切换后丢弃旧窗口条目。
+
+当前自动发布状态只在本地文件留档，桌面端手动聚合站的「我的发布」仍读取 WebView
+localStorage，暂不直接合并。两边尚未统一 ownerToken 存储和关闭/删除回写，直接合并还会
+遇到 06:00 窗口切换、200 条 token 上限、多频道查询隔离、并发写入和缓存失效等风险；
+局域网 Web 模式与桌面端存储位置也不同，且 ownerToken 属于凭证，桥接时需避免日志或接口泄露；
+后续先改造手动聚合站的 ownerToken 存储与查询流程，再合并自动与手动查询。
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
 import re
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -22,6 +29,9 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from maapetit.agent.file_io import read_json, write_json
+from maapetit.agent.runtime_paths import data_directory
+from maapetit.agent.task_control import TaskStopped
 from maapetit.paths import app_root
 
 # 聚合站地址与接口路径，需与手动发布保持一致。
@@ -36,7 +46,7 @@ MAX_BATCH_ITEMS = 50
 MAX_ITEM_NAME_LEN = 15
 
 # 本地发布状态文件：保存 clientToken 与按商店窗口划分的 ownerToken。
-DEFAULT_STATE_PATH = app_root() / "config" / "aggregator" / "publish_state.json"
+DEFAULT_STATE_PATH = data_directory(app_root()) / "config" / "aggregator" / "publish_state.json"
 
 # 星空码、UID 与条目 id 的格式校验。
 _STAR_CODE_RE = re.compile(r"^[A-Z0-9]{8}$")
@@ -172,13 +182,34 @@ def _catalog_names(
     return names
 
 
+def check_shop_item_catalog_item(
+    name: str,
+    *,
+    request_json: Callable[..., dict[str, Any]] = _request_json,
+    stop_check: Callable[[], bool] | None = None,
+) -> bool:
+    """返回单个名称是否在聚合站商品目录中精确匹配；查询异常向上抛出。"""
+    value = str(name).strip()
+    if not value:
+        return False
+    if stop_check is not None and stop_check():
+        raise TaskStopped("任务已停止")
+    return value in _catalog_names(value, request_json=request_json)
+
+
 def check_shop_item_catalog(
     names: Sequence[str],
     *,
     request_json: Callable[..., dict[str, Any]] = _request_json,
     concurrency: int = 3,
+    stop_check: Callable[[], bool] | None = None,
 ) -> list[str]:
-    """返回未在聚合站商品目录中精确匹配的名称（目录查询失败时保留该项）。"""
+    """返回未在聚合站商品目录中精确匹配的名称。
+
+    一旦任一目录查询异常（连接失败、HTTP/业务响应异常）导致无法确认商品，
+    异常会立即向上抛出，由调用方切换本地兜底策略；停止任务时抛出 TaskStopped。
+    并发查询会在首个失败后取消尚未开始的查询。
+    """
     # 先去重并去掉空白，保持调用方传入的顺序。
     unique: list[str] = []
     for raw in names:
@@ -188,20 +219,39 @@ def check_shop_item_catalog(
     if not unique:
         return []
 
+    query_failed = threading.Event()
+
     def check(name: str) -> tuple[str, bool]:
-        """查询单个名称；查询过程失败时按“保留”处理。"""
+        """查询单个名称；任何目录查询失败都向上抛出，由调用方切换兜底。"""
+        if stop_check is not None and stop_check():
+            raise TaskStopped("任务已停止")
+        if query_failed.is_set():
+            raise AggregatorPublishError("聚合站目录查询失败：并发查询已取消")
         try:
             return name, name in _catalog_names(name, request_json=request_json)
         except AggregatorPublishError:
-            # 对齐手动发布：目录查询失败不算无效，不因此丢弃商品。
-            return name, True
+            query_failed.set()
+            raise
 
     invalid: set[str] = set()
     # 目录查询是网络请求，限制并发数避免一次发布打出过多请求。
-    with ThreadPoolExecutor(max_workers=max(1, min(concurrency, len(unique)))) as pool:
-        for name, ok in pool.map(check, unique):
+    pool = ThreadPoolExecutor(max_workers=max(1, min(concurrency, len(unique))))
+    futures = [pool.submit(check, name) for name in unique]
+    try:
+        for future in as_completed(futures):
+            if stop_check is not None and stop_check():
+                raise TaskStopped("任务已停止")
+            name, ok = future.result()
             if not ok:
                 invalid.add(name)
+    except BaseException:
+        query_failed.set()
+        for future in futures:
+            future.cancel()
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    else:
+        pool.shutdown(wait=True)
     # 按 original unique 顺序返回，便于调用方稳定地记录 skipped_items。
     return [name for name in unique if name in invalid]
 
@@ -254,19 +304,13 @@ def extract_owner_entries(payload: dict[str, Any]) -> list[dict[str, str]]:
 
 def _load_state(path: Path) -> dict[str, Any]:
     """读取本地状态；文件不存在或内容损坏时返回空状态。"""
-    try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(loaded, dict):
-            return loaded
-    except (OSError, ValueError):
-        pass
-    return {}
+    loaded = read_json(path, default={})
+    return loaded if isinstance(loaded, dict) else {}
 
 
 def _save_state(path: Path, state: dict[str, Any]) -> None:
-    """创建目录并以 UTF-8 缩进格式写入状态文件。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    """写入状态文件；使用共享原子 JSON 工具。"""
+    write_json(path, state)
 
 
 def _ensure_client_token(state: dict[str, Any]) -> str:
@@ -331,8 +375,16 @@ def publish_shop_items(
     state_path: Path | str | None = None,
     request_json: Callable[..., dict[str, Any]] = _request_json,
     now_ms: int | None = None,
+    stop_check: Callable[[], bool] | None = None,
 ) -> ShopPublishResult:
-    """将商品名发布到聚合站商店频道，返回发布结果并保存 ownerToken。"""
+    """将商品名发布到聚合站商店频道，返回发布结果并保存 ownerToken。
+
+    stop_check 在每个目录查询和批次提交之间检查任务停止状态；停止时抛出 TaskStopped。
+    """
+    def ensure_running() -> None:
+        if stop_check is not None and stop_check():
+            raise TaskStopped("任务已停止")
+
     identity = normalize_identity(star_code, author_uid, author_name)
     path = Path(state_path) if state_path is not None else DEFAULT_STATE_PATH
 
@@ -348,9 +400,18 @@ def publish_shop_items(
             continue
         valid_items.append(value)
 
-    # 可选地查询聚合站商品目录；查不到或查询失败的名称按跳过/保留规则处理。
+    # 可选地查询聚合站商品目录；查不到的名称跳过，目录查询失败则无法确认商品，
+    # 按兜底策略保留现有商品列表继续发布（连接失败最终会在 batch 请求中报告）。
     if catalog_check and valid_items:
-        invalid = check_shop_item_catalog(valid_items, request_json=request_json)
+        ensure_running()
+        try:
+            invalid = check_shop_item_catalog(
+                valid_items,
+                request_json=request_json,
+                stop_check=stop_check,
+            )
+        except AggregatorPublishError:
+            invalid = []
         if invalid:
             invalid_set = set(invalid)
             skipped_items.extend(name for name in valid_items if name in invalid_set)
@@ -363,6 +424,7 @@ def publish_shop_items(
             state_path=str(path),
         )
 
+    ensure_running()
     # 先准备当前窗口的本地状态与 clientToken，后续每个批次都复用同一身份。
     window_key = shop_window_key(now_ms)
     state = _load_state(path)
@@ -373,6 +435,7 @@ def publish_shop_items(
     result = ShopPublishResult(skipped_items=skipped_items, state_path=str(path))
     # 聚合站单批最多 50 个名称；逐批提交并立即保存返回的 ownerToken。
     for start in range(0, len(valid_items), MAX_BATCH_ITEMS):
+        ensure_running()
         chunk = valid_items[start : start + MAX_BATCH_ITEMS]
         body = {
             "starCode": identity["starCode"],

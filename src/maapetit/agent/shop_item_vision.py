@@ -10,6 +10,10 @@
 
 本模块只处理截图/OCR 与文本提取，不直接发送鼠标或键盘输入；
 调用方通过 ``ShopItemRecognition.method`` 判断命中的是卡片、回退还是异常分支。
+
+当前自动识别复用与手动 F8 同源的 ``shop_ocr.rs`` 规则；为避免影响手动识别，
+本 PR 暂不修改手动侧共享源码。公共物品/短名称规则及自动与手动行为一致性，建议与
+「我的发布」自动/手动互通后续一起改造。
 """
 from __future__ import annotations
 
@@ -204,7 +208,7 @@ def extract_selected_card_item_name(boxes: Iterable[ShopOcrBox]) -> str | None:
             candidates.append(b)
     if not candidates:
         return None
-    # 卡片内最上方的一行通常是商品名，卡片底部可能是价格/数量。
+    # 与 shop_ocr.rs 一致，取卡片内最下方的一行作为商品名候选。
     candidates.sort(key=lambda b: -(b.y + b.h))
     target_y = candidates[0].y
     line_tol = max(candidates[0].h // 2, 12)
@@ -309,7 +313,7 @@ def recognize_shop_item(runtime: Any, frame: Any = None) -> ShopItemRecognition:
     # 分支 1：优先识别黄色选中卡片。
     yellow = detect_yellow_selection_box(image)
     if yellow is not None:
-        hits = runtime.ocr(roi=yellow, frame=image)
+        hits = runtime.ocr(roi=yellow, frame=image, anchor="world")
         boxes = _boxes_from_hits(hits)
         name = extract_selected_card_item_name(boxes)
         if name:
@@ -321,7 +325,7 @@ def recognize_shop_item(runtime: Any, frame: Any = None) -> ShopItemRecognition:
     roi_y = _round_half_up(height * 0.25)
     roi_w = max(1, width - roi_x)
     roi_h = max(1, min(_round_half_up(height * 0.62), height - roi_y))
-    hits = runtime.ocr(roi=(roi_x, roi_y, roi_w, roi_h), frame=image)
+    hits = runtime.ocr(roi=(roi_x, roi_y, roi_w, roi_h), frame=image, anchor="world")
     boxes = _boxes_from_hits(hits)
     name = extract_shop_item_name(boxes)
     return ShopItemRecognition(name, [b.text for b in boxes], "fallback")
