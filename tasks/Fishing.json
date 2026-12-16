@@ -1519,6 +1519,66 @@
           }
         }
       }
+    },
+    "CastAimMapping_Mode": {
+      "type": "select",
+      "label": "$option.CastAimMapping_Mode.label",
+      "description": "$option.CastAimMapping_Mode.description",
+      "default_case": "coastal",
+      "cases": [
+        {
+          "name": "coastal",
+          "label": "$option.CastAimMapping_Mode.case.coastal",
+          "pipeline_override": {
+            "MaaPetit_CastAimMappingDiagnostic": {
+              "custom_action_param": {
+                "calibration_mode": "coastal"
+              }
+            }
+          }
+        },
+        {
+          "name": "pond",
+          "label": "$option.CastAimMapping_Mode.case.pond",
+          "pipeline_override": {
+            "MaaPetit_CastAimMappingDiagnostic": {
+              "custom_action_param": {
+                "calibration_mode": "pond"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CastAimMapping_OceanSide": {
+      "type": "select",
+      "label": "$option.CastAimMapping_OceanSide.label",
+      "description": "$option.CastAimMapping_OceanSide.description",
+      "default_case": "right",
+      "cases": [
+        {
+          "name": "right",
+          "label": "$option.CastAimMapping_OceanSide.case.right",
+          "pipeline_override": {
+            "MaaPetit_CastAimMappingDiagnostic": {
+              "custom_action_param": {
+                "ocean_side": "right"
+              }
+            }
+          }
+        },
+        {
+          "name": "left",
+          "label": "$option.CastAimMapping_OceanSide.case.left",
+          "pipeline_override": {
+            "MaaPetit_CastAimMappingDiagnostic": {
+              "custom_action_param": {
+                "ocean_side": "left"
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "task": [
@@ -1666,6 +1726,27 @@
       ],
       "option": [
         "Inspect_Tag"
+      ]
+    },
+    {
+      "name": "cast_aim_mapping_diagnostic",
+      "label": "$task.cast_aim_mapping_diagnostic.label",
+      "description": "$task.cast_aim_mapping_diagnostic.description",
+      "group": [
+        "developer"
+      ],
+      "developer_only": true,
+      "default_check": false,
+      "entry": "MaaPetit_CastAimMappingDiagnostic",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal",
+        "petit_macos"
+      ],
+      "option": [
+        "CastAimMapping_Mode",
+        "CastAimMapping_OceanSide"
       ]
     }
   ]
