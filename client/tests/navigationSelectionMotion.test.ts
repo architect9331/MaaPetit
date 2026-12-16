@@ -14,6 +14,10 @@ const indicator = readFileSync(
   'utf8',
 );
 const motion = readFileSync(new URL('../src/utils/interfaceMotion.ts', import.meta.url), 'utf8');
+const settingsPage = readFileSync(
+  new URL('../src/components/SettingsPage.tsx', import.meta.url),
+  'utf8',
+);
 
 const keys = (stops: Array<{ key: string }>) => stops.map((stop) => stop.key);
 
@@ -82,6 +86,20 @@ describe('ordered navigation selection motion', () => {
     expect(indicator).not.toContain('motionInterruptedRef');
     expect(motion).toContain('MAX_SELECTION_TRAVERSAL_DURATION');
     expect(motion).toContain('SELECTION_TRAVERSAL_HOP_DURATION');
+  });
+
+  it('puts the settings navigation on the same ordered selection path', () => {
+    const indicatorMarkup = settingsPage.match(/<SelectionIndicator[\s\S]*?\/>/)?.[0] ?? '';
+
+    expect(indicatorMarkup).toContain('containerRef={settingsNavRef}');
+    expect(indicatorMarkup).toContain('activeKey={effectiveSection}');
+    expect(indicatorMarkup).toContain('variant="nav"');
+    expect(indicatorMarkup).toContain('layoutKey={settingsNavLayoutKey}');
+    expect(indicatorMarkup).toContain('traverseOrdered');
+    expect(settingsPage).toContain('const settingsNavLayoutKey =');
+    expect(settingsPage).toContain('${language}');
+    expect(settingsPage).toContain('tocItems');
+    expect(settingsPage).toContain('t(item.labelKey)');
   });
 
   it('continues a rapid selection change from the highlight currently on screen', () => {

@@ -274,6 +274,10 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     return items;
   }, [projectInterface?.mirrorchyan_rid, projectInterface?.github, settingsSections.length, tauriRuntime]);
 
+  const settingsNavLayoutKey = `${language}|${tocItems
+    .map((item) => `${item.id}:${t(item.labelKey)}`)
+    .join('|')}`;
+
   // 当前选中的单分组（左侧点击直接切换右侧渲染分组）
   const [failure, setFailure] = useState<FailureFeedback>();
   const [activeSection, setActiveSection] = useState('appearance');
@@ -378,7 +382,13 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
             aria-label={t('settings.title')}
             className="relative w-[184px] flex-shrink-0 bg-bg-canvas border-r border-border p-3 space-y-0.5 overflow-y-auto"
           >
-            <SelectionIndicator containerRef={settingsNavRef} activeKey={effectiveSection} variant="nav" />
+            <SelectionIndicator
+              containerRef={settingsNavRef}
+              activeKey={effectiveSection}
+              variant="nav"
+              layoutKey={settingsNavLayoutKey}
+              traverseOrdered
+            />
             {tocItems.map((item) => {
               const isActive = effectiveSection === item.id;
               return (
