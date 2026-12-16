@@ -122,17 +122,74 @@ _COASTAL_CAST_RECHECK_DRIFT = 40.0
 _COASTAL_CAST_CENTER_MIN_OFFSET = 28.0
 _COASTAL_CAST_CENTER_MAX_STEP = 30.0
 _COASTAL_CAST_CENTER_STEP_FRACTION = 0.70
-_COASTAL_CAST_CENTER_RECHECK_HEADROOM_S = 0.05  # E-1: allow nudges closer to deadline
-_CAST_AIM_STEP_SETTLE_S = 0.016  # E-1b: faster aim/recheck cadence
-_CAST_DIRECT_SETTLE_S = 0.050  # E-1: faster initial direct settle
-_CAST_DIRECT_SAMPLE_GAP_S = 0.010  # E-1
+_COASTAL_CAST_CENTER_RECHECK_HEADROOM_S = 0.18
+_CAST_AIM_STEP_SETTLE_S = 0.065
+_CAST_DIRECT_SETTLE_S = 0.120
+_CAST_DIRECT_SAMPLE_GAP_S = 0.030
 _CAST_DIRECT_MAX_TRAVEL_ERROR = 0.25
 _CAST_DIRECT_MAX_SAMPLES = 8
-_CAST_RESPONSE_TIMEOUT_S = 0.24  # E-1
-_CAST_CHUNK_GAP_S = 0.004  # E-1
+_CAST_RESPONSE_TIMEOUT_S = 0.45
+_CAST_CHUNK_GAP_S = 0.012
 _CAST_DIRECT_MIN_DISTANCE = 75.0
 _CAST_DIRECT_NEAR_PX = 50.0
 _CAST_DIRECT_DRIFT_PX = 8.0
+
+
+@dataclass(frozen=True)
+class CastAimTuning:
+    """Opt-in cadence / servo / recheck tuning for non-coastal strict-aim callers.
+
+    Every default reproduces the long-standing coastal and bazaar-bridge behavior. The
+    inland pond task passes its own instance explicitly; shared defaults stay conservative.
+    """
+
+    # Settle / polling cadence.
+    center_recheck_headroom_s: float = _COASTAL_CAST_CENTER_RECHECK_HEADROOM_S
+    aim_step_settle_s: float = _CAST_AIM_STEP_SETTLE_S
+    direct_settle_s: float = _CAST_DIRECT_SETTLE_S
+    direct_sample_gap_s: float = _CAST_DIRECT_SAMPLE_GAP_S
+    response_timeout_s: float = _CAST_RESPONSE_TIMEOUT_S
+    chunk_gap_s: float = _CAST_CHUNK_GAP_S
+    cast_hold_min_s: float = 0.18
+    cast_hold_max_s: float = 0.25
+    recheck_retry_sleep_s: float = 0.065
+    # Servo approach envelope.
+    approach_far_scale_red: float = 0.92
+    approach_far_scale: float = 0.85
+    approach_far_max_dx_red: int = 460
+    approach_far_max_dx: int = 320
+    approach_far_max_dy_red: int = 250
+    approach_far_max_dy: int = 210
+    approach_mid_scale: float = 0.68
+    approach_mid_max_dx: int = 260
+    approach_mid_max_dy: int = 180
+    approach_near_scale_center: float = 0.85
+    approach_near_scale: float = 0.55
+    approach_near_max_dx: int = 160
+    approach_near_max_dy: int = 125
+    approach_uncalibrated_scale_cap: float = 0.78
+    approach_uncalibrated_max_dx_cap: int = 360
+    # Pre-release recheck / local second-pass detection.
+    max_center_nudges: int = 1
+    center_lead_after_first: bool = False
+    center_step_fraction: float = _COASTAL_CAST_CENTER_STEP_FRACTION
+    center_max_step: float = _COASTAL_CAST_CENTER_MAX_STEP
+    center_min_offset: float = _COASTAL_CAST_CENTER_MIN_OFFSET
+    center_lead_min_speed: float = 26.0
+    center_lead_time_s: float = 0.45
+    center_lead_max_px: float = 42.0
+    enhanced_local_fish_detection: bool = False
+    blind_accept_after_reanchor_misses: bool = False
+    track_seen_reticle: bool = False
+    # Cancelled-release tail.
+    cancel_pull_attempts: int = 7
+    cancel_settle_on_red_s: float = 0.55
+    cancel_settle_over_water_s: float = 1.05
+    cancel_retract_timeout_s: float = 2.6
+    cancel_retract_retries: int = 2
+
+
+DEFAULT_CAST_AIM_TUNING = CastAimTuning()
 
 
 @dataclass(frozen=True)
@@ -3747,8 +3804,16 @@ def _accept_any_reticle(_ret: CastReticle) -> bool:
 class _ReticleServo:
     """Encapsulates mouse-delta -> screen-pixel gain calibration, clamping, and reticle moves."""
 
-    def __init__(self, tracker: CoastalAdaptiveTracker, vertical_scale: float, *, flick: bool = False) -> None:
+    def __init__(
+        self,
+        tracker: CoastalAdaptiveTracker,
+        vertical_scale: float,
+        *,
+        flick: bool = False,
+        tuning: CastAimTuning | None = None,
+    ) -> None:
         self.flick = flick
+        self._tuning = DEFAULT_CAST_AIM_TUNING if tuning is None else tuning
         # A long or short first move alone does not prove that sensitivity changed.
         # Require agreement from the next independent correction in this cast.
         self._gain_candidate: dict[int, tuple[int, float]] = {}
@@ -3961,29 +4026,22 @@ class _ReticleServo:
         # Coarse-to-fine approach: take brisk steps while far (>150 px), then smoothly
         # brake into fine micro-steps as the reticle nears the fish so it settles near
         # center instead of overshooting past the fish onto the seaward side.
-        # E-1b (瞬瞄): converge in 1-3 feedback ticks instead of the old geometric creep.
-        # The old 0.55 final ratio + 0.68/0.85 coarse ratios spent 5-7 capture/detect/scan
-        # loops (~0.16 s each) per cast. The closed loop still re-captures after every move,
-        # so a slightly hot ratio self-corrects / self-calibrates on the next tick.
+        tuning = self._tuning
         if dist > 150.0:
-            scale_boost = 0.95 if ret.state == "red" else 0.92
-            # E-1d: the E-1c "1400 counts" single flick slammed the reticle straight into the
-            # max-cast-radius clamp on far lateral fish (10 min run: 10x out_of_range vs 6x in
-            # 27 min with the 420 cap, and >=430px casts fell from 72% to 37% success). Reverted
-            # to the E-1b cap so the closed loop keeps several feedback ticks to lock.
-            max_dx = 460 if ret.state == "red" else (420 if self.calibrated else 420)
-            max_dy = 260
+            scale_boost = tuning.approach_far_scale_red if ret.state == "red" else tuning.approach_far_scale
+            max_dx = tuning.approach_far_max_dx_red if ret.state == "red" else tuning.approach_far_max_dx
+            max_dy = tuning.approach_far_max_dy_red if ret.state == "red" else tuning.approach_far_max_dy
         elif dist > 75.0:
-            scale_boost = 0.88
-            max_dx = 340
-            max_dy = 230
+            scale_boost = tuning.approach_mid_scale
+            max_dx = tuning.approach_mid_max_dx
+            max_dy = tuning.approach_mid_max_dy
         else:
-            scale_boost = 0.90 if center else 0.84
-            max_dx = 220
-            max_dy = 170
+            scale_boost = tuning.approach_near_scale_center if center else tuning.approach_near_scale
+            max_dx = tuning.approach_near_max_dx
+            max_dy = tuning.approach_near_max_dy
         if not self.calibrated:
-            scale_boost = min(scale_boost, 0.90)
-            max_dx = min(max_dx, 420)
+            scale_boost = min(scale_boost, tuning.approach_uncalibrated_scale_cap)
+            max_dx = min(max_dx, tuning.approach_uncalibrated_max_dx_cap)
         dx = int(max(-max_dx, min(max_dx, round(ex * self.gain_x * scale_boost))))
         # Note: relative_camera caps |dy| <= 300; stay safely within +-260.
         dy = int(max(-max_dy, min(max_dy, round(ey * self.gain_y * scale_boost))))
@@ -4448,6 +4506,7 @@ def _execute_cancel_pull(
     verify_fish_before_release: bool,
     quality_policy: str,
     track_coastal_target: bool,
+    tuning: CastAimTuning = DEFAULT_CAST_AIM_TUNING,
 ) -> _ReleasePlan:
     """Drag reticle onto dry land (`red`) before release, allowing safe opportunistic hits."""
     reason = exit_state.reason
@@ -4529,8 +4588,7 @@ def _execute_cancel_pull(
     # Choose mirrored points well onto dry sand while staying clear of the tool and chat HUD.
     land_tx = 640 + land_dir * 340
     r_hint = evidence.last_ret
-    # E-1d: 7 -> 5 pull attempts. A failed aim already cost 2-6 s; the tail must stay short.
-    for attempt in range(5):
+    for attempt in range(max(0, int(tuning.cancel_pull_attempts))):
         land_ty = 570 if attempt < 4 else 630
         if runtime.stopped:
             return _ReleaseStopped(frame=evidence.last_frame)
@@ -4580,7 +4638,7 @@ class _RecheckContinue:
     now_t: float
     sleep_s: float | None
     center_nudge_used: bool = False
-    relocated: bool = False  # E-1c: this recheck failed to lock and re-anchored to another fish
+    relocated: bool = False
 
 
 _VerifiedHitOutcome = (
@@ -4612,11 +4670,10 @@ def _enhanced_local_fish_detection(
     radius_px: int = 150,
     zoom: float = 2.0,
 ) -> FishShadow | None:
-    """E-1c: second-pass fish search right around the solid reticle.
+    """Second-pass crop/upscale/CLAHE search around a solid reticle.
 
-    The YOLOv8n detector often misses the fish while the bright solid ring/glow covers it
-    (20x「抛竿前复核未锁定目标」in a 10-minute E-1 log). Crop the ring area, upscale 2x,
-    boost local contrast (CLAHE on LAB-L), lower the thresholds, map the nearest hit back.
+    Only invoked by callers that explicitly opt in through
+    :class:`CastAimTuning`; the coastal path never pays for this lower-threshold pass.
     """
     fish_ai = get_fish_detector()
     if fish_ai is None or frame is None or frame.ndim < 2:
@@ -4697,17 +4754,10 @@ def _confirm_verified_hit(
     abort_check: Callable[[Frame, CastReticle | None], str | None] | None,
     move_fn: Callable[..., object],
     monotonic_fn: Callable[[], float],
-    max_center_nudges: int = 1,
-    center_lead_after_first: bool = False,
-    center_step_fraction: float = _COASTAL_CAST_CENTER_STEP_FRACTION,
-    center_max_step: float = _COASTAL_CAST_CENTER_MAX_STEP,
-    center_min_offset: float = _COASTAL_CAST_CENTER_MIN_OFFSET,
-    center_lead_min_speed: float = 26.0,
-    center_lead_time_s: float = 0.45,
-    center_lead_max_px: float = 42.0,
+    tuning: CastAimTuning = DEFAULT_CAST_AIM_TUNING,
     allow_blind_accept: bool = False,
 ) -> _VerifiedHitOutcome:
-    """Recheck a solid-ring lock before release; optionally nudge to center once (+1 lead)."""
+    """Recheck a solid-ring lock before release, nudging once if off-center by default."""
     cur_target = _phase_target(phase)
     preview_xy = (ret.cx, ret.cy)
     frame = runtime.capture()
@@ -4733,8 +4783,13 @@ def _confirm_verified_hit(
     compatible = [f for f in recheck_fish if not require_gold or f.is_gold]
     anchor = (recheck_ret.cx, recheck_ret.cy) if recheck_ret is not None else preview_xy
     nearby = match_fish_shadow(compatible, anchor, max_distance=_COASTAL_CAST_VERIFY_RADIUS)
-    if nearby is None and recheck_ret is not None and recheck_ret.state == "hit":
-        # E-1c: secondary high-res local pass; the bright ring often hides the shadow from YOLO.
+    if (
+        nearby is None
+        and tuning.enhanced_local_fish_detection
+        and recheck_ret is not None
+        and recheck_ret.state == "hit"
+    ):
+        # Opt-in second-pass high-resolution search; the default coastal path never runs it.
         enhanced = _enhanced_local_fish_detection(frame, anchor)
         if enhanced is not None and (not require_gold or enhanced.is_gold):
             nearby = enhanced
@@ -4749,86 +4804,78 @@ def _confirm_verified_hit(
     drift = math.hypot(anchor[0] - preview_xy[0], anchor[1] - preview_xy[1])
     stable_lock = drift <= _COASTAL_CAST_RECHECK_DRIFT
     can_cast_without_detection = stable_lock and relocated is None and not wrong_quality
-    # E-1c: after 2 failed rechecks (fish hidden by ring / moving), if the solid ring stayed
-    # stable and no wrong-quality fish is involved, cast instead of re-anchoring forever
-    # (observed 7 consecutive 「复核未锁定目标」 loops in 1.2 s ending in an aim timeout).
     blind_accept = allow_blind_accept and stable_lock and not wrong_quality and nearby is None
     accept_without_detection = can_cast_without_detection or blind_accept
     if recheck_ret is not None and recheck_ret.state == "hit" and (nearby is not None or accept_without_detection):
         confirmed_target = cur_target
         if nearby is not None:
             now_mono = monotonic_fn()
-            # E Round-3: preserve/update the tracked swimming velocity across the first recenter
-            # nudge so the next solid-hit recheck can tell moving vs stationary immediately.
-            if center_lead_after_first and cur_target is not None:
+            if tuning.center_lead_after_first and cur_target is not None:
                 tracked_now = cur_target.decay_velocity(now_mono).updated_from_match(
                     nearby, now_mono, preserve_metadata=True,
                 )
             else:
-                tracked_now = _TrackedFish.from_live(nearby, now_mono)
+                tracked_now = _TrackedFish.from_live(nearby, now_t)
             lead_x = lead_y = 0.0
             if (
-                center_lead_after_first
+                tuning.center_lead_after_first
                 and center_nudges_done >= 1
                 and tracked_now.vel_samples >= 2
-                and tracked_now.speed >= float(center_lead_min_speed)
+                and tracked_now.speed >= float(tuning.center_lead_min_speed)
             ):
-                lead_dist = min(float(center_lead_max_px), tracked_now.speed * float(center_lead_time_s))
+                lead_dist = min(float(tuning.center_lead_max_px), tracked_now.speed * float(tuning.center_lead_time_s))
                 lead_x = (tracked_now.vx / tracked_now.speed) * lead_dist
                 lead_y = (tracked_now.vy / tracked_now.speed) * lead_dist
-            # First nudge goes to the actual fish center; the optional second nudge leads along
-            # the movement direction when the shadow is moving, otherwise finishes centering.
             edge_x = (nearby.cx + lead_x) - recheck_ret.cx
             edge_y = (nearby.cy + lead_y) - recheck_ret.cy
             edge_dist = math.hypot(edge_x, edge_y)
+            max_nudges = max(0, int(tuning.max_center_nudges))
             if (
-                center_nudges_done < max(0, int(max_center_nudges))
-                and edge_dist >= float(center_min_offset)
-                and now_mono + _COASTAL_CAST_CENTER_RECHECK_HEADROOM_S < aim_deadline
+                center_nudges_done < max_nudges
+                and edge_dist >= float(tuning.center_min_offset)
+                and now_mono + tuning.center_recheck_headroom_s < aim_deadline
             ):
-                step = min(float(center_step_fraction), float(center_max_step) / edge_dist)
+                step = min(float(tuning.center_step_fraction), float(tuning.center_max_step) / edge_dist)
                 dx = round(edge_x * step * servo.gain_x)
                 dy = round(edge_y * step * servo.gain_y)
-                next_phase = _ApproachTarget(target=tracked_now)
+                next_phase = _ApproachTarget(target=tracked_now if tuning.center_lead_after_first else _TrackedFish.from_live(nearby, now_mono))
                 servo.send_single(runtime.controller, recheck_ret, dx, dy, move_fn=move_fn)
                 nudge_no = center_nudges_done + 1
-                total = max(0, int(max_center_nudges))
                 if lead_x != 0.0 or lead_y != 0.0:
                     runtime.log(
                         f"抛竿前收心：鱼影移动中（速度 {tracked_now.speed:.0f}px/s），"
-                        f"第 {nudge_no}/{total} 次微调朝移动方向预判偏移 "
+                        f"第 {nudge_no}/{max_nudges} 次微调朝移动方向预判偏移 "
                         f"({lead_x:+.0f},{lead_y:+.0f})px（距落点 {edge_dist:.0f}px）后重新确认。",
                         detail=True,
                     )
-                elif nudge_no == 1:
+                elif not tuning.center_lead_after_first and max_nudges == 1:
                     runtime.log(
-                        f"抛竿前收心：鱼影偏离落点中心 {edge_dist:.0f}px，"
-                        f"第 1/{total} 次微调回正到鱼影中心附近后重新确认。",
+                        f"抛竿前收心：鱼影偏离落点中心 {edge_dist:.0f}px，微调一次后重新确认。",
                         detail=True,
                     )
                 else:
                     runtime.log(
-                        f"抛竿前收心：鱼影未见明显移动（速度 {tracked_now.speed:.0f}px/s），"
-                        f"第 {nudge_no}/{total} 次微调补回中心后重新确认。",
+                        f"抛竿前收心：鱼影偏离落点中心 {edge_dist:.0f}px，"
+                        f"第 {nudge_no}/{max_nudges} 次微调回正到鱼影中心附近后重新确认。",
                         detail=True,
                     )
                 return _RecheckContinue(
                     phase=next_phase,
                     ret=recheck_ret,
                     now_t=now_t,
-                    sleep_s=_CAST_AIM_STEP_SETTLE_S,
+                    sleep_s=tuning.aim_step_settle_s,
                     center_nudge_used=True,
                 )
-            confirmed_target = tracked_now
+            confirmed_target = tracked_now if tuning.center_lead_after_first else _TrackedFish.from_live(nearby, now_t)
         evidence.record_hit(frame, recheck_ret)
         if blind_accept:
             runtime.log(
                 "抛竿前复核：连续重新定位仍未单独检出鱼影，但白实线稳定锁定，直接松手抛竿。",
                 detail=True,
             )
-        elif nearby is not None and center_nudges_done >= max(0, int(max_center_nudges)) and int(max_center_nudges) > 1:
+        elif nearby is not None and tuning.center_lead_after_first and center_nudges_done >= max(0, int(tuning.max_center_nudges)) and int(tuning.max_center_nudges) > 1:
             runtime.log(
-                f"抛竿前复核：已完成 {center_nudges_done}/{int(max_center_nudges)} 次微调，"
+                f"抛竿前复核：已完成 {center_nudges_done}/{int(tuning.max_center_nudges)} 次微调，"
                 f"白实线锁定（鱼影距落点 {math.hypot(nearby.cx - recheck_ret.cx, nearby.cy - recheck_ret.cy):.0f}px），"
                 "松手抛竿。",
                 detail=True,
@@ -4858,7 +4905,7 @@ def _confirm_verified_hit(
         phase=next_phase,
         ret=recheck_ret,
         now_t=next_now,
-        sleep_s=0.030 if recheck_ret is None else None,  # E-1b
+        sleep_s=tuning.recheck_retry_sleep_s if recheck_ret is None else None,
         relocated=relocated is not None,
     )
 
@@ -4964,6 +5011,7 @@ def _settle_cancelled_release(
     fishing_vision: FishingVisionProtocol,
     evidence: _AimEvidence,
     monotonic_fn: Callable[[], float],
+    tuning: CastAimTuning = DEFAULT_CAST_AIM_TUNING,
 ) -> AimResult:
     """Wait for cancel settle after LMB release and retract if an accidental cast landed in water."""
     from maapetit.agent.fishing_vision import (
@@ -4972,11 +5020,9 @@ def _settle_cancelled_release(
         retract_if_line_still_active,
     )
 
-    # Wait for cancel settle (short when released on red land; ~0.8s when released over
+    # Wait for cancel settle (short when released on red land; ~1.05s when released over
     # water so any accidental cast bobber finishes flying and can accept a retract click).
-    # E-1d: 1.05 -> 0.80 and a single shorter retract retry (2.6s x2 -> 1.6s x1): the old tail
-    # added ~4 s to every failed aim (out_of_range / timeout / no_reticle).
-    settle_wait = 0.50 if plan.on_red else 0.80
+    settle_wait = tuning.cancel_settle_on_red_s if plan.on_red else tuning.cancel_settle_over_water_s
     settle_deadline = monotonic_fn() + settle_wait
     chk = evidence.last_frame
     while monotonic_fn() < settle_deadline and not runtime.stopped:
@@ -4996,7 +5042,13 @@ def _settle_cancelled_release(
             and not is_idle_hud(fishing_vision, chk)
         ):
             # With only the Tab template, require a visible water ring just before release.
-            retract_cast_and_wait(runtime, adapter, fishing_vision, timeout_s=1.6, retries=1)
+            retract_cast_and_wait(
+                runtime,
+                adapter,
+                fishing_vision,
+                timeout_s=tuning.cancel_retract_timeout_s,
+                retries=tuning.cancel_retract_retries,
+            )
             chk = runtime.capture()
     return evidence.build_result("cancelled", chk, cancel_reason=plan.reason, target=plan.target)
 
@@ -5022,18 +5074,7 @@ def aim_and_cast_reticle(
     direct_first_move: bool = False,
     unhide_upward_on_miss: bool = False,
     reanchor_filter: Callable[[FishShadow], bool] | None = None,
-    # E Round-3 aggressive recenter tuning (defaults keep the original single-nudge behavior):
-    # `max_center_nudges=2` allows one recenter nudge + one movement-lead nudge;
-    # `center_lead_after_first=True` clears/leads toward the fish's detected movement direction
-    # on the second nudge and casts straight at center when the fish is stationary.
-    max_center_nudges: int = 1,
-    center_lead_after_first: bool = False,
-    center_step_fraction: float = _COASTAL_CAST_CENTER_STEP_FRACTION,
-    center_max_step: float = _COASTAL_CAST_CENTER_MAX_STEP,
-    center_min_offset: float = _COASTAL_CAST_CENTER_MIN_OFFSET,
-    center_lead_min_speed: float = 26.0,
-    center_lead_time_s: float = 0.45,
-    center_lead_max_px: float = 42.0,
+    tuning: CastAimTuning | None = None,
 ) -> AimResult:
     """Hold Left Mouse Button and closed-loop steer the cast reticle onto a fish until solid HIT.
 
@@ -5056,6 +5097,7 @@ def aim_and_cast_reticle(
 
     if mode != "strict":
         raise ValueError(f"Unsupported fishing aim mode: {mode}")
+    aim_tuning = DEFAULT_CAST_AIM_TUNING if tuning is None else tuning
     track_coastal_target = initial_target is not None and (
         ocean_side in ("left", "right") or direct_first_move
     )
@@ -5080,7 +5122,7 @@ def aim_and_cast_reticle(
     active_tracker = tracker if tracker is not None else CoastalAdaptiveTracker()
     trial = active_tracker._flick_trial if trace_approach else None
     evidence = _AimEvidence(last_frame=runtime.capture())
-    servo = _ReticleServo(active_tracker, runtime.capture_vertical_scale, flick=trace_approach)
+    servo = _ReticleServo(active_tracker, runtime.capture_vertical_scale, flick=trace_approach, tuning=aim_tuning)
     if trace_approach and not active_tracker.allow_flick():
         direct_pending = False
         runtime.log("连续两次首段过冲，本次改用分段瞄准。", detail=True)
@@ -5092,9 +5134,9 @@ def aim_and_cast_reticle(
     cached_ocean: Frame | None = None
     missing_ret_streak = 0
     center_nudges_done = 0
-    recheck_relocate_misses = 0  # E-1c
-    unhide_nudges = 0  # E-1d: at most 3 upward "reveal" nudges per aim
-    reticle_seen = False  # E-1e: once True, a missing reticle is a flicker, not a hidden spawn
+    recheck_relocate_misses = 0
+    unhide_nudges = 0
+    reticle_seen = False
 
     def _detect_reticle(img: Frame, hint: tuple[int, int] | None = None) -> CastReticle | None:
         return detect_runtime_reticle(coastal, runtime, img, hint_xy=hint)
@@ -5123,7 +5165,7 @@ def aim_and_cast_reticle(
     plan: _ReleasePlan
     set_left_hold(adapter, True, allow_background=False)
     try:
-        runtime.sleep(max(0.12, min(0.16, fallback_hold_s)))  # E-1: faster cast start
+        runtime.sleep(max(aim_tuning.cast_hold_min_s, min(aim_tuning.cast_hold_max_s, fallback_hold_s)))
         aim_started_at = task_time.monotonic()
         aim_deadline = aim_started_at + timeout_s
         loop_exit: _LoopExit | None = None
@@ -5148,14 +5190,12 @@ def aim_and_cast_reticle(
                     break
             if ret is None:
                 missing_ret_streak += 1
-                # E-1e: distinguish "never seen" from "seen then lost".
-                #  * never seen  -> the reticle spawned under the grass cliff lip: run the full
-                #    reveal sequence (up to 3 upward nudges, cancel after 7 misses), exactly like
-                #    E-1b. E-1d's 2-nudge / 5-miss cap turned 12% of all aims into no_reticle.
-                #  * seen before -> a flicker must NOT drag the camera again (that was the E-1c
-                #    bug: 8 nudges in 5 s); cancel fast instead.
-                hidden_start = unhide_upward_on_miss and not reticle_seen
-                max_missing = (7 if hidden_start else 5) if unhide_upward_on_miss else 6
+                if aim_tuning.track_seen_reticle and unhide_upward_on_miss:
+                    hidden_start = not reticle_seen
+                    max_missing = 7 if hidden_start else 5
+                else:
+                    hidden_start = unhide_upward_on_miss
+                    max_missing = 7 if unhide_upward_on_miss else 6
                 if debug_hud.is_active():
                     debug_hud.update_fishing(
                         phase="aiming",
@@ -5224,7 +5264,7 @@ def aim_and_cast_reticle(
             if trace_approach and ret.state != "hit" and servo.awaiting_response(ret, near=response.near):
                 response.observe(frame)
                 if now_t < response.deadline:
-                    runtime.sleep(_CAST_DIRECT_SAMPLE_GAP_S)
+                    runtime.sleep(aim_tuning.direct_sample_gap_s)
                     continue
                 detail = servo.response_detail(ret, response.samples)
                 if settling or retry_used or ret.state != "miss":
@@ -5237,7 +5277,7 @@ def aim_and_cast_reticle(
                 if retry_pixels is None:
                     runtime.log(f"纠偏响应不足，复测落点：{detail}。", detail=True)
                     retry_pixels = frame[::16, ::16].copy()
-                    runtime.sleep(_CAST_AIM_STEP_SETTLE_S)
+                    runtime.sleep(aim_tuning.aim_step_settle_s)
                     continue
                 if np.array_equal(retry_pixels, frame[::16, ::16]):
                     runtime.log(f"纠偏复测画面未更新，取消本次瞄准：{detail}。", detail=True)
@@ -5279,7 +5319,7 @@ def aim_and_cast_reticle(
                     previous_sample = ret
                     previous_pixels = pixels.copy()
                     near_or_moving = gap <= _CAST_DIRECT_NEAR_PX or moving
-                    runtime.sleep(_CAST_AIM_STEP_SETTLE_S if near_or_moving else _CAST_DIRECT_SAMPLE_GAP_S)
+                    runtime.sleep(aim_tuning.aim_step_settle_s if near_or_moving else aim_tuning.direct_sample_gap_s)
                     continue
                 if moving or duplicate:
                     servo.clear_history()
@@ -5340,15 +5380,10 @@ def aim_and_cast_reticle(
                     abort_check=abort_check,
                     move_fn=relative_camera,
                     monotonic_fn=task_time.monotonic,
-                    max_center_nudges=max_center_nudges,
-                    center_lead_after_first=center_lead_after_first,
-                    center_step_fraction=center_step_fraction,
-                    center_max_step=center_max_step,
-                    center_min_offset=center_min_offset,
-                    center_lead_min_speed=center_lead_min_speed,
-                    center_lead_time_s=center_lead_time_s,
-                    center_lead_max_px=center_lead_max_px,
-                    allow_blind_accept=recheck_relocate_misses >= 2,
+                    tuning=aim_tuning,
+                    allow_blind_accept=(
+                        aim_tuning.blind_accept_after_reanchor_misses and recheck_relocate_misses >= 2
+                    ),
                 )
                 if not isinstance(recheck_res, _RecheckContinue):
                     loop_exit = recheck_res
@@ -5361,8 +5396,8 @@ def aim_and_cast_reticle(
                         trial.motion(direct=False, probing=False, retry=False)
                     recheck_relocate_misses = 0
                     if trace_approach:
-                        response = _CastResponse(task_time.monotonic() + _CAST_RESPONSE_TIMEOUT_S, near=True)
-                if getattr(recheck_res, "relocated", False):
+                        response = _CastResponse(task_time.monotonic() + aim_tuning.response_timeout_s, near=True)
+                if recheck_res.relocated:
                     recheck_relocate_misses += 1
                 else:
                     recheck_relocate_misses = 0
@@ -5470,12 +5505,12 @@ def aim_and_cast_reticle(
                 )
             servo.send_split(
                 runtime.controller, ret, move_delta[0], move_delta[1], move_fn=relative_camera,
-                between_chunks=(lambda: runtime.sleep(_CAST_CHUNK_GAP_S)) if step_outcome.direct else None,
+                between_chunks=(lambda: runtime.sleep(aim_tuning.chunk_gap_s)) if step_outcome.direct else None,
             )
             if trace_approach:
-                response = _CastResponse(task_time.monotonic() + _CAST_RESPONSE_TIMEOUT_S, near=near_correction)
+                response = _CastResponse(task_time.monotonic() + aim_tuning.response_timeout_s, near=near_correction)
             settling = step_outcome.direct
-            runtime.sleep(_CAST_DIRECT_SETTLE_S if settling else _CAST_AIM_STEP_SETTLE_S)
+            runtime.sleep(aim_tuning.direct_settle_s if settling else aim_tuning.aim_step_settle_s)
 
         if loop_exit is None:
             if runtime.stopped:
@@ -5515,6 +5550,7 @@ def aim_and_cast_reticle(
                 verify_fish_before_release=verify_fish_before_release,
                 quality_policy=quality_policy,
                 track_coastal_target=track_coastal_target,
+                tuning=aim_tuning,
             )
     finally:
         set_left_hold(adapter, False, allow_background=False)
@@ -5531,6 +5567,7 @@ def aim_and_cast_reticle(
             fishing_vision=fishing_vision,
             evidence=evidence,
             monotonic_fn=task_time.monotonic,
+            tuning=aim_tuning,
         )
 
     return evidence.build_result(
@@ -5540,4 +5577,3 @@ def aim_and_cast_reticle(
         target=plan.target,
         clear_target_source=plan.clear_target_source,
     )
-

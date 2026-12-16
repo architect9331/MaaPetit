@@ -28,6 +28,7 @@ import math
 
 import cv2
 import numpy as np
+import numpy.typing as npt
 
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.line_contour import (
@@ -42,11 +43,9 @@ from maapetit.agent.navigation.line_contour import (
 )
 from maapetit.agent.tree_chopping_vision import PLAYER_TILE_CENTER_XY
 
-# Screen-space stand-off (1280x720 px) from the water/land boundary onto the bank.
-# Plan-D originally matched the old white line (~100 px); E hugged the bank at 70 px.
-# E-Round5: 70 -> 50 px so the character really stands at the bank lip. With 70 the player
-# still looked ~1 tile away from the water in side casts (25% attempt failures at |dx|>=300,
-# reticle hidden by bank grass), as observed in the 08:39-08:49 log.
+# Screen-space stand-off (1280x720 px) from the water/land boundary onto the bank. Fifty pixels
+# keeps the character close enough to the bank lip; larger offsets left some side casts out of reach
+# or hid the reticle behind bank grass.
 WATER_EDGE_STANDOFF_PX: float = 50.0
 # Half width of the offset ribbon; narrower = stays tighter on the contour line.
 # 34..66 px from the water at standoff 50 (4 cells at 4x downscale, still continuous).
@@ -58,20 +57,14 @@ WATER_EDGE_PREVIEW_PX: float = 160.0
 # Minimum full-resolution water pixels required before trusting the segmentation.
 WATER_EDGE_MIN_WATER_PX: int = 3000
 # Fish may only be fished when its shadow is at / slightly behind the character's row
-# (aligned along the bank, "齐平"), never while it is still far ahead up the bank.
-# E initially relaxed this to 110 px ahead; the 08:39-08:49 log showed casts started while the
-# fish was still 50-90 px ahead and lateral 180-360 px failed at ~50% (no solid hit / timeout /
-# reticle hidden), because the diagonal forward-side cast runs out of the reticle reach ellipse
-# and lands near the bank grass. E-Round5 restores the strict D/群友 value (55 px ahead).
+# (aligned along the bank, "齐平"), never while it is still far ahead up the bank. Forward-side
+# casts beyond ~55 px lose reach and more often land near bank grass.
 WATER_EDGE_FISH_ALIGN_TOL_Y_PX: float = 55.0
-# E: while a fish is still farther than this many px ahead of the character's row, patrol
-# keeps sprinting instead of braking; inside the band it drops to walk for clean alignment.
+# While a fish is farther than this many px ahead of the character's row, patrol keeps sprinting;
+# inside the band it drops to walk for clean alignment.
 WATER_EDGE_SPRINT_BRAKE_AHEAD_PX: float = 230.0
-# E-Round2: the tracked shoreline must be the bank right under the character's feet. The old
-# white-line attach radius (380 px) let the planner grab the *opposite* bank across the pond
-# channel (observed 294 px away after a catch/corner turn); the follower then walked straight
-# into the water and jammed against the bank while holding W. Reject far seeds, and any seed
-# whose straight path from the feet crosses water.
+# The tracked shoreline must be the bank right under the character's feet. Reject distant seeds
+# (which could grab the opposite bank) and any seed whose straight path from the feet crosses water.
 WATER_EDGE_MAX_ATTACH_DIST_PX: float = 220.0
 WATER_EDGE_SEARCH_TURN_DEG: float = 88.0
 _MIN_RIBBON_PX: int = 120
@@ -176,10 +169,10 @@ def _segment_crosses_water(
 
 
 def _water_fraction_at(water_mask: Frame, x: float, y: float, win: int = 2) -> float | None:
-    """Mean water coverage in a small window at normalized 1280x720 coordinate `(x, y)`."""
+    """Mean water coverage in a small window at pixel coordinate `(x, y)` of `water_mask`."""
     h, w = water_mask.shape[:2]
-    ix = int(round(x * w / _FULL_REF_W))
-    iy = int(round(y * h / _FULL_REF_H))
+    ix = int(round(x))
+    iy = int(round(y))
     if ix < win or iy < win or ix >= w - win or iy >= h - win:
         return None
     patch = water_mask[iy - win : iy + win + 1, ix - win : ix + win + 1]
@@ -188,7 +181,7 @@ def _water_fraction_at(water_mask: Frame, x: float, y: float, win: int = 2) -> f
 
 def detect_water_side(
     water_mask: Frame | None,
-    player_xy: tuple[float, float] = (float(PLAYER_TILE_CENTER_XY[0]), float(PLAYER_TILE_CENTER_XY[1])),
+    player_xy: tuple[float, float] | None = None,
     heading_xy: tuple[float, float] | None = None,
     *,
     standoff_px: float = WATER_EDGE_STANDOFF_PX,
@@ -200,7 +193,12 @@ def detect_water_side(
     """
     if water_mask is None or water_mask.ndim < 2 or water_mask.size == 0:
         return 0
-    px, py = float(player_xy[0]), float(player_xy[1])
+    if player_xy is None:
+        mh, mw = water_mask.shape[:2]
+        px = float(PLAYER_TILE_CENTER_XY[0]) * mw / _FULL_REF_W
+        py = float(PLAYER_TILE_CENTER_XY[1]) * mh / _FULL_REF_H
+    else:
+        px, py = float(player_xy[0]), float(player_xy[1])
     if heading_xy is None:
         hx, hy = 0.0, -1.0
     else:
@@ -264,11 +262,13 @@ def plan_water_edge_contour_2d(
     if frame.ndim < 2 or frame.size == 0:
         return LineContour2DPlan(found=False, at_dead_end=False)
     h, w = frame.shape[:2]
-    px, py = (
-        (float(PLAYER_TILE_CENTER_XY[0]), float(PLAYER_TILE_CENTER_XY[1]))
-        if player_xy is None
-        else (float(player_xy[0]), float(player_xy[1]))
-    )
+    if player_xy is None:
+        px = float(PLAYER_TILE_CENTER_XY[0]) * w / _FULL_REF_W
+        py = float(PLAYER_TILE_CENTER_XY[1]) * h / _FULL_REF_H
+    else:
+        px, py = float(player_xy[0]), float(player_xy[1])
+    if water_mask is None:
+        return LineContour2DPlan(found=False, at_dead_end=False)
 
     ribbon_full = build_water_edge_ribbon(
         frame.shape,
@@ -335,10 +335,10 @@ def plan_water_edge_contour_2d(
 
     best_comp: int | None = None
     best_seed: tuple[int, int] | None = None
-    chosen_dist_map = None
+    chosen_dist_map: npt.NDArray[np.float32] | None = None
     chosen_max_d = 0.0
     min_reach_px = max(110.0, _MIN_FORWARD_REACH_PX + 8.0)
-    evaluated: list[tuple[float, float, int, int, int, object, float]] = []
+    evaluated: list[tuple[float, float, int, int, int, npt.NDArray[np.float32], float]] = []
     for score, dmin, lbl, sx, sy in candidates[:6]:
         dist_map, max_d_cells = _geodesic_bfs(labels == lbl, sx, sy)
         reach_px_c = float(max_d_cells) * scale
@@ -406,22 +406,6 @@ def plan_water_edge_contour_2d(
 
     dist_to_line = max(0.0, math.hypot(seed_x - px, seed_y - py) - float(band_half_px))
     reach_px = raw_reach_px
-
-    if raw_reach_px < _MIN_FORWARD_REACH_PX:
-        side_arm = _check_overshot_side_arm(
-            ribbon,
-            px_s=px_s,
-            py_s=py_s,
-            scale=scale,
-            player_xy=(px, py),
-            rear_px=rear_px,
-            mask_px=mask_px,
-            preferred_side_sign=preferred_side_sign,
-            include_feet_row=True,
-        )
-        if side_arm is not None:
-            return side_arm
-        return LineContour2DPlan(found=False, at_dead_end=False, rear_px=rear_px, mask_px=mask_px)
 
     near_cells = max(10.0, float(lookahead_px)) / scale
     far_cells = max(24.0, float(preview_px)) / scale

@@ -365,8 +365,8 @@ def confirm_cast_entered(
     vision: FishingVisionProtocol,
     *,
     initial_frame: Frame | None = None,
-    timeout_s: float = 1.5,
-    poll_s: float = 0.05,
+    timeout_s: float = 2.2,
+    poll_s: float = 0.12,
 ) -> CastConfirmOutcome:
     """Confirm that a cast entered the fishing state (bottom-right Tab disappears)."""
     check_frame = initial_frame if initial_frame is not None else runtime.capture()
@@ -483,6 +483,7 @@ def wait_for_bite(
     network_guard: NetworkReconnectGuard | None = None,
     check_escape: Callable[[Frame, float, float], bool] = _never_escaped,
     reset_escape: Callable[[], None] = _noop,
+    poll_s: float = 0.06,
 ) -> BiteWaitOutcome:
     """Wait for the golden hook bite icon while monitoring popups, network disconnects, and escape."""
     bite_deadline = task_time.monotonic() + bite_timeout
@@ -640,7 +641,7 @@ def wait_for_bite(
                     "hit": False,
                 },
             )
-        runtime.sleep(0.04)
+        runtime.sleep(poll_s)
 
     if runtime.stopped:
         return BiteStopped()
@@ -664,6 +665,19 @@ class CastReelPolicy:
     escaped_retract_log_fmt: str
     incomplete_reel_log_fmt: str
     red_line_bounds: tuple[int, int, int, int]
+
+
+@dataclass(frozen=True)
+class CastReelTiming:
+    """Optional cadence overrides; defaults are the long-standing shared timings."""
+
+    confirm_timeout_s: float = 2.2
+    confirm_poll_s: float = 0.12
+    bite_poll_s: float = 0.06
+    settle_no_toast_wait_s: float = 0.25
+
+
+DEFAULT_CAST_REEL_TIMING = CastReelTiming()
 
 
 @dataclass(frozen=True)
@@ -745,6 +759,7 @@ def settle_catch_outcome(
     screenshot_dir: Path | None = None,
     mask_screenshot_uid: bool = True,
     incomplete_reel_log_fmt: str | None = None,
+    no_toast_wait_s: float = 0.25,
 ) -> SettleCatchOutcome:
     """Settle a completed reel (`new_catch` / `caught` / incomplete) without mutating harvest counters."""
     if reel_outcome == "new_catch":
@@ -781,7 +796,7 @@ def settle_catch_outcome(
         caught_name, caught_radiant = None, False
         if record_harvest or screenshot_dir is not None or detect_radiant:
             if not toast_frames:
-                runtime.sleep(0.08)
+                runtime.sleep(no_toast_wait_s)
             catch_info = _fv.recognize_catch_info(
                 runtime,
                 toast_frames=toast_frames,
@@ -834,10 +849,17 @@ def finish_cast_and_reel(
     network_guard: NetworkReconnectGuard | None = None,
     check_escape: Callable[[Frame, float, float], bool] = _never_escaped,
     reset_escape: Callable[[], None] = _noop,
+    timing: CastReelTiming | None = None,
 ) -> CastReelOutcome:
     """Confirm cast, wait for bite, reel in with red-line guard, and settle catch dialogue/OCR."""
+    resolved_timing = DEFAULT_CAST_REEL_TIMING if timing is None else timing
     with timed("cast"):
-        confirm = confirm_cast_entered(runtime, vision)
+        confirm = confirm_cast_entered(
+            runtime,
+            vision,
+            timeout_s=resolved_timing.confirm_timeout_s,
+            poll_s=resolved_timing.confirm_poll_s,
+        )
     if isinstance(confirm, CastConfirmStopped):
         return CastStopped()
     if isinstance(confirm, CastConfirmStamina):
@@ -860,6 +882,7 @@ def finish_cast_and_reel(
             network_guard=network_guard,
             check_escape=check_escape,
             reset_escape=reset_escape,
+            poll_s=resolved_timing.bite_poll_s,
         )
     if isinstance(bite_res, BiteStopped):
         return CastStopped()
@@ -962,4 +985,5 @@ def finish_cast_and_reel(
             screenshot_dir=screenshot_dir,
             mask_screenshot_uid=mask_screenshot_uid,
             incomplete_reel_log_fmt=policy.incomplete_reel_log_fmt,
+            no_toast_wait_s=resolved_timing.settle_no_toast_wait_s,
         )

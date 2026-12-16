@@ -1312,9 +1312,7 @@ class TestFishingPerformanceAndReliability(unittest.TestCase):
         # Must wait >= 1.0s after LMB release before clicking retract (never mid-air at 0.45s),
         # and only click once since polling waits for the retract animation to complete.
         self.assertEqual(len(clicks), 1)
-        # E-1d shortened the over-water settle wait from 1.05 s to 0.80 s; the click must still
-        # come after the bobber has landed (>= ~0.8 s), never mid-air.
-        self.assertGreaterEqual(clicks[0] - release_t[0], 0.75)
+        self.assertGreaterEqual(clicks[0] - release_t[0], 1.0)
 
     def test_moonlit_teal_inland_grass_rejected_without_breaking_daytime_turquoise_ocean(self) -> None:
         if not hasattr(cv_mod.cv2, "cvtColor"):
@@ -2218,10 +2216,7 @@ class TestCoastalEndRecoveryAndNavigation(unittest.TestCase):
         t_val = {"now": 10.0}
 
         def _sleep(sec: float):
-            # Keep at least ~0.07 s per tick: the E-1e aim step settle is 0.016 s, which is both
-            # below the 0.04 s velocity-track window and makes the 13 px/tick fish look faster
-            # than the 220 px/s per-frame velocity sanity cap.
-            t_val["now"] += max(sec, 0.07)
+            t_val["now"] += sec
 
         rt = SimpleNamespace(
             stopped=False,

@@ -1451,7 +1451,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
         coastal = cv_mod.CoastalVision()
 
         # Case 1: approach lands on outer rim at 556 (76px from live AI fish center 480)
-        # -> E-1b approach step (far cap 420 counts) + 1 safe center-nudge to 510!
+        # -> conservative approach step (<=320) + 1 safe center-nudge to 510!
         moves_1: list[tuple[int, int]] = []
         seq_1 = iter([
             cv_mod.CastReticle("miss", 620, 340, 0.9, 0.45, 18, 120),
@@ -1473,7 +1473,7 @@ class TestCoastalAIHelpers(unittest.TestCase):
             )
 
         self.assertEqual(res1.status, "hit_cast")
-        self.assertLessEqual(abs(moves_1[0][0]), 420)
+        self.assertLessEqual(abs(moves_1[0][0]), 320)
         self.assertEqual(res1.drop_xy, (510, 340))
         self.assertEqual(len(moves_1), 2)
 
@@ -1548,8 +1548,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
         ai_fish = cv_mod.FishShadow(760.0, 340.0, 400, 82.0, (740, 325, 40, 30), 180.0, False, "ai_fish")
 
         # Cast 1: starts far on red shore (x=520 -> dist=240px) with true PC ratio ~2.0 counts/px.
-        # E-1b uncalibrated step 1 is capped at 420 counts (0.90x) -> moves to x=700 (dist=60px),
-        # learning gain_x; step 2 (dist=60 <= 75) brakes with the near ratio (0.90/0.84)!
+        # Uncalibrated step 1 uses capped 0.78x (dx=360) -> moves 180px to x=700 (dist=60px),
+        # learning gain_x = 0.55*3.2 + 0.45*2.0 = 2.66; step 2 (dist=60 <= 75) brakes with 0.55x!
         moves_1: list[tuple[int, int]] = []
         seq_1 = iter([
             cv_mod.CastReticle("red", 520, 340, 0.2, 0.7, 0, 400),
@@ -1573,8 +1573,8 @@ class TestCoastalAIHelpers(unittest.TestCase):
         self.assertEqual(res1.status, "hit_cast")
         self.assertEqual(len(moves_1), 2)
         # Step 1 (far, uncalibrated) capped <= 360; step 2 (near dist=60px) finely damped << step 1!
-        self.assertEqual(moves_1[0][0], 420)
-        self.assertLess(moves_1[1][0], 220)
+        self.assertEqual(moves_1[0][0], 360)
+        self.assertLess(moves_1[1][0], 110)
         self.assertIsNotNone(tracker.reticle_gain)
         assert tracker.reticle_gain is not None
         self.assertLess(tracker.reticle_gain[0], 2.8)

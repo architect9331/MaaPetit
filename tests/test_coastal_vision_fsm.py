@@ -70,7 +70,7 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         ret = cv_mod.CastReticle("miss", 500, 500, 0.9, 0.4, 8, 50)
         servo = cv_mod._ReticleServo(tracker, vertical_scale=1.0)
         self.assertEqual(servo.approach_move(ret, 900, 500, 400, direct=True), (998, 0))
-        self.assertEqual(servo.approach_move(ret, 900, 500, 400), (420, 0))  # E-1b far cap
+        self.assertEqual(servo.approach_move(ret, 900, 500, 400), (320, 0))
         self.assertEqual(servo.approach_move(ret, 560, 500, 60, direct=True), servo.approach_move(ret, 560, 500, 60))
         tracker.record_reticle_gain(4, 4)
         servo = cv_mod._ReticleServo(tracker, vertical_scale=1.25)
@@ -87,14 +87,13 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         initial = cv_mod.FishShadow(800, 340, 400, 82, (780, 325, 40, 30), 180, False, "ai_fish")
         fish = cv_mod.FishShadow(900, 340, 400, 82, (880, 325, 40, 30), 180, False, "ai_fish")
         # Intermediate x positions from the camera before the final solid lock.
-        # E-1e pacing: start hold 0.16 s, direct settle 0.050 s, near cap 420 counts (was 320).
         for enabled, visible, positions, expected, waits_ms in (
-            (True, True, [700, 700], [1344], [160, 50]),  # Repeated capture: wait for fresh feedback.
-            (True, True, [865], [1344], [160, 50]),  # A near miss turns solid without nudging.
-            (True, True, [700, 840], [1344], [160, 50]),  # Still moving, then locks.
-            (True, True, [], [1344], [160, 50]),  # Instant hit does not need an extra sample.
-            (True, False, [700], [420, 420], [160]),
-            (False, True, [700], [420, 420], [160]),
+            (True, True, [700, 700], [1344], [120, 30, 30]),  # Repeated capture: wait for fresh feedback.
+            (True, True, [865], [1344], [120, 65]),  # A near miss turns solid without nudging.
+            (True, True, [700, 840], [1344], [120, 30, 65]),  # Still moving, then locks.
+            (True, True, [], [1344], [120]),  # Instant hit does not need an extra sample.
+            (True, False, [700], [320, 320], [65, 65]),
+            (False, True, [700], [320, 320], [65, 65]),
         ):
             with self.subTest(enabled=enabled, visible=visible, positions=positions):
                 tracker = cv_mod.CoastalAdaptiveTracker()

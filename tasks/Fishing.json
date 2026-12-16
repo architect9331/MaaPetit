@@ -936,6 +936,36 @@
         }
       ]
     },
+    "InlandLakeFishing_PatrolSource": {
+      "type": "select",
+      "label": "$option.InlandLakeFishing_PatrolSource.label",
+      "description": "$option.InlandLakeFishing_PatrolSource.description",
+      "default_case": "white_line",
+      "cases": [
+        {
+          "name": "white_line",
+          "label": "$option.InlandLakeFishing_PatrolSource.case.white_line",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "patrol_source": "white_line"
+              }
+            }
+          }
+        },
+        {
+          "name": "water_edge",
+          "label": "$option.InlandLakeFishing_PatrolSource.case.water_edge",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "patrol_source": "water_edge"
+              }
+            }
+          }
+        }
+      ]
+    },
     "InlandLakeFishing_LineModel": {
       "type": "select",
       "label": "$option.InlandLakeFishing_LineModel.label",
@@ -1575,6 +1605,7 @@
         "InlandLakeFishing_NoCatchStop",
         "InlandLakeFishing_TargetQuality",
         "InlandLakeFishing_CastStrategy",
+        "InlandLakeFishing_PatrolSource",
         "InlandLakeFishing_LineModel",
         "InlandLakeFishing_RouteEndMode",
         "InlandLakeFishing_EnableSprint",

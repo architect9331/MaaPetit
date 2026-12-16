@@ -67,9 +67,8 @@ class LineContour2DPlan:
     reach_px: float = 0.0
     rear_px: int = 0
     mask_px: int = 0
-    # Water-edge follower only: no shoreline near the feet is visible in front (e.g. the camera
-    # looks across the water at the opposite bank after a catch); the plan is an in-place
-    # search turn (`±88°`) toward the locked loop direction instead of a walkable heading.
+    # Opt-in annotation used by the water-edge follower: in-place search turn toward
+    # the locked loop direction instead of a walkable heading. Inert for white-line patrol.
     search_turn: bool = False
 
 
@@ -499,7 +498,7 @@ def should_white_line_sprint(
     max_preview = 22.0 if currently_sprinting else 16.0
     if abs(float(plan.bearing_deg)) > max_bearing or abs(float(plan.preview_bearing_deg)) > max_preview:
         return False
-    if (not currently_sprinting) and int(straight_ticks) < 2:
+    if (not currently_sprinting) and int(straight_ticks) < 3:
         return False
     return True
 
