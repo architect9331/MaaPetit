@@ -479,7 +479,7 @@ pub(super) async fn fetch_gameta(
 
             let mut items: Vec<Value> = Vec::new();
             for entry in listings {
-                if !entry.get("sold").map_or(true, Value::is_null) {
+                if entry.get("sold").is_some_and(|v| !v.is_null()) {
                     continue;
                 }
                 let Some(item_id) = entry.get("item").and_then(|v| v.as_u64()) else {
