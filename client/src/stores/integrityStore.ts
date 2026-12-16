@@ -101,6 +101,7 @@ function logReportOnce(report: IntegrityReport): void {
 interface IntegrityStoreState {
   report: IntegrityReport | null;
   loading: boolean;
+  error: boolean;
   dismissedKey: string | null;
   refresh: () => Promise<IntegrityReport | null>;
   recheck: () => Promise<IntegrityReport | null>;
@@ -111,6 +112,7 @@ interface IntegrityStoreState {
 export const useIntegrityStore = create<IntegrityStoreState>((set, get) => ({
   report: null,
   loading: false,
+  error: false,
   dismissedKey: readStoredDismissKey(),
 
   refresh: async () => {
@@ -127,11 +129,14 @@ export const useIntegrityStore = create<IntegrityStoreState>((set, get) => ({
         );
         if (report && seq === latestRequestSeq) {
           logReportOnce(report);
-          set({ report });
+          set({ report, error: false });
         }
-        return report;
+        return get().report;
       } catch (error) {
         loggers.app.debug('Failed to query integrity status:', error);
+        if (!get().report) {
+          set({ error: true });
+        }
         return get().report;
       } finally {
         inflightRefresh = null;
@@ -146,7 +151,7 @@ export const useIntegrityStore = create<IntegrityStoreState>((set, get) => ({
 
   recheck: async () => {
     if (get().loading) return get().report;
-    set({ loading: true });
+    set({ loading: true, error: false });
     try {
       const report = await command<IntegrityReport>(
         'recheck_integrity',
@@ -156,10 +161,13 @@ export const useIntegrityStore = create<IntegrityStoreState>((set, get) => ({
       // earlier in-flight refresh (e.g. from Stage 2 startup event) cannot overwrite it.
       latestRequestSeq += 1;
       logReportOnce(report);
-      set({ report });
+      set({ report, error: false });
       return report;
     } catch (error) {
       loggers.app.warn('Failed to recheck integrity:', error);
+      if (!get().report) {
+        set({ error: true });
+      }
       return get().report;
     } finally {
       set({ loading: false });
@@ -183,5 +191,5 @@ export function resetIntegrityStoreForTests(): void {
   inflightRefresh = null;
   pendingRefresh = false;
   latestRequestSeq = 0;
-  useIntegrityStore.setState({ report: null, loading: false, dismissedKey: null });
+  useIntegrityStore.setState({ report: null, loading: false, error: false, dismissedKey: null });
 }

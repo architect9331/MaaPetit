@@ -10,7 +10,7 @@ Implements full-package (Option B) manifest coverage:
   `resource/`, `ai/`, `docs/`, `licenses/`, and root binaries/notices).
 - Blacklist: strictly separated into top-level runtime-mutable directories (`config`, `cache`,
   `logs`, `debug`, `debug_exports`, `assets`, `exports`) and arbitrary-depth runtime artifacts
-  (`__pycache__`, `.pyc`, `.pyo`, `.pdb`), so user/runtime data never triggers false positives
+  (`__pycache__`, `.pdb`; bare `.pyc`/`.pyo` outside `__pycache__` stay tracked), so user/runtime data never triggers false positives
   while subdirectories like `maapetit/config/` cannot hide injected files.
 """
 
@@ -20,12 +20,14 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
 import tempfile
 from pathlib import Path
-from collections.abc import Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any
 
 SCHEMA_VERSION = 1
@@ -241,6 +243,22 @@ def _validate_strict_manifest(
         )
 
 
+def _validate_rel_path(rel: str) -> None:
+    if (
+        not rel
+        or "\x00" in rel
+        or "\\" in rel
+        or ":" in rel
+        or rel.startswith("/")
+        or rel.endswith("/")
+        or "//" in rel
+    ):
+        raise ValueError(f"Invalid manifest relative path: {rel!r}")
+    for part in rel.split("/"):
+        if part in ("", ".", ".."):
+            raise ValueError(f"Invalid manifest relative path component in {rel!r}")
+
+
 def _assert_no_case_collisions(paths: list[str], context: str) -> None:
     seen: dict[str, str] = {}
     for rel in paths:
@@ -279,18 +297,18 @@ def build_manifest(
         {"dir": "resource/platforms", "extensions": ["json", "jsonc"], "recursive": True},
         {
             "dir": maapetit_pkg,
-            "extensions": ["py", "json", "pyd", "so", "dylib"],
+            "extensions": ["py", "pyc", "pyo", "json", "pyd", "so", "dylib"],
             "recursive": True,
         },
         {
             "dir": site_packages,
-            "extensions": ["pth", "pyc"],
+            "extensions": ["pth", "pyc", "pyo"],
             "filenames": sorted(SITE_PACKAGES_HOOK_FILES),
             "recursive": False,
         },
         {
             "dir": "python",
-            "extensions": ["py", "pyc", "pyd", "so", "dylib", "pth", "_pth"],
+            "extensions": ["py", "pyc", "pyo", "pyd", "so", "dylib", "pth", "_pth"],
             "filenames": sorted(SITE_PACKAGES_HOOK_FILES | {"maapetit"}),
             "recursive": False,
         },
@@ -300,7 +318,7 @@ def build_manifest(
         watched_dirs.append(
             {
                 "dir": lib_version_dir,
-                "extensions": ["py", "pyc", "pyd", "so", "dylib", "pth"],
+                "extensions": ["py", "pyc", "pyo", "pyd", "so", "dylib", "pth"],
                 "filenames": sorted(SITE_PACKAGES_HOOK_FILES),
                 "recursive": False,
             }
@@ -363,6 +381,10 @@ def build_manifest(
         tier2[rel] = {"size": size, "sha256": digest}
 
     symlinks = _walk_symlinks(root)
+    for rel in (*tier1.keys(), *tier2.keys(), *symlinks.keys()):
+        _validate_rel_path(rel)
+    for watched in watched_dirs:
+        _validate_rel_path(str(watched["dir"]))
     _assert_no_case_collisions(all_shipped_rels + list(symlinks.keys()), "release root + symlinks")
 
     if strict:
@@ -434,6 +456,33 @@ def resolve_openssl3() -> str | None:
     return None
 
 
+@contextmanager
+def _temp_pem_key(key_pem: str, *, prefix: str) -> Generator[tuple[Path, Path]]:
+    """Write a PEM private key to a mode-0600 temp file and zero/unlink it on exit."""
+    pem_bytes = key_pem.strip().encode("utf-8") + b"\n"
+    with tempfile.TemporaryDirectory(prefix=prefix) as tmpdir:
+        tmp = Path(tmpdir)
+        key_path = tmp / "key.pem"
+        try:
+            open_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+            fd = os.open(key_path, open_flags, 0o600)
+            with os.fdopen(fd, "wb") as key_file:
+                key_file.write(pem_bytes)
+            if os.name == "posix":
+                os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)
+            yield tmp, key_path
+        finally:
+            if key_path.exists():
+                try:
+                    key_path.write_bytes(b"\x00" * len(pem_bytes))
+                except OSError:
+                    pass
+                try:
+                    key_path.unlink()
+                except OSError:
+                    pass
+
+
 def sign_manifest_bytes(
     manifest_bytes: bytes,
     key_pem: str,
@@ -448,63 +497,159 @@ def sign_manifest_bytes(
             "Install OpenSSL 3 or set OPENSSL_BIN."
         )
 
-    pem_bytes = key_pem.strip().encode("utf-8") + b"\n"
-    with tempfile.TemporaryDirectory(prefix="maapetit-sign-") as tmpdir:
-        tmp = Path(tmpdir)
-        key_path = tmp / "key.pem"
+    with _temp_pem_key(key_pem, prefix="maapetit-sign-") as (tmp, key_path):
         payload_path = tmp / "payload.bin"
         sig_path = tmp / "manifest.sig"
-        try:
-            open_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-            fd = os.open(key_path, open_flags, 0o600)
-            with os.fdopen(fd, "wb") as key_file:
-                key_file.write(pem_bytes)
-            if os.name == "posix":
-                os.chmod(key_path, stat.S_IRUSR | stat.S_IWUSR)
+        payload_path.write_bytes(DOMAIN_PREFIX + manifest_bytes)
+        proc = subprocess.run(
+            [
+                binary,
+                "pkeyutl",
+                "-sign",
+                "-inkey",
+                str(key_path),
+                "-rawin",
+                "-in",
+                str(payload_path),
+                "-out",
+                str(sig_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            stderr = proc.stderr.strip() or proc.stdout.strip()
+            raise RuntimeError(f"OpenSSL Ed25519 signing failed (exit {proc.returncode}): {stderr}")
 
-            payload_path.write_bytes(DOMAIN_PREFIX + manifest_bytes)
-            proc = subprocess.run(
-                [
-                    binary,
-                    "pkeyutl",
-                    "-sign",
-                    "-inkey",
-                    str(key_path),
-                    "-rawin",
-                    "-in",
-                    str(payload_path),
-                    "-out",
-                    str(sig_path),
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=30,
+        sig_bytes = sig_path.read_bytes()
+        if len(sig_bytes) != 64:
+            raise RuntimeError(f"Expected 64-byte Ed25519 signature, got {len(sig_bytes)} bytes")
+        return sig_bytes
+
+
+ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
+DEFAULT_INTEGRITY_RS = (
+    Path(__file__).resolve().parent.parent
+    / "client"
+    / "src-tauri"
+    / "crates"
+    / "maapetit-core"
+    / "src"
+    / "integrity.rs"
+)
+
+
+def parse_embedded_public_key(rust_file: Path = DEFAULT_INTEGRITY_RS) -> bytes:
+    """Parse `OFFICIAL_PUBLIC_KEY: [u8; 32]` from Rust source."""
+    text = rust_file.read_text(encoding="utf-8")
+    match = re.search(
+        r"const\s+OFFICIAL_PUBLIC_KEY\s*:\s*\[u8;\s*32\]\s*=\s*\[(.*?)\];",
+        text,
+        re.DOTALL,
+    )
+    if not match:
+        raise RuntimeError(f"Could not locate OFFICIAL_PUBLIC_KEY in {rust_file}")
+    body = re.sub(r"/\*.*?\*/", "", match.group(1), flags=re.DOTALL)
+    body = re.sub(r"//[^\n]*", "", body).strip()
+    repeat_match = re.fullmatch(r"(0x[0-9a-fA-F_]+|[0-9_]+)(?:_?u8)?\s*;\s*32", body)
+    if repeat_match:
+        val = int(repeat_match.group(1).replace("_", ""), 0)
+        if not 0 <= val <= 255:
+            raise RuntimeError(f"Out-of-range byte {val} in OFFICIAL_PUBLIC_KEY")
+        return bytes([val]) * 32
+    tokens = [tok.strip() for tok in body.split(",") if tok.strip()]
+    if len(tokens) != 32:
+        raise RuntimeError(
+            f"Expected 32 bytes in OFFICIAL_PUBLIC_KEY in {rust_file}, found {len(tokens)}"
+        )
+    parsed: list[int] = []
+    for tok in tokens:
+        cleaned = (tok[:-2] if tok.endswith("u8") else tok).replace("_", "")
+        val = int(cleaned, 0)
+        if not 0 <= val <= 255:
+            raise RuntimeError(f"Out-of-range byte {val} in OFFICIAL_PUBLIC_KEY")
+        parsed.append(val)
+    return bytes(parsed)
+
+
+def derive_ed25519_public_key(
+    key_pem: str,
+    *,
+    openssl_bin: str | None = None,
+) -> bytes:
+    """Derive the raw 32-byte Ed25519 public key from a private key PEM via OpenSSL 3."""
+    binary = openssl_bin or resolve_openssl3()
+    if not binary:
+        raise RuntimeError(
+            "OpenSSL 3.x is required to derive the Ed25519 public key. "
+            "Install OpenSSL 3 or set OPENSSL_BIN."
+        )
+    with _temp_pem_key(key_pem, prefix="maapetit-pub-") as (tmp, key_path):
+        pub_path = tmp / "pub.der"
+        proc = subprocess.run(
+            [binary, "pkey", "-in", str(key_path), "-pubout", "-outform", "DER", "-out", str(pub_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            stderr = proc.stderr.strip() or proc.stdout.strip()
+            raise RuntimeError(f"OpenSSL public key derivation failed (exit {proc.returncode}): {stderr}")
+        der = pub_path.read_bytes()
+        if len(der) != 44 or not der.startswith(ED25519_SPKI_PREFIX):
+            raise RuntimeError(
+                f"Expected 44-byte Ed25519 SPKI DER public key, got {len(der)} bytes"
             )
-            if proc.returncode != 0:
-                stderr = proc.stderr.strip() or proc.stdout.strip()
-                raise RuntimeError(f"OpenSSL Ed25519 signing failed (exit {proc.returncode}): {stderr}")
+        return der[-32:]
 
-            sig_bytes = sig_path.read_bytes()
-            if len(sig_bytes) != 64:
-                raise RuntimeError(f"Expected 64-byte Ed25519 signature, got {len(sig_bytes)} bytes")
-            return sig_bytes
-        finally:
-            if key_path.exists():
-                try:
-                    key_path.write_bytes(b"\x00" * len(pem_bytes))
-                except OSError:
-                    pass
-                try:
-                    key_path.unlink()
-                except OSError:
-                    pass
+
+def verify_signing_key_matches_embedded(
+    key_pem: str,
+    *,
+    integrity_rs_path: Path | None = None,
+    openssl_bin: str | None = None,
+) -> None:
+    """Fail closed if OFFICIAL_PUBLIC_KEY is all-zero or does not match the signing private key."""
+    rust_file = integrity_rs_path or DEFAULT_INTEGRITY_RS
+    embedded = parse_embedded_public_key(rust_file)
+    if embedded == bytes(32):
+        raise RuntimeError(
+            f"Refusing to sign release while OFFICIAL_PUBLIC_KEY in {rust_file} is the all-zero placeholder."
+        )
+    derived = derive_ed25519_public_key(key_pem, openssl_bin=openssl_bin)
+    if derived != embedded:
+        raise RuntimeError(
+            f"Signing key public key ({derived.hex()[:16]}...) does not match "
+            f"OFFICIAL_PUBLIC_KEY ({embedded.hex()[:16]}...) in {rust_file}."
+        )
+
+
+def assert_archive_covers_manifest(
+    manifest_path: Path,
+    archive_rel_paths: Iterable[str],
+) -> None:
+    """Assert that every manifest entry (and manifest/sig files) is present in the release archive."""
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    expected: set[str] = {MANIFEST_FILENAME}
+    expected.update(manifest.get("tier1", {}).keys())
+    expected.update(manifest.get("tier2", {}).keys())
+    expected.update(manifest.get("symlinks", {}).keys())
+    if (manifest_path.parent / SIGNATURE_FILENAME).is_file():
+        expected.add(SIGNATURE_FILENAME)
+    archived = {rel.replace("\\", "/") for rel in archive_rel_paths}
+    missing = sorted(expected - archived)
+    if missing:
+        sample = ", ".join(missing[:8])
+        suffix = f" (+{len(missing) - 8} more)" if len(missing) > 8 else ""
+        raise RuntimeError(
+            f"Release archive is missing {len(missing)} manifest-tracked file(s): {sample}{suffix}"
+        )
 
 
 def resolve_git_commit(repo_root: Path | None = None) -> str:
-    env_sha = os.environ.get("GITHUB_SHA", "").strip()
-    if env_sha:
-        return env_sha[:12]
     try:
         proc = subprocess.run(
             ["git", "rev-parse", "--short=12", "HEAD"],
@@ -518,6 +663,9 @@ def resolve_git_commit(repo_root: Path | None = None) -> str:
             return proc.stdout.strip()
     except (OSError, subprocess.SubprocessError):
         pass
+    env_sha = os.environ.get("GITHUB_SHA", "").strip()
+    if env_sha:
+        return env_sha[:12]
     return "unknown"
 
 
@@ -531,6 +679,8 @@ def generate_and_sign(
     signing_key_pem: str | None = None,
     require_signature: bool | None = None,
     strict: bool = True,
+    verify_embedded_pubkey: bool = True,
+    integrity_rs_path: Path | None = None,
 ) -> tuple[Path, Path | None]:
     """Generate integrity-manifest.json and optionally sign integrity-manifest.sig."""
     root = root.resolve()
@@ -562,6 +712,8 @@ def generate_and_sign(
     )
     sig_path = root / SIGNATURE_FILENAME
     if key and key.strip():
+        if verify_embedded_pubkey:
+            verify_signing_key_matches_embedded(key, integrity_rs_path=integrity_rs_path)
         sig_bytes = sign_manifest_bytes(manifest_bytes, key)
         sig_path.write_bytes(sig_bytes)
         print(

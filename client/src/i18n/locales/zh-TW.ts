@@ -3570,6 +3570,7 @@ export default {
       officialClean: '官方原版（已驗證）',
       devBuild: '開發建置',
       checking: '正在驗證完整性...',
+      unavailable: '無法取得完整性狀態',
     },
     banner: {
       unofficial: '目前執行的是非官方建置版本（如自行編譯或社群衍生版）。依據 AGPL-3.0 授權你可以自由修改，但官方僅對原版發布提供技術支援。',

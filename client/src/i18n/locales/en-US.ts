@@ -3655,6 +3655,7 @@ export default {
       officialClean: 'Official Build (Verified)',
       devBuild: 'Dev Build',
       checking: 'Verifying integrity...',
+      unavailable: 'Unable to read integrity status',
     },
     banner: {
       unofficial: 'You are running an unofficial build (such as a self-compiled or community-modified version). Under AGPL-3.0 you are free to modify the software, but official support is only provided for official releases.',

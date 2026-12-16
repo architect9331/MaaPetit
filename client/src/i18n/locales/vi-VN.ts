@@ -3691,6 +3691,7 @@ export default {
       officialClean: 'Bản chính thức (Đã xác minh)',
       devBuild: 'Bản phát triển',
       checking: 'Đang kiểm tra tính toàn vẹn...',
+      unavailable: 'Không thể đọc trạng thái toàn vẹn',
     },
     banner: {
       unofficial: 'Bạn đang chạy bản dựng không chính thức (tự biên dịch hoặc bản sửa đổi từ cộng đồng). Theo AGPL-3.0 bạn có quyền chỉnh sửa, nhưng hỗ trợ chính thức chỉ áp dụng cho bản phát hành gốc.',

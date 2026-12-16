@@ -113,11 +113,17 @@ jobs:
           workspaces: client/src-tauri
           prefix-key: v1-rust
           cache-on-failure: false
-      - name: Build and verify release packages
+      - name: Build Windows desktop client
+        if: steps.client-cache.outputs.cache-hit != 'true'
         shell: pwsh
         env:
           CARGO_INCREMENTAL: '0'
+        run: ./scripts/build.ps1 -Action Build
+      - name: Package and verify release packages
+        shell: pwsh
+        env:
           INTEGRITY_SIGNING_KEY: ${{ secrets.INTEGRITY_SIGNING_KEY }}
+          MAAPETIT_REQUIRE_INTEGRITY_SIGNATURE: ${{ !github.event.repository.fork && '1' || '0' }}
         run: |
           $compiler = uv run --no-project python -c "import sys; sys.path.insert(0, 'scripts'); import release; print(release.find_makensis() or '')"
           if ($compiler) {
@@ -126,7 +132,12 @@ jobs:
           } else {
             Write-Warning 'NSIS 3 makensis.exe is unavailable; Auto mode will skip the optional setup package.'
           }
-          ./scripts/build.ps1 -Action Package -InstallerMode Auto -ClientCache .build/client-cache -SaveClientCache .build/client-cache
+          if ('${{ steps.client-cache.outputs.cache-hit }}' -eq 'true') {
+            uv run --no-project python scripts/release.py package --installer auto --client-cache .build/client-cache
+          } else {
+            uv run --no-project python scripts/release.py package --installer auto --save-client-cache .build/client-cache
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Release packaging failed' }
       - uses: actions/upload-artifact@v6
         with:
           name: MaaPetit-Windows-x64

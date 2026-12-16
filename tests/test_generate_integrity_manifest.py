@@ -149,6 +149,7 @@ def test_generate_and_sign_with_openssl3(tmp_path: Path, monkeypatch: pytest.Mon
         client_version="2.7.1-maapetit.29",
         commit="deadbeef",
         require_signature=True,
+        verify_embedded_pubkey=False,
     )
     assert manifest_path.is_file()
     assert sig_path is not None and sig_path.is_file()
@@ -259,3 +260,74 @@ def test_strict_validation_rejects_missing_core_files(tmp_path: Path) -> None:
         strict=False,
     )
     assert "interface.json" not in manifest["tier1"]
+
+
+def test_signing_key_embedded_pubkey_self_check(tmp_path: Path) -> None:
+    openssl = gim.resolve_openssl3()
+    if openssl is None:
+        pytest.skip("OpenSSL 3 not available")
+
+    priv_path = tmp_path / "ed25519_priv.pem"
+    subprocess.run([openssl, "genpkey", "-algorithm", "ED25519", "-out", str(priv_path)], check=True)
+    key_pem = priv_path.read_text(encoding="utf-8")
+    derived = gim.derive_ed25519_public_key(key_pem, openssl_bin=openssl)
+    assert len(derived) == 32
+
+    zero_rs = tmp_path / "zero_integrity.rs"
+    zero_rs.write_text("const OFFICIAL_PUBLIC_KEY: [u8; 32] = [0u8; 32];\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="all-zero placeholder"):
+        gim.verify_signing_key_matches_embedded(key_pem, integrity_rs_path=zero_rs, openssl_bin=openssl)
+
+    wrong_bytes = ", ".join(f"0x{(b ^ 0xFF):02x}" for b in derived)
+    mismatch_rs = tmp_path / "mismatch_integrity.rs"
+    mismatch_rs.write_text(f"const OFFICIAL_PUBLIC_KEY: [u8; 32] = [{wrong_bytes}];\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="does not match"):
+        gim.verify_signing_key_matches_embedded(key_pem, integrity_rs_path=mismatch_rs, openssl_bin=openssl)
+
+    match_bytes = ", ".join(f"0x{b:02x}" for b in derived)
+    match_rs = tmp_path / "match_integrity.rs"
+    match_rs.write_text(f"const OFFICIAL_PUBLIC_KEY: [u8; 32] = [{match_bytes}];\n", encoding="utf-8")
+    gim.verify_signing_key_matches_embedded(key_pem, integrity_rs_path=match_rs, openssl_bin=openssl)
+
+
+def test_archive_coverage_assertion_and_maapetit_pyc_watcher(tmp_path: Path) -> None:
+    stage = _make_stage(tmp_path / "stage", "windows-x86_64")
+    (stage / "python" / "Lib" / "site-packages" / "maapetit" / "bare.pyc").write_bytes(b"pyc")
+    manifest_path, _ = gim.generate_and_sign(
+        stage,
+        platform="windows-x86_64",
+        version="0.2.6-beta.7",
+        client_version="2.7.1-maapetit.29",
+        commit="abc123def456",
+        signing_key_pem="",
+    )
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    watched_by_dir = {w["dir"]: w for w in manifest["watched_dirs"]}
+    assert "pyc" in watched_by_dir["python/Lib/site-packages/maapetit"]["extensions"]
+    assert "pyo" in watched_by_dir["python/Lib/site-packages/maapetit"]["extensions"]
+
+    all_rels = {
+        gim.MANIFEST_FILENAME,
+        *manifest["tier1"].keys(),
+        *manifest["tier2"].keys(),
+        *manifest["symlinks"].keys(),
+    }
+    gim.assert_archive_covers_manifest(manifest_path, all_rels)
+    with pytest.raises(RuntimeError, match="missing 1 manifest-tracked"):
+        gim.assert_archive_covers_manifest(
+            manifest_path,
+            all_rels - {"python/Lib/site-packages/maapetit/bare.pyc"},
+        )
+
+
+def test_resolve_git_commit_prefers_head_and_rel_path_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_SHA", "ffffffffffffffffffffffffffffffffffffffff")
+    repo_root = Path(__file__).resolve().parent.parent
+    commit = gim.resolve_git_commit(repo_root)
+    assert commit != "ffffffffffff" and len(commit) >= 7
+
+    for bad in ("", "a:b", "a\\b", "a//b", "/abs", "dir/", "../escape", "a/./b"):
+        with pytest.raises(ValueError, match="Invalid manifest relative path"):
+            gim._validate_rel_path(bad)

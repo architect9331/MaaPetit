@@ -30,6 +30,7 @@ export function AboutSection() {
   const { t } = useTranslation();
   const integrityReport = useIntegrityStore((s) => s.report);
   const integrityLoading = useIntegrityStore((s) => s.loading);
+  const integrityError = useIntegrityStore((s) => s.error);
   const recheckIntegrity = useIntegrityStore((s) => s.recheck);
   const { projectInterface, interfaceTranslations, basePath, language } = useAppStore(
     useShallow((state) => ({
@@ -207,7 +208,11 @@ export function AboutSection() {
       <div className="rounded-[8px] border border-border bg-bg-panel px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5 min-w-0">
           {!integrityReport ? (
-            <Loader2 className="w-4 h-4 text-text-muted animate-spin shrink-0" aria-hidden="true" />
+            integrityError && !integrityLoading ? (
+              <ShieldAlert className="w-4 h-4 text-text-muted shrink-0" aria-hidden="true" />
+            ) : (
+              <Loader2 className="w-4 h-4 text-text-muted animate-spin shrink-0" aria-hidden="true" />
+            )
           ) : isIntegrityWarningStatus(integrityReport.status) ? (
             <ShieldAlert className="w-4 h-4 text-warning shrink-0" aria-hidden="true" />
           ) : (
@@ -223,7 +228,9 @@ export function AboutSection() {
                     ? t('integrity.badge.modified')
                     : integrityReport?.status === 'unofficial_build'
                       ? t('integrity.badge.unofficial')
-                      : t('integrity.status.checking')}
+                      : integrityError && !integrityLoading
+                        ? t('integrity.status.unavailable')
+                        : t('integrity.status.checking')}
             </div>
             {integrityReport && isIntegrityWarningStatus(integrityReport.status) && (
               <div className="text-[11px] leading-4 text-text-secondary">

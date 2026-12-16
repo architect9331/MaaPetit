@@ -211,8 +211,9 @@ uv run python scripts/optimize_onnx_models.py --check
 
 - 签名需要 OpenSSL 3：脚本依次尝试 OPENSSL_BIN、openssl、/opt/homebrew/opt/openssl@3/bin/openssl 等路径；macOS 自带的 LibreSSL 不支持 Ed25519 的 pkeyutl -rawin。
 - 首次发版前生成一次密钥对：openssl genpkey -algorithm ED25519 -out integrity_private.pem，再从 openssl pkey -in integrity_private.pem -pubout -outform DER 的输出取最后 32 字节公钥，填入 client/src-tauri/crates/maapetit-core/src/integrity.rs 的公钥常量；私钥全文存入 GitHub Actions Secret INTEGRITY_SIGNING_KEY。
-- 未配置 secret 时打包脚本跳过签名并打印警告，构建不会失败；公钥仍为全 0 占位时，客户端会把发布包判为 unofficial_build。正式发版建议设置 MAAPETIT_REQUIRE_INTEGRITY_SIGNATURE=1，让缺签名直接失败。
+- 未配置 secret 时打包脚本跳过签名并打印警告，构建不会失败；公钥仍为全 0 占位时，客户端会把发布包判为 unofficial_build。上游仓库正式发版工作流已默认启用 MAAPETIT_REQUIRE_INTEGRITY_SIGNATURE=1，缺签名会直接失败（本地或 fork 构建未设置时跳过签名并告警）。
 - 校验只覆盖清单内文件与 watched_dirs 中列出扩展名的文件；config/、cache/、logs/、debug/、debug_exports/、assets/、exports/ 等运行时目录不参与，__pycache__/ 与 .pdb 忽略，__pycache__ 之外的裸 .pyc 仍纳入清单。
+- 签名自检与边界：配置 INTEGRITY_SIGNING_KEY 时，打包脚本会派生公钥并与 integrity.rs 中的 OFFICIAL_PUBLIC_KEY 比对，全 0 占位或不匹配时直接中止构建；Windows 的 Uninstall.exe 列入忽略名单，macOS 的 Contents/MacOS/MaaPetit 位于 Contents/Resources/runtime 之外，由 Apple Bundle codesign 与公证覆盖。
 - 本地调试构建（debug_assertions）显示 dev_build，不参与官方签名判定。
 
 ## 许可证收集与目标机器环境

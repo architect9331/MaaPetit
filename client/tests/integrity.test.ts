@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as hostClient from '@/services/hostClient';
 import {
   dismissKeyFor,
   formatIntegritySummary,
@@ -85,5 +86,41 @@ describe('integrity helpers and diagnostic pipeline', () => {
     expect(isIntegrityBannerDismissed(first, useIntegrityStore.getState().dismissedKey)).toBe(true);
     expect(isIntegrityBannerDismissed(second, useIntegrityStore.getState().dismissedKey)).toBe(false);
     resetIntegrityStoreForTests();
+  });
+
+  it('returns latest store report when refresh loses race to recheck and tracks error state', async () => {
+    resetIntegrityStoreForTests();
+    let resolveRefresh!: (value: IntegrityReport | null) => void;
+    const refreshSpy = vi
+      .spyOn(hostClient, 'query')
+      .mockImplementationOnce(
+        () =>
+          new Promise<IntegrityReport | null>((resolve) => {
+            resolveRefresh = resolve;
+          }),
+      )
+      .mockRejectedValueOnce(new Error('ipc offline'));
+    const freshClean = makeReport({ status: 'official_clean', reason: 'ok', mode: 'full' });
+    const recheckSpy = vi.spyOn(hostClient, 'command').mockResolvedValueOnce(freshClean);
+
+    try {
+      const refreshPromise = useIntegrityStore.getState().refresh();
+      const recheckResult = await useIntegrityStore.getState().recheck();
+      expect(recheckResult).toEqual(freshClean);
+
+      resolveRefresh(makeReport({ status: 'official_modified', mode: 'fast' }));
+      const refreshResult = await refreshPromise;
+      expect(refreshResult).toEqual(freshClean);
+      expect(useIntegrityStore.getState().report).toEqual(freshClean);
+
+      resetIntegrityStoreForTests();
+      const failed = await useIntegrityStore.getState().refresh();
+      expect(failed).toBeNull();
+      expect(useIntegrityStore.getState().error).toBe(true);
+    } finally {
+      refreshSpy.mockRestore();
+      recheckSpy.mockRestore();
+      resetIntegrityStoreForTests();
+    }
   });
 });

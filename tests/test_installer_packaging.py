@@ -697,7 +697,8 @@ class InstallerPackagingTests(unittest.TestCase):
             for suffix in ('-setup.exe', '-win-x86_64.zip', '.patch.zip'):
                 self.assertIn(suffix, notes)
         workflow = (ROOT / '.github/workflows/build-windows.yml').read_text()
-        self.assertIn('-InstallerMode Auto', workflow)
+        self.assertIn('--installer auto', workflow)
+        self.assertNotIn('--installer required', workflow)
         self.assertNotIn('-InstallerMode Required', workflow)
         chinese_build = (ROOT / 'docs/zh-cn/develop/build.md').read_text(encoding='utf-8')
         english_build = (ROOT / 'docs/en-us/develop/build.md').read_text(encoding='utf-8')

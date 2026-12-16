@@ -100,6 +100,7 @@ jobs:
       - name: Package and verify portable Linux tar.gz
         env:
           INTEGRITY_SIGNING_KEY: ${{ secrets.INTEGRITY_SIGNING_KEY }}
+          MAAPETIT_REQUIRE_INTEGRITY_SIGNATURE: ${{ (inputs.release_tag != '' && !github.event.repository.fork) && '1' || '0' }}
         run: |
           uv run --no-project python scripts/package_linux.py package
           ls -lh artifacts/

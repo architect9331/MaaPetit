@@ -3603,6 +3603,7 @@ export default {
       officialClean: '공식 빌드 (검증됨)',
       devBuild: '개발 빌드',
       checking: '무결성 확인 중...',
+      unavailable: '무결성 상태를 불러올 수 없음',
     },
     banner: {
       unofficial: '비공식 빌드(직접 빌드 또는 커뮤니티 수정판 등)를 실행 중입니다. AGPL-3.0에 따라 자유롭게 수정할 수 있지만 공식 지원은 공식 릴리스에만 제공됩니다.',

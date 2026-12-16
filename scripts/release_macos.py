@@ -227,6 +227,7 @@ def notarize(path, profile):
 
 
 def package(runtime, executable, output, *, identity="-", notary_profile=None, self_signed=False):
+    signing_key = os.environ.pop("INTEGRITY_SIGNING_KEY", "")
     native_host()
     if notary_profile and (identity == "-" or self_signed):
         raise ValueError("Notarization requires a Developer ID signing identity")
@@ -284,10 +285,11 @@ def package(runtime, executable, output, *, identity="-", notary_profile=None, s
         platform="macos-aarch64",
         version=release.read_json(ROOT/"interface.json")["version"],
         client_version=release.expected_client_version(ROOT),
+        signing_key_pem=signing_key,
     )
     sign(app, identity, executable=True, self_signed=self_signed)
-    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
     verify_runtime(resources/"runtime")
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
     version = release.read_json(ROOT/"interface.json")["version"]
     stem = f"MaaPetit-v{version}-macos-aarch64"
     archive = output/(stem+".zip")

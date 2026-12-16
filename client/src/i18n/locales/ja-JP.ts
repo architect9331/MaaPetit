@@ -3615,6 +3615,7 @@ export default {
       officialClean: '公式ビルド（検証済み）',
       devBuild: '開発ビルド',
       checking: '整合性を検証中...',
+      unavailable: '整合性ステータスを取得できません',
     },
     banner: {
       unofficial: '非公式ビルド（独自ビルドやコミュニティ改変版など）を実行しています。AGPL-3.0 に基づき自由に改変できますが、公式サポートは公式リリースのみ対象です。',

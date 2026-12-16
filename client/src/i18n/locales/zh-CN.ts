@@ -3585,6 +3585,7 @@ export default {
       officialClean: '官方原版（已校验）',
       devBuild: '开发构建',
       checking: '正在校验完整性...',
+      unavailable: '无法获取完整性状态',
     },
     banner: {
       unofficial: '当前运行的是非官方构建版本（如自行编译或社区衍生版）。依据 AGPL-3.0 协议你可以自由修改，但官方仅对原版发布提供技术支持。',
