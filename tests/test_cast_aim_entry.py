@@ -483,7 +483,7 @@ class MappingDiagnosticTests(TestCase):
         self.assertIsNone(result.range_anchor)
         self.assertEqual(result.samples, ())
 
-    def test_red_anchor_moves_toward_ocean_before_sampling(self) -> None:
+    def test_red_anchor_is_accepted_for_calibration(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         x = 569.0
         moves: list[tuple[int, int]] = []
@@ -862,6 +862,43 @@ class CastAimMappingActionTests(TestCase):
             diagnostic.assert_called_once()
             self.assertFalse(run.skipped)
             self.assertTrue(run.succeeded)
+
+    def test_water_edge_search_rotates_camera_to_find_sea(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        ocean = np.zeros((720, 1280), dtype=np.uint8)
+        ocean.reshape(-1)[:8000] = 255
+
+        class FakeRuntime:
+            stopped = False
+            controller = object()
+
+            def __init__(self) -> None:
+                self.frames = iter((frame, frame))
+
+            def capture(self):
+                return next(self.frames)
+
+            def sleep(self, _seconds: float) -> None:
+                pass
+
+            def log(self, *args, **kwargs) -> None:
+                pass
+
+        with (
+            patch.object(
+                action_mod,
+                "segment_open_ocean",
+                side_effect=(np.zeros((720, 1280), dtype=np.uint8), ocean),
+            ),
+            patch.object(action_mod, "detect_ocean_side", return_value="right"),
+            patch.object(action_mod, "relative_camera", return_value=True) as move,
+        ):
+            ok, side = action_mod._check_calibration_water_edge(
+                FakeRuntime(), "coastal", search_rotation=True
+            )
+        self.assertTrue(ok)
+        self.assertEqual(side, "right")
+        move.assert_called_once()
 
     def test_force_recalibrates_even_when_cache_exists(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

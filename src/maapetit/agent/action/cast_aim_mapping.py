@@ -38,7 +38,7 @@ from maapetit.agent.coastal_vision import (
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_vision import FishingVision, ensure_fishing_rod_equipped
 from maapetit.agent.game_view import DisplayProfile
-from maapetit.agent.navigation.controller import ForegroundInput
+from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.navigation.line_contour import plan_white_line_contour_2d
 from maapetit.agent.registration import agent_action
 
@@ -87,21 +87,47 @@ def cast_aim_cache_ready(
 def _check_calibration_water_edge(
     runtime: Runtime,
     mode: str,
+    *,
+    search_rotation: bool = False,
 ) -> tuple[bool, str | None]:
-    """Reuse the existing shoreline / pond-route checks before calibrating."""
-    frame = runtime.capture()
+    """Reuse the existing shoreline / pond-route checks before calibrating.
+
+    When the player is at the water's edge but currently facing inland, the
+    current frame legitimately contains no water.  A calibration may rotate
+    the camera around the player to find the sea/pond before failing.
+    """
+    rotated_steps = 0
+    attempts = 12 if search_rotation else 1
+    for attempt in range(attempts):
+        frame = runtime.capture()
+        if mode == "coastal":
+            ocean = segment_open_ocean(frame, tracker=CoastalAdaptiveTracker())
+            if np.count_nonzero(ocean) >= 8000:
+                side = detect_ocean_side(frame, ocean_mask=ocean)
+                return True, side
+        else:
+            plan = plan_white_line_contour_2d(frame)
+            if plan.found and float(plan.dist_to_line_px) <= 220.0:
+                return True, None
+        if attempt + 1 >= attempts:
+            break
+        if runtime.stopped:
+            break
+        if not relative_camera(runtime.controller, 600, 0, humanize=False):
+            break
+        rotated_steps += 1
+        runtime.sleep(0.12)
+    if rotated_steps:
+        for _ in range(rotated_steps):
+            if runtime.stopped:
+                break
+            relative_camera(runtime.controller, -600, 0, humanize=False)
+            runtime.sleep(0.06)
     if mode == "coastal":
-        ocean = segment_open_ocean(frame, tracker=CoastalAdaptiveTracker())
-        if np.count_nonzero(ocean) < 8000:
-            runtime.log("抛竿标定未检测到海岸水边，任务终止。")
-            return False, None
-        side = detect_ocean_side(frame, ocean_mask=ocean)
-        return True, side
-    plan = plan_white_line_contour_2d(frame)
-    if not plan.found or float(plan.dist_to_line_px) > 220.0:
+        runtime.log("抛竿标定未检测到海岸水边，任务终止。")
+    else:
         runtime.log("抛竿标定未检测到鱼塘水边路线，任务终止。")
-        return False, None
-    return True, None
+    return False, None
 
 
 def _seed_tracker_from_store(
@@ -161,7 +187,9 @@ def run_cast_aim_calibration(
         )
         return CastAimCalibrationRun(True, True)
     if require_location:
-        water_ok, detected_side = _check_calibration_water_edge(runtime, mode)
+        water_ok, detected_side = _check_calibration_water_edge(
+            runtime, mode, search_rotation=True
+        )
         if not water_ok:
             return CastAimCalibrationRun(False, False)
         if mode == "coastal" and ocean_side in (None, "auto"):
