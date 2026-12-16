@@ -51,6 +51,7 @@ class GainCacheState:
     y: float | None
     observed_x: bool
     observed_y: bool
+    needs_local: bool = True
 
     @property
     def complete(self) -> bool:
@@ -87,6 +88,7 @@ class CastAimGainStore:
         self.path = Path(path)
         self._saved: tuple[float | None, float | None] | None = None
         self._saved_observed: tuple[bool, bool] = (False, False)
+        self._saved_needs_local = True
 
     def load_state(self) -> GainCacheState | None:
         try:
@@ -106,6 +108,9 @@ class CastAimGainStore:
             if not isinstance(observed, list) or len(observed) != 2:
                 observed = [True, True]
             observed_x, observed_y = bool(observed[0]), bool(observed[1])
+            needs_local = data.get("needs_local", True)
+            if not isinstance(needs_local, bool):
+                needs_local = True
             for value in (x, y):
                 if value is not None and (type(value) not in (int, float) or not 0.5 <= float(value) <= 10.0):
                     return None
@@ -113,7 +118,10 @@ class CastAimGainStore:
                 return None
             self._saved = (None if x is None else float(x), None if y is None else float(y))
             self._saved_observed = (observed_x, observed_y)
-            return GainCacheState(self._saved[0], self._saved[1], observed_x, observed_y)
+            self._saved_needs_local = needs_local
+            return GainCacheState(
+                self._saved[0], self._saved[1], observed_x, observed_y, needs_local
+            )
         except (OSError, ValueError, KeyError, RecursionError):
             return None
 
@@ -156,8 +164,10 @@ class CastAimGainStore:
         gain: tuple[float, float],
         *,
         observed: tuple[bool, bool] = (True, True),
+        needs_local: bool | None = None,
     ) -> bool:
         previous = self._saved or (None, None)
+        local_expected = self._saved_needs_local if needs_local is None else bool(needs_local)
         x = float(gain[0]) if observed[0] else previous[0]
         y = float(gain[1]) if observed[1] else previous[1]
         if x is not None and not (0.5 <= x <= 10.0):
@@ -166,7 +176,11 @@ class CastAimGainStore:
             return False
         if x is None and y is None:
             return False
-        if self._saved == (x, y) and self._saved_observed == (observed[0], observed[1]):
+        if (
+            self._saved == (x, y)
+            and self._saved_observed == (observed[0], observed[1])
+            and self._saved_needs_local == local_expected
+        ):
             return True
         tmp: Path | None = None
         try:
@@ -184,6 +198,7 @@ class CastAimGainStore:
                         "x": x,
                         "y": y,
                         "observed": [bool(observed[0]), bool(observed[1])],
+                        "needs_local": local_expected,
                     },
                     stream,
                     allow_nan=False,
@@ -192,6 +207,7 @@ class CastAimGainStore:
             tmp = None
             self._saved = (x, y)
             self._saved_observed = (bool(observed[0]), bool(observed[1]))
+            self._saved_needs_local = local_expected
             return True
         except (OSError, ValueError):
             return False

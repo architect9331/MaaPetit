@@ -529,6 +529,7 @@ class CoastalAdaptiveTracker:
         self._reticle_samples = (0, 0)
         self._gain_history = GainHistory((None, None))
         self._correction_gain.clear()
+        self._flick_overshoots = 0
 
     def aim_trial_motion(self, *, direct: bool, probing: bool, retry: bool) -> None:
         if self._flick_trial is not None:

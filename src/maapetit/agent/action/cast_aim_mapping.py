@@ -199,14 +199,20 @@ def run_cast_aim_calibration(
         and result.global_gain_x is not None
         and result.global_gain_y is not None
     ):
-        saved = store.save((result.global_gain_x, result.global_gain_y))
+        saved = store.save(
+            (result.global_gain_x, result.global_gain_y),
+            needs_local=bool(result.needs_local and result.local_table_saved),
+        )
         if saved:
             _seed_tracker_from_store(tracker, store)
             if not result.local_table_saved:
                 try:
                     table_path.unlink(missing_ok=True)
                 except OSError:
-                    runtime.log("旧局部增益表清理失败，将保留但不会覆盖新全局倍率。", detail=True)
+                    runtime.log(
+                        "旧局部增益表清理失败；本次全局标定已禁用局部表，后续不会加载该旧文件。",
+                        detail=True,
+                    )
     if result.cancelled:
         runtime.log("抛竿映射标定已取消，未写入新倍率。", detail=True)
     observer_note = ""

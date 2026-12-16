@@ -1027,7 +1027,7 @@ def aim_and_cast_reticle_v2(
                 )
                 runtime.log(f"独立瞄准已加载{seed.source}倍率：{active_tracker.reticle_gain}。", detail=True)
     local_query: Callable[[float, float], tuple[float, float] | None] | None = None
-    if store is not None:
+    if store is not None and state.needs_local:
         local_table = CastAimLocalGainTable(
             calibration_mode,
             store.content_size,
