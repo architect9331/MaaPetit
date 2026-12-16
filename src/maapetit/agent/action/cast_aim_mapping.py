@@ -121,10 +121,12 @@ def run_cast_aim_calibration(
         _seed_tracker_from_store(tracker, store)
         runtime.log(
             f"检测到已有 cast_aim_v2 标定（{mode} {content_size[0]}x{content_size[1]}），"
-            "跳过重复标定。",
-            detail=True,
+            "跳过标定，直接继续后续任务。",
         )
         return CastAimCalibrationRun(True, True)
+    runtime.log(
+        "标定期间请勿移动鼠标，等待标定完成；完成后将自动继续已添加的后续任务。"
+    )
     if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
         runtime.log("抛竿瞄准标定未切换到鱼竿，任务中止。", detail=True)
         return CastAimCalibrationRun(False, False)

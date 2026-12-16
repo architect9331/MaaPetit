@@ -1,5 +1,29 @@
 import type { SelectedTask } from '@/types/interface';
 
+const CAST_AIM_CALIBRATION_TASKS = new Set([
+  'cast_aim_calibration_coastal',
+  'cast_aim_calibration_pond',
+]);
+
+/**
+ * Put cache clearing before calibration, and calibration before the fishing
+ * tasks they serve. The task queue is sequential; this prevents a fishing task
+ * from running before its calibration task even if the user selected them in
+ * the opposite order.
+ */
+export function prioritizeCastAimCalibrationTasks<T extends { taskName: string }>(
+  tasks: readonly T[],
+): T[] {
+  const clear = tasks.filter((task) => task.taskName === 'clear_cast_aim_cache');
+  const calibration = tasks.filter((task) => CAST_AIM_CALIBRATION_TASKS.has(task.taskName));
+  const rest = tasks.filter(
+    (task) =>
+      task.taskName !== 'clear_cast_aim_cache' &&
+      !CAST_AIM_CALIBRATION_TASKS.has(task.taskName),
+  );
+  return [...clear, ...calibration, ...rest];
+}
+
 export interface TaskRunFilterOptions {
   /** 从此任务开始运行（包含该任务，忽略之前的任务） */
   startFromTaskId?: string;

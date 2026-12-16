@@ -2443,6 +2443,11 @@ def run_inland_lake_fishing(
                     "当前没有鱼塘抛竿标定文件，请在「实验性任务」中手动添加并运行"
                     "「抛竿标定（鱼塘）」任务。"
                 )
+                counters.stop_reason = "缺少抛竿标定文件"
+                counters.telemetry_stop_reason = "cast_aim_calibration_missing"
+                return InlandLakeFishingResult(
+                    False, 0, 0, 0, 0, "cast_aim_calibration_missing"
+                )
 
         stop_ctrl.start()
         tracker.try_detect_account(runtime, frame=start_frame)

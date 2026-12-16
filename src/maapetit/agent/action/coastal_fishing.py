@@ -3662,6 +3662,7 @@ class CoastalFishingAction(CustomAction):
                         "当前没有海岸抛竿标定文件，请在「实验性任务」中手动添加并运行"
                         "「抛竿标定（海岸）」任务。"
                     )
+                    return False
             side_cn = "左侧" if ocean_side == "left" else "右侧"
             runtime.log(f"已锁定最俯视视角，检测到海面位于画面{side_cn}，开始沿海岸线巡逻。", detail=True)
             last_loop_at = task_time.monotonic()
