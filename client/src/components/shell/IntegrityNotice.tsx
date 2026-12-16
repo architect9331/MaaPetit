@@ -35,6 +35,15 @@ export function getIntegrityWarningText(t: TFunction, report: IntegrityReport): 
       extra: report.extraCount,
     });
   }
+  if (report.reason === 'manifest_missing' || report.reason === 'signature_missing') {
+    return t('integrity.banner.missingFiles');
+  }
+  if (report.reason === 'version_mismatch' || report.reason === 'platform_mismatch') {
+    return t('integrity.banner.mismatch');
+  }
+  if (report.reason === 'io_error') {
+    return t('integrity.banner.ioError');
+  }
   return t('integrity.banner.unofficial');
 }
 

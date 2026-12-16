@@ -226,8 +226,8 @@ def notarize(path, profile):
         raise RuntimeError(f"Apple notarization failed: {status}")
 
 
-def package(runtime, executable, output, *, identity="-", notary_profile=None, self_signed=False):
-    signing_key = os.environ.pop("INTEGRITY_SIGNING_KEY", "")
+def package(runtime, executable, output, *, identity="-", notary_profile=None, self_signed=False, signing_key_pem=None):
+    signing_key = signing_key_pem if signing_key_pem is not None else os.environ.get("INTEGRITY_SIGNING_KEY", "")
     native_host()
     if notary_profile and (identity == "-" or self_signed):
         raise ValueError("Notarization requires a Developer ID signing identity")
@@ -349,6 +349,7 @@ def main():
     elif args.action == "verify":
         verify_runtime(args.runtime)
     else:
+        signing_key = os.environ.pop("INTEGRITY_SIGNING_KEY", "")
         package(
             args.runtime,
             args.executable,
@@ -356,6 +357,7 @@ def main():
             identity=args.identity,
             notary_profile=args.notary_profile,
             self_signed=args.self_signed,
+            signing_key_pem=signing_key,
         )
 
 

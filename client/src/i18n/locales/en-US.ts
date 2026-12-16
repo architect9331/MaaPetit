@@ -3660,6 +3660,9 @@ export default {
     banner: {
       unofficial: 'You are running an unofficial build (such as a self-compiled or community-modified version). Under AGPL-3.0 you are free to modify the software, but official support is only provided for official releases.',
       modified: 'Local files differ from the official release manifest ({{modified}} modified, {{missing}} missing, {{extra}} extra). If you did not make these changes, please verify the download source; official troubleshooting is unavailable for modified builds.',
+      missingFiles: 'Integrity verification files are missing. If you downloaded an official release, check whether extraction was incomplete or antivirus software quarantined them.',
+      mismatch: 'The integrity manifest does not match this client version or platform, which usually indicates an incomplete update or mixed files.',
+      ioError: 'Unable to read local integrity verification files. Check file permissions or try re-extracting the official package.',
     },
     dialog: {
       details: 'View Details',

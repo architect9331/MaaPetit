@@ -1657,6 +1657,19 @@ mod export_manifest_tests {
         let longest = text.lines().map(|line| line.chars().count()).max().unwrap_or(0);
         assert!(longest <= MAX_MANIFEST_FIELD_CHARS + 20);
     }
+
+    #[test]
+    fn manifest_includes_integrity_section() {
+        let report: crate::integrity::IntegrityReport = serde_json::from_value(serde_json::json!({
+            "status": "official_modified", "reason": "files_tampered", "mode": "full",
+            "checkedAt": "2026-12-16T00:00:00Z", "modifiedCount": 1, "missingCount": 0, "extraCount": 0,
+            "modifiedFiles": ["tasks/daily.json"], "missingFiles": [], "extraFiles": []
+        })).unwrap();
+        let text = build_export_manifest(&chrono::Local::now(), 0, &[], &[], &sample_environment(), None, Some(&report));
+        assert!(text.contains("[Integrity]") && text.contains("Status: official_modified"));
+        assert!(text.contains("Reason: files_tampered") && text.contains("Changes: modified=1, missing=0, extra=0"));
+        assert!(text.contains("- tasks/daily.json"));
+    }
 }
 
 /// 扫描 `exports_root` 下子目录，按目录名里的时间戳新→旧排序，

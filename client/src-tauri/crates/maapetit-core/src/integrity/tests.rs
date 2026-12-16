@@ -684,3 +684,79 @@ fn manifest_symlinks_verified_on_fast_and_full() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn dist_override_directory_flagged_when_present_and_ignored_when_absent() {
+    let dir = temp_dir("dist_override");
+    let (sk, pk) = gen_keypair();
+    fs::write(dir.join("interface.json"), br#"{"version":"1.0"}"#).unwrap();
+    let manifest = serde_json::json!({
+        "schema_version": 1,
+        "version": "0.2.6",
+        "client_version": "2.7.1-maapetit.29",
+        "commit": "abc1234",
+        "platform": "windows-x86_64",
+        "hash_alg": "sha256",
+        "watched_dirs": [
+            {"dir": "dist", "extensions": ["html", "js"], "recursive": true}
+        ],
+        "tier1": {
+            "interface.json": {"size": 17, "sha256": sha256_hex(&dir.join("interface.json")).unwrap()}
+        },
+        "tier2": {}
+    });
+    let raw = serde_json::to_vec(&manifest).unwrap();
+    fs::write(dir.join(MANIFEST_FILENAME), &raw).unwrap();
+    let mut payload = Vec::from(DOMAIN_PREFIX);
+    payload.extend_from_slice(&raw);
+    fs::write(dir.join(SIGNATURE_FILENAME), sk.sign(&payload).as_ref()).unwrap();
+
+    let clean = verify_directory_with_params(&dir, IntegrityMode::Fast, &pk, "windows-x86_64", "2.7.1-maapetit.29", false);
+    assert_eq!(clean.status, IntegrityStatus::OfficialClean);
+
+    fs::create_dir_all(dir.join("dist/assets")).unwrap();
+    fs::write(dir.join("dist/index.html"), b"<html></html>").unwrap();
+    fs::write(dir.join("dist/assets/evil.js"), b"alert(1)").unwrap();
+
+    let modified = verify_directory_with_params(&dir, IntegrityMode::Fast, &pk, "windows-x86_64", "2.7.1-maapetit.29", false);
+    assert_eq!(modified.status, IntegrityStatus::OfficialModified);
+    assert!(modified.extra_files.contains(&"dist/index.html".to_string()));
+    assert!(modified.extra_files.contains(&"dist/assets/evil.js".to_string()));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn recheck_waits_for_inflight_full_when_only_fast_cached() {
+    let state = Arc::new(IntegrityState::new());
+    *state.snapshot.write().unwrap() = Some(IntegrityReport::simple(
+        IntegrityStatus::OfficialClean,
+        IntegrityReason::Ok,
+        IntegrityMode::Fast,
+    ));
+
+    let guard = state.check_state.lock().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    *state.wait_signal.lock().unwrap() = Some(tx);
+    let state_clone = Arc::clone(&state);
+    let worker = std::thread::spawn(move || {
+        state_clone.check_full_with_policy_with(
+            Instant::now,
+            FULL_RECHECK_COOLDOWN,
+            true,
+            true,
+            |_| panic!("should reuse in-flight Full result after waiting"),
+        )
+    });
+    rx.recv().unwrap();
+    *state.snapshot.write().unwrap() = Some(IntegrityReport::simple(
+        IntegrityStatus::OfficialModified,
+        IntegrityReason::FilesTampered,
+        IntegrityMode::Full,
+    ));
+    drop(guard);
+
+    let (report, changed) = worker.join().unwrap();
+    assert_eq!(report.mode, IntegrityMode::Full.as_str());
+    assert_eq!(report.status, IntegrityStatus::OfficialModified);
+    assert!(!changed);
+}

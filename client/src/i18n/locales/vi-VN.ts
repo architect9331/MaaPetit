@@ -3696,6 +3696,9 @@ export default {
     banner: {
       unofficial: 'Bạn đang chạy bản dựng không chính thức (tự biên dịch hoặc bản sửa đổi từ cộng đồng). Theo AGPL-3.0 bạn có quyền chỉnh sửa, nhưng hỗ trợ chính thức chỉ áp dụng cho bản phát hành gốc.',
       modified: 'Tệp cục bộ khác với bảng kê phát hành chính thức ({{modified}} sửa đổi, {{missing}} thiếu, {{extra}} thêm mới). Nếu bạn không tự sửa, hãy kiểm tra nguồn tải; hỗ trợ chính thức không áp dụng cho bản đã chỉnh sửa.',
+      missingFiles: 'Thiếu tệp xác minh tính toàn vẹn. Nếu bạn tải bản phát hành chính thức, hãy kiểm tra xem giải nén có bị thiếu hoặc phần mềm diệt virus có cách ly tệp hay không.',
+      mismatch: 'Tệp kê khai tính toàn vẹn không khớp với phiên bản hoặc nền tảng hiện tại, thường do cập nhật bị gián đoạn hoặc trộn lẫn tệp giữa các phiên bản.',
+      ioError: 'Không thể đọc tệp xác minh tính toàn vẹn cục bộ. Hãy kiểm tra quyền thư mục hoặc giải nén lại gói chính thức.',
     },
     dialog: {
       details: 'Xem chi tiết',

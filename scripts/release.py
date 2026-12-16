@@ -694,8 +694,9 @@ def installer_from_input(input_path: Path, output: Path | None = None) -> Path:
 
 
 def package(executable: Path, *, client_cache: Path | None = None, save_cache: Path | None = None,
-            installer_mode: Literal["auto", "required", "skip"] = "auto"):
-    signing_key = os.environ.pop("INTEGRITY_SIGNING_KEY", "")
+            installer_mode: Literal["auto", "required", "skip"] = "auto",
+            signing_key_pem: str | None = None) -> None:
+    signing_key = signing_key_pem if signing_key_pem is not None else os.environ.get("INTEGRITY_SIGNING_KEY", "")
     if installer_mode not in {"auto", "required", "skip"}:
         raise ValueError("Invalid installer mode")
     compiler = None if installer_mode == "skip" else find_makensis()
@@ -793,11 +794,13 @@ def main():
     elif args.command == "installer":
         print(f"Installer: {installer_from_input(args.input, args.output)}", flush=True)
     else:
+        signing_key = os.environ.pop("INTEGRITY_SIGNING_KEY", "")
         package(
             args.executable.resolve(),
             client_cache=args.client_cache.resolve() if args.client_cache else None,
             save_cache=args.save_client_cache.resolve() if args.save_client_cache else None,
             installer_mode=args.installer,
+            signing_key_pem=signing_key,
         )
 
 

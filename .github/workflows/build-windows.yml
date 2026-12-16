@@ -199,7 +199,9 @@ jobs:
     with:
       ref: ${{ needs.prepare.outputs.sha }}
       tag: v${{ needs.prepare.outputs.version }}
-    secrets: inherit
+    secrets:
+      SOURCEFORGE_SSH_KEY: ${{ secrets.SOURCEFORGE_SSH_KEY }}
+      SOURCEFORGE_KNOWN_HOSTS: ${{ secrets.SOURCEFORGE_KNOWN_HOSTS }}
 
   linux:
     needs: [prepare, publish]
@@ -210,7 +212,8 @@ jobs:
     with:
       ref: ${{ needs.prepare.outputs.sha }}
       release_tag: v${{ needs.prepare.outputs.version }}
-    secrets: inherit
+    secrets:
+      INTEGRITY_SIGNING_KEY: ${{ secrets.INTEGRITY_SIGNING_KEY }}
 
   macos:
     needs: [prepare, publish]
@@ -221,4 +224,5 @@ jobs:
     with:
       ref: ${{ needs.prepare.outputs.sha }}
       release_tag: v${{ needs.prepare.outputs.version }}
-    secrets: inherit
+    secrets:
+      INTEGRITY_SIGNING_KEY: ${{ secrets.INTEGRITY_SIGNING_KEY }}

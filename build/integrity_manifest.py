@@ -312,6 +312,11 @@ def build_manifest(
             "filenames": sorted(SITE_PACKAGES_HOOK_FILES | {"maapetit"}),
             "recursive": False,
         },
+        {
+            "dir": "dist",
+            "extensions": ["html", "htm", "xhtml", "xml", "js", "mjs", "cjs", "css", "wasm", "json", "svg"],
+            "recursive": True,
+        },
     ]
     lib_version_dir = site_packages.rsplit("/", 1)[0]
     if lib_version_dir != "python":
@@ -541,6 +546,15 @@ DEFAULT_INTEGRITY_RS = (
 )
 
 
+def _parse_rust_u8(token: str) -> int:
+    cleaned = (token[:-2] if token.endswith("u8") else token).replace("_", "")
+    base = 0 if cleaned.lower().startswith(("0x", "0o", "0b")) else 10
+    val = int(cleaned, base)
+    if not 0 <= val <= 255:
+        raise RuntimeError(f"Out-of-range byte {val} in OFFICIAL_PUBLIC_KEY")
+    return val
+
+
 def parse_embedded_public_key(rust_file: Path = DEFAULT_INTEGRITY_RS) -> bytes:
     """Parse `OFFICIAL_PUBLIC_KEY: [u8; 32]` from Rust source."""
     text = rust_file.read_text(encoding="utf-8")
@@ -553,25 +567,15 @@ def parse_embedded_public_key(rust_file: Path = DEFAULT_INTEGRITY_RS) -> bytes:
         raise RuntimeError(f"Could not locate OFFICIAL_PUBLIC_KEY in {rust_file}")
     body = re.sub(r"/\*.*?\*/", "", match.group(1), flags=re.DOTALL)
     body = re.sub(r"//[^\n]*", "", body).strip()
-    repeat_match = re.fullmatch(r"(0x[0-9a-fA-F_]+|[0-9_]+)(?:_?u8)?\s*;\s*32", body)
+    repeat_match = re.fullmatch(r"(0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|[0-9_]+)(?:_*u8)?\s*;\s*32", body)
     if repeat_match:
-        val = int(repeat_match.group(1).replace("_", ""), 0)
-        if not 0 <= val <= 255:
-            raise RuntimeError(f"Out-of-range byte {val} in OFFICIAL_PUBLIC_KEY")
-        return bytes([val]) * 32
+        return bytes([_parse_rust_u8(repeat_match.group(1))]) * 32
     tokens = [tok.strip() for tok in body.split(",") if tok.strip()]
     if len(tokens) != 32:
         raise RuntimeError(
             f"Expected 32 bytes in OFFICIAL_PUBLIC_KEY in {rust_file}, found {len(tokens)}"
         )
-    parsed: list[int] = []
-    for tok in tokens:
-        cleaned = (tok[:-2] if tok.endswith("u8") else tok).replace("_", "")
-        val = int(cleaned, 0)
-        if not 0 <= val <= 255:
-            raise RuntimeError(f"Out-of-range byte {val} in OFFICIAL_PUBLIC_KEY")
-        parsed.append(val)
-    return bytes(parsed)
+    return bytes(_parse_rust_u8(tok) for tok in tokens)
 
 
 def derive_ed25519_public_key(

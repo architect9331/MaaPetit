@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { getIntegrityWarningText } from '@/components/shell/IntegrityNotice';
 import * as hostClient from '@/services/hostClient';
 import {
   dismissKeyFor,
@@ -122,5 +123,33 @@ describe('integrity helpers and diagnostic pipeline', () => {
       recheckSpy.mockRestore();
       resetIntegrityStoreForTests();
     }
+  });
+
+  it('routes warning banner text by status and reason', () => {
+    const calls: Array<[string, Record<string, unknown> | undefined]> = [];
+    const t = ((key: string, params?: Record<string, unknown>) => {
+      calls.push([key, params]);
+      return key;
+    }) as unknown as Parameters<typeof getIntegrityWarningText>[0];
+    expect(getIntegrityWarningText(t, sampleModified)).toBe('integrity.banner.modified');
+    expect(calls[0]).toEqual(['integrity.banner.modified', { modified: 2, missing: 0, extra: 1 }]);
+    expect(getIntegrityWarningText(t, makeReport({ status: 'unofficial_build', reason: 'manifest_missing' }))).toBe(
+      'integrity.banner.missingFiles',
+    );
+    expect(getIntegrityWarningText(t, makeReport({ status: 'unofficial_build', reason: 'signature_missing' }))).toBe(
+      'integrity.banner.missingFiles',
+    );
+    expect(getIntegrityWarningText(t, makeReport({ status: 'unofficial_build', reason: 'version_mismatch' }))).toBe(
+      'integrity.banner.mismatch',
+    );
+    expect(getIntegrityWarningText(t, makeReport({ status: 'unofficial_build', reason: 'platform_mismatch' }))).toBe(
+      'integrity.banner.mismatch',
+    );
+    expect(getIntegrityWarningText(t, makeReport({ status: 'unofficial_build', reason: 'io_error' }))).toBe(
+      'integrity.banner.ioError',
+    );
+    expect(getIntegrityWarningText(t, makeReport({ status: 'unofficial_build', reason: 'signature_invalid' }))).toBe(
+      'integrity.banner.unofficial',
+    );
   });
 });

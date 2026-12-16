@@ -331,3 +331,24 @@ def test_resolve_git_commit_prefers_head_and_rel_path_validation(
     for bad in ("", "a:b", "a\\b", "a//b", "/abs", "dir/", "../escape", "a/./b"):
         with pytest.raises(ValueError, match="Invalid manifest relative path"):
             gim._validate_rel_path(bad)
+
+
+def test_dist_watched_dir_and_rust_u8_literal_parsing(tmp_path: Path) -> None:
+    stage = _make_stage(tmp_path / "stage", "windows-x86_64")
+    manifest = gim.build_manifest(
+        stage,
+        platform="windows-x86_64",
+        version="0.2.6-beta.7",
+        client_version="2.7.1-maapetit.29",
+        commit="abc123def456",
+    )
+    watched_by_dir = {w["dir"]: w for w in manifest["watched_dirs"]}
+    assert watched_by_dir["dist"]["recursive"] is True
+    assert {"html", "js"}.issubset(set(watched_by_dir["dist"]["extensions"]))
+
+    sample = ["08", "00", "0x12_u8", "0b101_u8", "0o7_u8"] + ["1"] * 27
+    rs = tmp_path / "sample_integrity.rs"
+    rs.write_text(f"const OFFICIAL_PUBLIC_KEY: [u8; 32] = [{', '.join(sample)}];\n", encoding="utf-8")
+    parsed = gim.parse_embedded_public_key(rs)
+    assert list(parsed[:5]) == [8, 0, 0x12, 5, 7]
+    assert len(parsed) == 32

@@ -250,6 +250,8 @@ struct CheckState {
 pub struct IntegrityState {
     snapshot: RwLock<Option<IntegrityReport>>,
     check_state: Mutex<CheckState>,
+    #[cfg(test)]
+    wait_signal: Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
 
 impl Default for IntegrityState {
@@ -273,6 +275,8 @@ impl IntegrityState {
                 last_full_check: None,
                 pinned_tier2_paths: HashSet::new(),
             }),
+            #[cfg(test)]
+            wait_signal: Mutex::new(None),
         }
     }
 
@@ -353,13 +357,23 @@ impl IntegrityState {
                 Ok(guard) => guard,
                 Err(std::sync::TryLockError::Poisoned(err)) => err.into_inner(),
                 Err(std::sync::TryLockError::WouldBlock) => {
-                    if let Some(report) = self.cached() {
+                    if let Some(report) = self
+                        .cached()
+                        .filter(|r| r.mode == IntegrityMode::Full.as_str())
+                    {
                         return (report, false);
                     }
-                    // Initial startup check is in flight with no snapshot yet; wait once
-                    // rather than fabricating a false UnofficialBuild/IoError report.
+                    // Initial startup or Stage 2 Full check is in flight with no Full snapshot yet;
+                    // wait once rather than returning a stale Fast report or fabricating an error.
+                    #[cfg(test)]
+                    if let Some(tx) = self.wait_signal.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                        let _ = tx.send(());
+                    }
                     let guard = self.check_state.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(report) = self.cached() {
+                    if let Some(report) = self
+                        .cached()
+                        .filter(|r| r.mode == IntegrityMode::Full.as_str())
+                    {
                         return (report, false);
                     }
                     guard

@@ -316,8 +316,9 @@ def package_linux(
     *,
     python_home: Path | None = None,
     output_dir: Path | None = None,
+    signing_key_pem: str | None = None,
 ) -> tuple[Path, Path]:
-    signing_key = os.environ.pop("INTEGRITY_SIGNING_KEY", "")
+    signing_key = signing_key_pem if signing_key_pem is not None else os.environ.get("INTEGRITY_SIGNING_KEY", "")
     if not executable.is_file():
         raise FileNotFoundError(f"Build the Linux desktop client first: {executable}")
     release.verify_source()
@@ -392,10 +393,12 @@ def main() -> None:
     if args.command == "prepare":
         prepare_linux_runtime(args.output, python_home=args.python_home, clean=args.clean)
     else:
+        signing_key = os.environ.pop("INTEGRITY_SIGNING_KEY", "")
         package_linux(
             args.executable.resolve(),
             python_home=args.python_home.resolve() if args.python_home else None,
             output_dir=args.output_dir,
+            signing_key_pem=signing_key,
         )
 
 
