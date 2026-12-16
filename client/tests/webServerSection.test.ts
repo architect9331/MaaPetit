@@ -9,6 +9,7 @@ const info: WebServerInfo = {
     { ip: '192.168.1.5', name: 'Wi-Fi' },
     { ip: '10.0.0.2', name: 'Ethernet' },
   ],
+  customPasswordEnabled: false,
 };
 
 describe('Web server addresses', () => {

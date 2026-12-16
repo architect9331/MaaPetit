@@ -110,7 +110,7 @@ function BrowserSession() {
             try {
               const response = await fetch('/api/session/pair', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(String(code).trim()), signal: AbortSignal.timeout(15000),
+                body: JSON.stringify(String(code)), signal: AbortSignal.timeout(15000),
               });
               if (response.status === 204) window.location.reload();
               else if (response.status === 401) setError(t('webserver.invalidCode'));
@@ -123,7 +123,7 @@ function BrowserSession() {
             }
           }}>
             <label className="block text-sm font-medium" htmlFor="code">{t('webserver.pairPrompt')}</label>
-            <input className="mp-input w-full" id="code" name="code" required type="password" autoComplete="one-time-code" />
+            <input className="mp-input w-full" id="code" name="code" required type="password" autoComplete="current-password" />
             <p className="text-xs text-text-secondary">{t('webserver.trustHint')}</p>
             {error && <p role="alert" className="text-sm text-error">{error}</p>}
             <button disabled={connecting} className="mp-btn mp-btn-primary w-full">

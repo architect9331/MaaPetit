@@ -163,6 +163,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         system::revoke_session,
         system::get_web_server_port,
         system::get_web_server_info,
+        system::set_web_custom_password,
         system::get_webview2_dir,
         // 托盘相关命令
         tray::set_minimize_to_tray,

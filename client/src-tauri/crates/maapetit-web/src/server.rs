@@ -4,7 +4,7 @@ use std::io;
 use tokio::{net::TcpListener, task::JoinHandle};
 
 /// Listen preferences before resolving host-specific policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebSettings {
     /// Desktop opt-in or daemon default.
     pub enabled: bool,
@@ -73,7 +73,9 @@ impl WebServer {
             }
         };
         let address = listener.local_addr()?;
-        let sessions = Arc::new(session::Sessions::open(app_config.data().join("config/web-devices.json"))?);
+        let sessions = Arc::new(session::Sessions::open(
+            app_config.data().join("config/web-devices.json"),
+        )?);
         let restart = Arc::new(tokio::sync::Notify::new());
         let router = router(WebState {
             restart: restart.clone(),
@@ -135,13 +137,24 @@ impl ServerHandle {
     pub fn pair(&self) -> String {
         self.sessions.issue()
     }
+    /// Whether a custom login password is currently configured.
+    pub fn custom_password_enabled(&self) -> bool {
+        self.sessions.custom_password_enabled()
+    }
+    /// Change the optional login password without restarting the listener.
+    pub fn set_custom_password(&self, password: Option<&str>) -> io::Result<()> {
+        self.sessions.set_password(password)
+    }
     /// Rotate after redemption or expiry without blocking the serving task.
     pub async fn serve_terminal(&mut self, mut display: impl FnMut(String)) -> io::Result<()> {
         let port = self.address.port();
         eprintln!("MaaPetit Web: http://127.0.0.1:{port}/");
         if self.address.ip().is_unspecified() {
             for address in web_server_info(self.listener()).lan_addresses {
-                eprintln!("MaaPetit LAN: http://{}:{port}/ ({})", address.ip, address.name);
+                eprintln!(
+                    "MaaPetit LAN: http://{}:{port}/ ({})",
+                    address.ip, address.name
+                );
             }
         }
         loop {

@@ -280,11 +280,37 @@ pub fn get_web_server_port(web: State<'_, Web>) -> u16 {
 #[tauri::command]
 pub async fn get_web_server_info(
     web: State<'_, Web>,
+    config: State<'_, Arc<maapetit_config::AppConfigState>>,
 ) -> Result<maapetit_web::WebServerInfo, String> {
     let addr = listener(&web);
-    tauri::async_runtime::spawn_blocking(move || maapetit_web::web_server_info(addr))
-        .await
-        .map_err(|e| e.to_string())
+    let custom_password_enabled =
+        maapetit_web::custom_password_file_enabled(&config.data().join("config/web-auth.json"))
+            .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        maapetit_web::web_server_info_with_password(addr, custom_password_enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_web_custom_password(
+    web: State<'_, Web>,
+    config: State<'_, Arc<maapetit_config::AppConfigState>>,
+    password: Option<String>,
+) -> Result<(), String> {
+    let guard = web.lock().map_err(|e| e.to_string())?;
+    if let Some(server) = guard.as_ref() {
+        server
+            .set_custom_password(password.as_deref())
+            .map_err(|err| err.to_string())
+    } else {
+        maapetit_web::set_custom_password_file(
+            &config.data().join("config/web-auth.json"),
+            password.as_deref(),
+        )
+        .map_err(|err| err.to_string())
+    }
 }
 
 #[tauri::command]

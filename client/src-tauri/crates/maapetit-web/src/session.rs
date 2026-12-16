@@ -1,10 +1,12 @@
 //! One-use pairing secrets and revocable browser sessions.
 use super::*;
+use pbkdf2::pbkdf2_hmac;
+use rand::RngCore;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -52,9 +54,100 @@ impl Lease {
 #[derive(Default)]
 pub(super) struct Sessions {
     path: Option<PathBuf>,
+    password_path: Option<PathBuf>,
+    password: Mutex<Option<PasswordVerifier>>,
     registry: Mutex<Registry>,
     /// Wakes the terminal host to provide the next one-use pairing code.
     pub redeemed: tokio::sync::Notify,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct PasswordVerifier {
+    salt: String,
+    hash: String,
+}
+
+const PASSWORD_MIN_CHARS: usize = 8;
+const PASSWORD_MAX_CHARS: usize = 20;
+const PASSWORD_HASH_ROUNDS: u32 = 210_000;
+
+fn password_verifier(password: &str, salt: &[u8]) -> PasswordVerifier {
+    let mut hash = [0u8; 32];
+    pbkdf2_hmac::<Sha256>(password.as_bytes(), salt, PASSWORD_HASH_ROUNDS, &mut hash);
+    use base64::Engine;
+    PasswordVerifier {
+        salt: base64::engine::general_purpose::STANDARD.encode(salt),
+        hash: base64::engine::general_purpose::STANDARD.encode(hash),
+    }
+}
+
+fn valid_password_length(password: &str) -> bool {
+    (PASSWORD_MIN_CHARS..=PASSWORD_MAX_CHARS).contains(&password.chars().count())
+}
+
+fn verify_password(password: &str, stored: &PasswordVerifier) -> bool {
+    if !valid_password_length(password) {
+        return false;
+    }
+    use base64::Engine;
+    let Ok(salt) = base64::engine::general_purpose::STANDARD.decode(&stored.salt) else {
+        return false;
+    };
+    let Ok(expected) = base64::engine::general_purpose::STANDARD.decode(&stored.hash) else {
+        return false;
+    };
+    if salt.len() != 16 || expected.len() != 32 {
+        return false;
+    }
+    let actual = password_verifier(password, &salt);
+    let Ok(actual) = base64::engine::general_purpose::STANDARD.decode(actual.hash) else {
+        return false;
+    };
+    if actual.len() != expected.len() {
+        return false;
+    }
+    bool::from(expected.as_slice().ct_eq(actual.as_slice()))
+}
+
+pub fn set_custom_password_file(path: &Path, password: Option<&str>) -> io::Result<()> {
+    let next = if let Some(password) = password {
+        if !valid_password_length(password) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "密码长度必须为 8 到 20 个字符",
+            ));
+        }
+        let mut salt = [0u8; 16];
+        rand::rngs::OsRng.fill_bytes(&mut salt);
+        Some(password_verifier(password, &salt))
+    } else {
+        None
+    };
+    if let Some(value) = &next {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        maapetit_storage::write_atomic(path, serde_json::to_vec(value)?)?;
+    } else {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
+pub fn custom_password_file_enabled(path: &Path) -> io::Result<bool> {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let _: PasswordVerifier = serde_json::from_slice(&bytes)
+                .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+            Ok(true)
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
+    }
 }
 
 #[derive(Default)]
@@ -96,6 +189,7 @@ fn verifier(key: &str) -> String {
 pub struct SessionSnapshot {
     pub devices: Vec<SessionInfo>,
     pub pairing_seconds_left: Option<u64>,
+    pub custom_password_enabled: bool,
 }
 
 /// Non-secret device metadata for authenticated administration.
@@ -128,8 +222,23 @@ impl Sessions {
             Err(err) if err.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
             Err(err) => return Err(err),
         };
+        let password_path = path.parent().map(|dir| dir.join("web-auth.json"));
+        let password: Option<PasswordVerifier> =
+            match password_path.as_ref().map(std::fs::read).transpose() {
+                Ok(Some(bytes)) => Some(serde_json::from_slice(&bytes).map_err(|err| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("自定义 Web 密码配置损坏: {err}"),
+                    )
+                })?),
+                Ok(None) => None,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+                Err(err) => return Err(err),
+            };
         Ok(Self {
             path: Some(path),
+            password_path,
+            password: Mutex::new(password),
             registry: Mutex::new(Registry {
                 active,
                 ..Registry::default()
@@ -165,6 +274,46 @@ impl Sessions {
             .pair = Some((code.clone(), Instant::now() + Duration::from_secs(600)));
         code
     }
+    /// Replace the optional custom password. Persist only its salted verifier.
+    pub fn set_password(&self, password: Option<&str>) -> io::Result<()> {
+        let Some(path) = &self.password_path else {
+            return Err(io::Error::other("Web 服务密码存储路径不可用"));
+        };
+        let next = if let Some(password) = password {
+            if !valid_password_length(password) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "密码长度必须为 8 到 20 个字符",
+                ));
+            }
+            let mut salt = [0u8; 16];
+            rand::rngs::OsRng.fill_bytes(&mut salt);
+            let verifier = password_verifier(password, &salt);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            maapetit_storage::write_atomic(path, serde_json::to_vec(&verifier)?)?;
+            Some(verifier)
+        } else {
+            match std::fs::remove_file(path) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err),
+            }
+            None
+        };
+        *self
+            .password
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = next;
+        Ok(())
+    }
+    pub fn custom_password_enabled(&self) -> bool {
+        self.password
+            .lock()
+            .map(|value| value.is_some())
+            .unwrap_or(false)
+    }
     /// Close existing sockets and deny further requests during shutdown.
     pub fn close(&self) {
         let mut state = self
@@ -194,11 +343,17 @@ impl Sessions {
             })
             .collect();
         visible.sort_by_key(|v| v.paired_at);
+        let custom_password_enabled = self
+            .password
+            .lock()
+            .map(|value| value.is_some())
+            .unwrap_or(false);
         SessionSnapshot {
             devices: visible,
             pairing_seconds_left: state.pair.as_ref().and_then(|(_, until)| {
                 until.checked_duration_since(now).map(|time| time.as_secs())
             }),
+            custom_password_enabled,
         }
     }
     /// Dropping the sender also closes existing WebSocket leases.
@@ -222,10 +377,17 @@ impl Sessions {
         {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        let (expected, until) = state.pair.as_ref().ok_or(StatusCode::UNAUTHORIZED)?;
         let now = Instant::now();
-        if state.closed || now >= *until || !bool::from(expected.as_bytes().ct_eq(code.as_bytes()))
-        {
+        let valid_pair = state.pair.as_ref().is_some_and(|(expected, until)| {
+            now < *until && bool::from(expected.as_bytes().ct_eq(code.trim().as_bytes()))
+        });
+        let valid_password = self
+            .password
+            .lock()
+            .ok()
+            .and_then(|stored| stored.clone())
+            .is_some_and(|stored| verify_password(code, &stored));
+        if state.closed || (!valid_pair && !valid_password) {
             state.failures += 1;
             if state.failures >= 10 {
                 state.failures = 0;
@@ -252,8 +414,10 @@ impl Sessions {
             );
         })
         .map_err(storage_error)?;
-        state.pair = None;
-        self.redeemed.notify_one();
+        if valid_pair {
+            state.pair = None;
+            self.redeemed.notify_one();
+        }
         Ok(session)
     }
     fn lease(&self, key: &str) -> Option<Lease> {
@@ -440,6 +604,77 @@ mod tests {
         assert!(next.lease(&second).is_some());
         next.revoke("all").unwrap();
         assert!(open().list(None).devices.is_empty());
+    }
+
+    #[test]
+    fn custom_password_limits_and_verifier_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("web-auth.json");
+        assert!(set_custom_password_file(&path, Some("short7!")).is_err());
+        assert!(set_custom_password_file(&path, Some("0123456789012345678901")).is_err());
+        assert!(set_custom_password_file(&path, Some("12345678")).is_ok());
+        assert!(set_custom_password_file(&path, Some("12345678901234567890")).is_ok());
+        let password = "Abc!中文-123";
+        set_custom_password_file(&path, Some(password)).unwrap();
+        let stored: PasswordVerifier =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let salt_again = [9u8; 16];
+        let changed_salt = password_verifier(password, &salt_again);
+        assert_ne!(stored.salt, changed_salt.salt);
+        let encoded = std::fs::read_to_string(&path).unwrap();
+        assert!(!encoded.contains(password));
+        assert!(verify_password(password, &stored));
+        assert!(!verify_password("Abc!中文-124", &stored));
+        set_custom_password_file(&path, None).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn custom_password_redeems_without_consuming_one_time_pair_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions_path = dir.path().join("devices.json");
+        let sessions = Sessions::open(sessions_path).unwrap();
+        sessions.set_password(Some("test-password!")).unwrap();
+        let code = sessions.issue();
+        assert_eq!(
+            sessions.redeem("not-the-password!", "wrong browser"),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+        let key = sessions
+            .redeem("test-password!", "password browser")
+            .unwrap();
+        assert!(sessions.lease(&key).is_some());
+        let verifier_path = sessions.password_path.as_ref().unwrap();
+        let stored: PasswordVerifier =
+            serde_json::from_slice(&std::fs::read(verifier_path).unwrap()).unwrap();
+        let verifier_file = std::fs::read_to_string(verifier_path).unwrap();
+        assert!(!verifier_file.contains("test-password!"));
+        assert!(verify_password("test-password!", &stored));
+        assert!(sessions.redeem(&code, "pair-code browser").is_ok());
+        let reopened = Sessions::open(dir.path().join("devices.json")).unwrap();
+        assert!(reopened
+            .redeem("test-password!", "reopened browser")
+            .is_ok());
+    }
+
+    #[tokio::test]
+    async fn custom_password_login_uses_same_browser_cookie_and_preserves_pair_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(Sessions::open(dir.path().join("devices.json")).unwrap());
+        sessions.set_password(Some("Strong-Pass!8")).unwrap();
+        let pair_code = sessions.issue();
+        let mut state = state(sessions.clone());
+        state.actual_port = 12701;
+        let request = axum::http::Request::post("/api/session/pair")
+            .header("host", "127.0.0.1:12701")
+            .header("origin", "http://127.0.0.1:12701")
+            .header("content-type", "application/json")
+            .body(Body::from(serde_json::to_string("Strong-Pass!8").unwrap()))
+            .unwrap();
+        let response = router(state).oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert!(response.headers().contains_key(header::SET_COOKIE));
+        assert!(sessions.redeem(&pair_code, "pair-code device").is_ok());
     }
 
     #[test]

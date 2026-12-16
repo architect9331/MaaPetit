@@ -16,6 +16,7 @@ export interface WebServerInfo {
   port: number | null;
   allowLanAccess: boolean;
   lanAddresses: { ip: string; name: string }[];
+  customPasswordEnabled: boolean;
 }
 
 // 只保留用户明确选过的地址，重新进入设置页时仍有效。
@@ -55,6 +56,9 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
   const [showRestartPrompt, setShowRestartPrompt] = useState(false);
   const [portInput, setPortInput] = useState(String(configuredPort));
   const [info, setInfo] = useState<WebServerInfo | null>(null);
+  const [customPassword, setCustomPassword] = useState('');
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
   const [selectedIp, setSelectedIp] = useState(preferredIp);
 
   useEffect(() => {
@@ -150,6 +154,22 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
     await openUrl(listeningAddress);
   };
 
+  const saveCustomPassword = async (password: string | null) => {
+    setPasswordSaving(true);
+    setPasswordError('');
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('set_web_custom_password', { password });
+      setCustomPassword('');
+      setInfo((current) => current ? { ...current, customPasswordEnabled: password !== null } : current);
+    } catch (err) {
+      loggers.ui.error('保存 Web 服务自定义密码失败:', err);
+      setPasswordError(t('webserver.passwordSaveError'));
+    } finally {
+      setPasswordSaving(false);
+    }
+  };
+
   if (!isTauri()) {
     return <section id="section-webserver"><WebDevices desktop={false} /></section>;
   }
@@ -198,6 +218,37 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
             </Tooltip>
           </div>
           <SwitchButton ariaLabel={t('webserver.allowLanAccess')} value={allowLanAccess} onChange={value => changeAccess('lan', value)} />
+        </div>
+        <div className="border-t border-border px-4 py-3 space-y-2">
+          <div className="mp-set-row-label">{t('webserver.customPassword')}</div>
+          <p className="text-xs text-text-secondary">{t('webserver.customPasswordHint')}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              className="mp-input min-w-0 flex-1"
+              type="password"
+              autoComplete="new-password"
+              minLength={8}
+              maxLength={20}
+              value={customPassword}
+              aria-label={t('webserver.customPassword')}
+              onChange={(event) => setCustomPassword(event.target.value)}
+              placeholder={t('webserver.customPasswordPlaceholder')}
+            />
+            <button
+              type="button"
+              className="mp-btn mp-btn-primary mp-btn-sm"
+              disabled={passwordSaving || [...customPassword].length < 8 || [...customPassword].length > 20}
+              onClick={() => void saveCustomPassword(customPassword)}
+            >{t('webserver.savePassword')}</button>
+            {info?.customPasswordEnabled && <button
+              type="button"
+              className="mp-btn mp-btn-sm"
+              disabled={passwordSaving}
+              onClick={() => void saveCustomPassword(null)}
+            >{t('webserver.removePassword')}</button>}
+          </div>
+          {info?.customPasswordEnabled && <span className="mp-pill mp-pill-ok">{t('webserver.passwordEnabled')}</span>}
+          {passwordError && <p role="alert" className="text-sm text-error">{passwordError}</p>}
         </div>
         {showRestartPrompt && (
           <div className="flex flex-wrap items-center justify-between gap-2 bg-accent/5 px-4 py-2 text-[13px]">

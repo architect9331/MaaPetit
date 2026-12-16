@@ -11,6 +11,7 @@ maapetit-notification.workspace = true
 maapetit-assets.workspace = true
 rand = "0.8"
 sha2.workspace = true
+pbkdf2 = "0.12"
 subtle = "2"
 maapetit-account.workspace = true
 maapetit-aggregator.workspace = true

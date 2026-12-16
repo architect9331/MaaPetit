@@ -46,6 +46,7 @@ mod socket;
 mod updates;
 pub use server::{ServerHandle, WebServer, WebSettings};
 pub use session::SessionSnapshot;
+pub use session::{custom_password_file_enabled, set_custom_password_file};
 /// Web 服务器默认监听端口
 pub const DEFAULT_PORT: u16 = 12701;
 /// 端口搜索范围上限
@@ -102,6 +103,7 @@ pub struct WebServerInfo {
     port: Option<u16>,
     allow_lan_access: bool,
     lan_addresses: Vec<LanAddress>,
+    custom_password_enabled: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -200,6 +202,13 @@ fn rank_addresses(mut addresses: Vec<LanAddress>, route: Option<Ipv4Addr>) -> Ve
 }
 
 pub fn web_server_info(listener: Option<(u16, bool)>) -> WebServerInfo {
+    web_server_info_with_password(listener, false)
+}
+
+pub fn web_server_info_with_password(
+    listener: Option<(u16, bool)>,
+    custom_password_enabled: bool,
+) -> WebServerInfo {
     let allow_lan_access = listener.is_some_and(|(_, lan)| lan);
     let mut addresses = Vec::new();
     if allow_lan_access {
@@ -220,6 +229,7 @@ pub fn web_server_info(listener: Option<(u16, bool)>) -> WebServerInfo {
         port: listener.map(|(port, _)| port),
         allow_lan_access,
         lan_addresses: addresses,
+        custom_password_enabled,
     }
 }
 
