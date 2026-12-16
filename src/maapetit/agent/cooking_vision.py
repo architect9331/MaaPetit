@@ -116,10 +116,9 @@ HQ_STRUCTURAL_CANCEL_CC = 0.65
 # Quantity `+` circular button anchored immediately left of `开始烹饪` (1280x720 normalized).
 # Active state renders a bright cream-white circle (~35x35 in 16:9, ~35x32 in 16:10) with a
 # dark `+` cross at its center; disabled/MAX state drops the circle to dark grey (V~61).
-QUANTITY_PLUS_ROI_LEFT_OFFSET = 96
-QUANTITY_PLUS_ROI_RIGHT_OFFSET = 36
+QUANTITY_PLUS_HUD_X = 986
+QUANTITY_PLUS_ROI_HALF_W = 30
 QUANTITY_PLUS_ROI_HALF_H = 26
-QUANTITY_PLUS_EXPECTED_DX = 66
 QUANTITY_PLUS_EXPECTED_DY = 1
 QUANTITY_PLUS_WHITE_MAX_SAT = 70
 QUANTITY_PLUS_WHITE_MIN_VAL = 180
@@ -843,7 +842,7 @@ class CookingVision:
         """Detect the active (clickable) white circular `+` button left of `开始烹饪`.
 
         Returns `None` when the button is dimmed/disabled (already at 5x MAX or max craftable),
-        obscured, or absent. Anchors relative to `cook_btn` so both 16:9 and 16:10 layouts work.
+        obscured, or absent. Use the HUD for x and the detected Cook row for y.
         """
         if frame.ndim != 3:
             return None
@@ -852,10 +851,11 @@ class CookingVision:
             return None
 
         frame_h, frame_w = frame.shape[:2]
-        bx = btn.box[0]
+        # Localized templates crop different amounts of the Cook button.
+        expected_cx = hud_x(QUANTITY_PLUS_HUD_X, self.horizontal_scale())
         bcy = btn.click_point[1]
-        x0 = max(0, bx - QUANTITY_PLUS_ROI_LEFT_OFFSET)
-        x1 = min(frame_w, bx - QUANTITY_PLUS_ROI_RIGHT_OFFSET)
+        x0 = max(0, expected_cx - QUANTITY_PLUS_ROI_HALF_W)
+        x1 = min(frame_w, expected_cx + QUANTITY_PLUS_ROI_HALF_W)
         y0 = max(0, bcy - QUANTITY_PLUS_ROI_HALF_H)
         y1 = min(frame_h, bcy + QUANTITY_PLUS_ROI_HALF_H)
         if x1 - x0 < QUANTITY_PLUS_MIN_W or y1 - y0 < QUANTITY_PLUS_MIN_H:
@@ -871,7 +871,6 @@ class CookingVision:
             return None
 
         rad = QUANTITY_PLUS_PATCH_RADIUS
-        expected_cx = float(bx - QUANTITY_PLUS_EXPECTED_DX)
         expected_cy = float(bcy + QUANTITY_PLUS_EXPECTED_DY)
         best: tuple[float, float, QuantityPlusButton] | None = None
 

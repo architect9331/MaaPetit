@@ -1508,6 +1508,18 @@ class TestCookingVision(unittest.TestCase):
         # Must NEVER click blindly a second time through a dimmed overlay.
         self.assertEqual(len(rt_dim.clicks), 1)
 
+    def test_english_quantity_controls_are_independent_of_label_width(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        frame[652:684, 1118:1190] = self.english_start
+        x, y = _draw_quantity_bar(frame, plus_enabled=True, knob_offset=187)
+        plus = self.vision.detect_quantity_plus_button(frame)
+        self.assertIsNotNone(plus)
+        assert plus is not None
+        self.assertEqual(plus.click_point, (x, y))
+        self.assertIsNotNone(self.vision.detect_quantity_slider_knob(frame))
+        _draw_quantity_bar(frame, plus_enabled=False)
+        self.assertIsNone(self.vision.detect_quantity_plus_button(frame))
+
     def test_quantity_plus_button_detection_active_vs_dimmed_and_aspect_ratios(self) -> None:
         purple_bgr = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
         # 1. Standard 16:9 active `+` circle vs dimmed MAX `+`.
