@@ -35,24 +35,6 @@ def normalize_cast_aim_mode(mode: str) -> CastAimMode:
 CACHE_VERSION = 1
 OBSERVER_VERSION = "cast_reticle_v1"
 
-_cast_aim_cache_used_in_process = False
-
-
-def mark_cast_aim_cache_used_in_process() -> None:
-    """Remember that this agent process ran calibration or independent fishing."""
-    global _cast_aim_cache_used_in_process
-    _cast_aim_cache_used_in_process = True
-
-
-def cast_aim_cache_used_in_process() -> bool:
-    return _cast_aim_cache_used_in_process
-
-
-def reset_cast_aim_cache_process_state() -> None:
-    """Test helper / clean boundary for a fresh logical task run."""
-    global _cast_aim_cache_used_in_process
-    _cast_aim_cache_used_in_process = False
-
 
 @dataclass(frozen=True)
 class GainSeed:
@@ -109,11 +91,14 @@ class CastAimGainStore:
         self._saved_needs_local = True
 
     def load_state(self) -> GainCacheState | None:
+        self._saved = None
+        self._saved_observed = (False, False)
+        self._saved_needs_local = True
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if not isinstance(data, dict):
                 return None
-            if data.get("version") != CACHE_VERSION:
+            if type(data.get("version")) is not int or data.get("version") != CACHE_VERSION:
                 return None
             if data.get("observer") != OBSERVER_VERSION:
                 return None
@@ -184,10 +169,23 @@ class CastAimGainStore:
         observed: tuple[bool, bool] = (True, True),
         needs_local: bool | None = None,
     ) -> bool:
+        if self._saved is None:
+            self.load_state()
+            if (
+                self._saved is None
+                and self.path.exists()
+                and not (observed[0] and observed[1])
+            ):
+                # Never overwrite an unreadable existing cache with a one-axis
+                # merge that has no loaded value to preserve.
+                return False
         previous = self._saved or (None, None)
+        previous_observed = self._saved_observed
         local_expected = self._saved_needs_local if needs_local is None else bool(needs_local)
         x = float(gain[0]) if observed[0] else previous[0]
         y = float(gain[1]) if observed[1] else previous[1]
+        observed_x = bool(observed[0]) or (previous[0] is not None and previous_observed[0])
+        observed_y = bool(observed[1]) or (previous[1] is not None and previous_observed[1])
         if x is not None and not (0.5 <= x <= 10.0):
             return False
         if y is not None and not (0.5 <= y <= 10.0):
@@ -196,7 +194,7 @@ class CastAimGainStore:
             return False
         if (
             self._saved == (x, y)
-            and self._saved_observed == (observed[0], observed[1])
+            and self._saved_observed == (observed_x, observed_y)
             and self._saved_needs_local == local_expected
         ):
             return True
@@ -215,7 +213,7 @@ class CastAimGainStore:
                         "content_size": list(self.content_size),
                         "x": x,
                         "y": y,
-                        "observed": [bool(observed[0]), bool(observed[1])],
+                        "observed": [observed_x, observed_y],
                         "needs_local": local_expected,
                     },
                     stream,
@@ -224,7 +222,7 @@ class CastAimGainStore:
             os.replace(tmp, self.path)
             tmp = None
             self._saved = (x, y)
-            self._saved_observed = (bool(observed[0]), bool(observed[1]))
+            self._saved_observed = (observed_x, observed_y)
             self._saved_needs_local = local_expected
             return True
         except (OSError, ValueError):

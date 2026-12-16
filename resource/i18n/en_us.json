@@ -105,7 +105,7 @@
   "task.inspect_daily_ui.label": "Export UI Capture & OCR Calibration",
   "task.inspect_daily_ui.description": "Saves a 1280×720 UID-masked screenshot and full-screen OCR coordinates to debug/calibration/ for quick template calibration.",
   "task.clear_cast_aim_cache.label": "Clear Cast-Aim Calibration Cache",
-  "task.clear_cast_aim_cache.description": "Deletes the independent coastal and pond cast-aim caches and local tables; before the next use, manually add and run the matching calibration task under Experimental Tasks.",
+  "task.clear_cast_aim_cache.description": "Deletes the independent coastal and pond cast-aim caches and local tables; before the next use, manually add and run the matching calibration task under Experimental Tasks. The queue is not reordered automatically; put this clear task before calibration/fishing or run it alone.",
   "task.cast_aim_calibration_coastal.label": "Cast Calibration (Coastal)",
   "task.cast_aim_calibration_coastal.description": "Experimental task: manually add and run one coastal cast-aim calibration by the river/coast, on ground without red paving or red-brick patterns; red backgrounds can hide the reticle and make calibration fail. Complete it before first using Independent Calibrated Aim (Preview); an existing complete two-axis coastal cache is skipped. To recalibrate, first run Clear Cast-Aim Calibration Cache.",
   "task.cast_aim_calibration_pond.label": "Cast Calibration (Pond)",

@@ -12,7 +12,7 @@ existing land-pull cancel path before releasing.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from maa.custom_action import CustomAction
@@ -20,9 +20,9 @@ from maa.custom_action import CustomAction
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.cast_aim_calibration import (
     CastAimGainStore,
-    mark_cast_aim_cache_used_in_process,
     normalize_cast_aim_mode,
 )
+from maapetit.agent.cast_aim_local_gain import CastAimLocalGainTable
 from maapetit.agent.cast_aim_mapping_diagnostic import (
     MappingDiagnosticResult,
     run_input_mapping_diagnostic,
@@ -162,7 +162,6 @@ def run_cast_aim_calibration(
     if mode not in ("coastal", "pond"):
         raise ValueError(f"Unsupported calibration mode: {mode}")
     calibration_mode = normalize_cast_aim_mode(mode)
-    mark_cast_aim_cache_used_in_process()
     runtime.capture()
     viewport = getattr(runtime, "frame_viewport", None)
     content_size = getattr(viewport, "content_size", None)
@@ -206,6 +205,7 @@ def run_cast_aim_calibration(
             runtime,
             adapter,
             coastal_vision,
+            fishing_vision=fishing_vision,
             target_points=target_points,
             auto_range=target_points is None,
             ocean_side=ocean_side,
@@ -222,18 +222,42 @@ def run_cast_aim_calibration(
         )
         raise
     saved = False
+    local_table_saved = False
     if (
         not result.cancelled
         and result.global_gain_x is not None
         and result.global_gain_y is not None
     ):
-        saved = store.save(
-            (result.global_gain_x, result.global_gain_y),
-            needs_local=bool(result.needs_local and result.local_table_saved),
-        )
+        gain = (result.global_gain_x, result.global_gain_y)
+        if result.needs_local and result.points:
+            # First make the global cache usable with local disabled.  Only
+            # after the local table is safely on disk do we flip the global
+            # flag to enable it.  A failed second write leaves local ignored,
+            # never a new local table paired with an old/missing global file.
+            saved = store.save(gain, needs_local=False)
+            if saved:
+                table = CastAimLocalGainTable(
+                    calibration_mode,
+                    content_size,
+                    path=table_path,
+                )
+                local_table_saved = bool(table.save(result.points))
+                if local_table_saved:
+                    if not store.save(gain, needs_local=True):
+                        local_table_saved = False
+                        try:
+                            table_path.unlink(missing_ok=True)
+                        except OSError:
+                            runtime.log(
+                                "启用局部表时全局缓存更新失败，且旧局部表清理失败；"
+                                "当前全局缓存仍为禁用局部表状态。",
+                                detail=True,
+                            )
+        else:
+            saved = store.save(gain, needs_local=False)
         if saved:
             _seed_tracker_from_store(tracker, store)
-            if not result.local_table_saved:
+            if not local_table_saved:
                 try:
                     table_path.unlink(missing_ok=True)
                 except OSError:
@@ -241,6 +265,8 @@ def run_cast_aim_calibration(
                         "旧局部增益表清理失败；本次全局标定已禁用局部表，后续不会加载该旧文件。",
                         detail=True,
                     )
+    if local_table_saved != result.local_table_saved:
+        result = replace(result, local_table_saved=local_table_saved)
     succeeded = (
         bool(result.samples)
         and not result.cancelled
@@ -277,7 +303,7 @@ def run_cast_aim_calibration(
         f"抛竿映射标定{outcome}：样本 {len(result.samples)}，"
         f"{range_note}{observer_note}"
         f"全局倍率 ({result.global_gain_x},{result.global_gain_y})，"
-        f"需要局部表={result.needs_local}，局部表写入={result.local_table_saved}，"
+        f"需要局部表={result.needs_local}，局部表写入={local_table_saved}，"
         f"缓存写入={saved}，取消={result.cancelled}，原因={result.reason or '-'}。",
         detail=True,
     )

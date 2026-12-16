@@ -3654,11 +3654,7 @@ class CoastalFishingAction(CustomAction):
             sampler.submit(matched_startup_frame, "startup_ocean", meta={"frame_kind": "startup", "ocean_side": ocean_side})
             if independent_tracker is not None and not patrol_only:
                 from maapetit.agent.action.cast_aim_mapping import cast_aim_cache_ready
-                from maapetit.agent.cast_aim_calibration import (
-                    mark_cast_aim_cache_used_in_process,
-                )
 
-                mark_cast_aim_cache_used_in_process()
                 viewport = getattr(runtime, "frame_viewport", None)
                 content_size = getattr(viewport, "content_size", None)
                 if not cast_aim_cache_ready("coastal", content_size):

@@ -83,7 +83,6 @@ import { starVisitBusy, stopStarVisit, useStarVisitStore } from '@/services/star
 import {
   isTaskSelectedForRun,
   filterTasksForRun,
-  orderCastAimCalibrationTasksForRun,
 } from '@/utils/taskRunFilter';
 import { isTaskAvailable } from '@/utils/developerTasks';
 import { isTauri } from '@/utils/paths';
@@ -116,8 +115,8 @@ interface ToolbarProps {
 }
 
 /**
- * 启动任务的四种结果：成功提交、失败、被用户取消（前置动作取消等）、已有启动流程在途。
- * 定时触发依赖它区分「真失败」与「用户中断/在途」——后两者不应发送失败通知。
+ * 启动任务的三种结果：成功提交、失败、被用户取消（前置动作取消等）。
+ * 定时触发依赖它区分「真失败」与「用户中断」——后者不应发送失败通知。
  */
 type StartOutcome = TaskStartOutcome;
 
@@ -281,7 +280,6 @@ export function Toolbar({
   const preActionStopRequestedRef = useRef(false);
   const lastStartCancelledRef = useRef(false);
   const startingRef = useRef(false);
-  const startInFlightRef = useRef<Set<string>>(new Set());
 
   const tasks = (instance?.selectedTasks || []).filter((task) =>
     isTaskAvailable(projectInterface?.task.find((def) => def.name === task.taskName), devMode),
@@ -394,7 +392,7 @@ export function Toolbar({
    * @param options 启动选项
    * @returns 是否成功启动
    */
-  const runStartTasksForInstance = useCallback(
+  const startTasksForInstance = useCallback(
     async (targetInstance: Instance, options?: TaskStartOptions): Promise<StartOutcome> => {
       const { onPhaseChange, startFromTaskId, singleTaskId } = options || {};
       const targetId = targetInstance.id;
@@ -1347,10 +1345,7 @@ export function Toolbar({
         );
         const orderedTasks = [
           ...compatibleTasks.filter((task) => getPretaskItem(projectInterface, task.taskName)?.entry),
-          ...orderCastAimCalibrationTasksForRun(nonPretaskTasks, {
-            startFromTaskId,
-            singleTaskId,
-          }),
+          ...nonPretaskTasks,
         ];
         for (const selectedTask of orderedTasks) {
           const pretask = getPretaskItem(projectInterface, selectedTask.taskName);
@@ -1563,28 +1558,6 @@ export function Toolbar({
       throwIfPreActionStopped,
       waitWithStopCheck,
     ],
-  );
-
-  // One instance may only have one startup flow in flight.  Manual click,
-  // global hotkey and per-task "start from" all share this single entry point;
-  // a second concurrent flow must not cancel the first one during cleanup.
-  const startTasksForInstance = useCallback(
-    async (targetInstance: Instance, options?: TaskStartOptions): Promise<StartOutcome> => {
-      const targetId = targetInstance.id;
-      if (startInFlightRef.current.has(targetId)) {
-        const message = t('taskList.autoConnect.alreadyRunning');
-        log.warn(`实例 ${targetInstance.name}: ${message}`);
-        addLog(targetId, { type: 'warning', message });
-        return 'busy';
-      }
-      startInFlightRef.current.add(targetId);
-      try {
-        return await runStartTasksForInstance(targetInstance, options);
-      } finally {
-        startInFlightRef.current.delete(targetId);
-      }
-    },
-    [addLog, runStartTasksForInstance, t],
   );
 
   // 快捷键始终读取最新的手动启动处理器。

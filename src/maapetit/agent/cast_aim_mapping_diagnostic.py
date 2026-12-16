@@ -22,13 +22,15 @@ from maapetit.agent.bobber_reticle_motion import (
     BobberReticleSample,
 )
 from maapetit.agent.cast_aim_entry import _CastAimReticleServo
-from maapetit.agent.cast_aim_local_gain import CastAimLocalGainTable, LocalGainPoint
+from maapetit.agent.cast_aim_local_gain import LocalGainPoint
 from maapetit.agent.coastal_vision import (
     CastReticle,
     CoastalAdaptiveTracker,
     _AimEvidence,
     _ExitNeedCancelPull,
+    _ReleaseCancelled,
     _execute_cancel_pull,
+    _settle_cancelled_release,
     detect_runtime_reticle,
 )
 from maapetit.agent.fishing_vision import set_left_hold
@@ -36,6 +38,7 @@ from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.controller import relative_camera
 from maapetit.agent.protocols import (
     CoastalVisionProtocol,
+    FishingVisionProtocol,
     ForegroundInputProtocol,
     RuntimeProtocol,
 )
@@ -130,8 +133,16 @@ def analyze_samples(samples: Sequence[MappingSample]) -> tuple[float | None, flo
     differ from the global median by more than 15%.  This is a diagnostic
     heuristic, not a hit-rate promise; callers should inspect the raw samples.
     """
-    gx = [s.gain_x for s in samples if s.gain_x is not None]
-    gy = [s.gain_y for s in samples if s.gain_y is not None]
+    gx = [
+        s.gain_x
+        for s in samples
+        if s.gain_x is not None and 0.5 <= s.gain_x <= 10.0
+    ]
+    gy = [
+        s.gain_y
+        for s in samples
+        if s.gain_y is not None and 0.5 <= s.gain_y <= 10.0
+    ]
     if not gx or not gy:
         return None, None, False
     global_x = float(median(gx))
@@ -151,6 +162,7 @@ def run_input_mapping_diagnostic(
     adapter: ForegroundInputProtocol,
     coastal: CoastalVisionProtocol,
     *,
+    fishing_vision: FishingVisionProtocol | None = None,
     target_points: Sequence[tuple[float, float]] | None = None,
     ocean_side: str = "right",
     step_px: int = 80,
@@ -213,6 +225,21 @@ def run_input_mapping_diagnostic(
             return
         observer_tracker.observe(frame, hint_xy=(int(ret.cx), int(ret.cy)))
 
+    def input_guard() -> str | None:
+        """Check focus and the held left button before sending more input."""
+        if runtime.stopped:
+            return "stopped"
+        try:
+            adapter.check()
+        except Exception:
+            return "stopped" if runtime.stopped else "input_lost"
+        if runtime.stopped:
+            return "stopped"
+        buttons = getattr(adapter, "buttons", None)
+        if buttons is not None and 0 not in buttons:
+            return "input_lost"
+        return None
+
     def detect_with_retry(
         frame: Frame, hint: tuple[int, int] | None = None
     ) -> tuple[Frame, CastReticle | None]:
@@ -244,6 +271,9 @@ def run_input_mapping_diagnostic(
         a calibration cache.
         """
         for dx, dy in moves:
+            guard = input_guard()
+            if guard is not None:
+                return None, guard
             if runtime.stopped:
                 return None, "stopped"
             if not relative_camera(runtime.controller, dx, dy, humanize=False):
@@ -277,6 +307,9 @@ def run_input_mapping_diagnostic(
         ``input_lost``; "stop" and "no reticle after a successful return" are
         very different outcomes.
         """
+        guard = input_guard()
+        if guard is not None:
+            return evidence.last_frame, None, guard
         if runtime.stopped:
             return evidence.last_frame, None, "stopped"
         if not relative_camera(runtime.controller, -dx, -dy, humanize=False):
@@ -305,27 +338,53 @@ def run_input_mapping_diagnostic(
             set_left_hold(adapter, False, allow_background=False)
             held = False
 
+    unexpected: BaseException | None = None
     try:
         adapter.release()
         adapter.check()
-        set_left_hold(adapter, True, allow_background=False)
-        held = True
+        held = set_left_hold(adapter, True, allow_background=False)
+        if not held:
+            cancelled, reason = True, "input_lost"
+            return _result(
+                samples,
+                calibration_mode,
+                content_size,
+                local_table_path,
+                cancelled,
+                reason,
+                observer_tracker.samples,
+            )
         # Wait for the first stable reticle frame rather than sampling the
         # camera pan/zoom transition.
         previous: CastReticle | None = None
+        anchor_stable = False
         for _ in range(18):
-            if runtime.stopped:
+            guard = input_guard()
+            if guard is not None:
                 cancelled = True
-                reason = "stopped"
+                reason = guard
                 break
             frame = runtime.capture()
             ret = detect(frame)
             evidence.last_frame, evidence.last_ret = frame, ret
             if ret is not None:
                 if previous is not None and abs(ret.cx - previous.cx) <= 2 and abs(ret.cy - previous.cy) <= 2:
+                    anchor_stable = True
                     break
                 previous = ret
+            else:
+                # A missing frame must not leave an old "previous" point that
+                # later pairs with a different position and gets accepted as a
+                # stable anchor.
+                previous = None
             runtime.sleep(sleep_s)
+        if not cancelled and previous is not None and not anchor_stable:
+            previous = None
+            ret = None
+            runtime.log(
+                "初始准星未能连续两帧稳定，放弃该锚点并重新搜索。",
+                detail=True,
+            )
         if not cancelled and previous is None and calibration_mode == "coastal":
             side = -1 if ocean_side == "left" else 1
             runtime.log(
@@ -333,8 +392,9 @@ def run_input_mapping_diagnostic(
                 detail=True,
             )
             for _ in range(10):
-                if runtime.stopped:
-                    cancelled, reason = True, "stopped"
+                guard = input_guard()
+                if guard is not None:
+                    cancelled, reason = True, guard
                     break
                 if not relative_camera(
                     runtime.controller, side * 300, 0, humanize=False
@@ -394,8 +454,9 @@ def run_input_mapping_diagnostic(
             nonlocal cancelled, reason
             current = start
             for _ in range(40):
-                if runtime.stopped:
-                    cancelled, reason = True, "stopped"
+                guard = input_guard()
+                if guard is not None:
+                    cancelled, reason = True, guard
                     return None
                 ex, ey = tx - current.cx, ty - current.cy
                 if abs(ex) <= 6 and abs(ey) <= 6:
@@ -449,8 +510,9 @@ def run_input_mapping_diagnostic(
             no_motion = 0
             edge_boundary = False
             for _ in range(40):
-                if runtime.stopped:
-                    cancelled, reason = True, "stopped"
+                guard = input_guard()
+                if guard is not None:
+                    cancelled, reason = True, guard
                     return None, False, None
                 before = current
                 # Keep each relative-move chunk within the controller's
@@ -608,11 +670,19 @@ def run_input_mapping_diagnostic(
                 range_endpoints,
             )
 
-        probes = ((step_px, 0), (0, step_px), (step_px, step_px))
+        probes = (
+            (step_px, 0),
+            (-step_px, 0),
+            (0, step_px),
+            (0, -step_px),
+            (step_px, step_px),
+            (-step_px, -step_px),
+        )
         stop_sampling = False
         for tx, ty in targets:
-            if runtime.stopped:
-                cancelled, reason = True, "stopped"
+            guard = input_guard()
+            if guard is not None:
+                cancelled, reason = True, guard
                 break
             frame, ret = detect_with_retry(runtime.capture())
             if ret is None:
@@ -628,8 +698,9 @@ def run_input_mapping_diagnostic(
                 break
             skipped_target = False
             for _ in range(8):
-                if runtime.stopped:
-                    cancelled, reason = True, "stopped"
+                guard = input_guard()
+                if guard is not None:
+                    cancelled, reason = True, guard
                     break
                 ex, ey = tx - ret.cx, ty - ret.cy
                 if abs(ex) <= 6 and abs(ey) <= 6:
@@ -699,8 +770,9 @@ def run_input_mapping_diagnostic(
             sample_target_x, sample_target_y = base.cx, base.cy
             observe(evidence.last_frame, base)
             for probe_dx, probe_dy in probes:
-                if runtime.stopped:
-                    cancelled, reason = True, "stopped"
+                guard = input_guard()
+                if guard is not None:
+                    cancelled, reason = True, guard
                     break
                 frame, before = detect_with_retry(runtime.capture())
                 if before is None:
@@ -796,26 +868,70 @@ def run_input_mapping_diagnostic(
                     break
             if cancelled or stop_sampling:
                 break
+    except BaseException as exc:
+        unexpected = exc
+        raise
     finally:
-        # Every non-user failure performs the land-pull before releasing.  A user
-        # stop deliberately skips further mouse input and releases immediately.
+        # Release LMB before any settle/retract wait.  Never attempt a land-pull
+        # after input loss, a user stop or an unexpected exception: the input
+        # channel may be gone, and masking the original exception would hide
+        # the real failure.
+        plan = None
+        should_cancel = (
+            held
+            and not runtime.stopped
+            and unexpected is None
+            and reason not in ("input_lost", "stopped")
+        )
         try:
-            if held and not runtime.stopped:
-                _execute_cancel_pull(
-                    _ExitNeedCancelPull(reason="input_mapping_diagnostic", abort_triggered=True, target=None),
-                    runtime=runtime,
-                    servo=servo,
-                    evidence=evidence,
-                    detect_reticle=lambda frame, hint=None: detect(frame, hint),
-                    move_fn=relative_camera,
-                    ocean_side=ocean_side,
-                    cancel_direction=cancel_direction,
-                    verify_fish_before_release=True,
-                    quality_policy="all",
-                    track_coastal_target=False,
-                )
+            if should_cancel:
+                try:
+                    plan = _execute_cancel_pull(
+                        _ExitNeedCancelPull(
+                            reason="input_mapping_diagnostic",
+                            abort_triggered=True,
+                            target=None,
+                        ),
+                        runtime=runtime,
+                        servo=servo,
+                        evidence=evidence,
+                        detect_reticle=lambda frame, hint=None: detect(frame, hint),
+                        move_fn=relative_camera,
+                        ocean_side=ocean_side,
+                        cancel_direction=cancel_direction,
+                        verify_fish_before_release=True,
+                        quality_policy="all",
+                        track_coastal_target=False,
+                    )
+                except Exception:
+                    runtime.log(
+                        "抛竿标定收尾期间回拉落点失败；已继续安全松手。",
+                        detail=True,
+                    )
         finally:
             close()
+        if (
+            isinstance(plan, _ReleaseCancelled)
+            and fishing_vision is not None
+            and not runtime.stopped
+            and unexpected is None
+        ):
+            try:
+                from maapetit.agent.task_control import task_time
+
+                _settle_cancelled_release(
+                    plan,
+                    runtime=runtime,
+                    adapter=adapter,
+                    fishing_vision=fishing_vision,
+                    evidence=evidence,
+                    monotonic_fn=task_time.monotonic,
+                )
+            except Exception:
+                runtime.log(
+                    "抛竿标定松手后的收尾检查失败；已保持安全松手状态。",
+                    detail=True,
+                )
     if runtime.stopped and not cancelled:
         cancelled, reason = True, "stopped"
     return _result(
@@ -844,10 +960,11 @@ def _result(
 ) -> MappingDiagnosticResult:
     global_x, global_y, needs_local = analyze_samples(samples)
     points = build_local_points(samples) if needs_local else ()
+    # Local-table persistence is owned by the calibration action after the
+    # global cache has been written successfully.  Writing it here first would
+    # leave a new local table next to an old or missing global cache if the
+    # outer global save fails.
     local_table_saved = False
-    if points and table_path is not None and content_size is not None and not cancelled:
-        table = CastAimLocalGainTable(mode, content_size, path=table_path)
-        local_table_saved = bool(table.save(points))
     return MappingDiagnosticResult(
         samples=tuple(samples),
         points=points,

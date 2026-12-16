@@ -1,57 +1,51 @@
 import { describe, expect, it } from 'vitest';
-import {
-  orderCastAimCalibrationTasksForRun,
-  prioritizeCastAimCalibrationTasks,
-} from '@/utils/taskRunFilter';
+import { filterTasksForRun } from '@/utils/taskRunFilter';
+import type { SelectedTask } from '@/types/interface';
 
-describe('prioritizeCastAimCalibrationTasks', () => {
-  it('orders cache clear, calibration, then fishing regardless of selection order', () => {
+const task = (id: string, taskName: string, enabled = true): SelectedTask => ({
+  id,
+  taskName,
+  enabled,
+  optionValues: {},
+  expanded: false,
+});
+
+describe('filterTasksForRun', () => {
+  it('preserves the user-specified queue order and filters disabled tasks', () => {
     const tasks = [
-      { taskName: 'fishing_coastal' },
-      { taskName: 'cast_aim_calibration_pond' },
-      { taskName: 'other_task' },
-      { taskName: 'cast_aim_calibration_coastal' },
-      { taskName: 'clear_cast_aim_cache' },
+      task('one', 'fishing_coastal'),
+      task('two', 'cast_aim_calibration_coastal', false),
+      task('three', 'clear_cast_aim_cache'),
+      task('four', 'cast_aim_calibration_pond', true),
     ];
 
-    expect(prioritizeCastAimCalibrationTasks(tasks).map((task) => task.taskName)).toEqual([
-      'clear_cast_aim_cache',
-      'cast_aim_calibration_pond',
-      'cast_aim_calibration_coastal',
-      'fishing_coastal',
-      'other_task',
+    expect(filterTasksForRun(tasks).map((item) => item.id)).toEqual([
+      'one',
+      'three',
+      'four',
     ]);
   });
 
-  it('preserves selection order when starting from or running a single task', () => {
+  it('keeps the explicit start anchor and preserves order after it', () => {
     const tasks = [
-      { taskName: 'fishing_coastal' },
-      { taskName: 'cast_aim_calibration_coastal' },
-      { taskName: 'clear_cast_aim_cache' },
+      task('one', 'fishing_coastal'),
+      task('two', 'cast_aim_calibration_coastal', false),
+      task('three', 'clear_cast_aim_cache'),
     ];
 
     expect(
-      orderCastAimCalibrationTasksForRun(tasks, { startFromTaskId: 'fishing' }).map(
-        (task) => task.taskName,
-      ),
-    ).toEqual(['fishing_coastal', 'cast_aim_calibration_coastal', 'clear_cast_aim_cache']);
-    expect(
-      orderCastAimCalibrationTasksForRun(tasks, { singleTaskId: 'fishing' }).map(
-        (task) => task.taskName,
-      ),
-    ).toEqual(['fishing_coastal', 'cast_aim_calibration_coastal', 'clear_cast_aim_cache']);
+      filterTasksForRun(tasks, { startFromTaskId: 'two' }).map((item) => item.id),
+    ).toEqual(['two', 'three']);
   });
 
-  it('leaves unrelated tasks in their original order', () => {
+  it('returns only the requested single task', () => {
     const tasks = [
-      { taskName: 'first' },
-      { taskName: 'second' },
-      { taskName: 'third' },
+      task('one', 'fishing_coastal'),
+      task('two', 'cast_aim_calibration_coastal'),
     ];
-    expect(prioritizeCastAimCalibrationTasks(tasks).map((task) => task.taskName)).toEqual([
-      'first',
-      'second',
-      'third',
-    ]);
+
+    expect(
+      filterTasksForRun(tasks, { singleTaskId: 'two' }).map((item) => item.id),
+    ).toEqual(['two']);
   });
 });
