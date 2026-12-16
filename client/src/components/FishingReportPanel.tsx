@@ -47,7 +47,6 @@ import {
   saveFishingProfitSettings,
   type FishingProfitSettings,
 } from '@/utils/fishingProfit';
-import { reconcileStaleRunningDays } from '@/utils/fishingSessionStatus';
 import { calculateCatchRatePct } from '@/utils/fishingStats';
 import { findFishCreatureId } from '@/utils/handbookCreatures';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -466,10 +465,7 @@ export function FishingReportPanel({
   const fishName = (name: string) => localizedCreatureName(name, lang);
   const T = (key: string, vars?: Record<string, unknown>) => t(`stats.fishing.panel.${key}`, vars);
   const todayKey = petitServerDayKey();
-  const daysMap = useMemo(
-    () => reconcileStaleRunningDays(data?.stats?.days),
-    [data?.stats?.days],
-  );
+  const daysMap = useMemo(() => data?.stats?.days ?? {}, [data?.stats?.days]);
   const availableDayKeys = useMemo(() => Object.keys(daysMap).sort(), [daysMap]);
 
   const [internalMonthKey, setInternalMonthKey] = useState<string>(() => todayKey.slice(0, 7));
@@ -1352,7 +1348,7 @@ export function FishingReportPanel({
           <section className="mp-card flex flex-col min-h-0">
             <div className="mp-card-head flex-wrap">
               <h2 className="mp-card-title">{T('detail.title', { day: selectedDay })}</h2>
-              <div className="mp-segmented w-full sm:w-auto max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden !gap-0.5 sm:!gap-[2px]">
+              <div className="mp-segmented w-full sm:w-auto max-w-full overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden !gap-0.5 sm:!gap-[2px]">
                 {(
                   [
                     ['all', T('detail.allModes')],
