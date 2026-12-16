@@ -281,6 +281,7 @@ export function Toolbar({
   const preActionStopRequestedRef = useRef(false);
   const lastStartCancelledRef = useRef(false);
   const startingRef = useRef(false);
+  const startInFlightRef = useRef<Set<string>>(new Set());
 
   const tasks = (instance?.selectedTasks || []).filter((task) =>
     isTaskAvailable(projectInterface?.task.find((def) => def.name === task.taskName), devMode),
@@ -393,7 +394,7 @@ export function Toolbar({
    * @param options 启动选项
    * @returns 是否成功启动
    */
-  const startTasksForInstance = useCallback(
+  const runStartTasksForInstance = useCallback(
     async (targetInstance: Instance, options?: TaskStartOptions): Promise<StartOutcome> => {
       const { onPhaseChange, startFromTaskId, singleTaskId } = options || {};
       const targetId = targetInstance.id;
@@ -1562,6 +1563,28 @@ export function Toolbar({
       throwIfPreActionStopped,
       waitWithStopCheck,
     ],
+  );
+
+  // One instance may only have one startup flow in flight.  Manual click,
+  // global hotkey and per-task "start from" all share this single entry point;
+  // a second concurrent flow must not cancel the first one during cleanup.
+  const startTasksForInstance = useCallback(
+    async (targetInstance: Instance, options?: TaskStartOptions): Promise<StartOutcome> => {
+      const targetId = targetInstance.id;
+      if (startInFlightRef.current.has(targetId)) {
+        const message = t('taskList.autoConnect.alreadyRunning');
+        log.warn(`实例 ${targetInstance.name}: ${message}`);
+        addLog(targetId, { type: 'warning', message });
+        return 'cancelled';
+      }
+      startInFlightRef.current.add(targetId);
+      try {
+        return await runStartTasksForInstance(targetInstance, options);
+      } finally {
+        startInFlightRef.current.delete(targetId);
+      }
+    },
+    [addLog, runStartTasksForInstance, t],
   );
 
   // 快捷键始终读取最新的手动启动处理器。
