@@ -1,6 +1,6 @@
 # 桌面和浏览器的业务能力
 
-入口清单来自 [Tauri 注册表](src/lib.rs)、[HTTP 路由表](crates/maapetit-web/src/lib.rs) 和 [前端服务](../src/services)。当前列出 154 个 IPC 命令、72 个 HTTP 方法与路径组合以及 23 个服务模块。HTTP 路径省略 `/api` 前缀。每行按能力分组，同一行中的调用并不逐项对应。桌面可以把一项操作拆成多个系统调用，浏览器提交业务参数，由宿主决定路径和进程。
+入口清单来自 [Tauri 注册表](src/lib.rs)、[HTTP 路由表](crates/maapetit-web/src/lib.rs) 和 [前端服务](../src/services)。当前列出 155 个 IPC 命令、72 个 HTTP 方法与路径组合以及 23 个服务模块。HTTP 路径省略 `/api` 前缀。每行按能力分组，同一行中的调用并不逐项对应。桌面可以把一项操作拆成多个系统调用，浏览器提交业务参数，由宿主决定路径和进程。
 
 | 功能 | 客户端服务 | 宿主行为 |
 | --- | --- | --- |
@@ -71,7 +71,7 @@
 
 ### 服务与会话
 
-- IPC　`pair_web`、`web_sessions`、`revoke_session`、`get_web_server_port`、`get_web_server_info`
+- IPC　`pair_web`、`render_pairing_qr`、`web_sessions`、`revoke_session`、`get_web_server_port`、`get_web_server_info`
 - HTTP　`GET /ws`、`GET /heartbeat`、`GET /sessions`、`POST /sessions/revoke`、`DELETE /session`、`POST /session/pair`
 
 ### 设备与运行环境
@@ -103,6 +103,12 @@
 
 - IPC　`send_external_notifications`、`send_external_notifications_v2`、`test_external_notification`、`test_external_notification_v2`、`qq_bind_start`、`qq_bind_poll`
 - HTTP　`POST /notifications/test`、`POST /notifications/qq/start`、`POST /notifications/qq/poll`
+
+### 完整性校验
+
+- IPC　get_integrity_status、recheck_integrity
+- HTTP　GET /diagnostics/integrity、POST /diagnostics/integrity/recheck
+- 事件　integrity-changed（Fast/Full 结果语义变化时推送；前端通过 get_integrity_status 拉取最新报告）
 
 ### 存储与日志
 

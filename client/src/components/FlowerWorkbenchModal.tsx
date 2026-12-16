@@ -38,6 +38,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, ty
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
+import { AlbumControls } from './handbook/AlbumControls';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
 import {
@@ -1143,6 +1144,7 @@ export function FlowerWorkbenchModal({
                 current={owned.size}
                 total={totalCatalogColors}
               />
+              <AlbumControls />
             </div>
           </header>
           {backBanner && (

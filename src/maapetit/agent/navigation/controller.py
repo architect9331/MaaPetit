@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 import ctypes
 from ctypes import wintypes
@@ -324,7 +324,10 @@ class ForegroundInput:
                 seconds -= _MAX_WAIT_SECONDS
             self.wait(seconds)
         finally:
-            self._up(binding)
+            if binding.kind == "mouse":
+                self.release_mouse(binding.code)
+            else:
+                self.release_key(binding.code)
 
     @contextmanager
     def pressed(self, action: str) -> Generator[None, None, None]:
@@ -342,6 +345,35 @@ class ForegroundInput:
                 self.release_mouse(binding.code)
             else:
                 self.release_key(binding.code)
+
+    @contextmanager
+    def pressed_many(self, actions: Iterable[str]) -> Generator[None, None, None]:
+        """Press several game actions together and safely release only newly acquired inputs."""
+        bindings = [self.bindings.get(action) for action in actions]
+        acquired: list[Binding] = []
+        try:
+            for binding in bindings:
+                if binding.kind == "mouse":
+                    if binding.code in self.buttons:
+                        self.check()
+                        continue
+                elif binding.code in self.held:
+                    self.check()
+                    continue
+                # Append before the down call: a failed post_key_down/mouse_down
+                # may already have recorded the input and must still be released.
+                acquired.append(binding)
+                if binding.kind == "mouse":
+                    self.mouse_down(binding.code)
+                else:
+                    self._down(binding)
+            yield
+        finally:
+            for binding in reversed(acquired):
+                if binding.kind == "mouse":
+                    self.release_mouse(binding.code)
+                else:
+                    self.release_key(binding.code)
 
     def _down(self, binding):
         self.check()
@@ -1654,6 +1686,10 @@ class Win32ForegroundInput(ForegroundInput):
         if not send_mouse(self.user32, flags, data=button-2 if button >= 3 else 0):
             self.buttons.discard(button)
             raise NavigationError("鼠标动作输入失败。")
+
+    def wheel_tick(self, delta: int) -> bool:
+        """Send only MOUSEEVENTF_WHEEL so the pointer stays over the hovered map."""
+        return self.poll_input_focus() and send_mouse(self.user32, 0x0800, data=delta)
 
     def _relative_move_fallback(self, dx: int, dy: int) -> bool:
         return send_mouse(self.user32, 0x0001, dx=dx, dy=dy)

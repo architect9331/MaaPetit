@@ -10,6 +10,8 @@
 
 pub(super) mod debug;
 pub(super) mod fishing;
+#[cfg(windows)]
+pub(in crate::commands) mod z_order;
 
 pub(crate) fn close(app: &AppHandle) {
     destroy_fishing_overlay(app);
@@ -21,10 +23,10 @@ use fishing::window::destroy_overlay as destroy_fishing_overlay;
 use serde::Serialize;
 use tauri::{AppHandle, PhysicalSize, WebviewWindow};
 use win32_overlay::{
-    cursor_in_header, cursor_in_window, is_alt_pressed, probe_game_window, window_rect,
-    work_area_for_window,
+    cursor_in_header, cursor_in_island_orb, cursor_in_window, is_alt_pressed, probe_game_window,
+    window_rect, work_area_for_window,
 };
-use HitArea::{Header, Log};
+use HitArea::{Header, Island, IslandOrb, Log};
 use OverlayAnchor::{GameActive, GameMinimized, GameNotReady, NoGameWindow};
 
 const OVERLAY_ANCHOR_MARGIN_LOGICAL: f64 = 12.0;
@@ -530,9 +532,59 @@ fn window_origin_px(window: &WebviewWindow) -> Result<(i32, i32), String> {
     Ok((outer.x, outer.y))
 }
 
+#[cfg(any(windows, test))]
+fn matches_game_window(class_name: &str, title: &str) -> bool {
+    if !matches!(class_name, "UnityWndClass" | "UnrealWindow") {
+        return false;
+    }
+    let title = title.trim();
+    if title == "星布谷地" {
+        return true;
+    }
+    // 与 interface.json 的 Petit\s*Planet 一致，仅允许两个单词之间出现可选空白。
+    let Some((first, rest)) = title.split_at_checked("Petit".len()) else {
+        return false;
+    };
+    first.eq_ignore_ascii_case("Petit") && rest.trim_start().eq_ignore_ascii_case("Planet")
+}
+
+#[cfg(test)]
+mod game_window_tests {
+    use super::matches_game_window;
+
+    #[test]
+    fn accepts_domestic_and_international_game_titles() {
+        for class in ["UnityWndClass", "UnrealWindow"] {
+            for title in [
+                "星布谷地",
+                "PetitPlanet",
+                "Petit Planet",
+                "  PETIT \t planet  ",
+                "petitplanet",
+            ] {
+                assert!(matches_game_window(class, title), "{class}: {title:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_unrelated_windows_and_partial_titles() {
+        assert!(!matches_game_window("OtherWindow", "PetitPlanet"));
+        for title in [
+            "",
+            "Petit",
+            "PetitPlanet Launcher",
+            "Pe titPlanet",
+            "星布谷地启动器",
+        ] {
+            assert!(!matches_game_window("UnityWndClass", title), "{title:?}");
+        }
+    }
+}
+
 #[cfg(target_os = "windows")]
 mod win32_overlay {
-    use super::ScreenRect;
+    use super::{matches_game_window, ScreenRect};
     use std::ffi::c_void;
     use tauri::WebviewWindow;
 
@@ -632,19 +684,6 @@ mod win32_overlay {
         pub hwnd: usize,
         pub minimized: bool,
         pub client_rect: Option<ScreenRect>,
-    }
-
-    fn matches_game_window(class_name: &str, title: &str) -> bool {
-        if class_name != "UnityWndClass" && class_name != "UnrealWindow" {
-            return false;
-        }
-        let trimmed = title.trim();
-        if trimmed == "星布谷地" {
-            return true;
-        }
-        let words: Vec<_> = trimmed.split_whitespace().collect();
-        let compact = words.join(" ");
-        compact.eq_ignore_ascii_case("Petit Planet")
     }
 
     unsafe extern "system" fn find_game_window_cb(hwnd: *mut c_void, lparam: isize) -> i32 {
@@ -856,6 +895,33 @@ mod win32_overlay {
         pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= header_bottom
     }
 
+    pub(super) fn cursor_in_island_orb(
+        window: &WebviewWindow,
+        orb_size_px: i32,
+        content_width_px: i32,
+        align: super::OrbAlign,
+    ) -> bool {
+        let _dpi = PerMonitorDpiGuard::enter();
+        let Some(rect) = window_rect(window) else {
+            return false;
+        };
+        let mut pt = Point::default();
+        if unsafe { GetCursorPos(&mut pt) } == 0 {
+            return false;
+        }
+        let orb = orb_size_px.max(1).min(rect.width());
+        let effective_w = content_width_px.max(orb).min(rect.width());
+        let (orb_left, orb_right) = match align {
+            super::OrbAlign::Left => (rect.left, rect.left + orb),
+            super::OrbAlign::Right => (rect.left + effective_w - orb, rect.left + effective_w),
+            super::OrbAlign::Center => {
+                let left = rect.left + (effective_w - orb) / 2;
+                (left, left + orb)
+            }
+        };
+        pt.x >= orb_left && pt.x <= orb_right && pt.y >= rect.top && pt.y <= rect.bottom
+    }
+
     pub(super) fn is_alt_pressed() -> bool {
         unsafe { (GetAsyncKeyState(VK_MENU) as u16 & 0x8000) != 0 }
     }
@@ -937,6 +1003,15 @@ mod win32_overlay {
         true
     }
 
+    pub(super) fn cursor_in_island_orb(
+        _window: &WebviewWindow,
+        _orb_size_px: i32,
+        _content_width_px: i32,
+        _align: super::OrbAlign,
+    ) -> bool {
+        true
+    }
+
     pub(super) fn is_alt_pressed() -> bool {
         false
     }
@@ -959,11 +1034,22 @@ fn mouse_guard_armed() -> bool {
     }
 }
 
-/// Alt unlocks the debug log for scrolling. The fishing HUD never intercepts
-/// input below its header, even with Alt held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OrbAlign {
+    Left,
+    Center,
+    Right,
+}
+
+/// Alt unlocks the debug log for scrolling. The classic fishing HUD never intercepts
+/// input below its header, even with Alt held. Dynamic Island mode allows full-card
+/// hover/click/scroll interaction whenever unlocked and `mouse_guard` is not armed;
+/// in dot-orb mode (`IslandOrb`) only the 48px orb sub-rect (44px orb + 2px margin) is interactive.
 enum HitArea {
     Header,
     Log,
+    Island,
+    IslandOrb(i32, i32, OrbAlign),
 }
 
 impl HitArea {
@@ -982,6 +1068,11 @@ impl HitArea {
                     Log => {
                         (is_alt_pressed() && cursor_in_window(window))
                             || (!locked && cursor_in_header(window, header))
+                    }
+                    Island => (!locked || is_alt_pressed()) && cursor_in_window(window),
+                    IslandOrb(orb_px, content_w_px, align) => {
+                        (!locked || is_alt_pressed())
+                            && cursor_in_island_orb(window, orb_px, content_w_px, align)
                     }
                 });
         let ignore = !interactive;

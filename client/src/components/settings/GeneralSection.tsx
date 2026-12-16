@@ -21,6 +21,8 @@ export function GeneralSection() {
     setShowOptionPreview,
     confirmBeforeDelete,
     setConfirmBeforeDelete,
+    multiAccountStats,
+    setMultiAccountStats,
     interfaceMotionEnabled,
     setInterfaceMotionEnabled,
     minimizeToTray,
@@ -65,6 +67,8 @@ export function GeneralSection() {
       setShowOptionPreview: state.setShowOptionPreview,
       confirmBeforeDelete: state.confirmBeforeDelete,
       setConfirmBeforeDelete: state.setConfirmBeforeDelete,
+      multiAccountStats: state.multiAccountStats,
+      setMultiAccountStats: state.setMultiAccountStats,
       interfaceMotionEnabled: state.interfaceMotionEnabled,
       setInterfaceMotionEnabled: state.setInterfaceMotionEnabled,
       minimizeToTray: state.minimizeToTray,
@@ -370,6 +374,22 @@ export function GeneralSection() {
             />
           </div>
         </div>
+
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('settings.multiAccountStats')}</span>
+              <HelpTip alwaysVisible content={t('settings.multiAccountStatsHint')} />
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              value={multiAccountStats}
+              onChange={(v) => setMultiAccountStats(v)}
+              ariaLabel={t('settings.multiAccountStats')}
+            />
+          </div>
+        </div>
       </div>
 
       {/* 帮助改进软件（支持一键关闭全部，也可分项独立开关） */}
@@ -561,6 +581,182 @@ export function GeneralSection() {
 
               {fishingOverlay.enabled && (
             <div className="px-4 py-4 border-t border-border bg-bg-canvas space-y-4">
+              {/* 0. 悬浮窗 UI 样式切换下拉框（保留原版，切换灵动岛） */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1.5 text-xs">
+                    <span className="font-semibold text-text-primary">
+                      {t('settings.fishingOverlayUiMode')}
+                    </span>
+                    <HelpTip alwaysVisible content={t('settings.fishingOverlayUiModeHint')} />
+                  </div>
+                </div>
+                <SelectDropdown
+                  ariaLabel={t('settings.fishingOverlayUiMode')}
+                  value={fishingOverlay.uiMode}
+                  onChange={(val) => {
+                    const nextMode = val === 'dynamic-island' ? 'dynamic-island' : 'classic';
+                    const patch: Partial<typeof fishingOverlay> = { uiMode: nextMode };
+                    if (nextMode === 'dynamic-island' && fishingOverlay.position === 'top-right') {
+                      patch.position = 'top-center';
+                      patch.customX = undefined;
+                      patch.customY = undefined;
+                    }
+                    setFishingOverlay(patch);
+                    if (fishingOverlayPreview) {
+                      bumpFishingOverlayPreviewReset();
+                    }
+                  }}
+                  className="w-[216px]"
+                  triggerClassName="!h-8 text-[12.5px]"
+                  minMenuWidth={216}
+                  options={[
+                    { value: 'classic', label: t('settings.fishingOverlayUiClassic') },
+                    { value: 'dynamic-island', label: t('settings.fishingOverlayUiIsland') },
+                  ]}
+                />
+              </div>
+
+              {/* 灵动岛专属外观与交互设置 */}
+              {fishingOverlay.uiMode === 'dynamic-island' && (
+                <div className="rounded-xl border border-border bg-bg-elevated/70 p-3.5 space-y-3.5">
+                  {/* 灵动岛主题 */}
+                  <div className="space-y-2">
+                    <span className="text-xs font-semibold text-text-primary block">
+                      {t('settings.fishingIslandTheme')}
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {(
+                        [
+                          { value: 'dark', label: t('settings.fishingIslandThemeDark') },
+                          { value: 'light', label: t('settings.fishingIslandThemeLight') },
+                          { value: 'aurora', label: t('settings.fishingIslandThemeAurora') },
+                          { value: 'system', label: t('settings.fishingIslandThemeSystem') },
+                        ] as const
+                      ).map((opt) => {
+                        const active = fishingOverlay.islandTheme === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setFishingOverlay({ islandTheme: opt.value })}
+                            className={clsx(
+                              'px-2.5 py-1.5 text-xs font-medium rounded-[8px] border transition-colors text-center',
+                              active
+                                ? 'bg-[var(--mp-selected-bg)] border-accent text-accent font-semibold'
+                                : 'bg-bg-elevated border-border text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 收缩 / 唤醒方式 */}
+                  <div className="pt-3 border-t border-border space-y-2">
+                    <span className="text-xs font-semibold text-text-primary block">
+                      {t('settings.fishingIslandCollapseMode')}
+                    </span>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {(
+                        [
+                          {
+                            value: 'auto-dot',
+                            label: t('settings.fishingIslandCollapseAutoDot'),
+                          },
+                          {
+                            value: 'hover-only',
+                            label: t('settings.fishingIslandCollapseHoverOnly'),
+                          },
+                          {
+                            value: 'never',
+                            label: t('settings.fishingIslandCollapseNever'),
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const active = fishingOverlay.islandCollapseMode === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setFishingOverlay({ islandCollapseMode: opt.value })}
+                            className={clsx(
+                              'px-2.5 py-1.5 text-xs font-medium rounded-[8px] border transition-colors text-left',
+                              active
+                                ? 'bg-[var(--mp-selected-bg)] border-accent text-accent font-semibold'
+                                : 'bg-bg-elevated border-border text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {fishingOverlay.islandCollapseMode === 'auto-dot' && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5">
+                        <span className="text-[11px] text-text-secondary">
+                          {t('settings.fishingIslandAutoCollapseSec')}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {([5, 10, 15, 30, 60] as const).map((sec) => {
+                            const active = fishingOverlay.islandAutoCollapseSec === sec;
+                            return (
+                              <button
+                                key={sec}
+                                type="button"
+                                onClick={() => setFishingOverlay({ islandAutoCollapseSec: sec })}
+                                className={clsx(
+                                  'px-2 py-1 text-[11px] font-medium rounded-[7px] border tabular-nums transition-colors',
+                                  active
+                                    ? 'bg-[var(--mp-selected-bg)] border-accent text-accent font-semibold'
+                                    : 'bg-bg-elevated border-border text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                                )}
+                              >
+                                {sec}s
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 自动化自动展开 & 稀有鱼灵动微通知 */}
+                  <div className="pt-3 border-t border-border space-y-2.5">
+                    <div className="flex items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-text-primary">
+                          {t('settings.fishingIslandAutoExpand')}
+                        </span>
+                        <HelpTip alwaysVisible content={t('settings.fishingIslandAutoExpandHint')} />
+                      </div>
+                      <SwitchButton
+                        ariaLabel={t('settings.fishingIslandAutoExpand')}
+                        value={fishingOverlay.islandAutoExpandOnFishing}
+                        onChange={(v) => setFishingOverlay({ islandAutoExpandOnFishing: v })}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-text-primary">
+                          {t('settings.fishingIslandRareToast')}
+                        </span>
+                        <HelpTip alwaysVisible content={t('settings.fishingIslandRareToastHint')} />
+                      </div>
+                      <SwitchButton
+                        ariaLabel={t('settings.fishingIslandRareToast')}
+                        value={fishingOverlay.islandRareCatchToast}
+                        onChange={(v) => setFishingOverlay({ islandRareCatchToast: v })}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-1.5">
                   <span className="font-semibold text-text-primary">
@@ -694,38 +890,45 @@ export function GeneralSection() {
                 )}
               </div>
 
-              {/* 3 & 4. 默认展开形态 & 鼠标穿透交互 */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-border">
-                <div className="space-y-2">
-                  <span className="text-xs font-semibold text-text-primary block">
-                    {t('settings.fishingOverlayDefaultState')}
-                  </span>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(
-                      [
-                        { value: false, label: t('settings.fishingOverlayExpanded') },
-                        { value: true, label: t('settings.fishingOverlayCollapsed') },
-                      ] as const
-                    ).map((opt) => {
-                      const active = fishingOverlay.collapsed === opt.value;
-                      return (
-                        <button
-                          key={String(opt.value)}
-                          type="button"
-                          onClick={() => setFishingOverlay({ collapsed: opt.value })}
-                          className={clsx(
-                            'px-2.5 py-1.5 text-xs font-medium rounded-[8px] border transition-colors text-center',
-                            active
-                              ? 'bg-[var(--mp-selected-bg)] border-accent text-accent font-semibold'
-                              : 'bg-bg-elevated border-border text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
+              {/* 3 & 4. 默认展开形态（仅原版） & 鼠标穿透交互 */}
+              <div
+                className={clsx(
+                  'grid grid-cols-1 gap-3 pt-3 border-t border-border',
+                  fishingOverlay.uiMode === 'classic' && 'sm:grid-cols-2',
+                )}
+              >
+                {fishingOverlay.uiMode === 'classic' && (
+                  <div className="space-y-2">
+                    <span className="text-xs font-semibold text-text-primary block">
+                      {t('settings.fishingOverlayDefaultState')}
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { value: false, label: t('settings.fishingOverlayExpanded') },
+                          { value: true, label: t('settings.fishingOverlayCollapsed') },
+                        ] as const
+                      ).map((opt) => {
+                        const active = fishingOverlay.collapsed === opt.value;
+                        return (
+                          <button
+                            key={String(opt.value)}
+                            type="button"
+                            onClick={() => setFishingOverlay({ collapsed: opt.value })}
+                            className={clsx(
+                              'px-2.5 py-1.5 text-xs font-medium rounded-[8px] border transition-colors text-center',
+                              active
+                                ? 'bg-[var(--mp-selected-bg)] border-accent text-accent font-semibold'
+                                : 'bg-bg-elevated border-border text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <div className="space-y-2">
                   <span className="text-xs font-semibold text-text-primary block">
@@ -765,7 +968,11 @@ export function GeneralSection() {
                   htmlFor="fishing-overlay-opacity-slider"
                   className="inline-flex items-center gap-1 text-xs font-semibold text-text-primary"
                 >
-                  <span>{t('settings.fishingOverlayOpacity')}</span>
+                  <span>
+                    {fishingOverlay.uiMode === 'dynamic-island'
+                      ? t('settings.fishingIslandOpacity')
+                      : t('settings.fishingOverlayOpacity')}
+                  </span>
                   <HelpTip alwaysVisible content={t('settings.fishingOverlayOpacityHint')} />
                 </label>
                 <div className="flex items-center gap-2">

@@ -2,6 +2,8 @@ import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
+  BookOpen,
+  ExternalLink,
   Images,
   PanelLeftClose,
   PanelLeftOpen,
@@ -13,6 +15,7 @@ import { GAME_ICONS } from '@/assets/gameIcons';
 import { useAppStore } from '@/stores/appStore';
 import type { PageView } from '@/stores/types';
 import { isTauri } from '@/utils/paths';
+import { openDocsPage } from '@/utils/docsLinks';
 import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
 import { useShell } from './ShellContext';
 
@@ -97,10 +100,11 @@ export function DesktopSidebar() {
   const asideRef = useRef<HTMLElement>(null);
   const tauriRuntime = isTauri();
 
-  const { currentPage, instances } = useAppStore(
+  const { currentPage, instances, language } = useAppStore(
     useShallow((state) => ({
       currentPage: state.currentPage,
       instances: state.instances,
+      language: state.language,
     })),
   );
 
@@ -220,16 +224,46 @@ export function DesktopSidebar() {
           <NavGroupHeading label={t('handbook.menu', '图鉴')} />
           <div className="space-y-1">{HANDBOOK_ITEMS.map(renderNavItem)}</div>
         </div>
-
         {/* Group 3: 社区与工具 */}
         <div className="space-y-1">
           <NavGroupHeading label={t('redesign.nav.communityAndTools', '社区与工具')} />
           <div className="space-y-1">{visibleTools.map(renderNavItem)}</div>
         </div>
+
+        {/* External shortcut: 文档中心 */}
+        <div className="mt-auto pt-2">
+          <button
+            type="button"
+            data-testid="sidebar-docs-entry"
+            onClick={() => void openDocsPage('', language)}
+            title={
+              collapsed
+                ? t('docs.center', '文档中心')
+                : t('docs.openCenterHint', '在浏览器中打开在线文档中心')
+            }
+            aria-label={collapsed ? t('docs.center', '文档中心') : undefined}
+            className={clsx(
+              'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
+              RAIL_ROW,
+            )}
+          >
+            <BookOpen
+              className={clsx(RAIL_GLYPH, 'text-text-muted')}
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+            <span className={RAIL_LABEL}>{t('docs.center', '文档中心')}</span>
+            <ExternalLink
+              className="mp-nav-fade w-3 h-3 shrink-0 text-text-muted/75"
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+          </button>
+        </div>
       </nav>
 
-      {/* Bottom 40px flush footer: 设置 (aligned with bottom 40px Logs bar; monochrome gear only) */}
-      <div className="relative z-[1] h-10 shrink-0 border-t border-border-chrome px-3 flex items-center">
+      {/* Match the collapsed log drawer: h-10 header plus the 1px top border. */}
+      <div className="relative z-[1] h-[calc(var(--spacing)*10+1px)] shrink-0 border-t border-border-chrome px-3 flex items-center">
         <button
           type="button"
           onClick={() => navigateRootPage('settings')}
