@@ -993,6 +993,8 @@ class BazaarBridgeFishingAction(CustomAction):
                 )
                 frame = stamina.frame
                 if isinstance(stamina, StaminaExhausted):
+                    if runtime.stopped:
+                        return counters.stopped()
                     return counters.stop(stamina.stop_reason)
                 counters.add_eats(stamina.eats_added)
                 stats["eats"] += stamina.eats_added
@@ -1556,6 +1558,7 @@ class BazaarBridgeFishingAction(CustomAction):
         )
 
         def _summary(ending: str) -> str:
+            reason_tag = "" if ending == "已停止" else format_stop_reason_tag(spot_stop_reason)
             eat_summary = f"，自动进食 {eats} 次" if eats > 0 else ""
             cross_summary = f"，过桥切换 {crossings} 次" if crossings > 0 else ""
             avoid_summary = f"，抢鱼回避 {avoided_spots} 次" if avoided_spots > 0 else ""
@@ -1566,7 +1569,7 @@ class BazaarBridgeFishingAction(CustomAction):
             )
             harvest_note = f"；渔获统计：{harvest_summary}" if harvest_summary else ""
             return (
-                f"星空街市绕桥钓鱼{ending}{format_stop_reason_tag(spot_stop_reason)}：共抛竿 {casts} 次，成功钓获 {catches} 条"
+                f"星空街市绕桥钓鱼{ending}{reason_tag}：共抛竿 {casts} 次，成功钓获 {catches} 条"
                 f"{cross_summary}{avoid_summary}{eat_summary}{harvest_note}。"
             )
 

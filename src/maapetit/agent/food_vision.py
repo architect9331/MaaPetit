@@ -880,7 +880,10 @@ class _SafeEatSession:
                 self.saw_animation = False
                 self.diagnostics.stop_reason = "进食误开食物背包"
                 self.bag_backoff.record(self.runtime)
-                if not self._close_food_bag(bag) or self.bag_backoff.paused:
+                if not self._close_food_bag(bag):
+                    return (True, (False, 0, self.latest))
+                if self.bag_backoff.paused:
+                    self.diagnostics.stop_reason = "连续误开食物背包，自动进食已暂停"
                     return (True, (False, 0, self.latest))
                 return (True, None)
             if in_bag:
