@@ -165,6 +165,8 @@ def detect_inland_fish_shadows(
     use_inland_seg: bool = True,
     inland_segmenter: InlandSegmenterAI | None = None,
     trial_cast_mode: TrialCastMode = "original",
+    zoom_water: bool = False,
+    water_crop_index: int = 0,
 ) -> list[FishShadow]:
     """Detect fish shadows and gold-rimmed fish on an inland lake (using `inland_seg` water mask if present)."""
     fish_ai = get_fish_detector()
@@ -186,6 +188,7 @@ def detect_inland_fish_shadows(
         water_mask=eff_water,
     )
     eff_max_y = int(bgr.shape[0]) if max_y is None else int(max_y)
+    water_crop_points: set[tuple[float, float]] = set()
     ai_hits = list(
         fish_ai.detect(
             bgr,
@@ -228,15 +231,18 @@ def detect_inland_fish_shadows(
             elif eh.confidence > ai_hits[dup_idx].confidence:
                 ai_hits[dup_idx] = eh
 
-    if trial_cast_mode == "seven_tiles" and eff_water is not None and eff_water.shape == bgr.shape[:2] == (720, 1280):
+    if zoom_water and trial_cast_mode == "seven_tiles" and eff_water is not None and eff_water.shape == bgr.shape[:2] == (720, 1280):
         left = np.count_nonzero(eff_water[:, :640]) >= np.count_nonzero(eff_water[:, 640:])
-        for x, y in ((0 if left else 560, 65), (280, 305)):
-            crop = np.s_[y:y + 414, x:x + 720]
-            if y >= eff_max_y or np.count_nonzero(eff_water[crop][::4, ::4]) < 400:
-                continue
+        crops = ((0 if left else 560, 65), (280, 305))
+        x, y = crops[int(water_crop_index) % len(crops)]
+        crop = np.s_[y:y + 414, x:x + 720]
+        if y < eff_max_y and np.count_nonzero(eff_water[crop][::4, ::4]) >= 400:
             excluded = None if exclude_xy is None else (exclude_xy[0] - x, exclude_xy[1] - y)
+            crop_bgr = bgr[crop]
+            if is_warm_sunset or is_dim_night:
+                crop_bgr = _normalize_water_for_fish_det(crop_bgr, is_warm_sunset=is_warm_sunset)
             for hit in fish_ai.detect(
-                bgr[crop], conf_fish=INLAND_WATER_CROP_CONF_FISH, conf_gold=conf_gold,
+                crop_bgr, conf_fish=INLAND_WATER_CROP_CONF_FISH, conf_gold=conf_gold,
                 min_y=0, max_y=min(414, eff_max_y - y), hud_mask=hud_and_land[crop],
                 water_mask=eff_water[crop], exclude_xy=excluded, player_xy=(player_xy[0] - x, player_xy[1] - y),
             ):
@@ -245,6 +251,9 @@ def detect_inland_fish_shadows(
                     continue
                 bx, by, bw, bh = hit.box
                 ai_hits.append(replace(hit, cx=cx, cy=cy, box=(bx + x, by + y, bw, bh)))
+                water_crop_points.add((cx, cy))
+    elif not zoom_water:
+        water_crop_points.clear()
 
     if not ai_hits:
         return []
@@ -274,7 +283,10 @@ def detect_inland_fish_shadows(
                 box=d.box,
                 dist_to_player=d.dist_to_player,
                 is_gold=d.is_gold,
-                source="ai_gold" if d.is_gold else "ai_fish",
+                source="ai_gold" if d.is_gold else (
+                    "ai_water_crop" if any(math.hypot(d.cx - x, d.cy - y) <= 0.1 for x, y in water_crop_points)
+                    else "ai_fish"
+                ),
             )
         )
     return filtered

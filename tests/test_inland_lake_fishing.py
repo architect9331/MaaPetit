@@ -1353,6 +1353,35 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertFalse(result.succeeded)
         self.assertEqual(result.stop_reason, "no_start_line")
 
+    def test_trial_cast_mode_manifest_wiring(self) -> None:
+        manifest = json.loads((ROOT / "tasks" / "Fishing.json").read_text(encoding="utf-8"))
+        option_name = "InlandLakeFishing_TrialCastMode"
+        entry = "MaaPetit_InlandLakeFishing"
+        self.assertEqual(
+            [task["name"] for task in manifest["task"] if option_name in task.get("option", [])],
+            ["fishing_inland_lake"],
+        )
+        option = manifest["option"][option_name]
+        self.assertEqual(option["type"], "select")
+        self.assertEqual(option["default_case"], "original")
+        self.assertCountEqual([case["name"] for case in option["cases"]], ["original", "seven_tiles"])
+        refs = [option["label"], option["description"]]
+        for case in option["cases"]:
+            with self.subTest(case=case["name"]):
+                self.assertEqual(case["pipeline_override"], {
+                    entry: {"custom_action_param": {"trial_cast_mode": case["name"]}},
+                })
+            refs.append(case["label"])
+        for locale in ("zh_cn", "en_us", "vi_vn"):
+            translations = json.loads((ROOT / "resource" / "i18n" / f"{locale}.json").read_text(encoding="utf-8"))
+            for ref in refs:
+                with self.subTest(locale=locale, ref=ref):
+                    self.assertTrue(ref.startswith("$"))
+                    self.assertTrue(translations[ref[1:]].strip())
+
+        pipeline = json.loads((ROOT / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8"))
+        self.assertEqual(pipeline[entry]["custom_action_param"]["trial_cast_mode"], option["default_case"])
+
     def test_task_pipeline_and_action_wiring(self) -> None:
         fishing_cfg = json.loads((ROOT / "tasks" / "Fishing.json").read_text(encoding="utf-8"))
         zh_i18n = json.loads((ROOT / "resource" / "i18n" / "zh_cn.json").read_text(encoding="utf-8"))
@@ -1495,6 +1524,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(common_pipe["MaaPetit_InlandLakeFishing"]["custom_action"], "maapetit.inland_lake_fishing")
         self.assertEqual(param["cast_strategy"], DEFAULT_COASTAL_CAST_STRATEGY)
         self.assertEqual(param["line_model"], DEFAULT_INLAND_LINE_MODEL)
+        self.assertEqual(param["trial_cast_mode"], "original")
         self.assertIs(param["enable_sprint"], True)
         self.assertEqual((param["sunrise"], param["sunset"]), ("07:00", "16:00"))
 
