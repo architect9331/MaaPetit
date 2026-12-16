@@ -10,6 +10,7 @@ from unittest.mock import patch
 import numpy as np
 
 from maapetit.agent.action import cast_aim_mapping as action_mod
+from maapetit.agent.action import clear_cast_aim_cache as clear_cache_mod
 from maapetit.agent import bobber_reticle_motion as bobber_mod
 from maapetit.agent import cast_aim_mapping_diagnostic as diagnostic_mod
 from maapetit.agent import cast_aim_entry as entry_mod
@@ -493,6 +494,32 @@ class BobberReticleMotionTests(TestCase):
         sample = tracker.observe(np.zeros((720, 1280, 3), dtype=np.uint8), hint_xy=(280, 190))
         self.assertIsNotNone(sample)
         self.assertEqual(calls, [(280, 190)])
+
+
+class ClearCastAimCacheTests(TestCase):
+    def test_clear_removes_global_and_local_but_leaves_legacy(self) -> None:
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            root = Path(tmp) / "config" / "cast_aim_v2"
+            root.mkdir(parents=True)
+            files = [
+                root / "coastal-1280x720.json",
+                root / "pond-1280x720.json",
+                root / "local-coastal-1280x720.json",
+                root / "local-pond-1280x720.json",
+            ]
+            for file in files:
+                file.write_text("{}", encoding="utf-8")
+            legacy_dir = Path(tmp) / "config" / "flick_calibration"
+            legacy_dir.mkdir(parents=True)
+            legacy = legacy_dir / "coastal-1280x720.json"
+            legacy.write_text("{}", encoding="utf-8")
+
+            removed, failed = clear_cache_mod.clear_cast_aim_cache_files()
+
+            self.assertFalse(failed)
+            self.assertEqual({path.name for path in removed}, {path.name for path in files})
+            self.assertTrue(all(not path.exists() for path in files))
+            self.assertTrue(legacy.exists())
 
 
 class CastAimMappingActionTests(TestCase):
