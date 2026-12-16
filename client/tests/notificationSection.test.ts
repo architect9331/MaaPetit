@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { inspectChannel } from '@/notifications/channel';
-import { reportPreview, catchPreviewLanguage } from '@/notifications/reportPreview';
+import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/notifications/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
 import { defaultExternalNotificationSettings } from '@/types/config';
 
@@ -263,3 +263,12 @@ it.each(['system', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR'])(
     expect(catchPreviewLanguage(language)).toBe(language === 'system' ? 'zh-CN' : language);
   },
 );
+
+it('formats QQ Markdown previews with escaped titles and bodies', () => {
+  expect(reportMarkdownPreview({ title: '[Report] *today*', content: 'Job #1\nMaaPetit' }))
+    .toBe('**\\[Report\\] \\*today\\***\n\nJob \\#1\nMaaPetit');
+  for (const event of ['progress', 'failure'] as const) {
+    const example = reportPreview('zh-CN', 'detailed', true, event);
+    expect(reportMarkdownPreview(example)).toMatch(/\nMaaPetit敬上$/);
+  }
+});

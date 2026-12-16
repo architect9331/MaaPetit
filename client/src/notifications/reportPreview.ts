@@ -15,3 +15,8 @@ export function reportPreview(
 export function catchPreviewLanguage(language: string) {
   return ['en-US', 'zh-TW', 'ja-JP', 'ko-KR'].includes(language) ? language : 'zh-CN';
 }
+
+export function reportMarkdownPreview({ title, content }: { title: string; content: string }) {
+  const escape = (text: string) => text.replace(/[\\*_{}\[\]()#+!|<>]/g, character => '\\' + character);
+  return `**${escape(title)}**\n\n${escape(content)}`;
+}

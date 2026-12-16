@@ -18,7 +18,7 @@ import { ChannelAutomatic } from './notification/ChannelAutomatic';
 import { useWeixinPanel } from './notification/weixin/useWeixinPanel';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
-import { reportPreview } from '@/notifications/reportPreview';
+import { reportMarkdownPreview, reportPreview } from '@/notifications/reportPreview';
 
 import { DeliveryReceipt, LatestDelivery } from './notification/DeliveryReceipt';
 import { testExternalNotification } from '@/utils/sendExternalNotification';
@@ -815,8 +815,7 @@ export function NotificationSection() {
         {[progressPreview, preview].map(example => (
           <pre key={example.title} className="whitespace-pre-wrap break-words rounded-lg border border-border bg-bg-canvas p-3 font-sans text-sm leading-6 text-text-primary">
             {previewFormat === 'markdown'
-              ? `**${example.title}**\n\n${example.content.replace(/[\\*_{}\[\]()#+!|<>]/g, character => '\\' + character)}
-        </pre>')}`
+              ? reportMarkdownPreview(example)
               : previewFormat === 'json' ? JSON.stringify(example, null, 2)
                 : [example.title, example.content].join('\n')}
           </pre>
