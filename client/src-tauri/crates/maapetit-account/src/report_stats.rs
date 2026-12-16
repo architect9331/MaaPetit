@@ -34,6 +34,7 @@ pub enum FishingStop {
     Manual,
     Stamina,
     CoopEnergy,
+    TimeLimit { minutes: std::num::NonZeroU64 },
 }
 
 #[derive(Debug)]
@@ -194,7 +195,51 @@ fn confirmed_stop(stats: &SessionStats<'_>) -> Option<(DateTime<Utc>, FishingSto
         "手动停止" => FishingStop::Manual,
         "体力耗尽" => FishingStop::Stamina,
         "联机生机值已耗尽" => FishingStop::CoopEnergy,
-        _ => return None,
+        reason => {
+            // FishingStopController records this fixed label with the policy's integer minutes.
+            let minutes = reason.strip_prefix("已达到 ")?.strip_suffix(" 分钟")?;
+            if !minutes.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            FishingStop::TimeLimit {
+                minutes: minutes.parse().ok()?,
+            }
+        }
     };
     Some((ended, stop))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn time_limit_requires_a_positive_integer_and_confirmed_settlement() {
+        let entry = |reason: &str| {
+            json!({
+                "ended_at":"2026-12-16T10:21:56+08:00",
+                "stop_reason":reason,
+            })
+        };
+        let recorded = entry("已达到 3 分钟");
+        let mut stats = SessionStats::new(&recorded);
+        assert!(
+            matches!(confirmed_stop(&stats), Some((_, FishingStop::TimeLimit { minutes })) if minutes.get() == 3)
+        );
+
+        let conflicting = entry("已达到 4 分钟");
+        stats.add_copy(&conflicting);
+        assert!(confirmed_stop(&stats).is_none());
+        for reason in [
+            "已达到 0 分钟",
+            "已达到 +3 分钟",
+            "已达到 3 分钟\n额外文本",
+            "已达到 18446744073709551616 分钟",
+        ] {
+            assert!(confirmed_stop(&SessionStats::new(&entry(reason))).is_none());
+        }
+        let unfinished = json!({"stop_reason":"已达到 3 分钟"});
+        assert!(confirmed_stop(&SessionStats::new(&unfinished)).is_none());
+    }
 }

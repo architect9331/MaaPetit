@@ -300,9 +300,13 @@ impl Text {
         self.recognition(stats, tiers, lines);
         if let Some(reason) = stats.stop().filter(|_| !progress) {
             let reason = match reason {
-                FishingStop::Manual => self.get("手动停止", "Manually stopped"),
-                FishingStop::Stamina => self.get("体力耗尽", "Stamina depleted"),
-                FishingStop::CoopEnergy => self.get("联机生机值已耗尽", "Co-op energy depleted"),
+                FishingStop::Manual => self.get("手动停止", "Manually stopped").into(),
+                FishingStop::Stamina => self.get("体力耗尽", "Stamina depleted").into(),
+                FishingStop::CoopEnergy => {
+                    self.get("联机生机值已耗尽", "Co-op energy depleted").into()
+                }
+                FishingStop::TimeLimit { minutes } if self.zh => format!("已达到 {minutes} 分钟"),
+                FishingStop::TimeLimit { minutes } => format!("Time limit reached ({minutes} min)"),
             };
             lines.push(format!(
                 "{} · {reason}",
@@ -467,6 +471,49 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(Value::Object(examples), expected);
+    }
+
+    #[tokio::test]
+    async fn timed_fishing_stop_appears_only_in_detailed_final_reports() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let ledger = root.join("config/fishing_stats");
+        std::fs::create_dir_all(&ledger).unwrap();
+        std::fs::File::create(ledger.join("store.lock")).unwrap();
+        std::fs::write(
+            ledger.join("default.json"),
+            json!({"schema_version":1,"days":{"2026-12-16":{"sessions":[{
+                "session_id":"timed","mode":"inland_lake","status":"completed",
+                "casts":11,"catches":11,"ended_at":"2026-12-16T10:21:56+08:00",
+                "stop_reason":"已达到 3 分钟",
+                "meta":{"maa_run_id":"timed","maa_task_id":215},
+            }]}}})
+            .to_string(),
+        )
+        .unwrap();
+        let stats = maapetit_account::fishing_report_stats(&root, "timed", &[215], None)
+            .await
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+
+        for (language, reason) in [
+            ("zh-CN", "钓鱼停止原因 · 已达到 3 分钟"),
+            ("en-US", "Fishing stop reason · Time limit reached (3 min)"),
+        ] {
+            let final_report =
+                RunReport::new(ReportOutcome::Completed, Trigger::Manual, 0, 180_000);
+            let progress = RunReport::new(ReportOutcome::InlandLake, Trigger::Manual, 0, 180_000);
+            let (_, detailed) = final_report.render(&Utc, Some(language), true, true, Some(&stats));
+            assert!(detailed.lines().any(|line| line == reason));
+            for (report, detailed, include) in [
+                (&final_report, false, true),
+                (&final_report, true, false),
+                (&progress, true, true),
+            ] {
+                let (_, body) =
+                    report.render(&Utc, Some(language), detailed, include, Some(&stats));
+                assert!(!body.lines().any(|line| line == reason));
+            }
+        }
     }
 
     #[test]
