@@ -440,6 +440,26 @@ async fn send_reply(
     reply: &str,
     keyboard: Option<Value>,
 ) -> Result<(), String> {
+    match send_reply_once(token, target, msg_id, seq, reply, keyboard.clone()).await {
+        Ok(()) => Ok(()),
+        Err(error) if error.contains("HTTP 401") || error.contains("AccessToken") => {
+            // QQ access_token 到期后旧 token 仍连接着网关，但发送会 401；换新 token 重试一次
+            note("QQ access token expired; retrying reply with a fresh token");
+            let fresh = qq_command_api::qq_access_token(&target.app_id, &target.app_secret).await?;
+            send_reply_once(&fresh, target, msg_id, seq, reply, keyboard).await
+        }
+        Err(error) => Err(error),
+    }
+}
+
+async fn send_reply_once(
+    token: &str,
+    target: &Target,
+    msg_id: &str,
+    seq: &mut u64,
+    reply: &str,
+    keyboard: Option<Value>,
+) -> Result<(), String> {
     if target.markdown {
         let mut lines = reply.lines();
         let title = lines.next().unwrap_or("MaaPetit");

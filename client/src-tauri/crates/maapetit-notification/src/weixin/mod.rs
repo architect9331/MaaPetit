@@ -620,7 +620,7 @@ fn classify(reply: Result<Value>) -> SendOutcome {
     };
     match check_response(&value) {
         Err(REVOKED) => return SendOutcome::Revoked,
-        Ok(()) if value["ret"] == 0 => return SendOutcome::Candidate,
+        Ok(()) if value["ret"] == 0 || value["errcode"] == 0 => return SendOutcome::Candidate,
         _ => (),
     }
     // Never expose server-supplied error text or arbitrary JSON to the UI.
@@ -631,6 +631,12 @@ fn classify(reply: Result<Value>) -> SendOutcome {
             }
         }
     }
+    log::warn!(
+        "weixin sendmessage unknown response: ret={:?} errcode={:?} keys={:?}",
+        value.get("ret"),
+        value.get("errcode"),
+        value.as_object().map(|object| object.keys().collect::<Vec<_>>())
+    );
     SendOutcome::Unknown("微信响应缺少有效的投递状态。".into())
 }
 
