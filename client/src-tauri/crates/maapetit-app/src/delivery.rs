@@ -224,15 +224,24 @@ impl Summary {
         }
         let targets = eligible_targets(notification, project)
             .into_iter()
-            .filter(|target| original.contains(target));
-        let (title, body) = report.render(
+            .filter(|target| original.contains(target))
+            .collect::<Vec<_>>();
+        let (title, body, qq_markdown) = report.render_delivery(
             &chrono::Local,
             settings["language"].as_str(),
             delivery["detailLevel"] != "compact",
             delivery["includeFishingStats"] != false,
             stats.as_ref(),
+            targets.iter().any(uses_qq_markdown),
         );
-        dispatch(targets, current_weixin(weixin.as_ref()), title, body).await;
+        dispatch(
+            targets.into_iter(),
+            current_weixin(weixin.as_ref()),
+            title,
+            body,
+            qq_markdown,
+        )
+        .await;
     }
 }
 
@@ -278,8 +287,13 @@ async fn send(
         weixin,
         title,
         body,
+        None,
     )
     .await;
+}
+
+fn uses_qq_markdown(target: &maapetit_notification::NotificationConfig) -> bool {
+    target.kind == "qqBot" && target.format.as_deref() == Some("markdown")
 }
 
 async fn dispatch(
@@ -287,11 +301,16 @@ async fn dispatch(
     weixin: Option<String>,
     title: String,
     body: String,
+    qq_markdown: Option<String>,
 ) {
     let channels = targets
         .map(|mut target| {
-            if target.kind == "qqBot" && target.format.as_deref() == Some("markdown") {
-                target.qq_markdown = Some(maapetit_notification::report_markdown(&title, &body));
+            if uses_qq_markdown(&target) {
+                target.qq_markdown = Some(
+                    qq_markdown
+                        .clone()
+                        .unwrap_or_else(|| maapetit_notification::report_markdown(&title, &body)),
+                );
             }
             target
         })

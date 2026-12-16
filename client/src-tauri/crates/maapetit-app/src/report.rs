@@ -52,6 +52,62 @@ impl RunReport {
         include_fishing: bool,
         fishing: Option<&FishingReportStats>,
     ) -> (String, String) {
+        let mut lines = ReportLines::default();
+        let title = self.render_into(
+            zone,
+            language,
+            detailed,
+            include_fishing,
+            fishing,
+            &mut lines,
+        );
+        (title, lines.plain.join("\n"))
+    }
+
+    pub(super) fn render_delivery<T: TimeZone>(
+        &self,
+        zone: &T,
+        language: Option<&str>,
+        detailed: bool,
+        include_fishing: bool,
+        fishing: Option<&FishingReportStats>,
+        qq_markdown: bool,
+    ) -> (String, String, Option<String>) {
+        let custom_layout = qq_markdown
+            && detailed
+            && include_fishing
+            && fishing.is_some()
+            && matches!(
+                self.outcome,
+                ReportOutcome::Completed | ReportOutcome::Failed | ReportOutcome::Stopped
+            );
+        let mut lines = ReportLines {
+            qq: custom_layout.then(Vec::new),
+            ..ReportLines::default()
+        };
+        let title = self.render_into(
+            zone,
+            language,
+            detailed,
+            include_fishing,
+            fishing,
+            &mut lines,
+        );
+        let markdown = lines.qq.map(|qq| {
+            maapetit_notification::report_markdown(&format!("🎣 {title}"), &qq.join("\n"))
+        });
+        (title, lines.plain.join("\n"), markdown)
+    }
+
+    fn render_into<T: TimeZone>(
+        &self,
+        zone: &T,
+        language: Option<&str>,
+        detailed: bool,
+        include_fishing: bool,
+        fishing: Option<&FishingReportStats>,
+        lines: &mut ReportLines,
+    ) -> String {
         let text = Text {
             zh: matches!(language, None | Some("system" | "zh-CN" | "zh-TW")),
         };
@@ -98,15 +154,15 @@ impl RunReport {
             }
             _ => elapsed,
         };
-        let mut lines = vec![time_line];
-        self.jobs(text, detailed, &mut lines);
+        lines.prefix("🕛", time_line);
+        self.jobs(text, detailed, lines);
         let progress = matches!(
             self.outcome,
             ReportOutcome::Coastal | ReportOutcome::InlandLake
         );
         if include_fishing && !matches!(self.outcome, ReportOutcome::Rejected) {
             match fishing {
-                Some(stats) => text.fishing(stats, progress, detailed, &mut lines),
+                Some(stats) => text.fishing(stats, progress, detailed, lines),
                 None if progress => lines.push(
                     text.get(
                         "钓鱼统计暂不可用",
@@ -117,11 +173,12 @@ impl RunReport {
                 None => (),
             }
         }
-        lines.push(text.get("MaaPetit敬上", "MaaPetit").into());
-        (title, lines.join("\n"))
+        let sign_off = text.get("MaaPetit敬上", "MaaPetit");
+        lines.with_qq(sign_off.into(), |line| format!("\n{line}"));
+        title
     }
 
-    fn jobs(&self, text: Text, detailed: bool, lines: &mut Vec<String>) {
+    fn jobs(&self, text: Text, detailed: bool, lines: &mut ReportLines) {
         if matches!(self.outcome, ReportOutcome::Rejected) {
             if detailed {
                 lines.push(
@@ -153,7 +210,10 @@ impl RunReport {
             )
         });
         if detailed && passed > 0 {
-            lines.push(text.jobs("成功任务", "Succeeded jobs", &self.succeeded, 10));
+            lines.prefix(
+                "✅",
+                text.jobs("成功任务", "Succeeded jobs", &self.succeeded, 10),
+            );
         }
         if failed > 0 {
             lines.push(text.jobs("失败任务", "Failed jobs", &self.failed, 5));
@@ -170,6 +230,29 @@ impl RunReport {
                     .into(),
             );
         }
+    }
+}
+
+#[derive(Default)]
+struct ReportLines {
+    plain: Vec<String>,
+    qq: Option<Vec<String>>,
+}
+
+impl ReportLines {
+    fn push(&mut self, line: String) {
+        self.with_qq(line, str::to_owned);
+    }
+
+    fn prefix(&mut self, icon: &str, line: String) {
+        self.with_qq(line, |line| format!("{icon} {line}"));
+    }
+
+    fn with_qq(&mut self, line: String, decorate: impl FnOnce(&str) -> String) {
+        if let Some(qq) = self.qq.as_mut() {
+            qq.push(decorate(&line));
+        }
+        self.plain.push(line);
     }
 }
 
@@ -247,19 +330,22 @@ impl Text {
         stats: &FishingReportStats,
         progress: bool,
         detailed: bool,
-        lines: &mut Vec<String>,
+        lines: &mut ReportLines,
     ) {
         let (casts, catches) = stats.counts();
         if !progress {
             let heading = self.get("钓鱼小结", "Fishing summary");
             let count = stats.sessions();
-            lines.push(if !detailed {
-                heading.into()
-            } else if self.zh {
-                format!("{heading} · {count} 场")
-            } else {
-                format!("{heading} · Sessions {count}")
-            });
+            lines.prefix(
+                "🦈",
+                if !detailed {
+                    heading.into()
+                } else if self.zh {
+                    format!("{heading} · {count} 场")
+                } else {
+                    format!("{heading} · Sessions {count}")
+                },
+            );
         }
         let duration = self.metric(
             stats,
@@ -288,7 +374,14 @@ impl Text {
             quality.push(self.metric(stats, Metric::GoldEdge, self.get("金边", "Gold border")));
             quality.push(self.metric(stats, Metric::New, self.get("新鱼种", "New species")));
         }
-        lines.push(quality.join(" · "));
+        let plain_quality = quality.join(" · ");
+        lines.with_qq(plain_quality, |_| {
+            quality.insert(
+                2,
+                self.metric(stats, Metric::Radiant, self.get("炫彩", "Radiant")),
+            );
+            quality.join(" · ")
+        });
         if !detailed {
             return;
         }
@@ -308,10 +401,13 @@ impl Text {
                 FishingStop::TimeLimit { minutes } if self.zh => format!("已达到 {minutes} 分钟"),
                 FishingStop::TimeLimit { minutes } => format!("Time limit reached ({minutes} min)"),
             };
-            lines.push(format!(
-                "{} · {reason}",
-                self.get("钓鱼停止原因", "Fishing stop reason")
-            ));
+            lines.with_qq(
+                format!(
+                    "{} · {reason}",
+                    self.get("钓鱼停止原因", "Fishing stop reason")
+                ),
+                |_| format!("⏹️ {} · {reason}", self.get("停止原因", "Stop reason")),
+            );
         }
     }
 
@@ -319,10 +415,10 @@ impl Text {
         self,
         stats: &FishingReportStats,
         tiers: [(Metric, &str); 2],
-        lines: &mut Vec<String>,
+        lines: &mut ReportLines,
     ) {
         let mut remaining = 10;
-        for (tier, label) in tiers {
+        for ((tier, label), icon) in tiers.into_iter().zip(["🟡", "🟣"]) {
             let names = stats.rare_names(tier);
             if names.is_empty() {
                 continue;
@@ -336,7 +432,7 @@ impl Text {
                 .collect::<Vec<_>>()
                 .join(self.get("、", ", "));
             let omitted = self.remaining(names.len() - shown);
-            lines.push(format!("{label}  {list}{omitted}"));
+            lines.prefix(icon, format!("{label}  {list}{omitted}"));
         }
         let (on, off) = stats.recognition();
         if on > 0 {
@@ -483,7 +579,12 @@ mod tests {
             ledger.join("default.json"),
             json!({"schema_version":1,"days":{"2026-12-16":{"sessions":[{
                 "session_id":"timed","mode":"inland_lake","status":"completed",
-                "casts":11,"catches":11,"ended_at":"2026-12-16T10:21:56+08:00",
+                "casts":11,"catches":11,"ended_at":"2026-12-16T10:44:43Z",
+                "duration_secs":183,"gold_rarity_catches":0,"purple_catches":4,
+                "radiant_catches":0,"gold_catches":0,"new_catches":0,"escaped":0,"timeouts":0,
+                "record_harvest":true,"unidentified_catches":0,
+                "fish":{"虹鳟":2,"太阳鱼":1,"彩石鳑鲏":1},
+                "fish_rarity":{"虹鳟":"purple","太阳鱼":"purple","彩石鳑鲏":"purple"},
                 "stop_reason":"已达到 3 分钟",
                 "meta":{"maa_run_id":"timed","maa_task_id":215},
             }]}}})
@@ -494,6 +595,67 @@ mod tests {
             .await
             .unwrap();
         std::fs::remove_dir_all(root).unwrap();
+
+        let start = Utc
+            .with_ymd_and_hms(2026, 12, 16, 10, 41, 39)
+            .unwrap()
+            .timestamp_millis();
+        let report = RunReport::new(
+            ReportOutcome::Completed,
+            Trigger::Manual,
+            start,
+            start + 185_000,
+        )
+        .with_jobs(1, vec![1], Vec::new());
+        let (title, plain, qq) =
+            report.render_delivery(&Utc, Some("zh-CN"), true, true, Some(&stats), true);
+        assert_eq!(
+            (title, plain),
+            report.render(&Utc, Some("zh-CN"), true, true, Some(&stats))
+        );
+        assert_eq!(
+            qq.unwrap(),
+            concat!(
+                "**🎣 12-16 · 手动 · 运行完成**\n\n",
+                "🕛 10:41 至 10:44（约 3 分钟 5 秒）\n",
+                "已确认成功 1 项 · 失败 0 项\n",
+                "✅ 成功任务 \\#1\n",
+                "🦈 钓鱼小结 · 1 场\n",
+                "钓鱼用时 3 分钟 3 秒 · 抛竿 11 次 · 渔获 11 条\n",
+                "金品质 0 · 紫品质 4 · 炫彩 0 · 金边 0 · 新鱼种 0\n",
+                "逃脱 0 · 超时 0\n",
+                "🟣 紫品质  虹鳟 ×2、太阳鱼 ×1、彩石鳑鲏 ×1\n",
+                "未识别渔获 0\n",
+                "⏹️ 停止原因 · 已达到 3 分钟\n\n",
+                "MaaPetit敬上",
+            )
+        );
+        let progress_report = RunReport::new(
+            ReportOutcome::InlandLake,
+            Trigger::Manual,
+            start,
+            start + 60_000,
+        );
+        for (report, detailed, include, markdown) in [
+            (&report, false, true, true),
+            (&report, true, false, true),
+            (&report, true, true, false),
+            (&progress_report, true, true, true),
+        ] {
+            assert!(
+                report
+                    .render_delivery(
+                        &Utc,
+                        Some("zh-CN"),
+                        detailed,
+                        include,
+                        Some(&stats),
+                        markdown
+                    )
+                    .2
+                    .is_none()
+            );
+        }
 
         for (language, reason) in [
             ("zh-CN", "钓鱼停止原因 · 已达到 3 分钟"),

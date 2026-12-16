@@ -8,6 +8,7 @@ pub enum FishingMetric {
     Gold,
     Purple,
     GoldEdge,
+    Radiant,
     New,
     Escaped,
     Timeouts,
@@ -21,6 +22,7 @@ impl FishingMetric {
             Self::Gold => "gold_rarity_catches",
             Self::Purple => "purple_catches",
             Self::GoldEdge => "gold_catches",
+            Self::Radiant => "radiant_catches",
             Self::New => "new_catches",
             Self::Escaped => "escaped",
             Self::Timeouts => "timeouts",
@@ -72,11 +74,12 @@ impl<'a> SessionStats<'a> {
     }
 }
 
-const METRICS: [FishingMetric; 8] = [
+const METRICS: [FishingMetric; 9] = [
     FishingMetric::Duration,
     FishingMetric::Gold,
     FishingMetric::Purple,
     FishingMetric::GoldEdge,
+    FishingMetric::Radiant,
     FishingMetric::New,
     FishingMetric::Escaped,
     FishingMetric::Timeouts,
