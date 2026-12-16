@@ -168,6 +168,7 @@ function BrowserSession() {
   async function submitPairing(rawCode: string, fromInvite: boolean) {
     if (connectingRef.current) return;
     connectingRef.current = true;
+    let reloading = false;
     const submittedVersion = inviteRef.current.version;
     setConnecting(true);
     setInvite((prev) => prev.version === submittedVersion ? { ...prev, errorKey: null } : prev);
@@ -177,6 +178,7 @@ function BrowserSession() {
         body: JSON.stringify(rawCode.trim()), signal: AbortSignal.timeout(15000),
       });
       if (response.status === 204) {
+        reloading = true;
         initialPairingInvite = null;
         setInvite((prev) => applyPairSubmitOutcome(prev, {
           submittedVersion,
@@ -184,6 +186,8 @@ function BrowserSession() {
           sessionReady: statusRef.current === 'ready',
           outcome: 'success',
         }));
+        // Switch away from `'login'` before reload so clearing `invite.code` never flashes the manual form.
+        setStatus('checking');
         window.location.reload();
         return;
       }
@@ -209,8 +213,10 @@ function BrowserSession() {
         outcome: 'unavailable',
       }));
     } finally {
-      connectingRef.current = false;
-      setConnecting(false);
+      if (!reloading) {
+        connectingRef.current = false;
+        setConnecting(false);
+      }
     }
   }
 

@@ -19,8 +19,54 @@ export interface WebServerInfo {
   lanAddresses: { ip: string; name: string }[];
 }
 
-// 只保留用户明确选过的地址，重新进入设置页时仍有效。
+// 只保留用户明确选过的地址与最近一次运行态快照，重新进入设置页时立即呈现不闪烁。
 let preferredIp: string | undefined;
+let lastKnownInfo: WebServerInfo | null = null;
+
+export function getEffectivePortDisplay(
+  info: WebServerInfo | null,
+  configuredPort: number,
+  portEditedByUser: boolean,
+): { port: number; fallbackFrom: number | null } {
+  if (!portEditedByUser && info?.running && info.port !== null) {
+    return {
+      port: info.port,
+      fallbackFrom: info.port !== configuredPort ? configuredPort : null,
+    };
+  }
+  return { port: configuredPort, fallbackFrom: null };
+}
+
+export function resolvePortInputCommit(opts: {
+  rawInput: string;
+  configuredPort: number;
+  info: WebServerInfo | null;
+  portEditedByUser: boolean;
+}): {
+  action: 'reset' | 'noop' | 'commit';
+  nextInput: string;
+  nextConfiguredPort?: number;
+  nextPortEdited?: boolean;
+  needsRestart?: boolean;
+} {
+  const { rawInput, configuredPort, info, portEditedByUser } = opts;
+  const { port: displayedPort } = getEffectivePortDisplay(info, configuredPort, portEditedByUser);
+  const parsed = parseInt(rawInput, 10);
+  if (!Number.isFinite(parsed) || parsed < 1 || parsed > 65535) {
+    return { action: 'reset', nextInput: String(displayedPort) };
+  }
+  if (parsed === displayedPort) {
+    return { action: 'noop', nextInput: String(displayedPort) };
+  }
+  const matchesRunningPort = Boolean(info?.running && info.port !== null && parsed === info.port);
+  return {
+    action: 'commit',
+    nextInput: String(parsed),
+    nextConfiguredPort: parsed,
+    nextPortEdited: !matchesRunningPort,
+    needsRestart: !matchesRunningPort,
+  };
+}
 
 export function getAddressOptions(info: WebServerInfo | null) {
   if (!info?.running || !info.port) return [];
@@ -54,26 +100,30 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
     })),
   );
   const [showRestartPrompt, setShowRestartPrompt] = useState(false);
-  const [portInput, setPortInput] = useState(String(configuredPort));
-  const [info, setInfo] = useState<WebServerInfo | null>(null);
+  const [portEditedByUser, setPortEditedByUser] = useState(false);
+  const [info, setInfo] = useState<WebServerInfo | null>(() => lastKnownInfo);
   const [infoFailed, setInfoFailed] = useState(false);
   const [selectedIp, setSelectedIp] = useState(preferredIp);
   const [deviceCount, setDeviceCount] = useState<number | undefined>();
 
+  const { port: displayedPort, fallbackFrom } = getEffectivePortDisplay(info, configuredPort, portEditedByUser);
+  const [portInput, setPortInput] = useState(String(displayedPort));
+
   useEffect(() => {
-    setPortInput(String(configuredPort));
-  }, [configuredPort]);
+    setPortInput(String(displayedPort));
+  }, [displayedPort]);
 
   // Dismiss restart banner automatically if the user reverts settings back to the running state.
   useEffect(() => {
     if (!showRestartPrompt || !info) return;
+    const portMatchesRunning = !portEditedByUser || configuredPort === info.port;
     const matchesRunning = info.running
-      ? webServerEnabled && allowLanAccess === info.allowLanAccess && configuredPort === info.port
+      ? webServerEnabled && allowLanAccess === info.allowLanAccess && portMatchesRunning
       : !webServerEnabled;
     if (matchesRunning) {
       setShowRestartPrompt(false);
     }
-  }, [showRestartPrompt, info, webServerEnabled, allowLanAccess, configuredPort]);
+  }, [showRestartPrompt, info, webServerEnabled, allowLanAccess, configuredPort, portEditedByUser]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -91,6 +141,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
           preferredIp = undefined;
           setSelectedIp(undefined);
         }
+        lastKnownInfo = next;
         setInfo(next);
         setInfoFailed(false);
       } catch (err) {
@@ -156,16 +207,23 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
   }
 
   const handlePortBlur = useCallback(() => {
-    const parsed = parseInt(portInput, 10);
-    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 65535) {
-      setPortInput(String(configuredPort));
-      return;
+    const result = resolvePortInputCommit({
+      rawInput: portInput,
+      configuredPort,
+      info,
+      portEditedByUser,
+    });
+    setPortInput(result.nextInput);
+    if (result.action === 'commit') {
+      if (result.nextConfiguredPort !== undefined && result.nextConfiguredPort !== configuredPort) {
+        setConfiguredPort(result.nextConfiguredPort);
+      }
+      setPortEditedByUser(Boolean(result.nextPortEdited));
+      if (isTauri() && result.needsRestart) {
+        setShowRestartPrompt(true);
+      }
     }
-    if (parsed !== configuredPort) {
-      setConfiguredPort(parsed);
-      if (isTauri()) setShowRestartPrompt(true);
-    }
-  }, [portInput, configuredPort, setConfiguredPort]);
+  }, [portInput, configuredPort, info, portEditedByUser, setConfiguredPort]);
 
   const handleRestart = useCallback(async () => {
     try {
@@ -244,9 +302,18 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
 
         {/* Row 3: Listening port */}
         <div className="mp-set-row">
-          <div className="mp-set-row-label">
-            {t('webserver.port')}
-            <HelpTip alwaysVisible content={t('webserver.portHint')} />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="mp-set-row-label">
+              {t('webserver.port')}
+              <HelpTip alwaysVisible content={t('webserver.portHint')} />
+            </div>
+            {fallbackFrom !== null && (
+              <Tooltip content={t('webserver.portFallbackHint', { configured: fallbackFrom, actual: displayedPort })}>
+                <span className="mp-pill mp-pill-neutral tabular-nums text-[var(--mp-warn-btn-text)] bg-[var(--mp-warn-btn-bg)]">
+                  {t('webserver.portFallbackBadge', { configured: fallbackFrom })}
+                </span>
+              </Tooltip>
+            )}
           </div>
           <input
             type="number"
@@ -335,7 +402,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
         )}
       </div>
 
-      {listeningAddress && (
+      {listeningAddress ? (
         <WebDevices
           desktop
           serverInfo={info}
@@ -345,6 +412,19 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
           onSelectIp={handleSelectIp}
           onDeviceCountChange={setDeviceCount}
         />
+      ) : (
+        <div className="space-y-3">
+          <h3 className="text-base font-bold text-text-primary">{t('webserver.devices')}</h3>
+          <div className="mp-card px-4 py-6 text-center text-sm text-text-secondary">
+            {t(
+              infoFailed
+                ? 'webserver.statusUnavailable'
+                : info === null
+                  ? 'common.loading'
+                  : 'webserver.devicesStoppedHint',
+            )}
+          </div>
+        </div>
       )}
 
       <ConfirmDialog
