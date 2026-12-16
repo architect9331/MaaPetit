@@ -121,9 +121,23 @@ class I18nIntegrityTests(unittest.TestCase):
 
         self.assertEqual(set(zh.keys()), set(en.keys()), "zh_cn and en_us key sets must match")
 
+        expected_codes = ("zh_cn", "zh_tw", "en_us", "ja_jp", "ko_kr", "vi_vn")
+        for code in expected_codes:
+            self.assertIn(code, languages, f"Missing interface language mapping: {code}")
+        mapped_paths = [languages[code] for code in expected_codes]
+        self.assertEqual(
+            len(set(mapped_paths)),
+            len(mapped_paths),
+            f"Each interface language must map to its own resource file: {languages}",
+        )
+
+        welcome_texts = {"zh_cn": zh["interface.welcome"], "en_us": en["interface.welcome"]}
         for code in ("zh_tw", "ja_jp", "ko_kr"):
             loc = _read_json(ROOT / languages[code])
             self.assertEqual(set(zh.keys()), set(loc.keys()), f"zh_cn and {code} key sets must match")
+            welcome_texts[code] = loc["interface.welcome"]
+            same_as_en = {k: v for k, v in loc.items() if v == en[k]}
+            self.assertEqual(same_as_en, {}, f"Untranslated English strings in {code}.json: {same_as_en}")
             if code == "ko_kr":
                 cjk_in_ko = {k: v for k, v in loc.items() if CJK_RE.search(v)}
                 self.assertEqual(cjk_in_ko, {}, f"Unexpected CJK characters in ko_kr.json: {cjk_in_ko}")
@@ -133,6 +147,12 @@ class I18nIntegrityTests(unittest.TestCase):
 
         # vi_vn is community-maintained: untranslated keys fall back to en_us in the client.
         vi = _read_json(ROOT / languages["vi_vn"])
+        welcome_texts["vi_vn"] = vi["interface.welcome"]
+        self.assertEqual(
+            len(set(welcome_texts.values())),
+            len(welcome_texts),
+            "Each interface language must provide a distinct interface.welcome message",
+        )
         cjk_in_vi = {k: v for k, v in vi.items() if CJK_RE.search(v)}
         self.assertEqual(cjk_in_vi, {}, f"Unexpected CJK characters in vi_vn.json: {cjk_in_vi}")
 

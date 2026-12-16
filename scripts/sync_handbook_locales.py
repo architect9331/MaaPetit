@@ -407,9 +407,9 @@ def neighbor_leaf_texts(slugs: list[str], locale: str) -> dict[str, str]:
 def starsea_names(locale: str) -> dict[str, str]:
     pairs: dict[str, str] = {}
     for slug in STARSEA_REGIONS:
-        pages = {}
-        alts = {}
-        ems = {}
+        pages: dict[str, str] = {}
+        alts: dict[str, list[str]] = {}
+        ems: dict[str, list[str]] = {}
         for loc in (locale, "zh"):
             cfg = LOCALE_CONFIG[loc]
             page = fetch(f"{cfg['prefix']}starsea-map/{slug}/", f"{loc}-starsea-{slug}.html")
@@ -556,9 +556,10 @@ def sync_descriptions(
     r_zh_to_slug = {zh: slug for slug, zh in pages["recipes"]["zh"].items()}
     r_en_to_slug = {norm(en): slug for slug, en in pages["recipes"]["en"].items()}
     for zh_name, recipe in cooking_data["recipes"].items():
-        slug = r_zh_to_slug.get(zh_name) or r_en_to_slug.get(norm(recipe.get("enName")))
+        zh_key = str(zh_name)
+        slug = r_zh_to_slug.get(zh_key) or r_en_to_slug.get(norm(recipe.get("enName")))
         if slug:
-            tasks.append(("recipe", zh_name, f"{prefix}recipes/{slug}/", f"{locale}-recipes-{slug}.html"))
+            tasks.append(("recipe", zh_key, f"{prefix}recipes/{slug}/", f"{locale}-recipes-{slug}.html"))
 
     creatures_out: dict[str, str] = {}
     recipes_out: dict[str, str] = {}
@@ -686,24 +687,24 @@ def main() -> None:
         if misses:
             print(f"  [{locale}] misses sample: {misses[:10]}")
 
-        payload = {
-            "source": LOCALE_CONFIG[locale]["source"],
-            "names": dict(sorted(by_zh.items())),
-            "flowerFamilies": flower_families,
-            "neighborTexts": dict(sorted(texts.items())),
-        }
+        source_url = LOCALE_CONFIG[locale]["source"]
+        sorted_names = dict(sorted(by_zh.items()))
+        sorted_texts = dict(sorted(texts.items()))
 
         if locale == "vi":
             # Keep viNames.json as canonical Vietnamese file (merge so we don't lose any existing key)
             vi_path = HANDBOOK / "viNames.json"
             existing = json.loads(vi_path.read_text(encoding="utf-8"))
-            merged_names = {**existing.get("names", {}), **payload["names"]}
-            merged_texts = {**existing.get("neighborTexts", {}), **payload["neighborTexts"]}
-            merged_families = {**existing.get("flowerFamilies", {}), **payload["flowerFamilies"]}
+            existing_names = {str(k): str(v) for k, v in existing.get("names", {}).items()}
+            existing_texts = {str(k): str(v) for k, v in existing.get("neighborTexts", {}).items()}
+            existing_families = {str(k): str(v) for k, v in existing.get("flowerFamilies", {}).items()}
+            merged_names = {**existing_names, **sorted_names}
+            merged_texts = {**existing_texts, **sorted_texts}
+            merged_families = {**existing_families, **flower_families}
             vi_path.write_text(
                 json.dumps(
                     {
-                        "source": payload["source"],
+                        "source": source_url,
                         "names": dict(sorted(merged_names.items())),
                         "flowerFamilies": merged_families,
                         "neighborTexts": dict(sorted(merged_texts.items())),
@@ -719,7 +720,17 @@ def main() -> None:
         else:
             out_path = LOCALES_OUT / f"{locale}.json"
             out_path.write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                json.dumps(
+                    {
+                        "source": source_url,
+                        "names": sorted_names,
+                        "flowerFamilies": flower_families,
+                        "neighborTexts": sorted_texts,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n",
                 encoding="utf-8",
                 newline="\n",
             )
