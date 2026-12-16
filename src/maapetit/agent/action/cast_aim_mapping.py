@@ -1,13 +1,15 @@
 """Developer action for the 0A cast-reticle input-mapping diagnostic.
 
-The fishing cast area is a third-person forward fan, not the full screen.  The
-default probe points are sampled inside that fan; unmatched targets fall back to
-the actual reticle position instead of being silently discarded.  The action
-holds the cast button, probes the reticle, and uses the existing land-pull
-cancel path before releasing.
+The fishing cast area is a third-person forward fan, not the full screen.  When
+no explicit probe points are supplied, the diagnostic measures the reticle's
+reachable boundary first, then samples inside that measured fan.  Unmatched
+targets fall back to the actual reticle position.  The action holds the cast
+button, probes the reticle, and uses the existing land-pull cancel path before
+releasing.
 """
 from __future__ import annotations
 
+import math
 from typing import Any, cast
 
 from maa.custom_action import CustomAction
@@ -22,22 +24,14 @@ from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.registration import agent_action
 
 
-# Player screen center is ~(640, 420).  The cast reticle only reaches a
-# forward fan around this apex; these points stay inside a conservative
-# +-35 degree/0-240 px sector and avoid the HUD/player body.
-DEFAULT_TARGET_POINTS = (
-    (640.0, 300.0),
-    (571.0, 322.0),
-    (709.0, 322.0),
-    (640.0, 180.0),
-    (502.0, 223.0),
-    (778.0, 223.0),
-)
+# Player screen center is ~(640, 420).  When no explicit target points are
+# supplied, the diagnostic measures the reachable cast fan and samples at safe
+# midpoints inside it instead of assuming a full-screen rectangle.
 
 
-def _target_points(raw: object) -> tuple[tuple[float, float], ...]:
+def _target_points(raw: object) -> tuple[tuple[float, float], ...] | None:
     if not isinstance(raw, (list, tuple)):
-        return DEFAULT_TARGET_POINTS
+        return None
     points: list[tuple[float, float]] = []
     for item in raw:
         if not isinstance(item, (list, tuple)) or len(item) != 2:
@@ -48,7 +42,7 @@ def _target_points(raw: object) -> tuple[tuple[float, float], ...]:
             continue
         if 0.0 <= x <= 1280.0 and 0.0 <= y <= 720.0:
             points.append((x, y))
-    return tuple(points) or DEFAULT_TARGET_POINTS
+    return tuple(points) or None
 
 
 @agent_action("maapetit.cast_aim_mapping_diagnostic")
@@ -89,11 +83,13 @@ class CastAimMappingDiagnosticAction(CustomAction):
         else:
             store = None
             table_path = None
+        target_points = _target_points(params.get("target_points"))
         result = run_input_mapping_diagnostic(
             runtime,
             adapter,
             CoastalVision(),
-            target_points=_target_points(params.get("target_points")),
+            target_points=target_points,
+            auto_range=target_points is None,
             ocean_side=str(params.get("ocean_side") or "right"),
             step_px=step_px,
             calibration_mode=calibration_mode,
@@ -115,9 +111,16 @@ class CastAimMappingDiagnosticAction(CustomAction):
                 f"独立观测 {len(result.observer_samples)} 条，"
                 f"首末准星 ({first.x:.0f},{first.y:.0f})→({last.x:.0f},{last.y:.0f})，"
             )
+        range_note = ""
+        if result.range_endpoints:
+            radii = [
+                math.hypot(ex - 640.0, ey - 420.0)
+                for _name, ex, ey in result.range_endpoints
+            ]
+            range_note = f"可达边界半径 {min(radii):.0f}..{max(radii):.0f}px，"
         runtime.log(
             f"抛竿映射诊断完成：样本 {len(result.samples)}，"
-            f"{observer_note}"
+            f"{range_note}{observer_note}"
             f"全局倍率 ({result.global_gain_x},{result.global_gain_y})，"
             f"需要局部表={result.needs_local}，取消={result.cancelled}。",
             detail=True,

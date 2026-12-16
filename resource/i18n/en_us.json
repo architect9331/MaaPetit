@@ -103,7 +103,7 @@
   "task.pier_bypass_test.label": "Wooden Pier Round-Trip Test (No Fishing)",
   "task.pier_bypass_test.description": "Developer test task: starts near a wooden coastal pier, bypasses it along the beach, walks a short run-out distance, then smoothly turns 180 degrees to shuttle back and forth across both sides of the pier while logging 3-DOF vs fallback pass stats without fishing.",
   "task.cast_aim_mapping_diagnostic.label": "Cast Mapping Diagnostic (Developer)",
-  "task.cast_aim_mapping_diagnostic.description": "Developer test task: switches to the fishing rod first, then holds LMB at the current fishing spot and runs open-loop input mapping probes inside the third-person forward cast fan, using the actual reticle position if a target is unreachable. It cancels through the safe land-pull path, does not release a real cast, and is not a normal fishing task. Start at a safe coastal or pond fishing spot.",
+  "task.cast_aim_mapping_diagnostic.description": "Developer test task: switches to the fishing rod first, measures the reticle's actually reachable third-person forward fan, then samples input mapping probes inside that measured boundary; if a target is unreachable it uses the actual reticle position. It cancels through the safe land-pull path, does not release a real cast, and is not a normal fishing task. Start at a safe coastal or pond fishing spot.",
   "task.inspect_daily_ui.label": "Export UI Capture & OCR Calibration",
   "task.inspect_daily_ui.description": "Saves a 1280×720 UID-masked screenshot and full-screen OCR coordinates to debug/calibration/ for quick template calibration.",
   "task.daily_routine.label": "All-in-One Daily Routine (Dev Placeholder)",

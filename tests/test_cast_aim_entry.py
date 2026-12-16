@@ -154,6 +154,45 @@ class MappingDiagnosticTests(TestCase):
             )
 
 
+    def test_auto_range_measures_boundaries_and_samples_inside(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x, y = 640.0, 300.0
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x, y
+            x = max(400.0, min(880.0, x + dx / 3.2))
+            y = max(180.0, min(380.0, y + dy / 3.2))
+            return True
+
+        def detect(*_args, **_kwargs):
+            return cv_mod.CastReticle("miss", x, y, 0.9, 0.4, 8, 50)
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+            patch.object(diagnostic_mod, "detect_runtime_reticle", side_effect=detect),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: detect()),
+                auto_range=True,
+                step_px=80,
+            )
+        self.assertFalse(result.cancelled)
+        self.assertIsNotNone(result.range_anchor)
+        self.assertEqual(len(result.range_endpoints), 8)
+        self.assertTrue(result.samples)
+
     def test_unconverged_target_samples_at_actual_reticle_position(self) -> None:
         ret = cv_mod.CastReticle("miss", 500, 300, 0.9, 0.4, 8, 50)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -261,6 +300,8 @@ class CastAimMappingActionTests(TestCase):
                 pass
 
         def fake_diagnostic(runtime, adapter, coastal, **kwargs):
+            self.assertIsNone(kwargs["target_points"])
+            self.assertTrue(kwargs["auto_range"])
             path = kwargs["local_table_path"]
             self.assertIsNotNone(path)
             table = CastAimLocalGainTable(

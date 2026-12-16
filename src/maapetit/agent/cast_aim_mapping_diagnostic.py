@@ -9,6 +9,7 @@ gain cache.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import median
@@ -61,6 +62,8 @@ class MappingDiagnosticResult:
     cancelled: bool
     reason: str = ""
     observer_samples: tuple[BobberReticleSample, ...] = field(default_factory=tuple)
+    range_anchor: tuple[float, float] | None = None
+    range_endpoints: tuple[tuple[str, float, float], ...] = field(default_factory=tuple)
 
 
 def _safe_gain(sent: int, observed: float) -> float | None:
@@ -140,6 +143,7 @@ def run_input_mapping_diagnostic(
     local_table_path: Path | None = None,
     sleep_s: float = 0.075,
     navigation_gain: tuple[float, float] | None = None,
+    auto_range: bool = False,
 ) -> MappingDiagnosticResult:
     """Run the 0A controlled reticle probe without casting.
 
@@ -170,6 +174,8 @@ def run_input_mapping_diagnostic(
     cancelled = False
     reason = ""
     held = False
+    range_anchor: tuple[float, float] | None = None
+    range_endpoints: tuple[tuple[str, float, float], ...] = ()
 
     observer_tracker = BobberReticleMotionTracker(
         BobberReticleDetector(vertical_scale=vertical_scale)
@@ -217,6 +223,135 @@ def run_input_mapping_diagnostic(
                 cancelled,
                 reason,
                 observer_tracker.samples,
+            )
+
+        anchor = ret if ret is not None else previous
+
+        def navigate_to(tx: float, ty: float, start: CastReticle) -> CastReticle | None:
+            nonlocal cancelled, reason
+            current = start
+            for _ in range(10):
+                if runtime.stopped:
+                    cancelled, reason = True, "stopped"
+                    return None
+                ex, ey = tx - current.cx, ty - current.cy
+                if abs(ex) <= 6 and abs(ey) <= 6:
+                    return current
+                dx = int(max(-240, min(240, round(ex * servo.gain_x))))
+                dy = int(max(-200, min(200, round(ey * servo.gain_y))))
+                if not relative_camera(runtime.controller, dx, dy, humanize=False):
+                    cancelled, reason = True, "input_lost"
+                    return None
+                runtime.sleep(sleep_s)
+                frame = runtime.capture()
+                current = detect(frame)
+                evidence.last_frame, evidence.last_ret = frame, current
+                if current is None:
+                    cancelled, reason = True, "reticle_lost"
+                    return None
+            return current
+
+        def sweep_to_boundary(
+            ux: float, uy: float, start: CastReticle,
+        ) -> CastReticle | None:
+            nonlocal cancelled, reason
+            current = start
+            no_motion = 0
+            for _ in range(12):
+                if runtime.stopped:
+                    cancelled, reason = True, "stopped"
+                    return None
+                before = current
+                dx, dy = int(round(ux * 180.0)), int(round(uy * 180.0))
+                if not relative_camera(runtime.controller, dx, dy, humanize=False):
+                    cancelled, reason = True, "input_lost"
+                    return None
+                runtime.sleep(sleep_s)
+                frame = runtime.capture()
+                current = detect(frame)
+                evidence.last_frame, evidence.last_ret = frame, current
+                if current is None:
+                    cancelled, reason = True, "reticle_lost"
+                    return None
+                moved = math.hypot(current.cx - before.cx, current.cy - before.cy)
+                if moved < 3.0:
+                    no_motion += 1
+                    if no_motion >= 2:
+                        break
+                else:
+                    no_motion = 0
+            return current
+
+        if auto_range:
+            # Measure the reticle's reachable fan directly instead of assuming
+            # a screen rectangle.  The reticle clamps at the real fan/pole
+            # boundary; use two no-motion confirmations to avoid treating one
+            # skipped input as the edge.  Midpoints of the measured rays are
+            # safe mapping targets inside the fan.
+            direction_specs = (
+                ("up", 0.0, -1.0),
+                ("up_right", 1.0, -1.0),
+                ("right", 1.0, 0.0),
+                ("down_right", 1.0, 1.0),
+                ("down", 0.0, 1.0),
+                ("down_left", -1.0, 1.0),
+                ("left", -1.0, 0.0),
+                ("up_left", -1.0, -1.0),
+            )
+            endpoints: list[tuple[str, float, float]] = []
+            for name, ux, uy in direction_specs:
+                if cancelled:
+                    break
+                edge = sweep_to_boundary(ux, uy, anchor)
+                if edge is None:
+                    break
+                endpoints.append((name, edge.cx, edge.cy))
+                returned = navigate_to(anchor.cx, anchor.cy, edge)
+                if returned is None:
+                    break
+                anchor = returned
+            if not cancelled and anchor is not None:
+                range_anchor = (anchor.cx, anchor.cy)
+                range_endpoints = tuple(endpoints)
+                measured: list[tuple[float, float]] = []
+                for _name, ex, ey in range_endpoints:
+                    if math.hypot(ex - anchor.cx, ey - anchor.cy) < 18.0:
+                        continue
+                    measured.append(
+                        (
+                            anchor.cx + (ex - anchor.cx) * 0.55,
+                            anchor.cy + (ey - anchor.cy) * 0.55,
+                        )
+                    )
+                if measured:
+                    targets = ((anchor.cx, anchor.cy), *measured)
+                else:
+                    targets = ((anchor.cx, anchor.cy),)
+                player_center = (640.0, 420.0)
+                radii = [
+                    math.hypot((ex - player_center[0]) / 640.0, (ey - player_center[1]) / 420.0)
+                    for _name, ex, ey in range_endpoints
+                ]
+                runtime.log(
+                    "可达范围测量：锚点 "
+                    f"({anchor.cx:.0f},{anchor.cy:.0f})，"
+                    + "，".join(f"{name}=({ex:.0f},{ey:.0f})" for name, ex, ey in range_endpoints)
+                    + f"；玩家中心归一化半径 {min(radii):.2f}..{max(radii):.2f}，"
+                    f"映射采样点 {len(targets)} 个。",
+                    detail=True,
+                )
+
+        if cancelled:
+            return _result(
+                samples,
+                calibration_mode,
+                content_size,
+                local_table_path,
+                cancelled,
+                reason,
+                observer_tracker.samples,
+                range_anchor,
+                range_endpoints,
             )
 
         probes = ((step_px, 0), (0, step_px), (step_px, step_px))
@@ -334,6 +469,8 @@ def run_input_mapping_diagnostic(
         cancelled,
         reason,
         observer_tracker.samples,
+        range_anchor,
+        range_endpoints,
     )
 
 
@@ -345,6 +482,8 @@ def _result(
     cancelled: bool,
     reason: str,
     observer_samples: tuple[BobberReticleSample, ...] = (),
+    range_anchor: tuple[float, float] | None = None,
+    range_endpoints: tuple[tuple[str, float, float], ...] = (),
 ) -> MappingDiagnosticResult:
     global_x, global_y, needs_local = analyze_samples(samples)
     points = build_local_points(samples) if needs_local else ()
@@ -360,4 +499,6 @@ def _result(
         cancelled=cancelled,
         reason=reason,
         observer_samples=observer_samples,
+        range_anchor=range_anchor,
+        range_endpoints=range_endpoints,
     )
