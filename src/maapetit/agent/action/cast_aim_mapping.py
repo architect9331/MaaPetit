@@ -22,7 +22,12 @@ from maapetit.agent.cast_aim_mapping_diagnostic import (
     MappingDiagnosticResult,
     run_input_mapping_diagnostic,
 )
-from maapetit.agent.coastal_vision import CoastalAdaptiveTracker, CoastalVision
+from maapetit.agent.coastal_vision import (
+    CoastalAdaptiveTracker,
+    CoastalVision,
+    detect_ocean_side,
+    segment_open_ocean,
+)
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_vision import FishingVision, ensure_fishing_rod_equipped
 from maapetit.agent.game_view import DisplayProfile
@@ -58,6 +63,16 @@ class CastAimCalibrationRun:
     result: MappingDiagnosticResult | None = None
 
 
+def cast_aim_cache_ready(
+    mode: str,
+    content_size: tuple[int, int] | None,
+) -> bool:
+    """Return True only when the mode's global calibration cache is valid."""
+    if content_size is None or mode not in ("coastal", "pond"):
+        return False
+    return CastAimGainStore(mode, content_size).load_state() is not None  # type: ignore[arg-type]
+
+
 def _seed_tracker_from_store(
     tracker: CoastalAdaptiveTracker | None,
     store: CastAimGainStore,
@@ -80,7 +95,7 @@ def run_cast_aim_calibration(
     coastal_vision: CoastalVision,
     *,
     mode: str,
-    ocean_side: str = "right",
+    ocean_side: str | None = None,
     cancel_direction: str | None = None,
     target_points: tuple[tuple[float, float], ...] | None = None,
     step_px: int = 80,
@@ -113,6 +128,16 @@ def run_cast_aim_calibration(
     if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
         runtime.log("抛竿瞄准标定未切换到鱼竿，任务中止。", detail=True)
         return CastAimCalibrationRun(False, False)
+    if mode == "coastal" and (ocean_side is None or ocean_side == "auto"):
+        side_frame = runtime.capture()
+        ocean_mask = segment_open_ocean(side_frame, tracker=CoastalAdaptiveTracker())
+        ocean_side = detect_ocean_side(side_frame, ocean_mask=ocean_mask) or "right"
+        runtime.log(
+            f"抛竿标定自动识别海洋方向：{'左' if ocean_side == 'left' else '右'}。",
+            detail=True,
+        )
+    if ocean_side is None:
+        ocean_side = "right"
 
     seed = store.load_seed()
     navigation_gain = (seed.x, seed.y) if seed is not None else None
@@ -199,7 +224,11 @@ class CastAimMappingDiagnosticAction(CustomAction):
             fishing_vision,
             CoastalVision(),
             mode=calibration_mode,
-            ocean_side=str(params.get("ocean_side") or "right"),
+            ocean_side=(
+                str(params["ocean_side"])
+                if params.get("ocean_side") is not None
+                else None
+            ),
             cancel_direction=(
                 str(params["cancel_direction"])
                 if params.get("cancel_direction") is not None

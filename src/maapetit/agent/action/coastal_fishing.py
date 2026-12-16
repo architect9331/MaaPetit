@@ -3653,31 +3653,14 @@ class CoastalFishingAction(CustomAction):
             ever_saw_coast = True
             sampler.submit(matched_startup_frame, "startup_ocean", meta={"frame_kind": "startup", "ocean_side": ocean_side})
             if independent_tracker is not None and not patrol_only:
-                from maapetit.agent.action.cast_aim_mapping import run_cast_aim_calibration
+                from maapetit.agent.action.cast_aim_mapping import cast_aim_cache_ready
 
-                calibration = run_cast_aim_calibration(
-                    runtime,
-                    adapter,
-                    fishing_vision,
-                    coastal_vision,
-                    mode="coastal",
-                    ocean_side=ocean_side,
-                    tracker=independent_tracker,
-                )
-                if runtime.stopped:
-                    return False
-                if calibration.result is not None:
-                    pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=3, dy_step=160)
-                    if runtime.stopped:
-                        return False
-                    refreshed_frame = runtime.capture()
-                    refreshed_side, _ = _find_coast(refreshed_frame)
-                    if refreshed_side is not None:
-                        ocean_side = refreshed_side
-                if not calibration.succeeded:
+                viewport = getattr(runtime, "frame_viewport", None)
+                content_size = getattr(viewport, "content_size", None)
+                if not cast_aim_cache_ready("coastal", content_size):
                     runtime.log(
-                        "抛竿瞄准自动标定未完成，本次先使用现有/默认倍率继续钓鱼。",
-                        detail=True,
+                        "当前没有海岸抛竿标定文件，请在「实验性任务」中手动添加并运行"
+                        "「抛竿标定（海岸）」任务。"
                     )
             side_cn = "左侧" if ocean_side == "left" else "右侧"
             runtime.log(f"已锁定最俯视视角，检测到海面位于画面{side_cn}，开始沿海岸线巡逻。", detail=True)
