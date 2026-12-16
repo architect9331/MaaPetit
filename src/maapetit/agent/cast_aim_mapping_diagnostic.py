@@ -277,19 +277,16 @@ def run_input_mapping_diagnostic(
             no_motion = 0
             edge_boundary = False
             frame_width = int(content_size[0]) if content_size is not None else 1280
-            for iteration in range(40):
+            for _ in range(40):
                 if runtime.stopped:
                     cancelled, reason = True, "stopped"
                     return None, False
                 before = current
-                # Some devices map 180 counts to only a few pixels.  If the
-                # first 12 observations still make progress, increase the
-                # input span instead of immediately treating the cap as a
-                # boundary.  This keeps a full-screen far edge reachable
-                # while preserving the two-read no-motion boundary check.
-                step_scale = 1.0 if iteration < 12 else (2.0 if iteration < 24 else 4.0)
-                dx = int(round(ux * 180.0 * step_scale))
-                dy = int(round(uy * 180.0 * step_scale))
+                # Keep each relative-move chunk within the controller's
+                # MAX_CAMERA_PIXELS / 300-y limit.  The 40-iteration cap is the
+                # retry budget for devices with higher real gain; 300 is still
+                # a valid single input, unlike a 360/720-y chunk.
+                dx, dy = int(round(ux * 300.0)), int(round(uy * 300.0))
                 if not relative_camera(runtime.controller, dx, dy, humanize=False):
                     cancelled, reason = True, "input_lost"
                     return None, False

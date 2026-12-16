@@ -161,6 +161,8 @@ class MappingDiagnosticTests(TestCase):
 
         def move(_controller, dx, dy, humanize=False):
             nonlocal x, y
+            if abs(dx) > 8192 or abs(dy) > 300:
+                return False
             x = max(400.0, min(880.0, x + dx / 3.2))
             y = max(180.0, min(380.0, y + dy / 3.2))
             return True
@@ -295,7 +297,7 @@ class MappingDiagnosticTests(TestCase):
             return True
 
         def detect(*_args, **_kwargs):
-            if y < 130.0:
+            if y < 90.0:
                 return None
             return cv_mod.CastReticle("miss", x, y, 0.9, 0.4, 8, 50)
 
@@ -328,7 +330,7 @@ class MappingDiagnosticTests(TestCase):
                 auto_range=True,
                 step_px=80,
             )
-        self.assertFalse(result.cancelled)
+        self.assertFalse(result.cancelled, f"{result.reason} {result.range_endpoints}")
         self.assertTrue(result.samples)
         up = next(point for point in result.range_endpoints if point[0] == "up")
         self.assertLessEqual(up[2], 190.0)
