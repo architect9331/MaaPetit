@@ -479,6 +479,48 @@ class MappingDiagnosticTests(TestCase):
         self.assertIsNone(result.range_anchor)
         self.assertEqual(result.samples, ())
 
+    def test_red_anchor_moves_toward_ocean_before_sampling(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x = 569.0
+        moves: list[tuple[int, int]] = []
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x
+            moves.append((dx, dy))
+            x += dx / 3.2
+            return True
+
+        def detect(*_args, **_kwargs):
+            state = "red" if x < 620.0 else "miss"
+            return cv_mod.CastReticle(state, x, 300, 0.9, 0.4, 8, 50)
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+            patch.object(diagnostic_mod, "detect_runtime_reticle", side_effect=detect),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: detect()),
+                target_points=((640, 300),),
+                ocean_side="right",
+                step_px=20,
+            )
+        self.assertFalse(result.cancelled)
+        self.assertTrue(moves)
+        self.assertGreater(moves[0][0], 0)
+        self.assertTrue(result.samples)
+
     def test_local_points_drop_out_of_range_axes(self) -> None:
         samples = (
             diagnostic_mod.MappingSample(100, 100, 80, 0, 10.0, 0.0, 6.0, None),

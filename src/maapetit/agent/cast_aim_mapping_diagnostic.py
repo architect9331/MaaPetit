@@ -241,6 +241,53 @@ def run_input_mapping_diagnostic(
             )
 
         anchor = ret if ret is not None else previous
+        if anchor.state == "red" and calibration_mode == "coastal":
+            # A red cast marker is an invalid landing point (usually land or
+            # shallow shore).  Move toward the detected ocean side until the
+            # marker becomes a real miss/hit target instead of trying to
+            # calibrate from an invalid position.
+            side = -1 if ocean_side == "left" else 1
+            runtime.log(
+                "标定起始准星为红色，尝试向海面移动寻找有效落点。",
+                detail=True,
+            )
+            for _ in range(5):
+                if runtime.stopped:
+                    cancelled, reason = True, "stopped"
+                    break
+                if not relative_camera(
+                    runtime.controller, side * 240, 0, humanize=False
+                ):
+                    cancelled, reason = True, "input_lost"
+                    break
+                runtime.sleep(sleep_s)
+                frame = runtime.capture()
+                candidate = detect(frame)
+                evidence.last_frame, evidence.last_ret = frame, candidate
+                if candidate is not None and candidate.state in ("hit", "miss"):
+                    anchor = candidate
+                    runtime.log(
+                        f"标定起始准星已移动到有效落点 ({candidate.cx:.0f},{candidate.cy:.0f})。",
+                        detail=True,
+                    )
+                    break
+        if cancelled or anchor.state == "red":
+            if not cancelled:
+                cancelled = True
+                reason = "anchor_red"
+                runtime.log(
+                    "抛竿标定起始准星为红色（当前落点不可抛竿）；"
+                    "请靠近可抛竿水面，确认准星为白色虚线或实线后重试。",
+                )
+            return _result(
+                samples,
+                calibration_mode,
+                content_size,
+                local_table_path,
+                cancelled,
+                reason,
+                observer_tracker.samples,
+            )
         observe(evidence.last_frame, anchor)
 
         def navigate_to(tx: float, ty: float, start: CastReticle) -> CastReticle | None:
@@ -260,7 +307,13 @@ def run_input_mapping_diagnostic(
                     return None
                 runtime.sleep(sleep_s)
                 frame = runtime.capture()
+                expected_hint = (
+                    int(round(current.cx + dx / max(servo.gain_x, 1.0))),
+                    int(round(current.cy + dy / max(servo.gain_y, 1.0))),
+                )
                 current = detect(frame)
+                if current is None:
+                    current = detect(frame, expected_hint)
                 evidence.last_frame, evidence.last_ret = frame, current
                 if current is None:
                     cancelled, reason = True, "reticle_lost"
@@ -295,6 +348,12 @@ def run_input_mapping_diagnostic(
                 runtime.sleep(sleep_s)
                 frame = runtime.capture()
                 current = detect(frame)
+                if current is None:
+                    expected_hint = (
+                        int(round(before.cx + dx / max(servo.gain_x, 1.0))),
+                        int(round(before.cy + dy / max(servo.gain_y, 1.0))),
+                    )
+                    current = detect(frame, expected_hint)
                 evidence.last_frame, evidence.last_ret = frame, current
                 if current is None:
                     # The far edge can sit behind/at the top HUD (the legacy
