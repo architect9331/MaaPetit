@@ -200,6 +200,33 @@ def run_input_mapping_diagnostic(
             return
         observer_tracker.observe(frame, hint_xy=(int(ret.cx), int(ret.cy)))
 
+    def detect_with_retry(
+        frame: Frame, hint: tuple[int, int] | None = None
+    ) -> tuple[Frame, CastReticle | None]:
+        ret = detect(frame)
+        if ret is None and hint is not None:
+            ret = detect(frame, hint)
+        for _ in range(5):
+            if ret is not None or runtime.stopped:
+                break
+            runtime.sleep(sleep_s)
+            frame = runtime.capture()
+            ret = detect(frame, hint)
+            evidence.last_frame, evidence.last_ret = frame, ret
+        evidence.last_frame, evidence.last_ret = frame, ret
+        return frame, ret
+
+    def recover_back(
+        dx: int,
+        dy: int,
+        hint: tuple[int, int] | None = None,
+    ) -> tuple[Frame, CastReticle | None]:
+        """Undo one probe move after the reticle becomes undetectable."""
+        if not relative_camera(runtime.controller, -dx, -dy, humanize=False):
+            return evidence.last_frame, None
+        runtime.sleep(sleep_s)
+        return detect_with_retry(runtime.capture(), hint)
+
     def close() -> None:
         nonlocal held
         if held:
@@ -315,15 +342,16 @@ def run_input_mapping_diagnostic(
 
         def sweep_to_boundary(
             ux: float, uy: float, start: CastReticle,
-        ) -> tuple[CastReticle | None, bool]:
+        ) -> tuple[CastReticle | None, bool, CastReticle | None]:
             nonlocal cancelled, reason
             current = start
+            boundary: CastReticle | None = None
             no_motion = 0
             edge_boundary = False
             for _ in range(40):
                 if runtime.stopped:
                     cancelled, reason = True, "stopped"
-                    return None, False
+                    return None, False, None
                 before = current
                 # Keep each relative-move chunk within the controller's
                 # MAX_CAMERA_PIXELS / 300-y limit.  The 40-iteration cap is the
@@ -332,7 +360,7 @@ def run_input_mapping_diagnostic(
                 dx, dy = int(round(ux * 300.0)), int(round(uy * 300.0))
                 if not relative_camera(runtime.controller, dx, dy, humanize=False):
                     cancelled, reason = True, "input_lost"
-                    return None, False
+                    return None, False, None
                 runtime.sleep(sleep_s)
                 frame = runtime.capture()
                 current = detect(frame)
@@ -353,51 +381,50 @@ def run_input_mapping_diagnostic(
                 if current is None:
                     if runtime.stopped:
                         cancelled, reason = True, "stopped"
-                        return None, False
-                    # The far edge can sit behind/at the top HUD (the legacy
-                    # reticle detector masks y < 90).  The last visible reticle
-                    # is then the usable visible boundary, not a lost target.
-                    near_visible_edge = (
-                        (uy < 0 and before.cy <= 190.0)
-                        or (ux < 0 and before.cx <= 70.0)
-                        or (ux > 0 and before.cx >= float(frame.shape[1]) - 70.0)
-                    )
-                    lost_toward_shore = calibration_mode == "coastal" and (
-                        (ocean_side == "right" and ux < 0)
-                        or (ocean_side == "left" and ux > 0)
-                    )
-                    # A red marker means the current landing point is out of
-                    # range.  If the game stops drawing it as the scan moves
-                    # farther, that last red position is the range boundary,
-                    # not a failed detection.  This is common when the player
-                    # is facing inland/away from the sea.
-                    lost_red_range_edge = before.state == "red"
-                    if (
-                        not near_visible_edge
-                        and not lost_toward_shore
-                        and not lost_red_range_edge
+                        return None, False, None
+                    # Losing the reticle while sweeping means this direction
+                    # went unreachable.  Return along the exact input path first
+                    # so the real reticle is back on a visible point; treating
+                    # the last visible frame as the boundary without physically
+                    # returning would leave the game reticle somewhere else and
+                    # corrupt every later probe.
+                    if not relative_camera(
+                        runtime.controller, -dx, -dy, humanize=False
                     ):
-                        cancelled, reason = True, "reticle_lost"
-                        return None, False
-                    if lost_red_range_edge:
-                        runtime.log(
-                            f"红色准星在扫描中持续不可见，最后一帧 "
-                            f"({before.cx:.0f},{before.cy:.0f})，按可达边界处理。",
-                            detail=True,
+                        cancelled, reason = True, "input_lost"
+                        return None, False, None
+                    runtime.sleep(sleep_s)
+                    back_frame = runtime.capture()
+                    back = detect(back_frame)
+                    if back is None:
+                        back = detect(
+                            back_frame,
+                            (int(round(before.cx)), int(round(before.cy))),
                         )
-                    elif lost_toward_shore:
-                        runtime.log(
-                            f"向岸方向扫描时准星变为不可见/不可抛，最后一帧 "
-                            f"({before.cx:.0f},{before.cy:.0f})，按边界处理。",
-                            detail=True,
+                    for _ in range(5):
+                        if back is not None or runtime.stopped:
+                            break
+                        runtime.sleep(sleep_s)
+                        back_frame = runtime.capture()
+                        back = detect(
+                            back_frame,
+                            (int(round(before.cx)), int(round(before.cy))),
                         )
-                    else:
-                        runtime.log(
-                            f"可达边界探测到达可见/HUD 边缘：最后一帧准星 "
-                            f"({before.cx:.0f},{before.cy:.0f})，按可见边界处理。",
-                            detail=True,
-                        )
-                    current = before
+                        evidence.last_frame, evidence.last_ret = back_frame, back
+                    evidence.last_frame, evidence.last_ret = back_frame, back
+                    if back is None:
+                        if runtime.stopped:
+                            cancelled, reason = True, "stopped"
+                        else:
+                            cancelled, reason = True, "reticle_lost"
+                        return None, False, None
+                    runtime.log(
+                        f"扫描中准星不可见，已原路返回 "
+                        f"({back.cx:.0f},{back.cy:.0f})，按可达边界处理。",
+                        detail=True,
+                    )
+                    boundary = before
+                    current = back
                     evidence.last_ret = current
                     edge_boundary = True
                     break
@@ -414,8 +441,8 @@ def run_input_mapping_diagnostic(
             # interior point as a range endpoint.
             if no_motion < 2 and not edge_boundary:
                 cancelled, reason = True, "range_boundary_not_found"
-                return None, False
-            return current, True
+                return None, False, None
+            return current, True, boundary if boundary is not None else current
 
         if auto_range:
             # Measure the reticle's reachable fan directly instead of assuming
@@ -442,14 +469,14 @@ def run_input_mapping_diagnostic(
                     f"可达范围扫描 {name}：起点 ({anchor.cx:.0f},{anchor.cy:.0f})。",
                     detail=True,
                 )
-                edge, boundary_found = sweep_to_boundary(ux, uy, anchor)
-                if edge is None:
+                edge, boundary_found, endpoint = sweep_to_boundary(ux, uy, anchor)
+                if edge is None or endpoint is None:
                     break
                 if not boundary_found:
                     cancelled, reason = True, "range_boundary_not_found"
                     break
-                endpoints.append((name, edge.cx, edge.cy))
-                observe(evidence.last_frame, edge)
+                endpoints.append((name, endpoint.cx, endpoint.cy))
+                observe(evidence.last_frame, endpoint)
                 returned = navigate_to(anchor.cx, anchor.cy, edge)
                 if returned is None:
                     break
@@ -499,11 +526,24 @@ def run_input_mapping_diagnostic(
             )
 
         probes = ((step_px, 0), (0, step_px), (step_px, step_px))
+        stop_sampling = False
         for tx, ty in targets:
-            ret = detect(runtime.capture())
-            if ret is None:
-                cancelled, reason = True, "reticle_lost"
+            if runtime.stopped:
+                cancelled, reason = True, "stopped"
                 break
+            frame, ret = detect_with_retry(runtime.capture())
+            if ret is None:
+                if runtime.stopped:
+                    cancelled, reason = True, "stopped"
+                else:
+                    reason = "reticle_lost"
+                    runtime.log(
+                        "当前准星不可检测，跳过剩余采样点；已收集的样本仍会保存。",
+                        detail=True,
+                    )
+                    stop_sampling = True
+                break
+            skipped_target = False
             for _ in range(8):
                 if runtime.stopped:
                     cancelled, reason = True, "stopped"
@@ -522,25 +562,43 @@ def run_input_mapping_diagnostic(
                     int(round(ret.cx + dx / max(servo.gain_x, 1.0))),
                     int(round(ret.cy + dy / max(servo.gain_y, 1.0))),
                 )
-                ret = detect(frame)
+                last = ret
+                frame, ret = detect_with_retry(frame, expected_hint)
                 if ret is None:
-                    ret = detect(frame, expected_hint)
-                for _ in range(5):
-                    if ret is not None or runtime.stopped:
+                    if runtime.stopped:
+                        cancelled, reason = True, "stopped"
                         break
-                    runtime.sleep(sleep_s)
-                    frame = runtime.capture()
-                    ret = detect(frame, expected_hint)
-                    evidence.last_frame, evidence.last_ret = frame, ret
-                if ret is None:
-                    cancelled, reason = True, "reticle_lost"
+                    _, back = recover_back(
+                        dx,
+                        dy,
+                        (int(round(last.cx)), int(round(last.cy))),
+                    )
+                    if back is None:
+                        reason = "reticle_lost"
+                        runtime.log(
+                            "准星不可检测且无法原路返回，跳过剩余采样点；"
+                            "已收集的样本仍会保存。",
+                            detail=True,
+                        )
+                        stop_sampling = True
+                    else:
+                        runtime.log(
+                            f"映射目标 ({tx:.0f},{ty:.0f}) 准星不可检测，"
+                            f"已原路返回 ({back.cx:.0f},{back.cy:.0f})，跳过该目标。",
+                            detail=True,
+                        )
+                        ret = back
+                        skipped_target = True
                     break
                 evidence.last_frame, evidence.last_ret = frame, ret
-            if cancelled:
+            if cancelled or stop_sampling:
                 break
+            if skipped_target:
+                continue
             base = ret
             if base is None:
-                cancelled, reason = True, "reticle_lost"
+                reason = "reticle_lost"
+                stop_sampling = True
                 break
             if abs(base.cx - tx) > 8.0 or abs(base.cy - ty) > 8.0:
                 # Navigation can miss when the current environment differs from
@@ -558,20 +616,55 @@ def run_input_mapping_diagnostic(
                 if runtime.stopped:
                     cancelled, reason = True, "stopped"
                     break
-                frame = runtime.capture()
-                before = detect(frame)
+                frame, before = detect_with_retry(runtime.capture())
                 if before is None:
-                    cancelled, reason = True, "reticle_lost"
+                    if runtime.stopped:
+                        cancelled, reason = True, "stopped"
+                    else:
+                        reason = "reticle_lost"
+                        runtime.log(
+                            "采样前准星不可检测，跳过剩余采样点；"
+                            "已收集的样本仍会保存。",
+                            detail=True,
+                        )
+                        stop_sampling = True
                     break
-                if not relative_camera(runtime.controller, probe_dx, probe_dy, humanize=False):
+                if not relative_camera(
+                    runtime.controller, probe_dx, probe_dy, humanize=False
+                ):
                     cancelled, reason = True, "input_lost"
                     break
                 runtime.sleep(sleep_s)
                 frame = runtime.capture()
-                after = detect(frame)
+                expected_after = (
+                    int(round(before.cx + probe_dx / max(servo.gain_x, 1.0))),
+                    int(round(before.cy + probe_dy / max(servo.gain_y, 1.0))),
+                )
+                frame, after = detect_with_retry(frame, expected_after)
                 if after is None:
-                    cancelled, reason = True, "reticle_lost"
-                    break
+                    if runtime.stopped:
+                        cancelled, reason = True, "stopped"
+                        break
+                    _, back = recover_back(
+                        probe_dx,
+                        probe_dy,
+                        (int(round(before.cx)), int(round(before.cy))),
+                    )
+                    if back is None:
+                        reason = "reticle_lost"
+                        runtime.log(
+                            "采样后准星不可检测且无法原路返回，跳过剩余采样点；"
+                            "已收集的样本仍会保存。",
+                            detail=True,
+                        )
+                        stop_sampling = True
+                        break
+                    runtime.log(
+                        f"采样移动 ({probe_dx},{probe_dy}) 后准星不可检测，"
+                        f"已原路返回 ({back.cx:.0f},{back.cy:.0f})，跳过该探针。",
+                        detail=True,
+                    )
+                    continue
                 samples.append(
                     MappingSample(
                         target_x=sample_target_x,
@@ -589,16 +682,30 @@ def run_input_mapping_diagnostic(
                 # Return to the base reticle so the next probe starts from the
                 # same controlled position.  Do not add this return move as a
                 # calibration sample.
-                if not relative_camera(runtime.controller, -probe_dx, -probe_dy, humanize=False):
+                if not relative_camera(
+                    runtime.controller, -probe_dx, -probe_dy, humanize=False
+                ):
                     cancelled, reason = True, "input_lost"
                     break
                 runtime.sleep(sleep_s)
-                evidence.last_frame = runtime.capture()
-                evidence.last_ret = detect(evidence.last_frame)
-                if evidence.last_ret is None:
-                    cancelled, reason = True, "reticle_lost"
+                return_frame, return_ret = detect_with_retry(
+                    runtime.capture(),
+                    (int(round(before.cx)), int(round(before.cy))),
+                )
+                evidence.last_frame, evidence.last_ret = return_frame, return_ret
+                if return_ret is None:
+                    if runtime.stopped:
+                        cancelled, reason = True, "stopped"
+                    else:
+                        reason = "reticle_lost"
+                        runtime.log(
+                            "探针返回基准点后准星不可检测，跳过剩余采样点；"
+                            "已收集的样本仍会保存。",
+                            detail=True,
+                        )
+                        stop_sampling = True
                     break
-            if cancelled:
+            if cancelled or stop_sampling:
                 break
     finally:
         # Every non-user failure performs the land-pull before releasing.  A user

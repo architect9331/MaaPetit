@@ -621,6 +621,44 @@ class MappingDiagnosticTests(TestCase):
         self.assertTrue(missed_once)
         self.assertTrue(result.samples)
 
+    def test_undetectable_target_is_skipped_but_keeps_samples(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x = 500.0
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x
+            x += dx / 3.2
+            return True
+
+        def detect(*_args, **_kwargs):
+            if x > 700.0:
+                return None
+            return cv_mod.CastReticle("miss", x, 300, 0.9, 0.4, 8, 50)
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+            patch.object(diagnostic_mod, "detect_runtime_reticle", side_effect=detect),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: detect()),
+                target_points=((500, 300), (800, 300)),
+                step_px=20,
+            )
+        self.assertFalse(result.cancelled)
+        self.assertGreaterEqual(len(result.samples), 3)
+
     def test_unconverged_target_samples_at_actual_reticle_position(self) -> None:
         ret = cv_mod.CastReticle("miss", 500, 300, 0.9, 0.4, 8, 50)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
