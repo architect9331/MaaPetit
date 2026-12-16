@@ -385,6 +385,17 @@ class MappingDiagnosticTests(TestCase):
         self.assertIsNone(result.range_anchor)
         self.assertEqual(result.samples, ())
 
+    def test_local_points_drop_out_of_range_axes(self) -> None:
+        samples = (
+            diagnostic_mod.MappingSample(100, 100, 80, 0, 10.0, 0.0, 6.0, None),
+            diagnostic_mod.MappingSample(100, 100, 0, 80, 0.0, 5.0, None, 12.0),
+            diagnostic_mod.MappingSample(200, 200, 80, 0, 10.0, 0.0, 6.0, None),
+            diagnostic_mod.MappingSample(200, 200, 0, 80, 0.0, 5.0, None, 2.0),
+        )
+        points = diagnostic_mod.build_local_points(samples)
+        self.assertEqual([(p.x, p.y) for p in points], [(200.0, 200.0)])
+        self.assertEqual((points[0].mouse_per_screen_px_y), 2.0)
+
     def test_unconverged_target_samples_at_actual_reticle_position(self) -> None:
         ret = cv_mod.CastReticle("miss", 500, 300, 0.9, 0.4, 8, 50)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

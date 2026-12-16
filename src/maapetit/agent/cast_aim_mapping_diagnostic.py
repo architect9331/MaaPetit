@@ -64,6 +64,7 @@ class MappingDiagnosticResult:
     observer_samples: tuple[BobberReticleSample, ...] = field(default_factory=tuple)
     range_anchor: tuple[float, float] | None = None
     range_endpoints: tuple[tuple[str, float, float], ...] = field(default_factory=tuple)
+    local_table_saved: bool = False
 
 
 def _safe_gain(sent: int, observed: float) -> float | None:
@@ -89,8 +90,8 @@ def build_local_points(samples: Iterable[MappingSample]) -> tuple[LocalGainPoint
         grouped.setdefault(key, []).append(sample)
     points: list[LocalGainPoint] = []
     for (x, y), group in sorted(grouped.items()):
-        gx = [s.gain_x for s in group if s.gain_x is not None]
-        gy = [s.gain_y for s in group if s.gain_y is not None]
+        gx = [s.gain_x for s in group if s.gain_x is not None and 0.5 <= s.gain_x <= 10.0]
+        gy = [s.gain_y for s in group if s.gain_y is not None and 0.5 <= s.gain_y <= 10.0]
         if not gx or not gy:
             continue
         count = min(len(gx), len(gy))
@@ -546,9 +547,10 @@ def _result(
 ) -> MappingDiagnosticResult:
     global_x, global_y, needs_local = analyze_samples(samples)
     points = build_local_points(samples) if needs_local else ()
+    local_table_saved = False
     if points and table_path is not None and content_size is not None and not cancelled:
         table = CastAimLocalGainTable(mode, content_size, path=table_path)
-        table.save(points)
+        local_table_saved = bool(table.save(points))
     return MappingDiagnosticResult(
         samples=tuple(samples),
         points=points,
@@ -560,4 +562,5 @@ def _result(
         observer_samples=observer_samples,
         range_anchor=range_anchor,
         range_endpoints=range_endpoints,
+        local_table_saved=local_table_saved,
     )

@@ -122,8 +122,8 @@ class CastAimMappingDiagnosticAction(CustomAction):
             f"抛竿映射诊断完成：样本 {len(result.samples)}，"
             f"{range_note}{observer_note}"
             f"全局倍率 ({result.global_gain_x},{result.global_gain_y})，"
-            f"需要局部表={result.needs_local}，取消={result.cancelled}，"
-            f"原因={result.reason or '-'}。",
+            f"需要局部表={result.needs_local}，局部表写入={result.local_table_saved}，"
+            f"取消={result.cancelled}，原因={result.reason or '-'}。",
             detail=True,
         )
         return (
