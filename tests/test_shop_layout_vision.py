@@ -1,7 +1,9 @@
-﻿"""Tests for Glenn Shop title names and coin-icon card detection."""
+"""Tests for Glenn Shop title names and coin-icon card detection."""
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -11,6 +13,7 @@ from maapetit.agent.shop_layout_vision import (
     SHOP_TAB_TITLES,
     detect_coin_centers,
     group_coin_cards,
+    load_coin_template,
 )
 
 
@@ -50,7 +53,7 @@ class ShopLayoutVisionTests(unittest.TestCase):
 
     def test_detects_coin_icons_and_groups_card_grid(self):
         """Detects repeated coin icons and assigns stable row/column numbers."""
-        template = cv2.imread(str(COIN_TEMPLATE_PATH), cv2.IMREAD_COLOR)
+        template = load_coin_template()
         self.assertIsNotNone(template)
         expected = [
             (600, 300), (760, 300), (920, 300), (1080, 300),
@@ -63,7 +66,7 @@ class ShopLayoutVisionTests(unittest.TestCase):
 
     def test_detects_squeezed_template_for_ultrawide(self):
         """Matches a horizontally squeezed template when the viewport reports 21:9."""
-        template = cv2.imread(str(COIN_TEMPLATE_PATH), cv2.IMREAD_COLOR)
+        template = load_coin_template()
         self.assertIsNotNone(template)
         expected = [
             (600, 300), (760, 300), (920, 300), (1080, 300),
@@ -78,6 +81,26 @@ class ShopLayoutVisionTests(unittest.TestCase):
         )
         self.assertEqual(len(centers), len(expected))
         self._assert_cards(group_coin_cards(centers), expected)
+
+    def test_loads_coin_template_from_non_ascii_path(self):
+        """Loads the template from a Windows Chinese/non-ASCII install path."""
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "中文安装目录" / "金币图标.png"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(COIN_TEMPLATE_PATH.read_bytes())
+            template = load_coin_template(target)
+        self.assertIsNotNone(template)
+        self.assertEqual(template.shape[2], 3)
+
+    def test_ignores_coin_icons_left_of_item_grid(self):
+        """Restricts matching to the right-side shop item grid."""
+        template = load_coin_template()
+        self.assertIsNotNone(template)
+        frame = self._frame_with_template(template, [(100, 300), (800, 300)])
+        centers = detect_coin_centers(frame, template=template, threshold=0.95)
+        self.assertEqual(len(centers), 1)
+        self.assertLessEqual(abs(centers[0][0] - 800), 2)
+        self.assertLessEqual(abs(centers[0][1] - 300), 2)
 
 
 if __name__ == "__main__":

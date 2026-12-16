@@ -434,6 +434,7 @@ def publish_shop_items(
 
     result = ShopPublishResult(skipped_items=skipped_items, state_path=str(path))
     # 聚合站单批最多 50 个名称；逐批提交并立即保存返回的 ownerToken。
+    # 任一批次请求失败会直接抛出，后续批次不再尝试。
     for start in range(0, len(valid_items), MAX_BATCH_ITEMS):
         ensure_running()
         chunk = valid_items[start : start + MAX_BATCH_ITEMS]

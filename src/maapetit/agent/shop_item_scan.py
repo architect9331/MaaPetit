@@ -17,6 +17,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime
 from queue import Empty, SimpleQueue
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Sequence
@@ -53,6 +54,14 @@ MAX_SAMPLES_PER_SECTION = 100
 MAX_HISTORY_ENTRIES = 50
 # 单次识别的 ROI 默认值（1280x720 参考坐标系）。
 FULL_ROI = (0, 0, 1280, 720)
+# 与 ForegroundInput.wait() 的单次等待上限保持一致；长按等待需分片。
+MAX_FOREGROUND_WAIT_SECONDS = 8
+
+# 目录校验状态码。
+CATALOG_STATUS_DISABLED = "disabled"
+CATALOG_STATUS_OK = "ok"
+CATALOG_STATUS_ERROR = "error"
+CATALOG_STATUS_NETWORK_ERROR = "network_error"
 
 # 识别后兜底清洗：丢弃过短/过长文本与导航/交互提示文字。
 MIN_RECOGNIZED_TEXT_LEN = 4
@@ -67,16 +76,6 @@ def is_valid_recognition_text(text: Any) -> bool:
     value = str(text).strip()
     return (
         len(value) >= MIN_RECOGNIZED_TEXT_LEN
-        and len(value) <= MAX_RECOGNIZED_TEXT_LEN
-        and value not in IGNORED_RECOGNITION_TEXTS
-    )
-
-
-def is_catalog_publishable_text(text: Any) -> bool:
-    """目录命中后的最终过滤：只限制协议长度与固定界面词，不剔除短名。"""
-    value = str(text).strip()
-    return (
-        bool(value)
         and len(value) <= MAX_RECOGNIZED_TEXT_LEN
         and value not in IGNORED_RECOGNITION_TEXTS
     )
@@ -154,6 +153,10 @@ class PipelineResult:
     summary_logged: bool = False
     # 上传是否因网络连接失败（超时/SSL/连接中断）而失败。
     publish_connection_failed: bool = False
+    # 本次是否尝试上传但发布失败。
+    publish_failed: bool = False
+    # 本次目录校验状态：disabled / ok / error / network_error。
+    catalog_status: str = ""
     stopped: bool = False
     failed: bool = False
     failure_reason: str = ""
@@ -188,12 +191,18 @@ class ShopItemScanRunner:
         self.publish_uploaded = False
         self.summary_logged = False
         self.publish_connection_failed = False
+        self.publish_failed = False
         self._active_recognition: dict[str, Any] | None = None
+        self._catalog_checks_enabled = False
+        self.catalog_status = CATALOG_STATUS_DISABLED
         # 每个候选名只保留一个后台目录查询 future；缓存列表继续用于去重。
         self._catalog_futures: dict[str, Future[bool]] = {}
         self._catalog_executor: ThreadPoolExecutor | None = None
         self._catalog_confirmed: SimpleQueue[str] = SimpleQueue()
         self._confirmed_logged: set[str] = set()
+        self._catalog_stop = threading.Event()
+        self._catalog_query_failed = threading.Event()
+        self._catalog_network_failed = threading.Event()
 
     # ── 历史文件 ────────────────────────────────────────────────────────
     @property
@@ -216,12 +225,32 @@ class ShopItemScanRunner:
             pass
 
     # ── 商品名收集与目录校验 ─────────────────────────────────────────────
-    def _run_catalog_check(self, name: str) -> bool:
-        """后台查询单个名称；确认存在后放入结果队列，由主线程输出日志。"""
-        matched = check_shop_item_catalog_item(
-            name,
-            stop_check=lambda: self._stopped(),
-        )
+    def _run_catalog_check(
+        self,
+        name: str,
+        stop_event: threading.Event,
+        query_failed: threading.Event,
+        network_failed: threading.Event,
+    ) -> bool:
+        """后台查询单个名称；失败熔断后新任务不再发请求。"""
+        if stop_event.is_set():
+            raise TaskStopped("任务已停止")
+        if query_failed.is_set():
+            if network_failed.is_set():
+                raise AggregatorConnectionError("聚合站目录查询失败：并发查询已熔断")
+            raise AggregatorPublishError("聚合站目录查询失败：并发查询已熔断")
+        try:
+            matched = check_shop_item_catalog_item(
+                name,
+                stop_check=stop_event.is_set,
+            )
+        except AggregatorConnectionError:
+            network_failed.set()
+            query_failed.set()
+            raise
+        except AggregatorPublishError:
+            query_failed.set()
+            raise
         if matched:
             self._catalog_confirmed.put(name)
         return matched
@@ -232,9 +261,34 @@ class ShopItemScanRunner:
             self._catalog_executor = ThreadPoolExecutor(
                 max_workers=3, thread_name_prefix="shop-catalog"
             )
+        stop_event = self._catalog_stop
+        query_failed = self._catalog_query_failed
+        network_failed = self._catalog_network_failed
         self._catalog_futures[name] = self._catalog_executor.submit(
-            self._run_catalog_check, name
+            self._run_catalog_check,
+            name,
+            stop_event,
+            query_failed,
+            network_failed,
         )
+
+    def _sync_catalog_stop(self) -> None:
+        """由主线程把任务停止状态同步到线程安全停止事件。"""
+        if self._catalog_stop.is_set():
+            return
+        if self._stopped():
+            self._catalog_stop.set()
+
+    def _await_catalog_future(self, future: Future[bool]) -> bool:
+        """短超时轮询后台结果，以便及时响应任务停止。"""
+        while True:
+            self._sync_catalog_stop()
+            if self._catalog_stop.is_set():
+                raise TaskStopped("任务已停止")
+            try:
+                return future.result(timeout=0.1)
+            except TimeoutError:
+                continue
 
     def _drain_catalog_confirmed(self) -> None:
         """在主线程输出已由目录确认的名称，避免后台线程直接操作日志。"""
@@ -250,6 +304,7 @@ class ShopItemScanRunner:
 
     def _shutdown_catalog_checks(self) -> None:
         """结束本轮后台目录查询并取消尚未开始的任务。"""
+        self._catalog_stop.set()
         executor = self._catalog_executor
         self._catalog_executor = None
         self._catalog_futures.clear()
@@ -259,6 +314,9 @@ class ShopItemScanRunner:
     def _reset_catalog_checks(self) -> None:
         """开始新一轮流水线前清空上一轮的后台查询与确认日志状态。"""
         self._shutdown_catalog_checks()
+        self._catalog_stop = threading.Event()
+        self._catalog_query_failed = threading.Event()
+        self._catalog_network_failed = threading.Event()
         while True:
             try:
                 self._catalog_confirmed.get_nowait()
@@ -277,7 +335,8 @@ class ShopItemScanRunner:
             return
         self._pending_seen.add(text)
         self._pending_names.append(text)
-        self._start_catalog_check(text)
+        if self._catalog_checks_enabled:
+            self._start_catalog_check(text)
 
     def _remember_candidates(self, values: Sequence[Any]) -> None:
         """批量记录一条 OCR 读取结果里的候选商品名。"""
@@ -289,36 +348,74 @@ class ShopItemScanRunner:
         valid = [str(name).strip() for name in candidates if is_valid_recognition_text(name)]
         return prune_prefix_texts(valid)
 
+    def _catalog_checks_requested(self, steps: Sequence[KeyStep]) -> bool:
+        """判断本次运行是否需要联网校验目录。
+
+        所有发布步骤都关闭 catalog_check 时不发起目录请求；未填写星空码仍会
+        校验目录，只是最终不会上传。没有发布步骤时保持目录校验可用。
+        """
+        publish_cfgs = [
+            step.publish_shop_items
+            for step in steps
+            if step.publish_shop_items is not None
+        ]
+        if publish_cfgs and all(
+            not bool(cfg.get("catalog_check", True)) for cfg in publish_cfgs
+        ):
+            return False
+        return True
+
     def _resolve_shop_items(self, *, catalog_check: bool) -> None:
-        """把候选商品名写入最终列表；目录无法确认时整批回退本地兜底。"""
+        """把候选商品名写入最终列表；仅未确认项在目录失败时回退本地兜底。"""
         if self._items_resolved:
             return
         candidates = list(self._pending_names)
+        catalog_check = catalog_check and self._catalog_checks_enabled
         try:
             if not candidates:
                 self.shop_items = []
+                self.catalog_status = (
+                    CATALOG_STATUS_OK if catalog_check else CATALOG_STATUS_DISABLED
+                )
             elif not catalog_check:
+                self.catalog_status = CATALOG_STATUS_DISABLED
                 self.shop_items = self._fallback_shop_items(candidates)
             else:
-                valid_names: list[str] = []
-                try:
-                    for name in candidates:
-                        future = self._catalog_futures.get(name)
-                        if future is None:
-                            self._start_catalog_check(name)
-                            future = self._catalog_futures[name]
-                        if future.result():
-                            valid_names.append(name)
-                except AggregatorPublishError:
-                    # 任一候选无法确认时整批回退本地兜底，首条候选也重新筛选。
-                    self.shop_items = self._fallback_shop_items(candidates)
+                confirmed: set[str] = set()
+                unconfirmed: list[str] = []
+                network_error = False
+                catalog_error = False
+                for name in candidates:
+                    future = self._catalog_futures.get(name)
+                    if future is None:
+                        self._start_catalog_check(name)
+                        future = self._catalog_futures[name]
+                    try:
+                        if self._await_catalog_future(future):
+                            confirmed.add(name)
+                    except AggregatorConnectionError:
+                        network_error = True
+                        unconfirmed.append(name)
+                    except AggregatorPublishError:
+                        catalog_error = True
+                        unconfirmed.append(name)
+
+                if network_error:
+                    self.catalog_status = CATALOG_STATUS_NETWORK_ERROR
+                elif catalog_error:
+                    self.catalog_status = CATALOG_STATUS_ERROR
                 else:
-                    self.shop_items = [
-                        name
-                        for name in valid_names
-                        if is_catalog_publishable_text(name)
-                    ]
-                    self._drain_catalog_confirmed()
+                    self.catalog_status = CATALOG_STATUS_OK
+
+                # 目录已确认的名称直接保留（包括 1–3 字短名）；
+                # 仅对目录无法确认的名称应用最小长度/噪声/前缀兜底。
+                fallback_names = set(self._fallback_shop_items(unconfirmed))
+                self.shop_items = [
+                    name
+                    for name in candidates
+                    if name in confirmed or name in fallback_names
+                ]
+                self._drain_catalog_confirmed()
         finally:
             self._drain_catalog_confirmed()
             self._shutdown_catalog_checks()
@@ -341,11 +438,16 @@ class ShopItemScanRunner:
         # 先把 JSON 字典统一转换为 KeyStep；解析失败会直接抛给调用方。
         self._reset_catalog_checks()
         parsed = [self._coerce_step(item) for item in steps]
+        self._catalog_checks_enabled = self._catalog_checks_requested(parsed)
+        self.catalog_status = (
+            CATALOG_STATUS_OK if self._catalog_checks_enabled else CATALOG_STATUS_DISABLED
+        )
         self._active_recognition = None
         self._items_resolved = False
         self.publish_uploaded = False
         self.summary_logged = False
         self.publish_connection_failed = False
+        self.publish_failed = False
 
         for step in parsed:
             # 每一步开始前检查任务停止；停止时保留已完成的采样并结束。
@@ -445,6 +547,8 @@ class ShopItemScanRunner:
         result.publish_uploaded = self.publish_uploaded
         result.summary_logged = self.summary_logged
         result.publish_connection_failed = self.publish_connection_failed
+        result.publish_failed = self.publish_failed
+        result.catalog_status = self.catalog_status
         return result
 
     def _coerce_step(self, item: KeyStep | dict[str, Any]) -> KeyStep:
@@ -592,7 +696,13 @@ class ShopItemScanRunner:
             if cfg is not None:
                 self._poll_section(cfg, interval, seconds, on_sample, wait=held.wait)
             else:
-                held.wait(seconds)
+                # 保持按键状态，按底层单次等待上限分片，避免超过 8 秒报错。
+                remaining = seconds
+                while remaining > MAX_FOREGROUND_WAIT_SECONDS:
+                    held.wait(MAX_FOREGROUND_WAIT_SECONDS)
+                    remaining -= MAX_FOREGROUND_WAIT_SECONDS
+                if remaining > 0:
+                    held.wait(remaining)
 
     def _run_hold_until(
         self,
@@ -773,6 +883,9 @@ class ShopItemScanRunner:
         star_code = str(identity.get("starCode") or "").strip()
         catalog_check = bool(cfg.get("catalog_check", True))
         self._resolve_shop_items(catalog_check=catalog_check)
+        if self.catalog_status == CATALOG_STATUS_NETWORK_ERROR:
+            # 目录校验阶段确认过网络问题，后续即使有星空码也不上传。
+            return
         if not star_code:
             # 没有配置星空码时不发布；识别信息会在任务结束时统一输出。
             return
@@ -795,8 +908,10 @@ class ShopItemScanRunner:
             )
         except AggregatorConnectionError as error:
             self.publish_connection_failed = True
+            self.publish_failed = True
             raise RuntimeError("聚合站连接失败，请检查网络后重新运行。") from error
         except AggregatorPublishError as error:
+            self.publish_failed = True
             raise RuntimeError(f"聚合站发布失败：{error}") from error
         if outcome.published_items:
             self.publish_uploaded = True
@@ -903,8 +1018,9 @@ class ShopItemScanRunner:
                     "texts": hits,
                     "matched": self._match_expected(expected, hits),
                 }
-            # 读取缓存只保留最近一段；商品名已独立收集，不受缓存截断影响。
-            self._remember_candidates(hits)
+            # 只有商品识别模式才收集候选；gate/hold_until 等界面文本不作为商品。
+            if mode == "shop_item":
+                self._remember_candidates(hits)
             self._drain_catalog_confirmed()
             self.samples.append(sample)
             if len(self.samples) > MAX_SAMPLES_PER_SECTION:

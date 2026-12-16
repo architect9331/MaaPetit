@@ -1,4 +1,4 @@
-﻿"""格连商店界面布局与金币图标检测。
+"""格连商店界面布局与金币图标检测。
 
 顶部标签页标题仍由 ``shop_title_vision`` OCR 定位；商品卡片位置改为通过
 ``resource/image/exploration/shop_coin_icon.png`` 在归一化截图中模板匹配，
@@ -39,7 +39,11 @@ class DetectedCard:
 def load_coin_template(path: Path | None = None) -> Frame | None:
     """读取金币图标模板；资源缺失或不可读时返回 None。"""
     target = Path(path) if path is not None else COIN_TEMPLATE_PATH
-    image = cv2.imread(str(target), cv2.IMREAD_COLOR)
+    try:
+        encoded = target.read_bytes()
+    except OSError:
+        return None
+    image = cv2.imdecode(np.frombuffer(encoded, np.uint8), cv2.IMREAD_COLOR)
     if image is None or image.size == 0:
         return None
     return image
@@ -73,9 +77,10 @@ def detect_coin_centers(
     elif coin.shape[2] == 4:
         coin = cv2.cvtColor(coin, cv2.COLOR_BGRA2BGR)
 
-    # 只搜索商店卡片区域，忽略顶部标题栏中的货币图标。
+    # 只搜索商店右侧商品网格区域，忽略顶部标题栏和左侧背景中的图标。
     search_top = int(image.shape[0] * 0.2)
-    search = image[search_top:, :, :]
+    search_left = int(image.shape[1] * 0.42)
+    search = image[search_top:, search_left:, :]
     if search.size == 0:
         return []
 
@@ -105,7 +110,7 @@ def detect_coin_centers(
         radius = max(8, int(round(min(tw, th) * 0.5)))
         for y, x in zip(ys, xs):
             score = float(result[y, x])
-            cx = int(round(float(x) + tw / 2.0))
+            cx = int(round(float(x) + search_left + tw / 2.0))
             cy = int(round(float(y) + search_top + th / 2.0))
             candidates.append((score, cx, cy, radius))
 

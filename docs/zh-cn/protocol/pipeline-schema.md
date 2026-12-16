@@ -67,7 +67,7 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 | `InspectUIAction` | `agent/action/daily_tasks.py:137` | `False` | `MaaPetit_InspectUI` | 开发者采图动作：导出遮黑右下角 UID 后的 `1280x720` 截图与全屏 OCR 框 JSON |
 
 > [!NOTE]
-> `agent/registration.py` 中的 `_TELEMETRY_SILENT_ACTIONS` 集合包含 `LogMessageAction`、`InspectUIAction`、`PressConfiguredKeyAction`、`maapetit.daily_config`、`maapetit.feature_settings`、`maapetit.shop_item_scan` 与 `maapetit.game_key`，这些高频辅助动作执行完毕后不会触发 `task_summary` 遥测事件。
+> `agent/registration.py` 中的 `_TELEMETRY_SILENT_ACTIONS` 集合包含 `LogMessageAction`、`InspectUIAction`、`PressConfiguredKeyAction`、`maapetit.daily_config`、`maapetit.feature_settings` 与 `maapetit.game_key`，这些高频辅助动作执行完毕后不会触发 `task_summary` 遥测事件。`maapetit.shop_item_scan` 作为正式用户任务不在静默名单中。
 
 ### Custom Recognition（1 个）
 

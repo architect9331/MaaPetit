@@ -42,9 +42,15 @@ class ShopItemScanAction(CustomAction):
                 },
             )
             result = pipeline.run(steps)
+            star_code = str(param.get("publish_star_code") or "").strip()
             if result.failed:
                 if result.publish_connection_failed:
-                    runtime.log("聚合站连接失败，请检查网络后重新运行。")
+                    if star_code:
+                        runtime.log("[警告] 聚合站连接失败，未上传到聚合站，请检查网络后重新运行。")
+                    else:
+                        runtime.log("聚合站连接失败，请检查网络后重新运行。")
+                elif star_code and result.publish_failed:
+                    runtime.log(f"[警告] {result.failure_reason}，未上传到聚合站。")
                 else:
                     # 流水线自身已经记录了失败原因；这里再写入动作级日志并返回 False。
                     runtime.log(f"任务失败：{result.failure_reason}。")
@@ -56,6 +62,10 @@ class ShopItemScanAction(CustomAction):
                 runtime.log(
                     "识别结果："
                     + (" / ".join(texts) if texts else "（未识别到文字）")
+                )
+            if result.catalog_status == "network_error" and star_code:
+                runtime.log(
+                    "[警告] 聚合站目录校验网络异常，已跳过自动上传，未上传到聚合站。"
                 )
             runtime.log(
                 "是否上传到聚合站：" + ("是" if result.publish_uploaded else "否")

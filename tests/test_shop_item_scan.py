@@ -5,9 +5,12 @@ the game, a real Maa session, or network access. They cover ordered steps and ke
 events, timed OCR during presses, suppression of intermediate logs, gate/hold_until stop behavior,
 shop_probe title and card scanning, result cleanup, history persistence, and the
 publish_shop_items step.
+Star-code values in these tests are synthetic test fixtures and do not correspond
+to real accounts.
 """
 from __future__ import annotations
 
+from concurrent.futures import Future
 from contextlib import contextmanager
 from types import SimpleNamespace
 import tempfile
@@ -150,6 +153,20 @@ class _FakeAdapter:
         return _Bindings()
 
 
+def _sequence_recognizer(names):
+    """Return a shop-item recognizer that cycles through the given names."""
+    values = list(names)
+    index = 0
+
+    def recognize(_runtime):
+        nonlocal index
+        name = values[min(index, len(values) - 1)]
+        index += 1
+        return ShopItemRecognition(name, [name], "fallback")
+
+    return recognize
+
+
 class ShopItemScanTests(unittest.TestCase):
     catalog_patch: object
 
@@ -280,6 +297,23 @@ class ShopItemScanTests(unittest.TestCase):
         )
         self.assertIn(2.0, rt.sleeps)
 
+    def test_keys_wait_splits_over_eight_seconds_without_recognition(self):
+        """Splits a long key hold into bounded waits while keeping keys held."""
+        rt = _FakeRuntime()
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = ShopItemScanRunner(rt, name="long_keys", history_dir=tmp)
+            result = runner.run(
+                [{"keys": ["right", "forward"], "seconds": 17.5}]
+            )
+        self.assertFalse(result.failed)
+        self.assertEqual(rt.sleeps, [8.0, 8.0, 1.5])
+        self.assertEqual(rt.events, [
+            ("down", "right"),
+            ("down", "forward"),
+            ("up", "forward"),
+            ("up", "right"),
+        ])
+
     def test_hold_with_recognize_samples_while_keys_are_held(self):
         """Samples OCR while keys are held."""
         rt = _FakeRuntime(texts=("优雅紫色连衣裙",))
@@ -304,18 +338,27 @@ class ShopItemScanTests(unittest.TestCase):
 
     def test_recognized_text_is_not_logged_during_scan(self):
         """Keeps intermediate OCR text out of the runtime log."""
-        rt = _FakeRuntime(texts=("优雅紫色连衣裙",))
+        rt = _FakeRuntime()
         with tempfile.TemporaryDirectory() as tmp:
-            runner = ShopItemScanRunner(rt, name="live", history_dir=tmp)
-            result = runner.run(
-                [
-                    {
-                        "start_recognize": {"text": "", "roi": [0, 0, 1280, 720]},
-                        "interval_s": 0.05,
-                    },
-                    {"keys": ["forward"], "seconds": 0.3},
-                ]
+            runner = ShopItemScanRunner(
+                rt,
+                name="live",
+                history_dir=tmp,
+                publish_identity={"starCode": "TEST1234"},
             )
+            with patch(
+                "maapetit.agent.shop_item_scan.recognize_shop_item",
+                side_effect=_sequence_recognizer(["优雅紫色连衣裙"]),
+            ):
+                result = runner.run(
+                    [
+                        {
+                            "start_recognize": {"mode": "shop_item"},
+                            "interval_s": 0.05,
+                        },
+                        {"keys": ["forward"], "seconds": 0.3},
+                    ]
+                )
         self.assertEqual(rt.logs, ["识别到商品：优雅紫色连衣裙"])
         self.assertGreaterEqual(len(result.samples), 1)
 
@@ -346,7 +389,12 @@ class ShopItemScanTests(unittest.TestCase):
         rt = _FakeRuntime()
         recognition = ShopItemRecognition("优雅紫色连衣裙", ["优雅紫色连衣裙", "购买"], "fallback")
         with tempfile.TemporaryDirectory() as tmp:
-            runner = ShopItemScanRunner(rt, name="persist_shop", history_dir=tmp)
+            runner = ShopItemScanRunner(
+                rt,
+                name="persist_shop",
+                history_dir=tmp,
+                publish_identity={"starCode": "TEST1234"},
+            )
             with patch(
                 "maapetit.agent.shop_item_scan.recognize_shop_item",
                 return_value=recognition,
@@ -444,16 +492,27 @@ class ShopItemScanTests(unittest.TestCase):
 
     def test_catalog_filters_deduped_candidates_and_keeps_short_names(self):
         """Deduplicates cache names before querying the catalog and keeps catalog-valid names."""
-        rt = _FakeRuntime(texts=("测试商品A", "短", "测试商品B", "测试商品A"))
+        rt = _FakeRuntime()
         self.catalog_mock.side_effect = lambda name, **kwargs: name != "测试商品B"
         with tempfile.TemporaryDirectory() as tmp:
-            runner = ShopItemScanRunner(rt, name="catalog_filter", history_dir=tmp)
-            result = runner.run(
-                [
-                    {"start_recognize": {"text": ""}, "interval_s": 0.05},
-                    {"keys": ["forward"], "seconds": 0.1},
-                ]
+            runner = ShopItemScanRunner(
+                rt,
+                name="catalog_filter",
+                history_dir=tmp,
+                publish_identity={"starCode": "TEST1234"},
             )
+            with patch(
+                "maapetit.agent.shop_item_scan.recognize_shop_item",
+                side_effect=_sequence_recognizer(
+                    ["测试商品A", "短", "测试商品B", "测试商品A"]
+                ),
+            ):
+                result = runner.run(
+                    [
+                        {"start_recognize": {"mode": "shop_item"}, "interval_s": 0.05},
+                        {"keys": ["forward"], "seconds": 0.3},
+                    ]
+                )
         self.assertFalse(result.failed)
         self.assertEqual(self.catalog_mock.call_count, 3)
         self.assertEqual(
@@ -461,66 +520,117 @@ class ShopItemScanTests(unittest.TestCase):
             {"测试商品A", "短", "测试商品B"},
         )
         self.assertEqual(result.shop_items, ["测试商品A", "短"])
-        self.assertEqual(rt.logs, ["识别到商品：测试商品A", "识别到商品：短"])
+        self.assertEqual(result.catalog_status, "ok")
+        self.assertCountEqual(rt.logs, ["识别到商品：测试商品A", "识别到商品：短"])
 
     def test_catalog_business_failure_uses_fallback_including_first_candidate(self):
         """Treats any unconfirmed catalog lookup as fallback and rechecks the first item."""
-        rt = _FakeRuntime(texts=("测试商品A", "测试商品B"))
+        rt = _FakeRuntime()
         self.catalog_mock.side_effect = AggregatorPublishError("上游返回 HTTP 503")
         with tempfile.TemporaryDirectory() as tmp:
-            runner = ShopItemScanRunner(rt, name="catalog_business_fallback", history_dir=tmp)
-            result = runner.run(
-                [
-                    {"start_recognize": {"text": ""}, "interval_s": 0.05},
-                    {"keys": ["forward"], "seconds": 0.1},
-                ]
+            runner = ShopItemScanRunner(
+                rt,
+                name="catalog_business_fallback",
+                history_dir=tmp,
+                publish_identity={"starCode": "TEST1234"},
             )
+            with patch(
+                "maapetit.agent.shop_item_scan.recognize_shop_item",
+                side_effect=_sequence_recognizer(["测试商品A", "测试商品B"]),
+            ):
+                result = runner.run(
+                    [
+                        {"start_recognize": {"mode": "shop_item"}, "interval_s": 0.05},
+                        {"keys": ["forward"], "seconds": 0.3},
+                    ]
+                )
         self.assertFalse(result.failed)
-        self.assertEqual(self.catalog_mock.call_count, 2)
+        self.assertGreaterEqual(self.catalog_mock.call_count, 1)
         self.assertEqual(result.shop_items, ["测试商品A", "测试商品B"])
+        self.assertEqual(result.catalog_status, "error")
         self.assertEqual(rt.logs, [])
+
+    def test_catalog_partial_failure_preserves_confirmed_short_names(self):
+        """Keeps confirmed items and applies fallback only to unconfirmed names."""
+        rt = _FakeRuntime()
+        def catalog(name, **kwargs):
+            if name == "短":
+                return True
+            if name == "测试商品A":
+                raise AggregatorConnectionError("offline")
+            return True
+        self.catalog_mock.side_effect = catalog
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = ShopItemScanRunner(
+                rt,
+                name="partial_failure",
+                history_dir=tmp,
+                publish_identity={"starCode": "TEST1234"},
+            )
+            with patch(
+                "maapetit.agent.shop_item_scan.recognize_shop_item",
+                side_effect=_sequence_recognizer(["短", "测试商品A", "测试商品B"]),
+            ):
+                result = runner.run(
+                    [
+                        {"start_recognize": {"mode": "shop_item"}, "interval_s": 0.05},
+                        {"keys": ["forward"], "seconds": 0.3},
+                    ]
+                )
+        self.assertFalse(result.failed)
+        self.assertEqual(result.catalog_status, "network_error")
+        self.assertEqual(result.shop_items, ["短", "测试商品A", "测试商品B"])
+        self.assertIn("识别到商品：短", rt.logs)
+        self.assertNotIn("识别到商品：测试商品A", rt.logs)
 
     def test_catalog_connection_failure_uses_local_fallback_filters(self):
         """Falls back to short/long-length and prefix filtering when catalog is unreachable."""
-        rt = _FakeRuntime(
-            texts=(
-                "短",
-                "测试商品A",
-                "殿黄恐龙",
-                "殿黄恐龙睡衣",
-                "这是一个超过十五个字的商品名称测试",
-            )
-        )
+        rt = _FakeRuntime()
         self.catalog_mock.side_effect = AggregatorConnectionError("offline")
         with tempfile.TemporaryDirectory() as tmp:
-            runner = ShopItemScanRunner(rt, name="catalog_fallback", history_dir=tmp)
-            result = runner.run(
-                [
-                    {"start_recognize": {"text": ""}, "interval_s": 0.05},
-                    {"keys": ["forward"], "seconds": 0.1},
-                ]
+            runner = ShopItemScanRunner(
+                rt,
+                name="catalog_fallback",
+                history_dir=tmp,
+                publish_identity={"starCode": "TEST1234"},
             )
+            with patch(
+                "maapetit.agent.shop_item_scan.recognize_shop_item",
+                side_effect=_sequence_recognizer(
+                    [
+                        "短",
+                        "测试商品A",
+                        "殿黄恐龙",
+                        "殿黄恐龙睡衣",
+                        "这是一个超过十五个字的商品名称测试",
+                    ]
+                ),
+            ):
+                result = runner.run(
+                    [
+                        {"start_recognize": {"mode": "shop_item"}, "interval_s": 0.05},
+                        {"keys": ["forward"], "seconds": 0.3},
+                    ]
+                )
         self.assertFalse(result.failed)
         self.assertEqual(result.shop_items, ["测试商品A", "殿黄恐龙睡衣"])
+        self.assertEqual(result.catalog_status, "network_error")
         self.assertEqual(rt.logs, [])
 
     def test_short_sample_cache_keeps_early_candidate_names(self):
         """Keeps item-name candidates independent of the bounded read cache."""
-        rt = _FakeRuntime(texts=("测试商品A",))
-
-        def vary_text(_call):
-            if _call == 2:
-                rt._texts = ["测试商品B"]
-            elif _call == 3:
-                rt._texts = ["测试商品C"]
-
-        rt._on_ocr = vary_text
+        rt = _FakeRuntime()
         with tempfile.TemporaryDirectory() as tmp:
             runner = ShopItemScanRunner(rt, name="short_cache", history_dir=tmp)
-            with patch("maapetit.agent.shop_item_scan.MAX_SAMPLES_PER_SECTION", 2):
+            with patch(
+                "maapetit.agent.shop_item_scan.recognize_shop_item",
+                side_effect=_sequence_recognizer(
+                    ["测试商品A", "测试商品B", "测试商品C"]
+                ),
+            ), patch("maapetit.agent.shop_item_scan.MAX_SAMPLES_PER_SECTION", 2):
                 result = runner.run(
                     [
-                        {"start_recognize": {"text": ""}, "interval_s": 0.05},
+                        {"start_recognize": {"mode": "shop_item"}, "interval_s": 0.05},
                         {"keys": ["forward"], "seconds": 0.25},
                     ]
                 )
@@ -617,7 +727,12 @@ class ShopItemScanTests(unittest.TestCase):
         """Clicks OCR-detected title centers and hovers detected coin positions."""
         rt = _FakeRuntime()
         with tempfile.TemporaryDirectory() as tmp:
-            runner = ShopItemScanRunner(rt, name="probe_detected", history_dir=tmp)
+            runner = ShopItemScanRunner(
+                rt,
+                name="probe_detected",
+                history_dir=tmp,
+                publish_identity={"starCode": "TEST1234"},
+            )
             # OCR titles and coin detections are supplied by mocks; no real screenshots.
             title_centers = [(640, 95), (810, 95), (975, 95), (1140, 95)]
             with patch(
@@ -645,7 +760,12 @@ class ShopItemScanTests(unittest.TestCase):
         """Limits scanned titles and cards according to the scan config."""
         rt = _FakeRuntime()
         with tempfile.TemporaryDirectory() as tmp:
-            runner = ShopItemScanRunner(rt, name="probe_scope", history_dir=tmp)
+            runner = ShopItemScanRunner(
+                rt,
+                name="probe_scope",
+                history_dir=tmp,
+                publish_identity={"starCode": "TEST1234"},
+            )
             title_centers = [(836, 96), (1160, 96)]
             with patch(
                 "maapetit.agent.shop_item_scan.recognize_shop_item",
@@ -722,6 +842,133 @@ class ShopItemScanTests(unittest.TestCase):
         self.assertTrue(result.stopped)
         # The key step after the section must NOT run once stopped.
         self.assertEqual(rt.pressed, [])
+
+    def test_no_star_code_still_validates_catalog_but_skips_upload(self):
+        """Validates catalog without a star code, then naturally skips upload."""
+        rt = _FakeRuntime()
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = ShopItemScanRunner(rt, name="offline", history_dir=tmp)
+            with patch(
+                "maapetit.agent.shop_item_scan.recognize_shop_item",
+                side_effect=_sequence_recognizer(["测试商品"]),
+            ):
+                result = runner.run(
+                    [
+                        {"start_recognize": {"mode": "shop_item"}, "interval_s": 0.05},
+                        {"keys": ["forward"], "seconds": 0.3},
+                    ]
+                )
+        self.assertFalse(result.failed)
+        self.assertEqual(self.catalog_mock.call_count, 1)
+        self.assertEqual(result.catalog_status, "ok")
+        self.assertEqual(result.shop_items, ["测试商品"])
+        self.assertFalse(result.publish_uploaded)
+
+    def test_gate_and_hold_text_does_not_query_catalog(self):
+        """Gate and hold_until OCR text must not become shop item candidates."""
+        rt = _FakeRuntime(texts=("进入格连商店",))
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = ShopItemScanRunner(
+                rt,
+                name="gate_no_catalog",
+                history_dir=tmp,
+                publish_identity={"starCode": "TEST1234"},
+            )
+            result = runner.run(
+                [
+                    {
+                        "gate": {"text": "进入格连商店"},
+                        "interval_s": 0.05,
+                        "duration_s": 0.2,
+                    },
+                    {"action": "interact"},
+                ]
+            )
+        self.assertFalse(result.failed)
+        self.catalog_mock.assert_not_called()
+        self.assertEqual(result.shop_items, [])
+
+    def test_catalog_check_false_skips_catalog_requests(self):
+        """Respects catalog_check: false even when a star code is configured."""
+        rt = _FakeRuntime()
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = ShopItemScanRunner(
+                rt,
+                name="catalog_disabled",
+                history_dir=tmp,
+                publish_identity={"starCode": "TEST1234"},
+            )
+            with patch(
+                "maapetit.agent.shop_item_scan.recognize_shop_item",
+                side_effect=_sequence_recognizer(["测试商品"]),
+            ), patch(
+                "maapetit.agent.shop_item_scan.publish_shop_items",
+                return_value=ShopPublishResult(published_items=["测试商品"]),
+            ):
+                result = runner.run(
+                    [
+                        {"start_recognize": {"mode": "shop_item"}, "interval_s": 0.05},
+                        {"keys": ["forward"], "seconds": 0.3},
+                        {"publish_shop_items": {"catalog_check": False}},
+                    ]
+                )
+        self.assertFalse(result.failed)
+        self.catalog_mock.assert_not_called()
+        self.assertEqual(result.catalog_status, "disabled")
+        self.assertTrue(result.publish_uploaded)
+
+    def test_catalog_network_failure_skips_upload(self):
+        """Records network failure and skips upload even with a star code."""
+        rt = _FakeRuntime()
+        self.catalog_mock.side_effect = AggregatorConnectionError("offline")
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = ShopItemScanRunner(
+                rt,
+                name="network_skip_upload",
+                history_dir=tmp,
+                publish_identity={"starCode": "TEST1234"},
+            )
+            with patch(
+                "maapetit.agent.shop_item_scan.recognize_shop_item",
+                side_effect=_sequence_recognizer(["测试商品"]),
+            ), patch(
+                "maapetit.agent.shop_item_scan.publish_shop_items"
+            ) as publish_mock:
+                result = runner.run(
+                    [
+                        {"start_recognize": {"mode": "shop_item"}, "interval_s": 0.05},
+                        {"keys": ["forward"], "seconds": 0.3},
+                        {"publish_shop_items": {"catalog_check": True}},
+                    ]
+                )
+        self.assertFalse(result.failed)
+        self.assertEqual(result.catalog_status, "network_error")
+        publish_mock.assert_not_called()
+        self.assertFalse(result.publish_uploaded)
+
+    def test_catalog_circuit_breaker_blocks_new_requests(self):
+        """Once a query fails, queued checks do not send more HTTP requests."""
+        rt = _FakeRuntime()
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = ShopItemScanRunner(rt, name="breaker", history_dir=tmp)
+            runner._catalog_checks_enabled = True
+            runner._catalog_query_failed.set()
+            runner._catalog_network_failed.set()
+            runner._start_catalog_check("新商品")
+            future = runner._catalog_futures["新商品"]
+            with self.assertRaises(AggregatorConnectionError):
+                future.result(timeout=1)
+            runner._shutdown_catalog_checks()
+        self.catalog_mock.assert_not_called()
+
+    def test_catalog_future_wait_stops_promptly(self):
+        """A pending future wait raises TaskStopped when the task is stopped."""
+        rt = _FakeRuntime()
+        rt.stopped = True
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = ShopItemScanRunner(rt, name="stop_wait", history_dir=tmp)
+            with self.assertRaises(TaskStopped):
+                runner._await_catalog_future(Future())
 
     def test_history_accumulates_across_runs(self):
         """Appends history records across multiple runs."""
@@ -933,6 +1180,62 @@ class ShopItemScanTests(unittest.TestCase):
             )
         self.assertFalse(ok)
         self.assertEqual(rt.logs, ["聚合站连接失败，请检查网络后重新运行。"])
+
+    def test_action_warns_when_catalog_network_error_skips_upload(self):
+        """Warns when a star code is set but catalog network failure skips upload."""
+        rt = _FakeRuntime()
+        result = PipelineResult(
+            shop_items=["测试商品"],
+            summary_logged=True,
+            catalog_status="network_error",
+        )
+        with patch(
+            "maapetit.agent.action.shop_item_scan.Runtime", return_value=rt
+        ), patch(
+            "maapetit.agent.action.shop_item_scan.parse_custom_param",
+            return_value={"steps": [{}], "publish_star_code": "TEST1234"},
+        ), patch(
+            "maapetit.agent.action.shop_item_scan.ShopItemScanRunner"
+        ) as runner_cls:
+            runner_cls.return_value.run.return_value = result
+            ok = ShopItemScanAction.run.__wrapped__(
+                ShopItemScanAction(),
+                None,
+                SimpleNamespace(custom_action_param="{}"),
+            )
+        self.assertTrue(ok)
+        self.assertEqual(rt.logs, [
+            "[警告] 聚合站目录校验网络异常，已跳过自动上传，未上传到聚合站。",
+            "是否上传到聚合站：否",
+        ])
+
+    def test_action_warns_when_upload_fails_with_star_code(self):
+        """Warns when a configured star code upload fails."""
+        rt = _FakeRuntime()
+        result = PipelineResult(
+            failed=True,
+            failure_reason="聚合站发布失败：上游返回 HTTP 503",
+            publish_failed=True,
+            summary_logged=True,
+        )
+        with patch(
+            "maapetit.agent.action.shop_item_scan.Runtime", return_value=rt
+        ), patch(
+            "maapetit.agent.action.shop_item_scan.parse_custom_param",
+            return_value={"steps": [{}], "publish_star_code": "TEST1234"},
+        ), patch(
+            "maapetit.agent.action.shop_item_scan.ShopItemScanRunner"
+        ) as runner_cls:
+            runner_cls.return_value.run.return_value = result
+            ok = ShopItemScanAction.run.__wrapped__(
+                ShopItemScanAction(),
+                None,
+                SimpleNamespace(custom_action_param="{}"),
+            )
+        self.assertFalse(ok)
+        self.assertEqual(rt.logs, [
+            "[警告] 聚合站发布失败：上游返回 HTTP 503，未上传到聚合站。"
+        ])
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,6 +4,8 @@ All HTTP calls are replaced by fake request_json callables and state files live 
 temporary directories, so these tests never touch the real aggregator or config/.
 Coverage: identity normalization, owner-token extraction, catalog filtering, the
 50-item batch split, and the daily 06:00 UTC+8 shop-window token reset.
+Star-code values in these tests are synthetic test fixtures and do not correspond
+to real accounts.
 """
 from __future__ import annotations
 
@@ -210,6 +212,28 @@ class ShopPublishTests(unittest.TestCase):
         self.assertEqual(len(result.published_items), 51)
         self.assertEqual(len(result.entries), 51)
         self.assertEqual(len(state["owners"]["shop_items"]["tokens"]), 51)
+
+    def test_first_batch_failure_aborts_subsequent_batches(self):
+        """Stops after the first failed batch instead of retrying later batches."""
+        calls = []
+        names = [f"商品{i:02d}" for i in range(51)]
+
+        def request_json(method, url, body=None):
+            calls.append((method, url, body))
+            if url.endswith("/shop/shop/items/batch"):
+                raise AggregatorConnectionError("offline")
+            raise AssertionError(f"unexpected request: {method} {url}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(AggregatorConnectionError):
+                publish_shop_items(
+                    names,
+                    star_code="TEST1234",
+                    catalog_check=False,
+                    state_path=Path(tmp) / "state.json",
+                    request_json=request_json,
+                )
+        self.assertEqual(len(calls), 1)
 
     def test_shop_window_resets_at_06_utc8(self):
         """Computes the shop window key around the 06:00 UTC+8 boundary."""
