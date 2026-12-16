@@ -198,6 +198,23 @@ class FishingSharedTests(unittest.TestCase):
         self.assertEqual(ad_no_auto.released, 1)
         self.assertTrue(any("街市绕桥钓鱼" in m for m in rt_no_auto.logs))
 
+        rt_no_cfg = _FakeRuntime()
+        food = _FakeFoodVision(food_configured=False)
+        with patch.object(fv, "retract_if_line_still_active") as retract, patch.object(food_v, "perform_safe_eat") as eat:
+            res_no_cfg = fs.ensure_stamina(
+                rt_no_cfg, _FakeAdapter(), food, "f0", auto_eat=True, mode=coastal_mode, fishing_vision=stub_vision,
+            )
+            self.assertEqual(res_no_cfg, fs.StaminaExhausted("f0", "快捷栏未配置食物"))
+            self.assertTrue(any("未配置食物" in m for m in rt_no_cfg.logs))
+            fallback = fs.try_fallback_eat(
+                rt_no_cfg, food, "f0", auto_eat=True, exhausted_recoveries=0, reason="没有力气",
+                mode=coastal_mode, fishing_vision=stub_vision,
+            )
+            self.assertEqual(fallback, fs.FallbackEatBlocked(0, "快捷栏未配置食物"))
+            retract.assert_not_called()
+            eat.assert_not_called()
+            self.assertEqual(rt_no_cfg.sleeps, [])
+
         rt_eat = _FakeRuntime()
         with patch.object(food_v, "perform_safe_eat", side_effect=lambda *_a, **_kw: (True, 1, "f_after")):
             res_ate = fs.ensure_stamina(
