@@ -21,7 +21,6 @@ from maapetit.agent.navigation.flat_map import (
     stitch_flat_frames,
 )
 from maapetit.agent.action._island_flat import rectify_flat_pano
-from maapetit.agent.action._flat_wasd import _detect_scan_timing
 
 
 # 检测器按 BPP 的做法给区块周期设了自适应下限（防树影噪声），
@@ -267,6 +266,8 @@ class TestStitch(unittest.TestCase):
 
 class TestScanTiming(unittest.TestCase):
     def test_uses_raw_device_resolution_not_normalized_frame(self):
+        from maapetit.agent.action._flat_wasd import _detect_scan_timing
+
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
 
         class Runtime:
@@ -282,6 +283,8 @@ class TestScanTiming(unittest.TestCase):
         self.assertIn("2560×1440", preset)
 
     def test_falls_back_to_frame_when_resolution_unavailable(self):
+        from maapetit.agent.action._flat_wasd import _detect_scan_timing
+
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
 
         class MissingControllerRuntime:
