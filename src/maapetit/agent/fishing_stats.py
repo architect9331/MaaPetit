@@ -872,7 +872,8 @@ def _reconcile_running_sessions(
     """Reconcile sessions within each host run, or the legacy unowned group.
 
     A shared account ledger can contain live sessions from multiple instances.
-    A flush from one run cannot interrupt another run's session.
+    Owned sessions stay isolated. A newer session can supersede an
+    unowned session, whose liveness cannot be verified.
     """
     candidates: dict[str | None, list[tuple[str, int, dict[Any, Any]]]] = {}
     for day_key, day_doc in days.items():
@@ -887,8 +888,16 @@ def _reconcile_running_sessions(
             candidates.setdefault(owner, []).append((day_key, idx, entry))
 
     touched_days: set[str] = set()
-    for group in candidates.values():
-        newest = max(group, key=lambda item: _session_order_key(*item))
+    def order(item: tuple[str, int, dict[Any, Any]]) -> tuple[int, float, str, int]:
+        return _session_order_key(*item)
+
+    latest_owned = max(
+        (item for owner, group in candidates.items() if owner is not None for item in group),
+        key=order,
+        default=None,
+    )
+    for owner, group in candidates.items():
+        newest = max(group, key=order)
         if active_session_key is not None:
             newest = next(
                 (
@@ -897,6 +906,8 @@ def _reconcile_running_sessions(
                 ),
                 newest,
             )
+        if owner is None and latest_owned is not None and order(latest_owned) > order(newest):
+            newest = latest_owned
         for day_key, idx, entry in group:
             if (day_key, idx) != newest[:2] and entry.get("status") == "running":
                 _mark_session_interrupted(entry)

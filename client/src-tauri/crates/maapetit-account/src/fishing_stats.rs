@@ -42,18 +42,27 @@ pub struct FishingRun(String);
 
 /// Keep sessions for this host run live until its native group settles.
 pub fn track_fishing_run(run: &str) -> FishingRun {
-    ACTIVE_RUNS.lock().unwrap().insert(run.to_owned());
+    ACTIVE_RUNS
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .insert(run.to_owned());
     FishingRun(run.to_owned())
 }
 
 impl Drop for FishingRun {
     fn drop(&mut self) {
-        ACTIVE_RUNS.lock().unwrap().remove(&self.0);
+        ACTIVE_RUNS
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .remove(&self.0);
     }
 }
 
 pub(crate) fn fishing_run_active(run: &str) -> bool {
-    ACTIVE_RUNS.lock().unwrap().contains(run)
+    ACTIVE_RUNS
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .contains(run)
 }
 
 fn session_run(entry: &Value) -> Option<&str> {
@@ -116,7 +125,7 @@ fn session_timestamp(entry: &Value) -> Option<i64> {
 }
 
 /// Normalize owned sessions using the host lifecycle, and retain the newest
-/// unowned session for compatibility with legacy and resident ledgers.
+/// session for compatibility with unowned legacy and resident ledger entries.
 pub(crate) fn normalize_stale_running_sessions(doc: &mut Value) {
     let Some(days) = doc.get_mut("days").and_then(Value::as_object_mut) else {
         return;
@@ -130,12 +139,15 @@ pub(crate) fn normalize_stale_running_sessions(doc: &mut Value) {
             sessions
                 .iter()
                 .enumerate()
-                .filter(|(_, entry)| entry.is_object() && session_run(entry).is_none())
+                .filter(|(_, entry)| entry.is_object())
                 .map(move |(idx, entry)| (session_timestamp(entry), day, idx))
         })
         .max();
     let newest = newest.map(|(_, day, idx)| (day.clone(), idx));
-    let active = ACTIVE_RUNS.lock().unwrap().clone();
+    let active = ACTIVE_RUNS
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .clone();
 
     for (day_key, day_doc) in days.iter_mut() {
         let Some(sessions) = day_doc.get_mut("sessions").and_then(Value::as_array_mut) else {
@@ -695,6 +707,20 @@ pub async fn clear_fishing_stats(
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn newer_host_session_supersedes_unowned_assist() {
+        let mut doc = json!({"days":{"day":{"sessions":[
+            {"mode":"assist", "status":"running", "started_at":"2026-12-16T09:00:00+08:00"},
+            {"mode":"coastal", "status":"completed", "started_at":"2026-12-16T10:00:00+08:00",
+             "meta":{"maa_run_id":"newer-host-run"}},
+        ]}}});
+        normalize_stale_running_sessions(&mut doc);
+        let rows = &doc["days"]["day"]["sessions"];
+        assert_eq!(rows[0]["status"], "interrupted");
+        assert_eq!(rows[0]["ended_at"], rows[0]["started_at"]);
+        assert_eq!(rows[1]["status"], "completed");
+    }
 
     #[test]
     fn session_state_follows_its_own_run_lifetime() {
