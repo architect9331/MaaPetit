@@ -99,6 +99,25 @@ class CastAimLocalGainTests(TestCase):
             self.assertAlmostEqual(loaded[1], 4.6, delta=0.02)  # type: ignore[index]
             self.assertIsNone(table.query(1200, 700))
 
+    def test_local_table_accepts_high_dpi_gain(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "local.json"
+            table = CastAimLocalGainTable("coastal", (1280, 720), path=path)
+            self.assertTrue(
+                table.save(
+                    (
+                        LocalGainPoint(500, 400, 20.0, 25.0),
+                        LocalGainPoint(700, 400, 22.0, 28.0),
+                    )
+                )
+            )
+            self.assertTrue(table.load())
+
+    def test_independent_tracker_accepts_high_dpi_gain(self) -> None:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.record_reticle_gain(20.0, 25.0, max_gain=40.0)
+        self.assertEqual(tracker.reticle_gain, (20.0, 25.0))
+
     def test_local_table_requires_minimum_coverage(self) -> None:
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "local.json"
@@ -178,13 +197,29 @@ class MappingDiagnosticTests(TestCase):
 
     def test_analysis_ignores_out_of_range_gain_samples(self) -> None:
         samples = [
-            diagnostic_mod.MappingSample(500, 300, 80, 0, 20, 0, 0.2, 15.0),
+            diagnostic_mod.MappingSample(500, 300, 80, 0, 20, 0, 0.2, 50.0),
             diagnostic_mod.MappingSample(500, 300, 80, 0, 20, 0, 4.0, 4.0),
             diagnostic_mod.MappingSample(800, 300, 80, 0, 20, 0, 6.0, 6.0),
         ]
         gx, gy, _needs_local = diagnostic_mod.analyze_samples(samples)
         self.assertEqual(gx, 5.0)
         self.assertEqual(gy, 5.0)
+
+    def test_analysis_accepts_high_dpi_gain_samples(self) -> None:
+        samples = [
+            diagnostic_mod.MappingSample(500, 300, 80, 0, 4, 0, 20.0, 20.0),
+            diagnostic_mod.MappingSample(800, 300, 80, 0, 4, 0, 20.0, 20.0),
+        ]
+        gx, gy, _needs_local = diagnostic_mod.analyze_samples(samples)
+        self.assertEqual(gx, 20.0)
+        self.assertEqual(gy, 20.0)
+
+    def test_gain_cache_accepts_high_dpi_gain(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "coastal.json"
+            store = CastAimGainStore("coastal", (1280, 720), path=path)
+            self.assertTrue(store.save((20.0, 30.0)))
+            self.assertEqual(store.load(), (20.0, 30.0))
 
     def test_diagnostic_result_collects_local_points_without_writing(self) -> None:
         samples = [
@@ -723,7 +758,7 @@ class MappingDiagnosticTests(TestCase):
     def test_local_points_drop_out_of_range_axes(self) -> None:
         samples = (
             diagnostic_mod.MappingSample(100, 100, 80, 0, 10.0, 0.0, 6.0, None),
-            diagnostic_mod.MappingSample(100, 100, 0, 80, 0.0, 5.0, None, 12.0),
+            diagnostic_mod.MappingSample(100, 100, 0, 80, 0.0, 5.0, None, 60.0),
             diagnostic_mod.MappingSample(200, 200, 80, 0, 10.0, 0.0, 6.0, None),
             diagnostic_mod.MappingSample(200, 200, 0, 80, 0.0, 5.0, None, 2.0),
         )

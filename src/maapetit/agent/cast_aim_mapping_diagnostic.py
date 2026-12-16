@@ -21,6 +21,7 @@ from maapetit.agent.bobber_reticle_motion import (
     BobberReticleMotionTracker,
     BobberReticleSample,
 )
+from maapetit.agent.cast_aim_calibration import CAST_AIM_GAIN_MAX, CAST_AIM_GAIN_MIN
 from maapetit.agent.cast_aim_entry import _CastAimReticleServo
 from maapetit.agent.cast_aim_local_gain import LocalGainPoint
 from maapetit.agent.coastal_vision import (
@@ -76,7 +77,7 @@ def _safe_gain(sent: int, observed: float) -> float | None:
     if abs(sent) < 20 or abs(observed) < 4.0:
         return None
     magnitude = abs(sent) / abs(observed)
-    if sent * observed <= 0 or not (0.35 <= magnitude <= 12.0):
+    if sent * observed <= 0 or not (CAST_AIM_GAIN_MIN <= magnitude <= CAST_AIM_GAIN_MAX):
         return None
     return float(magnitude)
 
@@ -108,8 +109,16 @@ def build_local_points(samples: Iterable[MappingSample]) -> tuple[LocalGainPoint
         grouped.setdefault(key, []).append(sample)
     points: list[LocalGainPoint] = []
     for (x, y), group in sorted(grouped.items()):
-        gx = [s.gain_x for s in group if s.gain_x is not None and 0.5 <= s.gain_x <= 10.0]
-        gy = [s.gain_y for s in group if s.gain_y is not None and 0.5 <= s.gain_y <= 10.0]
+        gx = [
+            s.gain_x
+            for s in group
+            if s.gain_x is not None and CAST_AIM_GAIN_MIN <= s.gain_x <= CAST_AIM_GAIN_MAX
+        ]
+        gy = [
+            s.gain_y
+            for s in group
+            if s.gain_y is not None and CAST_AIM_GAIN_MIN <= s.gain_y <= CAST_AIM_GAIN_MAX
+        ]
         if not gx or not gy:
             continue
         count = min(len(gx), len(gy))
@@ -137,12 +146,12 @@ def analyze_samples(samples: Sequence[MappingSample]) -> tuple[float | None, flo
     gx = [
         s.gain_x
         for s in samples
-        if s.gain_x is not None and 0.5 <= s.gain_x <= 10.0
+        if s.gain_x is not None and CAST_AIM_GAIN_MIN <= s.gain_x <= CAST_AIM_GAIN_MAX
     ]
     gy = [
         s.gain_y
         for s in samples
-        if s.gain_y is not None and 0.5 <= s.gain_y <= 10.0
+        if s.gain_y is not None and CAST_AIM_GAIN_MIN <= s.gain_y <= CAST_AIM_GAIN_MAX
     ]
     if not gx or not gy:
         return None, None, False
@@ -194,7 +203,7 @@ def run_input_mapping_diagnostic(
             gx, gy = float(navigation_gain[0]), float(navigation_gain[1])
         except (TypeError, ValueError):
             gx = gy = 0.0
-        if 0.5 <= gx <= 10.0 and 0.5 <= gy <= 10.0:
+        if CAST_AIM_GAIN_MIN <= gx <= CAST_AIM_GAIN_MAX and CAST_AIM_GAIN_MIN <= gy <= CAST_AIM_GAIN_MAX:
             servo.gain_x = gx
             servo.gain_y = gy / vertical_scale
             servo.calibrated = True
@@ -829,20 +838,32 @@ def run_input_mapping_diagnostic(
                         detail=True,
                     )
                     continue
+                observed_dx = after.cx - before.cx
+                observed_dy = after.cy - before.cy
+                gain_x = _safe_gain(probe_dx, observed_dx)
+                # Global/local y values are stored before viewport scaling;
+                # the production servo divides them again.
+                gain_y = _store_gain_y(probe_dy, observed_dy, vertical_scale)
                 samples.append(
                     MappingSample(
                         target_x=sample_target_x,
                         target_y=sample_target_y,
                         sent_dx=probe_dx,
                         sent_dy=probe_dy,
-                        observed_dx=after.cx - before.cx,
-                        observed_dy=after.cy - before.cy,
-                        gain_x=_safe_gain(probe_dx, after.cx - before.cx),
-                        # Global/local y values are stored before viewport
-                        # scaling; the production servo divides them again.
-                        gain_y=_store_gain_y(probe_dy, after.cy - before.cy, vertical_scale),
+                        observed_dx=observed_dx,
+                        observed_dy=observed_dy,
+                        gain_x=gain_x,
+                        gain_y=gain_y,
                     )
                 )
+                if (probe_dx and gain_x is None) or (probe_dy and gain_y is None):
+                    runtime.log(
+                        f"探针 ({probe_dx},{probe_dy}) 在 "
+                        f"({before.cx:.0f},{before.cy:.0f}) 观测位移 "
+                        f"({observed_dx:.1f},{observed_dy:.1f})，"
+                        f"倍率 X={gain_x} Y={gain_y} 未通过范围过滤。",
+                        detail=True,
+                    )
                 # Return to the base reticle so the next probe starts from the
                 # same controlled position.  Do not add this return move as a
                 # calibration sample.
