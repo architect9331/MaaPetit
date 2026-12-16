@@ -157,6 +157,7 @@ class MappingDiagnosticTests(TestCase):
     def test_auto_range_measures_boundaries_and_samples_inside(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         x, y = 640.0, 300.0
+        observer_calls: list[tuple[int, int] | None] = []
 
         def move(_controller, dx, dy, humanize=False):
             nonlocal x, y
@@ -166,6 +167,14 @@ class MappingDiagnosticTests(TestCase):
 
         def detect(*_args, **_kwargs):
             return cv_mod.CastReticle("miss", x, y, 0.9, 0.4, 8, 50)
+
+        class FakeObserverTracker:
+            def __init__(self, detector, **kwargs) -> None:
+                self.samples = ()
+
+            def observe(self, frame, *, hint_xy=None):
+                observer_calls.append(hint_xy)
+                return None
 
         rt = SimpleNamespace(
             stopped=False,
@@ -177,6 +186,7 @@ class MappingDiagnosticTests(TestCase):
         )
         with (
             patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "BobberReticleMotionTracker", FakeObserverTracker),
             patch.object(diagnostic_mod, "relative_camera", side_effect=move),
             patch.object(diagnostic_mod, "detect_runtime_reticle", side_effect=detect),
             patch.object(diagnostic_mod, "_execute_cancel_pull"),
@@ -189,9 +199,87 @@ class MappingDiagnosticTests(TestCase):
                 step_px=80,
             )
         self.assertFalse(result.cancelled)
-        self.assertIsNotNone(result.range_anchor)
-        self.assertEqual(len(result.range_endpoints), 8)
-        self.assertTrue(result.samples)
+        self.assertEqual(result.range_anchor, (640.0, 300.0))
+        self.assertEqual(
+            {name: (round(px), round(py)) for name, px, py in result.range_endpoints},
+            {
+                "up": (640, 180),
+                "up_right": (880, 180),
+                "right": (880, 300),
+                "left": (400, 300),
+                "up_left": (400, 180),
+            },
+        )
+        self.assertEqual(len(observer_calls), 12)
+        self.assertTrue(all(hint is not None for hint in observer_calls))
+        targets = {(round(s.target_x), round(s.target_y)) for s in result.samples}
+        self.assertEqual(len(targets), 6)
+        for expected in (
+            (640, 300),
+            (640, 234),
+            (772, 234),
+            (772, 300),
+            (508, 300),
+            (508, 234),
+        ):
+            self.assertTrue(
+                any(
+                    abs(sample_x - expected[0]) <= 6 and abs(sample_y - expected[1]) <= 6
+                    for sample_x, sample_y in targets
+                ),
+                (expected, targets),
+            )
+        self.assertTrue(
+            all(400 <= s.target_x <= 880 and 180 <= s.target_y <= 380 for s in result.samples)
+        )
+
+    def test_auto_range_gain_mismatch_cancels_instead_of_accepting_drifted_anchor(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x, y = 640.0, 300.0
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x, y
+            x = max(400.0, min(880.0, x + dx / 20.0))
+            y = max(180.0, min(380.0, y + dy / 20.0))
+            return True
+
+        class FakeObserverTracker:
+            def __init__(self, detector, **kwargs) -> None:
+                self.samples = ()
+
+            def observe(self, frame, *, hint_xy=None):
+                return None
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "BobberReticleMotionTracker", FakeObserverTracker),
+            patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+            patch.object(
+                diagnostic_mod,
+                "detect_runtime_reticle",
+                side_effect=lambda *a, **kw: cv_mod.CastReticle("miss", x, y, 0.9, 0.4, 8, 50),
+            ),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: None),
+                auto_range=True,
+                step_px=80,
+            )
+        self.assertTrue(result.cancelled)
+        self.assertEqual(result.reason, "range_return_not_converged")
+        self.assertIsNone(result.range_anchor)
+        self.assertEqual(result.samples, ())
 
     def test_unconverged_target_samples_at_actual_reticle_position(self) -> None:
         ret = cv_mod.CastReticle("miss", 500, 300, 0.9, 0.4, 8, 50)
@@ -275,6 +363,21 @@ class BobberReticleMotionTests(TestCase):
         self.assertIsNotNone(second)
         self.assertGreater(second.dx, 15.0)  # type: ignore[union-attr]
         self.assertEqual(len(tracker.samples), 2)
+
+    def test_external_reticle_hint_is_forwarded_to_detector(self) -> None:
+        calls: list[tuple[int, int] | None] = []
+
+        class Detector:
+            def detect(self, frame, *, hint_xy=None):
+                calls.append(hint_xy)
+                return bobber_mod.BobberReticleObservation(300.0, 200.0, 0.9, 1.0)
+
+        tracker = bobber_mod.BobberReticleMotionTracker(
+            Detector(), time_fn=lambda: 1.0,  # type: ignore[arg-type]
+        )
+        sample = tracker.observe(np.zeros((720, 1280, 3), dtype=np.uint8), hint_xy=(280, 190))
+        self.assertIsNotNone(sample)
+        self.assertEqual(calls, [(280, 190)])
 
 
 class CastAimMappingActionTests(TestCase):

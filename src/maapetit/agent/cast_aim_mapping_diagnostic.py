@@ -182,8 +182,20 @@ def run_input_mapping_diagnostic(
     )
 
     def detect(frame: Frame, hint: tuple[int, int] | None = None) -> CastReticle | None:
-        observer_tracker.observe(frame)
         return detect_runtime_reticle(coastal, runtime, frame, hint_xy=hint)
+
+    def observe(frame: Frame, ret: CastReticle | None) -> None:
+        """Sample the independent observer only when there is an old-reticle hint.
+
+        Running the template observer on every input-response frame made the
+        automatic range sweep needlessly expensive (and could fall back to a
+        full-frame scan on every miss).  The old reticle gives the observer a
+        local crop hint, and sampling is limited to the anchor, boundaries and
+        target rounds.
+        """
+        if ret is None:
+            return
+        observer_tracker.observe(frame, hint_xy=(int(ret.cx), int(ret.cy)))
 
     def close() -> None:
         nonlocal held
@@ -226,6 +238,7 @@ def run_input_mapping_diagnostic(
             )
 
         anchor = ret if ret is not None else previous
+        observe(evidence.last_frame, anchor)
 
         def navigate_to(tx: float, ty: float, start: CastReticle) -> CastReticle | None:
             nonlocal cancelled, reason
@@ -249,7 +262,12 @@ def run_input_mapping_diagnostic(
                 if current is None:
                     cancelled, reason = True, "reticle_lost"
                     return None
-            return current
+            if abs(tx - current.cx) <= 6 and abs(ty - current.cy) <= 6:
+                return current
+            # Never accept a drifted anchor: subsequent endpoints and 55%
+            # interior targets would all be relative to the wrong point.
+            cancelled, reason = True, "range_return_not_converged"
+            return None
 
         def sweep_to_boundary(
             ux: float, uy: float, start: CastReticle,
@@ -292,9 +310,6 @@ def run_input_mapping_diagnostic(
                 ("up", 0.0, -1.0),
                 ("up_right", 1.0, -1.0),
                 ("right", 1.0, 0.0),
-                ("down_right", 1.0, 1.0),
-                ("down", 0.0, 1.0),
-                ("down_left", -1.0, 1.0),
                 ("left", -1.0, 0.0),
                 ("up_left", -1.0, -1.0),
             )
@@ -306,6 +321,7 @@ def run_input_mapping_diagnostic(
                 if edge is None:
                     break
                 endpoints.append((name, edge.cx, edge.cy))
+                observe(evidence.last_frame, edge)
                 returned = navigate_to(anchor.cx, anchor.cy, edge)
                 if returned is None:
                     break
@@ -396,6 +412,7 @@ def run_input_mapping_diagnostic(
                     detail=True,
                 )
             sample_target_x, sample_target_y = base.cx, base.cy
+            observe(evidence.last_frame, base)
             for probe_dx, probe_dy in probes:
                 if runtime.stopped:
                     cancelled, reason = True, "stopped"

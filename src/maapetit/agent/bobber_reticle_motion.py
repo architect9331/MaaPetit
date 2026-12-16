@@ -141,9 +141,15 @@ class BobberReticleMotionTracker:
         self._anchor = None
         self._last = None
 
-    def observe(self, frame: Frame) -> BobberReticleSample | None:
-        hint = (int(self._last.x), int(self._last.y)) if self._last is not None else None
-        observation = self.detector.detect(frame, hint_xy=hint)
+    def observe(
+        self,
+        frame: Frame,
+        *,
+        hint_xy: tuple[int, int] | None = None,
+    ) -> BobberReticleSample | None:
+        if hint_xy is None and self._last is not None:
+            hint_xy = (int(self._last.x), int(self._last.y))
+        observation = self.detector.detect(frame, hint_xy=hint_xy)
         if observation is None:
             return None
         if self._anchor is None:
