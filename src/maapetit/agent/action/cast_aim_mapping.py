@@ -68,6 +68,46 @@ class CastAimCalibrationRun:
     result: MappingDiagnosticResult | None = None
 
 
+_CALIBRATION_FAILURE_MESSAGES: dict[str, str] = {
+    "reticle_not_found": (
+        "初始连续找不到抛竿准星；请站在河边/鱼塘边，选择没有红色地面、"
+        "红砖等干扰的区域，并调整视角让准星清晰可见后重试。"
+    ),
+    "reticle_lost": (
+        "扫描过程中准星持续不可见；请选择河边/鱼塘边没有红色地面、红砖等"
+        "干扰的区域，保持准星清晰可见后重试。"
+    ),
+    "reticle_missing": (
+        "回退后仍找不到准星；请选择河边/鱼塘边没有红色地面、红砖等干扰的"
+        "区域后重试。"
+    ),
+    "input_lost": "鼠标输入发送失败，标定已取消。",
+    "stopped": "标定被停止，未写入倍率。",
+    "range_boundary_not_found": (
+        "无法测量抛竿可达范围边界；请调整站位或视角后重试。"
+    ),
+    "range_return_not_converged": "准星无法回到标定起点，标定失败。",
+}
+
+
+def _calibration_failure_message(
+    result: MappingDiagnosticResult,
+    saved: bool,
+) -> str:
+    reason = _CALIBRATION_FAILURE_MESSAGES.get(result.reason)
+    if reason is not None:
+        return f"抛竿标定{'已取消' if result.cancelled else '失败'}：{reason}"
+    if result.cancelled:
+        return "抛竿标定已取消，未写入倍率。"
+    if not result.samples:
+        return "抛竿标定失败：没有采集到有效样本，请确认准星可见后重试。"
+    if result.global_gain_x is None or result.global_gain_y is None:
+        return "抛竿标定失败：样本不足，无法计算完整双轴倍率。"
+    if not saved:
+        return "抛竿标定失败：标定缓存写入失败，请检查配置目录权限或磁盘空间。"
+    return "抛竿标定失败，未写入有效倍率。"
+
+
 def cast_aim_cache_ready(
     mode: str,
     content_size: tuple[int, int] | None,
@@ -128,6 +168,7 @@ def run_cast_aim_calibration(
     content_size = getattr(viewport, "content_size", None)
     if content_size is None:
         runtime.log("无法读取游戏分辨率，跳过抛竿瞄准标定。", detail=True)
+        runtime.log("抛竿标定失败：无法读取游戏分辨率。")
         return CastAimCalibrationRun(False, False)
     store = CastAimGainStore(calibration_mode, content_size)
     state = store.load_state()
@@ -150,27 +191,36 @@ def run_cast_aim_calibration(
         ocean_side = "right"
     if not ensure_fishing_rod_equipped(runtime, adapter, fishing_vision):
         runtime.log("抛竿瞄准标定未切换到鱼竿，任务中止。", detail=True)
+        runtime.log("抛竿标定失败：未能切换到鱼竿，请确认当前可以装备鱼竿后重试。")
         return CastAimCalibrationRun(False, False)
     runtime.log(
+        "请站在河边/鱼塘边，选择没有红色地面或红砖的区域进行标定；"
         "标定期间请勿移动鼠标，等待标定完成；完成后将自动继续已添加的后续任务。"
     )
 
     seed = store.load_seed()
     navigation_gain = (seed.x, seed.y) if seed is not None else None
     table_path = store.path.with_name(f"local-{store.path.name}")
-    result = run_input_mapping_diagnostic(
-        runtime,
-        adapter,
-        coastal_vision,
-        target_points=target_points,
-        auto_range=target_points is None,
-        ocean_side=ocean_side,
-        cancel_direction=cancel_direction,
-        step_px=step_px,
-        calibration_mode=mode,
-        local_table_path=table_path,
-        navigation_gain=navigation_gain,
-    )
+    try:
+        result = run_input_mapping_diagnostic(
+            runtime,
+            adapter,
+            coastal_vision,
+            target_points=target_points,
+            auto_range=target_points is None,
+            ocean_side=ocean_side,
+            cancel_direction=cancel_direction,
+            step_px=step_px,
+            calibration_mode=mode,
+            local_table_path=table_path,
+            navigation_gain=navigation_gain,
+        )
+    except Exception:
+        runtime.log(
+            "抛竿标定失败：标定执行过程中发生异常，请导出日志反馈。",
+            after_stop=runtime.stopped,
+        )
+        raise
     saved = False
     if (
         not result.cancelled
@@ -202,6 +252,11 @@ def run_cast_aim_calibration(
         runtime.log("抛竿映射标定已取消，未写入新倍率。", detail=True)
     elif not succeeded:
         runtime.log("抛竿映射标定未成功，未写入有效倍率。", detail=True)
+    if not succeeded:
+        runtime.log(
+            _calibration_failure_message(result, saved),
+            after_stop=result.reason == "stopped",
+        )
     observer_note = ""
     if result.observer_samples:
         first = result.observer_samples[0]

@@ -1372,6 +1372,52 @@ class CastAimMappingActionTests(TestCase):
             self.assertTrue((root / "local-coastal-1280x720.json").exists())
 
 
+    def test_calibration_failure_is_shown_to_user_with_reason(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        logs: list[tuple[str, bool]] = []
+
+        class FakeRuntime:
+            def __init__(self) -> None:
+                self.frame_viewport = None
+                self.stopped = False
+
+            def capture(self):
+                self.frame_viewport = SimpleNamespace(content_size=(1280, 720))
+                return frame
+
+            def log(self, message, *args, **kwargs) -> None:
+                logs.append((str(message), bool(kwargs.get("detail", False))))
+
+        result = diagnostic_mod.MappingDiagnosticResult(
+            samples=(),
+            points=(),
+            global_gain_x=None,
+            global_gain_y=None,
+            needs_local=False,
+            cancelled=True,
+            reason="reticle_not_found",
+        )
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            with (
+                patch.object(action_mod, "ensure_fishing_rod_equipped", return_value=True),
+                patch.object(
+                    action_mod,
+                    "run_input_mapping_diagnostic",
+                    return_value=result,
+                ),
+            ):
+                run = action_mod.run_cast_aim_calibration(
+                    FakeRuntime(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    mode="pond",
+                )
+        self.assertFalse(run.succeeded)
+        visible = [message for message, detail in logs if not detail]
+        self.assertTrue(any("初始连续找不到抛竿准星" in message for message in visible))
+        self.assertTrue(any("没有红色" in message for message in visible))
+
     def test_cancelled_calibration_does_not_save_or_log_complete(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         logs: list[str] = []
