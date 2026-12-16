@@ -299,9 +299,100 @@ class UnknownFishingOverlayTests(unittest.TestCase):
             [OCRHit("持有7", (845, 275, 58, 24))],
             [OCRHit("获得物品", (560, 160, 160, 30))], [],
         ]
-        run_vip_card(self.runtime, {})
+        res = run_vip_card(self.runtime, {})
+        self.assertEqual(res.status, "done")
         self.assertEqual([c.args for c in self.runtime.click.call_args_list], [(160, 540)] * 3)
         self.assertEqual(self.runtime.capture.call_count, 4)
+
+    def test_daily_module_falls_back_on_unclicked_vip_screen_and_stops_on_risk_or_stuck(self) -> None:
+        from maapetit.agent.daily.modules import run_vip_card
+
+        self.runtime.log = Mock()
+        self.runtime.ui = SimpleNamespace(
+            claim_visible_rewards=Mock(return_value=1),
+            dismiss_popups=Mock(return_value=0),
+        )
+        # Loose VIP card screen without strict daily-card banner falls back to button claim.
+        self.runtime.ocr.return_value = [
+            OCRHit("种星月卡", (500, 180, 140, 30)),
+            OCRHit("立即领取", (560, 520, 140, 34)),
+        ]
+        res = run_vip_card(self.runtime, {})
+        self.assertEqual(res.status, "done")
+        self.runtime.click.assert_not_called()
+        self.runtime.ui.claim_visible_rewards.assert_called_once()
+
+        # Risky screen must stop immediately without falling back to button claim.
+        self.runtime.ui.claim_visible_rewards.reset_mock()
+        self.runtime.ocr.return_value = [
+            OCRHit("种星月卡每日福利", (480, 180, 220, 30)),
+            OCRHit("立即续费", self.box),
+        ]
+        res_risk = run_vip_card(self.runtime, {})
+        self.assertEqual(res_risk.status, "not_found")
+        self.runtime.click.assert_not_called()
+        self.runtime.ui.claim_visible_rewards.assert_not_called()
+
+        # Stuck card after blank clicks must report not_found without falling back.
+        self.runtime.ocr.return_value = [OCRHit("季卡每日赠礼", (500, 180, 200, 30))]
+        res_stuck = run_vip_card(self.runtime, {})
+        self.assertEqual(res_stuck.status, "not_found")
+        self.assertEqual([c.args for c in self.runtime.click.call_args_list], [(160, 540), (160, 540)])
+        self.runtime.ui.claim_visible_rewards.assert_not_called()
+
+    def test_reward_recovery_waits_out_transition_frame_and_hands_off_underlying_guide(self) -> None:
+        card = [OCRHit("季卡每日赠礼", (500, 180, 200, 30))]
+        reward = [OCRHit("获得物品", (560, 160, 160, 30))]
+        transition = np.full_like(self.blocked, 12)
+        reward_frame = np.full_like(self.blocked, 24)
+
+        self.runtime.ocr.side_effect = [card, [], reward]
+        self.runtime.capture.side_effect = [transition, reward_frame, self.idle]
+        self.assertTrue(self.recover())
+        self.assertEqual([c.args for c in self.runtime.click.call_args_list], [(160, 540), (160, 540)])
+        self.runtime.sleep.assert_called_once_with(0.45)
+
+        self.runtime.click.reset_mock()
+        self.runtime.sleep.reset_mock()
+        guide_frame = np.full_like(self.blocked, 30)
+        self.runtime.ocr.side_effect = [card, [OCRHit("Skip", self.box)]]
+        self.runtime.capture.side_effect = [guide_frame, self.idle]
+        self.assertTrue(self.recover())
+        self.assertEqual([c.args for c in self.runtime.click.call_args_list], [(160, 540), (1134, 654)])
+
+    def test_blocking_popup_continues_to_guide_confirm_after_reward_layers(self) -> None:
+        self.runtime.log = Mock()
+        card = [OCRHit("季卡每日赠礼", (500, 180, 200, 30))]
+        guide = [OCRHit("知道了", (560, 575, 160, 32))]
+        guide_frame = np.full_like(self.blocked, 18)
+
+        def ocr(*, roi, frame):
+            if frame is self.idle:
+                return []
+            if frame is guide_frame:
+                return guide if roi in (BLOCKING_PROMPT_ROI, FULL_ROI) else []
+            return card if roi in (BLOCKING_MODAL_ROI, FULL_ROI) else []
+
+        self.runtime.ocr.side_effect = ocr
+        self.runtime.capture.side_effect = [guide_frame, self.idle]
+        cleared, latest = dismiss_fishing_blocking_popup(self.runtime, self.blocked)
+        self.assertTrue(cleared)
+        self.assertIs(latest, self.idle)
+        self.assertEqual([c.args for c in self.runtime.click.call_args_list], [(160, 540), (640, 591)])
+
+    def test_reward_item_detail_roi_scales_for_ultrawide_panels(self) -> None:
+        self.runtime.log = Mock()
+        self.runtime.capture_horizontal_scale = 0.744
+        card = [OCRHit("季卡每日赠礼", (500, 180, 200, 30))]
+        # On 21:9, centred panel x=755 compresses toward 640 -> ~726, left of the 16:9 ROI (740).
+        owned_uw = [OCRHit("持有 7", (700, 275, 52, 24))]
+        reward = [OCRHit("获得物品", (560, 160, 160, 30))]
+        detail_frame = np.full_like(self.blocked, 10)
+        grid_frame = np.full_like(self.blocked, 20)
+        self.runtime.ocr.side_effect = [card, owned_uw, reward]
+        self.runtime.capture.side_effect = [detail_frame, grid_frame, self.idle]
+        self.assertTrue(self.recover())
+        self.assertEqual([c.args for c in self.runtime.click.call_args_list], [(160, 540)] * 3)
 
     def test_coastal_card_variants_recheck_the_last_click(self) -> None:
         self.runtime.log = Mock()

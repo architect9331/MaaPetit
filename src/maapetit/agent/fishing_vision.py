@@ -32,7 +32,7 @@ from maapetit.agent.fish_rarity import (
     normalize_fish_lookup_name,
     resolve_truncated_fish_name,
 )
-from maapetit.agent.game_view import hud_roi, scale_bottom_anchored_roi
+from maapetit.agent.game_view import hud_roi, panel_roi, scale_bottom_anchored_roi
 from maapetit.agent.vision import anisotropic_scale
 from maapetit.paths import app_root
 
@@ -3312,8 +3312,9 @@ def dismiss_fishing_blocking_popup(
     friend_summary_attempts = 0
     guide_attempts = 0
     guide_hint_logged = False
-    steps = max(1, int(max_steps))
-    for step in range(steps):
+    steps_left = max(1, int(max_steps))
+    while steps_left > 0:
+        steps_left -= 1
         if runtime.stopped:
             break
         if _is_map_blocking(runtime, curr):
@@ -3321,7 +3322,7 @@ def dismiss_fishing_blocking_popup(
             break
 
         if _has_friendship_completion_cue(curr) and _matches_friendship_completion(runtime, curr):
-            closed, curr = _dismiss_friendship_completion(runtime, curr, max_attempts=min(steps - step, 2))
+            closed, curr = _dismiss_friendship_completion(runtime, curr, max_attempts=min(steps_left + 1, 2))
             if not closed:
                 break
             dismissed_any = True
@@ -3398,12 +3399,24 @@ def dismiss_fishing_blocking_popup(
 
         # A stacked guide is handled by the full-screen recovery loop, not by a blind click.
         hits = runtime.ocr(roi=FULL_ROI, frame=curr)
-        cleared, curr = dismiss_reward_layers(
-            runtime, curr, hits, max_steps=steps - step, strict_card=defer_monthly_card_with_skip,
+        budget = steps_left + 1
+        outcome = _dismiss_reward_layers_inner(
+            runtime, curr, hits, max_steps=budget, strict_card=defer_monthly_card_with_skip,
         )
-        if cleared:
+        curr = outcome.frame
+        if outcome.cleared:
             runtime.log("已点击侧边空白处并复核月卡/季卡或物品奖励弹窗。", detail=True)
-        return cleared, curr
+            return True, curr
+        if (
+            outcome.clicks > 0
+            and outcome.steps_used < budget
+            and not outcome.unsafe_or_stopped
+            and outcome.handoff_kind in ("guide_confirm", "friend_summary", "phone_menu", "quick_food_panel")
+        ):
+            dismissed_any = True
+            steps_left = budget - outcome.steps_used
+            continue
+        return False, curr
     return (dismissed_any, curr)
 
 
@@ -3490,9 +3503,13 @@ def _can_claim_daily_card(hits: Sequence[OCRHit], labels: Sequence[str]) -> bool
     return titled and not renewal_hint
 
 
-def _has_reward_item_detail(hits: Sequence[OCRHit]) -> bool:
+def _has_reward_item_detail(
+    hits: Sequence[OCRHit],
+    *,
+    roi: tuple[int, int, int, int] = _ITEM_OWNED_ROI,
+) -> bool:
     """Only meaningful after a reward click. Never classify an inventory by 持有 alone."""
-    x, y, w, h = _ITEM_OWNED_ROI
+    x, y, w, h = roi
     return any(
         re.fullmatch(r"持有[:：]?[0-9,，]*", "".join(hit.text.split()))
         and hit.score >= 0.70
@@ -3501,33 +3518,91 @@ def _has_reward_item_detail(hits: Sequence[OCRHit]) -> bool:
     )
 
 
-def dismiss_reward_layers(
+def is_reward_blocking_overlay(texts: Iterable[str]) -> bool:
+    """Return True when OCR texts match a daily card or item-reward popup."""
+    return _matches_blocking_overlay_texts(texts) in ("monthly_card", "reward_overlay")
+
+
+@dataclass(frozen=True)
+class _RewardDismissOutcome:
+    cleared: bool
+    frame: Frame
+    clicks: int
+    steps_used: int
+    handoff_kind: str | None = None
+    handoff_xy: tuple[int, int] | None = None
+    unsafe_or_stopped: bool = False
+
+
+def _dismiss_reward_layers_inner(
     runtime: RuntimeProtocol, frame: Frame, hits: Sequence[OCRHit], *,
     max_steps: int = 6, strict_card: bool = True,
     is_blocked: Callable[[Frame], bool] | None = None,
-) -> tuple[bool, Frame]:
+) -> _RewardDismissOutcome:
     """Recheck each click. Full-screen recovery also requires the HUD to return."""
     attempts: Counter[str] = Counter()
+    raw_hscale = getattr(runtime, "capture_horizontal_scale", 1.0)
+    owned_roi = (
+        panel_roi(_ITEM_OWNED_ROI, float(raw_hscale))
+        if isinstance(raw_hscale, (int, float))
+        else _ITEM_OWNED_ROI
+    )
+    settled_after_click = False
     for step in range(max_steps + 1):
         labels = [_overlay_label(hit.text) for hit in hits]
-        if runtime.stopped or _OVERLAY_SKIP_BUTTONS.intersection(labels):
-            return False, frame
+        if runtime.stopped:
+            return _RewardDismissOutcome(False, frame, sum(attempts.values()), step, unsafe_or_stopped=True)
         kind = _matches_blocking_overlay_texts(hit.text for hit in hits)
         unsafe = _unknown_overlay_unsafe(labels)
-        if attempts and _has_reward_item_detail(hits):
+        has_detail = bool(attempts) and _has_reward_item_detail(hits, roi=owned_roi)
+        if _OVERLAY_SKIP_BUTTONS.intersection(labels):
+            handoff_xy = (
+                _unknown_overlay_button_xy(hits, labels, _OVERLAY_SKIP_BUTTONS)
+                if is_blocked is not None and attempts and not unsafe and not has_detail
+                else None
+            )
+            return _RewardDismissOutcome(
+                False, frame, sum(attempts.values()), step,
+                handoff_kind="skip_overlay", handoff_xy=handoff_xy, unsafe_or_stopped=unsafe,
+            )
+        if has_detail:
             if unsafe or kind not in (None, "monthly_card", "reward_overlay"):
-                return False, frame
+                return _RewardDismissOutcome(
+                    False, frame, sum(attempts.values()), step,
+                    handoff_kind=None if unsafe else kind, unsafe_or_stopped=unsafe,
+                )
             kind = "item_detail"
         elif kind == "monthly_card":
             if (strict_card or unsafe) and not _can_claim_daily_card(hits, labels):
-                return False, frame
+                return _RewardDismissOutcome(False, frame, sum(attempts.values()), step, unsafe_or_stopped=unsafe)
         elif unsafe:
-            return False, frame
+            return _RewardDismissOutcome(False, frame, sum(attempts.values()), step, unsafe_or_stopped=True)
         elif kind != "reward_overlay":
-            return is_blocked is None and bool(attempts) and kind is None, frame
+            if is_blocked is not None and attempts and not hits and not settled_after_click and step < max_steps:
+                settled_after_click = True
+                runtime.sleep(0.45)
+                if runtime.stopped:
+                    return _RewardDismissOutcome(False, frame, sum(attempts.values()), step + 1, unsafe_or_stopped=True)
+                frame = runtime.capture()
+                if runtime.stopped or _is_map_blocking(runtime, frame):
+                    return _RewardDismissOutcome(False, frame, sum(attempts.values()), step + 1, unsafe_or_stopped=True)
+                if not is_blocked(frame):
+                    return _RewardDismissOutcome(True, frame, sum(attempts.values()), step + 1)
+                hits = runtime.ocr(roi=FULL_ROI, frame=frame)
+                continue
+            cleared = is_blocked is None and bool(attempts) and kind is None
+            handoff_xy = (
+                _unknown_overlay_button_xy(hits, labels, _UNKNOWN_OVERLAY_ACTIONS)
+                if is_blocked is not None and attempts and kind is None
+                else None
+            )
+            return _RewardDismissOutcome(
+                cleared, frame, sum(attempts.values()), step,
+                handoff_kind=kind, handoff_xy=handoff_xy,
+            )
         limit = _ITEM_DETAIL_MAX_CLICKS if kind == "item_detail" else _DAILY_CARD_MAX_CLICKS
         if step >= max_steps or attempts[kind] >= limit:
-            return False, frame
+            return _RewardDismissOutcome(False, frame, sum(attempts.values()), step)
         if kind == "item_detail":
             runtime.log("领奖后检测到「持有」，点击侧边空白关闭物品详情。", detail=True)
         delay = 0.45 if is_blocked is not None else 0.75
@@ -3536,15 +3611,42 @@ def dismiss_reward_layers(
             hold_alt=is_blocked is not None or kind == "item_detail" or attempts[kind] > 0,
         )
         if not clicked or runtime.stopped:
-            return False, frame
+            return _RewardDismissOutcome(False, frame, sum(attempts.values()), step, unsafe_or_stopped=runtime.stopped)
         attempts[kind] += 1
+        settled_after_click = False
         frame = runtime.capture()
         if runtime.stopped or _is_map_blocking(runtime, frame):
-            return False, frame
+            return _RewardDismissOutcome(False, frame, sum(attempts.values()), step + 1, unsafe_or_stopped=True)
         if is_blocked is not None and not is_blocked(frame):
-            return True, frame
+            return _RewardDismissOutcome(True, frame, sum(attempts.values()), step + 1)
         hits = runtime.ocr(roi=FULL_ROI, frame=frame)
-    return False, frame
+    return _RewardDismissOutcome(False, frame, sum(attempts.values()), max_steps)
+
+
+def dismiss_reward_layers(
+    runtime: RuntimeProtocol, frame: Frame, hits: Sequence[OCRHit], *,
+    max_steps: int = 6, strict_card: bool = True,
+    is_blocked: Callable[[Frame], bool] | None = None,
+) -> tuple[bool, Frame]:
+    """Recheck each click. Full-screen recovery also requires the HUD to return."""
+    outcome = _dismiss_reward_layers_inner(
+        runtime, frame, hits, max_steps=max_steps, strict_card=strict_card, is_blocked=is_blocked,
+    )
+    return outcome.cleared, outcome.frame
+
+
+def try_dismiss_daily_reward_popup(
+    runtime: RuntimeProtocol, frame: Frame, hits: Sequence[OCRHit],
+) -> Literal["cleared", "blocked", "fallback"]:
+    """Attempt blank-click daily reward dismissal without blocking legacy fallbacks on unclicked screens."""
+    if not is_reward_blocking_overlay(hit.text for hit in hits):
+        return "fallback"
+    outcome = _dismiss_reward_layers_inner(runtime, frame, hits)
+    if outcome.cleared:
+        return "cleared"
+    if outcome.clicks > 0 or outcome.unsafe_or_stopped:
+        return "blocked"
+    return "fallback"
 
 
 def recover_unknown_fishing_overlay(
@@ -3554,7 +3656,8 @@ def recover_unknown_fishing_overlay(
     is_blocked: Callable[[Frame], bool],
 ) -> bool:
     """Recheck the HUD after at most five OCR rounds; never click without a safe label."""
-    for step in range(5):
+    step = 0
+    while step < 5:
         if runtime.stopped:
             return False
         if not is_blocked(frame):
@@ -3574,10 +3677,16 @@ def recover_unknown_fishing_overlay(
                     title in labels for title in ("获得物品", "恭喜获得", *_ENGLISH_REWARD_TITLES)
                 )
             ):
-                cleared, _ = dismiss_reward_layers(
+                outcome = _dismiss_reward_layers_inner(
                     runtime, frame, hits, max_steps=5 - step, is_blocked=is_blocked,
                 )
-                return cleared
+                if outcome.cleared:
+                    return True
+                if outcome.unsafe_or_stopped or outcome.handoff_xy is None or step + outcome.steps_used >= 5:
+                    return False
+                step += outcome.steps_used
+                frame = outcome.frame
+                xy = outcome.handoff_xy
             elif not unsafe:
                 xy = _unknown_overlay_button_xy(hits, labels, _UNKNOWN_OVERLAY_ACTIONS)
         if runtime.stopped:
@@ -3587,6 +3696,7 @@ def recover_unknown_fishing_overlay(
         if runtime.stopped:
             return False
         frame = runtime.capture()
+        step += 1
     return not runtime.stopped and not is_blocked(frame)
 
 
