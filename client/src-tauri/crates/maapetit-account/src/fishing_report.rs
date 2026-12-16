@@ -1,5 +1,5 @@
 //! Read-only fishing evidence for one host submission, across local journals.
-use crate::fishing_stats::{collect_stats_keys, stats_file_path};
+use crate::fishing_stats::{collect_stats_keys, fishing_run_active, stats_file_path};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,8 +17,10 @@ pub async fn fishing_report_totals(
     let root = root.to_owned();
     let run = run.to_owned();
     let tasks = tasks.iter().copied().collect();
-    tokio::task::spawn_blocking(move || read_totals(&root, &run, &tasks, progress_mode))
+    let read = tokio::task::spawn_blocking(move || read_totals(&root, &run, &tasks, progress_mode));
+    tokio::time::timeout(std::time::Duration::from_secs(1), read)
         .await
+        .ok()?
         .ok()?
 }
 
@@ -29,7 +31,7 @@ fn read_totals(
     mode: Option<&str>,
 ) -> Option<(u64, u64)> {
     let lock = std::fs::File::open(root.join("config/fishing_stats/store.lock")).ok()?;
-    lock.lock_shared().ok()?;
+    lock.try_lock_shared().ok()?;
     let mut journals = Vec::new();
     for key in collect_stats_keys(root) {
         let path = stats_file_path(root, &key).ok()?;
@@ -38,6 +40,9 @@ fn read_totals(
         }
     }
     drop(lock);
+    if mode.is_some() && !fishing_run_active(run) {
+        return None;
+    }
     totals(&journals, run, tasks, mode)
 }
 

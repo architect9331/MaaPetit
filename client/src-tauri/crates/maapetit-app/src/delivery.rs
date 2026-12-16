@@ -509,11 +509,21 @@ mod tests {
         let record = Run::new("one", Trigger::Manual).finish(Err(Outcome::Completed));
         let mut revision = 0;
         let mut main_report = None;
-        for (run, include, counts) in [
-            ("owned-run", true, Some("Casts 3 · Catches 1")),
-            ("missing-run", true, None),
-            ("owned-run", false, None),
+        for (run, include, busy, counts) in [
+            ("owned-run", true, false, Some("Casts 3 · Catches 1")),
+            ("missing-run", true, false, None),
+            ("owned-run", false, false, None),
+            ("owned-run", true, true, None),
         ] {
+            let lock = busy.then(|| {
+                let lock = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(ledger.join("store.lock"))
+                    .unwrap();
+                lock.lock().unwrap();
+                lock
+            });
             revision = config
                 .commit(
                     revision,
@@ -537,6 +547,7 @@ mod tests {
             });
             report.send(&config).await;
             let message = rx.try_recv().unwrap();
+            drop(lock);
             assert_eq!(message["title"], "MaaPetit · Manual · Completed");
             let mut lines = message["text"].as_str().unwrap().lines();
             let main = lines.next().unwrap();
