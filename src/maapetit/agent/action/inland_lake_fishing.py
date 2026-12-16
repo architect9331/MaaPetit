@@ -1104,29 +1104,52 @@ def _fish_confirmed_target(
             counters.stop_reason = _timed_stop_label(stop_ctrl)
             return _FishAttemptOutcome("stop")
 
-        if direct_first_move:
+        aim_engine = resolve_coastal_cast_strategy(cast_strategy_key).aim_engine
+        if direct_first_move and aim_engine != "independent":
             adaptive_tracker.begin_flick(runtime, "pond")
         ocean_side, cancel_dir = infer_cancel_hint(cur_target)
         with timed("aim"):
-            aim_res: AimResult = aim_and_cast_reticle(
-                runtime,
-                adapter,
-                coastal_vision,
-                fishing_vision,
-                mode="strict",
-                initial_target=cur_target,
-                ocean_side=ocean_side,
-                cancel_direction=cancel_dir,
-                target_quality=target_quality,
-                fish_detector=detect_fish,
-                tracker=adaptive_tracker,
-                abort_check=lambda _frame, _ret: stop_ctrl.timed_stop(),
-                verify_fish_before_release=verify_fish_before_release,
-                predictive_lead=predictive_lead,
-                direct_first_move=direct_first_move,
-                unhide_upward_on_miss=True,
-            )
-        if direct_first_move:
+            if aim_engine == "independent":
+                from maapetit.agent.cast_aim_entry import aim_and_cast_reticle_v2
+
+                aim_res: AimResult = aim_and_cast_reticle_v2(
+                    runtime,
+                    adapter,
+                    coastal_vision,
+                    fishing_vision,
+                    mode="strict",
+                    initial_target=cur_target,
+                    ocean_side=ocean_side,
+                    cancel_direction=cancel_dir,
+                    target_quality=target_quality,
+                    fish_detector=detect_fish,
+                    abort_check=lambda _frame, _ret: stop_ctrl.timed_stop(),
+                    verify_fish_before_release=verify_fish_before_release,
+                    predictive_lead=predictive_lead,
+                    direct_first_move=direct_first_move,
+                    unhide_upward_on_miss=True,
+                    calibration_mode="pond",
+                )
+            else:
+                aim_res = aim_and_cast_reticle(
+                    runtime,
+                    adapter,
+                    coastal_vision,
+                    fishing_vision,
+                    mode="strict",
+                    initial_target=cur_target,
+                    ocean_side=ocean_side,
+                    cancel_direction=cancel_dir,
+                    target_quality=target_quality,
+                    fish_detector=detect_fish,
+                    tracker=adaptive_tracker,
+                    abort_check=lambda _frame, _ret: stop_ctrl.timed_stop(),
+                    verify_fish_before_release=verify_fish_before_release,
+                    predictive_lead=predictive_lead,
+                    direct_first_move=direct_first_move,
+                    unhide_upward_on_miss=True,
+                )
+        if direct_first_move and aim_engine != "independent":
             adaptive_tracker.finish_flick(runtime, aim_res)
         if aim_res.status == "stopped" or runtime.stopped:
             counters.stop_reason = "手动停止"

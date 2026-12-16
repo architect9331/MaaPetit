@@ -144,6 +144,7 @@ class CoastalCastStrategySpec:
     verify_fish_before_release: bool
     predictive_lead: bool
     direct_first_move: bool = False
+    aim_engine: str = "legacy"
 
 
 DEFAULT_COASTAL_CAST_STRATEGY = "center_recheck"
@@ -160,6 +161,14 @@ COASTAL_CAST_STRATEGY_SPECS: dict[str, CoastalCastStrategySpec] = {
         verify_fish_before_release=True,
         predictive_lead=False,
         direct_first_move=True,
+    ),
+    "independent_reticle": CoastalCastStrategySpec(
+        key="independent_reticle",
+        label_zh="独立标定瞄准（预览）",
+        verify_fish_before_release=True,
+        predictive_lead=False,
+        direct_first_move=True,
+        aim_engine="independent",
     ),
 }
 
