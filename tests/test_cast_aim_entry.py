@@ -671,6 +671,96 @@ class MappingDiagnosticTests(TestCase):
         self.assertFalse(result.cancelled)
         self.assertGreaterEqual(len(result.samples), 3)
 
+    def test_recovery_input_failure_cancels_instead_of_partial_save(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x = 500.0
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x
+            if dx < 0:
+                return False
+            x += dx / 3.2
+            return True
+
+        def detect(*_args, **_kwargs):
+            if x > 550.0:
+                return None
+            return cv_mod.CastReticle("miss", x, 300, 0.9, 0.4, 8, 50)
+
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+            patch.object(diagnostic_mod, "detect_runtime_reticle", side_effect=detect),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: detect()),
+                target_points=((640, 300),),
+                step_px=20,
+            )
+        self.assertTrue(result.cancelled)
+        self.assertEqual(result.reason, "input_lost")
+
+    def test_stop_during_reticle_retry_cancels(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        x = 500.0
+        stop_on_sleep = False
+
+        class FakeRuntime:
+            stopped = False
+            controller = object()
+            capture_vertical_scale = 1.0
+
+            def capture(self):
+                return frame
+
+            def sleep(self, _seconds: float) -> None:
+                if stop_on_sleep:
+                    self.stopped = True
+
+            def log(self, *args, **kwargs) -> None:
+                pass
+
+        rt = FakeRuntime()
+
+        def move(_controller, dx, dy, humanize=False):
+            nonlocal x, stop_on_sleep
+            x += dx / 3.2
+            if x > 550.0:
+                stop_on_sleep = True
+            return True
+
+        def detect(*_args, **_kwargs):
+            if x > 550.0:
+                return None
+            return cv_mod.CastReticle("miss", x, 300, 0.9, 0.4, 8, 50)
+
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "relative_camera", side_effect=move),
+            patch.object(diagnostic_mod, "detect_runtime_reticle", side_effect=detect),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: detect()),
+                target_points=((640, 300),),
+                step_px=20,
+            )
+        self.assertTrue(result.cancelled)
+        self.assertEqual(result.reason, "stopped")
+
     def test_unconverged_target_samples_at_actual_reticle_position(self) -> None:
         ret = cv_mod.CastReticle("miss", 500, 300, 0.9, 0.4, 8, 50)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -1196,6 +1286,54 @@ class CastAimMappingActionTests(TestCase):
             self.assertTrue(ok)
             self.assertTrue((root / "coastal-1280x720.json").exists())
             self.assertTrue((root / "local-coastal-1280x720.json").exists())
+
+
+    def test_cancelled_calibration_does_not_save_or_log_complete(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        logs: list[str] = []
+
+        class FakeRuntime:
+            def __init__(self) -> None:
+                self.frame_viewport = None
+                self.stopped = False
+
+            def capture(self):
+                self.frame_viewport = SimpleNamespace(content_size=(1280, 720))
+                return frame
+
+            def log(self, message, *args, **kwargs) -> None:
+                logs.append(str(message))
+
+        result = diagnostic_mod.MappingDiagnosticResult(
+            samples=(diagnostic_mod.MappingSample(640, 420, 80, 0, 20, 0, 4.0, 4.0),),
+            points=(),
+            global_gain_x=5.0,
+            global_gain_y=5.5,
+            needs_local=False,
+            cancelled=True,
+            reason="input_lost",
+        )
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            with (
+                patch.object(action_mod, "ensure_fishing_rod_equipped", return_value=True),
+                patch.object(
+                    action_mod,
+                    "run_input_mapping_diagnostic",
+                    return_value=result,
+                ),
+            ):
+                run = action_mod.run_cast_aim_calibration(
+                    FakeRuntime(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    SimpleNamespace(),
+                    mode="coastal",
+                )
+            self.assertFalse(run.succeeded)
+            cache_file = Path(tmp) / "config" / "cast_aim_v2" / "coastal-1280x720.json"
+            self.assertFalse(cache_file.exists())
+            self.assertTrue(any("已取消" in line for line in logs))
+            self.assertFalse(any("抛竿映射标定完成" in line for line in logs))
 
 
 class IndependentCastAimEntryTests(TestCase):

@@ -9,10 +9,11 @@ export interface TaskStartOptions extends TaskRunFilterOptions {
 }
 
 /**
- * 启动结果三态：真正开始 / 启动失败 / 用户取消（前置动作被中断等）。
- * 取消与失败必须区分，否则「用户中断不通知」的规则会被破坏。
+ * 启动结果四态：真正开始 / 启动失败 / 用户取消（前置动作被中断等）/ 已有启动流程在途。
+ * 取消与失败必须区分，否则「用户中断不通知」的规则会被破坏；在途不是失败，
+ * 也不应被当成用户取消。
  */
-export type TaskStartOutcome = 'started' | 'failed' | 'cancelled';
+export type TaskStartOutcome = 'started' | 'failed' | 'cancelled' | 'busy';
 
 export type TaskStartHandler = (
   instance: Instance,

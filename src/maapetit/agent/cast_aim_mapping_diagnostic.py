@@ -210,22 +210,41 @@ def run_input_mapping_diagnostic(
             if ret is not None or runtime.stopped:
                 break
             runtime.sleep(sleep_s)
+            if runtime.stopped:
+                break
             frame = runtime.capture()
             ret = detect(frame, hint)
             evidence.last_frame, evidence.last_ret = frame, ret
         evidence.last_frame, evidence.last_ret = frame, ret
+        if runtime.stopped:
+            return frame, None
         return frame, ret
 
     def recover_back(
         dx: int,
         dy: int,
         hint: tuple[int, int] | None = None,
-    ) -> tuple[Frame, CastReticle | None]:
-        """Undo one probe move after the reticle becomes undetectable."""
+    ) -> tuple[Frame, CastReticle | None, str]:
+        """Undo one probe move and report why recovery did or did not work.
+
+        The caller must not write a cache when the status is ``stopped`` or
+        ``input_lost``; "stop" and "no reticle after a successful return" are
+        very different outcomes.
+        """
+        if runtime.stopped:
+            return evidence.last_frame, None, "stopped"
         if not relative_camera(runtime.controller, -dx, -dy, humanize=False):
-            return evidence.last_frame, None
+            status = "stopped" if runtime.stopped else "input_lost"
+            return evidence.last_frame, None, status
         runtime.sleep(sleep_s)
-        return detect_with_retry(runtime.capture(), hint)
+        if runtime.stopped:
+            return evidence.last_frame, None, "stopped"
+        frame, ret = detect_with_retry(runtime.capture(), hint)
+        if runtime.stopped:
+            return frame, None, "stopped"
+        if ret is None:
+            return frame, None, "reticle_missing"
+        return frame, ret, "recovered"
 
     def close() -> None:
         nonlocal held
@@ -314,6 +333,9 @@ def run_input_mapping_diagnostic(
                     cancelled, reason = True, "input_lost"
                     return None
                 runtime.sleep(sleep_s)
+                if runtime.stopped:
+                    cancelled, reason = True, "stopped"
+                    return None
                 frame = runtime.capture()
                 expected_hint = (
                     int(round(current.cx + dx / max(servo.gain_x, 1.0))),
@@ -326,10 +348,15 @@ def run_input_mapping_diagnostic(
                     if current is not None or runtime.stopped:
                         break
                     runtime.sleep(sleep_s)
+                    if runtime.stopped:
+                        break
                     frame = runtime.capture()
                     current = detect(frame, expected_hint)
                     evidence.last_frame, evidence.last_ret = frame, current
                 evidence.last_frame, evidence.last_ret = frame, current
+                if runtime.stopped:
+                    cancelled, reason = True, "stopped"
+                    return None
                 if current is None:
                     cancelled, reason = True, "reticle_lost"
                     return None
@@ -374,49 +401,32 @@ def run_input_mapping_diagnostic(
                     if current is not None or runtime.stopped:
                         break
                     runtime.sleep(sleep_s)
+                    if runtime.stopped:
+                        break
                     frame = runtime.capture()
                     current = detect(frame, expected_hint)
                     evidence.last_frame, evidence.last_ret = frame, current
                 evidence.last_frame, evidence.last_ret = frame, current
+                if runtime.stopped:
+                    cancelled, reason = True, "stopped"
+                    return None, False, None
                 if current is None:
-                    if runtime.stopped:
-                        cancelled, reason = True, "stopped"
-                        return None, False, None
                     # Losing the reticle while sweeping means this direction
                     # went unreachable.  Return along the exact input path first
                     # so the real reticle is back on a visible point; treating
                     # the last visible frame as the boundary without physically
                     # returning would leave the game reticle somewhere else and
                     # corrupt every later probe.
-                    if not relative_camera(
-                        runtime.controller, -dx, -dy, humanize=False
-                    ):
-                        cancelled, reason = True, "input_lost"
+                    _, back, recovery = recover_back(
+                        dx,
+                        dy,
+                        (int(round(before.cx)), int(round(before.cy))),
+                    )
+                    if recovery in ("stopped", "input_lost"):
+                        cancelled, reason = True, recovery
                         return None, False, None
-                    runtime.sleep(sleep_s)
-                    back_frame = runtime.capture()
-                    back = detect(back_frame)
                     if back is None:
-                        back = detect(
-                            back_frame,
-                            (int(round(before.cx)), int(round(before.cy))),
-                        )
-                    for _ in range(5):
-                        if back is not None or runtime.stopped:
-                            break
-                        runtime.sleep(sleep_s)
-                        back_frame = runtime.capture()
-                        back = detect(
-                            back_frame,
-                            (int(round(before.cx)), int(round(before.cy))),
-                        )
-                        evidence.last_frame, evidence.last_ret = back_frame, back
-                    evidence.last_frame, evidence.last_ret = back_frame, back
-                    if back is None:
-                        if runtime.stopped:
-                            cancelled, reason = True, "stopped"
-                        else:
-                            cancelled, reason = True, "reticle_lost"
+                        cancelled, reason = True, "reticle_lost"
                         return None, False, None
                     runtime.log(
                         f"扫描中准星不可见，已原路返回 "
@@ -568,13 +578,16 @@ def run_input_mapping_diagnostic(
                     if runtime.stopped:
                         cancelled, reason = True, "stopped"
                         break
-                    _, back = recover_back(
+                    _, back, recovery = recover_back(
                         dx,
                         dy,
                         (int(round(last.cx)), int(round(last.cy))),
                     )
+                    if recovery in ("stopped", "input_lost"):
+                        cancelled, reason = True, recovery
+                        break
                     if back is None:
-                        reason = "reticle_lost"
+                        reason = "reticle_missing"
                         runtime.log(
                             "准星不可检测且无法原路返回，跳过剩余采样点；"
                             "已收集的样本仍会保存。",
@@ -645,13 +658,16 @@ def run_input_mapping_diagnostic(
                     if runtime.stopped:
                         cancelled, reason = True, "stopped"
                         break
-                    _, back = recover_back(
+                    _, back, recovery = recover_back(
                         probe_dx,
                         probe_dy,
                         (int(round(before.cx)), int(round(before.cy))),
                     )
+                    if recovery in ("stopped", "input_lost"):
+                        cancelled, reason = True, recovery
+                        break
                     if back is None:
-                        reason = "reticle_lost"
+                        reason = "reticle_missing"
                         runtime.log(
                             "采样后准星不可检测且无法原路返回，跳过剩余采样点；"
                             "已收集的样本仍会保存。",
@@ -727,6 +743,8 @@ def run_input_mapping_diagnostic(
                 )
         finally:
             close()
+    if runtime.stopped and not cancelled:
+        cancelled, reason = True, "stopped"
     return _result(
         samples,
         calibration_mode,

@@ -191,8 +191,17 @@ def run_cast_aim_calibration(
                         "旧局部增益表清理失败；本次全局标定已禁用局部表，后续不会加载该旧文件。",
                         detail=True,
                     )
+    succeeded = (
+        bool(result.samples)
+        and not result.cancelled
+        and result.global_gain_x is not None
+        and result.global_gain_y is not None
+        and saved
+    )
     if result.cancelled:
         runtime.log("抛竿映射标定已取消，未写入新倍率。", detail=True)
+    elif not succeeded:
+        runtime.log("抛竿映射标定未成功，未写入有效倍率。", detail=True)
     observer_note = ""
     if result.observer_samples:
         first = result.observer_samples[0]
@@ -208,20 +217,14 @@ def run_cast_aim_calibration(
             for _name, ex, ey in result.range_endpoints
         ]
         range_note = f"可达边界半径 {min(radii):.0f}..{max(radii):.0f}px，"
+    outcome = "完成" if succeeded else ("已取消" if result.cancelled else "失败")
     runtime.log(
-        f"抛竿映射标定完成：样本 {len(result.samples)}，"
+        f"抛竿映射标定{outcome}：样本 {len(result.samples)}，"
         f"{range_note}{observer_note}"
         f"全局倍率 ({result.global_gain_x},{result.global_gain_y})，"
         f"需要局部表={result.needs_local}，局部表写入={result.local_table_saved}，"
         f"缓存写入={saved}，取消={result.cancelled}，原因={result.reason or '-'}。",
         detail=True,
-    )
-    succeeded = (
-        bool(result.samples)
-        and not result.cancelled
-        and result.global_gain_x is not None
-        and result.global_gain_y is not None
-        and saved
     )
     return CastAimCalibrationRun(False, succeeded, result)
 

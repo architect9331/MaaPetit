@@ -116,8 +116,8 @@ interface ToolbarProps {
 }
 
 /**
- * 启动任务的三种结果：成功提交、失败、被用户取消（前置动作取消等）。
- * 定时触发依赖它区分「真失败」与「用户中断」——后者不应发送失败通知。
+ * 启动任务的四种结果：成功提交、失败、被用户取消（前置动作取消等）、已有启动流程在途。
+ * 定时触发依赖它区分「真失败」与「用户中断/在途」——后两者不应发送失败通知。
  */
 type StartOutcome = TaskStartOutcome;
 
@@ -1575,7 +1575,7 @@ export function Toolbar({
         const message = t('taskList.autoConnect.alreadyRunning');
         log.warn(`实例 ${targetInstance.name}: ${message}`);
         addLog(targetId, { type: 'warning', message });
-        return 'cancelled';
+        return 'busy';
       }
       startInFlightRef.current.add(targetId);
       try {
