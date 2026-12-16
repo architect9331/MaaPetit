@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2, ExternalLink, ScrollText, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { useIntegrityStore, isIntegrityWarningStatus } from '@/stores/integrityStore';
-import { getIntegrityWarningText } from '@/components/shell/IntegrityNotice';
+import { getIntegrityBadgeLabel, getIntegrityWarningText } from '@/components/shell/IntegrityNotice';
 import clsx from 'clsx';
 import { openUrl } from '@tauri-apps/plugin-opener';
 
@@ -224,13 +224,11 @@ export function AboutSection() {
                 ? t('integrity.status.officialClean')
                 : integrityReport?.status === 'dev_build'
                   ? t('integrity.status.devBuild')
-                  : integrityReport?.status === 'official_modified'
-                    ? t('integrity.badge.modified')
-                    : integrityReport?.status === 'unofficial_build'
-                      ? t('integrity.badge.unofficial')
-                      : integrityError && !integrityLoading
-                        ? t('integrity.status.unavailable')
-                        : t('integrity.status.checking')}
+                  : integrityReport && isIntegrityWarningStatus(integrityReport.status)
+                    ? getIntegrityBadgeLabel(t, integrityReport)
+                    : integrityError && !integrityLoading
+                      ? t('integrity.status.unavailable')
+                      : t('integrity.status.checking')}
             </div>
             {integrityReport && isIntegrityWarningStatus(integrityReport.status) && (
               <div className="text-[11px] leading-4 text-text-secondary">

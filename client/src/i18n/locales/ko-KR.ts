@@ -3598,6 +3598,7 @@ export default {
     badge: {
       unofficial: '비공식 빌드',
       modified: '수정됨',
+      unverified: '검증 오류',
     },
     status: {
       officialClean: '공식 빌드 (검증됨)',

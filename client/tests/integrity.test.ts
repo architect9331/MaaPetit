@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { getIntegrityWarningText } from '@/components/shell/IntegrityNotice';
+import { getIntegrityBadgeLabel, getIntegrityWarningText } from '@/components/shell/IntegrityNotice';
 import * as hostClient from '@/services/hostClient';
 import {
   dismissKeyFor,
@@ -150,6 +150,22 @@ describe('integrity helpers and diagnostic pipeline', () => {
     );
     expect(getIntegrityWarningText(t, makeReport({ status: 'unofficial_build', reason: 'signature_invalid' }))).toBe(
       'integrity.banner.unofficial',
+    );
+    expect(getIntegrityBadgeLabel(t, sampleModified)).toBe('integrity.badge.modified');
+    expect(getIntegrityBadgeLabel(t, makeReport({ status: 'unofficial_build', reason: 'manifest_missing' }))).toBe(
+      'integrity.badge.unverified',
+    );
+    expect(getIntegrityBadgeLabel(t, makeReport({ status: 'unofficial_build', reason: 'io_error' }))).toBe(
+      'integrity.badge.unverified',
+    );
+    expect(getIntegrityBadgeLabel(t, makeReport({ status: 'unofficial_build', reason: 'version_mismatch' }))).toBe(
+      'integrity.badge.unverified',
+    );
+    expect(getIntegrityBadgeLabel(t, makeReport({ status: 'unofficial_build', reason: 'signature_invalid' }))).toBe(
+      'integrity.badge.unofficial',
+    );
+    expect(getIntegrityBadgeLabel(t, makeReport({ status: 'unofficial_build', reason: 'manifest_corrupted' }))).toBe(
+      'integrity.badge.unofficial',
     );
   });
 });

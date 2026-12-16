@@ -3565,6 +3565,7 @@ export default {
     badge: {
       unofficial: '非官方建置',
       modified: '已修改',
+      unverified: '驗證異常',
     },
     status: {
       officialClean: '官方原版（已驗證）',

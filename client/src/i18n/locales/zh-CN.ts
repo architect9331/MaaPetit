@@ -3580,6 +3580,7 @@ export default {
     badge: {
       unofficial: '非官方构建',
       modified: '已修改',
+      unverified: '校验异常',
     },
     status: {
       officialClean: '官方原版（已校验）',

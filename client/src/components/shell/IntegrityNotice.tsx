@@ -27,6 +27,22 @@ function openExternalUrl(url: string): void {
     });
 }
 
+export function getIntegrityBadgeLabel(t: TFunction, report: IntegrityReport): string {
+  if (report.status === 'official_modified') {
+    return t('integrity.badge.modified');
+  }
+  if (
+    report.reason === 'manifest_missing' ||
+    report.reason === 'signature_missing' ||
+    report.reason === 'version_mismatch' ||
+    report.reason === 'platform_mismatch' ||
+    report.reason === 'io_error'
+  ) {
+    return t('integrity.badge.unverified');
+  }
+  return t('integrity.badge.unofficial');
+}
+
 export function getIntegrityWarningText(t: TFunction, report: IntegrityReport): string {
   if (report.status === 'official_modified') {
     return t('integrity.banner.modified', {
@@ -128,9 +144,7 @@ function IntegrityDetailDialog({
       ? t('integrity.status.officialClean')
       : report.status === 'dev_build'
         ? t('integrity.status.devBuild')
-        : report.status === 'official_modified'
-          ? t('integrity.badge.modified')
-          : t('integrity.badge.unofficial');
+        : getIntegrityBadgeLabel(t, report);
   const description = isWarning ? getIntegrityWarningText(t, report) : undefined;
 
   const handleCopy = async () => {
@@ -246,10 +260,7 @@ export function IntegrityBadge({ compact = false }: { compact?: boolean }) {
     return null;
   }
 
-  const label =
-    report.status === 'official_modified'
-      ? t('integrity.badge.modified')
-      : t('integrity.badge.unofficial');
+  const label = getIntegrityBadgeLabel(t, report);
 
   return (
     <>

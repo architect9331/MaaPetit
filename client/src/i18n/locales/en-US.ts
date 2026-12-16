@@ -3650,6 +3650,7 @@ export default {
     badge: {
       unofficial: 'Unofficial Build',
       modified: 'Modified',
+      unverified: 'Unverified',
     },
     status: {
       officialClean: 'Official Build (Verified)',

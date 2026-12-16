@@ -3686,6 +3686,7 @@ export default {
     badge: {
       unofficial: 'Bản không chính thức',
       modified: 'Đã chỉnh sửa',
+      unverified: 'Lỗi xác minh',
     },
     status: {
       officialClean: 'Bản chính thức (Đã xác minh)',

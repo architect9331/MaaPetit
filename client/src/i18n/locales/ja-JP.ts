@@ -3610,6 +3610,7 @@ export default {
     badge: {
       unofficial: '非公式ビルド',
       modified: '変更あり',
+      unverified: '検証エラー',
     },
     status: {
       officialClean: '公式ビルド（検証済み）',
