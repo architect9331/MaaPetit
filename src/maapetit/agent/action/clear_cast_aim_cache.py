@@ -11,14 +11,9 @@ from pathlib import Path
 
 from maa.custom_action import CustomAction
 
+from maapetit.agent.cast_aim_calibration import cast_aim_cache_directory
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.registration import agent_action
-from maapetit.agent.runtime_paths import data_directory
-from maapetit.paths import app_root
-
-
-def cast_aim_cache_directory() -> Path:
-    return data_directory(app_root()) / "config" / "cast_aim_v2"
 
 
 def clear_cast_aim_cache_files() -> tuple[list[Path], list[Path]]:

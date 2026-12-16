@@ -1317,9 +1317,29 @@ class CastAimMappingActionTests(TestCase):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
             store = CastAimGainStore("coastal", (1280, 720))
             self.assertTrue(store.save((5.0, 4.4), observed=(True, False)))
-            self.assertFalse(action_mod.cast_aim_cache_ready("coastal", (1280, 720)))
+            self.assertIsNotNone(entry_mod.cast_aim_calibration_issue("coastal", (1280, 720)))
             self.assertTrue(store.save((5.0, 4.4), observed=(True, True)))
-            self.assertTrue(action_mod.cast_aim_cache_ready("coastal", (1280, 720)))
+            self.assertIsNone(entry_mod.cast_aim_calibration_issue("coastal", (1280, 720)))
+
+    def test_calibrations_coexist_and_hint_lists_only_complete_same_mode_sizes(self) -> None:
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            original = CastAimGainStore("coastal", (1280, 720))
+            resized = CastAimGainStore("coastal", (1308, 720))
+            self.assertTrue(original.save((5.0, 4.4)))
+            self.assertTrue(CastAimGainStore("pond", (1600, 900)).save((6.0, 7.0)))
+            partial = CastAimGainStore("coastal", (1920, 1080))
+            self.assertTrue(partial.save((6.0, 7.0), observed=(True, False)))
+
+            issue = entry_mod.cast_aim_calibration_issue("coastal", (1308, 720)) or ""
+            self.assertIn("当前游戏画面 1308×720", issue)
+            self.assertIn("已保存的画面尺寸：1280×720", issue)
+            self.assertNotIn("1600×900", issue)
+            self.assertNotIn("1920×1080", issue)
+
+            self.assertTrue(resized.save((6.0, 7.0)))
+            self.assertIsNone(entry_mod.cast_aim_calibration_issue("coastal", (1308, 720)))
+            self.assertIsNone(entry_mod.cast_aim_calibration_issue("coastal", (1280, 720)))
+            self.assertEqual(original.load(), (5.0, 4.4))
 
     def test_partial_cache_triggers_recalibration(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

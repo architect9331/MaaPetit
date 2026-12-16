@@ -3654,16 +3654,14 @@ class CoastalFishingAction(CustomAction):
             ever_saw_coast = True
             sampler.submit(matched_startup_frame, "startup_ocean", meta={"frame_kind": "startup", "ocean_side": ocean_side})
             if independent_tracker is not None and not patrol_only:
-                from maapetit.agent.action.cast_aim_mapping import cast_aim_cache_ready
+                from maapetit.agent.cast_aim_entry import cast_aim_calibration_issue
 
                 viewport = getattr(runtime, "frame_viewport", None)
                 content_size = getattr(viewport, "content_size", None)
-                if not cast_aim_cache_ready("coastal", content_size):
+                calibration_issue = cast_aim_calibration_issue("coastal", content_size)
+                if calibration_issue is not None:
                     stop_reason = "缺少抛竿标定文件"
-                    runtime.log(
-                        "当前没有海岸抛竿标定文件，请在「实验性任务」中手动添加并运行"
-                        "「抛竿标定（海岸）」任务。"
-                    )
+                    runtime.log(calibration_issue)
                     return False
             side_cn = "左侧" if ocean_side == "left" else "右侧"
             runtime.log(f"已锁定最俯视视角，检测到海面位于画面{side_cn}，开始沿海岸线巡逻。", detail=True)
@@ -4303,10 +4301,6 @@ class CoastalFishingAction(CustomAction):
                                         return False
                                     if aim_res.status == "calibration_missing":
                                         stop_reason = "缺少抛竿标定文件"
-                                        runtime.log(
-                                            "当前分辨率没有完整的独立抛竿标定，请在实验性任务中"
-                                            "重新运行对应的抛竿标定任务。"
-                                        )
                                         return False
                                     if aim_res.status == "cancelled" and aim_res.cancel_reason in ("duration_reached", "no_catch_reached"):
                                         loop_outcome = CastDurationReached()

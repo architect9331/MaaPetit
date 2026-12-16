@@ -1756,10 +1756,6 @@ def _fish_confirmed_target(
         if aim_res.status == "calibration_missing":
             counters.stop_reason = "缺少抛竿标定文件"
             counters.telemetry_stop_reason = "cast_aim_calibration_missing"
-            runtime.log(
-                "当前分辨率没有完整的独立抛竿标定，请在实验性任务中重新运行"
-                "对应的抛竿标定任务。"
-            )
             return _FishAttemptOutcome("stop")
         if aim_res.status == "stopped" or runtime.stopped:
             counters.stop_reason = "手动停止"
@@ -3074,15 +3070,13 @@ def run_inland_lake_fishing(
         )
 
         if independent_tracker is not None:
-            from maapetit.agent.action.cast_aim_mapping import cast_aim_cache_ready
+            from maapetit.agent.cast_aim_entry import cast_aim_calibration_issue
 
             viewport = getattr(runtime, "frame_viewport", None)
             content_size = getattr(viewport, "content_size", None)
-            if not cast_aim_cache_ready("pond", content_size):
-                runtime.log(
-                    "当前没有鱼塘抛竿标定文件，请在「实验性任务」中手动添加并运行"
-                    "「抛竿标定（鱼塘）」任务。"
-                )
+            calibration_issue = cast_aim_calibration_issue("pond", content_size)
+            if calibration_issue is not None:
+                runtime.log(calibration_issue)
                 counters.stop_reason = "缺少抛竿标定文件"
                 counters.telemetry_stop_reason = "cast_aim_calibration_missing"
                 return InlandLakeFishingResult(

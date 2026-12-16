@@ -41,6 +41,12 @@ Coastal Patrol is built for long AFK sessions across starter and expanded Level 
 | **Stop When No Fish Are Caught** | Coastal Patrol | Minutes (default: 5; 0 disables) | The timer starts with the task and resets on each catch, excluding queue time and focus-loss pauses. By default a timeout stops patrol. If recovery is enabled and available, a timeout starts a recovery or uses one already in progress. The timer restarts at the coast. Reaching the session duration or catch target ends the task successfully. |
 | **Auto-Claim Loomi Footprints** | Coastal Patrol & Pond Auto-Fishing | `Disabled` (default), `Enabled` | Checks the top-right Loomi Footprints gift badge on startup and between catches, claims ready permanent/daily rewards, and restores the camera to keep fishing |
 
+### Cast calibration after switching monitors
+
+Independent Calibrated Aim saves profiles by fishing mode (coastal or pond) and the size of the game content in the capture. Switching monitors, resizing the game window, or changing scaling can change that size. If the game content size stays the same, the task looks up the existing profile.
+
+If the task reports a missing profile, restore one of the sizes shown in the message or run the matching Cast Calibration task at the current size. For example, you can calibrate coastal fishing at `1308×720` and keep the existing `1280×720` profile. Switching back selects the matching profile automatically. Use Clear Cast-Aim Calibration Cache only when you intend to clear every coastal and pond profile.
+
 ## Shared Protections
 
 - **4-Class Reticle Lock & Bite Control**: Combines a 4-class landing-reticle classifier (solid white ring, dashed white ring, dry-sand red ring, non-reticle) with cross-cast mouse sensitivity memory and 6-way micro-probing around the fish shadow. Once a bite icon appears, MaaPetit hooks immediately, pulse-releases whenever red line tension rises (including HDR tone-mapped frames), dismisses new-entry popups, declines incoming Neighbor call overlays, and closes Friend Visit Summary popups that would block the HUD.

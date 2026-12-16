@@ -130,19 +130,6 @@ def _calibration_failure_message(
     return "抛竿标定失败，未写入有效倍率。"
 
 
-def cast_aim_cache_ready(
-    mode: str,
-    content_size: tuple[int, int] | None,
-) -> bool:
-    """Return True only when the mode's global calibration has both axes."""
-    if content_size is None or mode not in ("coastal", "pond"):
-        return False
-    state = CastAimGainStore(
-        normalize_cast_aim_mode(mode), content_size
-    ).load_state()
-    return state is not None and state.complete
-
-
 def _seed_tracker_from_store(
     tracker: CoastalAdaptiveTracker | None,
     store: CastAimGainStore,
@@ -230,7 +217,7 @@ def run_cast_aim_calibration(
 
     seed = store.load_seed()
     navigation_gain = (seed.x, seed.y) if seed is not None else None
-    table_path = store.path.with_name(f"local-{store.path.name}")
+    table_path = store.local_table_path()
     try:
         result = run_input_mapping_diagnostic(
             runtime,
@@ -316,6 +303,9 @@ def run_cast_aim_calibration(
             _calibration_failure_message(result, saved),
             after_stop=result.reason == "stopped",
         )
+    else:
+        width, height = content_size
+        runtime.log(f"已保存 {width}×{height} 的抛竿标定，其他画面尺寸的记录仍可复用。")
     observer_note = ""
     if result.observer_samples:
         first = result.observer_samples[0]

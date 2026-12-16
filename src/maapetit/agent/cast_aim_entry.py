@@ -30,6 +30,8 @@ from maapetit.agent.cast_aim_calibration import (
     CAST_AIM_GAIN_MAX,
     CAST_AIM_GAIN_MIN,
     CastAimGainStore,
+    CastAimMode,
+    complete_cast_aim_sizes,
 )
 from maapetit.agent.cast_aim_local_gain import CastAimLocalGainTable
 from maapetit.agent.coastal_vision import (
@@ -977,6 +979,32 @@ def _aim_and_cast_reticle_v2_core(
     )
 
 
+def _missing_calibration_message(
+    mode: CastAimMode, content_size: tuple[int, int],
+) -> str:
+    task_name = "抛竿标定（海岸）" if mode == "coastal" else "抛竿标定（鱼塘）"
+    width, height = content_size
+    message = f"当前游戏画面 {width}×{height}，没有可用的「{task_name}」记录。"
+    sizes = [size for size in complete_cast_aim_sizes(mode) if size != content_size]
+    if sizes:
+        available = "、".join(f"{w}×{h}" for w, h in sizes)
+        message += f"已保存的画面尺寸：{available}。恢复到其中一个尺寸即可复用。"
+    return (
+        message + "换屏、调整游戏窗口或缩放可能改变画面尺寸。"
+        f"要保留当前画面，请在「实验性任务」中运行「{task_name}」，各尺寸的记录可同时保存。"
+    )
+
+
+def cast_aim_calibration_issue(
+    mode: CastAimMode, content_size: tuple[int, int] | None,
+) -> str | None:
+    if content_size is None:
+        return "暂时无法读取游戏画面尺寸。请确认游戏画面可见后重试。"
+    if CastAimGainStore(mode, content_size).load() is None:
+        return _missing_calibration_message(mode, content_size)
+    return None
+
+
 class _CastAimFlickAdapter:
     """Adapter letting the shared per-cast trial logic write the new cache."""
 
@@ -1031,10 +1059,7 @@ def aim_and_cast_reticle_v2(
             active_tracker.reset_reticle_gain()
         state = store.load_state()
         if state is None or not state.complete:
-            runtime.log(
-                "当前分辨率没有完整的独立抛竿标定文件，请清空缓存后在实验性任务中"
-                "重新运行对应的抛竿标定任务。",
-            )
+            runtime.log(_missing_calibration_message(calibration_mode, store.content_size))
             return AimResult(
                 "calibration_missing",
                 runtime.capture(),
@@ -1055,7 +1080,7 @@ def aim_and_cast_reticle_v2(
         local_table = CastAimLocalGainTable(
             calibration_mode,
             store.content_size,
-            path=store.path.with_name(f"local-{store.path.name}"),
+            path=store.local_table_path(),
         )
         if local_table.load():
             local_query = local_table.query

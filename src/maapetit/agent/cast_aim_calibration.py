@@ -10,10 +10,12 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Literal, Protocol
 
 from maapetit.agent.flick_calibration import FlickCalibration
+from maapetit.agent.runtime_paths import data_directory
 from maapetit.paths import app_root
 
 CastAimMode = Literal["coastal", "pond"]
@@ -39,6 +41,27 @@ def normalize_cast_aim_mode(mode: str) -> CastAimMode:
 
 CACHE_VERSION = 1
 OBSERVER_VERSION = "cast_reticle_v1"
+
+
+def cast_aim_cache_directory() -> Path:
+    return data_directory(app_root()) / "config" / "cast_aim_v2"
+
+
+def complete_cast_aim_sizes(mode: CastAimMode) -> list[tuple[int, int]]:
+    """List validated profiles for this mode, ignoring local tables and partial caches."""
+    sizes: list[tuple[int, int]] = []
+    pattern = re.compile(rf"{mode}-([1-9][0-9]{{0,8}})x([1-9][0-9]{{0,8}})\.json")
+    try:
+        for path in cast_aim_cache_directory().glob(f"{mode}-*.json"):
+            match = pattern.fullmatch(path.name)
+            if match is None:
+                continue
+            size = (int(match[1]), int(match[2]))
+            if CastAimGainStore(mode, size, path=path).load() is not None:
+                sizes.append(size)
+    except OSError:
+        pass
+    return sorted(sizes)
 
 
 @dataclass(frozen=True)
@@ -82,18 +105,15 @@ class CastAimGainStore:
         self.mode = mode
         self.content_size = (int(width), int(height))
         if path is None:
-            from maapetit.agent.runtime_paths import data_directory
-
-            path = (
-                data_directory(app_root())
-                / "config"
-                / "cast_aim_v2"
-                / f"{mode}-{int(width)}x{int(height)}.json"
-            )
+            path = cast_aim_cache_directory() / f"{mode}-{int(width)}x{int(height)}.json"
         self.path = Path(path)
         self._saved: tuple[float | None, float | None] | None = None
         self._saved_observed: tuple[bool, bool] = (False, False)
         self._saved_needs_local = True
+
+    def local_table_path(self) -> Path:
+        """Resolve the optional local gain table paired with this global profile."""
+        return self.path.with_name(f"local-{self.path.name}")
 
     def load_state(self) -> GainCacheState | None:
         self._saved = None
