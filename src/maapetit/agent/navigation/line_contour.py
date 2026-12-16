@@ -79,6 +79,10 @@ _MAX_FRONTIER_BEARING_DEG: float = 100.0
 _SIDE_ARM_MIN_RUN_PX: float = 100.0
 _SIDE_PREF_MIN_BEARING_DEG: float = 30.0
 _SIDE_PREF_PENALTY_DEG: float = 95.0
+# A sharp corner ahead: both look-ahead points lie on the next leg, at least this far apart across the screen,
+# and that leg slopes at most this much on screen (turns of ~60-120 deg).
+_CORNER_MIN_RUN_PX: float = 60.0
+_CORNER_MAX_SLOPE: float = 0.45
 
 
 @dataclass(frozen=True)
@@ -624,6 +628,10 @@ def plan_white_line_contour_2d(
                 dead_end=raw < _MIN_FORWARD_REACH_PX,
             )
 
+    if traced is None and ends_ahead:
+        # The line runs on straight ahead and ends there: the character is on the route, not past a corner, so a
+        # leg crossing just behind is the one it came along (walking on along a short last leg after a corner).
+        return LineContour2DPlan(found=False, at_dead_end=True, rear_px=rear_px, mask_px=mask_px)
     if traced is None:
         overshot = _check_overshot_side_arm(
             ribbon,
@@ -722,6 +730,31 @@ def white_line_steer_step(bearing_deg: float, last_bearing_deg: float, *, scale:
     s = max(1.0, float(scale))
     dx = int(max(-cap * s, min(cap * s, round(b * gain * s))))
     return (False, dx if abs(dx) >= 12 else 0)
+
+
+def white_line_corner_ahead_px(plan: LineContour2DPlan, player_xy: tuple[float, float] | None = None) -> float | None:
+    """Screen px the character still has to walk straight on to reach a sharp corner, or `None` if none is ahead.
+
+    Once both look-ahead points are on the next leg and it runs across the screen, the corner is where the line
+    straight ahead of the feet meets that leg. Negative once the character has walked past it.
+    """
+    if not plan.found or plan.at_dead_end:
+        return None
+    px, py = (
+        (float(PLAYER_TILE_CENTER_XY[0]), float(PLAYER_TILE_CENTER_XY[1]))
+        if player_xy is None
+        else (float(player_xy[0]), float(player_xy[1]))
+    )
+    tx, ty = plan.target_xy
+    qx, qy = plan.preview_xy
+    run = qx - tx
+    # The far point lies farther out along the leg, on the side the near one is on (or the near one straight ahead).
+    if abs(run) < _CORNER_MIN_RUN_PX or (tx - px) * run < 0.0:
+        return None
+    slope = (qy - ty) / run
+    if abs(slope) > _CORNER_MAX_SLOPE:
+        return None
+    return py - (ty + (px - tx) * slope)
 
 
 def should_white_line_sprint(

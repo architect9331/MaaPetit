@@ -141,6 +141,7 @@ from maapetit.agent.navigation.line_contour import (
     plan_white_line_contour_2d,
     should_white_line_sprint,
     smooth_white_line_turnaround,
+    white_line_corner_ahead_px,
     white_line_pivot_dx,
     white_line_steer_step,
 )
@@ -231,6 +232,31 @@ PIVOT_ONE_SHOT_MIN_DEG: float = 15.0
 PIVOT_ONE_SHOT_PIECE_DX: int = 300
 PIVOT_ONE_SHOT_PIECE_GAP_S: float = 0.03
 PIVOT_ONE_SHOT_SETTLE_S: float = 0.20
+# Walk straight on to a sharp corner (`white_line_corner_ahead_px`) and turn in place there. Turning as soon as the
+# point ahead swung past 58 deg started the turn ~40-70 px (screen) short of the corner, and the character then
+# walked the next leg on the grass inside the bend (issue #619). It goes on in standing `W` taps, which move
+# ~300 px/s for at least ~0.12 s (tree chopping's `STAND_W_TAP_MIN_PX`), so it stops within about half a tap of the
+# corner. Still walking from the frame before, it lets go first: the frame lags the character, which glides on.
+# Farther than `CORNER_MAX_AHEAD_PX` the near point may still be on the leg walked, which reads ~209 px wherever
+# the corner is.
+CORNER_TAP_PX_PER_S: float = 300.0
+CORNER_TAP_PX_PER_S_MIN: float = 150.0
+CORNER_TAP_PX_PER_S_MAX: float = 450.0
+CORNER_TAP_MIN_S: float = 0.12
+# One tap goes ~100 px at most and the rest is measured again: in one longer tap, a reading taken just after letting
+# go (the character still gliding) or a speed learned low walked 35-55 px past the corner.
+CORNER_TAP_MAX_S: float = 0.30
+# The shortest tap goes ~40-55 px with its glide: closer than about half that, turn where it stands (from 17-23 px
+# one more tap ended 23-33 px past the corner).
+CORNER_ARRIVED_PX: float = 25.0
+CORNER_SETTLE_S: float = 0.10
+CORNER_TAP_FRESH_S: float = 1.5
+# Patrol steps this far apart had a pause between them (a cast, a popup). The character often does not take the first
+# tap after one, in whole or in part: that tap says nothing about being held up or about how fast it walks.
+CORNER_PAUSE_S: float = 1.0
+CORNER_MAX_AHEAD_PX: float = 200.0
+CORNER_MIN_PROGRESS_PX: float = 8.0
+CORNER_MAX_STEPS: int = 6
 # A bend seen this recently decides which arm to take when two are in view, and which way to search.
 TURN_HINT_PREVIEW_DEG: float = 26.0
 TURN_HINT_BEARING_DEG: float = 20.0
@@ -693,6 +719,17 @@ class _ContinuousLinePatrol:
         self._last_pivot: tuple[int, float, bool] | None = None
         self._cam_px_per_deg_samples: list[float] = []
         self._one_shot_done: bool = False
+        # Walking on to a corner: standing `W` speed, steps taken, the last tap (px ahead before it, seconds held,
+        # when, made first after a pause), whether to leave this corner to the usual steering, and whether the
+        # character stands at it.
+        self._corner_tap_px_per_s: float = CORNER_TAP_PX_PER_S
+        self._corner_steps: int = 0
+        self._corner_last_tap: tuple[float, float, float, bool] | None = None
+        self._corner_skip: bool = False
+        self.at_corner: bool = False
+        # When the last step began, and whether this one follows a pause (`CORNER_PAUSE_S`).
+        self._last_step_at: float | None = None
+        self._after_pause: bool = False
         self.turn_hint_sign: int = 0
         self._turn_hint_ticks: int = 0
         self._last_seen_straight: bool = False
@@ -780,6 +817,65 @@ class _ContinuousLinePatrol:
         self.pivot_lock_sign = 0
         self._pivot_lock_ticks = 0
         self._pivot_cum_dx = 0
+
+    def _approach_corner(
+        self,
+        runtime: Runtime,
+        adapter: ForegroundInput,
+        frame: Frame,
+        plan: LineContour2DPlan,
+        *,
+        now: float,
+        align_camera: bool,
+    ) -> tuple[Literal["moved"], float] | None:
+        """Walk straight on toward a sharp corner ahead; `None` to steer and turn as usual (see `at_corner`)."""
+        last_tap, self._corner_last_tap = self._corner_last_tap, None
+        self.at_corner = False
+        ahead = white_line_corner_ahead_px(plan) if (align_camera and not self.pivoting) else None
+        if ahead is None:
+            self._corner_steps = 0
+            self._corner_skip = False
+            return None
+        # A tap from before a pause (fishing, a popup) says nothing about this frame, nor the first one after a pause
+        # about being held up or the speed (`CORNER_PAUSE_S`).
+        if last_tap is not None and now - last_tap[2] <= CORNER_TAP_FRESH_S and not last_tap[3]:
+            before, held_s, _, _ = last_tap
+            moved = before - ahead
+            if moved < CORNER_MIN_PROGRESS_PX:
+                # Held up, or the corner reads differently now: turn from here as before.
+                self._corner_skip = True
+            else:
+                sample = max(CORNER_TAP_PX_PER_S_MIN, min(CORNER_TAP_PX_PER_S_MAX, moved / held_s))
+                self._corner_tap_px_per_s = 0.5 * (self._corner_tap_px_per_s + sample)
+        if self._corner_skip or ahead > CORNER_MAX_AHEAD_PX:
+            return None
+        # Close enough: one more tap would end farther past the corner than this is short of it.
+        if ahead <= CORNER_ARRIVED_PX:
+            self.at_corner = True
+            return None
+        self._corner_steps += 1
+        if self._corner_steps > CORNER_MAX_STEPS:
+            self._corner_skip = True
+            return None
+        if self._corner_steps == 1:
+            runtime.log("前方白线拐弯，先走到拐点再原地转向。", detail=True)
+        self.last_bearing_deg = plan.bearing_deg
+        self._reset_pivot_lock()
+        self.straight_ticks = 0
+        self.sync_sprint(runtime, adapter, frame, now, want=False)
+        if self.walking:
+            # Still walking since the frame was taken: stop and look again standing still.
+            self.stop_walk(adapter)
+            runtime.sleep(CORNER_SETTLE_S)
+            return ("moved", 30.0)
+        held_s = max(CORNER_TAP_MIN_S, min(CORNER_TAP_MAX_S, ahead / self._corner_tap_px_per_s))
+        self.start_walk(adapter)
+        adapter.wait(held_s, restore=False)
+        self.stop_walk(adapter)
+        self.walk_seconds += held_s
+        self._corner_last_tap = (ahead, held_s, float(now), self._after_pause)
+        runtime.sleep(CORNER_SETTLE_S)  # Let the glide end before the next frame measures it.
+        return ("moved", held_s * self._corner_tap_px_per_s)
 
     def _note_plan(self, plan: LineContour2DPlan) -> None:
         """Remember the latest bend direction and whether the line ran on ahead (for losses and ends)."""
@@ -948,6 +1044,8 @@ class _ContinuousLinePatrol:
     ) -> tuple[Literal["moved", "pivoted", "turned_around", "route_end", "corner_needs_camera", "line_lost"], float]:
         """Execute one continuous Pure Pursuit step; returns `(status, approx_forward_px)`."""
         last_pivot, self._last_pivot = self._last_pivot, None
+        self._after_pause = self._last_step_at is not None and float(now) - self._last_step_at > CORNER_PAUSE_S
+        self._last_step_at = float(now)
         if not self.pivoting:
             self._one_shot_done = False
         if plan.at_dead_end:
@@ -1017,11 +1115,15 @@ class _ContinuousLinePatrol:
             self.turnaround_streak = 0
         self._note_plan(plan)
         self._calibrate_camera(last_pivot, plan.bearing_deg)
+        approach = self._approach_corner(runtime, adapter, frame, plan, now=now, align_camera=align_camera)
+        if approach is not None:
+            return approach
 
         need_pivot, yaw_dx = white_line_steer_step(plan.bearing_deg, self.last_bearing_deg, scale=self._steer_scale())
         exit_deg = PIVOT_EXIT_DEG if self.cam_px_per_deg is None else PIVOT_EXIT_MEASURED_DEG
-        if not need_pivot and self.pivoting and abs(plan.bearing_deg) > exit_deg:
-            # Finish the turn standing still instead of walking off diagonally at up to 58 deg.
+        if not need_pivot and (self.pivoting or self.at_corner) and abs(plan.bearing_deg) > exit_deg:
+            # Finish the turn standing still instead of walking off diagonally at up to 58 deg; at a corner walked on
+            # to, turn there even when it is not quite that sharp.
             need_pivot, yaw_dx = True, self._finish_turn_dx(plan.bearing_deg)
         self.last_bearing_deg = plan.bearing_deg
         if need_pivot:

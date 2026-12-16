@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import contextlib
 import json
+import math
 import os
 from pathlib import Path
 import tempfile
@@ -57,6 +58,7 @@ from maapetit.agent.navigation.line_contour import (
     LineContour2DPlan,
     plan_white_line_contour_2d,
     should_white_line_sprint,
+    white_line_corner_ahead_px,
     white_line_pivot_dx,
     white_line_steer_step,
 )
@@ -66,6 +68,128 @@ from .test_tree_chopping import _VirtualTileWorld
 
 ROOT = Path(__file__).resolve().parents[1]
 OX, OY = PLAYER_TILE_CENTER_XY
+
+
+def _corner_mask(ahead: float, *, side: int = -1, turn_deg: float = 90.0) -> np.ndarray:
+    """Line mask of a route turning `turn_deg` to `side` at a corner `ahead` px up the screen from the feet."""
+    import cv2
+
+    mask = np.zeros((720, 1280), dtype=np.uint8)
+    vx, vy = float(OX), float(OY) - ahead
+    cv2.line(mask, (OX, 719), (int(vx), int(vy)), 255, 18)
+    ux, uy = side * math.sin(math.radians(turn_deg)), -math.cos(math.radians(turn_deg)) * 0.75
+    cv2.line(mask, (int(vx), int(vy)), (int(vx + ux * 900), int(vy + uy * 900)), 255, 18)
+    return mask
+
+
+def _corner_plan(ahead: float) -> LineContour2DPlan:
+    """Plan for a left 90 deg corner `ahead` px up the screen, as the planner sees it (within a few px and deg).
+
+    The look-ahead points are 185 / 285 px from a point 24 px above the feet, the leg walked straight up from
+    there and the next one across the screen.
+    """
+
+    def _point(arc: float) -> tuple[float, float]:
+        up = ahead - 24.0
+        if up >= arc:
+            return (float(OX), float(OY) - 24.0 - arc)
+        return (OX - math.sqrt(arc * arc - max(0.0, up) ** 2), float(OY) - ahead)
+
+    def _bearing(xy: tuple[float, float]) -> float:
+        return math.degrees(math.atan2(xy[0] - OX, (OY - xy[1]) / 0.75))
+
+    near, far = _point(185.0), _point(285.0)
+    return LineContour2DPlan(
+        found=True,
+        at_dead_end=False,
+        bearing_deg=_bearing(near),
+        preview_bearing_deg=_bearing(far),
+        seed_xy=(float(OX), float(OY) - 170.0),
+        target_xy=near,
+        preview_xy=far,
+        dist_to_line_px=8.0,
+        reach_px=500.0,
+        rear_px=1200,
+        mask_px=12000,
+    )
+
+
+class _CornerWalk:
+    """Walking up to the left corner of `_corner_plan`, `ahead` px up the screen.
+
+    Held `W` walks `px_per_s`, letting go glides on `glide_px`, and while `W` stays held between steps the
+    character walks on `lag_px` after the frame is taken, before the step acts on it. Steps come 0.33 s apart, or
+    farther after `pause`; `lose_next_tap` is the share of the next tap the character does not take.
+    """
+
+    def __init__(self, ahead: float, *, px_per_s: float = 300.0, glide_px: float = 12.0, lag_px: float = 45.0) -> None:
+        self.ahead = float(ahead)
+        self.px_per_s = float(px_per_s)
+        self.glide_px = float(glide_px)
+        self.lag_px = float(lag_px)
+        self.held = False
+        self.moved_held = False
+        self.lose_next_tap = 0.0
+        self.t = 0.0
+        self.cam: list[int] = []
+        # Per step: `W` held when the frame was taken, the corner as read from it, seconds walked, camera moves, status.
+        self.steps: list[tuple[bool, float | None, float, int, str]] = []
+        self._walked_s = 0.0
+        self.runtime = SimpleNamespace(stopped=False, controller=None, log=lambda *a, **kw: None, sleep=lambda *a, **kw: None)
+        self.adapter = SimpleNamespace(
+            bindings=SimpleNamespace(get=lambda _name: SimpleNamespace(kind="key", code=0x57)),
+            check=lambda: None,
+            foreground=lambda: True,
+            _down=self._down,
+            release_key=self._up,
+            wait=self._wait,
+        )
+        self.patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, _dy=0: self.cam.append(int(dx)))
+
+    def _down(self, _binding: object) -> None:
+        if not self.held:
+            self.moved_held = False
+        self.held = True
+
+    def _up(self, _code: int) -> None:
+        if self.held and self.moved_held:
+            self.ahead -= self.glide_px
+        self.held = False
+
+    def _wait(self, seconds: float, restore: bool = False) -> None:
+        del restore
+        if self.held:
+            moved = self.px_per_s * seconds * (1.0 - self.lose_next_tap)
+            self.lose_next_tap = 0.0
+            self.ahead -= moved
+            self.moved_held = self.moved_held or moved > 0.0
+            self._walked_s += seconds
+
+    def pause(self, seconds: float) -> None:
+        self.t += float(seconds)
+
+    def step(self) -> str:
+        plan = _corner_plan(self.ahead)
+        held = self.held
+        if held:
+            self.ahead -= self.lag_px
+            self.moved_held = True
+        self._walked_s = 0.0
+        sent = len(self.cam)
+        status, _ = self.patrol.step(
+            self.runtime,
+            self.adapter,
+            np.zeros((720, 1280, 3), dtype=np.uint8),
+            plan,
+            now=self.t,
+            align_camera=True,
+            loop_at_end=True,
+            has_fish_candidate=False,
+            enable_sprint=False,
+        )
+        self.t += 0.33
+        self.steps.append((held, white_line_corner_ahead_px(plan), self._walked_s, len(self.cam) - sent, status))
+        return status
 
 
 class _DummyFishingVision:
@@ -604,6 +728,60 @@ class InlandFishingVisionTests(unittest.TestCase):
         self.assertTrue(need_pivot)
         self.assertEqual(dx, white_line_pivot_dx(-80.0))
 
+    def test_issue_619_corner_ahead_is_where_the_next_leg_crosses_the_way_ahead(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for turn_deg in (90.0, 75.0, 60.0):
+            for side in (-1, 1):
+                for ahead in (190.0, 140.0, 90.0, 40.0, 15.0, 0.0, -15.0):
+                    with self.subTest(turn_deg=turn_deg, side=side, ahead=ahead):
+                        mask = _corner_mask(ahead, side=side, turn_deg=turn_deg)
+                        seen = white_line_corner_ahead_px(plan_white_line_contour_2d(frame, line_mask=mask))
+                        assert seen is not None
+                        self.assertAlmostEqual(seen, ahead, delta=8.0)
+        # A gentle bend is steered round as before, and a straight line has no corner.
+        for ahead in (190.0, 90.0, 15.0):
+            plan = plan_white_line_contour_2d(frame, line_mask=_corner_mask(ahead, turn_deg=45.0))
+            self.assertIsNone(white_line_corner_ahead_px(plan))
+        straight = np.zeros((720, 1280), dtype=np.uint8)
+        straight[:, 631:649] = 255
+        self.assertIsNone(white_line_corner_ahead_px(plan_white_line_contour_2d(frame, line_mask=straight)))
+
+        def _seen(near: tuple[float, float], far: tuple[float, float]) -> float | None:
+            plan = LineContour2DPlan(found=True, at_dead_end=False, target_xy=near, preview_xy=far)
+            return white_line_corner_ahead_px(plan)
+
+        # Look-ahead points from an in-game left corner (live 12-15 run), 114 px and 52 px before it, and with the
+        # next leg tilted a little on screen (camera a few degrees off): read where it meets the way ahead.
+        for near, far, ahead in (
+            ((489.0, 336.0), (389.0, 336.0), 114.0),
+            ((459.0, 398.0), (359.0, 398.0), 52.0),
+            ((470.0, 368.0), (373.0, 362.0), 71.5),
+        ):
+            seen = _seen(near, far)
+            assert seen is not None
+            self.assertAlmostEqual(seen, ahead, delta=1.0)
+        # Only the far point has reached the next leg; the near one is still on the leg walked.
+        self.assertIsNone(_seen((663.0, 240.0), (561.0, 228.0)))
+        # The planner's side-arm guesses put both points together.
+        self.assertIsNone(_seen((820.0, 462.0), (820.0, 462.0)))
+
+    def test_issue_619_short_last_leg_after_a_corner_ends_instead_of_turning_back(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        # Walking the last leg of a route ~1.2 tiles past a corner: the line ends ~215 px ahead, and the leg it came
+        # along crosses 92 px behind the feet.
+        behind = np.zeros((720, 1280), dtype=np.uint8)
+        behind[450:551, 631:649] = 255
+        behind[533:551, 640:1280] = 255
+        line = behind.copy()
+        line[235:451, 631:649] = 255
+        plan = plan_white_line_contour_2d(frame, line_mask=line)
+        self.assertFalse(plan.found)
+        self.assertTrue(plan.at_dead_end)
+        # Without the line ahead it overshot that corner: turn onto the leg beside the feet as before.
+        plan = plan_white_line_contour_2d(frame, line_mask=behind)
+        self.assertTrue(plan.found)
+        self.assertGreater(plan.bearing_deg, 60.0)
+
 
 class InlandLakeFishingLoopTests(unittest.TestCase):
     def test_patrol_keeps_specific_food_stop_reason(self) -> None:
@@ -654,10 +832,13 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         fish_detector_fn,
         aim_side_effect,
         reel_side_effect=None,
+        on_camera: Callable[[int], None] | None = None,
     ):
         def _rot_cam(_ctrl, dx: int, dy: int = 0, **_kw):
             del dy
             if dx != 0:
+                if on_camera is not None:
+                    on_camera(int(dx))
                 world.camera_yaw_deg += float(dx) / 17.2
             return True
 
@@ -862,6 +1043,39 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         # First fish was on the left -> cancel hint ocean_side="left"; second on the right -> "right".
         self.assertEqual(aim_calls[0]["ocean_side"], "left")
         self.assertEqual(aim_calls[1]["ocean_side"], "right")
+
+    def test_issue_619_l_shaped_white_line_turns_at_the_corner_and_walks_the_next_leg_on_the_line(self) -> None:
+        cells = {
+            **{(0, y): "path" for y in range(0, -6, -1)},
+            **{(x, -5): "path" for x in range(1, 7)},
+        }
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            enable_camera_yaw=True,
+            camera_yaw_deg=0.0,
+            route_style="line",
+        )
+        moves: list[tuple[float, float, int]] = []
+        result = self._run_world(
+            world,
+            params={"route_end_mode": "stop", "max_grid_steps": 80, "no_catch_stop_minutes": 0},
+            fish_detector_fn=lambda _frame: [],
+            aim_side_effect=None,
+            on_camera=lambda dx: moves.append((world.wx, world.wy, dx)),
+        )
+
+        self.assertEqual(result.stop_reason, "到达路线终点")
+        # The corner is at (0, -5). The first turn-in-place step comes within a quarter tile of it, after camera moves
+        # of no more than small corrections on the way (it used to steer round from ~2.4 tiles before it).
+        turn = next(i for i, (_, _, dx) in enumerate(moves) if abs(dx) >= 100)
+        wx, wy, _ = moves[turn]
+        self.assertLessEqual(math.hypot(wx, wy + 5.0), 0.25)
+        self.assertTrue(all(abs(dx) < 60 for _, _, dx in moves[:turn]))
+        # Then along the next leg on its line (to where its end comes in view), not on the grass outside it.
+        self.assertGreater(world.wx, 4.0)
+        self.assertLessEqual(abs(world.wy + 5.0), 0.25)
 
     def test_cast_strategy_option_forwards_direct_first_move_and_logs(self) -> None:
         cells = {(0, y): "path" for y in range(0, -5, -1)}
@@ -2282,6 +2496,89 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         back = turn(patrol, cam, -2.0 - 300 / 19.6, 19.6)
         self.assertTrue(back)
         self.assertTrue(all(len(moves) == 1 and -300 <= moves[0] < 0 for moves in back))
+
+    def test_issue_619_walks_on_to_a_sharp_corner_and_turns_there(self) -> None:
+        # Walking along at ~80 px a frame; the corner comes into view between two frames.
+        walk = _CornerWalk(375.0)
+        for _ in range(20):
+            if walk.step() == "pivoted":
+                break
+        else:
+            self.fail("never turned in place")
+        # It turns in place at the corner, not 40-70 px short of it, and does not steer toward the next leg first.
+        self.assertLessEqual(abs(walk.ahead), 20.0)
+        self.assertEqual([moves for *_, moves, _ in walk.steps[:-1]], [0] * (len(walk.steps) - 1))
+        self.assertLess(walk.cam[-1], 0)
+        # The frame that first showed the corner was taken walking: let go there, then step on from a standstill.
+        first = next(i for i, (_, seen, *_) in enumerate(walk.steps) if seen is not None and seen <= 200.0)
+        held, _, walked_s, _, status = walk.steps[first]
+        self.assertTrue(held)
+        self.assertEqual((walked_s, status), (0.0, "moved"))
+        self.assertTrue(any(walked_s > 0.0 for _, _, walked_s, *_ in walk.steps[first + 1 : -1]))
+
+    def test_issue_619_walking_on_to_a_corner_gives_way_to_turning_as_before(self) -> None:
+        # Held up (something in the way): one tap, no progress, so it turns from where it stands.
+        walk = _CornerWalk(60.0, px_per_s=0.0, glide_px=0.0)
+        self.assertEqual(walk.step(), "moved")
+        self.assertEqual(walk.cam, [])
+        self.assertTrue(walk.patrol.walk_seconds > 0.0 and not walk.held)
+        self.assertEqual(walk.step(), "pivoted")
+        self.assertLess(walk.cam[-1], 0)
+        # Held up just after a pause (`CORNER_PAUSE_S`): the first tap after it does not count, the next one does.
+        walk = _CornerWalk(60.0, px_per_s=0.0, glide_px=0.0)
+        self.assertEqual(walk.step(), "moved")
+        walk.pause(10.0)
+        self.assertEqual([walk.step() for _ in range(3)], ["moved", "moved", "pivoted"])
+        # Barely moving (a little more than `CORNER_MIN_PROGRESS_PX` a tap): after a few taps it goes back to the
+        # usual steering.
+        walk = _CornerWalk(150.0, px_per_s=40.0, glide_px=0.0)
+        for _ in range(ilf.CORNER_MAX_STEPS):
+            self.assertEqual(walk.step(), "moved")
+        self.assertEqual(walk.cam, [])
+        walk.step()
+        self.assertLess(walk.cam[-1], 0)
+
+    def _walk_to_the_turn(self, walk: _CornerWalk) -> None:
+        for _ in range(ilf.CORNER_MAX_STEPS + 1):
+            if walk.step() == "pivoted":
+                return
+        self.fail("never turned in place")
+
+    def test_issue_619_a_long_way_to_the_corner_is_walked_in_short_taps(self) -> None:
+        # ~100 px short with the speed learned low (from a tap lost after reeling in): one long tap walked 35-55 px
+        # past the corner. Taps of at most `CORNER_TAP_MAX_S` measure the rest again on the way.
+        for ahead in (90.0, 104.0, 130.0, 150.0):
+            with self.subTest(ahead=ahead):
+                walk = _CornerWalk(ahead)
+                walk.patrol._corner_tap_px_per_s = 216.0
+                self._walk_to_the_turn(walk)
+                self.assertLessEqual(abs(walk.ahead), ilf.CORNER_ARRIVED_PX)
+                self.assertTrue(all(walked_s <= ilf.CORNER_TAP_MAX_S for _, _, walked_s, *_ in walk.steps))
+
+    def test_issue_619_turns_where_it_stands_rather_than_tap_on_past_the_corner(self) -> None:
+        # The shortest tap goes ~40-55 px with its glide: from 17-23 px one more ended 23-33 px past the corner.
+        for ahead in (18.0, 22.0, 25.0):
+            with self.subTest(ahead=ahead):
+                walk = _CornerWalk(ahead)
+                self.assertEqual(walk.step(), "pivoted")
+                self.assertEqual((walk.patrol.walk_seconds, walk.ahead), (0.0, ahead))
+        # A little farther, one short tap still gets closer.
+        walk = _CornerWalk(40.0)
+        self.assertEqual([walk.step(), walk.step()], ["moved", "pivoted"])
+        self.assertLessEqual(abs(walk.ahead), ilf.CORNER_ARRIVED_PX)
+
+    def test_issue_619_a_tap_lost_after_reeling_in_neither_ends_the_walk_nor_slows_the_next(self) -> None:
+        # Just after a cast the character may not take the first tap, in whole or in part. Taken as held up, it
+        # turned 22-32 px short of the corner; taken as a slow walk, the next tap went 22 px past it.
+        for lost in (1.0, 0.6):
+            with self.subTest(lost=lost):
+                walk = _CornerWalk(150.0)
+                self.assertEqual(walk.step(), "moved")
+                walk.pause(10.0)
+                walk.lose_next_tap = lost
+                self._walk_to_the_turn(walk)
+                self.assertLessEqual(abs(walk.ahead), ilf.CORNER_ARRIVED_PX)
+                self.assertGreaterEqual(walk.patrol._corner_tap_px_per_s, ilf.CORNER_TAP_PX_PER_S)
 
 
 class _PopupVisionStub:
