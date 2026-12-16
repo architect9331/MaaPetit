@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ShieldCheck } from 'lucide-react';
 import { isTauri } from './utils/paths';
 import {
   applyHeartbeatReady,
@@ -219,50 +220,78 @@ function BrowserSession() {
   if (status === 'checking') return <main className="grid min-h-screen place-items-center bg-bg-primary text-text-secondary">{t('common.loading')}</main>;
   return (
     <main className="grid min-h-screen place-items-center bg-bg-primary p-4 text-text-primary">
-      <div className="mp-card w-full max-w-sm space-y-4 p-6">
-        <h1 className="text-xl font-bold">MaaPetit Web</h1>
+      <div className="mp-card w-full max-w-sm space-y-4 rounded-2xl p-6">
+        <h1 className="text-xl font-bold text-text-primary">MaaPetit Web</h1>
         {status === 'error' ? <>
-          <p role="alert">{t('webserver.unavailable')}</p>
-          <button type="button" className="mp-btn mp-btn-primary" onClick={() => { setStatus('checking'); setRetry(n => n + 1); }}>
+          <p role="alert" className="rounded-lg bg-error/10 p-3 text-xs leading-5 text-red-700 dark:text-error">
+            {t('webserver.unavailable')}
+          </p>
+          <button type="button" className="mp-btn mp-btn-primary !h-10 w-full" onClick={() => { setStatus('checking'); setRetry(n => n + 1); }}>
             {t('webserver.retry')}
           </button>
         </> : invite.code ? (
-          <div className="space-y-3">
-            <div className="space-y-1.5 rounded-lg border border-border bg-accent/5 p-3">
-              <p className="text-sm font-semibold text-text-primary">{t('webserver.inviteDetected')}</p>
-              <p className="text-xs text-text-secondary">{t('webserver.inviteHint')}</p>
-              <code className="block break-all font-mono text-xs text-text-primary">{window.location.host}</code>
+          <div className="space-y-4">
+            <div className="space-y-2 rounded-xl bg-[var(--mp-accent-soft)] px-4 py-3">
+              <p className="inline-flex items-center gap-2 text-sm font-semibold text-text-primary">
+                <ShieldCheck size={16} className="shrink-0 text-accent" aria-hidden />
+                {t('webserver.inviteDetected')}
+              </p>
+              <p className="text-xs leading-5 text-text-secondary">{t('webserver.inviteHint')}</p>
+              <code className="block break-all font-mono text-[13px] font-semibold tabular-nums text-text-primary">
+                {window.location.host}
+              </code>
             </div>
-            <p className="text-xs text-text-secondary">{t('webserver.trustHint')}</p>
-            {errorText && <p role="alert" className="text-sm text-error">{errorText}</p>}
-            <button
-              type="button"
-              disabled={connecting}
-              className="mp-btn mp-btn-primary w-full"
-              onClick={() => void submitPairing(invite.code!, true)}
-            >
-              {t(connecting ? 'common.loading' : 'webserver.connect')}
-            </button>
-            <button
-              type="button"
-              disabled={connecting}
-              className="mp-btn mp-btn-ghost w-full"
-              onClick={dropInvite}
-            >
-              {t('webserver.enterManually')}
-            </button>
+            <p className="text-xs leading-5 text-text-secondary">{t('webserver.trustHint')}</p>
+            {errorText && (
+              <p role="alert" className="rounded-lg bg-error/10 p-3 text-xs leading-5 text-red-700 dark:text-error">
+                {errorText}
+              </p>
+            )}
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={connecting}
+                className="mp-btn mp-btn-primary !h-10 w-full"
+                onClick={() => void submitPairing(invite.code!, true)}
+              >
+                {t(connecting ? 'common.loading' : 'webserver.connect')}
+              </button>
+              <button
+                type="button"
+                disabled={connecting}
+                className="mp-btn mp-btn-ghost w-full"
+                onClick={dropInvite}
+              >
+                {t('webserver.enterManually')}
+              </button>
+            </div>
           </div>
         ) : (
-          <form className="space-y-3" onSubmit={async event => {
+          <form className="space-y-4" onSubmit={async event => {
             event.preventDefault();
             const code = new FormData(event.currentTarget).get('code');
             await submitPairing(String(code ?? ''), false);
           }}>
-            <label className="block text-sm font-medium" htmlFor="code">{t('webserver.pairPrompt')}</label>
-            <input className="mp-input w-full" id="code" name="code" required type="password" autoComplete="one-time-code" />
-            <p className="text-xs text-text-secondary">{t('webserver.trustHint')}</p>
-            {errorText && <p role="alert" className="text-sm text-error">{errorText}</p>}
-            <button disabled={connecting} className="mp-btn mp-btn-primary w-full">
+            {errorText && (
+              <p role="alert" className="rounded-lg bg-error/10 p-3 text-xs leading-5 text-red-700 dark:text-error">
+                {errorText}
+              </p>
+            )}
+            <div className="space-y-2">
+              <label className="block text-[13px] font-medium text-text-primary" htmlFor="code">
+                {t('webserver.pairPrompt')}
+              </label>
+              <input
+                className="mp-input !h-10 w-full"
+                id="code"
+                name="code"
+                required
+                type="password"
+                autoComplete="one-time-code"
+              />
+            </div>
+            <p className="text-xs leading-5 text-text-secondary">{t('webserver.trustHint')}</p>
+            <button disabled={connecting} className="mp-btn mp-btn-primary !h-10 w-full">
               {t(connecting ? 'common.loading' : 'webserver.connect')}
             </button>
           </form>

@@ -22,6 +22,30 @@ export interface PairingInviteState {
 
 export type PairSubmitOutcome = 'success' | 'invalidCode' | 'saveError' | 'unavailable';
 
+export interface PairingDeviceSummary {
+  id: string;
+  device: string;
+  pairedAt: number;
+}
+
+export type PairingAddressMode =
+  | { kind: 'stopped' }
+  | { kind: 'pollError'; allowLanAccess: boolean }
+  | { kind: 'lan'; lanTarget: LanPairingTarget; copyAddress: string }
+  | { kind: 'localOnly'; copyAddress: string }
+  | { kind: 'lanNoNic'; copyAddress: string }
+  | { kind: 'lanUnsupportedNic' };
+
+export type PairingModalState =
+  | { phase: 'closed'; seq: number }
+  | { phase: 'issuing'; seq: number }
+  | { phase: 'issued'; seq: number; code: string; baselineDeviceIds: readonly string[] }
+  | { phase: 'success'; seq: number; device: PairingDeviceSummary }
+  | { phase: 'expired'; seq: number }
+  | { phase: 'error'; seq: number };
+
+export const CLOSED_PAIRING_MODAL: PairingModalState = { phase: 'closed', seq: 0 };
+
 // Matches `maapetit-web`'s 32-byte URL_SAFE_NO_PAD Base64 pairing code (`secret()`).
 const PAIRING_CODE_RE = /^[A-Za-z0-9_-]{43}$/;
 const PAIR_HASH_PREFIX = '#pair=';
@@ -94,7 +118,28 @@ export function getLanPairingTarget(
   };
 }
 
-export function buildPairingUrl(baseUrl: string, code: string): string | null {
+export function getCopyablePairingAddress(
+  info: WebServerInfo | null,
+  selectedIp?: string,
+  infoFailed = false,
+): string | null {
+  const mode = resolvePairingAddressMode({
+    info,
+    selectedIp,
+    infoFailed,
+    sessionsFailed: false,
+  });
+  if (mode.kind === 'lan' || mode.kind === 'localOnly' || mode.kind === 'lanNoNic') {
+    return mode.copyAddress;
+  }
+  return null;
+}
+
+function buildValidatedPairingUrl(
+  baseUrl: string,
+  code: string,
+  allowLoopback: boolean,
+): string | null {
   const normalizedCode = code.trim();
   if (!isValidPairingCode(normalizedCode)) return null;
   const trimmedBase = baseUrl.trim();
@@ -118,7 +163,8 @@ export function buildPairingUrl(baseUrl: string, code: string): string | null {
   ) {
     return null;
   }
-  if (!isSupportedLanIpv4(parsed.hostname)) {
+  const hostOk = isSupportedLanIpv4(parsed.hostname) || (allowLoopback && parsed.hostname === '127.0.0.1');
+  if (!hostOk) {
     return null;
   }
   if (parsed.port !== '') {
@@ -126,6 +172,14 @@ export function buildPairingUrl(baseUrl: string, code: string): string | null {
     if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return null;
   }
   return `${parsed.origin}/${PAIR_HASH_PREFIX}${normalizedCode}`;
+}
+
+export function buildPairingUrl(baseUrl: string, code: string): string | null {
+  return buildValidatedPairingUrl(baseUrl, code, false);
+}
+
+export function buildCopyablePairingUrl(baseUrl: string, code: string): string | null {
+  return buildValidatedPairingUrl(baseUrl, code, true);
 }
 
 export function extractPairingCodeFromHash(hash: string): string | null {
@@ -274,4 +328,87 @@ export function applyPairSubmitOutcome(
     ...state,
     errorKey: opts.outcome,
   };
+}
+
+// ── Desktop pairing modal address classification & lifecycle state machine ────
+
+export function resolvePairingAddressMode(opts: {
+  info: WebServerInfo | null;
+  selectedIp?: string;
+  infoFailed: boolean;
+  sessionsFailed: boolean;
+}): PairingAddressMode {
+  const { info, selectedIp, infoFailed, sessionsFailed } = opts;
+  if (!info?.running || !info.port || !Number.isInteger(info.port) || info.port < 1 || info.port > 65535) {
+    if (infoFailed) {
+      return { kind: 'pollError', allowLanAccess: Boolean(info?.allowLanAccess) };
+    }
+    return { kind: 'stopped' };
+  }
+  if (infoFailed || sessionsFailed) {
+    return { kind: 'pollError', allowLanAccess: info.allowLanAccess };
+  }
+  if (!info.allowLanAccess) {
+    return { kind: 'localOnly', copyAddress: `http://127.0.0.1:${info.port}` };
+  }
+  if (!info.lanAddresses.length) {
+    return { kind: 'lanNoNic', copyAddress: `http://127.0.0.1:${info.port}` };
+  }
+  const lanTarget = getLanPairingTarget(info, selectedIp, false);
+  if (!lanTarget) {
+    return { kind: 'lanUnsupportedNic' };
+  }
+  return { kind: 'lan', lanTarget, copyAddress: lanTarget.address };
+}
+
+export function beginPairingModalSession(seq: number): PairingModalState {
+  return { phase: 'issuing', seq };
+}
+
+export function completePairingModalIssue(
+  state: PairingModalState,
+  seq: number,
+  code: string,
+  baselineDeviceIds: readonly string[],
+): PairingModalState {
+  if (state.phase !== 'issuing' || state.seq !== seq) {
+    return state;
+  }
+  return {
+    phase: 'issued',
+    seq,
+    code,
+    baselineDeviceIds: [...baselineDeviceIds],
+  };
+}
+
+export function failPairingModalIssue(state: PairingModalState, seq: number): PairingModalState {
+  if (state.phase !== 'issuing' || state.seq !== seq) {
+    return state;
+  }
+  return { phase: 'error', seq };
+}
+
+export function reconcilePairingModalSnapshot(
+  state: PairingModalState,
+  snapshot: { devices: readonly PairingDeviceSummary[]; pairingSecondsLeft: number | null },
+): PairingModalState {
+  if (state.phase !== 'issued') {
+    return state;
+  }
+  // Backend uses `as_secs()`, which can return `0` in the final sub-second while still valid.
+  if (snapshot.pairingSecondsLeft !== null) {
+    return state;
+  }
+  const baseline = new Set(state.baselineDeviceIds);
+  const added = snapshot.devices.filter((d) => !baseline.has(d.id));
+  if (added.length > 0) {
+    const newest = added.reduce((best, cur) => (cur.pairedAt >= best.pairedAt ? cur : best));
+    return { phase: 'success', seq: state.seq, device: newest };
+  }
+  return { phase: 'expired', seq: state.seq };
+}
+
+export function closePairingModal(seq: number): PairingModalState {
+  return { phase: 'closed', seq };
 }
