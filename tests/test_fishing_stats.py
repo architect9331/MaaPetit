@@ -1693,6 +1693,21 @@ class FishingStatsLegacyMigrationTests(unittest.TestCase):
 
 
 class StaleRunningSessionReconciliationTests(unittest.TestCase):
+    def test_new_host_session_interrupts_stale_unowned_assist(self) -> None:
+        stale = {"mode": "assist", "status": "running", "started_at": "2026-12-16T09:00:00+08:00"}
+        hosted = {
+            "session_id": "hosted", "mode": "coastal", "status": "running",
+            "started_at": "2026-12-16T10:00:00+08:00", "meta": {"maa_run_id": "run-a"},
+        }
+        days = {"2026-12-16": {"sessions": [stale, hosted]}}
+        self.assertEqual(
+            fs_mod._reconcile_running_sessions(days, active_session_key=("2026-12-16", "hosted")),
+            {"2026-12-16"},
+        )
+        self.assertEqual(stale["status"], "interrupted")
+        self.assertEqual(stale["ended_at"], stale["started_at"])
+        self.assertEqual(hosted["status"], "running")
+
     def test_concurrent_run_flushes_keep_both_sessions_running(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

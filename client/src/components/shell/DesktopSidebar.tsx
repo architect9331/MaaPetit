@@ -13,7 +13,6 @@ import {
 import { useShallow } from 'zustand/react/shallow';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { useAppStore } from '@/stores/appStore';
-import { useExplorationStore } from '@/services/explorationService';
 import { nextDailyResetCountdown } from '@/stores/accountStateStore';
 import type { PageView } from '@/stores/types';
 import { useIsMobile } from '@/hooks/useIsMobile';
@@ -93,14 +92,12 @@ export function DesktopSidebar() {
   const [now, setNow] = useState(() => Date.now());
   const closeDrawer = useCallback(() => setMobileDrawerOpen(false), [setMobileDrawerOpen]);
 
-  const { currentPage, instances, showAssistDisabledIndicator } = useAppStore(
+  const { currentPage, instances } = useAppStore(
     useShallow((state) => ({
       currentPage: state.currentPage,
       instances: state.instances,
-      showAssistDisabledIndicator: state.showAssistDisabledIndicator,
     })),
   );
-  const assistEnabled = useExplorationStore((state) => state.enabled);
 
   useEffect(() => {
     if (!isMobile && mobileDrawerOpen) {
@@ -173,15 +170,6 @@ export function DesktopSidebar() {
           />
         ) : null}
         <span className={collapsed ? 'sr-only' : 'flex-1 min-w-0 truncate'}>{label}</span>
-        {item.page === 'assist' && !assistEnabled && showAssistDisabledIndicator && (
-          <span
-            data-testid="assist-disabled-dot"
-            className="mp-assist-disabled-dot shrink-0"
-            role="img"
-            aria-label={t('residentAssist.status.off')}
-            title={t('residentAssist.status.off')}
-          />
-        )}
       </button>
     );
   };
@@ -360,8 +348,8 @@ export function DesktopSidebar() {
       {/* Top pinned flow entry + 3 semantic groups (expanded 180px / collapsed icon rail) */}
       {navContent(false, sidebarCollapsed)}
 
-      {/* Bottom 40px flush footer: 设置 (aligned with bottom 40px Logs bar; monochrome gear only) */}
-      <div className="relative z-[1] h-10 shrink-0 border-t border-border-chrome px-3 flex items-center">
+      {/* Match the collapsed log drawer: h-10 header plus the 1px top border. */}
+      <div className="relative z-[1] h-[calc(var(--spacing)*10+1px)] shrink-0 border-t border-border-chrome px-3 flex items-center">
         <button
           type="button"
           onClick={() => navigateRootPage('settings')}
