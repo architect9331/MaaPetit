@@ -11,17 +11,17 @@ import { renderInlineAddressNode } from './WebPairingModal';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { SelectDropdown, type SelectDropdownOption } from '@/components/ui/SelectDropdown';
+import type { WebServerInfo } from '@/utils/pairingUrl';
 
-export interface WebServerInfo {
-  running: boolean;
-  port: number | null;
-  allowLanAccess: boolean;
-  lanAddresses: { ip: string; name: string }[];
-}
+export type { WebServerInfo };
 
-// 只保留用户明确选过的地址与最近一次运行态快照，重新进入设置页时立即呈现不闪烁。
+// 与后端 `maapetit-web` 的 `MAX_PORT_ATTEMPTS` 对齐，端口顺延仅可能向上递增 1..9。
+const MAX_PORT_FALLBACK_ATTEMPTS = 10;
+
+// 只保留用户明确选过的地址、最近一次运行态快照与本次会话主动修改端口状态，重新进入设置页时不闪烁、不误报。
 let preferredIp: string | undefined;
 let lastKnownInfo: WebServerInfo | null = null;
+let portEditedInSession = false;
 
 export function getEffectivePortDisplay(
   info: WebServerInfo | null,
@@ -29,10 +29,12 @@ export function getEffectivePortDisplay(
   portEditedByUser: boolean,
 ): { port: number; fallbackFrom: number | null } {
   if (!portEditedByUser && info?.running && info.port !== null) {
-    return {
-      port: info.port,
-      fallbackFrom: info.port !== configuredPort ? configuredPort : null,
-    };
+    if (info.port === configuredPort) {
+      return { port: info.port, fallbackFrom: null };
+    }
+    if (info.port > configuredPort && info.port < configuredPort + MAX_PORT_FALLBACK_ATTEMPTS) {
+      return { port: info.port, fallbackFrom: configuredPort };
+    }
   }
   return { port: configuredPort, fallbackFrom: null };
 }
@@ -100,7 +102,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
     })),
   );
   const [showRestartPrompt, setShowRestartPrompt] = useState(false);
-  const [portEditedByUser, setPortEditedByUser] = useState(false);
+  const [portEditedByUser, setPortEditedByUser] = useState(() => portEditedInSession);
   const [info, setInfo] = useState<WebServerInfo | null>(() => lastKnownInfo);
   const [infoFailed, setInfoFailed] = useState(false);
   const [selectedIp, setSelectedIp] = useState(preferredIp);
@@ -116,14 +118,15 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
   // Dismiss restart banner automatically if the user reverts settings back to the running state.
   useEffect(() => {
     if (!showRestartPrompt || !info) return;
-    const portMatchesRunning = !portEditedByUser || configuredPort === info.port;
+    const portMatchesRunning =
+      info.port === configuredPort || (!portEditedByUser && fallbackFrom !== null);
     const matchesRunning = info.running
       ? webServerEnabled && allowLanAccess === info.allowLanAccess && portMatchesRunning
       : !webServerEnabled;
     if (matchesRunning) {
       setShowRestartPrompt(false);
     }
-  }, [showRestartPrompt, info, webServerEnabled, allowLanAccess, configuredPort, portEditedByUser]);
+  }, [showRestartPrompt, info, webServerEnabled, allowLanAccess, configuredPort, portEditedByUser, fallbackFrom]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -218,7 +221,9 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
       if (result.nextConfiguredPort !== undefined && result.nextConfiguredPort !== configuredPort) {
         setConfiguredPort(result.nextConfiguredPort);
       }
-      setPortEditedByUser(Boolean(result.nextPortEdited));
+      const nextEdited = Boolean(result.nextPortEdited);
+      portEditedInSession = nextEdited;
+      setPortEditedByUser(nextEdited);
       if (isTauri() && result.needsRestart) {
         setShowRestartPrompt(true);
       }

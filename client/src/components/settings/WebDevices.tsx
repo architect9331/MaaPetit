@@ -21,10 +21,10 @@ import {
   toggleQrPanel,
   type PairingModalState,
   type QrPanelState,
+  type WebServerInfo,
 } from '@/utils/pairingUrl';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Tooltip } from '@/components/ui/Tooltip';
-import type { WebServerInfo } from './WebServerSection';
 import { WebPairingModal, type PairingAddressOption } from './WebPairingModal';
 
 interface Device {
@@ -107,7 +107,14 @@ export function CopyValue({
       ) : (
         icon ?? <Copy size={15} className="shrink-0" aria-hidden />
       )}
-      <span className="min-w-0">{t(`webserver.${feedback ?? labelKey}`)}</span>
+      {labelKey === 'copy' ? (
+        <span className="inline-grid">
+          <span aria-hidden className="invisible col-start-1 row-start-1">{t('webserver.copied')}</span>
+          <span className="col-start-1 row-start-1">{t(`webserver.${feedback ?? labelKey}`)}</span>
+        </span>
+      ) : (
+        <span className="min-w-0">{t(`webserver.${feedback ?? labelKey}`)}</span>
+      )}
     </button>
   );
 }

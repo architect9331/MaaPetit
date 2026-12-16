@@ -54,6 +54,20 @@ describe('Web server addresses', () => {
       port: 12701,
       fallbackFrom: null,
     });
+    // Upward fallback is bounded by backend MAX_PORT_ATTEMPTS (10: configured..configured+9).
+    expect(getEffectivePortDisplay({ ...info, port: 12710 }, 12701, false)).toEqual({
+      port: 12710,
+      fallbackFrom: 12701,
+    });
+    expect(getEffectivePortDisplay({ ...info, port: 12711 }, 12701, false)).toEqual({
+      port: 12701,
+      fallbackFrom: null,
+    });
+    // Configured port higher than running port (e.g. pending restart after remount) is never a fallback.
+    expect(getEffectivePortDisplay({ ...info, port: 12701 }, 12705, false)).toEqual({
+      port: 12705,
+      fallbackFrom: null,
+    });
   });
 
   it('keeps fallback port edits clean without spurious config writes or restart prompts', () => {

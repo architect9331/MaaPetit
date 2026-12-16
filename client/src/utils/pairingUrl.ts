@@ -1,4 +1,9 @@
-import type { WebServerInfo } from '@/components/settings/WebServerSection';
+export interface WebServerInfo {
+  running: boolean;
+  port: number | null;
+  allowLanAccess: boolean;
+  lanAddresses: { ip: string; name: string }[];
+}
 
 export interface LanPairingTarget {
   ip: string;
