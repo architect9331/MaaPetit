@@ -1,6 +1,7 @@
 import type { SelectedTask } from '@/types/interface';
 
-export interface TaskRunFilterOptions {  /** 从此任务开始运行（包含该任务，忽略之前的任务） */
+export interface TaskRunFilterOptions {
+  /** 从此任务开始运行（包含该任务，忽略之前的任务） */
   startFromTaskId?: string;
   /** 仅运行指定任务 */
   singleTaskId?: string;

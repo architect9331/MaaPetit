@@ -80,10 +80,7 @@ import {
 } from '@/services/taskStartService';
 import { reserveDailyWindow } from '@/services/explorationService';
 import { starVisitBusy, stopStarVisit, useStarVisitStore } from '@/services/starVisitService';
-import {
-  isTaskSelectedForRun,
-  filterTasksForRun,
-} from '@/utils/taskRunFilter';
+import { isTaskSelectedForRun, filterTasksForRun } from '@/utils/taskRunFilter';
 import { isTaskAvailable } from '@/utils/developerTasks';
 import { isTauri } from '@/utils/paths';
 import { onStateChanged } from '@/services/wsService';
@@ -1340,12 +1337,9 @@ export function Toolbar({
           specialTask: ReturnType<typeof getMxuSpecialTask>;
         }
         const runnableTasks: RunnableTask[] = [];
-        const nonPretaskTasks = compatibleTasks.filter(
-          (task) => !getPretaskItem(projectInterface, task.taskName)?.entry,
-        );
         const orderedTasks = [
           ...compatibleTasks.filter((task) => getPretaskItem(projectInterface, task.taskName)?.entry),
-          ...nonPretaskTasks,
+          ...compatibleTasks.filter((task) => !getPretaskItem(projectInterface, task.taskName)?.entry),
         ];
         for (const selectedTask of orderedTasks) {
           const pretask = getPretaskItem(projectInterface, selectedTask.taskName);

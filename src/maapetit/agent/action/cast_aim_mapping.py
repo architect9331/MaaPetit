@@ -38,6 +38,7 @@ from maapetit.agent.fishing_vision import FishingVision, ensure_fishing_rod_equi
 from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.registration import agent_action
+from maapetit.agent.task_control import TaskStopped
 
 
 # Player screen center is ~(640, 420).  When no explicit target points are
@@ -215,6 +216,8 @@ def run_cast_aim_calibration(
             local_table_path=table_path,
             navigation_gain=navigation_gain,
         )
+    except TaskStopped:
+        raise
     except Exception:
         runtime.log(
             "抛竿标定失败：标定执行过程中发生异常，请导出日志反馈。",

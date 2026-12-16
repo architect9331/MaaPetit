@@ -1965,3 +1965,67 @@ class IndependentCastAimEntryTests(TestCase):
         new_status, new_moves = run(entry_mod.aim_and_cast_reticle_v2)
         self.assertEqual((legacy_status, new_status), ("hit_cast", "hit_cast"))
         self.assertEqual(new_moves, legacy_moves)
+
+    def test_task_stopped_propagates_without_swallowing_in_calibration(self) -> None:
+        from maapetit.agent.task_control import TaskStopped
+
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        logs: list[str] = []
+
+        class FakeRuntime:
+            def __init__(self) -> None:
+                self.frame_viewport = SimpleNamespace(content_size=(1280, 720))
+                self.stopped = False
+                self.capture_vertical_scale = 1.0
+                self.controller = object()
+
+            def capture(self):
+                return frame
+
+            def sleep(self, _seconds: float) -> None:
+                pass
+
+            def log(self, message, *args, **kwargs) -> None:
+                logs.append(str(message))
+
+        rt = FakeRuntime()
+
+        def stop_on_cancel(*_args, **_kwargs):
+            rt.stopped = True
+            raise TaskStopped("user stopped")
+
+        ret = cv_mod.CastReticle("miss", 640, 360, 0.9, 0.4, 8, 50)
+        adapter = SimpleNamespace(release=lambda: None, check=lambda: None, buttons={0})
+        with (
+            patch.object(diagnostic_mod, "set_left_hold", return_value=True) as hold,
+            patch.object(diagnostic_mod, "relative_camera", return_value=True),
+            patch.object(diagnostic_mod, "detect_runtime_reticle", return_value=ret),
+            patch.object(diagnostic_mod, "_execute_cancel_pull", side_effect=stop_on_cancel),
+        ):
+            with self.assertRaises(TaskStopped):
+                diagnostic_mod.run_input_mapping_diagnostic(
+                    rt,
+                    adapter,
+                    SimpleNamespace(detect_cast_reticle=lambda *a, **kw: ret),
+                    target_points=((640, 360),),
+                )
+        self.assertTrue(any(call.args[1] is False for call in hold.call_args_list))
+
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            with (
+                patch.object(action_mod, "ensure_fishing_rod_equipped", return_value=True),
+                patch.object(
+                    action_mod,
+                    "run_input_mapping_diagnostic",
+                    side_effect=TaskStopped("user stopped"),
+                ),
+            ):
+                with self.assertRaises(TaskStopped):
+                    action_mod.run_cast_aim_calibration(
+                        FakeRuntime(),
+                        adapter,
+                        SimpleNamespace(),
+                        SimpleNamespace(),
+                        mode="pond",
+                    )
+        self.assertFalse(any("标定执行过程中发生异常" in line for line in logs))

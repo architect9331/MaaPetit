@@ -42,6 +42,7 @@ from maapetit.agent.protocols import (
     ForegroundInputProtocol,
     RuntimeProtocol,
 )
+from maapetit.agent.task_control import TaskStopped
 
 
 @dataclass(frozen=True)
@@ -231,6 +232,8 @@ def run_input_mapping_diagnostic(
             return "stopped"
         try:
             adapter.check()
+        except TaskStopped:
+            raise
         except Exception:
             return "stopped" if runtime.stopped else "input_lost"
         if runtime.stopped:
@@ -903,6 +906,8 @@ def run_input_mapping_diagnostic(
                         quality_policy="all",
                         track_coastal_target=False,
                     )
+                except TaskStopped:
+                    raise
                 except Exception:
                     runtime.log(
                         "抛竿标定收尾期间回拉落点失败；已继续安全松手。",
@@ -927,6 +932,8 @@ def run_input_mapping_diagnostic(
                     evidence=evidence,
                     monotonic_fn=task_time.monotonic,
                 )
+            except TaskStopped:
+                raise
             except Exception:
                 runtime.log(
                     "抛竿标定松手后的收尾检查失败；已保持安全松手状态。",
