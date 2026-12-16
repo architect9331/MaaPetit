@@ -412,6 +412,7 @@ mod tests {
             "fish_rarity": {"金鳟":"gold","红鲑":"gold","虹鳟":"purple"},
             "meta": {"maa_run_id":"example","maa_task_id":7}
         });
+        let active = maapetit_account::track_fishing_run("example");
         let mut examples = serde_json::Map::new();
         for (name, progress) in [("progress", true), ("failure", false)] {
             if !progress {
@@ -448,6 +449,18 @@ mod tests {
                 }
             }
         }
+        row["status"] = json!("running");
+        std::fs::write(
+            ledger.join("default.json"),
+            json!({"schema_version":1,"days":{"2026-12-16":{"sessions":[row]}}}).to_string(),
+        )
+        .unwrap();
+        drop(active);
+        assert!(
+            maapetit_account::fishing_report_stats(&root, "example", &[7], Some("coastal"))
+                .await
+                .is_none()
+        );
         std::fs::remove_dir_all(root).unwrap();
         let expected: Value = serde_json::from_str(include_str!(
             "../../../../src/notifications/reportExamples.json"

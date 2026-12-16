@@ -189,6 +189,7 @@ impl Runner {
         let run = Run::new(&id, trigger);
         let admission = maa::Reservation::acquire(&self.maa, &id, run.active(policy), &self.events);
         self.maa.runs.spawn(async move {
+            let fishing = maapetit_account::track_fishing_run(run.id());
             let result = match admission {
                 Ok(permit) => {
                     let stop = permit.signal().clone();
@@ -213,12 +214,18 @@ impl Runner {
                     Err(Outcome::Rejected)
                 }
             };
-            runner.report(&id, run, result).await;
+            runner.report(&id, run, result, fishing).await;
         })
     }
 
     /// Observe a group independently of the HTTP connection that submitted it.
-    async fn report(&self, id: &str, run: Run, mut result: Result<maa::TaskGroup, Outcome>) {
+    async fn report(
+        &self,
+        id: &str,
+        run: Run,
+        mut result: Result<maa::TaskGroup, Outcome>,
+        fishing: maapetit_account::FishingRun,
+    ) {
         if let Ok(group) = &mut result {
             #[cfg(windows)]
             group.hold_power(
@@ -279,6 +286,7 @@ impl Runner {
         if let Ok(group) = &result {
             summary.final_fishing(&record, group);
         }
+        drop(fishing);
         drop(result);
         let outcome = record.outcome.preference();
         record.save(self.config.data()).await;
@@ -434,6 +442,7 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
                 },
             }
         };
+        let fishing = maapetit_account::track_fishing_run(run.id());
         let result = match prepared {
             Some(prepared) => {
                 let result =
@@ -451,7 +460,7 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
                 Err(start_error(&id, &stop, "Preparation interrupted".into()))
             }
         };
-        runner.report(&id, run, result).await;
+        runner.report(&id, run, result, fishing).await;
     });
     started.await.map_err(|_| "启动准备中断".to_string())?
 }
