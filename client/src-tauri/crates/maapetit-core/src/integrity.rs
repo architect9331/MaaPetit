@@ -450,9 +450,15 @@ impl IntegrityState {
     }
 
     fn store_report(&self, report: IntegrityReport) -> bool {
+        let status = report.status.as_str();
+        let reason = report.reason.as_str();
         let mut slot = self.snapshot.write().unwrap_or_else(|e| e.into_inner());
         let changed = slot.as_ref().is_none_or(|prev| !prev.same_outcome(&report));
         *slot = Some(report);
+        drop(slot);
+        if std::ptr::eq(self, Self::shared().as_ref()) {
+            maapetit_telemetry::set_integrity_tags(status, reason);
+        }
         changed
     }
 }
@@ -1130,13 +1136,19 @@ fn scan_watched_dir(dir: &Path, rel_prefix: &str, ctx: &WatchScanContext<'_>, ex
 /// 2. If the manifest signature is valid (`OfficialClean` or `OfficialModified`), follow up with
 ///    a background Full check (full Tier 2 SHA-256) so same-size Tier 2 edits are also caught on
 ///    startup, emitting `IntegrityChanged` again if the semantic outcome changes.
+fn io_error_report(mode: IntegrityMode) -> IntegrityReport {
+    let report = IntegrityReport::simple(
+        IntegrityStatus::UnofficialBuild,
+        IntegrityReason::IoError,
+        mode,
+    );
+    maapetit_telemetry::set_integrity_tags(report.status.as_str(), report.reason.as_str());
+    report
+}
+
 pub fn run_startup_check(events: &maapetit_maa::EventBus) -> IntegrityReport {
     let Ok(root) = maapetit_storage::get_exe_directory() else {
-        let report = IntegrityReport::simple(
-            IntegrityStatus::UnofficialBuild,
-            IntegrityReason::IoError,
-            IntegrityMode::Fast,
-        );
+        let report = io_error_report(IntegrityMode::Fast);
         let _ = events.emit(maapetit_maa::CoreEvent::IntegrityChanged);
         return report;
     };
@@ -1174,14 +1186,7 @@ pub fn run_explicit_recheck(events: &maapetit_maa::EventBus) -> IntegrityReport 
             true,
             true,
         ),
-        Err(_) => (
-            IntegrityReport::simple(
-                IntegrityStatus::UnofficialBuild,
-                IntegrityReason::IoError,
-                IntegrityMode::Full,
-            ),
-            true,
-        ),
+        Err(_) => (io_error_report(IntegrityMode::Full), true),
     };
     if changed {
         let _ = events.emit(maapetit_maa::CoreEvent::IntegrityChanged);
@@ -1211,11 +1216,7 @@ pub fn get_or_check_fast_runtime() -> IntegrityReport {
     }
     match maapetit_storage::get_exe_directory() {
         Ok(root) => IntegrityState::shared().get_or_check_fast(&root),
-        Err(_) => IntegrityReport::simple(
-            IntegrityStatus::UnofficialBuild,
-            IntegrityReason::IoError,
-            IntegrityMode::Fast,
-        ),
+        Err(_) => io_error_report(IntegrityMode::Fast),
     }
 }
 
@@ -1226,11 +1227,7 @@ pub fn run_full_check_and_update() -> IntegrityReport {
         Ok(root) => IntegrityState::shared()
             .check_full_with_policy(&root, FULL_EXPORT_REUSE_WINDOW, false, false)
             .0,
-        Err(_) => IntegrityReport::simple(
-            IntegrityStatus::UnofficialBuild,
-            IntegrityReason::IoError,
-            IntegrityMode::Full,
-        ),
+        Err(_) => io_error_report(IntegrityMode::Full),
     }
 }
 
