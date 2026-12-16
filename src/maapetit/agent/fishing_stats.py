@@ -1520,11 +1520,9 @@ class FishingSessionTracker:
         self.mode = mode if mode in VALID_MODES else "spot"
         self.record_harvest = bool(record_harvest)
         self.meta: dict[str, Any] = dict(meta or {})
-        self.meta.pop("maa_run_id", None)
-        native_id = self.meta.get("maa_task_id")
-        if type(native_id) is int and native_id > 0:
-            if (run_id := _run_plan_id()) is not None:
-                self.meta["maa_run_id"] = run_id
+        native_id = self.meta.pop("maa_task_id", None)
+        self._native_id = native_id if type(native_id) is int and native_id > 0 else None
+        self._run_id = _run_plan_id() if self._native_id is not None else None
         self.root = root
         self.account_key = normalize_account_key(account_key)
         self._account_resolver = ResidentAccountResolver(root=root)
@@ -1974,6 +1972,18 @@ class FishingSessionTracker:
             self._flush_current(force=True, advance_hourly=False)
         return changed
 
+    def _ledger_meta(self) -> dict[str, Any]:
+        # Action diagnostics can change during a session. The host identity
+        # belongs to the tracker and must survive every ledger update.
+        details = _sanitize_meta(self.meta)
+        details.pop("maa_run_id", None)
+        details.pop("maa_task_id", None)
+        return {
+            "maa_run_id": self._run_id,
+            "maa_task_id": self._native_id,
+            **details,
+        }
+
     def _flush_current(
         self,
         *,
@@ -2016,7 +2026,7 @@ class FishingSessionTracker:
             radiant_fish=self.radiant_fish,
             hourly=self._build_hourly_snapshot(),
             last_catch=self.last_catch,
-            meta=self.meta,
+            meta=self._ledger_meta(),
             ended_at=ended_at,
             root=self.root,
             account_key=self.account_key,

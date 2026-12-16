@@ -625,6 +625,11 @@ class FishingStatsLedgerTests(unittest.TestCase):
                     )
                     tracker.sync(casts=1)
                     self.assertTrue(tracker.flush(force=True))
+                    tracker.sync(meta={f"diagnostic_{i}": i for i in range(24)})
+                    self.assertTrue(tracker.finish(meta={
+                        " maa_task_id ": 99,
+                        "maa_run_id": "foreign-run",
+                    }))
                 ledger = json.loads(fs_mod.stats_path(Path(directory), "default").read_text(encoding="utf-8"))
                 [entry] = ledger["days"][tracker.day_key]["sessions"]
                 self.assertEqual(entry.get("meta", {}).get("maa_run_id"), expected)
