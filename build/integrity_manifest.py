@@ -428,7 +428,8 @@ def _is_openssl3(binary: str) -> bool:
     if proc.returncode != 0:
         return False
     out = proc.stdout.strip()
-    return out.startswith("OpenSSL 3.")
+    match = re.match(r"^OpenSSL\s+(\d+)\.", out)
+    return bool(match and int(match.group(1)) >= 3)
 
 
 def resolve_openssl3() -> str | None:

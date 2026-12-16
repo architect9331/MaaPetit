@@ -82,15 +82,15 @@ function writeStoredDismissKey(key: string): void {
   }
 }
 
-let loggedFirstReport = false;
+let lastLoggedSummary: string | null = null;
 let inflightRefresh: Promise<IntegrityReport | null> | null = null;
 let pendingRefresh = false;
 let latestRequestSeq = 0;
 
-function logReportOnce(report: IntegrityReport): void {
-  if (loggedFirstReport) return;
-  loggedFirstReport = true;
+function logReportIfChanged(report: IntegrityReport): void {
   const summary = formatIntegritySummary(report);
+  if (summary === lastLoggedSummary) return;
+  lastLoggedSummary = summary;
   if (isIntegrityWarningStatus(report.status)) {
     loggers.app.warn(`[Integrity] ${summary}`);
   } else {
@@ -128,7 +128,7 @@ export const useIntegrityStore = create<IntegrityStoreState>((set, get) => ({
           '/diagnostics/integrity',
         );
         if (report && seq === latestRequestSeq) {
-          logReportOnce(report);
+          logReportIfChanged(report);
           set({ report, error: false });
         }
         return get().report;
@@ -160,7 +160,7 @@ export const useIntegrityStore = create<IntegrityStoreState>((set, get) => ({
       // Explicit Full recheck is authoritative; bump sequence on completion so any
       // earlier in-flight refresh (e.g. from Stage 2 startup event) cannot overwrite it.
       latestRequestSeq += 1;
-      logReportOnce(report);
+      logReportIfChanged(report);
       set({ report, error: false });
       return report;
     } catch (error) {
@@ -187,7 +187,7 @@ export const useIntegrityStore = create<IntegrityStoreState>((set, get) => ({
 }));
 
 export function resetIntegrityStoreForTests(): void {
-  loggedFirstReport = false;
+  lastLoggedSummary = null;
   inflightRefresh = null;
   pendingRefresh = false;
   latestRequestSeq = 0;

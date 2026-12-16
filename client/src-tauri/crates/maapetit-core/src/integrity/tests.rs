@@ -815,3 +815,66 @@ fn python_openssl_signed_manifest_verifies_in_rust() {
     assert!(tampered.modified_files.contains(&"interface.json".to_string()));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(windows)]
+#[test]
+fn watched_dir_flags_ntfs_junction_without_traversing_target() {
+    let dir = temp_dir("ntfs_junction");
+    let external = temp_dir("ntfs_junction_external");
+    fs::write(external.join("secret_outside.json"), b"{}").unwrap();
+
+    let (kp, pubkey) = gen_keypair();
+    write_signed_fixture(&dir, &kp, "windows-x86_64", "2.7.1");
+
+    let ext_junction = dir.join("tasks").join("ext_link");
+    let ext_out = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&ext_junction)
+        .arg(&external)
+        .output()
+        .expect("run mklink /J for external target");
+    assert!(
+        ext_out.status.success(),
+        "mklink /J failed: {}",
+        String::from_utf8_lossy(&ext_out.stderr)
+    );
+
+    // Also add a circular junction back to `tasks` to verify no infinite recursion.
+    let loop_junction = dir.join("tasks").join("loop_back");
+    let loop_out = std::process::Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .arg(&loop_junction)
+        .arg(dir.join("tasks"))
+        .output()
+        .expect("run mklink /J for circular target");
+    assert!(
+        loop_out.status.success(),
+        "circular mklink /J failed: {}",
+        String::from_utf8_lossy(&loop_out.stderr)
+    );
+
+    let report = verify_directory_with_params(
+        &dir,
+        IntegrityMode::Fast,
+        &pubkey,
+        "windows-x86_64",
+        "2.7.1",
+        false,
+    );
+    assert_eq!(report.status, IntegrityStatus::OfficialModified);
+    assert!(report.extra_files.contains(&"tasks/ext_link".to_string()));
+    assert!(report.extra_files.contains(&"tasks/loop_back".to_string()));
+    assert!(
+        !report
+            .extra_files
+            .iter()
+            .any(|p| p.contains("secret_outside.json")),
+        "must not traverse external junction target: {:?}",
+        report.extra_files
+    );
+
+    let _ = fs::remove_dir(&loop_junction);
+    let _ = fs::remove_dir(&ext_junction);
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&external);
+}

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { getIntegrityBadgeLabel, getIntegrityWarningText } from '@/components/shell/IntegrityNotice';
 import * as hostClient from '@/services/hostClient';
+import { loggers } from '@/utils/logger';
 import {
   dismissKeyFor,
   formatIntegritySummary,
@@ -167,5 +168,48 @@ describe('integrity helpers and diagnostic pipeline', () => {
     expect(getIntegrityBadgeLabel(t, makeReport({ status: 'unofficial_build', reason: 'manifest_corrupted' }))).toBe(
       'integrity.badge.unofficial',
     );
+  });
+
+  it('logs when integrity outcome changes from stage 1 clean to stage 2 modified without duplicating identical reports', async () => {
+    resetIntegrityStoreForTests();
+    const clean = makeReport({
+      status: 'official_clean',
+      reason: 'ok',
+      mode: 'fast',
+      modifiedCount: 0,
+      missingCount: 0,
+      extraCount: 0,
+      modifiedFiles: [],
+      missingFiles: [],
+      extraFiles: [],
+    });
+    const modified = makeReport({
+      status: 'official_modified',
+      reason: 'files_tampered',
+      mode: 'full',
+      modifiedCount: 1,
+      missingCount: 0,
+      extraCount: 0,
+    });
+    const querySpy = vi
+      .spyOn(hostClient, 'query')
+      .mockResolvedValueOnce(clean)
+      .mockResolvedValueOnce(modified)
+      .mockResolvedValueOnce(modified);
+    const infoSpy = vi.spyOn(loggers.app, 'info').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(loggers.app, 'warn').mockImplementation(() => {});
+
+    try {
+      await useIntegrityStore.getState().refresh();
+      await useIntegrityStore.getState().refresh();
+      await useIntegrityStore.getState().refresh();
+      expect(infoSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      querySpy.mockRestore();
+      infoSpy.mockRestore();
+      warnSpy.mockRestore();
+      resetIntegrityStoreForTests();
+    }
   });
 });

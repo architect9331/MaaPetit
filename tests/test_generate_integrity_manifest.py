@@ -352,3 +352,25 @@ def test_dist_watched_dir_and_rust_u8_literal_parsing(tmp_path: Path) -> None:
     parsed = gim.parse_embedded_public_key(rs)
     assert list(parsed[:5]) == [8, 0, 0x12, 5, 7]
     assert len(parsed) == 32
+
+
+def test_is_openssl3_accepts_openssl_3_and_4_and_rejects_older_or_libressl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _FakeProc:
+        def __init__(self, stdout: str, returncode: int = 0) -> None:
+            self.stdout = stdout
+            self.returncode = returncode
+
+    for output, expected in [
+        ("OpenSSL 3.0.18 30 Sep 2025\n", True),
+        ("OpenSSL 4.0.0 15 Apr 2026\n", True),
+        ("OpenSSL 1.1.1w 11 Sep 2023\n", False),
+        ("LibreSSL 3.3.6\n", False),
+    ]:
+        monkeypatch.setattr(
+            gim.subprocess,
+            "run",
+            lambda *args, _out=output, **kwargs: _FakeProc(_out),
+        )
+        assert gim._is_openssl3("openssl") is expected

@@ -1056,11 +1056,48 @@ struct WatchScanContext<'a> {
     case_insensitive_fs: bool,
 }
 
+const MAX_WATCH_SCAN_DEPTH: usize = 64;
+
+fn is_symlink_or_junction(path: &Path, file_type: &fs::FileType) -> bool {
+    if file_type.is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    if file_type.is_dir() {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if let Ok(meta) = fs::symlink_metadata(path) {
+            if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+                && fs::read_link(path).is_ok()
+            {
+                return true;
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    false
+}
+
 fn scan_watched_dir(dir: &Path, rel_prefix: &str, ctx: &WatchScanContext<'_>, extra: &mut Vec<String>) {
+    scan_watched_dir_inner(dir, rel_prefix, ctx, extra, 0);
+}
+
+fn scan_watched_dir_inner(
+    dir: &Path,
+    rel_prefix: &str,
+    ctx: &WatchScanContext<'_>,
+    extra: &mut Vec<String>,
+    depth: usize,
+) {
+    if depth >= MAX_WATCH_SCAN_DEPTH {
+        extra.push(rel_prefix.to_string());
+        return;
+    }
     let Ok(dir_meta) = fs::symlink_metadata(dir) else {
         return;
     };
-    if dir_meta.file_type().is_symlink() {
+    if is_symlink_or_junction(dir, &dir_meta.file_type()) {
         extra.push(rel_prefix.to_string());
         return;
     }
@@ -1076,12 +1113,14 @@ fn scan_watched_dir(dir: &Path, rel_prefix: &str, ctx: &WatchScanContext<'_>, ex
         let Ok(file_type) = entry.file_type() else {
             continue;
         };
+        let entry_path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
         let rel = format!("{rel_prefix}/{name}");
         let norm_name = normalize_key(&name, ctx.case_insensitive_fs);
 
-        // Allow manifest-tracked symlinks (verified via manifest.symlinks); flag any untracked symlink.
-        if file_type.is_symlink() {
+        // Allow manifest-tracked symlinks (verified via manifest.symlinks); flag any untracked
+        // symlink or Windows NTFS directory junction without traversing into its target.
+        if is_symlink_or_junction(&entry_path, &file_type) {
             if !ctx.known_tracked.contains(&normalize_key(&rel, ctx.case_insensitive_fs)) {
                 extra.push(rel);
             }
@@ -1093,7 +1132,7 @@ fn scan_watched_dir(dir: &Path, rel_prefix: &str, ctx: &WatchScanContext<'_>, ex
                 continue;
             }
             if ctx.recursive {
-                scan_watched_dir(&entry.path(), &rel, ctx, extra);
+                scan_watched_dir_inner(&entry_path, &rel, ctx, extra, depth + 1);
             } else if ctx.allowed_stems.contains(&norm_name) {
                 // Catch package-directory hooks (e.g. `site-packages/sitecustomize/__init__.py`
                 // or `python/maapetit/__init__.py`) even in non-recursive watched roots.

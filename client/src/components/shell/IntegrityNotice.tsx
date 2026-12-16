@@ -173,7 +173,7 @@ function IntegrityDetailDialog({
       description={description}
       closeLabel={t('common.close')}
       footer={
-        <>
+        <div className="flex w-full flex-wrap items-center justify-end gap-2">
           <button
             type="button"
             onClick={() => openExternalUrl(OFFICIAL_RELEASES_URL)}
@@ -199,7 +199,7 @@ function IntegrityDetailDialog({
             <RefreshCw className={clsx('w-3.5 h-3.5', loading && 'animate-spin')} aria-hidden="true" />
             <span>{t('integrity.dialog.recheck')}</span>
           </button>
-        </>
+        </div>
       }
     >
       <div className="space-y-3 text-xs text-text-secondary">
