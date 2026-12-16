@@ -6,19 +6,28 @@ import {
   isValidCropPrice,
   isValidGameUid,
   isValidStarCode,
+  mergeVegetablePlayers,
   nextVegetableResetMs,
   normalizeStarCode,
   parseCropsData,
   splitShopItemNames,
+  type CropPrice,
 } from '@/services/aggregatorService';
 import type {
   AggregatorChannel,
   AggregatorEndpoint,
+  AggregatorFetchResponse,
   AggregatorItem,
+  AggregatorListData,
   AggregatorMutateResponse,
 } from '@/types/aggregator';
 import { isTauri } from '@/utils/paths';
 import { matchesPinyinQuery } from '@/utils/pinyinSearch';
+import {
+  filterAggregatorShopItems,
+  hasActiveShopFilters,
+  type AggregatorShopFilters,
+} from './aggregatorShopFilters';
 
 /** Price listings store their crop names separately from other aggregator items. */
 export function getVegetableReportTarget(item: AggregatorItem, fallback: string): string {
@@ -254,6 +263,31 @@ export function getItemAuthorName(item: AggregatorItem): string {
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
+export const LOCAL_SEARCH_CHANNELS: readonly AggregatorChannel[] = [
+  'vegetable_price',
+  'featured_flower',
+] as const;
+
+export function isLocalSearchChannel(channel: AggregatorChannel): boolean {
+  return channel === 'vegetable_price' || channel === 'featured_flower';
+}
+
+export interface AggregatorListing {
+  key: string;
+  item: AggregatorItem;
+  records: AggregatorItem[];
+  crops: CropPrice[] | null;
+}
+
+export interface AggregatorPageView {
+  baseItems: AggregatorItem[];
+  items: AggregatorItem[];
+  listings: AggregatorListing[];
+  total: number;
+  totalPages: number;
+  page: number;
+}
+
 /** Client-side safety filter: re-applies window guard, hidden consignments, and local search for non-search endpoints. */
 export function filterClientItems(
   channel: AggregatorChannel,
@@ -283,19 +317,30 @@ export function filterClientItems(
   const keyword = (options.search ?? '').trim().toLowerCase();
   if (keyword && ['shop', 'consignment', 'wanted', 'vegetable_price', 'featured_flower'].includes(channel)) {
     list = list.filter((item) => {
+      const parsedCrops = item.crops_data !== undefined
+        ? parseCropsData(item.crops_data).map((entry) => `${entry.crop}:${entry.price}`).join(' ')
+        : '';
       const fields = [
         typeof item.item_name === 'string' ? item.item_name : '',
         getItemStarCode(item),
         getItemAuthorName(item),
         getItemAuthorUid(item),
         typeof item.catalog_category === 'string' ? item.catalog_category : '',
+        typeof item.catalog_subcategory === 'string' ? item.catalog_subcategory : '',
+        typeof item.catalog_item_type === 'string' ? item.catalog_item_type : '',
+        typeof item.catalog_style === 'string' ? item.catalog_style : '',
+        typeof item.catalog_colors === 'string' ? item.catalog_colors : '',
+        typeof item.catalog_color === 'string' ? item.catalog_color : '',
+        typeof item.catalog_materials === 'string' ? item.catalog_materials : '',
+        typeof item.catalog_material === 'string' ? item.catalog_material : '',
         typeof item.catalog_quality === 'string' ? item.catalog_quality : '',
-        typeof item.notes === 'string' ? item.notes : '',
-        typeof item.description === 'string' ? item.description : '',
         typeof item.flower === 'string' ? item.flower : '',
         typeof item.crops_data === 'string' ? item.crops_data : '',
+        parsedCrops,
         typeof item.related_name === 'string' ? item.related_name : '',
         typeof item.title === 'string' ? item.title : '',
+        typeof item.notes === 'string' ? item.notes : '',
+        typeof item.description === 'string' ? item.description : '',
         typeof item.content === 'string' ? item.content : '',
       ];
       return matchesPinyinQuery(keyword, ...fields);
@@ -303,6 +348,80 @@ export function filterClientItems(
   }
 
   return list;
+}
+
+/**
+ * Derive visible items, grouped listings, and consistent pagination metadata.
+ * When `localSearchPaginated` is enabled (for endpoints without upstream search),
+ * all matched listings across fetched pages are re-paginated starting from page 1.
+ */
+export function buildAggregatorPageView(
+  channel: AggregatorChannel,
+  response: AggregatorFetchResponse<AggregatorListData> | null,
+  options: {
+    search?: string;
+    shopFilters?: AggregatorShopFilters;
+    hiddenConsignmentIds?: ReadonlySet<string>;
+    localOrder: LocalItemOrder;
+    page: number;
+    limit: number;
+    localSearchPaginated: boolean;
+    now: number;
+  },
+): AggregatorPageView {
+  const safeLimit = Math.max(1, Math.trunc(options.limit) || 24);
+  const rawItems = response?.data.items ?? [];
+  const baseItems = filterClientItems(channel, rawItems, {
+    search: options.search,
+    hiddenConsignmentIds: options.hiddenConsignmentIds,
+    now: options.now,
+  });
+  const filteredItems = channel === 'shop' && options.shopFilters && hasActiveShopFilters(options.shopFilters)
+    ? filterAggregatorShopItems(baseItems, options.shopFilters)
+    : baseItems;
+  const orderedItems = channel === 'vegetable_price'
+    ? filteredItems
+    : sortClientItems(filteredItems, options.localOrder);
+  const allListings: AggregatorListing[] = channel === 'vegetable_price'
+    ? mergeVegetablePlayers(orderedItems).map((player) => ({
+      key: player.key,
+      item: player.items[0],
+      records: player.items,
+      crops: player.crops as CropPrice[] | null,
+    }))
+    : orderedItems.map((item) => ({
+      key: String(item.id),
+      item,
+      records: [item],
+      crops: null as CropPrice[] | null,
+    }));
+
+  if (options.localSearchPaginated) {
+    const totalPages = Math.max(1, Math.ceil(allListings.length / safeLimit));
+    const page = Math.max(1, Math.min(Math.trunc(options.page) || 1, totalPages));
+    const start = (page - 1) * safeLimit;
+    const listings = allListings.slice(start, start + safeLimit);
+    return {
+      baseItems,
+      items: listings.flatMap((entry) => entry.records),
+      listings,
+      total: orderedItems.length,
+      totalPages,
+      page,
+    };
+  }
+
+  const total = Number(response?.data.pagination?.total ?? 0);
+  const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+  const page = Math.max(1, Math.min(Math.trunc(options.page) || 1, totalPages));
+  return {
+    baseItems,
+    items: orderedItems,
+    listings: allListings,
+    total,
+    totalPages,
+    page,
+  };
 }
 
 /** Format timestamp to concise local MM-DD HH:mm or HH:mm if today. */
