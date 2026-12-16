@@ -342,7 +342,7 @@ class MappingDiagnosticTests(TestCase):
             # Extreme gain: 180 counts only moves 3.6 px, so even the extended
             # 40-iteration cap does not reach the 240 px lateral fan edge.
             x = max(400.0, min(880.0, x + dx / 50.0))
-            y = max(0.0, min(380.0, y + dy / 50.0))
+            y = max(-100000.0, min(380.0, y + dy / 50.0))
             return True
 
         class FakeObserverTracker:
