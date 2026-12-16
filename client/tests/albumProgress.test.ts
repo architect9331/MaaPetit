@@ -129,6 +129,18 @@ describe('albumProgress', () => {
     ]);
   });
 
+  it('recovers fish OCR variants without guessing other short names or weakening overwrite', () => {
+    const results = { fish: { count: 2, names: ['银鯧', '赤紅'] } };
+    const plan = planAlbumSync(results, false);
+    const ids = ['银鲳', '赤魟'].map((name) => creatures.find((c) => c.names['zh-CN'] === name)!.id);
+    expect(plan.changes[0].next).toEqual(ids);
+    expect(plan.totalUnmatched).toBe(0);
+    expect(() => planAlbumSync(results, true)).toThrow();
+    const other = planAlbumSync({ land: results.fish, fish: { count: 1, names: ['银错'] } }, false);
+    expect(other.totalMatched).toBe(0);
+    expect(other.totalUnmatched).toBe(3);
+  });
+
   it('recovers OCR aliases, punctuation noise, and unique edit-distance-1 typos', () => {
     const bitterling = creatures.find((c) => c.names['zh-CN'] === '彩石鳑鲏');
     const rainbowMinnow = creatures.find((c) => c.names['zh-CN'] === '彩虹鱥');

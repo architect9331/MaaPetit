@@ -1,6 +1,6 @@
 import i18n from '@/i18n';
 import { dispatchWorkbenchProgressReload } from '@/hooks/useSaveWorkbenchProgress';
-import { creatures } from './handbookCreatures';
+import { creatures, findFishCreatureId } from './handbookCreatures';
 import { CROP_CATALOG } from './cropPlantingData';
 import { CUISINE_RECIPES, LEGACY_RECIPE_ID_MAP } from './cuisineRecipes';
 import { flowerTargets } from './handbookFlowers';
@@ -125,6 +125,10 @@ function resolveTab(
     if (!clean) continue;
     const alias = OCR_ALIASES.get(clean);
     let matchedId = byNormalized.get(clean) ?? (alias ? byNormalized.get(normalizeName(alias)) : undefined);
+    // Reuse fishing OCR variants for incremental scans only; keep overwrite strict.
+    if (tab === 'fish' && allowFuzzy && matchedId === undefined) {
+      matchedId = findFishCreatureId(clean);
+    }
     if (allowFuzzy && matchedId === undefined && clean.length >= 3) {
       let fuzzyMatch: Id | undefined;
       let ambiguous = false;
