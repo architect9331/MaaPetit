@@ -336,7 +336,10 @@ class CookingVision:
         self._skip_cache: dict[tuple[float, float], _SkipTemplates] = {}
         self._skip: _SkipTemplates | None = None
         self._load_skip()
-        self._miracle_feast = self._gray("miracle_feast_en")
+        self._miracle_markers = tuple(
+            marker for name in ("miracle_fork", "miracle_feast_en")
+            if (marker := self._gray(name)) is not None
+        )
         self._perfect = self._gray("perfect_en")
         self._rewards = tuple(
             pair for suffix in ("", "_en")
@@ -706,13 +709,13 @@ class CookingVision:
         return None
 
     def detect_result_title(self, frame: Frame) -> Literal["miracle_feast", "perfect"] | None:
-        """Unknown titles and animation frames still need OCR."""
+        """The tilted fork precedes both Chinese and English titles."""
         x, y, w, h = self.hud_roi(RESULT_TITLE_ROI, vertical_anchors=(0,))
         if frame.ndim != 3 or frame.shape[0] < y + h or frame.shape[1] < x + w:
             return None
         gray = cv2.cvtColor(frame[y : y + h, x : x + w], cv2.COLOR_BGR2GRAY)
-        if self._miracle_feast is not None:
-            score, _, _ = self._safe_match_max(gray, self._scaled(self._miracle_feast))
+        for marker in self._miracle_markers:
+            score, _, _ = self._safe_match_max(gray, self._scaled(marker))
             if score >= RESULT_TITLE_CC_THRESHOLD:
                 return "miracle_feast"
         if self._perfect is not None:

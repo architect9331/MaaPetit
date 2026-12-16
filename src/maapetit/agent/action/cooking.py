@@ -69,6 +69,7 @@ START_UI_WAIT_TIMEOUT_SEC = 3.0
 SKIP_COOLDOWN_SEC = 0.18
 REWARD_COOLDOWN_SEC = 0.40
 STAGE2_COOLDOWN_SEC = 0.06
+RESULT_REVEAL_TIMEOUT_SEC = 1.0
 MIRACLE_FEAST_PAUSE_SEC = 1.5
 QUANTITY_MAX_PLUS_CLICKS = 6
 QUANTITY_PLUS_CLICK_DELAY_SEC = 0.12
@@ -287,30 +288,24 @@ class _MiracleFeastScreenshot:
     directory: Path | None
     mask_uid: bool = True
     handled: bool = False
-    ocr_failed: bool = False
+    reveal_deadline: float | None = None
 
     def try_capture(self, runtime: Runtime, frame: Frame, vision: CookingVision) -> bool:
-        """Hold on the result screen once, before the next continue click."""
+        """Return true while waiting for the banner or capturing the settled result."""
         if self.directory is None or self.handled or runtime.stopped:
             return False
         title = vision.detect_result_title(frame)
-        if title == "perfect":
-            self.handled = True
-            return False
         if title is None:
-            if self.ocr_failed:
-                return False
-            try:
-                hit = runtime.find_text(r"(?i)奇\s*[迹跡蹟]\s*的\s*盛\s*宴|miracle\s*feast", frame=frame, regex=True)
-            except TaskStopped:
-                raise
-            except Exception as exc:
-                self.ocr_failed = True
-                runtime.log(f"本轮奇迹盛宴 OCR 不可用，继续使用模板识别（{type(exc).__name__}）。")
-                return False
-            if hit is None or runtime.stopped:
-                return False
+            # The first few frames after skip can still show the transition.
+            now = task_time.monotonic()
+            if self.reveal_deadline is None:
+                self.reveal_deadline = now + RESULT_REVEAL_TIMEOUT_SEC
+            if now < self.reveal_deadline:
+                runtime.sleep(STAGE2_POLL_INTERVAL_SEC)
+                return True
         self.handled = True
+        if title != "miracle_feast" or runtime.stopped:
+            return False
         runtime.sleep(MIRACLE_FEAST_PAUSE_SEC)
         if runtime.stopped:
             return True

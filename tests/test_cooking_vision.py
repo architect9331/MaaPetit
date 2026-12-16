@@ -592,21 +592,30 @@ class TestCookingVision(unittest.TestCase):
                 rt.find_text.assert_not_called()
                 self.assertEqual(len(list(Path(tmp).glob("*.png"))), int(name == "miracle_feast"))
 
-    def test_ocr_failure_during_fade_keeps_template_detection_active(self) -> None:
+    def _make_feast(self) -> np.ndarray:
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        path = self.tpl_dir / "cook_miracle_fork.png"
+        frame[27:72, 46:72] = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+        return frame
+
+    def test_result_wait_is_bounded_and_fork_needs_no_text(self) -> None:
         from maapetit.agent.action.cooking import _MiracleFeastScreenshot
 
         frame = np.zeros((720, 1280, 3), np.uint8)
         rt = _FakeAutoCookRuntime([frame])
-        rt.find_text = Mock(side_effect=RuntimeError("OCR unavailable"))
         rt.sleep = Mock()
-        with TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp, patch(
+            "maapetit.agent.action.cooking.task_time.monotonic", side_effect=[0.0, 1.2, 2.0]
+        ):
             state = _MiracleFeastScreenshot(Path(tmp))
-            self.assertFalse(state.try_capture(rt, frame, self.vision))
-            self.assertFalse(state.try_capture(rt, frame, self.vision))
-            path = self.tpl_dir / "cook_miracle_feast_en.png"
-            frame[35:70, 88:304] = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
             self.assertTrue(state.try_capture(rt, frame, self.vision))
-            rt.find_text.assert_called_once()
+            self.assertFalse(state.try_capture(rt, frame, self.vision))
+            self.assertFalse(state.try_capture(rt, frame, self.vision))
+            self.assertFalse(list(Path(tmp).glob("*.png")))
+            state = _MiracleFeastScreenshot(Path(tmp))
+            self.assertTrue(state.try_capture(rt, frame, self.vision))
+            self.assertTrue(state.try_capture(rt, self._make_feast(), self.vision))
+            self.assertEqual(len(list(Path(tmp).glob("*.png"))), 1)
 
     def test_miracle_feast_screenshot_holds_stage2_and_saves_once(self) -> None:
         from maapetit.agent.action.cooking import SAFE_CONTINUE_CLICK
@@ -614,7 +623,7 @@ class TestCookingVision(unittest.TestCase):
         normal = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
         menu = self._make_main_screen([normal, normal])
         skip = self._make_skip_screen()
-        showcase = np.zeros_like(menu)
+        showcase = self._make_feast()
         screenshot = np.full_like(menu, 120)
         reward = self._make_reward_screen()
 
@@ -623,20 +632,7 @@ class TestCookingVision(unittest.TestCase):
                 # Keep the stage-2 result visible over two polls to exercise the once-per-round latch.
                 frames = [menu, menu, menu, skip, showcase, screenshot, showcase, reward, menu]
                 rt = _FakeAutoCookRuntime(frames)
-                ocr_calls = []
                 sleeps = []
-
-                def find_text(pattern, *, frame, regex):
-                    self.assertTrue(regex)
-                    self.assertIs(frame, showcase)
-                    self.assertEqual(rt.keys, [27])
-                    self.assertNotIn(SAFE_CONTINUE_CLICK, rt.clicks)
-                    self.assertRegex("Miracle Feast", pattern)
-                    self.assertRegex("奇迹的盛宴", pattern)
-                    ocr_calls.append(pattern)
-                    return SimpleNamespace(text="奇迹的盛宴")
-
-                rt.find_text = find_text
                 rt.sleep = sleeps.append
                 directory = Path(tmp) / "nested"
                 tick = iter(i / 5 for i in range(100))
@@ -647,7 +643,6 @@ class TestCookingVision(unittest.TestCase):
                         settle_sec=0.0, double_check_sec=0.0, poll_sec=0.0, **mask_override)
                 self.assertEqual(result.rounds, 1)
                 self.assertIn(SAFE_CONTINUE_CLICK, rt.clicks)
-                self.assertEqual(len(ocr_calls), int(enabled))
                 files = list(directory.glob("*.png"))
                 self.assertEqual(len(files), int(enabled))
                 self.assertEqual(sleeps.count(1.5), int(enabled))
@@ -662,7 +657,7 @@ class TestCookingVision(unittest.TestCase):
     def test_miracle_feast_captures_after_pause_at_original_size_or_falls_back(self) -> None:
         from maapetit.agent.action.cooking import _MiracleFeastScreenshot
 
-        before = np.zeros((720, 1280, 3), np.uint8)
+        before = self._make_feast()
         after = np.full_like(before, 82)
         for success, bar in ((True, 0), (True, 60), (False, 0)):
             with self.subTest(success=success, bar=bar), TemporaryDirectory() as tmp:
@@ -670,7 +665,6 @@ class TestCookingVision(unittest.TestCase):
                 content = raw[bar:1200 - bar]
                 content[:] = 154
                 rt = _FakeAutoCookRuntime([after])
-                rt.find_text = Mock(return_value=SimpleNamespace(text="奇迹的盛宴"))
                 rt.sleep = Mock()
                 rt.controller = Mock(resolution=(1920, 1200), cached_image=raw)
 
@@ -697,7 +691,7 @@ class TestCookingVision(unittest.TestCase):
 
         picture = np.zeros((720, 1280, 3), dtype=np.uint8)
         rt = _FakeAutoCookRuntime([picture])
-        rt.find_text = lambda *_a, **_kw: SimpleNamespace(text="奇迹的盛宴")
+        picture = self._make_feast()
         state = _MiracleFeastScreenshot(Path("unused"))
         with patch("maapetit.agent.action.cooking.save_image", side_effect=OSError("disk full")) as save:
             self.assertTrue(state.try_capture(rt, picture, self.vision))
