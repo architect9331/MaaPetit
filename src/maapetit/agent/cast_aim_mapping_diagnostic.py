@@ -139,6 +139,7 @@ def run_input_mapping_diagnostic(
     calibration_mode: str = "coastal",
     local_table_path: Path | None = None,
     sleep_s: float = 0.075,
+    navigation_gain: tuple[float, float] | None = None,
 ) -> MappingDiagnosticResult:
     """Run the 0A controlled reticle probe without casting.
 
@@ -155,6 +156,15 @@ def run_input_mapping_diagnostic(
     content_size = getattr(viewport, "content_size", None)
     tracker = CoastalAdaptiveTracker()
     servo = _CastAimReticleServo(tracker, vertical_scale)
+    if navigation_gain is not None:
+        try:
+            gx, gy = float(navigation_gain[0]), float(navigation_gain[1])
+        except (TypeError, ValueError):
+            gx = gy = 0.0
+        if 0.5 <= gx <= 10.0 and 0.5 <= gy <= 10.0:
+            servo.gain_x = gx
+            servo.gain_y = gy / vertical_scale
+            servo.calibrated = True
     evidence = _AimEvidence(last_frame=first_frame)
     samples: list[MappingSample] = []
     cancelled = False
@@ -241,9 +251,15 @@ def run_input_mapping_diagnostic(
                 cancelled, reason = True, "reticle_lost"
                 break
             if abs(base.cx - tx) > 8.0 or abs(base.cy - ty) > 8.0:
-                # A target that never converged would silently label probes with
-                # the requested point instead of the actual reticle position.
-                continue
+                # Navigation can miss when the current environment differs from
+                # the frozen gain prior.  Keep probing at the actual reticle
+                # position and label the sample with that real position, rather
+                # than dropping every target and producing an empty diagnostic.
+                runtime.log(
+                    f"映射目标 ({tx:.0f},{ty:.0f}) 未收敛，改在实际准星 "
+                    f"({base.cx},{base.cy}) 采样。",
+                    detail=True,
+                )
             sample_target_x, sample_target_y = base.cx, base.cy
             for probe_dx, probe_dy in probes:
                 if runtime.stopped:

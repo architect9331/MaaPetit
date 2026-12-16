@@ -154,6 +154,34 @@ class MappingDiagnosticTests(TestCase):
             )
 
 
+    def test_unconverged_target_samples_at_actual_reticle_position(self) -> None:
+        ret = cv_mod.CastReticle("miss", 500, 300, 0.9, 0.4, 8, 50)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rt = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            capture=lambda: frame,
+            sleep=lambda _seconds: None,
+            log=lambda *a, **kw: None,
+        )
+        with (
+            patch.object(diagnostic_mod, "set_left_hold"),
+            patch.object(diagnostic_mod, "relative_camera", return_value=True),
+            patch.object(diagnostic_mod, "detect_runtime_reticle", return_value=ret),
+            patch.object(diagnostic_mod, "_execute_cancel_pull"),
+        ):
+            result = diagnostic_mod.run_input_mapping_diagnostic(
+                rt,
+                SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: ret),
+                target_points=((640, 420),),
+                step_px=20,
+            )
+        self.assertFalse(result.cancelled)
+        self.assertTrue(result.samples)
+        self.assertTrue(all(s.target_x == 500 and s.target_y == 300 for s in result.samples))
+
     def test_diagnostic_uses_safe_cancel_and_releases_button(self) -> None:
         ret = cv_mod.CastReticle("miss", 640, 420, 0.9, 0.4, 8, 50)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

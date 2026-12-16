@@ -73,9 +73,13 @@ class CastAimMappingDiagnosticAction(CustomAction):
         except (TypeError, ValueError):
             step_px = 80
         table_path = None
+        navigation_gain = None
         if content_size is not None:
             store = CastAimGainStore(calibration_mode, content_size)
             table_path = store.path.with_name(f"local-{store.path.name}")
+            seed = store.load_seed()
+            if seed is not None:
+                navigation_gain = (seed.x, seed.y)
         else:
             store = None
             table_path = None
@@ -88,6 +92,7 @@ class CastAimMappingDiagnosticAction(CustomAction):
             step_px=step_px,
             calibration_mode=calibration_mode,
             local_table_path=table_path,
+            navigation_gain=navigation_gain,
         )
         if (
             store is not None
@@ -111,4 +116,9 @@ class CastAimMappingDiagnosticAction(CustomAction):
             f"需要局部表={result.needs_local}，取消={result.cancelled}。",
             detail=True,
         )
-        return bool(result.samples) and not result.cancelled
+        return (
+            bool(result.samples)
+            and not result.cancelled
+            and result.global_gain_x is not None
+            and result.global_gain_y is not None
+        )
