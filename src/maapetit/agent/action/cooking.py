@@ -93,6 +93,21 @@ _QUALITY_DETAIL_LABEL: dict[str, str] = {
 }
 
 
+# Short upper-centre toast, visible during the animation even when the menu is gone.
+BACKPACK_TOAST_ROI = (365, 115, 550, 135)
+BACKPACK_POLL_SEC = 0.25
+BACKPACK_WATCH_SEC = 2.0
+
+
+def _backpack_full(runtime: Runtime, frame: Frame) -> bool:
+    hits = runtime.ocr(roi=BACKPACK_TOAST_ROI, frame=frame)
+    text = "".join("".join(hit.text for hit in hits).split()).casefold()
+    return any(phrase in text for phrase in (
+        "背包已满", "背包已滿", "请先清理背包", "請先清理背包",
+        "inventoryisfull", "backpackisfull", "inventoryfull", "backpackfull",
+    ))
+
+
 @dataclass(frozen=True)
 class AutoCookResult:
     succeeded: bool
@@ -560,7 +575,8 @@ def run_auto_cook_loop(
         disabled_streak = 0
         disabled_since: float | None = None
         left_main_screen = False
-        seen_cook_overlay = False
+        reward_seen = False
+        next_backpack_check = click_started
         # AutoCook already clicked `开始烹饪` on a verified cooking screen and is bounded
         # by `round_deadline`, so keep Stage 1/3 detection armed for the full round instead
         # of expiring after the resident-assist 8s menu gate window.
@@ -607,6 +623,7 @@ def run_auto_cook_loop(
                     runtime.click(hq.confirm_point[0], hq.confirm_point[1], post_delay=0.25)
                     now_done = task_time.monotonic()
                     click_started = now_done
+                    next_backpack_check = now_done
                     round_deadline = max(
                         round_deadline,
                         now_done + round_budget_sec,
@@ -625,8 +642,30 @@ def run_auto_cook_loop(
 
             btn = vision.detect_cook_button(frame)
 
-            # Returned to main cooking screen after leaving it -> this round completed!
-            if btn is not None and (left_main_screen or seen_cook_overlay):
+            # A full backpack still plays the cutscene, but never grants the items.
+            # Read the short toast before sending Skip, not on every rapid stage-2 poll.
+            returned = btn is not None and left_main_screen
+            check_due = now >= next_backpack_check and now - click_started <= BACKPACK_WATCH_SEC
+            if not reward_seen and (returned or check_due):
+                full = _backpack_full(runtime, frame)
+                if runtime.stopped:
+                    break
+                next_backpack_check = now + BACKPACK_POLL_SEC
+                if full:
+                    stop_reason = "backpack_full"
+                    runtime.log(f"背包已满，请先清理背包。自动做菜已停止（已完成 {rounds} 轮，本轮未计入）。")
+                    aborted = True
+                    break
+
+            if returned:
+                if not reward_seen:
+                    stop_reason = "reward_unconfirmed"
+                    runtime.log(
+                        f"已返回菜谱但未确认「获得物品」，为避免重复烹饪已停止（已完成 {rounds} 轮）。"
+                        "请检查背包是否已满或结算界面是否被遮挡。"
+                    )
+                    aborted = True
+                    break
                 rounds += 1
                 runtime.log(f"已完成第 {rounds} 轮烹饪。", detail=(rounds > 1 and rounds % 5 != 0))
                 if settle_sec > 0:
@@ -649,8 +688,9 @@ def run_auto_cook_loop(
                     allow_standalone_reward=True,
                     check_menu_guards=False,
                 )
+                if decision.kind in ("reward", "reward_fade"):
+                    reward_seen = True
                 if decision.action == "esc":
-                    seen_cook_overlay = True
                     if now >= next_esc_at:
                         if decision.kind == "stage2" and round_screenshot.try_capture(runtime, frame, vision):
                             screenshot_deadline = task_time.monotonic() + 10.0
@@ -679,7 +719,6 @@ def run_auto_cook_loop(
                         else poll_sec
                     )
                 elif decision.kind in ("reward_fade", "reward_closing"):
-                    seen_cook_overlay = True
                     step_sleep = (
                         min(poll_sec, STAGE2_POLL_INTERVAL_SEC)
                         if decision.kind == "reward_fade"
@@ -724,6 +763,7 @@ def run_auto_cook_loop(
                                 break
                             click_retries += 1
                             click_started = now
+                            next_backpack_check = now
                             runtime.click(btn.click_point[0], btn.click_point[1], post_delay=0.18)
                             continue
                         stop_reason = "cook_start_no_response"

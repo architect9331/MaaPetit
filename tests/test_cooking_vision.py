@@ -110,6 +110,9 @@ class _FakeAutoCookRuntime:
         self.keys: list[int] = []
         self.logs: list[str] = []
 
+    def ocr(self, *, roi, frame):
+        return []
+
     def capture(self) -> np.ndarray:
         frame = self._frames[min(self._idx, len(self._frames) - 1)]
         self._idx += 1
@@ -712,6 +715,59 @@ class TestCookingVision(unittest.TestCase):
             self.assertFalse(state.try_capture(rt, picture, self.vision))
             save.assert_called_once()
         self.assertTrue(any("截图保存失败" in msg for msg in rt.logs))
+
+    def test_backpack_full_toast_stops_before_skip_or_reclick(self) -> None:
+        normal = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        menu = self._make_main_screen([normal, normal])
+        skip = self._make_skip_screen()
+        for words in (("背包已满，请先清理背包",), ("背 包 已", "滿，請先清理背包"), ("Inventory is full",)):
+            with self.subTest(words=words):
+                rt = _FakeAutoCookRuntime([menu, menu, menu, skip, menu])
+                rt.ocr = Mock(return_value=[SimpleNamespace(text=word) for word in words])
+                result = run_auto_cook_loop(rt, self.vision, max_rounds=1, auto_max_batch=False)
+                self.assertTrue(result.succeeded)
+                self.assertEqual((result.rounds, result.stop_reason), (0, "backpack_full"))
+                self.assertEqual(len(rt.clicks), 1)
+                self.assertEqual(rt.keys, [])
+                self.assertTrue(any("清理背包" in msg for msg in rt.logs))
+
+    def test_missing_reward_after_animation_does_not_restart_unlimited_cooking(self) -> None:
+        normal = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        menu = self._make_main_screen([normal, normal])
+        skip = self._make_skip_screen()
+        reward = self._make_reward_screen()
+        # One valid batch, then the full-bag animation returns to an unchanged menu.
+        # A final disabled frame keeps a regressed implementation from looping in the test.
+        end = self._make_main_screen([], enabled=False, button_variant="insufficient")
+        rt = _FakeAutoCookRuntime([menu] * 3 + [skip, reward] + [menu] * 3 + [skip] + [menu] * 4 + [end])
+        result = run_auto_cook_loop(rt, self.vision, max_rounds=0, auto_max_batch=False)
+        self.assertEqual((result.rounds, result.stop_reason), (1, "reward_unconfirmed"))
+        self.assertEqual(sum(x > 1050 for x, _ in rt.clicks), 2)
+        self.assertFalse(any("已完成第 2 轮" in msg for msg in rt.logs))
+
+    def test_backpack_toast_after_hq_confirmation_and_late_menu_return(self) -> None:
+        purple = tuple(int(c) for c in SLOT_SWATCH_PURPLE_BGR)
+        menu = self._make_main_screen([purple, purple], button_variant="hq")
+        modal = np.zeros_like(menu)
+        _draw_hq_modal(modal, self.hq_title_bgr, self.hq_cancel_bgr)
+        skip = self._make_skip_screen()
+        for toast in (skip, menu):
+            with self.subTest(on_return=toast is menu):
+                rt = _FakeAutoCookRuntime([menu, menu, menu, modal, skip, menu])
+                rt.ocr = Mock(side_effect=lambda *, roi, frame: (
+                    [SimpleNamespace(text="背包已满，请先清理背包")] if frame is toast else []
+                ))
+                result = run_auto_cook_loop(rt, self.vision, max_rounds=1, max_quality="purple")
+                self.assertEqual(result.hq_confirms, 1)
+                self.assertEqual((result.rounds, result.stop_reason), (0, "backpack_full"))
+
+    def test_unrelated_notification_does_not_block_a_real_reward(self) -> None:
+        normal = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
+        menu = self._make_main_screen([normal, normal])
+        rt = _FakeAutoCookRuntime([menu] * 3 + [self._make_skip_screen(), self._make_reward_screen(), menu])
+        rt.ocr = Mock(return_value=[SimpleNamespace(text="力气已满"), SimpleNamespace(text="背包")])
+        result = run_auto_cook_loop(rt, self.vision, max_rounds=1)
+        self.assertEqual((result.rounds, result.stop_reason), (1, "max_rounds_reached"))
 
     def test_auto_cook_loop_cooks_normal_then_halts_on_purple_slot(self) -> None:
         normal_bgr = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
@@ -1870,6 +1926,9 @@ class TestCookingVision(unittest.TestCase):
                 self.moves: list[tuple[int, int]] = []
                 self.keys: list[int] = []
                 self.logs: list[str] = []
+
+            def ocr(self, *, roi, frame):
+                return []
 
             def capture(self) -> np.ndarray:
                 if self.phase == "modal":
