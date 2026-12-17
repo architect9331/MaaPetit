@@ -3593,12 +3593,15 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
 
                 patrol_s = ilf._ContinuousLinePatrol(plan_fn=_startup_plan, camera_move_fn=_startup_cam)
                 rt_s = _PopupReplayRuntime(lambda: frame, lambda **_kw: [])
-                with patch.object(ilf, "ensure_walk_mode", return_value=None):
-                    ok, reason, _, _ = patrol_s.startup(
-                        rt_s,  # type: ignore[arg-type]
-                        adapter,  # type: ignore[arg-type]
-                        align_camera=True,
-                    )
+                try:
+                    with patch.object(ilf, "ensure_walk_mode", return_value=None):
+                        ok, reason, _, _ = patrol_s.startup(
+                            rt_s,  # type: ignore[arg-type]
+                            adapter,  # type: ignore[arg-type]
+                            align_camera=True,
+                        )
+                finally:
+                    patrol_s.close(adapter)  # type: ignore[arg-type]
                 self.assertTrue(ok, f"startup failed at ppd={ppd}: reason={reason}")
                 self.assertLessEqual(len(start_cam), 8, f"startup oscillated at ppd={ppd}: cam={start_cam}")
 
