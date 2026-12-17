@@ -328,6 +328,9 @@ export default {
     retrySync: "Thử đồng bộ lại",
     viewSellers: "Xem mã sao",
     publishExternalHint: "Mở trang gameta.gg trên trình duyệt để đăng bài",
+    moreTabs: "Mục khác",
+    catalogPlanets: "Hành tinh bán",
+    catalogSelectHint: "Nhấn \"Xem mã sao\" bên dưới để xem hành tinh đang bán",
     catalogCategory: {
       furniture: "Nội thất",
       clothing: "Trang phục",

@@ -328,6 +328,9 @@ export default {
     retrySync: "Retry sync",
     viewSellers: "View Star Codes",
     publishExternalHint: "Opens gameta.gg in your browser to post",
+    moreTabs: "More tabs",
+    catalogPlanets: "Planets",
+    catalogSelectHint: "Click \"View Star Codes\" below to view seller planets",
     catalogCategory: {
       furniture: "Furniture",
       clothing: "Clothing",

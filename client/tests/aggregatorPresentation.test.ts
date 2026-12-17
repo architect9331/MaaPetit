@@ -118,15 +118,26 @@ describe('F-05 scoped theme contrast', () => {
     const html = renderToStaticMarkup(createElement(AggregatorPage));
     expect(html).toContain('aggregator-primary');
     expect(html).not.toContain('!bg-accent !text-on-accent');
-    expect(html).toContain('role="combobox"');
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain('data-testid="aggregator-tab-rail"');
+    expect(html).toContain('aggregator.channels.featured_flower');
     expect(html).toContain('aggregator.openSite');
     fixture.source = 'gameta_asia';
+    fixture.response = response('shop_items', [
+      { id: 'glenn-cat-30161', item_name: '苹果', price: 120, item_count: 14, gameta_catalog_item: true },
+    ]);
     try {
       const externalHtml = renderToStaticMarkup(createElement(AggregatorPage));
       expect(externalHtml).not.toContain('aggregator.openSite');
+      expect(externalHtml).not.toContain('aggregator.channels.featured_flower');
+      expect(externalHtml).not.toContain('06:00 ·');
       expect(externalHtml).toContain('aggregator.publishExternalHint');
+      expect(externalHtml).toContain('aggregator.catalogPlanets');
+      expect(externalHtml).toContain('aggregator.catalogSelectHint');
+      expect(externalHtml).not.toContain('aggregator.noCode');
     } finally {
       fixture.source = 'cn';
+      fixture.response = null;
     }
   });
   it.each(['quece', 'petit', 'starlight', 'sakura', 'terracotta', 'violet', 'twilight', 'crimson'])('meets 4.5 for light %s fill/hover and accent text on all light surfaces', name => {

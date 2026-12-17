@@ -83,6 +83,37 @@ impl AggregatorEndpoint {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AggregatorSource {
+    #[default]
+    Cn,
+    GametaAsia,
+    GametaUs,
+    GametaEu,
+    GametaCht,
+}
+impl AggregatorSource {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Cn => "cn",
+            Self::GametaAsia => "gameta_asia",
+            Self::GametaUs => "gameta_us",
+            Self::GametaEu => "gameta_eu",
+            Self::GametaCht => "gameta_cht",
+        }
+    }
+    pub(crate) fn gameta_server(self) -> Option<&'static str> {
+        match self {
+            Self::Cn => None,
+            Self::GametaAsia => Some("asia"),
+            Self::GametaUs => Some("us"),
+            Self::GametaEu => Some("eu"),
+            Self::GametaCht => Some("cht"),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AggregatorFetchRequest {
@@ -104,7 +135,7 @@ pub struct AggregatorFetchRequest {
     pub owner_tokens: Option<AggregatorOwnerTokens>,
     /// Data source: `"cn"` (default xbgd.sanha2333.cn) or `"gameta_asia"` / `"gameta_us"` / `"gameta_eu"` / `"gameta_cht"`.
     #[serde(default)]
-    pub source: Option<String>,
+    pub source: Option<AggregatorSource>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -234,6 +265,7 @@ impl AggregatorError {
 
 struct Normalized {
     endpoint: AggregatorEndpoint,
+    source: AggregatorSource,
     query: BTreeMap<String, String>,
     key: String,
     page: usize,
@@ -252,6 +284,7 @@ fn bounded_text(s: &Option<String>, max: usize) -> String {
 }
 fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> {
     let e = r.endpoint;
+    let source = r.source.unwrap_or_default();
     let page = r.page.unwrap_or(1).clamp(1, 1000) as usize;
     let limit = r
         .limit
@@ -327,7 +360,7 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
         AggregatorEndpoint::FeaturedFlowers => text("flower", &r.flower, 32),
         AggregatorEndpoint::VegetablePrices => {
             text("crop", &r.crop, 32);
-            if gameta::gameta_server_code(r.source.as_deref()).is_some() {
+            if source.gameta_server().is_some() {
                 text("search", &r.search, 64);
             }
         }
@@ -361,9 +394,10 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
         AggregatorEndpoint::VegetableExport => 30_000,
         AggregatorEndpoint::WantedOffers | AggregatorEndpoint::MyPosts => 0,
     };
-    let source_prefix = match r.source.as_deref().map(str::trim) {
-        Some(s) if !s.is_empty() && s != "cn" => format!("{s}:"),
-        _ => String::new(),
+    let source_prefix = if source == AggregatorSource::Cn {
+        String::new()
+    } else {
+        format!("{}:", source.as_str())
     };
     let key = format!(
         "{source_prefix}{}:{}",
@@ -372,6 +406,7 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
     );
     Ok(Normalized {
         endpoint: e,
+        source,
         query: q,
         key,
         page,
@@ -915,6 +950,8 @@ struct Inner {
     entries: HashMap<String, CacheEntry>,
     lru: VecDeque<String>,
     flights: HashMap<String, (u64, Flight)>,
+    gameta_raw: gameta::GametaRawCache,
+    gameta_raw_flights: HashMap<String, (u64, gameta::GametaRawKind, gameta::RawFlight)>,
     sequence: u64,
     generation: u64,
     endpoint_generations: HashMap<&'static str, u64>,
@@ -930,6 +967,51 @@ struct Inner {
     persist_scheduled: bool,
     #[cfg(test)]
     disk_writes: usize,
+}
+fn cache_key_matches_endpoint(key: &str, endpoint: AggregatorEndpoint) -> bool {
+    let prefix = format!("{}:", endpoint.name());
+    if key.starts_with(&prefix) {
+        return true;
+    }
+    key.split_once(':')
+        .is_some_and(|(_, rest)| rest.starts_with(&prefix))
+}
+fn gameta_kind_generation(inner: &Inner, kind: gameta::GametaRawKind) -> (u64, u64) {
+    let ep_gen = match kind {
+        gameta::GametaRawKind::Market => {
+            inner
+                .endpoint_generations
+                .get("vegetable_preset")
+                .copied()
+                .unwrap_or(0)
+                + inner
+                    .endpoint_generations
+                    .get("vegetable_prices")
+                    .copied()
+                    .unwrap_or(0)
+                + inner
+                    .endpoint_generations
+                    .get("vegetable_export")
+                    .copied()
+                    .unwrap_or(0)
+        }
+        gameta::GametaRawKind::GlennCatalog | gameta::GametaRawKind::GlennItem => inner
+            .endpoint_generations
+            .get("shop_items")
+            .copied()
+            .unwrap_or(0),
+        gameta::GametaRawKind::Listings => inner
+            .endpoint_generations
+            .get("consignment_items")
+            .copied()
+            .unwrap_or(0),
+        gameta::GametaRawKind::Requests => inner
+            .endpoint_generations
+            .get("wanted_items")
+            .copied()
+            .unwrap_or(0),
+    };
+    (inner.generation, ep_gen)
 }
 fn purge_windows(inner: &mut Inner, now: i64) -> bool {
     let mut dirty = false;
@@ -951,9 +1033,13 @@ fn purge_windows(inner: &mut Inner, now: i64) -> bool {
                 .or_default() += 1;
             inner
                 .flights
-                .retain(|k, _| !k.starts_with(&format!("{}:", endpoint.name())));
+                .retain(|k, _| !cache_key_matches_endpoint(k, endpoint));
+            inner
+                .gameta_raw_flights
+                .retain(|_, (_, kind, _)| !kind.matches_endpoint(endpoint));
         }
         inner.windows.insert(endpoint.name(), current.clone());
+        inner.gameta_raw.purge_window(endpoint, &current);
         inner.entries.retain(|_, entry| {
             let keep = entry.response.endpoint != endpoint || entry.response.window_key == current;
             dirty |= !keep;
@@ -981,10 +1067,21 @@ fn persistable(entry: &CacheEntry) -> bool {
     ) {
         return false;
     }
-    let Some((_, query)) = entry.response.cache_key.split_once(':') else { return false; };
-    let Ok(query) = serde_json::from_str::<BTreeMap<String, String>>(query) else { return false; };
-    !query.contains_key("search") && !query.contains_key("cursor")
-        && query.get("page").is_none_or(|p| p.parse::<usize>().is_ok_and(|p| p <= 2))
+    // Only persist default CN responses; external source keys carry a `<source>:` prefix.
+    let Some((head, query)) = entry.response.cache_key.split_once(':') else {
+        return false;
+    };
+    if head != entry.response.endpoint.name() {
+        return false;
+    }
+    let Ok(query) = serde_json::from_str::<BTreeMap<String, String>>(query) else {
+        return false;
+    };
+    !query.contains_key("search")
+        && !query.contains_key("cursor")
+        && query
+            .get("page")
+            .is_none_or(|p| p.parse::<usize>().is_ok_and(|p| p <= 2))
 }
 fn snapshot_candidates(inner: &Inner) -> Vec<CacheEntry> {
     inner.lru.iter().rev().filter_map(|k| inner.entries.get(k)).filter(|e| persistable(e)).take(SNAPSHOT_ENTRIES).cloned().collect()
@@ -1112,6 +1209,8 @@ pub struct AggregatorState {
     #[cfg(test)]
     origin: String,
     #[cfg(test)]
+    gameta_origin: String,
+    #[cfg(test)]
     icon_origin: String,
     #[cfg(test)]
     clock: std::sync::atomic::AtomicI64,
@@ -1176,13 +1275,15 @@ impl AggregatorState {
             #[cfg(test)]
             origin: ORIGIN.into(),
             #[cfg(test)]
+            gameta_origin: gameta::GAMETA_ORIGIN.into(),
+            #[cfg(test)]
             icon_origin: ICON_ORIGIN.into(),
             #[cfg(test)]
             clock: std::sync::atomic::AtomicI64::new(0),
         };
         Ok(state)
     }
-    fn now(&self) -> i64 {
+    pub(crate) fn now(&self) -> i64 {
         #[cfg(test)]
         {
             let n = self.clock.load(Ordering::Relaxed);
@@ -1200,6 +1301,16 @@ impl AggregatorState {
         #[cfg(not(test))]
         {
             ORIGIN
+        }
+    }
+    fn gameta_origin(&self) -> &str {
+        #[cfg(test)]
+        {
+            &self.gameta_origin
+        }
+        #[cfg(not(test))]
+        {
+            gameta::GAMETA_ORIGIN
         }
     }
     fn persist(&self, inner: &mut Inner) {
@@ -1243,15 +1354,24 @@ impl AggregatorState {
             i.generation += 1;
             i.entries.clear();
             i.flights.clear();
-            gameta::clear_gameta_cache().await;
-        }
-        else {
-            for endpoint in endpoints { *i.endpoint_generations.entry(endpoint.name()).or_default() += 1; }
-            i.entries.retain(|_, v| !endpoints.contains(&v.response.endpoint));
-            i.flights.retain(|k, _| !endpoints.iter().any(|e| k.starts_with(&format!("{}:", e.name()))));
+            i.gameta_raw.clear_all();
+            i.gameta_raw_flights.clear();
+        } else {
+            for endpoint in endpoints {
+                *i.endpoint_generations.entry(endpoint.name()).or_default() += 1;
+            }
+            i.entries
+                .retain(|_, v| !endpoints.contains(&v.response.endpoint));
+            i.flights
+                .retain(|k, _| !endpoints.iter().any(|e| cache_key_matches_endpoint(k, *e)));
+            i.gameta_raw.clear_for_endpoints(endpoints);
+            i.gameta_raw_flights
+                .retain(|_, (_, kind, _)| !endpoints.iter().any(|e| kind.matches_endpoint(*e)));
         }
         let keys: std::collections::HashSet<_> = i.entries.keys().cloned().collect();
-        i.lru.retain(|k| keys.contains(k)); i.dirty = true; drop(i);
+        i.lru.retain(|k| keys.contains(k));
+        i.dirty = true;
+        drop(i);
         self.persist_now().await;
     }
     pub async fn get_icon(self: &Arc<Self>, name: &str) -> Result<Arc<AggregatorIcon>, AggregatorError> {
@@ -1469,23 +1589,52 @@ impl AggregatorState {
     ) -> Result<AggregatorFetchResponse, AggregatorError> {
         let n = normalize(&request)?;
         let now = self.now();
-        if let Some(server) = gameta::gameta_server_code(request.source.as_deref()) {
-            return gameta::fetch_gameta(&self.client, &request, server, n.key.clone(), now).await;
-        }
         let mut i = self.inner.lock().await;
         if purge_windows(&mut i, now) {
             i.dirty = true; drop(i); self.persist_now().await; i = self.inner.lock().await;
         }
         if n.endpoint == AggregatorEndpoint::WantedOffers {
             drop(i);
+            if n.source.gameta_server().is_some() {
+                return Ok(AggregatorFetchResponse {
+                    endpoint: n.endpoint,
+                    cache_key: n.key,
+                    source: "memory_cache".into(),
+                    stale: false,
+                    degraded_reason: None,
+                    fetched_at: now,
+                    expires_at: now,
+                    cooldown_until: now,
+                    etag: None,
+                    upstream_status: Some(200),
+                    window_key: String::new(),
+                    data: json!({ "offers": [] }),
+                });
+            }
             return self.fetch_offers(request, n).await;
         }
         if n.endpoint == AggregatorEndpoint::MyPosts {
             drop(i);
+            if n.source.gameta_server().is_some() {
+                return Ok(AggregatorFetchResponse {
+                    endpoint: n.endpoint,
+                    cache_key: n.key,
+                    source: "memory_cache".into(),
+                    stale: false,
+                    degraded_reason: None,
+                    fetched_at: now,
+                    expires_at: now,
+                    cooldown_until: now,
+                    etag: None,
+                    upstream_status: Some(200),
+                    window_key: String::new(),
+                    data: json!({ "items": [] }),
+                });
+            }
             return self.fetch_my_posts(request, n).await;
         }
         let cached = i.entries.get(&n.key).cloned();
-        if i.backoff_until > now {
+        if i.backoff_until > now && (n.source == AggregatorSource::Cn || cached.is_some()) {
             i.total_cache_hits += u64::from(cached.is_some());
             return fallback(
                 cached,
@@ -1557,8 +1706,231 @@ impl AggregatorState {
             }
         })
     }
-    async fn perform(
+    pub(crate) async fn fetch_gameta_raw(
+        self: &Arc<Self>,
+        req: gameta::GametaRawRequest<'_>,
+    ) -> Result<gameta::GametaRawResult, AggregatorError> {
+        let now = self.now();
+        let mut i = self.inner.lock().await;
+        if i.backoff_until > now {
+            if let Some(stale) = i.gameta_raw.get_stale(req.path, req.window_key) {
+                i.total_cache_hits += 1;
+                let err = AggregatorError::upstream(i.backoff_status, i.backoff_until - now);
+                return Ok(gameta::GametaRawResult {
+                    entry: stale,
+                    from_cache: true,
+                    stale: true,
+                    degraded_reason: Some(err.message),
+                    upstream_status: Some(err.status),
+                });
+            }
+            return Err(AggregatorError::upstream(
+                i.backoff_status,
+                i.backoff_until - now,
+            ));
+        }
+        if !req.force_refresh {
+            if let Some(entry) = i.gameta_raw.get_fresh(req.path, now, req.window_key) {
+                i.total_cache_hits += 1;
+                return Ok(gameta::GametaRawResult {
+                    entry,
+                    from_cache: true,
+                    stale: false,
+                    degraded_reason: None,
+                    upstream_status: Some(200),
+                });
+            }
+        } else if let Some(entry) = i.gameta_raw.get_stale(req.path, req.window_key) {
+            if now < entry.cooldown_until {
+                i.total_cache_hits += 1;
+                let stale = now >= entry.expires_at;
+                return Ok(gameta::GametaRawResult {
+                    entry,
+                    from_cache: true,
+                    stale,
+                    degraded_reason: None,
+                    upstream_status: Some(200),
+                });
+            }
+        }
+
+        let stale_backup = i.gameta_raw.get_stale(req.path, req.window_key);
+        let flight = if let Some((_, _, existing)) = i.gameta_raw_flights.get(req.path) {
+            existing.clone()
+        } else {
+            i.sequence += 1;
+            let id = i.sequence;
+            let generation = gameta_kind_generation(&i, req.kind);
+            let host = self.clone();
+            let path = req.path.to_owned();
+            let key = path.clone();
+            let kind = req.kind;
+            let ttl_ms = req.ttl_ms;
+            let req_window = req.window_key.to_owned();
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            tokio::spawn(async move {
+                let result = host
+                    .perform_gameta_raw(&path, kind, ttl_ms, &req_window, stale_backup, generation)
+                    .await;
+                let mut inner = host.inner.lock().await;
+                if inner
+                    .gameta_raw_flights
+                    .get(&key)
+                    .is_some_and(|(current, _, _)| *current == id)
+                {
+                    inner.gameta_raw_flights.remove(&key);
+                }
+                let _ = sender.send(result);
+            });
+            let flight = async move {
+                receiver
+                    .await
+                    .unwrap_or_else(|_| Err(AggregatorError::upstream(503, 15_000)))
+            }
+            .boxed()
+            .shared();
+            i.gameta_raw_flights
+                .insert(req.path.to_owned(), (id, req.kind, flight.clone()));
+            flight
+        };
+        drop(i);
+        flight.await
+    }
+    async fn perform_gameta_raw(
         &self,
+        path: &str,
+        kind: gameta::GametaRawKind,
+        ttl_ms: i64,
+        req_window: &str,
+        stale_backup: Option<gameta::GametaRawEntry>,
+        generation: (u64, u64),
+    ) -> Result<gameta::GametaRawResult, AggregatorError> {
+        let _permit = self
+            .upstream_semaphore
+            .acquire()
+            .await
+            .map_err(|_| AggregatorError::upstream(503, 0))?;
+        self.active.fetch_add(1, Ordering::Relaxed);
+        {
+            self.inner.lock().await.total_upstream_requests += 1;
+        }
+        let fetched = async {
+            let resp = self
+                .client
+                .get(format!("{}{path}", self.gameta_origin()))
+                .header(reqwest::header::USER_AGENT, "Mozilla/5.0")
+                .header(reqwest::header::ACCEPT_ENCODING, "gzip")
+                .send()
+                .await
+                .map_err(|_| AggregatorError::upstream(503, 0))?;
+            let status = resp.status().as_u16();
+            let now = self.now();
+            if !resp.status().is_success() {
+                let retry = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| retry_after(s, now))
+                    .unwrap_or(0);
+                return Err(AggregatorError::upstream(status, retry));
+            }
+            let body = read_bounded_body(resp).await?;
+            let parsed: Value =
+                serde_json::from_slice(&body).map_err(|_| AggregatorError::upstream(502, 0))?;
+            Ok((status, now, parsed))
+        }
+        .await;
+        self.active.fetch_sub(1, Ordering::Relaxed);
+
+        let mut i = self.inner.lock().await;
+        match fetched {
+            Ok((status, now, value)) => {
+                i.failures = 0;
+                i.backoff_until = 0;
+                let entry = gameta::GametaRawEntry {
+                    kind,
+                    fetched_at: now,
+                    expires_at: now + ttl_ms,
+                    cooldown_until: now + COOLDOWN,
+                    window_key: req_window.to_owned(),
+                    value,
+                };
+                if gameta_kind_generation(&i, kind) == generation {
+                    i.gameta_raw.insert(path.to_owned(), entry.clone(), now);
+                }
+                Ok(gameta::GametaRawResult {
+                    entry,
+                    from_cache: false,
+                    stale: false,
+                    degraded_reason: None,
+                    upstream_status: Some(status),
+                })
+            }
+            Err(mut e) => {
+                if e.status == 429 || e.status >= 500 {
+                    let delay = e
+                        .retry_after_ms
+                        .max(15_000_i64 * (1_i64 << i.failures.min(3)));
+                    i.failures = (i.failures + 1).min(4);
+                    i.backoff_until = self.now().saturating_add(delay);
+                    i.backoff_status = e.status;
+                    e.retry_after_ms = delay;
+                }
+                if let Some(stale) = stale_backup {
+                    Ok(gameta::GametaRawResult {
+                        entry: stale,
+                        from_cache: true,
+                        stale: true,
+                        degraded_reason: Some(e.message),
+                        upstream_status: Some(e.status),
+                    })
+                } else {
+                    Err(e)
+                }
+            }
+        }
+    }
+    fn store_memory_entry(&self, i: &mut Inner, n: &Normalized, r: &AggregatorFetchResponse) {
+        let entry = CacheEntry {
+            response: r.clone(),
+            disk: false,
+        };
+        let should_persist = r.source != "network_304" && persistable(&entry);
+        i.lru.retain(|k| k != &n.key);
+        i.lru.push_back(n.key.clone());
+        i.entries.insert(n.key.clone(), entry);
+        if n.endpoint == AggregatorEndpoint::ShopItemCatalog {
+            let catalog_count = i
+                .entries
+                .values()
+                .filter(|e| e.response.endpoint == AggregatorEndpoint::ShopItemCatalog)
+                .count();
+            let mut excess = catalog_count.saturating_sub(CATALOG_CAPACITY);
+            while excess > 0 {
+                let Some(pos) = i.lru.iter().position(|k| {
+                    i.entries.get(k).is_some_and(|e| {
+                        e.response.endpoint == AggregatorEndpoint::ShopItemCatalog
+                    })
+                }) else {
+                    break;
+                };
+                if let Some(k) = i.lru.remove(pos) {
+                    i.entries.remove(&k);
+                }
+                excess -= 1;
+            }
+        }
+        while i.entries.len() > CAPACITY {
+            if let Some(k) = i.lru.pop_front() {
+                i.entries.remove(&k);
+            }
+        }
+        if should_persist {
+            self.persist(i);
+        }
+    }
+    async fn perform(
+        self: &Arc<Self>,
         request: AggregatorFetchRequest,
         cached: Option<CacheEntry>,
         generation: (u64, u64),
@@ -1566,6 +1938,31 @@ impl AggregatorState {
         let n = normalize(&request)?;
         let requested_window = window_key(n.endpoint, self.now());
         let cached = cached.filter(|c| c.response.window_key == requested_window);
+        if let Some(server) = n.source.gameta_server() {
+            let result = gameta::fetch_gameta(self, &request, &n, server).await;
+            let mut i = self.inner.lock().await;
+            if requested_window != window_key(n.endpoint, self.now()) {
+                return Err(window_error());
+            }
+            let cached = cached.filter(|c| c.response.window_key == requested_window);
+            return match result {
+                Ok(r) => {
+                    if !r.stale
+                        && (
+                            i.generation,
+                            i.endpoint_generations
+                                .get(n.endpoint.name())
+                                .copied()
+                                .unwrap_or(0),
+                        ) == generation
+                    {
+                        self.store_memory_entry(&mut i, &n, &r);
+                    }
+                    Ok(r)
+                }
+                Err(e) => fallback(cached, e),
+            };
+        }
         let _permit = self.upstream_semaphore.acquire().await.map_err(|_| AggregatorError::upstream(503, 0))?;
         self.active.fetch_add(1, Ordering::Relaxed);
         {
@@ -1602,43 +1999,7 @@ impl AggregatorState {
                         .unwrap_or(0),
                 ) == generation
                 {
-                    let entry = CacheEntry {
-                        response: r.clone(),
-                        disk: false,
-                    };
-                    let should_persist = r.source != "network_304" && persistable(&entry);
-                    i.lru.retain(|k| k != &n.key);
-                    i.lru.push_back(n.key.clone());
-                    i.entries.insert(n.key.clone(), entry);
-                    if n.endpoint == AggregatorEndpoint::ShopItemCatalog {
-                        let catalog_count = i
-                            .entries
-                            .values()
-                            .filter(|e| e.response.endpoint == AggregatorEndpoint::ShopItemCatalog)
-                            .count();
-                        let mut excess = catalog_count.saturating_sub(CATALOG_CAPACITY);
-                        while excess > 0 {
-                            let Some(pos) = i.lru.iter().position(|k| {
-                                i.entries.get(k).is_some_and(|e| {
-                                    e.response.endpoint == AggregatorEndpoint::ShopItemCatalog
-                                })
-                            }) else {
-                                break;
-                            };
-                            if let Some(k) = i.lru.remove(pos) {
-                                i.entries.remove(&k);
-                            }
-                            excess -= 1;
-                        }
-                    }
-                    while i.entries.len() > CAPACITY {
-                        if let Some(k) = i.lru.pop_front() {
-                            i.entries.remove(&k);
-                        }
-                    }
-                    if should_persist {
-                        self.persist(&mut i);
-                    }
+                    self.store_memory_entry(&mut i, &n, &r);
                 }
                 Ok(r)
             }

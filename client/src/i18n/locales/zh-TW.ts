@@ -328,6 +328,9 @@ export default {
     retrySync: "重試同步",
     viewSellers: "查看星空碼",
     publishExternalHint: "將在瀏覽器中開啟 gameta.gg 發佈頁面",
+    moreTabs: "更多頻道",
+    catalogPlanets: "在售星球",
+    catalogSelectHint: "點擊下方「查看星空碼」查看賣家星球",
     catalogCategory: {
       furniture: "家具",
       clothing: "服飾",
@@ -728,19 +731,19 @@ export default {
         },
         gameta_asia: {
           name: '亞洲服（Asia）',
-          desc: 'gameta.gg 亞洲伺服器即時菜價、格倫商店、寄售與求購資料。',
+          desc: 'gameta.gg 亞洲伺服器即時今日菜價、格連商店、寄售與求購資料。',
         },
         gameta_us: {
           name: '美洲服（America）',
-          desc: 'gameta.gg 美洲伺服器即時菜價、格倫商店、寄售與求購資料。',
+          desc: 'gameta.gg 美洲伺服器即時今日菜價、格連商店、寄售與求購資料。',
         },
         gameta_eu: {
           name: '歐洲服（Europe）',
-          desc: 'gameta.gg 歐洲伺服器即時菜價、格倫商店、寄售與求購資料。',
+          desc: 'gameta.gg 歐洲伺服器即時今日菜價、格連商店、寄售與求購資料。',
         },
         gameta_cht: {
           name: '港澳台服（TW / HK / MO）',
-          desc: 'gameta.gg 港澳台伺服器即時菜價、格倫商店、寄售與求購資料。',
+          desc: 'gameta.gg 港澳台伺服器即時今日菜價、格連商店、寄售與求購資料。',
         },
       },
     },

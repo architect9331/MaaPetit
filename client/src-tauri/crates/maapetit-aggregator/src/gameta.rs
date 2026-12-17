@@ -1,130 +1,249 @@
 //! Multi-server Community Market adapter for gameta.gg (Asia / US / EU / CHT).
 //!
-//! Fetches public JSON feeds from `https://gameta.gg/petit-planet/api/*` and normalizes
-//! them into the exact `AggregatorListData` / `AggregatorItem` contract used by the UI.
+//! Fetches public JSON feeds from `https://gameta.gg/petit-planet/api/*` through
+//! `AggregatorState` protections (concurrency semaphore, single-flight dedup,
+//! exponential backoff, stale fallback, LRU cache, and status counters) and
+//! normalizes them into the `AggregatorListData` / `AggregatorItem` contract.
 
 use super::{
-    read_bounded_body, window_key, AggregatorEndpoint, AggregatorError, AggregatorFetchRequest,
-    AggregatorFetchResponse, COOLDOWN,
+    bounded_text, window_key, AggregatorEndpoint, AggregatorError, AggregatorFetchRequest,
+    AggregatorFetchResponse, AggregatorState, Normalized,
 };
+use futures_util::future::{BoxFuture, Shared};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeSet, HashMap},
-    sync::OnceLock,
+    collections::{BTreeSet, HashMap, VecDeque},
+    sync::{Arc, OnceLock},
 };
-use tokio::sync::Mutex;
 
-const GAMETA_ORIGIN: &str = "https://gameta.gg";
+pub(super) const GAMETA_ORIGIN: &str = "https://gameta.gg";
 const RAW_CACHE_CAPACITY: usize = 32;
 
-struct RawCacheEntry {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GametaRawKind {
+    Market,
+    GlennCatalog,
+    GlennItem,
+    Listings,
+    Requests,
+}
+
+impl GametaRawKind {
+    pub(super) fn matches_endpoint(self, endpoint: AggregatorEndpoint) -> bool {
+        match self {
+            Self::Market => matches!(
+                endpoint,
+                AggregatorEndpoint::VegetablePreset
+                    | AggregatorEndpoint::VegetablePrices
+                    | AggregatorEndpoint::VegetableExport
+            ),
+            Self::GlennCatalog | Self::GlennItem => endpoint == AggregatorEndpoint::ShopItems,
+            Self::Listings => endpoint == AggregatorEndpoint::ConsignmentItems,
+            Self::Requests => endpoint == AggregatorEndpoint::WantedItems,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct GametaRawEntry {
+    pub(super) kind: GametaRawKind,
+    pub(super) fetched_at: i64,
+    pub(super) expires_at: i64,
+    pub(super) cooldown_until: i64,
+    pub(super) window_key: String,
+    pub(super) value: Value,
+}
+
+#[derive(Clone)]
+pub(super) struct GametaRawResult {
+    pub(super) entry: GametaRawEntry,
+    pub(super) from_cache: bool,
+    pub(super) stale: bool,
+    pub(super) degraded_reason: Option<String>,
+    pub(super) upstream_status: Option<u16>,
+}
+
+pub(super) type RawFlight = Shared<BoxFuture<'static, Result<GametaRawResult, AggregatorError>>>;
+
+#[derive(Default)]
+pub(super) struct GametaRawCache {
+    entries: HashMap<String, GametaRawEntry>,
+    lru: VecDeque<String>,
+}
+
+impl GametaRawCache {
+    pub(super) fn get_fresh(
+        &mut self,
+        key: &str,
+        now: i64,
+        current_window: &str,
+    ) -> Option<GametaRawEntry> {
+        let valid = self
+            .entries
+            .get(key)
+            .is_some_and(|e| now < e.expires_at && e.window_key == current_window);
+        if !valid {
+            return None;
+        }
+        self.lru.retain(|k| k != key);
+        self.lru.push_back(key.to_owned());
+        self.entries.get(key).cloned()
+    }
+
+    pub(super) fn get_stale(&self, key: &str, current_window: &str) -> Option<GametaRawEntry> {
+        self.entries
+            .get(key)
+            .filter(|e| e.window_key == current_window)
+            .cloned()
+    }
+
+    pub(super) fn insert(&mut self, key: String, entry: GametaRawEntry, now: i64) {
+        self.lru.retain(|k| k != &key);
+        self.lru.push_back(key.clone());
+        self.entries.insert(key, entry);
+        if self.entries.len() > RAW_CACHE_CAPACITY {
+            self.entries.retain(|_, v| v.expires_at > now);
+            self.lru.retain(|k| self.entries.contains_key(k));
+        }
+        while self.entries.len() > RAW_CACHE_CAPACITY {
+            if let Some(evicted) = self.lru.pop_front() {
+                self.entries.remove(&evicted);
+            } else {
+                break;
+            }
+        }
+    }
+
+    pub(super) fn clear_all(&mut self) {
+        self.entries.clear();
+        self.lru.clear();
+    }
+
+    pub(super) fn clear_for_endpoints(&mut self, endpoints: &[AggregatorEndpoint]) {
+        self.entries
+            .retain(|_, v| !endpoints.iter().any(|e| v.kind.matches_endpoint(*e)));
+        self.lru.retain(|k| self.entries.contains_key(k));
+    }
+
+    pub(super) fn purge_window(&mut self, endpoint: AggregatorEndpoint, current_window: &str) {
+        self.entries
+            .retain(|_, v| !v.kind.matches_endpoint(endpoint) || v.window_key == current_window);
+        self.lru.retain(|k| self.entries.contains_key(k));
+    }
+}
+
+pub(super) struct GametaRawRequest<'a> {
+    pub(super) path: &'a str,
+    pub(super) kind: GametaRawKind,
+    pub(super) ttl_ms: i64,
+    pub(super) force_refresh: bool,
+    pub(super) window_key: &'a str,
+}
+
+struct FetchOutcome {
+    data: Value,
+    from_cache: bool,
+    stale: bool,
+    degraded_reason: Option<String>,
+    upstream_status: Option<u16>,
+    fetched_at: i64,
     expires_at: i64,
-    value: Value,
+    cooldown_until: i64,
+}
+
+impl FetchOutcome {
+    fn from_raw(raw: &GametaRawResult, data: Value) -> Self {
+        Self {
+            data,
+            from_cache: raw.from_cache,
+            stale: raw.stale,
+            degraded_reason: raw.degraded_reason.clone(),
+            upstream_status: raw.upstream_status,
+            fetched_at: raw.entry.fetched_at,
+            expires_at: raw.entry.expires_at,
+            cooldown_until: raw.entry.cooldown_until,
+        }
+    }
+
+    fn static_empty(data: Value, now: i64, ttl_ms: i64) -> Self {
+        Self {
+            data,
+            from_cache: true,
+            stale: false,
+            degraded_reason: None,
+            upstream_status: Some(200),
+            fetched_at: now,
+            expires_at: now + ttl_ms,
+            cooldown_until: now,
+        }
+    }
 }
 
 fn item_names_map() -> &'static HashMap<u64, String> {
     static MAP: OnceLock<HashMap<u64, String>> = OnceLock::new();
     MAP.get_or_init(|| {
         let raw: HashMap<String, String> =
-            serde_json::from_str(include_str!("gameta_item_names.json")).unwrap_or_default();
+            serde_json::from_str(include_str!("../../../../src/data/gametaItemNames.json"))
+                .unwrap_or_default();
         raw.into_iter()
             .filter_map(|(k, v)| k.parse::<u64>().ok().map(|id| (id, v)))
             .collect()
     })
 }
 
-fn raw_cache() -> &'static Mutex<HashMap<String, RawCacheEntry>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, RawCacheEntry>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-pub(super) fn gameta_server_code(source: Option<&str>) -> Option<&'static str> {
-    match source {
-        Some("gameta_asia") => Some("asia"),
-        Some("gameta_us") => Some("us"),
-        Some("gameta_eu") => Some("eu"),
-        Some("gameta_cht") => Some("cht"),
-        _ => None,
-    }
-}
-
-pub(super) async fn clear_gameta_cache() {
-    raw_cache().lock().await.clear();
-}
-
-fn resolve_item_name(id: u64) -> String {
+pub(super) fn resolve_item_name(id: u64) -> String {
     item_names_map()
         .get(&id)
         .cloned()
         .unwrap_or_else(|| format!("#{id}"))
 }
 
-fn matches_search_terms(haystack: &str, search: &str) -> bool {
-    let trimmed = search.trim();
-    if trimmed.is_empty() {
+fn split_search_terms(search: &str) -> Vec<String> {
+    search
+        .trim()
+        .split('|')
+        .map(|term| term.trim().to_lowercase())
+        .filter(|term| !term.is_empty())
+        .collect()
+}
+
+pub(super) fn matches_search_terms(haystack: &str, search: &str) -> bool {
+    let terms = split_search_terms(search);
+    if terms.is_empty() {
         return true;
     }
     let hay = haystack.to_lowercase();
-    // Frontend may pass multiple localized aliases separated by `|`
-    trimmed
-        .split('|')
-        .map(str::trim)
-        .filter(|term| !term.is_empty())
-        .any(|term| hay.contains(&term.to_lowercase()))
+    terms.iter().any(|term| hay.contains(term.as_str()))
 }
 
-async fn fetch_gameta_json(
-    client: &reqwest::Client,
-    path: &str,
-    ttl_ms: i64,
-    force_refresh: bool,
-    now: i64,
-) -> Result<(Value, bool), AggregatorError> {
-    if !force_refresh {
-        let guard = raw_cache().lock().await;
-        if let Some(entry) = guard.get(path) {
-            if now < entry.expires_at {
-                return Ok((entry.value.clone(), true));
-            }
-        }
+/// Rank a Glenn shop item against search terms:
+/// 0 = exact name or `#id` / `id` match, 1 = prefix match, 2 = substring match.
+pub(super) fn glenn_search_rank(id: u64, name: &str, terms: &[String]) -> Option<u8> {
+    if terms.is_empty() {
+        return Some(2);
     }
-
-    let req = client
-        .get(format!("{GAMETA_ORIGIN}{path}"))
-        .header(reqwest::header::USER_AGENT, "Mozilla/5.0")
-        .header(reqwest::header::ACCEPT_ENCODING, "gzip");
-    let resp = req
-        .send()
-        .await
-        .map_err(|_| AggregatorError::upstream(503, 0))?;
-    let status = resp.status().as_u16();
-    if !resp.status().is_success() {
-        return Err(AggregatorError::upstream(status, 0));
+    let name_lower = name.to_lowercase();
+    let id_hash = format!("#{id}");
+    let id_plain = id.to_string();
+    if terms
+        .iter()
+        .any(|t| name_lower == *t || id_hash == *t || id_plain == *t)
+    {
+        return Some(0);
     }
-    let body = read_bounded_body(resp).await?;
-    let parsed: Value =
-        serde_json::from_slice(&body).map_err(|_| AggregatorError::upstream(502, 0))?;
-
-    let mut guard = raw_cache().lock().await;
-    if guard.len() >= RAW_CACHE_CAPACITY {
-        guard.retain(|_, v| v.expires_at > now);
-        if guard.len() >= RAW_CACHE_CAPACITY {
-            if let Some(oldest_key) = guard.keys().next().cloned() {
-                guard.remove(&oldest_key);
-            }
-        }
+    if terms.iter().any(|t| name_lower.starts_with(t.as_str())) {
+        return Some(1);
     }
-    guard.insert(
-        path.to_owned(),
-        RawCacheEntry {
-            expires_at: now + ttl_ms,
-            value: parsed.clone(),
-        },
-    );
-    Ok((parsed, false))
+    if terms
+        .iter()
+        .any(|t| name_lower.contains(t.as_str()) || id_hash.contains(t.as_str()))
+    {
+        return Some(2);
+    }
+    None
 }
 
-fn paginate(items: Vec<Value>, page: usize, limit: usize) -> Value {
+pub(super) fn paginate(items: Vec<Value>, page: usize, limit: usize) -> Value {
     let total = items.len();
     let total_pages = if total == 0 {
         0
@@ -148,7 +267,7 @@ fn paginate(items: Vec<Value>, page: usize, limit: usize) -> Value {
     })
 }
 
-fn extract_market_rows(
+pub(super) fn extract_market_rows(
     market: &Value,
     crop_filter: &str,
     search: &str,
@@ -286,355 +405,500 @@ fn extract_market_rows(
     (all_crops.into_iter().collect(), items)
 }
 
-pub(super) async fn fetch_gameta(
-    client: &reqwest::Client,
-    request: &AggregatorFetchRequest,
-    server: &str,
-    cache_key: String,
-    now: i64,
-) -> Result<AggregatorFetchResponse, AggregatorError> {
-    let endpoint = request.endpoint;
-    let page = request.page.unwrap_or(1).clamp(1, 1000) as usize;
-    let limit = request
-        .limit
-        .unwrap_or(match endpoint {
-            AggregatorEndpoint::VegetablePrices | AggregatorEndpoint::FeaturedFlowers => 30,
-            _ => 24,
+pub(super) fn extract_consignment_rows(raw: &Value, search: &str) -> Vec<Value> {
+    let listings = raw
+        .get("listings")
+        .and_then(|v| v.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    let mut items: Vec<Value> = Vec::new();
+    for entry in listings {
+        let is_sold = !matches!(entry.get("sold"), None | Some(Value::Null) | Some(Value::Bool(false)));
+        if is_sold {
+            continue;
+        }
+        let Some(item_id) = entry.get("item").and_then(|v| v.as_u64()) else {
+            continue;
+        };
+        let name = resolve_item_name(item_id);
+        let code = entry.get("code").and_then(|v| v.as_str()).unwrap_or("");
+        let author = entry
+            .get("name")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                entry
+                    .get("planet")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .unwrap_or(code);
+        let hay = format!("{name} {code} {author} #{item_id}");
+        if !matches_search_terms(&hay, search) {
+            continue;
+        }
+        let id = entry.get("id").and_then(|v| v.as_str()).unwrap_or(code);
+        let count = entry.get("n").and_then(|v| v.as_i64()).unwrap_or(1);
+        let price = entry.get("price").and_then(|v| v.as_i64());
+        let added = entry
+            .get("added")
+            .or_else(|| entry.get("checked"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        items.push(json!({
+            "id": format!("rack-{id}"),
+            "item_name": name,
+            "item_count": count,
+            "price": price,
+            "star_code": code,
+            "author_name": author,
+            "created_at": added,
+            "status": "active",
+        }));
+    }
+    items
+}
+
+pub(super) fn extract_wanted_rows(raw: &Value, search: &str) -> Vec<Value> {
+    let requests = raw
+        .get("requests")
+        .and_then(|v| v.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    let mut items: Vec<Value> = Vec::new();
+    for entry in requests {
+        let want = entry
+            .get("want")
+            .and_then(|v| v.as_array())
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let Some(first) = want.first().and_then(|v| v.as_array()) else {
+            continue;
+        };
+        let Some(first_id) = first.first().and_then(|v| v.as_u64()) else {
+            continue;
+        };
+        let first_qty = first.get(1).and_then(|v| v.as_i64()).unwrap_or(1);
+        let first_name = resolve_item_name(first_id);
+
+        let mut extra_parts: Vec<String> = Vec::new();
+        for pair in want.iter().skip(1) {
+            if let Some(arr) = pair.as_array() {
+                if let Some(iid) = arr.first().and_then(|v| v.as_u64()) {
+                    let qty = arr.get(1).and_then(|v| v.as_i64()).unwrap_or(1);
+                    extra_parts.push(format!("{} ×{}", resolve_item_name(iid), qty));
+                }
+            }
+        }
+
+        let uid = entry.get("uid").and_then(|v| v.as_str()).unwrap_or("");
+        let author = entry
+            .get("name")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(uid);
+        let hay = format!("{first_name} {} {uid} {author}", extra_parts.join(" "));
+        if !matches_search_terms(&hay, search) {
+            continue;
+        }
+
+        let give = entry.get("give");
+        let give_kind = give
+            .and_then(|g| g.get("kind"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let price = if give_kind == "dough" {
+            give.and_then(|g| g.get("n")).and_then(|v| v.as_i64())
+        } else {
+            None
+        };
+
+        let notes = extra_parts.join(", ");
+        let id = entry.get("id").and_then(|v| v.as_str()).unwrap_or(uid);
+        let at = entry.get("at").and_then(|v| v.as_str()).unwrap_or("");
+        items.push(json!({
+            "id": format!("req-{id}"),
+            "item_name": first_name,
+            "item_count": first_qty,
+            "price": price,
+            "author_uid": uid,
+            "author_name": author,
+            "notes": notes,
+            "created_at": at,
+            "status": "active",
+        }));
+    }
+    items
+}
+
+pub(super) fn match_glenn_catalog_items(
+    glenn_items: &[Value],
+    search: &str,
+) -> Vec<(u64, String, i64, i64)> {
+    let terms = split_search_terms(search);
+    let mut matched: Vec<(u8, i64, u64, String, i64)> = Vec::new();
+    for entry in glenn_items {
+        let Some(id) = entry.get("id").and_then(|v| v.as_u64()) else {
+            continue;
+        };
+        let name = resolve_item_name(id);
+        let Some(rank) = glenn_search_rank(id, &name, &terms) else {
+            continue;
+        };
+        let price = entry.get("price").and_then(|v| v.as_i64()).unwrap_or(0);
+        let count = entry.get("n").and_then(|v| v.as_i64()).unwrap_or(0);
+        matched.push((rank, count, id, name, price));
+    }
+    // Exact matches (rank 0) and prefix matches (rank 1) always sort ahead of substring matches (rank 2).
+    matched.sort_by_key(|(rank, count, id, _, _)| (*rank, *count, *id));
+    matched
+        .into_iter()
+        .map(|(_, count, id, name, price)| (id, name, price, count))
+        .collect()
+}
+
+struct GametaCtx<'a> {
+    server: &'a str,
+    search: String,
+    crop: String,
+    sort_asc: bool,
+    force: bool,
+    window: String,
+    n: &'a Normalized,
+}
+
+async fn fetch_vegetable_preset(
+    state: &Arc<AggregatorState>,
+    ctx: &GametaCtx<'_>,
+) -> Result<FetchOutcome, AggregatorError> {
+    let path = format!("/petit-planet/api/planets/market?server={}", ctx.server);
+    let raw = state
+        .fetch_gameta_raw(GametaRawRequest {
+            path: &path,
+            kind: GametaRawKind::Market,
+            ttl_ms: 90_000,
+            force_refresh: ctx.force,
+            window_key: &ctx.window,
         })
-        .clamp(1, 50) as usize;
-    let force = request.force_refresh == Some(true);
-    let search = request.search.as_deref().unwrap_or("").trim();
-    let crop_filter = request.crop.as_deref().unwrap_or("").trim();
-    let sort_asc = request.order.as_deref() == Some("asc");
+        .await?;
+    let (crops, _) = extract_market_rows(&raw.entry.value, "", "", false);
+    Ok(FetchOutcome::from_raw(
+        &raw,
+        json!({ "crops": crops, "locked": false }),
+    ))
+}
 
-    let (data, from_cache, ttl) = match endpoint {
-        AggregatorEndpoint::VegetablePreset => {
-            let (raw, hit) = fetch_gameta_json(
-                client,
-                &format!("/petit-planet/api/planets/market?server={server}"),
-                90_000,
-                force,
-                now,
-            )
-            .await?;
-            let (crops, _) = extract_market_rows(&raw, "", "", false);
-            (json!({ "crops": crops, "locked": false }), hit, 90_000)
-        }
-        AggregatorEndpoint::VegetablePrices => {
-            let (raw, hit) = fetch_gameta_json(
-                client,
-                &format!("/petit-planet/api/planets/market?server={server}"),
-                90_000,
-                force,
-                now,
-            )
-            .await?;
-            let (_, items) = extract_market_rows(&raw, crop_filter, search, sort_asc);
-            (paginate(items, page, limit), hit, 90_000)
-        }
-        AggregatorEndpoint::VegetableExport => {
-            let (raw, hit) = fetch_gameta_json(
-                client,
-                &format!("/petit-planet/api/planets/market?server={server}"),
-                90_000,
-                force,
-                now,
-            )
-            .await?;
-            let (_, items) = extract_market_rows(&raw, crop_filter, search, false);
-            let lines: Vec<String> = items
-                .into_iter()
-                .take(20)
-                .map(|item| {
-                    let crop = item
-                        .get("related_name")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    let price = item
-                        .get("related_value")
-                        .and_then(|v| v.as_i64())
-                        .unwrap_or(0);
-                    let code = item
-                        .get("star_code")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    format!("{crop}: {price} · {code}")
-                })
-                .collect();
-            (json!({ "text": lines.join("\n") }), hit, 30_000)
-        }
-        AggregatorEndpoint::ShopItems => {
-            let (raw, hit) = fetch_gameta_json(
-                client,
-                &format!("/petit-planet/api/planets/glenn?server={server}"),
-                120_000,
-                force,
-                now,
-            )
-            .await?;
-            let glenn_items = raw
-                .get("items")
-                .and_then(|v| v.as_array())
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
+async fn fetch_vegetable_prices(
+    state: &Arc<AggregatorState>,
+    ctx: &GametaCtx<'_>,
+) -> Result<FetchOutcome, AggregatorError> {
+    let path = format!("/petit-planet/api/planets/market?server={}", ctx.server);
+    let raw = state
+        .fetch_gameta_raw(GametaRawRequest {
+            path: &path,
+            kind: GametaRawKind::Market,
+            ttl_ms: 90_000,
+            force_refresh: ctx.force,
+            window_key: &ctx.window,
+        })
+        .await?;
+    let (_, items) = extract_market_rows(&raw.entry.value, &ctx.crop, &ctx.search, ctx.sort_asc);
+    Ok(FetchOutcome::from_raw(
+        &raw,
+        paginate(items, ctx.n.page, ctx.n.limit),
+    ))
+}
 
-            if !search.is_empty() {
-                let mut matched: Vec<(u64, String, i64, i64)> = Vec::new();
-                for entry in glenn_items {
-                    let Some(id) = entry.get("id").and_then(|v| v.as_u64()) else {
-                        continue;
-                    };
-                    let name = resolve_item_name(id);
-                    let hay = format!("{name} #{id}");
-                    if matches_search_terms(&hay, search) {
-                        let price = entry.get("price").and_then(|v| v.as_i64()).unwrap_or(0);
-                        let count = entry.get("n").and_then(|v| v.as_i64()).unwrap_or(0);
-                        matched.push((id, name, price, count));
+async fn fetch_vegetable_export(
+    state: &Arc<AggregatorState>,
+    ctx: &GametaCtx<'_>,
+) -> Result<FetchOutcome, AggregatorError> {
+    let path = format!("/petit-planet/api/planets/market?server={}", ctx.server);
+    let raw = state
+        .fetch_gameta_raw(GametaRawRequest {
+            path: &path,
+            kind: GametaRawKind::Market,
+            ttl_ms: 90_000,
+            force_refresh: ctx.force,
+            window_key: &ctx.window,
+        })
+        .await?;
+    let (_, items) = extract_market_rows(&raw.entry.value, &ctx.crop, &ctx.search, false);
+    let lines: Vec<String> = items
+        .into_iter()
+        .take(20)
+        .map(|item| {
+            let crop = item
+                .get("related_name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let price = item
+                .get("related_value")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let code = item
+                .get("star_code")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            format!("{crop}: {price} · {code}")
+        })
+        .collect();
+    let mut outcome = FetchOutcome::from_raw(&raw, json!({ "text": lines.join("\n") }));
+    outcome.expires_at = outcome.expires_at.min(outcome.fetched_at + 30_000);
+    Ok(outcome)
+}
+
+async fn fetch_shop_items(
+    state: &Arc<AggregatorState>,
+    ctx: &GametaCtx<'_>,
+) -> Result<FetchOutcome, AggregatorError> {
+    let catalog_path = format!("/petit-planet/api/planets/glenn?server={}", ctx.server);
+    let catalog_raw = state
+        .fetch_gameta_raw(GametaRawRequest {
+            path: &catalog_path,
+            kind: GametaRawKind::GlennCatalog,
+            ttl_ms: 120_000,
+            force_refresh: ctx.force,
+            window_key: &ctx.window,
+        })
+        .await?;
+    let glenn_items = catalog_raw
+        .entry
+        .value
+        .get("items")
+        .and_then(|v| v.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    if ctx.search.is_empty() {
+        let mut catalog_rows: Vec<(i64, Value)> = Vec::new();
+        for entry in glenn_items {
+            let Some(id) = entry.get("id").and_then(|v| v.as_u64()) else {
+                continue;
+            };
+            let price = entry.get("price").and_then(|v| v.as_i64()).unwrap_or(0);
+            let planet_count = entry.get("n").and_then(|v| v.as_i64()).unwrap_or(0);
+            let name = resolve_item_name(id);
+            catalog_rows.push((
+                planet_count,
+                json!({
+                    "id": format!("glenn-cat-{id}"),
+                    "item_name": name,
+                    "price": price,
+                    "item_count": planet_count,
+                    "author_name": format!("{} ({})", ctx.server.to_uppercase(), planet_count),
+                    "gameta_catalog_item": true,
+                    "status": "active",
+                }),
+            ));
+        }
+        catalog_rows.sort_by_key(|(count, _)| *count);
+        let items = catalog_rows.into_iter().map(|(_, v)| v).collect();
+        return Ok(FetchOutcome::from_raw(
+            &catalog_raw,
+            paginate(items, ctx.n.page, ctx.n.limit),
+        ));
+    }
+
+    let matched = match_glenn_catalog_items(glenn_items, &ctx.search);
+    let mut seller_cards: Vec<Value> = Vec::new();
+    let mut all_from_cache = catalog_raw.from_cache;
+    let mut any_stale = catalog_raw.stale;
+    let mut degraded_reason = catalog_raw.degraded_reason.clone();
+    let mut upstream_status = catalog_raw.upstream_status;
+    let mut fetched_at = catalog_raw.entry.fetched_at;
+    let mut expires_at = catalog_raw.entry.expires_at;
+    let mut cooldown_until = catalog_raw.entry.cooldown_until;
+
+    let mut attempted = 0_usize;
+    let mut succeeded = 0_usize;
+    let mut last_error: Option<AggregatorError> = None;
+
+    for (id, name, default_price, _) in matched.into_iter().take(4) {
+        attempted += 1;
+        let item_path = format!(
+            "/petit-planet/api/planets/glenn/item?server={}&id={id}",
+            ctx.server
+        );
+        match state
+            .fetch_gameta_raw(GametaRawRequest {
+                path: &item_path,
+                kind: GametaRawKind::GlennItem,
+                ttl_ms: 120_000,
+                force_refresh: ctx.force,
+                window_key: &ctx.window,
+            })
+            .await
+        {
+            Ok(seller_raw) => {
+                succeeded += 1;
+                all_from_cache &= seller_raw.from_cache;
+                if seller_raw.stale {
+                    any_stale = true;
+                    if degraded_reason.is_none() {
+                        degraded_reason = seller_raw.degraded_reason.clone();
                     }
+                    upstream_status = seller_raw.upstream_status;
                 }
-                matched.sort_by_key(|(_, _, _, count)| *count);
+                if !seller_raw.from_cache {
+                    fetched_at = fetched_at.max(seller_raw.entry.fetched_at);
+                }
+                cooldown_until = cooldown_until.max(seller_raw.entry.cooldown_until);
+                expires_at = expires_at.min(seller_raw.entry.expires_at);
 
-                let mut seller_cards: Vec<Value> = Vec::new();
-                for (id, name, default_price, _) in matched.into_iter().take(4) {
-                    if let Ok((seller_raw, _)) = fetch_gameta_json(
-                        client,
-                        &format!("/petit-planet/api/planets/glenn/item?server={server}&id={id}"),
-                        120_000,
-                        force,
-                        now,
-                    )
-                    .await
-                    {
-                        if let Some(sellers) =
-                            seller_raw.get("sellers").and_then(|v| v.as_array())
-                        {
-                            for seller in sellers.iter().take(30) {
-                                let code = seller
-                                    .get("code")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("");
-                                let sid = seller
-                                    .get("id")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or(code);
-                                let price = seller
-                                    .get("price")
-                                    .and_then(|v| v.as_i64())
-                                    .unwrap_or(default_price);
-                                seller_cards.push(json!({
-                                    "id": format!("glenn-{id}-{sid}"),
-                                    "item_name": name,
-                                    "price": price,
-                                    "item_count": 1,
-                                    "star_code": code,
-                                    "author_name": format!("gameta · {}", server.to_uppercase()),
-                                    "status": "active",
-                                }));
-                            }
-                        }
-                    }
-                }
-                (paginate(seller_cards, page, limit), hit, 120_000)
-            } else {
-                let mut catalog_rows: Vec<(i64, Value)> = Vec::new();
-                for entry in glenn_items {
-                    let Some(id) = entry.get("id").and_then(|v| v.as_u64()) else {
-                        continue;
-                    };
-                    let price = entry.get("price").and_then(|v| v.as_i64()).unwrap_or(0);
-                    let planet_count = entry.get("n").and_then(|v| v.as_i64()).unwrap_or(0);
-                    let name = resolve_item_name(id);
-                    catalog_rows.push((
-                        planet_count,
-                        json!({
-                            "id": format!("glenn-cat-{id}"),
+                if let Some(sellers) = seller_raw
+                    .entry
+                    .value
+                    .get("sellers")
+                    .and_then(|v| v.as_array())
+                {
+                    for seller in sellers.iter().take(30) {
+                        let code = seller.get("code").and_then(|v| v.as_str()).unwrap_or("");
+                        let sid = seller.get("id").and_then(|v| v.as_str()).unwrap_or(code);
+                        let price = seller
+                            .get("price")
+                            .and_then(|v| v.as_i64())
+                            .unwrap_or(default_price);
+                        seller_cards.push(json!({
+                            "id": format!("glenn-{id}-{sid}"),
                             "item_name": name,
                             "price": price,
-                            "item_count": planet_count,
-                            "author_name": format!("{} ({})", server.to_uppercase(), planet_count),
-                            "gameta_catalog_item": true,
+                            "item_count": 1,
+                            "star_code": code,
+                            "author_name": format!("gameta · {}", ctx.server.to_uppercase()),
                             "status": "active",
-                        }),
-                    ));
-                }
-                catalog_rows.sort_by_key(|(count, _)| *count);
-                let items = catalog_rows.into_iter().map(|(_, v)| v).collect();
-                (paginate(items, page, limit), hit, 120_000)
-            }
-        }
-        AggregatorEndpoint::ConsignmentItems => {
-            let (raw, hit) = fetch_gameta_json(
-                client,
-                &format!("/petit-planet/api/trading/listings?server={server}"),
-                90_000,
-                force,
-                now,
-            )
-            .await?;
-            let listings = raw
-                .get("listings")
-                .and_then(|v| v.as_array())
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-
-            let mut items: Vec<Value> = Vec::new();
-            for entry in listings {
-                if entry.get("sold").is_some_and(|v| !v.is_null()) {
-                    continue;
-                }
-                let Some(item_id) = entry.get("item").and_then(|v| v.as_u64()) else {
-                    continue;
-                };
-                let name = resolve_item_name(item_id);
-                let code = entry
-                    .get("code")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let author = entry
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.trim().is_empty())
-                    .or_else(|| {
-                        entry
-                            .get("planet")
-                            .and_then(|v| v.as_str())
-                            .filter(|s| !s.trim().is_empty())
-                    })
-                    .unwrap_or(code);
-                let hay = format!("{name} {code} {author} #{item_id}");
-                if !matches_search_terms(&hay, search) {
-                    continue;
-                }
-                let id = entry
-                    .get("id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(code);
-                let count = entry.get("n").and_then(|v| v.as_i64()).unwrap_or(1);
-                let price = entry.get("price").and_then(|v| v.as_i64());
-                let added = entry
-                    .get("added")
-                    .or_else(|| entry.get("checked"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                items.push(json!({
-                    "id": format!("rack-{id}"),
-                    "item_name": name,
-                    "item_count": count,
-                    "price": price,
-                    "star_code": code,
-                    "author_name": author,
-                    "created_at": added,
-                    "status": "active",
-                }));
-            }
-            (paginate(items, page, limit), hit, 90_000)
-        }
-        AggregatorEndpoint::WantedItems => {
-            let (raw, hit) = fetch_gameta_json(
-                client,
-                &format!("/petit-planet/api/trading/requests?server={server}"),
-                90_000,
-                force,
-                now,
-            )
-            .await?;
-            let requests = raw
-                .get("requests")
-                .and_then(|v| v.as_array())
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-
-            let mut items: Vec<Value> = Vec::new();
-            for entry in requests {
-                let want = entry
-                    .get("want")
-                    .and_then(|v| v.as_array())
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                let Some(first) = want.first().and_then(|v| v.as_array()) else {
-                    continue;
-                };
-                let Some(first_id) = first.first().and_then(|v| v.as_u64()) else {
-                    continue;
-                };
-                let first_qty = first.get(1).and_then(|v| v.as_i64()).unwrap_or(1);
-                let first_name = resolve_item_name(first_id);
-
-                let mut extra_parts: Vec<String> = Vec::new();
-                for pair in want.iter().skip(1) {
-                    if let Some(arr) = pair.as_array() {
-                        if let Some(iid) = arr.first().and_then(|v| v.as_u64()) {
-                            let qty = arr.get(1).and_then(|v| v.as_i64()).unwrap_or(1);
-                            extra_parts.push(format!("{} ×{}", resolve_item_name(iid), qty));
-                        }
+                        }));
                     }
                 }
-
-                let uid = entry.get("uid").and_then(|v| v.as_str()).unwrap_or("");
-                let author = entry
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or(uid);
-                let hay = format!("{first_name} {} {uid} {author}", extra_parts.join(" "));
-                if !matches_search_terms(&hay, search) {
-                    continue;
-                }
-
-                let give = entry.get("give");
-                let give_kind = give
-                    .and_then(|g| g.get("kind"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let price = if give_kind == "dough" {
-                    give.and_then(|g| g.get("n")).and_then(|v| v.as_i64())
-                } else {
-                    None
-                };
-
-                let notes = extra_parts.join(", ");
-                let id = entry
-                    .get("id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(uid);
-                let at = entry.get("at").and_then(|v| v.as_str()).unwrap_or("");
-                items.push(json!({
-                    "id": format!("req-{id}"),
-                    "item_name": first_name,
-                    "item_count": first_qty,
-                    "price": price,
-                    "author_uid": uid,
-                    "author_name": author,
-                    "notes": notes,
-                    "created_at": at,
-                    "status": "active",
-                }));
             }
-            (paginate(items, page, limit), hit, 90_000)
+            Err(err) => {
+                last_error = Some(err);
+            }
         }
-        AggregatorEndpoint::FeaturedFlowers => (paginate(Vec::new(), page, limit), true, 120_000),
-        AggregatorEndpoint::ShopHot => (json!({ "searched": [], "copied": [] }), true, 120_000),
-        AggregatorEndpoint::ShopItemCatalog => (json!({ "items": [] }), true, 120_000),
-        AggregatorEndpoint::MyPosts => (json!({ "items": [] }), true, 0),
-        AggregatorEndpoint::WantedOffers => (json!({ "offers": [] }), true, 0),
+    }
+
+    if attempted > 0 && succeeded == 0 {
+        return Err(last_error.unwrap_or_else(|| AggregatorError::upstream(503, 0)));
+    }
+
+    Ok(FetchOutcome {
+        data: paginate(seller_cards, ctx.n.page, ctx.n.limit),
+        from_cache: all_from_cache,
+        stale: any_stale,
+        degraded_reason,
+        upstream_status,
+        fetched_at,
+        expires_at,
+        cooldown_until,
+    })
+}
+
+async fn fetch_consignment_items(
+    state: &Arc<AggregatorState>,
+    ctx: &GametaCtx<'_>,
+) -> Result<FetchOutcome, AggregatorError> {
+    let path = format!("/petit-planet/api/trading/listings?server={}", ctx.server);
+    let raw = state
+        .fetch_gameta_raw(GametaRawRequest {
+            path: &path,
+            kind: GametaRawKind::Listings,
+            ttl_ms: 90_000,
+            force_refresh: ctx.force,
+            window_key: &ctx.window,
+        })
+        .await?;
+    let items = extract_consignment_rows(&raw.entry.value, &ctx.search);
+    Ok(FetchOutcome::from_raw(
+        &raw,
+        paginate(items, ctx.n.page, ctx.n.limit),
+    ))
+}
+
+async fn fetch_wanted_items(
+    state: &Arc<AggregatorState>,
+    ctx: &GametaCtx<'_>,
+) -> Result<FetchOutcome, AggregatorError> {
+    let path = format!("/petit-planet/api/trading/requests?server={}", ctx.server);
+    let raw = state
+        .fetch_gameta_raw(GametaRawRequest {
+            path: &path,
+            kind: GametaRawKind::Requests,
+            ttl_ms: 90_000,
+            force_refresh: ctx.force,
+            window_key: &ctx.window,
+        })
+        .await?;
+    let items = extract_wanted_rows(&raw.entry.value, &ctx.search);
+    Ok(FetchOutcome::from_raw(
+        &raw,
+        paginate(items, ctx.n.page, ctx.n.limit),
+    ))
+}
+
+pub(super) async fn fetch_gameta(
+    state: &Arc<AggregatorState>,
+    request: &AggregatorFetchRequest,
+    n: &Normalized,
+    server: &str,
+) -> Result<AggregatorFetchResponse, AggregatorError> {
+    let endpoint = n.endpoint;
+    let now = state.now();
+    let ctx = GametaCtx {
+        server,
+        search: bounded_text(&request.search, 64),
+        crop: bounded_text(&request.crop, 32),
+        sort_asc: request.order.as_deref() == Some("asc"),
+        force: request.force_refresh == Some(true),
+        window: window_key(endpoint, now),
+        n,
+    };
+
+    let outcome = match endpoint {
+        AggregatorEndpoint::VegetablePreset => fetch_vegetable_preset(state, &ctx).await?,
+        AggregatorEndpoint::VegetablePrices => fetch_vegetable_prices(state, &ctx).await?,
+        AggregatorEndpoint::VegetableExport => fetch_vegetable_export(state, &ctx).await?,
+        AggregatorEndpoint::ShopItems => fetch_shop_items(state, &ctx).await?,
+        AggregatorEndpoint::ConsignmentItems => fetch_consignment_items(state, &ctx).await?,
+        AggregatorEndpoint::WantedItems => fetch_wanted_items(state, &ctx).await?,
+        AggregatorEndpoint::FeaturedFlowers => {
+            FetchOutcome::static_empty(paginate(Vec::new(), n.page, n.limit), now, 120_000)
+        }
+        AggregatorEndpoint::ShopHot => {
+            FetchOutcome::static_empty(json!({ "searched": [], "copied": [] }), now, 120_000)
+        }
+        AggregatorEndpoint::ShopItemCatalog => {
+            FetchOutcome::static_empty(json!({ "items": [] }), now, 120_000)
+        }
+        AggregatorEndpoint::MyPosts => {
+            FetchOutcome::static_empty(json!({ "items": [] }), now, 0)
+        }
+        AggregatorEndpoint::WantedOffers => {
+            FetchOutcome::static_empty(json!({ "offers": [] }), now, 0)
+        }
+    };
+
+    let source = if outcome.stale {
+        "stale_fallback"
+    } else if outcome.from_cache {
+        "memory_cache"
+    } else {
+        "network_fresh"
     };
 
     Ok(AggregatorFetchResponse {
         endpoint,
-        cache_key,
-        source: if from_cache {
-            "memory_cache".into()
-        } else {
-            "network_fresh".into()
-        },
-        stale: false,
-        degraded_reason: None,
-        fetched_at: now,
-        expires_at: now + ttl,
-        cooldown_until: now + COOLDOWN,
+        cache_key: n.key.clone(),
+        source: source.into(),
+        stale: outcome.stale,
+        degraded_reason: outcome.degraded_reason,
+        fetched_at: outcome.fetched_at,
+        expires_at: outcome.expires_at,
+        cooldown_until: outcome.cooldown_until,
         etag: None,
-        upstream_status: Some(200),
-        window_key: window_key(endpoint, now),
-        data,
+        upstream_status: outcome.upstream_status,
+        window_key: ctx.window,
+        data: outcome.data,
     })
 }

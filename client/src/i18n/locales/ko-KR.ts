@@ -328,6 +328,9 @@ export default {
     retrySync: "동기화 재시도",
     viewSellers: "스타 코드 보기",
     publishExternalHint: "브라우저에서 gameta.gg 게시 페이지를 엽니다",
+    moreTabs: "더 보기",
+    catalogPlanets: "판매 플래닛",
+    catalogSelectHint: "아래 \"스타 코드 보기\"를 눌러 판매 플래닛을 확인하세요",
     catalogCategory: {
       furniture: "가구",
       clothing: "의류",

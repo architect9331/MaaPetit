@@ -4,7 +4,6 @@ import clsx from 'clsx';
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { AGGREGATOR_SOURCES, type AggregatorSource } from '@/types/config';
-import { aggregatorClearCache } from '@/services/aggregatorService';
 
 const SOURCE_META: Readonly<
   Record<
@@ -35,7 +34,6 @@ export function AggregatorSection() {
   const handleSelect = (source: AggregatorSource) => {
     if (source === aggregatorSource) return;
     setAggregatorSource(source);
-    void aggregatorClearCache().catch(() => {});
   };
 
   return (

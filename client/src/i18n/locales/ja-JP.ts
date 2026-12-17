@@ -328,6 +328,9 @@ export default {
     retrySync: "同期を再試行",
     viewSellers: "スターコードを見る",
     publishExternalHint: "ブラウザで gameta.gg の投稿ページを開きます",
+    moreTabs: "その他のタブ",
+    catalogPlanets: "販売中の惑星",
+    catalogSelectHint: "下の「スターコードを見る」から販売中の惑星を表示",
     catalogCategory: {
       furniture: "家具",
       clothing: "服飾",

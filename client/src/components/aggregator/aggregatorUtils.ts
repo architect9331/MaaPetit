@@ -77,7 +77,17 @@ export function getChannelSiteUrl(
 ): string {
   if (!isGametaSource(source)) return CHANNEL_SITE_URLS[channel];
   const lang = language.toLowerCase();
-  const prefix = lang.startsWith('vi') ? 'vi/' : lang.startsWith('zh') ? 'zh-hans/' : '';
+  const prefix = lang.startsWith('vi')
+    ? 'vi/'
+    : lang.startsWith('ja')
+      ? 'ja/'
+      : lang.startsWith('ko')
+        ? 'ko/'
+        : lang === 'zh-tw' || lang === 'zh-hk' || lang === 'zh-hant'
+          ? 'zh-hant/'
+          : lang.startsWith('zh')
+            ? 'zh-hans/'
+            : '';
   return `https://gameta.gg/petit-planet/${prefix}greenmarket/`;
 }
 

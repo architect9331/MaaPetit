@@ -55,6 +55,9 @@ describe('community market localisation', () => {
     expect(getChannelSiteUrl('vegetable_price', 'cn', 'vi-VN')).toBe('https://xbgd.sanha2333.cn/trade/vegetable-price');
     expect(getChannelSiteUrl('vegetable_price', 'gameta_asia', 'vi-VN')).toBe('https://gameta.gg/petit-planet/vi/greenmarket/');
     expect(getChannelSiteUrl('shop', 'gameta_us', 'en-US')).toBe('https://gameta.gg/petit-planet/greenmarket/');
-    expect(getChannelSiteUrl('shop', 'gameta_cht', 'zh-TW')).toBe('https://gameta.gg/petit-planet/zh-hans/greenmarket/');
+    expect(getChannelSiteUrl('shop', 'gameta_cht', 'zh-CN')).toBe('https://gameta.gg/petit-planet/zh-hans/greenmarket/');
+    expect(getChannelSiteUrl('shop', 'gameta_cht', 'zh-TW')).toBe('https://gameta.gg/petit-planet/zh-hant/greenmarket/');
+    expect(getChannelSiteUrl('shop', 'gameta_asia', 'ja-JP')).toBe('https://gameta.gg/petit-planet/ja/greenmarket/');
+    expect(getChannelSiteUrl('shop', 'gameta_asia', 'ko-KR')).toBe('https://gameta.gg/petit-planet/ko/greenmarket/');
   });
 });
