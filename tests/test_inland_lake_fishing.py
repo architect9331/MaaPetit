@@ -2738,6 +2738,57 @@ class InlandLakeBlockingPopupTests(unittest.TestCase):
         patrol.sync_sprint = lambda *_a, **_kw: False  # type: ignore[method-assign]
         return patrol
 
+    def test_line_loss_retries_only_after_confirmed_popup_clearance(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rt = SimpleNamespace(stopped=False, capture=lambda: frame, ocr=lambda **_: [])
+        for cue, cleared, remains, expected in (
+            (False, True, False, False), (True, False, False, False),
+            (True, True, True, False), (True, True, False, True),
+        ):
+            with self.subTest(cue=cue, cleared=cleared, remains=remains):
+                with patch.object(ilf, "has_fishing_blocking_popup_cue", side_effect=[cue, remains]), patch.object(
+                    ilf, "dismiss_fishing_blocking_popup", return_value=(cleared, frame)
+                ) as dismiss:
+                    vision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
+                    self.assertEqual(ilf._clear_line_loss_popup(rt, vision), expected)
+                    self.assertEqual(dismiss.call_count, int(cue))
+
+    def test_line_loss_requires_unobstructed_hud_when_available(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        rt = SimpleNamespace(stopped=False, capture=lambda: frame, log=lambda *args, **kw: None)
+        vision = SimpleNamespace(tool_tab_ready=True, rod_action_ready=True)
+        for idle, blurred, expected in ((False, False, False), (True, True, False), (True, False, True)):
+            with (
+                self.subTest(idle=idle, blurred=blurred),
+                patch.object(ilf, "has_fishing_blocking_popup_cue", side_effect=[True, False]),
+                patch.object(ilf, "dismiss_fishing_blocking_popup", return_value=(True, frame)),
+                patch.object(ilf, "is_idle_hud", return_value=idle),
+                patch.object(ilf, "_is_blurred_rod_occluded", return_value=blurred),
+            ):
+                self.assertEqual(ilf._clear_line_loss_popup(rt, vision), expected)
+
+    def test_line_loss_checks_only_verified_reward_layers(self) -> None:
+        blocked = np.zeros((720, 1280, 3), dtype=np.uint8)
+        clean = np.ones_like(blocked)
+        for title, prompt, expected in (
+            ("种星月卡每日福利", "点击任意处领取奖励", True),
+            ("获得物品", "点击屏幕继续", True),
+            ("立即充值", "点击屏幕继续", False),
+            ("", "点击屏幕继续", False),
+            ("", "知道了", False),
+        ):
+            with self.subTest(title=title, prompt=prompt):
+                clicks = []
+                hits = [OCRHit(title, (500, 130, 160, 30)), OCRHit(prompt, (500, 600, 180, 30))]
+                rt = SimpleNamespace(
+                    stopped=False, capture=lambda: clean if clicks else blocked,
+                    ocr=lambda *, roi, frame: hits if frame is blocked else [],
+                    click=lambda *xy, **kw: clicks.append(xy) is None, log=lambda *a, **kw: None,
+                )
+                vision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
+                self.assertEqual(ilf._clear_line_loss_popup(rt, vision), expected)
+                self.assertEqual(clicks, [(160, 540)] if expected else [])
+
     def test_patrol_guard_dismisses_monthly_and_season_cards_with_defer_flag(self) -> None:
         card_frame = np.full((720, 1280, 3), 24, dtype=np.uint8)
         reward_frame = np.full((720, 1280, 3), 48, dtype=np.uint8)
