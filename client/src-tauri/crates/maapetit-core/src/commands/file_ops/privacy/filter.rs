@@ -219,7 +219,7 @@ impl Filter {
                 writeln!(writer)?;
                 // The reader stops at the closing bracket. Consume only an
                 // immediately following newline, never the next record.
-                for b in [b'\r', b'\n'] {
+                for b in *b"\r\n" {
                     if reader.fill_buf()?.first() == Some(&b) {
                         reader.consume(1);
                     }
