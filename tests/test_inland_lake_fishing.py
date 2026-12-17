@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from collections import Counter
 import contextlib
 import json
 import math
@@ -26,10 +27,12 @@ from maapetit.agent.coastal_vision import (
     CastReticle,
     CoastalAdaptiveTracker,
     FishShadow,
+    PLAYER_SCREEN_CENTER,
     aim_and_cast_reticle,
 )
 from maapetit.agent.daily.runtime import FULL_ROI, OCRHit
 from maapetit.agent.fishing_shared import CastCaught, CastEscaped, StaminaReady
+from maapetit.agent.claim_assist import HudFootprintsClaimState
 from maapetit.agent.fishing_stats import VALID_MODES, FishingSessionTracker
 from maapetit.agent.fishing_stop import parse_fishing_stop_policy
 from maapetit.agent.fishing_vision import (
@@ -44,6 +47,7 @@ from maapetit.agent.inland_ai import (
     extract_soil_sandwich_white_line,
 )
 from maapetit.agent.inland_fishing_vision import (
+    InlandFishDetections,
     detect_inland_bobber,
     detect_inland_bobber_ripple,
     detect_inland_fish_shadows,
@@ -816,6 +820,105 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 skip_zones=[], auto_eat=True,
             )
         self.assertEqual((status, counters.stop_reason), ("stop", failed.stop_reason))
+
+    def test_seven_tiles_in_range_side_crop_target_retries_route(self) -> None:
+        from ._fishing_fakes import FakeRuntime, make_blank_frame
+
+        frame = make_blank_frame()
+        target = FishShadow(
+            cx=900.0,
+            cy=180.0,
+            area_px=800,
+            peak_contrast=52.0,
+            box=(880, 160, 40, 40),
+            dist_to_player=350.0,
+            source="ai_water_crop",
+        )
+        skip_zones = []
+        counters = ilf._SessionCounters()
+        with (
+            patch.object(ilf, "aim_and_cast_reticle", return_value=AimResult(
+                "cancelled", frame, cancel_reason="out_of_range",
+            )),
+            patch.object(ilf, "task_time") as clock,
+        ):
+            clock.monotonic.return_value = 10.0
+            result = ilf._fish_confirmed_target(
+                FakeRuntime(),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                SimpleNamespace(timed_stop=lambda: None),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                SimpleNamespace(),  # type: ignore[arg-type]
+                Counter(),
+                counters,
+                skip_zones,
+                target=target,
+                target_frame=frame,
+                detect_fish=lambda _img: [target],
+                target_quality="fish",
+                trial_cast_mode="seven_tiles",
+                verify_fish_before_release=False,
+                predictive_lead=False,
+                bite_timeout=1.0,
+                reel_timeout=1.0,
+                auto_eat=False,
+                record_harvest=False,
+                footprints_vision=None,
+                footprints_state=HudFootprintsClaimState(),
+            )
+
+        self.assertEqual(result.status, "retry_route")
+        self.assertEqual(result.cancel_reason, "out_of_range")
+        self.assertEqual(len(skip_zones), 0)
+
+    def test_seven_tiles_full_frame_side_target_skips_recast_without_recapture(self) -> None:
+        from ._fishing_fakes import FakeRuntime, make_blank_frame
+
+        frame = make_blank_frame()
+        target = FishShadow(
+            1240.0, 300.0, 800, 52, (1220, 280, 40, 40), 620.0, source="ai_fish"
+        )
+        runtime = FakeRuntime(frames=[frame])
+        skip_zones = []
+        with (
+            patch.object(ilf, "aim_and_cast_reticle", return_value=AimResult(
+                "cancelled", frame, cancel_reason="out_of_range",
+            )),
+            patch.object(ilf, "task_time") as clock,
+        ):
+            clock.monotonic.return_value = 10.0
+            result = ilf._fish_confirmed_target(
+                runtime, SimpleNamespace(), SimpleNamespace(), SimpleNamespace(),
+                SimpleNamespace(), SimpleNamespace(), SimpleNamespace(),
+                SimpleNamespace(timed_stop=lambda: None), SimpleNamespace(), SimpleNamespace(),
+                Counter(), ilf._SessionCounters(), skip_zones,
+                target=target, target_frame=frame, detect_fish=lambda _img: [target],
+                target_quality="all", trial_cast_mode="seven_tiles",
+                verify_fish_before_release=False, predictive_lead=False,
+                bite_timeout=1.0, reel_timeout=1.0, auto_eat=False,
+                record_harvest=False, footprints_vision=None,
+                footprints_state=HudFootprintsClaimState(),
+            )
+        self.assertEqual(result.status, "cancelled")
+        self.assertEqual(len(skip_zones), 1)
+        self.assertEqual(runtime._capture_idx, 0)
+
+    def test_extended_side_recast_rule_applies_to_all_detection_sources(self) -> None:
+        from maapetit.agent.action.inland_lake_fishing import _uses_extended_side_recast
+
+        for source in ("ai_fish", "ai_gold", "ai_water_crop"):
+            with self.subTest(source=source):
+                side = FishShadow(1240, 300, 800, 52, (1220, 280, 40, 40), 620, source=source)
+                self.assertTrue(_uses_extended_side_recast(side))
+        forward = FishShadow(650, 80, 800, 52, (630, 60, 40, 40), 430, source="ai_fish")
+        normal_range = FishShadow(900, 180, 800, 52, (880, 160, 40, 40), 400, source="ai_gold")
+        self.assertFalse(_uses_extended_side_recast(forward))
+        self.assertFalse(_uses_extended_side_recast(normal_range))
 
     def test_eat_releases_walk_and_ignores_lingering_zero_only_briefly(self) -> None:
         from ._fishing_fakes import FakeForegroundInput, FakeRuntime, make_blank_frame
@@ -1846,6 +1949,9 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             stopped = False
             controller = object()
 
+            def __init__(self) -> None:
+                self.stopped = False
+
             def capture(self) -> np.ndarray:
                 return frame
 
@@ -1921,7 +2027,143 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             self.assertEqual(mock_det.call_args.kwargs.get("conf_fish"), ilf.ESCAPE_WEAK_RECHECK_CONF_FISH)
             self.assertIs(mock_det.call_args.kwargs.get("mask_route_line"), False)
             self.assertIs(mock_det.call_args.kwargs.get("use_inland_seg"), False)
-            self.assertIs(mock_det.call_args.kwargs.get("inland_segmenter"), fake_seg)
+        self.assertIs(mock_det.call_args.kwargs.get("inland_segmenter"), fake_seg)
+
+    def test_run_inland_lake_fishing_keeps_patrol_crop_provenance_for_confirmation(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        water = np.zeros(frame.shape[:2], dtype=np.uint8)
+        water[:, 640:] = 255
+        # The target lies on the extended right-side diagonal: dx/dy is still
+        # side-dominant when measured from the tile-player center (640, 450).
+        wl = np.zeros(frame.shape[:2], dtype=np.uint8)
+        wl[100:520, 628:652] = 255
+        seg_res = InlandSegResult(
+            white_line_mask=wl,
+            water_mask=water,
+            white_line_px=int(np.count_nonzero(wl)),
+            water_px=int(np.count_nonzero(water)),
+        )
+        fake_seg = SimpleNamespace(backend="onnxruntime", segment=lambda *_a, **_kw: seg_res)
+        # Crop 0 covers x >= 560 when the water is mostly on the right; the side target
+        # is only ready through seven-tile reach and was found by the crop supplement.
+        target = FishShadow(1250, 350, 900, 75, (1210, 330, 80, 50), 650, source="ai_water_crop")
+        detection_calls: list[dict[str, object]] = []
+
+        def _fake_detect(_img: np.ndarray, **kwargs: object) -> InlandFishDetections:
+            detection_calls.append(dict(kwargs))
+            if not kwargs.get("crop_only"):
+                return InlandFishDetections()
+            found = InlandFishDetections([target])
+            found.crop_indices[(target.cx, target.cy)] = int(kwargs.get("water_crop_index", 0))
+            return found
+
+        school_calls: list[dict[str, object]] = []
+        confirm_detectors: list[object] = []
+
+        def _fake_school(*_a: object, **kw: object) -> tuple[str, float]:
+            school_calls.append(dict(kw))
+            return ("stop", 0.0)
+
+        def _fake_confirm(_rt: object, fish: FishShadow, *_a: object, **kw: object):
+            confirm_detector = kw.get("confirm_detector")
+            confirm_detectors.append(confirm_detector)
+            if callable(confirm_detector):
+                confirm_detector(frame)
+            return (fish, frame)
+
+        class _MinimalRuntime:
+            display_profile = ilf.DisplayProfile.WINDOWED
+            capture_horizontal_scale = 1.0
+            capture_vertical_scale = 1.0
+            stopped = False
+            controller = object()
+
+            def capture(self) -> np.ndarray:
+                return frame
+
+            def sleep(self, _s: float) -> None:
+                return None
+
+            def log(self, _msg: str, **_kw: object) -> None:
+                return None
+
+            def find_text(self, *_a: object, **_kw: object) -> None:
+                return None
+
+        class _MinimalAdapter:
+            bindings = SimpleNamespace(get=lambda _k: SimpleNamespace(kind="key", code=87))
+
+            def check(self) -> None:
+                return None
+
+            def foreground(self) -> bool:
+                return False
+
+            def _down(self, _b: object) -> None:
+                return None
+
+            def release_key(self, _code: int) -> None:
+                return None
+
+            def wait(self, _s: float, **_kw: object) -> None:
+                return None
+
+            def release(self) -> None:
+                return None
+
+        runtime = _MinimalRuntime()
+        fake_tracker = SimpleNamespace(
+            try_detect_account=lambda *_a, **_kw: None,
+            finish=lambda **_kw: True,
+            fish_rarity={},
+            account_key="default",
+        )
+        with (
+            patch.object(ilf, "get_inland_segmenter", return_value=fake_seg),
+            patch.object(ilf, "get_fish_detector", return_value=object()),
+            patch.object(ilf, "detect_inland_fish_shadows", side_effect=_fake_detect),
+            patch.object(ilf, "filter_castable_inland_fishes", side_effect=lambda fishes, **_kw: list(fishes)),
+            patch.object(ilf, "is_ready_to_cast_inland", return_value=True),
+            patch.object(ilf, "_confirm_inland_fish", side_effect=_fake_confirm),
+            patch.object(ilf, "_run_confirmed_school_session", side_effect=_fake_school),
+            patch.object(ilf._ContinuousLinePatrol, "step", return_value=("route_end", 0.0)),
+            patch.object(ilf, "ensure_fishing_rod_equipped", return_value=True),
+            patch.object(ilf, "_clear_startup_blocking_popup", return_value=False),
+            patch.object(ilf, "ensure_walk_mode", return_value=None),
+            patch.object(ilf, "pitch_to_top_down", return_value=None),
+            patch.object(ilf, "relative_camera", return_value=None),
+            patch.object(ilf, "FishingSessionTracker", return_value=fake_tracker),
+            patch.object(ilf, "CoastalSampleCollector", return_value=SimpleNamespace(submit=lambda *_a, **_kw: False)),
+            patch("maapetit.agent.telemetry.record_task_metrics"),
+        ):
+            ilf.run_inland_lake_fishing(
+                runtime,  # type: ignore[arg-type]
+                _MinimalAdapter(),  # type: ignore[arg-type]
+                {"trial_cast_mode": "seven_tiles", "auto_eat": False},
+                plan_line_fn=ilf.plan_white_line_contour_2d,
+                fishing_vision=SimpleNamespace(bite_ready=True, tool_tab_ready=False, rod_action_ready=False),  # type: ignore[arg-type]
+                coastal_vision=SimpleNamespace(reticle_ready=True),  # type: ignore[arg-type]
+                food_vision=SimpleNamespace(ready=False),  # type: ignore[arg-type]
+                dialogue_detector=SimpleNamespace(detect=lambda _f: None),  # type: ignore[arg-type]
+                network_guard=SimpleNamespace(check_and_recover=lambda _rt, f, **_kw: ilf.NetworkOk(frame=f)),  # type: ignore[arg-type]
+            )
+
+        self.assertEqual(len(school_calls), 1, [
+            {key: value for key, value in call.items() if key != "water_mask"}
+            for call in detection_calls
+        ])
+        self.assertEqual(school_calls[0].get("trial_cast_mode"), "seven_tiles")
+        self.assertTrue(callable(school_calls[0].get("detect_weak_fish")))
+        crop_calls = [item for item in detection_calls if item.get("crop_only")]
+        self.assertEqual(len(crop_calls), 2)
+        self.assertIsNotNone(crop_calls[0].get("water_mask"))
+        self.assertIsNone(crop_calls[1].get("water_mask"))
+        self.assertEqual(len(confirm_detectors), 1)
+        confirm_detector = confirm_detectors[0]
+        self.assertTrue(callable(confirm_detector))
+        self.assertTrue(crop_calls[1]["zoom_water"])
+        self.assertEqual(crop_calls[1]["water_crop_index"], 0)
+        self.assertEqual(crop_calls[1]["trial_cast_mode"], "seven_tiles")
 
     def test_grazed_cast_escape_checker_triggers_fast_and_recasts_once(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -2085,6 +2327,35 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertFalse(result.succeeded)
         self.assertEqual(result.stop_reason, "no_start_line")
 
+    def test_trial_cast_mode_manifest_wiring(self) -> None:
+        manifest = json.loads((ROOT / "tasks" / "Fishing.json").read_text(encoding="utf-8"))
+        option_name = "InlandLakeFishing_TrialCastMode"
+        entry = "MaaPetit_InlandLakeFishing"
+        self.assertEqual(
+            [task["name"] for task in manifest["task"] if option_name in task.get("option", [])],
+            ["fishing_inland_lake"],
+        )
+        option = manifest["option"][option_name]
+        self.assertEqual(option["type"], "select")
+        self.assertEqual(option["default_case"], "original")
+        self.assertCountEqual([case["name"] for case in option["cases"]], ["original", "seven_tiles"])
+        refs = [option["label"], option["description"]]
+        for case in option["cases"]:
+            with self.subTest(case=case["name"]):
+                self.assertEqual(case["pipeline_override"], {
+                    entry: {"custom_action_param": {"trial_cast_mode": case["name"]}},
+                })
+            refs.append(case["label"])
+        for locale in ("zh_cn", "en_us", "vi_vn"):
+            translations = json.loads((ROOT / "resource" / "i18n" / f"{locale}.json").read_text(encoding="utf-8"))
+            for ref in refs:
+                with self.subTest(locale=locale, ref=ref):
+                    self.assertTrue(ref.startswith("$"))
+                    self.assertTrue(translations[ref[1:]].strip())
+
+        pipeline = json.loads((ROOT / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8"))
+        self.assertEqual(pipeline[entry]["custom_action_param"]["trial_cast_mode"], option["default_case"])
+
     def test_task_pipeline_and_action_wiring(self) -> None:
         fishing_cfg = json.loads((ROOT / "tasks" / "Fishing.json").read_text(encoding="utf-8"))
         zh_i18n = json.loads((ROOT / "resource" / "i18n" / "zh_cn.json").read_text(encoding="utf-8"))
@@ -2227,6 +2498,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(common_pipe["MaaPetit_InlandLakeFishing"]["custom_action"], "maapetit.inland_lake_fishing")
         self.assertEqual(param["cast_strategy"], DEFAULT_COASTAL_CAST_STRATEGY)
         self.assertEqual(param["line_model"], DEFAULT_INLAND_LINE_MODEL)
+        self.assertEqual(param["trial_cast_mode"], "original")
         self.assertIs(param["enable_sprint"], True)
         self.assertEqual((param["sunrise"], param["sunset"]), ("07:00", "16:00"))
 

@@ -958,6 +958,32 @@
         }
       ]
     },
+    "InlandLakeFishing_TrialCastMode": {
+      "type": "select",
+      "label": "$option.InlandLakeFishing_TrialCastMode.label",
+      "description": "$option.InlandLakeFishing_TrialCastMode.description",
+      "default_case": "original",
+      "cases": [
+        {
+          "name": "original",
+          "label": "$option.InlandLakeFishing_TrialCastMode.case.original",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": { "trial_cast_mode": "original" }
+            }
+          }
+        },
+        {
+          "name": "seven_tiles",
+          "label": "$option.InlandLakeFishing_TrialCastMode.case.seven_tiles",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": { "trial_cast_mode": "seven_tiles" }
+            }
+          }
+        }
+      ]
+    },
     "InlandLakeFishing_LineModel": {
       "type": "select",
       "label": "$option.InlandLakeFishing_LineModel.label",
@@ -1608,6 +1634,7 @@
         "InlandLakeFishing_NoCatchStop",
         "InlandLakeFishing_TargetQuality",
         "InlandLakeFishing_CastStrategy",
+        "InlandLakeFishing_TrialCastMode",
         "InlandLakeFishing_LineModel",
         "InlandLakeFishing_RouteEndMode",
         "InlandLakeFishing_EnableSprint",
