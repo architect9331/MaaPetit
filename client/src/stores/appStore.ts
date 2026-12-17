@@ -1924,7 +1924,9 @@ export const useAppStore = create<AppState>()(
         },
         recentlyClosed: (config.recentlyClosed || []).map(migrateFlow).map((rc) => ({
           ...rc,
-          tasks: rc.tasks.map((t) =>
+          tasks: rc.tasks.filter((task) => (
+            task.taskName !== 'recipe_explore' || pi?.name !== 'MaaPetit' || validTaskNames.has(task.taskName)
+          )).map((t) =>
             isMxuSpecialTask(t.taskName)
               ? t
               : {

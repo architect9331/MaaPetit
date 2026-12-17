@@ -12,7 +12,7 @@ def progress_overlay(runtime, *, on_focus_loss: Callable[[], None] | None = None
         yield lambda text: None
         return
 
-    from maapetit.agent.recipe_hint_window import (
+    from maapetit.agent._win32_progress_window import (
         Overlay, configure_dpi, game_is_foreground, restore_dpi, service_messages,
     )
 

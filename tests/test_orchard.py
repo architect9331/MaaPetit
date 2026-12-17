@@ -254,7 +254,7 @@ def test_overlay_focus_loss_prevents_next_input_even_if_game_is_back(monkeypatch
     window = MagicMock()
     window.game_is_foreground.return_value = False
     monkeypatch.setattr(action.sys, "platform", "win32")
-    monkeypatch.setitem(action.sys.modules, "maapetit.agent.recipe_hint_window", window)
+    monkeypatch.setitem(action.sys.modules, "maapetit.agent._win32_progress_window", window)
     c = fake_controller()
     c.rt.controller.info = {"type": "win32", "hwnd": 42}
     with task_session(_FakeContext(), 1) as session:

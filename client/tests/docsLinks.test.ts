@@ -42,7 +42,7 @@ describe('docsLinks URL builder and contextual mapping', () => {
       expect(getTaskDocsPath(fishingTask), fishingTask).toBe('manual/features/fishing/');
     }
 
-    for (const cookingTask of ['auto_cook', 'recipe_explore', 'shop_bulk_buy']) {
+    for (const cookingTask of ['auto_cook', 'shop_bulk_buy']) {
       expect(getTaskDocsPath(cookingTask), cookingTask).toBe('manual/features/cooking/');
     }
 

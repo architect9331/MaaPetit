@@ -236,10 +236,16 @@ impl Options<'_> {
             } else {
                 self.project.tasks
             };
-            let def = definitions
-                .iter()
-                .find(|v| v["name"] == entry)
-                .ok_or_else(|| format!("需要桌面端处理的任务 {name}"))?;
+            let definition = definitions.iter().find(|v| v["name"] == entry);
+            // The daemon can read a saved flow before the desktop removes the retired task.
+            if definition.is_none()
+                && selected.is_none()
+                && self.project.name == "MaaPetit"
+                && name == "recipe_explore"
+            {
+                continue;
+            }
+            let def = definition.ok_or_else(|| format!("需要桌面端处理的任务 {name}"))?;
             if pre_task.is_some() && entry != "start_game" {
                 return Err(format!("未知预任务 {name}"));
             }
@@ -367,6 +373,16 @@ mod tests {
             .compile(&instance, Some(&["manual".into(), "manual".into()]))
             .is_err());
         assert_eq!(options.compile(&instance, None).unwrap().tasks.len(), 1);
+        let legacy_cooking_flow = json!({"tasks":[
+            {"id":"retired", "enabled":true, "taskName":"recipe_explore"},
+            {"id":"cook", "enabled":true, "taskName":"auto_cook"}
+        ]});
+        let cooking = options.compile(&legacy_cooking_flow, None).unwrap();
+        assert_eq!(cooking.tasks.len(), 1);
+        assert_eq!(cooking.tasks[0].entry, "MaaPetit_AutoCook");
+        assert!(options
+            .compile(&legacy_cooking_flow, Some(&["retired".into()]))
+            .is_err());
         let tasks = pi
             .tasks
             .iter()

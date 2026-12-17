@@ -233,6 +233,29 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     }
   });
 
+  it('drops the retired recipe task from open and recently closed flows', () => {
+    const config = makeConfig();
+    const [openFlow, closedFlow] = config.instances;
+    const retired = { id: 'recipe', taskName: 'recipe_explore', enabled: true, optionValues: {} };
+    openFlow.tasks.push(retired);
+    closedFlow.tasks.push(retired);
+    config.instances = [openFlow];
+    config.recentlyClosed = [{ ...closedFlow, closedAt: 1 }];
+    useAppStore.setState({
+      projectInterface: {
+        ...TEST_INTERFACE,
+        task: [...TEST_INTERFACE.task, { name: 'auto_cook', entry: 'MaaPetit_AutoCook' }],
+      },
+    });
+    closedFlow.tasks.push({ ...retired, id: 'cook', taskName: 'auto_cook' });
+
+    useAppStore.getState().importConfig(config);
+
+    const state = useAppStore.getState();
+    expect(state.instances[0].selectedTasks.map((task) => task.taskName)).toEqual(['daily_reward']);
+    expect(state.recentlyClosed[0].tasks.map((task) => task.taskName)).toEqual(['fishing_coastal', 'auto_cook']);
+  });
+
   it('persists interface motion preference and keeps legacy defaults enabled', async () => {
     setTauriEnv(true);
     useAppStore.getState().importConfig(makeConfig());

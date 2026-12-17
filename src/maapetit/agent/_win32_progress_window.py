@@ -1,4 +1,4 @@
-"""Read-only Windows recipe hint window."""
+"""Click-through Windows window for read-only task progress."""
 
 import ctypes as win
 from ctypes import wintypes as t
@@ -28,11 +28,11 @@ class Overlay:
                      t.HMENU, t.HINSTANCE, t.LPVOID)
         # Layered + transparent + tool window + no activation; clicks pass through.
         styles = 0x00000008 | 0x00080000 | 0x00000020 | 0x00000080 | 0x08000000
-        self.hwnd = create(styles, "STATIC", "", 0x80000000, 0, 0, 1, 1,
+        self._hwnd = create(styles, "STATIC", "", 0x80000000, 0, 0, 1, 1,
                            None, None, None, None)
-        if not self.hwnd:
-            raise RuntimeError("无法创建菜谱提示窗口。")
-        self.surface = None
+        if not self._hwnd:
+            raise RuntimeError("无法创建任务进度浮窗。")
+        self._surface = None
 
     def display(self, game, card):
         origin, area = t.POINT(), t.RECT()
@@ -45,14 +45,14 @@ class Overlay:
         x = origin.x + round(width * 0.56)
         y = origin.y + round(height * 0.085)
         surface = (x, y, card_width, font_size, card)
-        if surface != self.surface:
-            self.draw_surface(*surface)
-            self.surface = surface
-            set_text(self.hwnd, card)
+        if surface != self._surface:
+            self._draw_surface(*surface)
+            self._surface = surface
+            set_text(self._hwnd, card)
         # Raise the layer without resizing its backing surface or activating it.
-        set_position(self.hwnd, t.HWND(-1), 0, 0, 0, 0, 0x0053)
+        set_position(self._hwnd, t.HWND(-1), 0, 0, 0, 0, 0x0053)
 
-    def draw_surface(self, x, y, width, font_size, text):
+    def _draw_surface(self, x, y, width, font_size, text):
         class Blend(win.Structure):
             _fields_ = [(key, win.c_ubyte) for key in ("operation", "flags", "opacity", "format")]
 
@@ -90,10 +90,10 @@ class Overlay:
             update = api(u, "UpdateLayeredWindow", t.BOOL, t.HWND, t.HDC,
                          win.POINTER(t.POINT), win.POINTER(t.SIZE), t.HDC,
                          win.POINTER(t.POINT), t.COLORREF, win.POINTER(Blend), t.DWORD)
-            if not update(self.hwnd, screen, win.byref(t.POINT(x, y)),
+            if not update(self._hwnd, screen, win.byref(t.POINT(x, y)),
                           win.byref(t.SIZE(width, height)), canvas, win.byref(t.POINT()),
                           0, win.byref(Blend(0, 0, 164, 0)), 2):
-                raise RuntimeError("无法提交菜谱遮罩画面。")
+                raise RuntimeError("无法绘制任务进度浮窗。")
         finally:
             if original_bitmap:
                 select(canvas, original_bitmap)
@@ -106,13 +106,13 @@ class Overlay:
             release_dc(None, screen)
 
     def hide(self):
-        if self.hwnd:
-            show_window(self.hwnd, 0)
+        if self._hwnd:
+            show_window(self._hwnd, 0)
 
     def close(self):
-        if self.hwnd:
-            destroy(self.hwnd)
-            self.hwnd = None
+        if self._hwnd:
+            destroy(self._hwnd)
+            self._hwnd = None
 
 
 def service_messages():
@@ -133,6 +133,3 @@ def restore_dpi(previous):
 
 def game_is_foreground(hwnd):
     return foreground() == hwnd
-
-def game_exists(hwnd):
-    return bool(api(u, "IsWindow", t.BOOL, t.HWND)(hwnd))
