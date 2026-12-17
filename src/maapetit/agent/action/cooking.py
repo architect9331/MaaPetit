@@ -372,6 +372,7 @@ def run_auto_cook_loop(
     allow_hq_modal = tier in ("purple", "gold")
 
     rounds = 0
+    unconfirmed_rounds = 0
     hq_cancels = 0
     hq_confirms = 0
     esc_presses = 0
@@ -589,7 +590,7 @@ def run_auto_cook_loop(
         )
         next_esc_at = 0.0
         round_screenshot = _MiracleFeastScreenshot(miracle_feast_screenshot_dir, mask_uid=miracle_feast_screenshot_mask_uid)
-        round_finished = False
+        returned_to_menu = False
         aborted = False
 
         while not runtime.stopped:
@@ -658,19 +659,28 @@ def run_auto_cook_loop(
                     break
 
             if returned:
-                if not reward_seen:
-                    stop_reason = "reward_unconfirmed"
-                    runtime.log(
-                        f"已返回菜谱但未确认「获得物品」，为避免重复烹饪已停止（已完成 {rounds} 轮）。"
-                        "请检查背包是否已满或结算界面是否被遮挡。"
-                    )
-                    aborted = True
-                    break
-                rounds += 1
-                runtime.log(f"已完成第 {rounds} 轮烹饪。", detail=(rounds > 1 and rounds % 5 != 0))
+                if reward_seen:
+                    unconfirmed_rounds = 0
+                    rounds += 1
+                    runtime.log(f"已完成第 {rounds} 轮烹饪。", detail=(rounds > 1 and rounds % 5 != 0))
+                else:
+                    # A missed reward may still have consumed ingredients. Never make an
+                    # extra batch for a fixed target. Unlimited runs tolerate one gap and
+                    # re-enter the normal menu, quantity and quality checks before retrying.
+                    unconfirmed_rounds += 1
+                    if max_rounds > 0 or unconfirmed_rounds >= 2:
+                        stop_reason = "reward_unconfirmed"
+                        missed = "本轮" if max_rounds > 0 else "连续两轮"
+                        runtime.log(
+                            f"{missed}未确认「获得物品」，为避免重复烹饪已停止（已确认 {rounds} 轮）。"
+                            "请检查背包是否已满或结算界面是否被遮挡。"
+                        )
+                        aborted = True
+                        break
+                    runtime.log("本轮未确认「获得物品」，不计入完成轮数。不限轮数模式将重新检查食材后再尝试一次。")
                 if settle_sec > 0:
                     runtime.sleep(settle_sec)
-                round_finished = True
+                returned_to_menu = True
                 break
 
             step_sleep = poll_sec
@@ -787,7 +797,7 @@ def run_auto_cook_loop(
 
             runtime.sleep(step_sleep)
 
-        if aborted or not round_finished:
+        if aborted or not returned_to_menu:
             break
 
     if runtime.stopped and not stop_reason:
