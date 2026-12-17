@@ -20,6 +20,14 @@ Keep the UID in the bottom-right corner visible. The task requires two consecuti
 - Refresh the picker after the run. Numbers show credited wood and a question mark indicates missing evidence. In `last_run.json`, match the tree identifiers under `unconfirmed` to their positions and status in `attempts`. Cactus fruits and fibres do not count as wood. Nearby coordinates after a rescan can retain an attempt marker, but wood credits stay with their original map version. Changes in the scan origin, zoom or terrain can shift positions. Manually exclude trees already harvested today after rescanning.
 - The default folder `config/orchard/` holds map images, the picker, a daily record per account and the latest `last_run.json`. The images mask the UID and detected nameplates but may still contain in-game text. Keep them private. If saving fails, check write permissions.
 
+## Low-angle backward white-line route (experimental)
+
+For dense-canopy groves where top-down cameras are easily blocked by tree crowns, choose **Low-Angle Backward White Line (Experimental)** under **Auto Tree Chopping → Route Layout** (uses the exact same Tilled Soil Road + Green Field white line + Raw Dirt Road layout):
+
+- At startup, the task pushes camera pitch to the top-down stop and lifts upward by **Low-Angle Pitch Lift (dy)** (default `1120`; set `0` to keep your current manually adjusted camera pitch).
+- The character walks backwards (`S`) along the white line toward the bottom edge of the screen so tree canopies stay overhead, while the 5-class view-generalized segmenter (`chop_viewgen_seg.onnx`) decodes only the under-feet ROI for white lines, 90-degree corners, and nearby chop spots.
+- If the locked pitch sits slightly too high or too low on your setup, adjust `pitch_up_dy` (`0–2400`) to recalibrate.
+
 ## White-line route
 
 Walks forward along a soil road printed with a white line, chops the trees on both sides one by one and picks up the logs, then stops at the end of the line. The line is read the same way by day and at night, with no color settings. Lay out the road and trees as described below and the task will run cleanly.
