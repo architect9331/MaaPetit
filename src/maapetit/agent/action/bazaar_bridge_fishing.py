@@ -90,6 +90,7 @@ from maapetit.agent.fishing_shared import (
     StaminaExhausted,
     check_network_guard,
     ensure_stamina,
+    fishing_summary_ending,
     finish_cast_and_reel,
     pitch_to_top_down,
     try_fallback_eat,
@@ -1561,6 +1562,7 @@ class BazaarBridgeFishingAction(CustomAction):
         )
 
         def _summary(ending: str) -> str:
+            ending = fishing_summary_ending(ending, spot_stop_reason)
             reason_tag = "" if ending == "已停止" else format_stop_reason_tag(spot_stop_reason)
             eat_summary = f"，自动进食 {eats} 次" if eats > 0 else ""
             cross_summary = f"，过桥切换 {crossings} 次" if crossings > 0 else ""

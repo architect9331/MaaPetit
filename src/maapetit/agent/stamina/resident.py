@@ -59,19 +59,19 @@ class ResidentState:
                     self.backoff.record(runtime)
                     self.recovered = 0
                 self.armed = False
-                if close_bag:
-                    close_bag()
-                else:
-                    runtime.press_key("menu", post_delay=0.0)
+                closed = close_bag() if close_bag else runtime.press_key("menu", post_delay=0.0)
+                runtime.log("自动吃食物误开背包，已发送 Esc。" if closed else "食物背包关闭按键发送失败。")
             if bag.presses and not visible:
                 ready = not hidden and clear(frame)
                 if ready or age >= 5.2:
                     self.pending = False
                     self.stalls += 1
                     self.retry_at = now + (RETRY if ready and self.backoff.openings == 1 else COOLDOWN)
+                    if not ready:
+                        runtime.log("食物背包关闭后未确认快捷栏恢复，停止本轮补按。")
             if visible or bag.presses:
                 return ResidentTick(True, True, cooldown=bag.POLL_S)
-        if hidden and (dialogue_visible or age < 6.0) and engine.resolve_resident_prompt(runtime, frame):
+        if hidden and self.pressed > 0.0 and 0.0 <= age < 6.0 and engine.resolve_resident_prompt(runtime, frame):
             self.pending = self.armed = False
             self.confirmed = now
             self.stalls = 0

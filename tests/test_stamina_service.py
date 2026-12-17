@@ -282,3 +282,49 @@ def test_lingering_zero_is_ignored_but_new_tool_toast_overrides_grace(session):
     food.inspect.return_value = FoodStatus(True, True, True)
     rt.now = 5.0
     assert service.low_signal(rt.frame)
+
+
+def test_step_zero_miracle_confirm_waits_for_full_eat_animation(session):
+    rt, food, service = session
+    prompt = rt.frame.copy()
+    prompt[0, 0] = 1
+    anim = rt.frame.copy()
+    anim[0, 0] = 2
+    full = rt.frame.copy()
+    full[0, 0] = 3
+    confirm = (830, 340, 100, 32)
+
+    def ocr(*, roi, frame):
+        if frame is prompt and roi == engine.MIRACLE_MODAL_ROI:
+            return [
+                SimpleNamespace(text="难得烹饪出奇迹般的美味，确认食用？", box=(420, 300, 360, 40)),
+                SimpleNamespace(text="确定", box=confirm),
+            ]
+        return []
+
+    rt.ocr.side_effect = ocr
+    # Eating animation keeps the HUD hidden for ~2.4s (> OVEREAT_TOAST_COOLDOWN_S=1.2s, < settle_timeout_s=4.2s).
+    rt.capture.side_effect = [anim, anim, anim, anim, anim, anim, full, full]
+    food.is_hud_visible.side_effect = lambda img: img is full
+    food.inspect.side_effect = lambda img: FoodStatus(img is full, False, True)
+    result = service.ensure(
+        prompt, policy=ToolIdlePolicy(is_idle=food.is_hud_visible), force_eat=True,
+    )
+    assert isinstance(result, StaminaReady)
+    assert result.eats_added == 1
+    assert rt.press_key.call_count == 0
+    assert [call.args[0] for call in rt.click_box.call_args_list] == [confirm]
+
+
+def test_resident_skips_prompt_ocr_during_unrelated_npc_dialogue(session):
+    rt, food, service = session
+    npc_frame = rt.frame.copy()
+    npc_frame[0, 0] = 9
+    food.is_hud_visible.return_value = False
+    food.inspect_resident.return_value = FoodStatus(False, False, False)
+    tick = service.tick_resident(
+        npc_frame, 10.0, is_hud_clear=lambda _: False, dialogue_visible=True,
+    )
+    assert not tick.acted
+    assert rt.ocr.call_count == 0
+    assert rt.click_box.call_count == 0

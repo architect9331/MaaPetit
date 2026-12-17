@@ -1,7 +1,7 @@
 """Short-press eating state machine. All waits are interruptible."""
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 import math
 from typing import TYPE_CHECKING
@@ -352,7 +352,11 @@ class _SafeEatSession:
                 self.runtime, self.latest, inspect_bubble=False
             )
             if miracle:
-                return _confirm_miracle_food_dialog(self.runtime, self.latest, known_miracle=True, hold_alt=True)
+                if _confirm_miracle_food_dialog(self.runtime, self.latest, known_miracle=True, hold_alt=True):
+                    if not self.runtime.stopped:
+                        self.latest = self.runtime.capture()
+                    return True
+                return False
             if not still_open:
                 return retried
             retried = True
@@ -388,9 +392,15 @@ class _SafeEatSession:
             return immediate
 
         # Wait briefly for dialog close animation / stale low-stamina toast fade-out.
+        # Confirming a miracle dish starts the full eating animation (~2-3.5s), so use settle_timeout_s.
+        wait_budget_s = (
+            max(OVEREAT_TOAST_COOLDOWN_S, float(self.settle_timeout_s))
+            if was_miracle
+            else OVEREAT_TOAST_COOLDOWN_S
+        )
         fade_step_s = max(0.15, min(0.4, float(self.poll_interval_s)))
-        max_polls = max(1, int(round(OVEREAT_TOAST_COOLDOWN_S / fade_step_s)))
-        fade_deadline = task_time.monotonic() + OVEREAT_TOAST_COOLDOWN_S
+        max_polls = max(1, int(math.ceil(wait_budget_s / fade_step_s)))
+        fade_deadline = task_time.monotonic() + wait_budget_s
         for _ in range(max_polls):
             if self.runtime.stopped:
                 return _DismissSettled((False, 0, self.latest))
@@ -893,11 +903,27 @@ def perform_safe_eat(
 
 def resolve_resident_prompt(runtime: _FoodRuntime, frame: Frame) -> bool:
     """Use the current frame only. A sliding or missing button can wait for the next tick."""
-    confirmed, cancel, miracle = _detect_overeat_confirm(runtime, frame, inspect_bubble=True)
-    if miracle:
-        hit = _find_miracle_confirm_hit(runtime.ocr(roi=OVEREAT_CHOICE_ROI, frame=frame))
-        if hit is None:
-            hit = _find_miracle_confirm_hit(runtime.ocr(roi=MIRACLE_MODAL_ROI, frame=frame))
-    else:
-        hit = cancel if confirmed else None
-    return hit is not None and not runtime.stopped and runtime.click_box(hit.box, post_delay=0.0) is not False
+    choice_hits = runtime.ocr(roi=OVEREAT_CHOICE_ROI, frame=frame)
+    choice_texts = [h.text for h in choice_hits]
+    has_continue = any(_matches_any_keyword(t, OVEREAT_CONTINUE_KEYWORDS) for t in choice_texts)
+    cancel_hit = _find_cancel_hit(choice_hits)
+    bubble_hits = runtime.ocr(roi=OVEREAT_BUBBLE_ROI, frame=frame)
+    texts = [*choice_texts, *(h.text for h in bubble_hits)]
+    modal_hits: Sequence[OCRHitLike] = ()
+    if not is_miracle_food_confirm_texts(texts):
+        modal_hits = runtime.ocr(roi=MIRACLE_MODAL_ROI, frame=frame)
+        texts.extend(h.text for h in modal_hits)
+    if is_miracle_food_confirm_texts(texts):
+        hit = _find_miracle_confirm_hit(choice_hits) or _find_miracle_confirm_hit(modal_hits)
+        if hit is not None and not runtime.stopped and runtime.click_box(hit.box, post_delay=0.0) is not False:
+            runtime.log("检测到奇迹美味料理的食用确认框，已自动确认食用。", detail=True)
+            return True
+        return False
+    confirmed = has_continue or is_overeat_confirm_texts(texts)
+    if not confirmed:
+        return False
+    hit = cancel_hit or _find_cancel_hit(bubble_hits)
+    if hit is not None and not runtime.stopped and runtime.click_box(hit.box, post_delay=0.0) is not False:
+        _log_overeat_dismissed(runtime, via_escape=False)
+        return True
+    return False
