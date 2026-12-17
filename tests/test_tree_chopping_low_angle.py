@@ -313,6 +313,105 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
         finally:
             mod._hold_binding_timed = orig_hold
 
+    def test_low_angle_route_submits_visual_samples_and_task_metrics(self) -> None:
+        from maapetit.agent.action.tree_chopping_low_angle import run_low_angle_backward_route
+        import maapetit.agent.action.tree_chopping_low_angle as mod
+        from maapetit.agent import telemetry
+
+        wl, soil, chop = _blank_masks()
+        # Dead-end stub so the loop exits cleanly in 2 frames while exercising startup + metrics
+        wl[585:640, 630:650] = 255
+        soil[580:655, 590:690] = 255
+        stub_seg = _StubSegmenter(
+            ViewGenSegResult(
+                white_line_mask=wl,
+                soil_mask=soil,
+                chop_tile_mask=chop,
+                water_mask=np.zeros_like(wl),
+                white_line_px=int(np.count_nonzero(wl)),
+                soil_px=int(np.count_nonzero(soil)),
+                chop_tile_px=0,
+                water_px=0,
+            )
+        )
+        submitted: list[tuple[str, dict[str, object], bool | None]] = []
+
+        class _StubSampler:
+            def submit(self, _frame: np.ndarray, event: str, *, meta: dict[str, object] | None = None, priority: bool | None = None) -> bool:
+                submitted.append((event, dict(meta or {}), priority))
+                return True
+
+            def maybe_capture_lighting_shift(self, _frame: np.ndarray) -> bool:
+                return False
+
+        class _DummyRuntime:
+            stopped = False
+            controller = object()
+            capture_horizontal_scale = 1.0
+
+            def capture(self) -> np.ndarray:
+                return np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def sleep(self, _s: float) -> None:
+                pass
+
+            def log(self, _msg: str, **_kw: object) -> None:
+                pass
+
+        class _DummyAdapter:
+            def check(self) -> None:
+                pass
+
+            def release(self) -> None:
+                pass
+
+        class _DummyNetGuard:
+            def check_and_recover(self, _runtime: object, frame: np.ndarray, **_kw: object) -> object:
+                from maapetit.agent.network_recovery import NetworkOk
+
+                return NetworkOk(frame)
+
+        orig_axe = mod.ensure_axe_equipped
+        orig_walk = mod._ensure_walk_mode
+        orig_hold = mod._hold_binding_timed
+        orig_eat = mod._ensure_stamina
+        orig_popup = mod.dismiss_fishing_blocking_popup
+        metrics_bag: dict[str, object] = {}
+        tok = telemetry._TASK_METRICS.set(metrics_bag)
+        try:
+            mod.ensure_axe_equipped = lambda *_a, **_kw: True  # type: ignore[assignment]
+            mod._ensure_walk_mode = lambda *_a, **_kw: None  # type: ignore[assignment]
+            mod._hold_binding_timed = lambda *_a, **_kw: None  # type: ignore[assignment]
+            mod._ensure_stamina = lambda _r, _a, _v, _fv, f, **_kw: (True, 0, f)  # type: ignore[assignment]
+            mod.dismiss_fishing_blocking_popup = lambda _r, f: (False, f)  # type: ignore[assignment]
+
+            res = run_low_angle_backward_route(
+                _DummyRuntime(),  # type: ignore[arg-type]
+                _DummyAdapter(),  # type: ignore[arg-type]
+                object(),  # type: ignore[arg-type]
+                pitch_u=0.0,
+                food_vision=object(),  # type: ignore[arg-type]
+                pickup_detector=object(),  # type: ignore[arg-type]
+                reconnect_guard=_DummyNetGuard(),  # type: ignore[arg-type]
+                segmenter=stub_seg,
+                sample_collector=_StubSampler(),  # type: ignore[arg-type]
+            )
+            self.assertEqual(res.stop_reason, "route_end")
+            self.assertEqual(len(submitted), 1)
+            self.assertEqual(submitted[0][0], "tree_startup")
+            self.assertEqual(submitted[0][1].get("route_style"), "low_angle_backward")
+            self.assertIn("observe_ms_p50", metrics_bag)
+            self.assertEqual(metrics_bag.get("pitch_u"), 0.0)
+            self.assertEqual(metrics_bag.get("corners_turned"), 0)
+            self.assertEqual(metrics_bag.get("overshoot_aborts"), 0)
+        finally:
+            telemetry._TASK_METRICS.reset(tok)
+            mod.ensure_axe_equipped = orig_axe
+            mod._ensure_walk_mode = orig_walk
+            mod._hold_binding_timed = orig_hold
+            mod._ensure_stamina = orig_eat
+            mod.dismiss_fishing_blocking_popup = orig_popup
+
     def test_bundled_viewgen_onnx_loads_and_infers(self) -> None:
         if not Path(CHOP_VIEWGEN_MODEL_PATH).is_file():
             self.skipTest("chop_viewgen_seg.onnx not deployed yet")

@@ -1,13 +1,13 @@
 """Low-angle backward-walk auto tree-chopping pipeline for 《星布谷地》(Petit Planet).
 
-Uses a fixed low-angle chase camera (calibrated from the top-down mechanical stop + upward
-`pitch_up_dy` lift, or kept at the player's manual pitch when `pitch_up_dy == 0`) while walking
-backwards (`S` = toward screen bottom):
+Uses a fixed low-angle chase camera (calibrated cross-device via `PitchController` to normalized
+`pitch_u = 0.55`, or kept at the player's manual pitch when `pitch_u == 0`) while walking backwards
+(`S` = toward screen bottom):
   - Tree canopies sit overhead, leaving the ground corridor completely unobstructed.
-  - Inference-time under-feet ROI masking restricts white-line decoding strictly to the bottom
-    ground band below/around the player's feet (`y in [500, 720]` at 1280x720).
-  - Side chop tiles (`原始沙土路`) enter from the bottom edge, reach the feet row (`y in [582, 626]`,
-    target `604`), and recede upward (`y < 582`) as the player walks backwards (`S`).
+  - Inference-time under-feet ROI masking restricts white-line decoding strictly to the pure ground
+    band below the character cutout (`y in [582, 720]` at 1280x720).
+  - Side chop tiles (`原始沙土路`) enter from the bottom edge, reach the feet row (`y in [530, 574]`,
+    target `550`), and recede upward (`y < 530`) as the player walks backwards (`S`).
   - At 90-deg corners visible right below the feet, rotates camera CCW (`-90 deg`) for a right-going
     branch or CW (`+90 deg`) for a left-going branch so the new leg aligns with Screen-DOWN (`S`).
 """
@@ -16,10 +16,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 import time
+from typing import Any
 
 import numpy as np
 
 from maapetit.agent.chop_viewgen_ai import get_chop_viewgen_segmenter
+from maapetit.agent.coastal_samples import CoastalSampleCollector
 from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_vision import dismiss_fishing_blocking_popup
@@ -612,6 +614,7 @@ def run_low_angle_backward_route(
     reconnect_guard: NetworkReconnectGuard | None = None,
     segmenter: ViewGenSegmenterProtocol | None = None,
     pitch_controller: PitchController | None = None,
+    sample_collector: CoastalSampleCollector | None = None,
 ) -> TreeChoppingResult:
     """Run fixed low-angle backward-walk tree chopping along a white-line route."""
     seg = get_chop_viewgen_segmenter() if segmenter is None else segmenter
@@ -619,13 +622,32 @@ def run_low_angle_backward_route(
         runtime.log("未加载低俯角 5 类视角泛化模型（resource/model/tree/chop_viewgen_seg.onnx），无法启动低俯角倒走砍树。")
         return TreeChoppingResult(False, 0, 0, 0, "model_unavailable")
 
+    seg_backend = str(getattr(seg, "backend", "unknown"))
+    observe_ms_samples: list[float] = []
+
+    def _observe(img: Any) -> LowAngleRouteView | None:
+        t0 = time.perf_counter()
+        v = observe_low_angle_route(img, segmenter=seg)
+        if len(observe_ms_samples) < 256:
+            observe_ms_samples.append((time.perf_counter() - t0) * 1000.0)
+        return v
+
     scale_fn = lambda: getattr(runtime, "capture_horizontal_scale", 1.0)
     f_vision = FoodVision(horizontal_scale_fn=scale_fn) if food_vision is None else food_vision
     p_detector = PickupDetector(horizontal_scale_fn=scale_fn) if pickup_detector is None else pickup_detector
     net_guard = NetworkReconnectGuard() if reconnect_guard is None else reconnect_guard
+    sampler = (
+        CoastalSampleCollector(mode="tree_chopping", controller=runtime.controller)
+        if sample_collector is None
+        else sample_collector
+    )
     trees_chopped = 0
     grid_steps = 0
     food_eaten = 0
+    corners_turned = 0
+    overshoot_aborts = 0
+    max_lost_streak = 0
+    active_pitch_ctrl: PitchController | None = pitch_controller
     memories: list[_BackwardChopMemory] = []
 
     try:
@@ -636,7 +658,6 @@ def run_low_angle_backward_route(
         _ensure_walk_mode(runtime, adapter, init_frame)
 
         # Calibrate fixed low-angle chase pitch via shared `PitchController` (or keep manual pitch if `pitch_u <= 0`).
-        active_pitch_ctrl = pitch_controller
         if pitch_u > 0.0:
             runtime.log(f"正在调用跨设备俯仰控制器标定并锁定低俯角镜头（目标 u={pitch_u:.2f}）...")
             active_pitch_ctrl = lock_low_angle_pitch(
@@ -658,13 +679,45 @@ def run_low_angle_backward_route(
             return TreeChoppingResult(False, 0, 0, 0, "empty_frame")
         tc._save_trace_snapshot("00_lowangle_start", start_frame)
 
-        start_view = observe_low_angle_route(start_frame, segmenter=seg)
+        pitch_cal = active_pitch_ctrl.calibration if active_pitch_ctrl is not None else None
+        base_meta: dict[str, Any] = {
+            "route_style": "low_angle_backward",
+            "seg_backend": seg_backend,
+            "pitch_u": round(float(pitch_u), 3),
+            "pitch_calibrated": pitch_cal is not None,
+        }
+        if pitch_cal is not None:
+            base_meta["pitch_step_dy"] = int(pitch_cal.step_dy)
+            base_meta["pitch_full_steps"] = round(float(pitch_cal.full_steps), 2)
+
+        start_view = _observe(start_frame)
         if start_view is None or not start_view.has_line:
+            sampler.submit(
+                start_frame,
+                "tree_line_lost",
+                meta={
+                    **base_meta,
+                    "frame_kind": "low_angle_startup",
+                    "reason": "no_start_line",
+                },
+                priority=True,
+            )
             runtime.log(
                 "未在角色脚下 ROI 区域检测到白线：请站在耕种土路白线上，将镜头调整至白线从脚下向屏幕底边延伸后再启动"
                 "（如角度偏高/偏低，可调整「低俯角归一化俯仰 u」参数）。"
             )
             return TreeChoppingResult(False, 0, 0, 0, "no_start_line")
+
+        sampler.submit(
+            start_frame,
+            "tree_startup",
+            meta={
+                **base_meta,
+                "frame_kind": "low_angle_startup",
+                "under_feet_line_px": int(start_view.under_feet_line_px),
+                "tiles_n": len(start_view.tiles),
+            },
+        )
 
         runtime.log(
             f"低俯角倒走砍树已启动（pitch_u={pitch_u:.2f}，脚下白线 x={start_view.rail_x}，"
@@ -734,9 +787,10 @@ def run_low_angle_backward_route(
             if frame_after is not None:
                 frame = frame_after
 
-            view = observe_low_angle_route(frame, segmenter=seg)
+            view = _observe(frame)
             if view is None or not view.has_line:
                 lost_streak += 1
+                max_lost_streak = max(max_lost_streak, lost_streak)
                 if lost_streak <= 2:
                     runtime.log(f"脚下白线暂时被前景遮挡（第 {lost_streak} 次），小步倒走越过遮挡。", detail=True)
                     _hold_binding_timed(adapter, "backward", max(0.14, float(walk_step_s)))
@@ -747,12 +801,25 @@ def run_low_angle_backward_route(
                     continue
                 if lost_streak >= _MAX_CONSECUTIVE_LOST_FRAMES:
                     tc._save_trace_snapshot("99_lowangle_lost", frame)
+                    sampler.submit(
+                        frame,
+                        "tree_line_lost",
+                        meta={
+                            **base_meta,
+                            "frame_kind": "low_angle_patrol",
+                            "reason": "line_lost",
+                            "grid_steps": grid_steps,
+                            "trees_chopped": trees_chopped,
+                        },
+                        priority=True,
+                    )
                     runtime.log(f"连续 {lost_streak} 帧未在脚下 ROI 检测到白线，低俯角倒走砍树安全停止（共完成 {trees_chopped} 处）。")
                     return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "line_lost")
                 runtime.sleep(0.12)
                 continue
 
             lost_streak = 0
+            sampler.maybe_capture_lighting_shift(frame)
 
             # Track chopped tiles visually across frames and filter down to never-chopped candidates.
             fresh_tiles = _track_chop_memories(
@@ -819,6 +886,21 @@ def run_low_angle_backward_route(
                 if outcome == "stopped":
                     break
                 if outcome == "no_tree":
+                    overshoot_aborts += 1
+                    sampler.submit(
+                        frame,
+                        "tree_line_lost",
+                        meta={
+                            **base_meta,
+                            "frame_kind": "low_angle_overshoot",
+                            "sub_event": "low_angle_overshoot",
+                            "grid_steps": grid_steps,
+                            "trees_chopped": trees_chopped,
+                            "tile_side": ready_tile.side,
+                            "tile_cy": round(float(ready_tile.center_xy[1]), 1),
+                        },
+                        priority=True,
+                    )
                     continue
                 trees_chopped += 1
                 runtime.log(f"已完成第 {trees_chopped} 处砍树点（低俯角{side_zh} 进站长按砍树 + 长按拾取）。")
@@ -845,6 +927,7 @@ def run_low_angle_backward_route(
                     turn_sign * _QUARTER_TURN_TOTAL_DX,
                     steps=_QUARTER_TURN_STEPS,
                 )
+                corners_turned += 1
                 memories.clear()
                 dead_end_streak = 0
                 yaw_trim_streak = 0
@@ -919,3 +1002,22 @@ def run_low_angle_backward_route(
         raise
     finally:
         adapter.release()
+        from maapetit.agent.telemetry import record_task_metrics
+
+        obs_p50: float | None = None
+        if observe_ms_samples:
+            ordered = sorted(observe_ms_samples)
+            obs_p50 = round(ordered[len(ordered) // 2], 1)
+        final_cal = active_pitch_ctrl.calibration if active_pitch_ctrl is not None else None
+        record_task_metrics(
+            seg_backend=seg_backend,
+            observe_ms_p50=obs_p50,
+            pitch_u=round(float(pitch_u), 3),
+            pitch_calibrated=final_cal is not None,
+            pitch_step_dy=int(final_cal.step_dy) if final_cal is not None else None,
+            pitch_full_steps=round(float(final_cal.full_steps), 2) if final_cal is not None else None,
+            pitch_inverted_y=(final_cal.mouse_down_sign < 0) if final_cal is not None else None,
+            corners_turned=corners_turned,
+            overshoot_aborts=overshoot_aborts,
+            max_lost_streak=max_lost_streak,
+        )
