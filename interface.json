@@ -172,6 +172,7 @@
     "tasks/Fishing.json",
     "tasks/ShopItemScan.json",
     "tasks/Cooking.json",
+    "tasks/YawCalibration.json",
     "tasks/TreeChopping.json",
     "tasks/CloseGame.json",
     "tasks/Daily.json",

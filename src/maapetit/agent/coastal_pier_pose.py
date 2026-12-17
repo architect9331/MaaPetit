@@ -15,7 +15,7 @@ Coordinate convention (Bird's-Eye ground units, ~70 px per meter):
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from pathlib import Path
 import threading
@@ -24,10 +24,10 @@ import cv2
 import numpy as np
 
 from maapetit.agent.img_types import Frame
-from maapetit.agent.daily.runtime import RESOURCE
+from maapetit.paths import app_root
 
 
-PIER_ATLAS_PATH = RESOURCE / "data" / "coastal_pier_atlas.npz"
+PIER_ATLAS_PATH = app_root() / "resource" / "data" / "coastal_pier_atlas.npz"
 
 # Verified wooden ramp / dock collision footprint in unified pier world coordinates:
 # ramp spans roughly x in [0, +340], y in [-105, +135]; dock + umbrella extend seaward (x > +220).
@@ -56,6 +56,10 @@ class PierPose:
     inliers: int
     keyframe: str
     scale: float = 1.0
+
+    def consistent_with_stationary_turn(self) -> bool:
+        return (math.isfinite(self.yaw_deg) and abs(self.scale - 1) <= 0.08
+                and math.hypot(self.x, self.y) <= 18)
 
 
 @dataclass(frozen=True)
@@ -104,6 +108,7 @@ class PierVoAnchor:
     pts: Frame
     desc: Frame
     hops: int = 0
+    stationary_gray: Frame | None = None
 
     def can_step(self, max_hops: int) -> bool:
         return self.hops < max_hops
@@ -306,12 +311,12 @@ class CoastalPierLocalizer:
         atlas = self._atlas
         return atlas.keyframes if isinstance(atlas, _LoadedPierAtlas) else ()
 
-    def _extract_bev_features(
+    def _bev_images(
         self,
         bgr: Frame,
         *,
         ocean_mask: Frame | None = None,
-    ) -> _BevFeatures | None:
+    ) -> tuple[Frame, Frame] | None:
         atlas = self._atlas
         if not isinstance(atlas, _LoadedPierAtlas):
             return None
@@ -339,6 +344,17 @@ class CoastalPierLocalizer:
         if min_val == max_val:
             return None
         gray = self._clahe.apply(gray_raw)
+        return gray, m_bev
+
+    def _extract_bev_features(
+        self, bgr: Frame, *, ocean_mask: Frame | None = None,
+    ) -> _BevFeatures | None:
+        images = self._bev_images(bgr, ocean_mask=ocean_mask)
+        if images is None:
+            return None
+        return self._detect_features(*images)
+
+    def _detect_features(self, gray: Frame, m_bev: Frame) -> _BevFeatures | None:
         kps, desc = self._sift.detectAndCompute(gray, m_bev)
         if not kps or desc is None:
             return None
@@ -352,6 +368,7 @@ class CoastalPierLocalizer:
         *,
         p_be: tuple[float, float],
         min_inliers: int,
+        stationary: bool = False,
     ) -> PierPose | None:
         matches = self._bf.knnMatch(features.desc, kf.desc, k=2)
         good = [m[0] for m in matches if len(m) == 2 and m[0].distance < 0.78 * m[1].distance]
@@ -359,12 +376,24 @@ class CoastalPierLocalizer:
             return None
         p1 = features.pts[[m.queryIdx for m in good]].reshape(-1, 1, 2)
         p2 = kf.pts[[m.trainIdx for m in good]].reshape(-1, 1, 2)
+        return self._fit_pose(p1, p2, kf, p_be, min_inliers, stationary)
+
+    @staticmethod
+    def _fit_pose(
+        p1: Frame, p2: Frame, kf: PierKeyframe, p_be: tuple[float, float],
+        min_inliers: int, stationary: bool,
+    ) -> PierPose | None:
         M, inl = cv2.estimateAffinePartial2D(
             p1, p2, method=cv2.RANSAC, ransacReprojThreshold=5.5, maxIters=500
         )
         if M is None or inl is None:
             return None
         n_in = int(np.sum(inl))
+        if stationary:
+            points = p1[inl.ravel().astype(bool)].reshape(-1, 2)
+            if (n_in < 0.45 * len(p1) or len(np.unique(points // 48, axis=0)) < 4
+                    or np.linalg.norm(np.ptp(points, axis=0)) < 110):
+                return None
         sc = float(math.hypot(M[0, 0], M[0, 1]))
         req_inliers = max(min_inliers, 13) if sc < 0.75 else min_inliers
         if n_in < req_inliers or not (0.60 <= sc <= 1.40):
@@ -386,6 +415,119 @@ class CoastalPierLocalizer:
         if abs(wx) > 800.0 or abs(wy) > 900.0:
             return None
         return PierPose(x=wx, y=wy, yaw_deg=wyaw, inliers=n_in, keyframe=kf.name, scale=sc)
+
+    def stationary_reference(self, frame: Frame, pose: PierPose) -> PierVoAnchor | None:
+        """Start a short tracking segment, carrying only the measured heading forward."""
+        with self._lock:
+            images = self._bev_images(frame)
+            if images is None:
+                return None
+            features = self._detect_features(*images)
+            if features is None or len(features.pts) < 20:
+                return None
+            reference = PierPose(0, 0, pose.yaw_deg, pose.inliers, "segment")
+            return PierVoAnchor(reference, features.pts, features.desc, 0, images[0])
+
+    def _stationary_flow(
+        self, gray: Frame, mask: Frame, origin: PierVoAnchor, center: tuple[float, float],
+    ) -> PierPose | None:
+        """Track independent corners in both directions within a short segment."""
+        start = origin.stationary_gray
+        if start is None:
+            return None
+        safe = cv2.erode(mask, np.ones((19, 19), np.uint8))
+        points = cv2.goodFeaturesToTrack(start, 500, 0.002, 6, mask=safe)
+        if points is None or len(points) < 20:
+            return None
+        current, forward, _ = cv2.calcOpticalFlowPyrLK(start, gray, points, np.empty_like(points))
+        if current is None or forward is None:
+            return None
+        back, reverse, _ = cv2.calcOpticalFlowPyrLK(gray, start, current, np.empty_like(current))
+        if back is None or reverse is None:
+            return None
+        valid = (forward.ravel() != 0) & (reverse.ravel() != 0)
+        valid &= np.linalg.norm((points - back).reshape(-1, 2), axis=1) < 1.0
+        x, y = np.rint(current.reshape(-1, 2)).astype(int).T
+        height, width = safe.shape
+        valid &= (x >= 0) & (x < width) & (y >= 0) & (y < height)
+        valid &= safe[y.clip(0, height - 1), x.clip(0, width - 1)] != 0
+        if np.count_nonzero(valid) < 20:
+            return None
+        pose = self._fit_pose(current[valid], points[valid], origin.as_keyframe(), center, 20, True)
+        if pose is None or abs(wrap_angle_deg(pose.yaw_deg - origin.pose.yaw_deg)) > 12:
+            return None
+        return PierPose(pose.x, pose.y, pose.yaw_deg, pose.inliers, "bidirectional_flow", pose.scale)
+
+    def _recover_flow(
+        self, gray: Frame, mask: Frame, origin: PierVoAnchor, center: tuple[float, float],
+        wide: bool,
+    ) -> PierPose | None:
+        start = origin.stationary_gray
+        if not wide or start is None:
+            return self._stationary_flow(gray, mask, origin, center)
+
+        # Search both directions independently of the requested mouse input.
+        size = (gray.shape[1], gray.shape[0])
+        candidates: list[PierPose] = []
+        for seed in (0, -16, 16):
+            reference, overlap = origin, mask
+            if seed:
+                matrix = cv2.getRotationMatrix2D(center, seed, 1)
+                overlap = cv2.bitwise_and(mask, cv2.warpAffine(mask, matrix, size))
+                reference = replace(
+                    origin, stationary_gray=cv2.warpAffine(start, matrix, size),
+                    pose=replace(origin.pose, yaw_deg=wrap_angle_deg(origin.pose.yaw_deg + seed)),
+                )
+            pose = self._stationary_flow(gray, overlap, reference, center)
+            if (pose is not None and pose.consistent_with_stationary_turn()
+                    and abs(wrap_angle_deg(pose.yaw_deg - origin.pose.yaw_deg)) <= 24):
+                candidates.append(pose)
+        if not candidates:
+            return None
+        best = max(candidates, key=lambda p: p.inliers)
+        if any(p.inliers >= 0.8 * best.inliers and abs(wrap_angle_deg(p.yaw_deg - best.yaw_deg)) > 2
+               for p in candidates):
+            return None
+        return best
+
+    def stationary_pose(
+        self, frame: Frame, origin: PierVoAnchor | None, *, refresh_deg: float | None = None, wide_flow: bool = False,
+    ) -> tuple[PierPose | None, PierVoAnchor | None]:
+        """Measure yaw directly from a fixed session origin, in local BEV coordinates."""
+        atlas = self._atlas
+        if not isinstance(atlas, _LoadedPierAtlas):
+            return None, origin
+        with self._lock:
+            images = self._bev_images(frame)
+            if images is None:
+                return None, origin
+            gray, mask = images
+            features = self._detect_features(gray, mask)
+            if features is None or len(features.pts) < 20:
+                if origin is None:
+                    return None, None
+                return self._recover_flow(gray, mask, origin, atlas.p_be, wide_flow), origin
+            if origin is None:
+                zero = PierPose(0, 0, 0, len(features.pts), "session_origin")
+                origin = PierVoAnchor(zero, features.pts, features.desc, 0, gray)
+            pose = self._match_keyframe(
+                features, origin.as_keyframe(), p_be=atlas.p_be, min_inliers=16,
+                stationary=True,
+            )
+            if wide_flow and pose is not None and abs(wrap_angle_deg(pose.yaw_deg - origin.pose.yaw_deg)) > 24:
+                pose = None
+            if pose is None or not pose.consistent_with_stationary_turn():
+                # Repeated tiles can give a plausible SIFT consensus on the wrong
+                # row. Check the same pair independently before rejecting it.
+                flow = self._recover_flow(gray, mask, origin, atlas.p_be, wide_flow)
+                if flow is not None and flow.consistent_with_stationary_turn():
+                    pose = flow
+            if (refresh_deg is not None and pose is not None and pose.consistent_with_stationary_turn()
+                    and abs(wrap_angle_deg(pose.yaw_deg - origin.pose.yaw_deg)) >= refresh_deg):
+                # Reuse the features computed for this observation.
+                reference = PierPose(0, 0, pose.yaw_deg, pose.inliers, "segment")
+                origin = PierVoAnchor(reference, features.pts, features.desc, 0, gray)
+            return pose, origin
 
     def _select_ordered_keyframes(
         self,

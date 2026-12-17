@@ -359,6 +359,19 @@
     },
     "timeout": 3600000
   },
+  "MaaPetit_StationaryTurnCompare": {
+    "action": "Custom",
+    "custom_action": "maapetit.stationary_turn_compare"
+  },
+  "MaaPetit_StationaryTurn": {
+    "action": "Custom",
+    "custom_action": "maapetit.stationary_turn",
+    "custom_action_param": {"degrees": "30"}
+  },
+  "MaaPetit_YawCalibration": {
+    "action": "Custom",
+    "custom_action": "maapetit.yaw_calibration"
+  },
   "MaaPetit_TreeChopping": {
     "recognition": "DirectHit",
     "action": "Custom",

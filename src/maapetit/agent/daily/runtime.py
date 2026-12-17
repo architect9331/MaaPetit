@@ -23,7 +23,7 @@ from maapetit.agent.game_view import (
 )
 from maapetit.agent.message_log import write_message
 from maapetit.agent.model_metrics import run_with_metrics
-from maapetit.agent.navigation.controller import ForegroundInput, adapt_controller, create_foreground_input, scroll_controller, swipe_controller
+from maapetit.agent.navigation.controller import ForegroundInput, adapt_controller, create_foreground_input, relative_camera, scroll_controller, swipe_controller
 from maapetit.agent.task_control import active_session, task_time
 from maapetit.agent.telemetry import record_perf_sample
 from maapetit.paths import app_root
@@ -332,6 +332,14 @@ class Runtime:
             return REFERENCE_VIEWPORT
         self.capture()
         return self.frame_viewport or REFERENCE_VIEWPORT
+
+    def relative_camera(
+        self, dx: int, dy: int, *, expected_generation: int | None = None,
+    ) -> bool:
+        self._foreground_guard(require_foreground=True)
+        return relative_camera(
+            self.controller, dx, dy, humanize=False, expected_generation=expected_generation,
+        )
 
     def move(self, x: int, y: int) -> bool:
         self._foreground_guard(require_foreground=True)

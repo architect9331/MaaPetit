@@ -1838,7 +1838,8 @@ def create_foreground_input(
     return ForegroundInput(controller, stopped, ready, bindings)
 
 
-def relative_camera(controller: ControllerProtocol, dx: int, dy: int, *, humanize: bool | str | None = None) -> bool:
+def relative_camera(controller: ControllerProtocol, dx: int, dy: int, *, humanize: bool | str | None = None,
+                    expected_generation: int | None = None) -> bool:
     """Prefer native Maa relative motion; bounded fallback for older Seize builds.
 
     This is part of the application, not a computer-use testing workaround.
@@ -1863,6 +1864,8 @@ def relative_camera(controller: ControllerProtocol, dx: int, dy: int, *, humaniz
     if session is not None:
         adapter.check()
     if not adapter.poll_input_focus():
+        return False
+    if expected_generation is not None and (session is None or session.generation != expected_generation):
         return False
     profile = _resolve_motion_profile(humanize, session)
     if profile is None:

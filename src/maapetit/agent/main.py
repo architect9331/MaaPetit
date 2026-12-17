@@ -52,6 +52,7 @@ import maapetit.agent.action.shop_bulk_buy
 import maapetit.agent.action.shop_item_scan
 import maapetit.agent.action.star_visit
 import maapetit.agent.action.start_game
+import maapetit.agent.action.yaw_calibration
 import maapetit.agent.action.tree_chopping
 import maapetit.agent.recognition.ui_template
 

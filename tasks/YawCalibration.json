@@ -1,0 +1,132 @@
+{
+  "task": [
+    {
+      "name": "yaw_calibration",
+      "label": "$task.yaw_calibration.label",
+      "description": "$task.yaw_calibration.description",
+      "default_check": false,
+      "entry": "MaaPetit_YawCalibration",
+      "controller": [
+        "petit_windows"
+      ]
+    },
+    {
+      "name": "stationary_turn",
+      "label": "$task.stationary_turn.label",
+      "description": "$task.stationary_turn.description",
+      "default_check": false,
+      "entry": "MaaPetit_StationaryTurn",
+      "controller": [
+        "petit_windows"
+      ],
+      "option": [
+        "StationaryTurn_Degrees",
+        "StationaryTurn_Revision"
+      ]
+    },
+    {
+      "name": "stationary_turn_compare",
+      "label": "$task.stationary_turn_compare.label",
+      "description": "$task.stationary_turn_compare.description",
+      "default_check": false,
+      "entry": "MaaPetit_StationaryTurnCompare",
+      "controller": ["petit_windows"]
+    }
+  ],
+  "option": {
+    "StationaryTurn_Degrees": {
+      "type": "input",
+      "label": "$option.StationaryTurn_Degrees.label",
+      "inputs": [
+        {
+          "name": "degrees",
+          "label": "$option.StationaryTurn_Degrees.label",
+          "default": "30",
+          "placeholder": "30",
+          "verify": "^[+-]?([1-9][0-9]?|1[0-7][0-9]|180)$",
+          "pattern_msg": "$option.StationaryTurn_Degrees.pattern_msg"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_StationaryTurn": {
+          "custom_action_param": {
+            "degrees": "{degrees}"
+          }
+        }
+      }
+    },
+    "StationaryTurn_Revision": {
+      "type": "select",
+      "label": "$option.StationaryTurn_Revision.label",
+      "default_case": "R10",
+      "cases": [
+        {
+          "name": "R10",
+          "label": "$option.StationaryTurn_Revision.R10",
+          "pipeline_override": {
+            "MaaPetit_StationaryTurn": {
+              "custom_action_param": {
+                "revision": "R10"
+              }
+            }
+          }
+        },
+        {
+          "name": "R9",
+          "label": "$option.StationaryTurn_Revision.R9",
+          "pipeline_override": {
+            "MaaPetit_StationaryTurn": {
+              "custom_action_param": {
+                "revision": "R9"
+              }
+            }
+          }
+        },
+        {
+          "name": "R8",
+          "label": "$option.StationaryTurn_Revision.R8",
+          "pipeline_override": {
+            "MaaPetit_StationaryTurn": {
+              "custom_action_param": {
+                "revision": "R8"
+              }
+            }
+          }
+        },
+        {
+          "name": "R7",
+          "label": "$option.StationaryTurn_Revision.R7",
+          "pipeline_override": {
+            "MaaPetit_StationaryTurn": {
+              "custom_action_param": {
+                "revision": "R7"
+              }
+            }
+          }
+        },
+        {
+          "name": "R6",
+          "label": "$option.StationaryTurn_Revision.R6",
+          "pipeline_override": {
+            "MaaPetit_StationaryTurn": {
+              "custom_action_param": {
+                "revision": "R6"
+              }
+            }
+          }
+        },
+        {
+          "name": "R5",
+          "label": "$option.StationaryTurn_Revision.R5",
+          "pipeline_override": {
+            "MaaPetit_StationaryTurn": {
+              "custom_action_param": {
+                "revision": "R5"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
