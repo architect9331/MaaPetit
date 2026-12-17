@@ -95,7 +95,7 @@ export default {
     },
     wxName: "WeChat ClawBot (실험 기능)",
     wxDirect: "WeChat 개인 채팅 · 직접 연결",
-    wxHint: "실행 보고서, 낚시 진행 상황 및 특별 어획 알림을 받습니다.",
+    wxHint: "실행 보고서, 낚시 진행 상황, 특별 어획 알림, 쇼핑 및 채소 가격 알림을 받습니다.",
     unbound: '연결 안 됨',
     bound: "연결됨",
     wxPaused: "WeChat 알림 일시 중지",

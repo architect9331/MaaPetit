@@ -2,7 +2,7 @@ import { useOptionalShell } from './shell/ShellContext';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { useAppStore } from '@/stores/appStore';
+import { flushSaveConfigAsync, useAppStore } from '@/stores/appStore';
 import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
@@ -109,8 +109,10 @@ export default function AggregatorPage() {
     if (!isDesktopRuntime || (activePanel !== 'subscriptions' && activePanel !== 'priceSubscriptions')) return;
     let active = true;
     setNotificationConfigured(null);
-    void invoke<boolean>('subscription_notification_available').then(
-      available => { if (active) setNotificationConfigured(available); },
+    void flushSaveConfigAsync().then(async () => {
+      if (active) return invoke<boolean>('subscription_notification_available');
+    }).then(
+      available => { if (active && available !== undefined) setNotificationConfigured(available); },
       () => { if (active) setNotificationConfigured(false); },
     );
     return () => { active = false; };

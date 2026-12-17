@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import type { ChannelDeliveryResult } from '@/stores/types';
 import { normalizeDeliveryResult } from '@/utils/notificationDeliveryHistory';
+import { handleWeixinResult } from '@/utils/weixinSession';
 
 interface SubscriptionNotification {
   token: string;
@@ -29,6 +30,7 @@ export async function beginSubscriptionNotification(kind: 'shopping' | 'vegetabl
           phase: 'validation', acceptedSegments: 0, totalSegments: null,
           currentSegment: { index: null, state: 'not_started' }, safeErrorCode: null,
         });
+      receipts.forEach(handleWeixinResult);
       state.finishNotificationDispatch(generation, receipts, 'run');
       if (receipts.some(result => result.success)) return true;
       // A WeChat candidate, a lost reply or a partially accepted QQ batch

@@ -95,7 +95,7 @@ export default {
     },
     wxName: "WeChat ClawBot（試験機能）",
     wxDirect: "WeChat 個別チャット · 直接接続",
-    wxHint: "実行報告、釣りの進捗、特別な釣果を通知します。",
+    wxHint: "実行報告、釣りの進捗、特別な釣果、買い物と野菜価格の通知を受け取ります。",
     unbound: '未連携',
     bound: "連携済み",
     wxPaused: "WeChat 通知を一時停止中",

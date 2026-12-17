@@ -95,7 +95,7 @@ export default {
     },
     wxName: "微信 ClawBot（实验性功能）",
     wxDirect: "微信单聊 · 本机直连",
-    wxHint: "启用后向已绑定的微信发送任务报告、钓鱼进度和渔获特殊通知。",
+    wxHint: "启用后向已绑定的微信发送任务报告、钓鱼进度、渔获特殊通知、购物和菜价提醒。",
     unbound: '未绑定',
     bound: "已绑定",
     wxPaused: "微信通知已暂停",

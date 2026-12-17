@@ -95,7 +95,7 @@ export default {
     },
     wxName: "WeChat ClawBot (experimental)",
     wxDirect: "WeChat direct message · Local connection",
-    wxHint: "Receive run reports, fishing progress and special catch alerts.",
+    wxHint: "Receive run reports, fishing progress, special catch alerts, shopping reminders and vegetable price alerts.",
     unbound: 'Unlinked',
     bound: "Linked",
     wxPaused: "WeChat notifications paused",
