@@ -72,7 +72,11 @@ describe('auto-recovery movement options', () => {
 
   it('keeps the original route and migrates saved step overrides', () => {
     const defaults = [['backward', '2'], ['right', '0.7'], ['backward', '2.5'], ['right', '2']];
-    expect(parameters({})).toEqual({ custom_movement: true, movements: JSON.stringify(defaults) });
+    expect(parameters({})).toEqual({
+      custom_movement: true,
+      movements: JSON.stringify(defaults),
+      use_star_code: false,
+    });
     const migrated = sanitizeOptionValues({
       AutoRecovery_Step1: { type: 'select', caseName: 'wait' },
       AutoRecovery_Step1Seconds: { type: 'input', values: { seconds: '0.25' } },
@@ -89,10 +93,14 @@ describe('auto-recovery movement options', () => {
         AutoRecovery_CustomMovement: { type: 'switch', value: false },
         AutoRecovery_Movements: { type: 'input', values: { steps: JSON.stringify(steps) } },
       };
-      expect(parameters(values)).toEqual({ custom_movement: false });
+      expect(parameters(values)).toEqual({ custom_movement: false, use_star_code: false });
       values.AutoRecovery_CustomMovement = { type: 'switch', value: true };
       initializeNestedOptionsForChange('AutoRecovery_CustomMovement', values.AutoRecovery_CustomMovement, project.option, values);
-      expect(parameters(values)).toEqual({ custom_movement: true, movements: JSON.stringify(steps) });
+      expect(parameters(values)).toEqual({
+        custom_movement: true,
+        movements: JSON.stringify(steps),
+        use_star_code: false,
+      });
       const task = { ...makeTask(values), taskName: 'auto_recovery' };
       expect(validateInstanceInputOptions([task], project, 'petit_windows', 'default')).toEqual([]);
     }
