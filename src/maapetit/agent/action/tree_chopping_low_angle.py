@@ -87,14 +87,17 @@ _MAX_CONSECUTIVE_RECENTERS: int = 1
 _QUARTER_TURN_TOTAL_DX: int = 1360  # ~90 deg camera yaw in 6 chunks
 _QUARTER_TURN_STEPS: int = 6
 
-# Row alignment, short side-step ("一小步吸附"), and anti-re-chop visual memory parameters:
+# Row alignment, on-tile side-step ("进站踩砖"), and anti-re-chop visual memory parameters:
+# Must step squarely onto the sand tile center (`off_px >= 95 px`, ~0.40-0.48s) rather than stopping
+# on the road edge (`~55 px`); otherwise thin trunks (e.g. bamboo) sit farther away than a thick
+# diagonal tree on the previous row and the axe auto-snap locks onto the diagonal tree.
 _CHOP_ROW_TOL_Y: float = 12.0
-_SIDE_STEP_ON_TILE_MIN_PX: float = 50.0
+_SIDE_STEP_ON_TILE_MIN_PX: float = 95.0
 _SIDE_STEP_OVERSHOOT_PX: float = 245.0
-_SIDE_STEP_TURN_S: float = 0.08
-_SIDE_STEP_PX_PER_S: float = 680.0
-_SIDE_STEP_MIN_S: float = 0.24
-_SIDE_STEP_MAX_S: float = 0.38
+_SIDE_STEP_TURN_S: float = 0.09
+_SIDE_STEP_PX_PER_S: float = 440.0
+_SIDE_STEP_MIN_S: float = 0.34
+_SIDE_STEP_MAX_S: float = 0.48
 _RETURN_RAIL_TOL_PX: float = 52.0
 _MEM_STATIONARY_DY_PX: float = 52.0
 _MEM_UPWARD_MAX_PX: float = 135.0
