@@ -26,7 +26,10 @@ struct Pending {
 struct Plans(HashMap<SubscriptionKind, Pending>);
 
 static PLANS: LazyLock<Mutex<Plans>> = LazyLock::new(Default::default);
-const PLAN_LIFETIME: Duration = Duration::from_secs(120);
+// Up to ten sequential lookups at 20s each, plus IPC and scheduling overhead.
+const PLAN_LIFETIME: Duration = Duration::from_secs(240);
+// After submission, reserve the slot through the 60s delivery deadline and local persistence.
+const SUBMISSION_LIFETIME: Duration = Duration::from_secs(120);
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,7 +76,7 @@ impl Plans {
             return None;
         }
         let plan = pending.plan.take()?;
-        pending.deadline = now + PLAN_LIFETIME;
+        pending.deadline = now + SUBMISSION_LIFETIME;
         Some(plan)
     }
 }
@@ -187,8 +190,10 @@ mod tests {
             (SubscriptionKind::Shopping, shopping),
             (SubscriptionKind::VegetablePrice, price),
         ]));
-        assert!(plans.take(shopping_token, time).is_some());
-        assert!(plans.take(shopping_token, time).is_none());
+        // Ten sequential requests can each consume nearly 20 seconds.
+        let slow_batch = time + Duration::from_secs(200);
+        assert!(plans.take(shopping_token, slow_batch).is_some());
+        assert!(plans.take(shopping_token, slow_batch).is_none());
         assert!(plans.take(price_token, time + PLAN_LIFETIME).is_none());
         drop(config);
         std::fs::remove_dir_all(root).unwrap();

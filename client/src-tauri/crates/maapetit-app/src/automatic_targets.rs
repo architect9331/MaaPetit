@@ -42,6 +42,7 @@ impl Plan {
         if !allows(notification, preference) {
             return None;
         }
+        let weixin = weixin();
         let channels: HashMap<_, _> = notification_channels(notification)
             .filter_map(|(id, raw)| {
                 let target = channel(&id, raw, config.loaded_project_name())?;
@@ -49,7 +50,6 @@ impl Plan {
                 Some((id, (revision, target.kind)))
             })
             .collect();
-        let weixin = weixin();
         if channels.is_empty() && weixin.is_none() {
             return None;
         }
@@ -94,38 +94,50 @@ impl Plan {
         snapshot: &Snapshot,
         weixin: impl FnOnce() -> Option<String>,
     ) -> Vec<NotificationConfig> {
-        let notification = notification(snapshot);
-        if !allows(notification, self.preference)
-            || self.enabled_at != snapshot.notification_switch_revision("enable")
-            || self.event_at
-                != self
-                    .preference
-                    .map(|key| snapshot.notification_switch_revision(key))
-        {
+        if !self.enabled(snapshot) {
             return Vec::new();
         }
-        notification_channels(notification)
-            .filter_map(|(id, raw)| {
-                self.channels
-                    .get(&id)
-                    .is_some_and(|(revision, _)| {
-                        *revision == snapshot.notification_channel_revision(&id)
-                    })
-                    .then(|| channel(&id, raw, config.loaded_project_name()))
-                    .flatten()
+        // Opening the credential store can block. Keep the key until the final
+        // revision check so an edit (even an edit followed by undo) wins.
+        let opened: Vec<_> = notification_channels(notification(snapshot))
+            .filter(|(key, _)| self.unchanged(snapshot, key))
+            .filter_map(|(key, raw)| {
+                let target = channel(&key, raw, config.loaded_project_name())?;
+                Some((key, target))
             })
-            .chain(
-                weixin()
-                    .filter(|id| Some(id) == self.weixin.as_ref())
-                    .and_then(|id| {
-                        serde_json::from_value(serde_json::json!({
-                            "type": "clawbotLive",
-                            "id": id,
-                        }))
-                        .ok()
-                    }),
-            )
+            .collect();
+        let binding = weixin().filter(|id| Some(id) == self.weixin.as_ref());
+        let latest = config.snapshot();
+        if !self.enabled(&latest) {
+            return Vec::new();
+        }
+        opened
+            .into_iter()
+            .filter(|(key, _)| self.unchanged(&latest, key))
+            .map(|(_, target)| target)
+            .chain(binding.and_then(|id| {
+                serde_json::from_value(serde_json::json!({
+                    "type": "clawbotLive",
+                    "id": id,
+                }))
+                .ok()
+            }))
             .collect()
+    }
+
+    fn enabled(&self, snapshot: &Snapshot) -> bool {
+        allows(notification(snapshot), self.preference)
+            && self.enabled_at == snapshot.notification_switch_revision("enable")
+            && self.event_at
+                == self
+                    .preference
+                    .map(|key| snapshot.notification_switch_revision(key))
+    }
+
+    fn unchanged(&self, snapshot: &Snapshot, key: &str) -> bool {
+        self.channels
+            .get(key)
+            .is_some_and(|(revision, _)| *revision == snapshot.notification_channel_revision(key))
     }
 }
 
@@ -199,6 +211,7 @@ mod tests {
             let accepted = collect("bound-b:0", "bound-b:0");
             assert_eq!(accepted.len(), 1);
             assert_eq!(accepted[0].kind, "clawbotLive");
+            assert_eq!(receipt_weixin_id(&accepted[0].id), "bound-b");
             assert!(collect("bound-a:0", "bound-b:0").is_empty());
             assert!(collect("bound-a:0", "bound-a:2").is_empty());
         }
@@ -221,6 +234,38 @@ mod tests {
         raw["headers"] = json!("X-Test: sample");
         raw["enabled"] = json!(false);
         assert!(channel("id:a", &raw, Some("MaaPetit")).is_none());
+    }
+
+    #[test]
+    fn revocation_during_destination_lookup_wins_over_a_stale_snapshot() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = AppConfigState::open(&root, &root);
+        let settings = |enabled| {
+            json!({
+                "version":"1.0", "instances":[],
+                "settings":{"externalNotification":{
+                    "delivery":{"enable":true},
+                    "configs":[
+                        {"id":"a","enabled":enabled,"type":"customWebhook","url":"http://127.0.0.1:1","body":"{}"},
+                        {"id":"b","type":"customWebhook","url":"http://127.0.0.1:2","body":"{}"}
+                    ]
+                }}
+            })
+        };
+        let rev = config.commit(0, settings(true)).unwrap();
+        let snapshot = config.snapshot();
+        let plan = Plan::capture_with_weixin(&config, &snapshot, None, || None).unwrap();
+        let targets = plan.resolve_with_weixin(&config, &snapshot, || {
+            let rev = config.commit(rev, settings(false)).unwrap();
+            config.commit(rev, settings(true)).unwrap();
+            None
+        });
+        assert_eq!(
+            targets.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            ["b"]
+        );
+        drop(config);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

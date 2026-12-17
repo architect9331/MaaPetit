@@ -76,7 +76,9 @@ export function useAggregatorItemSubscriptionNotifier(): void {
           const current = loadAggregatorItemSubscriptions();
           const scheduledTimes = new Map(subscriptions.map((item) => [item.id, item.remindAt]));
           const sentAt = Date.now();
-          const updated = current.map((item) => sentIds.has(item.id) && scheduledTimes.get(item.id) === item.remindAt && !item.sentAt ? { ...item, sentAt } : item);
+          const updated = current.map((item) => sentIds.has(item.id) && scheduledTimes.get(item.id) === item.remindAt && !item.sentAt
+            ? { ...item, sentAt, unconfirmed: result.unconfirmed ? true as const : undefined }
+            : item);
           if (!saveAggregatorItemSubscriptions(updated)) {
             loggers.app.warn('购物提醒已发送，但本机未能保存提醒状态。');
             retryAt.current = Date.now() + RETRY_INTERVAL_MS;

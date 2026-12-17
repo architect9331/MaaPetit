@@ -295,11 +295,12 @@ impl AppConfigState {
     pub fn base(&self) -> &Path {
         &self.base
     }
-    /// Persistent data directory.
+    /// Translation dictionary for the selected project locale.
     pub fn translation_for(&self, locale: &str) -> &Value {
         self.translations.get(locale).unwrap_or(&Value::Null)
     }
 
+    /// Persistent data directory.
     pub fn data(&self) -> &Path {
         &self.data
     }

@@ -61,7 +61,9 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
               windowKey: response.windowKey,
             };
           },
-          (content) => plan.submit(i18n.t('aggregator.priceSubscriptions.notificationTitle'), content),
+          // Keep the high-water mark for uncertain sends too. A higher price
+          // or a new market window remains a distinct notification.
+          async (content) => (await plan.submit(i18n.t('aggregator.priceSubscriptions.notificationTitle'), content)) !== false,
           (batch) => buildAggregatorVegetablePriceAlertText(batch, {
             allCrops: i18n.t('aggregator.priceSubscriptions.allCrops'),
             highestPrice: i18n.t('aggregator.priceSubscriptions.highestPrice'),
