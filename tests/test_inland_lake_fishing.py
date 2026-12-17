@@ -4,7 +4,6 @@ from collections.abc import Callable
 import contextlib
 import json
 import math
-import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -59,6 +58,7 @@ from maapetit.agent.navigation.line_contour import (
     plan_white_line_contour_2d,
     should_white_line_sprint,
     white_line_corner_ahead_px,
+    white_line_corner_leg_slope,
     white_line_pivot_dx,
     white_line_steer_step,
 )
@@ -82,23 +82,26 @@ def _corner_mask(ahead: float, *, side: int = -1, turn_deg: float = 90.0) -> np.
     return mask
 
 
-def _corner_plan(ahead: float) -> LineContour2DPlan:
+def _corner_plan(ahead: float, *, slope: float = 0.0, far_drop: float = 0.0) -> LineContour2DPlan:
     """Plan for a left 90 deg corner `ahead` px up the screen, as the planner sees it (within a few px and deg).
 
     The look-ahead points are 185 / 285 px from a point 24 px above the feet, the leg walked straight up from
-    there and the next one across the screen.
+    there and the next one across the screen, at `slope` on screen (a corner some way off a right angle). The far
+    point lies `far_drop` px lower (pulled off the line by pale ground beside it).
     """
 
     def _point(arc: float) -> tuple[float, float]:
         up = ahead - 24.0
         if up >= arc:
             return (float(OX), float(OY) - 24.0 - arc)
-        return (OX - math.sqrt(arc * arc - max(0.0, up) ** 2), float(OY) - ahead)
+        x = OX - math.sqrt(arc * arc - max(0.0, up) ** 2)
+        return (x, float(OY) - ahead + (x - OX) * slope)
 
     def _bearing(xy: tuple[float, float]) -> float:
         return math.degrees(math.atan2(xy[0] - OX, (OY - xy[1]) / 0.75))
 
     near, far = _point(185.0), _point(285.0)
+    far = (far[0], far[1] + far_drop)
     return LineContour2DPlan(
         found=True,
         at_dead_end=False,
@@ -115,21 +118,34 @@ def _corner_plan(ahead: float) -> LineContour2DPlan:
 
 
 class _CornerWalk:
-    """Walking up to the left corner of `_corner_plan`, `ahead` px up the screen.
+    """Walking up to the left corner of `_corner_plan`, `ahead` px up the screen, its next leg at `leg_slope`.
 
     Held `W` walks `px_per_s`, letting go glides on `glide_px`, and while `W` stays held between steps the
     character walks on `lag_px` after the frame is taken, before the step acts on it. Steps come 0.33 s apart, or
-    farther after `pause`; `lose_next_tap` is the share of the next tap the character does not take.
+    farther after `pause`; `lose_next_tap` is the share of the next tap the character does not take,
+    `misread_next` puts the corner that many px off in the next frame only, and `drop_far_next` the far
+    look-ahead point that many px lower.
     """
 
-    def __init__(self, ahead: float, *, px_per_s: float = 300.0, glide_px: float = 12.0, lag_px: float = 45.0) -> None:
+    def __init__(
+        self,
+        ahead: float,
+        *,
+        px_per_s: float = 300.0,
+        glide_px: float = 12.0,
+        lag_px: float = 45.0,
+        leg_slope: float = 0.0,
+    ) -> None:
         self.ahead = float(ahead)
         self.px_per_s = float(px_per_s)
         self.glide_px = float(glide_px)
         self.lag_px = float(lag_px)
+        self.leg_slope = float(leg_slope)
         self.held = False
         self.moved_held = False
         self.lose_next_tap = 0.0
+        self.misread_next = 0.0
+        self.drop_far_next = 0.0
         self.t = 0.0
         self.cam: list[int] = []
         # Per step: `W` held when the frame was taken, the corner as read from it, seconds walked, camera moves, status.
@@ -169,7 +185,8 @@ class _CornerWalk:
         self.t += float(seconds)
 
     def step(self) -> str:
-        plan = _corner_plan(self.ahead)
+        plan = _corner_plan(self.ahead + self.misread_next, slope=self.leg_slope, far_drop=self.drop_far_next)
+        self.misread_next = self.drop_far_next = 0.0
         held = self.held
         if held:
             self.ahead -= self.lag_px
@@ -751,7 +768,7 @@ class InlandFishingVisionTests(unittest.TestCase):
             return white_line_corner_ahead_px(plan)
 
         # Look-ahead points from an in-game left corner (live 12-15 run), 114 px and 52 px before it, and with the
-        # next leg tilted a little on screen (camera a few degrees off): read where it meets the way ahead.
+        # next leg read tilted a little on screen: read where it meets the way ahead.
         for near, far, ahead in (
             ((489.0, 336.0), (389.0, 336.0), 114.0),
             ((459.0, 398.0), (359.0, 398.0), 52.0),
@@ -760,10 +777,20 @@ class InlandFishingVisionTests(unittest.TestCase):
             seen = _seen(near, far)
             assert seen is not None
             self.assertAlmostEqual(seen, ahead, delta=1.0)
+        # Or through the near point at a slope given for it (one read over several frames).
+        tilted = LineContour2DPlan(found=True, at_dead_end=False, target_xy=(470.0, 368.0), preview_xy=(373.0, 362.0))
+        leg_slope = white_line_corner_leg_slope(tilted)
+        assert leg_slope is not None
+        self.assertAlmostEqual(leg_slope, 6.0 / 97.0)
+        self.assertAlmostEqual(white_line_corner_ahead_px(tilted, leg_slope=0.0), 82.0)
+        self.assertAlmostEqual(white_line_corner_ahead_px(tilted, leg_slope=leg_slope), 71.5, delta=1.0)
         # Only the far point has reached the next leg; the near one is still on the leg walked.
         self.assertIsNone(_seen((663.0, 240.0), (561.0, 228.0)))
         # The planner's side-arm guesses put both points together.
         self.assertIsNone(_seen((820.0, 462.0), (820.0, 462.0)))
+        together = LineContour2DPlan(found=True, at_dead_end=False, target_xy=(820.0, 462.0), preview_xy=(820.0, 462.0))
+        self.assertIsNone(white_line_corner_leg_slope(together))
+        self.assertIsNone(white_line_corner_ahead_px(together, leg_slope=0.0))
 
     def test_issue_619_short_last_leg_after_a_corner_ends_instead_of_turning_back(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -827,13 +854,15 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         runtime = FakeRuntime()
         adapter = FakeForegroundInput()
         with (
-            patch.object(ilf, "ensure_stamina", return_value=StaminaReady(frame, released=True)) as check,
-            patch.object(ilf, "task_time") as clock,
+            patch("maapetit.agent.stamina.engine.perform_safe_eat", return_value=(True, 0, frame)) as check,
+            patch.object(ilf.task_time, "monotonic") as clock,
         ):
             for now, calls in ((1.0, 1), (2.0, 1), (6.1, 2)):
-                clock.monotonic.return_value = now
+                clock.return_value = now
                 status, _ = ilf._guard_patrol_frame(
-                    runtime, adapter, patrol, frame, f_vision=_DummyFishingVision(), fd_vision=_DummyFoodVision(),
+                    runtime, adapter, patrol, frame, f_vision=_DummyFishingVision(),
+                    fd_vision=SimpleNamespace(ready=True, eat_rejected=lambda _: False,
+                                              inspect=lambda _: SimpleNamespace(hud_visible=True, hunger_zero=True)),
                     detector=_DummyDialogueDetector(), net_guard=_DummyNetworkGuard(), counters=counters,
                     skip_zones=[], auto_eat=True,
                 )
@@ -884,121 +913,6 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                     fish_detector_fn=fish_detector_fn,
                     stats_tracker=tracker,
                 )
-
-    def test_independent_strategy_missing_cache_fails_before_aim(self) -> None:
-        cells = {(0, y): "path" for y in range(0, -4, -1)}
-        world = _VirtualTileWorld(
-            cells,
-            start_xy=(0.0, 0.0),
-            axe_equipped=True,
-            enable_camera_yaw=True,
-            camera_yaw_deg=0.0,
-            route_style="line",
-        )
-        world.frame_viewport = SimpleNamespace(content_size=(1280, 720))
-        with (
-            tempfile.TemporaryDirectory() as cache_dir,
-            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
-            patch(
-                "maapetit.agent.cast_aim_entry.aim_and_cast_reticle_v2"
-            ) as independent_aim,
-        ):
-            res = self._run_world(
-                world,
-                params={
-                    "route_end_mode": "stop",
-                    "max_grid_steps": 10,
-                    "no_catch_stop_minutes": 0,
-                    "cast_strategy": "independent_reticle",
-                },
-                fish_detector_fn=lambda _frame: [],
-                aim_side_effect=lambda *_a, **_kw: self.fail(
-                    "independent aim must not run without a cache"
-                ),
-            )
-        self.assertFalse(res.succeeded)
-        self.assertEqual(res.stop_reason, "cast_aim_calibration_missing")
-        independent_aim.assert_not_called()
-
-    def test_independent_strategy_with_cache_dispatches_v2(self) -> None:
-        cells = {(0, y): "path" for y in range(0, -5, -1)}
-        world = _VirtualTileWorld(
-            cells,
-            start_xy=(0.0, 0.0),
-            axe_equipped=True,
-            enable_camera_yaw=True,
-            camera_yaw_deg=0.0,
-            route_style="line",
-        )
-        world.frame_viewport = SimpleNamespace(content_size=(1280, 720))
-        calls: list[dict[str, object]] = []
-        caught = [False]
-
-        def detect_fish(_frame) -> list[FishShadow]:
-            if caught[0]:
-                return []
-            if -2.5 <= world.wy <= -0.8:
-                return [
-                    FishShadow(
-                        cx=360.0, cy=360.0, area_px=950, peak_contrast=72.0,
-                        box=(330, 340, 60, 40), dist_to_player=286.0,
-                        is_gold=False, source="ai_fish",
-                    )
-                ]
-            return []
-
-        def fake_v2(*_args, **kwargs) -> AimResult:
-            calls.append(kwargs)
-            return AimResult("hit_cast", world.capture(), drop_xy=(360, 360))
-
-        def fake_reel(*_args, **_kwargs):
-            caught[0] = True
-            return CastCaught(name="鲤鱼", rarity="blue")
-
-        with (
-            tempfile.TemporaryDirectory() as cache_dir,
-            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
-            patch(
-                "maapetit.agent.cast_aim_entry.aim_and_cast_reticle_v2",
-                side_effect=fake_v2,
-            ),
-        ):
-            root = Path(cache_dir) / "config" / "cast_aim_v2"
-            root.mkdir(parents=True)
-            (root / "pond-1280x720.json").write_text(
-                json.dumps(
-                    {
-                        "version": 1,
-                        "observer": "cast_reticle_v1",
-                        "mode": "pond",
-                        "content_size": [1280, 720],
-                        "x": 4.0,
-                        "y": 4.0,
-                        "observed": [True, True],
-                        "needs_local": False,
-                    }
-                ),
-                encoding="utf-8",
-            )
-            result = self._run_world(
-                world,
-                params={
-                    "route_end_mode": "stop",
-                    "max_grid_steps": 40,
-                    "no_catch_stop_minutes": 0,
-                    "approach_shore": False,
-                    "cast_strategy": "independent_reticle",
-                },
-                fish_detector_fn=detect_fish,
-                aim_side_effect=lambda *_a, **_kw: self.fail(
-                    "legacy aim must not run for the independent strategy"
-                ),
-                reel_side_effect=fake_reel,
-            )
-        self.assertTrue(result.succeeded)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0]["calibration_mode"], "pond")
-        self.assertTrue(calls[0]["direct_first_move"])
 
     def test_follows_l_shaped_white_line_fishes_both_legs_and_stops_at_end(self) -> None:
         cells = {
@@ -1312,10 +1226,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                                            (200 ** 2 + (y - 420) ** 2) ** 0.5)]
 
                     def aim(*_args, initial_target, **_kw):
-                        self.assertEqual(
-                            _kw["direct_first_move"],
-                            strategy in ("flick_cast", "independent_reticle"),
-                        )
+                        self.assertEqual(_kw["direct_first_move"], strategy == "flick_cast")
                         aimed.append(initial_target)
                         if len(aimed) == 1 or second_result == "cancelled":
                             return AimResult("cancelled", world.capture(), cancel_reason="out_of_range")
@@ -1460,7 +1371,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             cx=380, cy=330, area_px=900, peak_contrast=75, box=(350, 310, 60, 40),
             dist_to_player=275, is_gold=False, source="ai_fish",
         )
-        for flick, scan, delay in ((False, 0.025, 0.120), (True, 0.025, 0.050), (True, 0.150, 0.036)):
+        for flick, scan, delay in ((False, 0.025, 0.050), (False, 0.150, 0.036), (True, 0.025, 0.050), (True, 0.150, 0.036)):
             runtime = FakeRuntime()
             with (
                 self.subTest(flick=flick, scan=scan),
@@ -1654,12 +1565,16 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             with self.subTest(ripple_at=at):
                 check, reset = ilf._make_inland_escape_checker(lambda _: [far], center, segment_frame=lambda _: seg)
                 self.assertFalse(check(ripple, 0.25, 0.0))  # initial splash
-                for t in (1.5, 2.7, 3.1, 3.5):
-                    self.assertEqual(check(ripple if t == at else frame, t, 0.0), at is None and t == 3.5)
+                for t in (1.5, 2.7, 3.1, 3.5, 3.6):
+                    cur = (ripple if t == at else frame).copy()
+                    cur[300:312, 830:842] = int(t * 20) % 250
+                    self.assertEqual(check(cur, t, 0.0), at is None and t == 3.6)
                 if at is not None:
                     reset()  # clearing a popup does not start a new cast
                     for t in (7.6, 8.0, 8.4, 12.0, 13.0, 14.0):
-                        self.assertFalse(check(frame, t, 0.0))
+                        cur = frame.copy()
+                        cur[300:312, 830:842] = int(t * 10) % 250
+                        self.assertFalse(check(cur, t, 0.0))
 
     def test_landing_ring_must_clear_before_new_ripple_protects_cast(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -1687,7 +1602,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                             break
                     self.assertEqual(escaped, case != "new_ring")
                     if escaped:
-                        self.assertEqual(t, 3.8 if flick else 3.7)
+                        self.assertEqual(t, 3.8)
 
     def test_early_contact_before_two_seconds_or_overlapping_splash(self) -> None:
         center = (850, 350)
@@ -1732,14 +1647,15 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertFalse(detect_inland_bobber_ripple(ring, water * 0, center))
         near = FishShadow(580, 330, 900, 75, (540, 305, 80, 50), 150)
         far = FishShadow(900, 350, 900, 75, (860, 325, 80, 50), 420)
-        for contact in (True, False):
-            with self.subTest(contact=contact), patch.object(ilf, "detect_inland_bobber", return_value=(706, 369)):
-                check, _ = ilf._make_inland_escape_checker(
-                    lambda _: [far if contact else near], center, flick=True, segment_frame=lambda _: seg,
-                )
-                for tick in (1.0, 1.4, 2.7, 3.1, 3.2, 3.5, 3.9, 4.3):
-                    frame[300:312, 830:842] += 1
-                    self.assertFalse(check(ring if contact and tick == 3.2 else frame, tick, 0.0))
+        for flick in (False, True):
+            for contact in (True, False):
+                with self.subTest(flick=flick, contact=contact), patch.object(ilf, "detect_inland_bobber", return_value=(706, 369)):
+                    check, _ = ilf._make_inland_escape_checker(
+                        lambda _: [far if contact else near], center, flick=flick, segment_frame=lambda _: seg,
+                    )
+                    for tick in (1.0, 1.4, 2.7, 3.1, 3.2, 3.5, 3.9, 4.3):
+                        frame[300:312, 830:842] += 1
+                        self.assertFalse(check(ring if contact and tick == 3.2 else frame, tick, 0.0))
 
     def test_flick_window_learns_only_from_ordinary_hits_and_resets_on_timeout(self) -> None:
         from dataclasses import replace
@@ -1760,20 +1676,21 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
     def test_flick_escape_counts_only_new_frames_and_rechecks_before_returning(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         far = FishShadow(1060, 350, 900, 75, (1020, 325, 80, 50), 420)
-        for gold in (False, True):
-            with self.subTest(gold=gold):
-                check, reset = ilf._make_inland_escape_checker(lambda _: [far], (850, 350), flick=True, gold_target=gold)
-                self.assertFalse(check(frame, 2.7, 0.0))
-                for t in (3.1, 3.5, 3.9):
-                    self.assertFalse(check(frame.copy(), t, 0.0))
-                for tick in range(2 + int(gold)):
+        for flick in (False, True):
+            for gold in (False, True):
+                with self.subTest(flick=flick, gold=gold):
+                    check, reset = ilf._make_inland_escape_checker(lambda _: [far], (850, 350), flick=flick, gold_target=gold)
+                    self.assertFalse(check(frame, 2.7, 0.0))
+                    for t in (3.1, 3.5, 3.9):
+                        self.assertFalse(check(frame.copy(), t, 0.0))
+                    for tick in range(2 + int(gold)):
+                        frame[300:310, 830:840] += 1
+                        self.assertFalse(check(frame, 4.4 + tick * 0.4, 0.0))
+                    self.assertFalse(check(frame, 5.4, 0.0))
                     frame[300:310, 830:840] += 1
-                    self.assertFalse(check(frame, 4.4 + tick * 0.4, 0.0))
-                self.assertFalse(check(frame, 5.4, 0.0))
-                frame[300:310, 830:840] += 1
-                self.assertTrue(check(frame, 5.45, 0.0))
-                reset()
-                self.assertFalse(check(frame, 6.0, 0.0))
+                    self.assertTrue(check(frame, 5.45, 0.0))
+                    reset()
+                    self.assertFalse(check(frame, 6.0, 0.0))
 
     def test_flick_recheck_only_accepts_weak_shadow_near_bobber(self) -> None:
         from dataclasses import replace
@@ -1783,42 +1700,43 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         water = np.full(frame.shape[:2], 255, dtype=np.uint8)
         seg = InlandSegResult(white_line_mask=water * 0, water_mask=water, white_line_px=0, water_px=water.size)
         far = FishShadow(1060, 350, 900, 75, (1020, 325, 80, 50), 420)
-        for dx in (20, 180):
-            with (
-                self.subTest(dx=dx),
-                patch.object(ilf, "detect_inland_bobber", return_value=center) as bobber,
-                patch.object(
-                    ilf,
-                    "detect_inland_fish_shadows",
-                    return_value=[far, replace(far, cx=850 + dx, peak_contrast=18)],
-                ) as weak,
-            ):
-                # Mirror run_inland_lake_fishing: detect_fish is a wrapper closure, not detect_inland_fish_shadows.
-                check, _ = ilf._make_inland_escape_checker(
-                    lambda img: weak(img),
-                    center,
-                    flick=True,
-                    segment_frame=lambda _: seg,
-                    detect_fish_with_water=lambda *_: [far],
-                    detect_weak_fish=lambda img, wm: weak(
-                        img,
-                        water_mask=wm,
-                        mask_route_line=False,
-                        use_inland_seg=False,
-                        conf_fish=ilf.ESCAPE_WEAK_RECHECK_CONF_FISH,
-                    ),
-                )
-                for t in (1.1, 1.5, 2.7, 3.1, 3.5):
+        for flick in (False, True):
+            for dx in (20, 180):
+                with (
+                    self.subTest(flick=flick, dx=dx),
+                    patch.object(ilf, "detect_inland_bobber", return_value=center) as bobber,
+                    patch.object(
+                        ilf,
+                        "detect_inland_fish_shadows",
+                        return_value=[far, replace(far, cx=850 + dx, peak_contrast=18)],
+                    ) as weak,
+                ):
+                    # Mirror run_inland_lake_fishing: detect_fish is a wrapper closure, not detect_inland_fish_shadows.
+                    check, _ = ilf._make_inland_escape_checker(
+                        lambda img: weak(img),
+                        center,
+                        flick=flick,
+                        segment_frame=lambda _: seg,
+                        detect_fish_with_water=lambda *_: [far],
+                        detect_weak_fish=lambda img, wm: weak(
+                            img,
+                            water_mask=wm,
+                            mask_route_line=False,
+                            use_inland_seg=False,
+                            conf_fish=ilf.ESCAPE_WEAK_RECHECK_CONF_FISH,
+                        ),
+                    )
+                    for t in (1.1, 1.5, 2.7, 3.1, 3.5):
+                        frame[300:310, 830:840] += 1
+                        self.assertFalse(check(frame, t, 0.0))
+                    self.assertEqual(bobber.call_count, 2)
+                    weak.assert_not_called()
                     frame[300:310, 830:840] += 1
-                    self.assertFalse(check(frame, t, 0.0))
-                self.assertEqual(bobber.call_count, 2)
-                weak.assert_not_called()
-                frame[300:310, 830:840] += 1
-                self.assertEqual(check(frame, 3.56, 0.0), dx == 180)
-                self.assertEqual(weak.call_count, 1)
-                self.assertEqual(weak.call_args.kwargs.get("conf_fish"), ilf.ESCAPE_WEAK_RECHECK_CONF_FISH)
-                self.assertIs(weak.call_args.kwargs.get("mask_route_line"), False)
-                self.assertIs(weak.call_args.kwargs.get("use_inland_seg"), False)
+                    self.assertEqual(check(frame, 3.56, 0.0), dx == 180)
+                    self.assertEqual(weak.call_count, 1)
+                    self.assertEqual(weak.call_args.kwargs.get("conf_fish"), ilf.ESCAPE_WEAK_RECHECK_CONF_FISH)
+                    self.assertIs(weak.call_args.kwargs.get("mask_route_line"), False)
+                    self.assertIs(weak.call_args.kwargs.get("use_inland_seg"), False)
 
     def test_run_inland_lake_fishing_wires_weak_recheck_callback(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -1927,16 +1845,23 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         drop_xy = (850, 400)
 
-        # 1. Fish visibly grazed and swimming away (144px -> 150px -> 157px) triggers fast escape (~3.3s).
+        def _tick_frame(base: np.ndarray, step: int) -> np.ndarray:
+            out = base.copy()
+            out[220:230, 220:230] = step % 250
+            return out
+
+        # 1. Fish visibly grazed and swimming away (144px -> 150px -> 157px) triggers fast escape after 1-frame recheck (~3.6s).
         drifting_seq = iter([
             [FishShadow(cx=992.0, cy=425.0, area_px=900, peak_contrast=75.0, box=(950, 400, 80, 50), dist_to_player=352.0, is_gold=False, source="ai_fish")],
             [FishShadow(cx=980.0, cy=475.0, area_px=900, peak_contrast=75.0, box=(940, 450, 80, 50), dist_to_player=340.0, is_gold=False, source="ai_fish")],
             [FishShadow(cx=955.0, cy=517.0, area_px=900, peak_contrast=75.0, box=(915, 492, 80, 50), dist_to_player=329.0, is_gold=False, source="ai_fish")],
+            [FishShadow(cx=950.0, cy=525.0, area_px=900, peak_contrast=75.0, box=(910, 500, 80, 50), dist_to_player=325.0, is_gold=False, source="ai_fish")],
         ])
         chk, _ = ilf._make_inland_escape_checker(lambda _f: next(drifting_seq), drop_xy)
-        self.assertFalse(chk(frame, 102.7, 100.0))
-        self.assertFalse(chk(frame, 103.1, 100.0))
-        self.assertTrue(chk(frame, 103.5, 100.0))
+        self.assertFalse(chk(_tick_frame(frame, 1), 102.7, 100.0))
+        self.assertFalse(chk(_tick_frame(frame, 2), 103.1, 100.0))
+        self.assertFalse(chk(_tick_frame(frame, 3), 103.5, 100.0))
+        self.assertTrue(chk(_tick_frame(frame, 4), 103.56, 100.0))
 
         # 2. Fish actively swimming closer toward bobber (155px -> 130px -> 105px) must NOT falsely escape.
         approaching_seq = iter([
@@ -1945,20 +1870,21 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             [FishShadow(cx=955.0, cy=400.0, area_px=900, peak_contrast=75.0, box=(915, 375, 80, 50), dist_to_player=315.0, is_gold=False, source="ai_fish")],
         ])
         chk2, _ = ilf._make_inland_escape_checker(lambda _f: next(approaching_seq), drop_xy)
-        self.assertFalse(chk2(frame, 102.7, 100.0))
-        self.assertFalse(chk2(frame, 103.1, 100.0))
-        self.assertFalse(chk2(frame, 103.5, 100.0))
+        self.assertFalse(chk2(_tick_frame(frame, 1), 102.7, 100.0))
+        self.assertFalse(chk2(_tick_frame(frame, 2), 103.1, 100.0))
+        self.assertFalse(chk2(_tick_frame(frame, 3), 103.5, 100.0))
 
-        # 3. Empty detection frame respects extended grace period (11.5s + 5 streaks) so biting fish aren't yanked early,
+        # 3. Empty detection frame respects extended grace period (11.5s + 5 streaks + 1 recheck frame) so biting fish aren't yanked early,
         #    and skips empty retraction completely if water segmentation collapsed.
         chk3, _ = ilf._make_inland_escape_checker(lambda _f: [], drop_xy)
-        self.assertFalse(chk3(frame, 105.5, 100.0))
-        self.assertFalse(chk3(frame, 110.0, 100.0))
-        self.assertFalse(chk3(frame, 111.6, 100.0))
-        self.assertFalse(chk3(frame, 112.0, 100.0))
-        self.assertFalse(chk3(frame, 112.4, 100.0))
-        self.assertFalse(chk3(frame, 112.8, 100.0))
-        self.assertTrue(chk3(frame, 113.2, 100.0))
+        self.assertFalse(chk3(_tick_frame(frame, 1), 105.5, 100.0))
+        self.assertFalse(chk3(_tick_frame(frame, 2), 110.0, 100.0))
+        self.assertFalse(chk3(_tick_frame(frame, 3), 111.6, 100.0))
+        self.assertFalse(chk3(_tick_frame(frame, 4), 112.0, 100.0))
+        self.assertFalse(chk3(_tick_frame(frame, 5), 112.4, 100.0))
+        self.assertFalse(chk3(_tick_frame(frame, 6), 112.8, 100.0))
+        self.assertFalse(chk3(_tick_frame(frame, 7), 113.2, 100.0))
+        self.assertTrue(chk3(_tick_frame(frame, 8), 113.26, 100.0))
 
         collapsed_seg = InlandSegResult(
             white_line_mask=np.zeros((720, 1280), dtype=np.uint8),
@@ -1972,11 +1898,11 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             segment_frame=lambda _f: collapsed_seg,
             detect_fish_with_water=lambda _f, _w: [],
         )
-        for t in (112.0, 112.5, 113.0, 113.5, 114.0, 114.5):
-            self.assertFalse(chk_col(frame, t, 100.0))
+        for idx, t in enumerate((112.0, 112.5, 113.0, 113.5, 114.0, 114.5), start=1):
+            self.assertFalse(chk_col(_tick_frame(frame, idx), t, 100.0))
 
-        # 4. Bogus drifted drop_xy on top of a far fish is overridden by the real floating bobber in water_mask,
-        #    while a pinkish sleeve cuff sitting on the shore edge (water only on one side) is rejected.
+        # 4. A drifted drop_xy within the bobber protection radius is overridden by the real floating bobber
+        #    in water_mask after 2 static frames, while a pinkish sleeve cuff on the shore edge is rejected.
         bobber_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         bobber_frame[180:600, 620:1150] = (90, 120, 50)  # green pond water
         wm = np.zeros((720, 1280), dtype=np.uint8)
@@ -1999,27 +1925,29 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             white_line_px=0,
             water_px=int(np.count_nonzero(wm)),
         )
-        far_fish = [FishShadow(cx=1118.0, cy=427.0, area_px=2000, peak_contrast=87.0, box=(1075, 406, 86, 43), dist_to_player=480.0, is_gold=False, source="ai_fish")]
+        far_fish = [FishShadow(cx=960.0, cy=360.0, area_px=2000, peak_contrast=87.0, box=(920, 340, 80, 40), dist_to_player=360.0, is_gold=False, source="ai_fish")]
         chk_bob, _ = ilf._make_inland_escape_checker(
             lambda _f: far_fish,
-            (1115, 425),  # bogus false-positive drop_xy right on top of the far fish!
+            (848, 342),  # drifted ~100px toward far_fish (within 125px bobber guard radius)
             segment_frame=lambda _f: fake_seg,
             detect_fish_with_water=lambda _f, _w: far_fish,
         )
         # Check 1 records pending bobber (still on drop_xy); Check 2 confirms static bobber -> switches to (748, 332);
-        # Checks 2, 3, 4 see far_fish 382px away from real bobber -> triggers escape!
-        self.assertFalse(chk_bob(bobber_frame, 102.7, 100.0))
-        self.assertFalse(chk_bob(bobber_frame, 103.1, 100.0))
-        self.assertFalse(chk_bob(bobber_frame, 103.5, 100.0))
-        self.assertTrue(chk_bob(bobber_frame, 103.9, 100.0))
+        # Checks 2, 3, 4 + recheck frame see far_fish 214px away from real bobber -> triggers escape!
+        self.assertFalse(chk_bob(_tick_frame(bobber_frame, 1), 102.7, 100.0))
+        self.assertFalse(chk_bob(_tick_frame(bobber_frame, 2), 103.1, 100.0))
+        self.assertFalse(chk_bob(_tick_frame(bobber_frame, 3), 103.5, 100.0))
+        self.assertFalse(chk_bob(_tick_frame(bobber_frame, 4), 103.9, 100.0))
+        self.assertTrue(chk_bob(_tick_frame(bobber_frame, 5), 103.96, 100.0))
 
-        # 5. Stale fish lingering at 90px away retracts after ESCAPE_STALE_CHECK_AFTER_S (7.5s).
+        # 5. Stale fish lingering at 90px away retracts after ESCAPE_STALE_CHECK_AFTER_S (7.5s) + 1 recheck frame.
         lingering = [FishShadow(cx=940.0, cy=400.0, area_px=900, peak_contrast=75.0, box=(910, 380, 60, 40), dist_to_player=300.0, is_gold=False, source="ai_fish")]
         chk_stale, _ = ilf._make_inland_escape_checker(lambda _f: lingering, drop_xy)
-        self.assertFalse(chk_stale(frame, 103.0, 100.0))
-        self.assertFalse(chk_stale(frame, 107.6, 100.0))
-        self.assertFalse(chk_stale(frame, 108.0, 100.0))
-        self.assertTrue(chk_stale(frame, 108.4, 100.0))
+        self.assertFalse(chk_stale(_tick_frame(frame, 1), 103.0, 100.0))
+        self.assertFalse(chk_stale(_tick_frame(frame, 2), 107.6, 100.0))
+        self.assertFalse(chk_stale(_tick_frame(frame, 3), 108.0, 100.0))
+        self.assertFalse(chk_stale(_tick_frame(frame, 4), 108.4, 100.0))
+        self.assertTrue(chk_stale(_tick_frame(frame, 5), 108.46, 100.0))
 
         # 6. End-to-end: CastEscaped triggers an immediate recast and catches on the 2nd cast.
         cells = {(0, y): "path" for y in range(0, -5, -1)}
@@ -2564,18 +2492,19 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertTrue(any(walked_s > 0.0 for _, _, walked_s, *_ in walk.steps[first + 1 : -1]))
 
     def test_issue_619_walking_on_to_a_corner_gives_way_to_turning_as_before(self) -> None:
-        # Held up (something in the way): one tap, no progress, so it turns from where it stands.
+        # Held up (something in the way): `CORNER_STALL_TAPS` taps in a row without progress, so it turns from where
+        # it stands.
         walk = _CornerWalk(60.0, px_per_s=0.0, glide_px=0.0)
-        self.assertEqual(walk.step(), "moved")
+        self.assertEqual([walk.step(), walk.step()], ["moved", "moved"])
         self.assertEqual(walk.cam, [])
         self.assertTrue(walk.patrol.walk_seconds > 0.0 and not walk.held)
         self.assertEqual(walk.step(), "pivoted")
         self.assertLess(walk.cam[-1], 0)
-        # Held up just after a pause (`CORNER_PAUSE_S`): the first tap after it does not count, the next one does.
+        # Held up just after a pause (`CORNER_PAUSE_S`): the first tap after it does not count, the next ones do.
         walk = _CornerWalk(60.0, px_per_s=0.0, glide_px=0.0)
         self.assertEqual(walk.step(), "moved")
         walk.pause(10.0)
-        self.assertEqual([walk.step() for _ in range(3)], ["moved", "moved", "pivoted"])
+        self.assertEqual([walk.step() for _ in range(4)], ["moved", "moved", "moved", "pivoted"])
         # Barely moving (a little more than `CORNER_MIN_PROGRESS_PX` a tap): after a few taps it goes back to the
         # usual steering.
         walk = _CornerWalk(150.0, px_per_s=40.0, glide_px=0.0)
@@ -2590,6 +2519,58 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             if walk.step() == "pivoted":
                 return
         self.fail("never turned in place")
+
+    def test_issue_619_a_single_tap_without_progress_is_tapped_on_from_the_new_reading(self) -> None:
+        # One frame read the next leg tilted and the corner ~50 px nearer than it was: the short tap read from it got
+        # no nearer by the next frame, and it turned 49 px short of the corner.
+        misread = _CornerWalk(110.0)
+        misread.misread_next = -60.0
+        self._walk_to_the_turn(misread)
+        # The character did not take a tap, twice but not in a row.
+        lost = _CornerWalk(190.0)
+        for share in (1.0, 0.0, 1.0):
+            lost.lose_next_tap = share
+            self.assertEqual(lost.step(), "moved")
+        self._walk_to_the_turn(lost)
+        for walk in (misread, lost):
+            # Tapped on to the corner, not steering toward the next leg first.
+            self.assertLessEqual(abs(walk.ahead), ilf.CORNER_ARRIVED_PX)
+            self.assertEqual([moves for *_, moves, _ in walk.steps[:-1]], [0] * (len(walk.steps) - 1))
+
+    def test_issue_619_a_look_ahead_point_pulled_off_the_line_does_not_move_the_corner(self) -> None:
+        # Pale ground beside the line pulled the far point ~15 px off it in one frame: the next leg read tilted and
+        # the corner ~28 px off. Read farther, one more tap from 12-38 px went up to 48 px past it; read nearer, it
+        # turned up to 55 px short.
+        past = _CornerWalk(120.0)
+        self.assertEqual(past.step(), "moved")
+        past.drop_far_next = 15.0
+        short = _CornerWalk(150.0)
+        self.assertEqual(short.step(), "moved")
+        short.drop_far_next = -15.0
+        for walk in (past, short):
+            self._walk_to_the_turn(walk)
+            self.assertLessEqual(abs(walk.ahead), ilf.CORNER_ARRIVED_PX)
+            self.assertEqual([moves for *_, moves, _ in walk.steps[:-1]], [0] * (len(walk.steps) - 1))
+        # Nor does that frame make the tap before it look slow.
+        self.assertGreaterEqual(past.patrol._corner_tap_px_per_s, ilf.CORNER_TAP_PX_PER_S)
+
+    def test_issue_619_a_next_leg_tilted_in_every_frame_is_still_walked_to(self) -> None:
+        # A corner some way off a right angle reads tilted frame after frame: that tilt is the leg's.
+        for slope in (-0.3, 0.3):
+            with self.subTest(slope=slope):
+                walk = _CornerWalk(150.0, leg_slope=slope)
+                self._walk_to_the_turn(walk)
+                self.assertLessEqual(abs(walk.ahead), ilf.CORNER_ARRIVED_PX)
+                self.assertEqual([moves for *_, moves, _ in walk.steps[:-1]], [0] * (len(walk.steps) - 1))
+        # Fishing may turn the camera: the slope read before a pause says nothing about the frames after it.
+        for start, slope in ((190.0, 0.3), (200.0, -0.3)):
+            with self.subTest(start=start, slope_after_pause=slope):
+                walk = _CornerWalk(start, px_per_s=120.0)
+                self.assertEqual([walk.step() for _ in range(3)], ["moved"] * 3)
+                walk.pause(10.0)
+                walk.leg_slope = slope
+                self._walk_to_the_turn(walk)
+                self.assertLessEqual(abs(walk.ahead), ilf.CORNER_ARRIVED_PX)
 
     def test_issue_619_a_long_way_to_the_corner_is_walked_in_short_taps(self) -> None:
         # ~100 px short with the speed learned low (from a tap lost after reeling in): one long tap walked 35-55 px
@@ -3712,12 +3693,15 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
 
                 patrol_s = ilf._ContinuousLinePatrol(plan_fn=_startup_plan, camera_move_fn=_startup_cam)
                 rt_s = _PopupReplayRuntime(lambda: frame, lambda **_kw: [])
-                with patch.object(ilf, "ensure_walk_mode", return_value=None):
-                    ok, reason, _, _ = patrol_s.startup(
-                        rt_s,  # type: ignore[arg-type]
-                        adapter,  # type: ignore[arg-type]
-                        align_camera=True,
-                    )
+                try:
+                    with patch.object(ilf, "ensure_walk_mode", return_value=None):
+                        ok, reason, _, _ = patrol_s.startup(
+                            rt_s,  # type: ignore[arg-type]
+                            adapter,  # type: ignore[arg-type]
+                            align_camera=True,
+                        )
+                finally:
+                    patrol_s.close(adapter)  # type: ignore[arg-type]
                 self.assertTrue(ok, f"startup failed at ppd={ppd}: reason={reason}")
                 self.assertLessEqual(len(start_cam), 8, f"startup oscillated at ppd={ppd}: cam={start_cam}")
 
