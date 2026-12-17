@@ -92,6 +92,61 @@ class InstallerPackagingTests(unittest.TestCase):
         self.assertIn('${AndIf} $0 == $R6', uninstall_section)
         self.assertIn('StrCpy $R7 1', uninstall_section)
 
+    @unittest.skipUnless(os.name == "nt" and release.find_makensis() is not None, "Windows NSIS makensis not available")
+    def test_setup_upgrade_removes_only_retired_recipe_files(self):
+        text = (ROOT / "build/installer/maapetit.nsi").read_text(encoding="utf-8-sig")
+        cleanup = text.split("!macro DeleteRetiredRecipeModule", 1)[1].split('Section "$(Core)"', 1)[0]
+        core = text.split('Section "$(Core)"', 1)[1].split("SectionEnd", 1)[0]
+        self.assertIn('!include "${INSTALL_FILES}"\n  Call RemoveRetiredRecipeFiles', core)
+
+        agent = Path("python/Lib/site-packages/maapetit/agent")
+        retired = [
+            agent / "action/recipe_explore.py", agent / "action/recipe_hint.py",
+            agent / "recipe_hint_window.py", agent / "recipe_history.py",
+            agent / "recipe_inventory.py", agent / "recipe_result.py",
+            agent / "recipe_survey.py", agent / "recipe_vision.py",
+            Path("resource/data/cuisine_ingredient_icons.npz"),
+            Path("resource/data/cuisine_slot_items.json"), Path("resource/data/cuisine_unlocks.json"),
+        ]
+        for module in tuple(retired):
+            if module.suffix == ".py":
+                retired.extend([
+                    module.with_suffix(".pyc"), module.with_suffix(".pyo"),
+                    module.parent / "__pycache__" / f"{module.stem}.cpython-312.opt-1.pyc",
+                ])
+        preserved = [
+            agent / "action/cooking.py", agent / "_win32_progress_window.py",
+            agent / "__pycache__/cooking_vision.cpython-312.pyc",
+            Path("resource/data/cuisine_recipes.json"), Path("config/mxu-MaaPetit.json"),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            install = root / "old-install"
+            payload = b"existing content"
+            for name in retired + preserved:
+                path = install / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(payload)
+
+            # Execute the production cleanup in an isolated installer without registry or shortcut writes.
+            source = root / "upgrade.nsi"
+            installer = root / "upgrade.exe"
+            source.write_text("\n".join([
+                "Unicode true", 'Name "MaaPetit upgrade fixture"', f'OutFile "{installer}"',
+                "RequestExecutionLevel user", "SilentInstall silent",
+                "!macro DeleteRetiredRecipeModule" + cleanup,
+                "Section", f'StrCpy $INSTDIR "{install}"',
+                "Call RemoveRetiredRecipeFiles", "SectionEnd",
+            ]), encoding="utf-8-sig")
+            built = subprocess.run([str(release.find_makensis()), "/INPUTCHARSET", "UTF8", str(source)],
+                                   cwd=root, capture_output=True, timeout=30)
+            self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+            for _ in range(2):
+                subprocess.run([str(installer), "/S"], cwd=root, timeout=30, check=True)
+                self.assertFalse(any((install / name).exists() for name in retired))
+                self.assertTrue(all((install / name).read_bytes() == payload for name in preserved))
+
+
     def test_build_uses_clean_stage_and_a_file_specific_uninstaller(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

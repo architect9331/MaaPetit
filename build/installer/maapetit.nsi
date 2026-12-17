@@ -418,6 +418,30 @@ Function .onVerifyInstDir
     Abort
 FunctionEnd
 
+!macro DeleteRetiredRecipeModule DIR MODULE
+  Delete "$INSTDIR\${DIR}\${MODULE}.py"
+  Delete "$INSTDIR\${DIR}\${MODULE}.pyc"
+  Delete "$INSTDIR\${DIR}\${MODULE}.pyo"
+  Delete "$INSTDIR\${DIR}\__pycache__\${MODULE}.*.pyc"
+!macroend
+
+Function RemoveRetiredRecipeFiles
+  ; Remove only files shipped for the deleted recipe exploration task.
+  !define RECIPE_AGENT_DIR "python\Lib\site-packages\maapetit\agent"
+  !insertmacro DeleteRetiredRecipeModule "${RECIPE_AGENT_DIR}\action" "recipe_explore"
+  !insertmacro DeleteRetiredRecipeModule "${RECIPE_AGENT_DIR}\action" "recipe_hint"
+  !insertmacro DeleteRetiredRecipeModule "${RECIPE_AGENT_DIR}" "recipe_hint_window"
+  !insertmacro DeleteRetiredRecipeModule "${RECIPE_AGENT_DIR}" "recipe_history"
+  !insertmacro DeleteRetiredRecipeModule "${RECIPE_AGENT_DIR}" "recipe_inventory"
+  !insertmacro DeleteRetiredRecipeModule "${RECIPE_AGENT_DIR}" "recipe_result"
+  !insertmacro DeleteRetiredRecipeModule "${RECIPE_AGENT_DIR}" "recipe_survey"
+  !insertmacro DeleteRetiredRecipeModule "${RECIPE_AGENT_DIR}" "recipe_vision"
+  !undef RECIPE_AGENT_DIR
+  Delete "$INSTDIR\resource\data\cuisine_ingredient_icons.npz"
+  Delete "$INSTDIR\resource\data\cuisine_slot_items.json"
+  Delete "$INSTDIR\resource\data\cuisine_unlocks.json"
+FunctionEnd
+
 Section "$(Core)" SEC_CORE
   SectionIn RO
   Call CheckRunning
@@ -430,6 +454,7 @@ Section "$(Core)" SEC_CORE
   ${EndIf}
   ; Generated from a clean stage; never installs config/cache/logs/debug/debug_exports.
   !include "${INSTALL_FILES}"
+  Call RemoveRetiredRecipeFiles
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\MaaPetit" "InstallDir" "$INSTDIR"

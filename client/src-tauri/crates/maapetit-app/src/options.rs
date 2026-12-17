@@ -73,6 +73,13 @@ fn substitute(value: &mut Value, inputs: &HashMap<String, Value>) {
 pub(super) struct Queue {
     pub tasks: Vec<TaskConfig>,
     pub launch: Option<u16>,
+    removed_recipe_exploration: bool,
+}
+
+impl Queue {
+    pub(super) fn empty_after_recipe_retirement(&self) -> bool {
+        self.removed_recipe_exploration && self.tasks.is_empty()
+    }
 }
 
 /// Borrow immutable declarations while compiling a single instance.
@@ -188,6 +195,7 @@ impl Options<'_> {
     /// Resolve only project-declared tasks. Unknown actions require local attention.
     pub fn compile(&self, instance: &Value, selected: Option<&[String]>) -> Result<Queue, String> {
         let mut launch = None;
+        let mut removed_recipe_exploration = false;
         let mut tasks = Vec::new();
         let background = self.global["FocusLostBehavior"]["caseName"]
             .as_str()
@@ -215,20 +223,6 @@ impl Options<'_> {
             } else if !enabled {
                 continue;
             }
-            if background
-                && !name.starts_with("__MXU_")
-                && !matches!(
-                    name,
-                    "claim_mail"
-                        | "claim_events"
-                        | "claim_footprints"
-                        | "claim_encyclopedia"
-                        | "redeem_codes"
-                        | "close_game"
-                )
-            {
-                continue;
-            }
             let pre_task = name.strip_prefix("__MXU_PRETASK__");
             let entry = pre_task.unwrap_or(name);
             let definitions = if pre_task.is_some() {
@@ -242,6 +236,21 @@ impl Options<'_> {
                 && selected.is_none()
                 && self.project.name == "MaaPetit"
                 && name == "recipe_explore"
+            {
+                removed_recipe_exploration = true;
+                continue;
+            }
+            if background
+                && !name.starts_with("__MXU_")
+                && !matches!(
+                    name,
+                    "claim_mail"
+                        | "claim_events"
+                        | "claim_footprints"
+                        | "claim_encyclopedia"
+                        | "redeem_codes"
+                        | "close_game"
+                )
             {
                 continue;
             }
@@ -299,7 +308,11 @@ impl Options<'_> {
                 .as_deref()
                 .is_some_and(|name| name.starts_with("__MXU_PRETASK__"))
         });
-        Ok(Queue { tasks, launch })
+        Ok(Queue {
+            tasks,
+            launch,
+            removed_recipe_exploration,
+        })
     }
 }
 

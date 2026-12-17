@@ -101,9 +101,19 @@ impl Runner {
             .map(|(mode, start)| (mode, start, native_id))
     }
 
-    async fn launch(&self, id: &str, permit: maa::Reservation) -> Result<maa::TaskGroup, String> {
+    async fn launch(
+        &self,
+        id: &str,
+        permit: maa::Reservation,
+    ) -> Result<Option<maa::TaskGroup>, String> {
         let snapshot = self.config.snapshot();
         let saved = Saved::resolve(&self.config, &snapshot, id)?;
+        let queue = saved.options.compile(saved.instance, None)?;
+        if queue.empty_after_recipe_retirement() {
+            permit.check()?;
+            log::info!("Skipping {id}: 菜谱探索与配方提示已移除，当前自动流没有可执行任务");
+            return Ok(None);
+        }
         let project = saved.options.project;
         let config = &snapshot.value;
         let reminders = super::preflight::reminders(
@@ -114,7 +124,6 @@ impl Runner {
         if !reminders.is_empty() {
             return Err(format!("运行前检查需要确认: {reminders:?}"));
         }
-        let queue = saved.options.compile(saved.instance, None)?;
         let agents = super::project_agents(project.agents)?;
         let plan = RunPlan::parse(
             &self.config,
@@ -178,7 +187,9 @@ impl Runner {
             self.events.clone(),
             maa::is_update_installing(&self.maa),
         );
-        maa::TaskGroup::submit(permit, self.events.clone(), plan.0).await
+        maa::TaskGroup::submit(permit, self.events.clone(), plan.0)
+            .await
+            .map(Some)
     }
 
     /// Admit triggers in clock order, before spawning work that may run out of order.
@@ -197,10 +208,11 @@ impl Runner {
             let result = match admission {
                 Ok(permit) => {
                     let stop = permit.signal().clone();
-                    runner
-                        .launch(&id, permit)
-                        .await
-                        .map_err(|e| start_error(&id, &stop, e))
+                    match runner.launch(&id, permit).await {
+                        Ok(Some(group)) => Ok(group),
+                        Ok(None) => Err(Outcome::Skipped),
+                        Err(error) => Err(start_error(&id, &stop, error)),
+                    }
                 }
                 Err(
                     reason @ (AdmissionError::Busy
@@ -598,6 +610,44 @@ mod tests {
         assert_eq!(records.len(), 65);
         assert!(records.iter().all(|r| r.outcome == Outcome::Skipped));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn scheduled_recipe_only_flow_is_skipped_after_retirement() {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let data = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = Arc::new(AppConfigState::open(&base, &data));
+        config
+            .commit(
+                0,
+                json!({"version":"1.0","settings":{},
+                "globalOptionValues":{"FocusLostBehavior":{"caseName":"Background"}},
+                "instances":[
+                    {"id":"retired","tasks":[{"taskName":"recipe_explore","enabled":true}]},
+                    {"id":"empty","tasks":[]}
+                ]}),
+            )
+            .unwrap();
+        let runner = Arc::new(Runner {
+            maa: Arc::default(),
+            events: Arc::new(EventBus::new(8)),
+            config,
+        });
+        for id in ["retired", "empty"] {
+            runner
+                .dispatch(id.into(), Trigger::Schedule, None)
+                .await
+                .unwrap();
+        }
+        let records = crate::history::records(&data).unwrap();
+        assert_eq!(records.len(), 2);
+        for (id, expected) in [("retired", "skipped"), ("empty", "rejected")] {
+            assert!(records.iter().any(|record| {
+                let saved = serde_json::to_value(record).unwrap();
+                saved["instance"] == id && saved["outcome"] == expected
+            }));
+        }
+        std::fs::remove_dir_all(data).unwrap();
     }
 
     #[tokio::test]
