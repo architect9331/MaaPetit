@@ -105,7 +105,7 @@ Open **Creature Handbook** to search **317 creatures and 27 collection sets**, w
 
 Open a creature for its names, rarity, size, price, description, and capture conditions. Restricted seasons, times, and weather receive a highlighted background and must all be satisfied. Collection sets show progress and related creatures; click a member to switch details. Open an encounter islet to enter Starsea exploration with islets containing that creature highlighted.
 
-**Sync Album** lets you select Fish, Insects and Shore separately. Scan fully the first time. Later, enable **Skip creature tabs with matching counts** to skip scrolling when two readings of the collected and total counts both match local progress. Equal counts do not guarantee identical entries; disable this after switching accounts or editing records. Overwrite disables skipping. A partial creature scan only adds records.
+In **Sync Album**, you can select **Fish**, **Insects** and **Shore** separately. Run a full scan the first time. Later, enable **Skip creature tabs with matching counts** to skip scrolling when two readings of the collected and total counts both match local progress. Equal counts do not guarantee identical entries; disable this after switching accounts or editing records. Overwrite disables skipping. A partial creature scan only adds records.
 
 ## Starsea Exploration
 
