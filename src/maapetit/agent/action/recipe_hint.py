@@ -7,6 +7,7 @@ import re
 import sys
 import unicodedata
 from contextlib import closing
+from time import sleep as wait_for_poll
 from typing import Any
 
 import cv2
@@ -71,7 +72,7 @@ def read_dish(
     if frame is None:
         return ""
 
-    def read_roi(roi):
+    def read_roi(roi: tuple[int, int, int, int]) -> str:
         x, y, width, height = roi
         x = panel_x(x, horizontal_scale)
         width = max(1, round(width * horizontal_scale))
@@ -119,12 +120,13 @@ class RecipeHintAction(CustomAction):
         try:
             with closing(Overlay()) as overlay:
                 runtime.log("菜谱解锁提示已启动。请切到游戏并选择「待掌握」菜肴。")
+                # Use wall time so the overlay can hide even when the task clock waits for focus.
                 while not runtime.stopped and game_exists(hwnd):
                     service_messages()
                     if not game_is_foreground(hwnd):
                         overlay.hide()
                         previous = ""
-                        runtime.sleep(0.15)
+                        wait_for_poll(0.15)
                         continue
                     captured = controller.post_screencap().wait()
                     raw = controller.cached_image if captured.succeeded else None
@@ -147,7 +149,7 @@ class RecipeHintAction(CustomAction):
                         elif game_is_foreground(hwnd) and not runtime.stopped:
                             overlay.display(hwnd, "等待进入烹饪界面\n请打开烹饪界面并选择待掌握菜谱")
                             previous = ""
-                            runtime.sleep(0.5)
+                            wait_for_poll(0.2)
                             continue
                     if text:
                         waiting = False
@@ -158,7 +160,7 @@ class RecipeHintAction(CustomAction):
                     else:
                         overlay.hide()
                     previous = key
-                    runtime.sleep(0.2)
+                    wait_for_poll(0.2)
         finally:
             restore_dpi(prev_dpi)
         return True

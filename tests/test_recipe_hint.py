@@ -1,9 +1,13 @@
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
+import pytest
+
+from maapetit.agent.action import recipe_hint as hint
 
 from maapetit.agent.action.recipe_hint import overlay_frame, read_dish, recipe_card, recipe_key
 from maapetit.agent.game_view import DisplayProfile
@@ -59,3 +63,49 @@ def test_hint_preserves_recipe_quality_and_has_no_automation_options():
     assert not hint.get("option")
     pipeline = json.loads((ROOT / "resource/pipeline/common.json").read_bytes())
     assert pipeline[hint["entry"]]["custom_action"] == "maapetit.recipe_hint"
+
+
+@pytest.mark.parametrize("exit_reason", ["stop", "closed", "exception"])
+def test_overlay_hides_on_focus_loss_and_cleans_up(monkeypatch, exit_reason):
+    runtime = Mock(stopped=False)
+    runtime.controller.info = {"type": "win32", "hwnd": 42}
+    runtime.display_profile = DisplayProfile.WINDOWED
+    runtime.controller.cached_image = np.zeros((720, 1280, 3), dtype=np.uint8)
+    window = Mock()
+    window.game_is_foreground.return_value = True
+    overlay = window.Overlay.return_value
+    monkeypatch.setitem(sys.modules, "maapetit.agent._win32_progress_window", window)
+    monkeypatch.setattr(hint.sys, "platform", "win32")
+    monkeypatch.setattr(hint, "Runtime", Mock(return_value=runtime))
+    monkeypatch.setattr(hint, "CookingVision", Mock())
+    monkeypatch.setattr(hint, "read_dish", Mock(return_value="番茄烤薯饼"))
+
+    def advance_poll(_interval):
+        if overlay.display.call_count and window.game_is_foreground.return_value:
+            window.game_is_foreground.return_value = False
+            return
+        if window.game_is_foreground.return_value:
+            return  # The first OCR observation must be confirmed by another frame.
+        assert overlay.hide.call_count == 2
+        if exit_reason == "exception":
+            raise OSError("poll failed")
+        if exit_reason == "closed":
+            window.game_exists.return_value = False
+        else:
+            runtime.stopped = True
+
+    monkeypatch.setattr(hint, "wait_for_poll", advance_poll)
+    run = hint.RecipeHintAction.run.__wrapped__
+    if exit_reason == "exception":
+        with pytest.raises(OSError, match="poll failed"):
+            run(hint.RecipeHintAction(), None, None)
+    else:
+        assert run(hint.RecipeHintAction(), None, None)
+
+    overlay.display.assert_called_once()
+    overlay.close.assert_called_once()
+    window.restore_dpi.assert_called_once_with(window.configure_dpi.return_value)
+    assert runtime.controller.post_screencap.call_count == 2
+    runtime.sleep.assert_not_called()
+    runtime.click.assert_not_called()
+    runtime.press_key.assert_not_called()
