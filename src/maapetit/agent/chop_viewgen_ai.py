@@ -46,7 +46,7 @@ LOW_ANGLE_LINE_ROI_Y_MIN_FRAC: float = 0.694
 LOW_ANGLE_LINE_ROI_X_MIN_FRAC: float = 0.085
 LOW_ANGLE_LINE_ROI_X_MAX_FRAC: float = 0.915
 
-LOW_ANGLE_CHOP_ROI_Y_MIN_FRAC: float = 0.638
+LOW_ANGLE_CHOP_ROI_Y_MIN_FRAC: float = 0.625
 LOW_ANGLE_CHOP_ROI_X_MIN_FRAC: float = 0.105
 LOW_ANGLE_CHOP_ROI_X_MAX_FRAC: float = 0.895
 
@@ -54,12 +54,12 @@ LOW_ANGLE_CHOP_ROI_X_MAX_FRAC: float = 0.895
 def build_low_angle_player_mask(h: int, w: int) -> Frame:
     """Return a uint8 mask covering the standing character silhouette in low-angle backward-walk view.
 
-    In 1280x720 low-angle chase view, the character stands centered horizontally (`x in [550, 730]`)
-    from head (`y ~ 250`) down to just above the shoes (`y ~ 580`), leaving the road strip below
-    the feet (`y >= 584`) completely open.
+    In 1280x720 calibrated mid-low chase view (`pitch_up_dy=800`), the character stands centered
+    horizontally (`x in [550, 730]`) from head (`y ~ 250`) down to shoes (`y ~ 565`), leaving
+    the road strip below the feet (`y >= 566`) completely open.
     """
     mask = np.zeros((h, w), dtype=np.uint8)
-    y0, y1 = int(round(h * 0.34)), int(round(h * 0.805))
+    y0, y1 = int(round(h * 0.34)), int(round(h * 0.785))
     x0, x1 = int(round(w * 0.43)), int(round(w * 0.57))
     mask[y0:y1, x0:x1] = 255
     return mask

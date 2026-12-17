@@ -189,16 +189,16 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
             mod.relative_camera = orig_rel
 
     def test_ready_band_and_visual_chop_memory_prevent_early_and_repeat_chops(self) -> None:
-        # 1. Upcoming row at cy=665 or cy=620 (still behind trunk plane) must NOT trigger early chop.
-        upcoming = LowAngleChopTile(center_xy=(830.0, 665.0), dx=190.0, dy=665.0 - CHOP_TARGET_Y, side="right", area_px=2400)
-        just_ahead = LowAngleChopTile(center_xy=(453.0, 620.0), dx=-187.0, dy=620.0 - CHOP_TARGET_Y, side="left", area_px=2200)
-        passed = LowAngleChopTile(center_xy=(820.0, 558.0), dx=180.0, dy=558.0 - CHOP_TARGET_Y, side="right", area_px=1800)
+        # 1. Upcoming row at cy=618 (next row) or cy=585 (still behind trunk plane) must NOT trigger early chop.
+        upcoming = LowAngleChopTile(center_xy=(810.0, 618.0), dx=170.0, dy=618.0 - CHOP_TARGET_Y, side="right", area_px=7800)
+        just_ahead = LowAngleChopTile(center_xy=(488.0, 585.0), dx=-152.0, dy=585.0 - CHOP_TARGET_Y, side="left", area_px=5100)
+        passed = LowAngleChopTile(center_xy=(780.0, 488.0), dx=140.0, dy=488.0 - CHOP_TARGET_Y, side="right", area_px=2800)
         ready, approach = _pick_ready_and_approach_tile([upcoming, just_ahead, passed])
         self.assertIsNone(ready)
         self.assertEqual(approach, just_ahead)
 
-        # 2. Once `S` brings the tile onto the feet row (cy=602), it becomes ready.
-        on_row = LowAngleChopTile(center_xy=(825.0, 602.0), dx=185.0, dy=602.0 - CHOP_TARGET_Y, side="right", area_px=2200)
+        # 2. Once `S` brings the tile onto the feet row (cy=549), it becomes ready.
+        on_row = LowAngleChopTile(center_xy=(489.0, 549.0), dx=-151.0, dy=549.0 - CHOP_TARGET_Y, side="left", area_px=5080)
         ready, _ = _pick_ready_and_approach_tile([on_row])
         self.assertEqual(ready, on_row)
 
@@ -206,20 +206,20 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
         #    any split fragment on the same row (e.g. split by dropped bamboo/flowers).
         memories: list[_BackwardChopMemory] = []
         _anchor_post_chop_memory(memories, None, on_row)
-        drifted_same = LowAngleChopTile(center_xy=(790.0, 610.0), dx=150.0, dy=12.0, side="right", area_px=2100)
-        split_frag = LowAngleChopTile(center_xy=(895.0, 618.0), dx=255.0, dy=20.0, side="right", area_px=800)
-        opposite_same_row = LowAngleChopTile(center_xy=(455.0, 600.0), dx=-185.0, dy=2.0, side="left", area_px=2100)
+        drifted_same = LowAngleChopTile(center_xy=(495.0, 558.0), dx=-145.0, dy=8.0, side="left", area_px=5000)
+        split_frag = LowAngleChopTile(center_xy=(405.0, 566.0), dx=-235.0, dy=16.0, side="left", area_px=900)
+        opposite_same_row = LowAngleChopTile(center_xy=(795.0, 552.0), dx=155.0, dy=2.0, side="right", area_px=5100)
         fresh = _track_chop_memories(memories, [drifted_same, split_frag, opposite_same_row], stepped_back=False)
         self.assertEqual(fresh, [opposite_same_row])
 
-        # 4. Walking `S` moves the chopped right tile upward to cy=548 (still absorbed),
-        #    while the NEXT right tile enters the feet row at cy=604 (NOT absorbed -> ready).
-        chopped_moved_up = LowAngleChopTile(center_xy=(795.0, 548.0), dx=155.0, dy=-50.0, side="right", area_px=1900)
-        next_row_right = LowAngleChopTile(center_xy=(828.0, 604.0), dx=188.0, dy=6.0, side="right", area_px=2300)
-        fresh_after_step = _track_chop_memories(memories, [chopped_moved_up, next_row_right], stepped_back=True)
-        self.assertEqual(fresh_after_step, [next_row_right])
+        # 4. Walking `S` moves the chopped left tile upward to cy=488 (still absorbed),
+        #    while the NEXT left tile enters the feet row at cy=554 (NOT absorbed -> ready).
+        chopped_moved_up = LowAngleChopTile(center_xy=(500.0, 488.0), dx=-140.0, dy=-62.0, side="left", area_px=2900)
+        next_row_left = LowAngleChopTile(center_xy=(488.0, 554.0), dx=-152.0, dy=4.0, side="left", area_px=5200)
+        fresh_after_step = _track_chop_memories(memories, [chopped_moved_up, next_row_left], stepped_back=True)
+        self.assertEqual(fresh_after_step, [next_row_left])
         ready_next, _ = _pick_ready_and_approach_tile(fresh_after_step)
-        self.assertEqual(ready_next, next_row_right)
+        self.assertEqual(ready_next, next_row_left)
 
     def test_split_chop_tile_blobs_merge_into_one_tile(self) -> None:
         wl, soil, chop = _blank_masks()

@@ -225,8 +225,8 @@
         {
           "name": "pitch_up_dy",
           "label": "$option.TreeChopping_LowAnglePitchUp.input.pitch_up_dy.label",
-          "default": "1120",
-          "placeholder": "1120",
+          "default": "800",
+          "placeholder": "800",
           "verify": "^\\s*(0|[1-9][0-9]{0,2}|1[0-9]{3}|2[0-3][0-9]{2}|2400)\\s*$",
           "pattern_msg": "$option.TreeChopping_LowAnglePitchUp.pattern_msg"
         }

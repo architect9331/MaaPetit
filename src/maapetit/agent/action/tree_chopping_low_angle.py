@@ -55,9 +55,10 @@ from .tree_chopping_controls import (
     hold_binding_timed as _hold_binding_timed,
 )
 
-# Default upward camera lift from the top-down mechanical stop (matches calibrated stage-2 horizon lift).
+# Default upward camera lift from the top-down mechanical stop (mid-low pitch where horizon sits at ~28%,
+# canopies stay clear of the corridor, and side chop tiles align clearly with standing feet at y~550).
 # Users can tune `pitch_up_dy` in task options or set `0` to keep their current manual camera pitch.
-DEFAULT_LOWANGLE_PITCH_UP_DY: int = 1120
+DEFAULT_LOWANGLE_PITCH_UP_DY: int = 800
 MIN_LOWANGLE_PITCH_UP_DY: int = 0
 MAX_LOWANGLE_PITCH_UP_DY: int = 2400
 
@@ -66,37 +67,35 @@ _TOP_DOWN_STOP_DY: int = 200
 _PITCH_UP_CHUNK_DY: int = 240
 
 # Backward-walk & alignment tuning (1280x720 normalized coordinates):
-# Under low-angle perspective (`pitch_up_dy=1120`), vertical foreshortening inflates screen-space
-# line angle by ~3x relative to world yaw (~4.4 mouse dx per screen-degree empirically). Keep
-# proportional gain under-damped (`2.6 dx/deg`, ~0.6x plant gain) with a ±7 deg screen deadband
-# (~±2.2 deg world yaw) so yaw trim converges monotonically without oscillation.
+# Under calibrated mid-low perspective (`pitch_up_dy=800`), keep proportional yaw gain under-damped
+# (`3.5 dx/deg`) with a ±5.5 deg screen deadband so yaw trim converges cleanly without oscillation.
 _RAIL_LATERAL_TOL_PX: float = 28.0
 _OFF_ROAD_RECENTER_PX: float = 45.0
 _YAW_TRIM_MAX_OFF_CENTER_PX: float = 36.0
-_YAW_ALIGN_TOL_DEG: float = 7.0
-_YAW_PX_PER_DEG: float = 2.6
+_YAW_ALIGN_TOL_DEG: float = 5.5
+_YAW_PX_PER_DEG: float = 3.5
 _YAW_TRIM_MAX_DX: int = 90
 _YAW_TRIM_MIN_DX: int = 12
 _MAX_CONSECUTIVE_YAW_TRIMS: int = 2
 _QUARTER_TURN_TOTAL_DX: int = 1360  # ~90 deg camera yaw in 6 chunks
 _QUARTER_TURN_STEPS: int = 6
 
-# Row alignment, side-step ("进站"), and anti-re-chop visual memory parameters:
+# Row alignment, short side-step ("一小步吸附"), and anti-re-chop visual memory parameters:
 _CHOP_ROW_TOL_Y: float = 12.0
-_SIDE_STEP_ON_TILE_MIN_PX: float = 70.0
+_SIDE_STEP_ON_TILE_MIN_PX: float = 50.0
 _SIDE_STEP_OVERSHOOT_PX: float = 245.0
-_SIDE_STEP_TURN_S: float = 0.10
-_SIDE_STEP_PX_PER_S: float = 440.0
-_SIDE_STEP_MIN_S: float = 0.34
-_SIDE_STEP_MAX_S: float = 0.54
+_SIDE_STEP_TURN_S: float = 0.08
+_SIDE_STEP_PX_PER_S: float = 680.0
+_SIDE_STEP_MIN_S: float = 0.24
+_SIDE_STEP_MAX_S: float = 0.38
 _RETURN_RAIL_TOL_PX: float = 30.0
 _MEM_STATIONARY_DY_PX: float = 52.0
 _MEM_UPWARD_MAX_PX: float = 135.0
 _MEM_DOWNWARD_TOL_PX: float = 24.0
 _MEM_LATERAL_TOL_PX: float = 145.0
 _MEM_SAME_ROW_ABSORB_DY_PX: float = 44.0
-_MEM_FORGET_Y: float = 440.0
-_STEP_BACKWARD_PROGRESS_PX: float = 56.0  # Approximate upward pixel shift per `walk_step_s` of `S`
+_MEM_FORGET_Y: float = 420.0
+_STEP_BACKWARD_PROGRESS_PX: float = 62.0  # Approximate upward pixel shift per `walk_step_s` of `S`
 _MAX_CONSECUTIVE_LOST_FRAMES: int = 4
 _PICKUP_POST_CHOP_WAIT_S: float = 0.25
 

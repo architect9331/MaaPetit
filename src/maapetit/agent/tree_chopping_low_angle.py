@@ -26,14 +26,14 @@ from maapetit.agent.chop_viewgen_ai import (
 )
 from maapetit.agent.img_types import Frame
 
-# Calibrated 1280x720 low-angle backward-walk geometry (measured on real 1080p gameplay):
+# Calibrated 1280x720 mid-low backward-walk geometry (`pitch_up_dy=800`, measured on 1080p gameplay):
 LOWANGLE_CANON_W: int = 1280
 LOWANGLE_CANON_H: int = 720
 LOWANGLE_FEET_X: float = 640.0
-LOWANGLE_FEET_Y: float = 598.0
+LOWANGLE_FEET_Y: float = 560.0
 
 # Under-feet white-line analysis bands (all inside the lower ROI y in [500, 720]):
-RAIL_FIT_Y_MIN: int = 580
+RAIL_FIT_Y_MIN: int = 568
 RAIL_FIT_Y_MAX: int = 716
 RAIL_CENTER_HALF_W: int = 210  # Horizontal search half-width around x=640 for the straight leg
 RAIL_BOTTOM_CONTINUE_Y: int = 678
@@ -48,16 +48,15 @@ CORNER_MIN_SPAN_X: int = 180
 CORNER_MIN_BRANCH_PX: int = 1100
 CORNER_DOMINANCE_RATIO: float = 2.0
 
-# Near-feet chop-tile detection band (`y in [470, 720]`):
-# Measured on real 1280x720 live recordings (`pitch_up_dy=1120`): standing feet collision plane
-# aligns with side trunks when the sand tile centroid sits at cy in [580, 614] (target 598).
-# At cy >= 620 the character is still behind the trunk row and stepping sideways walks behind
-# the tree into bushes; already-passed rows sit at cy <= 565.
-CHOP_ROI_Y_MIN: int = 470
-CHOP_READY_Y_MIN: float = 580.0
-CHOP_READY_Y_MAX: float = 614.0
-CHOP_APPROACH_Y_MAX: float = 695.0
-CHOP_TARGET_Y: float = 598.0
+# Near-feet chop-tile detection band (`y in [450, 720]`):
+# Measured on calibrated 1280x720 gameplay (`pitch_up_dy=800`): standing shoes sit at y~552..568,
+# the side chop tile directly aligned with the tree trunk sits at cy~549 (`ready in [530, 574]`),
+# the next unreached row sits at cy~618, and the previous passed row sits at cy~488.
+CHOP_ROI_Y_MIN: int = 450
+CHOP_READY_Y_MIN: float = 530.0
+CHOP_READY_Y_MAX: float = 574.0
+CHOP_APPROACH_Y_MAX: float = 665.0
+CHOP_TARGET_Y: float = 550.0
 CHOP_MIN_AREA_PX: int = 420
 CHOP_MAX_AREA_PX: int = 26000
 CHOP_MIN_LATERAL_DX: float = 75.0
