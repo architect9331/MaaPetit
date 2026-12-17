@@ -26,6 +26,7 @@ from maapetit.agent.fishing_vision import dismiss_fishing_blocking_popup
 from maapetit.agent.food_vision import FoodVision
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.navigation.models import NavigationError
+from maapetit.agent.navigation.pitch_control import PitchController
 from maapetit.agent.network_recovery import (
     NetworkFatal,
     NetworkRecovered,
@@ -55,13 +56,13 @@ from .tree_chopping_controls import (
     hold_binding_timed as _hold_binding_timed,
 )
 
-# Default upward camera lift from the top-down mechanical stop (calibrated by linear interpolation
-# between live `dy=800` and `dy=1120` traces: horizon sits at ~26%, canopies stay clear of the
-# corridor, and same-row side chop tiles project directly to `cy~550`).
-# Users can tune `pitch_up_dy` in task options or set `0` to keep their current manual camera pitch.
-DEFAULT_LOWANGLE_PITCH_UP_DY: int = 930
-MIN_LOWANGLE_PITCH_UP_DY: int = 0
-MAX_LOWANGLE_PITCH_UP_DY: int = 2400
+# Default cross-device normalized pitch `u in [0.0, 1.0]` (`0.0` = max top-down, `1.0` = max look-up).
+# Calibrated via `PitchController` (`930 / 1680.8 = 0.553`, rounded to `0.55`): horizon sits at ~26%,
+# canopies stay clear of the corridor, and same-row side chop tiles project directly to `cy~550`
+# across different mouse DPIs, resolutions, Windows pointer speeds, mouse acceleration, and Y-invert.
+# Passing `0` keeps the player's current manual camera pitch.
+DEFAULT_LOWANGLE_PITCH_U: float = 0.55
+_LEGACY_REFERENCE_FULL_SPAN_DY: float = 1680.0
 
 _TOP_DOWN_STOP_STEPS: int = 8
 _TOP_DOWN_STOP_DY: int = 200
@@ -111,31 +112,36 @@ class _BackwardChopMemory:
     pred_cy: float
 
 
-def parse_low_angle_pitch_up_dy(raw: object) -> int:
-    """Parse `pitch_up_dy` option (`0` = keep manual pitch, `1..2400` = lift from top-down stop)."""
+def parse_low_angle_pitch_u(raw: object) -> float:
+    """Parse normalized pitch `u in [0.0, 1.0]` (`0.0` = keep manual pitch).
+
+    Also accepts legacy raw `pitch_up_dy` values (`> 100`, converted via `/ 1680.0`) or percentage
+    shorthand (`1 < val <= 100`, converted via `/ 100.0`) so existing local configs keep working.
+    """
     if raw is None or raw == "":
-        return DEFAULT_LOWANGLE_PITCH_UP_DY
+        return DEFAULT_LOWANGLE_PITCH_U
     try:
-        val = int(round(float(str(raw).strip())))
+        val = float(str(raw).strip())
     except (TypeError, ValueError):
-        return DEFAULT_LOWANGLE_PITCH_UP_DY
-    return max(MIN_LOWANGLE_PITCH_UP_DY, min(MAX_LOWANGLE_PITCH_UP_DY, val))
+        return DEFAULT_LOWANGLE_PITCH_U
+    if not math.isfinite(val) or val <= 0.0:
+        return 0.0
+    if val <= 1.0:
+        return max(0.05, min(0.95, val))
+    if val <= 100.0:
+        return max(0.05, min(0.95, val / 100.0))
+    return max(0.05, min(0.95, val / _LEGACY_REFERENCE_FULL_SPAN_DY))
 
 
-def lock_low_angle_pitch(
+def _fallback_open_loop_pitch_lock(
     runtime: Runtime,
     adapter: ForegroundInput,
-    *,
-    pitch_up_dy: int = DEFAULT_LOWANGLE_PITCH_UP_DY,
+    pitch_u: float,
 ) -> None:
-    """Calibrate camera pitch deterministically: push to top-down stop, then lift up by `pitch_up_dy`.
-
-    Passing `pitch_up_dy <= 0` leaves the player's current camera pitch unchanged for manual testing.
-    """
-    if pitch_up_dy <= 0 or runtime.stopped:
+    """Fallback open-loop pitch lift used only if visual `PitchController` calibration fails."""
+    if pitch_u <= 0.0 or runtime.stopped:
         return
     adapter.check()
-    # 1. Establish reproducible mechanical zero at maximum top-down pitch.
     for _ in range(_TOP_DOWN_STOP_STEPS):
         if runtime.stopped:
             return
@@ -143,14 +149,51 @@ def lock_low_angle_pitch(
         runtime.sleep(0.03)
     runtime.sleep(0.08)
 
-    # 2. Lift camera upward smoothly by `pitch_up_dy` to reach the fixed low-angle chase pitch.
-    rem = int(pitch_up_dy)
+    rem = max(0, int(round(float(pitch_u) * _LEGACY_REFERENCE_FULL_SPAN_DY)))
     while rem > 0 and not runtime.stopped:
         chunk = min(_PITCH_UP_CHUNK_DY, rem)
         relative_camera(runtime.controller, 0, -chunk, humanize=False)
         rem -= chunk
         runtime.sleep(0.045)
     runtime.sleep(0.14)
+
+
+def lock_low_angle_pitch(
+    runtime: Runtime,
+    adapter: ForegroundInput,
+    *,
+    pitch_u: float = DEFAULT_LOWANGLE_PITCH_U,
+    pitch_controller: PitchController | None = None,
+) -> PitchController | None:
+    """Lock low-angle camera pitch using the shared cross-device `PitchController` (`u in [0, 1]`).
+
+    Passing `pitch_u <= 0` leaves the player's current camera pitch unchanged for manual testing.
+    Returns the calibrated `PitchController` instance so reconnect recovery can re-anchor without
+    re-running the full dual-limit sweep.
+    """
+    if pitch_u <= 0.0 or runtime.stopped:
+        return pitch_controller
+    adapter.check()
+    ctrl = (
+        pitch_controller
+        if pitch_controller is not None
+        else PitchController.from_runtime(runtime, adapter)
+    )
+    res = ctrl.set_pitch(pitch_u, reanchor=True)
+    if res.succeeded and ctrl.calibration is not None:
+        cal = ctrl.calibration
+        runtime.log(
+            f"已通过跨设备俯仰控制器锁定低俯角（u={res.achieved_u:.2f} / 目标 {pitch_u:.2f}，"
+            f"step_dy={cal.step_dy}，全行程 {cal.full_steps:.1f} 步）。"
+        )
+        return ctrl
+    if not runtime.stopped:
+        runtime.log(
+            f"跨设备俯仰标定未收敛（{res.reason}），回退按比例开环抬头（u={pitch_u:.2f}）。",
+            detail=True,
+        )
+        _fallback_open_loop_pitch_lock(runtime, adapter, pitch_u)
+    return ctrl
 
 
 def _rotate_camera_dx(runtime: Runtime, adapter: ForegroundInput, total_dx: int, *, steps: int = 1) -> None:
@@ -556,7 +599,7 @@ def run_low_angle_backward_route(
     adapter: ForegroundInput,
     vision: TreeChoppingVision,
     *,
-    pitch_up_dy: int = DEFAULT_LOWANGLE_PITCH_UP_DY,
+    pitch_u: float = DEFAULT_LOWANGLE_PITCH_U,
     chop_hold_s: float = tc.DEFAULT_CHOP_HOLD_S,
     pickup_hold_s: float = tc.DEFAULT_PICKUP_HOLD_S,
     walk_step_s: float = tc.DEFAULT_WALK_STEP_S,
@@ -568,6 +611,7 @@ def run_low_angle_backward_route(
     dialogue_detector: DialogueDetector | None = None,
     reconnect_guard: NetworkReconnectGuard | None = None,
     segmenter: ViewGenSegmenterProtocol | None = None,
+    pitch_controller: PitchController | None = None,
 ) -> TreeChoppingResult:
     """Run fixed low-angle backward-walk tree chopping along a white-line route."""
     seg = get_chop_viewgen_segmenter() if segmenter is None else segmenter
@@ -591,12 +635,18 @@ def run_low_angle_backward_route(
         init_frame = runtime.capture()
         _ensure_walk_mode(runtime, adapter, init_frame)
 
-        # Calibrate fixed low-angle chase pitch (or keep current manual pitch if `pitch_up_dy == 0`).
-        if pitch_up_dy > 0:
-            runtime.log(f"正在按俯仰角标定锁定低俯角镜头（先压至最俯视限位，再上抬 dy={pitch_up_dy}）...")
-            lock_low_angle_pitch(runtime, adapter, pitch_up_dy=pitch_up_dy)
+        # Calibrate fixed low-angle chase pitch via shared `PitchController` (or keep manual pitch if `pitch_u <= 0`).
+        active_pitch_ctrl = pitch_controller
+        if pitch_u > 0.0:
+            runtime.log(f"正在调用跨设备俯仰控制器标定并锁定低俯角镜头（目标 u={pitch_u:.2f}）...")
+            active_pitch_ctrl = lock_low_angle_pitch(
+                runtime,
+                adapter,
+                pitch_u=pitch_u,
+                pitch_controller=active_pitch_ctrl,
+            )
         else:
-            runtime.log("低俯角俯仰角偏移设为 0：保持当前手动视角运行。")
+            runtime.log("低俯角归一化俯仰设为 0：保持当前手动视角运行。")
 
         # Brief `S` nudge so the character turns to face the camera in backward-walk stance.
         _hold_binding_timed(adapter, "backward", 0.12)
@@ -612,12 +662,12 @@ def run_low_angle_backward_route(
         if start_view is None or not start_view.has_line:
             runtime.log(
                 "未在角色脚下 ROI 区域检测到白线：请站在耕种土路白线上，将镜头调整至白线从脚下向屏幕底边延伸后再启动"
-                "（如角度偏高/偏低，可调整「低俯角抬头量 pitch_up_dy」参数）。"
+                "（如角度偏高/偏低，可调整「低俯角归一化俯仰 u」参数）。"
             )
             return TreeChoppingResult(False, 0, 0, 0, "no_start_line")
 
         runtime.log(
-            f"低俯角倒走砍树已启动（pitch_up_dy={pitch_up_dy}，脚下白线 x={start_view.rail_x}，"
+            f"低俯角倒走砍树已启动（pitch_u={pitch_u:.2f}，脚下白线 x={start_view.rail_x}，"
             f"y范围={start_view.line_y_bounds}，白线像素={start_view.under_feet_line_px}，"
             f"长按砍树 {chop_hold_s:.1f}s，长按拾取 {pickup_hold_s:.1f}s）。"
         )
@@ -654,7 +704,12 @@ def run_low_angle_backward_route(
             if isinstance(rec_res, NetworkFatal):
                 return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "network_fatal")
             if isinstance(rec_res, NetworkRecovered):
-                lock_low_angle_pitch(runtime, adapter, pitch_up_dy=pitch_up_dy)
+                active_pitch_ctrl = lock_low_angle_pitch(
+                    runtime,
+                    adapter,
+                    pitch_u=pitch_u,
+                    pitch_controller=active_pitch_ctrl,
+                )
                 memories.clear()
                 pending_step_back = False
                 continue

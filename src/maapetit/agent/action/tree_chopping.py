@@ -2340,7 +2340,7 @@ class TreeChoppingAction(CustomAction):
             return run_blind_tree_route(runtime, layout)
         if route_style == ROUTE_STYLE_LOW_ANGLE_BACKWARD:
             from .tree_chopping_low_angle import (
-                parse_low_angle_pitch_up_dy,
+                parse_low_angle_pitch_u,
                 run_low_angle_backward_route,
             )
 
@@ -2350,7 +2350,10 @@ class TreeChoppingAction(CustomAction):
             auto_eat = bool(params.get("auto_eat", True))
             max_trees = max(0, int(params.get("max_trees", DEFAULT_MAX_TREES)))
             max_grid_steps = max(10, int(params.get("max_grid_steps", DEFAULT_MAX_GRID_STEPS)))
-            pitch_up_dy = parse_low_angle_pitch_up_dy(params.get("pitch_up_dy"))
+            raw_pitch = params.get("pitch_u")
+            if raw_pitch in (None, ""):
+                raw_pitch = params.get("pitch_up_dy")
+            pitch_u = parse_low_angle_pitch_u(raw_pitch)
 
             adapter = runtime._foreground_input()
             vision = TreeChoppingVision(profile=display_profile(context))
@@ -2366,7 +2369,7 @@ class TreeChoppingAction(CustomAction):
                 runtime,
                 adapter,
                 vision,
-                pitch_up_dy=pitch_up_dy,
+                pitch_u=pitch_u,
                 chop_hold_s=chop_hold_s,
                 pickup_hold_s=pickup_hold_s,
                 walk_step_s=walk_step_s,

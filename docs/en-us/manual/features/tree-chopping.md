@@ -24,9 +24,9 @@ Keep the UID in the bottom-right corner visible. The task requires two consecuti
 
 For dense-canopy groves where top-down cameras are easily blocked by tree crowns, choose **Low-Angle Backward White Line (Experimental)** under **Auto Tree Chopping → Route Layout** (uses the exact same Tilled Soil Road + Green Field white line + Raw Dirt Road layout):
 
-- At startup, the task pushes camera pitch to the top-down stop and lifts upward by **Low-Angle Pitch Lift (dy)** (default `930`; set `0` to keep your current manually adjusted camera pitch).
+- At startup, the task uses the shared cross-device `PitchController` (optical-flow limit detection + dual-limit step normalization) to lock normalized pitch `u` (default `0.55`, invariant to mouse DPI, resolution, Windows mouse acceleration, and in-game sensitivity; set `0` to keep your current manual camera pitch).
 - The character walks backwards (`S`) along the white line toward the bottom edge of the screen so tree canopies stay overhead, while the 5-class view-generalized segmenter (`chop_viewgen_seg.onnx`) decodes only the under-feet ROI for white lines, 90-degree corners, and nearby chop spots.
-- If the locked pitch sits slightly too high or too low on your setup, adjust `pitch_up_dy` (`0–2400`) to recalibrate.
+- Adjust `pitch_u` (`0–1`, smaller is more top-down) if you want a slightly higher or lower camera angle.
 
 ## White-line route
 

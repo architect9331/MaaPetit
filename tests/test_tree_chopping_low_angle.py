@@ -24,14 +24,14 @@ from maapetit.agent.tree_chopping_low_angle import (
     observe_low_angle_route,
 )
 from maapetit.agent.action.tree_chopping_low_angle import (
-    DEFAULT_LOWANGLE_PITCH_UP_DY,
+    DEFAULT_LOWANGLE_PITCH_U,
     _BackwardChopMemory,
     _anchor_post_chop_memory,
     _pick_ready_and_approach_tile,
     _recenter_on_rail,
     _track_chop_memories,
     lock_low_angle_pitch,
-    parse_low_angle_pitch_up_dy,
+    parse_low_angle_pitch_u,
 )
 
 
@@ -151,14 +151,18 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
         assert view is not None and view.rail_x is not None
         self.assertAlmostEqual(view.rail_x, LOWANGLE_FEET_X, delta=2.0)
 
-    def test_parse_pitch_up_dy_and_lock_calibration(self) -> None:
-        self.assertEqual(parse_low_angle_pitch_up_dy(None), DEFAULT_LOWANGLE_PITCH_UP_DY)
-        self.assertEqual(parse_low_angle_pitch_up_dy("0"), 0)
-        self.assertEqual(parse_low_angle_pitch_up_dy("1250"), 1250)
-        self.assertEqual(parse_low_angle_pitch_up_dy("9999"), 2400)
-        self.assertEqual(parse_low_angle_pitch_up_dy("-50"), 0)
+    def test_parse_pitch_u_and_shared_pitch_controller_lock(self) -> None:
+        self.assertAlmostEqual(parse_low_angle_pitch_u(None), DEFAULT_LOWANGLE_PITCH_U, places=4)
+        self.assertAlmostEqual(parse_low_angle_pitch_u("0"), 0.0, places=4)
+        self.assertAlmostEqual(parse_low_angle_pitch_u("0.55"), 0.55, places=4)
+        # Percentage & legacy raw dy inputs stay compatible
+        self.assertAlmostEqual(parse_low_angle_pitch_u("55"), 0.55, places=4)
+        self.assertAlmostEqual(parse_low_angle_pitch_u("930"), 930.0 / 1680.0, places=3)
+        self.assertAlmostEqual(parse_low_angle_pitch_u("-50"), 0.0, places=4)
 
-        moves: list[tuple[int, int]] = []
+        from maapetit.agent.navigation.pitch_control import PitchCalibration, PitchMoveResult
+
+        calls: list[tuple[float, bool]] = []
 
         class _DummyRuntime:
             stopped = False
@@ -167,27 +171,58 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
             def sleep(self, _s: float) -> None:
                 pass
 
+            def log(self, _msg: str, **_kw: object) -> None:
+                pass
+
         class _DummyAdapter:
             def check(self) -> None:
                 pass
 
-        import maapetit.agent.action.tree_chopping_low_angle as mod
+        class _StubPitchCtrl:
+            def __init__(self) -> None:
+                self.calibration = PitchCalibration(
+                    mouse_down_sign=1,
+                    step_dy=120,
+                    full_steps=14.0,
+                    full_flow_px=480.0,
+                    full_angle_deg=36.0,
+                    lower_net_flow_px=410.0,
+                    flow_per_step_px=34.0,
+                    profile_u=(0.0, 1.0),
+                    profile_flow=(0.0, 480.0),
+                    profile_steps=(0.0, 14.0),
+                    bottom_drive_steps=8,
+                    top_sweep_steps=14,
+                    boom_collision_suspected=False,
+                    probe_dv_720=35.0,
+                )
 
-        orig_rel = mod.relative_camera
-        try:
-            mod.relative_camera = lambda _c, dx, dy, **_kw: moves.append((dx, dy)) or True  # type: ignore[assignment]
-            # pitch_up_dy=0 must not move camera at all (manual pitch preserved)
-            lock_low_angle_pitch(_DummyRuntime(), _DummyAdapter(), pitch_up_dy=0)  # type: ignore[arg-type]
-            self.assertEqual(moves, [])
+            def set_pitch(self, target_u: float, *, reanchor: bool = True) -> PitchMoveResult:
+                calls.append((target_u, reanchor))
+                return PitchMoveResult(
+                    succeeded=True,
+                    target_u=target_u,
+                    achieved_u=target_u,
+                    target_flow_px=264.0,
+                    achieved_flow_px=264.0,
+                    reanchored=reanchor,
+                    steps_used=12,
+                    total_abs_mouse_dy=930,
+                    flow_fallback_steps=0,
+                    hit_limit_early=False,
+                    elapsed_s=0.8,
+                    reason="converged",
+                )
 
-            # pitch_up_dy=1000 pushes down to top-down stop (+dy) then lifts up (-dy summing to -1000)
-            lock_low_angle_pitch(_DummyRuntime(), _DummyAdapter(), pitch_up_dy=1000)  # type: ignore[arg-type]
-            pos_dy = [dy for _, dy in moves if dy > 0]
-            neg_dy = [dy for _, dy in moves if dy < 0]
-            self.assertGreaterEqual(len(pos_dy), 6)
-            self.assertEqual(sum(neg_dy), -1000)
-        finally:
-            mod.relative_camera = orig_rel
+        stub_ctrl = _StubPitchCtrl()
+        # pitch_u=0 must not call PitchController at all (manual pitch preserved)
+        lock_low_angle_pitch(_DummyRuntime(), _DummyAdapter(), pitch_u=0.0, pitch_controller=stub_ctrl)  # type: ignore[arg-type]
+        self.assertEqual(calls, [])
+
+        # pitch_u=0.55 delegates to shared PitchController with reanchor=True
+        ret = lock_low_angle_pitch(_DummyRuntime(), _DummyAdapter(), pitch_u=0.55, pitch_controller=stub_ctrl)  # type: ignore[arg-type]
+        self.assertIs(ret, stub_ctrl)
+        self.assertEqual(calls, [(0.55, True)])
 
     def test_ready_band_and_visual_chop_memory_prevent_early_and_repeat_chops(self) -> None:
         # 1. Upcoming row at cy=618 (next row) or cy=585 (still behind trunk plane) must NOT trigger early chop.
