@@ -119,6 +119,27 @@ pub(super) async fn get_harvest_stats(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct AlbumSyncQuery {
+    session: String,
+}
+
+pub(super) async fn read_album_sync(
+    Query(query): Query<AlbumSyncQuery>,
+) -> Result<Json<Option<serde_json::Value>>, (StatusCode, String)> {
+    maapetit_account::read_album_sync(query.session)
+        .await
+        .map(Json)
+        .map_err(|e| {
+            let status = if e.contains("会话无效") {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            (status, e)
+        })
+}
+
 pub(super) async fn clear_harvest_stats(
     State(state): State<WebState>,
     Query(query): Query<HarvestStatsQuery>,
@@ -135,4 +156,30 @@ pub(super) async fn clear_harvest_stats(
     .await
     .map(Json)
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct DeleteStatsAccountPayload {
+    #[serde(rename = "accountKey")]
+    account_key: String,
+}
+
+pub(super) async fn delete_stats_account(
+    State(state): State<WebState>,
+    Json(payload): Json<DeleteStatsAccountPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::delete_stats_account(
+        || {
+            state
+                .events
+                .emit(maapetit_maa::CoreEvent::FishingStatsChanged);
+            state
+                .events
+                .emit(maapetit_maa::CoreEvent::HarvestStatsChanged);
+        },
+        payload.account_key,
+    )
+    .await
+    .map(Json)
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }

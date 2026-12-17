@@ -99,6 +99,11 @@ pub async fn get_account_state() -> Result<Value, String> {
 }
 
 #[tauri::command]
+pub async fn read_album_sync(session: String) -> Result<Option<Value>, String> {
+    maapetit_account::read_album_sync(session).await
+}
+
+#[tauri::command]
 pub async fn get_redeem_codes_state(
     account_key: Option<String>,
     force_refresh: Option<bool>,
@@ -174,6 +179,21 @@ pub async fn clear_harvest_stats(
         },
         account_key,
         kind,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_stats_account(
+    events: State<'_, Arc<EventBus>>,
+    account_key: String,
+) -> Result<Value, String> {
+    maapetit_account::delete_stats_account(
+        || {
+            events.emit(maapetit_maa::CoreEvent::FishingStatsChanged);
+            events.emit(maapetit_maa::CoreEvent::HarvestStatsChanged);
+        },
+        account_key,
     )
     .await
 }

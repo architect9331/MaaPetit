@@ -20,6 +20,14 @@ Keep the UID in the bottom-right corner visible. The task requires two consecuti
 - Refresh the picker after the run. Numbers show credited wood and a question mark indicates missing evidence. In `last_run.json`, match the tree identifiers under `unconfirmed` to their positions and status in `attempts`. Cactus fruits and fibres do not count as wood. Nearby coordinates after a rescan can retain an attempt marker, but wood credits stay with their original map version. Changes in the scan origin, zoom or terrain can shift positions. Manually exclude trees already harvested today after rescanning.
 - The default folder `config/orchard/` holds map images, the picker, a daily record per account and the latest `last_run.json`. The images mask the UID and detected nameplates but may still contain in-game text. Keep them private. If saving fails, check write permissions.
 
+## Low-angle backward white-line route (experimental)
+
+For dense-canopy groves where top-down cameras are easily blocked by tree crowns, choose **Low-Angle Backward White Line (Experimental)** under **Auto Tree Chopping → Route Layout** (uses the exact same Tilled Soil Road + Green Field white line + Raw Dirt Road layout):
+
+- At startup, the task uses the shared cross-device `PitchController` (optical-flow limit detection + dual-limit step normalization) to lock normalized pitch `u` (default `0.55`, invariant to mouse DPI, resolution, Windows mouse acceleration, and in-game sensitivity; set `0` to keep your current manual camera pitch).
+- The character walks backwards (`S`) along the white line toward the bottom edge of the screen so tree canopies stay overhead, while the 5-class view-generalized segmenter (`chop_viewgen_seg.onnx`) decodes only the under-feet ROI for white lines, 90-degree corners, and nearby chop spots.
+- Adjust `pitch_u` (`0–1`, smaller is more top-down) if you want a slightly higher or lower camera angle.
+
 ## White-line route
 
 Walks forward along a soil road printed with a white line, chops the trees on both sides one by one and picks up the logs, then stops at the end of the line. The line is read the same way by day and at night, with no color settings. Lay out the road and trees as described below and the task will run cleanly.
@@ -159,8 +167,7 @@ The task stops when it reaches the end of the line, when the game reports multip
 
 | Option | Default | Description |
 | --- | --- | --- |
-| **Route Layout** | `Tilled Soil Road + Green Field Line (Recommended)` | The default follows a white line. Use the blind route for regular rows or map selection for level orchards without guide tiles. Colored tiles are a legacy option. |
-| **White-Line Detector** | `Classic Vision (Default)` | Defaults to the classic OpenCV pipeline for tilled soil and white-line detection; can optionally switch to **AI Semantic Segmentation (Experimental)** to evaluate the 4-class model across dusk, shade, night, and corners (auto-falls back to classic vision if unavailable). |
+| **Route Layout** | `Tilled Soil Road + Green Field Line (Recommended)` | Follows a white line with built-in AI-enhanced segmentation for both the white line and sand chop tiles (automatically falls back to classic vision if a model is unavailable). Use the blind route for regular rows or map selection for level orchards without guide tiles. |
 | **In-game Daylight (Sunrise / Sunset)** | `07:00` / `16:00` | The sunrise and sunset set in the game's Weather Clock → Daylight, in server time. Keep the default if you never changed it; see [Setting the Daylight Hours](#setting-the-daylight-hours). |
 | **Swing Hold Time (s)** | `3.5` | Seconds the attack button is held at each tree, about one swing per 0.95 s, so 3.5 s gives 4 swings. Raise it if pickup starts before the tree falls; lower it if the axe keeps swinging after the tree is down. Accepts 1 to 15. |
 | **Auto-Eat Food at 0 Stamina** | `On` | Presses `Z` to eat quick-bar food when out of stamina, then finishes the remaining swing time; stops safely when no food is left. |

@@ -23,6 +23,7 @@ import {
   CalendarCheck,
   Compass,
   BookOpen,
+  ExternalLink,
   Store,
   Ticket,
   Sparkles,
@@ -59,6 +60,10 @@ import { useResolvedContent } from '@/services/contentResolver';
 import { generateTaskPipelineOverride } from '@/utils';
 import { validateInstanceInputOptions } from '@/utils/inputOptionValidation';
 import { OptionEditor, SwitchGrid, switchHasNestedOptions } from './OptionEditor';
+import {
+  isOptionModifiedFromDefault,
+  splitPrimaryAndAdvancedOptions,
+} from '@/utils/optionHelpers';
 import { ContextMenu, useContextMenu } from './ContextMenu';
 import { Tooltip } from './ui/Tooltip';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -71,6 +76,7 @@ import { isMxuSpecialTask, getMxuSpecialTask, findMxuOptionByKey } from '@/types
 import { isPretaskName, getPretaskItem, buildPretaskDef } from '@/types/pretasks';
 import { getInterfaceLangKey } from '@/i18n';
 import { stripInlineRichText } from '@/utils/richText';
+import { getTaskDocsPath, openDocsPage } from '@/utils/docsLinks';
 import clsx from 'clsx';
 import { loggers } from '@/utils/logger';
 import { isPasswordInput } from '@/utils/passwordOptionValues';
@@ -393,50 +399,70 @@ function OptionListRenderer({
   const { t } = useTranslation();
   const langKey = getInterfaceLangKey(language);
 
+  const [advancedExpanded, setAdvancedExpanded] = useState(false);
+
   // 获取选项定义（支持 MXU 特殊任务）
-  const getOptionDef = (optionKey: string) => {
-    const isMxuOption = optionKey.startsWith('__MXU_');
-    return isMxuOption ? findMxuOptionByKey(optionKey) : projectInterface?.option?.[optionKey];
-  };
+  const getOptionDef = useCallback(
+    (optionKey: string) => {
+      const isMxuOption = optionKey.startsWith('__MXU_');
+      return isMxuOption ? findMxuOptionByKey(optionKey) : projectInterface?.option?.[optionKey];
+    },
+    [projectInterface?.option],
+  );
+
+  // 按 advanced 标记拆分常用项与高级项
+  const { primaryKeys, advancedKeys } = useMemo(
+    () => splitPrimaryAndAdvancedOptions(optionKeys, getOptionDef),
+    [optionKeys, getOptionDef],
+  );
 
   // 将选项分组：连续 5 个以上无子选项的 switch 合并为网格
-  const groups = useMemo(() => {
-    const result: OptionGroup[] = [];
-    let currentSwitchGroup: string[] = [];
+  const buildGroups = useCallback(
+    (keys: string[]): OptionGroup[] => {
+      const result: OptionGroup[] = [];
+      let currentSwitchGroup: string[] = [];
 
-    const flushSwitchGroup = () => {
-      if (currentSwitchGroup.length > 4) {
-        // 超过 4 个，使用网格
-        result.push({ type: 'switchGrid', optionKeys: [...currentSwitchGroup] });
-      } else {
-        // 4 个及以下，单独渲染
-        for (const key of currentSwitchGroup) {
-          result.push({ type: 'single', optionKey: key });
+      const flushSwitchGroup = () => {
+        if (currentSwitchGroup.length > 4) {
+          result.push({ type: 'switchGrid', optionKeys: [...currentSwitchGroup] });
+        } else {
+          for (const key of currentSwitchGroup) {
+            result.push({ type: 'single', optionKey: key });
+          }
+        }
+        currentSwitchGroup = [];
+      };
+
+      for (const optionKey of keys) {
+        const optionDef = getOptionDef(optionKey);
+        const isSimpleSwitch = optionDef?.type === 'switch' && !switchHasNestedOptions(optionDef);
+
+        if (isSimpleSwitch) {
+          currentSwitchGroup.push(optionKey);
+        } else {
+          flushSwitchGroup();
+          result.push({ type: 'single', optionKey });
         }
       }
-      currentSwitchGroup = [];
-    };
 
-    for (const optionKey of optionKeys) {
-      const optionDef = getOptionDef(optionKey);
+      flushSwitchGroup();
+      return result;
+    },
+    [getOptionDef],
+  );
 
-      // 判断是否为无子选项的 switch
-      const isSimpleSwitch = optionDef?.type === 'switch' && !switchHasNestedOptions(optionDef);
+  const primaryGroups = useMemo(() => buildGroups(primaryKeys), [buildGroups, primaryKeys]);
+  const advancedGroups = useMemo(() => buildGroups(advancedKeys), [buildGroups, advancedKeys]);
 
-      if (isSimpleSwitch) {
-        currentSwitchGroup.push(optionKey);
-      } else {
-        // 非 switch 或有子选项，先刷新当前 switch 组
-        flushSwitchGroup();
-        result.push({ type: 'single', optionKey });
-      }
-    }
-
-    // 处理末尾的 switch 组
-    flushSwitchGroup();
-
-    return result;
-  }, [optionKeys, projectInterface?.option]);
+  const advancedModifiedCount = useMemo(
+    () =>
+      advancedKeys.reduce(
+        (count, key) =>
+          count + (isOptionModifiedFromDefault(getOptionDef(key), optionValues[key]) ? 1 : 0),
+        0,
+      ),
+    [advancedKeys, getOptionDef, optionValues],
+  );
 
   // 构建 SwitchGrid 的数据
   const buildSwitchGridItems = (keys: string[]) => {
@@ -472,64 +498,100 @@ function OptionListRenderer({
     });
   };
 
-  return (
-    <div className="divide-y divide-border [&>*]:py-3 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
-      {groups.map((group, index) => {
-        if (group.type === 'switchGrid') {
-          return (
-            <SwitchGrid
-              key={`grid-${index}`}
-              instanceId={instanceId}
-              taskId={taskId}
-              items={buildSwitchGridItems(group.optionKeys)}
-              disabled={disabled}
-            />
-          );
-        }
-        const optionDef = getOptionDef(group.optionKey);
-        const optionControllerIncompatible = isOptionControllerIncompatible(
-          optionDef,
-          currentControllerName,
-        );
-        const optionResourceIncompatible = isOptionResourceIncompatible(
-          optionDef,
-          currentResourceName,
-        );
-        const optionIncompatible = optionControllerIncompatible || optionResourceIncompatible;
-        const parentIncompatibilityReason = optionControllerIncompatible
-          ? 'controller'
-          : optionResourceIncompatible
-            ? 'resource'
-            : undefined;
-        const customStopOverrideKey =
-          group.optionKey === 'CoastalFishing_MaxCatches'
-            ? 'CoastalFishing_CustomStop'
-            : group.optionKey === 'InlandLakeFishing_MaxCatches'
-              ? 'InlandLakeFishing_CustomStop'
-              : null;
-        const customStopVal = customStopOverrideKey ? optionValues[customStopOverrideKey] : undefined;
-        const isOverriddenByCustomStop =
-          customStopVal?.type === 'switch' && customStopVal.value === true;
-        const inactiveHint = isOverriddenByCustomStop
-          ? {
-              label: t('optionEditor.overriddenByCustomStopLabel'),
-              description: t('optionEditor.overriddenByCustomStopDesc'),
-            }
-          : undefined;
+  const renderGroupList = (groupList: OptionGroup[], keyPrefix: string) =>
+    groupList.map((group, index) => {
+      if (group.type === 'switchGrid') {
         return (
-          <OptionEditor
-            key={group.optionKey}
+          <SwitchGrid
+            key={`${keyPrefix}-grid-${index}`}
             instanceId={instanceId}
             taskId={taskId}
-            optionKey={group.optionKey}
-            value={optionValues[group.optionKey]}
-            disabled={disabled || optionIncompatible}
-            controllerIncompatible={optionIncompatible}
-            parentIncompatibilityReason={parentIncompatibilityReason}
-            inactiveHint={inactiveHint}
+            items={buildSwitchGridItems(group.optionKeys)}
+            disabled={disabled}
           />
         );
-      })}
+      }
+      const optionDef = getOptionDef(group.optionKey);
+      const optionControllerIncompatible = isOptionControllerIncompatible(
+        optionDef,
+        currentControllerName,
+      );
+      const optionResourceIncompatible = isOptionResourceIncompatible(
+        optionDef,
+        currentResourceName,
+      );
+      const optionIncompatible = optionControllerIncompatible || optionResourceIncompatible;
+      const parentIncompatibilityReason = optionControllerIncompatible
+        ? 'controller'
+        : optionResourceIncompatible
+          ? 'resource'
+          : undefined;
+      const customStopOverrideKey =
+        group.optionKey === 'CoastalFishing_MaxCatches'
+          ? 'CoastalFishing_CustomStop'
+          : group.optionKey === 'InlandLakeFishing_MaxCatches'
+            ? 'InlandLakeFishing_CustomStop'
+            : null;
+      const customStopVal = customStopOverrideKey ? optionValues[customStopOverrideKey] : undefined;
+      const isOverriddenByCustomStop =
+        customStopVal?.type === 'switch' && customStopVal.value === true;
+      const inactiveHint = isOverriddenByCustomStop
+        ? {
+            label: t('optionEditor.overriddenByCustomStopLabel'),
+            description: t('optionEditor.overriddenByCustomStopDesc'),
+          }
+        : undefined;
+      return (
+        <OptionEditor
+          key={group.optionKey}
+          instanceId={instanceId}
+          taskId={taskId}
+          optionKey={group.optionKey}
+          value={optionValues[group.optionKey]}
+          disabled={disabled || optionIncompatible}
+          controllerIncompatible={optionIncompatible}
+          parentIncompatibilityReason={parentIncompatibilityReason}
+          inactiveHint={inactiveHint}
+        />
+      );
+    });
+
+  return (
+    <div className="divide-y divide-border [&>*]:py-3 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
+      {renderGroupList(primaryGroups, 'primary')}
+      {advancedKeys.length > 0 && (
+        <div className="pt-3">
+          <button
+            type="button"
+            onClick={() => setAdvancedExpanded((prev) => !prev)}
+            aria-expanded={advancedExpanded}
+            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-border/80 bg-bg-secondary/50 hover:bg-bg-hover/70 text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-1.5 text-[12px] font-medium">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-text-muted" />
+              <span>{t('optionEditor.advancedOptions')}</span>
+              <span className="text-[11px] font-normal text-text-muted">
+                ({advancedKeys.length})
+              </span>
+              {advancedModifiedCount > 0 && (
+                <span className="ml-1 px-1.5 py-0.5 rounded-full text-[11px] font-medium bg-accent/15 text-accent">
+                  {t('optionEditor.advancedModifiedCount', { count: advancedModifiedCount })}
+                </span>
+              )}
+            </span>
+            {advancedExpanded ? (
+              <ChevronDown className="w-4 h-4 text-text-muted shrink-0" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-text-muted shrink-0" />
+            )}
+          </button>
+          {advancedExpanded && (
+            <div className="mt-3 pl-2.5 border-l-2 border-border/70 divide-y divide-border [&>*]:py-3 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
+              {renderGroupList(advancedGroups, 'advanced')}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -2127,6 +2189,7 @@ export function TaskDetailPanel({
     ? t(taskDef?.label || task.taskName)
     : resolveI18nText(taskDef?.label, langKey) || task.taskName;
   const displayName = task.customName || originalLabel;
+  const taskDocsPath = getTaskDocsPath(task.taskName);
   const hasOptions = Boolean(taskDef?.option && taskDef.option.length > 0);
   const hasDescription = Boolean(rawDescription);
   const canEditOptions =
@@ -2223,22 +2286,35 @@ export function TaskDetailPanel({
             </div>
           </div>
 
-          {hasDescription && (
+          <div className="shrink-0 flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setDescOpen((prev) => !prev)}
-              aria-expanded={descOpen}
-              className="shrink-0 inline-flex items-center gap-1 text-[13px] font-medium text-text-secondary hover:text-text-primary px-2 py-1 rounded-[6px] hover:bg-bg-hover transition-colors"
+              data-testid="task-detail-docs-link"
+              onClick={() => void openDocsPage(taskDocsPath, language)}
+              title={t('docs.openTutorialHint', '在文档中心查看对应教程')}
+              className="inline-flex items-center gap-1 text-[13px] font-medium text-text-secondary hover:text-text-primary px-2 py-1 rounded-[6px] hover:bg-bg-hover transition-colors"
             >
-              <span>{t('taskItem.usageGuide', '使用说明')}</span>
-              <ChevronDown
-                className={clsx(
-                  'w-3.5 h-3.5 transition-transform duration-150',
-                  descOpen && 'rotate-180',
-                )}
-              />
+              <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('docs.tutorial', '教程文档')}</span>
+              <ExternalLink className="w-3 h-3 opacity-70 shrink-0" aria-hidden="true" />
             </button>
-          )}
+            {hasDescription && (
+              <button
+                type="button"
+                onClick={() => setDescOpen((prev) => !prev)}
+                aria-expanded={descOpen}
+                className="inline-flex items-center gap-1 text-[13px] font-medium text-text-secondary hover:text-text-primary px-2 py-1 rounded-[6px] hover:bg-bg-hover transition-colors"
+              >
+                <span>{t('taskItem.usageGuide', '使用说明')}</span>
+                <ChevronDown
+                  className={clsx(
+                    'w-3.5 h-3.5 transition-transform duration-150',
+                    descOpen && 'rotate-180',
+                  )}
+                />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Collapsible description disclosure */}

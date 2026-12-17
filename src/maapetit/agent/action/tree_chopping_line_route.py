@@ -17,8 +17,8 @@ from typing import Any, assert_never
 from maapetit.agent.coastal_samples import CoastalSampleCollector
 from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent.fishing_vision import dismiss_fishing_blocking_popup
-from maapetit.agent.food_vision import FoodVision
+from maapetit.agent.ui_overlays import dismiss_blocking_popup as dismiss_fishing_blocking_popup
+from maapetit.agent.stamina import FoodVision
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.navigation.line_route import (
@@ -37,11 +37,13 @@ from maapetit.agent.network_recovery import (
     NetworkStopped,
 )
 from maapetit.agent.tree_chopping_line import (
+    TASK_MIN_AREA_PX,
     GAME_DEFAULT_SUNRISE_H,
     GAME_DEFAULT_SUNSET_H,
     game_hour_now,
     observe_line_route,
     set_line_segmenter,
+    set_tile_segmenter,
 )
 from maapetit.agent.tree_chopping_vision import (
     PLAYER_TILE_CENTER_XY,
@@ -108,6 +110,25 @@ def _track_seen_tiles(
     seen[:] = kept
 
 
+def _trusted_tiles(fresh: list[ForwardChopTile], seen: list[_SeenTile]) -> list[ForwardChopTile]:
+    """Whole tiles, and pieces of one (a crown over it) only once seen on at least two frames.
+
+    `_track_seen_tiles` has just re-anchored each track on the tile it matched, so a match is the same position.
+    """
+    out: list[ForwardChopTile] = []
+    for t in fresh:
+        if t.area_px >= TASK_MIN_AREA_PX or any(
+            s.side == t.side
+            and s.misses == 0
+            and s.hits >= SEEN_TILE_MIN_HITS
+            and abs(s.pred_dx - t.dx) < 1.0
+            and abs(s.pred_dy - t.dy) < 1.0
+            for s in seen
+        ):
+            out.append(t)
+    return out
+
+
 def _hidden_ready_tile(seen: list[_SeenTile]) -> ForwardChopTile | None:
     """A tile seen on the way, hidden now, expected on the feet row: chop it where it should be."""
     ox, oy = PLAYER_TILE_CENTER_XY
@@ -145,17 +166,16 @@ def run_line_route(
     reconnect_guard: NetworkReconnectGuard | None = None,
     sunrise_h: float = GAME_DEFAULT_SUNRISE_H,
     sunset_h: float = GAME_DEFAULT_SUNSET_H,
-    line_detector: str = "cv",
+    line_detector: str = "ai",
     line_segmenter: Any | None = None,
+    tile_segmenter: Any | None = None,
 ) -> TreeChoppingResult:
     """Follow the white line from the start tile to the road's end, chopping beside every task tile once.
 
     `sunrise_h` / `sunset_h`: the player's in-game daylight setting (气象钟 → 日照, server time).
     """
     f_vision = (
-        FoodVision(
-            horizontal_scale_fn=lambda: getattr(runtime, "capture_horizontal_scale", 1.0)
-        )
+        FoodVision(runtime=runtime)
         if food_vision is None
         else food_vision
     )
@@ -171,12 +191,13 @@ def run_line_route(
     )
     net_guard = NetworkReconnectGuard() if reconnect_guard is None else reconnect_guard
 
-    req_detector = str(line_detector or "cv").strip().lower()
+    req_detector = str(line_detector or "ai").strip().lower()
     if req_detector not in ("cv", "ai"):
-        req_detector = "cv"
+        req_detector = "ai"
     active_detector = "cv"
     seg_backend = "cv"
     ai_seg: Any | None = None
+    ai_tile_seg: Any | None = None
     if req_detector == "ai":
         if line_segmenter is not None:
             ai_seg = line_segmenter
@@ -190,6 +211,14 @@ def run_line_route(
         else:
             seg_backend = "ai_fallback_cv"
             runtime.log("AI 语义分割模型不可用，自动砍树白线识别已自动回退至经典视觉方案。")
+        if tile_segmenter is not None:
+            ai_tile_seg = tile_segmenter
+        else:
+            from maapetit.agent.chop_tile_ai import get_chop_tile_segmenter
+
+            ai_tile_seg = get_chop_tile_segmenter()
+        if ai_tile_seg is None:
+            runtime.log("砍树点 AI 语义分割模型不可用，砍树点识别已自动回退至颜色规则方案。")
 
     observe_ms_samples: list[float] = []
 
@@ -213,6 +242,7 @@ def run_line_route(
     sampler = CoastalSampleCollector(mode="tree_chopping", controller=runtime.controller)
 
     set_line_segmenter(ai_seg)
+    set_tile_segmenter(ai_tile_seg)
     try:
         if not ensure_axe_equipped(runtime, adapter, vision):
             return TreeChoppingResult(False, 0, 0, 0, "axe_equip_failed")
@@ -320,7 +350,7 @@ def run_line_route(
             )
             food_eaten += eaten_now
             if not ok_stam:
-                return TreeChoppingResult(True, trees_chopped, nav.grid_steps, food_eaten, "no_stamina")
+                return TreeChoppingResult.stamina_stop(f_vision, trees_chopped, nav.grid_steps, food_eaten)
             if frame is None:
                 continue
 
@@ -388,7 +418,9 @@ def run_line_route(
                 continue
 
             # 2. Never-chopped task tile beside the current row: 进站.
-            ready_tile, approach_dy = tc._select_ready_side_tile(fresh_tiles)
+            # A piece of a tile seen once may be a sand-coloured scrap: it only slows the step onto its row.
+            ready_tile, _ = tc._select_ready_side_tile(_trusted_tiles(fresh_tiles, seen_tiles))
+            _, approach_dy = tc._select_ready_side_tile(fresh_tiles)
             for s in seen_tiles:
                 if (
                     s.misses > 0
@@ -428,7 +460,7 @@ def run_line_route(
                 )
                 food_eaten += eaten_spur
                 if outcome == "no_stamina":
-                    return TreeChoppingResult(True, trees_chopped, nav.grid_steps, food_eaten, "no_stamina")
+                    return TreeChoppingResult.stamina_stop(f_vision, trees_chopped, nav.grid_steps, food_eaten)
                 if outcome == "axe_lost":
                     return TreeChoppingResult(False, trees_chopped, nav.grid_steps, food_eaten, "axe_equip_failed")
                 if outcome == "stopped":
@@ -519,6 +551,7 @@ def run_line_route(
         raise
     finally:
         set_line_segmenter(None)
+        set_tile_segmenter(None)
         nav.close()
         adapter.release()
         from maapetit.agent.telemetry import record_task_metrics
