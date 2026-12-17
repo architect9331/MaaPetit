@@ -14,15 +14,21 @@ from maapetit.agent.chop_viewgen_ai import (
     build_low_angle_line_roi_mask,
 )
 from maapetit.agent.tree_chopping_low_angle import (
+    CHOP_TARGET_Y,
     LOWANGLE_CANON_H,
     LOWANGLE_CANON_W,
     LOWANGLE_FEET_X,
+    LowAngleChopTile,
     analyze_low_angle_masks,
     backward_camera_turn_sign,
     observe_low_angle_route,
 )
 from maapetit.agent.action.tree_chopping_low_angle import (
     DEFAULT_LOWANGLE_PITCH_UP_DY,
+    _BackwardChopMemory,
+    _anchor_post_chop_memory,
+    _pick_ready_and_approach_tile,
+    _track_chop_memories,
     lock_low_angle_pitch,
     parse_low_angle_pitch_up_dy,
 )
@@ -181,6 +187,36 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
             self.assertEqual(sum(neg_dy), -1000)
         finally:
             mod.relative_camera = orig_rel
+
+    def test_ready_band_and_visual_chop_memory_prevent_early_and_repeat_chops(self) -> None:
+        # 1. Upcoming row at cy=665 must NOT trigger early chop (only returned as approach).
+        upcoming = LowAngleChopTile(center_xy=(830.0, 665.0), dx=190.0, dy=665.0 - CHOP_TARGET_Y, side="right", area_px=2400)
+        passed = LowAngleChopTile(center_xy=(820.0, 558.0), dx=180.0, dy=558.0 - CHOP_TARGET_Y, side="right", area_px=1800)
+        ready, approach = _pick_ready_and_approach_tile([upcoming, passed])
+        self.assertIsNone(ready)
+        self.assertEqual(approach, upcoming)
+
+        # 2. Once `S` brings the tile onto the feet row (cy=606), it becomes ready.
+        on_row = LowAngleChopTile(center_xy=(825.0, 606.0), dx=185.0, dy=606.0 - CHOP_TARGET_Y, side="right", area_px=2200)
+        ready, _ = _pick_ready_and_approach_tile([on_row])
+        self.assertEqual(ready, on_row)
+
+        # 3. After chopping & returning to rail, stationary visual anchor absorbs the tile even with ±30px drift.
+        memories: list[_BackwardChopMemory] = []
+        _anchor_post_chop_memory(memories, None, on_row)
+        drifted_same = LowAngleChopTile(center_xy=(790.0, 616.0), dx=150.0, dy=12.0, side="right", area_px=2100)
+        opposite_same_row = LowAngleChopTile(center_xy=(455.0, 604.0), dx=-185.0, dy=0.0, side="left", area_px=2100)
+        fresh = _track_chop_memories(memories, [drifted_same, opposite_same_row], stepped_back=False)
+        self.assertEqual(fresh, [opposite_same_row])
+
+        # 4. Walking `S` moves the chopped right tile upward to cy=552 (still absorbed),
+        #    while the NEXT right tile enters the feet row at cy=608 (NOT absorbed -> ready).
+        chopped_moved_up = LowAngleChopTile(center_xy=(795.0, 552.0), dx=155.0, dy=-52.0, side="right", area_px=1900)
+        next_row_right = LowAngleChopTile(center_xy=(828.0, 608.0), dx=188.0, dy=4.0, side="right", area_px=2300)
+        fresh_after_step = _track_chop_memories(memories, [chopped_moved_up, next_row_right], stepped_back=True)
+        self.assertEqual(fresh_after_step, [next_row_right])
+        ready_next, _ = _pick_ready_and_approach_tile(fresh_after_step)
+        self.assertEqual(ready_next, next_row_right)
 
     def test_bundled_viewgen_onnx_loads_and_infers(self) -> None:
         if not Path(CHOP_VIEWGEN_MODEL_PATH).is_file():
