@@ -32,8 +32,9 @@ LOWANGLE_CANON_H: int = 720
 LOWANGLE_FEET_X: float = 640.0
 LOWANGLE_FEET_Y: float = 560.0
 
-# Under-feet white-line analysis bands (all inside the lower ROI y in [500, 720]):
-RAIL_FIT_Y_MIN: int = 568
+# Under-feet white-line analysis bands (strictly below the character cutout `y >= 582` so outfit/facing
+# differences never affect rail fitting; still gives 134 px of pure ground white-line to y=716):
+RAIL_FIT_Y_MIN: int = 582
 RAIL_FIT_Y_MAX: int = 716
 RAIL_CENTER_HALF_W: int = 210  # Horizontal search half-width around x=640 for the straight leg
 RAIL_BOTTOM_CONTINUE_Y: int = 678

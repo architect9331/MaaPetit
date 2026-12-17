@@ -52,14 +52,14 @@ LOW_ANGLE_CHOP_ROI_X_MAX_FRAC: float = 0.895
 
 
 def build_low_angle_player_mask(h: int, w: int) -> Frame:
-    """Return a uint8 mask covering the standing character silhouette in low-angle backward-walk view.
+    """Return a uint8 mask excluding the center character column in low-angle backward-walk view.
 
-    In 1280x720 calibrated mid-low chase view (`pitch_up_dy=800`), the character stands centered
-    horizontally (`x in [550, 730]`) from head (`y ~ 250`) down to shoes (`y ~ 565`), leaving
-    the road strip below the feet (`y >= 566`) completely open.
+    Uses a generous camera-to-ground cutout (`x in [43%, 57%]`, `y in [34%, 80.8%]`, i.e. `y <= 582`
+    at 1280x720) so different character heights, outfits, white shoes, or facing directions (`S` vs `A`/`D`)
+    never leak into the ground white-line mask (`y >= 582`), while leaving side chop flanks untouched.
     """
     mask = np.zeros((h, w), dtype=np.uint8)
-    y0, y1 = int(round(h * 0.34)), int(round(h * 0.785))
+    y0, y1 = int(round(h * 0.34)), int(round(h * 0.808))
     x0, x1 = int(round(w * 0.43)), int(round(w * 0.57))
     mask[y0:y1, x0:x1] = 255
     return mask
