@@ -1949,6 +1949,9 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             stopped = False
             controller = object()
 
+            def __init__(self) -> None:
+                self.stopped = False
+
             def capture(self) -> np.ndarray:
                 return frame
 
@@ -2030,6 +2033,8 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         water = np.zeros(frame.shape[:2], dtype=np.uint8)
         water[:, 640:] = 255
+        # The target lies on the extended right-side diagonal: dx/dy is still
+        # side-dominant when measured from the tile-player center (640, 450).
         wl = np.zeros(frame.shape[:2], dtype=np.uint8)
         wl[100:520, 628:652] = 255
         seg_res = InlandSegResult(
@@ -2041,7 +2046,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         fake_seg = SimpleNamespace(backend="onnxruntime", segment=lambda *_a, **_kw: seg_res)
         # Crop 0 covers x >= 560 when the water is mostly on the right; the side target
         # is only ready through seven-tile reach and was found by the crop supplement.
-        target = FishShadow(1240, 200, 900, 75, (1200, 180, 80, 50), 650, source="ai_water_crop")
+        target = FishShadow(1250, 350, 900, 75, (1210, 330, 80, 50), 650, source="ai_water_crop")
         detection_calls: list[dict[str, object]] = []
 
         def _fake_detect(_img: np.ndarray, **kwargs: object) -> InlandFishDetections:
@@ -2053,10 +2058,18 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             return found
 
         school_calls: list[dict[str, object]] = []
+        confirm_detectors: list[object] = []
 
         def _fake_school(*_a: object, **kw: object) -> tuple[str, float]:
             school_calls.append(dict(kw))
             return ("stop", 0.0)
+
+        def _fake_confirm(_rt: object, fish: FishShadow, *_a: object, **kw: object):
+            confirm_detector = kw.get("confirm_detector")
+            confirm_detectors.append(confirm_detector)
+            if callable(confirm_detector):
+                confirm_detector(frame)
+            return (fish, frame)
 
         class _MinimalRuntime:
             display_profile = ilf.DisplayProfile.WINDOWED
@@ -2098,6 +2111,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             def release(self) -> None:
                 return None
 
+        runtime = _MinimalRuntime()
         fake_tracker = SimpleNamespace(
             try_detect_account=lambda *_a, **_kw: None,
             finish=lambda **_kw: True,
@@ -2108,7 +2122,11 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             patch.object(ilf, "get_inland_segmenter", return_value=fake_seg),
             patch.object(ilf, "get_fish_detector", return_value=object()),
             patch.object(ilf, "detect_inland_fish_shadows", side_effect=_fake_detect),
+            patch.object(ilf, "filter_castable_inland_fishes", side_effect=lambda fishes, **_kw: list(fishes)),
+            patch.object(ilf, "is_ready_to_cast_inland", return_value=True),
+            patch.object(ilf, "_confirm_inland_fish", side_effect=_fake_confirm),
             patch.object(ilf, "_run_confirmed_school_session", side_effect=_fake_school),
+            patch.object(ilf._ContinuousLinePatrol, "step", return_value=("route_end", 0.0)),
             patch.object(ilf, "ensure_fishing_rod_equipped", return_value=True),
             patch.object(ilf, "_clear_startup_blocking_popup", return_value=False),
             patch.object(ilf, "ensure_walk_mode", return_value=None),
@@ -2119,7 +2137,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             patch("maapetit.agent.telemetry.record_task_metrics"),
         ):
             ilf.run_inland_lake_fishing(
-                _MinimalRuntime(),  # type: ignore[arg-type]
+                runtime,  # type: ignore[arg-type]
                 _MinimalAdapter(),  # type: ignore[arg-type]
                 {"trial_cast_mode": "seven_tiles", "auto_eat": False},
                 plan_line_fn=ilf.plan_white_line_contour_2d,
@@ -2130,17 +2148,22 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 network_guard=SimpleNamespace(check_and_recover=lambda _rt, f, **_kw: ilf.NetworkOk(frame=f)),  # type: ignore[arg-type]
             )
 
-        self.assertEqual(len(school_calls), 1, detection_calls)
+        self.assertEqual(len(school_calls), 1, [
+            {key: value for key, value in call.items() if key != "water_mask"}
+            for call in detection_calls
+        ])
         self.assertEqual(school_calls[0].get("trial_cast_mode"), "seven_tiles")
         self.assertTrue(callable(school_calls[0].get("detect_weak_fish")))
         crop_calls = [item for item in detection_calls if item.get("crop_only")]
-        self.assertGreaterEqual(len(crop_calls), 2)
+        self.assertEqual(len(crop_calls), 2)
         self.assertIsNotNone(crop_calls[0].get("water_mask"))
-        confirmation = crop_calls[-1]
-        self.assertIsNone(confirmation.get("water_mask"))
-        self.assertTrue(confirmation.get("zoom_water"))
-        self.assertEqual(confirmation.get("water_crop_index"), 0)
-        self.assertEqual(confirmation.get("trial_cast_mode"), "seven_tiles")
+        self.assertIsNone(crop_calls[1].get("water_mask"))
+        self.assertEqual(len(confirm_detectors), 1)
+        confirm_detector = confirm_detectors[0]
+        self.assertTrue(callable(confirm_detector))
+        self.assertTrue(crop_calls[1]["zoom_water"])
+        self.assertEqual(crop_calls[1]["water_crop_index"], 0)
+        self.assertEqual(crop_calls[1]["trial_cast_mode"], "seven_tiles")
 
     def test_grazed_cast_escape_checker_triggers_fast_and_recasts_once(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
