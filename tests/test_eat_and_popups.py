@@ -855,16 +855,27 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
 
 
 class TestDailyCardDuringFishingEat(unittest.TestCase):
-    def run_eat(self, titles, after="full"):
-        hits = [OCRHit(title, (828, 271, 143, 27)) for title in titles]
-        if any("卡" in title for title in titles):
-            hits.append(OCRHit("点击任意处领取奖励", (567, 682, 146, 17)))
+    def run_eat(self, titles, after="full", *, prompt=None, first_press="sent"):
+        hits = [t if isinstance(t, OCRHit) else OCRHit(t, (828, 271, 143, 27)) for t in titles]
+        if prompt is None and any("卡" in hit.text for hit in hits):
+            prompt = "点击任意处领取奖励"
+        if prompt:
+            hits.append(OCRHit(prompt, (567, 682, 146, 17)))
         runtime = _FakeRuntime([], {})
         scans = []
+        rejected = first_press == "rejected"
+
+        def press_key(target, *, post_delay):
+            runtime.keys.append(VK_Z if target == "food" else target)
+            return first_press != "failed"
 
         def capture():
+            nonlocal rejected
             if not runtime.keys:
                 return _labeled_frame("hungry")
+            if rejected:
+                rejected = False
+                return _labeled_frame("rejected")
             if not titles or len(runtime.keys) > 1:
                 return _labeled_frame("fed")
             return _labeled_frame(after if runtime.clicks else "card")
@@ -876,7 +887,10 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
             return []
 
         class Food(_FakeFoodVision):
-            ready = False
+            ready = True
+
+            def eat_rejected(self, frame):
+                return str(frame) == "rejected"
 
             def inspect(self, frame):
                 if str(frame) == "fed":
@@ -888,8 +902,9 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
         vision = _FakeFishingVision(equipped_frames=idle, tab_visible_frames=idle)
         with (
             patch.object(runtime, "capture", capture),
+            patch.object(runtime, "press_key", press_key),
             patch.object(runtime, "ocr", ocr),
-            patch("maapetit.agent.food_vision.task_time.monotonic", side_effect=count(step=10)),
+            patch("maapetit.agent.food_vision.task_time.monotonic", side_effect=count(step=1)),
             patch("maapetit.agent.fishing_vision.make_pre_eat_ready_fn", return_value=vision.is_tool_visible),
         ):
             result = _perform_fishing_eat(runtime, food, _labeled_frame("hungry"), vision, None)
@@ -908,6 +923,48 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
         result, runtime, _ = self.run_eat(("季卡每日赠礼",), "hungry")
         self.assertTrue(result[0], runtime.logs)
         self.assertEqual(runtime.keys, [VK_Z, VK_Z])
+
+    def test_failed_or_rejected_press_does_not_count_as_a_meal(self):
+        for first_press in ("failed", "rejected"):
+            with self.subTest(first_press=first_press):
+                result, runtime, _ = self.run_eat(("季卡每日赠礼",), first_press=first_press)
+                self.assertEqual(result[:2], (False, 0))
+                self.assertEqual(len(runtime.clicks), 1)
+                self.assertEqual(runtime.keys, [VK_Z])
+
+    def test_localized_pass_titles_and_claim_instructions(self):
+        for titles, prompt in (
+            (("季卡每日贈禮",), "點擊任意處領取獎勵"),
+            (("種星月卡每日福利",), "點擊任意處領取獎勵"),
+            (("PLANET NURTURING PASS", "Daily Rewards"), "Click anywhere to claim"),
+            (("Season Pass Daily Gift",), "Tap anywhere to collect"),
+            (("Quà hằng ngày của thẻ tháng",), "Chạm vào bất kỳ đâu để nhận thưởng"),
+            (("Quà hàng ngày của thẻ quý",), "Nhấn vào vị trí bất kỳ để nhận thưởng"),
+        ):
+            with self.subTest(titles=titles):
+                result, runtime, _ = self.run_eat(titles, prompt=prompt)
+                self.assertEqual(result[:2], (True, 1))
+                self.assertEqual(len(runtime.clicks), 1)
+                self.assertEqual(runtime.keys, [VK_Z])
+
+    def test_generic_rewards_and_purchase_screens_are_not_claimed(self):
+        for titles, prompt in (
+            (("未知界面",), "领取今日奖励"),
+            ((OCRHit("季卡每日赠礼", (828, 271, 143, 27), 0.4),), "点击任意处领取奖励"),
+            ((OCRHit("季卡每日赠礼", (12, 20, 143, 27)),), "点击任意处领取奖励"),
+            (("每日福利领取",), "点击任意处领取奖励"),
+            (("季卡每日贈禮",), ""),
+            (("Season Pass Daily Gift",), ""),
+            (("Quà hằng ngày của thẻ tháng",), ""),
+            (("季卡每日贈禮", "購買"), "點擊任意處領取獎勵"),
+            (("Season Pass Daily Gift", "Renew"), "Tap anywhere to collect"),
+            (("Daily Rewards",), "Tap anywhere to claim"),
+            (("Quà hằng ngày của thẻ tháng", "Gia hạn"), "Chạm vào bất kỳ đâu để nhận thưởng"),
+        ):
+            with self.subTest(titles=titles):
+                result, runtime, _ = self.run_eat(titles, prompt=prompt)
+                self.assertFalse(result[0])
+                self.assertEqual(runtime.clicks, [])
 
     def test_purchase_and_unknown_screens_stop_safely(self):
         for titles in [("季卡每日赠礼", "购买"), ("未知界面",)]:

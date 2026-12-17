@@ -725,18 +725,16 @@ class _SafeEatSession:
             )
             blocked = self.eat_rejected_fn is not None and self.eat_rejected_fn(self.latest)
             ready = not blocked and pre_eat_ready_fn(self.latest)
-            if ready and recovered_popup and attempt_idx > 1:
-                # The previous meal may have finished behind the popup, hiding the full Z slot.
-                if self._is_recovered(self.latest, self.food_vision.inspect(self.latest)):
-                    return (True, 1, self.latest)
             if ready and (not needs_visible_slot or self.food_vision.is_hud_visible(self.latest)):
                 # 松键或等上一口动画结束时，体力可能已经恢复。力气不足提示可在非零时
                 # 触发，不能仅因数值非零跳过该分支。先看恢复，再判断最后一份是否用完。
                 st_pre = self.food_vision.inspect(self.latest)
                 if (
                     (not self.bag_backoff.openings or settled or self.pre_eat_settle_s <= 0.0)
-                    and self.ref_st.hunger_zero
-                    and not self.started_from_toast
+                    and (
+                        (self.ref_st.hunger_zero and not self.started_from_toast)
+                        or (recovered_popup and self.saw_animation)
+                    )
                     and not st_pre.low_stamina_toast
                     and (st_pre.hud_visible or self.saw_animation)
                     and self._is_recovered(self.latest, st_pre)
