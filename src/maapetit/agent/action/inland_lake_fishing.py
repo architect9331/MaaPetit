@@ -70,10 +70,12 @@ from maapetit.agent.fishing_shared import (
     FallbackEatBlocked,
     FallbackEatStopped,
     FallbackEatUnconfirmed,
+    FishingEatMetrics,
     FishingModeConfig,
     StaminaExhausted,
     check_network_guard,
     ensure_stamina,
+    fishing_summary_ending,
     finish_cast_and_reel,
     try_fallback_eat,
 )
@@ -98,7 +100,6 @@ from maapetit.agent.fishing_vision import (
     is_idle_hud,
     is_map_overlay_frame,
     make_idle_hud_ready_fn,
-    make_pre_eat_ready_fn,
     radiant_screenshot_dir,
     recognize_catch_info,
     recover_unknown_fishing_overlay,
@@ -106,7 +107,7 @@ from maapetit.agent.fishing_vision import (
     retract_if_line_still_active,
     run_reel_loop,
 )
-from maapetit.agent.food_vision import FoodVision, dismiss_overeat_confirm, perform_safe_eat
+from maapetit.agent.stamina import FoodVision, dismiss_overeat_confirm
 from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import DisplayProfile, hud_roi
 from maapetit.agent.img_types import Frame
@@ -339,7 +340,7 @@ class InlandLakeFishingResult:
 
 @dataclass
 class _PondAimWindow:
-    """Only shorten ordinary flick attempts after a run of quick hits on this device."""
+    """Only shorten ordinary pond aim attempts after a run of quick hits on this device."""
 
     recent: deque[float] = field(default_factory=lambda: deque(maxlen=6))
 
@@ -376,7 +377,7 @@ class _SessionCounters:
     misses: int = 0
     stop_reason: str = ""
     telemetry_stop_reason: str = ""
-    post_eat_grace_until: float = 0.0
+    eat_metrics: FishingEatMetrics = field(default_factory=FishingEatMetrics)
     range_retry: RouteRecast | None = None
     flick_window: _PondAimWindow = field(default_factory=_PondAimWindow)
     hud_recheck_false_stops: int = 0
@@ -1452,18 +1453,16 @@ def _make_inland_escape_checker(
         nonlocal pending_escape
         # Defer to the normal bite loop instead of running a second capture loop.
         # Its next frame checks the hook, dialogue, stop and popup before this callback.
-        if not flick:
-            return ready
         pending_escape = ready
         return False
 
     def _contact(frame: Frame, water: Frame, elapsed: float) -> bool:
         nonlocal ripple_seen, landing_ring, splash_seen
-        center = anchored_bobber_xy or (drop_xy if flick else None)
+        center = anchored_bobber_xy or drop_xy
         if center is None:
             return False
         ring = detect_inland_bobber_ripple(frame, water, center)
-        if not ring and flick and drop_xy is not None and math.dist(center, drop_xy) > 45:
+        if not ring and drop_xy is not None and math.dist(center, drop_xy) > 45:
             # The estimated drop may veto a retraction even after locking a distant float.
             ring = detect_inland_bobber_ripple(frame, water, drop_xy)
         if ring and not splash_seen:
@@ -1495,17 +1494,16 @@ def _make_inland_escape_checker(
         if not due:
             # Contact can be shorter than the AI sampling interval. Inspect each
             # bite frame with the last mask, never a cached image or extra inference.
-            if flick and recent_water is not None and now_b - water_at <= ESCAPE_CHECK_INTERVAL_S:
+            if recent_water is not None and now_b - water_at <= ESCAPE_CHECK_INTERVAL_S:
                 _contact(frame, recent_water, elapsed)
             return False
 
-        if flick:
-            # Exclude the HUD and the clock. Compare the image itself, not capture timestamps.
-            h, w = frame.shape[:2]
-            view = frame[h // 6:7 * h // 8:3, w // 8:7 * w // 8:3]
-            if previous_water_view is not None and np.array_equal(view, previous_water_view):
-                return False
-            previous_water_view = view.copy()
+        # Exclude the HUD and the clock. Compare the image itself, not capture timestamps.
+        h, w = frame.shape[:2]
+        view = frame[h // 6:7 * h // 8:3, w // 8:7 * w // 8:3]
+        if previous_water_view is not None and np.array_equal(view, previous_water_view):
+            return False
+        previous_water_view = view.copy()
         confirming = pending_escape
         pending_escape = False
         if elapsed >= ESCAPE_CHECK_AFTER_S:
@@ -1520,7 +1518,7 @@ def _make_inland_escape_checker(
                 water_px = int(seg.water_px)
                 if anchored_bobber_xy is None:
                     cand = detect_inland_bobber(frame, water_mask)
-                    if flick and cand is not None and drop_xy is not None and math.dist(cand, drop_xy) > ESCAPE_CHECK_RADIUS_PX:
+                    if cand is not None and drop_xy is not None and math.dist(cand, drop_xy) > ESCAPE_CHECK_RADIUS_PX:
                         # A distant red object cannot prove the original fish left.
                         if not remote_logged and runtime is not None:
                             runtime.log(f"浮漂候选 {cand} 超出落点 {drop_xy} 保护范围，继续按原落点复核。", detail=True)
@@ -1532,11 +1530,10 @@ def _make_inland_escape_checker(
                             pending_bobber_xy is not None
                             and math.hypot(cand[0] - pending_bobber_xy[0], cand[1] - pending_bobber_xy[1]) <= 30.0
                         )
-                        if confirmed_static or (near_drop and not flick):
+                        if confirmed_static:
                             anchored_bobber_xy = cand
-                            if flick:
-                                no_fish_streak = empty_streak = 0
-                                confirming = False
+                            no_fish_streak = empty_streak = 0
+                            confirming = False
                             prev_nearest_dist = None
                             if runtime is not None and drop_xy is not None and not near_drop:
                                 runtime.log(
@@ -1545,7 +1542,7 @@ def _make_inland_escape_checker(
                                 )
                         else:
                             pending_bobber_xy = cand
-                    elif flick:
+                    else:
                         pending_bobber_xy = None
 
                 recent_water, water_at = water_mask, now_b
@@ -1554,7 +1551,7 @@ def _make_inland_escape_checker(
 
         if elapsed < ESCAPE_CHECK_AFTER_S:
             next_ripple_at = elapsed + (0.12 if landing_ring else 0.25)
-        if flick and segment_frame is not None and water_mask is None:
+        if segment_frame is not None and water_mask is None:
             _reset()
             return False
         if elapsed < ESCAPE_CHECK_AFTER_S:
@@ -1584,8 +1581,7 @@ def _make_inland_escape_checker(
                 else detect_fish(frame)
             )
         if not detected:
-            if flick:
-                no_fish_streak = 0
+            no_fish_streak = 0
             prev_nearest_dist = None
             # Empty detection lacks positive proof of escape (sunset/night or bobber ripples can briefly hide
             # a biting fish); never retract early when water segmentation collapsed, and wait much longer otherwise.
@@ -1594,9 +1590,6 @@ def _make_inland_escape_checker(
                 return False
             if elapsed < ESCAPE_EMPTY_CHECK_AFTER_S:
                 return False
-            if not flick:
-                no_fish_streak += 1
-                return no_fish_streak >= ESCAPE_EMPTY_MISS_STREAK
             empty_streak += 1
             if confirming and empty_streak > ESCAPE_EMPTY_MISS_STREAK:
                 return True
@@ -1604,7 +1597,7 @@ def _make_inland_escape_checker(
 
         empty_streak = 0
         nearest_dist = min(math.hypot(f.cx - dx0, f.cy - dy0) for f in detected)
-        stale = elapsed >= ESCAPE_STALE_CHECK_AFTER_S and not (flick and gold_target)
+        stale = elapsed >= ESCAPE_STALE_CHECK_AFTER_S and not gold_target
         eff_radius = ESCAPE_STALE_RADIUS_PX if stale else ESCAPE_CHECK_RADIUS_PX
         if nearest_dist <= eff_radius:
             # Splash and contact can overlap without a clean gap. Require actual
@@ -1629,7 +1622,7 @@ def _make_inland_escape_checker(
             no_fish_streak = 0
             return False
         no_fish_streak += 1
-        required = ESCAPE_MISS_STREAK + int(flick and gold_target)
+        required = ESCAPE_MISS_STREAK + int(gold_target)
         if confirming and no_fish_streak > required:
             return True
         return _decision(no_fish_streak >= required)
@@ -1704,7 +1697,7 @@ def _fish_confirmed_target(
         if direct_first_move:
             adaptive_tracker.begin_flick(runtime, "pond")
         ocean_side, cancel_dir = infer_cancel_hint(cur_target)
-        aim_start = task_time.monotonic() if direct_first_move else 0.0
+        aim_start = task_time.monotonic()
         with timed("aim"):
             aim_res: AimResult = aim_and_cast_reticle(
                 runtime,
@@ -1712,7 +1705,7 @@ def _fish_confirmed_target(
                 coastal_vision,
                 fishing_vision,
                 mode="strict",
-                timeout_s=counters.flick_window.timeout(cur_target) if direct_first_move else 4.5,
+                timeout_s=counters.flick_window.timeout(cur_target),
                 initial_target=cur_target,
                 ocean_side=ocean_side,
                 cancel_direction=cancel_dir,
@@ -1725,8 +1718,8 @@ def _fish_confirmed_target(
                 direct_first_move=direct_first_move,
                 unhide_upward_on_miss=True,
             )
+        counters.flick_window.observe(cur_target, aim_res, task_time.monotonic() - aim_start)
         if direct_first_move:
-            counters.flick_window.observe(cur_target, aim_res, task_time.monotonic() - aim_start)
             adaptive_tracker.finish_flick(runtime, aim_res)
         if aim_res.status == "stopped" or runtime.stopped:
             counters.stop_reason = "手动停止"
@@ -1817,6 +1810,8 @@ def _fish_confirmed_target(
                 exhausted_recoveries=exhausted_recoveries,
                 reason="抛竿时检测到角色没有力气",
                 mode=_INLAND_MODE_CONFIG,
+                cast_strategy_key=cast_strategy_key,
+                eat_metrics=counters.eat_metrics,
                 fishing_vision=fishing_vision,
                 adapter=adapter,
                 dialogue_detector=detector,
@@ -1829,7 +1824,6 @@ def _fish_confirmed_target(
                 counters.stop_reason = eat_res.stop_reason
                 return _FishAttemptOutcome("stop")
             counters.eats += eat_res.eaten
-            counters.post_eat_grace_until = task_time.monotonic() + 5.0
             runtime.log("体力已恢复，原地重新确认刚才的鱼影。", detail=True)
             refreshed = reacquire_nearby_fish(runtime, cur_target, _retry_candidates)
             if refreshed is None:
@@ -2140,6 +2134,7 @@ def _guard_patrol_frame(
     skip_zones: list[SkipZone],
     auto_eat: bool,
     popup_state: _PatrolPopupState | None = None,
+    cast_strategy_key: str = "",
 ) -> tuple[
     Literal["ok", "continue", "stop", "stopped", "rod_equip_failed", "network_disconnected", "overlay_blocked"],
     Frame,
@@ -2399,9 +2394,6 @@ def _guard_patrol_frame(
             runtime.log("检测到「联机生机值已耗尽」提示，鱼塘自动钓鱼安全停止。")
             return ("stop", frame)
 
-    # 与海岸巡逻一致，忽略进食动画尾部短暂重现的 0；抛竿时的体力不足提示仍正常处理。
-    if task_time.monotonic() < counters.post_eat_grace_until:
-        return ("ok", frame)
     stam = ensure_stamina(
         runtime,
         adapter,
@@ -2409,6 +2401,8 @@ def _guard_patrol_frame(
         frame,
         auto_eat=auto_eat,
         mode=_INLAND_MODE_CONFIG,
+        cast_strategy_key=cast_strategy_key,
+        eat_metrics=counters.eat_metrics,
         fishing_vision=f_vision,
         dialogue_detector=detector,
     )
@@ -2422,7 +2416,6 @@ def _guard_patrol_frame(
     # 即使未消耗食物（例如取消过饱确认），ensure_stamina 也已释放前进键。
     if stam.released:
         patrol.walking = False
-        counters.post_eat_grace_until = task_time.monotonic() + 5.0
     counters.eats += stam.eats_added
     return ("ok", stam.frame)
 
@@ -2610,7 +2603,7 @@ def _run_confirmed_school_session(
         after_cap = runtime.capture()
         if after_cap is None:
             break
-        chain_frame_at = task_time.monotonic() if direct_first_move else None
+        chain_frame_at = task_time.monotonic()
         after_seg = segment_frame(after_cap)
         after_water = after_seg.water_mask if (after_seg is not None and after_seg.water_px >= 2000) else None
         nearby_ready = [
@@ -2681,6 +2674,18 @@ def _format_inland_seg_label(active_line_model: str, seg: InlandSegmenterAI | No
     return f"AI 语义分割 v7 多光照 480×288({seg.backend})"
 
 
+def _inland_stop_code(counters: _SessionCounters, stopped: bool) -> str:
+    if stopped:
+        return "stopped"
+    if counters.eat_metrics.blocked:
+        return counters.eat_metrics.stop_code
+    if counters.telemetry_stop_reason:
+        return counters.telemetry_stop_reason
+    if counters.eat_metrics.failure or counters.stop_reason == "联机生机值已耗尽":
+        return "stamina_exhausted"
+    return "user_goal" if counters.stop_reason else "completed"
+
+
 def _emit_inland_telemetry(
     counters: _SessionCounters,
     *,
@@ -2696,9 +2701,7 @@ def _emit_inland_telemetry(
 ) -> None:
     from maapetit.agent.telemetry import record_task_metrics
 
-    t_stop_reason = counters.telemetry_stop_reason or (
-        "stopped" if runtime.stopped else ("user_goal" if counters.stop_reason else "completed")
-    )
+    t_stop_reason = _inland_stop_code(counters, runtime.stopped)
     extra: dict[str, object] = {}
     if budget is not None:
         seg_stats = budget.stats("seg")
@@ -2741,6 +2744,7 @@ def _emit_inland_telemetry(
         line_model=line_model,
         seg_backend=seg_backend,
         stop_reason=t_stop_reason,
+        **counters.eat_metrics.summary(),
         **extra,
     )
 
@@ -2956,6 +2960,7 @@ def run_inland_lake_fishing(
     sampler = CoastalSampleCollector(mode="inland_lake", controller=runtime.controller)
 
     def _summary(ending: str) -> str:
+        ending = fishing_summary_ending(ending, counters.stop_reason)
         reason_tag = "" if ending == "已停止" else format_stop_reason_tag(counters.stop_reason)
         eat_note = f"，自动进食 {counters.eats} 次" if counters.eats > 0 else ""
         fp_note = f"，顺手领足迹 {footprints_state.total_claimed} 项" if footprints_state.total_claimed > 0 else ""
@@ -3095,6 +3100,7 @@ def run_inland_lake_fishing(
                 skip_zones=skip_zones,
                 auto_eat=auto_eat,
                 popup_state=popup_state,
+                cast_strategy_key=cast_strategy.key,
             )
             if guard_status == "continue":
                 continue
@@ -3310,8 +3316,13 @@ def run_inland_lake_fishing(
             return InlandLakeFishingResult(
                 False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "stopped"
             )
+        if counters.eat_metrics.blocked:
+            counters.telemetry_stop_reason = counters.eat_metrics.stop_code
+            return InlandLakeFishingResult(
+                False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, counters.telemetry_stop_reason
+            )
         if not counters.telemetry_stop_reason:
-            counters.telemetry_stop_reason = "user_goal" if counters.stop_reason else "completed"
+            counters.telemetry_stop_reason = _inland_stop_code(counters, runtime.stopped)
         return InlandLakeFishingResult(
             True,
             counters.catches,
@@ -3342,7 +3353,7 @@ def run_inland_lake_fishing(
             if runtime.stopped or counters.stop_reason in ("手动停止", "丢失白线")
             else (
                 "interrupted"
-                if counters.telemetry_stop_reason in ("overlay_blocked", "network_disconnected")
+                if counters.eat_metrics.blocked or counters.telemetry_stop_reason in ("overlay_blocked", "network_disconnected")
                 else "completed"
             )
         )

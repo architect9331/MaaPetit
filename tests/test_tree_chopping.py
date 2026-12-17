@@ -1329,7 +1329,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
 
         with (
             patch("maapetit.agent.action.tree_chopping.relative_camera", return_value=True),
-            patch("maapetit.agent.action.tree_chopping_controls.perform_safe_eat", side_effect=_fake_safe_eat) as mock_eat,
+            patch("maapetit.agent.stamina.engine.perform_safe_eat", side_effect=_fake_safe_eat) as mock_eat,
         ):
             res = run_tree_chopping_loop(
                 world,
@@ -1842,7 +1842,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         route_opt = task_cfg["option"]["TreeChopping_Route"]
         self.assertEqual(route_opt["default_case"], "line")
         route_cases = {case["name"]: case for case in route_opt["cases"]}
-        self.assertEqual(set(route_cases.keys()), {"line", "blind", "orchard_select"})
+        self.assertEqual(set(route_cases.keys()), {"line", "low_angle_backward", "blind", "orchard_select"})
         for name, case in route_cases.items():
             self.assertEqual(
                 case["pipeline_override"]["MaaPetit_TreeChopping"]["custom_action_param"]["route_style"], name
