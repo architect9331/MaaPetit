@@ -70,9 +70,16 @@ _TOP_DOWN_STOP_DY: int = 200
 _PITCH_UP_CHUNK_DY: int = 240
 
 # Backward-walk & alignment tuning (1280x720 normalized coordinates):
+# Under low-angle perspective (`pitch_up_dy=1120`), vertical foreshortening inflates screen-space
+# line angle by ~3x relative to world yaw (~4.4 mouse dx per screen-degree empirically). Keep
+# proportional gain under-damped (`2.6 dx/deg`, ~0.6x plant gain) with a ±7 deg screen deadband
+# (~±2.2 deg world yaw) so yaw trim converges monotonically without oscillation.
 _RAIL_LATERAL_TOL_PX: float = 28.0
-_YAW_ALIGN_TOL_DEG: float = 4.0
-_YAW_PX_PER_DEG: float = 15.0
+_YAW_ALIGN_TOL_DEG: float = 7.0
+_YAW_PX_PER_DEG: float = 2.6
+_YAW_TRIM_MAX_DX: int = 90
+_YAW_TRIM_MIN_DX: int = 12
+_MAX_CONSECUTIVE_YAW_TRIMS: int = 2
 _QUARTER_TURN_TOTAL_DX: int = 1360  # ~90 deg camera yaw in 6 chunks
 _QUARTER_TURN_STEPS: int = 6
 
@@ -152,17 +159,22 @@ def _trim_backward_yaw(
     runtime: Runtime,
     adapter: ForegroundInput,
     view: LowAngleRouteView,
-) -> bool:
-    """Trim camera yaw so the under-feet backward white line runs vertically down the screen."""
+    *,
+    gain_scale: float = 1.0,
+) -> int:
+    """Trim camera yaw so the under-feet backward white line runs vertically down the screen.
+
+    Returns the signed `dx` sent (`0` if already within tolerance).
+    """
     if view.rail_x is None or abs(view.rail_angle_deg) <= _YAW_ALIGN_TOL_DEG:
-        return False
+        return 0
     # `rail_angle_deg > 0` means bottom drifts screen-right -> rotate CCW (`dx < 0`).
-    dx = int(round(-view.rail_angle_deg * _YAW_PX_PER_DEG))
-    dx = max(-220, min(220, dx))
-    if abs(dx) < 16:
-        return False
+    dx = int(round(-view.rail_angle_deg * _YAW_PX_PER_DEG * max(0.25, float(gain_scale))))
+    dx = max(-_YAW_TRIM_MAX_DX, min(_YAW_TRIM_MAX_DX, dx))
+    if abs(dx) < _YAW_TRIM_MIN_DX:
+        return 0
     _rotate_camera_dx(runtime, adapter, dx, steps=1)
-    return True
+    return dx
 
 
 def _recenter_on_rail(
@@ -384,6 +396,8 @@ def run_low_angle_backward_route(
 
         lost_streak = 0
         dead_end_streak = 0
+        yaw_trim_streak = 0
+        last_yaw_sign = 0
         step_cap = max(1, int(max_grid_steps))
         tree_cap = max(0, int(max_trees))
 
@@ -511,8 +525,16 @@ def run_low_angle_backward_route(
             dead_end_streak = 0
 
             # 4. Keep yaw aligned and feet centered on the under-feet white line.
-            if _trim_backward_yaw(runtime, adapter, view):
-                continue
+            if yaw_trim_streak < _MAX_CONSECUTIVE_YAW_TRIMS:
+                want_sign = -1 if view.rail_angle_deg > 0.0 else 1
+                scale = 0.5 if (last_yaw_sign != 0 and want_sign != last_yaw_sign) else 1.0
+                dx_sent = _trim_backward_yaw(runtime, adapter, view, gain_scale=scale)
+                if dx_sent != 0:
+                    yaw_trim_streak += 1
+                    last_yaw_sign = 1 if dx_sent > 0 else -1
+                    continue
+            yaw_trim_streak = 0
+            last_yaw_sign = 0
             if _recenter_on_rail(runtime, adapter, view):
                 continue
 
