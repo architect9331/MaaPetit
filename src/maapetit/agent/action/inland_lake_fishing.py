@@ -135,6 +135,15 @@ from maapetit.agent.inland_fishing_vision import (
     shift_skip_zones,
 )
 from maapetit.agent.navigation.beacon_nav import SPRINT_GLOW_ROI, VK_LSHIFT, _is_sprinting
+from maapetit.agent.navigation.camera_yaw import (
+    CameraYawLearner,
+    CameraYawProfile,
+    CameraYawStore,
+    camera_yaw_resolution,
+    camera_yaw_status_message,
+    current_pointer_settings,
+    describe_camera_yaw_profile,
+)
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.navigation.line_contour import (
     LineContour2DPlan,
@@ -142,6 +151,7 @@ from maapetit.agent.navigation.line_contour import (
     should_white_line_sprint,
     smooth_white_line_turnaround,
     white_line_corner_ahead_px,
+    white_line_corner_leg_slope,
     white_line_pivot_dx,
     white_line_steer_step,
 )
@@ -270,6 +280,10 @@ CORNER_TAP_FRESH_S: float = 1.5
 CORNER_PAUSE_S: float = 1.0
 CORNER_MAX_AHEAD_PX: float = 200.0
 CORNER_MIN_PROGRESS_PX: float = 8.0
+# Taps in a row that get no nearer before it takes itself to be held up and turns where it stands. After a single one
+# it turned 27-49 px short of the corner: the frame before had read the next leg tilted, the corner nearer than it was,
+# or the character had not taken the tap.
+CORNER_STALL_TAPS: int = 2
 CORNER_MAX_STEPS: int = 6
 # A bend seen this recently decides which arm to take when two are in view, and which way to search.
 TURN_HINT_PREVIEW_DEG: float = 26.0
@@ -709,6 +723,7 @@ class _ContinuousLinePatrol:
         sunrise_h: float = GAME_DEFAULT_SUNRISE_H,
         sunset_h: float = GAME_DEFAULT_SUNSET_H,
         dead_end_confirm_ticks: int = DEAD_END_CONFIRM_TICKS,
+        camera_yaw: CameraYawProfile | None = None,
     ) -> None:
         self._plan_fn = plan_fn
         self._cam = (lambda *a, **kw: relative_camera(*a, **kw)) if camera_move_fn is None else camera_move_fn
@@ -734,6 +749,13 @@ class _ContinuousLinePatrol:
         # before and not just after a pause).
         self._last_pivot: tuple[int, float, float, bool] | None = None
         self._cam_px_per_deg_samples: list[float] = []
+        # The camera yaw calibration (issue #769, experimental switch) and this session's turns in place read
+        # against it; once they disagree with it the session goes back to its own measure.
+        self._camera_yaw: CameraYawProfile | None = camera_yaw
+        self.camera_yaw_learner: CameraYawLearner | None = (
+            CameraYawLearner(camera_yaw) if camera_yaw is not None else None
+        )
+        self._camera_yaw_mismatch_noted: bool = False
         self._one_shot_done: bool = False
         self._pivot_ticks: int = 0
         self._pivot_flip_streak: int = 0
@@ -742,11 +764,14 @@ class _ContinuousLinePatrol:
         self._missing_search_step: int = 0
         self._non_progress_search_ticks: int = 0
         # Walking on to a corner: standing `W` speed, steps taken, the last tap (px ahead before it, seconds held,
-        # when, made first after a pause), whether to leave this corner to the usual steering, and whether the
-        # character stands at it.
+        # when, made first after a pause), taps in a row that got no nearer, the next leg's slope in each frame since
+        # the camera last moved, whether to leave this corner to the usual steering, and whether the character
+        # stands at it.
         self._corner_tap_px_per_s: float = CORNER_TAP_PX_PER_S
         self._corner_steps: int = 0
         self._corner_last_tap: tuple[float, float, float, bool] | None = None
+        self._corner_stalls: int = 0
+        self._corner_slopes: list[float] = []
         self._corner_skip: bool = False
         self.at_corner: bool = False
         # When the last step began, and whether this one follows a pause (`CORNER_PAUSE_S`).
@@ -769,11 +794,38 @@ class _ContinuousLinePatrol:
         return self.turn_hint_sign if self._turn_hint_ticks > 0 else 0
 
     @property
+    def camera_yaw(self) -> CameraYawProfile | None:
+        """The calibrated camera yaw, unless this session's turns in place disagree with it; `None` without one."""
+        learner = self.camera_yaw_learner
+        if self._camera_yaw is None or (learner is not None and learner.mismatch):
+            return None
+        return self._camera_yaw
+
+    @property
     def cam_px_per_deg(self) -> float | None:
-        """Camera `dx` per degree of turn, measured while turning in place; `None` until a few turns are seen."""
+        """Camera `dx` per degree of turn: calibrated, else measured while turning in place; `None` until a few
+        turns are seen."""
+        yaw = self.camera_yaw
+        if yaw is not None:
+            return yaw.counts_per_deg
         if len(self._cam_px_per_deg_samples) < CAM_CALIBRATION_MIN_SAMPLES:
             return None
         return float(statistics.median(self._cam_px_per_deg_samples))
+
+    def take_camera_yaw_notice(self) -> str | None:
+        """A message, once, when this session's turns stop agreeing with the camera yaw calibration."""
+        learner = self.camera_yaw_learner
+        by = learner.mismatch_by if learner is not None else None
+        if by is None or self._camera_yaw is None or self._camera_yaw_mismatch_noted:
+            return None
+        self._camera_yaw_mismatch_noted = True
+        source, seen = by
+        seen_zh = f"，本次{source}实测约每度 {seen:.1f} 计数" if seen is not None else ""
+        return (
+            f"鱼塘巡逻的{source}与镜头旋转标定不符（标定每度 {self._camera_yaw.counts_per_deg:.1f} 计数{seen_zh}），"
+            "可能改过游戏内镜头灵敏度；本次改用巡逻中实测的镜头速度，标定不会被更新。"
+            "请在「实验性任务」中重新运行「镜头旋转标定」。"
+        )
 
     def _calibrate_camera(
         self,
@@ -781,7 +833,8 @@ class _ContinuousLinePatrol:
         bearing_deg: float,
         dist_to_line_px: float = 0.0,
     ) -> None:
-        """Learn `cam_px_per_deg` from the bearing change after a turn in place (the character stood still).
+        """Learn `cam_px_per_deg` from the bearing change after a turn in place (the character stood still); with a
+        camera yaw calibration the same turns are read against it (`CameraYawLearner`).
 
         The first step after walking is left out: the character is still sliding on, which also moves the bearing. So
         are a step from before a pause (fishing, a popup), synthetic ±92°/±95° reacquire bearings, and U-bend target
@@ -804,6 +857,8 @@ class _ContinuousLinePatrol:
         sample = -dx / turned
         if CAM_CALIBRATION_MIN_PX_PER_DEG <= sample <= CAM_CALIBRATION_MAX_PX_PER_DEG:
             self._cam_px_per_deg_samples = (self._cam_px_per_deg_samples + [sample])[-15:]
+            if self.camera_yaw_learner is not None:
+                self.camera_yaw_learner.add(dx, before, after, dist_before, float(dist_to_line_px))
 
     def _steer_scale(self) -> float:
         ppd = self.cam_px_per_deg
@@ -871,9 +926,17 @@ class _ContinuousLinePatrol:
         """Walk straight on toward a sharp corner ahead; `None` to steer and turn as usual (see `at_corner`)."""
         last_tap, self._corner_last_tap = self._corner_last_tap, None
         self.at_corner = False
-        ahead = white_line_corner_ahead_px(plan) if (align_camera and not self.pivoting) else None
+        slope = white_line_corner_leg_slope(plan) if (align_camera and not self.pivoting) else None
+        # Pale ground beside the line (sand, flowers) pulls a look-ahead point 10-15 px off it in some frames: the next
+        # leg then reads tilted, which ~185 px out to the side put the corner 20-50 px off, and one more tap walked past
+        # it. The camera stays still through a walk-on (not across a pause), so the leg keeps its slope: take the
+        # median of its frames, counting level (a right angle) once.
+        slopes = ([] if self._after_pause else self._corner_slopes) + ([] if slope is None else [slope])
+        self._corner_slopes = []
+        ahead = None if slope is None else white_line_corner_ahead_px(plan, leg_slope=statistics.median([*slopes, 0.0]))
         if ahead is None:
             self._corner_steps = 0
+            self._corner_stalls = 0
             self._corner_skip = False
             return None
         # A tap from before a pause (fishing, a popup) says nothing about this frame, nor the first one after a pause
@@ -882,9 +945,12 @@ class _ContinuousLinePatrol:
             before, held_s, _, _ = last_tap
             moved = before - ahead
             if moved < CORNER_MIN_PROGRESS_PX:
-                # Held up, or the corner reads differently now: turn from here as before.
-                self._corner_skip = True
+                # Held up: turn from here as before. A single such tap is tapped on from this frame's reading.
+                self._corner_stalls += 1
+                if self._corner_stalls >= CORNER_STALL_TAPS:
+                    self._corner_skip = True
             else:
+                self._corner_stalls = 0
                 sample = max(CORNER_TAP_PX_PER_S_MIN, min(CORNER_TAP_PX_PER_S_MAX, moved / held_s))
                 self._corner_tap_px_per_s = 0.5 * (self._corner_tap_px_per_s + sample)
         if self._corner_skip or ahead > CORNER_MAX_AHEAD_PX:
@@ -897,6 +963,7 @@ class _ContinuousLinePatrol:
         if self._corner_steps > CORNER_MAX_STEPS:
             self._corner_skip = True
             return None
+        self._corner_slopes = slopes
         if self._corner_steps == 1:
             runtime.log("前方白线拐弯，先走到拐点再原地转向。", detail=True)
         self.last_bearing_deg = plan.bearing_deg
@@ -1116,6 +1183,7 @@ class _ContinuousLinePatrol:
             self._pivot_last_sign = 0
         if plan.at_dead_end:
             self._corner_last_tap = None
+            self._corner_slopes = []
             self._reset_pivot_lock()
             self.pivoting = False
             self._pivot_ticks = 0
@@ -1165,6 +1233,7 @@ class _ContinuousLinePatrol:
         self.dead_end_ticks = 0
         if not plan.found:
             self._corner_last_tap = None
+            self._corner_slopes = []
             self._reset_pivot_lock()
             self.pivoting = False
             self._pivot_ticks = 0
@@ -2780,6 +2849,37 @@ def _emit_inland_telemetry(
     )
 
 
+def _load_camera_yaw(runtime: Runtime) -> tuple[CameraYawProfile | None, CameraYawStore | None]:
+    """The camera yaw calibration for this resolution and its store, or `(None, None)` with the reason logged."""
+    fallback = "本次沿用巡逻中实测的镜头速度。"
+    resolution = camera_yaw_resolution(runtime)
+    if resolution is None:
+        runtime.log(f"已开启「镜头旋转标定（实验）」，但未能确定游戏画面分辨率，{fallback}")
+        return (None, None)
+    store = CameraYawStore(resolution)
+    profile, status = store.inspect(pointer=current_pointer_settings())
+    if status != "ok" or profile is None:
+        runtime.log(
+            f"已开启「镜头旋转标定（实验）」，但{camera_yaw_status_message(status, resolution, profile)}{fallback}"
+        )
+        return (None, None)
+    runtime.log(f"镜头旋转标定（{resolution[0]}×{resolution[1]}）：{describe_camera_yaw_profile(profile)}。")
+    return (profile, store)
+
+
+def _save_camera_yaw_refinement(runtime: Runtime, store: CameraYawStore, learner: CameraYawLearner) -> None:
+    """Fold this session's turns in place into the calibration once the session is over (never mid-cast)."""
+    merged = learner.merged()
+    if merged is None or not store.save(merged):
+        return
+    runtime.log(
+        f"镜头旋转标定已按本次 {learner.count} 次原地转向微调：每度 {learner.profile.counts_per_deg:.2f} → "
+        f"{merged.counts_per_deg:.2f} 计数。",
+        detail=True,
+        after_stop=True,
+    )
+
+
 def run_inland_lake_fishing(
     runtime: Runtime,
     adapter: ForegroundInput,
@@ -2942,6 +3042,9 @@ def run_inland_lake_fishing(
             runtime.log(f"焕彩截图目录无效，本次不保存截图：{exc}")
     align_camera = bool(params.get("align_camera", True))
     enable_sprint = bool(params.get("enable_sprint", True))
+    camera_yaw, camera_yaw_store = (
+        _load_camera_yaw(runtime) if params.get("camera_yaw_calibration") is True else (None, None)
+    )
     approach_shore = bool(params.get("approach_shore", True))
     target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
     cast_strategy = resolve_coastal_cast_strategy(params.get("cast_strategy"))
@@ -2967,6 +3070,7 @@ def run_inland_lake_fishing(
         sunrise_h=sunrise_h,
         sunset_h=sunset_h,
         dead_end_confirm_ticks=2 if active_line_model == "v4" else DEAD_END_CONFIRM_TICKS,
+        camera_yaw=camera_yaw,
     )
     patrol_ref.append(patrol)
     counters = _SessionCounters()
@@ -3107,9 +3211,10 @@ def run_inland_lake_fishing(
             )
         else:
             fp_zh = ""
+        yaw_zh = "，镜头按旋转标定转向" if camera_yaw is not None else ""
         runtime.log(
             f"鱼塘自动钓鱼已启动（{stop_policy.startup_target_note()}，抛竿策略：{cast_strategy.label_zh}，"
-            f"{quality_zh}，{end_mode_zh}，{sprint_zh}{fp_zh}；"
+            f"{quality_zh}，{end_mode_zh}，{sprint_zh}{fp_zh}{yaw_zh}；"
             f"2D 连续沿线追踪 + {seg_zh}，{light_zh(light, sunrise_h, sunset_h)}）。"
         )
 
@@ -3321,6 +3426,9 @@ def run_inland_lake_fishing(
                     has_fish_candidate=approaching_fish or bool(castable),
                     enable_sprint=enable_sprint and counters.range_retry is None,
                 )
+            yaw_notice = patrol.take_camera_yaw_notice()
+            if yaw_notice is not None:
+                runtime.log(yaw_notice)
             if step_status == "moved":
                 skip_zones = shift_skip_zones(skip_zones, shift_dy=fwd_px, now=task_time.monotonic())
             elif step_status == "turned_around":
@@ -3392,6 +3500,8 @@ def run_inland_lake_fishing(
             stop_budget()
         patrol.close(adapter)
         adapter.release()
+        if camera_yaw_store is not None and patrol.camera_yaw_learner is not None:
+            _save_camera_yaw_refinement(runtime, camera_yaw_store, patrol.camera_yaw_learner)
         finish_status = (
             "stopped"
             if runtime.stopped or counters.stop_reason in ("手动停止", "丢失白线")

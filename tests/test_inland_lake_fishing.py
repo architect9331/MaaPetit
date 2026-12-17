@@ -54,11 +54,13 @@ from maapetit.agent.inland_fishing_vision import (
     is_ready_to_cast_inland,
     shift_skip_zones,
 )
+from maapetit.agent.navigation.camera_yaw import CameraYawLearner, CameraYawProfile, CameraYawStore
 from maapetit.agent.navigation.line_contour import (
     LineContour2DPlan,
     plan_white_line_contour_2d,
     should_white_line_sprint,
     white_line_corner_ahead_px,
+    white_line_corner_leg_slope,
     white_line_pivot_dx,
     white_line_steer_step,
 )
@@ -82,23 +84,26 @@ def _corner_mask(ahead: float, *, side: int = -1, turn_deg: float = 90.0) -> np.
     return mask
 
 
-def _corner_plan(ahead: float) -> LineContour2DPlan:
+def _corner_plan(ahead: float, *, slope: float = 0.0, far_drop: float = 0.0) -> LineContour2DPlan:
     """Plan for a left 90 deg corner `ahead` px up the screen, as the planner sees it (within a few px and deg).
 
     The look-ahead points are 185 / 285 px from a point 24 px above the feet, the leg walked straight up from
-    there and the next one across the screen.
+    there and the next one across the screen, at `slope` on screen (a corner some way off a right angle). The far
+    point lies `far_drop` px lower (pulled off the line by pale ground beside it).
     """
 
     def _point(arc: float) -> tuple[float, float]:
         up = ahead - 24.0
         if up >= arc:
             return (float(OX), float(OY) - 24.0 - arc)
-        return (OX - math.sqrt(arc * arc - max(0.0, up) ** 2), float(OY) - ahead)
+        x = OX - math.sqrt(arc * arc - max(0.0, up) ** 2)
+        return (x, float(OY) - ahead + (x - OX) * slope)
 
     def _bearing(xy: tuple[float, float]) -> float:
         return math.degrees(math.atan2(xy[0] - OX, (OY - xy[1]) / 0.75))
 
     near, far = _point(185.0), _point(285.0)
+    far = (far[0], far[1] + far_drop)
     return LineContour2DPlan(
         found=True,
         at_dead_end=False,
@@ -115,21 +120,34 @@ def _corner_plan(ahead: float) -> LineContour2DPlan:
 
 
 class _CornerWalk:
-    """Walking up to the left corner of `_corner_plan`, `ahead` px up the screen.
+    """Walking up to the left corner of `_corner_plan`, `ahead` px up the screen, its next leg at `leg_slope`.
 
     Held `W` walks `px_per_s`, letting go glides on `glide_px`, and while `W` stays held between steps the
     character walks on `lag_px` after the frame is taken, before the step acts on it. Steps come 0.33 s apart, or
-    farther after `pause`; `lose_next_tap` is the share of the next tap the character does not take.
+    farther after `pause`; `lose_next_tap` is the share of the next tap the character does not take,
+    `misread_next` puts the corner that many px off in the next frame only, and `drop_far_next` the far
+    look-ahead point that many px lower.
     """
 
-    def __init__(self, ahead: float, *, px_per_s: float = 300.0, glide_px: float = 12.0, lag_px: float = 45.0) -> None:
+    def __init__(
+        self,
+        ahead: float,
+        *,
+        px_per_s: float = 300.0,
+        glide_px: float = 12.0,
+        lag_px: float = 45.0,
+        leg_slope: float = 0.0,
+    ) -> None:
         self.ahead = float(ahead)
         self.px_per_s = float(px_per_s)
         self.glide_px = float(glide_px)
         self.lag_px = float(lag_px)
+        self.leg_slope = float(leg_slope)
         self.held = False
         self.moved_held = False
         self.lose_next_tap = 0.0
+        self.misread_next = 0.0
+        self.drop_far_next = 0.0
         self.t = 0.0
         self.cam: list[int] = []
         # Per step: `W` held when the frame was taken, the corner as read from it, seconds walked, camera moves, status.
@@ -169,7 +187,8 @@ class _CornerWalk:
         self.t += float(seconds)
 
     def step(self) -> str:
-        plan = _corner_plan(self.ahead)
+        plan = _corner_plan(self.ahead + self.misread_next, slope=self.leg_slope, far_drop=self.drop_far_next)
+        self.misread_next = self.drop_far_next = 0.0
         held = self.held
         if held:
             self.ahead -= self.lag_px
@@ -751,7 +770,7 @@ class InlandFishingVisionTests(unittest.TestCase):
             return white_line_corner_ahead_px(plan)
 
         # Look-ahead points from an in-game left corner (live 12-15 run), 114 px and 52 px before it, and with the
-        # next leg tilted a little on screen (camera a few degrees off): read where it meets the way ahead.
+        # next leg read tilted a little on screen: read where it meets the way ahead.
         for near, far, ahead in (
             ((489.0, 336.0), (389.0, 336.0), 114.0),
             ((459.0, 398.0), (359.0, 398.0), 52.0),
@@ -760,10 +779,20 @@ class InlandFishingVisionTests(unittest.TestCase):
             seen = _seen(near, far)
             assert seen is not None
             self.assertAlmostEqual(seen, ahead, delta=1.0)
+        # Or through the near point at a slope given for it (one read over several frames).
+        tilted = LineContour2DPlan(found=True, at_dead_end=False, target_xy=(470.0, 368.0), preview_xy=(373.0, 362.0))
+        leg_slope = white_line_corner_leg_slope(tilted)
+        assert leg_slope is not None
+        self.assertAlmostEqual(leg_slope, 6.0 / 97.0)
+        self.assertAlmostEqual(white_line_corner_ahead_px(tilted, leg_slope=0.0), 82.0)
+        self.assertAlmostEqual(white_line_corner_ahead_px(tilted, leg_slope=leg_slope), 71.5, delta=1.0)
         # Only the far point has reached the next leg; the near one is still on the leg walked.
         self.assertIsNone(_seen((663.0, 240.0), (561.0, 228.0)))
         # The planner's side-arm guesses put both points together.
         self.assertIsNone(_seen((820.0, 462.0), (820.0, 462.0)))
+        together = LineContour2DPlan(found=True, at_dead_end=False, target_xy=(820.0, 462.0), preview_xy=(820.0, 462.0))
+        self.assertIsNone(white_line_corner_leg_slope(together))
+        self.assertIsNone(white_line_corner_ahead_px(together, leg_slope=0.0))
 
     def test_issue_619_short_last_leg_after_a_corner_ends_instead_of_turning_back(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -1094,6 +1123,141 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         # Then along the next leg on its line (to where its end comes in view), not on the grass outside it.
         self.assertGreater(world.wx, 4.0)
         self.assertLessEqual(abs(world.wy + 5.0), 0.25)
+
+    def _l_route_world(self) -> _VirtualTileWorld:
+        cells = {
+            **{(0, y): "path" for y in range(0, -6, -1)},
+            **{(x, -5): "path" for x in range(1, 7)},
+        }
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            enable_camera_yaw=True,
+            camera_yaw_deg=0.0,
+            route_style="line",
+        )
+        world.resolution = (1280, 720)
+        return world
+
+    def test_issue_769_camera_yaw_switch_uses_the_saved_calibration_from_the_start(self) -> None:
+        profile = CameraYawProfile(counts_per_deg=17.2, calibrated_counts_per_deg=17.2, confidence=0.95)
+        for switch, saved in ((True, True), (True, False), (False, True), (None, True)):
+            with (
+                self.subTest(switch=switch, saved=saved),
+                tempfile.TemporaryDirectory() as data_dir,
+                patch.dict(os.environ, {"MAAPETIT_DATA_DIR": data_dir}),
+                patch.object(ilf, "current_pointer_settings", return_value=None),
+            ):
+                store = CameraYawStore((1280, 720))
+                if saved:
+                    self.assertTrue(store.save(profile))
+                before = store.path.read_bytes() if saved else None
+                world = self._l_route_world()
+                params: dict[str, object] = {"route_end_mode": "stop", "max_grid_steps": 80, "no_catch_stop_minutes": 0}
+                if switch is not None:
+                    params["camera_yaw_calibration"] = switch
+                result = self._run_world(world, params=params, fish_detector_fn=lambda _frame: [], aim_side_effect=None)
+
+                self.assertEqual(result.stop_reason, "到达路线终点")
+                self.assertGreater(world.wx, 4.0)
+                self.assertLessEqual(abs(world.wy + 5.0), 0.3)
+                started = next(line for line in world.logs if line.startswith("鱼塘自动钓鱼已启动"))
+                if switch and saved:
+                    self.assertIn("镜头按旋转标定转向", started)
+                    self.assertIn("镜头旋转标定（1280×720）：每度 17.20 计数，置信度 95%。", world.logs)
+                    # One corner is too few turns to refine it: the file is left alone.
+                    self.assertEqual(store.path.read_bytes(), before)
+                else:
+                    self.assertNotIn("镜头按旋转标定", started)
+                if switch and not saved:
+                    self.assertTrue(any("还没有镜头旋转标定" in line for line in world.logs), world.logs)
+                    self.assertFalse(store.path.exists())
+                if not switch:
+                    self.assertFalse(any("镜头旋转标定" in line for line in world.logs))
+                    self.assertEqual(store.path.read_bytes(), before)
+
+    def test_issue_769_the_calibration_in_use_is_shown_with_its_confidence_and_check_turns(self) -> None:
+        profile = CameraYawProfile(
+            counts_per_deg=17.4,
+            calibrated_counts_per_deg=17.2,
+            confidence=0.93,
+            checks={"+90": 0.2, "-360": -0.4},
+            pointer=(10, False),
+            calibrated_at="2026-12-17T10:00:00",
+            refined_sessions=2,
+        )
+        with (
+            tempfile.TemporaryDirectory() as data_dir,
+            patch.dict(os.environ, {"MAAPETIT_DATA_DIR": data_dir}),
+            patch.object(ilf, "current_pointer_settings", return_value=(10, False)),
+        ):
+            self.assertTrue(CameraYawStore((2560, 1440)).save(profile))
+            logs: list[tuple[str, bool]] = []
+            runtime = SimpleNamespace(
+                controller=SimpleNamespace(resolution=(2560, 1440)),
+                frame_viewport=None,
+                log=lambda text, detail=False, **_kw: logs.append((text, detail)),
+            )
+            loaded, store = ilf._load_camera_yaw(runtime)
+        self.assertIsNotNone(store)
+        assert loaded is not None
+        self.assertAlmostEqual(loaded.counts_per_deg, 17.4)
+        # Shown in the log panel (not only the detail log), so the calibration in use can be checked each run.
+        self.assertEqual(
+            logs,
+            [
+                (
+                    "镜头旋转标定（2560×1440）：每度 17.40 计数，置信度 93%，校验转动的偏差不超过 0.4°，"
+                    "巡逻中已微调 2 次（+1.2%），标定于 2026-12-17 10:00:00。",
+                    False,
+                )
+            ],
+        )
+
+    def test_issue_769_unusable_calibrations_are_reported_and_not_used(self) -> None:
+        good = CameraYawProfile(counts_per_deg=17.2, confidence=0.95, pointer=(10, False))
+        for case, profile, pointer, text in (
+            ("pointer", good, (14, False), "指针速度"),
+            ("confidence", CameraYawProfile(counts_per_deg=17.2, confidence=0.3), None, "置信度不足（30%）"),
+            ("resolution", None, None, "未能确定游戏画面分辨率"),
+        ):
+            with (
+                self.subTest(case=case),
+                tempfile.TemporaryDirectory() as data_dir,
+                patch.dict(os.environ, {"MAAPETIT_DATA_DIR": data_dir}),
+                patch.object(ilf, "current_pointer_settings", return_value=pointer),
+            ):
+                runtime = SimpleNamespace(
+                    controller=SimpleNamespace(resolution=(0, 0) if case == "resolution" else (2560, 1440)),
+                    frame_viewport=None,
+                    logs=[],
+                )
+                runtime.log = lambda text, **_kw: runtime.logs.append(text)
+                if profile is not None:
+                    CameraYawStore((2560, 1440)).save(profile)
+                self.assertEqual(ilf._load_camera_yaw(runtime), (None, None))
+                self.assertEqual(len(runtime.logs), 1)
+                self.assertIn(text, runtime.logs[0])
+                self.assertIn("本次沿用巡逻中实测的镜头速度", runtime.logs[0])
+
+    def test_issue_769_session_end_refines_the_saved_calibration(self) -> None:
+        with tempfile.TemporaryDirectory() as data_dir:
+            store = CameraYawStore((2560, 1440), path=Path(data_dir) / "p.json")
+            profile = CameraYawProfile(counts_per_deg=17.2, calibrated_counts_per_deg=17.2)
+            store.save(profile)
+            learner = CameraYawLearner(profile)
+            for _ in range(40):
+                learner.add(-500, -40.0, -40.0 + 500 / (17.2 * 1.01), 10.0, 10.0)
+            logs: list[str] = []
+            runtime = SimpleNamespace(log=lambda text, **_kw: logs.append(text))
+            ilf._save_camera_yaw_refinement(runtime, store, learner)  # type: ignore[arg-type]
+            saved = store.load()
+            assert saved is not None
+            self.assertAlmostEqual(saved.counts_per_deg, 17.2 * (1.0 + 0.01 * 40 / 80), delta=0.002)
+            self.assertEqual(saved.calibrated_counts_per_deg, 17.2)
+            self.assertEqual(saved.refined_sessions, 1)
+            self.assertIn("微调", logs[-1])
 
     def test_cast_strategy_option_forwards_direct_first_move_and_logs(self) -> None:
         cells = {(0, y): "path" for y in range(0, -5, -1)}
@@ -2544,6 +2708,86 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(len(patrol._cam_px_per_deg_samples), samples + len(rest) - 1)
         self.assertTrue(all(abs(sample - 19.6) < 0.5 for sample in patrol._cam_px_per_deg_samples))
 
+    def test_issue_769_with_a_camera_yaw_calibration_the_first_corner_turns_like_a_measured_one(self) -> None:
+        step, turn = self._corner_rig()
+        cam: list[int] = []
+        profile = CameraYawProfile(counts_per_deg=19.6, calibrated_counts_per_deg=19.6)
+        patrol = ilf._ContinuousLinePatrol(
+            camera_move_fn=lambda _c, dx, _dy=0: cam.append(int(dx)), camera_yaw=profile
+        )
+        self.assertIs(patrol.camera_yaw, profile)
+        self.assertEqual(patrol.cam_px_per_deg, 19.6)
+        # Already the first corner: one usual step, then 90% of the rest at once, then a measured step.
+        first = turn(patrol, cam, -82.0, 19.6)
+        self.assertEqual(len(first), 3)
+        self.assertEqual(first[0], [-300])
+        self.assertEqual(step(patrol, -2.0), "moved")
+        # Its standing turns were read against the calibration, and agree with it.
+        learner = patrol.camera_yaw_learner
+        assert learner is not None
+        self.assertEqual(learner.count, 2)
+        self.assertAlmostEqual(learner.median_ratio or 0.0, 1.0, delta=0.01)
+        self.assertIsNone(patrol.take_camera_yaw_notice())
+        # The walking steer is scaled from the start too.
+        self.assertEqual(step(patrol, -12.0), "moved")
+        self.assertLessEqual(cam[-1], -70)
+        # Without one nothing changes: no calibration, nothing read against it.
+        plain = ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, _dy=0: None)
+        self.assertIsNone(plain.camera_yaw)
+        self.assertIsNone(plain.camera_yaw_learner)
+        self.assertIsNone(plain.cam_px_per_deg)
+        self.assertIsNone(plain.take_camera_yaw_notice())
+
+    def test_issue_769_turns_that_disagree_with_the_calibration_fall_back_to_the_measured_camera(self) -> None:
+        step, turn = self._corner_rig()
+        cam: list[int] = []
+        profile = CameraYawProfile(counts_per_deg=19.6, calibrated_counts_per_deg=19.6)
+        patrol = ilf._ContinuousLinePatrol(
+            camera_move_fn=lambda _c, dx, _dy=0: cam.append(int(dx)), camera_yaw=profile
+        )
+        # The in-game sensitivity was lowered since: the camera now takes 26 counts a degree.
+        notices: list[str] = []
+        for _ in range(6):
+            self.assertTrue(turn(patrol, cam, -82.0, 26.0))
+            self.assertEqual(step(patrol, -2.0), "moved")
+            notice = patrol.take_camera_yaw_notice()
+            if notice is not None:
+                notices.append(notice)
+        self.assertIsNone(patrol.camera_yaw)
+        self.assertEqual(len(notices), 1)
+        self.assertIn("19.6", notices[0])
+        self.assertIn("重新运行「镜头旋转标定」", notices[0])
+        self.assertAlmostEqual(patrol.cam_px_per_deg or 0.0, 26.0, delta=0.6)
+        learner = patrol.camera_yaw_learner
+        assert learner is not None
+        self.assertIsNone(learner.merged())
+
+    def test_issue_769_another_reading_of_the_turns_drops_the_calibration_for_the_session(self) -> None:
+        step, turn = self._corner_rig()
+        cam: list[int] = []
+        profile = CameraYawProfile(counts_per_deg=19.6, calibrated_counts_per_deg=19.6)
+        patrol = ilf._ContinuousLinePatrol(
+            camera_move_fn=lambda _c, dx, _dy=0: cam.append(int(dx)), camera_yaw=profile
+        )
+        learner = patrol.camera_yaw_learner
+        assert learner is not None
+        # E.g. the corner pre-turn (#770) saw its bends turn 13% further than the calibration says.
+        learner.mark_mismatch(source="弯道预转向", turn_ratio=1.13)
+        self.assertIsNone(patrol.camera_yaw)
+        self.assertIsNone(patrol.cam_px_per_deg)  # back to measuring the camera in this session
+        notice = patrol.take_camera_yaw_notice()
+        assert notice is not None
+        self.assertIn(
+            "鱼塘巡逻的弯道预转向与镜头旋转标定不符（标定每度 19.6 计数，本次弯道预转向实测约每度 17.3 计数）", notice
+        )
+        self.assertIn("重新运行「镜头旋转标定」", notice)
+        self.assertIsNone(patrol.take_camera_yaw_notice())
+        # The next corner is turned as without a calibration, which is not refined at the end.
+        self.assertGreater(len(turn(patrol, cam, -82.0, 19.6)), 3)
+        self.assertEqual(step(patrol, -2.0), "moved")
+        self.assertIsNone(patrol.camera_yaw)
+        self.assertIsNone(learner.merged())
+
     def test_issue_619_walks_on_to_a_sharp_corner_and_turns_there(self) -> None:
         # Walking along at ~80 px a frame; the corner comes into view between two frames.
         walk = _CornerWalk(375.0)
@@ -2564,18 +2808,19 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertTrue(any(walked_s > 0.0 for _, _, walked_s, *_ in walk.steps[first + 1 : -1]))
 
     def test_issue_619_walking_on_to_a_corner_gives_way_to_turning_as_before(self) -> None:
-        # Held up (something in the way): one tap, no progress, so it turns from where it stands.
+        # Held up (something in the way): `CORNER_STALL_TAPS` taps in a row without progress, so it turns from where
+        # it stands.
         walk = _CornerWalk(60.0, px_per_s=0.0, glide_px=0.0)
-        self.assertEqual(walk.step(), "moved")
+        self.assertEqual([walk.step(), walk.step()], ["moved", "moved"])
         self.assertEqual(walk.cam, [])
         self.assertTrue(walk.patrol.walk_seconds > 0.0 and not walk.held)
         self.assertEqual(walk.step(), "pivoted")
         self.assertLess(walk.cam[-1], 0)
-        # Held up just after a pause (`CORNER_PAUSE_S`): the first tap after it does not count, the next one does.
+        # Held up just after a pause (`CORNER_PAUSE_S`): the first tap after it does not count, the next ones do.
         walk = _CornerWalk(60.0, px_per_s=0.0, glide_px=0.0)
         self.assertEqual(walk.step(), "moved")
         walk.pause(10.0)
-        self.assertEqual([walk.step() for _ in range(3)], ["moved", "moved", "pivoted"])
+        self.assertEqual([walk.step() for _ in range(4)], ["moved", "moved", "moved", "pivoted"])
         # Barely moving (a little more than `CORNER_MIN_PROGRESS_PX` a tap): after a few taps it goes back to the
         # usual steering.
         walk = _CornerWalk(150.0, px_per_s=40.0, glide_px=0.0)
@@ -2590,6 +2835,58 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             if walk.step() == "pivoted":
                 return
         self.fail("never turned in place")
+
+    def test_issue_619_a_single_tap_without_progress_is_tapped_on_from_the_new_reading(self) -> None:
+        # One frame read the next leg tilted and the corner ~50 px nearer than it was: the short tap read from it got
+        # no nearer by the next frame, and it turned 49 px short of the corner.
+        misread = _CornerWalk(110.0)
+        misread.misread_next = -60.0
+        self._walk_to_the_turn(misread)
+        # The character did not take a tap, twice but not in a row.
+        lost = _CornerWalk(190.0)
+        for share in (1.0, 0.0, 1.0):
+            lost.lose_next_tap = share
+            self.assertEqual(lost.step(), "moved")
+        self._walk_to_the_turn(lost)
+        for walk in (misread, lost):
+            # Tapped on to the corner, not steering toward the next leg first.
+            self.assertLessEqual(abs(walk.ahead), ilf.CORNER_ARRIVED_PX)
+            self.assertEqual([moves for *_, moves, _ in walk.steps[:-1]], [0] * (len(walk.steps) - 1))
+
+    def test_issue_619_a_look_ahead_point_pulled_off_the_line_does_not_move_the_corner(self) -> None:
+        # Pale ground beside the line pulled the far point ~15 px off it in one frame: the next leg read tilted and
+        # the corner ~28 px off. Read farther, one more tap from 12-38 px went up to 48 px past it; read nearer, it
+        # turned up to 55 px short.
+        past = _CornerWalk(120.0)
+        self.assertEqual(past.step(), "moved")
+        past.drop_far_next = 15.0
+        short = _CornerWalk(150.0)
+        self.assertEqual(short.step(), "moved")
+        short.drop_far_next = -15.0
+        for walk in (past, short):
+            self._walk_to_the_turn(walk)
+            self.assertLessEqual(abs(walk.ahead), ilf.CORNER_ARRIVED_PX)
+            self.assertEqual([moves for *_, moves, _ in walk.steps[:-1]], [0] * (len(walk.steps) - 1))
+        # Nor does that frame make the tap before it look slow.
+        self.assertGreaterEqual(past.patrol._corner_tap_px_per_s, ilf.CORNER_TAP_PX_PER_S)
+
+    def test_issue_619_a_next_leg_tilted_in_every_frame_is_still_walked_to(self) -> None:
+        # A corner some way off a right angle reads tilted frame after frame: that tilt is the leg's.
+        for slope in (-0.3, 0.3):
+            with self.subTest(slope=slope):
+                walk = _CornerWalk(150.0, leg_slope=slope)
+                self._walk_to_the_turn(walk)
+                self.assertLessEqual(abs(walk.ahead), ilf.CORNER_ARRIVED_PX)
+                self.assertEqual([moves for *_, moves, _ in walk.steps[:-1]], [0] * (len(walk.steps) - 1))
+        # Fishing may turn the camera: the slope read before a pause says nothing about the frames after it.
+        for start, slope in ((190.0, 0.3), (200.0, -0.3)):
+            with self.subTest(start=start, slope_after_pause=slope):
+                walk = _CornerWalk(start, px_per_s=120.0)
+                self.assertEqual([walk.step() for _ in range(3)], ["moved"] * 3)
+                walk.pause(10.0)
+                walk.leg_slope = slope
+                self._walk_to_the_turn(walk)
+                self.assertLessEqual(abs(walk.ahead), ilf.CORNER_ARRIVED_PX)
 
     def test_issue_619_a_long_way_to_the_corner_is_walked_in_short_taps(self) -> None:
         # ~100 px short with the speed learned low (from a tap lost after reeling in): one long tap walked 35-55 px
