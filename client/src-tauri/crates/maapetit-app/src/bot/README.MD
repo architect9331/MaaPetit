@@ -147,7 +147,7 @@ Rust 入口在 `client/src-tauri/src/lib.rs` 中把两个回调传给 `bot::run_
 - `/钓鱼进度` 优先只取 `meta.maa_run_id == activeRunId` 的 running 场次；`/钓鱼小结` 使用同一账本当日（06:00 起）的场次，详略跟随 `detailLevel`。
 - 兼容旧版 Python agent：若场次没有 `maa_run_id`，回退为 `started_at` 不早于当前 `activeRunStartedAt` 的 running 场次，仍排除更早残留的 running；新构建的 runtime 应使用当前 `src/maapetit`，不要只替换 exe。
 - 本地测试包如果只替换了 exe、仍使用旧 Python，会出现 `/钓鱼进度` 查不到本轮的问题；打包时应由 `src/maapetit` 生成 Python 运行时。
-- 统计查询必须在读取账本前固定账号、活动实例、运行号、原生任务 ID、游戏日和详略；多账号统计下优先使用统计页当前选择的账号（TaskStatsPage 通过 `fishingAccounts` 的记录同步），其次使用当前识别到的账号；都未确认时不得回退到列表首项。查询返回的 `selected_key` 与目标不一致时要提示范围已变化。
+- 统计查询必须在读取账本前固定账号、活动实例、运行号、原生任务 ID、游戏日和详略；多账号统计下优先使用统计页当前选择的账号（TaskStatsPage 通过 `fishingAccounts` 的模块记录和 localStorage 同步），其次使用当前识别到的账号；都未确认时不得回退到列表首项。查询返回的 `selected_key` 与目标不一致时要提示范围已变化。
 - 前端优先按 `meta.maa_run_id + meta.maa_task_id`（与当前实例的 `pendingTaskIds` 核对）锁定本轮；旧数据缺少 `maa_run_id` 时才退回按 `started_at` 过滤，仍排除更早残留场次。
 
 ### 请求生命周期与去重

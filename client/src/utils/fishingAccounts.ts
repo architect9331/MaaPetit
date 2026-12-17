@@ -111,11 +111,37 @@ export interface RemovableUidTarget {
 }
 
 // 统计页当前展示的账号。它在页面切换后仍需保留，供 Bot 查询等页面外功能使用。
-let selectedFishingAccountKey: string | null = null;
+const SELECTED_FISHING_ACCOUNT_STORAGE_KEY = 'maapetit.selectedFishingAccountKey';
+
+function selectedAccountStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function readSelectedFishingAccount(): string | null {
+  try {
+    const key = selectedAccountStorage()?.getItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY)?.trim();
+    return key ? key : null;
+  } catch {
+    return null;
+  }
+}
+
+let selectedFishingAccountKey: string | null = readSelectedFishingAccount();
 
 export function rememberSelectedFishingAccountKey(key: string | null | undefined): void {
   const normalized = key?.trim();
   selectedFishingAccountKey = normalized ? normalized : null;
+  try {
+    const storage = selectedAccountStorage();
+    if (normalized) storage?.setItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY, normalized);
+    else storage?.removeItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY);
+  } catch {
+    // Storage may be unavailable in tests or restricted WebViews; the in-memory value still works.
+  }
 }
 
 export function getSelectedFishingAccountKey(): string | null {
