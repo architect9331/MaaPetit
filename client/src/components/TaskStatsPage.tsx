@@ -61,6 +61,7 @@ import {
   buildFishingStatsExportFilename,
   formatFishingAccountOption,
   localizeFishingAccountLabel,
+  rememberSelectedFishingAccountKey,
   resolveClearAccountTarget,
   resolvePreferredAccountKey,
   resolveRemovableUidTarget,
@@ -141,6 +142,11 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const selectedAccountKeyRef = useRef<string | null>(null);
   const prevMultiAccountStatsRef = useRef(multiAccountStats);
   const requestSeqRef = useRef(0);
+
+  // 统计页切换后仍让 Bot 等页面外功能知道当前展示的账号。
+  useEffect(() => {
+    if (selectedAccountKey) rememberSelectedFishingAccountKey(selectedAccountKey);
+  }, [selectedAccountKey]);
   const [loading, setLoading] = useState(true);
   const [clearing, setClearing] = useState(false);
   const [removingUid, setRemovingUid] = useState(false);

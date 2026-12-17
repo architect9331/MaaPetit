@@ -146,10 +146,13 @@ describe('Bot fishing report session selection', () => {
     expect(resolveQqStatsAccount(false, 'CN:102337275')).toBe('default');
   });
 
-  it('multi-account mode uses the cached account and never guesses when missing', () => {
-    expect(resolveQqStatsAccount(true, 'CN:102337275')).toBe('CN:102337275');
+  it('multi-account mode uses the stats-page selection, then the detected account, and never guesses when missing', () => {
+    expect(resolveQqStatsAccount(true, 'CN:102337275', 'CN:102337276')).toBe('CN:102337276');
+    expect(resolveQqStatsAccount(true, 'CN:102337275', null)).toBe('CN:102337275');
+    expect(resolveQqStatsAccount(true, 'CN:102337275', '   ')).toBe('CN:102337275');
     expect(resolveQqStatsAccount(true, null)).toBeNull();
     expect(resolveQqStatsAccount(true, '   ')).toBeNull();
+    expect(resolveQqStatsAccount(false, 'CN:102337275', 'CN:102337276')).toBe('default');
   });
 
   it('freezes the game day at query time across the 06:00 reset', () => {

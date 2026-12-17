@@ -110,6 +110,18 @@ export interface RemovableUidTarget {
   label: string;
 }
 
+// 统计页当前展示的账号。它在页面切换后仍需保留，供 Bot 查询等页面外功能使用。
+let selectedFishingAccountKey: string | null = null;
+
+export function rememberSelectedFishingAccountKey(key: string | null | undefined): void {
+  const normalized = key?.trim();
+  selectedFishingAccountKey = normalized ? normalized : null;
+}
+
+export function getSelectedFishingAccountKey(): string | null {
+  return selectedFishingAccountKey;
+}
+
 /**
  * 解析当前已展示账号是否属于可移除的 UID 记录（`CN:<digits>`）。
  * 仅当界面选中键与任一已加载响应的 `selected_key` 一致时返回目标，

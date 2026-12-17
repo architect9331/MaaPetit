@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useAccountStateStore, petitServerDayKey } from '@/stores/accountStateStore';
 import { useAppStore } from '@/stores/appStore';
+import { getSelectedFishingAccountKey } from '@/utils/fishingAccounts';
 import { loggers } from '@/utils/logger';
 import { escapeQqLine } from '@/utils/notificationRenderers';
 import i18n from '@/i18n';
@@ -23,13 +24,17 @@ class StatsScopeError extends Error {
   }
 }
 
-/** Resolve the ledger key at query time. Single-account mode never asks for a cached UID. */
+/**
+ * Resolve the ledger key at query time. An explicit stats-page selection wins
+ * over the game-detected account; single-account mode never asks for a UID.
+ */
 export function resolveQqStatsAccount(
   multiAccountEnabled: boolean,
-  cachedAccountKey: string | null | undefined,
+  detectedAccountKey: string | null | undefined,
+  selectedAccountKey?: string | null,
 ): string | null {
   if (!multiAccountEnabled) return 'default';
-  const key = cachedAccountKey?.trim();
+  const key = selectedAccountKey?.trim() || detectedAccountKey?.trim();
   return key ? key : null;
 }
 
@@ -149,10 +154,17 @@ async function loadSessions(kind: QqStatsKind): Promise<{ sessions: FishingSessi
   const activeTaskIds = app.activeInstanceId
     ? app.instancePendingTaskIds[app.activeInstanceId] ?? []
     : [];
+  const multiAccountEnabled = app.multiAccountStats !== false;
+  const accountKey = resolveQqStatsAccount(
+    multiAccountEnabled,
+    useAccountStateStore.getState().data?.account_key,
+    getSelectedFishingAccountKey(),
+  );
+  if (!accountKey) throw new StatsScopeError('account-unknown');
   const scope = resolveQqStatsScope(
     kind,
-    app.multiAccountStats !== false,
-    useAccountStateStore.getState().data?.account_key,
+    multiAccountEnabled,
+    accountKey,
     active ? { ...active, pendingTaskIds: activeTaskIds } : undefined,
     app.externalNotification?.delivery?.detailLevel,
   );
