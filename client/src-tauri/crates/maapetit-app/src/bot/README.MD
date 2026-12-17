@@ -142,6 +142,12 @@ Rust 入口在 `client/src-tauri/src/lib.rs` 中把两个回调传给 `bot::run_
 - 命令回复按 1800 字分段顺序发送；每段使用同一条消息的 `context_token`，不要用 `take(1800)` 截断。
 - `sendmessage` 成功响应可能只有 `{"message_id": ...}`；不要只看 `ret == 0`。
 
+### 统计范围
+
+- `/钓鱼进度` 优先只取 `meta.maa_run_id == activeRunId` 的 running 场次；`/钓鱼小结` 使用同一账本当日（06:00 起）的场次，详略跟随 `detailLevel`。
+- 兼容旧版 Python agent：若场次没有 `maa_run_id`，回退为 `started_at` 不早于当前 `activeRunStartedAt` 的 running 场次，仍排除更早残留的 running；新构建的 runtime 应使用当前 `src/maapetit`，不要只替换 exe。
+- 本地测试包如果只替换了 exe、仍使用旧 Python，会出现 `/钓鱼进度` 查不到本轮的问题；打包时应由 `src/maapetit` 生成 Python 运行时。
+
 ## 新增内容时
 
 ### 新增指令

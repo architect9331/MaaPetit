@@ -15,21 +15,37 @@ export type QqStatsKind = 'progress' | 'summary';
 
 const log = loggers.app;
 
+function belongsToActiveRun(
+  session: FishingSessionEntry,
+  activeRunId: string,
+  activeRunStartedAt: number | undefined,
+): boolean {
+  const owner = session.meta?.maa_run_id;
+  if (typeof owner === 'string' && owner.trim() !== '') {
+    return owner === activeRunId;
+  }
+  // 旧版 Python agent 不写 maa_run_id。此时仍以当前 run 的开始时间为边界，
+  // 排除更早遗留的 running 场次，避免退回“所有 running 场次”的混算。
+  if (activeRunStartedAt === undefined) return false;
+  const started = Date.parse(session.started_at);
+  return Number.isFinite(started) && started >= activeRunStartedAt - 5000;
+}
+
 export function selectQqStatsSessions(
   kind: QqStatsKind,
   stats: FishingStatsResponse,
   activeRunId: string | undefined,
+  activeRunStartedAt: number | undefined,
   today: string,
 ): FishingSessionEntry[] {
   const sessions: FishingSessionEntry[] = [];
   for (const [dayKey, day] of Object.entries(stats.stats.days ?? {})) {
     for (const session of day.sessions ?? []) {
       if (kind === 'progress') {
-        // 只取当前活动实例正在运行的那一轮，避免异常残留的 running 场次混算。
         if (
           activeRunId &&
           session.status === 'running' &&
-          session.meta?.maa_run_id === activeRunId
+          belongsToActiveRun(session, activeRunId, activeRunStartedAt)
         ) {
           sessions.push(session);
         }
@@ -45,9 +61,14 @@ async function loadSessions(kind: QqStatsKind): Promise<FishingSessionEntry[]> {
   const accountKey = useAccountStateStore.getState().data?.account_key ?? null;
   const stats = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey });
   const app = useAppStore.getState();
-  const activeRunId =
-    app.instances.find((instance) => instance.id === app.activeInstanceId)?.activeRunId;
-  return selectQqStatsSessions(kind, stats, activeRunId, petitServerDayKey());
+  const active = app.instances.find((instance) => instance.id === app.activeInstanceId);
+  return selectQqStatsSessions(
+    kind,
+    stats,
+    active?.activeRunId,
+    active?.activeRunStartedAt,
+    petitServerDayKey(),
+  );
 }
 
 /**
