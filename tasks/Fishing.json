@@ -273,7 +273,7 @@
         {
           "name": "Yes",
           "label": "$option.common.on",
-          "option": ["CoastalFishing_StarCodeSource"],
+          "option": ["CoastalFishing_StarCode"],
           "pipeline_override": {
             "MaaPetit_CoastalFishing": {"custom_action_param": {"use_star_code": true}}
           }
@@ -284,26 +284,6 @@
           "pipeline_override": {
             "MaaPetit_CoastalFishing": {"custom_action_param": {"use_star_code": false}}
           }
-        }
-      ]
-    },
-    "CoastalFishing_StarCodeSource": {
-      "type": "select",
-      "label": "$option.CoastalFishing_StarCodeSource.label",
-      "description": "$option.CoastalFishing_StarCodeSource.description",
-      "default_case": "builtin",
-      "cases": [
-        {
-          "name": "builtin",
-          "label": "$option.CoastalFishing_StarCodeSource.case.builtin",
-          "pipeline_override": {
-            "MaaPetit_CoastalFishing": {"custom_action_param": {"star_code": "ZKQGVURD"}}
-          }
-        },
-        {
-          "name": "custom",
-          "label": "$option.CoastalFishing_StarCodeSource.case.custom",
-          "option": ["CoastalFishing_StarCode"]
         }
       ]
     },

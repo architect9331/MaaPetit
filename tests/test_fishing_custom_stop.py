@@ -907,16 +907,9 @@ class FishingCustomStopSchemaAndMcpTests(unittest.TestCase):
         for name, case in choices.items():
             params = case["pipeline_override"]["MaaPetit_CoastalFishing"]["custom_action_param"]
             self.assertEqual(params, {"use_star_code": name == "Yes"})
-        source = data["option"][choices["Yes"]["option"][0]]
-        self.assertEqual(source["type"], "select")
-        self.assertEqual(source["default_case"], "builtin")
-        sources = {c["name"]: c for c in source["cases"]}
-        self.assertNotIn("option", sources["builtin"])
-        builtin = sources["builtin"]["pipeline_override"]["MaaPetit_CoastalFishing"]["custom_action_param"]
-        self.assertEqual(builtin, {"star_code": "ZKQGVURD"})
-        self.assertNotIn("pipeline_override", sources["custom"])
-        self.assertEqual(sources["custom"]["option"], ["CoastalFishing_StarCode"])
+        self.assertEqual(choices["Yes"]["option"], ["CoastalFishing_StarCode"])
         code = data["option"]["CoastalFishing_StarCode"]
+        self.assertEqual(code["type"], "input")
         self.assertTrue(code["inputs"][0]["password"])
         self.assertEqual(code["inputs"][0]["default"], "")
         self.assertEqual(code["pipeline_override"]["MaaPetit_CoastalFishing"]["custom_action_param"],
