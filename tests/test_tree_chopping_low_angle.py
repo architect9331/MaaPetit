@@ -264,10 +264,11 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
             # Offset of +45 px stays inside ±56 px deadband -> zero A/D taps
             self.assertEqual(_recenter_on_rail(_DummyRuntime(), object(), _mk_view(LOWANGLE_FEET_X + 45.0)), 0)  # type: ignore[arg-type]
             self.assertEqual(taps, [])
-            # Offset of +75 px triggers one gentle right tap (+1)
+            # Offset of +75 px triggers one real right step (+1, >= 0.14s so it overcomes 0.08s turn-in-place)
             self.assertEqual(_recenter_on_rail(_DummyRuntime(), object(), _mk_view(LOWANGLE_FEET_X + 75.0)), 1)  # type: ignore[arg-type]
             self.assertEqual(len(taps), 1)
             self.assertEqual(taps[0][0], "right")
+            self.assertGreaterEqual(taps[0][1], 0.14)
             # Immediate opposite-sign reversal (-1) is blocked when blocked_sign=-1
             self.assertEqual(
                 _recenter_on_rail(_DummyRuntime(), object(), _mk_view(LOWANGLE_FEET_X - 75.0), blocked_sign=-1),  # type: ignore[arg-type]

@@ -219,8 +219,9 @@ def _recenter_on_rail(
         return 0
     # White line sits to screen-right (`err_x > 0`) -> step right (`right`); screen-left -> step left (`left`).
     key = "right" if move_sign > 0 else "left"
-    # Subtract standing key-release glide (~25 px) so a gentle nudge lands inside the ±56 px deadband.
-    dur = max(0.06, min(0.22, max(0.0, abs(err_x) - 25.0) / 480.0))
+    # From backward-facing (`S`) stance, the first ~0.08s of `A`/`D` turns in place (0 px travel).
+    # Keep tap floor >= 0.14s so one nudge reliably steps ~55 px into the ±56 px deadband instead of turning in place.
+    dur = max(0.14, min(0.26, _SIDE_STEP_TURN_S + abs(err_x) / 560.0))
     _hold_binding_timed(adapter, key, dur)
     runtime.sleep(0.08)
     return move_sign
