@@ -189,34 +189,48 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
             mod.relative_camera = orig_rel
 
     def test_ready_band_and_visual_chop_memory_prevent_early_and_repeat_chops(self) -> None:
-        # 1. Upcoming row at cy=665 must NOT trigger early chop (only returned as approach).
+        # 1. Upcoming row at cy=665 or cy=620 (still behind trunk plane) must NOT trigger early chop.
         upcoming = LowAngleChopTile(center_xy=(830.0, 665.0), dx=190.0, dy=665.0 - CHOP_TARGET_Y, side="right", area_px=2400)
+        just_ahead = LowAngleChopTile(center_xy=(453.0, 620.0), dx=-187.0, dy=620.0 - CHOP_TARGET_Y, side="left", area_px=2200)
         passed = LowAngleChopTile(center_xy=(820.0, 558.0), dx=180.0, dy=558.0 - CHOP_TARGET_Y, side="right", area_px=1800)
-        ready, approach = _pick_ready_and_approach_tile([upcoming, passed])
+        ready, approach = _pick_ready_and_approach_tile([upcoming, just_ahead, passed])
         self.assertIsNone(ready)
-        self.assertEqual(approach, upcoming)
+        self.assertEqual(approach, just_ahead)
 
-        # 2. Once `S` brings the tile onto the feet row (cy=606), it becomes ready.
-        on_row = LowAngleChopTile(center_xy=(825.0, 606.0), dx=185.0, dy=606.0 - CHOP_TARGET_Y, side="right", area_px=2200)
+        # 2. Once `S` brings the tile onto the feet row (cy=602), it becomes ready.
+        on_row = LowAngleChopTile(center_xy=(825.0, 602.0), dx=185.0, dy=602.0 - CHOP_TARGET_Y, side="right", area_px=2200)
         ready, _ = _pick_ready_and_approach_tile([on_row])
         self.assertEqual(ready, on_row)
 
-        # 3. After chopping & returning to rail, stationary visual anchor absorbs the tile even with ±30px drift.
+        # 3. After chopping & returning to rail, stationary visual anchor absorbs BOTH the main tile AND
+        #    any split fragment on the same row (e.g. split by dropped bamboo/flowers).
         memories: list[_BackwardChopMemory] = []
         _anchor_post_chop_memory(memories, None, on_row)
-        drifted_same = LowAngleChopTile(center_xy=(790.0, 616.0), dx=150.0, dy=12.0, side="right", area_px=2100)
-        opposite_same_row = LowAngleChopTile(center_xy=(455.0, 604.0), dx=-185.0, dy=0.0, side="left", area_px=2100)
-        fresh = _track_chop_memories(memories, [drifted_same, opposite_same_row], stepped_back=False)
+        drifted_same = LowAngleChopTile(center_xy=(790.0, 610.0), dx=150.0, dy=12.0, side="right", area_px=2100)
+        split_frag = LowAngleChopTile(center_xy=(895.0, 618.0), dx=255.0, dy=20.0, side="right", area_px=800)
+        opposite_same_row = LowAngleChopTile(center_xy=(455.0, 600.0), dx=-185.0, dy=2.0, side="left", area_px=2100)
+        fresh = _track_chop_memories(memories, [drifted_same, split_frag, opposite_same_row], stepped_back=False)
         self.assertEqual(fresh, [opposite_same_row])
 
-        # 4. Walking `S` moves the chopped right tile upward to cy=552 (still absorbed),
-        #    while the NEXT right tile enters the feet row at cy=608 (NOT absorbed -> ready).
-        chopped_moved_up = LowAngleChopTile(center_xy=(795.0, 552.0), dx=155.0, dy=-52.0, side="right", area_px=1900)
-        next_row_right = LowAngleChopTile(center_xy=(828.0, 608.0), dx=188.0, dy=4.0, side="right", area_px=2300)
+        # 4. Walking `S` moves the chopped right tile upward to cy=548 (still absorbed),
+        #    while the NEXT right tile enters the feet row at cy=604 (NOT absorbed -> ready).
+        chopped_moved_up = LowAngleChopTile(center_xy=(795.0, 548.0), dx=155.0, dy=-50.0, side="right", area_px=1900)
+        next_row_right = LowAngleChopTile(center_xy=(828.0, 604.0), dx=188.0, dy=6.0, side="right", area_px=2300)
         fresh_after_step = _track_chop_memories(memories, [chopped_moved_up, next_row_right], stepped_back=True)
         self.assertEqual(fresh_after_step, [next_row_right])
         ready_next, _ = _pick_ready_and_approach_tile(fresh_after_step)
         self.assertEqual(ready_next, next_row_right)
+
+    def test_split_chop_tile_blobs_merge_into_one_tile(self) -> None:
+        wl, soil, chop = _blank_masks()
+        wl[585:720, 632:652] = 255
+        soil[585:720, 575:710] = 255
+        # Single right sand tile split horizontally by a fallen bamboo stem into two blobs at y~605
+        chop[585:625, 760:825] = 255
+        chop[590:628, 860:915] = 255
+        view = analyze_low_angle_masks(wl, soil, chop)
+        right_tiles = [t for t in view.tiles if t.side == "right"]
+        self.assertEqual(len(right_tiles), 1)
 
     def test_bundled_viewgen_onnx_loads_and_infers(self) -> None:
         if not Path(CHOP_VIEWGEN_MODEL_PATH).is_file():

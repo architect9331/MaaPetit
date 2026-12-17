@@ -71,6 +71,8 @@ _PITCH_UP_CHUNK_DY: int = 240
 # proportional gain under-damped (`2.6 dx/deg`, ~0.6x plant gain) with a ±7 deg screen deadband
 # (~±2.2 deg world yaw) so yaw trim converges monotonically without oscillation.
 _RAIL_LATERAL_TOL_PX: float = 28.0
+_OFF_ROAD_RECENTER_PX: float = 45.0
+_YAW_TRIM_MAX_OFF_CENTER_PX: float = 36.0
 _YAW_ALIGN_TOL_DEG: float = 7.0
 _YAW_PX_PER_DEG: float = 2.6
 _YAW_TRIM_MAX_DX: int = 90
@@ -80,17 +82,19 @@ _QUARTER_TURN_TOTAL_DX: int = 1360  # ~90 deg camera yaw in 6 chunks
 _QUARTER_TURN_STEPS: int = 6
 
 # Row alignment, side-step ("进站"), and anti-re-chop visual memory parameters:
-_CHOP_ROW_TOL_Y: float = 14.0
+_CHOP_ROW_TOL_Y: float = 12.0
 _SIDE_STEP_ON_TILE_MIN_PX: float = 70.0
+_SIDE_STEP_OVERSHOOT_PX: float = 245.0
 _SIDE_STEP_TURN_S: float = 0.10
 _SIDE_STEP_PX_PER_S: float = 440.0
 _SIDE_STEP_MIN_S: float = 0.34
-_SIDE_STEP_MAX_S: float = 0.56
+_SIDE_STEP_MAX_S: float = 0.54
 _RETURN_RAIL_TOL_PX: float = 30.0
 _MEM_STATIONARY_DY_PX: float = 52.0
 _MEM_UPWARD_MAX_PX: float = 135.0
 _MEM_DOWNWARD_TOL_PX: float = 24.0
-_MEM_LATERAL_TOL_PX: float = 135.0
+_MEM_LATERAL_TOL_PX: float = 145.0
+_MEM_SAME_ROW_ABSORB_DY_PX: float = 44.0
 _MEM_FORGET_Y: float = 440.0
 _STEP_BACKWARD_PROGRESS_PX: float = 56.0  # Approximate upward pixel shift per `walk_step_s` of `S`
 _MAX_CONSECUTIVE_LOST_FRAMES: int = 4
@@ -175,6 +179,10 @@ def _trim_backward_yaw(
     Returns the signed `dx` sent (`0` if already within tolerance).
     """
     if view.rail_x is None or abs(view.rail_angle_deg) <= _YAW_ALIGN_TOL_DEG:
+        return 0
+    # Under low-angle perspective, standing off-center induces a fake slant on a straight white line.
+    # Only trim camera yaw once the player's feet are centered on the road column.
+    if abs(float(view.rail_x) - LOWANGLE_FEET_X) > _YAW_TRIM_MAX_OFF_CENTER_PX:
         return 0
     # `rail_angle_deg > 0` means bottom drifts screen-right -> rotate CCW (`dx < 0`).
     dx = int(round(-view.rail_angle_deg * _YAW_PX_PER_DEG * max(0.25, float(gain_scale))))
@@ -262,6 +270,16 @@ def _track_chop_memories(
         if mem.pred_cy >= _MEM_FORGET_Y:
             kept.append(mem)
 
+    # 1-to-many row absorption: if a fallen bamboo/flower splits one chopped sand tile into two
+    # side-by-side fragments at the same `cy`, absorb every fragment on that side/row so it can
+    # never trigger a second chop on the same tree (distinct tree rows are >= 75 px apart in y).
+    for idx, tile in enumerate(tiles):
+        if idx in absorbed:
+            continue
+        cy = tile.center_xy[1]
+        if any(m.side == tile.side and abs(cy - m.pred_cy) <= _MEM_SAME_ROW_ABSORB_DY_PX for m in kept):
+            absorbed.add(idx)
+
     memories[:] = kept
     return [t for idx, t in enumerate(tiles) if idx not in absorbed]
 
@@ -328,7 +346,7 @@ def _return_to_rail(
             return view
 
     first_right: bool | None = None
-    for _ in range(2):
+    for _ in range(3):
         if runtime.stopped or view is None or view.rail_x is None:
             break
         err_x = float(view.rail_x) - LOWANGLE_FEET_X
@@ -340,7 +358,7 @@ def _return_to_rail(
         turn_s = _SIDE_STEP_TURN_S if first_right is None else 0.0
         first_right = go_right
         key = "right" if go_right else "left"
-        dur = turn_s + max(0.06, min(0.32, abs(err_x) / 380.0))
+        dur = turn_s + max(0.06, min(0.36, abs(err_x) / 310.0))
         _hold_binding_timed(adapter, key, dur)
         runtime.sleep(0.10)
         frame = runtime.capture()
@@ -430,16 +448,17 @@ def _execute_side_chop(
     step_back = "right" if tile.side == "left" else "left"
     cur_tile = tile
 
-    # 1. Closed-loop row alignment onto `CHOP_TARGET_Y` (`y = 604`) before stepping sideways.
+    # 1. Closed-loop row alignment onto `CHOP_TARGET_Y` (`y = 598`) before stepping sideways.
+    #    Keep tap floor above standing/turn dead-time (`>= 0.13s`) so the step actually moves the feet.
     for _ in range(2):
         if runtime.stopped or abs(cur_tile.dy) <= _CHOP_ROW_TOL_Y:
             break
         if cur_tile.dy > 0.0:
             v_key = "backward"
-            v_dur = max(0.06, min(0.14, abs(cur_tile.dy) / 260.0))
+            v_dur = max(0.13, min(0.22, 0.10 + abs(cur_tile.dy) / 260.0))
         else:
             v_key = "forward"
-            v_dur = max(0.09, min(0.18, 0.08 + abs(cur_tile.dy) / 260.0))
+            v_dur = max(0.13, min(0.22, 0.10 + abs(cur_tile.dy) / 260.0))
         _hold_binding_timed(adapter, v_key, v_dur)
         runtime.sleep(0.10)
         f_chk = runtime.capture()
@@ -460,18 +479,29 @@ def _execute_side_chop(
     )
     _hold_binding_timed(adapter, step_out, step_dur)
     runtime.sleep(0.12)
+    overshot_gap = False
     f_step = runtime.capture()
     if f_step is not None and not runtime.stopped:
         v_step = observe_low_angle_route(f_step, segmenter=seg)
-        if v_step is not None and v_step.rail_x is not None:
+        if v_step is None or v_step.rail_x is None:
+            # Stepped straight past an empty gap / behind a trunk off-road (rail vanished): abort chop.
+            overshot_gap = True
+        else:
             off_px = (
                 (float(v_step.rail_x) - LOWANGLE_FEET_X)
                 if tile.side == "left"
                 else (LOWANGLE_FEET_X - float(v_step.rail_x))
             )
-            if off_px < _SIDE_STEP_ON_TILE_MIN_PX:
+            if off_px > _SIDE_STEP_OVERSHOOT_PX:
+                overshot_gap = True
+            elif off_px < _SIDE_STEP_ON_TILE_MIN_PX:
                 _hold_binding_timed(adapter, step_out, 0.16)
                 runtime.sleep(0.10)
+
+    if overshot_gap:
+        runtime.log("横移进站未遇到树干阻挡（已偏离白线视野），跳过空挥并立即回正白线。", detail=True)
+        post_view = _return_to_rail(runtime, adapter, seg, step_back) if not runtime.stopped else None
+        return ("no_tree", 0, post_view)
 
     # 3. Hold primary action for exact wall-clock `chop_hold_s` (default 3.5s = 4 swings, no 5th swing).
     hold_total = max(1.0, float(chop_hold_s) if chop_hold_s > 0.0 else tc.DEFAULT_CHOP_HOLD_S)
@@ -661,7 +691,13 @@ def run_low_angle_backward_route(
             )
             pending_step_back = False
 
-            # 1. Check ready-to-chop side tiles strictly on the feet row (`y in [582, 626]`).
+            # 0. If clearly off the road center (e.g. after returning from a chop), recenter BEFORE
+            #    triggering an opposite-side chop or trimming yaw (off-center perspective fakes slant).
+            if view.rail_x is not None and abs(float(view.rail_x) - LOWANGLE_FEET_X) > _OFF_ROAD_RECENTER_PX:
+                if _recenter_on_rail(runtime, adapter, view):
+                    continue
+
+            # 1. Check ready-to-chop side tiles strictly on the feet row (`y in [580, 614]`).
             ready_tile, approach_tile = _pick_ready_and_approach_tile(fresh_tiles)
             if ready_tile is not None:
                 side_zh = "左侧 A" if ready_tile.side == "left" else "右侧 D"
@@ -695,6 +731,8 @@ def run_low_angle_backward_route(
                     return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "axe_equip_failed")
                 if outcome == "stopped":
                     break
+                if outcome == "no_tree":
+                    continue
                 trees_chopped += 1
                 runtime.log(f"已完成第 {trees_chopped} 处砍树点（低俯角{side_zh} 进站长按砍树 + 长按拾取）。")
                 if tree_cap > 0 and trees_chopped >= tree_cap:
@@ -743,7 +781,10 @@ def run_low_angle_backward_route(
                 continue
             dead_end_streak = 0
 
-            # 4. Keep yaw aligned and feet centered on the under-feet white line.
+            # 4. Keep feet centered on the white line FIRST, then trim yaw only while centered
+            #    (off-center perspective makes a straight white line appear slanted).
+            if _recenter_on_rail(runtime, adapter, view):
+                continue
             if yaw_trim_streak < _MAX_CONSECUTIVE_YAW_TRIMS:
                 want_sign = -1 if view.rail_angle_deg > 0.0 else 1
                 scale = 0.5 if (last_yaw_sign != 0 and want_sign != last_yaw_sign) else 1.0
@@ -754,8 +795,6 @@ def run_low_angle_backward_route(
                     continue
             yaw_trim_streak = 0
             last_yaw_sign = 0
-            if _recenter_on_rail(runtime, adapter, view):
-                continue
 
             # 5. Advance one step backwards (`S` = toward screen bottom), slowing down as a chop tile approaches.
             base_step_s = max(0.12, float(walk_step_s))

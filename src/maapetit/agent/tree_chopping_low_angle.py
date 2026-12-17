@@ -30,7 +30,7 @@ from maapetit.agent.img_types import Frame
 LOWANGLE_CANON_W: int = 1280
 LOWANGLE_CANON_H: int = 720
 LOWANGLE_FEET_X: float = 640.0
-LOWANGLE_FEET_Y: float = 604.0
+LOWANGLE_FEET_Y: float = 598.0
 
 # Under-feet white-line analysis bands (all inside the lower ROI y in [500, 720]):
 RAIL_FIT_Y_MIN: int = 580
@@ -49,18 +49,21 @@ CORNER_MIN_BRANCH_PX: int = 1100
 CORNER_DOMINANCE_RATIO: float = 2.0
 
 # Near-feet chop-tile detection band (`y in [470, 720]`):
-# Measured on real 1280x720 gameplay (`pitch_up_dy=1120`): standing shoes sit at y~595..612,
-# same-row side chop tiles sit at cy~585..620, while the next unreached row sits at cy~650..700
-# and already-passed rows sit at cy<=565. Keep the ready window tightly matched to the feet row.
+# Measured on real 1280x720 live recordings (`pitch_up_dy=1120`): standing feet collision plane
+# aligns with side trunks when the sand tile centroid sits at cy in [580, 614] (target 598).
+# At cy >= 620 the character is still behind the trunk row and stepping sideways walks behind
+# the tree into bushes; already-passed rows sit at cy <= 565.
 CHOP_ROI_Y_MIN: int = 470
-CHOP_READY_Y_MIN: float = 582.0
-CHOP_READY_Y_MAX: float = 626.0
+CHOP_READY_Y_MIN: float = 580.0
+CHOP_READY_Y_MAX: float = 614.0
 CHOP_APPROACH_Y_MAX: float = 695.0
-CHOP_TARGET_Y: float = 604.0
+CHOP_TARGET_Y: float = 598.0
 CHOP_MIN_AREA_PX: int = 420
 CHOP_MAX_AREA_PX: int = 26000
 CHOP_MIN_LATERAL_DX: float = 75.0
 CHOP_MAX_LATERAL_DX: float = 420.0
+_CHOP_ROW_MERGE_DY_PX: float = 36.0
+_CHOP_ROW_MERGE_DX_PX: float = 140.0
 
 BranchSide = Literal["left", "right"]
 
@@ -179,10 +182,57 @@ def _detect_corner_branch(wl_bin: Frame) -> tuple[BranchSide | None, float | Non
     return (None, None, 0)
 
 
+def _merge_same_row_tile_fragments(tiles: list[LowAngleChopTile], ref_x: float) -> list[LowAngleChopTile]:
+    """Merge fragments of the same sand tile split horizontally by fallen logs, bamboo, or flower edges."""
+    if len(tiles) <= 1:
+        return tiles
+    clusters: list[list[LowAngleChopTile]] = []
+    for tile in sorted(tiles, key=lambda t: (t.side, t.center_xy[1], t.center_xy[0])):
+        merged = False
+        for grp in clusters:
+            if grp[0].side != tile.side:
+                continue
+            avg_y = sum(g.center_xy[1] * g.area_px for g in grp) / sum(g.area_px for g in grp)
+            if (
+                abs(tile.center_xy[1] - avg_y) <= _CHOP_ROW_MERGE_DY_PX
+                and any(abs(tile.dx - g.dx) <= _CHOP_ROW_MERGE_DX_PX for g in grp)
+            ):
+                grp.append(tile)
+                merged = True
+                break
+        if not merged:
+            clusters.append([tile])
+
+    out: list[LowAngleChopTile] = []
+    for grp in clusters:
+        if len(grp) == 1:
+            out.append(grp[0])
+            continue
+        tot_area = sum(g.area_px for g in grp)
+        cx = sum(g.center_xy[0] * g.area_px for g in grp) / float(tot_area)
+        cy = sum(g.center_xy[1] * g.area_px for g in grp) / float(tot_area)
+        out.append(
+            LowAngleChopTile(
+                center_xy=(cx, cy),
+                dx=cx - ref_x,
+                dy=cy - CHOP_TARGET_Y,
+                side=grp[0].side,
+                area_px=tot_area,
+            )
+        )
+    return out
+
+
 def _extract_chop_tiles(chop_bin: Frame, rail_x: float | None) -> tuple[LowAngleChopTile, ...]:
     """Extract near-feet chop tiles (`原始沙土路`) sorted by vertical closeness to `CHOP_TARGET_Y`."""
     ref_x = LOWANGLE_FEET_X if rail_x is None else float(rail_x)
-    num, _, stats, centroids = cv2.connectedComponentsWithStats(chop_bin, connectivity=8)
+    # Bridge narrow vertical occluders (bamboo stems, flower tufts, dropped logs) without merging rows.
+    closed = cv2.morphologyEx(
+        chop_bin,
+        cv2.MORPH_CLOSE,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (19, 5)),
+    )
+    num, _, stats, centroids = cv2.connectedComponentsWithStats(closed, connectivity=8)
     tiles: list[LowAngleChopTile] = []
     for idx in range(1, num):
         area = int(stats[idx, cv2.CC_STAT_AREA])
@@ -204,6 +254,7 @@ def _extract_chop_tiles(chop_bin: Frame, rail_x: float | None) -> tuple[LowAngle
                 area_px=area,
             )
         )
+    tiles = _merge_same_row_tile_fragments(tiles, ref_x)
     tiles.sort(key=lambda t: (abs(t.dy), abs(t.dx)))
     return tuple(tiles)
 
