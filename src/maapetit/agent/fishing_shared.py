@@ -6,6 +6,7 @@ HSV/ROI boxes, timing constants, and public action registrations.
 """
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,6 +20,7 @@ from maapetit.agent.fishing_vision import (
     NO_STAMINA_KEYWORDS,
     ReelNetworkStatus,
 )
+from maapetit.agent.food_vision import EatFailure
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation import controller as _nav_ctrl
 from maapetit.agent.network_recovery import (
@@ -52,6 +54,7 @@ class FishingModeConfig:
     pitch_steps: int = 12
     pitch_dy: int = 240
     pitch_settle_s: float = 0.12
+    retry_pre_eat: bool = False
 
 
 def _never_expired() -> bool:
@@ -114,6 +117,51 @@ class StaminaExhausted:
 EnsureStaminaOutcome = StaminaReady | StaminaExhausted
 
 
+def _eat_blocker_code(checks: dict[str, bool | None]) -> EatFailure:
+    # 每次超时只计一个主因。遮挡也会令工具/快捷栏消失，优先保留明确的界面线索。
+    if checks["rejected"]:
+        return EatFailure.REJECTED
+    if any(checks[k] for k in ("map", "call", "dialogue", "popup_cue")):
+        return EatFailure.OVERLAY
+    if checks["rod_active"]:
+        return EatFailure.TOOL
+    if not checks["hud_visible"]:
+        return EatFailure.HIDDEN
+    return EatFailure.TOOL if checks["tool_idle"] is False else EatFailure.TIMEOUT
+
+
+@dataclass
+class FishingEatMetrics:
+    """Per-task counts only. No frames, OCR results, or free-form reasons leave the local diagnostics."""
+
+    counts: Counter[str] = field(default_factory=Counter)
+    failure: EatFailure | None = None
+
+    def record_stop(self, code: EatFailure) -> None:
+        self.failure = code
+
+    def summary(self) -> dict[str, object]:
+        # Keep the counters one level below metrics: the serializer limits width to 32 and depth to 3.
+        out: dict[str, object] = {}
+        if self.counts:
+            out["eat_stats"] = dict(self.counts)
+        if self.failure:
+            out["eat_failure_reason"] = self.failure.value
+        return out
+
+
+def fishing_summary_ending(ending: str, reason: str) -> str:
+    if ending == "已停止":
+        return ending
+    if reason in ("快捷栏已无食物", "快捷栏未配置食物"):
+        return "因缺少食物停止"
+    if reason.startswith(("进食", "连续误开食物背包", "退出食物背包", "当前状态无法进食")):
+        return "进食异常安全停止"
+    if reason.startswith("页面被阻挡"):
+        return "界面异常安全停止"
+    return ending
+
+
 def _perform_fishing_eat(
     runtime: RuntimeProtocol,
     food_vision: FoodVisionProtocol,
@@ -122,7 +170,100 @@ def _perform_fishing_eat(
     dialogue_detector: DialogueDetectorProtocol | None,
     *,
     toast_check: Callable[[Frame], bool] | None = None,
+    mode: FishingModeConfig | None = None,
+    cast_strategy_key: str = "",
+    adapter: ForegroundInputProtocol | None = None,
+    eat_metrics: FishingEatMetrics | None = None,
 ) -> tuple[bool, int, Frame, str]:
+    timeouts: Counter[str] = Counter()
+    samples: Counter[EatFailure] = Counter()
+    last_blocker = EatFailure.TIMEOUT
+    enabled = bool(mode and mode.retry_pre_eat)
+
+    def observe(code: EatFailure) -> None:
+        samples[code] += 1
+
+    def observe_tool_or_overlay(kind: str) -> None:
+        observe(EatFailure.TOOL if kind == "tool" else EatFailure.OVERLAY)
+
+    popup_cleared = False
+
+    def inspect_blockers(img: Frame, rejected: bool) -> tuple[str, dict[str, bool | None]]:
+        slot = food_vision.inspect(img)
+        idle = _fv.is_idle_hud(fishing_vision, img) if (
+            fishing_vision.tool_tab_ready or fishing_vision.rod_action_ready
+        ) else None
+        active = fishing_vision.is_fishing_rod_active(img) if fishing_vision.rod_action_ready else None
+        on_map = _fv.is_map_overlay_frame(img)
+        call = _fv.detect_incoming_call_popup(img) is not None
+        popup = _fv.has_fishing_blocking_popup_cue(img)
+        dialogue = dialogue_detector.detect(img) is not None if dialogue_detector else None
+        blockers = [label for detected, label in (
+            (rejected, "游戏拒绝打开界面"), (idle is False, "未确认工具空闲"),
+            (active, "鱼竿激活"), (not slot.hud_visible, "快捷栏不可见"),
+            (on_map, "地图"), (call, "来电"), (popup, "疑似弹窗"), (dialogue, "对话"),
+        ) if detected]
+        return "、".join(blockers) or "界面未稳定", {
+            "tool_idle": idle, "rod_active": active, "map": on_map, "call": call,
+            "dialogue": dialogue, "popup_cue": popup, "rejected": rejected,
+            "hud_visible": slot.hud_visible,
+            "food_configured": slot.food_configured if slot.hud_visible else None,
+            "hunger_zero": slot.hunger_zero if slot.hud_visible else None,
+        }
+
+    def save_evidence(
+        img: Frame, event: _food_v.PreEatTimeout, reason: str, checks: dict[str, bool | None],
+    ) -> None:
+        runtime.diagnostic(
+            "pre_eat_failed" if event.final else "pre_eat_timeout", reason, image=img,
+            details={
+                **checks, "task": mode.mode_label if mode else None, "cast_strategy": cast_strategy_key or None,
+                "source": "toast" if event.from_toast else "hunger_zero",
+                "attempt": event.attempt, "retries": event.retries, "sent": event.sent,
+                "elapsed_s": event.elapsed_s,
+            },
+        )
+
+    def recover(event: _food_v.PreEatTimeout, checks: dict[str, bool | None]) -> None:
+        nonlocal popup_cleared
+        if event.retries == 1:
+            if adapter is not None and (checks["rod_active"] or checks["tool_idle"] is False):
+                adapter.release()
+            return
+        # 首次超时即复查已知弹窗；地图、来电、对话及未知界面不盲点。
+        def safe_popup(state: dict[str, bool | None]) -> bool:
+            return bool(state["popup_cue"]) and not any(state[k] for k in ("map", "call", "dialogue", "rejected"))
+
+        if not safe_popup(checks):
+            return
+        fresh = runtime.capture()
+        if runtime.stopped or event.expired:
+            return
+        _, current = inspect_blockers(fresh, food_vision.ready and food_vision.eat_rejected(fresh))
+        if safe_popup(current) and not runtime.stopped and not event.expired:
+            popup_cleared, _ = _fv.dismiss_fishing_blocking_popup(
+                runtime, fresh, max_steps=1, defer_monthly_card_with_skip=True,
+            )
+
+    def on_timeout(img: Frame, event: _food_v.PreEatTimeout) -> str:
+        nonlocal last_blocker
+        reason, checks = inspect_blockers(img, event.blocked)
+        if event.failure:
+            reason = event.failure
+        else:
+            last_blocker = _eat_blocker_code(checks)
+            # 仅使用现有检查的首个阻塞项；本窗口的主因与最后一帧分开记录。
+            primary = samples.most_common(1)[0][0] if samples else last_blocker
+            timeouts["timeout_" + primary.value.removeprefix("eat_")] += 1
+            samples.clear()
+            action = "安全停止" if event.final else f"准备重试 {event.retries + 1}/2"
+            runtime.log(f"进食前等待 {event.elapsed_s:.1f} 秒后超时：{reason}，已发进食键 {event.sent} 次，{action}。")
+        if (not event.retries or event.final) and not runtime.stopped:
+            save_evidence(img, event, reason, checks)
+        if not event.final and not runtime.stopped and not event.expired:
+            recover(event, checks)
+        return reason
+
     diagnostics = _food_v.EatDiagnostics()
     ok, eaten, latest = _food_v.perform_safe_eat(
         runtime, food_vision, frame,
@@ -131,12 +272,39 @@ def _perform_fishing_eat(
         eat_rejected_fn=food_vision.eat_rejected if food_vision.ready else None,
         idle_hud_ready_fn=_fv.make_idle_hud_ready_fn(fishing_vision),
         pre_eat_ready_fn=_fv.make_pre_eat_ready_fn(
-            fishing_vision, dialogue_detector=dialogue_detector
+            fishing_vision, dialogue_detector=dialogue_detector,
+            on_blocked=observe_tool_or_overlay if enabled else None,
         ),
         pre_eat_timeout_s=5.2,
         pre_eat_settle_s=0.35,
         diagnostics=diagnostics,
+        on_pre_eat_timeout=on_timeout if enabled else None,
+        observe_blocker=observe if enabled else None,
     )
+    if eat_metrics is not None and not runtime.stopped:
+        counts = eat_metrics.counts
+        if timeouts:
+            counts["precheck_timeouts"] += timeouts.total()
+            counts.update(timeouts)
+        if diagnostics.press_attempts:
+            counts["press_attempts"] += diagnostics.press_attempts
+            if diagnostics.press_attempts > 1:
+                counts["press_retry_count"] += diagnostics.press_attempts - 1
+                counts["press_retry_successes" if ok else "press_retry_failures"] += 1
+        if diagnostics.pre_retries:
+            counts["precheck_retry_count"] += diagnostics.pre_retries
+            counts["precheck_retry_successes" if ok else "precheck_retry_failures"] += 1
+            if ok:
+                counts["precheck_first_retry_ok" if diagnostics.pre_retries == 1 else "precheck_second_retry_ok"] += 1
+        if popup_cleared and ok:
+            counts["popup_recoveries"] += 1
+        for key, value in (("bag_openings", diagnostics.bag_openings), ("key_failures", diagnostics.key_failures),
+                           ("press_rejections", diagnostics.rejections)):
+            if value:
+                counts[key] += value
+        if not ok:
+            code = diagnostics.failure_code
+            eat_metrics.record_stop(last_blocker if code == EatFailure.TIMEOUT else code)
     return ok, eaten, latest, "" if ok else diagnostics.stop_reason
 
 
@@ -148,6 +316,8 @@ def ensure_stamina(
     *,
     auto_eat: bool,
     mode: FishingModeConfig,
+    cast_strategy_key: str = "",
+    eat_metrics: FishingEatMetrics | None = None,
     fishing_vision: FishingVisionProtocol,
     dialogue_detector: DialogueDetectorProtocol | None = None,
 ) -> EnsureStaminaOutcome:
@@ -160,13 +330,18 @@ def ensure_stamina(
     adapter.release()
     if not auto_eat:
         runtime.log(f"检测到饥饿值为 0 且未开启自动吃食物，{mode.mode_label}安全停止。")
+        if eat_metrics is not None and not runtime.stopped:
+            eat_metrics.record_stop(EatFailure.DISABLED)
         return StaminaExhausted(frame=frame, stop_reason="未开启自动吃食物")
-    if not food_st.food_configured:
+    if not mode.retry_pre_eat and not food_st.food_configured:
         runtime.log(f"检测到饥饿值为 0，但快捷栏未配置食物，{mode.mode_label}安全停止。")
+        if eat_metrics is not None and not runtime.stopped:
+            eat_metrics.record_stop(EatFailure.EMPTY)
         return StaminaExhausted(frame=frame, stop_reason="快捷栏未配置食物")
     with timed("eat"):
         ate_ok, eaten_now, latest, reason = _perform_fishing_eat(
             runtime, food_vision, frame, fishing_vision, dialogue_detector,
+            mode=mode, cast_strategy_key=cast_strategy_key, adapter=adapter, eat_metrics=eat_metrics,
         )
     if ate_ok:
         if eaten_now > 0:
@@ -218,6 +393,8 @@ def try_fallback_eat(
     exhausted_recoveries: int,
     reason: str,
     mode: FishingModeConfig,
+    cast_strategy_key: str = "",
+    eat_metrics: FishingEatMetrics | None = None,
     fishing_vision: FishingVisionProtocol,
     adapter: ForegroundInputProtocol | None = None,
     dialogue_detector: DialogueDetectorProtocol | None = None,
@@ -228,10 +405,14 @@ def try_fallback_eat(
     if not auto_eat or exhausted_recoveries >= MAX_EAT_ATTEMPTS:
         stop_reason = "未开启自动吃食物" if not auto_eat else "体力恢复尝试次数已达上限"
         runtime.log(f"{reason}，{stop_reason}，{mode.mode_label}安全停止。")
+        if eat_metrics is not None and not runtime.stopped:
+            eat_metrics.record_stop(EatFailure.DISABLED if not auto_eat else EatFailure.LIMIT)
         return FallbackEatBlocked(next_recoveries=exhausted_recoveries, stop_reason=stop_reason)
-    st_now = food_vision.inspect(ref_frame) if food_vision.ready else None
+    st_now = food_vision.inspect(ref_frame) if food_vision.ready and not mode.retry_pre_eat else None
     if st_now is not None and st_now.hud_visible and not st_now.food_configured:
         runtime.log(f"检测到角色没有力气且快捷栏未配置食物，{mode.mode_label}安全停止。")
+        if eat_metrics is not None and not runtime.stopped:
+            eat_metrics.record_stop(EatFailure.EMPTY)
         return FallbackEatBlocked(next_recoveries=exhausted_recoveries, stop_reason="快捷栏未配置食物")
     ref_frame = _fv.retract_if_line_still_active(
         runtime, adapter, fishing_vision, ref_frame, retract_fn=_fv.retract_cast_and_wait,
@@ -247,6 +428,7 @@ def try_fallback_eat(
     )
     recovered, eaten, _, stop_reason = _perform_fishing_eat(
         runtime, food_vision, ref_frame, fishing_vision, dialogue_detector, toast_check=toast_chk,
+        mode=mode, cast_strategy_key=cast_strategy_key, adapter=adapter, eat_metrics=eat_metrics,
     )
     if runtime.stopped:
         return FallbackEatStopped(next_recoveries=next_recoveries)

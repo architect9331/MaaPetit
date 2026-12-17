@@ -70,10 +70,12 @@ from maapetit.agent.fishing_shared import (
     FallbackEatBlocked,
     FallbackEatStopped,
     FallbackEatUnconfirmed,
+    FishingEatMetrics,
     FishingModeConfig,
     StaminaExhausted,
     check_network_guard,
     ensure_stamina,
+    fishing_summary_ending,
     finish_cast_and_reel,
     try_fallback_eat,
 )
@@ -305,6 +307,7 @@ _LSHIFT_BINDING = Binding("key", VK_LSHIFT)
 
 _INLAND_MODE_CONFIG = FishingModeConfig(
     mode_label="鱼塘自动钓鱼",
+    retry_pre_eat=True,
     pitch_steps=7,
     pitch_dy=200,
     pitch_settle_s=0.10,
@@ -376,6 +379,7 @@ class _SessionCounters:
     misses: int = 0
     stop_reason: str = ""
     telemetry_stop_reason: str = ""
+    eat_metrics: FishingEatMetrics = field(default_factory=FishingEatMetrics)
     post_eat_grace_until: float = 0.0
     range_retry: RouteRecast | None = None
     flick_window: _PondAimWindow = field(default_factory=_PondAimWindow)
@@ -1850,6 +1854,8 @@ def _fish_confirmed_target(
                 exhausted_recoveries=exhausted_recoveries,
                 reason="抛竿时检测到角色没有力气",
                 mode=_INLAND_MODE_CONFIG,
+                cast_strategy_key=cast_strategy_key,
+                eat_metrics=counters.eat_metrics,
                 fishing_vision=fishing_vision,
                 adapter=adapter,
                 dialogue_detector=detector,
@@ -2173,6 +2179,7 @@ def _guard_patrol_frame(
     skip_zones: list[SkipZone],
     auto_eat: bool,
     popup_state: _PatrolPopupState | None = None,
+    cast_strategy_key: str = "",
 ) -> tuple[
     Literal["ok", "continue", "stop", "stopped", "rod_equip_failed", "network_disconnected", "overlay_blocked"],
     Frame,
@@ -2442,6 +2449,8 @@ def _guard_patrol_frame(
         frame,
         auto_eat=auto_eat,
         mode=_INLAND_MODE_CONFIG,
+        cast_strategy_key=cast_strategy_key,
+        eat_metrics=counters.eat_metrics,
         fishing_vision=f_vision,
         dialogue_detector=detector,
     )
@@ -2716,6 +2725,16 @@ def _format_inland_seg_label(active_line_model: str, seg: InlandSegmenterAI | No
     return f"AI 语义分割 v7 多光照 480×288({seg.backend})"
 
 
+def _inland_stop_code(counters: _SessionCounters, stopped: bool) -> str:
+    if stopped:
+        return "stopped"
+    if counters.telemetry_stop_reason:
+        return counters.telemetry_stop_reason
+    if counters.eat_metrics.failure or counters.stop_reason == "联机生机值已耗尽":
+        return "stamina_exhausted"
+    return "user_goal" if counters.stop_reason else "completed"
+
+
 def _emit_inland_telemetry(
     counters: _SessionCounters,
     *,
@@ -2731,9 +2750,7 @@ def _emit_inland_telemetry(
 ) -> None:
     from maapetit.agent.telemetry import record_task_metrics
 
-    t_stop_reason = counters.telemetry_stop_reason or (
-        "stopped" if runtime.stopped else ("user_goal" if counters.stop_reason else "completed")
-    )
+    t_stop_reason = _inland_stop_code(counters, runtime.stopped)
     extra: dict[str, object] = {}
     if budget is not None:
         seg_stats = budget.stats("seg")
@@ -2776,6 +2793,7 @@ def _emit_inland_telemetry(
         line_model=line_model,
         seg_backend=seg_backend,
         stop_reason=t_stop_reason,
+        **counters.eat_metrics.summary(),
         **extra,
     )
 
@@ -2994,6 +3012,7 @@ def run_inland_lake_fishing(
     sampler = CoastalSampleCollector(mode="inland_lake", controller=runtime.controller)
 
     def _summary(ending: str) -> str:
+        ending = fishing_summary_ending(ending, counters.stop_reason)
         reason_tag = "" if ending == "已停止" else format_stop_reason_tag(counters.stop_reason)
         eat_note = f"，自动进食 {counters.eats} 次" if counters.eats > 0 else ""
         fp_note = f"，顺手领足迹 {footprints_state.total_claimed} 项" if footprints_state.total_claimed > 0 else ""
@@ -3149,6 +3168,7 @@ def run_inland_lake_fishing(
                 skip_zones=skip_zones,
                 auto_eat=auto_eat,
                 popup_state=popup_state,
+                cast_strategy_key=cast_strategy.key,
             )
             if guard_status == "continue":
                 continue
@@ -3366,7 +3386,7 @@ def run_inland_lake_fishing(
                 False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "stopped"
             )
         if not counters.telemetry_stop_reason:
-            counters.telemetry_stop_reason = "user_goal" if counters.stop_reason else "completed"
+            counters.telemetry_stop_reason = _inland_stop_code(counters, runtime.stopped)
         return InlandLakeFishingResult(
             True,
             counters.catches,

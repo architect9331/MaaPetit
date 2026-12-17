@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
+from enum import StrEnum
 import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -523,11 +524,57 @@ def dismiss_overeat_confirm(runtime: _FoodRuntime, frame: Frame) -> bool:
     return _dismiss_overeat_confirm_detailed(runtime, frame, inspect_bubble=False)[0]
 
 
+class EatFailure(StrEnum):
+    DISABLED = "eat_disabled"
+    LIMIT = "eat_attempt_limit"
+    EMPTY = "eat_food_empty"
+    BAG = "eat_bag_opened"
+    KEY = "eat_key_failed"
+    REJECTED = "eat_rejected"
+    RECOVERY = "eat_recovery_failed"
+    TIMEOUT = "eat_precheck_timeout"
+    OVERLAY = "eat_overlay_blocked"
+    TOOL = "eat_tool_busy"
+    HIDDEN = "eat_hud_hidden"
+
+
 @dataclass
 class EatDiagnostics:
-    """仅记录本次进食失败的原因，不参与按键、重试或恢复判断。"""
+    """只记录本次进食的观测，不参与按键、重试或恢复判断。"""
 
     stop_reason: str = "进食后未能确认体力恢复"
+    pre_retries: int = 0
+    bag_openings: int = 0
+    key_failures: int = 0
+    rejections: int = 0
+    press_attempts: int = 0
+    failure_code: EatFailure = EatFailure.RECOVERY
+
+    def set_failure(self, code: EatFailure, message: str) -> None:
+        self.failure_code = code
+        self.stop_reason = message
+
+
+@dataclass(frozen=True)
+class _PreEatBlocked:
+    rejected: bool
+
+
+@dataclass(frozen=True)
+class PreEatTimeout:
+    attempt: int
+    retries: int
+    elapsed_s: float
+    from_toast: bool
+    blocked: bool
+    sent: int
+    final: bool
+    deadline: float
+    failure: str = ""
+
+    @property
+    def expired(self) -> bool:
+        return task_time.monotonic() >= self.deadline
 
 
 @dataclass
@@ -547,6 +594,13 @@ class _SafeEatSession:
     pre_eat_settle_s: float = 0.0
     eat_rejected_fn: Callable[[Frame], bool] | None = None
     diagnostics: EatDiagnostics = field(default_factory=EatDiagnostics)
+    on_pre_eat_timeout: Callable[[Frame, PreEatTimeout], str] | None = None
+    observe_blocker: Callable[[EatFailure], None] | None = None
+    pre_retries: int = field(init=False, default=0)
+    pre_elapsed: float = field(init=False, default=0.0)
+    final_timeout: bool = field(init=False, default=False)
+    attempt: int = field(init=False, default=0)
+    sent: int = field(init=False, default=0)
     ref_st: FoodStatus = field(init=False)
     started_from_toast: bool = field(init=False, default=False)
     saw_animation: bool = field(init=False, default=False)
@@ -712,19 +766,71 @@ class _SafeEatSession:
         返回 `None` 表示已就绪可按 Z；返回三元组表示提前结束（已恢复/食物耗尽/停止/超时跳过）。
         仅当调用方显式传入 `pre_eat_ready_fn` 时启用，保持既有 `idle_hud_ready_fn` 行为零变更。
         """
+        # 整次进食共享预算，只计按键前等待及恢复，不计正常进食动画。
+        windows = (3.0, 5.0)
+        started = task_time.monotonic()
+        deadline = started + self.pre_eat_timeout_s + sum(windows) - self.pre_elapsed
+        window_s = self.pre_eat_timeout_s
+        while not self.runtime.stopped:
+            window_end = min(deadline, task_time.monotonic() + window_s)
+            result = self._wait_pre_eat_window(attempt_idx, pre_eat_ready_fn, window_end)
+            if not isinstance(result, _PreEatBlocked):
+                self.pre_elapsed += task_time.monotonic() - started
+                return result
+            if self.runtime.stopped:
+                break
+            if self.on_pre_eat_timeout is None:
+                self.diagnostics.set_failure(EatFailure.TIMEOUT, "进食前等待工具空闲或界面恢复超时")
+                reason = "当前状态无法打开界面" if result.rejected else "工具未空闲、快捷栏不可见或界面被遮挡"
+                self.runtime.log(f"进食前等待超时（{reason}），第 {attempt_idx} 次尝试跳过按 Z。")
+                break
+            now = task_time.monotonic()
+            event = PreEatTimeout(
+                attempt_idx, self.pre_retries, self.pre_elapsed + now - started,
+                self.started_from_toast, result.rejected, self.sent,
+                self.pre_retries >= len(windows) or now >= deadline, deadline,
+            )
+            self.final_timeout = event.final
+            reason = self.on_pre_eat_timeout(self.latest, event)
+            if event.final or task_time.monotonic() >= deadline:
+                self.diagnostics.set_failure(EatFailure.TIMEOUT, f"进食前置检测超时：{reason}")
+                break
+            if self.runtime.stopped:
+                break
+            window_s = windows[self.pre_retries]
+            self.pre_retries += 1
+            self.diagnostics.pre_retries = self.pre_retries
+            self.latest = self.runtime.capture()
+        self.pre_elapsed += task_time.monotonic() - started
+        return (False, 0, self.latest)
+
+    def _wait_pre_eat_window(
+        self,
+        attempt_idx: int,
+        pre_eat_ready_fn: Callable[[Frame], bool],
+        window_end: float,
+    ) -> tuple[bool, int, Frame] | _PreEatBlocked | None:
+        strict = self.on_pre_eat_timeout is not None
+        previous: str | None = None
         step_s = max(0.10, min(0.20, float(self.poll_interval_s)))
         settled = False
         blocked = False
         pre_deadline = task_time.monotonic() + max(0.0, float(self.pre_eat_timeout_s))
         while not self.runtime.stopped:
+            expired = strict and task_time.monotonic() >= window_end
             # 仅靠体力条归零触发时，首次按键前必须仍能看见快捷栏；隐藏不是零体力。
             needs_visible_slot = not self.saw_animation and (
                 attempt_idx > 1 or (self.ref_st.hunger_zero and not self.started_from_toast)
             )
             blocked = self.eat_rejected_fn is not None and self.eat_rejected_fn(self.latest)
-            if not blocked and pre_eat_ready_fn(self.latest) and (
-                not needs_visible_slot or self.food_vision.is_hud_visible(self.latest)
-            ):
+            ready = not expired and not blocked and pre_eat_ready_fn(self.latest)
+            missing_slot = ready and needs_visible_slot and not self.food_vision.is_hud_visible(self.latest)
+            if self.observe_blocker is not None and not expired:
+                if blocked:
+                    self.observe_blocker(EatFailure.REJECTED)
+                elif missing_slot:
+                    self.observe_blocker(EatFailure.HIDDEN)
+            if ready and not missing_slot:
                 # 松键或等上一口动画结束时，体力可能已经恢复。力气不足提示可在非零时
                 # 触发，不能仅因数值非零跳过该分支。先看恢复，再判断最后一份是否用完。
                 st_pre = self.food_vision.inspect(self.latest)
@@ -736,19 +842,47 @@ class _SafeEatSession:
                     and (st_pre.hud_visible or self.saw_animation)
                     and self._is_recovered(self.latest, st_pre)
                 ):
-                    return (True, int(self.saw_animation), self.latest)
-                if st_pre.hud_visible and not st_pre.food_configured:
-                    self.diagnostics.stop_reason = "快捷栏未配置食物"
-                    return (False, 0, self.latest)
-                if self.pre_eat_settle_s <= 0.0 or settled:
-                    return None
-                self.runtime.sleep(self.pre_eat_settle_s)
-                if self.runtime.stopped:
-                    return (False, 0, self.latest)
-                self.latest = self.runtime.capture()
-                settled = True
-                continue
-            else:
+                    state = "recovered"
+                elif (
+                    strict and self.started_from_toast
+                    and (self.saw_animation or (self.ref_st.hud_visible and self.ref_st.hunger_zero and st_pre.hud_visible))
+                    and not st_pre.low_stamina_toast and self._is_recovered(self.latest, st_pre)
+                ):
+                    state = "recovered"
+                elif strict and not st_pre.hud_visible:
+                    state = None  # 提示消失或快捷栏隐藏，不代表可以按 Z。
+                    if self.observe_blocker is not None:
+                        self.observe_blocker(EatFailure.HIDDEN)
+                elif st_pre.hud_visible and not st_pre.food_configured:
+                    state = "empty"
+                else:
+                    state = "ready"
+
+                if strict and (self.runtime.stopped or task_time.monotonic() >= window_end):
+                    break
+                # 工具与进食状态必须连续两帧一致；切换状态时重新计时。
+                if state is not None and (not strict or previous == state):
+                    if state == "recovered":
+                        return (True, int(self.saw_animation), self.latest)
+                    if state == "empty":
+                        self.diagnostics.set_failure(EatFailure.EMPTY, "快捷栏未配置食物")
+                        return (False, 0, self.latest)
+                    if self.pre_eat_settle_s <= 0.0 or settled:
+                        return None
+                previous = state
+                settled = state is not None
+                if settled:
+                    wait = self.pre_eat_settle_s
+                    if strict:
+                        wait = min(wait or step_s, window_end - task_time.monotonic())
+                    if wait > 0:
+                        self.runtime.sleep(wait)
+                    if self.runtime.stopped:
+                        return (False, 0, self.latest)
+                    self.latest = self.runtime.capture()
+                    continue
+            elif not expired:
+                previous = None
                 settled = False
                 dismissed_pre, settled_pre = self._try_dismiss_blocking_dialog(
                     inspect_bubble=True, require_hud_hidden=True
@@ -756,7 +890,10 @@ class _SafeEatSession:
                 if dismissed_pre:
                     if settled_pre is not None:
                         return settled_pre
-                    continue
+                    if not strict:
+                        continue
+            if strict:
+                pre_deadline = min(pre_deadline, window_end)
             rem = pre_deadline - task_time.monotonic()
             if rem <= 0.0:
                 break
@@ -764,11 +901,7 @@ class _SafeEatSession:
             if self.runtime.stopped:
                 return (False, 0, self.latest)
             self.latest = self.runtime.capture()
-        if not self.runtime.stopped:
-            self.diagnostics.stop_reason = "进食前等待工具空闲或界面恢复超时"
-            reason = "当前状态无法打开界面" if blocked else "工具未空闲、快捷栏不可见或界面被遮挡"
-            self.runtime.log(f"进食前等待超时（{reason}），第 {attempt_idx} 次尝试跳过按 Z。")
-        return (False, 0, self.latest)
+        return _PreEatBlocked(blocked)
 
     def _check_occluding_modal(
         self,
@@ -817,9 +950,9 @@ class _SafeEatSession:
             if self.pre_eat_ready_fn is not None and not self.pre_eat_ready_fn(self.latest):
                 continue
             if not st.food_configured:
-                self.diagnostics.stop_reason = "快捷栏已无食物"
+                self.diagnostics.set_failure(EatFailure.EMPTY, "快捷栏已无食物")
             return st.food_configured
-        self.diagnostics.stop_reason = "退出食物背包后未确认快捷栏恢复"
+        self.diagnostics.set_failure(EatFailure.BAG, "退出食物背包后未确认快捷栏恢复")
         self.runtime.log("食物背包退出后未确认快捷栏恢复，跳过补按。")
         return False
 
@@ -840,21 +973,26 @@ class _SafeEatSession:
             if early is not None:
                 return (False, early)
 
+        if self.runtime.stopped:
+            return (False, (False, 0, self.latest))
         if self.bag_backoff.paused:
-            self.diagnostics.stop_reason = "连续误开食物背包，自动进食已暂停"
+            self.diagnostics.set_failure(EatFailure.BAG, "连续误开食物背包，自动进食已暂停")
             return (False, (False, 0, self.latest))
         self.saw_animation = False
         bag = FoodBagGuard()
         press_at = task_time.monotonic()
+        self.diagnostics.press_attempts += 1
         sent = self.runtime.press_key("food", post_delay=0.0)
         if sent is False:
-            self.diagnostics.stop_reason = "进食按键发送失败"
+            self.diagnostics.key_failures += 1
+            self.diagnostics.set_failure(EatFailure.KEY, "进食按键发送失败")
             self.runtime.log(f"第 {attempt_idx} 次进食按键发送失败。")
             if self.runtime.stopped:
                 return (False, (False, 0, self.latest))
             self.latest = self.runtime.capture()
             return (False, None)
-        self.diagnostics.stop_reason = "进食后未能确认体力恢复"
+        self.diagnostics.set_failure(EatFailure.RECOVERY, "进食后未能确认体力恢复")
+        self.sent += 1
         self.runtime.log(f"已发送第 {attempt_idx} 次进食按键，等待体力恢复。", detail=True)
         deadline = task_time.monotonic() + max(0.5, float(self.settle_timeout_s))
         saw_modal = False
@@ -878,12 +1016,13 @@ class _SafeEatSession:
             in_bag = not z_hud_up and is_food_bag(curr, horizontal_scale_of(self.runtime))
             if bag.should_close(in_bag, task_time.monotonic()):
                 self.saw_animation = False
-                self.diagnostics.stop_reason = "进食误开食物背包"
+                self.diagnostics.bag_openings += 1
+                self.diagnostics.set_failure(EatFailure.BAG, "进食误开食物背包")
                 self.bag_backoff.record(self.runtime)
                 if not self._close_food_bag(bag):
                     return (True, (False, 0, self.latest))
                 if self.bag_backoff.paused:
-                    self.diagnostics.stop_reason = "连续误开食物背包，自动进食已暂停"
+                    self.diagnostics.set_failure(EatFailure.BAG, "连续误开食物背包，自动进食已暂停")
                     return (True, (False, 0, self.latest))
                 return (True, None)
             if in_bag:
@@ -894,7 +1033,8 @@ class _SafeEatSession:
             st = self.food_vision.inspect(curr)
             if self.eat_rejected_fn is not None and self.eat_rejected_fn(curr):
                 self.saw_animation = False
-                self.diagnostics.stop_reason = "当前状态无法进食"
+                self.diagnostics.rejections += 1
+                self.diagnostics.set_failure(EatFailure.REJECTED, "当前状态无法进食")
                 self.runtime.log(f"第 {attempt_idx} 次进食被游戏拒绝：当前状态无法打开界面。")
                 # 交回下一次按键前的守卫，等提示消失再复核，不额外增加按键次数。
                 return (False, None)
@@ -947,6 +1087,21 @@ class _SafeEatSession:
         return (saw_modal, None)
 
     def run(self) -> tuple[bool, int, Frame]:
+        result = self._run_attempts()
+        # 正常空槽无需截图；进入恢复后才出现的空槽保留一份最终现场。
+        if (
+            not result[0] and not self.runtime.stopped and self.on_pre_eat_timeout is not None
+            and not self.final_timeout and (self.pre_retries or self.diagnostics.failure_code != EatFailure.EMPTY)
+        ):
+            self.on_pre_eat_timeout(result[2], PreEatTimeout(
+                attempt=self.attempt, retries=self.pre_retries, elapsed_s=self.pre_elapsed,
+                from_toast=self.started_from_toast, sent=self.sent, final=True,
+                blocked=bool(self.eat_rejected_fn and self.eat_rejected_fn(result[2])),
+                deadline=task_time.monotonic(), failure=self.diagnostics.stop_reason,
+            ))
+        return result
+
+    def _run_attempts(self) -> tuple[bool, int, Frame]:
         # Step 0: If an overeat confirmation dialog is already blocking the screen, cancel it first.
         _, settled_0 = self._try_dismiss_blocking_dialog(inspect_bubble=True, require_hud_hidden=True)
         if settled_0 is not None:
@@ -956,6 +1111,7 @@ class _SafeEatSession:
         for attempt_idx in range(1, attempts + 1):
             if self.runtime.stopped:
                 return (False, 0, self.latest)
+            self.attempt = attempt_idx
             saw_modal, result = self._run_single_attempt(attempt_idx)
             if result is not None:
                 if result[0] and result[1] > 0:
@@ -971,8 +1127,10 @@ class _SafeEatSession:
                 return settled_final
             # Re-check slot before sending a second Z in case food just ran out.
             st_retry = self.food_vision.inspect(self.latest)
-            if st_retry.hud_visible and not st_retry.food_configured:
-                self.diagnostics.stop_reason = "快捷栏已无食物"
+            if st_retry.hud_visible and not st_retry.food_configured and not (
+                self.on_pre_eat_timeout is not None and attempt_idx < attempts
+            ):
+                self.diagnostics.set_failure(EatFailure.EMPTY, "快捷栏已无食物")
                 return (False, 0, self.latest)
         return (False, 0, self.latest)
 
@@ -992,6 +1150,8 @@ def perform_safe_eat(
     pre_eat_settle_s: float = 0.0,
     eat_rejected_fn: Callable[[Frame], bool] | None = None,
     diagnostics: EatDiagnostics | None = None,
+    on_pre_eat_timeout: Callable[[Frame, PreEatTimeout], str] | None = None,
+    observe_blocker: Callable[[EatFailure], None] | None = None,
 ) -> tuple[bool, int, Frame]:
     """Press `[Z]` patiently to recover from 0 hunger while preventing double-Z overeat popups.
 
@@ -1020,6 +1180,8 @@ def perform_safe_eat(
         pre_eat_settle_s=pre_eat_settle_s,
         eat_rejected_fn=eat_rejected_fn,
         diagnostics=diagnostics or EatDiagnostics(),
+        on_pre_eat_timeout=on_pre_eat_timeout,
+        observe_blocker=observe_blocker,
     ).run()
 
 

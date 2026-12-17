@@ -119,11 +119,13 @@ from maapetit.agent.fishing_shared import (
     FallbackEatBlocked,
     FallbackEatStopped,
     FallbackEatUnconfirmed,
+    FishingEatMetrics,
     FishingModeConfig,
     StaminaExhausted,
     _never_expired,
     check_network_guard,
     ensure_stamina,
+    fishing_summary_ending,
     finish_cast_and_reel,
     pitch_to_top_down,
     try_fallback_eat,
@@ -738,7 +740,7 @@ class _CastTargetLost:
     pass
 
 
-_COASTAL_MODE_CONFIG = FishingModeConfig(mode_label="海岸巡逻钓鱼")
+_COASTAL_MODE_CONFIG = FishingModeConfig(mode_label="海岸巡逻钓鱼", retry_pre_eat=True)
 
 
 
@@ -3246,6 +3248,7 @@ class CoastalFishingAction(CustomAction):
         coast_search_failed = False
         no_catch_stopped = False
         stamina_stopped = False
+        eat_metrics = FishingEatMetrics()
         recovery_used_since_catch = False
         auto_recoveries = 0
         auto_recovery_ok = 0
@@ -3615,6 +3618,7 @@ class CoastalFishingAction(CustomAction):
             tracker.flush(force=True)
 
         def _summary(ending: str, tracker: FishingSessionTracker) -> str:
+            ending = fishing_summary_ending(ending, stop_reason)
             reason_tag = "" if ending == "已停止" else format_stop_reason_tag(stop_reason)
             gold_note_end = f"（含金边 {gold_catches} 次）" if gold_catches > 0 else ""
             eat_note_end = f"，自动进食 {eats} 次" if eats > 0 else ""
@@ -3990,6 +3994,8 @@ class CoastalFishingAction(CustomAction):
                         frame,
                         auto_eat=auto_eat,
                         mode=_COASTAL_MODE_CONFIG,
+                        cast_strategy_key=cast_strategy.key,
+                        eat_metrics=eat_metrics,
                         fishing_vision=fishing_vision,
                         dialogue_detector=detector,
                     )
@@ -4353,6 +4359,8 @@ class CoastalFishingAction(CustomAction):
                                                 exhausted_recoveries=exhausted_recoveries,
                                                 reason="抛竿时检测到角色没有力气",
                                                 mode=_COASTAL_MODE_CONFIG,
+                                                cast_strategy_key=cast_strategy.key,
+                                                eat_metrics=eat_metrics,
                                                 fishing_vision=fishing_vision,
                                                 adapter=adapter,
                                                 dialogue_detector=detector,
@@ -5766,6 +5774,7 @@ class CoastalFishingAction(CustomAction):
                     escaped=escaped,
                     misses=misses,
                     stop_reason=t_stop_reason,
+                    **eat_metrics.summary(),
                 )
             adapter.release()
             if runtime.stopped and stats_tracker is not None and casts > 0:
