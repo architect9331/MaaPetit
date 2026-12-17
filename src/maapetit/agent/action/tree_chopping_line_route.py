@@ -38,11 +38,13 @@ from maapetit.agent.network_recovery import (
     NetworkStopped,
 )
 from maapetit.agent.tree_chopping_line import (
-    TASK_MIN_AREA_PX,
     GAME_DEFAULT_SUNRISE_H,
     GAME_DEFAULT_SUNSET_H,
+    TASK_AI_TRUST_AREA_PX,
+    TASK_MIN_AREA_PX,
     game_hour_now,
     observe_line_route,
+    observe_line_route as _default_observe_line_route,
     set_line_segmenter,
     set_tile_segmenter,
 )
@@ -111,14 +113,19 @@ def _track_seen_tiles(
     seen[:] = kept
 
 
-def _trusted_tiles(fresh: list[ForwardChopTile], seen: list[_SeenTile]) -> list[ForwardChopTile]:
+def _trusted_tiles(
+    fresh: list[ForwardChopTile],
+    seen: list[_SeenTile],
+    *,
+    trust_min_area_px: int = TASK_MIN_AREA_PX,
+) -> list[ForwardChopTile]:
     """Whole tiles, and pieces of one (a crown over it) only once seen on at least two frames.
 
     `_track_seen_tiles` has just re-anchored each track on the tile it matched, so a match is the same position.
     """
     out: list[ForwardChopTile] = []
     for t in fresh:
-        if t.area_px >= TASK_MIN_AREA_PX or any(
+        if t.area_px >= trust_min_area_px or any(
             s.side == t.side
             and s.misses == 0
             and s.hits >= SEEN_TILE_MIN_HITS
@@ -128,6 +135,22 @@ def _trusted_tiles(fresh: list[ForwardChopTile], seen: list[_SeenTile]) -> list[
         ):
             out.append(t)
     return out
+
+
+def _rotate_seen_tiles(seen: list[_SeenTile], quarter_turns: int) -> None:
+    """Re-map tracked unchopped side tiles across a `k * 90 deg` corner turn so canopy-hidden tiles stay tracked."""
+    k = int(quarter_turns)
+    out: list[_SeenTile] = []
+    for s in seen:
+        gx = s.pred_dx
+        gy = s.pred_dy / tc.GROUND_FORESHORTEN
+        for _ in range(abs(k)):
+            gx, gy = (gy, -gx) if k > 0 else (-gy, gx)
+        pred_dy = gy * tc.GROUND_FORESHORTEN
+        if abs(gx) <= 260.0 and -260.0 <= pred_dy <= tc.SIDE_READY_BEHIND_DY_PX:
+            side = "east" if gx > 0.0 else "west"
+            out.append(_SeenTile(side=side, pred_dx=gx, pred_dy=pred_dy, hits=s.hits, misses=s.misses))
+    seen[:] = out
 
 
 def _hidden_ready_tile(seen: list[_SeenTile]) -> ForwardChopTile | None:
@@ -231,8 +254,19 @@ def run_line_route(
             observe_ms_samples.append((time.perf_counter() - t0) * 1000.0)
         return view
 
+    def _observe_line_only(frame: Frame):
+        t0 = time.perf_counter()
+        if observe_line_route is _default_observe_line_route:
+            view = observe_line_route(frame, include_tiles=False)
+        else:
+            view = observe_line_route(frame)
+        if len(observe_ms_samples) < 256:
+            observe_ms_samples.append((time.perf_counter() - t0) * 1000.0)
+        return view
+
     nav = LineRouteNavigator(
         observe=_observe,
+        observe_line_only=_observe_line_only,
         camera_move_fn=lambda *args, **kwargs: relative_camera(*args, **kwargs),
         clock_hour_fn=lambda: game_hour_now(),
         sunrise_h=sunrise_h,
@@ -424,9 +458,27 @@ def run_line_route(
                 continue
 
             # 2. Never-chopped task tile beside the current row: 进站.
-            # A piece of a tile seen once may be a sand-coloured scrap: it only slows the step onto its row.
-            ready_tile, _ = tc._select_ready_side_tile(_trusted_tiles(fresh_tiles, seen_tiles))
-            _, approach_dy = tc._select_ready_side_tile(fresh_tiles)
+            # With AI chop-tile segmentation, medium exposed corners (>= TASK_AI_TRUST_AREA_PX) are trusted in
+            # one frame; smaller corners (and CV pieces) are confirmed in place when first spotted at feet row
+            # instead of walking past and missing them forever.
+            trust_min_area = TASK_AI_TRUST_AREA_PX if ai_tile_seg is not None else TASK_MIN_AREA_PX
+            ready_tile, _ = tc._select_ready_side_tile(
+                _trusted_tiles(fresh_tiles, seen_tiles, trust_min_area_px=trust_min_area)
+            )
+            untrusted_ready, approach_dy = tc._select_ready_side_tile(fresh_tiles)
+            if ready_tile is None and untrusted_ready is not None and not runtime.stopped:
+                runtime.sleep(0.06)
+                confirm_frame = runtime.capture()
+                if confirm_frame is not None:
+                    confirm_view = _observe(confirm_frame)
+                    confirm_fresh = tc._track_chop_memories(memories, list(confirm_view.tiles), 0.0)
+                    _track_seen_tiles(seen_tiles, confirm_fresh, 0.0, memories)
+                    ready_tile, _ = tc._select_ready_side_tile(
+                        _trusted_tiles(confirm_fresh, seen_tiles, trust_min_area_px=trust_min_area)
+                    )
+                    if ready_tile is not None:
+                        frame = confirm_frame
+                        view = confirm_view
             for s in seen_tiles:
                 if (
                     s.misses > 0
@@ -463,6 +515,7 @@ def run_line_route(
                     refresh_first=state.chain_before >= 1,
                     facing_side=None if state.chain_before >= 1 else nav.lateral_facing,
                     observe=_observe,
+                    line_observe=_observe_line_only,
                 )
                 food_eaten += eaten_spur
                 if outcome == "no_stamina":
@@ -481,7 +534,7 @@ def run_line_route(
                     None,
                     first_turn_s=tc.REVERSE_TURN_S,
                     log_tag="砍树后",
-                    observe=_observe,
+                    observe=_observe_line_only,
                 )
                 nav.lateral_facing = moved_side
                 rail_shift = final_rail - view.rail_x if final_rail is not None and view.rail_x is not None else 0.0
@@ -538,7 +591,7 @@ def run_line_route(
                 continue
             if adv.kind in ("turned_corner", "peek_turned"):
                 tc._rotate_chop_memories(memories, adv.quarter_turns)
-                seen_tiles.clear()
+                _rotate_seen_tiles(seen_tiles, adv.quarter_turns)
                 continue
             if adv.kind == "corner_needs_camera":
                 runtime.log("白线在此转弯，但未开启自动转镜头，自动砍树停止。")

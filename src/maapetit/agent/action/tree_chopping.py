@@ -961,8 +961,13 @@ def _hold_chop(
         if not ok_rec:
             return ("no_stamina", eaten)
         if after_eat is not None and vision.axe_action_ready and not vision.is_axe_equipped(after_eat, runtime=runtime):
-            if not ensure_axe_equipped(runtime, adapter, vision, frame=after_eat):
-                return ("axe_lost", eaten)
+            # Eating can momentarily fade the bottom-right tool icon; wait briefly and re-verify before opening Tab.
+            runtime.sleep(0.25)
+            recheck_eat = runtime.capture()
+            check_frame = recheck_eat if recheck_eat is not None else after_eat
+            if not vision.is_axe_equipped(check_frame, runtime=runtime):
+                if not ensure_axe_equipped(runtime, adapter, vision, frame=check_frame):
+                    return ("axe_lost", eaten)
         _hold_binding_timed(adapter, face_key, reface_s)
         runtime.sleep(reface_wait_s)
         remaining = min(float(hold_s), remaining - held + SWING_S)
@@ -1029,7 +1034,7 @@ STAND_LATERAL_PX_PER_S: float = 300.0
 # approach step to read ~10 px short of the spur row.
 APPROACH_AIM_DY_PX: float = -10.0
 SIDE_READY_DY_PX: float = 24.0
-SIDE_READY_BEHIND_DY_PX: float = 70.0
+SIDE_READY_BEHIND_DY_PX: float = 85.0
 RAIL_CENTER_TOL_X: float = 10.0
 RAIL_OFF_ROAD_PX: float = 34.0  # Standing on the road reads |rail_dx| <= ~26 px; on a spur ~40-100 px.
 SIDE_APPROACH_DY_PX: float = 170.0
@@ -1439,6 +1444,7 @@ def _execute_side_spur_chop_transaction(
     refresh_first: bool = False,
     facing_side: str | None = None,
     observe: RouteObserver | None = None,
+    line_observe: RouteObserver | None = None,
 ) -> tuple[str, int, float, float]:
     """Side-spur transaction ("进站挥斧"): align the row (`y`) -> step onto the task tile toward the trunk
     (`A`/`D`) -> chop + hold `F`. The caller walks back onto the road afterwards.
@@ -1451,6 +1457,7 @@ def _execute_side_spur_chop_transaction(
     """
     ox, oy = PLAYER_TILE_CENTER_XY
     obs = _route_observer(preset, calibration, observe)
+    line_obs = obs if line_observe is None else line_observe
     side = initial_tile.side
     tile = initial_tile
     curr = initial_frame
@@ -1519,7 +1526,7 @@ def _execute_side_spur_chop_transaction(
         if stepped is None:
             break
         curr = stepped
-        sv = obs(stepped)
+        sv = line_obs(stepped)
         stepped_off = None
         if sv.rail_x is None:
             break
@@ -1541,7 +1548,7 @@ def _execute_side_spur_chop_transaction(
         # Without a trusted on-tile reading (road lost, or found on the wrong side) there is nothing to compare.
         if stepped_off is None or stepped_off < SPUR_ON_TILE_MIN_PX:
             return False
-        sv = obs(frame)
+        sv = line_obs(frame)
         if sv.rail_x is None:
             return False  # Road not found: no evidence either way, keep chopping.
         off = (sv.rail_x - float(ox)) if side == "west" else (float(ox) - sv.rail_x)

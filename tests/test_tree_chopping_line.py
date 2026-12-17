@@ -1250,3 +1250,204 @@ class PartialTileTrustTests(unittest.TestCase):
         second = tile(-10.0, 800)
         _track_seen_tiles(seen, [second], 100.0, [])  # Walked 100 px: the same piece, now on the feet row.
         self.assertEqual(_trusted_tiles([second], seen), [second])
+
+    def test_ai_trust_threshold_and_rotate_seen_tiles(self) -> None:
+        from maapetit.agent.action.tree_chopping_line_route import (
+            _SeenTile,
+            _rotate_seen_tiles,
+            _trusted_tiles,
+        )
+        from maapetit.agent.tree_chopping_line import TASK_AI_TRUST_AREA_PX
+        from maapetit.agent.tree_chopping_vision import ForwardChopTile
+
+        medium = ForwardChopTile((OX - 90.0, OY - 10.0), -90.0, -10.0, "west", TASK_AI_TRUST_AREA_PX, OX - 115, OX - 65)
+        self.assertEqual(_trusted_tiles([medium], [], trust_min_area_px=TASK_AI_TRUST_AREA_PX), [medium])
+        small = ForwardChopTile((OX - 90.0, OY - 10.0), -90.0, -10.0, "west", 350, OX - 100, OX - 80)
+        self.assertEqual(_trusted_tiles([small], [], trust_min_area_px=TASK_AI_TRUST_AREA_PX), [])
+
+        seen = [_SeenTile("east", 90.0, -75.0, hits=2, misses=0)]
+        _rotate_seen_tiles(seen, 1)  # East -> North: dx=90, dy=-75 -> dx'=-100, dy'=-67.5
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0].side, "west")
+        self.assertLess(seen[0].pred_dy, 0.0)
+
+
+class RecallAndNavigationOptimizationTests(unittest.TestCase):
+    def test_hysteresis_tile_mask_grows_soft_edges_and_rejects_unseeded_noise(self) -> None:
+        from maapetit.agent.chop_tile_ai import (
+            DEFAULT_CHOP_TILE_GROW_THR,
+            DEFAULT_CHOP_TILE_THR,
+            _hysteresis_tile_mask,
+        )
+
+        prob = np.zeros((100, 100), dtype=np.float32)
+        # Real snow/shade tile: soft halo above grow_thr with a confident core above seed_thr.
+        prob[20:50, 20:50] = DEFAULT_CHOP_TILE_GROW_THR + 0.03
+        prob[30:38, 30:38] = DEFAULT_CHOP_TILE_THR + 0.15
+        # Isolated background noise island below seed_thr: must be rejected.
+        prob[65:85, 65:85] = DEFAULT_CHOP_TILE_THR - 0.08
+
+        mask = _hysteresis_tile_mask(prob, seed_thr=DEFAULT_CHOP_TILE_THR, grow_thr=DEFAULT_CHOP_TILE_GROW_THR)
+        self.assertEqual(int(np.count_nonzero(mask[20:50, 20:50])), 900)
+        self.assertEqual(int(np.count_nonzero(mask[65:85, 65:85])), 0)
+
+    def test_ai_partial_tile_smaller_corner_and_oversized_split(self) -> None:
+        from maapetit.agent.chop_tile_ai import ChopTileSegResult
+        from maapetit.agent.inland_ai import InlandSegResult
+        from maapetit.agent.tree_chopping_line import (
+            observe_line_route,
+            set_line_segmenter,
+            set_tile_segmenter,
+        )
+
+        frame = np.full((720, 1280, 3), 24, dtype=np.uint8)
+        line_mask = np.zeros((720, 1280), dtype=np.uint8)
+        line_mask[100:680, 632:648] = 255
+        empty_mask = np.zeros((720, 1280), dtype=np.uint8)
+
+        # 1) West side: small 320 px (20x16) canopy corner (< CV 450 px, >= AI 280 px).
+        # 2) East side: two 50x60 tiles stacked vertically touching by a 6 px bridge (combined height 124 > 100).
+        tile_mask = np.zeros((720, 1280), dtype=np.uint8)
+        tile_mask[380:396, 535:555] = 255  # 320 px west corner
+        tile_mask[240:300, 720:770] = 255  # upper east tile
+        tile_mask[300:304, 742:748] = 255  # thin 6x4 touching bridge
+        tile_mask[304:364, 720:770] = 255  # lower east tile
+
+        class _FakeLineSeg:
+            def __init__(self):
+                self.calls = 0
+
+            def segment(self, _bgr):
+                self.calls += 1
+                return InlandSegResult(
+                    white_line_mask=line_mask,
+                    water_mask=empty_mask,
+                    white_line_px=int(np.count_nonzero(line_mask)),
+                    water_px=0,
+                    soil_mask=empty_mask,
+                    soil_px=0,
+                )
+
+        class _FakeTileSeg:
+            def __init__(self):
+                self.calls = 0
+
+            def segment(self, _bgr):
+                self.calls += 1
+                return ChopTileSegResult(tile_mask=tile_mask, tile_px=int(np.count_nonzero(tile_mask)))
+
+        lseg, tseg = _FakeLineSeg(), _FakeTileSeg()
+        try:
+            set_line_segmenter(lseg)
+            set_tile_segmenter(tseg)
+
+            # Line-only read skips chop_tile_seg completely.
+            v_line = observe_line_route(frame, include_tiles=False)
+            self.assertIsNotNone(v_line.rail_x)
+            self.assertEqual(v_line.tiles, ())
+            self.assertEqual(lseg.calls, 1)
+            self.assertEqual(tseg.calls, 0)
+
+            # Full read on the same frame reuses cached line_seg and runs tile_seg exactly once.
+            v_full = observe_line_route(frame, include_tiles=True)
+            self.assertEqual(lseg.calls, 1)
+            self.assertEqual(tseg.calls, 1)
+            west = [t for t in v_full.tiles if t.side == "west"]
+            east = [t for t in v_full.tiles if t.side == "east"]
+            self.assertEqual(len(west), 1)
+            self.assertEqual(len(east), 2)
+        finally:
+            set_line_segmenter(None)
+            set_tile_segmenter(None)
+
+    def test_startup_recovers_off_line_start_and_resume_ahead(self) -> None:
+        from maapetit.agent.navigation.line_route import LineRouteNavigator, start_quarter_turns
+        from maapetit.agent.tree_chopping_line import LineRouteView
+
+        # Standing on the line right under a crown where line resumes ahead -> k_start = 0.
+        under_crown = LineRouteView(float(OX), 0.0, 0.0, 0.0, (), False, True, 2000, resume_ahead_px=150.0)
+        self.assertEqual(start_quarter_turns(under_crown), 0)
+
+        # Starting 1 tile off the white line (x = +1.0 -> rail_x ~ OX - 100) recovers by stepping onto the line.
+        world = _line_world(_straight(8), {}, start_xy=(1.0, -1.0))
+        nav = LineRouteNavigator()
+        try:
+            with _patched_camera(world):
+                res = nav.startup(world, world, align_camera=True)
+            self.assertTrue(res.ok, res.reason)
+            self.assertAlmostEqual(world.wx, 0.0, delta=0.55)
+        finally:
+            nav.close()
+
+    def test_diagonal_camera_drift_recovers_instead_of_line_lost(self) -> None:
+        # Start rotated 35° off the line: vertical leg fit only catches a short stub (`leg_rows < 60`) with
+        # bogus ~0° skew, while `estimate_route_yaw_deg` reads -35°. `observe_frame` must recover camera yaw.
+        world = _line_world(_straight(8), {}, start_xy=(0.0, -2.0), camera_yaw_deg=35.0)
+        from maapetit.agent.navigation.line_route import LINE_SKEW_MIN_ROWS, LineRouteNavigator
+
+        nav = LineRouteNavigator()
+        try:
+            frame = world.capture()
+            assert frame is not None
+            raw_view = observe_line_route(frame)
+            self.assertLess(raw_view.leg_rows, LINE_SKEW_MIN_ROWS)
+            self.assertGreater(raw_view.line_px, 600)
+
+            with _patched_camera(world):
+                state = nav.observe_frame(
+                    world,
+                    world,
+                    frame,
+                    probe=None,
+                    chain_before=0,
+                    light=LineLight(),
+                    align_camera=True,
+                )
+            self.assertIsNotNone(state.view.rail_x)
+            self.assertGreaterEqual(state.view.leg_rows, LINE_SKEW_MIN_ROWS)
+            self.assertGreater(state.view.ahead_px, 250.0)
+            self.assertAlmostEqual(abs(world.camera_yaw_deg % 90.0), 0.0, delta=3.5)
+        finally:
+            nav.close()
+
+    def test_first_sight_partial_tile_at_feet_is_confirmed_in_place_not_walked_past(self) -> None:
+        # When a small partial tile (< trust_min_area) is hidden until the player reaches its row (hits == 1),
+        # `run_line_route` must confirm it in place on the next capture instead of walking past and skipping it.
+        import maapetit.agent.action.tree_chopping_line_route as route_mod
+        from maapetit.agent.tree_chopping_line import LineRouteView
+        from maapetit.agent.tree_chopping_vision import ForwardChopTile
+
+        cells = {**_straight(5), (-1, -1): "chop"}
+        world = _line_world(cells, {(-1, -1): (-2, -1)}, start_xy=(0.0, -1.0))
+        real_obs = route_mod.observe_line_route
+
+        def shrunk_obs(frame):
+            v = real_obs(frame)
+            if v.tiles:
+                small_tiles = tuple(
+                    ForwardChopTile(t.center_xy, t.dx, t.dy, t.side, 700, t.x0, t.x1) if t.side == "west" else t
+                    for t in v.tiles
+                )
+                return LineRouteView(
+                    v.rail_x, v.skew_deg, v.ahead_px, v.behind_px, v.branches, v.end_ahead, v.hidden_ahead,
+                    v.line_px, v.under_feet, v.lighting, small_tiles, v.leg_rows, v.gap_behind_px,
+                    v.behind_capped, v.resume_ahead_px, v.ahead_gap_px,
+                )
+            return v
+
+        with (
+            _patched_camera(world),
+            patch.object(route_mod, "observe_line_route", side_effect=shrunk_obs),
+        ):
+            res = run_tree_chopping_loop(
+                world,
+                world,
+                TreeChoppingVision(),
+                route_style="line",
+                line_detector="cv",
+                chop_hits=3,
+                walk_step_s=0.22,
+                max_grid_steps=60,
+            )
+        self.assertTrue(res.succeeded, world.logs[-6:])
+        self.assertEqual(res.trees_chopped, 1)

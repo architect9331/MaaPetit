@@ -153,6 +153,12 @@ TASK_MIN_AREA_PX = 1200
 TASK_PARTIAL_MIN_AREA_PX = 450
 TASK_PARTIAL_MIN_SIDE_PX = 22  # Narrower or flatter is a sliver of grass edge or flower, not a tile's corner.
 TASK_PARTIAL_MIN_FILL = 0.45  # Of its box: a tile's piece is a solid patch, not a ragged speckle.
+# AI chop-tile segmentation suppresses background noise far better than HSV colour rules, so smaller exposed
+# corners under dense crowns or winter snow can still be retained without flooding the route with false sparks.
+TASK_AI_PARTIAL_MIN_AREA_PX = 280
+TASK_AI_PARTIAL_MIN_SIDE_PX = 16
+TASK_AI_PARTIAL_MIN_FILL = 0.36
+TASK_AI_TRUST_AREA_PX = 650
 # Only ahead of and at the feet row, where the route still looks for tiles; further behind the pieces are lit
 # plaza stones and the like (12-12 21:03: two such ~670 px pieces 250 px behind the feet).
 TASK_PARTIAL_MAX_DY = 80.0
@@ -444,10 +450,19 @@ class _LineScene:
     tile_line: Frame | None = None
     # Optional AI chop-point mask (`ChopTileSegmenterAI`); `None` uses the classic HSV colour-window rules.
     tile_mask: Frame | None = None
+    # Whether `_ai_tile_segmenter` has already been evaluated for this frame (allows line-only calls such as
+    # camera alignment / startup / recentering to skip `chop_tile_seg.onnx` while sharing the line cache).
+    tile_seg_evaluated: bool = True
 
     @cached_property
     def view(self) -> LineRouteView:
         return _observe_line_route(*self.masks, self.light, tile_line=self.tile_line, tile_mask=self.tile_mask)
+
+    @cached_property
+    def line_only_view(self) -> LineRouteView:
+        return _observe_line_route(
+            *self.masks, self.light, tile_line=self.tile_line, tile_mask=None, include_tiles=False
+        )
 
 
 _LINE_CACHE: list[tuple[object, _LineScene]] = []
@@ -504,10 +519,10 @@ def _segment_line_route_with_ai(
 
 def segment_line_route(frame: Frame, *, light: LineLight | None = None) -> tuple[Frame, Frame, Frame]:
     """Return read-only masks (line, soil) and the HSV frame."""
-    return _line_scene(frame, light=light).masks
+    return _line_scene(frame, light=light, include_tiles=False).masks
 
 
-def _line_scene(frame: Frame, light: LineLight | None = None) -> _LineScene:
+def _line_scene(frame: Frame, light: LineLight | None = None, *, include_tiles: bool = True) -> _LineScene:
     eff_light = _light if light is None else light
     seg = _ai_segmenter
     tile_seg = _ai_tile_segmenter
@@ -517,30 +532,43 @@ def _line_scene(frame: Frame, light: LineLight | None = None) -> _LineScene:
         key = (frame.shape, frame.dtype.str, zlib.crc32(np.ascontiguousarray(frame)), eff_light, seg_tag, tile_seg_tag)
     except Exception:
         key = None
+    cached_idx: int | None = None
+    cached_scene: _LineScene | None = None
     if key is not None:
-        for cached_key, cached in _LINE_CACHE:
+        for idx, (cached_key, cached) in enumerate(_LINE_CACHE):
             if cached_key == key:
-                return cached
-    tile_line: Frame | None = None
-    if seg is not None:
-        masks, tile_line = _segment_line_route_with_ai(frame, eff_light, seg)
+                if not include_tiles or cached.tile_seg_evaluated:
+                    return cached
+                cached_idx, cached_scene = idx, cached
+                break
+    if cached_scene is not None:
+        masks = cached_scene.masks
+        tile_line = cached_scene.tile_line
     else:
-        masks = _segment_line_route_uncached(frame, eff_light)
+        tile_line = None
+        if seg is not None:
+            masks, tile_line = _segment_line_route_with_ai(frame, eff_light, seg)
+        else:
+            masks = _segment_line_route_uncached(frame, eff_light)
+        for m in (*masks, *(() if tile_line is None else (tile_line,))):
+            m.flags.writeable = False
+
     tile_mask: Frame | None = None
-    if tile_seg is not None and int(np.count_nonzero(masks[0])) > 0:
-        tile_res = tile_seg.segment(frame)
-        if tile_res is not None:
-            tile_mask = tile_res.tile_mask.copy()
-    for m in (
-        *masks,
-        *(() if tile_line is None else (tile_line,)),
-        *(() if tile_mask is None else (tile_mask,)),
-    ):
-        m.flags.writeable = False
-    out = _LineScene(masks, eff_light, tile_line, tile_mask)
+    tile_evaluated = tile_seg is None
+    if include_tiles and tile_seg is not None:
+        tile_evaluated = True
+        if int(np.count_nonzero(masks[0])) > 0:
+            tile_res = tile_seg.segment(frame)
+            if tile_res is not None:
+                tile_mask = tile_res.tile_mask.copy()
+                tile_mask.flags.writeable = False
+    out = _LineScene(masks, eff_light, tile_line, tile_mask, tile_seg_evaluated=tile_evaluated)
     if key is not None:
-        _LINE_CACHE.insert(0, (key, out))
-        del _LINE_CACHE[4:]
+        if cached_idx is not None:
+            _LINE_CACHE[cached_idx] = (key, out)
+        else:
+            _LINE_CACHE.insert(0, (key, out))
+            del _LINE_CACHE[4:]
     return out
 
 
@@ -796,14 +824,19 @@ def _resume_ahead(
     return None
 
 
-def observe_line_route(frame: Frame) -> LineRouteView:
+def observe_line_route(frame: Frame, *, include_tiles: bool = True) -> LineRouteView:
     """Read the route around the player from the white line.
 
     The character's sprite hides the line from its head down to its feet (`build_player_sprite_mask`): the
     leg through the player's column is fitted from what shows above the head and below the feet, and rows
     under the sprite never count as a gap.
+
+    Pass `include_tiles=False` on control-only frames (camera yaw alignment, startup check, recentering,
+    chop-lunge polls, end probes) to skip `chop_tile_seg` inference and task-tile scanning while keeping
+    the white-line segmentation cached for any subsequent full read of the same frame.
     """
-    return _line_scene(frame).view
+    scene = _line_scene(frame, include_tiles=include_tiles)
+    return scene.view if include_tiles else scene.line_only_view
 
 
 def _observe_line_route(
@@ -814,6 +847,7 @@ def _observe_line_route(
     *,
     tile_line: Frame | None = None,
     tile_mask: Frame | None = None,
+    include_tiles: bool = True,
 ) -> LineRouteView:
     h, w = line.shape[:2]
     tl_mask = line if tile_line is None else tile_line
@@ -842,7 +876,7 @@ def _observe_line_route(
     fit = _fit_leg(points, ox, oy)
     if fit is None:
         branches = _find_branches(visible, None, oy, sx0, sx1, sy0, sy1)
-        tiles = _task_tiles(hsv, lighting, light, soil, tl_mask, None, tile_mask=tile_mask)
+        tiles = _task_tiles(hsv, lighting, light, soil, tl_mask, None, tile_mask=tile_mask) if include_tiles else ()
         # Just turned onto a leg whose near part the sprite covers and a crown the rest: the line straight up
         # the player's column further on still says it goes on.
         resume = _resume_ahead(visible, lambda y: float(ox), oy, sy0 - 1, 0.0)
@@ -977,7 +1011,7 @@ def _observe_line_route(
         line_px=line_px,
         under_feet=under_feet,
         lighting=lighting,
-        tiles=_task_tiles(hsv, lighting, light, soil, tl_mask, leg_x, tile_mask=tile_mask),
+        tiles=_task_tiles(hsv, lighting, light, soil, tl_mask, leg_x, tile_mask=tile_mask) if include_tiles else (),
         leg_rows=int(leg_rows),
         gap_behind_px=None if first_below is None else float(first_below - oy),
         behind_capped=behind_capped,
@@ -1047,6 +1081,48 @@ def _soil_sv_near(hsv: Frame, soil: Frame, line: Frame, leg_x) -> tuple[float, f
     return float(np.median(hsv[y0:y1, :, 1][sel])), float(np.median(hsv[y0:y1, :, 2][sel]))
 
 
+def _split_oversized_ai_blobs(mask: Frame) -> Frame:
+    """Split adjacent AI chop-tile blobs that slightly touch (`> TASK_MAX_BOX_PX`) via local erosion."""
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    if n <= 1:
+        return mask
+    oversized = [
+        i
+        for i in range(1, n)
+        if (int(stats[i, 2]) > TASK_MAX_BOX_PX[0] or int(stats[i, 3]) > TASK_MAX_BOX_PX[1])
+        and int(stats[i, 2]) <= 2 * TASK_MAX_BOX_PX[0]
+        and int(stats[i, 3]) <= 2 * TASK_MAX_BOX_PX[1]
+    ]
+    if not oversized:
+        return mask
+    out = mask.copy()
+    k5 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    for i in oversized:
+        bx, by, bw, bh = (int(stats[i, j]) for j in range(4))
+        comp = (labels[by : by + bh, bx : bx + bw] == i).astype(np.uint8) * 255
+        eroded = comp
+        split_ok = False
+        for _ in range(3):
+            eroded = cv2.erode(eroded, k5, iterations=1)
+            sn, _, sstats, _ = cv2.connectedComponentsWithStats(eroded, connectivity=8)
+            valid_subs = [
+                j
+                for j in range(1, sn)
+                if int(sstats[j, 4]) >= TASK_AI_PARTIAL_MIN_AREA_PX
+                and int(sstats[j, 2]) <= TASK_MAX_BOX_PX[0]
+                and int(sstats[j, 3]) <= TASK_MAX_BOX_PX[1]
+            ]
+            if len(valid_subs) >= 2:
+                out[by : by + bh, bx : bx + bw][comp > 0] = 0
+                out[by : by + bh, bx : bx + bw][eroded > 0] = 255
+                split_ok = True
+                break
+        if not split_ok:
+            # Leave oversized blob untouched so downstream max-box filter rejects genuine huge regions.
+            pass
+    return out
+
+
 def _task_tiles(
     hsv: Frame,
     lighting: str,
@@ -1069,22 +1145,26 @@ def _task_tiles(
         mask = (ai_m > 0).astype(np.uint8) * 255
         mask[build_chop_hud_mask(h, w) > 0] = 0
         mask[build_player_sprite_mask(h, w) > 0] = 0
+        mask = _split_oversized_ai_blobs(mask)
         windowed: MaskBool | None = None
     else:
         soil_sv = _soil_sv_near(hsv, soil, line, leg_x) if light.dusk else None
         mask, windowed = _task_masks(hsv, lighting, light, soil_sv)
+    min_partial_area = TASK_AI_PARTIAL_MIN_AREA_PX if using_ai else TASK_PARTIAL_MIN_AREA_PX
+    min_partial_side = TASK_AI_PARTIAL_MIN_SIDE_PX if using_ai else TASK_PARTIAL_MIN_SIDE_PX
+    min_partial_fill = TASK_AI_PARTIAL_MIN_FILL if using_ai else TASK_PARTIAL_MIN_FILL
     n, labels, stats, cents = cv2.connectedComponentsWithStats(mask, connectivity=8)
     out: list[ForwardChopTile] = []
     tile_boxes = []
     for i in range(1, n):
         area = int(stats[i, 4])
-        if area < TASK_PARTIAL_MIN_AREA_PX or stats[i, 2] > TASK_MAX_BOX_PX[0] or stats[i, 3] > TASK_MAX_BOX_PX[1]:
+        if area < min_partial_area or stats[i, 2] > TASK_MAX_BOX_PX[0] or stats[i, 3] > TASK_MAX_BOX_PX[1]:
             continue
         partial = area < TASK_MIN_AREA_PX
         if partial and (
             (not using_ai and lighting == "dusk")
-            or min(int(stats[i, 2]), int(stats[i, 3])) < TASK_PARTIAL_MIN_SIDE_PX
-            or area < TASK_PARTIAL_MIN_FILL * int(stats[i, 2]) * int(stats[i, 3])
+            or min(int(stats[i, 2]), int(stats[i, 3])) < min_partial_side
+            or area < min_partial_fill * int(stats[i, 2]) * int(stats[i, 3])
         ):
             continue
         if not using_ai and lighting in ("night", "dusk"):
