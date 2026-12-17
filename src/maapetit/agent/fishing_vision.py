@@ -109,8 +109,7 @@ _PASS_EN_TITLES = {
     "seasonpassdailygift", "seasonpassdailyrewards",
 }
 _PASS_EN_PROMPT = re.compile(r"(?:click|tap) anywhere to (?:claim|collect)(?: rewards?)?")
-# OCR can omit accented vowels in "Nhấn vào chỗ bất kỳ để nhận thưởng".
-_PASS_VI_PROMPT = re.compile(r"nha?n vao cho? ba?t ky? de? nha?n thuo?ng")
+_PASS_VI_PROMPT = "nhan vao cho bat ky de nhan thuong".split()
 _PASS_VI_TITLE = re.compile(
     r"phuc(?: [a-z]+){0,2} ngay the thang(?: [a-z]+)? sao"
     r"|qua(?: [a-z]+)? ngay the mua"
@@ -3420,7 +3419,7 @@ def dismiss_fishing_blocking_popup(
         hits = runtime.ocr(roi=FULL_ROI, frame=curr)
         budget = steps_left + 1
         outcome = _dismiss_reward_layers_inner(
-            runtime, curr, hits, max_steps=budget, strict_card=defer_monthly_card_with_skip,
+            runtime, curr, hits, max_steps=budget, card_policy="strict" if defer_monthly_card_with_skip else "relaxed",
         )
         curr = outcome.frame
         if outcome.cleared:
@@ -3485,18 +3484,18 @@ def _unknown_overlay_button_xy(
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
-def _can_claim_daily_card(
-    hits: Sequence[OCRHit], labels: Sequence[str], *, require_pass: bool = False,
-) -> bool:
-    """During eating, a generic reward prompt alone cannot authorize a click."""
-    compact = [label.replace(" ", "") for label in labels]
+def _card_titles(hits: Sequence[OCRHit], compact: Sequence[str]) -> set[str]:
     x, y, w, h = BLOCKING_MODAL_ROI
-    titles = {
+    return {
         label.removeprefix("loomixco") for hit, label in zip(hits, compact)
         if hit.score >= 0.70 and x <= hit.center[0] < x + w and y <= hit.center[1] < y + h
     }
-    named = bool(titles.intersection(_DAILY_CARD_TITLES) - {"每日福利领取"}) or {"种星月卡", "每日福利"} <= titles
-    titled = named or "每日福利领取" in titles
+
+
+def _can_claim_daily_card(hits: Sequence[OCRHit], labels: Sequence[str]) -> bool:
+    compact = [label.replace(" ", "") for label in labels]
+    titles = _card_titles(hits, compact)
+    titled = bool(titles.intersection(_DAILY_CARD_TITLES)) or {"种星月卡", "每日福利"} <= titles
     # Only a time-left notice on a verified card can be ignored, never a renewal action.
     checked = [
         label for label, key in zip(labels, compact)
@@ -3505,21 +3504,6 @@ def _can_claim_daily_card(
     if _unknown_overlay_unsafe(checked):
         return False
     renewal_hint = len(checked) != len(labels)
-    if require_pass:
-        if named:
-            prompts = [hit for hit, key in zip(hits, compact) if key in _DAILY_CARD_PROMPTS]
-            if not prompts:
-                traditional = any("種星月卡" in h.text or "季卡每日贈禮" in h.text for h in hits)
-                return not traditional and not renewal_hint
-        elif titles & _PASS_EN_TITLES or ("planetnurturingpass" in titles and titles & {"dailyreward", "dailyrewards"}):
-            prompts = [hit for hit, label in zip(hits, labels) if _PASS_EN_PROMPT.fullmatch(label)]
-        else:
-            folded = [_fold_vi(label) for label in labels]
-            prompts = [hit for hit, text in zip(hits, folded) if _PASS_VI_PROMPT.fullmatch(text)]
-            if not prompts or not _has_vi_pass_title(hits, folded):
-                return False
-        return _valid_claim_prompt(prompts)
-
     english = " ".join(labels)
     english_card = "planet nurturing pass" in english and "daily reward" in english
     prompts = [
@@ -3578,6 +3562,19 @@ def _fold_vi(label: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", label) if not unicodedata.combining(c)).replace("đ", "d")
 
 
+def _is_vi_claim_prompt(text: str) -> bool:
+    # Allow one missing vowel per word without accepting a different action or word order.
+    words = text.split()
+    if len(words) != len(_PASS_VI_PROMPT):
+        return False
+    for word, expected in zip(words, _PASS_VI_PROMPT):
+        if word != expected and not any(
+            word == expected[:i] + expected[i + 1:] for i, c in enumerate(expected) if c in "aeiouy"
+        ):
+            return False
+    return True
+
+
 def _has_vi_pass_title(hits: Sequence[OCRHit], labels: Sequence[str]) -> bool:
     x, y, w, h = BLOCKING_MODAL_ROI
     for hit, label in zip(hits, labels):
@@ -3601,11 +3598,28 @@ def _has_vi_pass_title(hits: Sequence[OCRHit], labels: Sequence[str]) -> bool:
     return False
 
 
+def _can_claim_named_pass(hits: Sequence[OCRHit], labels: Sequence[str]) -> bool:
+    """Only a named pass can interrupt auto-eating. A generic claim prompt is insufficient."""
+    compact = [label.replace(" ", "") for label in labels]
+    titles = _card_titles(hits, compact)
+    if titles.intersection(_DAILY_CARD_TITLES) - {"每日福利领取"} or {"种星月卡", "每日福利"} <= titles:
+        traditional = any("種星月卡" in h.text or "季卡每日贈禮" in h.text for h in hits)
+        if traditional and not any(key in _DAILY_CARD_PROMPTS for key in compact):
+            return False
+        return _can_claim_daily_card(hits, labels)
+    if _unknown_overlay_unsafe(labels):
+        return False
+    if titles & _PASS_EN_TITLES or ("planetnurturingpass" in titles and titles & {"dailyreward", "dailyrewards"}):
+        return _valid_claim_prompt([hit for hit, label in zip(hits, labels) if _PASS_EN_PROMPT.fullmatch(label)])
+    folded = [_fold_vi(label) for label in labels]
+    prompts = [hit for hit, text in zip(hits, folded) if _is_vi_claim_prompt(text)]
+    return _valid_claim_prompt(prompts) and _has_vi_pass_title(hits, folded)
+
+
 def _dismiss_reward_layers_inner(
     runtime: RuntimeProtocol, frame: Frame, hits: Sequence[OCRHit], *,
-    max_steps: int = 6, strict_card: bool = True,
+    max_steps: int = 6, card_policy: Literal["strict", "relaxed", "named"] = "strict",
     is_blocked: Callable[[Frame], bool] | None = None,
-    pre_eat: bool = False,
 ) -> _RewardDismissOutcome:
     """Recheck each click. Full-screen recovery also requires the HUD to return."""
     attempts: Counter[str] = Counter()
@@ -3620,15 +3634,15 @@ def _dismiss_reward_layers_inner(
         if runtime.stopped:
             return _RewardDismissOutcome(False, frame, sum(attempts.values()), step, unsafe_or_stopped=True)
         texts = [hit.text for hit in hits]
-        if pre_eat:
+        if card_policy == "named":
             texts = [text.translate(_PASS_TRADITIONAL) for text in texts]
         labels = [_overlay_label(text) for text in texts]
         kind = _matches_blocking_overlay_texts(texts)
         unsafe = _unknown_overlay_unsafe(labels)
-        if pre_eat:
+        if card_policy == "named":
             if _PASS_VI_FORBIDDEN.search(" ".join(labels)):
                 return _RewardDismissOutcome(False, frame, sum(attempts.values()), step, unsafe_or_stopped=True)
-            if kind in (None, "monthly_card") and _can_claim_daily_card(hits, labels, require_pass=True):
+            if kind in (None, "monthly_card") and _can_claim_named_pass(hits, labels):
                 kind = "monthly_card"
             elif not attempts or kind == "monthly_card":
                 return _RewardDismissOutcome(False, frame, sum(attempts.values()), step)
@@ -3651,7 +3665,7 @@ def _dismiss_reward_layers_inner(
                 )
             kind = "item_detail"
         elif kind == "monthly_card":
-            if not pre_eat and (strict_card or unsafe) and not _can_claim_daily_card(hits, labels):
+            if card_policy != "named" and (card_policy == "strict" or unsafe) and not _can_claim_daily_card(hits, labels):
                 return _RewardDismissOutcome(False, frame, sum(attempts.values()), step, unsafe_or_stopped=unsafe)
         elif unsafe:
             return _RewardDismissOutcome(False, frame, sum(attempts.values()), step, unsafe_or_stopped=True)
@@ -3708,7 +3722,8 @@ def dismiss_reward_layers(
 ) -> tuple[bool, Frame]:
     """Recheck each click. Full-screen recovery also requires the HUD to return."""
     outcome = _dismiss_reward_layers_inner(
-        runtime, frame, hits, max_steps=max_steps, strict_card=strict_card, is_blocked=is_blocked,
+        runtime, frame, hits, max_steps=max_steps, card_policy="strict" if strict_card else "relaxed",
+        is_blocked=is_blocked,
     )
     return outcome.cleared, outcome.frame
 
@@ -3718,7 +3733,7 @@ def recover_pre_eat_daily_card(runtime: RuntimeProtocol, frame: Frame) -> bool:
     if runtime.stopped or _is_map_blocking(runtime, frame):
         return False
     hits = runtime.ocr(roi=FULL_ROI, frame=frame)
-    return _dismiss_reward_layers_inner(runtime, frame, hits, pre_eat=True).cleared
+    return _dismiss_reward_layers_inner(runtime, frame, hits, card_policy="named").cleared
 
 
 def try_dismiss_daily_reward_popup(

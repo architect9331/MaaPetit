@@ -19,6 +19,7 @@ from maapetit.agent.fishing_vision import (
     dismiss_fishing_blocking_popup,
     ensure_fishing_rod_equipped,
     make_pre_eat_ready_fn,
+    recover_pre_eat_daily_card,
     run_reel_loop,
 )
 from maapetit.agent.food_vision import (
@@ -854,12 +855,8 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
 
 
 class TestDailyCardDuringFishingEat(unittest.TestCase):
-    def run_eat(self, titles, after="full", *, prompt=None, first_press="sent"):
-        hits = [t if isinstance(t, OCRHit) else OCRHit(t, (828, 271, 143, 27)) for t in titles]
-        if prompt is None and any("卡" in hit.text for hit in hits):
-            prompt = "点击任意处领取奖励"
-        if prompt:
-            hits.append(prompt if isinstance(prompt, OCRHit) else OCRHit(prompt, (567, 682, 146, 17)))
+    def run_eat(self, after="full", *, first_press="sent", popup=True):
+        hits = [OCRHit("季卡每日赠礼", (828, 271, 143, 27))] if popup else []
         scans = []
 
         class Runtime(_FakeRuntime):
@@ -908,39 +905,65 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
         return result, runtime, scans
 
     def test_daily_card_after_first_meal(self):
-        for titles in [("种星月卡每日福利",), ("季卡每日赠礼",), ("种星月卡每日福利", "季卡每日赠礼")]:
-            with self.subTest(titles=titles):
-                result, runtime, scans = self.run_eat(titles)
-                self.assertTrue(result[0], runtime.logs)
-                self.assertEqual(runtime.keys, [VK_Z])
-                self.assertEqual(len(runtime.clicks), 1)
-                self.assertEqual(scans, ["card", "full"])
+        result, runtime, scans = self.run_eat()
+        self.assertEqual(result[:2], (True, 1))
+        self.assertEqual(runtime.keys, [VK_Z])
+        self.assertEqual(len(runtime.clicks), 1)
+        self.assertEqual(scans, ["card", "full"])
 
     def test_still_hungry_after_claim(self):
-        result, runtime, _ = self.run_eat(("季卡每日赠礼",), "hungry")
+        result, runtime, _ = self.run_eat("hungry")
         self.assertTrue(result[0], runtime.logs)
         self.assertEqual(runtime.keys, [VK_Z, VK_Z])
 
     def test_failed_or_rejected_press_does_not_count_as_a_meal(self):
         for first_press in ("failed", "rejected"):
             with self.subTest(first_press=first_press):
-                result, runtime, _ = self.run_eat(("季卡每日赠礼",), first_press=first_press)
+                result, runtime, _ = self.run_eat(first_press=first_press)
                 self.assertEqual(result[:2], (False, 0))
                 self.assertEqual(len(runtime.clicks), 1)
                 self.assertEqual(runtime.keys, [VK_Z])
 
+    def test_persistent_card_stops_after_bounded_clicks(self):
+        result, runtime, _ = self.run_eat("card")
+        self.assertFalse(result[0])
+        self.assertEqual(len(runtime.clicks), 2)
+        self.assertEqual(runtime.keys, [VK_Z])
+
+    def test_missing_hud_after_claim_does_not_restart_recovery(self):
+        result, runtime, scans = self.run_eat("hidden")
+        self.assertFalse(result[0])
+        self.assertEqual(scans, ["card", "hidden"])
+        self.assertEqual(len(runtime.clicks), 1)
+        self.assertEqual(runtime.keys, [VK_Z])
+
+    def test_normal_meal_does_not_scan_for_cards(self):
+        result, _, scans = self.run_eat(popup=False)
+        self.assertTrue(result[0])
+        self.assertEqual(scans, [])
+
+
+class TestFishingPassRecognition(unittest.TestCase):
+    def check_card(self, titles, prompt, expected=True):
+        hits = [t if isinstance(t, OCRHit) else OCRHit(t, (828, 271, 143, 27)) for t in titles]
+        if prompt:
+            hits.append(prompt if isinstance(prompt, OCRHit) else OCRHit(prompt, (567, 682, 146, 17)))
+        runtime = _FakeRuntime(["idle"], {"card": hits})
+        self.assertEqual(recover_pre_eat_daily_card(runtime, _labeled_frame("card")), expected)
+        self.assertEqual(len(runtime.clicks), int(expected))
+
     def test_localized_pass_titles_and_claim_instructions(self):
         for titles, prompt in (
+            (("种星月卡每日福利",), "点击任意处领取奖励"),
+            (("季卡每日赠礼",), "点击任意处领取奖励"),
+            (("种星月卡每日福利", "季卡每日赠礼"), "点击任意处领取奖励"),
             (("季卡每日贈禮",), "點擊任意處領取獎勵"),
             (("種星月卡每日福利",), "點擊任意處領取獎勵"),
             (("PLANET NURTURING PASS", "Daily Rewards"), "Click anywhere to claim"),
             (("Season Pass Daily Gift",), "Tap anywhere to collect"),
         ):
             with self.subTest(titles=titles):
-                result, runtime, _ = self.run_eat(titles, prompt=prompt)
-                self.assertEqual(result[:2], (True, 1))
-                self.assertEqual(len(runtime.clicks), 1)
-                self.assertEqual(runtime.keys, [VK_Z])
+                self.check_card(titles, prompt)
 
     def test_vietnamese_wrapped_pass_titles_from_game_ocr(self):
         monthly = (
@@ -958,12 +981,9 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
             ((season[0], OCRHit("Mùa", (460, 258, 52, 23))), False),
         ):
             with self.subTest(titles=titles):
-                result, runtime, _ = self.run_eat(titles, prompt=prompt)
-                self.assertEqual(result[0], expected)
-                self.assertEqual(len(runtime.clicks), int(expected))
+                self.check_card(titles, prompt, expected)
         for title in ("Phúc Lợi Mỗi Ngày Thẻ Tháng Ươm Sao", "Quà Mỗi Ngày Thẻ Mùa"):
-            result, _, _ = self.run_eat((title,), prompt="Nhấn vào chỗ bất kỳ để nhận thưởng")
-            self.assertTrue(result[0])
+            self.check_card((title,), "Nhấn vào chỗ bất kỳ để nhận thưởng")
 
     def test_vi_pass_handles_partial_accent_loss_and_different_line_breaks(self):
         for first, second in (
@@ -972,9 +992,7 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
         ):
             with self.subTest(first=first):
                 titles = (OCRHit(first, (440, 236, 240, 21)), OCRHit(second, (530, 260, 150, 20)))
-                result, runtime, _ = self.run_eat(titles, prompt="Nhấn vao chỗ bt kỳ đ nhn thưởng")
-                self.assertTrue(result[0])
-                self.assertEqual(len(runtime.clicks), 1)
+                self.check_card(titles, "Nhấn vao chỗ bt kỳ đ nhn thưởng")
 
     def test_generic_rewards_and_purchase_screens_are_not_claimed(self):
         for titles, prompt in (
@@ -995,31 +1013,11 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
             (("Quà Mỗi Ngày Thẻ Mùa", "Mua"), "Nhấn vào chỗ bất kỳ để nhận thưởng"),
             (("Quà Mỗi Ngày Thẻ Mùa",), "Nhấn vào chỗ bất kỳ để tiếp tục"),
             (("Quà Mỗi Ngày",), "Nhấn vào chỗ bất kỳ để nhận thưởng"),
+            (("Quà Mỗi Ngày Thẻ Mùa",), "Nhấn vào chỗ bất kỳ để mua thưởng"),
+            (("Quà Mỗi Ngày Thẻ Mùa",), "Nhấn vào để nhận thưởng"),
         ):
             with self.subTest(titles=titles):
-                result, runtime, scans = self.run_eat(titles, prompt=prompt)
-                self.assertFalse(result[0])
-                self.assertEqual(runtime.clicks, [])
-                self.assertEqual(scans, ["card"])
-
-    def test_persistent_card_stops_after_bounded_clicks(self):
-        result, runtime, _ = self.run_eat(("季卡每日赠礼",), "card")
-        self.assertFalse(result[0])
-        self.assertEqual(len(runtime.clicks), 2)
-        self.assertEqual(runtime.keys, [VK_Z])
-
-    def test_missing_hud_after_claim_does_not_restart_recovery(self):
-        result, runtime, scans = self.run_eat(("季卡每日赠礼",), "hidden")
-        self.assertFalse(result[0])
-        self.assertEqual(scans, ["card", "hidden"])
-        self.assertEqual(len(runtime.clicks), 1)
-        self.assertEqual(runtime.keys, [VK_Z])
-
-    def test_normal_meal_does_not_scan_for_cards(self):
-        result, _, scans = self.run_eat(())
-        self.assertTrue(result[0])
-        self.assertEqual(scans, [])
-
+                self.check_card(titles, prompt, expected=False)
 
 class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
     def test_overlay_classifier_accepts_monthly_card_and_rejects_purchase(self) -> None:
