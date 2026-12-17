@@ -198,6 +198,7 @@ RECAST_SEARCH_RADIUS_PX: float = 300.0
 MAX_CHAINED_SCHOOL_CATCHES: int = 5
 MAX_MISSING_LINE_TICKS: int = 12
 MAX_TURNAROUND_STREAK: int = 2
+_TURNAROUND_SWEEP = (1, -2, 1)  # 右、左、回中，每次转镜后用下一帧重新判断。
 DEAD_END_CONFIRM_TICKS: int = 3
 # Near a bend or the end of the line, walk in pulses and let go of `W` before the next capture: holding it
 # through 0.1-0.3 s of capture + segmentation + fish detection carried the character ~1 tile past corners
@@ -722,6 +723,7 @@ class _ContinuousLinePatrol:
         self.missing_ticks: int = 0
         self.dead_end_ticks: int = 0
         self.turnaround_streak: int = 0
+        self._turnaround_scan = 0
         self.last_sprint_toggle_at: float = -999.0
         self.last_sprint_stop_at: float = -999.0
         self.last_sprint_frame: Frame | None = None
@@ -1098,7 +1100,7 @@ class _ContinuousLinePatrol:
         has_fish_candidate: bool,
         enable_sprint: bool,
         tick_s: float = PATROL_TICK_S,
-    ) -> tuple[Literal["moved", "pivoted", "turned_around", "route_end", "corner_needs_camera", "line_lost"], float]:
+    ) -> tuple[Literal["moved", "pivoted", "turned_around", "route_end", "turnaround_limit", "corner_needs_camera", "line_lost"], float]:
         """Execute one continuous Pure Pursuit step; returns `(status, approx_forward_px)`."""
         last_pivot, self._last_pivot = self._last_pivot, None
         self._after_pause = self._last_step_at is not None and float(now) - self._last_step_at > CORNER_PAUSE_S
@@ -1136,7 +1138,15 @@ class _ContinuousLinePatrol:
                 if not align_camera:
                     return ("corner_needs_camera", 0.0)
                 if self.turnaround_streak >= MAX_TURNAROUND_STREAK:
-                    return ("route_end", 0.0)
+                    if self._turnaround_scan >= len(_TURNAROUND_SWEEP):
+                        return ("turnaround_limit", 0.0)
+                    if self._turnaround_scan == 0:
+                        runtime.log("连续掉头后仍检测到终点，停止前进并左右查看白线。")
+                    dx = _TURNAROUND_SWEEP[self._turnaround_scan] * SEARCH_STEP_DX
+                    self._turnaround_scan += 1
+                    self._cam(runtime.controller, dx, 0)
+                    runtime.sleep(0.15)
+                    return ("pivoted", 0.0)
                 self.turnaround_streak += 1
                 self.dead_end_ticks = 0
                 self.missing_ticks = 0
@@ -1220,6 +1230,7 @@ class _ContinuousLinePatrol:
                     return ("line_lost", 0.0)
         if plan.reach_px >= 120.0:
             self.turnaround_streak = 0
+            self._turnaround_scan = 0
         self._note_plan(plan)
         self._calibrate_camera(last_pivot, plan.bearing_deg, plan.dist_to_line_px)
         approach = self._approach_corner(runtime, adapter, frame, plan, now=now, align_camera=align_camera)
@@ -3354,6 +3365,12 @@ def run_inland_lake_fishing(
                 return InlandLakeFishingResult(
                     False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "line_lost"
                 )
+            elif step_status == "turnaround_limit":
+                counters.stop_reason = "连续掉头后未能重新定位白线"
+                counters.telemetry_stop_reason = "turnaround_limit"
+                return InlandLakeFishingResult(
+                    False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "turnaround_limit"
+                )
             elif step_status == "route_end":
                 counters.stop_reason = "到达路线终点"
                 counters.telemetry_stop_reason = "route_end"
@@ -3427,7 +3444,7 @@ def run_inland_lake_fishing(
         if runtime.stopped:
             runtime.log(_summary("已停止"), after_stop=True)
         else:
-            runtime.log(_summary("已完成"))
+            runtime.log(_summary("异常停止" if counters.telemetry_stop_reason == "turnaround_limit" else "已完成"))
 
 
 @agent_action("maapetit.inland_lake_fishing")

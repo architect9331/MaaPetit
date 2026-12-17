@@ -2288,6 +2288,29 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(_collect_sprint_wants(False), [False, False, False, False, False])
         self.assertTrue(any(_collect_sprint_wants(True)))
 
+    def test_turnaround_limit_scans_once_and_preserves_stop_mode(self) -> None:
+        from ._fishing_fakes import FakeForegroundInput, FakeRuntime, make_blank_frame
+
+        cam: list[int] = []
+        patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, _dy: cam.append(dx))
+        patrol.turnaround_streak = ilf.MAX_TURNAROUND_STREAK
+        patrol.dead_end_ticks = 100
+        runtime, adapter, frame = FakeRuntime(), FakeForegroundInput(), make_blank_frame()
+        end = LineContour2DPlan(found=True, at_dead_end=True, rear_px=1200, mask_px=12000)
+
+        def step(loop: bool) -> str:
+            return patrol.step(
+                runtime, adapter, frame, end, now=0.0, align_camera=True,
+                loop_at_end=loop, has_fish_candidate=False, enable_sprint=False,
+            )[0]
+
+        self.assertEqual(step(False), "route_end")
+        self.assertEqual(cam, [])
+        self.assertEqual([step(True) for _ in range(4)], ["pivoted"] * 3 + ["turnaround_limit"])
+        self.assertEqual(len(cam), 3)
+        self.assertEqual(sum(cam), 0)
+        self.assertFalse(patrol.walking)
+
     def test_issue_619_patrol_lets_go_before_bends_and_looks_toward_them_when_lost(self) -> None:
         def _plan(bearing: float, preview: float) -> LineContour2DPlan:
             return LineContour2DPlan(
