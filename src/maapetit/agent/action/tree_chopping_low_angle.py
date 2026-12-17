@@ -69,14 +69,17 @@ _PITCH_UP_CHUNK_DY: int = 240
 # Backward-walk & alignment tuning (1280x720 normalized coordinates):
 # Under calibrated mid-low perspective (`pitch_up_dy=800`), keep proportional yaw gain under-damped
 # (`3.5 dx/deg`) with a ±5.5 deg screen deadband so yaw trim converges cleanly without oscillation.
-_RAIL_LATERAL_TOL_PX: float = 28.0
-_OFF_ROAD_RECENTER_PX: float = 45.0
-_YAW_TRIM_MAX_OFF_CENTER_PX: float = 36.0
+# Lateral deadband (`±56 px`) is intentionally wider than one minimum standing `A`/`D` tap (~55 px
+# at run speed) so recentering never ping-pongs `A <-> D` across the white line.
+_RAIL_LATERAL_TOL_PX: float = 56.0
+_OFF_ROAD_RECENTER_PX: float = 68.0
+_YAW_TRIM_MAX_OFF_CENTER_PX: float = 60.0
 _YAW_ALIGN_TOL_DEG: float = 5.5
 _YAW_PX_PER_DEG: float = 3.5
 _YAW_TRIM_MAX_DX: int = 90
 _YAW_TRIM_MIN_DX: int = 12
 _MAX_CONSECUTIVE_YAW_TRIMS: int = 2
+_MAX_CONSECUTIVE_RECENTERS: int = 1
 _QUARTER_TURN_TOTAL_DX: int = 1360  # ~90 deg camera yaw in 6 chunks
 _QUARTER_TURN_STEPS: int = 6
 
@@ -88,7 +91,7 @@ _SIDE_STEP_TURN_S: float = 0.08
 _SIDE_STEP_PX_PER_S: float = 680.0
 _SIDE_STEP_MIN_S: float = 0.24
 _SIDE_STEP_MAX_S: float = 0.38
-_RETURN_RAIL_TOL_PX: float = 30.0
+_RETURN_RAIL_TOL_PX: float = 52.0
 _MEM_STATIONARY_DY_PX: float = 52.0
 _MEM_UPWARD_MAX_PX: float = 135.0
 _MEM_DOWNWARD_TOL_PX: float = 24.0
@@ -196,19 +199,30 @@ def _recenter_on_rail(
     runtime: Runtime,
     adapter: ForegroundInput,
     view: LowAngleRouteView,
-) -> bool:
-    """Nudge laterally (`A`/`D`) so the player's feet stay centered on `rail_x`."""
+    *,
+    tol_px: float = _RAIL_LATERAL_TOL_PX,
+    blocked_sign: int = 0,
+) -> int:
+    """Nudge laterally (`A`/`D`) only when clearly off `rail_x`; returns signed direction (`-1`/`0`/`+1`).
+
+    Passing `blocked_sign` suppresses an immediate opposite-direction reversal after a recent nudge,
+    preventing `A <-> D` oscillation when one standing tap spans ~50-60 px.
+    """
     if view.rail_x is None:
-        return False
+        return 0
     err_x = float(view.rail_x) - LOWANGLE_FEET_X
-    if abs(err_x) <= _RAIL_LATERAL_TOL_PX:
-        return False
+    if abs(err_x) <= float(tol_px):
+        return 0
+    move_sign = 1 if err_x > 0.0 else -1
+    if blocked_sign != 0 and move_sign == blocked_sign:
+        return 0
     # White line sits to screen-right (`err_x > 0`) -> step right (`right`); screen-left -> step left (`left`).
-    key = "right" if err_x > 0.0 else "left"
-    dur = max(0.06, min(0.24, abs(err_x) / 480.0))
+    key = "right" if move_sign > 0 else "left"
+    # Subtract standing key-release glide (~25 px) so a gentle nudge lands inside the ±56 px deadband.
+    dur = max(0.06, min(0.22, max(0.0, abs(err_x) - 25.0) / 480.0))
     _hold_binding_timed(adapter, key, dur)
     runtime.sleep(0.08)
-    return True
+    return move_sign
 
 
 def _track_chop_memories(
@@ -620,6 +634,8 @@ def run_low_angle_backward_route(
         dead_end_streak = 0
         yaw_trim_streak = 0
         last_yaw_sign = 0
+        recenter_streak = 0
+        last_recenter_sign = 0
         pending_step_back = False
         pending_shift_px = _STEP_BACKWARD_PROGRESS_PX
         step_cap = max(1, int(max_grid_steps))
@@ -692,8 +708,21 @@ def run_low_angle_backward_route(
 
             # 0. If clearly off the road center (e.g. after returning from a chop), recenter BEFORE
             #    triggering an opposite-side chop or trimming yaw (off-center perspective fakes slant).
-            if view.rail_x is not None and abs(float(view.rail_x) - LOWANGLE_FEET_X) > _OFF_ROAD_RECENTER_PX:
-                if _recenter_on_rail(runtime, adapter, view):
+            if (
+                recenter_streak < _MAX_CONSECUTIVE_RECENTERS
+                and view.rail_x is not None
+                and abs(float(view.rail_x) - LOWANGLE_FEET_X) > _OFF_ROAD_RECENTER_PX
+            ):
+                moved_sign = _recenter_on_rail(
+                    runtime,
+                    adapter,
+                    view,
+                    tol_px=_OFF_ROAD_RECENTER_PX,
+                    blocked_sign=-last_recenter_sign,
+                )
+                if moved_sign != 0:
+                    recenter_streak += 1
+                    last_recenter_sign = moved_sign
                     continue
 
             # 1. Check ready-to-chop side tiles strictly on the feet row (`y in [580, 614]`).
@@ -721,6 +750,8 @@ def run_low_angle_backward_route(
                 _anchor_post_chop_memory(memories, post_view, ready_tile)
                 yaw_trim_streak = 0
                 last_yaw_sign = 0
+                recenter_streak = 0
+                last_recenter_sign = 0
                 if outcome == "vitality_exhausted":
                     runtime.log(f"检测到「联机生机值已耗尽」提示，自动砍树安全停止（共完成 {trees_chopped} 处）。")
                     return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "vitality_exhausted")
@@ -761,6 +792,8 @@ def run_low_angle_backward_route(
                 dead_end_streak = 0
                 yaw_trim_streak = 0
                 last_yaw_sign = 0
+                recenter_streak = 0
+                last_recenter_sign = 0
                 f_post = runtime.capture()
                 if f_post is not None:
                     v_post = observe_low_angle_route(f_post, segmenter=seg)
@@ -780,10 +813,19 @@ def run_low_angle_backward_route(
                 continue
             dead_end_streak = 0
 
-            # 4. Keep feet centered on the white line FIRST, then trim yaw only while centered
-            #    (off-center perspective makes a straight white line appear slanted).
-            if _recenter_on_rail(runtime, adapter, view):
-                continue
+            # 4. Keep feet centered on the white line FIRST (wide ±56 px deadband + no A<->D reversal),
+            #    then trim yaw only while centered (off-center perspective makes a straight line slant).
+            if recenter_streak < _MAX_CONSECUTIVE_RECENTERS:
+                moved_sign = _recenter_on_rail(
+                    runtime,
+                    adapter,
+                    view,
+                    blocked_sign=-last_recenter_sign,
+                )
+                if moved_sign != 0:
+                    recenter_streak += 1
+                    last_recenter_sign = moved_sign
+                    continue
             if yaw_trim_streak < _MAX_CONSECUTIVE_YAW_TRIMS:
                 want_sign = -1 if view.rail_angle_deg > 0.0 else 1
                 scale = 0.5 if (last_yaw_sign != 0 and want_sign != last_yaw_sign) else 1.0
@@ -804,6 +846,8 @@ def run_low_angle_backward_route(
                 step_dur = base_step_s
             _hold_binding_timed(adapter, "backward", step_dur)
             grid_steps += 1
+            recenter_streak = 0
+            last_recenter_sign = 0
             pending_step_back = True
             pending_shift_px = _STEP_BACKWARD_PROGRESS_PX * (step_dur / max(0.12, base_step_s))
             runtime.sleep(0.08)

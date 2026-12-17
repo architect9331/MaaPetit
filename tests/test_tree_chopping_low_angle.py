@@ -28,6 +28,7 @@ from maapetit.agent.action.tree_chopping_low_angle import (
     _BackwardChopMemory,
     _anchor_post_chop_memory,
     _pick_ready_and_approach_tile,
+    _recenter_on_rail,
     _track_chop_memories,
     lock_low_angle_pitch,
     parse_low_angle_pitch_up_dy,
@@ -231,6 +232,50 @@ class LowAngleRoiAndGeometryTest(unittest.TestCase):
         view = analyze_low_angle_masks(wl, soil, chop)
         right_tiles = [t for t in view.tiles if t.side == "right"]
         self.assertEqual(len(right_tiles), 1)
+
+    def test_recenter_wide_deadband_and_reversal_block(self) -> None:
+        from maapetit.agent.tree_chopping_low_angle import LowAngleRouteView
+        import maapetit.agent.action.tree_chopping_low_angle as mod
+
+        taps: list[tuple[str, float]] = []
+
+        class _DummyRuntime:
+            def sleep(self, _s: float) -> None:
+                pass
+
+        def _mk_view(rail_x: float) -> LowAngleRouteView:
+            return LowAngleRouteView(
+                rail_x=rail_x,
+                rail_angle_deg=0.0,
+                bottom_continues=True,
+                branch_side=None,
+                branch_y=None,
+                branch_px=0,
+                dead_end_likely=False,
+                tiles=(),
+                under_feet_line_px=4000,
+                under_feet_soil_px=12000,
+                line_y_bounds=(582, 719),
+            )
+
+        orig_hold = mod._hold_binding_timed
+        try:
+            mod._hold_binding_timed = lambda _a, k, d: taps.append((k, d))  # type: ignore[assignment]
+            # Offset of +45 px stays inside ±56 px deadband -> zero A/D taps
+            self.assertEqual(_recenter_on_rail(_DummyRuntime(), object(), _mk_view(LOWANGLE_FEET_X + 45.0)), 0)  # type: ignore[arg-type]
+            self.assertEqual(taps, [])
+            # Offset of +75 px triggers one gentle right tap (+1)
+            self.assertEqual(_recenter_on_rail(_DummyRuntime(), object(), _mk_view(LOWANGLE_FEET_X + 75.0)), 1)  # type: ignore[arg-type]
+            self.assertEqual(len(taps), 1)
+            self.assertEqual(taps[0][0], "right")
+            # Immediate opposite-sign reversal (-1) is blocked when blocked_sign=-1
+            self.assertEqual(
+                _recenter_on_rail(_DummyRuntime(), object(), _mk_view(LOWANGLE_FEET_X - 75.0), blocked_sign=-1),  # type: ignore[arg-type]
+                0,
+            )
+            self.assertEqual(len(taps), 1)
+        finally:
+            mod._hold_binding_timed = orig_hold
 
     def test_bundled_viewgen_onnx_loads_and_infers(self) -> None:
         if not Path(CHOP_VIEWGEN_MODEL_PATH).is_file():
