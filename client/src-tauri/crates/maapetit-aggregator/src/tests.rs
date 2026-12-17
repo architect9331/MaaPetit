@@ -873,8 +873,8 @@ fn reset_purges_disk_memory_and_denies_old_stale_under_backoff() {
             s.fetch(request(endpoint)).await.unwrap();
             {
                 let mut inner = s.inner.lock().await;
-                inner.backoff_until = time + 60_000;
-                inner.backoff_status = 429;
+                inner.cn_backoff.until = time + 60_000;
+                inner.cn_backoff.status = 429;
             }
             s.clock.store(time, Ordering::Relaxed);
             assert_eq!(s.status().await.memory_entries, 0);
@@ -882,7 +882,7 @@ fn reset_purges_disk_memory_and_denies_old_stale_under_backoff() {
             assert!(s.fetch(request(endpoint)).await.is_err());
             assert_eq!(m.calls.load(Ordering::Relaxed), 1);
             {
-                s.inner.lock().await.backoff_until = 0;
+                s.inner.lock().await.cn_backoff.until = 0;
             }
             m.status.store(503, Ordering::Relaxed);
             assert!(s.fetch(request(endpoint)).await.is_err());
@@ -1736,5 +1736,132 @@ fn gameta_glenn_search_exact_match_error_propagation_and_stale_fallback() {
         assert_eq!(stale.source, "stale_fallback");
         assert!(stale.stale);
         assert!(s.status().await.backoff_until.is_some());
+    });
+}
+
+#[test]
+fn cn_and_gameta_backoff_are_isolated() {
+    runtime(async {
+        let (cn_state, cn_mock) = fixture(None).await;
+        let (gameta_state, gameta_mock) = gameta_mock_fixture().await;
+        // Share a single AggregatorState pointing at both mock CN and mock gameta origins.
+        let mut combined = AggregatorState::new(None).unwrap();
+        combined.origin = cn_state.origin.clone();
+        combined.gameta_origin = gameta_state.gameta_origin.clone();
+        combined.client = reqwest::Client::builder()
+            .no_proxy()
+            .no_gzip()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        combined.clock.store(
+            window_start_ms(AggregatorEndpoint::VegetablePrices, now_ms()) + 3_600_000,
+            Ordering::Relaxed,
+        );
+        let state = Arc::new(combined);
+
+        // 1. Gameta 503 enters gameta backoff, but CN must remain immediately usable
+        //    and CN success must NOT clear gameta's active backoff.
+        gameta_mock.market_status.store(503, Ordering::Relaxed);
+        let gm_err = state
+            .fetch(AggregatorFetchRequest {
+                endpoint: AggregatorEndpoint::VegetablePrices,
+                source: Some(AggregatorSource::GametaAsia),
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(gm_err.code, "UPSTREAM_UNAVAILABLE");
+
+        let cn_ok = state
+            .fetch(AggregatorFetchRequest {
+                endpoint: AggregatorEndpoint::VegetablePrices,
+                source: Some(AggregatorSource::Cn),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(cn_ok.source, "network_fresh");
+        assert_eq!(cn_mock.calls.load(Ordering::Relaxed), 1);
+        let gm_calls_before = gameta_mock.calls.lock().unwrap().len();
+        assert!(state
+            .fetch(AggregatorFetchRequest {
+                endpoint: AggregatorEndpoint::VegetablePrices,
+                source: Some(AggregatorSource::GametaAsia),
+                ..Default::default()
+            })
+            .await
+            .is_err());
+        assert_eq!(
+            gameta_mock.calls.lock().unwrap().len(),
+            gm_calls_before,
+            "CN success must not wipe gameta's backoff window"
+        );
+
+        // 2. Advance past gameta backoff, break CN with 503, and verify gameta still succeeds
+        //    without clearing CN's active backoff.
+        advance(&state, 60_000);
+        gameta_mock.market_status.store(200, Ordering::Relaxed);
+        cn_mock.status.store(503, Ordering::Relaxed);
+        let cn_err = state
+            .fetch(AggregatorFetchRequest {
+                endpoint: AggregatorEndpoint::ConsignmentItems,
+                source: Some(AggregatorSource::Cn),
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(cn_err.code, "UPSTREAM_UNAVAILABLE");
+
+        let gm_ok = state
+            .fetch(AggregatorFetchRequest {
+                endpoint: AggregatorEndpoint::VegetablePrices,
+                source: Some(AggregatorSource::GametaAsia),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(gm_ok.source, "network_fresh");
+
+        let cn_calls_before = cn_mock.calls.load(Ordering::Relaxed);
+        assert!(state
+            .fetch(AggregatorFetchRequest {
+                endpoint: AggregatorEndpoint::WantedItems,
+                source: Some(AggregatorSource::Cn),
+                ..Default::default()
+            })
+            .await
+            .is_err());
+        assert_eq!(
+            cn_mock.calls.load(Ordering::Relaxed),
+            cn_calls_before,
+            "gameta success must not wipe CN's backoff window"
+        );
+    });
+}
+
+#[test]
+fn gameta_shop_item_catalog_searches_embedded_names_without_network() {
+    runtime(async {
+        let (s, mock) = gameta_mock_fixture().await;
+        let res = s
+            .fetch(AggregatorFetchRequest {
+                endpoint: AggregatorEndpoint::ShopItemCatalog,
+                source: Some(AggregatorSource::GametaAsia),
+                search: Some("苹果".into()),
+                limit: Some(5),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let items = res.data["items"].as_array().unwrap();
+        assert!(!items.is_empty());
+        assert!(items.len() <= 5);
+        assert_eq!(items[0]["itemName"], "苹果");
+        assert_eq!(items[0]["id"], "30161");
+        assert!(
+            mock.calls.lock().unwrap().is_empty(),
+            "gameta catalog autocomplete must use embedded names with zero network calls"
+        );
     });
 }

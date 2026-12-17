@@ -109,6 +109,29 @@ function stripViMarks(value: string): string {
     .toLowerCase();
 }
 
+let viSearchIndex: Array<{ zh: string; lower: string; norm: string }> | undefined;
+function getViSearchIndex(): Array<{ zh: string; lower: string; norm: string }> {
+  if (!viSearchIndex) {
+    const entries: Array<{ zh: string; lower: string; norm: string }> = [];
+    const seen = new Set<string>();
+    const addTable = (table: Record<string, string | undefined>) => {
+      for (const [zh, vi] of Object.entries(table)) {
+        if (!vi || seen.has(zh)) continue;
+        const lower = vi.toLowerCase();
+        const norm = stripViMarks(vi);
+        if (!norm) continue;
+        seen.add(zh);
+        entries.push({ zh, lower, norm });
+      }
+    };
+    addTable(VI_ALIASES);
+    addTable(handbookNames.names);
+    addTable(MARKET_VI_NAMES);
+    viSearchIndex = entries;
+  }
+  return viSearchIndex;
+}
+
 /**
  * Expands a Vietnamese market search term into matching canonical Chinese item names
  * joined with `|` (bounded to 64 chars) so the gameta backend can match Vietnamese queries.
@@ -116,27 +139,26 @@ function stripViMarks(value: string): string {
 export function expandLocalizedMarketSearch(query: string, language: string): string {
   const trimmed = query.trim();
   if (!trimmed || !isVietnameseLanguage(language)) return trimmed;
+  const lower = trimmed.toLowerCase();
   const needle = stripViMarks(trimmed);
   if (!needle) return trimmed;
-  const exactMatches: string[] = [];
-  const partialMatches: string[] = [];
-  const seen = new Set<string>();
-  const scan = (table: Record<string, string | undefined>) => {
-    for (const [zh, vi] of Object.entries(table)) {
-      if (!vi || seen.has(zh)) continue;
-      const norm = stripViMarks(vi);
-      if (norm === needle) {
-        seen.add(zh);
-        exactMatches.push(zh);
-      } else if (norm.includes(needle) && partialMatches.length < 6) {
-        seen.add(zh);
-        partialMatches.push(zh);
-      }
+  const tiers: string[][] = [[], [], [], [], [], []];
+  for (const entry of getViSearchIndex()) {
+    if (entry.lower === lower) {
+      tiers[0].push(entry.zh);
+    } else if (entry.norm === needle) {
+      tiers[1].push(entry.zh);
+    } else if (entry.lower.startsWith(lower)) {
+      if (tiers[2].length < 6) tiers[2].push(entry.zh);
+    } else if (entry.norm.startsWith(needle)) {
+      if (tiers[3].length < 6) tiers[3].push(entry.zh);
+    } else if (entry.lower.includes(lower)) {
+      if (tiers[4].length < 6) tiers[4].push(entry.zh);
+    } else if (entry.norm.includes(needle)) {
+      if (tiers[5].length < 6) tiers[5].push(entry.zh);
     }
-  };
-  scan(handbookNames.names);
-  scan(MARKET_VI_NAMES);
-  const matches = [...exactMatches, ...partialMatches].slice(0, 6);
+  }
+  const matches = tiers.flat().slice(0, 6);
   if (matches.length === 0) return trimmed;
   let combined = trimmed;
   let added = 0;

@@ -50,6 +50,7 @@ import {
 type Overlay = { type: 'identity' } | { type: 'my_posts' } | { type: 'publish' } | { type: 'confirm'; item: AggregatorItem; action: AggregatorMutateRequest } | { type: 'help'; item: AggregatorItem } | { type: 'offers'; item: AggregatorItem } | { type: 'matches'; items: AggregatorItem[] } | { type: 'report_risk'; item: AggregatorItem } | null;
 type AggregatorPanel = 'channel' | 'favorites' | 'subscriptions' | 'priceSubscriptions';
 const activeStatus = (item: AggregatorItem) => !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(String(item.status ?? 'active'));
+const EMPTY_OWNERS: Record<string, string> = {};
 
 export default function AggregatorPage() {
   const { t, i18n } = useTranslation();
@@ -107,6 +108,17 @@ export default function AggregatorPage() {
   useEffect(() => { if (!isMobile && mobileMoreOpen) setMobileMoreOpen(false); }, [isMobile, mobileMoreOpen]);
   const [overlay, setOverlay] = useState<Overlay>(null), [busyKeys, setBusyKeys] = useState<string[]>([]);
   const [localOrder, setLocalOrder] = useState<LocalItemOrder>('recent');
+  const prevSourceRef = useRef(aggregatorSource);
+  useEffect(() => {
+    if (prevSourceRef.current === aggregatorSource) return;
+    prevSourceRef.current = aggregatorSource;
+    setPage(1);
+    setCrop('');
+    setFlower('');
+    setHabitat(false);
+    setServerSearchFallback(false);
+    setOverlay(null);
+  }, [aggregatorSource]);
   useEffect(() => {
     if (isExternalSource && channel === 'featured_flower') {
       setChannel('shop');
@@ -144,7 +156,7 @@ export default function AggregatorPage() {
   const listings = channel === 'vegetable_price'
     ? mergeVegetablePlayers(items).map(player => ({ key: player.key, item: player.items[0], records: player.items, crops: player.crops as CropPrice[] | null }))
     : items.map(item => ({ key: String(item.id), item, records: [item], crops: null as CropPrice[] | null }));
-  const owners = getAggregatorOwnerTokens(CHANNEL_OWNER_ENDPOINT[channel], feed.now);
+  const owners = isExternalSource ? EMPTY_OWNERS : getAggregatorOwnerTokens(CHANNEL_OWNER_ENDPOINT[channel], feed.now);
   const cooldown = Math.max(0, Math.ceil(((response?.cooldownUntil ?? 0) - feed.now) / 1000));
   const nextReset = nextChannelResetMs(channel, feed.now);
   const switchChannel = (next: AggregatorChannel) => {
@@ -210,78 +222,84 @@ export default function AggregatorPage() {
       case 'wanted': return <HandHeart className="w-3.5 h-3.5 text-text-secondary" />;
     }
   };
-  const panelOptions: SelectDropdownOption[] = [
-    ...visibleChannels.map(name => ({
-      value: `channel:${name}`,
-      label: t(`aggregator.channels.${name}`),
-      leading: channelLeadingIcon(name),
-    })),
-    {
-      value: 'favorites',
-      label: `${t('aggregator.favorites')} (${favorites.length})`,
-      renderLabel: (
-        <span className="inline-flex items-center justify-between gap-2 w-full min-w-0">
-          <span className="truncate">{t('aggregator.favorites')}</span>
-          <span className="text-xs text-text-muted tabular-nums shrink-0">{favorites.length}</span>
-        </span>
-      ),
-      leading: <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />,
-    },
-    ...(isDesktopRuntime ? [
+  const panelOptions = useMemo<SelectDropdownOption[]>(() => {
+    if (!isMobile) return [];
+    return [
+      ...visibleChannels.map(name => ({
+        value: `channel:${name}`,
+        label: t(`aggregator.channels.${name}`),
+        leading: channelLeadingIcon(name),
+      })),
       {
-        value: 'subscriptions',
-        label: `${t('aggregator.subscriptions.title')} (${activeSubscriptionCount})`,
+        value: 'favorites',
+        label: `${t('aggregator.favorites')} (${favorites.length})`,
         renderLabel: (
           <span className="inline-flex items-center justify-between gap-2 w-full min-w-0">
-            <span className="truncate">{t('aggregator.subscriptions.title')}</span>
-            <span className="text-xs text-text-muted tabular-nums shrink-0">{activeSubscriptionCount}</span>
+            <span className="truncate">{t('aggregator.favorites')}</span>
+            <span className="text-xs text-text-muted tabular-nums shrink-0">{favorites.length}</span>
           </span>
         ),
-        leading: <Bell className="w-3.5 h-3.5 text-accent" />,
+        leading: <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />,
       },
+      ...(isDesktopRuntime ? [
+        {
+          value: 'subscriptions',
+          label: `${t('aggregator.subscriptions.title')} (${activeSubscriptionCount})`,
+          renderLabel: (
+            <span className="inline-flex items-center justify-between gap-2 w-full min-w-0">
+              <span className="truncate">{t('aggregator.subscriptions.title')}</span>
+              <span className="text-xs text-text-muted tabular-nums shrink-0">{activeSubscriptionCount}</span>
+            </span>
+          ),
+          leading: <Bell className="w-3.5 h-3.5 text-accent" />,
+        },
+        {
+          value: 'priceSubscriptions',
+          label: `${t('aggregator.priceSubscriptions.tabTitle')} (${priceSubscriptions.length})`,
+          renderLabel: (
+            <span className="inline-flex items-center justify-between gap-2 w-full min-w-0">
+              <span className="truncate">{t('aggregator.priceSubscriptions.tabTitle')}</span>
+              <span className="text-xs text-text-muted tabular-nums shrink-0">{priceSubscriptions.length}</span>
+            </span>
+          ),
+          leading: <TrendingUp className="w-3.5 h-3.5 text-accent" />,
+        },
+      ] : []),
+    ];
+  }, [isMobile, visibleChannels, t, favorites.length, isDesktopRuntime, activeSubscriptionCount, priceSubscriptions.length]);
+  const desktopTabs = useMemo<AggregatorTabItem[]>(() => {
+    if (isMobile) return [];
+    return [
+      ...visibleChannels.map(name => ({
+        id: `channel:${name}`,
+        domId: `aggregator-tab-${name}`,
+        label: t(`aggregator.channels.${name}`),
+      })),
       {
-        value: 'priceSubscriptions',
-        label: `${t('aggregator.priceSubscriptions.tabTitle')} (${priceSubscriptions.length})`,
-        renderLabel: (
-          <span className="inline-flex items-center justify-between gap-2 w-full min-w-0">
-            <span className="truncate">{t('aggregator.priceSubscriptions.tabTitle')}</span>
-            <span className="text-xs text-text-muted tabular-nums shrink-0">{priceSubscriptions.length}</span>
-          </span>
-        ),
-        leading: <TrendingUp className="w-3.5 h-3.5 text-accent" />,
+        id: 'favorites',
+        domId: 'aggregator-tab-favorites',
+        label: t('aggregator.favorites'),
+        icon: <Star className={`w-3.5 h-3.5 shrink-0 ${activePanel === 'favorites' ? 'fill-amber-400 text-amber-400' : ''}`} />,
+        badge: favorites.length,
       },
-    ] : []),
-  ];
-  const desktopTabs: AggregatorTabItem[] = [
-    ...visibleChannels.map(name => ({
-      id: `channel:${name}`,
-      domId: `aggregator-tab-${name}`,
-      label: t(`aggregator.channels.${name}`),
-    })),
-    {
-      id: 'favorites',
-      domId: 'aggregator-tab-favorites',
-      label: t('aggregator.favorites'),
-      icon: <Star className={`w-3.5 h-3.5 shrink-0 ${activePanel === 'favorites' ? 'fill-amber-400 text-amber-400' : ''}`} />,
-      badge: favorites.length,
-    },
-    ...(isDesktopRuntime ? [
-      {
-        id: 'subscriptions',
-        domId: 'aggregator-tab-subscriptions',
-        label: t('aggregator.subscriptions.title'),
-        icon: <Bell className="w-3.5 h-3.5 shrink-0" />,
-        badge: activeSubscriptionCount,
-      },
-      {
-        id: 'priceSubscriptions',
-        domId: 'aggregator-tab-price-subscriptions',
-        label: t('aggregator.priceSubscriptions.tabTitle'),
-        icon: <TrendingUp className="w-3.5 h-3.5 shrink-0" />,
-        badge: priceSubscriptions.length,
-      },
-    ] : []),
-  ];
+      ...(isDesktopRuntime ? [
+        {
+          id: 'subscriptions',
+          domId: 'aggregator-tab-subscriptions',
+          label: t('aggregator.subscriptions.title'),
+          icon: <Bell className="w-3.5 h-3.5 shrink-0" />,
+          badge: activeSubscriptionCount,
+        },
+        {
+          id: 'priceSubscriptions',
+          domId: 'aggregator-tab-price-subscriptions',
+          label: t('aggregator.priceSubscriptions.tabTitle'),
+          icon: <TrendingUp className="w-3.5 h-3.5 shrink-0" />,
+          badge: priceSubscriptions.length,
+        },
+      ] : []),
+    ];
+  }, [isMobile, visibleChannels, t, activePanel, favorites.length, isDesktopRuntime, activeSubscriptionCount, priceSubscriptions.length]);
   const selectedPanelValue = activePanel === 'channel' ? `channel:${channel}` : activePanel;
   const handlePanelChange = (nextValue: string) => {
     if (nextValue === 'favorites') {
@@ -619,7 +637,7 @@ export default function AggregatorPage() {
         {hasServerSearch && !habitatLocalPinyin && <button type="button" className="mp-btn mp-btn-sm mp-btn-ghost shrink-0" onClick={() => { setPage(1); setServerSearchFallback(true); }}>{t('aggregator.searchTextFallback')}</button>}
       </div>}
 
-      {channel === 'vegetable_price' && (
+      {!isExternalSource && channel === 'vegetable_price' && (
         <div role="note" className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-[10px] border border-warning/40 bg-warning/10 text-xs text-text-primary">
           <div className="flex items-center gap-2 min-w-0">
             <ShieldAlert className="w-4 h-4 shrink-0 text-warning" />

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { aggregatorFetch, aggregatorCacheStatus, aggregatorClearCache, aggregatorWindowKey, aggregatorWindowJitter, clearAggregatorOwnerTokens } from '@/services/aggregatorService';
 import type { AggregatorFetchRequest, AggregatorFetchResponse, AggregatorListData, AggregatorItem, AggregatorCacheStatus, VegetablePresetData } from '@/types/aggregator';
+import { isGametaSource } from './aggregatorUtils';
 import { scheduleResetReload } from './resetScheduler';
 
 export function responseBelongsToWindow(response: AggregatorFetchResponse, now: number) {
@@ -87,7 +88,9 @@ export function useAggregatorFeed(request: AggregatorFetchRequest) {
       const e = request.endpoint;
       resetEndpoint.current = e;
       const targetAt = detectedAt + aggregatorWindowJitter();
-      clearAggregatorOwnerTokens(e as 'shop_items' | 'vegetable_prices', detectedAt);
+      if (!isGametaSource(request.source)) {
+        clearAggregatorOwnerTokens(e as 'shop_items' | 'vegetable_prices', detectedAt);
+      }
       const endpoints = e === 'vegetable_prices' ? ['vegetable_prices', 'vegetable_preset', 'vegetable_export'] as const : ['shop_items'] as const;
       pendingReset.current = { endpoint: e, targetAt, cleared: Promise.allSettled(endpoints.map(endpoint => aggregatorClearCache(endpoint))) };
       armResetReload();

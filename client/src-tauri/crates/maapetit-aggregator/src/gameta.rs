@@ -9,7 +9,7 @@ use super::{
     bounded_text, window_key, AggregatorEndpoint, AggregatorError, AggregatorFetchRequest,
     AggregatorFetchResponse, AggregatorState, Normalized,
 };
-use futures_util::future::{BoxFuture, Shared};
+use futures_util::future::{join_all, BoxFuture, Shared};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
@@ -198,6 +198,40 @@ pub(super) fn resolve_item_name(id: u64) -> String {
         .unwrap_or_else(|| format!("#{id}"))
 }
 
+fn json_id_str(val: Option<&Value>) -> Option<String> {
+    match val {
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        }
+        Some(Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+pub(super) fn search_item_catalog(search: &str, limit: usize) -> Value {
+    let terms = split_search_terms(search);
+    if terms.is_empty() || limit == 0 {
+        return json!({ "items": [] });
+    }
+    let mut matched: Vec<(u8, u64, &str)> = item_names_map()
+        .iter()
+        .filter_map(|(&id, name)| glenn_search_rank(id, name, &terms).map(|rank| (rank, id, name.as_str())))
+        .collect();
+    matched.sort_by_key(|(rank, id, _)| (*rank, *id));
+    let items: Vec<Value> = matched
+        .into_iter()
+        .take(limit)
+        .map(|(_, id, name)| {
+            json!({
+                "id": id.to_string(),
+                "itemName": name,
+            })
+        })
+        .collect();
+    json!({ "items": items })
+}
+
 fn split_search_terms(search: &str) -> Vec<String> {
     search
         .trim()
@@ -316,13 +350,13 @@ pub(super) fn extract_market_rows(
             })
             .unwrap_or(code);
 
-        let mut crop_entries: Vec<(String, i64, i64)> = Vec::new();
+        let mut crop_entries: Vec<(String, i64, Option<i64>)> = Vec::new();
         for c in crops {
             let Some(cid) = c.get("item_id").and_then(|v| v.as_u64()) else {
                 continue;
             };
             let coin = c.get("coin").and_then(|v| v.as_i64()).unwrap_or(0);
-            let pct = c.get("pct").and_then(|v| v.as_i64()).unwrap_or(0);
+            let pct = c.get("pct").and_then(|v| v.as_i64());
             if coin <= 0 {
                 continue;
             }
@@ -334,7 +368,7 @@ pub(super) fn extract_market_rows(
             continue;
         }
 
-        let filtered: Vec<(String, i64, i64)> = if crop_filter.is_empty() {
+        let filtered: Vec<(String, i64, Option<i64>)> = if crop_filter.is_empty() {
             crop_entries
         } else {
             crop_entries
@@ -347,7 +381,7 @@ pub(super) fn extract_market_rows(
         }
 
         let mut best_coin = 0_i64;
-        let mut best_pct = i64::MIN;
+        let mut best_pct: Option<i64> = None;
         let mut best_name = String::new();
         let mut crops_json = Vec::with_capacity(filtered.len());
         let mut search_blob = format!("{code} {planet_name}");
@@ -359,8 +393,8 @@ pub(super) fn extract_market_rows(
                 best_coin = *coin;
                 best_name = cname.clone();
             }
-            if *pct > best_pct {
-                best_pct = *pct;
+            if let Some(p) = *pct {
+                best_pct = Some(best_pct.map_or(p, |cur| cur.max(p)));
             }
         }
 
@@ -369,14 +403,10 @@ pub(super) fn extract_market_rows(
         }
 
         let crops_data = serde_json::to_string(&crops_json).unwrap_or_else(|_| "[]".into());
-        let note = if best_pct > i64::MIN {
-            if best_pct >= 0 {
-                format!("+{best_pct}%")
-            } else {
-                format!("{best_pct}%")
-            }
-        } else {
-            String::new()
+        let note = match best_pct {
+            Some(p) if p >= 0 => format!("+{p}%"),
+            Some(p) => format!("{p}%"),
+            None => String::new(),
         };
 
         rows.push((
@@ -413,7 +443,7 @@ pub(super) fn extract_consignment_rows(raw: &Value, search: &str) -> Vec<Value> 
         .unwrap_or(&[]);
 
     let mut items: Vec<Value> = Vec::new();
-    for entry in listings {
+    for (idx, entry) in listings.iter().enumerate() {
         let is_sold = !matches!(entry.get("sold"), None | Some(Value::Null) | Some(Value::Bool(false)));
         if is_sold {
             continue;
@@ -422,7 +452,7 @@ pub(super) fn extract_consignment_rows(raw: &Value, search: &str) -> Vec<Value> 
             continue;
         };
         let name = resolve_item_name(item_id);
-        let code = entry.get("code").and_then(|v| v.as_str()).unwrap_or("");
+        let code = entry.get("code").and_then(|v| v.as_str()).unwrap_or("").trim();
         let author = entry
             .get("name")
             .and_then(|v| v.as_str())
@@ -438,7 +468,9 @@ pub(super) fn extract_consignment_rows(raw: &Value, search: &str) -> Vec<Value> 
         if !matches_search_terms(&hay, search) {
             continue;
         }
-        let id = entry.get("id").and_then(|v| v.as_str()).unwrap_or(code);
+        let id = json_id_str(entry.get("id"))
+            .or_else(|| (!code.is_empty()).then(|| code.to_owned()))
+            .unwrap_or_else(|| idx.to_string());
         let count = entry.get("n").and_then(|v| v.as_i64()).unwrap_or(1);
         let price = entry.get("price").and_then(|v| v.as_i64());
         let added = entry
@@ -468,7 +500,7 @@ pub(super) fn extract_wanted_rows(raw: &Value, search: &str) -> Vec<Value> {
         .unwrap_or(&[]);
 
     let mut items: Vec<Value> = Vec::new();
-    for entry in requests {
+    for (idx, entry) in requests.iter().enumerate() {
         let want = entry
             .get("want")
             .and_then(|v| v.as_array())
@@ -493,13 +525,13 @@ pub(super) fn extract_wanted_rows(raw: &Value, search: &str) -> Vec<Value> {
             }
         }
 
-        let uid = entry.get("uid").and_then(|v| v.as_str()).unwrap_or("");
+        let uid = entry.get("uid").and_then(|v| v.as_str()).unwrap_or("").trim();
         let author = entry
             .get("name")
             .and_then(|v| v.as_str())
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(uid);
-        let hay = format!("{first_name} {} {uid} {author}", extra_parts.join(" "));
+        let hay = format!("{first_name} #{first_id} {} {uid} {author}", extra_parts.join(" "));
         if !matches_search_terms(&hay, search) {
             continue;
         }
@@ -516,7 +548,9 @@ pub(super) fn extract_wanted_rows(raw: &Value, search: &str) -> Vec<Value> {
         };
 
         let notes = extra_parts.join(", ");
-        let id = entry.get("id").and_then(|v| v.as_str()).unwrap_or(uid);
+        let id = json_id_str(entry.get("id"))
+            .or_else(|| (!uid.is_empty()).then(|| uid.to_owned()))
+            .unwrap_or_else(|| idx.to_string());
         let at = entry.get("at").and_then(|v| v.as_str()).unwrap_or("");
         items.push(json!({
             "id": format!("req-{id}"),
@@ -712,26 +746,35 @@ async fn fetch_shop_items(
     let mut expires_at = catalog_raw.entry.expires_at;
     let mut cooldown_until = catalog_raw.entry.cooldown_until;
 
-    let mut attempted = 0_usize;
+    let top_matches: Vec<(u64, String, i64, i64)> = matched.into_iter().take(4).collect();
+    let attempted = top_matches.len();
     let mut succeeded = 0_usize;
     let mut last_error: Option<AggregatorError> = None;
 
-    for (id, name, default_price, _) in matched.into_iter().take(4) {
-        attempted += 1;
+    // Fetch up to 4 top-ranked Glenn items concurrently (bounded by `upstream_semaphore`).
+    let results = join_all(top_matches.iter().map(|(id, _, _, _)| {
         let item_path = format!(
             "/petit-planet/api/planets/glenn/item?server={}&id={id}",
             ctx.server
         );
-        match state
-            .fetch_gameta_raw(GametaRawRequest {
-                path: &item_path,
-                kind: GametaRawKind::GlennItem,
-                ttl_ms: 120_000,
-                force_refresh: ctx.force,
-                window_key: &ctx.window,
-            })
-            .await
-        {
+        let window = ctx.window.as_str();
+        let force = ctx.force;
+        async move {
+            state
+                .fetch_gameta_raw(GametaRawRequest {
+                    path: &item_path,
+                    kind: GametaRawKind::GlennItem,
+                    ttl_ms: 120_000,
+                    force_refresh: force,
+                    window_key: window,
+                })
+                .await
+        }
+    }))
+    .await;
+
+    for ((id, name, default_price, _), seller_result) in top_matches.into_iter().zip(results) {
+        match seller_result {
             Ok(seller_raw) => {
                 succeeded += 1;
                 all_from_cache &= seller_raw.from_cache;
@@ -754,9 +797,15 @@ async fn fetch_shop_items(
                     .get("sellers")
                     .and_then(|v| v.as_array())
                 {
-                    for seller in sellers.iter().take(30) {
-                        let code = seller.get("code").and_then(|v| v.as_str()).unwrap_or("");
-                        let sid = seller.get("id").and_then(|v| v.as_str()).unwrap_or(code);
+                    for (idx, seller) in sellers.iter().take(30).enumerate() {
+                        let code = seller
+                            .get("code")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .trim();
+                        let sid = json_id_str(seller.get("id"))
+                            .or_else(|| (!code.is_empty()).then(|| code.to_owned()))
+                            .unwrap_or_else(|| idx.to_string());
                         let price = seller
                             .get("price")
                             .and_then(|v| v.as_i64())
@@ -869,7 +918,7 @@ pub(super) async fn fetch_gameta(
             FetchOutcome::static_empty(json!({ "searched": [], "copied": [] }), now, 120_000)
         }
         AggregatorEndpoint::ShopItemCatalog => {
-            FetchOutcome::static_empty(json!({ "items": [] }), now, 120_000)
+            FetchOutcome::static_empty(search_item_catalog(&ctx.search, n.limit), now, 300_000)
         }
         AggregatorEndpoint::MyPosts => {
             FetchOutcome::static_empty(json!({ "items": [] }), now, 0)

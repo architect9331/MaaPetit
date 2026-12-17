@@ -142,6 +142,7 @@ export function AggregatorTabRail({
   );
 
   const measure = useCallback(() => {
+    tabProbeRefs.current.length = tabs.length;
     const container = containerRef.current;
     if (!container) return;
     const availableWidth = Math.floor(container.clientWidth);
@@ -203,6 +204,7 @@ export function AggregatorTabRail({
   const visibleTabs = tabs.slice(0, visibleCount);
   const overflowTabs = tabs.slice(visibleCount);
   const hasOverflow = overflowTabs.length > 0;
+  const activeIsVisible = visibleTabs.some((tab) => tab.id === activeId);
   const activeInOverflow = hasOverflow && overflowTabs.some((tab) => tab.id === activeId);
 
   useEffect(() => {
@@ -210,7 +212,7 @@ export function AggregatorTabRail({
   }, [hasOverflow, menuOpen]);
 
   const closeMenu = useCallback(() => setMenuOpen(false), []);
-  const { position, portalZClass } = useDropdownPosition({
+  const { position, hasWallpaper, portalZClass } = useDropdownPosition({
     open: menuOpen,
     triggerRef,
     menuRef,
@@ -220,20 +222,19 @@ export function AggregatorTabRail({
     align: 'end',
   });
 
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setMenuOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [menuOpen]);
+  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]');
+    if (!items || items.length === 0) return;
+    const currentIndex = Array.from(items).indexOf(document.activeElement as HTMLButtonElement);
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowDown') nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+    else if (event.key === 'ArrowUp') nextIndex = currentIndex <= 0 ? items.length - 1 : currentIndex - 1;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = items.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    items[nextIndex]?.focus();
+  };
 
   const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
     if (visibleTabs.length === 0) return;
@@ -303,7 +304,7 @@ export function AggregatorTabRail({
                 role="tab"
                 aria-selected={selected}
                 aria-controls={panelId}
-                tabIndex={selected || (!activeInOverflow && idx === 0) ? 0 : -1}
+                tabIndex={selected || (!activeIsVisible && idx === 0) ? 0 : -1}
                 className={clsx('mp-rail-tab', selected && 'is-active')}
                 onClick={() => onSelect(tab.id)}
                 onKeyDown={(event) => handleTabKeyDown(event, idx)}
@@ -359,57 +360,63 @@ export function AggregatorTabRail({
         position &&
         typeof document !== 'undefined' &&
         createPortal(
-          <div
-            ref={menuRef}
-            id={menuId}
-            role="menu"
-            aria-label={moreLabel}
-            style={{
-              position: 'fixed',
-              top: position.top,
-              bottom: position.bottom,
-              left: position.left,
-              minWidth: position.width,
-              maxHeight: position.maxHeight,
-            }}
-            className={clsx(
-              portalZClass,
-              'overflow-y-auto rounded-[10px] border border-border-strong bg-bg-elevated p-1 shadow-lg',
-            )}
-          >
-            {overflowTabs.map((tab) => {
-              const selected = tab.id === activeId;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={selected}
-                  className={clsx(
-                    'w-full flex items-center justify-between gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] transition-colors',
-                    selected
-                      ? 'bg-[var(--mp-accent-soft)] text-accent font-semibold'
-                      : 'text-text-primary hover:bg-bg-hover font-medium',
-                  )}
-                  onClick={() => {
-                    onSelect(tab.id);
-                    setMenuOpen(false);
-                  }}
-                >
-                  <span className="inline-flex items-center gap-2 min-w-0">
-                    {tab.icon}
-                    <span className="whitespace-nowrap">{tab.label}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 shrink-0">
-                    {tab.badge !== undefined && (
-                      <span className="text-xs text-text-muted tabular-nums">{tab.badge}</span>
-                    )}
-                    {selected && <Check className="w-3.5 h-3.5 text-accent" />}
-                  </span>
-                </button>
-              );
-            })}
-          </div>,
+          (() => {
+            const menuContent = (
+              <div
+                ref={menuRef}
+                id={menuId}
+                role="menu"
+                aria-label={moreLabel}
+                onKeyDown={handleMenuKeyDown}
+                style={{
+                  position: 'fixed',
+                  top: position.top,
+                  bottom: position.bottom,
+                  left: position.left,
+                  minWidth: position.width,
+                  maxHeight: position.maxHeight,
+                }}
+                className={clsx(
+                  'mxu-overlay-surface overflow-y-auto rounded-[10px] border border-border-strong bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]',
+                  portalZClass,
+                )}
+              >
+                {overflowTabs.map((tab) => {
+                  const selected = tab.id === activeId;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={selected}
+                      className={clsx(
+                        'w-full flex items-center justify-between gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[13px] transition-colors',
+                        selected
+                          ? 'bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                          : 'text-text-primary hover:bg-bg-hover font-medium',
+                      )}
+                      onClick={() => {
+                        onSelect(tab.id);
+                        setMenuOpen(false);
+                      }}
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        {tab.icon}
+                        <span className="whitespace-nowrap">{tab.label}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 shrink-0">
+                        {tab.badge !== undefined && (
+                          <span className="text-xs text-text-muted tabular-nums">{tab.badge}</span>
+                        )}
+                        {selected && <Check className="w-3.5 h-3.5 text-accent" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+            return hasWallpaper ? <div className="has-background-image">{menuContent}</div> : menuContent;
+          })(),
           document.body,
         )}
     </div>

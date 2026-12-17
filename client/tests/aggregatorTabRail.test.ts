@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { computeVisibleTabCount } from '@/components/aggregator/AggregatorTabRail';
-import { normalizeAggregatorRequest } from '@/services/aggregatorService';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import { AggregatorTabRail, computeVisibleTabCount } from '@/components/aggregator/AggregatorTabRail';
+import { createAggregatorDevClient, normalizeAggregatorRequest } from '@/services/aggregatorService';
 
 describe('AggregatorTabRail Priority+ overflow layout', () => {
   const vietnameseWidths = [142, 130, 96, 102, 118, 178, 186]; // 7 long tabs (e.g. vi-VN)
@@ -91,5 +93,55 @@ describe('normalizeAggregatorRequest source alignment', () => {
     });
     expect(asia.query.search).toBe('番茄');
     expect(asia.key.startsWith('gameta_asia:vegetable_prices:')).toBe(true);
+  });
+
+  it('keeps single roving tabIndex=0 on the active tab', () => {
+    const html = renderToStaticMarkup(
+      createElement(AggregatorTabRail, {
+        tabs: [
+          { id: 'channel:shop', domId: 'tab-shop', label: 'Shop' },
+          { id: 'channel:vegetable_price', domId: 'tab-veg', label: 'Veg' },
+          { id: 'favorites', domId: 'tab-fav', label: 'Fav', badge: 2 },
+        ],
+        activeId: 'channel:vegetable_price',
+        onSelect: vi.fn(),
+        ariaLabel: 'Channels',
+        moreLabel: 'More',
+      }),
+    );
+    expect(html.match(/tabIndex="0"|tabindex="0"/g)).toHaveLength(1);
+    expect(html).toContain('id="tab-veg" role="tab" aria-selected="true" aria-controls="aggregator-panel" tabindex="0"');
+  });
+
+  it('clears source-prefixed in-flight entries by endpoint in dev client', async () => {
+    let resolveFirst!: (resp: Response) => void;
+    let calls = 0;
+    const fetcher = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<Response>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ success: true, data: { items: [{ id: 'fresh' }], pagination: { total: 1 } } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+    const client = createAggregatorDevClient(fetcher as unknown as typeof fetch, () => Date.parse('2026-12-08T13:00:00+08:00'));
+    const inflight = client.fetch({ endpoint: 'shop_items', source: 'gameta_asia' });
+    client.clear('shop_items');
+    const second = await client.fetch({ endpoint: 'shop_items', source: 'gameta_asia' });
+    expect(second.source).toBe('network_fresh');
+    expect(calls).toBe(2);
+    resolveFirst(
+      new Response(JSON.stringify({ success: true, data: { items: [{ id: 'old' }], pagination: { total: 1 } } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    await inflight;
   });
 });

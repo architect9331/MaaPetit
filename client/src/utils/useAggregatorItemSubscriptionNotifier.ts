@@ -12,6 +12,8 @@ import {
   loadAggregatorItemSubscriptions,
   saveAggregatorItemSubscriptions,
 } from '@/components/aggregator/aggregatorItemSubscriptions';
+import { expandLocalizedMarketSearch } from '@/components/aggregator/aggregatorLocale';
+import { isGametaSource } from '@/components/aggregator/aggregatorUtils';
 import { loggers } from '@/utils/logger';
 
 const CHECK_INTERVAL_MS = 30_000;
@@ -36,17 +38,18 @@ export function useAggregatorItemSubscriptionNotifier(): void {
 
       running.current = true;
       try {
+        const source = useAppStore.getState().aggregatorSource;
+        const external = isGametaSource(source);
         const result = await dispatchDueAggregatorItemSubscriptions(
           subscriptions,
           Date.now(),
           async (itemName) => {
-            const source = useAppStore.getState().aggregatorSource;
             const response = await aggregatorFetch<AggregatorListData>({
               endpoint: 'shop_items',
-              search: itemName,
+              search: external ? expandLocalizedMarketSearch(itemName, i18n.language) : itemName,
               page: 1,
               limit: 50,
-              ...(source && source !== 'cn' ? { source } : {}),
+              ...(external ? { source } : {}),
             });
             if (response.stale || response.windowKey !== aggregatorWindowKey('shop_items')) {
               throw new Error('Shop item data is stale');

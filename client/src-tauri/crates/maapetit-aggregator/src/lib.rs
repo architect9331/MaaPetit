@@ -946,6 +946,39 @@ struct CacheEntry {
 }
 type Flight = Shared<BoxFuture<'static, Result<AggregatorFetchResponse, AggregatorError>>>;
 #[derive(Default)]
+struct BackoffState {
+    failures: u32,
+    until: i64,
+    status: u16,
+}
+impl BackoffState {
+    fn is_active(&self, now: i64) -> bool {
+        self.until > now
+    }
+    fn reset(&mut self) {
+        self.failures = 0;
+        self.until = 0;
+    }
+    fn record_failure(&mut self, status: u16, retry_after_ms: i64, now: i64) -> i64 {
+        if self.is_active(now) {
+            // Another concurrent in-flight request already entered backoff for this burst;
+            // honor any longer Retry-After without double-escalating the failure counter.
+            let candidate_until = now.saturating_add(retry_after_ms);
+            if candidate_until > self.until {
+                self.until = candidate_until;
+                self.status = status;
+            }
+            return (self.until - now).max(0);
+        }
+        let delay = retry_after_ms.max(15_000_i64 * (1_i64 << self.failures.min(3)));
+        self.failures = (self.failures + 1).min(4);
+        self.until = now.saturating_add(delay);
+        self.status = status;
+        delay
+    }
+}
+
+#[derive(Default)]
 struct Inner {
     entries: HashMap<String, CacheEntry>,
     lru: VecDeque<String>,
@@ -956,9 +989,8 @@ struct Inner {
     generation: u64,
     endpoint_generations: HashMap<&'static str, u64>,
     windows: HashMap<&'static str, String>,
-    failures: u32,
-    backoff_until: i64,
-    backoff_status: u16,
+    cn_backoff: BackoffState,
+    gameta_backoff: BackoffState,
     total_upstream_requests: u64,
     total_cache_hits: u64,
     total_not_modified_hits: u64,
@@ -967,6 +999,15 @@ struct Inner {
     persist_scheduled: bool,
     #[cfg(test)]
     disk_writes: usize,
+}
+impl Inner {
+    fn backoff_for(&self, source: AggregatorSource) -> &BackoffState {
+        if source == AggregatorSource::Cn {
+            &self.cn_backoff
+        } else {
+            &self.gameta_backoff
+        }
+    }
 }
 fn cache_key_matches_endpoint(key: &str, endpoint: AggregatorEndpoint) -> bool {
     let prefix = format!("{}:", endpoint.name());
@@ -1335,10 +1376,12 @@ impl AggregatorState {
         if purge_windows(&mut i, self.now()) {
             i.dirty = true; drop(i); self.persist_now().await; i = self.inner.lock().await;
         }
+        let now = self.now();
+        let active_backoff = i.cn_backoff.until.max(i.gameta_backoff.until);
         AggregatorCacheStatus {
             memory_entries: i.entries.len(), disk_entries: i.disk_entries,
             in_flight_requests: self.active.load(Ordering::Relaxed),
-            backoff_until: (i.backoff_until > self.now()).then_some(i.backoff_until),
+            backoff_until: (active_backoff > now).then_some(active_backoff),
             total_upstream_requests: i.total_upstream_requests,
             total_cache_hits: i.total_cache_hits, total_not_modified_hits: i.total_not_modified_hits,
         }
@@ -1634,13 +1677,13 @@ impl AggregatorState {
             return self.fetch_my_posts(request, n).await;
         }
         let cached = i.entries.get(&n.key).cloned();
-        if i.backoff_until > now && (n.source == AggregatorSource::Cn || cached.is_some()) {
+        let backoff = i.backoff_for(n.source);
+        if backoff.is_active(now) && (n.source == AggregatorSource::Cn || cached.is_some()) {
+            let status = backoff.status;
+            let retry_ms = backoff.until - now;
             i.total_cache_hits += u64::from(cached.is_some());
-            return fallback(
-                cached,
-                AggregatorError::upstream(i.backoff_status, i.backoff_until - now),
-            )
-            .map(|r| present(r, &n));
+            return fallback(cached, AggregatorError::upstream(status, retry_ms))
+                .map(|r| present(r, &n));
         }
         if let Some(ref c) = cached {
             if (request.force_refresh != Some(true) && now < c.response.expires_at)
@@ -1712,10 +1755,12 @@ impl AggregatorState {
     ) -> Result<gameta::GametaRawResult, AggregatorError> {
         let now = self.now();
         let mut i = self.inner.lock().await;
-        if i.backoff_until > now {
+        if i.gameta_backoff.is_active(now) {
+            let status = i.gameta_backoff.status;
+            let retry_ms = i.gameta_backoff.until - now;
             if let Some(stale) = i.gameta_raw.get_stale(req.path, req.window_key) {
                 i.total_cache_hits += 1;
-                let err = AggregatorError::upstream(i.backoff_status, i.backoff_until - now);
+                let err = AggregatorError::upstream(status, retry_ms);
                 return Ok(gameta::GametaRawResult {
                     entry: stale,
                     from_cache: true,
@@ -1724,10 +1769,7 @@ impl AggregatorState {
                     upstream_status: Some(err.status),
                 });
             }
-            return Err(AggregatorError::upstream(
-                i.backoff_status,
-                i.backoff_until - now,
-            ));
+            return Err(AggregatorError::upstream(status, retry_ms));
         }
         if !req.force_refresh {
             if let Some(entry) = i.gameta_raw.get_fresh(req.path, now, req.window_key) {
@@ -1810,10 +1852,28 @@ impl AggregatorState {
             .acquire()
             .await
             .map_err(|_| AggregatorError::upstream(503, 0))?;
-        self.active.fetch_add(1, Ordering::Relaxed);
         {
-            self.inner.lock().await.total_upstream_requests += 1;
+            let now = self.now();
+            let mut i = self.inner.lock().await;
+            if i.gameta_backoff.is_active(now) {
+                let status = i.gameta_backoff.status;
+                let retry_ms = i.gameta_backoff.until - now;
+                let err = AggregatorError::upstream(status, retry_ms);
+                if let Some(stale) = stale_backup {
+                    i.total_cache_hits += 1;
+                    return Ok(gameta::GametaRawResult {
+                        entry: stale,
+                        from_cache: true,
+                        stale: true,
+                        degraded_reason: Some(err.message),
+                        upstream_status: Some(err.status),
+                    });
+                }
+                return Err(err);
+            }
+            i.total_upstream_requests += 1;
         }
+        self.active.fetch_add(1, Ordering::Relaxed);
         let fetched = async {
             let resp = self
                 .client
@@ -1845,8 +1905,7 @@ impl AggregatorState {
         let mut i = self.inner.lock().await;
         match fetched {
             Ok((status, now, value)) => {
-                i.failures = 0;
-                i.backoff_until = 0;
+                i.gameta_backoff.reset();
                 let entry = gameta::GametaRawEntry {
                     kind,
                     fetched_at: now,
@@ -1868,13 +1927,10 @@ impl AggregatorState {
             }
             Err(mut e) => {
                 if e.status == 429 || e.status >= 500 {
-                    let delay = e
-                        .retry_after_ms
-                        .max(15_000_i64 * (1_i64 << i.failures.min(3)));
-                    i.failures = (i.failures + 1).min(4);
-                    i.backoff_until = self.now().saturating_add(delay);
-                    i.backoff_status = e.status;
-                    e.retry_after_ms = delay;
+                    let now = self.now();
+                    e.retry_after_ms = i
+                        .gameta_backoff
+                        .record_failure(e.status, e.retry_after_ms, now);
                 }
                 if let Some(stale) = stale_backup {
                     Ok(gameta::GametaRawResult {
@@ -1986,8 +2042,7 @@ impl AggregatorState {
         let cached = cached.filter(|c| c.response.window_key == requested_window);
         match result {
             Ok(r) => {
-                i.failures = 0;
-                i.backoff_until = 0;
+                i.cn_backoff.reset();
                 if r.source == "network_304" {
                     i.total_not_modified_hits += 1;
                 }
@@ -2007,13 +2062,10 @@ impl AggregatorState {
                 if e.status == 429
                     || (e.status >= 500 && n.endpoint != AggregatorEndpoint::ShopItemCatalog)
                 {
-                    let delay = e
-                        .retry_after_ms
-                        .max(15_000_i64 * (1_i64 << i.failures.min(3)));
-                    i.failures = (i.failures + 1).min(4);
-                    i.backoff_until = self.now().saturating_add(delay);
-                    i.backoff_status = e.status;
-                    e.retry_after_ms = delay;
+                    let now = self.now();
+                    e.retry_after_ms = i
+                        .cn_backoff
+                        .record_failure(e.status, e.retry_after_ms, now);
                 }
                 fallback(cached, e)
             }

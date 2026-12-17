@@ -135,7 +135,18 @@ describe('F-05 scoped theme contrast', () => {
       expect(externalHtml).toContain('aggregator.catalogPlanets');
       expect(externalHtml).toContain('aggregator.catalogSelectHint');
       expect(externalHtml).not.toContain('aggregator.noCode');
+
+      fixture.channel = 'vegetable_price';
+      fixture.response = response('vegetable_prices', [
+        { id: 'gm-p1', star_code: 'AA11BB22', crops_data: '番茄:45' },
+      ]);
+      const externalVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
+      expect(externalVegHtml).not.toContain('aggregator.reportRiskBannerTitle');
+      fixture.source = 'cn';
+      const cnVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
+      expect(cnVegHtml).toContain('aggregator.reportRiskBannerTitle');
     } finally {
+      fixture.channel = 'shop';
       fixture.source = 'cn';
       fixture.response = null;
     }

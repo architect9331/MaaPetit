@@ -23,6 +23,7 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
   const running = useRef(false);
   const retryAt = useRef(0);
   const lastCheckAt = useRef(0);
+  const lastSource = useRef(useAppStore.getState().aggregatorSource);
   const sentHighBySubscription = useRef(new Map<string, VegetablePriceSessionHigh>());
 
   useEffect(() => {
@@ -30,6 +31,13 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
     let active = true;
 
     const checkSubscriptions = async () => {
+      const source = useAppStore.getState().aggregatorSource;
+      if (lastSource.current !== source) {
+        lastSource.current = source;
+        sentHighBySubscription.current.clear();
+        retryAt.current = 0;
+        lastCheckAt.current = 0;
+      }
       const checkedAt = Date.now();
       if (!active || running.current || checkedAt < retryAt.current || checkedAt - lastCheckAt.current < MIN_WAKE_INTERVAL_MS) return;
       if (!getConfiguredExternalNotificationConfigs(useAppStore.getState().externalNotification).length) return;
@@ -42,7 +50,6 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
           subscriptions,
           checkedAt,
           async (crop) => {
-            const source = useAppStore.getState().aggregatorSource;
             const response = await aggregatorFetch<AggregatorListData>({
               endpoint: 'vegetable_prices',
               crop: crop ?? undefined,
@@ -89,11 +96,13 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
         if (!active) return;
 
         if (result.delivered.length) {
-          for (const alert of result.delivered) {
-            sentHighBySubscription.current.set(alert.subscription.id, {
-              windowKey: alert.windowKey,
-              price: alert.price,
-            });
+          if (useAppStore.getState().aggregatorSource === source) {
+            for (const alert of result.delivered) {
+              sentHighBySubscription.current.set(alert.subscription.id, {
+                windowKey: alert.windowKey,
+                price: alert.price,
+              });
+            }
           }
           const deliveredById = new Map(result.delivered.map((alert) => [alert.subscription.id, alert]));
           const current = loadAggregatorVegetablePriceSubscriptions();

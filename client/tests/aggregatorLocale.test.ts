@@ -47,6 +47,8 @@ describe('community market localisation', () => {
     expect(expanded.split('|')).toContain('番茄');
     expect(Array.from(expanded).length).toBeLessThanOrEqual(64);
     expect(expandLocalizedMarketSearch('ca chua', 'en-US')).toBe('ca chua');
+    // Aliases such as 雏菊 (daisy family) must also expand via the cached index.
+    expect(expandLocalizedMarketSearch('Cúc', 'vi-VN').split('|')).toContain('雏菊');
   });
 
   it('routes publish/site links to xbgd for CN and gameta.gg for external regions', () => {

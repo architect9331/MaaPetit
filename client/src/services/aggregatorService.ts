@@ -161,6 +161,13 @@ function present(r: AggregatorFetchResponse, n: ReturnType<typeof normalizeAggre
   return { ...r, data: { ...data, items: items.slice((n.page - 1) * n.limit, n.page * n.limit), pagination: { page: n.page, limit: n.limit, total, totalPages: Math.ceil(total / n.limit) } } };
 }
 
+function keyMatchesEndpoint(key: string, endpoint: AggregatorEndpoint): boolean {
+  const prefix = `${endpoint}:`;
+  if (key.startsWith(prefix)) return true;
+  const sep = key.indexOf(':');
+  return sep !== -1 && key.slice(sep + 1).startsWith(prefix);
+}
+
 /** Only used by standalone Vite development. No network occurs until fetch is called. */
 export function createAggregatorDevClient(fetcher: typeof fetch = (...args) => fetch(...args), clock = () => Date.now()) {
   const cache = new Map<string, AggregatorFetchResponse>();
@@ -173,7 +180,7 @@ export function createAggregatorDevClient(fetcher: typeof fetch = (...args) => f
       const current = aggregatorWindowKey(endpoint, clock());
       if (windows.has(endpoint) && windows.get(endpoint) !== current) {
         endpointGenerations.set(endpoint, (endpointGenerations.get(endpoint) ?? 0) + 1);
-        for (const key of flights.keys()) if (key.startsWith(`${endpoint}:`)) flights.delete(key);
+        for (const key of flights.keys()) if (keyMatchesEndpoint(key, endpoint)) flights.delete(key);
       }
       windows.set(endpoint, current);
     }
@@ -204,7 +211,7 @@ export function createAggregatorDevClient(fetcher: typeof fetch = (...args) => f
       if (endpoint) endpointGenerations.set(endpoint, (endpointGenerations.get(endpoint) ?? 0) + 1);
       else generation++;
       for (const [key, value] of cache) if (!endpoint || value.endpoint === endpoint) cache.delete(key);
-      for (const key of flights.keys()) if (!endpoint || key.startsWith(`${endpoint}:`)) flights.delete(key);
+      for (const key of flights.keys()) if (!endpoint || keyMatchesEndpoint(key, endpoint)) flights.delete(key);
       return status();
     },
     async mutate<T = unknown>(request: AggregatorMutateRequest): Promise<AggregatorMutateResponse<T>> {
@@ -217,7 +224,7 @@ export function createAggregatorDevClient(fetcher: typeof fetch = (...args) => f
       for (const endpoint of n.invalidate) {
         endpointGenerations.set(endpoint, (endpointGenerations.get(endpoint) ?? 0) + 1);
         for (const [key, value] of cache) if (value.endpoint === endpoint) cache.delete(key);
-        for (const key of flights.keys()) if (key.startsWith(`${endpoint}:`)) flights.delete(key);
+        for (const key of flights.keys()) if (keyMatchesEndpoint(key, endpoint)) flights.delete(key);
       }
       return { action: request.action, data: (sanitized?.data ?? sanitized) as T, upstreamStatus: response.status, ownerToken: typeof sanitized?.ownerToken === 'string' ? sanitized.ownerToken : null };
     },
@@ -349,14 +356,19 @@ export async function aggregatorMutate<T = unknown>(request: AggregatorMutateReq
   return apiPost('/aggregator/mutate', request);
 }
 
-/** Search canonical shop item names from the upstream catalog. */
-export async function searchShopItemCatalog(keyword: string, limit = 8): Promise<ShopItemCatalogEntry[]> {
+/** Search canonical shop item names from the active source catalog. */
+export async function searchShopItemCatalog(
+  keyword: string,
+  limit = 8,
+  source?: AggregatorSource,
+): Promise<ShopItemCatalogEntry[]> {
   const q = keyword.trim();
   if (!q) return [];
   const response = await aggregatorFetch<ShopItemCatalogData>({
     endpoint: 'shop_item_catalog',
     search: q,
     limit,
+    ...(source && source !== 'cn' ? { source } : {}),
   });
   const items = response.data?.items;
   if (!Array.isArray(items)) return [];
