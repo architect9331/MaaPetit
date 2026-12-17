@@ -306,6 +306,10 @@ export const EXTRA_FERTILIZER_COMBOS: Record<ExtraCropLocale, Record<string, Ext
       title: '木材／普通花朵純湊分法',
       note: '不混入 K≥2 的草木，直接用碎木、多餘花朵或普通石料湊滿分數，穩享 50% 碩果基礎佔比。',
     },
+    'prolific-resin': {
+      title: '普通樹膠 + 碎木少件省心法',
+      note: '普通樹膠每份計 3 分且 K=0，全程純普通料即可用不到 30 個材料輕鬆湊滿高檔位，穩享 50% 碩果佔比。',
+    },
     'prolific-weed-only': {
       title: '純雜草清空除草箱法',
       note: '純投入雜草（N=0, P=0）不會觸發另外兩種肥料加權，順手消耗緹卡除草箱存貨。',
@@ -340,6 +344,10 @@ export const EXTRA_FERTILIZER_COMBOS: Record<ExtraCropLocale, Record<string, Ext
       title: '木材・花のみ（K なし）',
       note: 'K≥2 にならないよう木材や余った花だけでスコアを稼ぎ、豊作の基本割合 50% を維持します。',
     },
+    'prolific-resin': {
+      title: '通常樹液 + 木材（少数投入）',
+      note: '通常の樹液は K=0 で 3 点分になるため、30 個未満の通常素材だけで高ティアを達成しつつ豊作 50% を維持できます。',
+    },
     'prolific-weed-only': {
       title: '雑草のみ（除草ボックス消化）',
       note: '雑草のみ（N=0, P=0）で他ボーナスを発動させず、ティカの除草ボックス在庫を消化します。',
@@ -373,6 +381,10 @@ export const EXTRA_FERTILIZER_COMBOS: Record<ExtraCropLocale, Record<string, Ext
     'prolific-wood': {
       title: '목재·일반 꽃 전용(K 제외)',
       note: 'K≥2를 피해 다른 보너스가 풍작 50% 기본 비중을 희석하지 않도록 목재·꽃으로 점수를 채웁니다.',
+    },
+    'prolific-resin': {
+      title: '일반 수지 + 목재(소량 투입)',
+      note: '일반 수지는 개당 3점(K=0)으로 일반 재료 30개 미만만으로도 높은 구간을 달성하며 풍작 50% 비중을 유지합니다.',
     },
     'prolific-weed-only': {
       title: '순수 잡초(제초 상자 정리)',

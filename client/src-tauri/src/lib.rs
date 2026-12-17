@@ -71,6 +71,10 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 "redeem-codes-changed",
                 self.0.emit("redeem-codes-changed", ()),
             ),
+            maapetit_maa::CoreEvent::IntegrityChanged => (
+                "integrity-changed",
+                self.0.emit("integrity-changed", ()),
+            ),
             maapetit_maa::CoreEvent::MouseHotkey { action } => (
                 "mxu-mouse-hotkey",
                 self.0.emit("mxu-mouse-hotkey", action.clone()),
@@ -349,6 +353,13 @@ pub fn run() {
             app.manage(std::sync::OnceLock::from(clock));
             app.manage(maa_state);
 
+            // 启动时异步执行两段式完整性校验（先 Fast 秒出结果，再后台 Full 全量校验），不阻塞窗口创建
+            let integrity_events = events.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let report = runtime::integrity::run_startup_check(&integrity_events);
+                log::info!("Startup integrity check: {}", report.summary());
+            });
+
             // 创建主窗口前清理可重建的 WebView2 磁盘缓存（此时 WebView2 尚未锁定文件）
             if let Ok(data_dir) = maapetit_storage::get_app_data_dir() {
                 let stats = runtime::run_pre_window_cleanup(&data_dir);
@@ -455,10 +466,12 @@ pub fn run() {
                         api.prevent_close();
                     }
                 }
-                // 窗口销毁时清理所有 agent 子进程与悬浮窗
+                // 窗口销毁时清理所有 agent 子进程与悬浮窗。
+                // 注意「最小化到托盘」只隐藏主窗口，不会触发 Destroyed，小地图得以保留。
                 tauri::WindowEvent::Destroyed => {
                     commands::window_pin::reset(window.app_handle());
                     commands::overlay::close(window.app_handle());
+                    commands::minimap::shutdown(window.app_handle());
                 }
                 _ => {}
             }

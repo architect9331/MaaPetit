@@ -11,6 +11,7 @@ import { cookingItems, cuisineById, recipeUsesItem } from '@/utils/handbookCooki
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
+import { AlbumControls } from './handbook/AlbumControls';
 import clsx from 'clsx';
 import {
   BookOpen,
@@ -681,6 +682,7 @@ export function CookingWorkbenchModal({
                 current={owned.size}
                 total={totalRecipes}
               />
+              <AlbumControls />
             </div>
           </header>
           {backBanner && (
@@ -804,7 +806,7 @@ export function CookingWorkbenchModal({
                   </div>
 
                   <div
-                    className="mp-segmented w-full md:w-auto max-w-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    className="mp-segmented w-full md:w-auto max-w-full overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                     role="group"
                     aria-label={t('cookingWorkbench.sortDefault')}
                   >

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { command, query, watchJournal } from '@/services/hostClient';
 import clsx from 'clsx';
@@ -10,14 +10,18 @@ import {
   Calendar,
   ChevronLeft,
   ChevronRight,
+  Clock3,
   Download,
   Fish,
+  Gauge,
   MoreHorizontal,
   RefreshCw,
   Search,
   Shell,
+  Sparkles,
   Trash2,
   User,
+  UserX,
 } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
 import { petitServerDayKey } from '@/stores/accountStateStore';
@@ -30,7 +34,12 @@ import { isTauri } from '@/utils/paths';
 import { calculateCatchRatePct } from '@/utils/fishingStats';
 import { matchesPinyinText } from '@/utils/pinyinSearch';
 import { matchesHandbookQuery } from '@/utils/handbook';
-import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { findFishCreatureId, localizedCreatureName } from '@/utils/handbookCreatures';
+import { aggregateHourlyFromDays, buildHourlySeries } from '@/utils/fishingDashboard';
+import { FishAvatar } from './fishing/FishAvatar';
+import { FishingEmptyIllustration, RarityStarPill } from './fishing/FishingCuteDecor';
+import { FishingQualityDonutCard } from './fishing/FishingQualityDonutCard';
+import { FishingTrendChart } from './fishing/FishingTrendChartCard';
 import {
   calcCatchesPerHour,
   FishingReportPanel,
@@ -54,8 +63,10 @@ import {
   localizeFishingAccountLabel,
   resolveClearAccountTarget,
   resolvePreferredAccountKey,
+  resolveRemovableUidTarget,
   sortFishingAccounts,
   type FishingClearTarget,
+  type RemovableUidTarget,
 } from '@/utils/fishingAccounts';
 import {
   calcWeightedUnitPrice,
@@ -84,6 +95,11 @@ import {
 const MODE_ORDER: readonly FishingMode[] = ['coastal', 'bazaar_bridge', 'inland_lake', 'spot', 'assist'];
 type SpeciesRarityFilter = 'all' | 'rare' | 'gold' | 'purple' | 'radiant';
 
+const CreatureWorkbenchModal = lazy(async () => {
+  const module = await import('./CreatureWorkbenchModal');
+  return { default: module.CreatureWorkbenchModal };
+});
+
 /** 将带有 `{{value}}` 的整句译文拆成前后两段，便于在数字处插入加粗等元素。 */
 function splitAroundValue(text: string): [string, string] {
   const marker = '\u0000';
@@ -105,6 +121,9 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const tauriRuntime = isTauri();
   const todayKey = petitServerDayKey();
   const anyTaskRunning = useAppStore((state) => state.instances.some((inst) => inst.isRunning));
+  const multiAccountStats = useAppStore((state) => state.multiAccountStats ?? true);
+  const multiAccountStatsRef = useRef(multiAccountStats);
+  multiAccountStatsRef.current = multiAccountStats;
   const assistRunning = useExplorationStore((state) => state.enabled && state.status === 'running');
   const liveActive = anyTaskRunning || assistRunning;
 
@@ -115,18 +134,23 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const [pendingClearTarget, setPendingClearTarget] = useState<
     (FishingClearTarget & { reportKind: StatsReportKind }) | null
   >(null);
+  const [pendingRemoveUidTarget, setPendingRemoveUidTarget] = useState<RemovableUidTarget | null>(null);
   const [data, setData] = useState<FishingStatsResponse | null>(null);
   const [harvestData, setHarvestData] = useState<HarvestStatsResponse | null>(null);
   const [selectedAccountKey, setSelectedAccountKey] = useState<string | null>(null);
   const selectedAccountKeyRef = useRef<string | null>(null);
+  const prevMultiAccountStatsRef = useRef(multiAccountStats);
   const requestSeqRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [clearing, setClearing] = useState(false);
+  const [removingUid, setRemovingUid] = useState(false);
   const [error, setError] = useState('');
   const [harvestError, setHarvestError] = useState('');
   const [speciesQuery, setSpeciesQuery] = useState('');
   const [speciesSort, setSpeciesSort] = useState<'count' | 'rarity' | 'recent'>('count');
   const [speciesRarityFilter, setSpeciesRarityFilter] = useState<SpeciesRarityFilter>('all');
+  const [overviewHourlyMetric, setOverviewHourlyMetric] = useState<'catches' | 'rate'>('catches');
+  const [previewCreatureId, setPreviewCreatureId] = useState<string | null>(null);
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const isMobile = useIsMobile();
@@ -174,10 +198,12 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         let harvestRes = harvestSettled.status === 'fulfilled' ? harvestSettled.value : null;
 
         const mergedAccounts = mergeStatsAccounts(fishRes?.accounts, harvestRes?.accounts);
+        const effectiveMultiAccount = multiAccountStatsRef.current;
         const preferredKey = resolvePreferredAccountKey(
           mergedAccounts,
           requestedKey,
           fishRes?.selected_key ?? harvestRes?.selected_key,
+          effectiveMultiAccount,
         );
 
         const refetchFish = fishRes !== null && preferredKey !== fishRes.selected_key;
@@ -223,11 +249,58 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const handleAccountChange = useCallback(
     (nextKey: string) => {
       setPendingClearTarget(null);
+      setPendingRemoveUidTarget(null);
       selectedAccountKeyRef.current = nextKey;
       setSelectedAccountKey(nextKey);
       void loadStats(false, nextKey);
     },
     [loadStats],
+  );
+
+  const handleRemoveUid = useCallback(
+    async (target: RemovableUidTarget) => {
+      const seq = ++requestSeqRef.current;
+      setRemovingUid(true);
+      try {
+        const res = await command<{
+          fishing: FishingStatsResponse;
+          harvest: HarvestStatsResponse;
+        }>('delete_stats_account', '/stats-accounts/delete', {
+          accountKey: target.key,
+        });
+        if (seq === requestSeqRef.current) {
+          const merged = mergeStatsAccounts(res.fishing?.accounts, res.harvest?.accounts);
+          const effectiveMulti = multiAccountStatsRef.current;
+          const nextKey = resolvePreferredAccountKey(
+            merged,
+            null,
+            res.fishing?.selected_key ?? res.harvest?.selected_key,
+            effectiveMulti,
+          );
+          selectedAccountKeyRef.current = nextKey;
+          setSelectedAccountKey(nextKey);
+          setData(res.fishing);
+          setHarvestData(res.harvest);
+          setError('');
+          setHarvestError('');
+          if (
+            (res.fishing && res.fishing.selected_key !== nextKey) ||
+            (res.harvest && res.harvest.selected_key !== nextKey)
+          ) {
+            void loadStats(true, nextKey);
+          }
+        }
+        toast.success(t('stats.page.toast.removedUid', { label: target.label }));
+      } catch (err) {
+        toast.error(t('stats.page.toast.removeUidFailed', { error: String(err) }));
+      } finally {
+        if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
+        setRemovingUid(false);
+      }
+    },
+    [loadStats, t],
   );
 
   const handleClear = useCallback(
@@ -287,6 +360,15 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     const harvest = watchJournal('harvest-stats-changed', refresh);
     return () => { fishing(); harvest(); };
   }, [loadStats]);
+
+  useEffect(() => {
+    if (prevMultiAccountStatsRef.current === multiAccountStats) return;
+    prevMultiAccountStatsRef.current = multiAccountStats;
+    const targetKey = multiAccountStats ? null : 'default';
+    selectedAccountKeyRef.current = targetKey;
+    setSelectedAccountKey(targetKey);
+    void loadStats(false, targetKey);
+  }, [loadStats, multiAccountStats]);
 
   // 钓鱼任务或常驻辅助运行中时每 5 秒轻量刷新一次，实时展示最新渔获
   useEffect(() => {
@@ -377,6 +459,21 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const namedTotal = useMemo(
     () => Object.values(totals?.fish ?? {}).reduce((sum, item) => sum + (item.count ?? 0), 0),
     [totals?.fish],
+  );
+
+  const overviewNormalQuality = Math.max(
+    0,
+    totalCatches - raritySummary.goldCount - raritySummary.purpleCount,
+  );
+
+  const overviewHourlyPoints = useMemo(
+    () => buildHourlySeries(aggregateHourlyFromDays(data?.stats?.days)),
+    [data?.stats?.days],
+  );
+
+  const overviewMaxSpeciesCount = useMemo(
+    () => speciesRows.reduce((mx, row) => Math.max(mx, row.count), 1),
+    [speciesRows],
   );
 
   const overviewProfitEstimate = useMemo(() => {
@@ -481,6 +578,16 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     }
     return resolveClearAccountTarget(harvestData, activeAccountKey);
   }, [activeAccountKey, data, harvestData, reportKind]);
+
+  const removeUidTarget = useMemo(
+    () => resolveRemovableUidTarget(data, harvestData, activeAccountKey),
+    [activeAccountKey, data, harvestData],
+  );
+
+  // 主应用内的统计页直接以 useAppStore 中的开关为准，避免切换后在异步落盘窗口内被旧磁盘快照卡回单账号模式。
+  const effectiveMultiAccount = multiAccountStats;
+  const hasMobileSubbarLeading =
+    sortedAccounts.length > 1 || Boolean(activeAccount?.uid) || !effectiveMultiAccount || liveActive;
 
   const reportBadges = useMemo(() => {
     if (activeTab === 'daily') {
@@ -613,6 +720,26 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             )
           ))}
 
+          {!isMobile && removeUidTarget && (
+            <button
+              type="button"
+              onClick={() => setPendingRemoveUidTarget(removeUidTarget)}
+              disabled={removingUid || clearing || loading}
+              title={t('stats.page.header.removeUidHint')}
+              aria-label={t('stats.page.header.removeUid')}
+              className="mp-btn mp-btn-sm mp-btn-ghost mp-header-action text-error shrink-0"
+            >
+              <UserX className="h-3.5 w-3.5" />
+              <span className="mp-header-action-label">{t('stats.page.header.removeUid')}</span>
+            </button>
+          )}
+
+          {!isMobile && !effectiveMultiAccount && (
+            <span className="mp-pill mp-pill-neutral shrink-0">
+              {t('stats.page.header.singleAccountMode')}
+            </span>
+          )}
+
           {!isMobile && liveActive && (
             <span className="mp-pill mp-pill-accent shrink-0">
               <span className="h-1.5 w-1.5 rounded-full bg-accent" />
@@ -735,7 +862,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         <div
           role="tablist"
           aria-label={t('stats.page.reportKinds.label')}
-          className="inline-flex items-center gap-1 rounded-[9px] border border-border bg-bg-canvas p-0.5 shadow-[var(--mp-shadow-ctrl)]"
+          className="inline-flex max-w-full items-center gap-1 overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden rounded-[9px] border border-border bg-bg-canvas p-0.5 shadow-[var(--mp-shadow-ctrl)]"
         >
           {(
             [
@@ -785,9 +912,9 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       </div>
 
       {/* Mobile Subbar: Account selector + Live badge + Month stepper */}
-      {isMobile && (sortedAccounts.length > 1 || activeAccount?.uid || liveActive || activeTab === 'daily') && (
+      {isMobile && (hasMobileSubbarLeading || activeTab === 'daily') && (
         <div className="shrink-0 px-3 py-2 border-b border-border bg-bg-canvas flex flex-wrap items-center justify-between gap-2">
-          {(sortedAccounts.length > 1 || activeAccount?.uid || liveActive) && (
+          {hasMobileSubbarLeading && (
             <div className="flex items-center gap-2 min-w-0">
               {sortedAccounts.length > 1 ? (
                 <SelectDropdown
@@ -812,6 +939,11 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                   </span>
                 )
               )}
+              {!effectiveMultiAccount && (
+                <span className="mp-pill mp-pill-neutral shrink-0">
+                  {t('stats.page.header.singleAccountMode')}
+                </span>
+              )}
               {liveActive && (
                 <span className="mp-pill mp-pill-accent shrink-0">
                   <span className="h-1.5 w-1.5 rounded-full bg-accent" />
@@ -825,7 +957,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             <div
               className={clsx(
                 'flex items-center gap-1.5 shrink-0',
-                !(sortedAccounts.length > 1 || activeAccount?.uid || liveActive) && 'w-full justify-between',
+                !hasMobileSubbarLeading && 'w-full justify-between',
               )}
             >
               <div className="inline-flex h-8 items-center gap-0.5 rounded-[8px] border border-border bg-bg-elevated px-1 shadow-[var(--mp-shadow-ctrl)]">
@@ -896,6 +1028,20 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               >
                 <Download className="w-4 h-4 text-text-secondary shrink-0" />
                 <span>{t(`stats.page.export.${reportKind}`)}</span>
+              </button>
+            )}
+            {removeUidTarget && (
+              <button
+                type="button"
+                disabled={removingUid || clearing || loading}
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setPendingRemoveUidTarget(removeUidTarget);
+                }}
+                className="w-full h-11 px-4 flex items-center gap-3 text-[13px] font-medium text-error hover:bg-error/10 disabled:opacity-45 text-left"
+              >
+                <UserX className="w-4 h-4 shrink-0" />
+                <span>{t('stats.page.header.removeUid')}</span>
               </button>
             )}
             <button
@@ -974,10 +1120,15 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
           />
         ) : (
           <div className="w-full flex flex-col gap-4 shrink-0 lg:flex-1 lg:min-h-0">
-            {/* 4 张核心 KPI 白卡（去多余图标，#107 焕彩为 0 常驻） */}
+            {/* 4 张核心 KPI 白卡（柔和星布谷地风格 + 轻图标徽章） */}
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 shrink-0">
-              <div className="mp-card p-3 sm:p-4 flex flex-col gap-2">
-                <span className="text-xs font-medium text-text-muted">{t('stats.page.kpi.catches.title')}</span>
+              <div className="mp-card mp-fish-card mp-fish-kpi p-3.5 sm:p-4 flex flex-col justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-text-secondary">{t('stats.page.kpi.catches.title')}</span>
+                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:bg-sky-400/15 dark:text-sky-300">
+                    <Fish className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                </div>
                 <div className="text-xl sm:text-2xl font-bold leading-7 tabular-nums text-text-primary flex items-baseline gap-1">
                   <span>{totalCatches.toLocaleString(lang)}</span>
                   <span className="text-[13px] font-medium text-text-secondary">{t('stats.page.kpi.catches.unit')}</span>
@@ -1011,8 +1162,13 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
 
-              <div className="mp-card p-3 sm:p-4 flex flex-col gap-2">
-                <span className="text-xs font-medium text-text-muted">{t('stats.page.kpi.duration.title')}</span>
+              <div className="mp-card mp-fish-card mp-fish-kpi p-3.5 sm:p-4 flex flex-col justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-text-secondary">{t('stats.page.kpi.duration.title')}</span>
+                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-teal-500/12 text-teal-600 dark:bg-teal-400/15 dark:text-teal-300">
+                    <Clock3 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                </div>
                 <div className="text-lg sm:text-2xl font-bold leading-6 sm:leading-7 tabular-nums text-text-primary">
                   {formatDuration(totalDuration)}
                 </div>
@@ -1025,8 +1181,13 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
 
-              <div className="mp-card p-3 sm:p-4 flex flex-col gap-2">
-                <span className="text-xs font-medium text-text-muted">{t('stats.page.kpi.sessions.title')}</span>
+              <div className="mp-card mp-fish-card mp-fish-kpi p-3.5 sm:p-4 flex flex-col justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-text-secondary">{t('stats.page.kpi.sessions.title')}</span>
+                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-purple-500/12 text-purple-600 dark:bg-purple-400/15 dark:text-purple-300">
+                    <Gauge className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                </div>
                 <div className="text-xl sm:text-2xl font-bold leading-7 tabular-nums text-text-primary flex items-baseline gap-1">
                   <span>{totalSessions.toLocaleString(lang)}</span>
                   <span className="text-[13px] font-medium text-text-secondary">{t('stats.page.kpi.sessions.unit')}</span>
@@ -1038,8 +1199,13 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
 
-              <div className="mp-card p-3 sm:p-4 flex flex-col gap-2">
-                <span className="text-xs font-medium text-text-muted">{t('stats.page.kpi.species.title')}</span>
+              <div className="mp-card mp-fish-card mp-fish-kpi p-3.5 sm:p-4 flex flex-col justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-text-secondary">{t('stats.page.kpi.species.title')}</span>
+                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-amber-500/14 text-amber-600 dark:bg-amber-400/16 dark:text-amber-300">
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                </div>
                 <div className="text-xl sm:text-2xl font-bold leading-7 tabular-nums text-text-primary flex items-baseline gap-1">
                   <span>{Object.keys(totals?.fish ?? {}).length}</span>
                   <span className="text-[13px] font-medium text-text-secondary">{t('stats.page.kpi.species.unit')}</span>
@@ -1059,11 +1225,15 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             </div>
 
             {!loading && !hasAnyStats ? (
-              <section className="flex-1 min-h-56 rounded-[8px] border border-dashed border-border-strong bg-bg-elevated flex flex-col items-center justify-center text-center gap-3 p-8">
-                <h2 className="text-base font-bold text-text-primary">{t('stats.page.empty.title')}</h2>
-                <p className="text-[13px] leading-5 text-text-muted max-w-[440px]">
-                  {t('stats.page.empty.desc')}
-                </p>
+              <section className="mp-card mp-fish-card mp-fish-empty flex-1 min-h-72 flex flex-col items-center justify-center text-center gap-3.5 p-8">
+                <FishingEmptyIllustration />
+                <div className="space-y-1.5 max-w-[460px]">
+                  <h2 className="text-base font-bold text-text-primary text-balance">{t('stats.page.empty.title')}</h2>
+                  <p className="text-xs font-medium text-accent">{t('stats.fishing.dashboard.empty.cuteSubtitle')}</p>
+                  <p className="text-[13px] leading-5 text-text-muted text-pretty">
+                    {t('stats.page.empty.desc')}
+                  </p>
+                </div>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                   <button type="button" onClick={goToFlows} className="mp-btn mp-btn-sm mp-btn-primary">
                     {t('stats.page.empty.goFlows')}
@@ -1077,6 +1247,41 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               </section>
             ) : (
               <>
+                {/* 历史可视化图表行：全周期时段效率图 + 品质与星级占比环形图 */}
+                <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 shrink-0">
+                  <section className="mp-card mp-fish-card xl:col-span-7 flex flex-col min-w-0">
+                    <div className="mp-card-head flex-wrap">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <h2 className="mp-card-title truncate">
+                          {t('stats.fishing.dashboard.chart.hourlyTitle')}
+                        </h2>
+                        <span className="hidden sm:inline text-xs text-text-muted shrink-0">
+                          {t('stats.fishing.dashboard.chart.hintHourly')}
+                        </span>
+                      </div>
+                    </div>
+                    <FishingTrendChart
+                      mode="hourly"
+                      trendPoints={[]}
+                      hourlyPoints={overviewHourlyPoints}
+                      metric="catches"
+                      onMetricChange={() => {}}
+                      hourlyMetric={overviewHourlyMetric}
+                      onHourlyMetricChange={setOverviewHourlyMetric}
+                    />
+                  </section>
+
+                  <FishingQualityDonutCard
+                    className="xl:col-span-5"
+                    gold={raritySummary.goldCount}
+                    purple={raritySummary.purpleCount}
+                    normal={overviewNormalQuality}
+                    radiant={totalRadiant}
+                    totalCatches={totalCatches}
+                    starWeights={profitSettings.starWeights}
+                  />
+                </div>
+
                 {/* 累计收益估算白卡 */}
                 <FishingProfitCard
                   title={t('stats.page.profit.title')}
@@ -1086,8 +1291,8 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                   emptyHint={t('stats.page.profit.emptyHint')}
                 />
 
-                {/* 全周期鱼种排行榜白卡（4 列 .mp-table，符合 stats-01-overview.html） */}
-                <section className="mp-card flex flex-col shrink-0">
+                {/* 全周期鱼种排行榜白卡（配鱼类游戏素材图标 + 品质星级徽章 + 分布进度条） */}
+                <section className="mp-card mp-fish-card flex flex-col shrink-0">
                   <div className="mp-card-head flex-wrap">
                     <h2 className="mp-card-title">{t('stats.page.ranking.title')}</h2>
                     <div className="flex flex-wrap items-center gap-2 min-w-0 w-full sm:w-auto">
@@ -1098,7 +1303,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                           value={speciesQuery}
                           onChange={(e) => setSpeciesQuery(e.target.value)}
                           placeholder={t('stats.page.ranking.searchPlaceholder')}
-                          className="w-full h-8 rounded-[8px] border border-border-strong bg-bg-elevated pl-8 pr-2.5 text-xs text-text-primary outline-none focus:border-accent"
+                          className="w-full h-8 rounded-xl border border-border-strong bg-bg-elevated pl-8 pr-2.5 text-xs text-text-primary outline-none focus:border-accent"
                         />
                       </div>
                       <Segmented
@@ -1159,11 +1364,16 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                           {speciesRows.map((row) => {
                             const sharePct =
                               namedTotal > 0 ? Math.round((row.count / namedTotal) * 1000) / 10 : 0;
+                            const barPct = Math.max(
+                              5,
+                              Math.round((row.count / Math.max(1, overviewMaxSpeciesCount)) * 100),
+                            );
                             const priceInfo = lookupFishPriceInfo(row.name, row.rarity);
                             const unitWeighted = priceInfo
                               ? calcWeightedUnitPrice(priceInfo.sellPrices, profitSettings.starWeights)
                               : null;
                             const displayName = localizedCreatureName(row.name, lang);
+                            const creatureId = findFishCreatureId(row.name);
                             const rowPriceTitle = priceInfo && unitWeighted !== null
                               ? t('stats.page.ranking.priceTitle', {
                                   name: displayName,
@@ -1174,39 +1384,56 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                                   total: formatDough(unitWeighted * row.count),
                                 })
                               : undefined;
+                            const barTone =
+                              row.rarity === 'gold'
+                                ? 'bg-amber-400'
+                                : row.rarity === 'purple'
+                                  ? 'bg-purple-400'
+                                  : 'bg-sky-400';
                             return (
                               <tr key={row.name} title={rowPriceTitle}>
                                 <td className="!pl-4">
-                                  <span className="inline-flex items-center gap-2 font-medium text-text-primary">
-                                    <span>{displayName}</span>
-                                    <RadiantBadge count={row.radiantCount} />
-                                  </span>
+                                  {creatureId ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewCreatureId(creatureId)}
+                                      className="inline-flex items-center gap-2.5 font-medium text-text-primary hover:text-accent text-left transition-colors"
+                                    >
+                                      <FishAvatar name={row.name} rarity={row.rarity} size={28} />
+                                      <span className="truncate">{displayName}</span>
+                                      <RadiantBadge count={row.radiantCount} />
+                                    </button>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-2.5 font-medium text-text-primary">
+                                      <FishAvatar name={row.name} rarity={row.rarity} size={28} />
+                                      <span className="truncate">{displayName}</span>
+                                      <RadiantBadge count={row.radiantCount} />
+                                    </span>
+                                  )}
                                 </td>
                                 <td>
-                                  <span
-                                    className={clsx(
-                                      'mp-pill',
-                                      row.rarity === 'gold'
-                                        ? 'mp-pill-gold'
-                                        : row.rarity === 'purple'
-                                          ? 'mp-pill-purple'
-                                          : 'mp-pill-neutral',
-                                    )}
-                                  >
-                                    {row.rarity === 'gold'
-                                      ? t('stats.page.rarity.gold')
-                                      : row.rarity === 'purple'
-                                        ? t('stats.page.rarity.purple')
-                                        : t('stats.page.rarity.normal')}
-                                  </span>
+                                  <RarityStarPill rarity={row.rarity} />
                                 </td>
                                 <td className="r tabular-nums">
-                                  <span className="font-semibold text-text-primary">
-                                    {row.count.toLocaleString(lang)}
-                                  </span>
-                                  <span className="inline-block w-12 text-xs text-text-muted ml-2">
-                                    {sharePct}%
-                                  </span>
+                                  <div className="flex flex-col items-end gap-1">
+                                    <div>
+                                      <span className="font-semibold text-text-primary">
+                                        {row.count.toLocaleString(lang)}
+                                      </span>
+                                      <span className="inline-block w-12 text-xs text-text-muted ml-2">
+                                        {sharePct}%
+                                      </span>
+                                    </div>
+                                    <div
+                                      className="h-1 w-24 overflow-hidden rounded-full bg-bg-panel"
+                                      aria-hidden="true"
+                                    >
+                                      <div
+                                        className={clsx('h-full rounded-full', barTone)}
+                                        style={{ width: `${barPct}%` }}
+                                      />
+                                    </div>
+                                  </div>
                                 </td>
                                 <td className="r !pr-4 font-mono text-xs text-text-muted tabular-nums">
                                   {formatDateTime(row.lastCaughtAt)}
@@ -1221,7 +1448,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 </section>
 
                 {/* 分模式效率对比 */}
-                <section className="mp-card shrink-0">
+                <section className="mp-card mp-fish-card shrink-0">
                   <div className="mp-card-head flex-wrap">
                     <h2 className="mp-card-title">{t('stats.page.modes.title')}</h2>
                     {totals?.first_recorded_at && (
@@ -1291,6 +1518,18 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         )}
       </div>
 
+      {previewCreatureId && (
+        <Suspense fallback={null}>
+          <CreatureWorkbenchModal
+            key={previewCreatureId}
+            open
+            variant="modal"
+            initialCreatureId={previewCreatureId}
+            onClose={() => setPreviewCreatureId(null)}
+          />
+        </Suspense>
+      )}
+
       <ConfirmDialog
         open={pendingClearTarget !== null}
         title={t(`stats.page.clear.title.${pendingClearKind}`)}
@@ -1310,6 +1549,25 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
           }
         }}
         onCancel={() => setPendingClearTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={pendingRemoveUidTarget !== null}
+        title={t('stats.page.removeUid.title')}
+        message={t('stats.page.removeUid.message', {
+          label: pendingRemoveUidTarget?.label ?? '',
+        })}
+        confirmText={t('stats.page.removeUid.confirm')}
+        cancelText={t('stats.page.removeUid.cancel')}
+        destructive
+        onConfirm={() => {
+          const target = pendingRemoveUidTarget;
+          setPendingRemoveUidTarget(null);
+          if (target) {
+            void handleRemoveUid(target);
+          }
+        }}
+        onCancel={() => setPendingRemoveUidTarget(null)}
       />
     </div>
   );
