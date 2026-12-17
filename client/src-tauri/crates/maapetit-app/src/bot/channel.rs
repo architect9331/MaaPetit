@@ -6,6 +6,7 @@ use maapetit_notification::NotificationConfig;
 use maapetit_notification::{qq_bot_markdown_chunks, qq_bot_text_chunks};
 use serde_json::Value;
 
+use super::auth;
 use super::note;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -24,20 +25,34 @@ pub enum ReplyTarget {
         app_secret: String,
         openid: String,
         markdown: bool,
+        /// Original inbound message id, used for a passive reply when still valid.
+        msg_id: String,
+        /// Authorization epoch captured when the request was accepted. The
+        /// epoch advances on switch off→on or QQ/WeChat binding changes.
+        auth_epoch: u64,
     },
     Weixin {
         binding_id: String,
         context_token: String,
+        auth_epoch: u64,
     },
 }
 
 impl ReplyTarget {
-    pub fn from_qq(target: &Target) -> Self {
+    pub fn from_qq(target: &Target, msg_id: &str, auth_epoch: u64) -> Self {
         Self::Qq {
             app_id: target.app_id.clone(),
             app_secret: target.app_secret.clone(),
             openid: target.openid.clone(),
             markdown: target.markdown,
+            msg_id: msg_id.to_string(),
+            auth_epoch,
+        }
+    }
+
+    pub fn auth_epoch(&self) -> u64 {
+        match self {
+            Self::Qq { auth_epoch, .. } | Self::Weixin { auth_epoch, .. } => *auth_epoch,
         }
     }
 }
@@ -102,9 +117,14 @@ pub fn target_still_valid(config: &AppConfigState, target: &Target) -> bool {
     })
 }
 
-/// Validate a reply address against the latest config and switch.
+/// Validate a reply address against the latest config, revision and switch.
 pub fn target_valid(config: &AppConfigState, target: &ReplyTarget) -> Result<(), String> {
-    if !commands_enabled(config) {
+    let epoch = auth::current_epoch(config);
+    if target.auth_epoch() != epoch {
+        return Err("Bot 指令授权已变更".into());
+    }
+    let snapshot = config.snapshot();
+    if !commands_enabled_value(&snapshot.value["settings"]["externalNotification"]["delivery"]) {
         return Err("Bot 指令控制已关闭".into());
     }
     match target {
@@ -169,10 +189,20 @@ async fn send_qq_segments(
     chunks: &[String],
     markdown: bool,
     keyboard: Option<Value>,
+    check: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<(), SegmentError> {
     for (index, chunk) in chunks.iter().enumerate() {
         let mut refreshed = false;
         loop {
+            if !check() {
+                return Err(SegmentError {
+                    failure: QqSendFailure::Unknown {
+                        http: None,
+                        reason: "授权或绑定已变更",
+                    },
+                    accepted: index,
+                });
+            }
             *seq += 1;
             let keyboard = if markdown && chunks.len() == 1 {
                 keyboard.clone()
@@ -219,8 +249,9 @@ async fn send_qq_chunks(
     chunks: &[String],
     markdown: bool,
     keyboard: Option<Value>,
+    check: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<(), QqSendFailure> {
-    send_qq_segments(token, target, msg_id, seq, chunks, markdown, keyboard)
+    send_qq_segments(token, target, msg_id, seq, chunks, markdown, keyboard, check)
         .await
         .map_err(|error| {
             if error.accepted > 0 {
@@ -247,6 +278,7 @@ pub async fn send_qq_reply(
     text: &str,
     markdown_override: Option<&str>,
     keyboard: Option<Value>,
+    check: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<(), QqSendFailure> {
     let msg_id = (!msg_id.is_empty()).then_some(msg_id);
     if target.markdown {
@@ -274,6 +306,7 @@ pub async fn send_qq_reply(
                     &chunks,
                     true,
                     with_keyboard,
+                    check,
                 )
                 .await
                 {
@@ -291,26 +324,27 @@ pub async fn send_qq_reply(
                             &chunks,
                             true,
                             None,
+                            check,
                         )
                         .await
                         {
                             Ok(()) => return Ok(()),
                             Err(plain_failure) if plain_failure.allows_fallback() => {
-                                return send_plain(token, target, msg_id, seq, text).await;
+                                return send_plain(token, target, msg_id, seq, text, check).await;
                             }
                             Err(failure) => return Err(failure),
                         }
                     }
                     Err(failure) if failure.allows_fallback() && chunks.len() == 1 => {
-                        return send_plain(token, target, msg_id, seq, text).await;
+                        return send_plain(token, target, msg_id, seq, text, check).await;
                     }
                     Err(failure) => return Err(failure),
                 }
             }
-            Err(_) => return send_plain(token, target, msg_id, seq, text).await,
+            Err(_) => return send_plain(token, target, msg_id, seq, text, check).await,
         }
     }
-    send_plain(token, target, msg_id, seq, text).await
+    send_plain(token, target, msg_id, seq, text, check).await
 }
 
 async fn send_plain(
@@ -319,9 +353,10 @@ async fn send_plain(
     msg_id: Option<&str>,
     seq: &mut u64,
     text: &str,
+    check: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<(), QqSendFailure> {
     let chunks = qq_bot_text_chunks(text);
-    send_qq_chunks(token, target, msg_id, seq, &chunks, false, None).await
+    send_qq_chunks(token, target, msg_id, seq, &chunks, false, None, check).await
 }
 
 /// Send an asynchronous result (stats, start result or timeout) to the original
@@ -333,12 +368,15 @@ pub async fn send_target_message(
     markdown: Option<&str>,
 ) -> Result<(), String> {
     target_valid(config, target)?;
+    let check = || target_valid(config, target).is_ok();
     match target {
         ReplyTarget::Qq {
             app_id,
             app_secret,
             openid,
             markdown: markdown_enabled,
+            msg_id,
+            ..
         } => {
             let target = Target {
                 app_id: app_id.clone(),
@@ -353,11 +391,12 @@ pub async fn send_target_message(
             send_qq_reply(
                 &mut token,
                 &target,
-                "",
+                msg_id,
                 &mut seq,
                 text,
                 markdown,
                 None,
+                &check,
             )
             .await
             .map_err(|error| error.safe_message())
@@ -365,9 +404,15 @@ pub async fn send_target_message(
         ReplyTarget::Weixin {
             binding_id,
             context_token,
-        } => maapetit_notification::weixin::reply_command(binding_id, context_token, text)
-            .await
-            .map_err(|error| error),
+            ..
+        } => maapetit_notification::weixin::reply_command_checked(
+            binding_id,
+            context_token,
+            text,
+            &check,
+        )
+        .await
+        .map_err(|error| error),
     }
 }
 
@@ -379,6 +424,72 @@ pub async fn token_for(target: &Target) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn config_with_switch(dir: &std::path::Path, bot_commands: bool) -> (AppConfigState, u64) {
+        let store = AppConfigState::open(dir, dir);
+        let revision = store
+            .save_config(
+                0,
+                json!({
+                    "version":"1.0",
+                    "instances":[],
+                    "settings":{"externalNotification":{
+                        "delivery":{"enable":true,"botCommands":bot_commands},
+                        "configs":[]
+                    }}
+                }),
+            )
+            .unwrap();
+        (store, revision)
+    }
+
+    #[test]
+    fn config_change_and_switch_off_on_invalidate_pending_targets() {
+        let dir = std::env::temp_dir().join(format!("maapetit-bot-epoch-{}", uuid::Uuid::new_v4()));
+        let (store, revision) = config_with_switch(&dir, true);
+        let epoch = auth::current_epoch(&store);
+        let old = ReplyTarget::Weixin {
+            binding_id: "b".into(),
+            context_token: "c".into(),
+            auth_epoch: epoch,
+        };
+        // Off then back on: the old epoch must not become valid again.
+        let _revision = store
+            .save_config(revision, json!({"version":"1.0","instances":[],"settings":{"externalNotification":{"delivery":{"enable":true,"botCommands":false},"configs":[]}}}))
+            .unwrap();
+        let _ = auth::current_epoch(&store);
+        let revision = store
+            .save_config(_revision, json!({"version":"1.0","instances":[],"settings":{"externalNotification":{"delivery":{"enable":true,"botCommands":true},"configs":[]}}}))
+            .unwrap();
+        let current_epoch = auth::current_epoch(&store);
+        let error = target_valid(&store, &old).unwrap_err();
+        assert!(error.contains("授权已变更"), "{error}");
+
+        let current = ReplyTarget::Weixin {
+            binding_id: "b".into(),
+            context_token: "c".into(),
+            auth_epoch: current_epoch,
+        };
+        let error = target_valid(&store, &current).unwrap_err();
+        assert!(error.contains("绑定"), "{error}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn switch_off_message_wins_for_current_epoch() {
+        let dir = std::env::temp_dir().join(format!("maapetit-bot-switch-{}", uuid::Uuid::new_v4()));
+        let (store, _revision) = config_with_switch(&dir, false);
+        let epoch = auth::current_epoch(&store);
+        let target = ReplyTarget::Weixin {
+            binding_id: "b".into(),
+            context_token: "c".into(),
+            auth_epoch: epoch,
+        };
+        let error = target_valid(&store, &target).unwrap_err();
+        assert!(error.contains("已关闭"), "{error}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn auth_failure_refreshes_token_only_once() {

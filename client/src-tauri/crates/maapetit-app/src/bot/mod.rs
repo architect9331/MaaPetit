@@ -11,12 +11,14 @@
 
 use std::sync::Arc;
 
+pub mod auth;
 pub mod channel;
 pub mod command;
 pub mod i18n;
 pub mod start;
 pub mod stats;
 pub mod qq;
+pub mod seen;
 pub mod weixin;
 
 /// Callback used to ask the desktop UI to switch to an instance and start it.
@@ -27,8 +29,9 @@ pub type StartNotifier = Arc<dyn Fn(String, String) -> bool + Send + Sync>;
 /// Parameters: kind ("progress"/"summary"), request id. Returns whether the event was emitted.
 pub type StatNotifier = Arc<dyn Fn(&'static str, String) -> bool + Send + Sync>;
 
+pub use auth::watch as watch_auth;
 pub use qq::run as run_qq;
-pub use start::complete_start;
+pub use start::{complete_start, validate_start_request};
 pub use stats::complete_stats;
 pub use weixin::run as run_weixin;
 

@@ -15,11 +15,74 @@ export type QqStatsKind = 'progress' | 'summary';
 
 const log = loggers.app;
 
+type StatsScopeErrorCode = 'account-unknown' | 'scope-changed';
+
+class StatsScopeError extends Error {
+  constructor(readonly code: StatsScopeErrorCode) {
+    super(code);
+  }
+}
+
+/** Resolve the ledger key at query time. Single-account mode never asks for a cached UID. */
+export function resolveQqStatsAccount(
+  multiAccountEnabled: boolean,
+  cachedAccountKey: string | null | undefined,
+): string | null {
+  if (!multiAccountEnabled) return 'default';
+  const key = cachedAccountKey?.trim();
+  return key ? key : null;
+}
+
+export interface QqStatsScope {
+  kind: QqStatsKind;
+  accountKey: string;
+  multiAccountEnabled: boolean;
+  activeRunId: string | undefined;
+  activeRunStartedAt: number | undefined;
+  activeTaskIds: number[];
+  gameDay: string;
+  compact: boolean;
+}
+
+/** Freeze account/run/game-day/detail at query time, before awaiting the ledger. */
+export function resolveQqStatsScope(
+  kind: QqStatsKind,
+  multiAccountEnabled: boolean,
+  cachedAccountKey: string | null | undefined,
+  active:
+    | { activeRunId?: string; activeRunStartedAt?: number; pendingTaskIds?: number[] }
+    | undefined,
+  detailLevel: 'compact' | 'detailed' | undefined,
+  now = Date.now(),
+): QqStatsScope | null {
+  const accountKey = resolveQqStatsAccount(multiAccountEnabled, cachedAccountKey);
+  if (!accountKey) return null;
+  return {
+    kind,
+    accountKey,
+    multiAccountEnabled,
+    activeRunId: active?.activeRunId,
+    activeRunStartedAt: active?.activeRunStartedAt,
+    activeTaskIds: active?.pendingTaskIds ?? [],
+    gameDay: petitServerDayKey(now),
+    compact: detailLevel === 'compact',
+  };
+}
+
 function belongsToActiveRun(
   session: FishingSessionEntry,
   activeRunId: string,
   activeRunStartedAt: number | undefined,
+  activeTaskIds: readonly number[],
 ): boolean {
+  const taskId = session.meta?.maa_task_id;
+  if (
+    activeTaskIds.length > 0 &&
+    typeof taskId === 'number' &&
+    !activeTaskIds.includes(taskId)
+  ) {
+    return false;
+  }
   const owner = session.meta?.maa_run_id;
   if (typeof owner === 'string' && owner.trim() !== '') {
     return owner === activeRunId;
@@ -36,6 +99,7 @@ export function selectQqStatsSessions(
   stats: FishingStatsResponse,
   activeRunId: string | undefined,
   activeRunStartedAt: number | undefined,
+  activeTaskIds: readonly number[],
   today: string,
 ): FishingSessionEntry[] {
   const sessions: FishingSessionEntry[] = [];
@@ -45,7 +109,7 @@ export function selectQqStatsSessions(
         if (
           activeRunId &&
           session.status === 'running' &&
-          belongsToActiveRun(session, activeRunId, activeRunStartedAt)
+          belongsToActiveRun(session, activeRunId, activeRunStartedAt, activeTaskIds)
         ) {
           sessions.push(session);
         }
@@ -57,52 +121,97 @@ export function selectQqStatsSessions(
   return sessions;
 }
 
-async function loadSessions(kind: QqStatsKind): Promise<FishingSessionEntry[]> {
-  const accountKey = useAccountStateStore.getState().data?.account_key ?? null;
-  const stats = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey });
+async function loadStats(scope: QqStatsScope): Promise<FishingStatsResponse> {
+  const stats = await invoke<FishingStatsResponse>('get_fishing_stats', {
+    accountKey: scope.accountKey,
+  });
+  // Explicit-key reads must come back from exactly the requested ledger. A
+  // cached UID may also be stale after switching account rules.
+  if (stats.selected_key !== scope.accountKey) {
+    throw new StatsScopeError('scope-changed');
+  }
+  if (stats.stats.account_key && stats.stats.account_key !== scope.accountKey) {
+    throw new StatsScopeError('scope-changed');
+  }
+  if (
+    scope.multiAccountEnabled &&
+    scope.accountKey !== 'default' &&
+    stats.multi_account_enabled === false
+  ) {
+    throw new StatsScopeError('scope-changed');
+  }
+  return stats;
+}
+
+async function loadSessions(kind: QqStatsKind): Promise<{ sessions: FishingSessionEntry[]; scope: QqStatsScope }> {
   const app = useAppStore.getState();
   const active = app.instances.find((instance) => instance.id === app.activeInstanceId);
-  return selectQqStatsSessions(
+  const activeTaskIds = app.activeInstanceId
+    ? app.instancePendingTaskIds[app.activeInstanceId] ?? []
+    : [];
+  const scope = resolveQqStatsScope(
     kind,
-    stats,
-    active?.activeRunId,
-    active?.activeRunStartedAt,
-    petitServerDayKey(),
+    app.multiAccountStats !== false,
+    useAccountStateStore.getState().data?.account_key,
+    active ? { ...active, pendingTaskIds: activeTaskIds } : undefined,
+    app.externalNotification?.delivery?.detailLevel,
   );
+  if (!scope) throw new StatsScopeError('account-unknown');
+  if (kind === 'progress' && !scope.activeRunId) {
+    return { sessions: [], scope };
+  }
+  const stats = await loadStats(scope);
+  return {
+    sessions: selectQqStatsSessions(
+      kind,
+      stats,
+      scope.activeRunId,
+      scope.activeRunStartedAt,
+      scope.activeTaskIds,
+      scope.gameDay,
+    ),
+    scope,
+  };
 }
 
 /**
  * QQ 指令 /钓鱼进度、/钓鱼小结：复用内置的钓鱼小结格式。
  * - progress：当前活动自动流本轮（按 activeRunId 锁定）
  * - summary：今天（06:00 游戏日）的全部场次
- * 详略跟随通知设置里的 detailLevel。
+ * 账号、活动实例、运行号、游戏日和详略都在读取账本前固定。
  */
 export async function sendQqStats(kind: QqStatsKind, requestId: string): Promise<void> {
-  let sessions: FishingSessionEntry[];
+  let loaded: { sessions: FishingSessionEntry[]; scope: QqStatsScope };
   try {
-    sessions = await loadSessions(kind);
+    loaded = await loadSessions(kind);
   } catch (err) {
     log.warn('读取钓鱼统计失败', err);
-    await invoke('qq_stats_reply', {
-      requestId,
-      plain: i18n.t('notification.botStatsReadFailed'),
-    });
+    const key =
+      err instanceof StatsScopeError && err.code === 'account-unknown'
+        ? 'notification.botStatsAccountUnknown'
+        : err instanceof StatsScopeError
+          ? 'notification.botStatsScopeChanged'
+          : 'notification.botStatsReadFailed';
+    await invoke('qq_stats_reply', { requestId, plain: i18n.t(key) });
     return;
   }
+  const { sessions, scope } = loaded;
   if (sessions.length === 0) {
-    const text = i18n.t(
-      kind === 'progress' ? 'notification.botStatsEmptyProgress' : 'notification.botStatsEmptySummary',
-    );
-    await invoke('qq_stats_reply', { requestId, plain: text });
+    const key =
+      kind === 'progress'
+        ? scope.activeRunId
+          ? 'notification.botStatsProgressUnavailable'
+          : 'notification.botStatsEmptyProgress'
+        : 'notification.botStatsEmptySummary';
+    await invoke('qq_stats_reply', { requestId, plain: i18n.t(key) });
     return;
   }
-  const compact = useAppStore.getState().externalNotification?.delivery?.detailLevel === 'compact';
   const aggregate = aggregateFishingSessions(sessions);
   const title = i18n.t(
     kind === 'progress' ? 'notification.botStatsTitleProgress' : 'notification.botStatsTitleSummary',
   );
-  const plain = `${title}\n${formatFishingSummary(aggregate, compact)}`;
-  const markdown = `**${escapeQqLine(title)}**\n${qqFishingLines(aggregate, compact)
+  const plain = `${title}\n${formatFishingSummary(aggregate, scope.compact)}`;
+  const markdown = `**${escapeQqLine(title)}**\n${qqFishingLines(aggregate, scope.compact)
     .map(escapeQqLine)
     .join('\n')}`;
   await invoke('qq_stats_reply', { requestId, plain, markdown });

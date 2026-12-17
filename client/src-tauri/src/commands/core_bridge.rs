@@ -1345,6 +1345,12 @@ pub async fn qq_stats_reply(
     maapetit_app::bot::complete_stats(&project, &request_id, &plain, markdown.as_deref()).await
 }
 
+/// 桌面端执行启动前复核请求 ID、期限、开关、绑定和实例。
+#[tauri::command]
+pub fn qq_start_check(project: State<'_, Arc<AppConfigState>>, request_id: String) -> bool {
+    maapetit_app::bot::validate_start_request(&project, &request_id).is_ok()
+}
+
 /// 桌面端完成 QQ/微信启动请求后回传真实结果。
 #[tauri::command]
 pub async fn qq_start_result(

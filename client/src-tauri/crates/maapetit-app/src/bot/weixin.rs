@@ -7,9 +7,11 @@ use maapetit_config::AppConfigState;
 use maapetit_maa::MaaState;
 use maapetit_notification::weixin::{self, CommandUpdate};
 
+use super::auth;
 use super::channel::{commands_enabled, ReplyTarget};
 use super::command::{self, CommandAction};
 use super::i18n::Lang;
+use super::seen;
 use super::{note, start, stats, StartNotifier, StatNotifier};
 
 /// Cursor and binding identity for the long-poll loop.
@@ -81,6 +83,10 @@ pub async fn run(
                     if !command::is_command_message(text) {
                         continue;
                     }
+                    if !seen::claim_inbound("weixin", &message.id) {
+                        log::debug!("weixin command gateway: duplicate message ignored");
+                        continue;
+                    }
                     note(&format!("weixin received command: {}", command::command_kind(text)));
                     if !commands_enabled(&config) {
                         let _ = weixin::reply_command(
@@ -96,12 +102,14 @@ pub async fn run(
                         connected_noted = false;
                         break;
                     }
+                    let check = || commands_enabled(&config);
                     match command::plan(text, &config, &maa_state) {
                         CommandAction::Reply { text: reply, .. } => {
-                            if let Err(error) = weixin::reply_command(
+                            if let Err(error) = weixin::reply_command_checked(
                                 &update.binding_id,
                                 &message.context_token,
                                 &reply,
+                                &check,
                             )
                             .await
                             {
@@ -109,21 +117,25 @@ pub async fn run(
                             }
                         }
                         CommandAction::Start { id, name } => {
+                            let auth_epoch = auth::current_epoch(&config);
                             let reply = start::queue_start(
                                 Arc::clone(&config),
+                                Arc::clone(&maa_state),
                                 ReplyTarget::Weixin {
                                     binding_id: update.binding_id.clone(),
                                     context_token: message.context_token.clone(),
+                                    auth_epoch,
                                 },
                                 &id,
                                 &name,
                                 &on_start,
                             )
                             .await;
-                            if let Err(error) = weixin::reply_command(
+                            if let Err(error) = weixin::reply_command_checked(
                                 &update.binding_id,
                                 &message.context_token,
                                 &reply,
+                                &check,
                             )
                             .await
                             {
@@ -131,12 +143,14 @@ pub async fn run(
                             }
                         }
                         CommandAction::Stats(kind) => {
+                            let auth_epoch = auth::current_epoch(&config);
                             stats::request_stats(
                                 Arc::clone(&config),
                                 kind.as_str(),
                                 ReplyTarget::Weixin {
                                     binding_id: update.binding_id.clone(),
                                     context_token: message.context_token.clone(),
+                                    auth_epoch,
                                 },
                                 &on_stats,
                             )
@@ -186,5 +200,16 @@ mod tests {
         assert!(state.accept(&update("a", "cursor-a")));
         assert!(state.accept(&update("a", "")));
         assert_eq!(state.cursor, "cursor-a");
+    }
+
+    #[test]
+    fn reset_forces_a_fresh_binding_after_disconnect() {
+        let mut state = CursorState::default();
+        assert!(state.accept(&update("a", "cursor-a")));
+        state.reset();
+        assert_eq!(state.cursor, "");
+        assert!(state.binding.is_none());
+        assert!(state.accept(&update("a", "cursor-b")));
+        assert_eq!(state.cursor, "cursor-b");
     }
 }

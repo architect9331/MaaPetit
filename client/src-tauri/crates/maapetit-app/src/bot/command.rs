@@ -113,7 +113,7 @@ pub fn instances(config: &AppConfigState) -> Vec<(String, String)> {
     result
 }
 
-fn is_running(maa_state: &MaaState, id: &str) -> bool {
+pub(crate) fn is_running(maa_state: &MaaState, id: &str) -> bool {
     maa::get_instance_state(maa_state, id).is_ok_and(|state| state.is_running)
 }
 

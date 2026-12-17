@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { selectQqStatsSessions } from '@/utils/qqStatsReport';
+import {
+  resolveQqStatsAccount,
+  resolveQqStatsScope,
+  selectQqStatsSessions,
+} from '@/utils/qqStatsReport';
 import type {
   FishingSessionEntry,
   FishingStatsResponse,
@@ -10,6 +14,7 @@ function session(
   status: string,
   run: string | undefined,
   startedAt = '2026-12-17T00:00:00+08:00',
+  taskId = 7,
 ): FishingSessionEntry {
   return {
     id,
@@ -25,7 +30,7 @@ function session(
     eats: 0,
     escaped: 0,
     timeouts: 0,
-    meta: run ? { maa_run_id: run, maa_task_id: 7 } : { maa_task_id: 7 },
+    meta: run ? { maa_run_id: run, maa_task_id: taskId } : { maa_task_id: taskId },
   };
 }
 
@@ -60,6 +65,7 @@ describe('Bot fishing report session selection', () => {
       stats,
       'run-current',
       activeRunStartedAt,
+      [7],
       '2026-12-17',
     );
     expect(selected.map((entry) => entry.id)).toEqual(['current']);
@@ -67,7 +73,7 @@ describe('Bot fishing report session selection', () => {
 
   it('progress is empty when no auto-flow is active', () => {
     expect(
-      selectQqStatsSessions('progress', stats, undefined, undefined, '2026-12-17'),
+      selectQqStatsSessions('progress', stats, undefined, undefined, [], '2026-12-17'),
     ).toEqual([]);
   });
 
@@ -92,9 +98,36 @@ describe('Bot fishing report session selection', () => {
       legacy,
       'run-current',
       activeRunStartedAt,
+      [7],
       '2026-12-17',
     );
     expect(selected.map((entry) => entry.id)).toEqual(['active-legacy']);
+  });
+
+  it('progress excludes sessions from another native task in the same run', () => {
+    const withTask: FishingStatsResponse = {
+      ...stats,
+      stats: {
+        ...stats.stats,
+        days: {
+          '2026-12-17': {
+            sessions: [
+              session('task-7', 'running', 'run-current', '2026-12-17T00:00:00+08:00', 7),
+              session('task-9', 'running', 'run-current', '2026-12-17T00:00:00+08:00', 9),
+            ],
+          },
+        },
+      },
+    };
+    const selected = selectQqStatsSessions(
+      'progress',
+      withTask,
+      'run-current',
+      activeRunStartedAt,
+      [7],
+      '2026-12-17',
+    );
+    expect(selected.map((entry) => entry.id)).toEqual(['task-7']);
   });
 
   it('summary includes every session of the current game day only', () => {
@@ -103,8 +136,47 @@ describe('Bot fishing report session selection', () => {
       stats,
       'run-current',
       activeRunStartedAt,
+      [7],
       '2026-12-17',
     );
     expect(selected.map((entry) => entry.id)).toEqual(['current', 'stale', 'finished']);
+  });
+
+  it('single-account mode explicitly targets default even with a cached UID', () => {
+    expect(resolveQqStatsAccount(false, 'CN:102337275')).toBe('default');
+  });
+
+  it('multi-account mode uses the cached account and never guesses when missing', () => {
+    expect(resolveQqStatsAccount(true, 'CN:102337275')).toBe('CN:102337275');
+    expect(resolveQqStatsAccount(true, null)).toBeNull();
+    expect(resolveQqStatsAccount(true, '   ')).toBeNull();
+  });
+
+  it('freezes the game day at query time across the 06:00 reset', () => {
+    const beforeReset = resolveQqStatsScope(
+      'summary',
+      false,
+      'CN:102337275',
+      undefined,
+      undefined,
+      Date.parse('2026-12-17T05:59:00+08:00'),
+    );
+    const afterReset = resolveQqStatsScope(
+      'summary',
+      false,
+      'CN:102337275',
+      undefined,
+      undefined,
+      Date.parse('2026-12-17T06:01:00+08:00'),
+    );
+    expect(beforeReset?.gameDay).toBe('2026-12-16');
+    expect(afterReset?.gameDay).toBe('2026-12-17');
+    expect(beforeReset?.accountKey).toBe('default');
+  });
+
+  it('refuses to create a scope when multi-account mode cannot identify the account', () => {
+    expect(
+      resolveQqStatsScope('summary', true, null, undefined, undefined, Date.parse('2026-12-17T12:00:00+08:00')),
+    ).toBeNull();
   });
 });

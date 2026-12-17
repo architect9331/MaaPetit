@@ -270,36 +270,49 @@ function App() {
       const id = event.payload?.instanceId;
       const requestId = event.payload?.requestId;
       if (!id || !requestId) return;
-      const state = useAppStore.getState();
-      const target = state.instances.find((inst) => inst.id === id);
-      if (!target) {
-        void invoke('qq_start_result', {
-          requestId,
-          status: 'failed',
-          reason: 'missing',
-        }).catch(() => {});
-        return;
-      }
-      state.setActiveInstance(id);
-      state.setCurrentPage('main');
-      void taskStartService
-        .startWithPreflight(target)
-        .then(async (outcome) => {
-          log.info(`QQ 指令启动 ${target.name}: ${outcome.status}`);
-          await invoke('qq_start_result', {
-            requestId,
-            status: outcome.status,
-            reason: outcome.status === 'failed' ? outcome.reason : undefined,
-          });
-        })
-        .catch(async (err) => {
-          log.error(`QQ 指令启动 ${target.name} 失败`, err);
+      void (async () => {
+        const state = useAppStore.getState();
+        const target = state.instances.find((inst) => inst.id === id);
+        if (!target) {
           await invoke('qq_start_result', {
             requestId,
             status: 'failed',
-            reason: 'start',
+            reason: 'missing',
           }).catch(() => {});
-        });
+          return;
+        }
+        // 执行前复核请求仍有效：未过期、开关打开、绑定未换、实例仍存在。
+        const allowed = await invoke<boolean>('qq_start_check', { requestId }).catch(() => false);
+        if (!allowed) {
+          log.warn('QQ 启动请求已过期或失效，已取消执行');
+          return;
+        }
+        state.setActiveInstance(id);
+        state.setCurrentPage('main');
+        const stillAllowed = await invoke<boolean>('qq_start_check', { requestId }).catch(() => false);
+        if (!stillAllowed) {
+          log.warn('QQ 启动请求在切换界面前后失效，已取消执行');
+          return;
+        }
+        await taskStartService
+          .startWithPreflight(target)
+          .then(async (outcome) => {
+            log.info(`QQ 指令启动 ${target.name}: ${outcome.status}`);
+            await invoke('qq_start_result', {
+              requestId,
+              status: outcome.status,
+              reason: outcome.status === 'failed' ? outcome.reason : undefined,
+            });
+          })
+          .catch(async (err) => {
+            log.error(`QQ 指令启动 ${target.name} 失败`, err);
+            await invoke('qq_start_result', {
+              requestId,
+              status: 'failed',
+              reason: 'start',
+            }).catch(() => {});
+          });
+      })();
     }).then((fn) => {
       if (disposed) fn();
       else unlisten = fn;

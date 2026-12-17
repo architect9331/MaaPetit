@@ -147,6 +147,15 @@ Rust 入口在 `client/src-tauri/src/lib.rs` 中把两个回调传给 `bot::run_
 - `/钓鱼进度` 优先只取 `meta.maa_run_id == activeRunId` 的 running 场次；`/钓鱼小结` 使用同一账本当日（06:00 起）的场次，详略跟随 `detailLevel`。
 - 兼容旧版 Python agent：若场次没有 `maa_run_id`，回退为 `started_at` 不早于当前 `activeRunStartedAt` 的 running 场次，仍排除更早残留的 running；新构建的 runtime 应使用当前 `src/maapetit`，不要只替换 exe。
 - 本地测试包如果只替换了 exe、仍使用旧 Python，会出现 `/钓鱼进度` 查不到本轮的问题；打包时应由 `src/maapetit` 生成 Python 运行时。
+- 统计查询必须在读取账本前固定账号、活动实例、运行号、原生任务 ID、游戏日和详略；多账号统计关闭时明确查 `default`，多账号开启但无法确认当前账号时不得回退到列表首项。查询返回的 `selected_key` 与目标不一致时要提示范围已变化。
+- 前端优先按 `meta.maa_run_id + meta.maa_task_id`（与当前实例的 `pendingTaskIds` 核对）锁定本轮；旧数据缺少 `maa_run_id` 时才退回按 `started_at` 过滤，仍排除更早残留场次。
+
+### 请求生命周期与去重
+
+- 启动/统计的 pending 项不会因新请求而静默裁剪；未过期的完成只允许一个调用者 claim，过期项留给超时任务 claim，避免超时通知丢失。队列满时明确拒绝新请求。
+- `ReplyTarget` 保存发起请求时的授权 epoch；`auth.rs` 只监听开关、QQ 指令渠道和微信绑定变化（后台每 200ms 观察一次），所以关闭再开启、绑定换回原值也会让未发送的异步回复失效，但切换活动实例等无关配置不会。QQ 分段回复保留原 `msg_id`，每段发送前重新检查授权、开关和绑定。Tauri 启动时 spawn `watch_auth`；将来 daemon 复用该模块时也要启动它，否则两次轮询之间的关闭再开启可能无法被观察。
+- 入站消息按“通道 + 消息 ID”去重：QQ 用事件 `id`，微信用 `message_id` / `msg_id` / `client_id`，都没有时以 `context_token` 兜底，防止重放导致重复启停；同一实例已有处理中的启动请求时不会重复提交。
+- 前端执行启动前调用 `qq_start_check` 复核请求 ID、期限、开关、绑定和实例；启动超时时若该实例已在运行，应提示“已运行但回执丢失”，而不是简单说没有启动。
 
 ## 新增内容时
 

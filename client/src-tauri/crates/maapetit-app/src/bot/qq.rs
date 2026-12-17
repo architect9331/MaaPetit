@@ -12,11 +12,13 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
+use super::auth;
 use super::channel::{
     self, commands_enabled, qq_targets, send_qq_reply, target_still_valid, ReplyTarget, Target,
 };
 use super::command::{self, CommandAction};
 use super::i18n::Lang;
+use super::seen;
 use super::{note, start, stats, StartNotifier, StatNotifier};
 
 const QQ_INTENTS_GROUP_AND_C2C: u32 = 1 << 25;
@@ -139,41 +141,50 @@ async fn run_gateway(
                                     continue;
                                 }
                                 let msg_id = event["id"].as_str().unwrap_or("");
+                                if !seen::claim_inbound("qq", msg_id) {
+                                    log::debug!("QQ command gateway: duplicate message ignored");
+                                    continue;
+                                }
                                 note(&format!("received command: {}", command::command_kind(content)));
+                                let binding_check = || target_still_valid(config, target);
                                 if !commands_enabled(config) {
                                     let reply = Lang::from_config(config).commands_disabled();
-                                    match send_qq_reply(&mut token, target, msg_id, &mut msg_seq, reply, None, None).await {
+                                    match send_qq_reply(&mut token, target, msg_id, &mut msg_seq, reply, None, None, &binding_check).await {
                                         Ok(()) => note("reply sent (command control disabled)"),
                                         Err(error) => note(&format!("reply failed: {}", error.safe_message())),
                                     }
                                     continue;
                                 }
+                                let check = || target_still_valid(config, target) && commands_enabled(config);
                                 match command::plan(content, config, maa_state) {
                                     CommandAction::Reply { text, keyboard } => {
                                         let keyboard = keyboard.then(|| command::keyboard(config));
-                                        match send_qq_reply(&mut token, target, msg_id, &mut msg_seq, &text, None, keyboard).await {
+                                        match send_qq_reply(&mut token, target, msg_id, &mut msg_seq, &text, None, keyboard, &check).await {
                                             Ok(()) => note("reply sent"),
                                             Err(error) => note(&format!("reply failed: {}", error.safe_message())),
                                         }
                                     }
                                     CommandAction::Start { id, name } => {
+                                        let auth_epoch = auth::current_epoch(config);
                                         let reply = start::queue_start(
                                             Arc::clone(config),
-                                            ReplyTarget::from_qq(target),
+                                            Arc::clone(maa_state),
+                                            ReplyTarget::from_qq(target, msg_id, auth_epoch),
                                             &id,
                                             &name,
                                             on_start,
                                         ).await;
-                                        match send_qq_reply(&mut token, target, msg_id, &mut msg_seq, &reply, None, None).await {
+                                        match send_qq_reply(&mut token, target, msg_id, &mut msg_seq, &reply, None, None, &check).await {
                                             Ok(()) => note("start acknowledgement sent"),
                                             Err(error) => note(&format!("start acknowledgement failed: {}", error.safe_message())),
                                         }
                                     }
                                     CommandAction::Stats(kind) => {
+                                        let auth_epoch = auth::current_epoch(config);
                                         stats::request_stats(
                                             Arc::clone(config),
                                             kind.as_str(),
-                                            ReplyTarget::from_qq(target),
+                                            ReplyTarget::from_qq(target, msg_id, auth_epoch),
                                             on_stats,
                                         ).await;
                                     }

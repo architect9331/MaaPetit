@@ -49,6 +49,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         // Maa 核心命令
         core_bridge::qq_stats_reply,
         core_bridge::qq_start_result,
+        core_bridge::qq_start_check,
         core_bridge::maa_init,
         core_bridge::maa_set_resource_dir,
         core_bridge::maa_get_version,

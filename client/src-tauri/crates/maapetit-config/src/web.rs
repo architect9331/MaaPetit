@@ -259,6 +259,18 @@ fn merge_options(
     Ok(())
 }
 
+/// Normalize the legacy `qqCommands` key before projecting or saving, so a
+/// legacy opt-out cannot come back as the default-on new key.
+fn delivery_view(delivery: &Value) -> Value {
+    let mut view = select(delivery, DELIVERY);
+    if view.get("botCommands").is_none() {
+        if let Some(legacy) = delivery.get("qqCommands").and_then(Value::as_bool) {
+            view["botCommands"] = Value::Bool(legacy);
+        }
+    }
+    view
+}
+
 /// Channels are replaced as units. Never attach stored headers or body to a new endpoint.
 fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, CommitError> {
     let mut channels = Vec::new();
@@ -292,7 +304,20 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
         }
         channels.push(channel);
     }
-    Ok(json!({"delivery":select(&incoming["delivery"],DELIVERY),"configs":channels}))
+    let incoming_delivery = &incoming["delivery"];
+    let mut delivery = delivery_view(incoming_delivery);
+    // Older Web clients may not send the new authorization key at all. Preserve
+    // the stored value instead of letting the desktop default turn it back on.
+    let provided = incoming_delivery.get("botCommands").is_some()
+        || incoming_delivery.get("qqCommands").is_some();
+    if !provided {
+        let previous = delivery_view(&previous_settings["delivery"]);
+        delivery["botCommands"] = previous
+            .get("botCommands")
+            .cloned()
+            .unwrap_or(Value::Bool(true));
+    }
+    Ok(json!({"delivery": delivery,"configs":channels}))
 }
 
 /// No free-form payloads, URLs, identifiers or secrets in the browser snapshot.
@@ -353,7 +378,7 @@ impl AppConfigState {
                 .map(|v| select(v, &["id", "type", "enabled", "format"]))
                 .collect();
             view["settings"]["externalNotification"] =
-                json!({"delivery":select(&notify["delivery"],DELIVERY),"configs":visible});
+                json!({"delivery":delivery_view(&notify["delivery"]),"configs":visible});
         }
         let mirror = &data["settings"]["mirrorChyan"];
         if mirror.is_object() {
@@ -578,6 +603,85 @@ mod tests {
         assert_eq!(delivery["botCommands"], false);
         assert!(delivery.get("qqCommands").is_none());
         assert!(delivery.get("secret").is_none());
+    }
+
+    #[test]
+    fn legacy_qq_commands_opt_out_survives_web_round_trip() {
+        let dir = temp_dir().join(format!(
+            "maapetit-bot-legacy-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&dir, &dir);
+        store
+            .save_config(
+                0,
+                json!({
+                    "version":"1.0",
+                    "instances":[],
+                    "settings":{"externalNotification":{
+                        "delivery":{"enable":true,"qqCommands":false},
+                        "configs":[]
+                    }}
+                }),
+            )
+            .unwrap();
+        let config = store.web_config()["config"].take();
+        let delivery = &config["settings"]["externalNotification"]["delivery"];
+        assert_eq!(delivery["botCommands"], false);
+        assert!(delivery.get("qqCommands").is_none());
+        store
+            .apply_web(ConfigChange {
+                _locks: None,
+                revision: 1,
+                config,
+                change: None,
+            })
+            .unwrap();
+        let saved = &store.snapshot().value["settings"]["externalNotification"]["delivery"];
+        assert_eq!(saved["botCommands"], false);
+        remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn web_save_preserves_omitted_bot_command_authorization() {
+        let dir = temp_dir().join(format!(
+            "maapetit-bot-omit-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&dir, &dir);
+        store
+            .save_config(
+                0,
+                json!({
+                    "version":"1.0",
+                    "instances":[],
+                    "settings":{"externalNotification":{
+                        "delivery":{"enable":true,"botCommands":false},
+                        "configs":[]
+                    }}
+                }),
+            )
+            .unwrap();
+        let mut config = store.web_config()["config"].take();
+        config["settings"]["externalNotification"]["delivery"]
+            .as_object_mut()
+            .unwrap()
+            .remove("botCommands");
+        store
+            .apply_web(ConfigChange {
+                _locks: None,
+                revision: 1,
+                config,
+                change: None,
+            })
+            .unwrap();
+        assert_eq!(
+            store.snapshot().value["settings"]["externalNotification"]["delivery"]["botCommands"],
+            false
+        );
+        remove_dir_all(dir).unwrap();
     }
 
     #[test]

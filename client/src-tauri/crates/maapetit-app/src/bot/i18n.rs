@@ -525,6 +525,28 @@ impl Lang {
         }
     }
 
+    pub fn start_in_progress(self) -> &'static str {
+        self.pick(
+            "⚠️ 已有启动请求正在处理中，请稍候。",
+            "⚠️ 已有啟動請求正在處理中，請稍候。",
+            "⚠️ A start request is already being processed. Please wait.",
+            "⚠️ 起動リクエストはすでに処理中です。しばらくお待ちください。",
+            "⚠️ 이미 처리 중인 시작 요청이 있습니다. 잠시 기다려 주세요.",
+            "⚠️ Đã có một yêu cầu bắt đầu đang được xử lý. Vui lòng chờ.",
+        )
+    }
+
+    pub fn start_timeout_running(self, name: &str) -> String {
+        match self {
+            Self::ZhCn => format!("⏱️ 启动请求超时，但检测到自动流已在运行：{name}。请检查 MaaPetit 界面状态。"),
+            Self::ZhTw => format!("⏱️ 啟動請求逾時，但偵測到自動流已在執行：{name}。請檢查 MaaPetit 介面狀態。"),
+            Self::En => format!("⏱️ Start request timed out, but auto-flow {name} is already running. Check the MaaPetit UI state."),
+            Self::Ja => format!("⏱️ 起動リクエストはタイムアウトしましたが、自動フロー {name} はすでに実行中です。MaaPetit の画面状態を確認してください。"),
+            Self::Ko => format!("⏱️ 시작 요청 시간 초과: 자동 흐름 {name}이(가) 이미 실행 중입니다. MaaPetit 화면 상태를 확인하세요."),
+            Self::Vi => format!("⏱️ Yêu cầu bắt đầu quá hạn, nhưng luồng tự động {name} đang chạy. Hãy kiểm tra trạng thái giao diện MaaPetit."),
+        }
+    }
+
     pub fn start_result(self, name: &str, status: &str, reason: Option<&str>) -> String {
         match status {
             "started" => self.start_started(name),

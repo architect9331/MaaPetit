@@ -701,6 +701,9 @@ async fn active_bot() -> std::result::Result<Option<(String, String, String, Str
 }
 
 pub struct CommandMessage {
+    /// Stable identity for duplicate replay suppression. Falls back to the
+    /// context token when the service omits a message id.
+    pub id: String,
     pub text: String,
     pub context_token: String,
 }
@@ -787,13 +790,29 @@ fn command_messages(batch: &Value, owner: &str, bot: &str) -> Vec<CommandMessage
             if parts.is_empty() {
                 continue;
             }
+            let id = message["message_id"]
+                .as_str()
+                .or_else(|| message["msg_id"].as_str())
+                .or_else(|| message["client_id"].as_str())
+                .filter(|id| !id.trim().is_empty())
+                .unwrap_or(context_token)
+                .to_string();
             messages.push(CommandMessage {
+                id,
                 text: parts.join("\n"),
                 context_token: context_token.to_string(),
             });
         }
     }
     messages
+}
+
+/// 当前活动绑定的 opaque ID（仅用于变更检测，不暴露给 UI）。
+pub fn active_binding_id() -> Option<String> {
+    STATE
+        .lock()
+        .ok()
+        .and_then(|state| state.active.as_ref().map(|active| active.id.clone()))
 }
 
 /// 当前活动绑定是否仍是这个 ID（异步指令/统计回复前用于拒绝换绑后的旧请求）。
@@ -813,6 +832,19 @@ pub async fn reply_command(
     context_token: &str,
     text: &str,
 ) -> std::result::Result<(), String> {
+    let allowed = || true;
+    reply_command_checked(binding_id, context_token, text, &allowed).await
+}
+
+/// Chunked reply with a per-chunk authorization/binding check. The check is
+/// evaluated before each segment so a disabled switch, rebind or config
+/// revision change stops the unsent remainder.
+pub async fn reply_command_checked(
+    binding_id: &str,
+    context_token: &str,
+    text: &str,
+    allowed: &(dyn Fn() -> bool + Send + Sync),
+) -> std::result::Result<(), String> {
     if context_token.is_empty() {
         return Err("微信消息缺少会话上下文".into());
     }
@@ -825,6 +857,20 @@ pub async fn reply_command(
     let chunks = reply_chunks(text);
     let total = chunks.len();
     for (index, chunk) in chunks.iter().enumerate() {
+        if !binding_valid(binding_id) {
+            return Err(if total > 1 {
+                format!("微信绑定已变更（已接受 {index}/{total} 段）")
+            } else {
+                "微信绑定已变更".into()
+            });
+        }
+        if !allowed() {
+            return Err(if total > 1 {
+                format!("Bot 指令授权已变更（已接受 {index}/{total} 段）")
+            } else {
+                "Bot 指令授权已变更".into()
+            });
+        }
         let req = request("sendmessage", false)
             .map_err(|e| e.to_string())?
             .bearer_auth(&token)
@@ -1219,6 +1265,14 @@ mod tests {
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].text, "/menu");
         assert_eq!(messages[0].context_token, "ctx");
+        assert_eq!(messages[0].id, "ctx");
+
+        let with_id = json!({
+            "msgs": [{"message_id": "m-1", "message_type": 1, "from_user_id": "owner",
+                "to_user_id": "bot", "context_token": "ctx",
+                "item_list": [{"type": 1, "text_item": {"text": "/menu"}}]}]
+        });
+        assert_eq!(command_messages(&with_id, "owner", "bot")[0].id, "m-1");
     }
 
     #[test]
