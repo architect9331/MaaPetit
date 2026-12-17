@@ -142,7 +142,7 @@ class CastAimGainStore:
             for value in (x, y):
                 if value is not None and (
                     type(value) not in (int, float)
-                    or not CAST_AIM_GAIN_MIN <= float(value) <= CAST_AIM_GAIN_MAX
+                    or not CAST_AIM_GAIN_MIN <= value <= CAST_AIM_GAIN_MAX
                 ):
                     return None
             if x is None and y is None:

@@ -1329,17 +1329,33 @@ class CastAimMappingActionTests(TestCase):
             self.assertTrue(CastAimGainStore("pond", (1600, 900)).save((6.0, 7.0)))
             partial = CastAimGainStore("coastal", (1920, 1080))
             self.assertTrue(partial.save((6.0, 7.0), observed=(True, False)))
+            invalid = CastAimGainStore("coastal", (2560, 1440))
+            self.assertTrue(invalid.save((6.0, 7.0)))
+            data = json.loads(invalid.path.read_text(encoding="utf-8"))
+            data["x"] = 10**400
+            invalid.path.write_text(json.dumps(data), encoding="utf-8")
 
             issue = entry_mod.cast_aim_calibration_issue("coastal", (1308, 720)) or ""
             self.assertIn("当前游戏画面 1308×720", issue)
             self.assertIn("已保存的画面尺寸：1280×720", issue)
             self.assertNotIn("1600×900", issue)
             self.assertNotIn("1920×1080", issue)
+            self.assertNotIn("2560×1440", issue)
+            self.assertIsNone(invalid.load())
+
+            pond_issue = entry_mod.cast_aim_calibration_issue("pond", (1308, 720)) or ""
+            self.assertIn("抛竿标定（鱼塘）", pond_issue)
+            self.assertIn("已保存的画面尺寸：1600×900", pond_issue)
+            self.assertNotIn("1280×720", pond_issue)
 
             self.assertTrue(resized.save((6.0, 7.0)))
             self.assertIsNone(entry_mod.cast_aim_calibration_issue("coastal", (1308, 720)))
             self.assertIsNone(entry_mod.cast_aim_calibration_issue("coastal", (1280, 720)))
             self.assertEqual(original.load(), (5.0, 4.4))
+
+    def test_calibration_check_reports_unavailable_viewport(self) -> None:
+        issue = entry_mod.cast_aim_calibration_issue("coastal", None)
+        self.assertEqual(issue, "暂时无法读取游戏画面尺寸。请确认游戏画面可见后重试。")
 
     def test_partial_cache_triggers_recalibration(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
