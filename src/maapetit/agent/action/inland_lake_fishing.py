@@ -807,6 +807,10 @@ class _ContinuousLinePatrol:
         if CAM_CALIBRATION_MIN_PX_PER_DEG <= sample <= CAM_CALIBRATION_MAX_PX_PER_DEG:
             self._cam_px_per_deg_samples = (self._cam_px_per_deg_samples + [sample])[-15:]
 
+    def _search_step_dx(self) -> int:
+        ppd = self.cam_px_per_deg
+        return 140 if ppd is None else max(90, min(240, round(18.0 * ppd)))
+
     def _steer_scale(self) -> float:
         ppd = self.cam_px_per_deg
         if ppd is None:
@@ -1100,7 +1104,10 @@ class _ContinuousLinePatrol:
         has_fish_candidate: bool,
         enable_sprint: bool,
         tick_s: float = PATROL_TICK_S,
-    ) -> tuple[Literal["moved", "pivoted", "turned_around", "route_end", "turnaround_limit", "corner_needs_camera", "line_lost"], float]:
+    ) -> tuple[
+        Literal["moved", "pivoted", "turned_around", "route_end", "turnaround_limit", "corner_needs_camera", "line_lost"],
+        float,
+    ]:
         """Execute one continuous Pure Pursuit step; returns `(status, approx_forward_px)`."""
         last_pivot, self._last_pivot = self._last_pivot, None
         self._after_pause = self._last_step_at is not None and float(now) - self._last_step_at > CORNER_PAUSE_S
@@ -1116,7 +1123,9 @@ class _ContinuousLinePatrol:
             self._pivot_ticks = 0
             self._pivot_flip_streak = 0
             self._pivot_last_sign = 0
-        if plan.at_dead_end:
+        # 扫视时短线或丢线仍沿用同一恢复预算，避免切入普通丢线逻辑后盲走。
+        line_recovered = plan.found and not plan.at_dead_end and plan.reach_px >= 120.0
+        if plan.at_dead_end or (self._turnaround_scan > 0 and not line_recovered):
             self._corner_last_tap = None
             self._reset_pivot_lock()
             self.pivoting = False
@@ -1142,7 +1151,7 @@ class _ContinuousLinePatrol:
                         return ("turnaround_limit", 0.0)
                     if self._turnaround_scan == 0:
                         runtime.log("连续掉头后仍检测到终点，停止前进并左右查看白线。")
-                    dx = _TURNAROUND_SWEEP[self._turnaround_scan] * SEARCH_STEP_DX
+                    dx = _TURNAROUND_SWEEP[self._turnaround_scan] * self._search_step_dx()
                     self._turnaround_scan += 1
                     self._cam(runtime.controller, dx, 0)
                     runtime.sleep(0.15)
@@ -1199,13 +1208,8 @@ class _ContinuousLinePatrol:
                 if hint != 0:
                     peek_dx = hint * SEARCH_STEP_DX
                 else:
-                    base_step = (
-                        max(90, min(240, int(round(18.0 * self.cam_px_per_deg))))
-                        if self.cam_px_per_deg is not None
-                        else 140
-                    )
                     idx = min(self._missing_search_step, len(_MISSING_SECTOR_SWEEP_STEPS) - 1)
-                    peek_dx = _MISSING_SECTOR_SWEEP_STEPS[idx] * base_step
+                    peek_dx = _MISSING_SECTOR_SWEEP_STEPS[idx] * self._search_step_dx()
                     self._missing_search_step += 1
                 self._cam(runtime.controller, peek_dx, 0)
                 runtime.sleep(0.07)
@@ -1228,7 +1232,7 @@ class _ContinuousLinePatrol:
                 if self._non_progress_search_ticks > MAX_NON_PROGRESS_SEARCH_TICKS:
                     self.stop_walk(adapter)
                     return ("line_lost", 0.0)
-        if plan.reach_px >= 120.0:
+        if line_recovered:
             self.turnaround_streak = 0
             self._turnaround_scan = 0
         self._note_plan(plan)
@@ -3025,6 +3029,7 @@ def run_inland_lake_fishing(
 
     popup_state = _PatrolPopupState()
     budget: TimeBudget | None = None
+    finish_status = "completed"
 
     try:
         budget = start_budget()
@@ -3367,6 +3372,7 @@ def run_inland_lake_fishing(
                 )
             elif step_status == "turnaround_limit":
                 counters.stop_reason = "连续掉头后未能重新定位白线"
+                finish_status = "interrupted"
                 counters.telemetry_stop_reason = "turnaround_limit"
                 return InlandLakeFishingResult(
                     False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "turnaround_limit"
@@ -3409,15 +3415,10 @@ def run_inland_lake_fishing(
             stop_budget()
         patrol.close(adapter)
         adapter.release()
-        finish_status = (
-            "stopped"
-            if runtime.stopped or counters.stop_reason in ("手动停止", "丢失白线")
-            else (
-                "interrupted"
-                if counters.telemetry_stop_reason in ("overlay_blocked", "network_disconnected")
-                else "completed"
-            )
-        )
+        if runtime.stopped or counters.stop_reason in ("手动停止", "丢失白线"):
+            finish_status = "stopped"
+        elif counters.telemetry_stop_reason in ("overlay_blocked", "network_disconnected"):
+            finish_status = "interrupted"
         tracker.finish(
             status=finish_status,
             stop_reason=counters.stop_reason,
@@ -3444,7 +3445,7 @@ def run_inland_lake_fishing(
         if runtime.stopped:
             runtime.log(_summary("已停止"), after_stop=True)
         else:
-            runtime.log(_summary("异常停止" if counters.telemetry_stop_reason == "turnaround_limit" else "已完成"))
+            runtime.log(_summary("异常停止" if finish_status == "interrupted" else "已完成"))
 
 
 @agent_action("maapetit.inland_lake_fishing")

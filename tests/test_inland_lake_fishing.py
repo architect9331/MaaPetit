@@ -1250,6 +1250,25 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertIsNone(calls[0]["screenshot_dir"])
         self.assertTrue(any("焕彩截图目录无效，本次不保存截图" in msg for msg in logs))
 
+    def test_turnaround_limit_interrupts_fishing_and_session_stats(self) -> None:
+        world = _VirtualTileWorld(
+            {(0, y): "path" for y in range(0, -6, -1)},
+            enable_camera_yaw=True, route_style="line",
+        )
+        with (
+            patch.object(FishingSessionTracker, "finish") as finish,
+            patch.object(ilf._ContinuousLinePatrol, "step", return_value=("turnaround_limit", 0.0)),
+        ):
+            result = self._run_world(
+                world, params={"route_end_mode": "turnaround", "no_catch_stop_minutes": 0},
+                fish_detector_fn=lambda _frame: [], aim_side_effect=AssertionError("unexpected cast"),
+            )
+        self.assertFalse(result.succeeded)
+        self.assertEqual(result.stop_reason, "turnaround_limit")
+        self.assertEqual(finish.call_args.kwargs["status"], "interrupted")
+        self.assertEqual(finish.call_args.kwargs["stop_reason"], "连续掉头后未能重新定位白线")
+        self.assertTrue(any("鱼塘自动钓鱼异常停止" in msg for msg in world.logs))
+
     def test_dead_end_turnaround_mode_rotates_180_and_catches_on_return_pass(self) -> None:
         cells = {(0, y): "path" for y in range(0, -5, -1)}
         world = _VirtualTileWorld(
@@ -2296,7 +2315,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         patrol.turnaround_streak = ilf.MAX_TURNAROUND_STREAK
         patrol.dead_end_ticks = 100
         runtime, adapter, frame = FakeRuntime(), FakeForegroundInput(), make_blank_frame()
-        end = LineContour2DPlan(found=True, at_dead_end=True, rear_px=1200, mask_px=12000)
+        end = LineContour2DPlan(found=False, at_dead_end=True, rear_px=1200, mask_px=12000)
 
         def step(loop: bool) -> str:
             return patrol.step(
@@ -2310,6 +2329,30 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(len(cam), 3)
         self.assertEqual(sum(cam), 0)
         self.assertFalse(patrol.walking)
+
+    def test_turnaround_scan_waits_for_long_line_before_resuming(self) -> None:
+        from ._fishing_fakes import FakeRuntime, make_blank_frame
+
+        cam: list[int] = []
+        patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, _dy: cam.append(dx))
+        patrol.turnaround_streak = ilf.MAX_TURNAROUND_STREAK
+        patrol.dead_end_ticks = 100
+        runtime, adapter, frame = FakeRuntime(), _PopupAdapterStub(), make_blank_frame()
+
+        def step(plan: LineContour2DPlan) -> str:
+            return patrol.step(
+                runtime, adapter, frame, plan, now=0.0, align_camera=True,
+                loop_at_end=True, has_fish_candidate=False, enable_sprint=False,
+            )[0]
+
+        self.assertEqual(step(LineContour2DPlan(found=False, at_dead_end=True)), "pivoted")
+        self.assertEqual(step(LineContour2DPlan(found=False, at_dead_end=False)), "pivoted")
+        self.assertEqual(step(LineContour2DPlan(found=True, at_dead_end=False, reach_px=45.0)), "pivoted")
+        self.assertFalse(patrol.walking)
+        self.assertEqual(patrol.turnaround_streak, ilf.MAX_TURNAROUND_STREAK)
+        self.assertEqual(step(LineContour2DPlan(found=True, at_dead_end=False, reach_px=320.0)), "moved")
+        self.assertEqual(patrol.turnaround_streak, 0)
+        self.assertEqual(patrol._turnaround_scan, 0)
 
     def test_issue_619_patrol_lets_go_before_bends_and_looks_toward_them_when_lost(self) -> None:
         def _plan(bearing: float, preview: float) -> LineContour2DPlan:
