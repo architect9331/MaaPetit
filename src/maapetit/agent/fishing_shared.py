@@ -52,6 +52,7 @@ class FishingModeConfig:
     pitch_steps: int = 12
     pitch_dy: int = 240
     pitch_settle_s: float = 0.12
+    retry_pre_eat: bool = False
 
 
 def _never_expired() -> bool:
@@ -121,6 +122,7 @@ def _perform_fishing_eat(
     fishing_vision: FishingVisionProtocol,
     dialogue_detector: DialogueDetectorProtocol | None,
     *,
+    retry_pre_eat: bool,
     toast_check: Callable[[Frame], bool] | None = None,
 ) -> tuple[bool, int, Frame, str]:
     diagnostics = _food_v.EatDiagnostics()
@@ -133,10 +135,25 @@ def _perform_fishing_eat(
         pre_eat_ready_fn=_fv.make_pre_eat_ready_fn(
             fishing_vision, dialogue_detector=dialogue_detector
         ),
+        retry_pre_eat=retry_pre_eat,
         pre_eat_timeout_s=5.2,
         pre_eat_settle_s=0.35,
         diagnostics=diagnostics,
     )
+    if retry_pre_eat and not ok and not runtime.stopped and diagnostics.stop_reason == _food_v.PRE_EAT_TIMEOUT:
+        import cv2
+        import numpy as np
+        from maapetit.agent.diagnostics import save_image
+        from maapetit.agent.runtime_paths import data_directory
+        from maapetit.paths import app_root
+
+        if isinstance(latest, np.ndarray) and latest.size:
+            try:
+                path = data_directory(app_root()) / "debug" / "fishing" / "pre_eat_timeout.jpg"
+                save_image(path, latest, full_frame=True)
+                runtime.log("已保存最近一次进食超时截图至 debug/fishing/pre_eat_timeout.jpg。")
+            except (OSError, cv2.error) as exc:
+                runtime.log(f"进食超时截图保存失败（{type(exc).__name__}）。")
     return ok, eaten, latest, "" if ok else diagnostics.stop_reason
 
 
@@ -166,7 +183,7 @@ def ensure_stamina(
         return StaminaExhausted(frame=frame, stop_reason="快捷栏未配置食物")
     with timed("eat"):
         ate_ok, eaten_now, latest, reason = _perform_fishing_eat(
-            runtime, food_vision, frame, fishing_vision, dialogue_detector,
+            runtime, food_vision, frame, fishing_vision, dialogue_detector, retry_pre_eat=mode.retry_pre_eat,
         )
     if ate_ok:
         if eaten_now > 0:
@@ -246,7 +263,7 @@ def try_fallback_eat(
         is not None
     )
     recovered, eaten, _, stop_reason = _perform_fishing_eat(
-        runtime, food_vision, ref_frame, fishing_vision, dialogue_detector, toast_check=toast_chk,
+        runtime, food_vision, ref_frame, fishing_vision, dialogue_detector, retry_pre_eat=mode.retry_pre_eat, toast_check=toast_chk,
     )
     if runtime.stopped:
         return FallbackEatStopped(next_recoveries=next_recoveries)

@@ -106,7 +106,7 @@ from maapetit.agent.fishing_vision import (
     retract_if_line_still_active,
     run_reel_loop,
 )
-from maapetit.agent.food_vision import FoodVision, dismiss_overeat_confirm, perform_safe_eat
+from maapetit.agent.food_vision import PRE_EAT_TIMEOUT, FoodVision, dismiss_overeat_confirm, perform_safe_eat
 from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import DisplayProfile, hud_roi
 from maapetit.agent.img_types import Frame
@@ -305,6 +305,7 @@ _LSHIFT_BINDING = Binding("key", VK_LSHIFT)
 
 _INLAND_MODE_CONFIG = FishingModeConfig(
     mode_label="鱼塘自动钓鱼",
+    retry_pre_eat=True,
     pitch_steps=7,
     pitch_dy=200,
     pitch_settle_s=0.10,
@@ -3365,6 +3366,11 @@ def run_inland_lake_fishing(
             return InlandLakeFishingResult(
                 False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "stopped"
             )
+        if counters.stop_reason == PRE_EAT_TIMEOUT:
+            counters.telemetry_stop_reason = "pre_eat_timeout"
+            return InlandLakeFishingResult(
+                False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "pre_eat_timeout"
+            )
         if not counters.telemetry_stop_reason:
             counters.telemetry_stop_reason = "user_goal" if counters.stop_reason else "completed"
         return InlandLakeFishingResult(
@@ -3427,7 +3433,7 @@ def run_inland_lake_fishing(
         if runtime.stopped:
             runtime.log(_summary("已停止"), after_stop=True)
         else:
-            runtime.log(_summary("已完成"))
+            runtime.log(_summary("异常停止" if counters.stop_reason == PRE_EAT_TIMEOUT else "已完成"))
 
 
 @agent_action("maapetit.inland_lake_fishing")

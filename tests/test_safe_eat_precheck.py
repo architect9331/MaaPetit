@@ -420,6 +420,19 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
         self.assertEqual(diag.stop_reason, "连续误开食物背包，自动进食已暂停")
         self.assertEqual(rt.keys, ["food", "menu"])
 
+    def test_precheck_retry_rechecks_recovered_stamina_without_pressing_food(self) -> None:
+        rt = _ClockRuntime(["busy", "ready"])
+        food = _MapFoodVision({"busy": (True, True, True), "ready": (True, False, True)})
+        diag = food_mod.EatDiagnostics()
+        with patch.object(food_mod, "task_time", SimpleNamespace(monotonic=lambda: rt.now)):
+            result = perform_safe_eat(
+                rt, food, "busy", pre_eat_timeout_s=0.1, retry_pre_eat=True,
+                pre_eat_ready_fn=lambda f: f == "ready", diagnostics=diag,
+            )
+        self.assertEqual(result, (True, 0, "ready"))
+        self.assertEqual(rt.keys, [])
+        self.assertNotEqual(diag.stop_reason, food_mod.PRE_EAT_TIMEOUT)
+
     def test_patrol_persistent_tool_block_does_not_claim_two_keypresses(self) -> None:
         from tests._fishing_fakes import FakeFishingVision, FakeForegroundInput
 
@@ -427,12 +440,13 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
         with patch.object(food_mod, "task_time", SimpleNamespace(monotonic=lambda: rt.now)):
             result = fs_mod.ensure_stamina(
                 rt, FakeForegroundInput(), _MapFoodVision({"busy": (True, True, True)}), "busy",
-                auto_eat=True, mode=fs_mod.FishingModeConfig("鱼塘"),
+                auto_eat=True, mode=fs_mod.FishingModeConfig("鱼塘", retry_pre_eat=True),
                 fishing_vision=FakeFishingVision(tool_tab_ready=True),
             )
         self.assertIsInstance(result, fs_mod.StaminaExhausted)
         self.assertEqual(rt.keys, [])
         self.assertEqual(result.stop_reason, "进食前等待工具空闲或界面恢复超时")
+        self.assertEqual(sum("进食前等待超时" in msg for msg in rt.logs), 2)
         self.assertIn("工具空闲", rt.logs[-1])
         self.assertNotIn("连续 2 次", rt.logs[-1])
 

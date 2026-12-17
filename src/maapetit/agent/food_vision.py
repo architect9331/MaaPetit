@@ -523,6 +523,9 @@ def dismiss_overeat_confirm(runtime: _FoodRuntime, frame: Frame) -> bool:
     return _dismiss_overeat_confirm_detailed(runtime, frame, inspect_bubble=False)[0]
 
 
+PRE_EAT_TIMEOUT = "进食前等待工具空闲或界面恢复超时"
+
+
 @dataclass
 class EatDiagnostics:
     """仅记录本次进食失败的原因，不参与按键、重试或恢复判断。"""
@@ -543,6 +546,7 @@ class _SafeEatSession:
     stamina_toast_active_fn: Callable[[Frame], bool] | None = None
     idle_hud_ready_fn: Callable[[Frame], bool] | None = None
     pre_eat_ready_fn: Callable[[Frame], bool] | None = None
+    retry_pre_eat: bool = False
     pre_eat_timeout_s: float = 2.6
     pre_eat_settle_s: float = 0.0
     eat_rejected_fn: Callable[[Frame], bool] | None = None
@@ -759,13 +763,24 @@ class _SafeEatSession:
                     continue
             rem = pre_deadline - task_time.monotonic()
             if rem <= 0.0:
-                break
+                if not self.retry_pre_eat or self.runtime.stopped:
+                    break
+                # 每次进食只追加一个观察窗口，不增加按键预算。
+                self.retry_pre_eat = False
+                self.runtime.log("进食前等待超时，暂不按 Z，稍后复查工具和界面。")
+                self.runtime.sleep(0.5)
+                if self.runtime.stopped:
+                    return (False, 0, self.latest)
+                self.latest = self.runtime.capture()
+                settled = False
+                pre_deadline = task_time.monotonic() + max(0.0, float(self.pre_eat_timeout_s))
+                continue
             self.runtime.sleep(min(step_s, rem))
             if self.runtime.stopped:
                 return (False, 0, self.latest)
             self.latest = self.runtime.capture()
         if not self.runtime.stopped:
-            self.diagnostics.stop_reason = "进食前等待工具空闲或界面恢复超时"
+            self.diagnostics.stop_reason = PRE_EAT_TIMEOUT
             reason = "当前状态无法打开界面" if blocked else "工具未空闲、快捷栏不可见或界面被遮挡"
             self.runtime.log(f"进食前等待超时（{reason}），第 {attempt_idx} 次尝试跳过按 Z。")
         return (False, 0, self.latest)
@@ -988,6 +1003,7 @@ def perform_safe_eat(
     stamina_toast_active_fn: Callable[[Frame], bool] | None = None,
     idle_hud_ready_fn: Callable[[Frame], bool] | None = None,
     pre_eat_ready_fn: Callable[[Frame], bool] | None = None,
+    retry_pre_eat: bool = False,
     pre_eat_timeout_s: float = 2.6,
     pre_eat_settle_s: float = 0.0,
     eat_rejected_fn: Callable[[Frame], bool] | None = None,
@@ -1016,6 +1032,7 @@ def perform_safe_eat(
         stamina_toast_active_fn=stamina_toast_active_fn,
         idle_hud_ready_fn=idle_hud_ready_fn,
         pre_eat_ready_fn=pre_eat_ready_fn,
+        retry_pre_eat=retry_pre_eat,
         pre_eat_timeout_s=pre_eat_timeout_s,
         pre_eat_settle_s=pre_eat_settle_s,
         eat_rejected_fn=eat_rejected_fn,
