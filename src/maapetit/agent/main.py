@@ -25,8 +25,11 @@ from maa.tasker import Tasker
 
 from maapetit.agent.log_rotation import configure_agent_log_rotation
 
+import maapetit.agent.action.album_sync
 import maapetit.agent.action.auto_recovery
 import maapetit.agent.action.bazaar_bridge_fishing
+import maapetit.agent.action.cast_aim_mapping
+import maapetit.agent.action.clear_cast_aim_cache
 import maapetit.agent.action.claim_tasks
 import maapetit.agent.action.close_game
 import maapetit.agent.action.coastal_fishing
@@ -46,6 +49,7 @@ import maapetit.agent.action.npc_chat
 import maapetit.agent.action.recipe_explore
 import maapetit.agent.action.recipe_hint
 import maapetit.agent.action.shop_bulk_buy
+import maapetit.agent.action.shop_item_scan
 import maapetit.agent.action.star_visit
 import maapetit.agent.action.start_game
 import maapetit.agent.action.tree_chopping

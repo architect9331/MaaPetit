@@ -1,4 +1,11 @@
 {
+  "MaaPetit_AlbumSync": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.album_sync",
+    "custom_action_param": {},
+    "timeout": 1200000
+  },
   "MaaPetit_Daily_Action": {
     "recognition": "DirectHit",
     "action": "DoNothing"
@@ -206,6 +213,16 @@
     "custom_action_param": { "star_code": "" },
     "timeout": 150000
   },
+  "MaaPetit_ShopItemScan": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.shop_item_scan",
+    "custom_action_param": {
+      "pipeline_name": "default",
+      "steps": []
+    },
+    "timeout": 600000
+  },
   "MaaPetit_RedeemCodes": {
     "recognition": "DirectHit",
     "action": "Custom",
@@ -234,6 +251,33 @@
       "coast_offset_px": 45
     },
     "timeout": 7200000
+  },
+  "MaaPetit_CastAimCalibrationCoastal": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.cast_aim_mapping_diagnostic",
+    "custom_action_param": {
+      "calibration_mode": "coastal",
+      "step_px": 80
+    },
+    "timeout": 180000
+  },
+  "MaaPetit_CastAimCalibrationPond": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.cast_aim_mapping_diagnostic",
+    "custom_action_param": {
+      "calibration_mode": "pond",
+      "cancel_direction": "down",
+      "step_px": 80
+    },
+    "timeout": 180000
+  },
+  "MaaPetit_ClearCastAimCache": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.clear_cast_aim_cache",
+    "timeout": 60000
   },
   "MaaPetit_CoastalPatrolTest": {
     "recognition": "DirectHit",
@@ -288,7 +332,7 @@
       "auto_eat": true,
       "target_quality": "all",
       "cast_strategy": "center_recheck",
-      "line_model": "v6",
+      "line_model": "v7",
       "route_end_mode": "turnaround",
       "enable_sprint": true,
       "sunrise": "07:00",
@@ -321,7 +365,7 @@
     "custom_action": "maapetit.tree_chopping",
     "custom_action_param": {
       "route_style": "line",
-      "line_detector": "cv",
+      "line_detector": "ai",
       "path_tile": "square_stone",
       "chop_tile": "tan_square",
       "custom_path_hsv": "",

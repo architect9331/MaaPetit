@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TFunction } from 'i18next';
 import enUS from '@/i18n/locales/en-US';
 import viVN from '@/i18n/locales/vi-VN';
-import { catalogTagLabel, expandLocalizedMarketSearch, marketItemName } from '@/components/aggregator/aggregatorLocale';
+import { catalogAttributeLabel, catalogTagLabel, expandLocalizedMarketSearch, marketItemName } from '@/components/aggregator/aggregatorLocale';
 import { DEFAULT_VEGETABLE_CROPS, FEATURED_FLOWER_TYPES, getChannelSiteUrl, isGametaSource } from '@/components/aggregator/aggregatorUtils';
 
 const translator = (dict: Record<string, unknown>) => ((key: string) =>
@@ -61,5 +61,17 @@ describe('community market localisation', () => {
     expect(getChannelSiteUrl('shop', 'gameta_cht', 'zh-TW')).toBe('https://gameta.gg/petit-planet/zh-hant/greenmarket/');
     expect(getChannelSiteUrl('shop', 'gameta_asia', 'ja-JP')).toBe('https://gameta.gg/petit-planet/ja/greenmarket/');
     expect(getChannelSiteUrl('shop', 'gameta_asia', 'ko-KR')).toBe('https://gameta.gg/petit-planet/ko/greenmarket/');
+  });
+
+  it('translates shop filter subcategories, colors, materials, and styles while passing unknown values through', () => {
+    const vi = translator(viVN), en = translator(enUS);
+    expect(catalogAttributeLabel('categories', '服饰', en)).toBe('Clothing');
+    expect(catalogAttributeLabel('subcategories', '户外布设', en)).toBe('Outdoor');
+    expect(catalogAttributeLabel('subcategories', '饰品', vi)).toBe('Phụ kiện');
+    expect(catalogAttributeLabel('colors', '粉色', en)).toBe('Pink');
+    expect(catalogAttributeLabel('materials', '木制', en)).toBe('Wood');
+    expect(catalogAttributeLabel('styles', '浪漫', en)).toBe('Romantic');
+    expect(catalogAttributeLabel('itemTypes', '头饰', en)).toBe('头饰');
+    expect(catalogAttributeLabel('styles', '未知风格', vi)).toBe('未知风格');
   });
 });

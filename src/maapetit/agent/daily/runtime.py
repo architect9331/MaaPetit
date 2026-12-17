@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import re
 import time as _wall_time
-from typing import TYPE_CHECKING, Callable, Iterable, Sequence
+from typing import TYPE_CHECKING, Callable, Generator, Iterable, Sequence
 
 import cv2
 
@@ -522,6 +523,23 @@ class Runtime:
             self.sleep(post_delay)
         return succeeded
 
+    def scroll_in_place(self, x: int, y: int, *, dy: int, steps: int) -> bool:
+        """Keep the Win32 pointer on the map. Seize post_scroll can move it to (0, 0)."""
+        from maapetit.agent.navigation.controller import Win32ForegroundInput
+
+        adapter = self._foreground_input()
+        if not isinstance(adapter, Win32ForegroundInput) or self.stopped or not self.move(x, y):
+            return False
+        self.sleep(.1)
+        for _ in range(steps):
+            point = self.cursor_position()
+            if self.stopped or point is None or max(abs(point[0] - x), abs(point[1] - y)) > 5:
+                return False
+            if not adapter.wheel_tick(dy):
+                return False
+            self.sleep(.075)
+        return True
+
     def scroll(
         self,
         x: int,
@@ -633,8 +651,19 @@ class Runtime:
         try:
             adapter.wait(duration)
         finally:
-            adapter._up(binding)
+            if binding.kind == "mouse":
+                adapter.release_mouse(binding.code)
+            else:
+                adapter.release_key(binding.code)
         return True
+
+    @contextmanager
+    def pressed_keys(self, keys: Sequence[str]) -> Generator[ForegroundInput, None, None]:
+        """Hold multiple logical actions; yield the input adapter for focus-aware waits."""
+        self._sync_session_background()
+        adapter = self._foreground_input()
+        with adapter.pressed_many(keys):
+            yield adapter
 
     def ocr(
         self,
