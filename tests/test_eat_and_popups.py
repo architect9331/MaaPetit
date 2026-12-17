@@ -860,7 +860,7 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
         if prompt is None and any("卡" in hit.text for hit in hits):
             prompt = "点击任意处领取奖励"
         if prompt:
-            hits.append(OCRHit(prompt, (567, 682, 146, 17)))
+            hits.append(prompt if isinstance(prompt, OCRHit) else OCRHit(prompt, (567, 682, 146, 17)))
         runtime = _FakeRuntime([], {})
         scans = []
         rejected = first_press == "rejected"
@@ -876,7 +876,7 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
             if rejected:
                 rejected = False
                 return _labeled_frame("rejected")
-            if not titles or len(runtime.keys) > 1:
+            if not hits or len(runtime.keys) > 1:
                 return _labeled_frame("fed")
             return _labeled_frame(after if runtime.clicks else "card")
 
@@ -946,6 +946,25 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
                 self.assertEqual(result[:2], (True, 1))
                 self.assertEqual(len(runtime.clicks), 1)
                 self.assertEqual(runtime.keys, [VK_Z])
+
+    def test_vietnamese_wrapped_pass_titles_from_game_ocr(self):
+        monthly = (OCRHit("Phúc Li Mi Ngày Thė", (458, 236, 223, 19)),
+                   OCRHit("Tháng Uom Sao", (528, 256, 153, 19)))
+        season = (OCRHit("Quà Mồi Ngày Thė", (958, 238, 199, 22)),
+                  OCRHit("Mùa", (1106, 258, 52, 23)))
+        prompt = OCRHit("Nhn vào ch bt k đ nhân thưng", (516, 696, 368, 23))
+        for titles, expected in (
+            (monthly, True), (season, True), (monthly + season, True),
+            ((monthly[0], season[1]), False), ((), False),
+            ((season[0], OCRHit("Mùa", (460, 258, 52, 23))), False),
+        ):
+            with self.subTest(titles=titles):
+                result, runtime, _ = self.run_eat(titles, prompt=prompt)
+                self.assertEqual(result[0], expected)
+                self.assertEqual(len(runtime.clicks), int(expected))
+        for title in ("Phúc Lợi Mỗi Ngày Thẻ Tháng Ươm Sao", "Quà Mỗi Ngày Thẻ Mùa"):
+            result, _, _ = self.run_eat((title,), prompt="Nhấn vào chỗ bất kỳ để nhận thưởng")
+            self.assertTrue(result[0])
 
     def test_generic_rewards_and_purchase_screens_are_not_claimed(self):
         for titles, prompt in (

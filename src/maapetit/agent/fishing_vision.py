@@ -3546,7 +3546,38 @@ _PASS_VI_FORBIDDEN = re.compile(
     r"\b(?:mua|gia hạn|thanh toán|nạp|hủy|huỷ|tiêu hao|đổi|bán|thoát|xóa|xoá|bỏ qua)\b"
 )
 _PASS_VI_TITLE = re.compile(r"quà h[ằà]ng ngày (?:của )?thẻ (?:tháng|quý)")
-_PASS_VI_PROMPT = re.compile(r"(?:chạm|nhấn) vào (?:vị trí bất kỳ|bất kỳ đâu) để nhận thưởng")
+_PASS_VI_PROMPT = re.compile(
+    r"(?:chạm|nhấn) vào (?:vị trí bất kỳ|bất kỳ đâu|chỗ bất kỳ) để nhận thưởng"
+    r"|nhn vào ch bt k đ (?:nhân|nhn) thưng"
+)
+_PASS_VI_LINES = (
+    (re.compile(r"phúc (?:lợi|li) (?:mỗi|mi) ngày (?:thẻ|thė)"), re.compile(r"tháng (?:ươm|uơm|uom) sao")),
+    (re.compile(r"quà (?:mỗi|mồi|mi) ngày (?:thẻ|thė)"), re.compile(r"mùa")),
+)
+
+
+def _has_vi_pass_title(hits: Sequence[OCRHit], labels: Sequence[str]) -> bool:
+    # The two cards can be interleaved in OCR order. Match wrapped lines by their right edge.
+    x, y, w, h = BLOCKING_MODAL_ROI
+    panel = [
+        (label, hit.box[0] + hit.box[2], hit.center[1], hit.center[0])
+        for hit, label in zip(hits, labels)
+        if hit.score >= 0.70 and y <= hit.center[1] < y + h
+    ]
+    for label, right, cy, cx in panel:
+        if not x <= cx < x + w:
+            continue
+        if _PASS_VI_TITLE.fullmatch(label):
+            return True
+        for first, second in _PASS_VI_LINES:
+            if re.fullmatch(rf"{first.pattern} {second.pattern}", label):
+                return True
+            if first.fullmatch(label) and any(
+                0 < next_y - cy <= 45 and abs(next_right - right) <= 40 and second.fullmatch(line)
+                for line, next_right, next_y, _ in panel
+            ):
+                return True
+    return False
 _PASS_EN_PROMPT = re.compile(r"(?:click|tap) anywhere to (?:claim|collect)(?: rewards?)?")
 
 
@@ -3563,7 +3594,7 @@ def _pre_eat_card_hits(hits: Sequence[OCRHit]) -> Sequence[OCRHit] | None:
         or ("planetnurturingpass" in titles and titles & {"dailyreward", "dailyrewards"})
     ):
         prompt = _PASS_EN_PROMPT
-    elif any(_PASS_VI_TITLE.fullmatch(t) for t in _card_title_labels(hits, labels)):
+    elif _has_vi_pass_title(hits, labels):
         prompt = _PASS_VI_PROMPT
     else:
         return None
