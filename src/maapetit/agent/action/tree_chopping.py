@@ -1071,7 +1071,8 @@ LATERAL_TRIM_MIN_S: float = 0.08
 GROUND_FORESHORTEN: float = 0.75
 CHOP_MEMORY_MATCH_PX: float = 55.0
 CHOP_MEMORY_ANCHOR_PX: float = 80.0
-CHOP_MEMORY_FORGET_DY: float = 195.0
+CHOP_MEMORY_FORGET_AHEAD_DY: float = -320.0
+CHOP_MEMORY_FORGET_DY: float = 600.0
 MEMORY_RAIL_SHIFT_MIN_PX: float = 12.0
 MEMORY_RAIL_SHIFT_MAX_PX: float = 150.0
 OFF_ROAD_MAX_RECOVERIES: int = 3
@@ -1118,7 +1119,7 @@ def _track_chop_memories(
             absorbed.add(best_idx)
         else:
             mem.pred_dy = expect_dy
-        if -220.0 <= mem.pred_dy <= CHOP_MEMORY_FORGET_DY:
+        if CHOP_MEMORY_FORGET_AHEAD_DY <= mem.pred_dy <= CHOP_MEMORY_FORGET_DY:
             kept.append(mem)
     memories[:] = kept
     return [tile for idx, tile in enumerate(tiles) if idx not in absorbed]
@@ -1167,7 +1168,7 @@ def _rotate_chop_memories(memories: list[_ChopMemory], quarter_turns: int) -> No
         for _ in range(abs(k)):
             gx, gy = (gy, -gx) if k > 0 else (-gy, gx)
         pred_dy = gy * GROUND_FORESHORTEN
-        if abs(gx) <= 260.0 and -220.0 <= pred_dy <= CHOP_MEMORY_FORGET_DY:
+        if abs(gx) <= 260.0 and CHOP_MEMORY_FORGET_AHEAD_DY <= pred_dy <= CHOP_MEMORY_FORGET_DY:
             out.append(_ChopMemory(pred_dx=gx, pred_dy=pred_dy))
     memories[:] = out
 

@@ -1451,3 +1451,126 @@ class RecallAndNavigationOptimizationTests(unittest.TestCase):
             )
         self.assertTrue(res.succeeded, world.logs[-6:])
         self.assertEqual(res.trees_chopped, 1)
+
+    def test_select_behind_revealed_tile_guards(self) -> None:
+        from maapetit.agent.action import tree_chopping as tc
+        from maapetit.agent.action.tree_chopping_line_route import _select_behind_revealed_tile
+        from maapetit.agent.tree_chopping_vision import ForwardChopTile
+
+        def _tile(side: str, dy: float, area: int = 2400) -> ForwardChopTile:
+            dx = -95.0 if side == "west" else 95.0
+            return ForwardChopTile((OX + dx, OY + dy), dx, dy, side, area, int(OX + dx) - 40, int(OX + dx) + 40)
+
+        t_ok = _tile("west", 170.0, area=2400)
+        t_far = _tile("east", 230.0, area=2400)
+        # Picks closest eligible whole tile behind the feet.
+        picked = _select_behind_revealed_tile([t_far, t_ok], [], behind_px=260.0, came_from=None, since_turn_px=0.0)
+        self.assertEqual(picked, t_ok)
+
+        # Rejects partial (< 1200 px), too-far (> 260 px), insufficient line behind, and post-corner backup.
+        self.assertIsNone(
+            _select_behind_revealed_tile([_tile("west", 170.0, area=800)], [], behind_px=260.0, came_from=None, since_turn_px=0.0)
+        )
+        self.assertIsNone(
+            _select_behind_revealed_tile([_tile("west", 280.0)], [], behind_px=300.0, came_from=None, since_turn_px=0.0)
+        )
+        self.assertIsNone(
+            _select_behind_revealed_tile([t_ok], [], behind_px=100.0, came_from=None, since_turn_px=0.0)
+        )
+        self.assertIsNone(
+            _select_behind_revealed_tile([t_ok], [], behind_px=260.0, came_from="west", since_turn_px=120.0)
+        )
+
+        # Rejects tile already near a same-side chop memory (prevents re-chop loops even with odometry drift).
+        mem_same = [tc._ChopMemory(pred_dx=-95.0, pred_dy=110.0)]  # 60 px away (< 85 px guard)
+        self.assertIsNone(
+            _select_behind_revealed_tile([t_ok], mem_same, behind_px=260.0, came_from=None, since_turn_px=0.0)
+        )
+        # Opposite-side memory at the same row must NOT block this side.
+        mem_other = [tc._ChopMemory(pred_dx=95.0, pred_dy=170.0)]
+        self.assertEqual(
+            _select_behind_revealed_tile([t_ok], mem_other, behind_px=260.0, came_from=None, since_turn_px=0.0),
+            t_ok,
+        )
+        # Per-side monotonic watermark blocks earlier rows scrolling back onto screen after a backup.
+        self.assertIsNone(
+            _select_behind_revealed_tile(
+                [t_ok],
+                [],
+                behind_px=260.0,
+                came_from=None,
+                since_turn_px=0.0,
+                leg_pos_px=300.0,
+                cleared_up_to={"west": 200.0, "east": -1e9},
+            )
+        )
+        self.assertEqual(
+            _select_behind_revealed_tile(
+                [t_far],
+                [],
+                behind_px=260.0,
+                came_from=None,
+                since_turn_px=0.0,
+                leg_pos_px=300.0,
+                cleared_up_to={"west": 200.0, "east": -1e9},
+            ),
+            t_far,
+        )
+
+    def test_behind_canopy_reveal_backs_up_and_chops_both_sides_without_looping(self) -> None:
+        # Simulate Dragon Blood Trees (#762): chop tiles are 100% occluded while approaching/at feet (`dy < 130`),
+        # and only reveal behind the player (`130 <= dy <= 250`). The loop must back up (`S`), chop both sides of
+        # a twin row plus the next row, remember all chopped tiles past `dy = +250`, and finish without looping.
+        import maapetit.agent.action.tree_chopping_line_route as route_mod
+        from maapetit.agent.tree_chopping_line import LineRouteView
+
+        cells = {
+            **_straight(12),
+            (-1, -2): "chop",
+            (1, -2): "chop",
+            (-1, -5): "chop",
+        }
+        trees = {
+            (-1, -2): (-2, -2),
+            (1, -2): (2, -2),
+            (-1, -5): (-2, -5),
+        }
+        world = _line_world(cells, trees, start_xy=(0.0, -1.0))
+        real_obs = route_mod.observe_line_route
+
+        def canopy_occluded_obs(frame):
+            v = real_obs(frame)
+            revealed = tuple(t for t in v.tiles if t.dy >= 130.0)
+            if revealed == v.tiles:
+                return v
+            return LineRouteView(
+                v.rail_x, v.skew_deg, v.ahead_px, v.behind_px, v.branches, v.end_ahead, v.hidden_ahead,
+                v.line_px, v.under_feet, v.lighting, revealed, v.leg_rows, v.gap_behind_px,
+                v.behind_capped, v.resume_ahead_px, v.ahead_gap_px,
+            )
+
+        class _StubSeg:
+            backend = "stub"
+
+            def segment(self, _bgr):
+                return None
+
+        with (
+            _patched_camera(world),
+            patch.object(route_mod, "observe_line_route", side_effect=canopy_occluded_obs),
+        ):
+            res = run_tree_chopping_loop(
+                world,
+                world,
+                TreeChoppingVision(),
+                route_style="line",
+                line_detector="ai",
+                line_segmenter=_StubSeg(),
+                tile_segmenter=_StubSeg(),
+                chop_hits=3,
+                walk_step_s=0.22,
+                max_grid_steps=120,
+            )
+        self.assertTrue(res.succeeded, world.logs[-8:])
+        self.assertEqual(res.stop_reason, "route_end")
+        self.assertEqual(res.trees_chopped, 3, world.logs[-10:])
