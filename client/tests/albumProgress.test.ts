@@ -129,6 +129,40 @@ describe('albumProgress', () => {
     ]);
   });
 
+  it.each([false, true])('matches mixed scripts on all six tabs (overwrite=%s)', (overwrite) => {
+    const results = {
+      fish: { count: 2, names: ['银鯧', '黑珍珠鳉'] },
+      land: { count: 2, names: ['紅星藍弄蝶', '酢浆灰蝶'] },
+      star: { count: 1, names: ['普通黃道蟹'] },
+      crop: { count: 1, names: ['小麥'] },
+      flower: { count: 1, names: ['黃雏菊', '黄雛菊'] },
+      dishes: { count: 1, names: ['海鮮大铺面', '海鮮大鋪麵'] },
+    };
+    const plan = planAlbumSync(results, overwrite);
+    expect(plan.totalMatched).toBe(8);
+    expect(plan.totalUnmatched).toBe(0);
+    expect(plan.changes.map((change) => change.next)).toEqual([
+      ['41254', '41052', '44118', '44157', '43091'],
+      [30215],
+      ['daisy:yellow'],
+      ['海鲜大铺面'],
+    ]);
+    commitAlbumSync(plan);
+    expect(planAlbumSync(results, overwrite).changes).toEqual([]);
+  });
+
+  it('does not count a variant twice, match across tabs or guess an ambiguous color', () => {
+    const results = {
+      fish: { count: 2, names: ['銀鯧', '银鲳'] },
+      land: { count: 1, names: ['銀鯧'] },
+      flower: { count: 1, names: ['错雏菊'] },
+    };
+    const plan = planAlbumSync(results, false);
+    expect(plan.totalMatched).toBe(1);
+    expect(plan.totalUnmatched).toBe(2);
+    expect(() => planAlbumSync({ fish: results.fish }, true)).toThrow();
+  });
+
   it('recovers fish OCR variants without guessing other short names or weakening overwrite', () => {
     const results = { fish: { count: 2, names: ['银鯧', '赤紅'] } };
     const plan = planAlbumSync(results, false);
