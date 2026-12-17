@@ -365,6 +365,15 @@
   },
   "task": [
     {
+      "name": "recipe_hint",
+      "label": "$task.recipe_hint.label",
+      "description": "$task.recipe_hint.description",
+      "group": ["periodic"],
+      "default_check": false,
+      "entry": "MaaPetit_RecipeHint",
+      "controller": ["petit_windows"]
+    },
+    {
       "name": "auto_cook",
       "label": "$task.auto_cook.label",
       "description": "$task.auto_cook.description",

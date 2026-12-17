@@ -1,4 +1,6 @@
 {
+  "task.recipe_hint.label": "Gợi ý công thức",
+  "task.recipe_hint.description": "Mở màn hình nấu ăn và chọn một công thức chưa thành thạo. Lớp phủ chỉ đọc hiển thị dụng cụ, nguyên liệu và yêu cầu phẩm chất. Tác vụ không tự thao tác hay tiêu hao nguyên liệu. Lớp phủ ẩn khi trò chơi mất tiêu điểm.",
   "interface.welcome": "Chào mừng đến với **MaaPetit**! Trợ lý tự động hóa cho Petit Planet, xây dựng trên MaaFramework.\n\n> **Thông báo miễn phí & mã nguồn mở**: MaaPetit **hoàn toàn miễn phí và mã nguồn mở**, các tác giả không bao giờ bán phần mềm trên bất kỳ sàn thương mại nào hay qua mã kích hoạt trả phí. Nếu bạn đã trả tiền cho phần mềm này, hãy **yêu cầu hoàn tiền ngay và tố cáo người bán**!\n> Lưu ý: MirrorChyan chỉ là kênh tải xuống tốc độ cao tùy chọn của bên thứ ba; bản thân MaaPetit hoàn toàn miễn phí.\n\n- **Kho mã nguồn chính thức**: https://github.com/architect9331/MaaPetit\n- **Nhóm QQ chính thức**: 1131051992 / 1139251633 / 1129074063 / 1140330401",
   "interface.description": "Trợ lý tự động hóa cho Petit Planet",
   "interface.contact": "Nhóm người dùng QQ: 1131051992 / 1139251633 / 1129074063 / 1140330401 · https://github.com/architect9331/MaaPetit/issues",

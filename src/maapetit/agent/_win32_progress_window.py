@@ -133,3 +133,7 @@ def restore_dpi(previous):
 
 def game_is_foreground(hwnd):
     return foreground() == hwnd
+
+
+def game_exists(hwnd):
+    return bool(api(u, "IsWindow", t.BOOL, t.HWND)(hwnd))

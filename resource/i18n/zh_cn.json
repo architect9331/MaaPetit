@@ -1,4 +1,6 @@
 {
+  "task.recipe_hint.label": "菜谱配方提醒",
+  "task.recipe_hint.description": "请手动打开游戏烹饪界面并选择「待掌握」菜谱。只读浮窗显示厨具、食材和品质要求，不会自动操作或消耗食材。切离游戏时隐藏。",
   "interface.welcome": "欢迎使用 **MaaPetit**！本工具用于《星布谷地》（Petit Planet）自动化，基于 MaaFramework 构建。\n\n> **免费开源防骗声明**：MaaPetit **完全免费开源**，官方从未在闲鱼、淘宝等任何平台售卖，也不存在付费卡密或激活码。如果你是**付费购买**获得的本软件，请**立即申请退款并举报商家**！\n> 注：Mirror酱 仅为可选第三方高速下载通道，软件本体完全免费。\n\n- **官方仓库**：https://github.com/architect9331/MaaPetit\n- **官方 QQ 群**：1131051992 / 1139251633 / 1129074063 / 1140330401",
   "interface.description": "《星布谷地》（Petit Planet）自动化小助手",
   "interface.contact": "QQ用户群：1131051992 / 1139251633 / 1129074063 / 1140330401 · https://github.com/architect9331/MaaPetit/issues",

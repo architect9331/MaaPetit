@@ -1,4 +1,6 @@
 {
+  "task.recipe_hint.label": "Recipe hints",
+  "task.recipe_hint.description": "Open the in-game cooking screen and select an unmastered recipe. The read-only overlay shows the appliance, ingredients and quality requirements. It sends no game inputs and uses no ingredients. It hides when the game loses focus.",
   "interface.welcome": "Welcome to **MaaPetit**! An automation assistant for Petit Planet, powered by MaaFramework.\n\n> **Free & Open-Source Notice**: MaaPetit is **100% free and open-source** and is never sold by the authors on any marketplace or via paid activation keys. If you paid for this software, please **request a refund immediately and report the seller**!\n> Note: MirrorChyan is only an optional third-party high-speed download mirror; MaaPetit itself is completely free.\n\n- **Official Repository**: https://github.com/architect9331/MaaPetit\n- **Official QQ Groups**: 1131051992 / 1139251633 / 1129074063 / 1140330401",
   "interface.description": "Automation assistant for Petit Planet",
   "interface.contact": "QQ User Groups: 1131051992 / 1139251633 / 1129074063 / 1140330401 · https://github.com/architect9331/MaaPetit/issues",

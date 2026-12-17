@@ -101,7 +101,7 @@ class InstallerPackagingTests(unittest.TestCase):
 
         agent = Path("python/Lib/site-packages/maapetit/agent")
         retired = [
-            agent / "action/recipe_explore.py", agent / "action/recipe_hint.py",
+            agent / "action/recipe_explore.py",
             agent / "recipe_hint_window.py", agent / "recipe_history.py",
             agent / "recipe_inventory.py", agent / "recipe_result.py",
             agent / "recipe_survey.py", agent / "recipe_vision.py",
@@ -115,7 +115,7 @@ class InstallerPackagingTests(unittest.TestCase):
                     module.parent / "__pycache__" / f"{module.stem}.cpython-312.opt-1.pyc",
                 ])
         preserved = [
-            agent / "action/cooking.py", agent / "_win32_progress_window.py",
+            agent / "action/cooking.py", agent / "action/recipe_hint.py", agent / "_win32_progress_window.py",
             agent / "__pycache__/cooking_vision.cpython-312.pyc",
             Path("resource/data/cuisine_recipes.json"), Path("config/mxu-MaaPetit.json"),
         ]

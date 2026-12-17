@@ -52,6 +52,7 @@ export function getTaskDocsPath(taskName?: string | null): DocsPagePath {
 
   if (
     name === 'auto_cook' ||
+    name === 'recipe_hint' ||
     name === 'shop_bulk_buy' ||
     name.includes('cook')
   ) {

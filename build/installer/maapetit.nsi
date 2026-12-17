@@ -429,7 +429,6 @@ Function RemoveRetiredRecipeFiles
   ; Remove only files shipped for the deleted recipe exploration task.
   !define RECIPE_AGENT_DIR "python\Lib\site-packages\maapetit\agent"
   !insertmacro DeleteRetiredRecipeModule "${RECIPE_AGENT_DIR}\action" "recipe_explore"
-  !insertmacro DeleteRetiredRecipeModule "${RECIPE_AGENT_DIR}\action" "recipe_hint"
   !insertmacro DeleteRetiredRecipeModule "${RECIPE_AGENT_DIR}" "recipe_hint_window"
   !insertmacro DeleteRetiredRecipeModule "${RECIPE_AGENT_DIR}" "recipe_history"
   !insertmacro DeleteRetiredRecipeModule "${RECIPE_AGENT_DIR}" "recipe_inventory"

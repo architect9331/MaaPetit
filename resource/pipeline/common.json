@@ -315,6 +315,12 @@
     },
     "timeout": 7200000
   },
+  "MaaPetit_RecipeHint": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.recipe_hint",
+    "timeout": 7200000
+  },
   "MaaPetit_AutoCook": {
     "recognition": "DirectHit",
     "action": "Custom",
