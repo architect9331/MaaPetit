@@ -3635,6 +3635,16 @@ def dismiss_reward_layers(
     return outcome.cleared, outcome.frame
 
 
+def recover_pre_eat_daily_card(runtime: RuntimeProtocol, frame: Frame) -> bool:
+    """Only initiate reward recovery from a confirmed daily card at the eating timeout."""
+    if runtime.stopped or _is_map_blocking(runtime, frame):
+        return False
+    hits = runtime.ocr(roi=FULL_ROI, frame=frame)
+    if _matches_blocking_overlay_texts(hit.text for hit in hits) != "monthly_card":
+        return False
+    return try_dismiss_daily_reward_popup(runtime, frame, hits) == "cleared"
+
+
 def try_dismiss_daily_reward_popup(
     runtime: RuntimeProtocol, frame: Frame, hits: Sequence[OCRHit],
 ) -> Literal["cleared", "blocked", "fallback"]:

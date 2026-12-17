@@ -134,6 +134,7 @@ def _perform_fishing_eat(
             fishing_vision, dialogue_detector=dialogue_detector
         ),
         pre_eat_timeout_s=5.2,
+        recover_pre_eat_fn=lambda img: _fv.recover_pre_eat_daily_card(runtime, img),
         pre_eat_settle_s=0.35,
         diagnostics=diagnostics,
     )

@@ -543,6 +543,7 @@ class _SafeEatSession:
     stamina_toast_active_fn: Callable[[Frame], bool] | None = None
     idle_hud_ready_fn: Callable[[Frame], bool] | None = None
     pre_eat_ready_fn: Callable[[Frame], bool] | None = None
+    recover_pre_eat_fn: Callable[[Frame], bool] | None = None
     pre_eat_timeout_s: float = 2.6
     pre_eat_settle_s: float = 0.0
     eat_rejected_fn: Callable[[Frame], bool] | None = None
@@ -716,15 +717,19 @@ class _SafeEatSession:
         settled = False
         blocked = False
         pre_deadline = task_time.monotonic() + max(0.0, float(self.pre_eat_timeout_s))
+        recovered_popup = False
         while not self.runtime.stopped:
             # 仅靠体力条归零触发时，首次按键前必须仍能看见快捷栏；隐藏不是零体力。
             needs_visible_slot = not self.saw_animation and (
                 attempt_idx > 1 or (self.ref_st.hunger_zero and not self.started_from_toast)
             )
             blocked = self.eat_rejected_fn is not None and self.eat_rejected_fn(self.latest)
-            if not blocked and pre_eat_ready_fn(self.latest) and (
-                not needs_visible_slot or self.food_vision.is_hud_visible(self.latest)
-            ):
+            ready = not blocked and pre_eat_ready_fn(self.latest)
+            if ready and recovered_popup and attempt_idx > 1:
+                # The previous meal may have finished behind the popup, hiding the full Z slot.
+                if self._is_recovered(self.latest, self.food_vision.inspect(self.latest)):
+                    return (True, 1, self.latest)
+            if ready and (not needs_visible_slot or self.food_vision.is_hud_visible(self.latest)):
                 # 松键或等上一口动画结束时，体力可能已经恢复。力气不足提示可在非零时
                 # 触发，不能仅因数值非零跳过该分支。先看恢复，再判断最后一份是否用完。
                 st_pre = self.food_vision.inspect(self.latest)
@@ -759,6 +764,17 @@ class _SafeEatSession:
                     continue
             rem = pre_deadline - task_time.monotonic()
             if rem <= 0.0:
+                if (
+                    self.recover_pre_eat_fn is not None
+                    and not self.runtime.stopped
+                    and not self.food_vision.is_hud_visible(self.latest)
+                ):
+                    recover, self.recover_pre_eat_fn = self.recover_pre_eat_fn, None
+                    if recover(self.latest) and not self.runtime.stopped:
+                        self.latest = self.runtime.capture()
+                        recovered_popup = True
+                        pre_deadline = task_time.monotonic() + max(0.0, self.pre_eat_timeout_s)
+                        continue
                 break
             self.runtime.sleep(min(step_s, rem))
             if self.runtime.stopped:
@@ -988,6 +1004,7 @@ def perform_safe_eat(
     stamina_toast_active_fn: Callable[[Frame], bool] | None = None,
     idle_hud_ready_fn: Callable[[Frame], bool] | None = None,
     pre_eat_ready_fn: Callable[[Frame], bool] | None = None,
+    recover_pre_eat_fn: Callable[[Frame], bool] | None = None,
     pre_eat_timeout_s: float = 2.6,
     pre_eat_settle_s: float = 0.0,
     eat_rejected_fn: Callable[[Frame], bool] | None = None,
@@ -1016,6 +1033,7 @@ def perform_safe_eat(
         stamina_toast_active_fn=stamina_toast_active_fn,
         idle_hud_ready_fn=idle_hud_ready_fn,
         pre_eat_ready_fn=pre_eat_ready_fn,
+        recover_pre_eat_fn=recover_pre_eat_fn,
         pre_eat_timeout_s=pre_eat_timeout_s,
         pre_eat_settle_s=pre_eat_settle_s,
         eat_rejected_fn=eat_rejected_fn,

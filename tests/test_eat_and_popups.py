@@ -4,10 +4,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from types import SimpleNamespace
 import unittest
+from itertools import count
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 
+from maapetit.agent.daily.runtime import FULL_ROI, OCRHit
+from maapetit.agent.fishing_shared import _perform_fishing_eat
 from maapetit.agent.fishing_vision import (
     BLOCKING_DISMISS_POINT,
     FRIEND_SUMMARY_TITLE_ROI,
@@ -848,6 +852,87 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
                 self.assertEqual(rt.keys, [VK_Z])
                 self.assertEqual(rt.clicked_boxes, [expected_box])
                 self.assertTrue(any("已自动确认食用" in msg for msg in rt.logs))
+
+
+class TestDailyCardDuringFishingEat(unittest.TestCase):
+    def run_eat(self, titles, after="full"):
+        hits = [OCRHit(title, (828, 271, 143, 27)) for title in titles]
+        if any("卡" in title for title in titles):
+            hits.append(OCRHit("点击任意处领取奖励", (567, 682, 146, 17)))
+        runtime = _FakeRuntime([], {})
+        scans = []
+
+        def capture():
+            if not runtime.keys:
+                return _labeled_frame("hungry")
+            if not titles or len(runtime.keys) > 1:
+                return _labeled_frame("fed")
+            return _labeled_frame(after if runtime.clicks else "card")
+
+        def ocr(*, roi=None, frame=None):
+            if roi == FULL_ROI:
+                scans.append(str(frame))
+                return hits if str(frame) == "card" else []
+            return []
+
+        class Food(_FakeFoodVision):
+            ready = False
+
+            def inspect(self, frame):
+                if str(frame) == "fed":
+                    return FoodStatus(True, False, True)
+                return super().inspect(frame)
+
+        food = Food({"hungry": (True, True, True), "fed": (True, False, True)})
+        idle = {"hungry", "full", "fed"}
+        vision = _FakeFishingVision(equipped_frames=idle, tab_visible_frames=idle)
+        with (
+            patch.object(runtime, "capture", capture),
+            patch.object(runtime, "ocr", ocr),
+            patch("maapetit.agent.food_vision.task_time.monotonic", side_effect=count(step=10)),
+            patch("maapetit.agent.fishing_vision.make_pre_eat_ready_fn", return_value=vision.is_tool_visible),
+        ):
+            result = _perform_fishing_eat(runtime, food, _labeled_frame("hungry"), vision, None)
+        return result, runtime, scans
+
+    def test_daily_card_after_first_meal(self):
+        for titles in [("种星月卡每日福利",), ("季卡每日赠礼",), ("种星月卡每日福利", "季卡每日赠礼")]:
+            with self.subTest(titles=titles):
+                result, runtime, scans = self.run_eat(titles)
+                self.assertTrue(result[0], runtime.logs)
+                self.assertEqual(runtime.keys, [VK_Z])
+                self.assertEqual(len(runtime.clicks), 1)
+                self.assertEqual(scans, ["card", "full"])
+
+    def test_still_hungry_after_claim(self):
+        result, runtime, _ = self.run_eat(("季卡每日赠礼",), "hungry")
+        self.assertTrue(result[0], runtime.logs)
+        self.assertEqual(runtime.keys, [VK_Z, VK_Z])
+
+    def test_purchase_and_unknown_screens_stop_safely(self):
+        for titles in [("季卡每日赠礼", "购买"), ("未知界面",)]:
+            result, runtime, scans = self.run_eat(titles)
+            self.assertFalse(result[0])
+            self.assertEqual(runtime.clicks, [])
+            self.assertEqual(scans, ["card"])
+
+    def test_persistent_card_stops_after_bounded_clicks(self):
+        result, runtime, _ = self.run_eat(("季卡每日赠礼",), "card")
+        self.assertFalse(result[0])
+        self.assertEqual(len(runtime.clicks), 2)
+        self.assertEqual(runtime.keys, [VK_Z])
+
+    def test_missing_hud_after_claim_does_not_restart_recovery(self):
+        result, runtime, scans = self.run_eat(("季卡每日赠礼",), "hidden")
+        self.assertFalse(result[0])
+        self.assertEqual(scans, ["card", "hidden"])
+        self.assertEqual(len(runtime.clicks), 1)
+        self.assertEqual(runtime.keys, [VK_Z])
+
+    def test_normal_meal_does_not_scan_for_cards(self):
+        result, _, scans = self.run_eat(())
+        self.assertTrue(result[0])
+        self.assertEqual(scans, [])
 
 
 class TestMonthlyCardAndBlockingPopupRecovery(unittest.TestCase):
