@@ -802,6 +802,25 @@ class InlandFishingVisionTests(unittest.TestCase):
 
 
 class InlandLakeFishingLoopTests(unittest.TestCase):
+    def test_pre_eat_timeout_interrupts_fishing_and_session_stats(self) -> None:
+        world = _VirtualTileWorld(
+            {(0, y): "path" for y in range(0, -6, -1)},
+            enable_camera_yaw=True, route_style="line",
+        )
+        with (
+            patch.object(FishingSessionTracker, "finish") as finish,
+            patch.object(ilf, "ensure_stamina", return_value=ilf.StaminaExhausted(world.capture(), ilf.PRE_EAT_TIMEOUT)),
+        ):
+            result = self._run_world(
+                world, params={"route_end_mode": "turnaround", "no_catch_stop_minutes": 0},
+                fish_detector_fn=lambda _frame: [], aim_side_effect=AssertionError("unexpected cast"),
+            )
+        self.assertFalse(result.succeeded)
+        self.assertEqual(result.stop_reason, "pre_eat_timeout")
+        self.assertEqual(finish.call_args.kwargs["status"], "interrupted")
+        self.assertEqual(finish.call_args.kwargs["stop_reason"], ilf.PRE_EAT_TIMEOUT)
+        self.assertTrue(any("鱼塘自动钓鱼异常停止" in msg for msg in world.logs))
+
     def test_patrol_keeps_specific_food_stop_reason(self) -> None:
         from ._fishing_fakes import FakeForegroundInput, FakeRuntime, make_blank_frame
 

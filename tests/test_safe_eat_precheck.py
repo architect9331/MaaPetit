@@ -432,6 +432,45 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
         self.assertEqual(result, (True, 0, "ready"))
         self.assertEqual(rt.keys, [])
         self.assertNotEqual(diag.stop_reason, food_mod.PRE_EAT_TIMEOUT)
+        self.assertEqual(diag.timeout_frame, "busy")
+
+    def test_precheck_retry_honors_stop_during_backoff(self) -> None:
+        rt = _ClockRuntime(["ready"])
+        food = _MapFoodVision({"busy": (True, True, True), "ready": (True, True, True)})
+        with patch.object(rt, "sleep", side_effect=lambda _s: setattr(rt, "stopped", True)):
+            result = perform_safe_eat(
+                rt, food, "busy", pre_eat_timeout_s=0, retry_pre_eat=True,
+                pre_eat_ready_fn=lambda f: f == "ready",
+            )
+        self.assertEqual(result, (False, 0, "busy"))
+        self.assertEqual(rt.keys, [])
+
+    def test_timeout_requests_uid_masking_and_write_failure_preserves_result(self) -> None:
+        from tests._fishing_fakes import FakeFishingVision, FakeForegroundInput
+
+        frame = np.full((720, 1280, 3), 255, dtype=np.uint8)
+        food = _MapFoodVision({"zero": (True, True, True)})
+
+        def timeout(*args, diagnostics, **kwargs):
+            diagnostics.timeout_frame = frame
+            diagnostics.stop_reason = food_mod.PRE_EAT_TIMEOUT
+            return False, 0, "latest"
+
+        for error in (None, OSError("write failed")):
+            rt = _ClockRuntime([])
+            with (
+                patch.object(food_mod, "perform_safe_eat", side_effect=timeout),
+                patch.object(fs_mod.diagnostics, "save_image", side_effect=error) as save,
+            ):
+                result = fs_mod.ensure_stamina(
+                    rt, FakeForegroundInput(), food, "zero", auto_eat=True,
+                    mode=fs_mod.FishingModeConfig("鱼塘", retry_pre_eat=True),
+                    fishing_vision=FakeFishingVision(),
+                )
+            self.assertEqual(result, fs_mod.StaminaExhausted("latest", food_mod.PRE_EAT_TIMEOUT))
+            save.assert_called_once()
+            self.assertIs(save.call_args.args[1], frame)
+            self.assertTrue(save.call_args.kwargs["full_frame"])
 
     def test_patrol_persistent_tool_block_does_not_claim_two_keypresses(self) -> None:
         from tests._fishing_fakes import FakeFishingVision, FakeForegroundInput
@@ -446,7 +485,7 @@ class TestFishingFallbackEatAndWalkingReset(unittest.TestCase):
         self.assertIsInstance(result, fs_mod.StaminaExhausted)
         self.assertEqual(rt.keys, [])
         self.assertEqual(result.stop_reason, "进食前等待工具空闲或界面恢复超时")
-        self.assertEqual(sum("进食前等待超时" in msg for msg in rt.logs), 2)
+        self.assertEqual(sum("进食前等待超时（未识别到空闲工具栏）" in msg for msg in rt.logs), 2)
         self.assertIn("工具空闲", rt.logs[-1])
         self.assertNotIn("连续 2 次", rt.logs[-1])
 

@@ -11,7 +11,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, assert_never
 
-from maapetit.agent import debug_hud, fishing_vision as _fv, food_vision as _food_v
+import cv2
+import numpy as np
+
+from maapetit.agent import debug_hud, diagnostics, fishing_vision as _fv, food_vision as _food_v
 from maapetit.agent.fishing_vision import (
     BiteHit,
     CENTER_TOAST_ROI,
@@ -37,8 +40,10 @@ from maapetit.agent.protocols import (
     ForegroundInputProtocol,
     RuntimeProtocol,
 )
+from maapetit.agent.runtime_paths import data_directory
 from maapetit.agent.task_control import task_time
 from maapetit.agent.time_budget import timed
+from maapetit.paths import app_root
 
 if TYPE_CHECKING:
     from maapetit.agent.coastal_vision import CastReticle
@@ -125,7 +130,7 @@ def _perform_fishing_eat(
     retry_pre_eat: bool,
     toast_check: Callable[[Frame], bool] | None = None,
 ) -> tuple[bool, int, Frame, str]:
-    diagnostics = _food_v.EatDiagnostics()
+    eat_diag = _food_v.EatDiagnostics()
     ok, eaten, latest = _food_v.perform_safe_eat(
         runtime, food_vision, frame,
         max_attempts=MAX_EAT_ATTEMPTS,
@@ -133,28 +138,23 @@ def _perform_fishing_eat(
         eat_rejected_fn=food_vision.eat_rejected if food_vision.ready else None,
         idle_hud_ready_fn=_fv.make_idle_hud_ready_fn(fishing_vision),
         pre_eat_ready_fn=_fv.make_pre_eat_ready_fn(
-            fishing_vision, dialogue_detector=dialogue_detector
+            fishing_vision, dialogue_detector=dialogue_detector, diagnostics=eat_diag
         ),
         retry_pre_eat=retry_pre_eat,
         pre_eat_timeout_s=5.2,
         pre_eat_settle_s=0.35,
-        diagnostics=diagnostics,
+        diagnostics=eat_diag,
     )
-    if retry_pre_eat and not ok and not runtime.stopped and diagnostics.stop_reason == _food_v.PRE_EAT_TIMEOUT:
-        import cv2
-        import numpy as np
-        from maapetit.agent.diagnostics import save_image
-        from maapetit.agent.runtime_paths import data_directory
-        from maapetit.paths import app_root
-
-        if isinstance(latest, np.ndarray) and latest.size:
-            try:
-                path = data_directory(app_root()) / "debug" / "fishing" / "pre_eat_timeout.jpg"
-                save_image(path, latest, full_frame=True)
-                runtime.log("已保存最近一次进食超时截图至 debug/fishing/pre_eat_timeout.jpg。")
-            except (OSError, cv2.error) as exc:
-                runtime.log(f"进食超时截图保存失败（{type(exc).__name__}）。")
-    return ok, eaten, latest, "" if ok else diagnostics.stop_reason
+    # 在复查结束后写入最后一次超时的原帧，避免磁盘 I/O 干扰进食时序。
+    timeout_frame = eat_diag.timeout_frame
+    if retry_pre_eat and not runtime.stopped and isinstance(timeout_frame, np.ndarray) and timeout_frame.size:
+        try:
+            path = data_directory(app_root()) / "debug" / "fishing" / "pre_eat_timeout.jpg"
+            diagnostics.save_image(path, timeout_frame, full_frame=True)
+            runtime.log("已保存最近一次进食超时截图至 debug/fishing/pre_eat_timeout.jpg。")
+        except (OSError, ValueError, cv2.error) as exc:
+            runtime.log(f"进食超时截图保存失败（{type(exc).__name__}）。")
+    return ok, eaten, latest, "" if ok else eat_diag.stop_reason
 
 
 def ensure_stamina(
@@ -263,7 +263,8 @@ def try_fallback_eat(
         is not None
     )
     recovered, eaten, _, stop_reason = _perform_fishing_eat(
-        runtime, food_vision, ref_frame, fishing_vision, dialogue_detector, retry_pre_eat=mode.retry_pre_eat, toast_check=toast_chk,
+        runtime, food_vision, ref_frame, fishing_vision, dialogue_detector,
+        retry_pre_eat=mode.retry_pre_eat, toast_check=toast_chk,
     )
     if runtime.stopped:
         return FallbackEatStopped(next_recoveries=next_recoveries)

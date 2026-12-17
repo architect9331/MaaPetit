@@ -528,9 +528,11 @@ PRE_EAT_TIMEOUT = "进食前等待工具空闲或界面恢复超时"
 
 @dataclass
 class EatDiagnostics:
-    """仅记录本次进食失败的原因，不参与按键、重试或恢复判断。"""
+    """记录进食受阻原因和最近的超时帧，不参与按键、重试或恢复判断。"""
 
     stop_reason: str = "进食后未能确认体力恢复"
+    pre_eat_blocker: str = ""
+    timeout_frame: Frame | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass
@@ -718,7 +720,6 @@ class _SafeEatSession:
         """
         step_s = max(0.10, min(0.20, float(self.poll_interval_s)))
         settled = False
-        blocked = False
         pre_deadline = task_time.monotonic() + max(0.0, float(self.pre_eat_timeout_s))
         while not self.runtime.stopped:
             # 仅靠体力条归零触发时，首次按键前必须仍能看见快捷栏；隐藏不是零体力。
@@ -726,9 +727,8 @@ class _SafeEatSession:
                 attempt_idx > 1 or (self.ref_st.hunger_zero and not self.started_from_toast)
             )
             blocked = self.eat_rejected_fn is not None and self.eat_rejected_fn(self.latest)
-            if not blocked and pre_eat_ready_fn(self.latest) and (
-                not needs_visible_slot or self.food_vision.is_hud_visible(self.latest)
-            ):
+            ready = not blocked and pre_eat_ready_fn(self.latest)
+            if ready and (not needs_visible_slot or self.food_vision.is_hud_visible(self.latest)):
                 # 松键或等上一口动画结束时，体力可能已经恢复。力气不足提示可在非零时
                 # 触发，不能仅因数值非零跳过该分支。先看恢复，再判断最后一份是否用完。
                 st_pre = self.food_vision.inspect(self.latest)
@@ -763,11 +763,22 @@ class _SafeEatSession:
                     continue
             rem = pre_deadline - task_time.monotonic()
             if rem <= 0.0:
-                if not self.retry_pre_eat or self.runtime.stopped:
+                if self.runtime.stopped:
+                    break
+                if blocked:
+                    reason = "当前状态无法打开界面"
+                elif ready:
+                    reason = "快捷栏不可见"
+                else:
+                    reason = self.diagnostics.pre_eat_blocker or "工具未空闲或界面被遮挡"
+                self.diagnostics.timeout_frame = self.latest
+                self.runtime.log(f"进食前等待超时（{reason}），第 {attempt_idx} 次尝试跳过按 Z。")
+                if not self.retry_pre_eat:
+                    self.diagnostics.stop_reason = PRE_EAT_TIMEOUT
                     break
                 # 每次进食只追加一个观察窗口，不增加按键预算。
                 self.retry_pre_eat = False
-                self.runtime.log("进食前等待超时，暂不按 Z，稍后复查工具和界面。")
+                self.runtime.log("将在 0.5 秒后重新截图并复查工具和界面。")
                 self.runtime.sleep(0.5)
                 if self.runtime.stopped:
                     return (False, 0, self.latest)
@@ -779,10 +790,6 @@ class _SafeEatSession:
             if self.runtime.stopped:
                 return (False, 0, self.latest)
             self.latest = self.runtime.capture()
-        if not self.runtime.stopped:
-            self.diagnostics.stop_reason = PRE_EAT_TIMEOUT
-            reason = "当前状态无法打开界面" if blocked else "工具未空闲、快捷栏不可见或界面被遮挡"
-            self.runtime.log(f"进食前等待超时（{reason}），第 {attempt_idx} 次尝试跳过按 Z。")
         return (False, 0, self.latest)
 
     def _check_occluding_modal(

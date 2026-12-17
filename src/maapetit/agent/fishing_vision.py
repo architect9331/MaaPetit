@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from maapetit.agent.coastal_vision import CastReticle
     from maapetit.agent.daily.exploration import DialogueHit
     from maapetit.agent.daily.runtime import Runtime
-    from maapetit.agent.food_vision import OCRHitLike
+    from maapetit.agent.food_vision import EatDiagnostics, OCRHitLike
     from maapetit.agent.navigation.controller import ForegroundInput
     from maapetit.agent.protocols import (
         DialogueDetectorProtocol,
@@ -2099,6 +2099,7 @@ def make_pre_eat_ready_fn(
     dialogue_detector: DialogueDetectorProtocol | None = None,
     check_map: bool = True,
     check_call_popup: bool = True,
+    diagnostics: EatDiagnostics | None = None,
 ) -> Callable[[Frame], bool] | None:
     """构造按 `Z` 进食前的零 OCR 空闲检查器（`<0.3ms`），确认未在使用工具且无界面/弹窗遮挡。
 
@@ -2108,24 +2109,30 @@ def make_pre_eat_ready_fn(
     if not (has_hud_tpl or dialogue_detector is not None or check_map or check_call_popup):
         return None
 
+    def _blocked(reason: str) -> bool:
+        if diagnostics is not None:
+            diagnostics.pre_eat_blocker = reason
+        return False
+
     def _ready(frame: Frame) -> bool:
         if has_hud_tpl:
             if not is_idle_hud(vision, frame):
-                return False
+                return _blocked("未识别到空闲工具栏")
             if is_cast_line_active(vision, frame):
-                return False
+                return _blocked("鱼线仍处于抛出状态")
             # 即使 Tab 徽章尚未完全淡出，若钓竿图标已切入激活槽位（瞄准/抛竿瞬间），同样禁止按 Z。
             if vision.rod_action_ready and vision.is_fishing_rod_active(frame):
-                return False
+                return _blocked("钓竿仍在使用")
         if check_map and is_map_overlay_frame(frame):
-            return False
-        if check_call_popup and (
-            detect_incoming_call_popup(frame) is not None
-            or has_fishing_blocking_popup_cue(frame)
-        ):
-            return False
+            return _blocked("地图遮挡")
+        if check_call_popup and detect_incoming_call_popup(frame) is not None:
+            return _blocked("来电弹窗")
+        if check_call_popup and has_fishing_blocking_popup_cue(frame):
+            return _blocked("钓鱼弹窗遮挡")
         if dialogue_detector is not None and dialogue_detector.detect(frame) is not None:
-            return False
+            return _blocked("对话遮挡")
+        if diagnostics is not None:
+            diagnostics.pre_eat_blocker = ""
         return True
 
     return _ready

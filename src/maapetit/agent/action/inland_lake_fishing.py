@@ -3015,6 +3015,7 @@ def run_inland_lake_fishing(
 
     popup_state = _PatrolPopupState()
     budget: TimeBudget | None = None
+    finish_status = "completed"
 
     try:
         budget = start_budget()
@@ -3367,6 +3368,7 @@ def run_inland_lake_fishing(
                 False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "stopped"
             )
         if counters.stop_reason == PRE_EAT_TIMEOUT:
+            finish_status = "interrupted"
             counters.telemetry_stop_reason = "pre_eat_timeout"
             return InlandLakeFishingResult(
                 False, counters.catches, counters.casts, counters.eats, patrol.grid_steps, "pre_eat_timeout"
@@ -3398,15 +3400,10 @@ def run_inland_lake_fishing(
             stop_budget()
         patrol.close(adapter)
         adapter.release()
-        finish_status = (
-            "stopped"
-            if runtime.stopped or counters.stop_reason in ("手动停止", "丢失白线")
-            else (
-                "interrupted"
-                if counters.telemetry_stop_reason in ("overlay_blocked", "network_disconnected")
-                else "completed"
-            )
-        )
+        if runtime.stopped or counters.stop_reason in ("手动停止", "丢失白线"):
+            finish_status = "stopped"
+        elif counters.telemetry_stop_reason in ("overlay_blocked", "network_disconnected"):
+            finish_status = "interrupted"
         tracker.finish(
             status=finish_status,
             stop_reason=counters.stop_reason,
@@ -3433,7 +3430,7 @@ def run_inland_lake_fishing(
         if runtime.stopped:
             runtime.log(_summary("已停止"), after_stop=True)
         else:
-            runtime.log(_summary("异常停止" if counters.stop_reason == PRE_EAT_TIMEOUT else "已完成"))
+            runtime.log(_summary("异常停止" if finish_status == "interrupted" else "已完成"))
 
 
 @agent_action("maapetit.inland_lake_fishing")
