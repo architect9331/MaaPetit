@@ -911,7 +911,7 @@ class SunHoursOptionTests(unittest.TestCase):
         cases = {c["name"]: c for c in task_cfg["option"]["TreeChopping_Route"]["cases"]}
         self.assertEqual(
             cases["line"]["option"],
-            ["TreeChopping_SunHours", "TreeChopping_ChopHold", "TreeChopping_AutoEat"],
+            ["TreeChopping_SunHours", "TreeChopping_ChopHold", "TreeChopping_MaxSteps", "TreeChopping_AutoEat"],
         )
         opt = task_cfg["option"]["TreeChopping_SunHours"]
         defaults = [(i["name"], i["default"]) for i in opt["inputs"]]
@@ -1189,3 +1189,54 @@ class PartialTileTrustTests(unittest.TestCase):
         second = tile(-10.0, 800)
         _track_seen_tiles(seen, [second], 100.0, [])  # Walked 100 px: the same piece, now on the feet row.
         self.assertEqual(_trusted_tiles([second], seen), [second])
+
+
+class MaxGridStepsOptionTests(unittest.TestCase):
+    def test_parse_max_grid_steps_clamps_and_handles_invalid(self) -> None:
+        from maapetit.agent.action.tree_chopping import (
+            DEFAULT_MAX_GRID_STEPS,
+            MAX_MAX_GRID_STEPS,
+            MIN_MAX_GRID_STEPS,
+            _parse_max_grid_steps,
+        )
+
+        self.assertEqual(_parse_max_grid_steps(None), DEFAULT_MAX_GRID_STEPS)
+        self.assertEqual(_parse_max_grid_steps(""), DEFAULT_MAX_GRID_STEPS)
+        self.assertEqual(_parse_max_grid_steps("   "), DEFAULT_MAX_GRID_STEPS)
+        self.assertEqual(_parse_max_grid_steps("abc"), DEFAULT_MAX_GRID_STEPS)
+        self.assertEqual(_parse_max_grid_steps("600.5"), DEFAULT_MAX_GRID_STEPS)
+        self.assertEqual(_parse_max_grid_steps(True), DEFAULT_MAX_GRID_STEPS)
+        self.assertEqual(_parse_max_grid_steps(0), DEFAULT_MAX_GRID_STEPS)
+        self.assertEqual(_parse_max_grid_steps(-50), DEFAULT_MAX_GRID_STEPS)
+        self.assertEqual(_parse_max_grid_steps(1), MIN_MAX_GRID_STEPS)
+        self.assertEqual(_parse_max_grid_steps(9), MIN_MAX_GRID_STEPS)
+        self.assertEqual(_parse_max_grid_steps(10), 10)
+        self.assertEqual(_parse_max_grid_steps(" 1200 "), 1200)
+        self.assertEqual(_parse_max_grid_steps(10000), MAX_MAX_GRID_STEPS)
+        self.assertEqual(_parse_max_grid_steps(99999), MAX_MAX_GRID_STEPS)
+
+    def test_tree_chopping_max_steps_option_and_pipeline_default(self) -> None:
+        import json
+        from pathlib import Path
+        import re
+
+        root = Path(__file__).resolve().parent.parent
+        task_def = json.loads((root / "tasks" / "TreeChopping.json").read_text(encoding="utf-8"))
+        cases = {c["name"]: c for c in task_def["option"]["TreeChopping_Route"]["cases"]}
+        self.assertIn("TreeChopping_MaxSteps", cases["line"]["option"])
+        self.assertIn("TreeChopping_MaxSteps", cases["low_angle_backward"]["option"])
+        self.assertNotIn("TreeChopping_MaxSteps", cases["blind"]["option"])
+        self.assertNotIn("TreeChopping_MaxSteps", cases["orchard_select"]["option"])
+
+        opt = task_def["option"]["TreeChopping_MaxSteps"]
+        inp = opt["inputs"][0]
+        self.assertEqual(inp["default"], "600")
+        self.assertEqual(inp["pipeline_type"], "int")
+        pat = re.compile(inp["verify"])
+        for valid in ("10", "99", "600", " 1200 ", "9999", "10000"):
+            self.assertIsNotNone(pat.fullmatch(valid), valid)
+        for invalid in ("", "0", "9", "010", "-10", "600.5", "10001", "abc"):
+            self.assertIsNone(pat.fullmatch(invalid), invalid)
+
+        pipeline = json.loads((root / "resource" / "pipeline" / "common.json").read_text(encoding="utf-8"))
+        self.assertEqual(pipeline["MaaPetit_TreeChopping"]["custom_action_param"]["max_grid_steps"], 600)

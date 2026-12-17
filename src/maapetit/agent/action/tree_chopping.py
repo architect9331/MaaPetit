@@ -106,6 +106,8 @@ CHOP_HOLD_POLL_S: float = 0.35  # Stamina / empty-tile checks while the button i
 HOLD_EMPTY_PROBE_FROM_S: float = 0.7
 DEFAULT_PICKUP_HOLD_S: float = 1.0
 DEFAULT_WALK_STEP_S: float = 0.22
+MIN_MAX_GRID_STEPS: int = 10
+MAX_MAX_GRID_STEPS: int = 10000
 DEFAULT_MAX_GRID_STEPS: int = 600
 DEFAULT_MAX_TREES: int = 0  # 0 = unlimited until end of tile route
 # The task's default tile pair (matches the option defaults in `tasks/TreeChopping.json`).
@@ -479,6 +481,22 @@ def _parse_chop_hold_s(value: object) -> float:
     if seconds <= 0.0:
         return 0.0
     return min(MAX_CHOP_HOLD_S, max(MIN_CHOP_HOLD_S, seconds))
+
+
+def _parse_max_grid_steps(value: object) -> int:
+    """Single-run step cap from the task option, clamped to `[MIN_MAX_GRID_STEPS, MAX_MAX_GRID_STEPS]`."""
+    if value is None or isinstance(value, bool):
+        return DEFAULT_MAX_GRID_STEPS
+    raw = str(value).strip()
+    if not raw:
+        return DEFAULT_MAX_GRID_STEPS
+    try:
+        steps = int(raw)
+    except ValueError:
+        return DEFAULT_MAX_GRID_STEPS
+    if steps <= 0:
+        return DEFAULT_MAX_GRID_STEPS
+    return min(MAX_MAX_GRID_STEPS, max(MIN_MAX_GRID_STEPS, steps))
 
 
 def chop_plan_zh(chop_hits: int, chop_interval_s: float, chop_hold_s: float) -> str:
@@ -2343,7 +2361,7 @@ class TreeChoppingAction(CustomAction):
             walk_step_s = max(0.08, float(params.get("walk_step_s", DEFAULT_WALK_STEP_S)))
             auto_eat = bool(params.get("auto_eat", True))
             max_trees = max(0, int(params.get("max_trees", DEFAULT_MAX_TREES)))
-            max_grid_steps = max(10, int(params.get("max_grid_steps", DEFAULT_MAX_GRID_STEPS)))
+            max_grid_steps = _parse_max_grid_steps(params.get("max_grid_steps"))
             raw_pitch = params.get("pitch_u")
             if raw_pitch in (None, ""):
                 raw_pitch = params.get("pitch_up_dy")
@@ -2425,7 +2443,7 @@ class TreeChoppingAction(CustomAction):
         auto_eat = bool(params.get("auto_eat", True))
         align_camera = bool(params.get("align_camera", True))
         max_trees = max(0, int(params.get("max_trees", DEFAULT_MAX_TREES)))
-        max_grid_steps = max(10, int(params.get("max_grid_steps", DEFAULT_MAX_GRID_STEPS)))
+        max_grid_steps = _parse_max_grid_steps(params.get("max_grid_steps"))
 
         adapter = runtime._foreground_input()
         vision = TreeChoppingVision(profile=display_profile(context))

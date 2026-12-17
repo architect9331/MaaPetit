@@ -351,7 +351,8 @@
       "pickup_hold_s": 1.0,
       "auto_eat": true,
       "align_camera": true,
-      "max_trees": 0
+      "max_trees": 0,
+      "max_grid_steps": 600
     },
     "timeout": 3600000
   },

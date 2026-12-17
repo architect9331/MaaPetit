@@ -12,6 +12,7 @@
           "option": [
             "TreeChopping_SunHours",
             "TreeChopping_ChopHold",
+            "TreeChopping_MaxSteps",
             "TreeChopping_AutoEat"
           ],
           "pipeline_override": {
@@ -28,6 +29,7 @@
           "option": [
             "TreeChopping_LowAnglePitchUp",
             "TreeChopping_ChopHold",
+            "TreeChopping_MaxSteps",
             "TreeChopping_AutoEat"
           ],
           "pipeline_override": {
@@ -115,6 +117,29 @@
         "MaaPetit_TreeChopping": {
           "custom_action_param": {
             "chop_hold_s": "{seconds}"
+          }
+        }
+      }
+    },
+    "TreeChopping_MaxSteps": {
+      "type": "input",
+      "label": "$option.TreeChopping_MaxSteps.label",
+      "description": "$option.TreeChopping_MaxSteps.description",
+      "inputs": [
+        {
+          "name": "steps",
+          "label": "$option.TreeChopping_MaxSteps.input.steps.label",
+          "default": "600",
+          "placeholder": "600",
+          "pipeline_type": "int",
+          "verify": "^\\s*(?:[1-9][0-9]{1,3}|10000)\\s*$",
+          "pattern_msg": "$option.TreeChopping_MaxSteps.pattern_msg"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_TreeChopping": {
+          "custom_action_param": {
+            "max_grid_steps": "{steps}"
           }
         }
       }

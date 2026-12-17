@@ -226,6 +226,45 @@ describe('restoring saved tree routes', () => {
     expect(optionValues.TreeChopping_BlindAutoEat).toBeUndefined();
   });
 
+  it('exposes TreeChopping_MaxSteps only on white-line routes and validates 10-10000 integers', () => {
+    for (const route of ['line', 'low_angle_backward'] as const) {
+      const optionValues = initializeAllOptionValues(tree.task[0].option, tree.option, {
+        TreeChopping_Route: { type: 'select', caseName: route },
+      });
+      expect(optionValues.TreeChopping_MaxSteps).toEqual({ type: 'input', values: { steps: '600' } });
+      const task = { id: 'tree', taskName: 'tree_chopping', enabled: true, expanded: false, optionValues };
+      const params = () => JSON.parse(generateTaskPipelineOverride(task, project, 'petit_windows', 'default'))
+        .at(-1).MaaPetit_TreeChopping.custom_action_param;
+      const errors = () => validateInstanceInputOptions([task], project, 'petit_windows', 'default');
+      expect(errors()).toEqual([]);
+      expect(params().max_grid_steps).toBe(600);
+
+      optionValues.TreeChopping_MaxSteps = { type: 'input', values: { steps: '1500' } };
+      expect(errors()).toEqual([]);
+      expect(params().max_grid_steps).toBe(1500);
+
+      for (const bad of ['0', '9', '10001', '600.5', '-10']) {
+        optionValues.TreeChopping_MaxSteps = { type: 'input', values: { steps: bad } };
+        expect(errors(), `route=${route} bad=${bad}`).toHaveLength(1);
+      }
+      for (const good of ['10', '10000', ' 1200 ', '']) {
+        optionValues.TreeChopping_MaxSteps = { type: 'input', values: { steps: good } };
+        expect(errors(), `route=${route} good=${good}`).toEqual([]);
+      }
+    }
+
+    for (const route of ['blind', 'orchard_select'] as const) {
+      const optionValues = initializeAllOptionValues(tree.task[0].option, tree.option, {
+        TreeChopping_Route: { type: 'select', caseName: route },
+      });
+      expect(optionValues.TreeChopping_MaxSteps).toBeUndefined();
+      const task = { id: 'tree', taskName: 'tree_chopping', enabled: true, expanded: false, optionValues };
+      const params = JSON.parse(generateTaskPipelineOverride(task, project, 'petit_windows', 'default'))
+        .at(-1).MaaPetit_TreeChopping.custom_action_param;
+      expect(params.max_grid_steps).toBeUndefined();
+    }
+  });
+
   it('expands saved child choices and stops at cycles', () => {
     const values = initializeAllOptionValues(['parent'], {
       parent: { type: 'select', cases: [{ name: 'default' }, { name: 'saved', option: ['child'] }] },
