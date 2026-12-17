@@ -55,10 +55,11 @@ from .tree_chopping_controls import (
     hold_binding_timed as _hold_binding_timed,
 )
 
-# Default upward camera lift from the top-down mechanical stop (mid-low pitch where horizon sits at ~28%,
-# canopies stay clear of the corridor, and side chop tiles align clearly with standing feet at y~550).
+# Default upward camera lift from the top-down mechanical stop (calibrated by linear interpolation
+# between live `dy=800` and `dy=1120` traces: horizon sits at ~26%, canopies stay clear of the
+# corridor, and same-row side chop tiles project directly to `cy~550`).
 # Users can tune `pitch_up_dy` in task options or set `0` to keep their current manual camera pitch.
-DEFAULT_LOWANGLE_PITCH_UP_DY: int = 800
+DEFAULT_LOWANGLE_PITCH_UP_DY: int = 930
 MIN_LOWANGLE_PITCH_UP_DY: int = 0
 MAX_LOWANGLE_PITCH_UP_DY: int = 2400
 
