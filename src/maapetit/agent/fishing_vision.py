@@ -96,6 +96,31 @@ class _InfoController(Protocol):
 
 MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS = ("联机生机值已耗尽",)
 NO_STAMINA_KEYWORDS = ("没有力气时无法使用工具", "out of strength")
+_PASS_TRADITIONAL = str.maketrans(
+    "種贈禮點擊處領獎勵購買續費儲值離開遊戲兌換刪棄賣過獲該確認",
+    "种赠礼点击处领奖励购买续费充值离开游戏兑换删弃卖过获该确认",
+)
+_PASS_VI_FORBIDDEN = re.compile(
+    r"\b(?:mua|gia hạn|thanh toán|nạp|hủy|huỷ|tiêu hao|đổi|bán|thoát|xóa|xoá|bỏ qua)\b"
+)
+_PASS_EN_TITLES = {
+    "planetnurturingpassdailyreward", "planetnurturingpassdailyrewards",
+    "seasonpassdailygift", "seasonpassdailyrewards",
+}
+_PASS_EN_PROMPT = re.compile(r"(?:click|tap) anywhere to (?:claim|collect)(?: rewards?)?")
+# The bundled OCR model drops some Vietnamese vowels and splits right-aligned titles (#767).
+_PASS_VI_PROMPTS = {
+    "nhấn vào chỗ bất kỳ để nhận thưởng",
+    "nhn vào ch bt k đ nhân thưng",
+    "nhn vào ch bt k đ nhn thưng",
+}
+_PASS_VI_LINES = {
+    "phúc lợi mỗi ngày thẻ": {"tháng ươm sao"},
+    "phúc li mi ngày thė": {"tháng uơm sao", "tháng uom sao"},
+    "quà mỗi ngày thẻ": {"mùa"},
+    "quà mồi ngày thė": {"mùa"},
+    "quà mi ngày thė": {"mùa"},
+}
 _DAILY_CARD_MAX_CLICKS = 2
 _DAILY_CARD_TITLES = (
     "种星月卡每日福利",
@@ -3466,19 +3491,18 @@ def _unknown_overlay_button_xy(
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
-def _card_title_labels(hits: Sequence[OCRHit], labels: Sequence[str]) -> set[str]:
+def _can_claim_daily_card(
+    hits: Sequence[OCRHit], labels: Sequence[str], *, require_pass: bool = False,
+) -> bool:
+    """During eating, a generic reward prompt alone cannot authorize a click."""
+    compact = [label.replace(" ", "") for label in labels]
     x, y, w, h = BLOCKING_MODAL_ROI
-    return {
-        label.removeprefix("loomixco") for hit, label in zip(hits, labels)
+    titles = {
+        label.removeprefix("loomixco") for hit, label in zip(hits, compact)
         if hit.score >= 0.70 and x <= hit.center[0] < x + w and y <= hit.center[1] < y + h
     }
-
-
-def _can_claim_daily_card(hits: Sequence[OCRHit], labels: Sequence[str]) -> bool:
-    """Validate the claim prompt or daily title without targeting the reward itself."""
-    compact = [label.replace(" ", "") for label in labels]
-    titles = _card_title_labels(hits, compact)
-    titled = bool(titles.intersection(_DAILY_CARD_TITLES)) or {"种星月卡", "每日福利"} <= titles
+    named = bool(titles.intersection(_DAILY_CARD_TITLES) - {"每日福利领取"}) or {"种星月卡", "每日福利"} <= titles
+    titled = named or "每日福利领取" in titles
     # Only a time-left notice on a verified card can be ignored, never a renewal action.
     checked = [
         label for label, key in zip(labels, compact)
@@ -3487,24 +3511,40 @@ def _can_claim_daily_card(hits: Sequence[OCRHit], labels: Sequence[str]) -> bool
     if _unknown_overlay_unsafe(checked):
         return False
     renewal_hint = len(checked) != len(labels)
+    if require_pass:
+        if named:
+            prompts = [hit for hit, key in zip(hits, compact) if key in _DAILY_CARD_PROMPTS]
+            if not prompts:
+                traditional = any("種星月卡" in h.text or "季卡每日贈禮" in h.text for h in hits)
+                return not traditional and not renewal_hint
+        elif titles & _PASS_EN_TITLES or ("planetnurturingpass" in titles and titles & {"dailyreward", "dailyrewards"}):
+            prompts = [hit for hit, label in zip(hits, labels) if _PASS_EN_PROMPT.fullmatch(label)]
+        elif _has_vi_pass_title(hits, labels):
+            prompts = [hit for hit, label in zip(hits, labels) if label in _PASS_VI_PROMPTS]
+        else:
+            return False
+        return _valid_claim_prompt(prompts)
+
     english = " ".join(labels)
     english_card = "planet nurturing pass" in english and "daily reward" in english
     prompts = [
         hit for hit, label, key in zip(hits, labels, compact)
         if key in _DAILY_CARD_PROMPTS or (english_card and _ENGLISH_OVERLAY_PROMPT_RE.fullmatch(label))
     ]
-    if prompts:
-        if len(prompts) != 1:
-            return False
-        hit = prompts[0]
-        x, y, w, h = BLOCKING_PROMPT_ROI
-        bx, by, bw, bh = hit.box
-        if not (hit.score >= 0.70 and 0 < bw <= w and 0 < bh <= 80
-                and 0 <= bx < bx + bw <= 1280 and 0 <= by < by + bh <= 720
-                and x <= hit.center[0] < x + w and y <= hit.center[1] < y + h):
-            return False
-        return True
-    return titled and not renewal_hint
+    return _valid_claim_prompt(prompts) if prompts else titled and not renewal_hint
+
+
+def _valid_claim_prompt(prompts: Sequence[OCRHit]) -> bool:
+    if len(prompts) != 1:
+        return False
+    hit = prompts[0]
+    x, y, w, h = BLOCKING_PROMPT_ROI
+    bx, by, bw, bh = hit.box
+    return (
+        hit.score >= 0.70 and 0 < bw <= w and 0 < bh <= 80
+        and 0 <= bx < bx + bw <= 1280 and 0 <= by < by + bh <= 720
+        and x <= hit.center[0] < x + w and y <= hit.center[1] < y + h
+    )
 
 
 def _has_reward_item_detail(
@@ -3538,73 +3578,25 @@ class _RewardDismissOutcome:
     unsafe_or_stopped: bool = False
 
 
-_PASS_TRADITIONAL = str.maketrans(
-    "種贈禮點擊處領獎勵購買續費儲值離開遊戲兌換刪棄賣過獲該確認",
-    "种赠礼点击处领奖励购买续费充值离开游戏兑换删弃卖过获该确认",
-)
-_PASS_VI_FORBIDDEN = re.compile(
-    r"\b(?:mua|gia hạn|thanh toán|nạp|hủy|huỷ|tiêu hao|đổi|bán|thoát|xóa|xoá|bỏ qua)\b"
-)
-_PASS_VI_TITLE = re.compile(r"quà h[ằà]ng ngày (?:của )?thẻ (?:tháng|quý)")
-_PASS_VI_PROMPT = re.compile(
-    r"(?:chạm|nhấn) vào (?:vị trí bất kỳ|bất kỳ đâu|chỗ bất kỳ) để nhận thưởng"
-    r"|nhn vào ch bt k đ (?:nhân|nhn) thưng"
-)
-_PASS_VI_LINES = (
-    (re.compile(r"phúc (?:lợi|li) (?:mỗi|mi) ngày (?:thẻ|thė)"), re.compile(r"tháng (?:ươm|uơm|uom) sao")),
-    (re.compile(r"quà (?:mỗi|mồi|mi) ngày (?:thẻ|thė)"), re.compile(r"mùa")),
-)
-
-
 def _has_vi_pass_title(hits: Sequence[OCRHit], labels: Sequence[str]) -> bool:
-    # The two cards can be interleaved in OCR order. Match wrapped lines by their right edge.
     x, y, w, h = BLOCKING_MODAL_ROI
-    panel = [
-        (label, hit.box[0] + hit.box[2], hit.center[1], hit.center[0])
-        for hit, label in zip(hits, labels)
-        if hit.score >= 0.70 and y <= hit.center[1] < y + h
-    ]
-    for label, right, cy, cx in panel:
-        if not x <= cx < x + w:
+    for hit, label in zip(hits, labels):
+        cx, cy = hit.center
+        if hit.score < 0.70 or not (x <= cx < x + w and y <= cy < y + h):
             continue
-        if _PASS_VI_TITLE.fullmatch(label):
+        if label in {"phúc lợi mỗi ngày thẻ tháng ươm sao", "quà mỗi ngày thẻ mùa"}:
             return True
-        for first, second in _PASS_VI_LINES:
-            if re.fullmatch(rf"{first.pattern} {second.pattern}", label):
-                return True
-            if first.fullmatch(label) and any(
-                0 < next_y - cy <= 45 and abs(next_right - right) <= 40 and second.fullmatch(line)
-                for line, next_right, next_y, _ in panel
-            ):
-                return True
+        endings = _PASS_VI_LINES.get(label)
+        if not endings:
+            continue
+        right = hit.box[0] + hit.box[2]
+        if any(
+            line in endings and other.score >= 0.70
+            and 0 < other.center[1] - cy <= 45 and abs(other.box[0] + other.box[2] - right) <= 40
+            for other, line in zip(hits, labels)
+        ):
+            return True
     return False
-_PASS_EN_PROMPT = re.compile(r"(?:click|tap) anywhere to (?:claim|collect)(?: rewards?)?")
-
-
-def _pre_eat_card_hits(hits: Sequence[OCRHit]) -> Sequence[OCRHit] | None:
-    """Require a named pass in the card panel before taking over from auto-eat."""
-    labels = [_overlay_label(h.text) for h in hits]
-    titles = _card_title_labels(hits, [label.replace(" ", "") for label in labels])
-    if titles.intersection(t for t in _DAILY_CARD_TITLES if "卡" in t) or {"种星月卡", "每日福利"} <= titles:
-        return hits
-    # International variants require a matching claim instruction as well as the pass title.
-    if (
-        titles & {"planetnurturingpassdailyreward", "planetnurturingpassdailyrewards",
-                  "seasonpassdailygift", "seasonpassdailyrewards"}
-        or ("planetnurturingpass" in titles and titles & {"dailyreward", "dailyrewards"})
-    ):
-        prompt = _PASS_EN_PROMPT
-    elif _has_vi_pass_title(hits, labels):
-        prompt = _PASS_VI_PROMPT
-    else:
-        return None
-    # Keep original boxes and scores for the shared prompt position/confidence checks.
-    if not any(prompt.fullmatch(label) for label in labels):
-        return None
-    return [
-        OCRHit("点击任意处领取奖励" if prompt.fullmatch(label) else hit.text, hit.box, hit.score)
-        for hit, label in zip(hits, labels)
-    ]
 
 
 def _dismiss_reward_layers_inner(
@@ -3623,23 +3615,21 @@ def _dismiss_reward_layers_inner(
     )
     settled_after_click = False
     for step in range(max_steps + 1):
-        if pre_eat:
-            traditional = any("種星月卡" in h.text or "季卡每日贈禮" in h.text for h in hits)
-            hits = [OCRHit(h.text.translate(_PASS_TRADITIONAL), h.box, h.score) for h in hits]
-            if traditional and not any(_overlay_label(h.text).replace(" ", "") in _DAILY_CARD_PROMPTS for h in hits):
-                return _RewardDismissOutcome(False, frame, sum(attempts.values()), step)
-            if _PASS_VI_FORBIDDEN.search(normalize_english_ocr_text(" ".join(h.text for h in hits))):
-                return _RewardDismissOutcome(False, frame, sum(attempts.values()), step, unsafe_or_stopped=True)
-            card_hits = _pre_eat_card_hits(hits)
-            if card_hits is not None:
-                hits = card_hits
-            elif not attempts or _matches_blocking_overlay_texts(h.text for h in hits) == "monthly_card":
-                return _RewardDismissOutcome(False, frame, sum(attempts.values()), step)
-        labels = [_overlay_label(hit.text) for hit in hits]
         if runtime.stopped:
             return _RewardDismissOutcome(False, frame, sum(attempts.values()), step, unsafe_or_stopped=True)
-        kind = _matches_blocking_overlay_texts(hit.text for hit in hits)
+        texts = [hit.text for hit in hits]
+        if pre_eat:
+            texts = [text.translate(_PASS_TRADITIONAL) for text in texts]
+        labels = [_overlay_label(text) for text in texts]
+        kind = _matches_blocking_overlay_texts(texts)
         unsafe = _unknown_overlay_unsafe(labels)
+        if pre_eat:
+            if _PASS_VI_FORBIDDEN.search(" ".join(labels)):
+                return _RewardDismissOutcome(False, frame, sum(attempts.values()), step, unsafe_or_stopped=True)
+            if kind in (None, "monthly_card") and _can_claim_daily_card(hits, labels, require_pass=True):
+                kind = "monthly_card"
+            elif not attempts or kind == "monthly_card":
+                return _RewardDismissOutcome(False, frame, sum(attempts.values()), step)
         has_detail = bool(attempts) and _has_reward_item_detail(hits, roi=owned_roi)
         if _OVERLAY_SKIP_BUTTONS.intersection(labels):
             handoff_xy = (
@@ -3659,7 +3649,7 @@ def _dismiss_reward_layers_inner(
                 )
             kind = "item_detail"
         elif kind == "monthly_card":
-            if (strict_card or unsafe) and not _can_claim_daily_card(hits, labels):
+            if not pre_eat and (strict_card or unsafe) and not _can_claim_daily_card(hits, labels):
                 return _RewardDismissOutcome(False, frame, sum(attempts.values()), step, unsafe_or_stopped=unsafe)
         elif unsafe:
             return _RewardDismissOutcome(False, frame, sum(attempts.values()), step, unsafe_or_stopped=True)

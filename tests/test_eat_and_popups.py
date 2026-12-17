@@ -4,7 +4,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from types import SimpleNamespace
 import unittest
-from itertools import count
 from unittest.mock import patch
 
 import cv2
@@ -861,30 +860,30 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
             prompt = "点击任意处领取奖励"
         if prompt:
             hits.append(prompt if isinstance(prompt, OCRHit) else OCRHit(prompt, (567, 682, 146, 17)))
-        runtime = _FakeRuntime([], {})
         scans = []
-        rejected = first_press == "rejected"
 
-        def press_key(target, *, post_delay):
-            runtime.keys.append(VK_Z if target == "food" else target)
-            return first_press != "failed"
+        class Runtime(_FakeRuntime):
+            now = 0.0
 
-        def capture():
-            nonlocal rejected
-            if not runtime.keys:
-                return _labeled_frame("hungry")
-            if rejected:
-                rejected = False
-                return _labeled_frame("rejected")
-            if not hits or len(runtime.keys) > 1:
-                return _labeled_frame("fed")
-            return _labeled_frame(after if runtime.clicks else "card")
+            def sleep(self, seconds):
+                self.now += seconds
 
-        def ocr(*, roi=None, frame=None):
-            if roi == FULL_ROI:
+            def press_key(self, target, *, post_delay):
+                super().press_key(target, post_delay=post_delay)
+                return first_press != "failed"
+
+            def capture(self):
+                if not self.keys:
+                    return _labeled_frame("hungry")
+                if not hits or len(self.keys) > 1:
+                    return _labeled_frame("fed")
+                return _labeled_frame(after) if self.clicks else super().capture()
+
+            def ocr(self, *, roi=None, frame=None):
+                if roi != FULL_ROI:
+                    return []
                 scans.append(str(frame))
                 return hits if str(frame) == "card" else []
-            return []
 
         class Food(_FakeFoodVision):
             ready = True
@@ -897,14 +896,12 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
                     return FoodStatus(True, False, True)
                 return super().inspect(frame)
 
+        runtime = Runtime(["rejected", "card"] if first_press == "rejected" else ["card"], {})
         food = Food({"hungry": (True, True, True), "fed": (True, False, True)})
         idle = {"hungry", "full", "fed"}
         vision = _FakeFishingVision(equipped_frames=idle, tab_visible_frames=idle)
         with (
-            patch.object(runtime, "capture", capture),
-            patch.object(runtime, "press_key", press_key),
-            patch.object(runtime, "ocr", ocr),
-            patch("maapetit.agent.food_vision.task_time.monotonic", side_effect=count(step=1)),
+            patch("maapetit.agent.food_vision.task_time", SimpleNamespace(monotonic=lambda: runtime.now)),
             patch("maapetit.agent.fishing_vision.make_pre_eat_ready_fn", return_value=vision.is_tool_visible),
         ):
             result = _perform_fishing_eat(runtime, food, _labeled_frame("hungry"), vision, None)
@@ -938,8 +935,6 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
             (("種星月卡每日福利",), "點擊任意處領取獎勵"),
             (("PLANET NURTURING PASS", "Daily Rewards"), "Click anywhere to claim"),
             (("Season Pass Daily Gift",), "Tap anywhere to collect"),
-            (("Quà hằng ngày của thẻ tháng",), "Chạm vào bất kỳ đâu để nhận thưởng"),
-            (("Quà hàng ngày của thẻ quý",), "Nhấn vào vị trí bất kỳ để nhận thưởng"),
         ):
             with self.subTest(titles=titles):
                 result, runtime, _ = self.run_eat(titles, prompt=prompt)
@@ -948,10 +943,14 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
                 self.assertEqual(runtime.keys, [VK_Z])
 
     def test_vietnamese_wrapped_pass_titles_from_game_ocr(self):
-        monthly = (OCRHit("Phúc Li Mi Ngày Thė", (458, 236, 223, 19)),
-                   OCRHit("Tháng Uom Sao", (528, 256, 153, 19)))
-        season = (OCRHit("Quà Mồi Ngày Thė", (958, 238, 199, 22)),
-                  OCRHit("Mùa", (1106, 258, 52, 23)))
+        monthly = (
+            OCRHit("Phúc Li Mi Ngày Thė", (458, 236, 223, 19)),
+            OCRHit("Tháng Uom Sao", (528, 256, 153, 19)),
+        )
+        season = (
+            OCRHit("Quà Mồi Ngày Thė", (958, 238, 199, 22)),
+            OCRHit("Mùa", (1106, 258, 52, 23)),
+        )
         prompt = OCRHit("Nhn vào ch bt k đ nhân thưng", (516, 696, 368, 23))
         for titles, expected in (
             (monthly, True), (season, True), (monthly + season, True),
@@ -969,28 +968,24 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
     def test_generic_rewards_and_purchase_screens_are_not_claimed(self):
         for titles, prompt in (
             (("未知界面",), "领取今日奖励"),
+            (("未知界面",), ""),
+            (("季卡每日赠礼", "购买"), "点击任意处领取奖励"),
             ((OCRHit("季卡每日赠礼", (828, 271, 143, 27), 0.4),), "点击任意处领取奖励"),
             ((OCRHit("季卡每日赠礼", (12, 20, 143, 27)),), "点击任意处领取奖励"),
             (("每日福利领取",), "点击任意处领取奖励"),
             (("季卡每日贈禮",), ""),
             (("Season Pass Daily Gift",), ""),
-            (("Quà hằng ngày của thẻ tháng",), ""),
+            (("Phúc Lợi Mỗi Ngày Thẻ Tháng Ươm Sao",), ""),
             (("季卡每日贈禮", "購買"), "點擊任意處領取獎勵"),
             (("Season Pass Daily Gift", "Renew"), "Tap anywhere to collect"),
             (("Daily Rewards",), "Tap anywhere to claim"),
-            (("Quà hằng ngày của thẻ tháng", "Gia hạn"), "Chạm vào bất kỳ đâu để nhận thưởng"),
+            (("Phúc Lợi Mỗi Ngày Thẻ Tháng Ươm Sao", "Gia hạn"), "Nhấn vào chỗ bất kỳ để nhận thưởng"),
         ):
             with self.subTest(titles=titles):
-                result, runtime, _ = self.run_eat(titles, prompt=prompt)
+                result, runtime, scans = self.run_eat(titles, prompt=prompt)
                 self.assertFalse(result[0])
                 self.assertEqual(runtime.clicks, [])
-
-    def test_purchase_and_unknown_screens_stop_safely(self):
-        for titles in [("季卡每日赠礼", "购买"), ("未知界面",)]:
-            result, runtime, scans = self.run_eat(titles)
-            self.assertFalse(result[0])
-            self.assertEqual(runtime.clicks, [])
-            self.assertEqual(scans, ["card"])
+                self.assertEqual(scans, ["card"])
 
     def test_persistent_card_stops_after_bounded_clicks(self):
         result, runtime, _ = self.run_eat(("季卡每日赠礼",), "card")

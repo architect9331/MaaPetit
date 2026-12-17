@@ -716,7 +716,8 @@ class _SafeEatSession:
         step_s = max(0.10, min(0.20, float(self.poll_interval_s)))
         settled = False
         blocked = False
-        pre_deadline = task_time.monotonic() + max(0.0, float(self.pre_eat_timeout_s))
+        timeout = max(0.0, float(self.pre_eat_timeout_s))
+        pre_deadline = task_time.monotonic() + timeout
         recovered_popup = False
         while not self.runtime.stopped:
             # 仅靠体力条归零触发时，首次按键前必须仍能看见快捷栏；隐藏不是零体力。
@@ -724,8 +725,9 @@ class _SafeEatSession:
                 attempt_idx > 1 or (self.ref_st.hunger_zero and not self.started_from_toast)
             )
             blocked = self.eat_rejected_fn is not None and self.eat_rejected_fn(self.latest)
-            ready = not blocked and pre_eat_ready_fn(self.latest)
-            if ready and (not needs_visible_slot or self.food_vision.is_hud_visible(self.latest)):
+            if not blocked and pre_eat_ready_fn(self.latest) and (
+                not needs_visible_slot or self.food_vision.is_hud_visible(self.latest)
+            ):
                 # 松键或等上一口动画结束时，体力可能已经恢复。力气不足提示可在非零时
                 # 触发，不能仅因数值非零跳过该分支。先看恢复，再判断最后一份是否用完。
                 st_pre = self.food_vision.inspect(self.latest)
@@ -771,7 +773,7 @@ class _SafeEatSession:
                     if recover(self.latest) and not self.runtime.stopped:
                         self.latest = self.runtime.capture()
                         recovered_popup = True
-                        pre_deadline = task_time.monotonic() + max(0.0, self.pre_eat_timeout_s)
+                        pre_deadline = task_time.monotonic() + timeout
                         continue
                 break
             self.runtime.sleep(min(step_s, rem))
