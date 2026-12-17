@@ -1,4 +1,4 @@
-import { creatureKinds, creatureSets, creatures, type Creature, type CreatureKind } from './handbookCreatures';
+import { creatureSets, creatures, type Creature, type CreatureKind } from './handbookCreatures';
 
 // Snowfall, grouped / default / ascending. Set IDs do not follow the in-game order.
 const setOrder: Record<CreatureKind, readonly string[]> = {
@@ -7,6 +7,7 @@ const setOrder: Record<CreatureKind, readonly string[]> = {
   shore: ['94029', '94016', '94014', '94012', '94013', '94015', '94017'],
 };
 
+export const albumKinds: readonly CreatureKind[] = ['fish', 'insect', 'shore'];
 export const albumKindLabel = { fish: 'album.fish', insect: 'album.land', shore: 'album.star' } as const;
 
 // Numeric IDs follow the observed slot order; the source array can put additions out of order.
@@ -16,7 +17,7 @@ export function compareAlbumSlots(a: Creature, b: Creature) {
 
 // Build slots from the complete catalog. New sets follow the known sets in their category.
 export function indexCreatureAlbum(catalog: readonly Creature[]) {
-  return creatureKinds.flatMap((kind) => {
+  return albumKinds.flatMap((kind) => {
     const groups = new Map<string | null, Creature[]>(setOrder[kind].map((id) => [id, []]));
     for (const item of catalog) {
       if (item.kind !== kind) continue;

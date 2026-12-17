@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { filterCreatureAlbum, indexCreatureAlbum } from '@/utils/creatureAlbum';
-import { creatureById, creatures, createDefaultCreatureFilters, filterCreatures } from '@/utils/handbookCreatures';
+import { albumKinds, filterCreatureAlbum, indexCreatureAlbum } from '@/utils/creatureAlbum';
+import { creatureById, creatureKinds, creatures, createDefaultCreatureFilters, filterCreatures } from '@/utils/handbookCreatures';
 
 describe('grouped creature album', () => {
+  it('keeps the original search categories separate from game album order', () => {
+    expect(creatureKinds).toEqual(['fish', 'shore', 'insect']);
+    expect(albumKinds).toEqual(['fish', 'insect', 'shore']);
+    expect([...new Set(indexCreatureAlbum(creatures).map((group) => group.kind))]).toEqual(albumKinds);
+  });
+
   it('keeps all catalog entries exactly once in game order without changing the original array', () => {
     const original = creatures.map((c) => c.id);
     const groups = indexCreatureAlbum(creatures);

@@ -5,7 +5,7 @@ import { SelectDropdown } from './ui/SelectDropdown';
 import { BookOpen, Check, Pin, RotateCcw, Target } from 'lucide-react';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
 import { CreatureAlbum } from './handbook/CreatureAlbum';
-import { albumKindLabel, compareAlbumSlots } from '@/utils/creatureAlbum';
+import { albumKindLabel, albumKinds, compareAlbumSlots } from '@/utils/creatureAlbum';
 import { AlbumControls } from './handbook/AlbumControls';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { handbookName } from '@/utils/handbook';
@@ -194,7 +194,8 @@ export function CreatureWorkbenchModal({
   const creature = id ? creatureById.get(id) : undefined;
   const label = (value: string) => t(`handbook.labels.${value}`, { defaultValue: value });
 
-  const kindOptions = (['all', ...creatureKinds] as const).map((kind) => ({
+  const kinds = inAlbum ? albumKinds : creatureKinds;
+  const kindOptions = (['all', ...kinds] as const).map((kind) => ({
     id: kind,
     label: inAlbum && kind !== 'all' ? t(albumKindLabel[kind]) : label(kind),
   }));

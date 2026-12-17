@@ -43,7 +43,7 @@ export function localizedCreatureName(zhName: string, language: string): string 
   return creature ? handbookName(creature.names, language) : zhName;
 }
 export const creatureSets = new Map(data.sets.map((set) => [set.id, set]));
-export const creatureKinds: readonly CreatureKind[] = ['fish', 'insect', 'shore'];
+export const creatureKinds: readonly CreatureKind[] = ['fish', 'shore', 'insect'];
 export const creatureAreas: readonly CreatureArea[] = ['hexia', 'tafa', 'starsea'];
 export const creatureAreaFilters: readonly CreatureAreaFilter[] = ['all', 'hexia', 'tafa', 'starsea'];
 export const creatureStarseaScopes: readonly CreatureStarseaScope[] = [
