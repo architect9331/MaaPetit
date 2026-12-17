@@ -965,6 +965,17 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
             result, _, _ = self.run_eat((title,), prompt="Nhấn vào chỗ bất kỳ để nhận thưởng")
             self.assertTrue(result[0])
 
+    def test_vi_pass_handles_partial_accent_loss_and_different_line_breaks(self):
+        for first, second in (
+            ("Phuc Lơi Môi Ngày", "Thẻ Tháng Ưm Sao"),
+            ("Quà Mỗi Ngay", "The Mùa"),
+        ):
+            with self.subTest(first=first):
+                titles = (OCRHit(first, (440, 236, 240, 21)), OCRHit(second, (530, 260, 150, 20)))
+                result, runtime, _ = self.run_eat(titles, prompt="Nhấn vao chỗ bt kỳ đ nhn thưởng")
+                self.assertTrue(result[0])
+                self.assertEqual(len(runtime.clicks), 1)
+
     def test_generic_rewards_and_purchase_screens_are_not_claimed(self):
         for titles, prompt in (
             (("未知界面",), "领取今日奖励"),
@@ -980,6 +991,10 @@ class TestDailyCardDuringFishingEat(unittest.TestCase):
             (("Season Pass Daily Gift", "Renew"), "Tap anywhere to collect"),
             (("Daily Rewards",), "Tap anywhere to claim"),
             (("Phúc Lợi Mỗi Ngày Thẻ Tháng Ươm Sao", "Gia hạn"), "Nhấn vào chỗ bất kỳ để nhận thưởng"),
+            (("Quà Mỗi Ngày Thẻ Mua",), "Nhấn vào chỗ bất kỳ để nhận thưởng"),
+            (("Quà Mỗi Ngày Thẻ Mùa", "Mua"), "Nhấn vào chỗ bất kỳ để nhận thưởng"),
+            (("Quà Mỗi Ngày Thẻ Mùa",), "Nhấn vào chỗ bất kỳ để tiếp tục"),
+            (("Quà Mỗi Ngày",), "Nhấn vào chỗ bất kỳ để nhận thưởng"),
         ):
             with self.subTest(titles=titles):
                 result, runtime, scans = self.run_eat(titles, prompt=prompt)

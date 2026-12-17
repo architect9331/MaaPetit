@@ -12,6 +12,7 @@ from datetime import datetime
 import math
 from pathlib import Path
 import re
+import unicodedata
 from typing import TYPE_CHECKING, Literal, Protocol
 from uuid import uuid4
 
@@ -108,19 +109,12 @@ _PASS_EN_TITLES = {
     "seasonpassdailygift", "seasonpassdailyrewards",
 }
 _PASS_EN_PROMPT = re.compile(r"(?:click|tap) anywhere to (?:claim|collect)(?: rewards?)?")
-# The bundled OCR model drops some Vietnamese vowels and splits right-aligned titles (#767).
-_PASS_VI_PROMPTS = {
-    "nhấn vào chỗ bất kỳ để nhận thưởng",
-    "nhn vào ch bt k đ nhân thưng",
-    "nhn vào ch bt k đ nhn thưng",
-}
-_PASS_VI_LINES = {
-    "phúc lợi mỗi ngày thẻ": {"tháng ươm sao"},
-    "phúc li mi ngày thė": {"tháng uơm sao", "tháng uom sao"},
-    "quà mỗi ngày thẻ": {"mùa"},
-    "quà mồi ngày thė": {"mùa"},
-    "quà mi ngày thė": {"mùa"},
-}
+# OCR can omit accented vowels in "Nhấn vào chỗ bất kỳ để nhận thưởng".
+_PASS_VI_PROMPT = re.compile(r"nha?n vao cho? ba?t ky? de? nha?n thuo?ng")
+_PASS_VI_TITLE = re.compile(
+    r"phuc(?: [a-z]+){0,2} ngay the thang(?: [a-z]+)? sao"
+    r"|qua(?: [a-z]+)? ngay the mua"
+)
 _DAILY_CARD_MAX_CLICKS = 2
 _DAILY_CARD_TITLES = (
     "种星月卡每日福利",
@@ -3519,10 +3513,11 @@ def _can_claim_daily_card(
                 return not traditional and not renewal_hint
         elif titles & _PASS_EN_TITLES or ("planetnurturingpass" in titles and titles & {"dailyreward", "dailyrewards"}):
             prompts = [hit for hit, label in zip(hits, labels) if _PASS_EN_PROMPT.fullmatch(label)]
-        elif _has_vi_pass_title(hits, labels):
-            prompts = [hit for hit, label in zip(hits, labels) if label in _PASS_VI_PROMPTS]
         else:
-            return False
+            folded = [_fold_vi(label) for label in labels]
+            prompts = [hit for hit, text in zip(hits, folded) if _PASS_VI_PROMPT.fullmatch(text)]
+            if not prompts or not _has_vi_pass_title(hits, folded):
+                return False
         return _valid_claim_prompt(prompts)
 
     english = " ".join(labels)
@@ -3578,21 +3573,28 @@ class _RewardDismissOutcome:
     unsafe_or_stopped: bool = False
 
 
+def _fold_vi(label: str) -> str:
+    # Check purchase actions before folding: "mua" (buy) and "mùa" (season) become identical.
+    return "".join(c for c in unicodedata.normalize("NFD", label) if not unicodedata.combining(c)).replace("đ", "d")
+
+
 def _has_vi_pass_title(hits: Sequence[OCRHit], labels: Sequence[str]) -> bool:
     x, y, w, h = BLOCKING_MODAL_ROI
     for hit, label in zip(hits, labels):
         cx, cy = hit.center
         if hit.score < 0.70 or not (x <= cx < x + w and y <= cy < y + h):
             continue
-        if label in {"phúc lợi mỗi ngày thẻ tháng ươm sao", "quà mỗi ngày thẻ mùa"}:
+        if _PASS_VI_TITLE.fullmatch(label):
             return True
-        endings = _PASS_VI_LINES.get(label)
-        if not endings:
+        if not label.startswith(("phuc ", "qua ")):
             continue
+        # The cards sit side by side. Join only adjacent, right-aligned lines on the same card.
         right = hit.box[0] + hit.box[2]
+        tolerance = min(45, 2 * hit.box[3])
         if any(
-            line in endings and other.score >= 0.70
-            and 0 < other.center[1] - cy <= 45 and abs(other.box[0] + other.box[2] - right) <= 40
+            other.score >= 0.70 and 0 < other.center[1] - cy <= tolerance
+            and abs(other.box[0] + other.box[2] - right) <= tolerance
+            and _PASS_VI_TITLE.fullmatch(f"{label} {line}")
             for other, line in zip(hits, labels)
         ):
             return True
