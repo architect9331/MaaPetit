@@ -14,6 +14,7 @@ import { generateId } from '@/stores/helpers';
 import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
 import { inspectChannel } from '@/notifications/channel';
 import { FishingNotifications, SubscriptionLinks } from './notification/FishingNotifications';
+import { QqMarkdownPreview } from './notification/QqMarkdownPreview';
 import { ChannelAutomatic } from './notification/ChannelAutomatic';
 import { useWeixinPanel } from './notification/weixin/useWeixinPanel';
 import { SwitchButton } from '@/components/FormControls';
@@ -821,12 +822,15 @@ export function NotificationSection() {
           ))}
         </div>
         {[progressPreview, preview].map(example => (
-          <pre key={example.title} className="whitespace-pre-wrap break-words rounded-lg border border-border bg-bg-canvas p-3 font-sans text-sm leading-6 text-text-primary">
-            {previewFormat === 'markdown'
-              ? reportMarkdownPreview(example)
-              : previewFormat === 'json' ? JSON.stringify(example, null, 2)
+          previewFormat === 'markdown' ? (
+            <QqMarkdownPreview key={example.title} markdown={reportMarkdownPreview(example)} />
+          ) : (
+            <pre key={example.title} className="whitespace-pre-wrap break-words rounded-lg border border-border bg-bg-canvas p-3 font-sans text-sm leading-6 text-text-primary">
+              {previewFormat === 'json'
+                ? JSON.stringify({ title: example.title, content: example.content }, null, 2)
                 : [example.title, example.content].join('\n')}
-          </pre>
+            </pre>
+          )
         ))}
       </div>
       <FishingNotifications language={language} enabled={delivery.sendOnRadiantCatch !== false} automatic={delivery.enable}

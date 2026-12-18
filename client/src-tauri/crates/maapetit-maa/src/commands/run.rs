@@ -354,6 +354,10 @@ impl TaskGroup {
         self.jobs.power = None;
     }
 
+    pub fn submitted(&self) -> &crate::SubmittedJobs {
+        &self.jobs.submitted
+    }
+
     /// IDs accepted by MaaFramework.
     pub fn ids(&self) -> &[i64] {
         &self.jobs.ids
