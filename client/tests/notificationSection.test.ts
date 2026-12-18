@@ -319,3 +319,15 @@ it('uses the Bazaar task default and rejects invalid progress intervals', () => 
     }, spec)).toBe(expected);
   }
 });
+
+it('renders Bot query and remote start/stop switches off by default with control gated on queries', () => {
+  const html = renderToStaticMarkup(createElement(NotificationSection));
+  const querySwitch = html.match(/<button[^>]*aria-label="notification\.botCommands"[^>]*>/)?.[0];
+  const controlSwitch = html.match(/<button[^>]*aria-label="notification\.botControl"[^>]*>/)?.[0];
+  expect(querySwitch).toBeTruthy();
+  expect(querySwitch).toContain('aria-checked="false"');
+  expect(querySwitch).not.toContain('disabled=""');
+  expect(controlSwitch).toBeTruthy();
+  expect(controlSwitch).toContain('aria-checked="false"');
+  expect(controlSwitch).toContain('disabled=""');
+});
