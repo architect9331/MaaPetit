@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest';
 import type { TFunction } from 'i18next';
 import enUS from '@/i18n/locales/en-US';
 import viVN from '@/i18n/locales/vi-VN';
-import { catalogAttributeLabel, catalogTagLabel, expandLocalizedMarketSearch, marketItemName } from '@/components/aggregator/aggregatorLocale';
+import {
+  catalogAttributeLabel,
+  catalogTagLabel,
+  expandLocalizedMarketSearch,
+  marketItemName,
+  matchesLocalizedText,
+  resolveLocalizedMarketSearch,
+  resolvePrimaryChineseSearch,
+} from '@/components/aggregator/aggregatorLocale';
 import { DEFAULT_VEGETABLE_CROPS, FEATURED_FLOWER_TYPES, getChannelSiteUrl, isGametaSource } from '@/components/aggregator/aggregatorUtils';
 
 const translator = (dict: Record<string, unknown>) => ((key: string) =>
@@ -78,6 +86,57 @@ describe('community market localisation', () => {
     expect(expandLocalizedMarketSearch('토마토', 'ko-KR').split('|')).toContain('番茄');
     expect(expandLocalizedMarketSearch('鳳梨', 'zh-TW').split('|')).toContain('菠萝');
     expect(expandLocalizedMarketSearch('番茄', 'zh-CN')).toBe('番茄');
+
+    // Canonical Chinese match must appear before long localized text so the 64-char bound never drops it.
+    const longVi = expandLocalizedMarketSearch('Đèn Cho Người Đi Bộ', 'vi-VN');
+    expect(longVi.split('|')[0]).toBe('行人信号灯');
+    expect(Array.from(longVi).length).toBeLessThanOrEqual(64);
+  });
+
+  it('matches localized text with Vietnamese diacritic awareness, mixed-accent tokens, and kana folding', () => {
+    // Explicit Vietnamese diacritics stay strict so "ghế" never matches "Ghẹ" and "bàn" never matches "Bánh".
+    expect(matchesLocalizedText('Ghế Gỗ Sồi', 'ghế', 'vi-VN')).toBe(true);
+    expect(matchesLocalizedText('Ghẹ Xanh', 'ghế', 'vi-VN')).toBe(false);
+    expect(matchesLocalizedText('Bàn Trà Gỗ', 'bàn', 'vi-VN')).toBe(true);
+    expect(matchesLocalizedText('Bánh Quy Bơ', 'bàn', 'vi-VN')).toBe(false);
+    expect(matchesLocalizedText('Gỗ Lửa', 'gỗ', 'vi-VN')).toBe(true);
+    expect(matchesLocalizedText('Gói Quà', 'gỗ', 'vi-VN')).toBe(false);
+
+    // Plain ASCII input automatically folds Vietnamese diacritics and matches multi-word tokens.
+    expect(matchesLocalizedText('Cà Chua', 'ca chua', 'vi-VN')).toBe(true);
+    expect(matchesLocalizedText('Gỗ Thông Sương Giá', 'go thong', 'vi-VN')).toBe(true);
+    expect(matchesLocalizedText('Gỗ Thông Sương Giá', 'go suong', 'vi-VN')).toBe(true);
+    expect(matchesLocalizedText('Ghế Gỗ Sồi', 'ghe gỗ', 'vi-VN')).toBe(true);
+    expect(matchesLocalizedText('Ghẹ Xanh', 'ghe gỗ', 'vi-VN')).toBe(false);
+
+    // EN / JA (Hiragana<->Katakana) / KO / zh-TW matching.
+    expect(matchesLocalizedText('Plump Corn ×1', 'plump corn', 'en-US')).toBe(true);
+    expect(matchesLocalizedText('トマト', 'とまと', 'ja-JP')).toBe(true);
+    expect(matchesLocalizedText('大きなトウモロコシ', 'とうもろこし', 'ja-JP')).toBe(true);
+    expect(matchesLocalizedText('풍성한 옥수수', '옥수수', 'ko-KR')).toBe(true);
+    expect(matchesLocalizedText('行人信號燈', '信號燈', 'zh-TW')).toBe(true);
+  });
+
+  it('classifies exact localized item lookups vs broad category keywords across locales', () => {
+    // Broad words have many partial matches and no single exact match -> catalog browse on Glenn's Shop.
+    const broadVi = resolveLocalizedMarketSearch('ghế', 'vi-VN');
+    expect(broadVi.partialCount).toBeGreaterThan(10);
+    expect(resolvePrimaryChineseSearch('ghế', 'vi-VN')).toBeNull();
+
+    const broadJaKanji = resolveLocalizedMarketSearch('帽子', 'ja-JP');
+    expect(broadJaKanji.partialCount).toBeGreaterThan(5);
+    expect(resolveLocalizedMarketSearch('いす', 'ja-JP').partialCount).toBeGreaterThan(5);
+
+    // Exact unique item names resolve cleanly to canonical Simplified Chinese.
+    const exactVi = resolveLocalizedMarketSearch('Đèn Cho Người Đi Bộ', 'vi-VN');
+    expect(exactVi.exact).toEqual(['行人信号灯']);
+    expect(exactVi.partialCount).toBe(0);
+    expect(resolvePrimaryChineseSearch('Đèn Cho Người Đi Bộ', 'vi-VN')).toBe('行人信号灯');
+    expect(resolvePrimaryChineseSearch('den cho nguoi di bo', 'vi-VN')).toBe('行人信号灯');
+    expect(resolvePrimaryChineseSearch('Traffic Light', 'en-US')).toBe('行人信号灯');
+    expect(resolvePrimaryChineseSearch('歩行者用信号機', 'ja-JP')).toBe('行人信号灯');
+    expect(resolvePrimaryChineseSearch('보행자 신호등', 'ko-KR')).toBe('行人信号灯');
+    expect(resolvePrimaryChineseSearch('行人信號燈', 'zh-TW')).toBe('行人信号灯');
   });
 
   it('routes publish/site links to xbgd for CN and gameta.gg for external regions', () => {

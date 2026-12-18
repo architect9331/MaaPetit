@@ -19,7 +19,7 @@ import { LOCAL_SEARCH_MAX_PAGES, LOCAL_SEARCH_PAGE_LIMIT, SHOP_FILTER_MAX_PAGES,
 import { resolveAggregatorItemIcons } from './aggregator/aggregatorIcons';
 import { AggregatorItemVisual } from './aggregator/AggregatorItemVisual';
 import { AggregatorTabRail, type AggregatorTabItem } from './aggregator/AggregatorTabRail';
-import { catalogAttributeLabel, catalogTagLabel, expandLocalizedMarketSearch, marketItemName } from './aggregator/aggregatorLocale';
+import { catalogAttributeLabel, catalogTagLabel, expandLocalizedMarketSearch, marketItemName, resolveLocalizedMarketSearch, resolvePrimaryChineseSearch } from './aggregator/aggregatorLocale';
 import { AggregatorShopFilterBar } from './aggregator/AggregatorShopFilterBar';
 import {
   clearShopFilterGroup,
@@ -106,6 +106,7 @@ export default function AggregatorPage() {
   );
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [channel, setChannel] = useState<AggregatorChannel>('shop'), [search, setSearch] = useState(''), [debounced, setDebounced] = useState('');
+  const [exactShopTarget, setExactShopTarget] = useState<{ display: string; canonical: string } | null>(null);
   const currentSiteUrl = getChannelSiteUrl(channel, aggregatorSource, i18n.language);
   const handlePublishClick = () => {
     if (isExternalSource) {
@@ -149,6 +150,7 @@ export default function AggregatorPage() {
     setHabitat(false);
     setShopFilters(EMPTY_SHOP_FILTERS);
     setShopFilterOpen(false);
+    setExactShopTarget(null);
     setServerSearchFallback(false);
     setOverlay(null);
   }, [aggregatorSource]);
@@ -172,10 +174,11 @@ export default function AggregatorPage() {
   const [liked, setLiked] = useState(() => new Set(initialLikes));
   const searchTimer = useRef<number | null>(null);
   const cancelSearchDebounce = () => { if (searchTimer.current !== null) { window.clearTimeout(searchTimer.current); searchTimer.current = null; } };
-  const applySearchImmediate = (next: string) => {
+  const applySearchImmediate = (next: string, exactCanonical?: string) => {
     cancelSearchDebounce();
     const trimmed = next.trim();
     if (trimmed !== debounced) setServerSearchFallback(false);
+    setExactShopTarget(exactCanonical && trimmed ? { display: trimmed, canonical: exactCanonical } : null);
     setSearch(next);
     setDebounced(trimmed);
     setPage(1);
@@ -186,9 +189,24 @@ export default function AggregatorPage() {
     searchTimer.current = window.setTimeout(() => { searchTimer.current = null; setDebounced(trimmed); setPage(1); }, 350);
     return cancelSearchDebounce;
   }, [search, debounced]);
-  const localSearchActive = !isExternalSource && isLocalSearchChannel(channel) && Boolean(debounced);
-  const localPinyinSearch = !isExternalSource && isPinyinSearchQuery(debounced) && !serverSearchFallback;
-  const hasServerSearch = ['shop', 'consignment', 'wanted'].includes(channel) || (isExternalSource && channel === 'vegetable_price');
+  const isZhLanguage = i18n.language.toLowerCase().startsWith('zh');
+  const activeExactTarget = exactShopTarget && exactShopTarget.display === debounced ? exactShopTarget.canonical : null;
+  const localizedMatch = useMemo(
+    () => (debounced && isExternalSource && channel === 'shop' && !activeExactTarget
+      ? resolveLocalizedMarketSearch(debounced, i18n.language)
+      : { exact: [], partialCount: 0, uniquePartial: null }),
+    [debounced, isExternalSource, channel, activeExactTarget, i18n.language],
+  );
+  const isGametaShopSellerLookup = isExternalSource && channel === 'shop' && Boolean(debounced) && (
+    Boolean(activeExactTarget)
+    || /^#?\d+$/.test(debounced)
+    || (localizedMatch.exact.length > 0 && localizedMatch.partialCount === 0)
+    || (localizedMatch.exact.length === 0 && localizedMatch.partialCount === 0 && /[\u3400-\u9fff]/.test(debounced))
+  );
+  const externalLocalSearch = isExternalSource && Boolean(debounced) && !isGametaShopSellerLookup;
+  const localSearchActive = (!isExternalSource && isLocalSearchChannel(channel) && Boolean(debounced)) || externalLocalSearch;
+  const localPinyinSearch = !isExternalSource && isZhLanguage && isPinyinSearchQuery(debounced) && !serverSearchFallback;
+  const hasServerSearch = ['shop', 'consignment', 'wanted'].includes(channel) && !externalLocalSearch;
   const habitatLocalPinyin = !isExternalSource && channel === 'shop' && habitat && localPinyinSearch;
   const hasShopFilters = !isExternalSource && channel === 'shop' && hasActiveShopFilters(shopFilters);
   const shopAggregatedFilter = !isExternalSource && channel === 'shop' && (hasShopFilters || shopFilterOpen);
@@ -197,8 +215,11 @@ export default function AggregatorPage() {
   const fetchPage = localSearchPaginated ? 1 : page;
   const fetchLimit = aggregateAllPages ? LOCAL_SEARCH_PAGE_LIMIT : habitatLocalPinyin ? 50 : limit;
   const sendServerSearch = hasServerSearch && !localPinyinSearch && Boolean(debounced);
+  const cnResolvedSearch = !isExternalSource && sendServerSearch
+    ? (activeExactTarget || resolvePrimaryChineseSearch(debounced, i18n.language) || debounced)
+    : '';
   const fetchSearch = sendServerSearch
-    ? (isExternalSource ? expandLocalizedMarketSearch(debounced, i18n.language) : debounced)
+    ? (isExternalSource ? (activeExactTarget || expandLocalizedMarketSearch(debounced, i18n.language)) : cnResolvedSearch)
     : '';
   const query = useMemo<AggregatorFetchRequest>(() => ({
     endpoint: CHANNEL_ENDPOINT_MAP[channel],
@@ -212,7 +233,7 @@ export default function AggregatorPage() {
   }), [channel, fetchPage, fetchLimit, sendServerSearch, fetchSearch, habitat, crop, order, flower, isExternalSource, aggregatorSource]);
   const feed = useAggregatorFeed(query, {
     aggregateAllPages,
-    maxPages: localSearchActive ? LOCAL_SEARCH_MAX_PAGES : SHOP_FILTER_MAX_PAGES,
+    maxPages: externalLocalSearch ? 40 : localSearchActive ? LOCAL_SEARCH_MAX_PAGES : SHOP_FILTER_MAX_PAGES,
     preserveSearch: shopAggregatedFilter && sendServerSearch,
   });
   const response = feed.response && feed.responseMatchesRequest !== false && feed.response.endpoint === query.endpoint && (!aggregateAllPages || feed.aggregated === true) && responseBelongsToWindow(feed.response, feed.now) ? feed.response : null;
@@ -308,9 +329,9 @@ export default function AggregatorPage() {
   const nextReset = nextChannelResetMs(channel, feed.now);
   const switchChannel = (next: AggregatorChannel) => {
     if (next === channel) { setActivePanel('channel'); return; }
-    cancelSearchDebounce(); setChannel(next); setActivePanel('channel'); setPage(1); setSearch(''); setDebounced(''); setServerSearchFallback(false); setCrop(''); setFlower(''); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent'); setOverlay(null);
+    cancelSearchDebounce(); setChannel(next); setActivePanel('channel'); setPage(1); setSearch(''); setDebounced(''); setExactShopTarget(null); setServerSearchFallback(false); setCrop(''); setFlower(''); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent'); setOverlay(null);
   };
-  const updateSearch = (value: string) => { setSearch(value); setServerSearchFallback(false); if (localSearchActive) setPage(1); };
+  const updateSearch = (value: string) => { setSearch(value); setExactShopTarget(null); setServerSearchFallback(false); if (localSearchActive) setPage(1); };
   useEffect(() => {
     const refreshSubscriptions = () => setSubscriptions(loadAggregatorItemSubscriptions());
     window.addEventListener(AGGREGATOR_ITEM_SUBSCRIPTIONS_UPDATED, refreshSubscriptions);
@@ -350,7 +371,8 @@ export default function AggregatorPage() {
     }));
   };
   const searchFavoriteInShop = (itemName: string) => {
-    cancelSearchDebounce(); setChannel('shop'); setActivePanel('channel'); setPage(1); setSearch(itemName); setDebounced(itemName); setServerSearchFallback(false); setCrop(''); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent');
+    const displayName = marketItemName(itemName, i18n.language);
+    cancelSearchDebounce(); setChannel('shop'); setActivePanel('channel'); setPage(1); setSearch(displayName); setDebounced(displayName); setExactShopTarget({ display: displayName, canonical: itemName }); setServerSearchFallback(false); setCrop(''); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent');
   };
   const activeSubscriptionCount = subscriptions.filter(item => !item.sentAt).length;
   const visibleChannels = useMemo(
@@ -494,7 +516,9 @@ export default function AggregatorPage() {
     finally { pending.current.delete(key); setBusyKeys([...pending.current]); }
   };
   const searchSubmit = (event: React.FormEvent) => {
-    event.preventDefault(); applySearchImmediate(search);
+    event.preventDefault();
+    const preserved = exactShopTarget && search.trim() === exactShopTarget.display ? exactShopTarget.canonical : undefined;
+    applySearchImmediate(search, preserved);
   };
   const published = (matches: AggregatorItem[]) => { setOverlay(matches.length ? { type: 'matches', items: matches } : null); void feed.load(true); };
   const compactBtn = `${buttonClass} !px-2 sm:!px-2.5 !py-1 !min-h-8 text-xs whitespace-nowrap`;
@@ -516,7 +540,7 @@ export default function AggregatorPage() {
       const name = String(item.item_name ?? '').trim(), isFavorite = isAggregatorFavorite(favorites, name);
       if (isExternalSource && Boolean(item.gameta_catalog_item) && name) {
         actions.push(
-          <button key="view-sellers" type="button" className={`${compactBtn} border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent font-semibold`} onClick={() => applySearchImmediate(name)}><Search className="w-3.5 h-3.5" /><span>{t('aggregator.viewSellers')}</span></button>,
+          <button key="view-sellers" type="button" className={`${compactBtn} border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent font-semibold`} onClick={() => applySearchImmediate(marketItemName(name, i18n.language), name)}><Search className="w-3.5 h-3.5" /><span>{t('aggregator.viewSellers')}</span></button>,
         );
       }
       if (name) {

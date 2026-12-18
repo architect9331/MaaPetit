@@ -165,6 +165,27 @@ describe('channel and reset view model', () => {
     });
     expect(shopPinyinPage.items.map(i => i.id)).toEqual(['shop-1']);
     expect(shopPinyinPage.total).toBe(50);
+
+    // Multi-language client filtering matches localized item names, crops, and swap notes without Chinese pinyin false positives.
+    const localizedWanted = [
+      { id: 'w-corn', item_name: '奇异玉米', notes: '丰硕玉米 ×1', star_code: 'ASIA-11223344', author_name: 'Hoàng', created_at: '2026-12-08 12:10:00' },
+      { id: 'w-wood', item_name: '热木', notes: '奇异甜瓜 ×1', star_code: 'ASIA-55667788', author_name: 'Leafy', created_at: '2026-12-08 12:11:00' },
+      { id: 'w-berry', item_name: '草莓', notes: '', star_code: 'ASIA-99001122', author_name: 'Berry', created_at: '2026-12-08 12:12:00' },
+      { id: 'w-lamp', item_name: '行人信号灯', notes: '', star_code: 'ASIA-33445566', author_name: 'Lamp', created_at: '2026-12-08 12:13:00' },
+    ];
+    expect(filterClientItems('wanted', localizedWanted, { search: 'gỗ lửa', language: 'vi-VN', now }).map(i => i.id)).toEqual(['w-wood']);
+    expect(filterClientItems('wanted', localizedWanted, { search: 'go lua', language: 'vi-VN', now }).map(i => i.id)).toEqual(['w-wood']);
+    expect(filterClientItems('wanted', localizedWanted, { search: 'ngô tươi tốt', language: 'vi-VN', now }).map(i => i.id)).toEqual(['w-corn']);
+    expect(filterClientItems('wanted', localizedWanted, { search: 'đèn', language: 'vi-VN', now }).map(i => i.id)).toEqual(['w-lamp']);
+    expect(filterClientItems('wanted', localizedWanted, { search: 'hoang', language: 'vi-VN', now }).map(i => i.id)).toEqual(['w-corn']);
+    expect(filterClientItems('wanted', localizedWanted, { search: 'ASIA-5566', language: 'vi-VN', now }).map(i => i.id)).toEqual(['w-wood']);
+    // Non-zh locales must not false-match Chinese pinyin (e.g. "ca" must not match "草莓" / "Dâu Tây").
+    expect(filterClientItems('wanted', localizedWanted, { search: 'ca', language: 'vi-VN', now }).map(i => i.id)).toEqual([]);
+    // EN / JA / KO / zh-TW localized client search.
+    expect(filterClientItems('wanted', localizedWanted, { search: 'plump corn', language: 'en-US', now }).map(i => i.id)).toEqual(['w-corn']);
+    expect(filterClientItems('wanted', localizedWanted, { search: 'とうもろこし', language: 'ja-JP', now }).map(i => i.id)).toEqual(['w-corn']);
+    expect(filterClientItems('wanted', localizedWanted, { search: '옥수수', language: 'ko-KR', now }).map(i => i.id)).toEqual(['w-corn']);
+    expect(filterClientItems('wanted', localizedWanted, { search: '信號燈', language: 'zh-TW', now }).map(i => i.id)).toEqual(['w-lamp']);
   });
 });
 describe('all publishing forms validate before issuing mutations', () => {

@@ -29,7 +29,7 @@ import {
   hasActiveShopFilters,
   type AggregatorShopFilters,
 } from './aggregatorShopFilters';
-import { marketItemName } from './aggregatorLocale';
+import { marketItemName, matchesLocalizedText } from './aggregatorLocale';
 
 /** Price listings store their crop names separately from other aggregator items. */
 export function getVegetableReportTarget(
@@ -349,8 +349,9 @@ export function filterClientItems(
     list = list.filter((item) => !options.hiddenConsignmentIds!.has(String(item.id)));
   }
 
-  const keyword = (options.search ?? '').trim().toLowerCase();
+  const keyword = (options.search ?? '').trim();
   const language = options.language;
+  const usePinyin = !language || language.toLowerCase().startsWith('zh');
   if (keyword && ['shop', 'consignment', 'wanted', 'vegetable_price', 'featured_flower'].includes(channel)) {
     list = list.filter((item) => {
       const parsedCropList = item.crops_data !== undefined ? parseCropsData(item.crops_data) : [];
@@ -361,9 +362,21 @@ export function filterClientItems(
       const rawItemName = typeof item.item_name === 'string' ? item.item_name : '';
       const rawFlower = typeof item.flower === 'string' ? item.flower : '';
       const rawNotes = typeof item.notes === 'string' ? item.notes : '';
+      const rawRelated = typeof item.related_name === 'string' ? item.related_name : '';
+      const rawTitle = typeof item.title === 'string' ? item.title : '';
+      const localizedFields = language
+        ? [
+          rawItemName ? marketItemName(rawItemName, language) : '',
+          rawFlower ? marketItemName(rawFlower, language) : '',
+          localizedCrops,
+          rawNotes ? marketItemName(rawNotes, language) : '',
+          rawRelated ? marketItemName(rawRelated, language) : '',
+          rawTitle ? marketItemName(rawTitle, language) : '',
+        ]
+        : [];
       const fields = [
         rawItemName,
-        language && rawItemName ? marketItemName(rawItemName, language) : '',
+        ...localizedFields,
         getItemStarCode(item),
         getItemAuthorName(item),
         getItemAuthorUid(item),
@@ -377,18 +390,18 @@ export function filterClientItems(
         typeof item.catalog_material === 'string' ? item.catalog_material : '',
         typeof item.catalog_quality === 'string' ? item.catalog_quality : '',
         rawFlower,
-        language && rawFlower ? marketItemName(rawFlower, language) : '',
         typeof item.crops_data === 'string' ? item.crops_data : '',
         parsedCrops,
-        localizedCrops,
-        typeof item.related_name === 'string' ? item.related_name : '',
-        typeof item.title === 'string' ? item.title : '',
+        rawRelated,
+        rawTitle,
         rawNotes,
-        language && rawNotes ? marketItemName(rawNotes, language) : '',
         typeof item.description === 'string' ? item.description : '',
         typeof item.content === 'string' ? item.content : '',
       ];
-      return matchesPinyinQuery(keyword, ...fields);
+      if (language && fields.some((field) => matchesLocalizedText(field, keyword, language))) {
+        return true;
+      }
+      return usePinyin && matchesPinyinQuery(keyword.toLowerCase(), ...fields);
     });
   }
 
