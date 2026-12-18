@@ -1005,8 +1005,16 @@ pub async fn export_logs(
     client_context: Option<ExportClientContext>,
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
-        export_logs_blocking(project_name, project_version, client_context)
-            .map_err(|_| "日志导出失败，请检查可用空间和目录权限".to_owned())
+        export_logs_blocking(project_name, project_version, client_context).map_err(|error| {
+            log::warn!("日志导出失败: {error}");
+            match error.as_str() {
+                "日志目录不存在"
+                | "没有可导出的日志文件"
+                | "读取日志目录失败"
+                | "无法创建导出临时目录" => error,
+                _ => "日志导出失败，请检查可用空间和目录权限".to_owned(),
+            }
+        })
     })
     .await
     .map_err(|_| "导出任务执行失败".to_owned())?
@@ -1139,9 +1147,7 @@ fn export_logs_blocking(
     let added = archive.added;
     let environment = collect_export_environment(autostart_suffix.as_deref());
     let mut integrity = crate::integrity::run_full_check_and_update();
-    // Keep integrity counts without exposing user-controlled filenames.
-    integrity.modified_files.clear();
-    integrity.missing_files.clear();
+    // Only extra files can have user-provided names. The other paths come from the signed manifest.
     integrity.extra_files.clear();
     let manifest = build_export_manifest(
         &now,
@@ -1308,6 +1314,12 @@ fn build_export_manifest(
 mod export_manifest_tests {
     use super::*;
 
+    fn sample_time() -> chrono::DateTime<chrono::Local> {
+        chrono::DateTime::from_timestamp(1_700_000_000, 0)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+    }
+
     fn sample_environment() -> ExportEnvironment {
         ExportEnvironment {
             os: "windows".to_string(),
@@ -1341,7 +1353,7 @@ mod export_manifest_tests {
     #[test]
     fn manifest_puts_environment_and_client_context_before_file_lists() {
         let text = build_export_manifest(
-            &chrono::Local::now(),
+            &sample_time(),
             3,
             &[],
             &[],
@@ -1367,7 +1379,7 @@ mod export_manifest_tests {
     #[test]
     fn manifest_stays_backward_compatible_without_client_context() {
         let text = build_export_manifest(
-            &chrono::Local::now(),
+            &sample_time(),
             1,
             &[],
             &[],
@@ -1391,7 +1403,7 @@ mod export_manifest_tests {
             ..Default::default()
         };
         let text = build_export_manifest(
-            &chrono::Local::now(),
+            &sample_time(),
             1,
             &[],
             &[],
@@ -1419,7 +1431,7 @@ mod export_manifest_tests {
             "modifiedFiles": ["tasks/daily.json"], "missingFiles": [], "extraFiles": []
         })).unwrap();
         let text = build_export_manifest(
-            &chrono::Local::now(),
+            &sample_time(),
             0,
             &[],
             &[],

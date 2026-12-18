@@ -50,5 +50,49 @@
   [
     "task-demo1234567890 uuid=123456789 HTTP 403",
     "task-demo1234567890 uuid=123456789 HTTP 403"
+  ],
+  [
+    "main.py:88 file_ops.rs:42 Tasker.cpp:102 status:404 code:500 x:1280 fps:60",
+    "main.py:88 file_ops.rs:42 Tasker.cpp:102 status:404 code:500 x:1280 fps:60"
+  ],
+  [
+    "db::connect ::core abc::definitely cmd /c echo ok",
+    "db::connect ::core abc::definitely cmd /c echo ok"
+  ],
+  [
+    "cmd /c test /s",
+    "cmd /c test /s"
+  ],
+  [
+    "[path=C:\\User Files\\a.log] [task_id=123]",
+    "[path=[PATH]] [task_id=123]"
+  ],
+  [
+    "using C:\\private\\a.log, retry; status:404",
+    "using [PATH], retry; status:404"
+  ],
+  [
+    "open /tmp/data is unavailable",
+    "open [PATH] is unavailable"
+  ],
+  [
+    "workstation:8080 fe80::1, ::1",
+    "[NETWORK] [NETWORK], [NETWORK]"
+  ],
+  [
+    "::1,::2 2001::",
+    "[NETWORK],[NETWORK] [NETWORK]"
+  ],
+  [
+    "read C:\\folder with spaces\\data failed",
+    "read [PATH] failed"
+  ],
+  [
+    "token=\"secret",
+    "[REDACTED]"
+  ],
+  [
+    "path=C:\\data\\test.log;status:404",
+    "path=[PATH];status:404"
   ]
 ]

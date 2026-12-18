@@ -94,12 +94,25 @@ impl PublicExport {
                     out.insert("channel".into(), channel.into());
                 }
             } else {
-                for key in ["stage", "reason", "frame_source", "image_status"] {
+                for key in ["stage", "frame_source", "image_status"] {
                     if let Some(s) = value[key].as_str().filter(|s| {
                         s.len() <= 100 && s.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_')
                     }) {
                         out.insert(key.into(), self.filter.line(s).into());
                     }
+                }
+                if let Some(reason) = value["reason"].as_str() {
+                    let clean = self.filter.line(reason);
+                    out.insert(
+                        "reason".into(),
+                        clean.chars().take(256).collect::<String>().into(),
+                    );
+                }
+                if let Some(time) = value["time"]
+                    .as_str()
+                    .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                {
+                    out.insert("time".into(), time.to_rfc3339().into());
                 }
                 if let Some(changed) = value["focus_changed"].as_bool() {
                     out.insert("focus_changed".into(), changed.into());
@@ -230,7 +243,7 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.join("debug/on_error/bad.json"), "{private").unwrap();
-        fs::write(dir.join("debug/invalid.log"), b"private\n\xff").unwrap();
+        fs::write(dir.join("debug/invalid.log"), b"token=private\n\xff after").unwrap();
         let original = "normal 404 x456789x UID: 78901 CN:123456789\ntoken=private";
         fs::write(dir.join("debug/123456789/a.log"), original).unwrap();
         fs::write(dir.join("debug/agent/maafw-123456789.log"), "agent OK").unwrap();
@@ -239,7 +252,7 @@ mod tests {
         let mut bytes = Cursor::new(Vec::new());
         let mut zip = BudgetedZip::new(&mut bytes);
         let retry = zip.add_entries(context, 1);
-        assert_eq!(retry.len(), 3);
+        assert_eq!(retry.len(), 4);
         assert!(zip.add_entries(retry, MAX_ARCHIVE_BYTES).is_empty());
         assert!(matches!(
             zip.add_log_or_tail(&logs[0], MAX_ARCHIVE_BYTES),
@@ -253,7 +266,7 @@ mod tests {
             all.push_str(entry.name());
             entry.read_to_string(&mut all).unwrap();
         }
-        assert_eq!(archive.len(), 5);
+        assert_eq!(archive.len(), 6);
         for forbidden in [
             "123456789",
             "456789",
@@ -271,7 +284,8 @@ mod tests {
             "normal 404",
             "action_failed",
             "beta",
-            "Invalid or unreadable: 2",
+            "� after",
+            "Invalid or unreadable: 1",
         ] {
             assert!(all.contains(expected), "{expected}");
         }
@@ -441,6 +455,63 @@ mod tests {
             clean,
             r#"near_misses=[0x12(class="[WINDOW]", title="[WINDOW]", vis=true, client=800x600)]"#
         );
+    }
+
+    #[test]
+    fn account_state_and_framework_ids_can_coexist() {
+        let export = PublicExport::new(Path::new("missing-data")).unwrap();
+        let config = &export.temp.0;
+        let registry = config.join("account_state.json");
+        fs::write(
+            &registry,
+            r#"{"accounts":{"CN:404":{}},"current_uid":"CN:123456789"}"#,
+        )
+        .unwrap();
+        let filter = Filter::new(config).unwrap();
+        assert_eq!(
+            filter.line("404 1234567890 x123456789x"),
+            "404 1234567890 x[UID]x"
+        );
+        fs::write(&registry, "{").unwrap();
+        for filter in [filter, Filter::new(config).unwrap()] {
+            let clean = filter.line(r#"{"task_id":123456789,"reco_id":123456789,"node_id":123456789,"other":123456789}"#);
+            let v: Value = serde_json::from_str(&clean).unwrap();
+            for key in ["task_id", "reco_id", "node_id"] {
+                assert_eq!(v[key], 123456789);
+            }
+            assert_eq!(v["other"], "[UID]");
+        }
+    }
+
+    #[test]
+    fn malformed_records_keep_surrounding_events() {
+        let export = PublicExport::new(Path::new("missing-data")).unwrap();
+        let mut out = Vec::new();
+        export
+            .filter
+            .log(
+                BufReader::with_capacity(
+                    2,
+                    Cursor::new(
+                        b"before\n{\ntoken=private\n}\n\xff after\n[\n  {\"pwd\":\"private\"},\n",
+                    ),
+                ),
+                &mut out,
+            )
+            .unwrap();
+        let clean = String::from_utf8(out).unwrap();
+        assert!(clean.contains("before") && clean.contains("after") && !clean.contains("private"));
+    }
+
+    #[test]
+    fn incident_reason_and_time_are_sanitized() {
+        let export = PublicExport::new(Path::new("missing-data")).unwrap();
+        let path = export.temp.0.join("incident.json");
+        fs::write(&path, r#"{"time":"2026-12-18T09:12:16.123+08:00","reason":"动作返回失败 token=private HTTP 403"}"#).unwrap();
+        let entry = export.stage(&path, "on_error/1.json".into()).unwrap();
+        let v = read_json(&entry.source_path).unwrap();
+        assert_eq!(v["reason"], "动作返回失败 [REDACTED] HTTP 403");
+        assert_eq!(v["time"], "2026-12-18T09:12:16.123+08:00");
     }
 
     #[test]

@@ -434,6 +434,8 @@ const fields = Object.entries(exportPrivacy.fields).map(([label, pattern]) =>
   [new RegExp('^(?:' + pattern + ')$', 'i'), label] as const);
 const substitutions = exportPrivacy.text.map(([pattern, label]) =>
   [new RegExp(pattern, 'gi'), label] as const);
+const hostPort = new RegExp(exportPrivacy.hostPort, 'gi');
+const diagnosticLocation = new RegExp(exportPrivacy.diagnosticLocation, 'i');
 const pathStart = new RegExp(exportPrivacy.path, 'i');
 const windowAttribute = new RegExp(exportPrivacy.window, 'gi');
 const reason = new RegExp(exportPrivacy.reason, 'i');
@@ -442,6 +444,7 @@ function cleanText(input: string) {
   let text = input;
   for (const [pattern, label] of substitutions) text = text.replace(pattern, label);
   let result = '';
+  text = text.replace(hostPort, match => diagnosticLocation.test(match) ? match : '[NETWORK]');
   for (let hit = pathStart.exec(text); hit; hit = pathStart.exec(text)) {
     const prefix = hit[1] ?? hit[2];
     result += text.slice(0, hit.index) + prefix + '[PATH]';

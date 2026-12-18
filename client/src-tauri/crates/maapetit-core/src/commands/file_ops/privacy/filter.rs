@@ -2,15 +2,18 @@ use super::read_json;
 use regex::{Regex, RegexBuilder};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     io::{self, BufRead, Read, Write},
     path::Path,
 };
 
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Policy {
     fields: BTreeMap<String, String>,
     text: Vec<(String, String)>,
+    host_port: String,
+    diagnostic_location: String,
     path: String,
     reason: String,
     window: String,
@@ -19,10 +22,28 @@ struct Policy {
 pub(super) struct Filter {
     fields: Vec<(Regex, String)>,
     text: Vec<(Regex, String)>,
+    host_port: Regex,
+    diagnostic_location: Regex,
     path: Regex,
     reason: Regex,
     window: Regex,
-    known: Option<Regex>,
+    digits: Regex,
+    known: Option<HashSet<String>>,
+}
+
+// Keep bytes consumed by the streaming JSON parser so malformed records
+// can be replayed through the ordinary line filter without seeking.
+struct RecordingReader<'a, R> {
+    source: R,
+    consumed: &'a mut Vec<u8>,
+}
+
+impl<R: Read> Read for RecordingReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.source.read(buf)?;
+        self.consumed.extend_from_slice(&buf[..n]);
+        Ok(n)
+    }
 }
 
 impl Filter {
@@ -30,22 +51,26 @@ impl Filter {
         if config.is_symlink() {
             return Err("无效配置目录".into());
         }
-        let mut ids = Vec::new();
+        let mut ids = HashSet::new();
         let registry = config.join("account_state.json");
-        if registry.try_exists().map_err(|_| "账号状态不可读")? {
-            let state = read_json(&registry).map_err(|_| "无法安全读取账号状态")?;
+        let state = match registry.try_exists() {
+            Ok(false) => Some(Value::Null),
+            _ => read_json(&registry).ok(),
+        };
+        if let Some(state) = &state {
             let keys = state["accounts"]
                 .as_object()
                 .into_iter()
                 .flat_map(|m| m.keys().map(String::as_str));
             for key in keys.chain(state["current_uid"].as_str()) {
                 let id = key.rsplit(':').next().unwrap_or_default();
-                if !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()) {
-                    ids.push(id.to_owned());
+                if id.len() >= 6 && id.bytes().all(|c| c.is_ascii_digit()) {
+                    ids.insert(id.to_owned());
                 }
             }
+        } else {
+            log::warn!("账号状态不可读，导出时将保守遮盖长数字");
         }
-        ids.sort_by_key(|id| std::cmp::Reverse(id.len()));
         let policy: Policy = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../src/utils/exportPrivacy.json"
@@ -54,7 +79,9 @@ impl Filter {
         let compile = |pattern: &str| {
             // The shared policy uses JavaScript's ASCII word boundaries. Scope
             // the flag to the assertion so CJK literals and UTF-8 stay intact.
-            let pattern = pattern.replace(r"\b", r"(?-u:\b)");
+            let pattern = pattern
+                .replace(r"\b", r"(?-u:\b)")
+                .replace(r"\B", r"(?-u:\B)");
             RegexBuilder::new(&pattern)
                 .case_insensitive(true)
                 .build()
@@ -73,13 +100,18 @@ impl Filter {
         Ok(Self {
             fields,
             text,
+            host_port: compile(&policy.host_port)?,
+            diagnostic_location: compile(&policy.diagnostic_location)?,
             path: compile(&policy.path)?,
             reason: compile(&policy.reason)?,
             window: compile(&policy.window)?,
-            known: (!ids.is_empty())
-                .then(|| compile(&ids.join("|")))
-                .transpose()?,
+            digits: compile("[0-9]{6,}")?,
+            known: state.map(|_| ids),
         })
+    }
+
+    fn is_uid(&self, digits: &str) -> bool {
+        digits.len() >= 6 && self.known.as_ref().is_none_or(|ids| ids.contains(digits))
     }
 
     // Use the original field name to classify values. A numeric framework ID
@@ -91,7 +123,18 @@ impl Filter {
                 for (key, mut item) in original {
                     if let Some((_, label)) = self.fields.iter().find(|(re, _)| re.is_match(&key)) {
                         item = Value::String(label.clone());
-                    } else {
+                    } else if !(item.is_u64()
+                        && matches!(
+                            key.as_str(),
+                            "task_id"
+                                | "reco_id"
+                                | "node_id"
+                                | "action_id"
+                                | "ctrl_id"
+                                | "recognition_id"
+                                | "uuid"
+                        ))
+                    {
                         self.json(&mut item);
                     }
                     let mut name = self.text(&key);
@@ -112,12 +155,7 @@ impl Filter {
                 }
             }
             Value::String(s) => *s = self.text(s),
-            Value::Number(n)
-                if self
-                    .known
-                    .as_ref()
-                    .is_some_and(|r| r.is_match(&n.to_string())) =>
-            {
+            Value::Number(n) if n.is_u64() && self.is_uid(&n.to_string()) => {
                 *value = Value::String("[UID]".into())
             }
             _ => {}
@@ -134,8 +172,27 @@ impl Filter {
                 s = clean;
             }
         }
-        if let Some(known) = &self.known {
-            s = known.replace_all(&s, "[UID]").into_owned();
+        s = self
+            .host_port
+            .replace_all(&s, |caps: &regex::Captures| {
+                if self.diagnostic_location.is_match(&caps[0]) {
+                    caps[0].to_owned()
+                } else {
+                    "[NETWORK]".to_owned()
+                }
+            })
+            .into_owned();
+        if !self.known.as_ref().is_some_and(|ids| ids.is_empty()) {
+            s = self
+                .digits
+                .replace_all(&s, |caps: &regex::Captures| {
+                    if self.is_uid(&caps[0]) {
+                        "[UID]".to_owned()
+                    } else {
+                        caps[0].to_owned()
+                    }
+                })
+                .into_owned();
         }
         // A quoted path ends at the matching quote. For unquoted paths only
         // resume at a diagnostic boundary, since filenames can contain spaces.
@@ -193,43 +250,61 @@ impl Filter {
         out
     }
 
-    // Read one bounded record across buffer boundaries. Reject the entire file on
-    // invalid UTF-8 or overflow, including any partial copy already staged.
     pub(super) fn log(&self, mut reader: impl BufRead, mut writer: impl Write) -> io::Result<()> {
-        let mut line = String::new();
+        let mut bytes = Vec::new();
         loop {
-            line.clear();
-            let n = reader
+            bytes.clear();
+            if reader
                 .by_ref()
                 .take(super::MAX_RECORD + 1)
-                .read_line(&mut line)?;
-            if n == 0 {
+                .read_until(b'\n', &mut bytes)?
+                == 0
+            {
                 return writer.flush();
             }
-            if n as u64 > super::MAX_RECORD {
+            if bytes.len() as u64 > super::MAX_RECORD {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            // Pretty-printed records are one JSON value. Do not treat their
-            // individual properties as free text or emit a partial object.
-            if matches!(line.trim(), "{" | "[") {
-                let remaining = super::MAX_RECORD - n as u64;
-                let input = line.as_bytes().chain(reader.by_ref().take(remaining));
-                let mut value = <Value as serde::Deserialize>::deserialize(
+            if matches!(bytes.trim_ascii(), b"{" | b"[") {
+                let mut consumed = Vec::new();
+                let remaining = super::MAX_RECORD - bytes.len() as u64;
+                let input = bytes.as_slice().chain(RecordingReader {
+                    source: reader.by_ref().take(remaining),
+                    consumed: &mut consumed,
+                });
+                match <Value as serde::Deserialize>::deserialize(
                     &mut serde_json::Deserializer::from_reader(input),
-                )?;
-                self.json(&mut value);
-                serde_json::to_writer(&mut writer, &value)?;
-                writeln!(writer)?;
-                // The reader stops at the closing bracket. Consume only an
-                // immediately following newline, never the next record.
-                for b in *b"\r\n" {
-                    if reader.fill_buf()?.first() == Some(&b) {
-                        reader.consume(1);
+                ) {
+                    Ok(mut value) => {
+                        self.json(&mut value);
+                        serde_json::to_writer(&mut writer, &value)?;
+                        writeln!(writer)?;
+                        for b in *b"\r\n" {
+                            if reader.fill_buf()?.first() == Some(&b) {
+                                reader.consume(1);
+                            }
+                        }
+                        continue;
+                    }
+                    Err(e) if e.is_io() => return Err(e.into()),
+                    Err(_) => {
+                        // Rejoin the rest of the offending line before masking.
+                        bytes.extend_from_slice(&consumed);
+                        if !bytes.ends_with(b"\n") {
+                            reader
+                                .by_ref()
+                                .take(super::MAX_RECORD + 1 - bytes.len() as u64)
+                                .read_until(b'\n', &mut bytes)?;
+                        }
+                        if bytes.len() as u64 > super::MAX_RECORD {
+                            return Err(io::ErrorKind::InvalidData.into());
+                        }
                     }
                 }
-                continue;
             }
-            writeln!(writer, "{}", self.line(line.trim_end_matches(['\r', '\n'])))?;
+            for line in String::from_utf8_lossy(&bytes).lines() {
+                writeln!(writer, "{}", self.line(line))?;
+            }
         }
     }
 }
