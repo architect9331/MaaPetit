@@ -3,7 +3,10 @@ mod vault;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::{
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::oneshot;
@@ -151,6 +154,17 @@ static STATE: Mutex<Sessions> = Mutex::new(Sessions {
     pending: None,
 });
 
+/// Monotonic authorization/binding generation observed by pending Bot requests.
+static BINDING_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+fn bump_binding_epoch() {
+    BINDING_EPOCH.fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn binding_epoch() -> u64 {
+    BINDING_EPOCH.load(Ordering::Relaxed)
+}
+
 // Never block the UI or an async worker on a credential service or its session lock.
 async fn transaction<T: Send + 'static>(
     operation: impl FnOnce(&mut Sessions) -> Result<T> + Send + 'static,
@@ -213,6 +227,7 @@ impl Sessions {
 
     fn activate(&mut self, id: String, binding: &vault::Binding) -> Value {
         self.pending = None;
+        bump_binding_epoch();
         self.active = Some(ActiveBinding {
             automatic: binding.automatic,
             consent_revision: 0,
@@ -271,6 +286,7 @@ impl Session {
 impl Sessions {
     fn restore(&mut self) -> Result<Value> {
         *self = Self::default();
+        bump_binding_epoch();
         let saved = vault::with_local(vault::Vault::load)?;
         let Some(binding) = saved else {
             return Ok(Value::Null);
@@ -299,6 +315,7 @@ impl Sessions {
             Ok(result) => result,
             Err(_) => {
                 *self = Self::default();
+                bump_binding_epoch();
                 Err(CHANGED)
             }
         }
@@ -592,6 +609,7 @@ pub async fn set_automatic(id: String, enabled: bool) -> Result<()> {
 pub async fn unlink() -> Result<()> {
     transaction(|state| {
         *state = Sessions::default();
+        bump_binding_epoch();
         vault::unlink()
     })
     .await
@@ -714,6 +732,7 @@ async fn suspend_active(id: &str) {
         {
             let identity = active.identity;
             *state = Sessions::default();
+            bump_binding_epoch();
             vault::with_held(|store| {
                 store.verified(&identity)?;
                 store.suspend()
@@ -744,6 +763,7 @@ async fn active_bot() -> std::result::Result<Option<(String, String, String, Str
             Err(_) => {
                 // 与 with_binding 一致：凭据已失效时清空活动绑定和挂起验证。
                 *state = Sessions::default();
+                bump_binding_epoch();
                 return Err(CHANGED);
             }
         };
@@ -768,11 +788,24 @@ pub struct CommandUpdate {
     pub binding_id: String,
 }
 
+fn expected_binding_matches(expected: Option<&str>, actual: &str) -> bool {
+    expected.is_none_or(|expected| expected == actual)
+}
+
 /// 长轮询微信 getupdates，返回绑定用户的私聊文本消息。没有绑定/正在重新绑定时返回 None。
-pub async fn poll_commands(cursor: &str) -> std::result::Result<Option<CommandUpdate>, String> {
+/// `expected_binding` is the binding that owns `cursor`; checking it in the same
+/// credential transaction prevents sending A's cursor with B's token after a
+/// rebind during backoff.
+pub async fn poll_commands(
+    cursor: &str,
+    expected_binding: Option<&str>,
+) -> std::result::Result<Option<CommandUpdate>, String> {
     let Some((binding_id, token, owner, bot)) = active_bot().await? else {
         return Ok(None);
     };
+    if !expected_binding_matches(expected_binding, &binding_id) {
+        return Err(CHANGED.into());
+    }
     let reply = response(
         request("getupdates", false)
             .map_err(|e| e.to_string())?
@@ -1296,6 +1329,13 @@ mod tests {
         assert!(state.pending.is_none());
         assert!(state.check_target(Some("old")).is_err());
         assert!(masked_owner("short@im.wechat").starts_with("指纹 "));
+    }
+
+    #[test]
+    fn cursor_binding_must_match_the_current_credential_binding() {
+        assert!(expected_binding_matches(None, "a"));
+        assert!(expected_binding_matches(Some("a"), "a"));
+        assert!(!expected_binding_matches(Some("a"), "b"));
     }
 
     #[test]

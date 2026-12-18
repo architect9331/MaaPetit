@@ -31,7 +31,15 @@ export type TaskStartHandler = (
   options?: TaskStartOptions,
 ) => Promise<TaskStartOutcome>;
 
-export type TaskStartRequestHandler = (instance: Instance) => Promise<TaskStartRequestOutcome>;
+export interface TaskStartRequestOptions {
+  /** Bot request id carried through preflight so execution can be claimed once. */
+  requestId?: string;
+}
+
+export type TaskStartRequestHandler = (
+  instance: Instance,
+  options?: TaskStartRequestOptions,
+) => Promise<TaskStartRequestOutcome>;
 
 let handler: TaskStartHandler | null = null;
 let requestHandler: TaskStartRequestHandler | null = null;
@@ -71,11 +79,14 @@ export const taskStartService = {
     return handler(instance, options);
   },
 
-  async startWithPreflight(instance: Instance): Promise<TaskStartRequestOutcome> {
+  async startWithPreflight(
+    instance: Instance,
+    options?: TaskStartRequestOptions,
+  ): Promise<TaskStartRequestOutcome> {
     // The event listener may switch pages first; the Toolbar registers its
     // handler during the following React commit.
     const ready = requestHandler ?? (await waitForRequestHandler());
     if (!ready) return { status: 'failed', reason: 'unavailable' };
-    return ready(instance);
+    return ready(instance, options);
   },
 };

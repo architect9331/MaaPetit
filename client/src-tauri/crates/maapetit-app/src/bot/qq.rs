@@ -8,14 +8,14 @@ use maapetit_config::AppConfigState;
 use maapetit_maa::MaaState;
 use maapetit_notification::qq_command_api;
 use serde_json::{json, Value};
+use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::auth;
 use super::channel::{
-    self, commands_enabled, qq_targets, send_qq_reply, target_still_valid, QqReply, ReplyTarget,
-    Target,
+    self, commands_enabled, send_qq_reply, target_still_valid, QqReply, ReplyTarget, Target,
 };
 use super::command::{self, CommandAction};
 use super::i18n::Lang;
@@ -23,6 +23,76 @@ use super::seen;
 use super::{note, start, stats, StartNotifier, StatNotifier};
 
 const QQ_INTENTS_GROUP_AND_C2C: u32 = 1 << 25;
+const QQ_REPLY_QUEUE_CAPACITY: usize = 16;
+
+struct QqReplyJob {
+    msg_id: String,
+    text: String,
+    keyboard: Option<Value>,
+    allow_when_disabled: bool,
+    label: &'static str,
+}
+
+struct ReplyWorkerGuard(tokio::task::JoinHandle<()>);
+
+impl Drop for ReplyWorkerGuard {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Enqueue a bounded reply without blocking the gateway loop (heartbeat and
+/// stop commands must keep running while a slow HTTP send is in flight).
+fn enqueue_reply(sender: &mpsc::Sender<QqReplyJob>, job: QqReplyJob) -> bool {
+    match sender.try_send(job) {
+        Ok(()) => true,
+        Err(mpsc::error::TrySendError::Full(job)) => {
+            note(&format!("QQ reply queue full; dropped {}", job.label));
+            false
+        }
+        Err(mpsc::error::TrySendError::Closed(_)) => {
+            note("QQ reply queue closed");
+            false
+        }
+    }
+}
+
+async fn run_reply_worker(
+    mut rx: mpsc::Receiver<QqReplyJob>,
+    config: Arc<AppConfigState>,
+    target: Target,
+    mut token: String,
+) {
+    let mut seq = 0u64;
+    while let Some(job) = rx.recv().await {
+        let QqReplyJob {
+            msg_id,
+            text,
+            keyboard,
+            allow_when_disabled,
+            label,
+        } = job;
+        let check = || {
+            target_still_valid(&config, &target)
+                && (allow_when_disabled || commands_enabled(&config))
+        };
+        match send_qq_reply(QqReply {
+            token: &mut token,
+            target: &target,
+            msg_id: &msg_id,
+            seq: &mut seq,
+            text: &text,
+            markdown_override: None,
+            keyboard,
+            check: &check,
+        })
+        .await
+        {
+            Ok(()) => note(&format!("{label} sent")),
+            Err(error) => note(&format!("{label} failed: {}", error.safe_message())),
+        }
+    }
+}
 
 /// Run the QQ command gateway forever, reconnecting on configuration changes.
 pub async fn run(
@@ -34,7 +104,7 @@ pub async fn run(
     let mut last_key: Option<Target> = None;
     let mut missing_noted = false;
     loop {
-        let target = match qq_targets(&config).into_iter().next() {
+        let target = match channel::first_qq_target(&config) {
             Some(target) => {
                 missing_noted = false;
                 target
@@ -66,7 +136,7 @@ async fn run_gateway(
     on_start: &StartNotifier,
     on_stats: &StatNotifier,
 ) -> Result<(), String> {
-    let mut token = channel::token_for(target).await?;
+    let token = channel::token_for(target).await?;
     let gateway = qq_command_api::qq_gateway_url(&target.app_id, &token).await?;
 
     let mut request = gateway
@@ -88,7 +158,13 @@ async fn run_gateway(
     let heartbeat = tokio::time::sleep(heartbeat_interval);
     tokio::pin!(heartbeat);
     let mut last_seq: Option<i64> = None;
-    let mut msg_seq: u64 = 0;
+    let (reply_tx, reply_rx) = mpsc::channel(QQ_REPLY_QUEUE_CAPACITY);
+    let _worker = ReplyWorkerGuard(tokio::spawn(run_reply_worker(
+        reply_rx,
+        Arc::clone(config),
+        target.clone(),
+        token.clone(),
+    )));
 
     loop {
         tokio::select! {
@@ -147,41 +223,27 @@ async fn run_gateway(
                                     continue;
                                 }
                                 note(&format!("received command: {}", command::command_kind(content)));
-                                let binding_check = || target_still_valid(config, target);
                                 if !commands_enabled(config) {
                                     let reply = Lang::from_config(config).commands_disabled();
-                                    match send_qq_reply(QqReply {
-                                        token: &mut token,
-                                        target,
-                                        msg_id,
-                                        seq: &mut msg_seq,
-                                        text: reply,
-                                        markdown_override: None,
+                                    enqueue_reply(&reply_tx, QqReplyJob {
+                                        msg_id: msg_id.to_string(),
+                                        text: reply.to_string(),
                                         keyboard: None,
-                                        check: &binding_check,
-                                    }).await {
-                                        Ok(()) => note("reply sent (command control disabled)"),
-                                        Err(error) => note(&format!("reply failed: {}", error.safe_message())),
-                                    }
+                                        allow_when_disabled: true,
+                                        label: "disabled reply",
+                                    });
                                     continue;
                                 }
-                                let check = || target_still_valid(config, target) && commands_enabled(config);
                                 match command::plan(content, config, maa_state) {
                                     CommandAction::Reply { text, keyboard } => {
                                         let keyboard = keyboard.then(|| command::keyboard(config));
-                                        match send_qq_reply(QqReply {
-                                            token: &mut token,
-                                            target,
-                                            msg_id,
-                                            seq: &mut msg_seq,
-                                            text: &text,
-                                            markdown_override: None,
+                                        enqueue_reply(&reply_tx, QqReplyJob {
+                                            msg_id: msg_id.to_string(),
+                                            text,
                                             keyboard,
-                                            check: &check,
-                                        }).await {
-                                            Ok(()) => note("reply sent"),
-                                            Err(error) => note(&format!("reply failed: {}", error.safe_message())),
-                                        }
+                                            allow_when_disabled: false,
+                                            label: "reply",
+                                        });
                                     }
                                     CommandAction::Start { id, name } => {
                                         let auth_epoch = auth::current_epoch(config);
@@ -193,19 +255,13 @@ async fn run_gateway(
                                             &name,
                                             on_start,
                                         ).await;
-                                        match send_qq_reply(QqReply {
-                                            token: &mut token,
-                                            target,
-                                            msg_id,
-                                            seq: &mut msg_seq,
-                                            text: &reply,
-                                            markdown_override: None,
+                                        enqueue_reply(&reply_tx, QqReplyJob {
+                                            msg_id: msg_id.to_string(),
+                                            text: reply,
                                             keyboard: None,
-                                            check: &check,
-                                        }).await {
-                                            Ok(()) => note("start acknowledgement sent"),
-                                            Err(error) => note(&format!("start acknowledgement failed: {}", error.safe_message())),
-                                        }
+                                            allow_when_disabled: false,
+                                            label: "start acknowledgement",
+                                        });
                                     }
                                     CommandAction::Stats(kind) => {
                                         let auth_epoch = auth::current_epoch(config);
@@ -246,7 +302,7 @@ async fn run_gateway(
                     return Err("QQ 网关心跳失败".into());
                 }
                 // 配置变了（换机器人 / 改开关）就重连
-                let changed = qq_targets(config).into_iter().next().as_ref() != Some(target);
+                let changed = channel::first_qq_target(config).as_ref() != Some(target);
                 if changed {
                     return Err("QQ 机器人配置已变更，重连".into());
                 }
@@ -256,4 +312,31 @@ async fn run_gateway(
         }
     }
     Err("QQ 网关断开".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(id: &str) -> QqReplyJob {
+        QqReplyJob {
+            msg_id: id.into(),
+            text: id.into(),
+            keyboard: None,
+            allow_when_disabled: false,
+            label: "reply",
+        }
+    }
+
+    #[test]
+    fn reply_queue_is_bounded_and_fifo() {
+        let (tx, mut rx) = mpsc::channel(2);
+        assert!(enqueue_reply(&tx, job("a")));
+        assert!(enqueue_reply(&tx, job("b")));
+        assert!(!enqueue_reply(&tx, job("c")));
+
+        assert_eq!(rx.try_recv().unwrap().msg_id, "a");
+        assert_eq!(rx.try_recv().unwrap().msg_id, "b");
+        assert!(rx.try_recv().is_err());
+    }
 }

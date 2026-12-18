@@ -383,7 +383,6 @@ pub fn run() {
                 qq_start,
                 qq_stats,
             ));
-            tauri::async_runtime::spawn(maapetit_app::bot::watch_auth(app_config.clone()));
             app.manage(maa_state);
 
             // 启动时异步执行两段式完整性校验（先 Fast 秒出结果，再后台 Full 全量校验），不阻塞窗口创建

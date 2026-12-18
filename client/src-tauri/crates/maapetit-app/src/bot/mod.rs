@@ -29,9 +29,8 @@ pub type StartNotifier = Arc<dyn Fn(String, String) -> bool + Send + Sync>;
 /// Parameters: kind ("progress"/"summary"), request id. Returns whether the event was emitted.
 pub type StatNotifier = Arc<dyn Fn(&'static str, String) -> bool + Send + Sync>;
 
-pub use auth::watch as watch_auth;
 pub use qq::run as run_qq;
-pub use start::{complete_start, validate_start_request};
+pub use start::{claim_start_request, complete_start, validate_start_request};
 pub use stats::complete_stats;
 pub use weixin::run as run_weixin;
 

@@ -140,6 +140,11 @@ pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, Str
 }
 
 #[tauri::command]
+pub async fn get_fishing_stats_readonly(account_key: String) -> Result<Value, String> {
+    maapetit_account::get_fishing_stats_readonly(account_key).await
+}
+
+#[tauri::command]
 pub fn reset_flick_calibration(
     state: State<'_, Arc<MaaState>>,
     mode: String,
@@ -1361,6 +1366,12 @@ pub async fn qq_stats_reply(
 #[tauri::command]
 pub fn qq_start_check(project: State<'_, Arc<AppConfigState>>, request_id: String) -> bool {
     maapetit_app::bot::validate_start_request(&project, &request_id).is_ok()
+}
+
+/// 预检完成后认领一次性执行资格；失败会撤销尚未执行的请求。
+#[tauri::command]
+pub fn qq_start_claim(project: State<'_, Arc<AppConfigState>>, request_id: String) -> bool {
+    maapetit_app::bot::claim_start_request(&project, &request_id).is_ok()
 }
 
 /// 桌面端完成 QQ/微信启动请求后回传真实结果。

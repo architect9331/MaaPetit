@@ -48,6 +48,32 @@ export function statsContainsAccount(
   return Array.isArray(stats.accounts) && stats.accounts.some((account) => account.key === accountKey);
 }
 
+interface QqStatsInstanceCandidate {
+  id: string;
+  isRunning?: boolean;
+  activeRunId?: string;
+}
+
+/**
+ * Progress follows the instance that is actually running, not whichever tab is
+ * foregrounded. Summary does not depend on an instance.
+ */
+export function selectQqStatsInstance<T extends QqStatsInstanceCandidate>(
+  kind: QqStatsKind,
+  instances: readonly T[],
+  activeInstanceId: string | null | undefined,
+): T | undefined {
+  if (kind !== 'progress') {
+    return instances.find((instance) => instance.id === activeInstanceId);
+  }
+  const running = instances.filter((instance) => instance.isRunning && instance.activeRunId);
+  return (
+    running.find((instance) => instance.id === activeInstanceId) ??
+    running[0] ??
+    instances.find((instance) => instance.id === activeInstanceId)
+  );
+}
+
 export interface QqStatsScope {
   kind: QqStatsKind;
   accountKey: string;
@@ -137,7 +163,7 @@ export function selectQqStatsSessions(
 }
 
 async function loadStats(scope: QqStatsScope): Promise<FishingStatsResponse> {
-  const stats = await invoke<FishingStatsResponse>('get_fishing_stats', {
+  const stats = await invoke<FishingStatsResponse>('get_fishing_stats_readonly', {
     accountKey: scope.accountKey,
   });
   // Explicit-key reads must come back from exactly the requested ledger. A
@@ -163,10 +189,8 @@ async function loadStats(scope: QqStatsScope): Promise<FishingStatsResponse> {
 
 async function loadSessions(kind: QqStatsKind): Promise<{ sessions: FishingSessionEntry[]; scope: QqStatsScope }> {
   const app = useAppStore.getState();
-  const active = app.instances.find((instance) => instance.id === app.activeInstanceId);
-  const activeTaskIds = app.activeInstanceId
-    ? app.instancePendingTaskIds[app.activeInstanceId] ?? []
-    : [];
+  const active = selectQqStatsInstance(kind, app.instances, app.activeInstanceId);
+  const activeTaskIds = active ? app.instancePendingTaskIds[active.id] ?? [] : [];
   const multiAccountEnabled = app.multiAccountStats !== false;
   const accountKey = resolveQqStatsAccount(
     multiAccountEnabled,

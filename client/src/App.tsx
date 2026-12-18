@@ -295,7 +295,7 @@ function App() {
           return;
         }
         try {
-          const outcome = await taskStartService.startWithPreflight(target);
+          const outcome = await taskStartService.startWithPreflight(target, { requestId });
           log.info(`QQ 指令启动 ${target.name}: ${outcome.status}`);
           try {
             await invoke('qq_start_result', {

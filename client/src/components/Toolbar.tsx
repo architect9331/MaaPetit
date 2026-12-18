@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { invoke } from '@tauri-apps/api/core';
 import {
   CheckSquare,
   Square,
@@ -72,6 +73,7 @@ import {
 
 
 import { stopInstanceTasks } from '@/services/taskStopService';
+import { runRemoteStartFlow } from '@/services/remoteStartFlow';
 import {
   taskStartService,
   type TaskStartOptions,
@@ -1566,46 +1568,48 @@ export function Toolbar({
 
   // 远程启动与手动「开始」按钮共用 preflight 和权限检查，但不弹出对话框。
   useEffect(() => {
-    taskStartService.setRequestHandler(async (targetInstance): Promise<TaskStartRequestOutcome> => {
+    taskStartService.setRequestHandler(async (targetInstance, options): Promise<TaskStartRequestOutcome> => {
       if (startingRef.current) return { status: 'failed', reason: 'busy' };
       startingRef.current = true;
       try {
-        let issues;
-        try {
-          issues = await preflightIssues(targetInstance);
-        } catch (err) {
-          log.error('命令启动前置检查异常:', err);
-          return { status: 'failed', reason: 'start' };
-        }
-        if (issues.length) return { status: 'failed', reason: 'preflight' };
-
-        const controllerName =
-          targetInstance.controllerName || projectInterface?.controller[0]?.name;
-        const controller = projectInterface?.controller.find((c) => c.name === controllerName);
-        if (
-          controller?.permission_required &&
-          !(await maaService.isElevated().catch(() => false))
-        ) {
-          return { status: 'failed', reason: 'permission' };
-        }
-
-        setIsStarting(true);
-        setAutoConnectError(null);
-        try {
-          const outcome = await startTasksForInstance(targetInstance, {
-            onPhaseChange: setAutoConnectPhase,
-          });
-          if (outcome === 'started') return { status: 'started' };
-          if (outcome === 'cancelled') return { status: 'cancelled' };
-          return { status: 'failed', reason: 'start' };
-        } catch (err) {
-          log.error('命令启动任务异常:', err);
-          setAutoConnectError(err instanceof Error ? err.message : String(err));
-          setAutoConnectPhase('idle');
-          return { status: 'failed', reason: 'start' };
-        } finally {
-          setIsStarting(false);
-        }
+        return await runRemoteStartFlow({
+          requestId: options?.requestId,
+          preflight: async () => {
+            try {
+              return await preflightIssues(targetInstance);
+            } catch (err) {
+              log.error('命令启动前置检查异常:', err);
+              throw err;
+            }
+          },
+          permissionRequired: async () => {
+            const controllerName =
+              targetInstance.controllerName || projectInterface?.controller[0]?.name;
+            const controller = projectInterface?.controller.find((c) => c.name === controllerName);
+            return (
+              Boolean(controller?.permission_required) &&
+              !(await maaService.isElevated().catch(() => false))
+            );
+          },
+          claim: async (requestId) =>
+            await invoke<boolean>('qq_start_claim', { requestId }).catch(() => false),
+          start: async () => {
+            setIsStarting(true);
+            setAutoConnectError(null);
+            try {
+              return await startTasksForInstance(targetInstance, {
+                onPhaseChange: setAutoConnectPhase,
+              });
+            } catch (err) {
+              log.error('命令启动任务异常:', err);
+              setAutoConnectError(err instanceof Error ? err.message : String(err));
+              setAutoConnectPhase('idle');
+              return 'failed';
+            } finally {
+              setIsStarting(false);
+            }
+          },
+        });
       } finally {
         startingRef.current = false;
       }

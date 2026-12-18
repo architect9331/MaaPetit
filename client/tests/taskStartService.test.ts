@@ -25,4 +25,16 @@ describe('remote start service', () => {
       reason: 'permission',
     });
   });
+
+  it('forwards the Bot request id to the Toolbar handler', async () => {
+    let seen: string | undefined;
+    taskStartService.setRequestHandler(async (_instance, options) => {
+      seen = options?.requestId;
+      return { status: 'started' };
+    });
+    await expect(
+      taskStartService.startWithPreflight(instance, { requestId: 'request-1' }),
+    ).resolves.toEqual({ status: 'started' });
+    expect(seen).toBe('request-1');
+  });
 });

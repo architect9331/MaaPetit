@@ -133,10 +133,12 @@ Rust 入口在 `client/src-tauri/src/lib.rs` 中把两个回调传给 `bot::run_
 - 只有确认拒绝（4xx 或明确业务码拒绝）才允许 `Markdown+键盘 → Markdown → 纯文本` 降级；且只在尚未接受任何分段时降级。
 - 每个 HTTP 尝试递增 `msg_seq`；发送超时或未知结果不重试。
 - 文本和 Markdown 使用 `qq_bot_text_chunks` / `qq_bot_markdown_chunks`，不要恢复静默 `take(1900)` 截断。
-- 用户文本进入 Markdown 前转义 ASCII 标点；统计 Markdown 在前端也做转义。
+- 用户文本进入 Markdown 前转义 ASCII 标点，但保留 `(` / `)`（QQ 会把转义括号渲染成 LaTeX）；统计 Markdown 在前端也做转义。
+- 发送回复在独立的有界队列 worker 中执行（16 条 FIFO，队列满即记录并丢弃新回复），网关循环只入队；慢 HTTP 不应阻塞心跳、停止指令或下一条消息。
 
 ### 微信回复与轮询
 
+- `poll_commands` 接收游标所属的 `expected_binding`，并在同一次凭据事务中核对当前绑定；换绑/解绑/失效会清空游标，同绑定网络抖动保留游标。
 - `poll_commands` 返回空 `get_updates_buf` 时保留原游标；`CursorState` 也会忽略空游标，防止历史消息重放。
 - 发送和轮询遇到 `REVOKED` 都会走 `suspend_active`，暂停本地绑定；不要只返回错误继续轮询。
 - 命令回复按 1800 字分段顺序发送；每段使用同一条消息的 `context_token`，不要用 `take(1800)` 截断。
@@ -148,14 +150,16 @@ Rust 入口在 `client/src-tauri/src/lib.rs` 中把两个回调传给 `bot::run_
 - 兼容旧版 Python agent：若场次没有 `maa_run_id`，回退为 `started_at` 不早于当前 `activeRunStartedAt` 的 running 场次，仍排除更早残留的 running；新构建的 runtime 应使用当前 `src/maapetit`，不要只替换 exe。
 - 本地测试包如果只替换了 exe、仍使用旧 Python，会出现 `/钓鱼进度` 查不到本轮的问题；打包时应由 `src/maapetit` 生成 Python 运行时。
 - 统计查询必须在读取账本前固定账号、活动实例、运行号、原生任务 ID、游戏日和详略；多账号统计下优先使用当前实时识别到的账号，仅未识别时回退到统计页显式选择的非默认账号（TaskStatsPage 只在用户显式切换下拉时通过 `fishingAccounts` 写入模块记录和 localStorage，删除 UID 或归空会清理）；都未确认时不得回退到列表首项。查询返回的 `selected_key` 与目标不一致、或多账号模式下目标不在 `stats.accounts` 时要提示范围已变化。
-- 前端优先按 `meta.maa_run_id + meta.maa_task_id`（与当前实例的 `pendingTaskIds` 核对）锁定本轮；旧数据缺少 `maa_run_id` 时才退回按 `started_at` 过滤，仍排除更早残留场次。
+- Bot 统计必须调用只读的 `get_fishing_stats_readonly(account_key)`：只读取指定账本，不枚举其他 UID，也不触发历史清理/迁移写入；普通统计页仍用会清理的 `get_fishing_stats`。
+- 前端优先按 `meta.maa_run_id + meta.maa_task_id`（与当前实例的 `pendingTaskIds` 核对）锁定本轮；进度查询按实际运行中的实例取任务 ID，切换前台页签不应改变范围。旧数据缺少 `maa_run_id` 时才退回按 `started_at` 过滤，仍排除更早残留场次。
 
 ### 请求生命周期与去重
 
 - 启动/统计的 pending 项不会因新请求而静默裁剪；未过期的完成只允许一个调用者 claim，过期项留给超时任务 claim，避免超时通知丢失。队列满时明确拒绝新请求。
-- `ReplyTarget` 保存发起请求时的授权 epoch；`auth.rs` 只监听开关、QQ 指令渠道和微信绑定变化（后台每 200ms 观察一次），所以关闭再开启、绑定换回原值也会让未发送的异步回复失效，但切换活动实例等无关配置不会。QQ 分段回复保留原 `msg_id`，每段发送前重新检查授权、开关和绑定。Tauri 启动时 spawn `watch_auth`；将来 daemon 复用该模块时也要启动它，否则两次轮询之间的关闭再开启可能无法被观察。
-- 入站消息按“通道 + 消息 ID”去重：QQ 用事件 `id`，微信用 `message_id` / `msg_id` / `client_id`，都没有时以 `context_token` 兜底，防止重放导致重复启停；同一实例已有处理中的启动请求时不会重复提交。
-- 前端执行启动前调用 `qq_start_check` 复核请求 ID、期限、开关、绑定和实例；启动超时时若该实例已在运行，应提示“已运行但回执丢失”，而不是简单说没有启动。
+- `ReplyTarget` 保存发起请求时的授权 epoch；`auth.rs` 组合配置快照的 `bot_authorization_revision`（开关或 QQ 渠道变化时在提交中同步推进）与微信的 `binding_epoch`（激活、换绑、解绑或失效时推进），因此关闭再开启、绑定换回原值也会让未发送的异步回复失效，且不会误伤活动实例切换等无关配置；不再依赖 200ms 轮询观察。已经由 `qq_start_claim` 认领执行的启动结果仍按原绑定如实回报（绑定已不存在的除外）。
+- 入站消息按“通道 + 消息 ID”去重：QQ 用事件 `id`，微信用 `message_id` / `msg_id` / `client_id`；没有消息级 ID 时留空字符串并跳过去重，不能回退会话级 `context_token`，否则会误吞后续正常指令。同一实例已有处理中的启动请求时不会重复提交。
+- 前端执行启动前调用 `qq_start_check` 复核请求 ID、期限、开关、绑定和实例；预检与权限检查完成后、任何前置动作/任务提交之前，再调用一次性 `qq_start_claim` 认领执行资格。认领失败会撤销请求；请求 ID 经 `startWithPreflight` 贯穿到 Toolbar。启动超时时若该实例已在运行，应提示“已运行但回执丢失”，而不是简单说没有启动。
+- QQ 渠道的连接、心跳、入站、执行和回执统一使用 `first_qq_target`（首个已启用渠道）；渠道顺序变化会让旧连接立即失效。
 
 ## 新增内容时
 

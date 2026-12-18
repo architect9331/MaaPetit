@@ -13,7 +13,7 @@ use maapetit_config::AppConfigState;
 use maapetit_maa::MaaState;
 use uuid::Uuid;
 
-use super::channel::{self, send_target_message, ReplyTarget};
+use super::channel::{self, send_claimed_target_message, send_target_message, ReplyTarget};
 use super::command;
 use super::i18n::Lang;
 use super::{note, StartNotifier};
@@ -27,6 +27,7 @@ struct PendingStart {
     target: ReplyTarget,
     name: String,
     created_at: Instant,
+    execution_claimed: bool,
 }
 
 static PENDING_STARTS: LazyLock<Mutex<HashMap<String, PendingStart>>> =
@@ -108,6 +109,7 @@ pub async fn queue_start(
                 target: target.clone(),
                 name: name.to_string(),
                 created_at: now,
+                execution_claimed: false,
             },
         ))
     });
@@ -159,9 +161,12 @@ pub async fn queue_start(
                 } else {
                     lang.start_timeout(&pending.name)
                 };
-                if let Err(error) =
+                let delivered = if pending.execution_claimed {
+                    send_claimed_target_message(&timeout_config, &pending.target, &text, None).await
+                } else {
                     send_target_message(&timeout_config, &pending.target, &text, None).await
-                {
+                };
+                if let Err(error) = delivered {
                     note(&format!("start timeout reply dropped: {error}"));
                 }
             }
@@ -206,6 +211,45 @@ pub fn validate_start_request(
     Ok(())
 }
 
+/// One-time execution claim made immediately before side effects. A later
+/// switch/rebind or expiry rejects the claim; once claimed, only the final
+/// result can close the pending receipt.
+pub fn claim_start_request(config: &AppConfigState, request_id: &str) -> Result<(), String> {
+    let mut map = PENDING_STARTS
+        .lock()
+        .map_err(|_| "启动请求状态不可用".to_string())?;
+    let Some(pending) = map.get(request_id) else {
+        return Err("启动请求已过期".into());
+    };
+    if pending.execution_claimed {
+        return Err("启动请求已认领".into());
+    }
+    let instance_id = pending.instance_id.clone();
+    let target = pending.target.clone();
+    let expired = pending.created_at.elapsed() >= START_PENDING_TTL;
+    if expired {
+        map.remove(request_id);
+        return Err("启动请求已过期".into());
+    }
+    if !command::instances(config)
+        .iter()
+        .any(|(id, _)| id == &instance_id)
+    {
+        map.remove(request_id);
+        return Err("找不到实例".into());
+    }
+    if let Err(error) = channel::target_valid(config, &target) {
+        map.remove(request_id);
+        return Err(error);
+    }
+    if let Some(pending) = map.get_mut(request_id) {
+        pending.execution_claimed = true;
+        note("start request execution claimed");
+        return Ok(());
+    }
+    Err("启动请求已过期".into())
+}
+
 /// Complete a pending start request with the result reported by the desktop.
 pub async fn complete_start(
     config: &Arc<AppConfigState>,
@@ -221,7 +265,12 @@ pub async fn complete_start(
         return Err("启动请求已过期".into());
     };
     let text = Lang::from_config(config).start_result(&pending.name, status, reason);
-    if let Err(error) = send_target_message(config, &pending.target, &text, None).await {
+    let delivered = if pending.execution_claimed {
+        send_claimed_target_message(config, &pending.target, &text, None).await
+    } else {
+        send_target_message(config, &pending.target, &text, None).await
+    };
+    if let Err(error) = delivered {
         note(&format!("start result dropped: {error}"));
         return Err(error);
     }
@@ -245,6 +294,7 @@ mod tests {
             },
             name: "n".into(),
             created_at,
+            execution_claimed: false,
         }
     }
 
@@ -306,15 +356,17 @@ mod tests {
                     target: target.clone(),
                     name: "n".into(),
                     created_at: Instant::now() - START_PENDING_TTL - Duration::from_secs(1),
+                    execution_claimed: false,
                 },
             );
         PENDING_STARTS.lock().unwrap().insert(
             missing.clone(),
             PendingStart {
                 instance_id: "i".into(),
-                target,
+                target: target.clone(),
                 name: "n".into(),
                 created_at: Instant::now(),
+                execution_claimed: false,
             },
         );
         assert!(validate_start_request(&store, &expired)
@@ -325,6 +377,37 @@ mod tests {
             .contains("找不到实例"));
         assert!(!PENDING_STARTS.lock().unwrap().contains_key(&expired));
         assert!(!PENDING_STARTS.lock().unwrap().contains_key(&missing));
+
+        let expired_claim = Uuid::new_v4().simple().to_string();
+        let claimed = Uuid::new_v4().simple().to_string();
+        PENDING_STARTS.lock().unwrap().insert(
+            expired_claim.clone(),
+            PendingStart {
+                instance_id: "i".into(),
+                target: target.clone(),
+                name: "n".into(),
+                created_at: Instant::now() - START_PENDING_TTL - Duration::from_secs(1),
+                execution_claimed: false,
+            },
+        );
+        PENDING_STARTS.lock().unwrap().insert(
+            claimed.clone(),
+            PendingStart {
+                instance_id: "i".into(),
+                target,
+                name: "n".into(),
+                created_at: Instant::now(),
+                execution_claimed: true,
+            },
+        );
+        assert!(claim_start_request(&store, &expired_claim)
+            .unwrap_err()
+            .contains("过期"));
+        assert!(claim_start_request(&store, &claimed)
+            .unwrap_err()
+            .contains("已认领"));
+        assert!(!PENDING_STARTS.lock().unwrap().contains_key(&expired_claim));
+        PENDING_STARTS.lock().unwrap().remove(&claimed);
         let _ = std::fs::remove_dir_all(dir);
     }
 

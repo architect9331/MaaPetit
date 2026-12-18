@@ -46,6 +46,10 @@ impl CursorState {
     }
 }
 
+fn binding_lost(state: &CursorState, valid: impl Fn(&str) -> bool) -> bool {
+    state.binding.as_deref().is_some_and(|binding| !valid(binding))
+}
+
 pub async fn run(
     config: Arc<AppConfigState>,
     maa_state: Arc<MaaState>,
@@ -56,7 +60,8 @@ pub async fn run(
     let mut connected_noted = false;
     let mut last_error = String::new();
     loop {
-        match weixin::poll_commands(&state.cursor).await {
+        let expected_binding = state.binding.clone();
+        match weixin::poll_commands(&state.cursor, expected_binding.as_deref()).await {
             Ok(None) => {
                 state.reset();
                 connected_noted = false;
@@ -161,6 +166,14 @@ pub async fn run(
             }
             Err(error) => {
                 connected_noted = false;
+                // Rebind/unlink/suspension must drop the old cursor before any
+                // retry; keep it for the same binding on transient errors so a
+                // network blip does not replay history.
+                if binding_lost(&state, weixin::binding_valid) {
+                    state.reset();
+                    last_error.clear();
+                    continue;
+                }
                 if error != last_error {
                     note(&format!("weixin command gateway: {error}"));
                     last_error = error;
@@ -200,6 +213,16 @@ mod tests {
         assert!(state.accept(&update("a", "cursor-a")));
         assert!(state.accept(&update("a", "")));
         assert_eq!(state.cursor, "cursor-a");
+    }
+
+    #[test]
+    fn transient_error_keeps_cursor_but_rebind_clears_it() {
+        let mut state = CursorState::default();
+        assert!(state.accept(&update("a", "cursor-a")));
+        assert!(!binding_lost(&state, |binding| binding == "a"));
+        assert!(binding_lost(&state, |binding| binding == "b"));
+        state.reset();
+        assert_eq!(state.cursor, "");
     }
 
     #[test]

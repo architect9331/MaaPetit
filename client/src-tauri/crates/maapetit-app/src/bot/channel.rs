@@ -108,13 +108,25 @@ pub fn commands_enabled(config: &AppConfigState) -> bool {
     commands_enabled_value(&snapshot.value["settings"]["externalNotification"]["delivery"])
 }
 
-/// Does this QQ target still match an enabled channel in the latest config?
-pub fn target_still_valid(config: &AppConfigState, target: &Target) -> bool {
-    qq_targets(config).into_iter().any(|current| {
+/// Resolve the only QQ channel allowed to execute Bot commands.
+pub fn first_qq_target(config: &AppConfigState) -> Option<Target> {
+    qq_targets(config).into_iter().next()
+}
+
+fn target_matches_first<'a>(mut targets: impl Iterator<Item = &'a Target>, target: &Target) -> bool {
+    targets.next().is_some_and(|current| {
         current.app_id == target.app_id
             && current.app_secret == target.app_secret
             && current.openid == target.openid
     })
+}
+
+/// Does this QQ target still match the first enabled channel in the latest config?
+/// A reorder must invalidate the previous connection immediately, not only at
+/// the next heartbeat.
+pub fn target_still_valid(config: &AppConfigState, target: &Target) -> bool {
+    let targets = qq_targets(config);
+    target_matches_first(targets.iter(), target)
 }
 
 /// Validate a reply address against the latest config, revision and switch.
@@ -127,6 +139,10 @@ pub fn target_valid(config: &AppConfigState, target: &ReplyTarget) -> Result<(),
     if !commands_enabled_value(&snapshot.value["settings"]["externalNotification"]["delivery"]) {
         return Err("Bot 指令控制已关闭".into());
     }
+    target_binding_valid(config, target)
+}
+
+fn target_binding_valid(config: &AppConfigState, target: &ReplyTarget) -> Result<(), String> {
     match target {
         ReplyTarget::Qq {
             app_id,
@@ -402,16 +418,12 @@ async fn send_plain(
     .await
 }
 
-/// Send an asynchronous result (stats, start result or timeout) to the original
-/// requester after re-checking the current switch and binding.
-pub async fn send_target_message(
-    config: &AppConfigState,
+async fn deliver_target_message(
     target: &ReplyTarget,
     text: &str,
     markdown: Option<&str>,
+    check: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<(), String> {
-    target_valid(config, target)?;
-    let check = || target_valid(config, target).is_ok();
     match target {
         ReplyTarget::Qq {
             app_id,
@@ -437,7 +449,7 @@ pub async fn send_target_message(
                 text,
                 markdown_override: markdown,
                 keyboard: None,
-                check: &check,
+                check,
             })
             .await
             .map_err(|error| error.safe_message())
@@ -451,11 +463,38 @@ pub async fn send_target_message(
                 binding_id,
                 context_token,
                 text,
-                &check,
+                check,
             )
             .await
         }
     }
+}
+
+/// Send an asynchronous result (stats, start result or timeout) to the original
+/// requester after re-checking the current switch, binding and authorization.
+pub async fn send_target_message(
+    config: &AppConfigState,
+    target: &ReplyTarget,
+    text: &str,
+    markdown: Option<&str>,
+) -> Result<(), String> {
+    target_valid(config, target)?;
+    let check = || target_valid(config, target).is_ok();
+    deliver_target_message(target, text, markdown, &check).await
+}
+
+/// Final receipt for an execution-claimed start. The target binding must still
+/// exist, but a later switch-off/on must not erase the fact that the task was
+/// already submitted.
+pub async fn send_claimed_target_message(
+    config: &AppConfigState,
+    target: &ReplyTarget,
+    text: &str,
+    markdown: Option<&str>,
+) -> Result<(), String> {
+    target_binding_valid(config, target)?;
+    let check = || target_binding_valid(config, target).is_ok();
+    deliver_target_message(target, text, markdown, &check).await
 }
 
 /// Get an access token through the shared cache; kept here for the QQ loop.
@@ -497,11 +536,11 @@ mod tests {
             context_token: "c".into(),
             auth_epoch: epoch,
         };
-        // Off then back on: the old epoch must not become valid again.
+        // Off then back on between two observations: the old epoch must not
+        // become valid again even though no read sampled the intermediate state.
         let _revision = store
             .save_config(revision, json!({"version":"1.0","instances":[],"settings":{"externalNotification":{"delivery":{"enable":true,"botCommands":false},"configs":[]}}}))
             .unwrap();
-        let _ = auth::current_epoch(&store);
         let _ = store
             .save_config(_revision, json!({"version":"1.0","instances":[],"settings":{"externalNotification":{"delivery":{"enable":true,"botCommands":true},"configs":[]}}}))
             .unwrap();
@@ -533,6 +572,26 @@ mod tests {
         let error = target_valid(&store, &target).unwrap_err();
         assert!(error.contains("已关闭"), "{error}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reordering_qq_channels_invalidates_the_previous_connection() {
+        let a = Target {
+            app_id: "a".into(),
+            app_secret: "s".into(),
+            openid: "u-a".into(),
+            markdown: false,
+        };
+        let b = Target {
+            app_id: "b".into(),
+            app_secret: "s".into(),
+            openid: "u-b".into(),
+            markdown: false,
+        };
+        let first = [a.clone(), b.clone()];
+        assert!(target_matches_first(first.iter(), &a));
+        let reordered = [b, a.clone()];
+        assert!(!target_matches_first(reordered.iter(), &a));
     }
 
     #[test]

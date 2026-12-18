@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   resolveQqStatsAccount,
   resolveQqStatsScope,
+  selectQqStatsInstance,
   selectQqStatsSessions,
   statsContainsAccount,
 } from '@/utils/qqStatsReport';
@@ -177,6 +178,16 @@ describe('Bot fishing report session selection', () => {
     expect(beforeReset?.gameDay).toBe('2026-12-16');
     expect(afterReset?.gameDay).toBe('2026-12-17');
     expect(beforeReset?.accountKey).toBe('default');
+  });
+
+  it('progress follows the running instance even when another tab is foregrounded', () => {
+    const instances = [
+      { id: 'idle', isRunning: false },
+      { id: 'running', isRunning: true, activeRunId: 'run-1' },
+    ];
+    expect(selectQqStatsInstance('progress', instances, 'idle')?.id).toBe('running');
+    expect(selectQqStatsInstance('summary', instances, 'idle')?.id).toBe('idle');
+    expect(selectQqStatsInstance('progress', instances, 'running')?.id).toBe('running');
   });
 
   it('rejects a scoped account that is no longer present in stats.accounts', () => {
