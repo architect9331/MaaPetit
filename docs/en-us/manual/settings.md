@@ -103,6 +103,32 @@ The browser can check official releases. Installation requires a matching Window
 | --- | --- |
 | ![Pair with the host using a one-time code](../../images/web-pairing.png) | ![Choose starter instances on first use](../../images/web-setup.png) |
 
+## Moving Calibration from an Older Version
+
+If you update by extracting a new release into a new folder, the cast aim, flick and island movement calibration in the old folder stays behind. Copy those files by hand to the same places in the current version and you do not need to calibrate again. The program never scans or copies other folders on your computer: **Settings → General → Calibration check** only lists where each kind of calibration goes and checks the calibration files already in the current data folder.
+
+1. Stop all tasks.
+2. Find the files in the table below in the old install and copy them to the same relative path in the current data folder (the install folder by default on Windows). The top of the card lists the same places; in the desktop app, **Open the current calibration folder** opens each one.
+3. Click **Check**. Each file in these calibration folders is shown as **Valid**, **Defaults only** or **Not usable**, with the reason when it is not usable.
+4. The calibration applies from the next task start; no restart is needed.
+
+| Calibration | Current location |
+| --- | --- |
+| Cast aim calibration (overall) | `config/cast_aim_v2/<mode>-<width>x<height>.json` |
+| Cast aim calibration (local table) | `config/cast_aim_v2/local-<mode>-<width>x<height>.json` |
+| Flick calibration (legacy) | `config/flick_calibration/<mode>-<width>x<height>.json` |
+| Island movement calibration | `cache/islands/<island id>/calibration.json` |
+| Cross-island view prior | `cache/player_profile.json` |
+
+`<mode>` is `pond` or `coastal`; `<width>x<height>` is the game resolution used for calibration.
+
+- **What the check reads**: only the calibration folders in the table and one level of subfolders below them, so that a file copied one folder too deep is found. It never changes, moves or deletes a file. The check also works over the local web server, which cannot open folders.
+- **Island movement calibration**: the calibration is kept in the same island folder as that island's map, so copy the whole `cache/islands/<island id>/` folder from the old version. If only `calibration.json` is copied, the check reports that the map is missing and the program does not use the calibration.
+- **In the wrong place**: the file is in the wrong folder, for example one folder too deep. Move it to the path shown after **Belongs at**.
+- **UTF-8 BOM**: some editors add a BOM at the start of the file when saving, and cast aim and flick calibration then cannot be read. Save the file as UTF-8 without BOM, or copy the original from the old version again.
+- **Defaults only**: the file can be read but holds only default values or too few sample points, so the program treats it as not calibrated.
+- **Other reasons for Not usable**: damaged files, an incompatible version or values out of range are not used. Copy the file from the old version again, or delete it and calibrate again.
+
 ## Online Incremental Updates & Proxy
 
 MaaPetit keeps automatic updates always enabled: new releases are checked and downloaded automatically, then installed and restarted once no task or resident assist is running. Open **Settings -> Update** and switch between the **Stable** and **Beta** channels to control update frequency and stability:

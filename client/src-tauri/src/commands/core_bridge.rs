@@ -12,7 +12,8 @@ use maapetit_aggregator::{
 };
 use maapetit_config::{AppConfigState, ConfigRecoveryNotice, CredentialStatus};
 use maapetit_core::{
-    self as runtime, feedback, CacheCleanupResult, CleanupStats, ExportClientContext, StorageUsageReport,
+    self as runtime, calibration_check, feedback, CacheCleanupResult, CleanupStats,
+    ExportClientContext, StorageUsageReport,
 };
 use maapetit_maa::{
     emit_callback_event, emit_state_changed, AdbDevice, AgentConfig, AllInstanceStates,
@@ -146,6 +147,16 @@ pub fn reset_flick_calibration(
     confirmed: bool,
 ) -> Result<usize, String> {
     maapetit_maa::reset_flick_calibration(&state, &mode, confirmed)
+}
+
+#[tauri::command]
+pub async fn get_calibration_layout() -> Result<calibration_check::CalibrationLayout, String> {
+    calibration_check::layout().await
+}
+
+#[tauri::command]
+pub async fn check_calibration() -> Result<calibration_check::CheckReport, String> {
+    calibration_check::check().await
 }
 
 #[tauri::command]
