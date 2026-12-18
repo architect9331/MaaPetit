@@ -278,6 +278,18 @@ describe('Vietnamese handbook names', () => {
     expect(handbookName(names, 'en-US')).toBe('Wheat');
     expect(handbookName(names, 'zh-TW')).toBe('小麥');
     expect(handbookName({ 'zh-CN': '未收录', 'zh-TW': '未收錄', en: 'Unlisted' }, 'vi-VN')).toBe('Unlisted');
+    const spring = creatureSets.get('94001')!;
+    expect(handbookName(spring.names, 'vi-VN')).toBe('Cá Bơi Nước Xuân');
+    expect(handbookName(spring.names, 'ja-JP')).toBe('春の水を泳ぐ魚');
+    expect(handbookName(spring.names, 'ko-KR')).toBe('봄물에 노니는 물고기');
+    expect(handbookName(spring.names, 'en-US')).toBe('Springtide Roamers');
+    for (const set of creatureSets.values()) {
+      const vi = handbookName(set.names, 'vi-VN');
+      expect(vi, set.id).not.toBe(set.names.en);
+      expect(vi, set.id).not.toMatch(/[\u4e00-\u9fff]/);
+      expect(handbookName(set.names, 'ja-JP'), set.id).not.toBe(set.names.en);
+      expect(handbookName(set.names, 'ko-KR'), set.id).not.toBe(set.names.en);
+    }
     expect(localizedItemName('瘦小小麦', 'Stunted Wheat', 'vi-VN')).toBe('Lúa Mì Nhỏ Còm');
     expect(localizedItemName('苹果', 'Apple', 'vi-VN')).toBe('Apple');
     expect(localizedItemName('小麦', 'Wheat', 'zh-CN')).toBe('小麦');
