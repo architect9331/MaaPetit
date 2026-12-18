@@ -10,9 +10,10 @@ use maapetit_notification::weixin::{self, CommandUpdate};
 use super::auth;
 use super::channel::{commands_enabled, ReplyTarget};
 use super::command::{self, CommandAction};
-use super::i18n::Lang;
 use super::seen;
 use super::{note, start, stats, StartNotifier, StatNotifier};
+
+const DISABLED_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Cursor and binding identity for the long-poll loop.
 ///
@@ -60,6 +61,16 @@ pub async fn run(
     let mut connected_noted = false;
     let mut last_error = String::new();
     loop {
+        if !commands_enabled(&config) {
+            if connected_noted {
+                note("weixin command gateway paused (Bot command query switch is off)");
+            }
+            state.reset();
+            connected_noted = false;
+            last_error.clear();
+            tokio::time::sleep(DISABLED_POLL_INTERVAL).await;
+            continue;
+        }
         let expected_binding = state.binding.clone();
         match weixin::poll_commands(&state.cursor, expected_binding.as_deref()).await {
             Ok(None) => {
@@ -68,6 +79,11 @@ pub async fn run(
                 tokio::time::sleep(Duration::from_secs(15)).await;
             }
             Ok(Some(update)) => {
+                if !commands_enabled(&config) {
+                    state.reset();
+                    connected_noted = false;
+                    continue;
+                }
                 if !state.accept(&update) {
                     connected_noted = false;
                     continue;
@@ -83,6 +99,11 @@ pub async fn run(
                     continue;
                 }
                 for message in update.messages {
+                    if !commands_enabled(&config) {
+                        state.reset();
+                        connected_noted = false;
+                        break;
+                    }
                     let text = message.text.trim();
                     // 只响应斜杠指令，普通聊天/历史校验码直接忽略
                     if !command::is_command_message(text) {
@@ -93,15 +114,6 @@ pub async fn run(
                         continue;
                     }
                     note(&format!("weixin received command: {}", command::command_kind(text)));
-                    if !commands_enabled(&config) {
-                        let _ = weixin::reply_command(
-                            &update.binding_id,
-                            &message.context_token,
-                            Lang::from_config(&config).commands_disabled(),
-                        )
-                        .await;
-                        continue;
-                    }
                     if !weixin::binding_valid(&update.binding_id) {
                         state.reset();
                         connected_noted = false;

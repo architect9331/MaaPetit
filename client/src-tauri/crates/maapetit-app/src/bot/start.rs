@@ -13,7 +13,9 @@ use maapetit_config::AppConfigState;
 use maapetit_maa::MaaState;
 use uuid::Uuid;
 
-use super::channel::{self, send_claimed_target_message, send_target_message, ReplyTarget};
+use super::channel::{
+    self, send_claimed_target_message, send_control_target_message, ReplyTarget,
+};
 use super::command;
 use super::i18n::Lang;
 use super::{note, StartNotifier};
@@ -90,7 +92,7 @@ pub async fn queue_start(
     on_start: &StartNotifier,
 ) -> String {
     let lang = Lang::from_config(&config);
-    if let Err(error) = channel::target_valid(&config, &target) {
+    if let Err(error) = channel::target_valid_for_control(&config, &target) {
         note(&format!("start request rejected: {error}"));
         return lang.start_emit_failed().to_string();
     }
@@ -164,7 +166,7 @@ pub async fn queue_start(
                 let delivered = if pending.execution_claimed {
                     send_claimed_target_message(&timeout_config, &pending.target, &text, None).await
                 } else {
-                    send_target_message(&timeout_config, &pending.target, &text, None).await
+                    send_control_target_message(&timeout_config, &pending.target, &text, None).await
                 };
                 if let Err(error) = delivered {
                     note(&format!("start timeout reply dropped: {error}"));
@@ -198,7 +200,7 @@ pub fn validate_start_request(
     {
         Some("找不到实例".to_string())
     } else {
-        channel::target_valid(config, &pending.target).err()
+        channel::target_valid_for_control(config, &pending.target).err()
     };
     if let Some(reason) = invalid {
         // A rejected request must release the instance slot immediately; the
@@ -238,7 +240,7 @@ pub fn claim_start_request(config: &AppConfigState, request_id: &str) -> Result<
         map.remove(request_id);
         return Err("找不到实例".into());
     }
-    if let Err(error) = channel::target_valid(config, &target) {
+    if let Err(error) = channel::target_valid_for_control(config, &target) {
         map.remove(request_id);
         return Err(error);
     }
@@ -268,7 +270,7 @@ pub async fn complete_start(
     let delivered = if pending.execution_claimed {
         send_claimed_target_message(config, &pending.target, &text, None).await
     } else {
-        send_target_message(config, &pending.target, &text, None).await
+        send_control_target_message(config, &pending.target, &text, None).await
     };
     if let Err(error) = delivered {
         note(&format!("start result dropped: {error}"));
@@ -332,7 +334,7 @@ mod tests {
                     "version":"1.0",
                     "instances":[],
                     "settings":{"externalNotification":{
-                        "delivery":{"enable":true,"botCommands":true},
+                        "delivery":{"enable":true,"botCommands":true,"botControl":true},
                         "configs":[]
                     }}
                 }),
@@ -408,6 +410,41 @@ mod tests {
             .contains("已认领"));
         assert!(!PENDING_STARTS.lock().unwrap().contains_key(&expired_claim));
         PENDING_STARTS.lock().unwrap().remove(&claimed);
+
+        // Disabling `botControl` while keeping `botCommands` rejects start validation & claim.
+        store
+            .save_config(
+                1,
+                json!({
+                    "version":"1.0",
+                    "instances":[{"id":"i","name":"Flow"}],
+                    "settings":{"externalNotification":{
+                        "delivery":{"enable":true,"botCommands":true,"botControl":false},
+                        "configs":[]
+                    }}
+                }),
+            )
+            .unwrap();
+        let control_off_epoch = auth::current_epoch(&store);
+        let control_off_id = Uuid::new_v4().simple().to_string();
+        PENDING_STARTS.lock().unwrap().insert(
+            control_off_id.clone(),
+            PendingStart {
+                instance_id: "i".into(),
+                target: ReplyTarget::Weixin {
+                    binding_id: "b".into(),
+                    context_token: "c".into(),
+                    auth_epoch: control_off_epoch,
+                },
+                name: "Flow".into(),
+                created_at: Instant::now(),
+                execution_claimed: false,
+            },
+        );
+        assert!(claim_start_request(&store, &control_off_id)
+            .unwrap_err()
+            .contains("远程启停控制已关闭"));
+        assert!(!PENDING_STARTS.lock().unwrap().contains_key(&control_off_id));
         let _ = std::fs::remove_dir_all(dir);
     }
 

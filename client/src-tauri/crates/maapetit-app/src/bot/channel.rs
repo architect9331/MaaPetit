@@ -94,18 +94,31 @@ pub fn qq_targets(config: &AppConfigState) -> Vec<Target> {
     targets
 }
 
-/// Which switch value wins when both the new and legacy keys exist.
+/// Which query switch value wins when both the new and legacy keys exist.
+/// Missing values default to disabled (explicit opt-in).
 pub fn commands_enabled_value(delivery: &Value) -> bool {
     delivery["botCommands"]
         .as_bool()
         .or_else(|| delivery["qqCommands"].as_bool())
-        .unwrap_or(true)
+        .unwrap_or(false)
 }
 
-/// The shared Bot command switch (QQ and WeChat).
+/// Whether remote start/stop control is explicitly enabled.
+/// Requires the Bot command gateway switch (`botCommands`) to be enabled too.
+pub fn control_enabled_value(delivery: &Value) -> bool {
+    commands_enabled_value(delivery) && delivery["botControl"].as_bool().unwrap_or(false)
+}
+
+/// The shared Bot query switch (QQ and WeChat).
 pub fn commands_enabled(config: &AppConfigState) -> bool {
     let snapshot = config.snapshot();
     commands_enabled_value(&snapshot.value["settings"]["externalNotification"]["delivery"])
+}
+
+/// Whether remote start/stop commands are allowed (requires both switches on).
+pub fn control_enabled(config: &AppConfigState) -> bool {
+    let snapshot = config.snapshot();
+    control_enabled_value(&snapshot.value["settings"]["externalNotification"]["delivery"])
 }
 
 /// Resolve the only QQ channel allowed to execute Bot commands.
@@ -129,7 +142,7 @@ pub fn target_still_valid(config: &AppConfigState, target: &Target) -> bool {
     target_matches_first(targets.iter(), target)
 }
 
-/// Validate a reply address against the latest config, revision and switch.
+/// Validate a reply address against the latest config, revision and query switch.
 pub fn target_valid(config: &AppConfigState, target: &ReplyTarget) -> Result<(), String> {
     let epoch = auth::current_epoch(config);
     if target.auth_epoch() != epoch {
@@ -137,7 +150,27 @@ pub fn target_valid(config: &AppConfigState, target: &ReplyTarget) -> Result<(),
     }
     let snapshot = config.snapshot();
     if !commands_enabled_value(&snapshot.value["settings"]["externalNotification"]["delivery"]) {
-        return Err("Bot 指令控制已关闭".into());
+        return Err("Bot 指令查询已关闭".into());
+    }
+    target_binding_valid(config, target)
+}
+
+/// Validate a remote-control reply address against query + start/stop switches.
+pub fn target_valid_for_control(
+    config: &AppConfigState,
+    target: &ReplyTarget,
+) -> Result<(), String> {
+    let epoch = auth::current_epoch(config);
+    if target.auth_epoch() != epoch {
+        return Err("Bot 指令授权已变更".into());
+    }
+    let snapshot = config.snapshot();
+    let delivery = &snapshot.value["settings"]["externalNotification"]["delivery"];
+    if !commands_enabled_value(delivery) {
+        return Err("Bot 指令查询已关闭".into());
+    }
+    if !control_enabled_value(delivery) {
+        return Err("Bot 远程启停控制已关闭".into());
     }
     target_binding_valid(config, target)
 }
@@ -483,6 +516,19 @@ pub async fn send_target_message(
     deliver_target_message(target, text, markdown, &check).await
 }
 
+/// Send an asynchronous result for a remote-control request that has not yet
+/// been execution-claimed (requires both query and control authorization).
+pub async fn send_control_target_message(
+    config: &AppConfigState,
+    target: &ReplyTarget,
+    text: &str,
+    markdown: Option<&str>,
+) -> Result<(), String> {
+    target_valid_for_control(config, target)?;
+    let check = || target_valid_for_control(config, target).is_ok();
+    deliver_target_message(target, text, markdown, &check).await
+}
+
 /// Final receipt for an execution-claimed start. The target binding must still
 /// exist, but a later switch-off/on must not erase the fact that the task was
 /// already submitted.
@@ -555,6 +601,28 @@ mod tests {
         };
         let error = target_valid(&store, &current).unwrap_err();
         assert!(error.contains("绑定"), "{error}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn control_switch_off_blocks_remote_control_while_keeping_queries() {
+        let _guard = auth::test_lock();
+        let dir = std::env::temp_dir().join(format!("maapetit-bot-control-{}", uuid::Uuid::new_v4()));
+        let (store, _revision) = config_with_switch(&dir, true);
+        let epoch = auth::current_epoch(&store);
+        let target = ReplyTarget::Weixin {
+            binding_id: "b".into(),
+            context_token: "c".into(),
+            auth_epoch: epoch,
+        };
+        // Query check passes switch gate (fails only on missing live WeChat binding).
+        let query_error = target_valid(&store, &target).unwrap_err();
+        assert!(query_error.contains("绑定"), "{query_error}");
+        // Control check rejects when `botControl` is not enabled.
+        let control_error = target_valid_for_control(&store, &target).unwrap_err();
+        assert!(control_error.contains("远程启停控制已关闭"), "{control_error}");
+        assert!(commands_enabled(&store));
+        assert!(!control_enabled(&store));
         let _ = std::fs::remove_dir_all(dir);
     }
 

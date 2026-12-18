@@ -18,18 +18,17 @@ use super::channel::{
     self, commands_enabled, send_qq_reply, target_still_valid, QqReply, ReplyTarget, Target,
 };
 use super::command::{self, CommandAction};
-use super::i18n::Lang;
 use super::seen;
 use super::{note, start, stats, StartNotifier, StatNotifier};
 
 const QQ_INTENTS_GROUP_AND_C2C: u32 = 1 << 25;
 const QQ_REPLY_QUEUE_CAPACITY: usize = 16;
+const CONFIG_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
 struct QqReplyJob {
     msg_id: String,
     text: String,
     keyboard: Option<Value>,
-    allow_when_disabled: bool,
     label: &'static str,
 }
 
@@ -69,13 +68,9 @@ async fn run_reply_worker(
             msg_id,
             text,
             keyboard,
-            allow_when_disabled,
             label,
         } = job;
-        let check = || {
-            target_still_valid(&config, &target)
-                && (allow_when_disabled || commands_enabled(&config))
-        };
+        let check = || target_still_valid(&config, &target) && commands_enabled(&config);
         match send_qq_reply(QqReply {
             token: &mut token,
             target: &target,
@@ -103,7 +98,19 @@ pub async fn run(
 ) {
     let mut last_key: Option<Target> = None;
     let mut missing_noted = false;
+    let mut disabled_noted = false;
     loop {
+        if !commands_enabled(&config) {
+            if last_key.is_some() || !disabled_noted {
+                disabled_noted = true;
+                note("QQ command gateway paused (Bot command query switch is off)");
+            }
+            last_key = None;
+            missing_noted = false;
+            tokio::time::sleep(CONFIG_CHECK_INTERVAL).await;
+            continue;
+        }
+        disabled_noted = false;
         let target = match channel::first_qq_target(&config) {
             Some(target) => {
                 missing_noted = false;
@@ -122,8 +129,15 @@ pub async fn run(
             note("starting QQ command gateway");
             last_key = Some(target.clone());
         }
-        if let Err(error) = run_gateway(&config, &maa_state, &target, &on_start, &on_stats).await {
-            note(&format!("stopped: {error}"));
+        match run_gateway(&config, &maa_state, &target, &on_start, &on_stats).await {
+            Ok(()) => {
+                // Clean disconnect requested because the switch was turned off.
+                last_key = None;
+                continue;
+            }
+            Err(error) => {
+                note(&format!("stopped: {error}"));
+            }
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
@@ -157,6 +171,8 @@ async fn run_gateway(
     let mut heartbeat_interval = Duration::from_secs(30);
     let heartbeat = tokio::time::sleep(heartbeat_interval);
     tokio::pin!(heartbeat);
+    let mut config_tick = tokio::time::interval(CONFIG_CHECK_INTERVAL);
+    config_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut last_seq: Option<i64> = None;
     let (reply_tx, reply_rx) = mpsc::channel(QQ_REPLY_QUEUE_CAPACITY);
     let _worker = ReplyWorkerGuard(tokio::spawn(run_reply_worker(
@@ -224,15 +240,8 @@ async fn run_gateway(
                                 }
                                 note(&format!("received command: {}", command::command_kind(content)));
                                 if !commands_enabled(config) {
-                                    let reply = Lang::from_config(config).commands_disabled();
-                                    enqueue_reply(&reply_tx, QqReplyJob {
-                                        msg_id: msg_id.to_string(),
-                                        text: reply.to_string(),
-                                        keyboard: None,
-                                        allow_when_disabled: true,
-                                        label: "disabled reply",
-                                    });
-                                    continue;
+                                    note("Bot command switch disabled; disconnecting QQ gateway");
+                                    return Ok(());
                                 }
                                 match command::plan(content, config, maa_state) {
                                     CommandAction::Reply { text, keyboard } => {
@@ -241,7 +250,6 @@ async fn run_gateway(
                                             msg_id: msg_id.to_string(),
                                             text,
                                             keyboard,
-                                            allow_when_disabled: false,
                                             label: "reply",
                                         });
                                     }
@@ -259,7 +267,6 @@ async fn run_gateway(
                                             msg_id: msg_id.to_string(),
                                             text: reply,
                                             keyboard: None,
-                                            allow_when_disabled: false,
                                             label: "start acknowledgement",
                                         });
                                     }
@@ -296,7 +303,20 @@ async fn run_gateway(
                     _ => {}
                 }
             }
+            _ = config_tick.tick() => {
+                if !commands_enabled(config) {
+                    note("Bot command switch disabled; disconnecting QQ gateway");
+                    return Ok(());
+                }
+                if channel::first_qq_target(config).as_ref() != Some(target) {
+                    return Err("QQ 机器人配置已变更，重连".into());
+                }
+            }
             _ = &mut heartbeat => {
+                if !commands_enabled(config) {
+                    note("Bot command switch disabled; disconnecting QQ gateway");
+                    return Ok(());
+                }
                 let heartbeat_payload = json!({"op": 1, "d": last_seq});
                 if write.send(Message::Text(heartbeat_payload.to_string())).await.is_err() {
                     return Err("QQ 网关心跳失败".into());
@@ -323,7 +343,6 @@ mod tests {
             msg_id: id.into(),
             text: id.into(),
             keyboard: None,
-            allow_when_disabled: false,
             label: "reply",
         }
     }

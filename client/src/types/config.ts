@@ -288,8 +288,10 @@ export interface ExternalNotificationDeliverySettings {
   sendWhenComplete: boolean; // 运行结束且未记录失败证据时发送
   sendWhenStopped: boolean;
   sendWhenError: boolean; // 有任务失败时发送
-  /** 是否允许通过 QQ/微信 机器人私聊指令控制自动流；旧配置缺省为开启 */
+  /** 是否允许通过 QQ/微信 机器人私聊发送只读查询指令；缺省关闭（需主动开启） */
   botCommands?: boolean;
+  /** 是否允许通过 Bot 私聊远程启动/停止自动流；需同时开启 botCommands，缺省关闭 */
+  botControl?: boolean;
   /** 旧版指令控制开关键，仅兼容读取 */
   qqCommands?: boolean;
   /** Include coastal radiant catches in external notifications. Missing legacy values default to true. */
@@ -311,7 +313,8 @@ export const defaultExternalNotificationSettings: ExternalNotificationSettings =
     sendWhenStopped: false,
     sendWhenError: true,
     sendOnRadiantCatch: true,
-    botCommands: true,
+    botCommands: false,
+    botControl: false,
     detailLevel: 'detailed',
     includeFishingStats: true,
   },

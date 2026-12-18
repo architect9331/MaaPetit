@@ -113,10 +113,10 @@ Rust 入口在 `client/src-tauri/src/lib.rs` 中把两个回调传给 `bot::run_
 
 ### 开关与配置
 
-- 开关键是 `settings.externalNotification.delivery.botCommands`，默认 `true`。
-- 读取时兼容旧键 `qqCommands`：`botCommands > qqCommands > true`。
-- 网关保持在线；关闭时收到指令只回复「已关闭」，不执行。
-- Web 端保存通知配置时必须保留该字段：`maapetit-config/src/web.rs` 的 `DELIVERY` 白名单包含 `botCommands`，改投影字段时同步改测试。
+- 查询开关键是 `settings.externalNotification.delivery.botCommands`，远程启停开关键是 `settings.externalNotification.delivery.botControl`，**默认均为 `false`**（存量用户升级后需显式开启）。
+- 查询开关兼容旧键 `qqCommands`：`botCommands > qqCommands > false`；远程启停要求 `botCommands && botControl` 同时为 `true`。
+- 关闭 `botCommands` 时断开 QQ WebSocket 网关并停止微信长轮询，不常驻占用连接；仅开启 `botCommands` 而关闭 `botControl` 时允许只读查询，启停指令明确提示未开启远程启停控制。
+- Web 端保存通知配置时必须保留这两个字段：`maapetit-config/src/web.rs` 的 `DELIVERY` 白名单包含 `botCommands` 与 `botControl`，改投影字段时同步改测试。
 - 渠道凭据沿用 QQ/微信通知渠道；当前 QQ 渠道只取已启用列表中的第一个。增加多 QQ 渠道前要明确连接和回复归属。
 
 ### 启动

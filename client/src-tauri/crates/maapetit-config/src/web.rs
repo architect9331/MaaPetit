@@ -259,8 +259,8 @@ fn merge_options(
     Ok(())
 }
 
-/// Normalize the legacy `qqCommands` key before projecting or saving, so a
-/// legacy opt-out cannot come back as the default-on new key.
+/// Normalize Bot command authorization keys before projecting or saving,
+/// preserving legacy `qqCommands` booleans and stripping non-boolean values.
 fn delivery_view(delivery: &Value) -> Value {
     let mut view = select(delivery, DELIVERY);
     if view.get("botCommands").and_then(Value::as_bool).is_none() {
@@ -271,6 +271,11 @@ fn delivery_view(delivery: &Value) -> Value {
         }
         if let Some(legacy) = delivery.get("qqCommands").and_then(Value::as_bool) {
             view["botCommands"] = Value::Bool(legacy);
+        }
+    }
+    if view.get("botControl").and_then(Value::as_bool).is_none() {
+        if let Some(object) = view.as_object_mut() {
+            object.remove("botControl");
         }
     }
     view
@@ -310,7 +315,7 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
         channels.push(channel);
     }
     let incoming_delivery = &incoming["delivery"];
-    for key in ["botCommands", "qqCommands"] {
+    for key in ["botCommands", "qqCommands", "botControl"] {
         if let Some(value) = incoming_delivery.get(key) {
             if !value.is_boolean() {
                 return Err(Invalid("无效的 Bot 指令开关"));
@@ -318,16 +323,22 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
         }
     }
     let mut delivery = delivery_view(incoming_delivery);
-    // Older Web clients may not send the new authorization key at all. Preserve
-    // the stored value instead of letting the desktop default turn it back on.
-    let provided = incoming_delivery.get("botCommands").is_some()
+    // Older Web clients may not send Bot authorization keys at all. Preserve
+    // stored values and default to disabled (explicit opt-in) when absent.
+    let previous = delivery_view(&previous_settings["delivery"]);
+    let commands_provided = incoming_delivery.get("botCommands").is_some()
         || incoming_delivery.get("qqCommands").is_some();
-    if !provided {
-        let previous = delivery_view(&previous_settings["delivery"]);
+    if !commands_provided {
         delivery["botCommands"] = previous
             .get("botCommands")
             .cloned()
-            .unwrap_or(Value::Bool(true));
+            .unwrap_or(Value::Bool(false));
+    }
+    if incoming_delivery.get("botControl").is_none() {
+        delivery["botControl"] = previous
+            .get("botControl")
+            .cloned()
+            .unwrap_or(Value::Bool(false));
     }
     Ok(json!({"delivery": delivery,"configs":channels}))
 }
@@ -342,6 +353,7 @@ const DELIVERY: &[&str] = &[
     "detailLevel",
     "includeFishingStats",
     "botCommands",
+    "botControl",
 ];
 
 impl AppConfigState {
@@ -702,8 +714,10 @@ mod tests {
         for delivery in [
             json!({"botCommands":null}),
             json!({"qqCommands":null}),
+            json!({"botControl":null}),
             json!({"botCommands":"false"}),
             json!({"qqCommands":0}),
+            json!({"botControl":"true"}),
         ] {
             let incoming = json!({"configs":[],"delivery":delivery});
             assert!(matches!(
@@ -714,10 +728,24 @@ mod tests {
     }
 
     #[test]
+    fn web_delivery_defaults_omitted_bot_switches_to_false_and_preserves_opt_in() {
+        let empty = json!({"configs":[],"delivery":{}});
+        let saved_empty = notifications(&empty, &json!({"configs":[],"delivery":{}})).unwrap();
+        assert_eq!(saved_empty["delivery"]["botCommands"], false);
+        assert_eq!(saved_empty["delivery"]["botControl"], false);
+
+        let opted_in = json!({"configs":[],"delivery":{"botCommands":true,"botControl":true}});
+        let preserved = notifications(&opted_in, &json!({"configs":[],"delivery":{}})).unwrap();
+        assert_eq!(preserved["delivery"]["botCommands"], true);
+        assert_eq!(preserved["delivery"]["botControl"], true);
+    }
+
+    #[test]
     fn projection_falls_back_from_null_new_switch_to_legacy() {
-        let delivery = delivery_view(&json!({"botCommands":null,"qqCommands":false}));
+        let delivery = delivery_view(&json!({"botCommands":null,"qqCommands":false,"botControl":null}));
         assert_eq!(delivery["botCommands"], false);
         assert!(delivery.get("qqCommands").is_none());
+        assert!(delivery.get("botControl").is_none());
     }
 
     #[test]

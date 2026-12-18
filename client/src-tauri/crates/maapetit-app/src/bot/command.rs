@@ -177,45 +177,64 @@ fn button(lang: Lang, label: &str, data: &str) -> Value {
 
 pub fn keyboard(config: &AppConfigState) -> Value {
     let lang = Lang::from_config(config);
+    let allow_control = super::channel::control_enabled(config);
     let list = instances(config);
     let mut rows = Vec::new();
-    let mut row_buttons = Vec::new();
-    for index in 0..list.len().min(6) {
-        row_buttons.push(button(
-            lang,
-            &lang.button_start(index + 1),
-            &format!("/开始自动流 {}", index + 1),
-        ));
-    }
-    for chunk in row_buttons.chunks(3) {
-        rows.push(json!({"buttons": chunk}));
-    }
-    if !rows.is_empty() {
+    if allow_control {
+        let mut row_buttons = Vec::new();
+        for index in 0..list.len().min(6) {
+            row_buttons.push(button(
+                lang,
+                &lang.button_start(index + 1),
+                &format!("/开始自动流 {}", index + 1),
+            ));
+        }
+        for chunk in row_buttons.chunks(3) {
+            rows.push(json!({"buttons": chunk}));
+        }
+        if !rows.is_empty() {
+            rows.push(json!({"buttons": [
+                button(lang, lang.button_stop(), "/停止自动流"),
+                button(lang, lang.button_status(), "/状态"),
+                button(lang, lang.button_menu(), "/菜单"),
+            ]}));
+        } else {
+            rows.push(json!({"buttons": [
+                button(lang, lang.button_status(), "/状态"),
+                button(lang, lang.button_menu(), "/菜单"),
+            ]}));
+        }
+    } else {
         rows.push(json!({"buttons": [
-            button(lang, lang.button_stop(), "/停止自动流"),
             button(lang, lang.button_status(), "/状态"),
             button(lang, lang.button_menu(), "/菜单"),
         ]}));
-        rows.push(json!({"buttons": [
-            button(lang, lang.button_progress(), "/钓鱼进度"),
-            button(lang, lang.button_summary(), "/钓鱼小结"),
-        ]}));
     }
+    rows.push(json!({"buttons": [
+        button(lang, lang.button_progress(), "/钓鱼进度"),
+        button(lang, lang.button_summary(), "/钓鱼小结"),
+    ]}));
     Value::Array(rows)
 }
 
 fn menu_text(config: &AppConfigState, maa_state: &MaaState, lang: Lang) -> String {
+    let allow_control = super::channel::control_enabled(config);
     let mut lines = vec![
         lang.menu_header().to_string(),
         format!("{} — {}", lang.cmd_menu(), lang.desc_menu()),
         format!("{} — {}", lang.cmd_status(), lang.desc_status()),
-        format!("{} — {}", lang.cmd_start_example(), lang.desc_start()),
-        format!("{} — {}", lang.cmd_stop(), lang.desc_stop()),
-        format!("{} — {}", lang.cmd_progress(), lang.desc_progress()),
-        format!("{} — {}", lang.cmd_summary(), lang.desc_summary()),
-        "".into(),
-        lang.flows_header().to_string(),
     ];
+    if allow_control {
+        lines.push(format!("{} — {}", lang.cmd_start_example(), lang.desc_start()));
+        lines.push(format!("{} — {}", lang.cmd_stop(), lang.desc_stop()));
+    }
+    lines.push(format!("{} — {}", lang.cmd_progress(), lang.desc_progress()));
+    lines.push(format!("{} — {}", lang.cmd_summary(), lang.desc_summary()));
+    if !allow_control {
+        lines.push(lang.menu_control_disabled_note().to_string());
+    }
+    lines.push("".into());
+    lines.push(lang.flows_header().to_string());
     for (index, (id, name)) in instances(config).iter().enumerate() {
         lines.push(format!(
             "{}. {} — {}",
@@ -303,31 +322,47 @@ pub fn plan(content: &str, config: &Arc<AppConfigState>, maa_state: &Arc<MaaStat
             text: status_text(config, maa_state, lang),
             keyboard: true,
         },
-        Command::Start => match pick_instance(config, &arg, lang) {
-            Err(error) => CommandAction::Reply {
-                text: format!("❌ {error}"),
-                keyboard: false,
-            },
-            Ok((id, name)) => {
-                if is_running(maa_state, &id) {
-                    CommandAction::Reply {
-                        text: lang.already_running(&name),
-                        keyboard: false,
+        Command::Start => {
+            if !super::channel::control_enabled(config) {
+                return CommandAction::Reply {
+                    text: lang.control_disabled().to_string(),
+                    keyboard: false,
+                };
+            }
+            match pick_instance(config, &arg, lang) {
+                Err(error) => CommandAction::Reply {
+                    text: format!("❌ {error}"),
+                    keyboard: false,
+                },
+                Ok((id, name)) => {
+                    if is_running(maa_state, &id) {
+                        CommandAction::Reply {
+                            text: lang.already_running(&name),
+                            keyboard: false,
+                        }
+                    } else if needs_admin(config, &id) && !maapetit_core::is_elevated() {
+                        CommandAction::Reply {
+                            text: lang.start_permission(&name),
+                            keyboard: false,
+                        }
+                    } else {
+                        CommandAction::Start { id, name }
                     }
-                } else if needs_admin(config, &id) && !maapetit_core::is_elevated() {
-                    CommandAction::Reply {
-                        text: lang.start_permission(&name),
-                        keyboard: false,
-                    }
-                } else {
-                    CommandAction::Start { id, name }
                 }
             }
-        },
-        Command::Stop => CommandAction::Reply {
-            text: stop_instance(&arg, config, maa_state, lang),
-            keyboard: false,
-        },
+        }
+        Command::Stop => {
+            if !super::channel::control_enabled(config) {
+                return CommandAction::Reply {
+                    text: lang.control_disabled().to_string(),
+                    keyboard: false,
+                };
+            }
+            CommandAction::Reply {
+                text: stop_instance(&arg, config, maa_state, lang),
+                keyboard: false,
+            }
+        }
         Command::StatsProgress => CommandAction::Stats(StatsKind::Progress),
         Command::StatsSummary => CommandAction::Stats(StatsKind::Summary),
         Command::Unknown => CommandAction::Reply {
@@ -395,7 +430,8 @@ mod tests {
 
     #[test]
     fn old_and_new_command_switch_agree() {
-        assert!(crate::bot::channel::commands_enabled_value(&json!({})));
+        // Missing switch defaults to disabled (opt-in).
+        assert!(!crate::bot::channel::commands_enabled_value(&json!({})));
         assert!(crate::bot::channel::commands_enabled_value(&json!({"qqCommands": true})));
         assert!(!crate::bot::channel::commands_enabled_value(&json!({"qqCommands": false})));
         assert!(crate::bot::channel::commands_enabled_value(
@@ -404,5 +440,58 @@ mod tests {
         assert!(!crate::bot::channel::commands_enabled_value(
             &json!({"botCommands": false, "qqCommands": true})
         ));
+        // Separate remote start/stop switch defaults off and requires query switch too.
+        assert!(!crate::bot::channel::control_enabled_value(&json!({})));
+        assert!(!crate::bot::channel::control_enabled_value(&json!({"botCommands": true})));
+        assert!(!crate::bot::channel::control_enabled_value(&json!({"botControl": true})));
+        assert!(!crate::bot::channel::control_enabled_value(
+            &json!({"botCommands": false, "botControl": true})
+        ));
+        assert!(crate::bot::channel::control_enabled_value(
+            &json!({"botCommands": true, "botControl": true})
+        ));
+    }
+
+    #[test]
+    fn query_only_mode_blocks_start_and_stop_and_hides_control_buttons() {
+        let dir = std::env::temp_dir().join(format!("maapetit-bot-query-only-{}", uuid::Uuid::new_v4()));
+        let store = Arc::new(AppConfigState::open(&dir, &dir));
+        store
+            .save_config(
+                0,
+                json!({
+                    "version": "1.0",
+                    "instances": [{"id": "inst-1", "name": "Flow 1"}],
+                    "settings": {
+                        "language": "zh-CN",
+                        "externalNotification": {
+                            "delivery": {"enable": true, "botCommands": true, "botControl": false},
+                            "configs": []
+                        }
+                    }
+                }),
+            )
+            .unwrap();
+        let maa_state = Arc::new(MaaState::default());
+        match plan("/start 1", &store, &maa_state) {
+            CommandAction::Reply { text, keyboard } => {
+                assert!(text.contains("远程启停控制未开启"), "{text}");
+                assert!(!keyboard);
+            }
+            _ => panic!("expected start to be blocked when botControl is false"),
+        }
+        match plan("/stop", &store, &maa_state) {
+            CommandAction::Reply { text, keyboard } => {
+                assert!(text.contains("远程启停控制未开启"), "{text}");
+                assert!(!keyboard);
+            }
+            _ => panic!("expected stop to be blocked when botControl is false"),
+        }
+        assert!(matches!(plan("/钓鱼小结", &store, &maa_state), CommandAction::Stats(StatsKind::Summary)));
+        let kb = keyboard(&store).to_string();
+        assert!(!kb.contains("/开始自动流"), "{kb}");
+        assert!(!kb.contains("/停止自动流"), "{kb}");
+        assert!(kb.contains("/钓鱼小结"), "{kb}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

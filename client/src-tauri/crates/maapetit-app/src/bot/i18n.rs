@@ -382,15 +382,26 @@ impl Lang {
         )
     }
 
-    pub fn commands_disabled(self) -> &'static str {
+    pub fn control_disabled(self) -> &'static str {
         match self {
-            Self::ZhCn => "Bot 指令控制已关闭\n请在 MaaPetit 设置 → 通知设置 中打开「Bot 指令控制」后再试。",
-            Self::ZhTw => "Bot 指令控制已關閉\n請在 MaaPetit 設定 → 通知設定 中開啟「Bot 指令控制」後再試。",
-            Self::En => "Bot command control is off\nTurn on Bot command control in MaaPetit Settings → Notifications and try again.",
-            Self::Ja => "Bot コマンド制御は無効です\nMaaPetit の設定 → 通知設定 で「Bot コマンド制御」を有効にしてから再試行してください。",
-            Self::Ko => "Bot 명령 제어가 꺼져 있습니다\nMaaPetit 설정 → 알림 설정에서 「Bot 명령 제어」를 켠 후 다시 시도하세요.",
-            Self::Vi => "Điều khiển bằng lệnh Bot đang tắt\nHãy bật \"Điều khiển bằng lệnh Bot\" trong MaaPetit Cài đặt → Thông báo rồi thử lại.",
+            Self::ZhCn => "远程启停控制未开启\n请在 MaaPetit 设置 → 通知设置 中开启「允许 Bot 远程启停」后再试。",
+            Self::ZhTw => "遠端啟停控制未開啟\n請在 MaaPetit 設定 → 通知設定 中開啟「允許 Bot 遠端啟停」後再試。",
+            Self::En => "Remote start/stop control is off\nEnable \"Allow Bot remote start/stop\" in MaaPetit Settings → Notifications and try again.",
+            Self::Ja => "リモート開始/停止制御は無効です\nMaaPetit の設定 → 通知設定 で「Bot のリモート開始/停止を許可」を有効にしてから再試行してください。",
+            Self::Ko => "원격 시작/중지 제어가 꺼져 있습니다\nMaaPetit 설정 → 알림 설정에서 「Bot 원격 시작/중지 허용」을 켠 후 다시 시도하세요.",
+            Self::Vi => "Điều khiển bắt đầu/dừng từ xa đang tắt\nHãy bật \"Cho phép Bot bắt đầu/dừng từ xa\" trong MaaPetit Cài đặt → Thông báo rồi thử lại.",
         }
+    }
+
+    pub fn menu_control_disabled_note(self) -> &'static str {
+        self.pick(
+            "远程启停控制：未开启（可在设置 → 通知设置中开启）",
+            "遠端啟停控制：未開啟（可在設定 → 通知設定中開啟）",
+            "Remote start/stop: off (enable in Settings → Notifications)",
+            "リモート開始/停止：無効（設定 → 通知設定で有効化）",
+            "원격 시작/중지: 꺼짐 (설정 → 알림 설정에서 활성화)",
+            "Bắt đầu/dừng từ xa: đang tắt (bật trong Cài đặt → Thông báo)",
+        )
     }
 
     pub fn start_ack(self, name: &str) -> String {
@@ -708,6 +719,7 @@ mod tests {
                 lang.desc_summary(),
                 lang.flows_header(),
                 lang.status_header(),
+                lang.menu_control_disabled_note(),
             ] {
                 assert!(!text.contains('['), "unexpected bracket: {text}");
                 assert!(!text.contains("  "), "unexpected double space: {text}");

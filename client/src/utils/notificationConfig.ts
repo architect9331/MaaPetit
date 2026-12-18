@@ -140,7 +140,8 @@ function normalizeSettings(
         ? raw.delivery.botCommands
         : typeof raw.delivery?.qqCommands === 'boolean'
           ? raw.delivery.qqCommands
-          : true,
+          : false,
+      botControl: raw.delivery?.botControl === true,
       detailLevel: raw.delivery?.detailLevel === 'compact' ? 'compact' : 'detailed',
       includeFishingStats: raw.delivery?.includeFishingStats !== false,
     },
