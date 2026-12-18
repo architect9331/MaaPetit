@@ -1173,11 +1173,23 @@ pub async fn test_external_notification(
 #[tauri::command]
 pub async fn test_external_notification_v2(
     window: tauri::WebviewWindow,
+    state: State<'_, Arc<AppConfigState>>,
     config: NotificationConfig,
     locale: Option<String>,
 ) -> Result<ChannelDeliveryResult, &'static str> {
     check_notification_window(&window, std::slice::from_ref(&config))?;
-    Ok(maapetit_notification::test_external_notification_v2(config, locale).await)
+    Ok(maapetit_app::test_notification(&state, config, locale).await)
+}
+
+#[tauri::command]
+pub fn notification_delivery_history(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<AppConfigState>>,
+) -> Result<maapetit_app::DeliveryHistorySnapshot, &'static str> {
+    if window.label() != "main" {
+        return Err("Notification history requires the main window");
+    }
+    Ok(maapetit_app::notification_delivery_history(&state))
 }
 
 #[tauri::command]
@@ -1332,4 +1344,45 @@ pub fn reset_locked_config_secrets(
     let next = state.reset_locked(revision)?;
     maapetit_maa::emit_config_changed(&events, next, Some(change));
     Ok(next)
+}
+
+#[tauri::command]
+pub fn subscription_notification_available(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<AppConfigState>>,
+) -> bool {
+    window.label() == "main" && maapetit_app::subscription_notification_available(&state)
+}
+
+#[tauri::command]
+pub fn begin_subscription_notification(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<AppConfigState>>,
+    kind: maapetit_app::SubscriptionKind,
+) -> Option<maapetit_app::SubscriptionNotification> {
+    if window.label() != "main" {
+        return None;
+    }
+    maapetit_app::begin_subscription_notification(&state, kind)
+}
+
+#[tauri::command]
+pub async fn submit_subscription_notification(
+    window: tauri::WebviewWindow,
+    state: State<'_, Arc<AppConfigState>>,
+    token: String,
+    title: String,
+    body: String,
+) -> Result<Vec<maapetit_notification::ChannelDeliveryResult>, String> {
+    if window.label() != "main" {
+        return Err("仅桌面主窗口可提交订阅提醒".into());
+    }
+    Ok(maapetit_app::submit_subscription_notification(&state, &token, title, body).await)
+}
+
+#[tauri::command]
+pub fn cancel_subscription_notification(window: tauri::WebviewWindow, token: String) {
+    if window.label() == "main" {
+        maapetit_app::cancel_subscription_notification(&token);
+    }
 }

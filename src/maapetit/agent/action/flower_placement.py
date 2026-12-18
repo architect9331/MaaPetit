@@ -318,11 +318,7 @@ class FlowerPlacement:
                 grid = self.hover_grid()
 
     def prepare_camera(self, rows: int, cols: int):
-        self.log("正在检查俯视角度和镜头远近，请暂时松开鼠标。")
-        if self.hover_grid() is None:
-            self.log("正在调整到俯视。")
-            if not self.rt.swipe(640, 160, 640, 596, duration_ms=550, contact=1):
-                raise PlacementError("未能调到俯视，请保持游戏在前台并松开鼠标后重试。")
+        self.log("正在检查镜头层数，请暂时松开鼠标。")
         frame = self.park()
         selector = self.vision.button(frame, "selector")
         if not selector or not self.vision.button(frame, "plant"):
@@ -343,8 +339,14 @@ class FlowerPlacement:
         if not self.rt.scroll_in_place(*SCREEN_CENTER, dy=-120, steps=12):
             raise PlacementError("未能拉远镜头，请保持游戏在前台并松开鼠标后重试。")
         self.rt.sleep(.6)
+        # A single drag can stop short of overhead even when the grid is visible.
+        tilts = 2
+        for i in range(tilts):
+            self.log(f"正在将镜头调到俯视，右键下拖 {i+1}/{tilts}。")
+            if not self.rt.swipe(640, 160, 640, 596, duration_ms=550, contact=1):
+                raise PlacementError("未能调到俯视，请保持游戏在前台并松开鼠标后重试。")
         if rows >= 13:
-            # Zoom changes the lattice. Only the held view decides placement.
+            # Use the final view for row alignment. Only the held view decides placement.
             self.align_rows(self.hover_grid(), rows, cols)
 
     def current_menu(self):
@@ -359,6 +361,31 @@ class FlowerPlacement:
             raise PlacementError("无法确认当前步骤，请展开星球建设的「物品」底栏。")
         return stage, frame
 
+    def return_to_items(self, frame):
+        """Leave another construction category (e.g. Road) for the Items category."""
+        def in_items(current):
+            return bool(self.vision.button(current, "items")
+                        or self.vision.button(current, "brush")
+                        or self.vision.button(current, "plant"))
+
+        if in_items(frame):
+            return frame
+        # Categories such as Road replace the brush and Plants tab but keep the
+        # Moon back button that returns to Items. Click it before resetting heading.
+        if not self.vision.button(frame, "selector"):
+            return frame
+        moon = self.vision.button(frame, "moon")
+        if not moon:
+            return frame
+        self.log("当前不是「物品」分类，正在切回「物品」。")
+        self.click(moon)
+        for _ in range(6):
+            self.rt.sleep(.2)
+            frame = self.capture()
+            if in_items(frame):
+                return frame
+        return frame
+
     def open_flowers(self, frame, *, reset_heading=False):
         if not self.vision.button(frame, "plant") and not self.vision.button(frame, "selector"):
             if not self.rt.ui.is_main_hud(frame):
@@ -366,6 +393,8 @@ class FlowerPlacement:
             self.log("已在主界面，正在进入星球建设。")
             if not self.rt.press_key("construction", post_delay=1.4):
                 raise PlacementError("无法打开星球建设。")
+            frame = self.capture()
+        frame = self.return_to_items(frame)
         # Returning from the brush can reset the bottom tabs. Select them only
         # after returning to Items. Inventory-only scans leave the camera alone.
         if reset_heading:
@@ -581,11 +610,18 @@ class FlowerPlacement:
                 frame = page
 
     def read_inventory(self, frame, required: Counter[str] | None = None):
-        stacks = (stack for page in self.pages(frame) for stack in self.vision.stacks(page))
-        stock = inventory_counts(stacks, required)
-        if self.rt.stopped:
-            raise TaskStopped("已停止扫描。")
-        return stock
+        def stacks():
+            found = False
+            for page in self.pages(frame):
+                for stack in self.vision.stacks(page):
+                    found = True
+                    yield stack
+            if self.rt.stopped:
+                raise TaskStopped("已停止扫描。")
+            if not found:
+                raise PlacementError("未识别到花卡，无法确认库存。请确认花卉栏中有花苞或花株后重试。")
+
+        return inventory_counts(stacks(), required)
 
     def scan(self, frame, scan_id):
         self.log("正在扫描花卉栏，合计各花色的花苞与花株。")
