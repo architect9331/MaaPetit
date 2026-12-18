@@ -390,15 +390,18 @@ impl TaskGroup {
         let owned = self.reservation.owns_task(event.task);
         let tasker = self.jobs.tasker.clone();
         let live_scene = move || {
-            if !owned()
-                || latest.has_changed().is_err()
-                || *latest.borrow() != Some(event)
-                || !matches!(TaskStatus::query(&tasker, event.task), Ok(TaskStatus::Running))
-            {
+            if !owned() {
                 return None;
             }
             let detail = tasker.get_task_detail(event.task).ok()??;
-            crate::FishingScene::from_entry(&detail.entry)
+            let scene = crate::FishingScene::running(&detail)?;
+            if !owned()
+                || !matches!(latest.has_changed(), Ok(false))
+                || *latest.borrow() != Some(event)
+            {
+                return None;
+            }
+            Some(scene)
         };
         let scene = live_scene()?;
         Some((event, scene, move || live_scene() == Some(scene)))

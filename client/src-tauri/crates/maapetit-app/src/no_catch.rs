@@ -87,6 +87,15 @@ fn message(scene: FishingScene, language: Option<&str>) -> (String, &'static str
             " · No catch for 5 minutes",
             "Fishing is still running. Check your fishing spot and rod.",
         ),
+        Some("vi-VN") => (
+            [
+                "Câu cá bờ biển",
+                "Câu cá ở ao",
+                "Câu cá vòng cầu Chợ Ngân hà",
+            ],
+            " · Không câu được cá trong 5 phút",
+            "Tác vụ vẫn đang chạy. Hãy kiểm tra vị trí câu và cần câu.",
+        ),
         Some("zh-TW") => (
             ["海岸釣魚", "魚塘釣魚", "星空街市繞橋釣魚"],
             "連續 5 分鐘無漁獲",
@@ -169,8 +178,11 @@ mod tests {
     #[test]
     fn alerts_identify_the_native_scene_in_every_language() {
         use FishingScene::*;
-        for lang in ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR"] {
+        for lang in ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "vi-VN"] {
             let titles = [Coast, Pond, Bazaar].map(|scene| message(scene, Some(lang)).0);
+            if lang != "zh-CN" {
+                assert_ne!(message(Coast, Some(lang)), message(Coast, None));
+            }
             assert!(titles.iter().all(|title| title.contains('5')));
             assert_eq!(
                 titles

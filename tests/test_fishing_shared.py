@@ -804,6 +804,7 @@ class FishingSharedTests(unittest.TestCase):
 
         def _finish_and_stop(*_a, **_kw):
             rt.stopped = True
+            blocking.side_effect = AssertionError("a confirmed catch must not wait on task control")
             return fs.CastCaught(
                 name="月光鱼",
                 rarity="gold",
@@ -823,7 +824,8 @@ class FishingSharedTests(unittest.TestCase):
             patch.object(bf_mod, "submit_aim_samples"),
             patch.object(action, "_finish_cast_and_reel", side_effect=_finish_and_stop),
             patch("maapetit.agent.client_events._write_event_line") as emit,
-            patch.object(bf_mod.task_time, "monotonic", return_value=301.0),
+            patch.object(bf_mod, "active_clock", return_value=lambda: 301.0),
+            patch.object(bf_mod.task_time, "monotonic", return_value=301.0) as blocking,
         ):
             spot_res = action._fish_current_spot(
                 rt, ad, SimpleNamespace(reticle_ready=False),

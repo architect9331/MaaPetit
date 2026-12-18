@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Callable, Literal
 
 from maapetit.agent.client_events import FishingCatchWatch
-from maapetit.agent.task_control import task_time
+from maapetit.agent.task_control import active_clock, task_time
 
 
 def _parse_non_negative_int(raw: object, default: int = 0) -> int:
@@ -105,6 +105,7 @@ class FishingStopController:
     ) -> None:
         self.policy = policy
         self._now_fn = now_fn or task_time.monotonic
+        self._active_now = now_fn or active_clock()
         self._started_at: float | None = None
         self._no_catch_since: float | None = None
         self._watch: FishingCatchWatch | None = None
@@ -121,15 +122,17 @@ class FishingStopController:
             return 0.0
         return max(0.0, float(self._now_fn()) - self._started_at)
 
-    def patrol(self, now: float) -> None:
-        if self._watch is not None and self.timed_stop(now=now) is None:
+    def patrol(self) -> None:
+        if self._watch is None:
+            return
+        now = self._active_now()
+        if self.timed_stop(now=now) is None:
             self._watch.patrol(now)
 
     def note_catch(self) -> None:
-        now = float(self._now_fn())
-        self._no_catch_since = now
+        self.restart_no_catch_timer()
         if self._watch is not None:
-            self._watch.caught(now)
+            self._watch.caught(self._active_now())
 
     def restart_no_catch_timer(self) -> None:
         """Start a new window after a confirmed catch or successful timeout recovery."""

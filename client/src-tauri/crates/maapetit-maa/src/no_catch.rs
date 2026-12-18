@@ -1,3 +1,4 @@
+use maa_framework::{common::TaskDetail, MaaStatus};
 use serde::Deserialize;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -8,8 +9,11 @@ pub enum FishingScene {
 }
 
 impl FishingScene {
-    pub(crate) fn from_entry(entry: &str) -> Option<Self> {
-        match entry {
+    pub(crate) fn running(detail: &TaskDetail) -> Option<Self> {
+        if detail.status != MaaStatus::RUNNING {
+            return None;
+        }
+        match detail.entry.as_str() {
             "MaaPetit_CoastalFishing" => Some(Self::Coast),
             "MaaPetit_InlandLakeFishing" => Some(Self::Pond),
             "MaaPetit_BazaarBridgeFishing" => Some(Self::Bazaar),
@@ -29,7 +33,22 @@ fn only_fishing_tasks_can_raise_alerts() {
         ("MaaPetit_Exploration", None),
         ("", None),
     ] {
-        assert_eq!(FishingScene::from_entry(entry), scene);
+        let mut detail = TaskDetail {
+            entry: entry.into(),
+            node_id_list: vec![],
+            nodes: vec![],
+            status: MaaStatus::RUNNING,
+        };
+        assert_eq!(FishingScene::running(&detail), scene);
+        for status in [
+            MaaStatus::PENDING,
+            MaaStatus::FAILED,
+            MaaStatus::SUCCEEDED,
+            MaaStatus::INVALID,
+        ] {
+            detail.status = status;
+            assert_eq!(FishingScene::running(&detail), None);
+        }
     }
 }
 

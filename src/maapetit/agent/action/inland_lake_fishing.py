@@ -3190,7 +3190,7 @@ def run_inland_lake_fishing(
                     continue
 
             if not runtime.stopped:
-                stop_ctrl.patrol(task_time.monotonic())
+                stop_ctrl.patrol()
             seg_res = _segment_frame(frame)
             water_mask = seg_res.water_mask if (seg_res is not None and seg_res.water_px >= 2000) else None
             can_scan_fish = now_t >= skip_fish_until

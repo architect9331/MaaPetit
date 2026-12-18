@@ -932,6 +932,7 @@ class BazaarBridgeFishingAction(CustomAction):
         catch_watch: FishingCatchWatch | None = None,
     ) -> SpotOutcome:
         """Clear all reachable near-half canal fish at the current bridge corner spot."""
+        now_active = active_clock()
         counters = _SpotCounters()
         skip_zones: list[tuple[float, float, float]] = []
         consecutive_misses = 0
@@ -1003,7 +1004,7 @@ class BazaarBridgeFishingAction(CustomAction):
             stats["eats"] += stamina.eats_added
 
             if catch_watch is not None and not runtime.stopped:
-                catch_watch.patrol(task_time.monotonic())
+                catch_watch.patrol(now_active())
 
             if avoid_competition:
                 other_hit = self._confirm_other_player_cast(
@@ -1270,7 +1271,7 @@ class BazaarBridgeFishingAction(CustomAction):
                 )
                 counters.add_catch()
                 if catch_watch is not None:
-                    catch_watch.caught(task_time.monotonic())
+                    catch_watch.caught(now_active())
                 stats["catches"] += 1
                 if record_harvest and loop_outcome.name:
                     harvest_counts[loop_outcome.name] += 1
@@ -1559,7 +1560,8 @@ class BazaarBridgeFishingAction(CustomAction):
         harvest_counts: Counter[str] = Counter()
         spot_stats: Counter[str] = Counter()
         task_id = getattr(getattr(argv, "task_detail", None), "task_id", None)
-        catch_watch = FishingCatchWatch(task_id, task_time.monotonic())
+        now_active = active_clock()
+        catch_watch = FishingCatchWatch(task_id, now_active())
         stats_tracker = FishingSessionTracker(
             "bazaar_bridge",
             record_harvest=record_harvest,
@@ -1567,7 +1569,7 @@ class BazaarBridgeFishingAction(CustomAction):
                 "avoid_competition": avoid_competition,
                 "maa_task_id": task_id,
             },
-            clock=active_clock(),
+            clock=now_active,
         )
 
         def _summary(ending: str) -> str:

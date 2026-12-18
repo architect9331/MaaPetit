@@ -4075,7 +4075,7 @@ class CoastalFishingAction(CustomAction):
                 castable: list[FishShadow] = []
                 if stats_tracker is not None:
                     if not runtime.stopped:
-                        stop_ctrl.patrol(task_time.monotonic())
+                        stop_ctrl.patrol()
                     raw_fishes = (
                         detect_fish_shadows(
                             frame,

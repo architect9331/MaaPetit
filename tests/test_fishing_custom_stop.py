@@ -370,6 +370,7 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
             patch.object(nav_ctrl, "relative_camera", lambda *a, **kw: None),
             patch.object(cf_mod, "task_time", fake_task_time),
             patch.object(fishing_stop, "task_time", fake_task_time),
+            patch.object(fishing_stop, "active_clock", return_value=clock.monotonic),
             patch.object(
                 cf_mod,
                 "pitch_to_top_down",
@@ -704,9 +705,22 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
         controller = fishing_stop.FishingStopController(policy, now_fn=lambda: next(ticks))
         controller.start(101)
         with patch("maapetit.agent.client_events._write_event_line") as emit:
-            for now in ticks:
-                controller.patrol(now)
+            controller.patrol()
+            controller.patrol()
             emit.assert_not_called()
+
+    def test_pond_alert_does_not_wait_on_a_confirmed_catch(self) -> None:
+        policy = fishing_stop.parse_fishing_stop_policy({"no_catch_stop_minutes": 0}, mode="inland_lake")
+        clock = _FakeClock()
+        with (
+            patch.object(fishing_stop, "active_clock", return_value=clock.monotonic),
+            patch.object(fishing_stop.task_time, "monotonic", side_effect=[0.0]) as blocking,
+        ):
+            controller = fishing_stop.FishingStopController(policy)
+            controller.start(32)
+            controller.patrol()
+            controller.note_catch()
+            blocking.assert_called_once_with()
 
     def test_pond_watch_follows_catches_and_respects_deadlines(self) -> None:
         for minutes in (0, 5, 10):
@@ -716,15 +730,15 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
             controller.start(32)
             with self.subTest(minutes=minutes), patch("maapetit.agent.client_events._write_event_line") as emit:
                 clock.advance_active(300)
-                controller.patrol(clock.monotonic())
+                controller.patrol()
                 if minutes == 5:
                     emit.assert_not_called()
                     continue
                 controller.note_catch()
                 clock.advance_paused(600)
-                controller.patrol(clock.monotonic())
+                controller.patrol()
                 clock.advance_active(300)
-                controller.patrol(clock.monotonic())
+                controller.patrol()
                 self.assertEqual(
                     [json.loads(call.args[0].removeprefix("__MAAPETIT_FISHING_NO_CATCH_V2__"))
                      for call in emit.call_args_list],
