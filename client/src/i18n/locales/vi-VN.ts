@@ -1266,6 +1266,8 @@ export default {
     inputMinimumFilled: 'Điền ít nhất {{min}} trường',
     overriddenByCustomStopLabel: 'Bị ghi đè bởi điều kiện dừng tùy chỉnh',
     overriddenByCustomStopDesc: 'Điều kiện dừng tùy chỉnh đang bật, nên tác vụ sẽ dừng theo số lần bắt cá hoặc thời lượng tối đa bạn đặt.',
+    advancedOptions: 'Tùy chọn nâng cao',
+    advancedModifiedCount: 'Đã tùy chỉnh {{count}} mục',
   },
 
   // Preset

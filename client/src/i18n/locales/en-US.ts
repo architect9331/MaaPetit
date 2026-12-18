@@ -1267,6 +1267,8 @@ export default {
     inputMinimumFilled: 'Fill at least {{min}} field(s)',
     overriddenByCustomStopLabel: 'Overridden by custom stop',
     overriddenByCustomStopDesc: 'Custom Stop Condition is enabled, so the task stops by your custom catch count or max duration instead.',
+    advancedOptions: 'Advanced Options',
+    advancedModifiedCount: '{{count}} customized',
   },
 
   // Preset
