@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 from .img_types import Frame
@@ -19,6 +19,14 @@ class Approach:
     tree: Tree
     at: Point
     facing: tuple[Pulse, ...]
+
+
+@dataclass(frozen=True)
+class LaneStep:
+    tree: Tree
+    goal: Point
+    direction: str
+    milliseconds: int
 
 
 def facing_steps(tree: Tree, at: Point, heading: int, interval: int, *,
@@ -66,11 +74,14 @@ class Route:
         self.remaining = {t.name: t.center for t in trees if t.name not in attempted}
         self.heading, self.interval = heading, interval
         self.grid, self.floor = grid, floor
+        self._detours: set[tuple[int, int]] = set()
         self.atlas = atlas
         self.last_stand: Point | None = None
         self.history = MotionHistory()
+        self._first_move = True
         self.overshoots = 0
         self.last: Tree | None = None
+        self._pace: tuple[Tree, str, float] | None = None
 
     def _check_landing(self, start: Point, goal: Point, at: Point) -> None:
         if start.distance(goal) < 15:
@@ -79,7 +90,7 @@ class Route:
         beyond = ((goal.x - start.x) * (at.x - goal.x) + (goal.y - start.y) * (at.y - goal.y)) / distance
         self.overshoots = self.overshoots + 1 if beyond > max(5., distance * .18) else 0
         if self.overshoots >= 2:
-            self.history.history.clear()
+            self.history.reset_estimates()
             self.overshoots = 0
 
     def _near_tree(self, tree: Tree, a: Point, b: Point) -> bool:
@@ -167,6 +178,53 @@ class Route:
                 and at.distance(tree.foot()) <= 17 and self._near_tree(tree, at, at)
                 and clear_of_neighbours(tree, at, self.trees))
 
+    def observe_lane(self, step: LaneStep, landed: Point) -> None:
+        """按已走过的距离校准同向下一段，不沿用转弯或明显偏航的数据。"""
+        self._pace = None
+        start = self.last_stand
+        if (start is None or not self.history.straight_walk or landed.distance(step.goal) > 14
+                or abs(landed.x - step.goal.x) > 5 or not walkable(self.grid, landed)):
+            return
+        planned = step.goal.y - start.y
+        moved = landed.y - start.y
+        if planned * moved <= 0 or abs(moved) < abs(planned) * .5:
+            return
+        # 定位有少量抖动，容差内保留本次速度。每段仍需重新确认人物落点。
+        distance = abs(planned) if abs(moved - planned) <= 3 else abs(moved)
+        factor = max(.88, min(1.12, step.milliseconds / (distance * 25)))
+        self._pace = step.tree, step.direction, factor
+
+    def lane_step(self) -> LaneStep | None:
+        """同侧相邻树之间只盲走一段。预估站位仅用于检查通道，不能授权挥斧。"""
+        last, at = self.last, self.last_stand
+        if last is None or at is None or not self.history.straight_walk:
+            return None
+        if abs(at.y - last.foot().y) > 4 or not self._can_face(last, at):
+            return None
+        # 挥斧后角色贴在树干的碰撞边界。检查通道两侧，不能跨越标记的禁行区。
+        start = Point(last.center.x - last.side * 13, at.y)
+        choices = []
+        for candidate in self.trees:
+            if candidate.name not in self.remaining:
+                continue
+            dy = candidate.center.y - last.center.y
+            if abs(candidate.center.x - last.center.x) > 5 or not 26 <= abs(dy) <= 42:
+                continue
+            tree = replace(candidate, side=last.side)
+            goal = Point(start.x, tree.foot().y)
+            if not self._can_face(tree, goal) or not clear_of_neighbours(tree, goal, self.trees):
+                continue
+            if not all(clear_segment(self.grid, Point(start.x + dx, start.y), Point(goal.x + dx, goal.y))
+                       for dx in (-2, 0, 2)):
+                continue
+            ms = round(abs(goal.y - at.y) * 25)
+            if 550 <= ms <= 1100:
+                direction = "forward" if dy * self.heading < 0 else "backward"
+                if self._pace is not None and self._pace[:2] == (last, direction):
+                    ms = min(1100, max(550, round(ms * self._pace[2])))
+                choices.append(LaneStep(tree, goal, direction, ms))
+        return min(choices, key=lambda step: step.milliseconds, default=None)
+
     def _successor(self, grid: Frame, at: Point) -> tuple[Tree, list[Point]]:
         """同列相邻树优先，走到尽头再找同一行的邻列。无路时退回全局寻路。"""
         if self.last:
@@ -211,14 +269,17 @@ class Route:
 
     def _correctable(self, start: Point, goal: Point, end: Point) -> bool:
         """允许一次同向但步长异常的复位。横向漂移、反向与越过不明区域均停止。"""
-        if (not clear_segment(self.grid, start, end)
-                or not clear_segment(self.grid, end, goal) or end.distance(goal) > 24):
+        if not clear_segment(self.grid, start, end) or not clear_segment(self.grid, end, goal):
             return False
         planned = complex(goal.x - start.x, goal.y - start.y)
         moved = complex(end.x - start.x, end.y - start.y)
         if not planned or abs(moved) < 2:
             return False
         ratio = moved / planned
+        if end.distance(goal) > 24:
+            # 刚转向时短按可能只走出一小段。只放行同向、明显前进且尚未到达的情况。
+            if abs(moved) < 4 or abs(planned) > 46 or ratio.real >= 1:
+                return False
         return .05 <= ratio.real <= 1.9 and abs(ratio.imag) <= min(.2, ratio.real * .3)
 
     def _avoid_stall(self, at: Point, goal: Point) -> bool:
@@ -236,15 +297,89 @@ class Route:
         h, w = self.grid.shape
         if not all(0 <= u < w and 0 <= v < h for u, v in cells):
             return False
-        self.grid, self.floor = self.grid.copy(), self.floor.copy()
-        for u, v in cells:
-            self.grid[v, u] = self.floor[v, u] = 0
-        self.history.history.clear()
+        self._detours.update(cells)
+        self.refresh_terrain(self.grid, self.floor)
+        self.history.reset_estimates()
         return True
+
+    def refresh_terrain(self, grid: Frame, floor: Frame) -> None:
+        """名牌移开后可以补充新地面，本轮已确认的卡点始终保留。"""
+        if not self._detours:
+            self.grid, self.floor = grid, floor
+            return
+        self.grid, self.floor = grid.copy(), floor.copy()
+        for x, y in self._detours:
+            self.grid[y, x] = self.floor[y, x] = 0
+
+    def _initial_step(self, at: Point, dest: Point) -> Point | None:
+        """首段以横移为主时先短走，确认镜头方向。试走路线不通时沿用原计划。"""
+        if not self._first_move or self.last is not None:
+            return None
+        self._first_move = False
+        dx, dy = dest.x - at.x, dest.y - at.y
+        if abs(dx) <= 18:
+            return None
+        if abs(dy) > .55 * abs(dx):
+            # 远距离斜向出发时，仅在周围地面开阔的情况下试走，避免误入水边或树干。
+            if at.distance(dest) < 32 or not all(
+                clear_segment(self.grid, at, Point(at.x + 14 * math.cos(i * math.pi / 4),
+                                                   at.y + 14 * math.sin(i * math.pi / 4)))
+                for i in range(8)
+            ):
+                return None
+        trial = Point(at.x + math.copysign(14, dx), at.y)
+        return trial if clear_segment(self.grid, at, trial) else None
+
+    def _verify_return(self, tree: Tree, at: Point, new: Point,
+                       pulses: tuple[Pulse, ...], travel: Travel) -> Point:
+        if not clear_segment(self.grid, new, at) or any(p.forward_ms or p.dx or p.dy for p in pulses):
+            raise RouteBlocked("无法确认起步回程，停止走位")
+        reverse = tuple(Pulse(-p.right_ms, duration_ms=p.duration_ms) for p in reversed(pulses))
+        actual = travel(reverse, at)
+        if not clear_segment(self.grid, new, actual):
+            raise RouteBlocked("回程经过未知地面，停止走位")
+        landed = actual
+        if 4 < actual.distance(at) <= 8 and clear_segment(self.grid, actual, at):
+            # 只修正沿原路少走或多走的部分，横向偏离或卡住时不追加动作。
+            outward = complex(new.x - at.x, new.y - at.y)
+            residual = complex(actual.x - at.x, actual.y - at.y) * outward.conjugate() / abs(outward)
+            progress = abs(outward) - residual.real
+            if 7 <= progress <= 20 and abs(residual.imag) <= min(2., progress * .2):
+                duration = min(200, round(25 * abs(residual.real)))
+                direction = reverse[0].right_ms * residual.real
+                correction = Pulse(int(math.copysign(duration, direction)), duration_ms=duration)
+                landed = travel((correction,), at)
+                if not clear_segment(self.grid, actual, landed):
+                    raise RouteBlocked("回程补步偏离原路，停止走位")
+        if landed.distance(at) > 4 or not clear_segment(self.grid, new, landed):
+            raise RouteBlocked("未能回到刚才的起步位置，停止走位")
+        self.history.confirm_return(tree, new, actual, reverse, self.heading, landed=landed)
+        return landed
+
+    def _align(self, tree: Tree, at: Point, travel: Travel) -> tuple[Point, bool]:
+        """先消除纵向偏差。若惯性把人带到通道外沿，只准沿已核实的横向短路补一步。"""
+        goal = Point(at.x, tree.foot().y)
+        if not self._near_tree(tree, at, goal) or not self._can_face(tree, goal):
+            raise RouteBlocked("树旁没有安全的对齐空间，未挥斧")
+        new = travel(tuple(movement(at, goal, self.heading, self.interval)), goal)
+        if new.distance(goal) > 4 or not self._near_tree(tree, at, new):
+            raise RouteBlocked("未确认与树干对齐，未挥斧")
+        if self._can_face(tree, new):
+            return new, False
+
+        gap = tree.side * (tree.center.x - new.x)
+        edge = Point(tree.stand().x, new.y)
+        if (17 < gap <= 19 and new.distance(edge) <= 7 and clear_segment(self.grid, new, edge)
+                and self._can_face(tree, edge) and clear_of_neighbours(tree, edge, self.trees)):
+            land = travel(tuple(movement(new, edge, self.heading, self.interval)), edge)
+            if (land.distance(edge) <= 4 and self._can_face(tree, land)
+                    and clear_of_neighbours(tree, land, self.trees) and self._near_tree(tree, new, land)):
+                return land, True
+        raise RouteBlocked("未确认与树干对齐，未挥斧")
 
     def approach(self, start: Point, travel: Travel, *,
                  prepare: Callable[[tuple[Pulse, ...]], tuple[Pulse, ...]] | None = None,
-                 back_of: Tree | None = None) -> Approach:
+                 back_of: Tree | None = None, arrival: Tree | None = None, refine: bool = False) -> Approach:
         """折返只能去已处理树位的另一侧，不生成朝向动作，也不消耗待砍队列。"""
         targets, required_side = self.remaining, None
         check_face = self._can_face if back_of is None else self._can_recheck
@@ -255,12 +390,45 @@ class Route:
             targets, required_side = {back_of.name: back_of.center}, -back_of.side
         if not targets:
             raise OrchardError("没有剩余树位")
-        at = self._depart(start, self.last, travel)
-        if back_of is None:
+        if arrival is not None:
+            if back_of is not None or targets.get(arrival.name) != arrival.center:
+                raise OrchardError("直行目标与待砍树位不一致")
+            if self._can_face(arrival, start) and clear_of_neighbours(arrival, start, self.trees):
+                at, tree, path = start, arrival, []
+            else:
+                at = self._depart(start, arrival, travel)
+                tree, path = next_stop(self.grid, at, {arrival.name: arrival.center}, trees=self.trees,
+                                       preferred=arrival, can_face=check_face)
+        elif self.last is None and back_of is None and not walkable(self.grid, start):
+            # 首次定位时人物可能已经站在目标树旁，树干占位不等于不可通行的地面。
+            x, y = cell(start)
+            nearby = []
+            for candidate in self.trees:
+                tx, ty = cell(candidate.foot())
+                if (candidate.name in targets and abs(x - tx) + abs(y - ty) <= 1
+                        and self._can_face(candidate, start) and clear_of_neighbours(candidate, start, self.trees)):
+                    nearby.append(candidate)
+            if len(nearby) != 1:
+                raise RouteBlocked("起点不在已知可通行区域")
+            tree = nearby[0]
+            at = travel((), start)
+            if (at.distance(start) > 3 or not self._can_face(tree, at)
+                    or not clear_of_neighbours(tree, at, self.trees)):
+                raise RouteBlocked("未能复核起点旁的树位，未挥斧")
+            path = []
+        elif back_of is None:
+            at = self._depart(start, self.last, travel)
             tree, path = self._successor(self.grid, at)
         else:
-            tree, path = next_stop(self.grid, at, targets, trees=self.trees,
-                                   required_side=required_side, can_face=check_face)
+            at = self._depart(start, self.last, travel)
+            try:
+                tree, path = next_stop(self.grid, at, targets, trees=self.trees,
+                                       required_side=required_side, can_face=check_face)
+            except NoStand:
+                # 背面不可达时，只从来路靠近树脚。保留原来的朝向，供执行层区分复查范围。
+                required_side = back_of.side
+                tree, path = next_stop(self.grid, at, targets, trees=self.trees,
+                                       required_side=required_side, can_face=check_face)
         stalls = 0
         approaching = False
         backed_out = False
@@ -272,6 +440,9 @@ class Route:
                 self.last_stand = at
                 return Approach(tree, at, ())
             if back_of is None and self._can_face(tree, at):
+                self.history.check_facing()
+                if refine and abs(tree.foot().y - at.y) > 4:
+                    at, approaching = self._align(tree, at, travel)
                 face = facing_steps(tree, at, self.heading, self.interval, approaching=approaching)
                 del self.remaining[tree.name]
                 self.last = tree
@@ -281,16 +452,33 @@ class Route:
                       and check_face(tree, tree.stand()))
             dest = _waypoint(self.grid, at, tree, path, direct=direct)
             dest = self._brake(at, dest, tree)
+            trial = self._initial_step(at, dest) if back_of is None else None
+            if trial is not None:
+                dest = trial
+            short = self.history.verification_step(at, dest)
+            if short != dest and not clear_segment(self.grid, at, short):
+                raise RouteBlocked("镜头修正后的短步经过未知地面，停止走位")
+            dest = short
             corrected = self.history.correct(at, dest)
             if not clear_segment(self.grid, at, corrected):
                 corrected = dest
             pulses = tuple(movement(at, corrected, self.heading, self.interval))
             if not pulses:
                 raise OrchardError("站位过近且无法确认朝向")
-            if prepare is not None:
+            # 转镜动作不能作为方向证据。先复核短步，后续长距离移动仍可调视角。
+            if prepare is not None and trial is None and self.history.direction_verified:
                 pulses = prepare(pulses)
             new = travel(pulses, dest)
-            self.history.record(tree, at, new, pulses, self.heading)
+            # 量化到相邻格时，实际站位可能落入目标自身的占位。仍须核对地面与其它树。
+            clear_path = clear_segment(self.grid, at, new) or (
+                new.distance(dest) <= 3 and check_face(tree, new) and self._near_tree(tree, at, new)
+            )
+            self.history.record(tree, at, new, pulses, self.heading, clear_path=clear_path, probe=trial is not None)
+            if trial is not None and self.history.offset_detected:
+                at = self._verify_return(tree, at, new, pulses, travel)
+                tree, path = next_stop(self.grid, at, {tree.name: tree.center}, trees=self.trees,
+                                       preferred=tree, can_face=check_face)
+                continue
             self._check_landing(at, dest, new)
             stalls = stalls + 1 if new.distance(at) < 2 else 0
             if stalls >= 2 and not check_face(tree, new):
@@ -306,12 +494,19 @@ class Route:
                 if corrected_once or not self._correctable(at, dest, new):
                     raise OrchardError("移动方向或距离与计划不符，请重新定位")
                 corrected_once = True
-                self.history.history.clear()
+                self.history.reset_estimates()
             approaching = tree.side * (new.x - at.x) > max(2., abs(new.y - at.y))
             at = new
             if not check_face(tree, at):
                 if not walkable(self.grid, at) and not backed_out:
-                    at = self._depart(at, tree, travel)
+                    obstacle = tree
+                    if self.last is not None and self.last.name != tree.name and walkable(self.floor, at):
+                        # 起步绕过上一棵时，少走几像素可能仍贴着它的树干。只从实测一侧退出。
+                        x, y = cell(at)
+                        tx, ty = cell(self.last.foot())
+                        if abs(x - tx) + abs(y - ty) <= 1:
+                            obstacle = self.last
+                    at = self._depart(at, obstacle, travel)
                     approaching = False
                     backed_out = True
                 tree, path = next_stop(self.grid, at, {tree.name: tree.center},
@@ -341,14 +536,31 @@ class Route:
         self.last_stand = new
         return Approach(tree, new, facing_steps(tree, new, self.heading, self.interval))
 
+    @staticmethod
+    def _front_spots(tree: Tree, side: int) -> tuple[Point, ...]:
+        foot = tree.foot()
+        return tuple(Point(foot.x + side * reach, foot.y + 10) for reach in (8., 10., 11.))
+
+    def _pickup_range(self, tree: Tree, at: Point, side: int) -> bool:
+        if self._nearest(tree, at, radius=15):
+            return True
+        # 不同拖图落点投影到同一格时会有小幅偏差。只核对原定拾取点，不扩大归属半径。
+        return (self._nearest(tree, at, radius=15 + STEP / 2)
+                and any(cell(goal) == cell(at) and goal.distance(at) <= STEP / 2
+                        and self._nearest(tree, goal, radius=15) and clear_segment(self.grid, goal, at)
+                        for goal in self._front_spots(tree, side)))
+
     def front_pickup(self, tree: Tree, at: Point, travel: Travel) -> Point | None:
         """背面没有提示时，只试一次向地图南侧树脚靠近。折返不生成转身或挥斧动作。"""
         if (self.last != tree or tree.name in self.remaining or not self._can_recheck(tree, at)
                 or not walkable(self.grid, at)):
             return None
+        spots = self._front_spots(tree, -tree.side)
+        # 从树干侧上方过来且只有树干自身挡路时，沿碰撞边缘外侧靠近。
         foot = tree.foot()
-        for reach in (8., 10., 11.):
-            goal = Point(foot.x - tree.side * reach, foot.y + 10)
+        if at.y <= foot.y - STEP / 2 and self._near_tree(tree, at, spots[-1]):
+            spots += (Point(foot.x - tree.side * 12, foot.y + 8),)
+        for goal in spots:
             if (not 3 <= at.distance(goal) <= 19 or not clear_segment(self.grid, at, goal)
                     or not clear_of_neighbours(tree, goal, self.trees)
                     or not self.near_target(tree, goal)):
@@ -357,14 +569,25 @@ class Route:
             measured = travel(steps, goal)
             if (measured.distance(goal) > 5 or not clear_segment(self.grid, at, measured)
                     or not clear_of_neighbours(tree, measured, self.trees)
-                    or not self.near_target(tree, measured)):
+                    or not self._pickup_range(tree, measured, -tree.side)):
                 raise RouteBlocked("树前复查偏离站位，保留待捡记录")
             self.last_stand = measured
             return measured
         return None
 
+    def can_resume_pickup(self, tree: Tree, at: Point) -> bool:
+        """仅在上一轮待查树的背面检查已有提示，禁止借此点确认命中。"""
+        return (not self.remaining and self.last is None and walkable(self.grid, at)
+                and any(t.name == tree.name and t.center == tree.center for t in self.trees)
+                and tree.side * (at.x - tree.center.x) >= 3
+                and clear_of_neighbours(tree, at, self.trees)
+                and self._pickup_range(tree, at, tree.side))
+
     def near_target(self, tree: Tree, at: Point) -> bool:
-        if self.last != tree or at.distance(tree.foot()) > 15:
+        return self.last == tree and self._nearest(tree, at, radius=15)
+
+    def _nearest(self, tree: Tree, at: Point, *, radius: float) -> bool:
+        if at.distance(tree.foot()) > radius:
             return False
         return (self._near_tree(tree, at, at)
                 and all(t.name == tree.name or at.distance(t.foot()) > at.distance(tree.foot()) + 2

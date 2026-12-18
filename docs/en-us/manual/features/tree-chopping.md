@@ -10,6 +10,10 @@ Use this route for mature trees at uneven intervals on level ground without guid
 2. Open `orchard/picker.html` in the configuration directory. Select mature trees on the same level. Add missed crowns and mark banks, houses and cliffs as exclusions. Check tree maturity, elevation and any trees harvested manually today. Try one or two trees first. The map may omit plants such as cacti. Check their locations in the game and skip uncertain spots.
 3. Copy the selection code, paste it into the same task, confirm **Camera direction** and start again. The task orders reachable standing positions and faces each trunk after approaching. Switching away ends the current run. Restart the task after returning to the game so it can locate the player again. Clear the code to rescan, then select again.
 
+**Fast column travel (experimental)** is off by default. Enable it only for evenly spaced trees on the same level with clear paths. After a wood receipt, the task times one straight walk using the tree spacing and checks the landing on the map. If the next stretch is clear and runs in the same direction, the task adjusts the key hold based on the distance traveled. It corrects the final position before swinging. It falls back to map navigation for column changes, irregular gaps or missing receipts. Mark cliffs in the picker before starting.
+
+If the far side is unreachable, the task checks the foot of the tree from the approach side when possible. The far side stays on the follow-up list. Loose wood picked up on a return trip counts only toward the session total.
+
 Keep the UID in the bottom-right corner visible. The task requires two consecutive matching readings before starting a harvest. It checks the account at each tree and retries on up to two fresh frames if the UID is unreadable. A different account or three unreadable frames pause the task before it reserves any swings for that tree. You can still scan with a blank code. Reservations made without an account in an earlier version prevent repeat swings for the day and carry no wood credit.
 
 ### Reading results
