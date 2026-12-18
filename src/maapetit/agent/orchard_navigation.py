@@ -63,6 +63,19 @@ def _waypoint(grid: Frame, at: Point, tree: Tree, path: list[Point], *, direct: 
     raise OrchardError("无法确认下一段路线的地面")
 
 
+def _repeats_path(landings: list[Point]) -> bool:
+    """识别两次相同的短距离折返，允许半格以内的定位误差。"""
+    for period in (2, 3):
+        if len(landings) < 2 * period + 1:
+            continue
+        path = landings[-(2 * period + 1):]
+        if (path[0].distance(path[-1]) <= STEP / 2
+                and any(p.distance(path[0]) > STEP / 2 for p in path[1:period])
+                and all(path[i].distance(path[i + period]) <= STEP / 2 for i in range(period + 1))):
+            return True
+    return False
+
+
 class Route:
     """每次只交付一棵已对齐的树。执行方反馈实际落点，走位期间保持同一目标。"""
 
@@ -434,6 +447,7 @@ class Route:
         backed_out = False
         detoured = False
         corrected_once = False
+        landings = [at]
         for _ in range(45):
             if back_of is not None and self._can_recheck(tree, at):
                 self.last = tree
@@ -480,6 +494,9 @@ class Route:
                                        preferred=tree, can_face=check_face)
                 continue
             self._check_landing(at, dest, new)
+            landings.append(new)
+            if _repeats_path(landings) and not check_face(tree, new):
+                raise RouteBlocked("重复经过相同落点，请检查台阶和障碍")
             stalls = stalls + 1 if new.distance(at) < 2 else 0
             if stalls >= 2 and not check_face(tree, new):
                 if (detoured or back_of is not None
@@ -487,6 +504,7 @@ class Route:
                     raise RouteBlocked("连续两次移动无进展，请检查朝向、地形和障碍")
                 # 保留当前目标，至多重规划一次。新路径必须绕开刚才的方向。
                 at, stalls, detoured, approaching = new, 0, True, False
+                landings = [at]
                 tree, path = next_stop(self.grid, at, {tree.name: tree.center}, trees=self.trees,
                                        can_face=check_face)
                 continue
