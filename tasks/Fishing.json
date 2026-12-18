@@ -123,6 +123,22 @@
         }
       }
     },
+    "Fishing_NoCatchNotify": {
+      "type": "switch",
+      "label": "$option.Fishing_NoCatchNotify.label",
+      "description": "$option.Fishing_NoCatchNotify.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on"
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off"
+        }
+      ]
+    },
     "CoastalFishing_IntervalNotify": {
       "type": "switch",
       "advanced": true,
@@ -1616,6 +1632,7 @@
         "CoastalFishing_NoCatchStop",
         "CoastalFishing_AutoRecover",
         "CoastalFishing_IntervalNotify",
+        "Fishing_NoCatchNotify",
         "CoastalFishing_TargetQuality",
         "CoastalFishing_CastStrategy",
         "CoastalFishing_PierBypassMode",
@@ -1644,6 +1661,7 @@
       "option": [
         "BazaarFishing_MaxCatches",
         "BazaarFishing_AvoidCompetition",
+        "Fishing_NoCatchNotify",
         "BazaarFishing_AutoEat",
         "BazaarFishing_RecordHarvest"
       ]
@@ -1667,6 +1685,7 @@
         "InlandLakeFishing_MaxCatches",
         "InlandLakeFishing_CustomStop",
         "InlandLakeFishing_IntervalNotify",
+        "Fishing_NoCatchNotify",
         "InlandLakeFishing_NoCatchStop",
         "InlandLakeFishing_TargetQuality",
         "InlandLakeFishing_CastStrategy",

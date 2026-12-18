@@ -150,7 +150,6 @@ export default {
     title: '通知設定',
     enable: '啟用外部通知',
     enableHint: '執行期間可推送進度，結束時可推送結果。',
-    sendOnFishingNoCatch: '釣魚執行中連續 5 分鐘無漁獲時提醒',
     sendWhenStopped: '手動停止任務時發送',
     progressStatsUnavailable: '暫未取得本次釣魚統計。',
     progressTitle: '海岸巡邏釣魚中',

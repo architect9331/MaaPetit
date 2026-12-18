@@ -950,6 +950,21 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
 
 
 class FishingCustomStopSchemaAndMcpTests(unittest.TestCase):
+    def test_no_catch_alert_is_opt_in_for_each_fishing_task(self):
+        manifest = json.loads((ROOT / "tasks/Fishing.json").read_text(encoding="utf-8"))
+        key = "Fishing_NoCatchNotify"
+        option = manifest["option"][key]
+        self.assertEqual(option["type"], "switch")
+        self.assertEqual(option["default_case"], "No")
+        self.assertEqual(
+            {task["name"] for task in manifest["task"] if key in task.get("option", [])},
+            {"fishing_coastal", "fishing_inland_lake", "fishing_bazaar_bridge"},
+        )
+        for path in (ROOT / "resource/i18n").glob("*.json"):
+            labels = json.loads(path.read_text(encoding="utf-8"))
+            for field in ("label", "description"):
+                self.assertTrue(labels[option[field].removeprefix("$")], path.name)
+
     def test_only_pond_and_coastal_expose_custom_stop_options(self) -> None:
         data = json.loads((ROOT / "tasks/Fishing.json").read_text(encoding="utf-8"))
         tasks = {t["name"]: t for t in data["task"]}

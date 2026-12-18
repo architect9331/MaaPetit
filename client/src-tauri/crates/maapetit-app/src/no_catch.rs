@@ -8,6 +8,35 @@ use maapetit_maa::{FishingScene, NoCatch, TaskGroup};
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
+struct TaskPreference {
+    instance: String,
+    key: String,
+    scene: FishingScene,
+}
+
+impl TaskPreference {
+    fn enabled(&self, data: &serde_json::Value) -> bool {
+        use serde_json::Value;
+        fn unique<'a>(list: &'a Value, id: &str) -> Option<&'a Value> {
+            let mut matches = super::options::items(list).iter().filter(|v| v["id"] == id);
+            let first = matches.next()?;
+            matches.next().is_none().then_some(first)
+        }
+        let Some(instance) = unique(&data["instances"], &self.instance) else {
+            return false;
+        };
+        let Some(task) = unique(&instance["tasks"], &self.key) else {
+            return false;
+        };
+        let name = match self.scene {
+            FishingScene::Coast => "fishing_coastal",
+            FishingScene::Pond => "fishing_inland_lake",
+            FishingScene::Bazaar => "fishing_bazaar_bridge",
+        };
+        task["taskName"] == name && task["optionValues"]["Fishing_NoCatchNotify"]["value"] == true
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Episodes(HashMap<i64, u64>);
 
@@ -21,7 +50,13 @@ impl Episodes {
         event.active
     }
 
-    pub(super) fn poll(&mut self, group: &mut TaskGroup, config: &Arc<AppConfigState>, run: &str) {
+    pub(super) fn poll(
+        &mut self,
+        group: &mut TaskGroup,
+        config: &Arc<AppConfigState>,
+        run: &str,
+        instance: &str,
+    ) {
         let Ok(id) = Uuid::parse_str(run) else {
             return;
         };
@@ -29,7 +64,15 @@ impl Episodes {
             return;
         };
         if self.admit(event) {
-            if let Some(send) = prepare(config.clone(), id, scene, current) {
+            let Some(key) = group.selected_task_key(event.task) else {
+                return;
+            };
+            let task = TaskPreference {
+                instance: instance.to_owned(),
+                key,
+                scene,
+            };
+            if let Some(send) = prepare(config.clone(), id, task, current) {
                 tokio::spawn(send);
             }
         }
@@ -75,16 +118,19 @@ fn message(scene: FishingScene, language: Option<&str>) -> (String, &'static str
 fn prepare(
     config: Arc<AppConfigState>,
     run: Uuid,
-    scene: FishingScene,
+    task: TaskPreference,
     current: impl FnOnce() -> bool,
 ) -> Option<impl std::future::Future<Output = ()>> {
     let snapshot = config.snapshot();
-    let plan = Plan::capture(&config, &snapshot, Some("sendOnFishingNoCatch"))?;
-    let (title, body) = message(scene, snapshot.value["settings"]["language"].as_str());
+    if !task.enabled(&snapshot.value) {
+        return None;
+    }
+    let plan = Plan::capture(&config, &snapshot, None)?;
+    let (title, body) = message(task.scene, snapshot.value["settings"]["language"].as_str());
     Some(async move {
         let recipients = plan.recipients();
         let targets = plan.resolve(&config, &config.snapshot());
-        if !current() {
+        if !task.enabled(&config.snapshot().value) || !current() {
             return;
         }
         delivery_history::track(
@@ -135,6 +181,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn preference_is_unique_to_one_task_in_one_instance() {
+        let pref = TaskPreference {
+            instance: "i".into(),
+            key: "a".into(),
+            scene: FishingScene::Coast,
+        };
+        let mut data = json!({"instances":[{"id":"i","tasks":[{"id":"a","taskName":"fishing_coastal"},{"id":"b","taskName":"fishing_coastal","optionValues":{"Fishing_NoCatchNotify":{"value":true}}}]}]});
+        assert!(!pref.enabled(&data));
+        data["instances"][0]["tasks"][0]["id"] = json!("b");
+        data["instances"][0]["tasks"][1]["id"] = json!("a");
+        assert!(pref.enabled(&data));
+        data["instances"][0]["tasks"][0]["id"] = json!("a");
+        assert!(!pref.enabled(&data));
+    }
+
     #[tokio::test]
     async fn opted_in_channels_share_one_safe_message() {
         use axum::{routing::post, Json, Router};
@@ -157,30 +219,50 @@ mod tests {
                 "body":r#"{"title":"{title}","text":"{content}"}"#
             })
         });
+        let preference = |scene| TaskPreference {
+            instance: "i".into(),
+            key: format!("{scene:?}"),
+            scene,
+        };
         for (revision, delivery) in [
             json!({"enable":true}),
-            json!({"enable":false,"sendOnFishingNoCatch":true}),
-            json!({"enable":true,"sendOnFishingNoCatch":true}),
+            json!({"enable":false}),
+            json!({"enable":true}),
         ]
         .into_iter()
         .enumerate()
         {
+            let tasks = [
+                ("Coast", "fishing_coastal"),
+                ("Pond", "fishing_inland_lake"),
+                ("Bazaar", "fishing_bazaar_bridge"),
+            ]
+            .map(|(id, name)| {
+                json!({
+                    "id":id, "taskName":name,
+                    "optionValues":{"Fishing_NoCatchNotify":{"type":"switch","value":revision>0}}
+                })
+            });
             config
                 .commit(
                     revision as u64,
                     json!({
-                        "version":"1.0","instances":[],
+                        "version":"1.0","instances":[{"id":"i","tasks":tasks}],
                         "settings":{"externalNotification":{"delivery":delivery,"configs":channels}}
                     }),
                 )
                 .unwrap();
-            let send = prepare(config.clone(), run, FishingScene::Coast, || true);
+            let send = prepare(config.clone(), run, preference(FishingScene::Coast), || {
+                true
+            });
             if revision < 2 {
                 assert!(send.is_none());
             } else {
                 let live = std::cell::Cell::new(true);
-                let stale =
-                    prepare(config.clone(), run, FishingScene::Coast, || live.get()).unwrap();
+                let stale = prepare(config.clone(), run, preference(FishingScene::Coast), || {
+                    live.get()
+                })
+                .unwrap();
                 live.set(false);
                 stale.await;
                 assert!(rx.try_recv().is_err());
@@ -193,7 +275,9 @@ mod tests {
             (FishingScene::Bazaar, "星空街市绕桥钓鱼连续 5 分钟无渔获"),
         ] {
             if scene != FishingScene::Coast {
-                prepare(config.clone(), run, scene, || true).unwrap().await;
+                prepare(config.clone(), run, preference(scene), || true)
+                    .unwrap()
+                    .await;
             }
             for _ in 0..2 {
                 assert_eq!(

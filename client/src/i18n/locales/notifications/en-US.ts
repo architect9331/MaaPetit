@@ -150,7 +150,6 @@ export default {
     title: 'Notifications',
     enable: 'Enable external notifications',
     enableHint: 'Send progress during a run and results when it ends.',
-    sendOnFishingNoCatch: 'Notify after 5 minutes without a catch while fishing is running',
     sendWhenStopped: 'Send when stopped manually',
     progressStatsUnavailable: 'Fishing stats for this session are not yet available.',
     progressTitle: 'Coastal Patrol fishing in progress',

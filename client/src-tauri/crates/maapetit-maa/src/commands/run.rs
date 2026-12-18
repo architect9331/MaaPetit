@@ -404,6 +404,15 @@ impl TaskGroup {
         Some((event, scene, move || live_scene() == Some(scene)))
     }
 
+    pub fn selected_task_key(&self, task: i64) -> Option<String> {
+        let instances = self.reservation.state.instances.lock().ok()?;
+        let runtime = instances.get(&self.reservation.instance)?;
+        if runtime.active_run.as_ref()?.id != self.reservation.id {
+            return None;
+        }
+        runtime.task_run_state.mappings.get(&task).cloned()
+    }
+
     /// Resolve a selected task against this reservation and native task status.
     pub fn running_task_id(&self, selected: &str) -> Option<i64> {
         let ids: Vec<_> = {

@@ -241,7 +241,7 @@ impl Runner {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 }
-                timeouts.poll(group, &self.config, run.id());
+                timeouts.poll(group, &self.config, run.id(), id);
                 if let Some((mode, start, task)) = self.fishing_interval(id, &mut timer, group) {
                     while sending.try_join_next().is_some() {}
                     if sending.is_empty() {

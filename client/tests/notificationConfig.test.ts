@@ -50,7 +50,7 @@ describe('external notification config migration and normalization', () => {
     expect(s.delivery.sendOnRadiantCatch).toBe(true);
   });
 
-  it('defaults missing radiant catch delivery to enabled', () => {
+  it('defaults missing radiant catch delivery to enabled and preserves an explicit opt-out', () => {
     const missing = loadExternalNotificationSettings({
       externalNotification: {
         delivery: { enable: true },
@@ -58,21 +58,7 @@ describe('external notification config migration and normalization', () => {
       } as unknown as ExternalNotificationSettings,
     });
     expect(missing.delivery.sendOnRadiantCatch).toBe(true);
-  });
 
-  it('requires explicit opt-in for fishing no-catch alerts', () => {
-    for (const value of [undefined, false, 'true', true]) {
-      const settings = loadExternalNotificationSettings({
-        externalNotification: {
-          delivery: { enable: true, sendOnFishingNoCatch: value },
-          configs: [],
-        } as unknown as ExternalNotificationSettings,
-      });
-      expect(settings.delivery.sendOnFishingNoCatch).toBe(value === true);
-    }
-  });
-
-  it('preserves radiant opt-out', () => {
     const optedOut = loadExternalNotificationSettings({
       externalNotification: {
         delivery: { enable: true, sendOnRadiantCatch: false },

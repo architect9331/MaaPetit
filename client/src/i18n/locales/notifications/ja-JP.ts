@@ -150,7 +150,6 @@ export default {
     title: '通知設定',
     enable: '外部通知を有効化',
     enableHint: '実行中の進捗や終了時の結果を送信します。',
-    sendOnFishingNoCatch: '釣りの実行中に5分間釣果がないときに通知',
     sendWhenStopped: '手動停止時に送信',
     progressStatsUnavailable: '今回の釣果統計はまだ取得できていません。',
     progressTitle: '海岸巡回釣り実行中',

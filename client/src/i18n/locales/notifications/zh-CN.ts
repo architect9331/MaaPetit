@@ -150,7 +150,6 @@ export default {
     title: '通知设置',
     enable: '启用外部通知',
     enableHint: '运行期间可推送进度，结束时可推送结果。',
-    sendOnFishingNoCatch: '钓鱼运行中连续 5 分钟无渔获时提醒',
     sendWhenStopped: '手动停止任务时发送',
     progressStatsUnavailable: '暂未获取到本次钓鱼统计。',
     progressTitle: '海岸巡逻钓鱼中',
