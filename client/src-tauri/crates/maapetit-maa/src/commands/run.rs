@@ -656,6 +656,41 @@ mod update_activity_tests {
     }
 
     #[test]
+    fn exploration_restart_only_stops_the_observed_running_assist() {
+        use crate::StopOutcome::{NoLongerActive, Requested};
+        let state = Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        for id in ["other", "maapetit-exploration"] {
+            let run = crate::ActiveRun {
+                id: "current".into(),
+                trigger: crate::RunTrigger::Manual,
+                started_at: 0,
+                policy: None,
+            };
+            let permit = Reservation::acquire(&state, id, run, &events).unwrap();
+            let restart = |run| {
+                crate::request_stop(&state, id, run, crate::StopReason::ExplorationRestart).unwrap()
+            };
+            assert_eq!(restart("current"), NoLongerActive);
+            let set_status = |status: &str| {
+                let mut instances = state.instances.lock().unwrap();
+                let runtime = instances.get_mut(id).unwrap();
+                runtime.task_run_state.overall_status = Some(status.into());
+            };
+            set_status("Failed");
+            assert_eq!(restart("current"), NoLongerActive);
+            set_status("Running");
+            assert_eq!(restart("stale"), NoLongerActive);
+            if id == "other" {
+                assert_eq!(restart("current"), NoLongerActive);
+            } else {
+                assert_eq!(restart("current"), Requested);
+                assert_eq!(permit.signal().reason(), Some(crate::StopReason::ExplorationRestart));
+            }
+        }
+    }
+
+    #[test]
     fn self_stop_only_accepts_a_task_owned_by_the_current_run() {
         let state = std::sync::Arc::new(MaaState::default());
         let events = crate::EventBus::new(8);
