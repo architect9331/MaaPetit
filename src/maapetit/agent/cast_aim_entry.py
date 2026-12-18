@@ -38,7 +38,7 @@ from maapetit.agent.cast_aim_learning import (
     view_gain_filename,
     view_sector_for_target,
 )
-from maapetit.agent.cast_aim_prediction import MovingSpeedRange
+from maapetit.agent.cast_aim_prediction import MovingSpeedRange, MovingSpeedStore
 from maapetit.agent.cast_aim_local_gain import (
     CastAimLocalGainTable,
     LocalGainPoint,
@@ -873,24 +873,24 @@ def _aim_and_cast_reticle_v2_core(
             rechecked = False
             if ret.state == "hit" and hit_allowed and verify_fish_before_release:
                 tracked = cur_target if isinstance(cur_target, _TrackedFish) else None
-                measured_speed = (
-                    math.hypot(tracked.vx, tracked.vy)
-                    if tracked is not None and tracked.vel_samples >= 2
-                    else None
-                )
                 has_velocity_estimate = (
                     tracked is not None and tracked.vel_samples >= 2
                 )
-                too_fast = has_velocity_estimate and (
-                    measured_speed is None
-                    or not math.isfinite(measured_speed)
-                    or not speed_range.within_range(tracked.vx, tracked.vy)
+                speed_band = (
+                    speed_range.band(
+                        tracked.vx, tracked.vy, lead_enabled=adaptive_enabled
+                    )
+                    if tracked is not None
+                    else "unknown"
                 )
-                if too_fast:
-                    # The ring is solid, but this shadow is faster than the range
-                    # we have found safe to release.  Keep LMB held, include the
-                    # area under the ring in the scan, and wait for a fresh slower
-                    # measurement instead of spending a release attempt.
+                wait_for_speed = has_velocity_estimate and speed_band in (
+                    "follow",
+                    "unknown",
+                )
+                if wait_for_speed:
+                    # Too fast even for the prediction tier (or invalid speed
+                    # measurement).  Keep LMB held and KEEP FOLLOWING the fish:
+                    # never spend a release attempt, and do not skip steering.
                     all_fishes = _scan_fish(frame, None, _phase_first_live_snap(phase))
                     phase = _refresh_phase_from_scan(
                         phase,
@@ -908,142 +908,190 @@ def _aim_and_cast_reticle_v2_core(
                         and tracked.vel_samples >= 2
                         and math.isfinite(math.hypot(tracked.vx, tracked.vy))
                     )
-                    if not still_measurable or (
-                        tracked is not None
-                        and not speed_range.within_range(tracked.vx, tracked.vy)
-                    ):
+                    speed_band = (
+                        speed_range.band(
+                            tracked.vx, tracked.vy, lead_enabled=adaptive_enabled
+                        )
+                        if still_measurable and tracked is not None
+                        else "unknown"
+                    )
+                    wait_for_speed = not still_measurable or speed_band in (
+                        "follow",
+                        "unknown",
+                    )
+                    if wait_for_speed:
                         if not speed_wait_logged:
                             if still_measurable and tracked is not None:
+                                cap = (
+                                    speed_range.predict_max_speed_px_s
+                                    if adaptive_enabled
+                                    else speed_range.direct_max_speed_px_s
+                                )
+                                tier_text = "可预判上限" if adaptive_enabled else "直接抛竿上限"
                                 runtime.log(
                                     "移动抛竿测速：鱼影表观速度 "
-                                    f"{math.hypot(tracked.vx, tracked.vy):.0f}px/s 超过当前可放行上限 "
-                                    f"{speed_range.max_speed_px_s:.0f}px/s；保持实线锁定，"
-                                    "暂停复核并等鱼影减速。",
+                                    f"{math.hypot(tracked.vx, tracked.vy):.0f}px/s 超过当前{tier_text} "
+                                    f"{cap:.0f}px/s；保持实线锁定并跟随鱼影，"
+                                    "等它减速到范围内再抛竿。"
+                                    f"（直接档≤{speed_range.direct_max_speed_px_s:.0f}px/s，"
+                                    f"预判档≤{speed_range.predict_max_speed_px_s:.0f}px/s）",
                                     detail=True,
                                 )
                             else:
                                 runtime.log(
                                     "移动抛竿测速：实线在，但鱼影过快时暂时测不到它的完整速度；"
-                                    "保持锁定，等重新测到范围内速度再复核。",
+                                    "保持锁定并跟随鱼影，等重新测到范围内速度再抛竿。",
                                     detail=True,
                                 )
                         speed_wait_logged = True
-                        runtime.sleep(0.045)
-                        continue
-                    if speed_wait_logged and tracked is not None:
+                        rechecked = True
+                    elif speed_wait_logged and tracked is not None:
+                        cap = (
+                            speed_range.predict_max_speed_px_s
+                            if adaptive_enabled
+                            else speed_range.direct_max_speed_px_s
+                        )
                         runtime.log(
                             "移动抛竿测速：鱼影已减速到可放行范围 "
                             f"（{math.hypot(tracked.vx, tracked.vy):.0f}px/s ≤ "
-                            f"{speed_range.max_speed_px_s:.0f}px/s），重新复核实线。",
+                            f"{cap:.0f}px/s），重新复核实线。",
+                            detail=True,
+                        )
+                        speed_wait_logged = False
+                else:
+                    if speed_wait_logged and tracked is not None:
+                        tier_text = "预判档" if speed_band == "predict" else "直接档"
+                        runtime.log(
+                            "移动抛竿测速：鱼影已减速进入"
+                            f"{tier_text}（{math.hypot(tracked.vx, tracked.vy):.0f}px/s），重新复核后可放行。",
                             detail=True,
                         )
                     speed_wait_logged = False
-                rechecked = True
-                moving_measured = (
-                    tracked is not None
-                    and tracked.vel_samples >= 2
-                    and math.isfinite(math.hypot(tracked.vx, tracked.vy))
-                )
-                recheck_res = _confirm_verified_hit(
-                    ret=ret,
-                    phase=phase,
-                    now_t=now_t,
-                    aim_deadline=aim_deadline,
-                    center_nudges_done=center_nudges_done,
-                    quality_policy=quality_policy,
-                    runtime=runtime,
-                    servo=servo,
-                    evidence=evidence,
-                    detect_reticle=_detect_reticle,
-                    scan_fish=_scan_fish,
-                    abort_check=abort_check,
-                    move_fn=relative_camera,
-                    monotonic_fn=task_time.monotonic,
-                    skip_center_nudge=moving_measured,
-                )
-                if not isinstance(recheck_res, _RecheckContinue):
-                    if (
-                        isinstance(recheck_res, _ExitHitLocked)
-                        and moving_measured
-                        and tracked is not None
-                    ):
-                        speed_range.record_solid(tracked.vx, tracked.vy)
-                        lead_note = ""
-                        if adaptive_enabled:
-                            lead_dx, lead_dy = speed_range.offset(tracked.vx, tracked.vy)
-                            lead_note = (
-                                f"，启用屏幕提前量 {math.hypot(lead_dx, lead_dy):.0f}px"
-                                if lead_dx != 0.0 or lead_dy != 0.0
-                                else "，当前速度不启用提前量"
-                            )
-                        runtime.log(
-                            "移动抛竿测速：鱼影表观速度 "
-                            f"{math.hypot(tracked.vx, tracked.vy):.0f}px/s 在已测可放行范围 "
-                            f"（≤{speed_range.max_speed_px_s:.0f}px/s）内，复核仍为实线"
-                            f"{lead_note}。像素速度只用于屏幕落点控制，不代表真实游速或水深。",
-                            detail=True,
-                        )
-                    loop_exit = recheck_res
-                    break
-                if (
-                    moving_measured
-                    and tracked is not None
-                    and not recheck_res.center_nudge_used
-                    and speed_range.within_range(tracked.vx, tracked.vy)
-                ):
-                    old_limit = speed_range.max_speed_px_s
-                    changed = speed_range.tighten(tracked.vx, tracked.vy)
-                    if changed:
-                        runtime.log(
-                            "移动抛竿测速：此前可放行的鱼影 "
-                            f"{math.hypot(tracked.vx, tracked.vy):.0f}px/s 在复核时没能保持实线，"
-                            f"可放行速度上限收紧 {old_limit:.0f}→{speed_range.max_speed_px_s:.0f}px/s；"
-                            "继续瞄准，等它的表观速度回到新范围内再复核。",
-                            detail=True,
-                        )
-                    else:
-                        runtime.log(
-                            "移动抛竿测速：复核未保持实线，但可放行速度已在保留下限 "
-                            f"{speed_range.max_speed_px_s:.0f}px/s。",
-                            detail=True,
-                        )
-                phase = recheck_res.phase
-                # _confirm_verified_hit clears velocity when its recheck cannot
-                # confirm a release.  Carry the just-rejected sample through that
-                # cleared steering state so the next solid frame must supply a
-                # fresh in-range measurement instead of bypassing the tightened
-                # range.  The normal live scan below refreshes the velocity.
-                if (
-                    moving_measured
-                    and tracked is not None
-                    and not recheck_res.center_nudge_used
-                    and isinstance(phase, (_ApproachTarget, _MicroProbing))
-                    and phase.target.vel_samples < 2
-                ):
-                    phase = replace(
-                        phase,
-                        target=replace(
-                            phase.target,
-                            vx=tracked.vx,
-                            vy=tracked.vy,
-                            vel_samples=tracked.vel_samples,
-                        ),
+                if speed_band in ("direct", "predict"):
+                    rechecked = True
+                    moving_measured = (
+                        tracked is not None
+                        and tracked.vel_samples >= 2
+                        and math.isfinite(math.hypot(tracked.vx, tracked.vy))
                     )
-                now_t = recheck_res.now_t
-                if recheck_res.center_nudge_used:
-                    center_nudges_done += 1
-                    if trial_active:
-                        active_tracker.aim_trial_motion(
-                            direct=False, probing=False, retry=False
+                    recheck_res = _confirm_verified_hit(
+                        ret=ret,
+                        phase=phase,
+                        now_t=now_t,
+                        aim_deadline=aim_deadline,
+                        center_nudges_done=center_nudges_done,
+                        quality_policy=quality_policy,
+                        runtime=runtime,
+                        servo=servo,
+                        evidence=evidence,
+                        detect_reticle=_detect_reticle,
+                        scan_fish=_scan_fish,
+                        abort_check=abort_check,
+                        move_fn=relative_camera,
+                        monotonic_fn=task_time.monotonic,
+                        skip_center_nudge=moving_measured,
+                    )
+                    if not isinstance(recheck_res, _RecheckContinue):
+                        if (
+                            isinstance(recheck_res, _ExitHitLocked)
+                            and moving_measured
+                            and tracked is not None
+                        ):
+                            recorded_band = speed_range.record_solid(
+                                tracked.vx,
+                                tracked.vy,
+                                lead_enabled=adaptive_enabled,
+                            )
+                            lead_note = "；直接抛竿档，不使用提前量"
+                            if recorded_band == "predict":
+                                lead_dx, lead_dy = speed_range.offset(
+                                    tracked.vx, tracked.vy
+                                )
+                                lead_note = (
+                                    f"；预判档，提前量 {speed_range.lead_s:.2f}s / "
+                                    f"{math.hypot(lead_dx, lead_dy):.0f}px"
+                                )
+                            active_tracker.note_release_attempt(
+                                tracked.vx, tracked.vy, recorded_band
+                            )
+                            active_tracker.save_moving_speed()
+                            runtime.log(
+                                "移动抛竿测速：鱼影表观速度 "
+                                f"{math.hypot(tracked.vx, tracked.vy):.0f}px/s 在已测可放行范围 "
+                                f"（直接档≤{speed_range.direct_max_speed_px_s:.0f}px/s，"
+                                f"预判档≤{speed_range.predict_max_speed_px_s:.0f}px/s）内，复核仍为实线"
+                                f"{lead_note}。像素速度只用于屏幕落点控制，不代表真实游速或水深。",
+                                detail=True,
+                            )
+                        loop_exit = recheck_res
+                        break
+                    if (
+                        moving_measured
+                        and tracked is not None
+                        and not recheck_res.center_nudge_used
+                    ):
+                        old_direct = speed_range.direct_max_speed_px_s
+                        old_predict = speed_range.predict_max_speed_px_s
+                        changed = speed_range.tighten(
+                            tracked.vx,
+                            tracked.vy,
+                            band=speed_band,
+                            lead_enabled=adaptive_enabled,
                         )
-                    if trace_approach:
-                        response = _CastResponse(task_time.monotonic() + _CAST_RESPONSE_TIMEOUT_S, near=True)
-                if recheck_res.sleep_s is not None:
-                    runtime.sleep(recheck_res.sleep_s)
-                    continue
-                if recheck_res.ret is None:
-                    continue
-                ret = recheck_res.ret
+                        if changed:
+                            active_tracker.save_moving_speed()
+                            runtime.log(
+                                "移动抛竿测速：此前可放行的鱼影 "
+                                f"{math.hypot(tracked.vx, tracked.vy):.0f}px/s 在复核时没能保持实线，"
+                                f"对应速度档收紧（直接 {old_direct:.0f}→{speed_range.direct_max_speed_px_s:.0f}px/s，"
+                                f"预判 {old_predict:.0f}→{speed_range.predict_max_speed_px_s:.0f}px/s）；"
+                                "继续跟随，等它回到新范围内再复核。",
+                                detail=True,
+                            )
+                        else:
+                            runtime.log(
+                                "移动抛竿测速：复核未保持实线，但对应速度档已在保留下限 "
+                                f"（直接 {speed_range.direct_max_speed_px_s:.0f}，"
+                                f"预判 {speed_range.predict_max_speed_px_s:.0f}px/s）。",
+                                detail=True,
+                            )
+                    phase = recheck_res.phase
+                    # _confirm_verified_hit clears velocity when its recheck cannot
+                    # confirm a release.  Carry the just-rejected sample through that
+                    # cleared steering state so the next solid frame must supply a
+                    # fresh in-range measurement instead of bypassing the tightened
+                    # range.  The normal live scan below refreshes the velocity.
+                    if (
+                        moving_measured
+                        and tracked is not None
+                        and not recheck_res.center_nudge_used
+                        and isinstance(phase, (_ApproachTarget, _MicroProbing))
+                        and phase.target.vel_samples < 2
+                    ):
+                        phase = replace(
+                            phase,
+                            target=replace(
+                                phase.target,
+                                vx=tracked.vx,
+                                vy=tracked.vy,
+                                vel_samples=tracked.vel_samples,
+                            ),
+                        )
+                    now_t = recheck_res.now_t
+                    if recheck_res.center_nudge_used:
+                        center_nudges_done += 1
+                        if trial_active:
+                            active_tracker.aim_trial_motion(
+                                direct=False, probing=False, retry=False
+                            )
+                        if trace_approach:
+                            response = _CastResponse(task_time.monotonic() + _CAST_RESPONSE_TIMEOUT_S, near=True)
+                    if recheck_res.sleep_s is not None:
+                        runtime.sleep(recheck_res.sleep_s)
+                        continue
+                    if recheck_res.ret is None:
+                        continue
+                    ret = recheck_res.ret
 
             elif ret.state == "hit" and hit_allowed and not verify_fish_before_release:
                 direct_res = _confirm_direct_hit(
@@ -1098,17 +1146,32 @@ def _aim_and_cast_reticle_v2_core(
                 and tracked.vel_samples >= 2
                 and math.isfinite(math.hypot(tracked.vx, tracked.vy))
             )
+            speed_band = (
+                speed_range.band(
+                    tracked.vx, tracked.vy, lead_enabled=adaptive_enabled
+                )
+                if adaptive_tracking and tracked is not None
+                else "unknown"
+            )
             speed_blocked = (
                 adaptive_tracking
+                and speed_band in ("follow", "unknown")
+            ) or (
+                verify_fish_before_release
                 and tracked is not None
-                and not speed_range.within_range(tracked.vx, tracked.vy)
+                and tracked.vel_samples >= 2
+                and speed_band == "unknown"
             )
-            if adaptive_enabled and adaptive_tracking and tracked is not None:
-                if speed_range.within_range(tracked.vx, tracked.vy):
-                    lead_dx, lead_dy = speed_range.offset(tracked.vx, tracked.vy)
-                    if lead_dx != 0.0 or lead_dy != 0.0:
-                        adaptive_lead = (lead_dx, lead_dy)
-                        adaptive_active = True
+            if (
+                adaptive_enabled
+                and adaptive_tracking
+                and tracked is not None
+                and speed_band == "predict"
+            ):
+                lead_dx, lead_dy = speed_range.offset(tracked.vx, tracked.vy)
+                if lead_dx != 0.0 or lead_dy != 0.0:
+                    adaptive_lead = (lead_dx, lead_dy)
+                    adaptive_active = True
 
             step_outcome = _compute_steering_step(
                 phase,
@@ -1369,6 +1432,21 @@ def aim_and_cast_reticle_v2(
         cache_key = cache_adapter.key if cache_adapter is not None else None
         if active_tracker.aim_cache_key != cache_key:
             active_tracker.reset_reticle_gain()
+        speed_store = MovingSpeedStore(
+            calibration_mode,
+            base_store.content_size,
+            sector=view_sector,
+        )
+        if active_tracker.attach_moving_speed_store(speed_store):
+            speed_range = active_tracker.moving_speed_range
+            runtime.log(
+                "独立瞄准速度档已加载："
+                f"直接抛竿档≤{speed_range.direct_max_speed_px_s:.0f}px/s，"
+                f"预判档≤{speed_range.predict_max_speed_px_s:.0f}px/s"
+                f"（提前量{'开启' if adaptive_predict else '关闭'}；"
+                "超出预判档时保持跟随，等鱼减速）。",
+                detail=True,
+            )
         if state is None or not state.complete:
             fallback = builtin_default_gain(calibration_mode, content_size)
             if fallback is None:
@@ -1421,6 +1499,7 @@ def aim_and_cast_reticle_v2(
         reach_map = with_reach or default_reach(calibration_mode, content_size)
     planner = CastAimPathPlanner(reach_map) if reach_map is not None and reach_map.valid else None
     active_tracker.start_aim_session(cache_adapter, guarded_learning=True)
+    active_tracker.clear_release_attempt()
     result: AimResult | None = None
     try:
         result = _aim_and_cast_reticle_v2_core(

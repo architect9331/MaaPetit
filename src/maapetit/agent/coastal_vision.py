@@ -33,7 +33,11 @@ from maapetit.agent.cast_aim_calibration import (
     AimGainCache,
     AimGainCacheKey,
 )
-from maapetit.agent.cast_aim_prediction import MovingSpeedRange
+from maapetit.agent.cast_aim_prediction import (
+    MovingSpeedRange,
+    MovingSpeedStore,
+    SpeedBand,
+)
 from maapetit.agent.flick_calibration import FlickCalibration, FlickTrial, GainHistory
 from maapetit.agent.coastal_ai import get_coastal_segmenter, get_fish_detector, get_reticle_classifier
 from maapetit.agent import debug_hud, video_annotations
@@ -445,6 +449,8 @@ class CoastalAdaptiveTracker:
         self._flick_overshoots = 0
         # Per-action screen-speed range and optional range-derived lead.
         self.moving_speed_range = MovingSpeedRange()
+        self._speed_store: MovingSpeedStore | None = None
+        self._last_release_attempt: tuple[float, float, SpeedBand] | None = None
 
     def begin_flick(self, runtime: RuntimeProtocol, mode: Literal["coastal", "pond"]) -> None:
         """Load once per capture geometry, after the first real screenshot."""
@@ -683,6 +689,60 @@ class CoastalAdaptiveTracker:
         self._correction_gain.clear()
         self._flick_overshoots = 0
         self.moving_speed_range = MovingSpeedRange()
+        self._speed_store = None
+        self._last_release_attempt = None
+
+    def attach_moving_speed_store(self, store: MovingSpeedStore) -> bool:
+        """Bind a per-view speed store once and load its two learned tiers."""
+        if self._speed_store is not None and self._speed_store.path == store.path:
+            return False
+        self._speed_store = store
+        self.moving_speed_range = store.load() or MovingSpeedRange()
+        return True
+
+    def save_moving_speed(self) -> bool:
+        return (
+            self._speed_store.save(self.moving_speed_range)
+            if self._speed_store is not None
+            else False
+        )
+
+    def note_release_attempt(self, vx: float, vy: float, band: SpeedBand) -> None:
+        if band in ("direct", "predict"):
+            self._last_release_attempt = (vx, vy, band)
+
+    def clear_release_attempt(self) -> None:
+        self._last_release_attempt = None
+
+    def confirm_cast_caught(self) -> float | None:
+        """After a real catch, allow a small upward adjustment of the used tier."""
+        attempt = self._last_release_attempt
+        self._last_release_attempt = None
+        if attempt is None:
+            return None
+        vx, vy, _band = attempt
+        promoted = self.moving_speed_range.record_caught(
+            vx, vy, lead_enabled=True
+        )
+        self.save_moving_speed()
+        return promoted
+
+    def confirm_cast_miss(self) -> tuple[float, float, bool] | None:
+        """After a positively confirmed escape, tighten the band that was used."""
+        attempt = self._last_release_attempt
+        self._last_release_attempt = None
+        if attempt is None:
+            return None
+        vx, vy, band = attempt
+        before = (
+            self.moving_speed_range.direct_max_speed_px_s,
+            self.moving_speed_range.predict_max_speed_px_s,
+        )
+        changed = self.moving_speed_range.tighten(
+            vx, vy, band=band, lead_enabled=True
+        )
+        self.save_moving_speed()
+        return before[0], before[1], changed
 
     def aim_trial_motion(self, *, direct: bool, probing: bool, retry: bool) -> None:
         if self._flick_trial is not None:

@@ -76,8 +76,12 @@ fn clear_cast_aim_files(root: &std::path::Path, mode: &str) -> std::io::Result<u
         format!("{mode}-"),
         format!("local-{mode}-"),
         format!("reach-{mode}-"),
+        format!("speed-{mode}-"),
     ];
-    let view_prefix = format!("view-{mode}-");
+    let scoped_prefixes = [
+        format!("view-{mode}-"),
+        format!("speed-view-{mode}-"),
+    ];
     let sectors = [
         "right", "down_right", "down", "down_left",
         "left", "up_left", "up", "up_right",
@@ -88,7 +92,10 @@ fn clear_cast_aim_files(root: &std::path::Path, mode: &str) -> std::io::Result<u
         let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if let Some(rest) = name.strip_prefix(view_prefix.as_str()) {
+        let scoped_rest = scoped_prefixes
+            .iter()
+            .find_map(|prefix| name.strip_prefix(prefix.as_str()));
+        if let Some(rest) = scoped_rest {
             let parsed = rest
                 .strip_suffix(".json")
                 .and_then(|s| s.split_once('-'))
@@ -190,14 +197,17 @@ fn reset_only_selected_cast_aim_mode() {
         "view-pond-1280x720-left.json", "view-pond-1920x1200-up_right.json",
         "view-coastal-1280x720-up.json", "view-pond-1280x720-diagonal.json",
         "view-pond-1280x720.json", "view-pond-1280x720-left.json.bak",
+        "speed-pond-1280x720.json", "speed-view-pond-1280x720-left.json",
+        "speed-coastal-1280x720.json", "speed-view-coastal-1280x720-up.json",
+        "speed-pond-1280x720-left.json",
     ] {
         fs::write(dir.join(f), "{}").unwrap();
     }
     fs::create_dir(dir.join("pond-800x600.json")).unwrap();
-    assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 6);
+    assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 8);
     assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 0);
-    assert_eq!(clear_cast_aim_files(&root, "coastal").unwrap(), 4);
-    assert_eq!(fs::read_dir(&dir).unwrap().count(), 8);
+    assert_eq!(clear_cast_aim_files(&root, "coastal").unwrap(), 6);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 9);
     fs::remove_dir_all(&root).unwrap();
 }
 
