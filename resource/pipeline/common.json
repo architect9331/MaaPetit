@@ -224,9 +224,7 @@
     "recognition": "DirectHit",
     "action": "Custom",
     "custom_action": "maapetit.star_visit",
-    "custom_action_param": {
-      "star_code": ""
-    },
+    "custom_action_param": { "star_code": "" },
     "timeout": 150000
   },
   "MaaPetit_ShopItemScan": {

@@ -13,11 +13,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from typing import Any, cast
 
-from maa.custom_action import CustomAction
-
-from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.cast_aim_calibration import (
     CAST_AIM_GAIN_MAX,
     CAST_AIM_GAIN_MIN,
@@ -51,9 +47,7 @@ from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.fishing_vision import FishingVision, ensure_fishing_rod_equipped
 from maapetit.agent.fishing_shared import FishingModeConfig, pitch_to_top_down
 from maapetit.agent.cast_aim_user_guard import CastAimUserInputGuard, guarded_relative_move
-from maapetit.agent.game_view import DisplayProfile
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
-from maapetit.agent.registration import agent_action
 from maapetit.agent.task_control import TaskStopped
 
 
@@ -62,22 +56,6 @@ from maapetit.agent.task_control import TaskStopped
 # midpoints inside it instead of assuming a full-screen rectangle.
 
 _CALIBRATION_VIEW_CONFIG = FishingModeConfig(mode_label="抛竿标定")
-
-
-def _target_points(raw: object) -> tuple[tuple[float, float], ...] | None:
-    if not isinstance(raw, (list, tuple)):
-        return None
-    points: list[tuple[float, float]] = []
-    for item in raw:
-        if not isinstance(item, (list, tuple)) or len(item) != 2:
-            continue
-        try:
-            x, y = float(cast(Any, item[0])), float(cast(Any, item[1]))
-        except (TypeError, ValueError):
-            continue
-        if 0.0 <= x <= 1280.0 and 0.0 <= y <= 720.0:
-            points.append((x, y))
-    return tuple(points) or None
 
 
 @dataclass(frozen=True)
@@ -515,45 +493,3 @@ def run_cast_aim_calibration(
         detail=True,
     )
     return CastAimCalibrationRun(False, succeeded, result)
-
-
-@agent_action("maapetit.cast_aim_mapping_diagnostic")
-class CastAimMappingDiagnosticAction(CustomAction):
-    """Hold LMB, calibrate reticle input mapping, then safely cancel."""
-
-    def run(self, context, argv):
-        runtime = Runtime(context)
-        params = parse_custom_param(getattr(argv, "custom_action_param", None), "抛竿瞄准标定参数")
-        adapter = runtime._foreground_input()
-        fishing_vision = FishingVision(
-            fullscreen=runtime.display_profile == DisplayProfile.FULLSCREEN,
-            horizontal_scale_fn=lambda: runtime.capture_horizontal_scale,
-        )
-        calibration_mode = str(params.get("calibration_mode") or "coastal").strip().lower()
-        if calibration_mode not in ("coastal", "pond"):
-            calibration_mode = "coastal"
-        try:
-            step_px = max(20, min(240, int(params.get("step_px", 80))))
-        except (TypeError, ValueError):
-            step_px = 80
-        run = run_cast_aim_calibration(
-            runtime,
-            adapter,
-            fishing_vision,
-            CoastalVision(),
-            mode=calibration_mode,
-            ocean_side=(
-                str(params["ocean_side"])
-                if params.get("ocean_side") is not None
-                else None
-            ),
-            cancel_direction=(
-                str(params["cancel_direction"])
-                if params.get("cancel_direction") is not None
-                else None
-            ),
-            target_points=_target_points(params.get("target_points")),
-            step_px=step_px,
-            force=bool(params.get("force", False)),
-        )
-        return bool(run.succeeded)
