@@ -233,6 +233,9 @@ PIVOT_ESCAPE_FLIP_STREAK: int = 3
 PIVOT_ESCAPE_FLIP_MAX_BEARING_DEG: float = 22.0
 PIVOT_ESCAPE_MAX_TICKS: int = 10
 PIVOT_ESCAPE_MAX_BEARING_DEG: float = 35.0
+PIVOT_STUCK_ESCAPE_S: float = 5.0
+PIVOT_STUCK_D_HOLD_S: float = 2.0
+PIVOT_STUCK_A_HOLD_S: float = 1.0
 MISSING_LINE_RESET_STREAK: int = 2
 MISSING_LINE_STABLE_BEARING_DEG: float = 45.0
 MAX_NON_PROGRESS_SEARCH_TICKS: int = 16
@@ -745,6 +748,8 @@ class _ContinuousLinePatrol:
         self._pivot_ticks: int = 0
         self._pivot_flip_streak: int = 0
         self._pivot_last_sign: int = 0
+        self._pivot_stuck_since: float | None = None
+        self._pivot_escape_d_tried: bool = False
         self._missing_recovery_streak: int = 0
         self._missing_search_step: int = 0
         self._non_progress_search_ticks: int = 0
@@ -869,6 +874,8 @@ class _ContinuousLinePatrol:
         self._missing_recovery_streak = 0
         self._missing_search_step = 0
         self._non_progress_search_ticks = 0
+        self._pivot_stuck_since = None
+        self._pivot_escape_d_tried = False
 
     def _reset_pivot_lock(self) -> None:
         self.pivot_lock_sign = 0
@@ -1138,6 +1145,7 @@ class _ContinuousLinePatrol:
             last_pivot = None
             self._one_shot_done = False
             self._reset_pivot_lock()
+            self._pivot_stuck_since = None
         if not self.pivoting:
             self._one_shot_done = False
             self._pivot_ticks = 0
@@ -1198,6 +1206,8 @@ class _ContinuousLinePatrol:
             self._pivot_ticks = 0
             self._pivot_flip_streak = 0
             self._pivot_last_sign = 0
+            self._pivot_stuck_since = None
+            self._pivot_escape_d_tried = False
             self.missing_ticks += 1
             self._missing_recovery_streak = 0
             self._non_progress_search_ticks += 1
@@ -1269,8 +1279,28 @@ class _ContinuousLinePatrol:
                 self._pivot_ticks = 0
                 self._pivot_flip_streak = 0
                 self._pivot_last_sign = 0
+                self._pivot_stuck_since = None
                 self.stop_walk(adapter)
                 return ("corner_needs_camera", 0.0)
+            if self._pivot_stuck_since is None:
+                self._pivot_stuck_since = float(now)
+            elif float(now) - self._pivot_stuck_since >= PIVOT_STUCK_ESCAPE_S:
+                self.stop_walk(adapter)
+                if self._pivot_escape_d_tried:
+                    key, hold_s = "left", PIVOT_STUCK_A_HOLD_S
+                    runtime.log("原地转向仍持续 5 秒，按住 A 键 1 秒尝试脱离循环。", detail=True)
+                else:
+                    key, hold_s = "right", PIVOT_STUCK_D_HOLD_S
+                    self._pivot_escape_d_tried = True
+                    runtime.log("原地转向已持续 5 秒，按住 D 键 2 秒尝试脱离循环。", detail=True)
+                _hold_keys_pulse(adapter, (key,), hold_s)
+                self._reset_pivot_lock()
+                self.pivoting = False
+                self._pivot_ticks = 0
+                self._pivot_flip_streak = 0
+                self._pivot_last_sign = 0
+                self._pivot_stuck_since = None
+                return ("pivoted", 0.0)
             cur_sign = 1 if plan.bearing_deg >= 0.0 else -1
             if self.pivoting and self._pivot_last_sign != 0 and cur_sign != self._pivot_last_sign:
                 self._pivot_flip_streak += 1
@@ -1339,6 +1369,8 @@ class _ContinuousLinePatrol:
             return ("pivoted", 0.0)
 
         self.pivoting = False
+        self._pivot_stuck_since = None
+        self._pivot_escape_d_tried = False
         self._pivot_ticks = 0
         self._pivot_flip_streak = 0
         self._pivot_last_sign = 0
