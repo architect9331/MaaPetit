@@ -116,6 +116,9 @@ impl RunReport {
         let end = DateTime::from_timestamp_millis(self.end)
             .map(|time| time.with_timezone(zone).naive_local());
         let date = start.as_ref().map(|time| time.format("%m-%d").to_string());
+        let progress_start = start
+            .as_ref()
+            .map(|time| time.format("%H:%M:%S").to_string());
         let source = match self.trigger {
             Trigger::Manual => text.get("手动", "Manual"),
             Trigger::Schedule => text.get("定时", "Scheduled"),
@@ -162,7 +165,14 @@ impl RunReport {
         );
         if include_fishing && !matches!(self.outcome, ReportOutcome::Rejected) {
             match fishing {
-                Some(stats) => text.fishing(stats, progress, detailed, lines),
+                Some(stats) => text.fishing(
+                    self.outcome,
+                    stats,
+                    progress,
+                    detailed,
+                    progress_start.as_deref(),
+                    lines,
+                ),
                 None if progress => lines.push(
                     text.get(
                         "钓鱼统计暂不可用",
@@ -237,6 +247,30 @@ impl RunReport {
 struct ReportLines {
     plain: Vec<String>,
     qq: Option<Vec<String>>,
+}
+
+fn catches_per_hour(catches: u64, duration_secs: u64) -> Option<String> {
+    if catches == 0 || duration_secs < 30 {
+        return None;
+    }
+    let rate = (catches as f64 * 3600.0 / duration_secs as f64 * 10.0).round() / 10.0;
+    Some(if (rate - rate.trunc()).abs() < 1e-9 {
+        format!("{}", rate as u64)
+    } else {
+        format!("{rate:.1}")
+    })
+}
+
+fn format_integer(value: u64) -> String {
+    let raw = value.to_string();
+    let mut formatted = String::with_capacity(raw.len() + raw.len() / 3);
+    for (index, digit) in raw.chars().enumerate() {
+        if index > 0 && (raw.len() - index).is_multiple_of(3) {
+            formatted.push(',');
+        }
+        formatted.push(digit);
+    }
+    formatted
 }
 
 impl ReportLines {
@@ -331,11 +365,17 @@ impl Text {
 
     fn fishing(
         self,
+        outcome: ReportOutcome,
         stats: &FishingReportStats,
         progress: bool,
         detailed: bool,
+        fallback_start: Option<&str>,
         lines: &mut ReportLines,
     ) {
+        if progress {
+            self.fishing_progress(outcome, stats, fallback_start, lines);
+            return;
+        }
         let (casts, catches) = stats.counts();
         if !progress {
             let heading = self.get("钓鱼小结", "Fishing summary");
@@ -406,6 +446,188 @@ impl Text {
                 ),
                 |_| format!("⏹️ {} · {reason}", self.get("停止原因", "Stop reason")),
             );
+        }
+    }
+
+    fn fishing_progress(
+        self,
+        outcome: ReportOutcome,
+        stats: &FishingReportStats,
+        fallback_start: Option<&str>,
+        lines: &mut ReportLines,
+    ) {
+        let (casts, catches) = stats.counts();
+        let started = stats
+            .started_at()
+            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+            .map(|time| time.format("%H:%M:%S").to_string())
+            .or_else(|| fallback_start.map(str::to_owned))
+            .unwrap_or_else(|| "--:--:--".to_owned());
+        let running = self.get("进行中", "In progress");
+        let mode = match outcome {
+            ReportOutcome::Coastal => self.get("海岸巡逻", "Coastal fishing"),
+            ReportOutcome::InlandLake => self.get("鱼塘钓鱼", "Inland lake fishing"),
+            _ => "",
+        };
+        lines.push(if mode.is_empty() {
+            format!("{started} - {running}")
+        } else {
+            format!("{started} - {running} · {mode}")
+        });
+        lines.push(if self.zh {
+            if casts > 0 {
+                format!("钓获 {catches} 条 / 抛竿 {casts} 次 · {running}")
+            } else {
+                format!("钓获 {catches} 条 · {running}")
+            }
+        } else if casts > 0 {
+            format!("{catches} caught / {casts} casts · {running}")
+        } else {
+            format!("{catches} caught · {running}")
+        });
+        let seconds = stats
+            .metric(Metric::Duration)
+            .map(|(value, _)| value)
+            .unwrap_or(0);
+        let mut timing = if self.zh {
+            format!("耗时 {}", self.web_duration(seconds))
+        } else {
+            format!("Elapsed {}", self.web_duration(seconds))
+        };
+        if let Some(rate) = catches_per_hour(catches, seconds) {
+            timing.push_str(&if self.zh {
+                format!(" · 效率 {rate} 条/时")
+            } else {
+                format!(" · Rate {rate} /h")
+            });
+        }
+        lines.push(timing);
+        let mut quality = Vec::new();
+        if let Some(profit) = stats.profit() {
+            if profit.priced_count > 0 {
+                let direct = format_integer(profit.direct_weighted.round() as u64);
+                let mut text = if self.zh {
+                    format!("估约 {direct} 碎钱")
+                } else {
+                    format!("Est. {direct} coins")
+                };
+                if profit.soup_net_gain > 0.0 {
+                    let soup = format_integer(profit.soup_strategy_weighted.round() as u64);
+                    text.push_str(&if self.zh {
+                        format!("（煮汤 {soup}）")
+                    } else {
+                        format!(" (soup {soup})")
+                    });
+                }
+                quality.push(text);
+            }
+        }
+        let count_metric = |metric: Metric| {
+            stats
+                .metric(metric)
+                .map(|(value, _)| value)
+                .unwrap_or(0)
+        };
+        let gold = count_metric(Metric::Gold);
+        if gold > 0 {
+            quality.push(if self.zh {
+                format!("金色 {gold} 条")
+            } else {
+                format!("Gold {gold}")
+            });
+        }
+        let purple = count_metric(Metric::Purple);
+        if purple > 0 {
+            quality.push(if self.zh {
+                format!("紫色 {purple} 条")
+            } else {
+                format!("Purple {purple}")
+            });
+        }
+        if !quality.is_empty() {
+            lines.push(quality.join(" · "));
+        }
+        let mut extras = Vec::new();
+        let radiant = count_metric(Metric::Radiant);
+        if radiant > 0 {
+            extras.push(if self.zh {
+                format!("焕彩 {radiant} 条")
+            } else {
+                format!("Radiant {radiant}")
+            });
+        }
+        let gold_edge = count_metric(Metric::GoldEdge);
+        if gold_edge > 0 {
+            extras.push(if self.zh {
+                format!("金边 {gold_edge} 条")
+            } else {
+                format!("Gold border {gold_edge}")
+            });
+        }
+        let fresh = count_metric(Metric::New);
+        if fresh > 0 {
+            extras.push(if self.zh {
+                format!("新图鉴 {fresh} 次")
+            } else {
+                format!("New handbook {fresh}")
+            });
+        }
+        let eats = count_metric(Metric::Eats);
+        if eats > 0 {
+            extras.push(if self.zh {
+                format!("进食 {eats} 次")
+            } else {
+                format!("Ate {eats}")
+            });
+        }
+        let escaped = count_metric(Metric::Escaped);
+        if escaped > 0 {
+            extras.push(if self.zh {
+                format!("跑鱼 {escaped} 次")
+            } else {
+                format!("Escaped {escaped}")
+            });
+        }
+        let timeouts = count_metric(Metric::Timeouts);
+        if timeouts > 0 {
+            extras.push(if self.zh {
+                format!("超时 {timeouts} 次")
+            } else {
+                format!("Timeouts {timeouts}")
+            });
+        }
+        if !extras.is_empty() {
+            lines.push(extras.join(" · "));
+        }
+    }
+
+    fn web_duration(self, seconds: u64) -> String {
+        if seconds < 60 {
+            return if self.zh {
+                format!("{seconds} 秒")
+            } else {
+                format!("{seconds} s")
+            };
+        }
+        let total_minutes = ((seconds as f64 / 60.0).round() as u64).max(1);
+        let hours = total_minutes / 60;
+        let minutes = total_minutes % 60;
+        if hours == 0 {
+            if self.zh {
+                format!("{minutes} 分钟")
+            } else {
+                format!("{minutes} min")
+            }
+        } else if minutes == 0 {
+            if self.zh {
+                format!("{hours} 小时")
+            } else {
+                format!("{hours} h")
+            }
+        } else if self.zh {
+            format!("{hours} 小时 {minutes} 分钟")
+        } else {
+            format!("{hours} h {minutes} min")
         }
     }
 

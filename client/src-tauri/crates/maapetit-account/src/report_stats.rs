@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy)]
 pub enum FishingMetric {
@@ -12,6 +13,7 @@ pub enum FishingMetric {
     New,
     Escaped,
     Timeouts,
+    Eats,
     Unidentified,
 }
 
@@ -26,6 +28,7 @@ impl FishingMetric {
             Self::New => "new_catches",
             Self::Escaped => "escaped",
             Self::Timeouts => "timeouts",
+            Self::Eats => "eats",
             Self::Unidentified => "unidentified_catches",
         }
     }
@@ -37,6 +40,119 @@ pub enum FishingStop {
     Stamina,
     CoopEnergy,
     TimeLimit { minutes: std::num::NonZeroU64 },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct FishingProfitEstimate {
+    pub direct_weighted: f64,
+    pub soup_strategy_weighted: f64,
+    pub soup_net_gain: f64,
+    pub priced_count: u64,
+}
+
+#[derive(Debug)]
+struct PriceInfo {
+    sell: [f64; 3],
+    quality: u8,
+    soup: bool,
+}
+
+static AQUATIC_PRICES: LazyLock<HashMap<String, PriceInfo>> = LazyLock::new(|| {
+    let mut prices = HashMap::new();
+    let Ok(doc) = serde_json::from_str::<Value>(include_str!(
+        "../../../../../resource/data/material_prices.json"
+    )) else {
+        return prices;
+    };
+    for item in doc["items"].as_array().into_iter().flatten() {
+        if item["category"].as_str() != Some("aquatic") {
+            continue;
+        }
+        let Some(name) = item["name"].as_str() else {
+            continue;
+        };
+        let Some(sell_prices) = item["sellPrices"].as_array() else {
+            continue;
+        };
+        let mut sell = [0.0; 3];
+        for (index, slot) in sell.iter_mut().enumerate() {
+            *slot = sell_prices
+                .get(index)
+                .or_else(|| sell_prices.last())
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+        }
+        prices.insert(
+            name.to_owned(),
+            PriceInfo {
+                sell,
+                quality: item["quality"].as_u64().unwrap_or(0) as u8,
+                soup: item["cookingTags"]
+                    .as_array()
+                    .map(|tags| tags.iter().any(|tag| tag.as_str() == Some("any_fish")))
+                    .unwrap_or(false),
+            },
+        );
+    }
+    prices
+});
+
+fn fishing_profit(stats: &SessionStats<'_>) -> Option<FishingProfitEstimate> {
+    let fish = stats.agreed("fish")?.as_object()?;
+    let radiant = stats.agreed("radiant_fish").and_then(Value::as_object);
+    let mut direct = 0.0_f64;
+    let mut priced = 0_u64;
+    let mut cookable: Vec<(u64, f64)> = Vec::new();
+    for (raw_name, raw_qty) in fish {
+        let Some(qty) = raw_qty.as_u64() else {
+            continue;
+        };
+        if qty == 0 {
+            continue;
+        }
+        let name = match raw_name.trim() {
+            "黄金突额隆头鱼" => "金黄突额隆头鱼",
+            "云果的草鱼" => "草鱼",
+            trimmed => trimmed,
+        };
+        let Some(info) = AQUATIC_PRICES.get(name) else {
+            continue;
+        };
+        let radiant_qty = radiant
+            .and_then(|map| map.get(raw_name))
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .min(qty);
+        let regular = qty - radiant_qty;
+        if regular == 0 {
+            continue;
+        }
+        let unit = info.sell[0] * 0.65 + info.sell[1] * 0.30 + info.sell[2] * 0.05;
+        direct += regular as f64 * unit;
+        priced += regular;
+        if info.soup && info.quality == 0 {
+            cookable.push((regular, unit));
+        }
+    }
+    if priced == 0 {
+        return None;
+    }
+    cookable.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let total_cookable: u64 = cookable.iter().map(|(count, _)| *count).sum();
+    let mut leftover = total_cookable % 2;
+    let mut cooked_base = 0.0_f64;
+    for (count, unit) in cookable {
+        let skipped = count.min(leftover);
+        leftover -= skipped;
+        cooked_base += (count - skipped) as f64 * unit;
+    }
+    let soup_net_gain = cooked_base * 0.2;
+    Some(FishingProfitEstimate {
+        direct_weighted: direct,
+        soup_strategy_weighted: direct + soup_net_gain,
+        soup_net_gain,
+        priced_count: priced,
+    })
 }
 
 #[derive(Debug)]
@@ -52,6 +168,8 @@ pub struct FishingReportStats {
     names: [BTreeMap<String, u64>; 2],
     recognition: (usize, usize),
     stop: Option<(DateTime<Utc>, FishingStop)>,
+    started_at: Option<String>,
+    profit: Option<FishingProfitEstimate>,
 }
 
 impl<'a> SessionStats<'a> {
@@ -74,7 +192,7 @@ impl<'a> SessionStats<'a> {
     }
 }
 
-const METRICS: [FishingMetric; 9] = [
+const METRICS: [FishingMetric; 10] = [
     FishingMetric::Duration,
     FishingMetric::Gold,
     FishingMetric::Purple,
@@ -83,6 +201,7 @@ const METRICS: [FishingMetric; 9] = [
     FishingMetric::New,
     FishingMetric::Escaped,
     FishingMetric::Timeouts,
+    FishingMetric::Eats,
     FishingMetric::Unidentified,
 ];
 
@@ -97,11 +216,23 @@ impl FishingReportStats {
             names: Default::default(),
             recognition: (0, 0),
             stop: None,
+            started_at: None,
+            profit: None,
         };
         for ((casts, catches), stats) in sessions {
             result.counts.0 = result.counts.0.checked_add(casts)?;
             result.counts.1 = result.counts.1.checked_add(catches)?;
             result.sessions += 1;
+            if result.sessions == 1 {
+                result.started_at = stats
+                    .agreed("started_at")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                result.profit = fishing_profit(stats);
+            } else {
+                result.started_at = None;
+                result.profit = None;
+            }
             let recognition = stats.agreed("record_harvest").and_then(Value::as_bool);
             for metric in METRICS {
                 if matches!(metric, FishingMetric::Unidentified) && recognition != Some(true) {
@@ -165,6 +296,12 @@ impl FishingReportStats {
     }
     pub fn sessions(&self) -> usize {
         self.sessions
+    }
+    pub fn started_at(&self) -> Option<&str> {
+        self.started_at.as_deref()
+    }
+    pub fn profit(&self) -> Option<FishingProfitEstimate> {
+        self.profit
     }
     pub fn metric(&self, metric: FishingMetric) -> Option<(u64, usize)> {
         let &(sum, recorded) = self.metrics.get(metric.key())?;
