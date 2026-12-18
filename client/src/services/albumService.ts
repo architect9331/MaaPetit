@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { randomUUID } from '@/utils/randomUUID';
 import {
+  AlbumMismatchError,
   commitAlbumSync,
   CREATURE_TABS,
   readCreatureCounts,
@@ -87,18 +88,6 @@ export function toggleCreatureTab(tab: CreatureTab): void {
   });
 }
 
-function applyReport(report: AlbumSyncReport, overwrite: boolean) {
-  if (!report.results) throw new Error(i18n.t('album.noCache'));
-  if (!Object.keys(report.results).length && report.status === 'succeeded' &&
-      Object.keys(report.skipped ?? {}).length) {
-    const message = i18n.t('album.skippedAll');
-    useAlbum.setState({ lines: [...report.lines, message], lastPlan: null });
-    notifyToast('success', message);
-    return;
-  }
-  applyAlbumPlan(planAlbumSync(report.results, overwrite), report.lines);
-}
-
 export function applyAlbumPlan(plan: AlbumSyncPlan, reportLines?: string[]): void {
   if (plan.totalRemoved > 0) {
     const notice = i18n.t('album.pendingOverwriteToast', { removed: plan.totalRemoved });
@@ -143,14 +132,41 @@ export function cancelPendingAlbumOverwrite(): void {
   }));
 }
 
+function applyAlbumResults(report: AlbumSyncReport, overwrite: boolean): void {
+  const { results, lines, status, skipped } = report;
+  if (!results) throw new Error(i18n.t('album.noCache'));
+  if (status === 'succeeded' && !Object.keys(results).length && Object.keys(skipped ?? {}).length) {
+    const message = i18n.t('album.skippedAll');
+    useAlbum.setState({ lines: [...lines, message], lastPlan: null });
+    notifyToast('success', message);
+    return;
+  }
+  try {
+    applyAlbumPlan(planAlbumSync(results, overwrite), lines);
+  } catch (error) {
+    if (error instanceof AlbumMismatchError) {
+      // Keep the toast short, but show every blocked tab in the scan/replay log.
+      const details = error.mismatches.map(({ tab, matched, expected, unmatched }) => {
+        const counts = `${i18n.t(`album.${tab}`)} ${matched}/${expected}`;
+        if (!unmatched.length) return counts;
+        const names = unmatched.slice(0, 20).map((name) => name.replace(/\s+/g, ' ').slice(0, 64));
+        if (unmatched.length > names.length) names.push('…');
+        return `${counts} · ${i18n.t('album.blockedUnmatched')}: ${names.join('、')}`;
+      });
+      useAlbum.setState({ lines: [...lines, details.join('\n')], lastPlan: null });
+    }
+    throw error;
+  }
+}
+
 export async function retryAlbum(): Promise<void> {
   if (useAlbum.getState().busy) return;
   useAlbum.setState({ busy: true, pendingPlan: null });
   try {
     const session = localStorage.getItem(LAST_SESSION_KEY);
     const report = session ? await readAlbumReport(session) : null;
-    if (!report?.results) throw new Error(i18n.t('album.noCache'));
-    applyReport(report, useAlbum.getState().overwrite);
+    if (!report) throw new Error(i18n.t('album.noCache'));
+    applyAlbumResults(report, useAlbum.getState().overwrite);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     useAlbum.setState((state) => ({ lines: [...state.lines, message] }));
@@ -233,7 +249,7 @@ export async function startAlbum(): Promise<void> {
         if (signal.aborted) return;
         if (report) useAlbum.setState({ lines: report.lines });
         if (!report?.results || report.status !== 'succeeded') throw new Error(i18n.t('album.failed'));
-        applyReport(report, overwrite);
+        applyAlbumResults(report, overwrite);
       },
       onError: (message, aborted) => {
         finished = true;

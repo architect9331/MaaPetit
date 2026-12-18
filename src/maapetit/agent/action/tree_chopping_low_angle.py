@@ -608,7 +608,7 @@ def run_low_angle_backward_route(
     walk_step_s: float = tc.DEFAULT_WALK_STEP_S,
     auto_eat: bool = True,
     max_trees: int = tc.DEFAULT_MAX_TREES,
-    max_grid_steps: int = tc.DEFAULT_MAX_GRID_STEPS,
+    max_steps_without_tree: int = tc.DEFAULT_MAX_STEPS_WITHOUT_TREE,
     food_vision: FoodVision | None = None,
     pickup_detector: PickupDetector | None = None,
     dialogue_detector: DialogueDetector | None = None,
@@ -718,6 +718,7 @@ def run_low_angle_backward_route(
                 "under_feet_line_px": int(start_view.under_feet_line_px),
                 "tiles_n": len(start_view.tiles),
             },
+            priority=True,
         )
 
         runtime.log(
@@ -744,10 +745,11 @@ def run_low_angle_backward_route(
         last_recenter_sign = 0
         pending_step_back = False
         pending_shift_px = _STEP_BACKWARD_PROGRESS_PX
-        step_cap = max(1, int(max_grid_steps))
+        step_budget = max(1, int(max_steps_without_tree))
+        last_tree_step = 0  # `grid_steps` when the last tree came down: the step budget counts from there.
         tree_cap = max(0, int(max_trees))
 
-        while grid_steps < step_cap and not runtime.stopped:
+        while grid_steps - last_tree_step < step_budget and not runtime.stopped:
             frame = runtime.capture()
             if frame is None:
                 return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "empty_frame")
@@ -768,10 +770,15 @@ def run_low_angle_backward_route(
                 pending_step_back = False
                 continue
 
-            dismissed, frame = dismiss_fishing_blocking_popup(runtime, frame)
-            if dismissed:
-                runtime.sleep(0.20)
-                continue
+            if (
+                getattr(vision, "tool_tab_ready", False)
+                and not vision.is_tool_visible(frame, runtime=runtime)
+                and callable(getattr(runtime, "ocr", None))
+            ):
+                dismissed, frame = dismiss_fishing_blocking_popup(runtime, frame)
+                if dismissed:
+                    runtime.sleep(0.20)
+                    continue
 
             ok_eat, eaten_now, frame_after = _ensure_stamina(
                 runtime,
@@ -784,7 +791,7 @@ def run_low_angle_backward_route(
             )
             food_eaten += eaten_now
             if not ok_eat:
-                return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "stamina_exhausted")
+                return TreeChoppingResult.stamina_stop(f_vision, trees_chopped, grid_steps, food_eaten)
             if frame_after is not None:
                 frame = frame_after
 
@@ -881,7 +888,7 @@ def run_low_angle_backward_route(
                     runtime.log(f"检测到「联机生机值已耗尽」提示，自动砍树安全停止（共完成 {trees_chopped} 处）。")
                     return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "vitality_exhausted")
                 if outcome == "stamina_exhausted":
-                    return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "stamina_exhausted")
+                    return TreeChoppingResult.stamina_stop(f_vision, trees_chopped, grid_steps, food_eaten)
                 if outcome == "axe_lost":
                     return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "axe_equip_failed")
                 if outcome == "stopped":
@@ -904,6 +911,7 @@ def run_low_angle_backward_route(
                     )
                     continue
                 trees_chopped += 1
+                last_tree_step = grid_steps
                 runtime.log(f"已完成第 {trees_chopped} 处砍树点（低俯角{side_zh} 进站长按砍树 + 长按拾取）。")
                 if tree_cap > 0 and trees_chopped >= tree_cap:
                     runtime.log(f"已达到设定砍树上限（{trees_chopped} 处），自动砍树完成。")
@@ -995,8 +1003,7 @@ def run_low_angle_backward_route(
 
         if runtime.stopped:
             return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "stopped")
-        runtime.log(f"已达到单趟最大步数上限（{step_cap} 步），自动砍树停止（共完成 {trees_chopped} 处）。")
-        return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "max_steps_reached")
+        return tc._steps_without_tree_stop(runtime, step_budget, trees_chopped, grid_steps, food_eaten)
     except NavigationError:
         if runtime.stopped:
             runtime.log(f"自动砍树已手动停止（共完成 {trees_chopped} 处砍树点）。")
