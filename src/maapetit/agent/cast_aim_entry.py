@@ -51,6 +51,8 @@ from maapetit.agent.cast_aim_reach import (
     CastAimReachStore,
     default_reach,
 )
+from maapetit.agent.flick_calibration import FlickTrial
+
 from maapetit.agent.coastal_vision import (
     AimResult,
     COASTAL_FISH_MAX_Y,
@@ -184,6 +186,10 @@ class _CastAimReticleServo:
         self.flick = flick
         self._local_gain = local_gain
         self._planner = planner
+        # Compatibility surface shared with the legacy camera/trial helpers.
+        self.trial: FlickTrial | None = None
+        self.move_seq = 0
+        self.chunk_budget = 1.0
         self._last_route_detoured = False
         self._used_local = False
         self._direct_fraction_cap = direct_fraction_cap
@@ -338,7 +344,7 @@ class _CastAimReticleServo:
             for before, after, aim in ((prev.cx, ret.cx, target.x), (prev.cy, ret.cy, target.y))
         )
 
-    def is_clamped(self, ret: CastReticle) -> bool:
+    def is_clamped(self, ret: CastReticle, *, bg_shift: tuple[float, float] = (0.0, 0.0)) -> bool:
         motion_sample = self._history.motion_sample(ret)
         if motion_sample is None:
             return False
@@ -356,6 +362,12 @@ class _CastAimReticleServo:
     def has_motion_sample(self, ret: CastReticle) -> bool:
         return self._history.motion_sample(ret) is not None
 
+    def limit_time(self, remaining: float) -> None:
+        # The independent entry owns its chunk budget directly; shared camera
+        # helpers may call this for legacy servos, but there is no time limit
+        # beyond the surrounding aim deadline here.
+        return None
+
     def send_single(
         self,
         controller: object,
@@ -366,6 +378,7 @@ class _CastAimReticleServo:
         move_fn: Callable[..., object],
     ) -> None:
         self._sample_consumed = False
+        self.move_seq += 1
         self._history.record(ret, (dx, dy))
         move_fn(controller, dx, dy, humanize=False)
 
@@ -377,9 +390,11 @@ class _CastAimReticleServo:
         dy: int,
         *,
         move_fn: Callable[..., object],
+        near: bool = False,
         between_chunks: Callable[[], None] | None = None,
     ) -> None:
         self._history.clear()
+        self.move_seq += 1
         self._sample_consumed = False
         chunks = _split_reticle_move(dx, dy, max_dx_chunk=460 if between_chunks else None)
         for index, (step_dx, step_dy) in enumerate(chunks):

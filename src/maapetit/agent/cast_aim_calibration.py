@@ -153,9 +153,16 @@ class CastAimGainStore:
             legacy = FlickCalibration((self.mode, *self.content_size)).load()
         except (OSError, ValueError, KeyError):
             return None
-        if legacy is None or legacy == (None, None):
+        if legacy is None:
             return None
-        x, y = legacy
+        if isinstance(legacy, tuple):
+            x, y = legacy
+        else:
+            trial = legacy.snapshot()
+            try:
+                x, y = trial.gain(0), trial.gain(1)
+            except (ArithmeticError, IndexError, AttributeError):
+                return None
         if x is None or y is None:
             return None
         if not (0.5 <= float(x) <= 10.0 and 0.5 <= float(y) <= 10.0):
