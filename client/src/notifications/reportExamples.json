@@ -25,7 +25,7 @@
   },
   "progress/en-US/detailed/with": {
     "title": "12-16 · Manual · Coastal fishing progress",
-    "content": "09:00 to 09:30 (about 30 min)\nSession total · Fishing time 30 min · Casts 52 · Catches 48\nGold quality 3 · Purple quality 7 · Radiant unrecorded · Gold border 1 · New species 2\nEscaped 3 · Timeouts 1\nGold quality  金鳟 ×2, 红鲑 ×1\nPurple quality  虹鳟 ×7\nUnidentified catches 0\nMaaPetit"
+    "content": "09:00 to 09:30 (about 30 min)\nSession total · Fishing time 30 min · Casts 52 · Catches 48\nGold quality 3 · Purple quality 7 · Radiant unrecorded · Gold border 1 · New species 2\nEscaped 3 · Timeouts 1\nGold quality  Golden Rainbow Trout ×2, Sockeye Salmon ×1\nPurple quality  Rainbow Trout ×7\nUnidentified catches 0\nMaaPetit"
   },
   "progress/en-US/detailed/without": {
     "title": "12-16 · Manual · Coastal fishing progress",
@@ -57,7 +57,7 @@
   },
   "failure/en-US/detailed/with": {
     "title": "12-16 · Scheduled · Failed",
-    "content": "09:00 to 09:35 (about 35 min)\nConfirmed succeeded 1 · Failed 1\nSucceeded jobs #1\nFailed jobs #2\nCheck the local run history\nFishing summary · Sessions 1\nFishing time 30 min · Casts 52 · Catches 48\nGold quality 3 · Purple quality 7 · Radiant unrecorded · Gold border 1 · New species 2\nEscaped 3 · Timeouts 1\nGold quality  金鳟 ×2, 红鲑 ×1\nPurple quality  虹鳟 ×7\nUnidentified catches 0\nMaaPetit"
+    "content": "09:00 to 09:35 (about 35 min)\nConfirmed succeeded 1 · Failed 1\nSucceeded jobs #1\nFailed jobs #2\nCheck the local run history\nFishing summary · Sessions 1\nFishing time 30 min · Casts 52 · Catches 48\nGold quality 3 · Purple quality 7 · Radiant unrecorded · Gold border 1 · New species 2\nEscaped 3 · Timeouts 1\nGold quality  Golden Rainbow Trout ×2, Sockeye Salmon ×1\nPurple quality  Rainbow Trout ×7\nUnidentified catches 0\nMaaPetit"
   },
   "failure/en-US/detailed/without": {
     "title": "12-16 · Scheduled · Failed",

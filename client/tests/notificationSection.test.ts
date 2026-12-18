@@ -130,7 +130,7 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   const detailed = renderToStaticMarkup(createElement(NotificationSection));
   const detailedSample = reportPreview(undefined, 'detailed', true, 'failure');
   expect(detailed).toContain(detailedSample.title);
-  expect(detailed).toContain(detailedSample.content.split('\n').find((line) => line.includes('虹鳟')));
+  expect(detailed).toContain(detailedSample.content.split('\n').find((line) => line.includes('Rainbow Trout')));
   expect(detailed).toContain(i18n.t('aggregator.priceSubscriptions.title'));
   const detailedToggle = fishingToggle(detailed);
   expect(detailedToggle).toBeDefined();
@@ -231,14 +231,35 @@ it('does not infer missing credentials or expose desktop-only links on the web',
 });
 
 it('matches the host language fallback and omits disabled statistics', () => {
-  expect(reportPreview('ja-JP', 'detailed', false)).toEqual({
-    title: '12-16 · Scheduled · Failed',
-    content: '09:00 to 09:35 (about 35 min)\nConfirmed succeeded 1 · Failed 1\nSucceeded jobs #1\nFailed jobs #2\nCheck the local run history\nMaaPetit',
+  const japanese = reportPreview('ja-JP', 'detailed', false);
+  expect(japanese).toEqual({
+    title: i18n.t('notificationReport.previewSampleFailureTitle', { lng: 'ja-JP' }),
+    content: [
+      'notificationReport.previewSampleFailureTime',
+      'notificationReport.previewSampleConfirmed',
+      'notificationReport.previewSampleSucceededJobs',
+      'notificationReport.previewSampleFailedDetail',
+      'notificationReport.previewSampleCheckHistory',
+      'notificationReport.reportSignOff',
+    ].map((key) => i18n.t(key, { lng: 'ja-JP' })).join('\n'),
   });
-  expect(reportPreview('system', 'compact', false).content).toBe(
-    detectSystemLanguage().toLowerCase().startsWith('zh')
-      ? '09:00 至 09:35（约 35 分钟）\n成功 1/2\n失败任务 #2\nMaaPetit敬上'
-      : '09:00 to 09:35 (about 35 min)\nSucceeded 1/2\nFailed jobs #2\nMaaPetit',
+  expect(japanese.content).not.toMatch(/Failed jobs|金鳟|虹鳟/);
+
+  const vietnamese = reportPreview('vi-VN', 'detailed', true, 'failure');
+  expect(vietnamese.title).toBe('12-16 · Lịch trình · Tác vụ thất bại');
+  expect(vietnamese.content).toContain('Cá Hồi Vân');
+  expect(vietnamese.content).toContain('Cá Hồi Đỏ');
+  expect(vietnamese.content).toContain('Thân ái, MaaPetit');
+  expect(vietnamese.content).not.toMatch(/金鳟|红鲑|虹鳟|Failed jobs|Coastal/);
+
+  expect(reportPreview('zh-CN', 'compact', false).content).toBe(
+    '09:00 至 09:35（约 35 分钟）\n成功 1/2\n失败任务 #2\nMaaPetit敬上',
+  );
+  expect(reportPreview('en-US', 'compact', false).content).toBe(
+    '09:00 to 09:35 (about 35 min)\nSucceeded 1/2\nFailed jobs #2\nMaaPetit',
+  );
+  expect(reportPreview('system', 'compact', false)).toEqual(
+    reportPreview(detectSystemLanguage(), 'compact', false),
   );
 });
 
