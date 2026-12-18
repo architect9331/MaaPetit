@@ -13,7 +13,7 @@ import numpy as np
 from maapetit.agent import coastal_vision as cv
 from maapetit.agent import fishing_vision as fv
 from maapetit.agent.adaptive_flick import AdaptiveProfile, AxisResponse, camera_shift, raw_size, scene_sample
-from maapetit.agent.flick_calibration import FlickCalibration
+from maapetit.agent.flick_calibration import AdaptiveCalibration, FlickCalibration, FlickModel, Sample
 from maapetit.agent.game_view import GameViewport
 
 
@@ -74,6 +74,27 @@ class AdaptiveFlickTests(unittest.TestCase):
         self.assertTrue(blocked(fish, mask, player_xy=(550, 420), bank_aware=True))
         mask[:, 665:700] = 255
         self.assertTrue(blocked(replace(fish, cx=810), mask, player_xy=(640, 420), bank_aware=True))
+
+    def test_bank_exception_is_opt_in_during_patrol_selection(self):
+        from maapetit.agent.action.inland_lake_fishing import _select_ready_inland_fishes
+        mask = np.zeros((720, 1280), np.uint8)
+        mask[:, 780:] = 255
+        fish = cv.FishShadow(781, 420, 500, 90, (760, 400, 42, 40), 141)
+        args = dict(frame=background(), seg_res=None, water_mask=mask, approach_shore=False, plan_frame=Mock())
+        self.assertEqual(_select_ready_inland_fishes([fish], **args), ([], None))
+        self.assertEqual(_select_ready_inland_fishes([fish], bank_aware=True, **args), ([fish], None))
+
+    def test_camera_compensation_applies_once_and_respects_chunk_budget(self):
+        profile = AdaptiveProfile('pond', None)
+        profile.x = AxisResponse(8, True)
+        servo = cv._AdaptiveReticleServo(cv.CoastalAdaptiveTracker(), 1, profile)
+        start = ring(400, 320)
+        servo.limit_time(0.08)
+        self.assertEqual(servo.approach_move(start, 900, 320, 500, direct=True), (460, 0))
+        servo.send_split(object(), start, 320, 0, move_fn=lambda *a, **kw: True)
+        servo.shift = (35, 0)
+        self.assertFalse(servo.awaiting_response(ring(475, 320), bg_shift=(35, 0)))
+        self.assertTrue(servo.awaiting_response(ring(435, 320), bg_shift=(35, 0)))
 
     def test_pond_scan_preserves_real_fish_and_updates_bank_after_camera_pan(self):
         from maapetit.agent.action.inland_lake_fishing import _make_pond_aim_scan
@@ -273,7 +294,11 @@ class AdaptiveFlickTests(unittest.TestCase):
 
     def test_cache_isolation_restart_and_discard_interrupted_trial(self):
         original = FlickCalibration(('pond', 1920, 1080))
-        original.save((9, 9), (True, True))
+        model = FlickModel()
+        trial = model.snapshot()
+        trial.best[1] = Sample(540, 60, 0, 160, 2, True)
+        model.commit(trial, True)
+        self.assertTrue(original.save(model))
         profile = AdaptiveProfile('pond', (1920, 1080))
         x, y = profile.begin()
         self.assertFalse(x.confirmed)
@@ -294,8 +319,8 @@ class AdaptiveFlickTests(unittest.TestCase):
         self.runtime.controller.resolution = (1280, 720)
         profile.commit(self.runtime, x, y)
         self.assertFalse(profile.y.confirmed)
-        self.assertEqual(FlickCalibration(('pond', 1920, 1080), adaptive=True).load(), (4, None))
-        self.assertEqual(original.load(), (9, 9))
+        self.assertEqual(AdaptiveCalibration(('pond', 1920, 1080)).load(), (4, None))
+        self.assertEqual(original.load().axes, model.axes)
 
     def test_failed_long_move_forces_a_bounded_probe_without_discarding_saved_gain(self):
         profile = AdaptiveProfile('pond', (1920, 1080))
@@ -586,7 +611,7 @@ class AdaptiveFlickTests(unittest.TestCase):
         self.assertFalse(servo.recovered_progress(ret, [current], 1.55))
 
     def test_previous_screen_only_cache_is_ignored(self):
-        cache = FlickCalibration(('pond', 2560, 1440), adaptive=True)
+        cache = AdaptiveCalibration(('pond', 2560, 1440))
         cache.path.parent.mkdir(parents=True, exist_ok=True)
         cache.path.write_text('{"version":3,"x":10.15,"y":11.75}')
         self.assertIsNone(cache.load())

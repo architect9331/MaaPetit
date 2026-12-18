@@ -9,7 +9,7 @@ from typing import Literal
 import cv2
 import numpy as np
 
-from maapetit.agent.flick_calibration import ADAPTIVE_GAIN_MAX, FlickCalibration
+from maapetit.agent.flick_calibration import ADAPTIVE_GAIN_MAX, AdaptiveCalibration
 from maapetit.agent.img_types import Frame
 from maapetit.agent.protocols import RuntimeProtocol
 
@@ -242,7 +242,7 @@ class AdaptiveProfile:
         self.probe_next = False
         self.mode = mode
         self.size = size
-        self.cache = FlickCalibration((mode, *size), adaptive=True) if size else None
+        self.cache = AdaptiveCalibration((mode, *size)) if size else None
         saved = self.cache.load() if self.cache else None
         x, y = saved or (None, None)
         self.scale = min(3.0, max(1.0, size[0] / 1280)) if size else 1.0
