@@ -5,6 +5,9 @@ export default {
     plusSuffix: " (고급)",
     locateOnIslet: "강조",
     coinsAmount: "{{price}} 코인",
+    creatureAlbum: "게임 도감",
+    creatureAlbumHint: "게임 기본 순서로 묶어 표시합니다. 필터를 적용해도 원래 칸 번호와 세트 전체 진행도가 유지됩니다.",
+    otherCreatures: "기타 생물",
     creatureSearchPlaceholder: "생물 이름, 세트 또는 병음 검색",
     creatureColPrice: "판매가",
     backTo: "{{label}}(으)로 돌아가기",
@@ -448,7 +451,7 @@ export default {
     "openSite": "원본 사이트 열기",
     "subscriptions": {
         "title": "구매 알림",
-        "hint": "클라이언트가 실행 중일 때 확인하며 설정에서 활성화한 QQ 봇 또는 Webhook으로 보냅니다. 기본 시간은 내일 09:00입니다.",
+        "hint": "클라이언트가 실행 중일 때 확인하며 설정에서 활성화한 WeChat, QQ 봇 또는 Webhook으로 보냅니다. 기본 시간은 내일 09:00입니다.",
         "itemName": "아이템 이름",
         "itemPlaceholder": "아이템 이름 입력 또는 검색",
         "remindAt": "알림 시간",
@@ -473,18 +476,18 @@ export default {
         "notificationNoListings": "현재 판매 중인 상품이 없습니다.",
         "notificationNoStarCodes": "판매 목록은 있지만 사용할 수 있는 별 코드가 없습니다.",
         "notificationStarCodes": "별 코드",
-        "notificationSetupNotice": "알림을 받으려면 알림 설정에서 외부 알림을 켜고 QQ 봇 또는 Webhook을 설정하세요.",
+        "notificationSetupNotice": "알림을 받으려면 알림 설정에서 외부 알림을 켜고 WeChat, QQ 봇 또는 Webhook을 설정하세요.",
         "openNotificationSettings": "알림 설정 열기"
     },
     "priceSubscriptions": {
         "tabTitle": "가격 알림",
         "title": "최고가 알림",
-        "description": "현재 가격 갱신 구간에 구독한 작물이나 전체 작물 중 새 최고가가 나오면 설정된 QQ 봇 또는 웹훅으로 알려 드립니다.",
+        "description": "현재 가격 갱신 구간에 구독한 작물이나 전체 작물 중 새 최고가가 나오면 설정된 WeChat, QQ 봇 또는 웹훅으로 알려 드립니다.",
         "cropLabel": "작물 선택",
         "addCrop": "이 작물 최고가 알림",
         "addAll": "전체 최고가 알림",
         "refreshHint": "가격 데이터는 보통 12:00와 20:00에 갱신됩니다. 클라이언트가 실행 중이고 알림 채널을 사용할 수 있을 때 주기적으로 확인합니다.",
-        "notificationSetupHint": "가격 알림을 받으려면 알림 설정에서 QQ 봇 또는 웹훅을 활성화하세요.",
+        "notificationSetupHint": "가격 알림을 받으려면 알림 설정에서 WeChat, QQ 봇 또는 웹훅을 활성화하세요.",
         "openNotificationSettings": "알림 설정 열기",
         "allCrops": "전체 작물",
         "cropScope": "현재 가격 구간에 이 작물의 새 최고가가 나오면 알림",
@@ -715,6 +718,9 @@ export default {
 },
   // 공통
   common: {
+    retry: "다시 시도",
+    more: "더보기",
+    backToTasks: "작업 목록으로 돌아가기",
     workbenchSaveFailed: '수집 진행 상황을 저장하지 못했습니다. 앱을 닫으면 변경 사항이 사라질 수 있습니다.',
     confirm: '확인',
     cancel: '취소',
@@ -779,6 +785,10 @@ export default {
 
   // 설정
   settings: {
+    hotkeyStartDesc: "오른쪽 키 입력 칸을 클릭한 뒤 원하는 키 또는 조합 키를 눌러 등록하세요",
+    hotkeyStopDesc: "실행 중인 플로우 작업을 즉시 중지합니다(시작 단축키와 같을 수 없음)",
+    hotkeyToggleDesc: "키보드 키, 조합 키 및 마우스 측면 버튼 1 / 2 / 가운데 버튼 지원",
+    pressEscCancel: "Esc로 취소",
     title: '설정',
     autoSaveHint: '모든 변경 사항은 자동 저장됩니다',
     appearance: '외관',
@@ -1096,6 +1106,21 @@ export default {
 
   // 작업 항목
   taskItem: {
+    crownCompleted: "완료됨",
+    crownClaimable: "수령 가능",
+    crownPending: "도전 예정",
+    crownDisabled: "미선택",
+    crownSummary: "이번 주기 {{stars}}/{{total}}★ · {{status}}",
+    accountStateFailed: "계정 상태 읽기 실패: {{error}}",
+    accountStateFailedShort: "상태 읽기 실패",
+    accountSkipHint: "선택을 유지한 채 현재 주기는 자동 건너뛰기하며 다음 주기에 자동 복원됩니다.",
+    accountRecheckHint: "실행 전에 계정 상태를 다시 확인합니다.",
+    readonlyWhileRunning: "실행 중에는 옵션을 변경할 수 없습니다(중지 후 수정 가능)",
+    currentStep: "현재 단계",
+    queueProgress: "대기열 진행률",
+    queueProgressValue: "{{current}} / {{total}}번째",
+    elapsedDuration: "경과 시간",
+    noExtraParams: "{{name}} · 추가 옵션 없음",
     usageGuide: '사용 안내',
     options: '옵션 설정',
     noOptions: '설정 가능한 옵션이 없습니다',
@@ -1205,7 +1230,7 @@ export default {
     remove: '삭제',
     seconds: '초',
     direction: '방향',
-    empty: '단계가 없어 귀가 후 제자리에 머뭅니다.',
+    empty: '단계가 없습니다. "단계 추가"로 새 단계를 추가하세요.',
     clear: '잘못된 경로 지우기',
   },
   optionEditor: {
@@ -1245,6 +1270,14 @@ export default {
 
   // 프리셋
   preset: {
+    fromPreset: "내장 프리셋으로 새로 만들기",
+    taskItemCount: "{{count}}개",
+    importToCreate: "설정 가져와서 만들기",
+    presetHint: "생성 후에도 언제든지 작업을 추가·삭제하고 옵션을 수정할 수 있습니다",
+    emptyFlowsTitle: "아직 플로우가 없습니다",
+    emptyFlowsDesc: "빈 플로우를 만들어 자유롭게 구성하거나 아래 내장 프리셋으로 바로 시작하세요",
+    resizeQueueHint: "드래그하여 대기열 너비 조절, 더블 클릭으로 초기화",
+    closeMultipleFlowsConfirm: "선택한 {{count}}개의 플로우를 닫으시겠습니까? 닫은 항목은 '최근 닫은 항목'에서 복원할 수 있습니다.",
     title: '프리셋 선택',
     hint: '미리 정의된 작업 구성을 원클릭으로 적용하여 빠르게 시작하세요',
     emptyTitle: '이 인스턴스에 아직 작업이 없습니다',
@@ -1378,6 +1411,7 @@ export default {
     skipped: '건너뜀',
   },
   logs: {
+    resizeHeightHint: "드래그하여 로그 높이 조절, 더블 클릭으로 초기화",
     title: '실행 로그',
     clear: '지우기',
     autoscroll: '자동 스크롤',
@@ -1469,6 +1503,12 @@ export default {
 
   // 디버그
   debug: {
+    appVersion: "{{name}} 버전",
+    runtimeEnv: "실행 환경",
+    cwdLabel: "현재 작업 디렉터리",
+    exeDirLabel: "프로그램 디렉터리",
+    webview2DirLabel: "WebView2 디렉터리",
+    cleanupHint: "오래된 설치 파일과 임시 캐시만 정리하며 설정·진행도·로그인 상태는 유지됩니다",
     logRetention: '로그 파일 보관 기간',
     logRetentionHint: '매일 유휴 시 자동 확인하며, 디스크 용량 과다 사용을 막는 용량 상한 보호가 기본 활성화됩니다',
     keepAllLogs: '모두 보관',
@@ -1525,7 +1565,7 @@ export default {
     openLogDir: '로그 폴더 열기',
     exportLogs: '로그 내보내기',
     exportLogsHint:
-      '24.5 MB 이하의 zip 하나로 묶어 Issue에 바로 첨부할 수 있습니다. 최신 실행 로그와 실패 스크린샷을 우선 보존하고, 오래된 파일은 포함된 목록에 기록합니다',
+      '로그 ZIP(최대 24.5 MB)에는 스크린샷, 계정 기록, 크래시 덤프가 포함되지 않습니다. 공유 전 개인 정보를 확인하세요.',
     exportingLogs: '로그 내보내는 중...',
     logsExported: '로그를 내보냈습니다',
     exportLogsFailed: '로그 내보내기 실패',
@@ -1565,7 +1605,7 @@ export default {
     context: '실패 전후 로그',
     moreLogs: '보고서에 {{report}}개 포함. ZIP의 전체 로그 {{total}}개 확인',
     diagnostics: '전체 진단 파일 첨부',
-    diagnosticsHint: '개발자 요청 시에만 선택하세요. 다른 작업의 로그, 설정 및 스크린샷이 포함될 수 있으니 공유 전에 확인하세요.',
+    diagnosticsHint: '개발자 요청 시에만 선택하세요. 공유 전 다른 작업의 로그를 확인하세요.',
     largeZip: '저장된 ZIP이 GitHub의 25 MB 제한을 초과합니다. 진단 파일과 스크린샷을 따로 첨부하세요.',
     diagnosticsFailed: '진단 파일이 포함된 ZIP을 저장하지 못했습니다. 로그와 저장 위치를 확인하거나 선택을 해제하고 다시 시도하세요.',
     addImage: '스크린샷 추가',
@@ -1759,12 +1799,17 @@ export default {
 
   // 환영 대화상자
   welcome: {
+    fromSettingsHint: "설정 · 정보의 '환영 안내 보기'에서 열림",
     dismiss: '확인했습니다',
     viewAgain: '환영 메시지 보기',
   },
 
   // 신규 사용자 가이드
   onboarding: {
+    sidebarTitle: "플로우 작업 공간",
+    sidebarMessage: "왼쪽 사이드바 상단에서 메인 '플로우'를 관리하고, 아래 그룹에서 플래너·도감·커뮤니티 허브·상주 보조·통계 페이지를 열 수 있습니다.",
+    startTitle: "작업 시작",
+    startMessage: "작업과 예약 규칙을 설정한 뒤 오른쪽 상단의 '시작'을 누르면 대기열 순서대로 자동 실행되며 하단 로그 창이 자동으로 열립니다.",
     title: '기기 연결',
     message:
       '오른쪽 "연결 설정" 패널에서 기기를 선택하고 리소스를 로드하면 작업을 실행할 준비가 완료됩니다.',
@@ -1972,6 +2017,24 @@ export default {
 
   // 예약
   schedule: {
+    weekdaysMonToFri: "월~금",
+    addPolicyBtn: "규칙 추가",
+    clickPolicyHint: "규칙을 클릭하여 편집 창 열기",
+    editPolicyTitle: "예약 규칙 편집",
+    addPolicyTitle: "예약 규칙 추가",
+    dialogDesc: "현재 플로우 '{{name}}'에 적용 · 누락 또는 실패 기록은 실행 로그에 자동 저장됩니다",
+    deletePolicyBtn: "규칙 삭제",
+    savePolicyBtn: "규칙 저장",
+    enablePolicy: "규칙 사용",
+    multiTimesHint: "여러 시간대 지원 ({{tz}})",
+    currentSummary: "현재 요약",
+    shortWeekday0: "일",
+    shortWeekday1: "월",
+    shortWeekday2: "화",
+    shortWeekday3: "수",
+    shortWeekday4: "목",
+    shortWeekday5: "금",
+    shortWeekday6: "토",
     title: '예약 실행',
     button: '예약',
     addPolicy: '예약 추가',
@@ -2014,6 +2077,10 @@ export default {
 
   // 컨텍스트 메뉴
   contextMenu: {
+    renameInstance: "이름 바꾸기",
+    duplicateInstance: "플로우 복제",
+    rename: "이름 바꾸기",
+    doubleClick: "더블 클릭",
     // 탭 컨텍스트 메뉴
     newTab: '새 탭',
     duplicateTab: '탭 복제',
@@ -2077,6 +2144,7 @@ export default {
 
   // 권한 프롬프트
   permission: {
+    dialogDesc: "선택한 컨트롤러로 화면 캡처 및 키보드·마우스 입력을 보내려면 관리자 권한이 필요합니다",
     title: '관리자 권한이 필요합니다',
     message:
       '현재 컨트롤러가 대상 창을 조작하려면 관리자 권한이 필요합니다. 관리자 권한으로 재시작하세요.',
@@ -2094,6 +2162,9 @@ export default {
 
   // VC++ 런타임
   vcredist: {
+    missingBadge: "런타임 누락",
+    downloadingFile: "{{filename}} 다운로드 중",
+    downloadBlockedHint: "다운로드가 차단된 경우 아래 버튼으로 다시 시도하거나 Microsoft 공식 페이지에서 직접 받으세요.",
     title: '런타임 누락 또는 구버전',
     description: 'MaaFramework가 제대로 작동하려면 최신 버전의 Microsoft Visual C++ 런타임이 필요합니다.',
     downloading: '런타임 다운로드 중...',
@@ -2441,6 +2512,7 @@ export default {
 
   // 실행 전 환경 검사
   preflight: {
+    dialogDesc: "시작 전 확인이 필요한 설정 또는 환경 항목이 감지되었습니다",
     title: '시작 전 확인',
     onceHint: '이 안내는 한 번만 표시되며 \'계속 실행\'을 누르면 다시 나타나지 않습니다.',
     fixFirst: '먼저 수정하기',
@@ -2575,7 +2647,7 @@ export default {
       capped: '다음 색상은 보드 한도를 초과하여 99개로 기록했습니다. {{names}}',
       stock: '위에 표시된 꽃봉오리나 꽃나무를 게임 창고에 준비하세요. 배치 전에 전체 배치에 필요한 수량을 확인합니다. 한 가지 색이라도 부족하면 부족한 수량을 알리고 꽃을 한 송이도 배치하지 않습니다.',
       sizeLimit: '현재 배치는 {{rows}}×{{cols}}입니다. 자동 배치는 최대 {{limit}}×{{limit}}까지 지원합니다. 행과 열을 각각 {{limit}}칸 이하로 조정해 주세요.',
-      autoLocate: '먼저 게임에서 {{rows}}×{{cols}} 크기의 빈 땅을 찾아 화면 중앙에 맞추세요. 시작 후 게임 화면으로 돌아가 마우스에서 손을 떼세요. 도우미가 수직 시점과 10층으로 조정한 뒤 마우스 휠로 화면을 최대한 축소합니다. 배치 전에는 네 모서리만 확인합니다. 녹색 테두리가 보이면 꽃을 놓고 빨간색 테두리가 보이면 해당 칸을 건너뛰고 계속합니다. 구분하기 어려우면 멈추며, 이미 배치한 꽃은 그대로 유지됩니다.',
+      autoLocate: '먼저 게임에서 {{rows}}×{{cols}} 크기의 빈 땅을 찾아 화면 중앙에 맞추세요. 시작 후 게임 화면으로 돌아가 마우스에서 손을 떼세요. 도우미가 10층으로 맞추고 마우스 휠로 화면을 최대한 축소한 다음, 마우스 오른쪽 버튼을 누른 채 아래로 드래그해 수직 시점으로 전환합니다. 배치 전에는 네 모서리만 확인합니다. 녹색 테두리가 보이면 꽃을 놓고 빨간색 테두리가 보이면 해당 칸을 건너뛰고 계속합니다. 구분하기 어려우면 멈추며, 이미 배치한 꽃은 그대로 유지됩니다.',
       desktop: 'Windows 데스크톱 앱과 중국어 간체 게임 화면이 필요합니다.',
       starting: '연결 중입니다. 게임으로 돌아가세요.',
       stop: '중지',
@@ -2757,6 +2829,14 @@ export default {
 
   // 작물·퇴비 플래닝 워크벤치
   cropWorkbench: {
+    durationZero: "0분",
+    durationHoursMinutes: "{{h}}시간 {{m}}분",
+    durationHours: "{{h}}시간",
+    durationMinutes: "{{m}}분",
+    rankNormal: "일반",
+    rankGood: "우수",
+    rankPurple: "특우(보라)",
+    rankGold: "특등(골드)",
     recommendationSafetyNote: '한 번의 퇴비화에는 재료를 최대 50개까지 넣을 수 있습니다. 추천 배합에는 점수 여유분이 포함되며, 표시 기준과 예상치는 기존 등급 규칙을 유지하므로 실제 게임 내 결과를 우선해 주세요.',
     inputCountBadge: '투입 {{count}} / {{max}}개',
     inputLimitReached: '1회 투입 한도(최대 {{max}}개)에 도달했습니다',
@@ -2868,6 +2948,13 @@ export default {
 
   // 요리 레시피 워크벤치
   cookingWorkbench: {
+    customSlotTitle: "슬롯 재료 선택(원가 및 가성비 실시간 계산)",
+    resetDishCustom: "기본값 복원",
+    customOnlyFilter: "사용자 지정만 보기 ({{count}})",
+    resetAllCustom: "사용자 지정 전체 초기화 ({{count}})",
+    resetAllCustomTitle: "사용자 지정 슬롯 전체 초기화",
+    resetAllCustomMessage: "총 {{count}}개 요리의 사용자 지정 재료를 모두 초기화하고 기본 최저가 기준으로 되돌리시겠습니까? (현재 필터 밖의 요리 포함)",
+    confirmReset: "초기화 확인",
     pantryExactOnly: "이 재료를 명시한 레시피만",
     customizedBadge: "사용자 설정됨",
     ingredientCost: "재료비 {{price}} 코인",
@@ -2967,6 +3054,7 @@ export default {
   },
   redesign: {
     nav: {
+      blankInstance: "빈 플로우 새로 만들기",
       instances: '인스턴스',
       planning: '플래닝',
       communityAndTools: '커뮤니티 및 도구',
@@ -2980,6 +3068,7 @@ export default {
       settings: '설정',
       expandSidebar: '사이드바 펼치기',
       collapseSidebar: '사이드바 접기',
+      sidebarLabel: '탐색',
       newInstance: '새 흐름',
       running: '실행 중',
     },
@@ -3158,6 +3247,8 @@ export default {
   },
 
   minimap: {
+    renderError: "미니맵 렌더링 오류",
+    retryRender: "다시 렌더링",
     toggleTitle: '미니맵',
     open: '미니맵 오버레이 열기 (캡처 제외·클릭 통과)',
     close: '미니맵 오버레이 숨기기 (백그라운드 위치 추적 유지)',
@@ -3842,6 +3933,75 @@ export default {
         monthLine: '이번 달 금 {{gold}} · 보라 {{purple}} · 빛나는 {{radiant}}',
       },
     },
+  },
+  framework: {
+    downloadFullPackage: "전체 패키지 다운로드",
+    loaded: "프레임워크 로드 완료",
+  },
+  confirm: {
+    closeTabTitle: "플로우 닫기",
+  },
+  fishingOverlay: {
+    headerHint: "헤더 클릭으로 펼치기/접기, 드래그하여 위치 이동",
+    title: "낚시 일보",
+    unitFish: "마리",
+    perHourShort: "/시간",
+    tierGoldShort: "금",
+    tierPurpleShort: "보라",
+    tierNormalShort: "일반",
+    radiantShort: "찬란",
+    statusLive: "자동 실행 중",
+    statusPreview: "미리보기",
+    statusConnected: "연결됨",
+    lockTooltipLocked: "전체 클릭 통과 잠김(Alt를 누른 채 헤더에 마우스를 올려 잠금 해제)",
+    lockTooltipSmart: "스마트 통과 중(본문 통과, 클릭하여 전체 통과 잠금)",
+    expandTooltip: "상세 펼치기",
+    collapseTooltip: "간략히 접기",
+    kpiCatches: "실제 총 어획",
+    sessionsCount: "{{n}}회",
+    kpiCasts: "캐스팅 횟수",
+    unitCast: "회",
+    avgPerSession: "회당 평균 {{n}}회",
+    kpiEfficiency: "{{mode}} 효율",
+    unitPerHour: "마리/시간",
+    kpiCatchRate: "입질 성공률",
+    escapedTimeouts: "놓침 {{escaped}} · 시간 초과 {{timeouts}}",
+    kpiRevenue: "예상 수익",
+    currency: "코인",
+    avgPerFish: "평균 {{n}}/마리",
+    pendingStats: "집계 대기",
+    actualBadge: "실제",
+    prevHourLabel: "지난 1시간 {{range}}",
+    noRecord: "기록 없음",
+    prevHourMeta: "{{catches}}마리 · 유효 {{mins}}분 · 1시간 환산",
+    prevHourEmpty: "지난 1시간 어획 기록이 없습니다",
+    estimateBadge: "예상",
+    curHourLabel: "현재 1시간 {{range}}",
+    curHourMeta: "{{catches}}마리 · 약 {{mins}}분 · 현재 시간 표본",
+    curHourEmpty: "이번 1시간에는 아직 어획이 없습니다",
+    hourlyTitle: "6시 이후 시간대별 실적 · 마릿수 · 마리/시간",
+    hourlySince: "{{hour}}부터 · ",
+    hourlyHours: "{{n}}시간",
+    rarityLabel: "희귀도",
+    goldLabel: "금",
+    purpleLabel: "보라",
+    radiantLabel: "찬란",
+    normalLabel: "일반",
+    todaySpecies: "오늘 어종 {{species}}종 · {{catches}}마리",
+    revenueFormula: "수익 = 도감 최고 판매가 × 0.8 기준 추정",
+    emptyToday: "오늘 어획 기록이 아직 없습니다. 낚시를 시작하면 실시간으로 갱신됩니다",
+    moreSpeciesHint: "나머지 {{n}}종은 메인 화면 낚시 통계에서 확인하세요",
+    latestBadge: "최신",
+    castNo: "· {{n}}번째 투척",
+    lockedAltHint: "클릭 통과 잠김 (Alt로 해제)",
+    sinceSixAm: "06:00부터",
+    minUnit: "{{n}}분",
+    secUnit: "{{n}}초",
+    modeCoastal: "해안",
+    modeBazaar: "장터",
+    modeInland: "연못",
+    modeSpot: "정점",
+    modeAssist: "상주",
   },
   integrity: {
     badge: {

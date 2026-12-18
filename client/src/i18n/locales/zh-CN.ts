@@ -5,6 +5,9 @@ export default {
     plusSuffix: "（进阶）",
     locateOnIslet: "点亮",
     coinsAmount: "{{price}} 碎钱",
+    creatureAlbum: "游戏图鉴",
+    creatureAlbumHint: "按游戏默认顺序分组，筛选后保留原格号。进度按整组计算。",
+    otherCreatures: "其他生物",
     creatureSearchPlaceholder: "搜索生物名称、套装或拼音",
     creatureColPrice: "售价",
     backTo: "返回 {{label}}",
@@ -448,7 +451,7 @@ export default {
     "openSite": "打开原站",
     "subscriptions": {
         "title": "购物提醒",
-        "hint": "提醒会在客户端运行时检查，并通过设置中启用的 QQ 机器人或 Webhook 发送。默认时间为明天 09:00。",
+        "hint": "提醒会在客户端运行时检查，并通过设置中启用的微信、QQ 机器人或 Webhook 发送。默认时间为明天 09:00。",
         "itemName": "物品名称",
         "itemPlaceholder": "输入或搜索物品名称",
         "remindAt": "提醒时间",
@@ -473,18 +476,18 @@ export default {
         "notificationNoListings": "当前没有查到在售记录。",
         "notificationNoStarCodes": "查到在售记录，但没有可用星空码。",
         "notificationStarCodes": "星空码",
-        "notificationSetupNotice": "请在通知设置中启用外部通知，并配置 QQ 机器人或 Webhook，提醒才会发送。",
+        "notificationSetupNotice": "请在通知设置中启用外部通知，并配置 微信、QQ 机器人或 Webhook，提醒才会发送。",
         "openNotificationSettings": "前往通知设置"
     },
     "priceSubscriptions": {
         "tabTitle": "菜价订阅",
         "title": "最高菜价提醒",
-        "description": "当订阅作物或全品类在当前菜价窗口出现新高时，通过已配置的 QQ 机器人或 Webhook 通知。",
+        "description": "当订阅作物或全品类在当前菜价窗口出现新高时，通过已配置的 微信、QQ 机器人或 Webhook 通知。",
         "cropLabel": "选择作物",
         "addCrop": "订阅该作物最高价",
         "addAll": "订阅全品类最高价",
         "refreshHint": "菜价数据通常在 12:00 和 20:00 更新；客户端运行且通知渠道可用时会定期检查。",
-        "notificationSetupHint": "请先在通知设置中启用 QQ 机器人或 Webhook，才能收到菜价提醒。",
+        "notificationSetupHint": "请先在通知设置中启用 微信、QQ 机器人或 Webhook，才能收到菜价提醒。",
         "openNotificationSettings": "前往通知设置",
         "allCrops": "全品类",
         "cropScope": "当前菜价窗口内该作物出现新高时提醒",
@@ -715,6 +718,9 @@ export default {
 },
   // 通用
   common: {
+    retry: "重试",
+    more: "更多",
+    backToTasks: "返回任务列表",
     workbenchSaveFailed: '收藏进度保存失败。本次更改可能在关闭客户端后丢失。',
     confirm: '确定',
     cancel: '取消',
@@ -779,6 +785,10 @@ export default {
 
   // 设置
   settings: {
+    hotkeyStartDesc: "点击右侧按键框后直接按下目标按键或组合键完成录制",
+    hotkeyStopDesc: "立即停止当前正在运行的自动流任务（不应与开始任务快捷键相同）",
+    hotkeyToggleDesc: "支持键盘按键、组合键以及鼠标侧键 1 / 侧键 2 / 中键",
+    pressEscCancel: "按 Esc 取消",
     title: '设置',
     autoSaveHint: '所有修改自动保存',
     appearance: '外观',
@@ -1090,6 +1100,21 @@ export default {
 
   // 任务项
   taskItem: {
+    crownCompleted: "已完成",
+    crownClaimable: "待领奖",
+    crownPending: "将挑战",
+    crownDisabled: "未勾选",
+    crownSummary: "本期 {{stars}}/{{total}} 星 · {{status}}",
+    accountStateFailed: "账号状态读取失败：{{error}}",
+    accountStateFailedShort: "状态读取失败",
+    accountSkipHint: "保留勾选，当前周期自动跳过；下个周期自动恢复。",
+    accountRecheckHint: "执行前会再次读取账号状态。",
+    readonlyWhileRunning: "运行期间参数只读，停止后可修改",
+    currentStep: "当前环节",
+    queueProgress: "队列进度",
+    queueProgressValue: "第 {{current}} / {{total}} 项",
+    elapsedDuration: "已运行时长",
+    noExtraParams: "{{name}} · 无额外参数",
     usageGuide: '使用说明',
     options: '配置选项',
     noOptions: '无可配置选项',
@@ -1198,7 +1223,7 @@ export default {
     remove: '删除',
     seconds: '秒',
     direction: '方向',
-    empty: '暂无步骤，回家后会停在落地点。',
+    empty: '暂无步骤，点击「添加步骤」新增一行。',
     clear: '清空无效路线',
   },
   optionEditor: {
@@ -1238,6 +1263,14 @@ export default {
 
   // 预设配置
   preset: {
+    fromPreset: "从内置预设新建",
+    taskItemCount: "{{count}} 项",
+    importToCreate: "导入配置新建",
+    presetHint: "新建后可随时增删任务与修改参数",
+    emptyFlowsTitle: "还没有自动流",
+    emptyFlowsDesc: "新建一个空白自动流自由编排任务，或从下方内置预设一键开始",
+    resizeQueueHint: "拖拽调整队列宽度，双击复位",
+    closeMultipleFlowsConfirm: "确定要关闭选中的 {{count}} 个自动流吗？关闭后可在「最近关闭」中恢复。",
     title: '选择预设方案',
     hint: '一键应用预定义的任务配置，快速开始',
     emptyTitle: '当前自动流还没有任务',
@@ -1364,6 +1397,7 @@ export default {
     skipped: '已跳过',
   },
   logs: {
+    resizeHeightHint: "拖拽调整日志高度，双击复位",
     title: '运行日志',
     clear: '清空',
     autoscroll: '自动滚动',
@@ -1454,6 +1488,12 @@ export default {
 
   // 调试
   debug: {
+    appVersion: "{{name}} 版本",
+    runtimeEnv: "运行环境",
+    cwdLabel: "当前工作目录",
+    exeDirLabel: "程序所在目录",
+    webview2DirLabel: "WebView2 目录",
+    cleanupHint: "清理孤立旧安装包与临时缓存，不影响配置、工作台进度和登录状态",
     logRetention: '日志文件保留时间',
     logRetentionHint: '每日空闲时自动检查，同时默认启用容量上限保护以防止日志或调试截图占满磁盘',
     keepAllLogs: '保留全部',
@@ -1509,7 +1549,7 @@ export default {
     openLogDir: '打开日志目录',
     exportLogs: '导出日志',
     exportLogsHint:
-      '打包为一个不超过 24.5 MB 的压缩包，可直接上传到 Issue；优先保留最新运行的日志和失败截图，较早的文件会列在包内清单中',
+      '日志包上限 24.5 MB，不含游戏截图、账号账本和崩溃转储。日志仍可能含个人信息，分享前请检查。',
     exportingLogs: '正在导出日志...',
     logsExported: '日志已导出',
     exportLogsFailed: '导出日志失败',
@@ -1546,7 +1586,7 @@ export default {
     context: '失败前后日志',
     moreLogs: '报告含 {{report}} 条，展开核对反馈包中的 {{total}} 条日志',
     diagnostics: '附带完整诊断包',
-    diagnosticsHint: '仅在开发者需要时勾选。可能包含其他任务的日志、配置和截图，请在分享前核对。',
+    diagnosticsHint: '仅在开发者需要时勾选。可能包含其他任务的日志，分享前请检查。',
     largeZip: '反馈包已保存，超过 GitHub 的 25 MB 限制。可将诊断包和截图分开上传。',
     diagnosticsFailed: '未能导出含完整诊断包的反馈包。请检查日志和保存位置，或取消勾选后重试。',
     addImage: '添加截图',
@@ -1739,12 +1779,17 @@ export default {
 
   // 欢迎弹窗
   welcome: {
+    fromSettingsHint: "来自设置 · 关于「查看欢迎信息」",
     dismiss: '我知道了',
     viewAgain: '查看欢迎信息',
   },
 
   // 新用户引导
   onboarding: {
+    sidebarTitle: "自动流入口",
+    sidebarMessage: "左侧边栏顶部为「自动流」主工作台，下方分组收纳规划、图鉴、聚合站、常驻辅助与统计等独立页面。",
+    startTitle: "开始运行任务",
+    startMessage: "配置好任务与定时策略后，点击右上角「开始任务」即可按队列顺序自动执行；运行期间底部日志抽屉会自动展开。",
     title: '连接设备',
     message: '在右侧「连接设置」面板中选择设备并加载资源，完成后即可开始运行任务。',
     desktopMessage: '点击左下角连接胶囊选择游戏窗口并加载资源包，状态栏可随时查看或切换连接。',
@@ -1955,6 +2000,24 @@ export default {
 
   // 定时执行
   schedule: {
+    weekdaysMonToFri: "周一至周五",
+    addPolicyBtn: "新增策略",
+    clickPolicyHint: "点击策略弹出编辑窗口",
+    editPolicyTitle: "编辑定时策略",
+    addPolicyTitle: "新增定时策略",
+    dialogDesc: "作用于当前实例「{{name}}」· 错过或失败记录自动写入运行日志",
+    deletePolicyBtn: "删除策略",
+    savePolicyBtn: "保存策略",
+    enablePolicy: "启用策略",
+    multiTimesHint: "支持多时间点 ({{tz}})",
+    currentSummary: "当前摘要",
+    shortWeekday0: "日",
+    shortWeekday1: "一",
+    shortWeekday2: "二",
+    shortWeekday3: "三",
+    shortWeekday4: "四",
+    shortWeekday5: "五",
+    shortWeekday6: "六",
     title: '定时执行',
     button: '定时',
     addPolicy: '添加定时策略',
@@ -1997,6 +2060,10 @@ export default {
 
   // 右键菜单
   contextMenu: {
+    renameInstance: "重命名",
+    duplicateInstance: "复制自动流",
+    rename: "重命名",
+    doubleClick: "双击",
     // Tab 右键菜单
     newTab: '新建标签页',
     duplicateTab: '复制标签页',
@@ -2060,6 +2127,7 @@ export default {
 
   // 权限提示
   permission: {
+    dialogDesc: "所选控制器需管理员权限以截图及发送键鼠输入",
     title: '需要管理员权限',
     message: '当前控制器需要管理员权限才能正常操作目标窗口。请以管理员身份重启应用。',
     hint: '重启后将自动恢复当前配置。',
@@ -2076,6 +2144,9 @@ export default {
 
   // VC++ 运行库
   vcredist: {
+    missingBadge: "缺少运行库",
+    downloadingFile: "正在下载 {{filename}}",
+    downloadBlockedHint: "若下载受阻，可点击下方按钮手动重试或前往微软官方页面获取。",
     title: '缺少运行库或版本过旧',
     description: 'MaaFramework 需要最新版本的 Microsoft Visual C++ 运行库才能正常工作。',
     downloading: '正在下载运行库...',
@@ -2414,6 +2485,7 @@ export default {
 
   // 运行前检查
   preflight: {
+    dialogDesc: "点击「开始运行」前检测到以下配置或环境待确认项",
     title: '开始前请确认',
     onceHint: '这项只提醒一次，点「继续运行」后不再出现。',
     fixFirst: '先去处理',
@@ -2556,7 +2628,7 @@ export default {
       capped: '以下花色超过看板上限，按 99 株记录：{{names}}。',
       stock: '请在游戏仓库备好上方所列的花苞或花株。助手会先核对整阵用量。任一花色不足时，会提示还缺多少株，不会开始摆放。',
       sizeLimit: '当前阵型为 {{rows}}×{{cols}}，自动摆阵最多支持 {{limit}}×{{limit}}。请将行数和列数都调到 {{limit}} 以内。',
-      autoLocate: '请先在游戏里找好一片能放下 {{rows}}×{{cols}} 阵型的无障碍空地，对准画面中央。启动后切回游戏并松开鼠标。助手会自动调到俯视和 10 层，再用滚轮将镜头拉到最远。摆放前只检查四角。只有绿框才会放花，遇到红框会跳过该格并继续摆放。无法确认时会停止，已摆好的花会保留。',
+      autoLocate: '请先在游戏里找好一片能放下 {{rows}}×{{cols}} 阵型的无障碍空地，对准画面中央。启动后切回游戏并松开鼠标。助手会先确认已调到 10 层，再用滚轮将镜头拉到最远，最后按住右键向下拖到俯视。摆放前只检查四角。只有绿框才会放花，遇到红框会跳过该格并继续摆放。无法确认时会停止，已摆好的花会保留。',
       desktop: '请在 Windows 桌面客户端使用，游戏界面需为简体中文。',
       starting: '正在连接游戏，请切回游戏窗口。',
       stop: '停止',
@@ -2741,6 +2813,14 @@ export default {
 
   // 农作物与堆肥规划工作台
   cropWorkbench: {
+    durationZero: "0 分钟",
+    durationHoursMinutes: "{{h}} 小时 {{m}} 分钟",
+    durationHours: "{{h}} 小时",
+    durationMinutes: "{{m}} 分钟",
+    rankNormal: "普通",
+    rankGood: "良",
+    rankPurple: "特优(紫)",
+    rankGold: "特等(金)",
     recommendationSafetyNote: '单次堆肥最多投入 50 个材料；推荐配方额外预留分数余量，下拉门槛与估算仍沿用现有分档规则，请以游戏实际产出为准。',
     inputCountBadge: '已放 {{count}} / {{max}} 个',
     inputLimitReached: '已达单次堆肥上限（最多 {{max}} 个材料）',
@@ -2852,6 +2932,13 @@ export default {
 
   // 料理食谱工作台
   cookingWorkbench: {
+    customSlotTitle: "槽位选材（实时计算成本与性价比）",
+    resetDishCustom: "恢复默认",
+    customOnlyFilter: "仅看已自定义 ({{count}})",
+    resetAllCustom: "重置全部自定义 ({{count}})",
+    resetAllCustomTitle: "重置全部自定义槽位",
+    resetAllCustomMessage: "确定要清除全部 {{count}} 道菜品的自定义选材吗？清除后将恢复默认最低价口径（包含当前筛选范围外的菜品）。",
+    confirmReset: "确认重置",
     pantryExactOnly: "仅看明确指定该食材",
     customizedBadge: "已自定义",
     ingredientCost: "材料价 {{price}} 碎钱",
@@ -2952,6 +3039,7 @@ export default {
   },
   redesign: {
     nav: {
+      blankInstance: "新建空白自动流",
       instances: '自动流',
       planning: '规划',
       communityAndTools: '社区与工具',
@@ -2965,6 +3053,7 @@ export default {
       settings: '设置',
       expandSidebar: '展开侧边栏',
       collapseSidebar: '收起侧边栏',
+      sidebarLabel: '导航',
       newInstance: '新建自动流',
       running: '运行中',
     },
@@ -3140,6 +3229,8 @@ export default {
   },
 
   minimap: {
+    renderError: "小地图渲染异常",
+    retryRender: "重试渲染",
     toggleTitle: '小地图',
     open: '打开悬浮小地图（防截图穿透）',
     close: '隐藏悬浮小地图（后台定位照常运行）',
@@ -3824,6 +3915,75 @@ export default {
         monthLine: '本月 金 {{gold}} · 紫 {{purple}} · 焕彩 {{radiant}}',
       },
     },
+  },
+  framework: {
+    downloadFullPackage: "下载完整包",
+    loaded: "框架加载成功",
+  },
+  confirm: {
+    closeTabTitle: "关闭自动流",
+  },
+  fishingOverlay: {
+    headerHint: "单击抬头展开/收起，按住拖动位置",
+    title: "钓鱼日报",
+    unitFish: "条",
+    perHourShort: "/时",
+    tierGoldShort: "金",
+    tierPurpleShort: "紫",
+    tierNormalShort: "白",
+    radiantShort: "焕彩",
+    statusLive: "挂机中",
+    statusPreview: "预览中",
+    statusConnected: "已连接",
+    lockTooltipLocked: "已锁定全窗穿透（按住 Alt 悬停抬头可解锁）",
+    lockTooltipSmart: "智能穿透中（主体穿透，点击锁定全窗穿透）",
+    expandTooltip: "展开详情",
+    collapseTooltip: "收起为紧凑条",
+    kpiCatches: "实际总上鱼",
+    sessionsCount: "{{n}} 场",
+    kpiCasts: "收竿次数",
+    unitCast: "次",
+    avgPerSession: "场均 {{n}} 次",
+    kpiEfficiency: "{{mode}}效率",
+    unitPerHour: "条/时",
+    kpiCatchRate: "上鱼率",
+    escapedTimeouts: "跑鱼 {{escaped}} · 超时 {{timeouts}}",
+    kpiRevenue: "预估收益",
+    currency: "碎钱",
+    avgPerFish: "平均 {{n}}/条",
+    pendingStats: "待统计",
+    actualBadge: "实际",
+    prevHourLabel: "上一小时 {{range}}",
+    noRecord: "暂无记录",
+    prevHourMeta: "{{catches}} 条 · 有效 {{mins}} 分 · 折算 1 小时",
+    prevHourEmpty: "上一小时无渔获记录",
+    estimateBadge: "预估",
+    curHourLabel: "本小时 {{range}}",
+    curHourMeta: "{{catches}} 条 · 已约 {{mins}} 分 · 按本小时样本",
+    curHourEmpty: "本小时尚未上鱼",
+    hourlyTitle: "6点后 每小时实际 · 条数 · 条/时",
+    hourlySince: "{{hour}} 起 · ",
+    hourlyHours: "{{n}} 小时",
+    rarityLabel: "稀有度",
+    goldLabel: "金",
+    purpleLabel: "紫",
+    radiantLabel: "焕彩",
+    normalLabel: "普通",
+    todaySpecies: "今日鱼种 {{species}} 种 · {{catches}} 条",
+    revenueFormula: "收益 = 图鉴最高售价 × 0.8 估算",
+    emptyToday: "今日暂无上鱼记录，开始钓鱼后将自动实时刷新",
+    moreSpeciesHint: "其余 {{n}} 种请在主界面渔获统计查看",
+    latestBadge: "最新",
+    castNo: "· 第 {{n}} 竿",
+    lockedAltHint: "已锁定穿透 (Alt解锁)",
+    sinceSixAm: "06:00起",
+    minUnit: "{{n}}分",
+    secUnit: "{{n}}秒",
+    modeCoastal: "海岸",
+    modeBazaar: "街市",
+    modeInland: "鱼塘",
+    modeSpot: "定点",
+    modeAssist: "常驻",
   },
   integrity: {
     badge: {

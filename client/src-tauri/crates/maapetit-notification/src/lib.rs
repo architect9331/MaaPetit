@@ -298,6 +298,23 @@ pub fn report_markdown(title: &str, body: &str) -> String {
     format!("**{}**\n\n{}", escape(title), escape(body))
 }
 
+impl NotificationConfig {
+    pub fn valid_automatic_destination(&self) -> bool {
+        let present = |value: Option<&str>| value.is_some_and(|value| !value.trim().is_empty());
+        match self.kind.as_str() {
+            "customWebhook" => {
+                ensure_http_url(self.url.as_deref().unwrap_or_default().trim()).is_ok()
+                    && parse_custom_headers(self.headers.as_deref().unwrap_or_default()).is_ok()
+                    && render_custom_body(self.body.as_deref().unwrap_or_default(), "", "", "").is_ok()
+            }
+            "qqBot" => present(self.app_id.as_deref())
+                && present(self.app_secret.as_deref())
+                && present(self.user_openid.as_deref()),
+            _ => false,
+        }
+    }
+}
+
 fn ensure_http_url(url: &str) -> Result<(), String> {
     if (url.starts_with("https://") || url.starts_with("http://"))
         && reqwest::Url::parse(url).is_ok_and(|url| url.has_host())
@@ -1003,6 +1020,65 @@ pub struct ChannelDeliveryResult {
     total_segments: Option<usize>,
     current_segment: CurrentSegment,
     safe_error_code: Option<DeliveryCode>,
+}
+
+/// Delivery evidence safe to keep after the transport call completes.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryEvidence {
+    status: DeliveryStatus,
+    phase: DeliveryPhase,
+    accepted_segments: usize,
+    total_segments: Option<usize>,
+    current_segment: CurrentSegment,
+    safe_error_code: Option<DeliveryCode>,
+}
+
+impl DeliveryEvidence {
+    pub fn interrupted() -> Self {
+        Self {
+            status: DeliveryStatus::Unknown,
+            safe_error_code: Some(DeliveryCode::Interrupted),
+            ..Self::not_attempted()
+        }
+    }
+
+    pub fn not_attempted() -> Self {
+        Self {
+            status: DeliveryStatus::NotAttempted,
+            phase: DeliveryPhase::Validation,
+            accepted_segments: 0,
+            total_segments: None,
+            current_segment: CurrentSegment::default(),
+            safe_error_code: None,
+        }
+    }
+}
+
+impl ChannelDeliveryResult {
+    pub fn evidence(&self) -> (&str, &str, DeliveryEvidence) {
+        (&self.legacy.id, &self.legacy.kind, DeliveryEvidence {
+            status: self.status,
+            phase: self.phase,
+            accepted_segments: self.accepted_segments,
+            total_segments: self.total_segments,
+            current_segment: self.current_segment,
+            safe_error_code: self.safe_error_code,
+        })
+    }
+
+    pub fn accepted(&self) -> bool {
+        self.legacy.success
+    }
+
+    pub fn kind(&self) -> &str {
+        &self.legacy.kind
+    }
+
+    pub fn with_recipient_id(mut self, id: impl FnOnce(&str) -> String) -> Self {
+        self.legacy.id = id(&self.legacy.id);
+        self
+    }
 }
 
 type Failure = (DeliveryCode, String);
