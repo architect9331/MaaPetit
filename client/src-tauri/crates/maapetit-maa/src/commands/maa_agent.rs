@@ -661,6 +661,7 @@ fn classify_runtime_probe(
 
 /// Owned inputs moved together to the blocking agent launcher.
 struct AgentLaunch {
+    timeouts: tokio::sync::watch::Sender<Option<crate::NoCatch>>,
     events: Arc<EventBus>,
     agent: AgentConfig,
     agent_index: usize,
@@ -679,6 +680,7 @@ async fn start_single_agent(
     launch: AgentLaunch,
 ) -> Result<Agent, String> {
     let AgentLaunch {
+        timeouts,
         events,
         agent,
         agent_index,
@@ -785,7 +787,6 @@ async fn start_single_agent(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
-        #[cfg(target_os = "macos")]
         cmd.env("MAAPETIT_DATA_DIR", maapetit_storage::get_app_data_dir()?);
 
         #[cfg(windows)]
@@ -866,6 +867,9 @@ async fn start_single_agent(
                         Ok(_) => {
                             let line = String::from_utf8_lossy(&buffer);
                             let clean_line = line.trim_end();
+                            if crate::no_catch::consume(clean_line, &timeouts) {
+                                continue;
+                            }
                             if let Ok(mut guard) = lf.lock() {
                                 if guard.is_none() {
                                     *guard = OpenOptions::new()
@@ -1020,6 +1024,7 @@ async fn start_single_agent(
 }
 
 pub(super) struct Jobs {
+    pub(super) timeouts: tokio::sync::watch::Receiver<Option<crate::NoCatch>>,
     #[cfg(windows)]
     pub(super) regular: bool,
     #[cfg(windows)]
@@ -1157,8 +1162,16 @@ pub(super) async fn start_tasks(
     };
     debug!("[start_tasks] Resource, controller and tasker acquired, proceeding...");
 
-    drop(stale_agents);
-    drop(stale_tasker);
+    if !stale_agents.is_empty() || stale_tasker.is_some() {
+        let _ = tokio::task::spawn_blocking(move || {
+            for agent in &mut stale_agents {
+                agent.shrink_timeout_if_dead();
+            }
+            drop(stale_agents);
+            drop(stale_tasker);
+        })
+        .await;
+    }
 
     // 检查 Tasker 初始化状态
     if !tasker.inited() {
@@ -1169,6 +1182,7 @@ pub(super) async fn start_tasks(
     // Keep the new agents local until all handshakes have succeeded. On any early
     // return the instance lock is released before the clients and processes drop.
     let configs = agent_configs.unwrap_or_default();
+    let (timeout_tx, timeouts) = tokio::sync::watch::channel(None);
     let mut agents = Vec::with_capacity(configs.len());
     let pi_envs = Arc::new(pi_envs.unwrap_or_default());
     for (agent_index, agent) in configs.into_iter().enumerate() {
@@ -1176,6 +1190,7 @@ pub(super) async fn start_tasks(
             return Err("MXU_PRE_ACTION_CANCELLED".into());
         }
         let started = start_single_agent(AgentLaunch {
+            timeouts: timeout_tx.clone(),
             events: Arc::clone(&events),
             agent,
             agent_index,
@@ -1289,6 +1304,7 @@ pub(super) async fn start_tasks(
     );
 
     Ok(Jobs {
+        timeouts,
         #[cfg(windows)]
         regular,
         #[cfg(windows)]
@@ -1311,6 +1327,25 @@ pub fn stop_agent(maa_state: &Arc<MaaState>, instance_id: &str) -> Result<(), St
         std::mem::take(&mut instance.agents)
     };
     crate::agent::disconnect_agents(&maa_state.runs, agents);
+    Ok(())
+}
+
+/// 仅终止实例当前关联的 Agent 子进程，而不提前断开或销毁 SDK Client。
+/// 用于强制停止超时场景：先关闭 IPC 对端让 `MaaTasker` 尽快退出运行态，
+/// 待 `group.running()` 返回 false 后再由 `stop_agent` 安全断开并销毁 Client。
+pub fn terminate_agent_processes(
+    maa_state: &Arc<MaaState>,
+    instance_id: &str,
+) -> Result<(), String> {
+    info!(
+        "terminate_agent_processes called for instance: {}",
+        instance_id
+    );
+    let mut instances = maa_state.instances.lock().map_err(|e| e.to_string())?;
+    let instance = instances.get_mut(instance_id).ok_or("Instance not found")?;
+    for agent in &mut instance.agents {
+        agent.kill_process();
+    }
     Ok(())
 }
 

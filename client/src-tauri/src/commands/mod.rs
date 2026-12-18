@@ -4,6 +4,7 @@
 //! 在此注册 IPC 命令。运行计划、配置提交和原生资源的生命周期由共享库管理。
 
 mod core_bridge;
+mod mac_update;
 pub(crate) mod minimap;
 mod minimap_logic;
 pub(crate) mod overlay;
@@ -24,6 +25,7 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::get_redeem_codes_state,
         core_bridge::set_redeem_code_status,
         core_bridge::get_fishing_stats,
+        core_bridge::get_fishing_stats_readonly,
         core_bridge::clear_fishing_stats,
         core_bridge::reset_flick_calibration,
         core_bridge::get_harvest_stats,
@@ -47,6 +49,10 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::save_user_route,
         core_bridge::delete_user_route,
         // Maa 核心命令
+        core_bridge::qq_stats_reply,
+        core_bridge::qq_start_result,
+        core_bridge::qq_start_check,
+        core_bridge::qq_start_claim,
         core_bridge::maa_init,
         core_bridge::maa_set_resource_dir,
         core_bridge::maa_get_version,
@@ -117,6 +123,8 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::check_mirrorchyan_update,
         // 更新安装命令
         core_bridge::begin_update_install,
+        mac_update::install_mac_update,
+        mac_update::cancel_mac_update,
         core_bridge::end_update_install,
         core_bridge::extract_zip,
         core_bridge::check_changes_json,

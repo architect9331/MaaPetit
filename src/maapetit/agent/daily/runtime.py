@@ -26,6 +26,7 @@ from maapetit.agent.model_metrics import run_with_metrics
 from maapetit.agent.navigation.controller import ForegroundInput, adapt_controller, create_foreground_input, scroll_controller, swipe_controller
 from maapetit.agent.task_control import active_session, task_time
 from maapetit.agent.telemetry import record_perf_sample
+from maapetit.agent.zh_text import normalize_zh_ocr, zh_text_matches
 from maapetit.paths import app_root
 
 if TYPE_CHECKING:
@@ -417,12 +418,15 @@ class Runtime:
             )
         elif hold_alt:
             binding = self.game_keys.get("cursor")
-            alt_vk = int(binding.code) if binding.kind != "mouse" else 0x12
+            from maapetit.agent.mac.controller import MacController
+            cursor_vk = int(binding.code) if binding.kind != "mouse" else 0x12
+            if isinstance(self.controller, MacController):
+                cursor_vk = self.controller.cursor_modifier(cursor_vk)
             key_down_attempted = False
             raised = False
             try:
                 key_down_attempted = True
-                self.controller.post_key_down(alt_vk).wait()
+                self.controller.post_key_down(cursor_vk).wait()
                 self.sleep(0.08)
                 succeeded = bool(self.controller.post_click(cx, cy).wait().succeeded)
                 self.sleep(0.03)
@@ -432,7 +436,7 @@ class Runtime:
             finally:
                 if key_down_attempted:
                     try:
-                        self.controller.post_key_up(alt_vk).wait()
+                        self.controller.post_key_up(cursor_vk).wait()
                     except Exception:
                         if not raised:
                             raise
@@ -718,16 +722,16 @@ class Runtime:
         hits = self.ocr(roi=roi, frame=frame, anchor=anchor)
         flags = re.IGNORECASE if ignore_case else 0
         for pattern in pattern_list:
-            if ignore_case and not regex:
-                pattern = pattern.casefold()
             for hit in hits:
                 if regex:
                     if re.search(pattern, hit.text, flags=flags):
                         return hit
+                    if not hit.text.isascii():
+                        norm = normalize_zh_ocr(hit.text)
+                        if norm != hit.text and re.search(pattern, norm, flags=flags):
+                            return hit
                     continue
-                text = hit.text.casefold() if ignore_case else hit.text
-                matches = text == pattern if exact else pattern in text
-                if matches:
+                if zh_text_matches(hit.text, pattern, exact=exact, ignore_case=ignore_case):
                     return hit
         return None
 

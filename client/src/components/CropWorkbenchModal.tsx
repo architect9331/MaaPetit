@@ -1,3 +1,4 @@
+import { useAppStore } from '@/stores/appStore';
 import { useModalFocusTrap } from './ui/Modal';
 import { DialogFrame } from './ui/DialogFrame';
 import { CropHandbookDetail } from './handbook/CropHandbookDetail';
@@ -63,11 +64,8 @@ import {
   type MaterialRank,
   type MutantColorTag,
 } from '@/utils/cropPlanting';
-import {
-  getFlowerDisplayName,
-  type FlowerColorId,
-  type FlowerFamilyId,
-} from '@/utils/flowerHybrid';
+import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
+import { getFlowerDisplayName } from '@/utils/flowerLabels';
 
 const CROP_OWNED_KEY = 'maapetit-crop-owned-v1';
 const CROP_META_KEY = 'maapetit-crop-meta-v1';
@@ -283,7 +281,8 @@ export function CropWorkbenchModal({
     () => marketCrops.find((c) => c.seedId === marketSeedId) ?? marketCrops[0],
     [marketCrops, marketSeedId],
   );
-  const marketWindow = useMemo(() => cropMarketWindowInfo(now), [now]);
+  const server = useAppStore((state) => state.gameServer);
+  const marketWindow = useMemo(() => cropMarketWindowInfo(now, server), [now, server]);
   const marketPlan = useMemo(
     () =>
       evaluateCropMarketPlan({
