@@ -821,16 +821,22 @@ export function NotificationSection() {
             </button>
           ))}
         </div>
-        {[progressPreview, preview].map(example => (
-          previewFormat === 'markdown' ? (
-            <QqMarkdownPreview key={example.title} markdown={reportMarkdownPreview(example)} />
-          ) : (
-            <pre key={example.title} className="whitespace-pre-wrap break-words rounded-lg border border-border bg-bg-canvas p-3 font-sans text-sm leading-6 text-text-primary">
-              {previewFormat === 'json'
-                ? JSON.stringify({ title: example.title, content: example.content }, null, 2)
-                : [example.title, example.content].join('\n')}
-            </pre>
-          )
+        {[
+          { example: progressPreview, label: t('notificationReport.intervalPreview') },
+          { example: preview, label: t('notificationReport.endPreview') },
+        ].map(({ example, label }) => (
+          <figure key={label} className="m-0 min-w-0 rounded-lg border border-border bg-bg-canvas p-3 text-sm leading-6 text-text-primary">
+            <figcaption className="mb-2 text-left text-xs font-semibold text-text-secondary">{label}</figcaption>
+            {previewFormat === 'markdown' ? (
+              <QqMarkdownPreview markdown={reportMarkdownPreview(example)} />
+            ) : (
+              <pre className="whitespace-pre-wrap break-words font-sans">
+                {previewFormat === 'json'
+                  ? JSON.stringify({ title: example.title, content: example.content }, null, 2)
+                  : [example.title, example.content].join('\n')}
+              </pre>
+            )}
+          </figure>
         ))}
       </div>
       <FishingNotifications language={language} enabled={delivery.sendOnRadiantCatch !== false} automatic={delivery.enable}

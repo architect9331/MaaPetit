@@ -50,7 +50,7 @@ function renderInline(line: string): ReactNode[] {
 export function QqMarkdownPreview({ markdown }: { markdown: string }) {
   const blocks = markdown.trim().split(/\n{2,}/);
   return (
-    <div className="space-y-2 break-words rounded-lg border border-border bg-bg-canvas p-3 font-sans text-sm leading-6 text-text-primary">
+    <div className="space-y-2 break-words font-sans">
       {blocks.map((block, index) => {
         const trimmed = block.trim();
         if (trimmed === '***' || trimmed === '---') {
