@@ -74,6 +74,10 @@ vi.mock('@/stores/appStore', async () => {
   };
 });
 
+vi.mock('@/components/settings/notification/useNotificationHistory', () => ({
+  useNotificationHistory: () => ({ status: 'legacy' }),
+}));
+
 function fishingToggle(markup: string): string | undefined {
   return markup.match(
     /<button[^>]*aria-label="notificationReport\.includeFishingStats"[^>]*>/,

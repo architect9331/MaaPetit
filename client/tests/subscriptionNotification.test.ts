@@ -38,7 +38,7 @@ it.each([
     .mockResolvedValueOnce([receipt]);
 
   const plan = await beginSubscriptionNotification(kind);
-  expect(await plan?.submit('title', 'body')).toBe(false);
+  expect(await plan?.submit('title', 'body')).toMatchObject({ outcome: 'notAccepted', receipts: [receipt] });
   expect(currentWeixin()).toBeNull();
   expect(automaticWeixin()).toBeNull();
   expect(finish).toHaveBeenCalledWith(1, [receipt], 'run');

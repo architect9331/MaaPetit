@@ -9,6 +9,7 @@ import {
   MAX_PRICE_ALERTS_PER_MESSAGE,
   MAX_STAR_CODES_PER_PRICE_ALERT,
   MAX_VEGETABLE_PRICE_SUBSCRIPTIONS,
+  persistVegetablePriceDispatch,
   sanitizeAggregatorVegetablePriceSubscriptions,
   selectAggregatorVegetablePriceAlertBatch,
   saveAggregatorVegetablePriceSubscriptions,
@@ -270,4 +271,27 @@ describe('aggregator vegetable price subscriptions', () => {
     expect(nextWindow.delivered).toHaveLength(1);
     expect(nextWindow.delivered[0].price).toBe(20);
   });
+});
+
+it('keeps a price high after an uncertain send and restores the previous high after a refusal', async () => {
+  const stored = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => { stored.set(key, value); },
+  });
+  const crop = { id: 'watch', crop: '小麦' };
+  const now = Date.parse('2026-12-14T09:00:00+08:00');
+  const prices = (price: number) => findAggregatorVegetablePriceAlerts(loadAggregatorVegetablePriceSubscriptions(),
+    [{ id: 1, related_name: crop.crop, related_value: price }], now);
+  saveAggregatorVegetablePriceSubscriptions([crop]);
+  const first = prices(11);
+  expect(first).toHaveLength(1);
+  expect(await persistVegetablePriceDispatch(first, 'one', async () => 'unconfirmed')).toBe(true);
+  expect(loadAggregatorVegetablePriceSubscriptions()[0]).toMatchObject({ pendingRequestId: 'one', lastNotifiedPrice: 11 });
+  expect(prices(11)).toHaveLength(0);
+  const higher = prices(12);
+  expect(higher).toHaveLength(1);
+  expect(await persistVegetablePriceDispatch(higher, 'two', async () => false)).toBe(false);
+  expect(loadAggregatorVegetablePriceSubscriptions()[0]).toMatchObject({ pendingRequestId: 'one', lastNotifiedPrice: 11 });
+  expect(prices(12)).toHaveLength(1);
 });
