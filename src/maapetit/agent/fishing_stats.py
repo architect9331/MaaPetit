@@ -1723,6 +1723,7 @@ class FishingSessionTracker:
             pre_active = 0.0
             post_active = delta_active
 
+        prev_hourly_secs = dict(self._hourly_active_secs)
         if pre_active > 0.0:
             self._add_hourly_active_span(self._hourly_active_secs, prev_dt, prev_day_end, pre_active)
 
@@ -1738,8 +1739,10 @@ class FishingSessionTracker:
                 advance_hourly=False,
             )
             if not closed:
-                # The old day is still unwritten: keep its slice, its clock and its
-                # counts so the next call retries, rather than writing 06:00+ into it.
+                # The old day is still unwritten: restore hourly buckets and keep its
+                # slice, clock, and counts so the next call retries without double-counting
+                # pre_active or writing 06:00+ into the old day.
+                self._hourly_active_secs = prev_hourly_secs
                 self._rollover_blocked = True
                 return prev_dt
         self._rollover_blocked = False
@@ -1789,6 +1792,8 @@ class FishingSessionTracker:
 
     def _advance_hourly_time(self, now_dt: datetime | None = None) -> datetime:
         cur_dt = server_now(now_dt if now_dt is not None else self._now_dt())
+        if self._rollover_blocked:
+            return cur_dt
         cur_clock = self._clock()
         delta_active = max(0.0, cur_clock - self._last_hourly_clock)
         prev_dt = self._last_hourly_dt
@@ -2170,6 +2175,8 @@ class FishingSessionTracker:
         )
         if cur_day > self.day_key and stop_reason != "跨日切换" and has_new:
             now_dt = self._rollover_if_needed(now_dt)
+            if self._rollover_blocked:
+                return False
             cur_day = self.day_key
 
         if cur_day > self.day_key:
