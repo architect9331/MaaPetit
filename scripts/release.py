@@ -604,7 +604,22 @@ def find_iscc() -> Path | None:
     if localappdata := os.environ.get("LOCALAPPDATA"):
         candidates.append(str(Path(localappdata) / "Programs" / "Inno Setup 7" / "ISCC.exe"))
     candidates.extend(str(p) for p in sorted((ROOT / ".build/inno").glob("**/ISCC.exe")))
-    return next((Path(p).resolve() for p in candidates if p and Path(p).is_file()), None)
+    for candidate in candidates:
+        if not candidate or not Path(candidate).is_file():
+            continue
+        compiler = Path(candidate).resolve()
+        try:
+            probe = subprocess.run(
+                [str(compiler), "/?"],
+                capture_output=True,
+                timeout=15,
+                cwd=ROOT,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if b"Inno Setup 7" in probe.stdout or b"Inno Setup 7" in probe.stderr:
+            return compiler
+    return None
 
 
 def staged_release_files(stage_dir: Path) -> list[Path]:
