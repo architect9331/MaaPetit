@@ -7,7 +7,7 @@ type HistoryRead =
   | { status: 'loading' | 'legacy' | 'unavailable' }
   | { status: 'ready'; snapshot: NotificationHistorySnapshot };
 
-export function useNotificationHistory(): HistoryRead {
+export function useNotificationHistory(lastTest?: object | null): HistoryRead {
   const [read, setRead] = useState<HistoryRead>({ status: 'loading' });
   useEffect(() => {
     let active = true;
@@ -23,7 +23,12 @@ export function useNotificationHistory(): HistoryRead {
           if (!active || current !== generation) return;
           const text = String(error);
           const legacy = text.includes('failed (404)') || /command .* not found/i.test(text);
-          setRead({ status: legacy ? 'legacy' : 'unavailable' });
+          const authorizationLost = /failed \((401|403)\)/.test(text);
+          setRead(previous => {
+            if (legacy) return { status: 'legacy' };
+            if (!authorizationLost && previous.status === 'ready') return previous;
+            return { status: 'unavailable' };
+          });
         });
     };
     const unsubscribe = onConnectionStatus(connected => {
@@ -40,6 +45,6 @@ export function useNotificationHistory(): HistoryRead {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, []);
+  }, [lastTest]);
   return read;
 }

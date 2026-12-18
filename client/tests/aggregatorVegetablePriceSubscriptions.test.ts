@@ -229,11 +229,10 @@ describe('aggregator vegetable price subscriptions', () => {
     expect(result.delivered).toMatchObject([{ subscription, price: 24 }]);
   });
 
-  it('blocks duplicate or lower-price re-alerts in the same window via session highs while allowing new highs', async () => {
+  it('blocks duplicate or lower-price re-alerts in the same window via the stored high while allowing new highs', async () => {
     const checkedAt = Date.parse('2026-12-14T13:00:00+08:00');
     const windowKey = aggregatorWindowKey('vegetable_prices', checkedAt);
-    const subscription = { id: 'wheat', crop: '小麦' };
-    const sentHighs = new Map([['wheat', { windowKey, price: 23 }]]);
+    const subscription = { id: 'wheat', crop: '小麦', lastNotifiedWindow: windowKey, lastNotifiedPrice: 23 };
     const sendAlert = vi.fn(async () => true);
 
     const lower = await dispatchAggregatorVegetablePriceSubscriptions(
@@ -243,7 +242,6 @@ describe('aggregator vegetable price subscriptions', () => {
       sendAlert,
       () => 'body',
       () => [subscription],
-      { sentHighs },
     );
     expect(lower.delivered).toEqual([]);
     expect(sendAlert).not.toHaveBeenCalled();
@@ -252,7 +250,7 @@ describe('aggregator vegetable price subscriptions', () => {
       const result = await dispatchAggregatorVegetablePriceSubscriptions(
         [subscription], checkedAt,
         async () => ({ items: [{ id: 1, crops_data: '小麦:' + price }] as never, windowKey }),
-        sendAlert, () => 'body', () => [subscription], { sentHighs },
+        sendAlert, () => 'body', () => [subscription],
       );
       expect(result.delivered.map(alert => alert.price)).toEqual(price === 23 ? [] : [24]);
     }
@@ -266,7 +264,6 @@ describe('aggregator vegetable price subscriptions', () => {
       sendAlert,
       () => 'body',
       () => [subscription],
-      { sentHighs },
     );
     expect(nextWindow.delivered).toHaveLength(1);
     expect(nextWindow.delivered[0].price).toBe(20);

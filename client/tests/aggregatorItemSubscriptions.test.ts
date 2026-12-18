@@ -33,7 +33,10 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  retryShoppingSettlement();
+  vi.unstubAllGlobals();
+});
 
 describe('aggregator item subscriptions', () => {
   it('defaults to tomorrow at 09:00 local time and formats datetime-local values', () => {

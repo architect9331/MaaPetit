@@ -226,11 +226,6 @@ export function selectAggregatorVegetablePriceAlertBatch(
   return { batch: pending.slice(0, batchSize), hasMore: pending.length > batchSize };
 }
 
-export interface VegetablePriceSessionHigh {
-  windowKey: string;
-  price: number;
-}
-
 export interface VegetablePriceFetchResult {
   items: AggregatorItem[];
   stale?: boolean;
@@ -252,7 +247,6 @@ export async function dispatchAggregatorVegetablePriceSubscriptions(
   formatAlerts: (alerts: readonly AggregatorVegetablePriceAlert[]) => string,
   getLatestSubscriptions: () => readonly AggregatorVegetablePriceSubscription[],
   options: {
-    sentHighs?: ReadonlyMap<string, VegetablePriceSessionHigh>;
     isActive?: () => boolean;
     onFetchError?: (subscription: AggregatorVegetablePriceSubscription, error: unknown) => void;
     limit?: number;
@@ -272,12 +266,7 @@ export async function dispatchAggregatorVegetablePriceSubscriptions(
         hadFailures = true;
         continue;
       }
-      const result = findAggregatorVegetablePriceAlerts([subscription], response.items, checkedAt);
-      for (const alert of result) {
-        const sentHigh = options.sentHighs?.get(alert.subscription.id);
-        if (sentHigh && sentHigh.windowKey === alert.windowKey && alert.price <= sentHigh.price) continue;
-        alerts.push(alert);
-      }
+      alerts.push(...findAggregatorVegetablePriceAlerts([subscription], response.items, checkedAt));
     } catch (error) {
       hadFailures = true;
       options.onFetchError?.(subscription, error);

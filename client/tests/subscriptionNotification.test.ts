@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { beginSubscriptionNotification } from '@/components/app/subscriptionNotifications/subscriptionNotification';
 import { automaticWeixin, currentWeixin, setWeixinSession } from '@/utils/weixinSession';
 
-const finish = vi.hoisted(() => vi.fn());
+const { begin, finish } = vi.hoisted(() => ({ begin: vi.fn(() => 1), finish: vi.fn() }));
 vi.mock('@tauri-apps/api/core', async (importOriginal) => ({
   ...await importOriginal<typeof import('@tauri-apps/api/core')>(),
   invoke: vi.fn(),
@@ -11,7 +11,7 @@ vi.mock('@tauri-apps/api/core', async (importOriginal) => ({
 vi.mock('@/stores/appStore', () => ({
   useAppStore: {
     getState: () => ({
-      beginNotificationDispatch: () => 1,
+      beginNotificationDispatch: begin,
       finishNotificationDispatch: finish,
     }),
   },
@@ -42,4 +42,18 @@ it.each([
   expect(currentWeixin()).toBeNull();
   expect(automaticWeixin()).toBeNull();
   expect(finish).toHaveBeenCalledWith(1, [receipt], 'run');
+});
+
+it('keeps recorded outcomes in host history when the plan has a request ID', async () => {
+  const recipient = { id: 'test-hook', type: 'customWebhook' };
+  const receipt = { ...recipient, success: false, status: 'unknown' };
+  vi.mocked(invoke)
+    .mockResolvedValueOnce({ token: 'plan', requestId: 'host-request', recipients: [recipient] })
+    .mockResolvedValueOnce([receipt]);
+  const plan = await beginSubscriptionNotification('shopping');
+  expect(await plan?.submit('title', 'body')).toEqual({
+    requestId: 'host-request', outcome: 'unconfirmed', receipts: [receipt],
+  });
+  expect(begin).not.toHaveBeenCalled();
+  expect(finish).not.toHaveBeenCalled();
 });

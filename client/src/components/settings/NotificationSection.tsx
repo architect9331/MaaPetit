@@ -44,7 +44,6 @@ const labelClassName = 'inline-flex items-center gap-1 text-xs font-semibold tex
 
 export function NotificationSection() {
   const { t, i18n } = useTranslation();
-  const deliveryHistory = useNotificationHistory();
   const {
     language,
     externalNotification,
@@ -69,6 +68,9 @@ export function NotificationSection() {
       secretStoreError: state.secretStoreError,
       resetLockedConfigSecrets: state.resetLockedConfigSecrets,
     })),
+  );
+  const deliveryHistory = useNotificationHistory(
+    notificationHistory.latest?.source === 'test' ? notificationHistory.latest : null,
   );
   const { delivery, configs } = externalNotification;
   const hasLocked = hasLockedSecrets(lockedSecrets);

@@ -6,7 +6,7 @@ use std::{
     collections::{hash_map::RandomState, VecDeque},
     hash::BuildHasher,
     path::{Path, PathBuf},
-    sync::{LazyLock, Mutex},
+    sync::{LazyLock, Mutex, MutexGuard},
 };
 use uuid::Uuid;
 
@@ -14,6 +14,10 @@ const MAX_REQUESTS_PER_LIST: usize = 100;
 const MAX_CHANNELS_PER_REQUEST: usize = 64;
 static KEY: LazyLock<RandomState> = LazyLock::new(RandomState::new);
 static HISTORY: LazyLock<Mutex<History>> = LazyLock::new(Default::default);
+
+fn lock_history() -> MutexGuard<'static, History> {
+    HISTORY.lock().unwrap_or_else(|error| error.into_inner())
+}
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -176,7 +180,8 @@ struct Pending<'a> {
 impl Pending<'_> {
     fn finish(&mut self, results: Option<&[ChannelDeliveryResult]>) {
         if self.recorded {
-            if let Ok(mut history) = HISTORY.lock() {
+            {
+                let mut history = lock_history();
                 history.finish(
                     self.scope,
                     &self.id,
@@ -217,7 +222,8 @@ pub(super) async fn track<'a, T: AsRef<[ChannelDeliveryResult]>>(
         recorded: false,
     };
     if !channels.is_empty() {
-        if let Ok(mut history) = HISTORY.lock() {
+        {
+            let mut history = lock_history();
             history.insert(
                 scope,
                 Entry {
@@ -239,10 +245,7 @@ pub(super) async fn track<'a, T: AsRef<[ChannelDeliveryResult]>>(
 }
 
 pub fn notification_delivery_history(config: &AppConfigState) -> DeliveryHistorySnapshot {
-    HISTORY
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .snapshot(config.data())
+    lock_history().snapshot(config.data())
 }
 
 /// The caller authorizes the explicit test before entering this shared host path.
