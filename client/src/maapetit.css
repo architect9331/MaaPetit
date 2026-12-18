@@ -1163,6 +1163,8 @@ html.dark .mp-conn-pill-connecting {
   transition: opacity 120ms var(--mp-ease) 110ms;
 }
 
+/* Do not turn the connection row into a stacking context: the selection highlight is painted
+   beneath the footer and must still pass over this row without hiding its contents. */
 .mp-nav-conn {
   transition:
     height var(--mp-rail-duration) var(--mp-ease),
@@ -1170,10 +1172,10 @@ html.dark .mp-conn-pill-connecting {
     gap var(--mp-rail-duration) var(--mp-ease),
     color 120ms var(--mp-ease),
     background-color 120ms var(--mp-ease),
-    filter 120ms var(--mp-ease);
+    box-shadow 120ms var(--mp-ease);
 }
 .mp-nav-conn:hover {
-  filter: brightness(0.97);
+  box-shadow: inset 0 0 0 999px rgb(0 0 0 / 0.035);
 }
 
 /* 关闭「界面轻动效」或系统要求减少动态效果时，收起/展开恢复为瞬间切换（含延迟）。 */

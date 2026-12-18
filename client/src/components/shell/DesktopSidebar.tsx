@@ -303,7 +303,9 @@ export function DesktopSidebar() {
 
       </nav>
 
-      <div className="relative z-[1] shrink-0 px-3 py-1 flex flex-col gap-1">
+      {/* Keep the footer out of its own stacking context so the selection highlight can sweep
+          over the connection surface; its contents lift themselves above the indicator. */}
+      <div className="shrink-0 px-3 py-1 flex flex-col gap-1">
         <Tooltip
           content={deviceLabel || connectionTitle || (collapsed ? connectionPill.label : undefined)}
           className={connectPopoverOpen ? 'hidden' : undefined}
@@ -323,11 +325,11 @@ export function DesktopSidebar() {
               connectionPill.className,
             )}
           >
-            <span className={clsx(RAIL_ICON, 'flex items-center justify-center')}>
+            <span className={clsx(RAIL_ICON, 'relative z-[1] flex items-center justify-center')}>
               <span className={clsx('w-[7px] h-[7px] rounded-full shrink-0', connectionPill.dotClassName)} />
             </span>
-            <span className={RAIL_LABEL}>{connectionPill.label}</span>
-            <span className="mp-nav-fade inline-flex shrink-0 items-center" aria-hidden="true">
+            <span className={clsx(RAIL_LABEL, 'relative z-[1]')}>{connectionPill.label}</span>
+            <span className="mp-nav-fade relative z-[1] inline-flex shrink-0 items-center" aria-hidden="true">
               {connectPopoverOpen ? (
                 <ChevronDown className="w-3.5 h-3.5 opacity-75" />
               ) : (
@@ -345,6 +347,7 @@ export function DesktopSidebar() {
           className={clsx(
             'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
             RAIL_ROW,
+            'relative z-[1]',
             currentPage === 'settings'
               ? 'text-accent font-semibold'
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',

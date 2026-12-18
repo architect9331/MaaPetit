@@ -228,7 +228,7 @@ describe('desktop navigation collapse', () => {
     expect(sidebar).toContain('connectionPill.className');
     expect(sidebar).toContain('connectionPill.dotClassName');
     expect(sidebar).toContain("'mp-nav-conn'");
-    expect(sidebar).toContain('<span className={RAIL_LABEL}>{connectionPill.label}</span>');
+    expect(sidebar).toContain("<span className={clsx(RAIL_LABEL, 'relative z-[1]')}>{connectionPill.label}</span>");
     expect(sidebar).toContain('aria-label={deviceLabel ?');
     expect(sidebar).toContain('shrink-0 px-3 py-1 flex flex-col gap-1');
     expect(statusBar).not.toContain('id="connection-panel"');
@@ -241,6 +241,22 @@ describe('desktop navigation collapse', () => {
     expect(sidebar).not.toContain('openDocsPage');
     expect(sidebar).not.toContain('border-t border-border-chrome');
     expect(sidebar).toContain('px-3 py-1 flex flex-col gap-1');
+  });
+
+  it('lets the selection highlight sweep over the connection row without hiding its contents', () => {
+    expect(sidebar).toContain('<div className="shrink-0 px-3 py-1 flex flex-col gap-1">');
+    expect(sidebar).not.toContain('relative z-[1] shrink-0 px-3 py-1 flex flex-col gap-1');
+    expect(sidebar).toContain("clsx(RAIL_ICON, 'relative z-[1] flex items-center justify-center')");
+    expect(sidebar).toContain("clsx(RAIL_LABEL, 'relative z-[1]')");
+    expect(sidebar).toContain('mp-nav-fade relative z-[1] inline-flex shrink-0 items-center');
+    // The selectable settings row stays above the indicator, just like the nav items.
+    const settingsButton = sidebar.slice(sidebar.indexOf('data-selection-key="settings"'));
+    expect(settingsButton).toContain("'relative z-[1]'");
+    // Filter would create a stacking context and bring the status surface back over the indicator.
+    expect(css).not.toMatch(/\.mp-nav-conn\s*\{[^}]*filter/s);
+    expect(css).not.toMatch(/\.mp-nav-conn:hover\s*\{[^}]*filter:/s);
+    expect(css).toMatch(/\.mp-nav-conn:hover\s*\{[^}]*box-shadow:\s*inset/s);
+    expect(css).toMatch(/\.mp-nav-conn\s*\{[^}]*box-shadow 120ms/s);
   });
 
   it('uses a nav-shaped rounded rectangle and brighter connected state for the connection row', () => {
