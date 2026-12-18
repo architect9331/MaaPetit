@@ -77,16 +77,36 @@ fn clear_cast_aim_files(root: &std::path::Path, mode: &str) -> std::io::Result<u
         format!("local-{mode}-"),
         format!("reach-{mode}-"),
     ];
+    let view_prefix = format!("view-{mode}-");
+    let sectors = [
+        "right", "down_right", "down", "down_left",
+        "left", "up_left", "up", "up_right",
+    ];
+    let is_dimension = |s: &str| !s.starts_with('0') && !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     let mut removed = 0;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
+        if let Some(rest) = name.strip_prefix(view_prefix.as_str()) {
+            let parsed = rest
+                .strip_suffix(".json")
+                .and_then(|s| s.split_once('-'))
+                .and_then(|(dimensions, sector)| {
+                    let (width, height) = dimensions.split_once('x')?;
+                    (is_dimension(width) && is_dimension(height) && sectors.contains(&sector))
+                        .then_some(())
+                });
+            if parsed.is_some() && entry.file_type()?.is_file() {
+                fs::remove_file(entry.path())?;
+                removed += 1;
+            }
+            continue;
+        }
         for prefix in &prefixes {
             let Some(rest) = name.strip_prefix(prefix.as_str()) else { continue };
             let Some((width, height)) = rest.strip_suffix(".json").and_then(|s| s.split_once('x')) else { continue };
-            let dimension = |s: &str| !s.starts_with('0') && !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-            if dimension(width) && dimension(height) && entry.file_type()?.is_file() {
+            if is_dimension(width) && is_dimension(height) && entry.file_type()?.is_file() {
                 fs::remove_file(entry.path())?;
                 removed += 1;
             }
@@ -167,14 +187,17 @@ fn reset_only_selected_cast_aim_mode() {
         "reach-pond-1280x720.json", "coastal-1280x720.json", "local-coastal-1280x720.json",
         "reach-coastal-1280x720.json", "pond-1920x1200.json.bak", "pond-1x.json",
         "local-pond-x.json", "settings.json",
+        "view-pond-1280x720-left.json", "view-pond-1920x1200-up_right.json",
+        "view-coastal-1280x720-up.json", "view-pond-1280x720-diagonal.json",
+        "view-pond-1280x720.json", "view-pond-1280x720-left.json.bak",
     ] {
         fs::write(dir.join(f), "{}").unwrap();
     }
     fs::create_dir(dir.join("pond-800x600.json")).unwrap();
-    assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 4);
+    assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 6);
     assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 0);
-    assert_eq!(clear_cast_aim_files(&root, "coastal").unwrap(), 3);
-    assert_eq!(fs::read_dir(&dir).unwrap().count(), 5);
+    assert_eq!(clear_cast_aim_files(&root, "coastal").unwrap(), 4);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 8);
     fs::remove_dir_all(&root).unwrap();
 }
 

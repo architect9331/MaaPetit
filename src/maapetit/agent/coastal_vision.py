@@ -28,7 +28,11 @@ import cv2
 import numpy as np
 
 from maapetit.agent.img_types import Frame, MaskBool
-from maapetit.agent.cast_aim_calibration import AimGainCache
+from maapetit.agent.cast_aim_calibration import (
+    CAST_AIM_GAIN_MAX,
+    AimGainCache,
+    AimGainCacheKey,
+)
 from maapetit.agent.cast_aim_prediction import WaterLayerLead
 from maapetit.agent.flick_calibration import FlickCalibration, FlickTrial, GainHistory
 from maapetit.agent.coastal_ai import get_coastal_segmenter, get_fish_detector, get_reticle_classifier
@@ -431,6 +435,11 @@ class CoastalAdaptiveTracker:
         self._flick_trial: FlickTrial | None = None
         self._aim_log_label = "甩狙"
         self._gain_history = GainHistory()
+        # Independent cast-aim only: online samples are held in memory until a
+        # second equally clean cast agrees.  A single noisy cast never rewrites
+        # the persistent calibration.
+        self._guarded_learning = False
+        self._guarded_pending: tuple[tuple[float | None, float | None], tuple[bool, bool]] | None = None
         # Retain at most two recent correction candidates per axis across casts.
         self._correction_gain: dict[int, list[float]] = {}
         self._flick_overshoots = 0
@@ -445,6 +454,8 @@ class CoastalAdaptiveTracker:
         viewport = getattr(runtime, "frame_viewport", None)
         key = (mode, *viewport.content_size) if viewport is not None else None
         self._aim_log_label = "甩狙"
+        self._guarded_learning = False
+        self._guarded_pending = None
         flick_cache = FlickCalibration(key) if key is not None else None
         if key != (self._flick_cache.key if self._flick_cache is not None else None):
             self._flick_cache = flick_cache
@@ -480,10 +491,14 @@ class CoastalAdaptiveTracker:
         cache = self._flick_cache
         viewport = getattr(runtime, "frame_viewport", None)
         reason = trial.rejected
-        if cache is not None and (viewport is None or viewport.content_size != cache.key[1:]):
+        if cache is not None and (
+            viewport is None or viewport.content_size != cache.key[1:3]
+        ):
             reason = "分辨率改变"
         if result.status != "hit_cast" or runtime.stopped or reason:
             self._correction_gain = trial.previous_candidates
+            if self._guarded_learning:
+                self._guarded_pending = None
             if not runtime.stopped:
                 runtime.log(
                     f"{self._aim_log_label}跳过学习（{result.cancel_reason or reason or result.status}），"
@@ -495,6 +510,11 @@ class CoastalAdaptiveTracker:
             return
         before = self.reticle_gain or (3.2, 3.2)
         observed = (x is not None, y is not None)
+        if self._guarded_learning:
+            self._finish_guarded_learning(
+                runtime, trial, cache, before, (x, y), observed
+            )
+            return
         stable = (
             self._gain_history.accept(0, x, before[0]) if x is not None else before[0],
             self._gain_history.accept(1, y, before[1]) if y is not None else before[1],
@@ -507,7 +527,122 @@ class CoastalAdaptiveTracker:
                 detail=True,
             )
 
-    def start_aim_session(self, cache: AimGainCache | None = None) -> None:
+    def _finish_guarded_learning(
+        self,
+        runtime: RuntimeProtocol,
+        trial: FlickTrial,
+        cache: AimGainCache | None,
+        before: tuple[float, float],
+        samples: tuple[float | None, float | None],
+        observed: tuple[bool, bool],
+    ) -> None:
+        """Stage clean online updates and commit only an agreeing second cast.
+
+        ``trial.values`` can contain provisional gains learned from a clipped
+        move, a camera settle frame, or several corrections.  The legacy path
+        accepts those on every successful cast.  The independent path keeps
+        that in-cast feedback for aiming, but only lets clean, agreeing
+        evidence reach disk.  Pending evidence is memory-only, so closing the
+        task or losing the process cannot leave a poisoned cache behind.
+        """
+        label = self._aim_log_label
+        pending = self._guarded_pending
+        if trial.corrections > 1:
+            self._guarded_pending = None
+            runtime.log(
+                f"{label}自学习未写入：本竿纠偏 {trial.corrections} 次，"
+                f"仅保留稳定倍率 {before}。",
+                detail=True,
+            )
+            return
+
+        proposals: list[float | None] = [None, None]
+        for axis in (0, 1):
+            sample = samples[axis]
+            if not observed[axis] or sample is None:
+                continue
+            # Reject a large one-cast outlier instead of slowly damping it into
+            # the trusted baseline.  Real sensitivity changes of this size
+            # should be an explicit reset/recalibration, not silent online drift.
+            if abs(sample - before[axis]) > before[axis] * 0.05:
+                self._guarded_pending = None
+                runtime.log(
+                    f"{label}自学习未写入：本次样本偏离稳定倍率超过 5%，"
+                    f"保留 {before}。",
+                    detail=True,
+                )
+                return
+            delta = max(
+                -before[axis] * 0.08,
+                min(before[axis] * 0.08, (sample - before[axis]) * 0.35),
+            )
+            if abs(delta) < 0.001:
+                proposals[axis] = None
+                continue
+            proposals[axis] = round(before[axis] + delta, 4)
+        if proposals[0] is None and proposals[1] is None:
+            self._guarded_pending = None
+            return
+
+        current_observed = (proposals[0] is not None, proposals[1] is not None)
+        if pending is not None:
+            prior, prior_observed = pending
+            agrees = prior_observed == current_observed
+            if agrees:
+                for axis in (0, 1):
+                    if not current_observed[axis]:
+                        continue
+                    prior_axis = prior[axis]
+                    current_axis = proposals[axis]
+                    if prior_axis is None or current_axis is None:
+                        agrees = False
+                        break
+                    tolerance = max(
+                        before[axis] * 0.01,
+                        abs(prior_axis - before[axis]) * 0.5,
+                    )
+                    if abs(current_axis - prior_axis) > tolerance:
+                        agrees = False
+                        break
+            if agrees:
+                stable = (
+                    round((prior[0] + proposals[0]) / 2.0, 4)
+                    if proposals[0] is not None and prior[0] is not None
+                    else before[0],
+                    round((prior[1] + proposals[1]) / 2.0, 4)
+                    if proposals[1] is not None and prior[1] is not None
+                    else before[1],
+                )
+                self._guarded_pending = None
+                self._gain_history = GainHistory(stable)
+                self.record_reticle_gain(
+                    *stable, observed=current_observed, max_gain=CAST_AIM_GAIN_MAX
+                )
+                runtime.log(
+                    f"{label}自学习确认（连续两竿一致）：{before} → {stable}。",
+                    detail=True,
+                )
+                if cache is not None and not cache.save(stable, current_observed):
+                    runtime.log(
+                        f"{label}倍率缓存写入失败，本次任务继续使用内存校准。",
+                        detail=True,
+                    )
+                return
+
+        self._guarded_pending = ((proposals[0], proposals[1]), current_observed)
+        runtime.log(
+            f"{label}自学习待确认（1/2）：{before} → "
+            f"{tuple(value if value is not None else before[i] for i, value in enumerate(proposals))}；"
+            "下一竿仍稳定才写入缓存。",
+            detail=True,
+        )
+
+    def start_aim_session(
+        self,
+        cache: AimGainCache | None = None,
+        *,
+        guarded_learning: bool = False,
+    ) -> None:
         """Start a per-cast session with an optional independent cache adapter.
 
         This is the public extension point for the independent cast entry.  It
@@ -517,22 +652,26 @@ class CoastalAdaptiveTracker:
         if self._flick_trial is not None:
             self._correction_gain = self._flick_trial.previous_candidates
         self._aim_log_label = "独立标定"
+        self._guarded_learning = bool(guarded_learning)
         old_key = self._flick_cache.key if self._flick_cache is not None else None
         self._flick_cache = cache
         if cache is None or cache.key != old_key:
             self._gain_history = GainHistory(self.reticle_gain or (None, None))
+            self._guarded_pending = None
         self._flick_trial = FlickTrial({k: v.copy() for k, v in self._correction_gain.items()})
 
     def abort_aim_session(self) -> None:
         """Discard an unfinished cast trial without publishing its gains."""
         self._flick_trial = None
+        if self._guarded_learning:
+            self._guarded_pending = None
 
     @property
     def has_active_trial(self) -> bool:
         return self._flick_trial is not None
 
     @property
-    def aim_cache_key(self) -> tuple[object, int, int] | None:
+    def aim_cache_key(self) -> AimGainCacheKey | None:
         return self._flick_cache.key if self._flick_cache is not None else None
 
     def reset_reticle_gain(self) -> None:
@@ -540,6 +679,7 @@ class CoastalAdaptiveTracker:
         self._reticle_gain = None
         self._reticle_samples = (0, 0)
         self._gain_history = GainHistory((None, None))
+        self._guarded_pending = None
         self._correction_gain.clear()
         self._flick_overshoots = 0
 

@@ -17,6 +17,9 @@ from maapetit.agent.flick_calibration import FlickCalibration
 from maapetit.paths import app_root
 
 CastAimMode = Literal["coastal", "pond"]
+AimGainCacheKey = (
+    tuple[CastAimMode, int, int] | tuple[CastAimMode, int, int, str]
+)
 # Mouse counts per reticle screen pixel depend on the player's DPI, in-game
 # sensitivity and display scaling. The legacy flick cache stays capped at 10,
 # but the independent entry must accept high-DPI setups too.
@@ -27,7 +30,8 @@ CAST_AIM_GAIN_MAX = 40.0
 class AimGainCache(Protocol):
     """Per-mode cache adapter used by the shared per-cast trial lifecycle."""
 
-    key: tuple[CastAimMode, int, int]
+    @property
+    def key(self) -> AimGainCacheKey: ...
 
     def save(self, gain: tuple[float, float], observed: tuple[bool, bool]) -> bool: ...
 

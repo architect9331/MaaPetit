@@ -29,10 +29,16 @@ from maapetit.agent import debug_hud
 from maapetit.agent.cast_aim_calibration import (
     CAST_AIM_GAIN_MAX,
     CAST_AIM_GAIN_MIN,
+    AimGainCacheKey,
     CastAimGainStore,
 )
 from maapetit.agent.cast_aim_defaults import default_gain as builtin_default_gain
 from maapetit.agent.cast_aim_defaults import default_local_points as builtin_default_local_points
+from maapetit.agent.cast_aim_learning import (
+    VIEW_SECTOR_LABELS_ZH,
+    view_gain_filename,
+    view_sector_for_target,
+)
 from maapetit.agent.cast_aim_prediction import NEAR_MISS_RADIUS_PX, WaterLayerLead
 from maapetit.agent.cast_aim_local_gain import (
     CastAimLocalGainTable,
@@ -1126,11 +1132,27 @@ def _aim_and_cast_reticle_v2_core(
 class _CastAimFlickAdapter:
     """Adapter letting the shared per-cast trial logic write the new cache."""
 
-    def __init__(self, store: CastAimGainStore) -> None:
+    def __init__(
+        self,
+        store: CastAimGainStore,
+        view_sector: str | None = None,
+        *,
+        persist: bool = True,
+    ) -> None:
         self.store = store
-        self.key = (store.mode, *store.content_size)
+        self.persist = persist
+        # Include the fish-direction bucket in the tracker key: switching the
+        # target to another side must reload that side's baseline, not carry
+        # over the previous side's live gain or pending sample.
+        self.key: AimGainCacheKey = (
+            (store.mode, *store.content_size, view_sector)
+            if view_sector is not None
+            else (store.mode, *store.content_size)
+        )
 
     def save(self, gain: tuple[float, float], observed: tuple[bool, bool]) -> bool:
+        if not self.persist:
+            return True
         return self.store.save(gain, observed=observed)
 
 
@@ -1179,15 +1201,62 @@ def aim_and_cast_reticle_v2(
     active_tracker = session_tracker if session_tracker is not None else CoastalAdaptiveTracker()
     viewport = getattr(runtime, "frame_viewport", None)
     content_size = getattr(viewport, "content_size", None)
-    store = (
+    base_store = (
         CastAimGainStore(calibration_mode, content_size)
         if content_size is not None
         else None
     )
-    cache_adapter = _CastAimFlickAdapter(store) if store is not None else None
-    state = store.load_state() if store is not None else None
+    view_sector = (
+        view_sector_for_target(
+            initial_target.cx, initial_target.cy, base_store.content_size
+        )
+        if base_store is not None and initial_target is not None
+        else None
+    )
+    view_store = (
+        CastAimGainStore(
+            calibration_mode,
+            base_store.content_size,
+            path=base_store.path.with_name(
+                view_gain_filename(
+                    calibration_mode, base_store.content_size, view_sector
+                )
+            ),
+        )
+        if base_store is not None and view_sector is not None
+        else None
+    )
+    # New evidence is written only to the fish-direction bucket.  When the
+    # target has no reliable direction (centre dead-zone, or no initial
+    # target), keep a keyed memory-only adapter: it still reloads on a
+    # resolution change, but never touches the shared base file.  The base
+    # (initial-calibration) file is therefore read-only during routine casts
+    # and remains the fallback for empty buckets.
+    cache_adapter = (
+        _CastAimFlickAdapter(view_store, view_sector)
+        if view_store is not None and view_sector is not None
+        else _CastAimFlickAdapter(base_store, persist=False)
+        if base_store is not None
+        else None
+    )
+    view_state = view_store.load_state() if view_store is not None else None
+    if (
+        view_store is not None
+        and view_state is not None
+        and view_state.complete
+        and view_sector is not None
+    ):
+        state = view_state
+        state_store = view_store
+        runtime.log(
+            f"独立瞄准按鱼影方向加载 {VIEW_SECTOR_LABELS_ZH[view_sector]} 侧的自学习倍率。",
+            detail=True,
+        )
+    else:
+        state = base_store.load_state() if base_store is not None else None
+        state_store = base_store
     builtin_points: tuple[LocalGainPoint, ...] = ()
-    if store is not None:
+    if base_store is not None:
         cache_key = cache_adapter.key if cache_adapter is not None else None
         if active_tracker.aim_cache_key != cache_key:
             active_tracker.reset_reticle_gain()
@@ -1213,7 +1282,7 @@ def aim_and_cast_reticle_v2(
                     "实际抛竿的反馈会继续更新倍率。",
                 )
         elif active_tracker.reticle_gain is None:
-            seed = store.load_seed()
+            seed = state_store.load_seed() if state_store is not None else None
             if seed is not None:
                 active_tracker.record_reticle_gain(
                     seed.x,
@@ -1223,11 +1292,11 @@ def aim_and_cast_reticle_v2(
                 )
                 runtime.log(f"独立瞄准已加载{seed.source}倍率：{active_tracker.reticle_gain}。", detail=True)
     local_query: Callable[[float, float], tuple[float, float] | None] | None = None
-    if store is not None and state is not None and state.complete and state.needs_local:
+    if base_store is not None and state is not None and state.complete and state.needs_local:
         local_table = CastAimLocalGainTable(
             calibration_mode,
-            store.content_size,
-            path=store.path.with_name(f"local-{store.path.name}"),
+            base_store.content_size,
+            path=base_store.path.with_name(f"local-{base_store.path.name}"),
         )
         if local_table.load():
             local_query = local_table.query
@@ -1242,7 +1311,7 @@ def aim_and_cast_reticle_v2(
         with_reach = CastAimReachStore(calibration_mode, content_size).load()
         reach_map = with_reach or default_reach(calibration_mode, content_size)
     planner = CastAimPathPlanner(reach_map) if reach_map is not None and reach_map.valid else None
-    active_tracker.start_aim_session(cache_adapter)
+    active_tracker.start_aim_session(cache_adapter, guarded_learning=True)
     result: AimResult | None = None
     try:
         result = _aim_and_cast_reticle_v2_core(
