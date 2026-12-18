@@ -255,18 +255,31 @@ describe('desktop navigation collapse', () => {
     // Filter would create a stacking context and bring the status surface back over the indicator.
     expect(css).not.toMatch(/\.mp-nav-conn\s*\{[^}]*filter/s);
     expect(css).not.toMatch(/\.mp-nav-conn:hover\s*\{[^}]*filter:/s);
-    expect(css).toMatch(/\.mp-nav-conn:hover\s*\{[^}]*box-shadow:\s*inset/s);
-    expect(css).toMatch(/\.mp-nav-conn\s*\{[^}]*box-shadow 120ms/s);
   });
 
   it('uses a nav-shaped rounded rectangle and brighter connected state for the connection row', () => {
     expect(sidebar).toContain('rounded-[8px] flex items-center text-[13px]');
     expect(sidebar).toContain('mp-nav-row');
-    expect(css).toMatch(/\.mp-conn-pill-ok\s*\{[^}]*color:\s*#059669;/s);
-    expect(css).toMatch(/\.mp-conn-pill-ok\s*\{[^}]*background:\s*color-mix\(in srgb, #34d399 18%/s);
+    expect(css).toMatch(/\.mp-conn-pill-ok\s*\{[^}]*--mp-conn-surface:\s*color-mix\(in srgb, #34d399 18%/s);
+    expect(css).toMatch(/\.mp-conn-pill-ok\s*\{[^}]*--mp-conn-ink:\s*#059669;/s);
     expect(css).toMatch(/\.mp-conn-dot-ok\s*\{[^}]*background-color:\s*#10b981;/s);
     expect(css).not.toContain('.mp-nav-seam');
     expect(css).not.toContain('.mp-conn-pill {');
+  });
+
+  it('colors only the status dot until the connection row is focused or open', () => {
+    expect(css).toMatch(/\.mp-nav-conn\s*\{[^}]*color:\s*var\(--color-text-secondary\);/s);
+    expect(css).toMatch(
+      /\.mp-nav-conn:is\(:focus-visible, \[aria-expanded='true'\]\)\s*\{[^}]*background:\s*var\(--mp-conn-surface/s,
+    );
+    expect(css).toMatch(
+      /\.mp-nav-conn:is\(:focus-visible, \[aria-expanded='true'\]\)\s*\{[^}]*color:\s*var\(--mp-conn-ink/s,
+    );
+    expect(css).toMatch(/\.mp-nav-conn:hover\s*\{[^}]*background:\s*var\(--color-bg-hover\)/s);
+    expect(css).not.toMatch(/\.mp-conn-pill-ok\s*\{[^}]*background:/s);
+    expect(css).not.toContain('.mp-conn-pill-ok.open');
+    expect(sidebar).not.toContain("connectPopoverOpen && 'open'");
+    expect(sidebar).toContain('aria-expanded={connectPopoverOpen}');
   });
 
   it('keeps the daily-reset readout on the narrow status bar now that the drawer is gone', () => {

@@ -170,7 +170,7 @@ export function DesktopSidebar() {
   const connectionTitle = connectionState === 'idle' ? t('controller.idleStandbyHint') : undefined;
   const connectionPill = {
     connected: {
-      className: clsx('mp-conn-pill-ok', connectPopoverOpen && 'open'),
+      className: 'mp-conn-pill-ok',
       dotClassName: 'mp-conn-dot-ok',
       label: t('controller.connected'),
     },

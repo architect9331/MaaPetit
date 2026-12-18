@@ -985,16 +985,14 @@ html.dark .mp-dex-crumb {
   color: var(--color-accent);
 }
 
-/* Sidebar connection row semantic colors. */
+/* At rest only the status dot carries the state color. The tinted surface and
+   state-colored label appear when the row is keyboard-focused or its panel is open. */
 .mp-conn-pill-ok {
-  background: color-mix(in srgb, #34d399 18%, var(--color-bg-elevated));
-  color: #059669;
-}
-.mp-conn-pill-ok.open {
-  background: color-mix(in srgb, #34d399 28%, var(--color-bg-elevated));
+  --mp-conn-surface: color-mix(in srgb, #34d399 18%, var(--color-bg-elevated));
+  --mp-conn-ink: #059669;
 }
 html.dark .mp-conn-pill-ok {
-  color: #86efac;
+  --mp-conn-ink: #86efac;
 }
 .mp-conn-dot-ok {
   background-color: #10b981;
@@ -1003,20 +1001,20 @@ html.dark .mp-conn-dot-ok {
   background-color: #6ee7b7;
 }
 .mp-conn-pill-connecting {
-  background: var(--mp-accent-soft);
-  color: var(--color-accent-hover);
+  --mp-conn-surface: var(--mp-accent-soft);
+  --mp-conn-ink: var(--color-accent-hover);
 }
 html.dark .mp-conn-pill-connecting {
-  color: var(--color-accent);
+  --mp-conn-ink: var(--color-accent);
 }
 .mp-conn-pill-warn {
-  background: var(--mp-warn-btn-bg);
-  color: var(--mp-warn-btn-text);
+  --mp-conn-surface: var(--mp-warn-btn-bg);
+  --mp-conn-ink: var(--mp-warn-btn-text);
 }
 /* 空闲时断开：已选好游戏窗口，开始任务时才连接，不算异常 */
 .mp-conn-pill-idle {
-  background: var(--color-bg-elevated);
-  color: var(--color-text-secondary);
+  --mp-conn-surface: var(--color-bg-elevated);
+  --mp-conn-ink: var(--color-text-secondary);
 }
 
 /* Chapter 8 8px hit-area resize handles with 2px accent guide line on hover */
@@ -1166,16 +1164,21 @@ html.dark .mp-conn-pill-connecting {
 /* Do not turn the connection row into a stacking context: the selection highlight is painted
    beneath the footer and must still pass over this row without hiding its contents. */
 .mp-nav-conn {
+  color: var(--color-text-secondary);
   transition:
     height var(--mp-rail-duration) var(--mp-ease),
     padding-inline var(--mp-rail-duration) var(--mp-ease),
     gap var(--mp-rail-duration) var(--mp-ease),
     color 120ms var(--mp-ease),
-    background-color 120ms var(--mp-ease),
-    box-shadow 120ms var(--mp-ease);
+    background-color 120ms var(--mp-ease);
 }
 .mp-nav-conn:hover {
-  box-shadow: inset 0 0 0 999px rgb(0 0 0 / 0.035);
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+.mp-nav-conn:is(:focus-visible, [aria-expanded='true']) {
+  background: var(--mp-conn-surface, var(--color-bg-hover));
+  color: var(--mp-conn-ink, var(--color-text-primary));
 }
 
 /* 关闭「界面轻动效」或系统要求减少动态效果时，收起/展开恢复为瞬间切换（含延迟）。 */
