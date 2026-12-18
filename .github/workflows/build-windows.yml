@@ -140,23 +140,43 @@ jobs:
         env:
           CARGO_INCREMENTAL: '0'
         run: ./scripts/build.ps1 -Action Build
+      - name: Install Inno Setup 7
+        shell: pwsh
+        run: |
+          $installerUrl = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
+          $expectedHash = '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0'
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          Invoke-WebRequest -Uri $installerUrl -OutFile $installer
+          $actualHash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
+          if ($actualHash -ne $expectedHash) {
+            throw "Inno Setup installer checksum mismatch: $actualHash"
+          }
+          $signature = Get-AuthenticodeSignature -LiteralPath $installer
+          if ($signature.Status -ne 'Valid') {
+            throw "Inno Setup installer signature invalid: $($signature.Status)"
+          }
+          $installDir = Join-Path $env:RUNNER_TEMP 'InnoSetup7'
+          Start-Process -FilePath $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/DIR=$installDir" -Wait
+          $candidates = @(
+            (Join-Path $installDir 'ISCC.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 7\ISCC.exe'),
+            'C:\Program Files\Inno Setup 7\ISCC.exe',
+            'C:\Program Files (x86)\Inno Setup 7\ISCC.exe'
+          )
+          $iscc = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $iscc) { throw 'Inno Setup 7 ISCC.exe was not installed' }
+          "MAAPETIT_ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Using Inno Setup compiler: $iscc"
       - name: Package and verify release packages
         shell: pwsh
         env:
           INTEGRITY_SIGNING_KEY: ${{ secrets.INTEGRITY_SIGNING_KEY }}
           MAAPETIT_REQUIRE_INTEGRITY_SIGNATURE: ${{ !github.event.repository.fork && '1' || '0' }}
         run: |
-          $compiler = uv run --no-project python -c "import sys; sys.path.insert(0, 'scripts'); import release; print(release.find_makensis() or '')"
-          if ($compiler) {
-            & $compiler /VERSION
-            if ($LASTEXITCODE -ne 0) { throw 'NSIS compiler verification failed' }
-          } else {
-            Write-Warning 'NSIS 3 makensis.exe is unavailable; Auto mode will skip the optional setup package.'
-          }
           if ('${{ steps.client-cache-check.outputs.usable }}' -eq 'true') {
-            uv run --no-project python scripts/release.py package --installer auto --client-cache .build/client-cache
+            uv run --no-project python scripts/release.py package --installer inno --client-cache .build/client-cache
           } else {
-            uv run --no-project python scripts/release.py package --installer auto --save-client-cache .build/client-cache
+            uv run --no-project python scripts/release.py package --installer inno --save-client-cache .build/client-cache
           }
           if ($LASTEXITCODE -ne 0) { throw 'Release packaging failed' }
       - uses: actions/upload-artifact@v6

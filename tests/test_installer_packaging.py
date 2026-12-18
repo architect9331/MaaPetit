@@ -261,6 +261,33 @@ class InstallerPackagingTests(unittest.TestCase):
             with self.assertRaisesRegex(FileNotFoundError, 'required'):
                 release.package(Path('missing.exe'), installer_mode="required")
 
+    def test_inno_template_uses_bmp_wizard_and_release_placeholders(self):
+        text = (ROOT / "build/installer/maapetit.iss").read_text(encoding="utf-8")
+        for token in ("@@APP_VERSION@@", "@@APP_SOURCE@@", "@@APP_OUTPUT_DIR@@",
+                      "@@APP_OUTPUT_BASE@@", "@@APP_ICON@@", "@@APP_WIZARD_IMAGE@@"):
+            self.assertIn(token, text)
+        self.assertIn("WizardImageFile={#AppWizardImage}", text)
+        self.assertIn("SetupIconFile={#AppIcon}", text)
+        self.assertIn('Name: "chinesesimplified"', text)
+        self.assertIn('Name: "english"', text)
+        self.assertTrue((ROOT / "build/installer/img_fit.bmp").read_bytes().startswith(b"BM"))
+
+    @unittest.skipUnless(release.find_iscc() is not None, "Inno Setup 7 ISCC not installed")
+    def test_real_iscc_compiles_inno_when_available(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stage = root / "stage"
+            stage.mkdir()
+            (stage / "MaaPetit.exe").write_bytes(b"MZ-fixture")
+            (stage / "interface.json").write_text('{"version":"0.2.2"}', encoding="utf-8")
+            output = root / "artifacts" / "MaaPetit-setup.exe"
+
+            result = release.build_inno_installer(stage, "0.2.2", output)
+
+            self.assertEqual(result, output.resolve())
+            self.assertTrue(output.is_file())
+            self.assertGreater(output.stat().st_size, 0)
+
     @unittest.skipUnless(release.find_makensis() is not None, "NSIS makensis not installed")
     def test_real_makensis_compiles_nsis_when_available(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -928,15 +955,21 @@ class InstallerPackagingTests(unittest.TestCase):
             for suffix in ('-setup.exe', '-win-x86_64.zip', '.patch.zip'):
                 self.assertIn(suffix, notes)
         workflow = (ROOT / '.github/workflows/build-windows.yml').read_text()
-        self.assertIn('--installer auto', workflow)
+        self.assertIn('Install Inno Setup 7', workflow)
+        self.assertIn('--installer inno', workflow)
+        self.assertNotIn('--installer auto', workflow)
         self.assertNotIn('--installer required', workflow)
         self.assertNotIn('-InstallerMode Required', workflow)
         chinese_build = (ROOT / 'docs/zh-cn/develop/build.md').read_text(encoding='utf-8')
         english_build = (ROOT / 'docs/en-us/develop/build.md').read_text(encoding='utf-8')
         self.assertIn('静态文件白名单', chinese_build)
         self.assertIn('卸载', chinese_build)
+        self.assertIn('Inno Setup 7', chinese_build)
+        self.assertIn('build/installer/maapetit.iss', chinese_build)
         self.assertIn('static file whitelist', english_build.lower())
         self.assertIn('uninstall', english_build.lower())
+        self.assertIn('Inno Setup 7', english_build)
+        self.assertIn('build/installer/maapetit.iss', english_build)
 
 
 if __name__ == '__main__':
