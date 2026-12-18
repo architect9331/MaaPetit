@@ -1157,6 +1157,9 @@ fn stop_matching(
         i.active_run.as_ref().is_some_and(|r| match source {
             // Submission takes the sender under this same lock. Cleanup can only win once.
             Client(id, User) => r.id == id,
+            Client(id, StopReason::ExplorationRestart) => {
+                instance_id == "maapetit-exploration" && r.id == id && i.pending.is_none()
+            }
             Client(id, _) => r.id == id && i.pending.is_some(),
             Native { task, .. } => i.task_run_state.pending_task_ids.contains(&task),
         })

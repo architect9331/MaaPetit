@@ -473,6 +473,9 @@ impl TaskGroup {
     pub fn stopped(&self) -> bool {
         self.reservation.stop.requested()
     }
+    pub fn stop_reason(&self) -> Option<crate::StopReason> {
+        self.reservation.stop.reason()
+    }
     pub fn exit_requested(&self) -> bool {
         self.reservation.stop.exit_requested()
     }
@@ -548,7 +551,7 @@ mod update_activity_tests {
             .submit_prepared("run", Prepared { request, reply })
             .unwrap();
         use crate::StopReason::*;
-        for reason in [PreparationFailed, PreparationCancelled, Expired] {
+        for reason in [PreparationFailed, PreparationCancelled, Expired, ExplorationRestart] {
             assert_eq!(
                 crate::request_stop(&state, "i", "run", reason).unwrap(),
                 crate::StopOutcome::NoLongerActive
