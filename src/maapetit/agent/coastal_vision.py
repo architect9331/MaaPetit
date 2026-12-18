@@ -516,7 +516,11 @@ class CoastalAdaptiveTracker:
         self._guarded_pending = None
         current_flick = isinstance(self._flick_cache, FlickCalibration)
         current_key = self._flick_cache.key if current_flick and self._flick_cache is not None else None
-        if mode != self._flick_mode or key != current_key or not current_flick:
+        if (
+            mode != self._flick_mode
+            or key != current_key
+            or (key is not None and not current_flick)
+        ):
             self._flick_mode = mode
             self._flick_cache = FlickCalibration(key) if key is not None else None
             saved = self._flick_cache.load() if self._flick_cache else None
