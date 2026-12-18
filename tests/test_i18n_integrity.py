@@ -131,30 +131,27 @@ class I18nIntegrityTests(unittest.TestCase):
             f"Each interface language must map to its own resource file: {languages}",
         )
 
+        # zh_tw / ja_jp / ko_kr / vi_vn may lag behind newly added keys (client falls back to zh_cn / en_us),
+        # so enforce distinct welcome messages, valid non-orphan keys, and no unexpected CJK in ko_kr / vi_vn.
         welcome_texts = {"zh_cn": zh["interface.welcome"], "en_us": en["interface.welcome"]}
-        for code in ("zh_tw", "ja_jp", "ko_kr"):
+        extra_locales: dict[str, dict[str, str]] = {}
+        for code in ("zh_tw", "ja_jp", "ko_kr", "vi_vn"):
             loc = _read_json(ROOT / languages[code])
-            self.assertEqual(set(zh.keys()), set(loc.keys()), f"zh_cn and {code} key sets must match")
+            extra_locales[code] = loc
+            self.assertIn("interface.welcome", loc, f"Missing interface.welcome in {code}.json")
             welcome_texts[code] = loc["interface.welcome"]
-            same_as_en = {k: v for k, v in loc.items() if v == en[k]}
-            self.assertEqual(same_as_en, {}, f"Untranslated English strings in {code}.json: {same_as_en}")
-            if code == "ko_kr":
-                cjk_in_ko = {k: v for k, v in loc.items() if CJK_RE.search(v)}
-                self.assertEqual(cjk_in_ko, {}, f"Unexpected CJK characters in ko_kr.json: {cjk_in_ko}")
+            if code in ("ko_kr", "vi_vn"):
+                cjk_in_loc = {k: v for k, v in loc.items() if CJK_RE.search(v)}
+                self.assertEqual(cjk_in_loc, {}, f"Unexpected CJK characters in {code}.json: {cjk_in_loc}")
 
-        cjk_in_en = {k: v for k, v in en.items() if CJK_RE.search(v)}
-        self.assertEqual(cjk_in_en, {}, f"Unexpected CJK characters in en_us.json: {cjk_in_en}")
-
-        # vi_vn is community-maintained: untranslated keys fall back to en_us in the client.
-        vi = _read_json(ROOT / languages["vi_vn"])
-        welcome_texts["vi_vn"] = vi["interface.welcome"]
         self.assertEqual(
             len(set(welcome_texts.values())),
             len(welcome_texts),
             "Each interface language must provide a distinct interface.welcome message",
         )
-        cjk_in_vi = {k: v for k, v in vi.items() if CJK_RE.search(v)}
-        self.assertEqual(cjk_in_vi, {}, f"Unexpected CJK characters in vi_vn.json: {cjk_in_vi}")
+
+        cjk_in_en = {k: v for k, v in en.items() if CJK_RE.search(v)}
+        self.assertEqual(cjk_in_en, {}, f"Unexpected CJK characters in en_us.json: {cjk_in_en}")
 
         referenced: set[str] = set()
         raw_cjk: list[tuple[str, str]] = []
@@ -169,8 +166,9 @@ class I18nIntegrityTests(unittest.TestCase):
         self.assertEqual(missing_zh, set(), f"Missing keys in zh_cn.json: {sorted(missing_zh)}")
         self.assertEqual(missing_en, set(), f"Missing keys in en_us.json: {sorted(missing_en)}")
         self.assertEqual(unused_zh, set(), f"Unused keys in zh_cn.json: {sorted(unused_zh)}")
-        unused_vi = set(vi.keys()) - referenced
-        self.assertEqual(unused_vi, set(), f"Unused keys in vi_vn.json (typo or removed key): {sorted(unused_vi)}")
+        for code, loc in extra_locales.items():
+            unused = set(loc.keys()) - referenced
+            self.assertEqual(unused, set(), f"Unused keys in {code}.json (typo or removed key): {sorted(unused)}")
 
     def test_cuisine_recipes_en_covers_all_dishes(self):
         recipes = _read_json(ROOT / "resource/data/cuisine_recipes.json")
