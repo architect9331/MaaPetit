@@ -954,10 +954,17 @@ class FishingCustomStopSchemaAndMcpTests(unittest.TestCase):
         manifest = json.loads((ROOT / "tasks/Fishing.json").read_text(encoding="utf-8"))
         key = "SharedFishing_NoCatchNotify"
         option = manifest["option"][key]
+        self.assertTrue(option["advanced"])
+        tasks = {task["name"]: task.get("option", []) for task in manifest["task"]}
+        for name, interval in (
+            ("fishing_coastal", "CoastalFishing_IntervalNotify"),
+            ("fishing_inland_lake", "InlandLakeFishing_IntervalNotify"),
+        ):
+            self.assertEqual(tasks[name].index(key), tasks[name].index(interval) + 1)
         self.assertEqual(option["type"], "switch")
         self.assertEqual(option["default_case"], "No")
         self.assertEqual(
-            {task["name"] for task in manifest["task"] if key in task.get("option", [])},
+            {name for name, options in tasks.items() if key in options},
             {"fishing_coastal", "fishing_inland_lake", "fishing_bazaar_bridge"},
         )
         for path in (ROOT / "resource/i18n").glob("*.json"):

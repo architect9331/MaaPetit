@@ -125,6 +125,7 @@
     },
     "SharedFishing_NoCatchNotify": {
       "type": "switch",
+      "advanced": true,
       "label": "$option.SharedFishing_NoCatchNotify.label",
       "description": "$option.SharedFishing_NoCatchNotify.description",
       "default_case": "No",
