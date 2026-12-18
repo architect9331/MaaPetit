@@ -998,7 +998,9 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             patch(
                 "maapetit.agent.cast_aim_entry.aim_and_cast_reticle_v2",
                 side_effect=fake_v2,
-            ),
+            ) as independent_aim,
+            patch.object(ilf._PondAimWindow, "timeout", return_value=3.25) as timeout_window,
+            patch.object(ilf._PondAimWindow, "observe") as observe_window,
         ):
             root = Path(cache_dir) / "config" / "cast_aim_v2"
             root.mkdir(parents=True)
@@ -1036,6 +1038,12 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["calibration_mode"], "pond")
         self.assertTrue(calls[0]["direct_first_move"])
+        self.assertEqual(calls[0]["timeout_s"], 3.25)
+        timeout_window.assert_called_once()
+        observe_window.assert_called_once()
+        independent_aim.assert_called_once()
+        self.assertEqual(observe_window.call_args.args[1].status, "hit_cast")
+        self.assertGreaterEqual(observe_window.call_args.args[2], 0.0)
 
     def test_follows_l_shaped_white_line_fishes_both_legs_and_stops_at_end(self) -> None:
         cells = {

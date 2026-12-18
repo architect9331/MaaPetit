@@ -26,9 +26,11 @@ from maapetit.agent.cast_aim_calibration import (
 )
 from maapetit.agent.cast_aim_defaults import (
     default_gain as builtin_default_gain,
-    default_local_points as builtin_default_local_points,
 )
-from maapetit.agent.cast_aim_local_gain import CastAimLocalGainTable, LocalGainPoint
+from maapetit.agent.cast_aim_local_gain import (
+    CastAimLocalGainTable,
+    builtin_local_gain_points,
+)
 from maapetit.agent.cast_aim_mapping_diagnostic import (
     MappingDiagnosticResult,
     run_input_mapping_diagnostic,
@@ -142,19 +144,6 @@ def _calibration_failure_message(
     return "抛竿标定失败，未写入有效倍率。"
 
 
-def cast_aim_cache_ready(
-    mode: str,
-    content_size: tuple[int, int] | None,
-) -> bool:
-    """Return True only when the mode's global calibration has both axes."""
-    if content_size is None or mode not in ("coastal", "pond"):
-        return False
-    state = CastAimGainStore(
-        normalize_cast_aim_mode(mode), content_size
-    ).load_state()
-    return state is not None and state.complete
-
-
 def _seed_tracker_from_store(
     tracker: CoastalAdaptiveTracker | None,
     store: CastAimGainStore,
@@ -171,17 +160,6 @@ def _seed_tracker_from_store(
         )
 
 
-def _builtin_points(mode: str, content_size: tuple[int, int] | None) -> tuple[LocalGainPoint, ...]:
-    result: list[LocalGainPoint] = []
-    for row in builtin_default_local_points(mode, content_size):
-        try:
-            x, y, gx, gy, confidence, samples = row
-            result.append(LocalGainPoint(x, y, gx, gy, confidence, int(samples)))
-        except (TypeError, ValueError):
-            return ()
-    return tuple(result)
-
-
 def _save_builtin_reach(mode: str, content_size: tuple[int, int]) -> CastAimReachMap | None:
     reach = default_reach(mode, content_size)
     if reach is None:
@@ -193,7 +171,7 @@ def _save_builtin_reach(mode: str, content_size: tuple[int, int]) -> CastAimReac
 def _save_builtin_local_table(
     mode: str, content_size: tuple[int, int], store: CastAimGainStore
 ) -> bool:
-    points = _builtin_points(mode, content_size)
+    points = builtin_local_gain_points(mode, content_size)
     if not points:
         return False
     table = CastAimLocalGainTable(
@@ -215,7 +193,7 @@ def _apply_builtin_cast_aim(
         store = CastAimGainStore(normalize_cast_aim_mode(mode), content_size)
     except (OSError, ValueError):
         return False
-    points = _builtin_points(mode, content_size)
+    points = builtin_local_gain_points(mode, content_size)
     saved = store.save(gain, observed=(True, True), needs_local=bool(points))
     if points:
         _save_builtin_local_table(mode, content_size, store)

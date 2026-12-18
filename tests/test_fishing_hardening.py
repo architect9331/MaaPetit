@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 from maapetit.agent.action import bazaar_bridge_fishing as bf_mod
+from maapetit.agent.action import cast_aim_mapping
 from maapetit.agent.action import coastal_fishing as cf_mod
 from maapetit.agent.action import inland_lake_fishing as il_mod
 from maapetit.agent.bazaar_fishing_vision import BazaarOtherCastHit
@@ -1357,7 +1358,7 @@ class TestManualStopSummary(unittest.TestCase):
         self.assertTrue(calls)
         self.assertEqual(calls[0]["calibration_mode"], "coastal")
 
-    def test_coastal_independent_strategy_without_cache_stops(self) -> None:
+    def test_coastal_independent_strategy_without_cache_uses_fallback_and_continues_to_aim(self) -> None:
         fish = FishShadow(640.0, 300.0, 500, 40.0, (620, 285, 40, 30), 150.0)
         no_sea = np.zeros((720, 1280), dtype=np.uint8)
         action = cf_mod.CoastalFishingAction()
@@ -1394,8 +1395,34 @@ class TestManualStopSummary(unittest.TestCase):
             patch.dict(os.environ, {"MAAPETIT_DATA_DIR": cache_dir}),
             patch.multiple(cf_mod, **stubs),
             patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
+            patch.object(
+                cast_aim_mapping,
+                "ensure_cast_aim_ready",
+                wraps=cast_aim_mapping.ensure_cast_aim_ready,
+            ) as ensure_spy,
+            patch(
+                "maapetit.agent.cast_aim_entry.aim_and_cast_reticle_v2",
+                return_value=cv_mod.AimResult("stopped", None),
+            ) as independent_aim,
         ):
             self.assertFalse(action.run(object(), argv))
+            ensure_spy.assert_called_once()
+            ensure_call = ensure_spy.call_args.kwargs
+            self.assertEqual(ensure_call["mode"], "coastal")
+            tracker = ensure_call["tracker"]
+            self.assertIsNotNone(tracker)
+            # The automatic measurement fails with these stubbed vision objects;
+            # the same startup must still seed the built-in fallback before aim.
+            self.assertIsNotNone(tracker.reticle_gain)
+            cache_root = Path(cache_dir) / "config" / "cast_aim_v2"
+            self.assertTrue((cache_root / "coastal-1280x720.json").is_file())
+            self.assertTrue((cache_root / "reach-coastal-1280x720.json").is_file())
+            self.assertTrue((cache_root / "local-coastal-1280x720.json").is_file())
+            independent_aim.assert_called_once()
+            independent_kwargs = independent_aim.call_args.kwargs
+            self.assertEqual(independent_kwargs["calibration_mode"], "coastal")
+            self.assertIs(independent_kwargs["initial_target"], fish)
+            self.assertIs(independent_kwargs["session_tracker"], tracker)
 
     def test_coastal_range_retry_center_recheck(self) -> None:
         self._check_coastal_range_retry("center_recheck")

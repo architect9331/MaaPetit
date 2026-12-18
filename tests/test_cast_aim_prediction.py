@@ -11,107 +11,85 @@ from maapetit.agent import coastal_vision as cv_mod
 from maapetit.agent import cast_aim_entry as entry_mod
 from maapetit.agent import fishing_vision as fv_mod
 from maapetit.agent.cast_aim_prediction import (
-    INITIAL_LEAD_S,
-    MAX_LEAD_PX,
+    INITIAL_SPEED_MAX_PX_S,
     MAX_LEAD_S,
-    WaterLayerLead,
+    MAX_LEAD_PX,
+    MIN_LEAD_SPEED_PX_S,
+    MIN_SPEED_RANGE_PX_S,
+    SPEED_TIGHTEN_STEP_PX_S,
+    MovingSpeedRange,
 )
 
 
-class WaterLayerLeadTests(unittest.TestCase):
-    def test_offset_follows_shadow_direction_but_never_uses_screen_speed_as_physical_speed(self) -> None:
-        state = WaterLayerLead()
-        dx, dy = state.offset(60.0, 80.0)
-        self.assertAlmostEqual(dx, 6.0)
-        self.assertAlmostEqual(dy, 8.0)
-        self.assertAlmostEqual(state.lead_px(60.0, 80.0), 10.0)
+class MovingSpeedRangeTests(unittest.TestCase):
+    def test_range_starts_at_the_measured_tracker_ceiling_and_excludes_faster_shadows(self) -> None:
+        state = MovingSpeedRange()
+        self.assertTrue(state.within_range(INITIAL_SPEED_MAX_PX_S, 0.0))
+        self.assertTrue(state.within_range(0.0, INITIAL_SPEED_MAX_PX_S))
+        self.assertFalse(state.within_range(INITIAL_SPEED_MAX_PX_S + 0.01, 0.0))
+        self.assertFalse(state.within_range(float("nan"), 0.0))
+        self.assertFalse(state.within_range(float("inf"), 0.0))
+        self.assertEqual(state.max_speed_px_s, INITIAL_SPEED_MAX_PX_S)
+        self.assertEqual(state.accepted, 0)
 
-        # A faster shadow only scales the candidate screen offset up to a bounded probe.
-        self.assertEqual(state.offset(0.0, 1000.0), (0.0, MAX_LEAD_PX))
-        self.assertEqual(state.offset(20.0, 0.0), (0.0, 0.0))
-        self.assertEqual(state.offset(0.0, 0.0), (0.0, 0.0))
-        state.lead_s = 0.0
-        self.assertEqual(state.offset(0.0, 100.0), (0.0, 0.0))
+    def test_lead_duration_comes_from_the_learned_range_and_is_off_when_the_range_is_off(self) -> None:
+        state = MovingSpeedRange()
+        self.assertAlmostEqual(state.lead_s, MAX_LEAD_S)
+        self.assertAlmostEqual(state.offset(80.0, 60.0)[0], 28.8)
+        self.assertAlmostEqual(state.offset(80.0, 60.0)[1], 21.6)
+        self.assertAlmostEqual(state.lead_px(80.0, 60.0), 36.0)
+        self.assertEqual(state.offset(0.0, INITIAL_SPEED_MAX_PX_S), (0.0, MAX_LEAD_PX))
 
-    def test_forward_probe_is_bounded_and_incremental(self) -> None:
-        state = WaterLayerLead()
-        first = state.next_probe(100.0, 0.0)
-        self.assertIsNotNone(first)
-        assert first is not None
-        self.assertAlmostEqual(first.target_lead_s, INITIAL_LEAD_S + 0.08)
-        self.assertAlmostEqual(first.current_px, 10.0)
-        self.assertAlmostEqual(first.target_px, 18.0)
-        self.assertAlmostEqual(first.delta_x, 8.0)
-        self.assertEqual(first.delta_y, 0.0)
+        state.max_speed_px_s = 60.0
+        expected_lead = MAX_LEAD_S * (60.0 - MIN_SPEED_RANGE_PX_S) / (
+            INITIAL_SPEED_MAX_PX_S - MIN_SPEED_RANGE_PX_S
+        )
+        self.assertAlmostEqual(state.lead_s, expected_lead)
+        dx, dy = state.offset(50.0, 0.0)
+        self.assertAlmostEqual(dx, 50.0 * expected_lead)
+        self.assertEqual(dy, 0.0)
+        # A shadow above the learned range gets no prediction; it waits for the gate.
+        self.assertEqual(state.offset(60.0 / 0.9, 0.0), (0.0, 0.0))
+        self.assertEqual(state.offset(MIN_LEAD_SPEED_PX_S - 1.0, 0.0), (0.0, 0.0))
 
-        state.record_probe_success(first.target_lead_s)
-        self.assertEqual(state.probes_ok, 1)
-        self.assertIsNone(state.probe_ceiling_s)
-        second = state.next_probe(100.0, 0.0)
-        self.assertIsNotNone(second)
-        assert second is not None
-        self.assertAlmostEqual(second.delta_x, 8.0)
-
-        self.assertIsNone(WaterLayerLead(lead_s=MAX_LEAD_S).next_probe(100.0, 0.0))
-        low_speed = WaterLayerLead(lead_s=0.05).next_probe(30.0, 0.0)
-        self.assertIsNotNone(low_speed)
-        assert low_speed is not None
-        self.assertAlmostEqual(low_speed.delta_x, 2.4)
-        restarted = WaterLayerLead(lead_s=0.0).next_probe(26.0, 0.0)
-        self.assertIsNotNone(restarted)
-        assert restarted is not None
-        self.assertAlmostEqual(restarted.delta_x, 2.08)
-
-    def test_rolled_back_probe_records_a_ceiling_until_prediction_shrinks(self) -> None:
-        state = WaterLayerLead()
-        probe = state.next_probe(100.0, 0.0)
-        self.assertIsNotNone(probe)
-        assert probe is not None
-        state.record_probe_back(probe.target_lead_s)
-        self.assertEqual(state.lead_s, INITIAL_LEAD_S)
-        self.assertAlmostEqual(state.probe_ceiling_s or 0.0, 0.18)
-        self.assertEqual(state.probes_rolled_back, 1)
-        self.assertIsNone(state.next_probe(100.0, 0.0))
-
-        self.assertFalse(state.note_near_miss(1.0))
-        self.assertTrue(state.note_near_miss(1.18))
-        self.assertAlmostEqual(state.lead_s, 0.05)
-        smaller = state.next_probe(100.0, 0.0)
-        self.assertIsNotNone(smaller)
-        assert smaller is not None
-        self.assertAlmostEqual(smaller.target_lead_s, 0.13)
-        self.assertAlmostEqual(smaller.delta_x, 8.0)
-
-    def test_two_near_misses_shrink_lead_and_a_solid_resets_the_streak(self) -> None:
-        state = WaterLayerLead()
-        self.assertFalse(state.note_near_miss(2.0))
-        self.assertFalse(state.note_near_miss(2.10))
-        state.record_solid()
-        self.assertFalse(state.note_near_miss(2.20))
-        self.assertEqual(state.lead_s, INITIAL_LEAD_S)
-        self.assertTrue(state.note_near_miss(2.38))
-        self.assertAlmostEqual(state.lead_s, 0.05)
-        self.assertFalse(state.note_near_miss(2.40))
-        self.assertFalse(state.note_near_miss(2.58))
-        self.assertTrue(state.note_near_miss(2.76))
-        self.assertAlmostEqual(state.lead_s, 0.025)
-        self.assertFalse(state.note_near_miss(2.94))
-        self.assertTrue(state.note_near_miss(3.12))
+        state.max_speed_px_s = MIN_SPEED_RANGE_PX_S
         self.assertEqual(state.lead_s, 0.0)
-        self.assertEqual(state.shrinks, 3)
+        self.assertEqual(state.offset(40.0, 0.0), (0.0, 0.0))
 
-    def test_a_slipped_probe_halves_lead_and_records_its_ceiling(self) -> None:
-        state = WaterLayerLead()
-        state.record_probe_slip(0.18)
-        self.assertEqual(state.probes_slipped, 1)
-        self.assertAlmostEqual(state.lead_s, 0.05)
-        self.assertAlmostEqual(state.probe_ceiling_s or 0.0, 0.18)
-        self.assertEqual(state.shrinks, 1)
+    def test_only_accepted_in_range_moving_solids_are_counted(self) -> None:
+        state = MovingSpeedRange()
+        state.record_solid(50.0, 120.0)
+        self.assertEqual(state.accepted, 1)
+        self.assertAlmostEqual(state.last_accepted_speed_px_s or 0.0, 130.0)
+        state.record_solid(250.0, 0.0)
+        state.record_solid(float("nan"), 0.0)
+        self.assertEqual(state.accepted, 1)
+        self.assertEqual(state.escapes, 0)
 
-        zero = WaterLayerLead(lead_s=0.025)
-        zero.record_probe_slip(0.105)
-        self.assertEqual(zero.lead_s, 0.0)
-        self.assertEqual(zero.shrinks, 1)
+    def test_a_failed_solid_recheck_tightens_by_a_step_until_the_floor(self) -> None:
+        state = MovingSpeedRange()
+        self.assertTrue(state.tighten(100.0, 0.0))
+        self.assertEqual(state.escapes, 1)
+        self.assertEqual(state.max_speed_px_s, 100.0 - SPEED_TIGHTEN_STEP_PX_S)
+        self.assertEqual(state.last_rejected_speed_px_s, 100.0)
+        self.assertFalse(state.within_range(100.0, 0.0))
+
+        self.assertTrue(state.tighten(94.0, 0.0))
+        self.assertEqual(state.max_speed_px_s, 94.0 - SPEED_TIGHTEN_STEP_PX_S)
+        self.assertTrue(state.tighten(88.0, 0.0))
+        self.assertEqual(state.max_speed_px_s, 88.0 - SPEED_TIGHTEN_STEP_PX_S)
+        self.assertTrue(state.tighten(19.0, 0.0))
+        self.assertEqual(state.max_speed_px_s, MIN_SPEED_RANGE_PX_S)
+        self.assertFalse(state.tighten(100.0, 0.0))
+        self.assertEqual(state.max_speed_px_s, MIN_SPEED_RANGE_PX_S)
+        self.assertEqual(state.escapes, 5)
+        self.assertEqual(state.lead_s, 0.0)
+
+    def test_invalid_failed_samples_do_not_tighten(self) -> None:
+        state = MovingSpeedRange()
+        self.assertFalse(state.tighten(float("nan"), 0.0))
+        self.assertEqual(state.max_speed_px_s, INITIAL_SPEED_MAX_PX_S)
+        self.assertEqual(state.escapes, 0)
 
 
 class AdaptiveSteeringTests(unittest.TestCase):
@@ -258,26 +236,29 @@ class AdaptiveVerifiedHitTests(unittest.TestCase):
         self.assertEqual(len(servo.send_calls), 1)
 
 
-class AdaptiveProbeCoreTests(unittest.TestCase):
+class MovingSpeedGateCoreTests(unittest.TestCase):
     def _run(
         self,
-        outcome: cv_mod._NudgeHit | cv_mod._NudgeSlipped,
         *,
+        vx: float = 100.0,
         adaptive_predict: bool = True,
-        lead_s: float = INITIAL_LEAD_S,
-    ) -> tuple[object, cv_mod.CoastalAdaptiveTracker, Mock, list[str]]:
+        ret_state: str = "hit",
+        tracker: cv_mod.CoastalAdaptiveTracker | None = None,
+        confirm_effect=None,
+        refresh_speeds: list[float] | None = None,
+        steering_effect=None,
+    ):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         fish = cv_mod.FishShadow(
             500.0, 300.0, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish"
         )
         moving = replace(
             cv_mod._TrackedFish.from_live(fish, 0.0),
-            vx=100.0,
+            vx=vx,
             vy=0.0,
             vel_samples=2,
         )
-        solid = cv_mod.CastReticle("hit", 510, 300, 0.96, 0.96, 0, 180)
-        probed = cv_mod.CastReticle("hit", 518, 300, 0.96, 0.96, 0, 180)
+        ret = cv_mod.CastReticle(ret_state, 510, 300, 0.96, 0.96, 0, 180)
         clock = [0.0]
         logs: list[str] = []
 
@@ -294,22 +275,38 @@ class AdaptiveProbeCoreTests(unittest.TestCase):
             log=lambda message, **kw: logs.append(str(message)),
         )
         adapter = SimpleNamespace(release=lambda: None, check=lambda: None)
-        coastal = SimpleNamespace(detect_cast_reticle=lambda _frame, **_kw: solid)
+        coastal = SimpleNamespace(detect_cast_reticle=lambda _frame, **_kw: ret)
         fishing = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
-        tracker = cv_mod.CoastalAdaptiveTracker()
-        tracker.water_layer_lead.lead_s = lead_s
+        active_tracker = tracker or cv_mod.CoastalAdaptiveTracker()
+        confirm_calls: list[tuple[object, cv_mod.CastReticle]] = []
+        refresh_calls: list[float] = []
+        steering_calls: list[dict[str, object]] = []
+        speeds = list(refresh_speeds or [])
 
-        def exit_locked(*, ret: cv_mod.CastReticle, phase: cv_mod._ApproachTarget, **_kw: object) -> object:
+        def confirm(*, ret: cv_mod.CastReticle, phase: cv_mod._ApproachTarget, **kwargs: object):
+            confirm_calls.append((phase, ret))
+            if confirm_effect is not None:
+                return confirm_effect(len(confirm_calls), phase, ret, kwargs)
             return cv_mod._ExitHitLocked(ret=ret, aim_frame=frame, target=phase.target)
+
+        def refresh(phase, _ret, _fishes, now_t, **_kwargs):
+            refresh_calls.append(now_t)
+            speed = speeds[min(len(refresh_calls) - 1, len(speeds) - 1)] if speeds else vx
+            return cv_mod._ApproachTarget(
+                target=replace(moving, vx=speed, vy=0.0, vel_samples=2)
+            )
+
+        def steering(phase, ret, _servo, **kwargs):
+            steering_calls.append({"phase": phase, "ret": ret, **kwargs})
+            if steering_effect is not None:
+                return steering_effect(phase, ret, kwargs)
+            return cv_mod._SteeringMove(phase=phase, move=None, direct=False)
 
         with (
             patch.object(entry_mod._TrackedFish, "from_initial", return_value=moving),
-            patch.object(entry_mod, "_confirm_verified_hit", side_effect=exit_locked),
-            patch.object(
-                entry_mod._CastAimReticleServo,
-                "try_nudge_with_rollback",
-                return_value=outcome,
-            ) as nudge,
+            patch.object(entry_mod, "_confirm_verified_hit", side_effect=confirm),
+            patch.object(entry_mod, "_refresh_phase_from_scan", side_effect=refresh),
+            patch.object(entry_mod, "_compute_steering_step", side_effect=steering),
             patch.object(entry_mod._CastAimReticleServo, "calibrate"),
             patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
             patch.object(fv_mod, "set_left_hold", return_value=True),
@@ -326,81 +323,149 @@ class AdaptiveProbeCoreTests(unittest.TestCase):
                 timeout_s=2.0,
                 verify_fish_before_release=True,
                 predictive_lead=True,
-                tracker=tracker,
+                tracker=active_tracker,
                 adaptive_predict=adaptive_predict,
             )
-        return result, tracker, nudge, logs
+        return result, active_tracker, confirm_calls, refresh_calls, steering_calls, logs, clock[0]
 
-    def test_successful_forward_probe_moves_forward_and_uses_probed_solid_for_release(self) -> None:
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        probed = cv_mod.CastReticle("hit", 518, 300, 0.96, 0.96, 0, 180)
-        result, tracker, nudge, logs = self._run(
-            cv_mod._NudgeHit(ret=probed, frame=frame, rolled_back=False)
+    def test_a_moving_shadow_inside_the_range_passes_the_recheck_and_counts_as_accepted(self) -> None:
+        speed_range = MovingSpeedRange(max_speed_px_s=120.0)
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.moving_speed_range = speed_range
+        result, tracker, confirm, refresh, steering, logs, _elapsed = self._run(tracker=tracker)
+        self.assertEqual(getattr(result, "status", None), "hit_cast")
+        self.assertEqual(len(confirm), 1)
+        self.assertEqual(refresh, [])
+        self.assertEqual(steering, [])
+        self.assertEqual(speed_range.max_speed_px_s, 120.0)
+        self.assertEqual(speed_range.accepted, 1)
+        self.assertAlmostEqual(speed_range.last_accepted_speed_px_s or 0.0, 100.0)
+        self.assertTrue(any("在已测可放行范围" in message for message in logs))
+
+    def test_a_fast_shadow_waits_locked_without_a_release_check_until_a_fresh_slow_sample(self) -> None:
+        speed_range = MovingSpeedRange(max_speed_px_s=100.0)
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.moving_speed_range = speed_range
+        result, tracker, confirm, refresh, steering, logs, elapsed = self._run(
+            vx=300.0,
+            tracker=tracker,
+            refresh_speeds=[280.0, 80.0],
         )
         self.assertEqual(getattr(result, "status", None), "hit_cast")
-        self.assertEqual(getattr(result, "drop_xy", None), (518, 300))
-        nudge.assert_called_once()
-        self.assertGreater(nudge.call_args.args[2], 0)
-        self.assertEqual(nudge.call_args.args[3], 0)
-        self.assertEqual(tracker.water_layer_lead.probes_ok, 1)
-        self.assertEqual(tracker.water_layer_lead.solids, 1)
-        self.assertAlmostEqual(tracker.water_layer_lead.lead_s, 0.18)
-        self.assertTrue(any("前移到" in message and "仍为实线" in message for message in logs))
+        self.assertEqual(len(refresh), 2)
+        self.assertEqual(len(confirm), 1)
+        self.assertEqual(steering, [])
+        self.assertGreaterEqual(elapsed, 0.09)
+        self.assertEqual(speed_range.accepted, 1)
+        self.assertAlmostEqual(speed_range.last_accepted_speed_px_s or 0.0, 80.0)
+        self.assertTrue(any("保持实线锁定" in message and "加速" not in message for message in logs))
+        self.assertTrue(any("鱼影已减速到可放行范围" in message for message in logs))
 
-    def test_rolled_back_probe_releases_at_the_original_solid_and_sets_a_ceiling(self) -> None:
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        solid = cv_mod.CastReticle("hit", 510, 300, 0.96, 0.96, 0, 180)
-        result, tracker, nudge, logs = self._run(
-            cv_mod._NudgeHit(ret=solid, frame=frame, rolled_back=True)
+    def test_an_unmeasurable_fast_frame_also_keeps_waiting_instead_of_releasing(self) -> None:
+        speed_range = MovingSpeedRange(max_speed_px_s=100.0)
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.moving_speed_range = speed_range
+        result, tracker, confirm, refresh, steering, logs, elapsed = self._run(
+            vx=300.0,
+            tracker=tracker,
+            refresh_speeds=[float("nan"), 90.0],
         )
         self.assertEqual(getattr(result, "status", None), "hit_cast")
-        self.assertEqual(getattr(result, "drop_xy", None), (510, 300))
-        nudge.assert_called_once()
-        self.assertEqual(tracker.water_layer_lead.probes_rolled_back, 1)
-        self.assertEqual(tracker.water_layer_lead.probes_ok, 0)
-        self.assertAlmostEqual(tracker.water_layer_lead.lead_s, 0.1)
-        self.assertAlmostEqual(tracker.water_layer_lead.probe_ceiling_s or 0.0, 0.18)
-        self.assertTrue(any("已回拉恢复实线" in message for message in logs))
+        self.assertEqual(len(refresh), 2)
+        self.assertEqual(len(confirm), 1)
+        self.assertGreaterEqual(elapsed, 0.09)
+        self.assertEqual(speed_range.accepted, 1)
+        self.assertTrue(any("暂时测不到它的完整速度" in message for message in logs))
 
-    def test_slipped_probe_halves_lead_and_keeps_aiming_instead_of_releasing(self) -> None:
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        result, tracker, nudge, logs = self._run(cv_mod._NudgeSlipped(last_frame=frame))
+    def test_failed_solid_recheck_tightens_the_range_and_carries_the_rejected_sample(self) -> None:
+        speed_range = MovingSpeedRange(max_speed_px_s=120.0)
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.moving_speed_range = speed_range
+
+        def confirm_effect(call: int, phase, ret, kwargs):
+            if call == 1:
+                cleared = replace(phase.target, vx=0.0, vy=0.0, vel_samples=0)
+                return cv_mod._RecheckContinue(
+                    phase=cv_mod._ApproachTarget(target=cleared),
+                    ret=ret,
+                    now_t=float(kwargs["now_t"]),
+                    sleep_s=None,
+                    center_nudge_used=False,
+                )
+            return cv_mod._ExitHitLocked(ret=ret, aim_frame=np.zeros((720, 1280, 3), dtype=np.uint8), target=phase.target)
+
+        result, tracker, confirm, refresh, steering, logs, _elapsed = self._run(
+            tracker=tracker,
+            confirm_effect=confirm_effect,
+            refresh_speeds=[80.0],
+        )
         self.assertEqual(getattr(result, "status", None), "hit_cast")
-        nudge.assert_called_once()
-        self.assertEqual(tracker.water_layer_lead.probes_slipped, 1)
-        self.assertEqual(tracker.water_layer_lead.solids, 1)
-        self.assertAlmostEqual(tracker.water_layer_lead.lead_s, 0.05)
-        self.assertAlmostEqual(tracker.water_layer_lead.probe_ceiling_s or 0.0, 0.18)
-        self.assertTrue(any("继续瞄准" in message for message in logs))
+        self.assertEqual(len(confirm), 2)
+        self.assertEqual(len(refresh), 1)
+        self.assertEqual(len(steering), 1)
+        self.assertEqual(speed_range.max_speed_px_s, 94.0)
+        self.assertEqual(speed_range.escapes, 1)
+        self.assertEqual(speed_range.accepted, 1)
+        self.assertAlmostEqual(speed_range.last_accepted_speed_px_s or 0.0, 80.0)
+        # After the failed recheck the cleared target still carries the rejected
+        # sample for the next steering tick, so it cannot bypass the new limit.
+        carried = steering[0]["phase"]
+        assert isinstance(carried, cv_mod._ApproachTarget)
+        self.assertAlmostEqual(carried.target.vx, 100.0)
+        self.assertEqual(carried.target.vel_samples, 2)
+        self.assertTrue(steering[0]["suppress_micro_probe"])
+        self.assertEqual(steering[0]["adaptive_lead"], (0.0, 0.0))
+        self.assertTrue(any("可放行速度上限收紧" in message for message in logs))
 
-    def test_adaptive_predict_off_never_probes_moving_target(self) -> None:
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        solid = cv_mod.CastReticle("hit", 510, 300, 0.96, 0.96, 0, 180)
-        result, tracker, nudge, _logs = self._run(
-            cv_mod._NudgeHit(ret=solid, frame=frame, rolled_back=False),
+    def test_optional_lead_is_nonzero_only_when_the_switch_is_on(self) -> None:
+        def steering_effect(phase, ret, _kwargs):
+            return cv_mod._ExitHitLocked(ret=ret, aim_frame=np.zeros((720, 1280, 3), dtype=np.uint8), target=phase.target)
+
+        _result, tracker, confirm, refresh, steering, _logs, _elapsed = self._run(
+            vx=100.0,
+            adaptive_predict=True,
+            ret_state="miss",
+            refresh_speeds=[100.0],
+            steering_effect=steering_effect,
+        )
+        self.assertEqual(confirm, [])
+        self.assertEqual(len(refresh), 1)
+        self.assertEqual(len(steering), 1)
+        self.assertEqual(tracker.moving_speed_range.accepted, 0)
+        lead = steering[0]["adaptive_lead"]
+        self.assertIsInstance(lead, tuple)
+        self.assertGreater(lead[0], 0.0)
+        self.assertEqual(lead[1], 0.0)
+        self.assertTrue(steering[0]["suppress_micro_probe"])
+
+        _result, tracker_off, confirm_off, _refresh_off, steering_off, _logs_off, _elapsed_off = self._run(
+            vx=100.0,
             adaptive_predict=False,
+            ret_state="miss",
+            refresh_speeds=[100.0],
+            steering_effect=steering_effect,
         )
-        self.assertEqual(getattr(result, "status", None), "hit_cast")
-        nudge.assert_not_called()
-        self.assertEqual(tracker.water_layer_lead.solids, 0)
-        self.assertAlmostEqual(tracker.water_layer_lead.lead_s, 0.1)
+        self.assertEqual(confirm_off, [])
+        self.assertEqual(len(steering_off), 1)
+        self.assertEqual(steering_off[0]["adaptive_lead"], (0.0, 0.0))
+        self.assertFalse(steering_off[0]["suppress_micro_probe"])
+        self.assertEqual(tracker_off.moving_speed_range.accepted, 0)
 
-    def test_zero_lead_still_records_a_solid_and_restarts_forward_probing(self) -> None:
-        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        probed = cv_mod.CastReticle("hit", 508, 300, 0.96, 0.96, 0, 180)
-        result, tracker, nudge, logs = self._run(
-            cv_mod._NudgeHit(ret=probed, frame=frame, rolled_back=False),
-            lead_s=0.0,
+    def test_optional_lead_remains_off_for_a_faster_shadow_even_when_the_switch_is_on(self) -> None:
+        def steering_effect(phase, ret, _kwargs):
+            return cv_mod._ExitHitLocked(ret=ret, aim_frame=np.zeros((720, 1280, 3), dtype=np.uint8), target=phase.target)
+
+        _result, tracker, _confirm, _refresh, steering, _logs, _elapsed = self._run(
+            vx=250.0,
+            adaptive_predict=True,
+            ret_state="miss",
+            refresh_speeds=[250.0],
+            steering_effect=steering_effect,
         )
-        self.assertEqual(getattr(result, "status", None), "hit_cast")
-        self.assertEqual(getattr(result, "drop_xy", None), (508, 300))
-        nudge.assert_called_once()
-        self.assertGreater(nudge.call_args.args[2], 0)
-        self.assertEqual(nudge.call_args.args[3], 0)
-        self.assertEqual(tracker.water_layer_lead.solids, 1)
-        self.assertEqual(tracker.water_layer_lead.probes_ok, 1)
-        self.assertAlmostEqual(tracker.water_layer_lead.lead_s, 0.08)
-        self.assertTrue(any("前移到" in message and "仍为实线" in message for message in logs))
+        self.assertEqual(len(steering), 1)
+        self.assertEqual(tracker.moving_speed_range.max_speed_px_s, INITIAL_SPEED_MAX_PX_S)
+        self.assertEqual(steering[0]["adaptive_lead"], (0.0, 0.0))
+        self.assertTrue(steering[0]["suppress_micro_probe"])
 
 
 if __name__ == "__main__":

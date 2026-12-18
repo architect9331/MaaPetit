@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -300,6 +301,72 @@ class SectorScopedEntryTests(unittest.TestCase):
                 )
         self.assertEqual(base.load(), (5.0, 6.0))
         self.assertEqual(list(base.path.parent.glob("view-pond-*.json")), [])
+
+    def test_view_learning_inherits_needs_local_false_and_cannot_reenable_local_gain(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        base = CastAimGainStore("coastal", (1280, 720))
+        self.assertTrue(base.save((5.0, 6.0), needs_local=False))
+        rt = SimpleNamespace(
+            stopped=False,
+            frame_viewport=SimpleNamespace(content_size=(1280, 720)),
+            log=lambda *args, **kwargs: None,
+        )
+        target = cv_mod.FishShadow(760.0, 420.0, 300, 30.0, (740, 410, 40, 20), 120.0)
+        calls: list[object] = []
+
+        def fake_core(*_args, tracker=None, local_gain=None, **_kwargs):
+            calls.append(local_gain)
+            tracker.record_reticle_gain(5.2, 6.2)
+            return cv_mod.AimResult("hit_cast", None)
+
+        def run_wrapper(tracker: cv_mod.CoastalAdaptiveTracker) -> None:
+            entry_mod.aim_and_cast_reticle_v2(
+                rt, None, None, None,  # type: ignore[arg-type]
+                initial_target=target,
+                calibration_mode="coastal",
+                session_tracker=tracker,
+            )
+
+        view = CastAimGainStore(
+            "coastal",
+            (1280, 720),
+            path=base.path.with_name(
+                view_gain_filename("coastal", (1280, 720), "right")
+            ),
+        )
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        with patch.object(
+            entry_mod, "_aim_and_cast_reticle_v2_core", side_effect=fake_core
+        ):
+            run_wrapper(tracker)
+            self.assertFalse(view.path.exists())
+            run_wrapper(tracker)
+            self.assertTrue(view.path.exists())
+            learned = view.load_state()
+            self.assertIsNotNone(learned)
+            assert learned is not None
+            self.assertFalse(learned.needs_local)
+            self.assertEqual(base.load_state().needs_local, False)  # type: ignore[union-attr]
+
+            # First cast uses the base policy; second commits the guarded view
+            # update; the third must still reject local corrections.
+            run_wrapper(tracker)
+            self.assertEqual(calls, [None, None, None])
+
+            # Even a direction file already contaminated by the old default
+            # cannot override an explicit needs_local=False calibration.
+            data = json.loads(view.path.read_text(encoding="utf-8"))
+            data["needs_local"] = True
+            view.path.write_text(json.dumps(data), encoding="utf-8")
+            fresh_tracker = cv_mod.CoastalAdaptiveTracker()
+            run_wrapper(fresh_tracker)
+        self.assertEqual(calls, [None, None, None, None])
+        self.assertEqual(base.load(), (5.0, 6.0))
+        self.assertEqual(base.load_state().needs_local, False)  # type: ignore[union-attr]
 
 
 if __name__ == "__main__":

@@ -33,16 +33,16 @@ from maapetit.agent.cast_aim_calibration import (
     CastAimGainStore,
 )
 from maapetit.agent.cast_aim_defaults import default_gain as builtin_default_gain
-from maapetit.agent.cast_aim_defaults import default_local_points as builtin_default_local_points
 from maapetit.agent.cast_aim_learning import (
     VIEW_SECTOR_LABELS_ZH,
     view_gain_filename,
     view_sector_for_target,
 )
-from maapetit.agent.cast_aim_prediction import NEAR_MISS_RADIUS_PX, WaterLayerLead
+from maapetit.agent.cast_aim_prediction import MovingSpeedRange
 from maapetit.agent.cast_aim_local_gain import (
     CastAimLocalGainTable,
     LocalGainPoint,
+    builtin_local_gain_points,
     query_local_points,
 )
 from maapetit.agent.cast_aim_reach import (
@@ -116,6 +116,15 @@ from maapetit.agent.protocols import (
     ForegroundInputProtocol,
     RuntimeProtocol,
 )
+
+_NUDGE_RESPONSE_INITIAL_S = 0.065
+_NUDGE_RETRY_DELAY_S = 0.035
+_NUDGE_RESPONSE_FRAMES = 4
+_NUDGE_MIN_TRAVEL_PX = 2.0
+_NUDGE_MIN_TRAVEL_RATIO = 0.30
+_NUDGE_MAX_TRAVEL_RATIO = 1.80
+_NUDGE_MIN_DIRECTION_COS = 0.75
+
 
 @dataclass
 class _CastAimReticleHistory:
@@ -485,25 +494,69 @@ class _CastAimReticleServo:
         """Apply a bounded solid-lock nudge and step back immediately if it slips off solid."""
         self._used_local = False
         self.send_single(runtime.controller, ret, dx, dy, move_fn=move_fn)
-        runtime.sleep(0.065)
-        post = runtime.capture()
         post_hint = (
             int(round(ret.cx + dx / max(self.gain_x, 1.0))),
             int(round(ret.cy + dy / max(self.gain_y, 1.0))),
         )
-        post_ret = detect_reticle(post, post_hint)
-        if post_ret is not None and post_ret.state == "hit" and accept_post(post_ret):
-            return _NudgeHit(ret=post_ret, frame=post, rolled_back=False)
+        runtime.sleep(_NUDGE_RESPONSE_INITIAL_S)
+        moved_ret: CastReticle | None = None
+        for attempt in range(_NUDGE_RESPONSE_FRAMES):
+            if attempt:
+                runtime.sleep(_NUDGE_RETRY_DELAY_S)
+            post = runtime.capture()
+            post_ret = detect_reticle(post, post_hint)
+            if self._nudge_motion_matches(ret, post_ret, dx, dy):
+                # A hit at the old coordinate is a stale frame, not proof that
+                # the forward input took effect.  Only a physically displaced,
+                # direction-consistent detection may serve as the anchor for
+                # either a forward release or its inverse rollback.
+                assert post_ret is not None
+                moved_ret = post_ret
+                if post_ret.state == "hit" and accept_post(post_ret):
+                    return _NudgeHit(ret=post_ret, frame=post, rolled_back=False)
+                break
 
         move_fn(runtime.controller, -dx, -dy, humanize=False)
-        runtime.sleep(0.065)
-        back = runtime.capture()
-        back_ret = detect_reticle(back, (ret.cx, ret.cy))
-        if back_ret is not None and back_ret.state == "hit" and accept_back(back_ret):
-            return _NudgeHit(ret=back_ret, frame=back, rolled_back=True)
+        runtime.sleep(_NUDGE_RESPONSE_INITIAL_S)
+        if moved_ret is not None:
+            for attempt in range(_NUDGE_RESPONSE_FRAMES):
+                if attempt:
+                    runtime.sleep(_NUDGE_RETRY_DELAY_S)
+                back = runtime.capture()
+                back_ret = detect_reticle(back, (ret.cx, ret.cy))
+                if not self._nudge_motion_matches(moved_ret, back_ret, -dx, -dy):
+                    continue
+                assert back_ret is not None
+                if back_ret.state == "hit" and accept_back(back_ret):
+                    return _NudgeHit(ret=back_ret, frame=back, rolled_back=True)
         # The inverse input is not represented by the original nudge sample.
         self.clear_history()
-        return _NudgeSlipped(last_frame=back)
+        return _NudgeSlipped(last_frame=runtime.capture())
+
+    def _nudge_motion_matches(
+        self,
+        base: CastReticle,
+        observed: CastReticle | None,
+        sent_dx: int,
+        sent_dy: int,
+    ) -> bool:
+        """Whether ``observed`` shows the bounded nudge's expected screen move."""
+        if observed is None:
+            return False
+        expected_x = sent_dx / max(self.gain_x, 0.1)
+        expected_y = sent_dy / max(self.gain_y, 0.1)
+        expected = math.hypot(expected_x, expected_y)
+        if expected < 1.0:
+            return False
+        actual_x = observed.cx - base.cx
+        actual_y = observed.cy - base.cy
+        actual = math.hypot(actual_x, actual_y)
+        if actual < max(_NUDGE_MIN_TRAVEL_PX, expected * _NUDGE_MIN_TRAVEL_RATIO):
+            return False
+        if actual > max(expected * _NUDGE_MAX_TRAVEL_RATIO, expected + 8.0):
+            return False
+        direction_cos = (actual_x * expected_x + actual_y * expected_y) / (actual * expected)
+        return direction_cos >= _NUDGE_MIN_DIRECTION_COS
 
 
 def _aim_and_cast_reticle_v2_core(
@@ -574,10 +627,10 @@ def _aim_and_cast_reticle_v2_core(
     init_now = task_time.monotonic()
     active_tracker = tracker if tracker is not None else CoastalAdaptiveTracker()
     adaptive_enabled = adaptive_predict and verify_fish_before_release
-    adaptive_state = getattr(active_tracker, "water_layer_lead", None)
-    if adaptive_enabled and not isinstance(adaptive_state, WaterLayerLead):
-        adaptive_state = WaterLayerLead()
-    adaptive_probe_done = False
+    speed_range = getattr(active_tracker, "moving_speed_range", None)
+    if not isinstance(speed_range, MovingSpeedRange):
+        speed_range = MovingSpeedRange()
+    speed_wait_logged = False
     trial_active = trace_approach and active_tracker.has_active_trial
     evidence = _AimEvidence(last_frame=runtime.capture())
     servo = _CastAimReticleServo(
@@ -819,19 +872,77 @@ def _aim_and_cast_reticle_v2_core(
                 direct_pending = False
             rechecked = False
             if ret.state == "hit" and hit_allowed and verify_fish_before_release:
-                rechecked = True
-                adaptive_locked = (
-                    adaptive_enabled
-                    and adaptive_state is not None
-                    and isinstance(cur_target, _TrackedFish)
-                    and cur_target.vel_samples >= 2
-                    and adaptive_state.can_adapt(cur_target.vx, cur_target.vy)
+                tracked = cur_target if isinstance(cur_target, _TrackedFish) else None
+                measured_speed = (
+                    math.hypot(tracked.vx, tracked.vy)
+                    if tracked is not None and tracked.vel_samples >= 2
+                    else None
                 )
-                moving_target = (
-                    adaptive_locked
-                    and adaptive_state is not None
-                    and cur_target is not None
-                    and adaptive_state.lead_px(cur_target.vx, cur_target.vy) > 0.0
+                has_velocity_estimate = (
+                    tracked is not None and tracked.vel_samples >= 2
+                )
+                too_fast = has_velocity_estimate and (
+                    measured_speed is None
+                    or not math.isfinite(measured_speed)
+                    or not speed_range.within_range(tracked.vx, tracked.vy)
+                )
+                if too_fast:
+                    # The ring is solid, but this shadow is faster than the range
+                    # we have found safe to release.  Keep LMB held, include the
+                    # area under the ring in the scan, and wait for a fresh slower
+                    # measurement instead of spending a release attempt.
+                    all_fishes = _scan_fish(frame, None, _phase_first_live_snap(phase))
+                    phase = _refresh_phase_from_scan(
+                        phase,
+                        ret,
+                        all_fishes,
+                        now_t,
+                        track_coastal_target=track_coastal_target,
+                        quality_policy=quality_policy,
+                        runtime=runtime,
+                    )
+                    cur_target = _phase_target(phase)
+                    tracked = cur_target if isinstance(cur_target, _TrackedFish) else None
+                    still_measurable = (
+                        tracked is not None
+                        and tracked.vel_samples >= 2
+                        and math.isfinite(math.hypot(tracked.vx, tracked.vy))
+                    )
+                    if not still_measurable or (
+                        tracked is not None
+                        and not speed_range.within_range(tracked.vx, tracked.vy)
+                    ):
+                        if not speed_wait_logged:
+                            if still_measurable and tracked is not None:
+                                runtime.log(
+                                    "移动抛竿测速：鱼影表观速度 "
+                                    f"{math.hypot(tracked.vx, tracked.vy):.0f}px/s 超过当前可放行上限 "
+                                    f"{speed_range.max_speed_px_s:.0f}px/s；保持实线锁定，"
+                                    "暂停复核并等鱼影减速。",
+                                    detail=True,
+                                )
+                            else:
+                                runtime.log(
+                                    "移动抛竿测速：实线在，但鱼影过快时暂时测不到它的完整速度；"
+                                    "保持锁定，等重新测到范围内速度再复核。",
+                                    detail=True,
+                                )
+                        speed_wait_logged = True
+                        runtime.sleep(0.045)
+                        continue
+                    if speed_wait_logged and tracked is not None:
+                        runtime.log(
+                            "移动抛竿测速：鱼影已减速到可放行范围 "
+                            f"（{math.hypot(tracked.vx, tracked.vy):.0f}px/s ≤ "
+                            f"{speed_range.max_speed_px_s:.0f}px/s），重新复核实线。",
+                            detail=True,
+                        )
+                    speed_wait_logged = False
+                rechecked = True
+                moving_measured = (
+                    tracked is not None
+                    and tracked.vel_samples >= 2
+                    and math.isfinite(math.hypot(tracked.vx, tracked.vy))
                 )
                 recheck_res = _confirm_verified_hit(
                     ret=ret,
@@ -848,75 +959,76 @@ def _aim_and_cast_reticle_v2_core(
                     abort_check=abort_check,
                     move_fn=relative_camera,
                     monotonic_fn=task_time.monotonic,
-                    skip_center_nudge=moving_target,
+                    skip_center_nudge=moving_measured,
                 )
                 if not isinstance(recheck_res, _RecheckContinue):
                     if (
-                        adaptive_locked
-                        and adaptive_state is not None
-                        and isinstance(recheck_res, _ExitHitLocked)
-                        and cur_target is not None
+                        isinstance(recheck_res, _ExitHitLocked)
+                        and moving_measured
+                        and tracked is not None
                     ):
-                        lead_dx, lead_dy = adaptive_state.offset(cur_target.vx, cur_target.vy)
-                        adaptive_state.record_solid()
+                        speed_range.record_solid(tracked.vx, tracked.vy)
+                        lead_note = ""
+                        if adaptive_enabled:
+                            lead_dx, lead_dy = speed_range.offset(tracked.vx, tracked.vy)
+                            lead_note = (
+                                f"，启用屏幕提前量 {math.hypot(lead_dx, lead_dy):.0f}px"
+                                if lead_dx != 0.0 or lead_dy != 0.0
+                                else "，当前速度不启用提前量"
+                            )
                         runtime.log(
-                            "移动抛竿预测：虚拟落点已锁实线，正向预测 "
-                            f"{math.hypot(lead_dx, lead_dy):.0f}px（提前 {adaptive_state.lead_s:.2f}s，"
-                            f"鱼影表观速度 {cur_target.speed:.0f}px/s）；"
-                            "像素速度只用于估算候选屏幕提前量，不代表真实游速或水深。",
+                            "移动抛竿测速：鱼影表观速度 "
+                            f"{math.hypot(tracked.vx, tracked.vy):.0f}px/s 在已测可放行范围 "
+                            f"（≤{speed_range.max_speed_px_s:.0f}px/s）内，复核仍为实线"
+                            f"{lead_note}。像素速度只用于屏幕落点控制，不代表真实游速或水深。",
                             detail=True,
                         )
-                        probe = (
-                            None
-                            if adaptive_probe_done
-                            else adaptive_state.next_probe(cur_target.vx, cur_target.vy)
-                        )
-                        if probe is not None and recheck_res.ret is not None:
-                            adaptive_probe_done = True
-                            nudge_res = servo.try_nudge_with_rollback(
-                                runtime,
-                                recheck_res.ret,
-                                round(probe.delta_x * servo.gain_x),
-                                round(probe.delta_y * servo.gain_y),
-                                detect_reticle=_detect_reticle,
-                                move_fn=relative_camera,
-                                accept_post=lambda candidate: candidate.state == "hit",
-                                accept_back=lambda candidate: candidate.state == "hit",
-                            )
-                            if isinstance(nudge_res, _NudgeHit):
-                                if nudge_res.rolled_back:
-                                    adaptive_state.record_probe_back(probe.target_lead_s)
-                                    runtime.log(
-                                        f"移动抛竿预测：再前移到 {probe.target_px:.0f}px 为虚线，"
-                                        "已回拉恢复实线并从原锁定落点抛竿。",
-                                        detail=True,
-                                    )
-                                else:
-                                    adaptive_state.record_probe_success(probe.target_lead_s)
-                                    runtime.log(
-                                        f"移动抛竿预测：前移到 {probe.target_px:.0f}px 仍为实线，"
-                                        "提升下一竿的预测提前量。",
-                                        detail=True,
-                                    )
-                                evidence.record_hit(nudge_res.frame, nudge_res.ret)
-                                recheck_res = _ExitHitLocked(
-                                    ret=nudge_res.ret,
-                                    aim_frame=nudge_res.frame,
-                                    target=recheck_res.target,
-                                )
-                            else:
-                                adaptive_state.record_probe_slip(probe.target_lead_s)
-                                runtime.log(
-                                    "移动抛竿预测：前探及回拉都丢失实线，已缩短预测提前量并继续瞄准。",
-                                    detail=True,
-                                )
-                                phase = _ApproachTarget(target=cur_target.with_cleared_velocity())
-                                direct_pending = False
-                                runtime.sleep(0.065)
-                                continue
                     loop_exit = recheck_res
                     break
+                if (
+                    moving_measured
+                    and tracked is not None
+                    and not recheck_res.center_nudge_used
+                    and speed_range.within_range(tracked.vx, tracked.vy)
+                ):
+                    old_limit = speed_range.max_speed_px_s
+                    changed = speed_range.tighten(tracked.vx, tracked.vy)
+                    if changed:
+                        runtime.log(
+                            "移动抛竿测速：此前可放行的鱼影 "
+                            f"{math.hypot(tracked.vx, tracked.vy):.0f}px/s 在复核时没能保持实线，"
+                            f"可放行速度上限收紧 {old_limit:.0f}→{speed_range.max_speed_px_s:.0f}px/s；"
+                            "继续瞄准，等它的表观速度回到新范围内再复核。",
+                            detail=True,
+                        )
+                    else:
+                        runtime.log(
+                            "移动抛竿测速：复核未保持实线，但可放行速度已在保留下限 "
+                            f"{speed_range.max_speed_px_s:.0f}px/s。",
+                            detail=True,
+                        )
                 phase = recheck_res.phase
+                # _confirm_verified_hit clears velocity when its recheck cannot
+                # confirm a release.  Carry the just-rejected sample through that
+                # cleared steering state so the next solid frame must supply a
+                # fresh in-range measurement instead of bypassing the tightened
+                # range.  The normal live scan below refreshes the velocity.
+                if (
+                    moving_measured
+                    and tracked is not None
+                    and not recheck_res.center_nudge_used
+                    and isinstance(phase, (_ApproachTarget, _MicroProbing))
+                    and phase.target.vel_samples < 2
+                ):
+                    phase = replace(
+                        phase,
+                        target=replace(
+                            phase.target,
+                            vx=tracked.vx,
+                            vy=tracked.vy,
+                            vel_samples=tracked.vel_samples,
+                        ),
+                    )
                 now_t = recheck_res.now_t
                 if recheck_res.center_nudge_used:
                     center_nudges_done += 1
@@ -933,7 +1045,7 @@ def _aim_and_cast_reticle_v2_core(
                     continue
                 ret = recheck_res.ret
 
-            elif ret.state == "hit" and hit_allowed:
+            elif ret.state == "hit" and hit_allowed and not verify_fish_before_release:
                 direct_res = _confirm_direct_hit(
                     frame=frame,
                     ret=ret,
@@ -979,25 +1091,21 @@ def _aim_and_cast_reticle_v2_core(
 
             adaptive_lead = (0.0, 0.0)
             adaptive_active = False
-            if adaptive_enabled and adaptive_state is not None:
-                tracked = _phase_target(phase)
-                if isinstance(tracked, _TrackedFish):
-                    lead_dx, lead_dy = adaptive_state.offset(tracked.vx, tracked.vy)
-                    if (lead_dx != 0.0 or lead_dy != 0.0) and ret.state == "miss":
-                        aim_distance = math.hypot(
-                            tracked.x + lead_dx - ret.cx,
-                            tracked.y + lead_dy - ret.cy,
-                        )
-                        if (
-                            aim_distance <= NEAR_MISS_RADIUS_PX
-                            and adaptive_state.note_near_miss(now_t)
-                        ):
-                            runtime.log(
-                                f"移动抛竿预测：预测点 {aim_distance:.0f}px 内连续为虚线，"
-                                f"缩短提前量至 {adaptive_state.lead_s:.2f}s。",
-                                detail=True,
-                            )
-                            lead_dx, lead_dy = adaptive_state.offset(tracked.vx, tracked.vy)
+            tracked = _phase_target(phase)
+            adaptive_tracking = (
+                verify_fish_before_release
+                and tracked is not None
+                and tracked.vel_samples >= 2
+                and math.isfinite(math.hypot(tracked.vx, tracked.vy))
+            )
+            speed_blocked = (
+                adaptive_tracking
+                and tracked is not None
+                and not speed_range.within_range(tracked.vx, tracked.vy)
+            )
+            if adaptive_enabled and adaptive_tracking and tracked is not None:
+                if speed_range.within_range(tracked.vx, tracked.vy):
+                    lead_dx, lead_dy = speed_range.offset(tracked.vx, tracked.vy)
                     if lead_dx != 0.0 or lead_dy != 0.0:
                         adaptive_lead = (lead_dx, lead_dy)
                         adaptive_active = True
@@ -1006,12 +1114,12 @@ def _aim_and_cast_reticle_v2_core(
                 phase,
                 ret,
                 servo,
-                predictive_lead=predictive_lead and not adaptive_enabled,
+                predictive_lead=predictive_lead and not verify_fish_before_release,
                 evidence=evidence,
                 runtime=runtime,
                 direct_first_move=direct_pending,
                 adaptive_lead=adaptive_lead,
-                suppress_micro_probe=adaptive_active,
+                suppress_micro_probe=adaptive_active or speed_blocked,
             )
             direct_pending = False
             if not isinstance(step_outcome, _SteeringMove):
@@ -1138,9 +1246,11 @@ class _CastAimFlickAdapter:
         view_sector: str | None = None,
         *,
         persist: bool = True,
+        needs_local: bool | None = None,
     ) -> None:
         self.store = store
         self.persist = persist
+        self.needs_local = needs_local
         # Include the fish-direction bucket in the tracker key: switching the
         # target to another side must reload that side's baseline, not carry
         # over the previous side's live gain or pending sample.
@@ -1153,20 +1263,10 @@ class _CastAimFlickAdapter:
     def save(self, gain: tuple[float, float], observed: tuple[bool, bool]) -> bool:
         if not self.persist:
             return True
-        return self.store.save(gain, observed=observed)
-
-
-def _builtin_local_gain_points(
-    mode: str, content_size: tuple[int, int] | None
-) -> tuple[LocalGainPoint, ...]:
-    result: list[LocalGainPoint] = []
-    for row in builtin_default_local_points(mode, content_size):
-        try:
-            x, y, gx, gy, confidence, samples = row
-            result.append(LocalGainPoint(x, y, gx, gy, confidence, int(samples)))
-        except (TypeError, ValueError):
-            return ()
-    return tuple(result)
+        # A direction bucket only stores gain feedback.  Whether the local gain
+        # table is needed is part of the initial calibration policy and must not
+        # be reset to the view store's default True on its first write.
+        return self.store.save(gain, observed=observed, needs_local=self.needs_local)
 
 
 def aim_and_cast_reticle_v2(
@@ -1232,10 +1332,12 @@ def aim_and_cast_reticle_v2(
     # resolution change, but never touches the shared base file.  The base
     # (initial-calibration) file is therefore read-only during routine casts
     # and remains the fallback for empty buckets.
+    base_state = base_store.load_state() if base_store is not None else None
+    base_needs_local = base_state.needs_local if base_state is not None else None
     cache_adapter = (
-        _CastAimFlickAdapter(view_store, view_sector)
+        _CastAimFlickAdapter(view_store, view_sector, needs_local=base_needs_local)
         if view_store is not None and view_sector is not None
-        else _CastAimFlickAdapter(base_store, persist=False)
+        else _CastAimFlickAdapter(base_store, persist=False, needs_local=base_needs_local)
         if base_store is not None
         else None
     )
@@ -1246,14 +1348,21 @@ def aim_and_cast_reticle_v2(
         and view_state.complete
         and view_sector is not None
     ):
-        state = view_state
+        state = (
+            replace(
+                view_state,
+                needs_local=view_state.needs_local and base_needs_local,
+            )
+            if base_needs_local is not None
+            else view_state
+        )
         state_store = view_store
         runtime.log(
             f"独立瞄准按鱼影方向加载 {VIEW_SECTOR_LABELS_ZH[view_sector]} 侧的自学习倍率。",
             detail=True,
         )
     else:
-        state = base_store.load_state() if base_store is not None else None
+        state = base_state
         state_store = base_store
     builtin_points: tuple[LocalGainPoint, ...] = ()
     if base_store is not None:
@@ -1276,7 +1385,7 @@ def aim_and_cast_reticle_v2(
                         observed=(True, True),
                         max_gain=CAST_AIM_GAIN_MAX,
                     )
-                builtin_points = _builtin_local_gain_points(calibration_mode, content_size)
+                builtin_points = builtin_local_gain_points(calibration_mode, content_size)
                 runtime.log(
                     "当前没有可用的实测抛竿标定，独立瞄准先使用内置默认标定表；"
                     "实际抛竿的反馈会继续更新倍率。",
@@ -1303,7 +1412,7 @@ def aim_and_cast_reticle_v2(
             runtime.log("独立瞄准已加载局部增益表。", detail=True)
     local_allowed = state is None or not state.complete or state.needs_local
     if local_query is None and not builtin_points and local_allowed:
-        builtin_points = _builtin_local_gain_points(calibration_mode, content_size)
+        builtin_points = builtin_local_gain_points(calibration_mode, content_size)
     if local_query is None and builtin_points:
         local_query = lambda x, y: query_local_points(builtin_points, x, y)
     reach_map: CastAimReachMap | None = None

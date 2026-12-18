@@ -523,6 +523,47 @@ class TestCoastalCastStrategyOption(unittest.TestCase):
         default_param = pipeline_cfg["MaaPetit_CoastalFishing"]["custom_action_param"]
         self.assertEqual(default_param["cast_strategy"], DEFAULT_COASTAL_CAST_STRATEGY)
 
+    def test_fishing_select_cases_override_only_their_own_parameter(self) -> None:
+        import json
+        import re
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        cfg = json.loads((root / "tasks" / "Fishing.json").read_text(encoding="utf-8"))
+        alias = {"CoastalFishing_SprintMode": "always_sprint"}
+        cast_strategy_owners = {"CoastalFishing_CastStrategy", "InlandLakeFishing_CastStrategy"}
+        checked = 0
+        for option_name, option in cfg["option"].items():
+            if option.get("type") != "select" or "Test_" in option_name:
+                continue
+            suffix = option_name.split("Fishing_", 1)[-1]
+            expected = alias.get(option_name) or re.sub(r"(?<!^)(?=[A-Z])", "_", suffix).lower()
+            for case in option["cases"]:
+                for node, override in case.get("pipeline_override", {}).items():
+                    params = override.get("custom_action_param") if isinstance(override, dict) else None
+                    if not isinstance(params, dict):
+                        continue
+                    self.assertEqual(
+                        set(params), {expected},
+                        f"{option_name}/{case['name']} overrides {node} with unrelated params: {params}",
+                    )
+                    checked += 1
+        self.assertGreaterEqual(checked, 20)
+
+        # A select for target quality or footprint scheduling must never take
+        # over the cast strategy when it is selected.
+        for option_name, option in cfg["option"].items():
+            if option_name in cast_strategy_owners:
+                continue
+            for case in option.get("cases", []):
+                for node, override in case.get("pipeline_override", {}).items():
+                    params = override.get("custom_action_param") if isinstance(override, dict) else None
+                    if isinstance(params, dict):
+                        self.assertNotIn(
+                            "cast_strategy", params,
+                            f"{option_name}/{case['name']} unexpectedly overrides {node} cast_strategy",
+                        )
+
 
 class TestGoldFishTargetFiltering(unittest.TestCase):
     def test_normalize_and_select_fish_shadows(self) -> None:

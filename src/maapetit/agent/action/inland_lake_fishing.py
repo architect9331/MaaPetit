@@ -1741,6 +1741,7 @@ def _fish_confirmed_target(
                     coastal_vision,
                     fishing_vision,
                     mode="strict",
+                    timeout_s=counters.flick_window.timeout(cur_target),
                     initial_target=cur_target,
                     ocean_side=ocean_side,
                     cancel_direction=cancel_dir,
@@ -1775,10 +1776,11 @@ def _fish_confirmed_target(
                     direct_first_move=direct_first_move,
                     unhide_upward_on_miss=True,
                 )
-        if aim_engine != "independent":
-            counters.flick_window.observe(cur_target, aim_res, task_time.monotonic() - aim_start)
-            if direct_first_move:
-                adaptive_tracker.finish_flick(runtime, aim_res)
+        # The independent engine has the same dynamic timeout contract as the
+        # legacy path; both contribute observations to the shared window.
+        counters.flick_window.observe(cur_target, aim_res, task_time.monotonic() - aim_start)
+        if aim_engine != "independent" and direct_first_move:
+            adaptive_tracker.finish_flick(runtime, aim_res)
         if aim_res.status == "stopped" or runtime.stopped:
             counters.stop_reason = "手动停止"
             return _FishAttemptOutcome("stopped")

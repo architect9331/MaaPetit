@@ -33,7 +33,7 @@ from maapetit.agent.cast_aim_calibration import (
     AimGainCache,
     AimGainCacheKey,
 )
-from maapetit.agent.cast_aim_prediction import WaterLayerLead
+from maapetit.agent.cast_aim_prediction import MovingSpeedRange
 from maapetit.agent.flick_calibration import FlickCalibration, FlickTrial, GainHistory
 from maapetit.agent.coastal_ai import get_coastal_segmenter, get_fish_detector, get_reticle_classifier
 from maapetit.agent import debug_hud, video_annotations
@@ -319,7 +319,7 @@ class CastReticle:
 
 @dataclass(frozen=True)
 class AimResult:
-    status: str  # "hit_cast" | "fallback_cast" | "cancelled" | "stamina" | "stopped" | "calibration_missing"
+    status: str  # "hit_cast" | "fallback_cast" | "cancelled" | "stamina" | "stopped"
     frame: Frame | None
     drop_xy: tuple[int, int] | None = None
     cancel_reason: str | None = None  # e.g. "on_target_miss", "out_of_range", "no_reticle", "target_lost"
@@ -443,8 +443,8 @@ class CoastalAdaptiveTracker:
         # Retain at most two recent correction candidates per axis across casts.
         self._correction_gain: dict[int, list[float]] = {}
         self._flick_overshoots = 0
-        # Learned ahead-of-shadow prediction for the current fishing mode.
-        self.water_layer_lead = WaterLayerLead()
+        # Per-action screen-speed range and optional range-derived lead.
+        self.moving_speed_range = MovingSpeedRange()
 
     def begin_flick(self, runtime: RuntimeProtocol, mode: Literal["coastal", "pond"]) -> None:
         """Load once per capture geometry, after the first real screenshot."""
@@ -682,6 +682,7 @@ class CoastalAdaptiveTracker:
         self._guarded_pending = None
         self._correction_gain.clear()
         self._flick_overshoots = 0
+        self.moving_speed_range = MovingSpeedRange()
 
     def aim_trial_motion(self, *, direct: bool, probing: bool, retry: bool) -> None:
         if self._flick_trial is not None:

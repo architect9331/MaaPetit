@@ -34,6 +34,22 @@ class LocalGainPoint:
     samples: int = 1
 
 
+def builtin_local_gain_points(
+    mode: str, content_size: tuple[int, int] | None
+) -> tuple[LocalGainPoint, ...]:
+    """Convert the shipped default rows into the table's point type."""
+    from maapetit.agent.cast_aim_defaults import default_local_points
+
+    result: list[LocalGainPoint] = []
+    for row in default_local_points(mode, content_size):
+        try:
+            x, y, gx, gy, confidence, samples = row
+            result.append(LocalGainPoint(x, y, gx, gy, confidence, int(samples)))
+        except (TypeError, ValueError):
+            return ()
+    return tuple(result)
+
+
 def query_local_points(
     points: Sequence[LocalGainPoint], x: float, y: float
 ) -> tuple[float, float] | None:

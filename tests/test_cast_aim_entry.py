@@ -21,6 +21,106 @@ from maapetit.agent.cast_aim_local_gain import CastAimLocalGainTable, LocalGainP
 from maapetit.paths import app_root
 
 
+class CastAimNudgeMotionTests(TestCase):
+    def _servo(self) -> tuple[entry_mod._CastAimReticleServo, list[tuple[int, int]], list[float]]:
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.record_reticle_gain(4.0, 4.0)
+        servo = entry_mod._CastAimReticleServo(tracker, 1.0)
+        moves: list[tuple[int, int]] = []
+        sleeps: list[float] = []
+        return servo, moves, sleeps
+
+    def _runtime(self, frame: np.ndarray, moves: list[tuple[int, int]], sleeps: list[float]):
+        return SimpleNamespace(
+            controller=object(),
+            capture=lambda: frame,
+            sleep=lambda seconds: sleeps.append(float(seconds)),
+        )
+
+    def test_old_coordinate_hit_after_nudge_is_not_accepted_as_forward_motion(self) -> None:
+        servo, moves, sleeps = self._servo()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        old_hit = cv_mod.CastReticle("hit", 600, 300, 0.96, 0.99, 0, 180)
+        runtime = self._runtime(frame, moves, sleeps)
+        detections: list[tuple[int, int] | None] = []
+
+        def detect(_frame: np.ndarray, hint: tuple[int, int] | None):
+            detections.append(hint)
+            return old_hit
+
+        outcome = servo.try_nudge_with_rollback(
+            runtime,  # type: ignore[arg-type]
+            old_hit,
+            32,
+            0,
+            detect_reticle=detect,
+            move_fn=lambda _c, dx, dy, **_kw: moves.append((dx, dy)),
+        )
+        self.assertIsInstance(outcome, cv_mod._NudgeSlipped)
+        self.assertEqual(moves, [(32, 0), (-32, 0)])
+        # All forward polls may return the stale solid. None may count as the
+        # expected +8 px displacement.
+        self.assertEqual(len(detections), 4)
+        self.assertEqual(detections[0], (608, 300))
+        self.assertIn(0.065, sleeps)
+        self.assertIn(0.035, sleeps)
+
+    def test_a_delayed_moved_hit_is_found_by_retrying_the_short_poll_window(self) -> None:
+        servo, moves, sleeps = self._servo()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        old_hit = cv_mod.CastReticle("hit", 600, 300, 0.96, 0.99, 0, 180)
+        moved_hit = cv_mod.CastReticle("hit", 608, 300, 0.96, 0.99, 0, 180)
+        runtime = self._runtime(frame, moves, sleeps)
+        detections = iter([old_hit, None, moved_hit])
+        calls: list[tuple[int, int] | None] = []
+
+        def detect(_frame: np.ndarray, hint: tuple[int, int] | None):
+            calls.append(hint)
+            return next(detections, None)
+
+        outcome = servo.try_nudge_with_rollback(
+            runtime,  # type: ignore[arg-type]
+            old_hit,
+            32,
+            0,
+            detect_reticle=detect,
+            move_fn=lambda _c, dx, dy, **_kw: moves.append((dx, dy)),
+        )
+        self.assertIsInstance(outcome, cv_mod._NudgeHit)
+        assert isinstance(outcome, cv_mod._NudgeHit)
+        self.assertFalse(outcome.rolled_back)
+        self.assertEqual((outcome.ret.cx, outcome.ret.cy), (608, 300))
+        self.assertEqual(moves, [(32, 0)])
+        self.assertEqual(calls, [(608, 300), (608, 300), (608, 300)])
+
+    def test_rollback_must_also_show_motion_back_toward_the_original_lock(self) -> None:
+        servo, moves, sleeps = self._servo()
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        old_hit = cv_mod.CastReticle("hit", 600, 300, 0.96, 0.99, 0, 180)
+        moved_miss = cv_mod.CastReticle("miss", 608, 300, 0.9, 0.4, 8, 50)
+        wrong_hit = cv_mod.CastReticle("hit", 620, 300, 0.96, 0.99, 0, 180)
+        runtime = self._runtime(frame, moves, sleeps)
+        calls: list[tuple[int, int] | None] = []
+        detections = iter([moved_miss, wrong_hit, wrong_hit, wrong_hit, wrong_hit])
+
+        def detect(_frame: np.ndarray, hint: tuple[int, int] | None):
+            calls.append(hint)
+            return next(detections, None)
+
+        outcome = servo.try_nudge_with_rollback(
+            runtime,  # type: ignore[arg-type]
+            old_hit,
+            32,
+            0,
+            detect_reticle=detect,
+            move_fn=lambda _c, dx, dy, **_kw: moves.append((dx, dy)),
+        )
+        self.assertIsInstance(outcome, cv_mod._NudgeSlipped)
+        self.assertEqual(moves, [(32, 0), (-32, 0)])
+        self.assertEqual(len(calls), 5)
+        self.assertEqual(calls[1:], [(600, 300)] * 4)
+
+
 class CastAimGainStoreTests(TestCase):
     def test_new_cache_roundtrip_and_validation(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -1285,14 +1385,6 @@ class CastAimMappingActionTests(TestCase):
         tracker.reset_reticle_gain()
         self.assertFalse(tracker.flick_overran)
         self.assertTrue(tracker.allow_flick())
-
-    def test_cache_ready_requires_both_axes(self) -> None:
-        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
-            store = CastAimGainStore("coastal", (1280, 720))
-            self.assertTrue(store.save((5.0, 4.4), observed=(True, False)))
-            self.assertFalse(action_mod.cast_aim_cache_ready("coastal", (1280, 720)))
-            self.assertTrue(store.save((5.0, 4.4), observed=(True, True)))
-            self.assertTrue(action_mod.cast_aim_cache_ready("coastal", (1280, 720)))
 
     def test_partial_cache_triggers_recalibration(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

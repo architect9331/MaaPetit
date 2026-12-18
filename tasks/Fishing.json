@@ -495,17 +495,6 @@
               }
             }
           }
-        },
-        {
-          "name": "independent_reticle",
-          "label": "$option.CoastalFishing_CastStrategy.case.independent_reticle",
-          "pipeline_override": {
-            "MaaPetit_CoastalFishing": {
-              "custom_action_param": {
-                "cast_strategy": "independent_reticle"
-              }
-            }
-          }
         }
       ]
     },
@@ -1071,17 +1060,6 @@
             "MaaPetit_InlandLakeFishing": {
               "custom_action_param": {
                 "target_quality": "gold_only"
-              }
-            }
-          }
-        },
-        {
-          "name": "independent_reticle",
-          "label": "$option.CoastalFishing_CastStrategy.case.independent_reticle",
-          "pipeline_override": {
-            "MaaPetit_InlandLakeFishing": {
-              "custom_action_param": {
-                "cast_strategy": "independent_reticle"
               }
             }
           }

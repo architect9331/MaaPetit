@@ -4317,13 +4317,6 @@ class CoastalFishingAction(CustomAction):
                                         adaptive_tracker.finish_flick(runtime, aim_res)
                                     if aim_res.status == "stopped" or runtime.stopped:
                                         return False
-                                    if aim_res.status == "calibration_missing":
-                                        stop_reason = "缺少抛竿标定文件"
-                                        runtime.log(
-                                            "当前分辨率没有完整的独立抛竿标定，请在实验性任务中"
-                                            "重新运行对应的抛竿标定任务。"
-                                        )
-                                        return False
                                     if aim_res.status == "cancelled" and aim_res.cancel_reason in ("duration_reached", "no_catch_reached"):
                                         loop_outcome = CastDurationReached()
                                         break
@@ -5758,8 +5751,6 @@ class CoastalFishingAction(CustomAction):
                     t_stop_reason = "stamina_exhausted"
                 elif "鱼竿" in stop_reason or "钓竿" in stop_reason:
                     t_stop_reason = "rod_equip_failed"
-                elif stop_reason == "缺少抛竿标定文件":
-                    t_stop_reason = "cast_aim_calibration_missing"
                 elif "海岸" in stop_reason or "海域" in stop_reason:
                     t_stop_reason = "ocean_not_found"
                 elif stop_reason:

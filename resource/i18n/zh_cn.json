@@ -612,8 +612,8 @@
   "option.CoastalFishing_CastAimAutoCalibrate.description": "选择独立标定瞄准且没有标定文件时，钓鱼任务会先测量浮漂可达范围，再测量浮漂移动与鼠标模拟移动距离的关系。标定期间请勿移动鼠标；标定失败或检测到移动鼠标时，会自动使用内置默认标定并继续钓鱼，不会中断本局。",
   "option.InlandLakeFishing_CastAimAutoCalibrate.label": "首次使用自动标定抛竿",
   "option.InlandLakeFishing_CastAimAutoCalibrate.description": "选择独立标定瞄准且没有标定文件时，钓鱼任务会先测量浮漂可达范围，再测量浮漂移动与鼠标模拟移动距离的关系。标定期间请勿移动鼠标；标定失败或检测到移动鼠标时，会自动使用内置默认标定并继续钓鱼，不会中断本局。",
-  "option.CoastalFishing_CastAimAdaptivePredict.label": "自适应移动抛竿预测",
-  "option.CoastalFishing_CastAimAdaptivePredict.description": "选择独立标定瞄准时，以鱼影的可见方向和表观速度给出有限的候选屏幕提前量，再用落点的实线/虚线反馈校准：实线锁定后小步前探，虚线时自动缩短，松手前回拉确认。鱼影像素速度只用于估算候选提前量，不代表实际游速或水深。关闭后沿用原瞄准逻辑。",
-  "option.InlandLakeFishing_CastAimAdaptivePredict.label": "自适应移动抛竿预测",
-  "option.InlandLakeFishing_CastAimAdaptivePredict.description": "选择独立标定瞄准时，以鱼影的可见方向和表观速度给出有限的候选屏幕提前量，再用落点的实线/虚线反馈校准：实线锁定后小步前探，虚线时自动缩短，松手前回拉确认。鱼影像素速度只用于估算候选提前量，不代表实际游速或水深。关闭后沿用原瞄准逻辑。"
+  "option.CoastalFishing_CastAimAdaptivePredict.label": "移动鱼影提前量",
+  "option.CoastalFishing_CastAimAdaptivePredict.description": "选择独立标定瞄准时，按已测鱼影表观速度范围决定是否添加有限的屏幕提前量。提前量随可放行速度上限收紧而缩短；速度超出范围时不提前，但仍会保持实线锁定并等鱼影减速后再复核。关闭仅取消提前量，速度范围检查仍生效；屏幕像素速度不代表实际游速或水深。",
+  "option.InlandLakeFishing_CastAimAdaptivePredict.label": "移动鱼影提前量",
+  "option.InlandLakeFishing_CastAimAdaptivePredict.description": "选择独立标定瞄准时，按已测鱼影表观速度范围决定是否添加有限的屏幕提前量。提前量随可放行速度上限收紧而缩短；速度超出范围时不提前，但仍会保持实线锁定并等鱼影减速后再复核。关闭仅取消提前量，速度范围检查仍生效；屏幕像素速度不代表实际游速或水深。"
 }
