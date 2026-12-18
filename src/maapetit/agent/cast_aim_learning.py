@@ -29,6 +29,15 @@ VIEW_SECTORS = (
     "up",
     "up_right",
 )
+# Fishing shadows and calibration coordinates are expressed in the normalized
+# 1280x720 reference frame even when the physical capture (content_size) is
+# larger.  Keep the angular geometry in that one frame; only cache filenames
+# are allowed to vary with the actual capture dimensions.
+REFERENCE_VIEW_WIDTH = 1280.0
+REFERENCE_VIEW_HEIGHT = 720.0
+REFERENCE_PIVOT_X = REFERENCE_VIEW_WIDTH * 0.5
+REFERENCE_PIVOT_Y = REFERENCE_VIEW_HEIGHT * (420.0 / 720.0)
+REFERENCE_DEADZONE_PX = max(24.0, REFERENCE_VIEW_HEIGHT * 0.09)
 VIEW_SECTOR_LABELS_ZH = {
     "right": "右",
     "down_right": "右下",
@@ -50,19 +59,27 @@ def view_sector_for_target(
 ) -> str | None:
     """Return the camera-view learning bucket for a fish near screen centre.
 
-    The player pivot is taken from the same 1280x720 geometry used by the
-    calibration table: ``(640, 420)``.  For other capture sizes the pivot scales
-    with the viewport.  Targets inside the small centre dead-zone have no
-    reliable direction and keep using the unscoped calibration value.
+    ``target_x``/``target_y`` are normalized-frame coordinates.  The player
+    pivot, angular directions and centre dead-zone therefore always use the
+    calibration's 1280x720 reference geometry, regardless of the actual capture
+    resolution.  ``content_size`` is still accepted for the caller's geometry
+    validation, but must not change the sector for the same normalized point.
+    A target inside the small centre dead-zone has no reliable direction and
+    keeps using the unscoped calibration value.
     """
     width, height = content_size
     if width <= 0 or height <= 0:
         return None
     if not (math.isfinite(target_x) and math.isfinite(target_y)):
         return None
-    dx = float(target_x) - width * 0.5
-    dy = float(target_y) - height * (420.0 / 720.0)
-    deadzone = max(24.0, height * deadzone_ratio)
+    dx = float(target_x) - REFERENCE_PIVOT_X
+    dy = float(target_y) - REFERENCE_PIVOT_Y
+    # The reference dead-zone is 64.8px; callers may only enlarge it for their
+    # own normalized geometry, never scale it with the physical capture.
+    deadzone = max(
+        REFERENCE_DEADZONE_PX,
+        REFERENCE_VIEW_HEIGHT * deadzone_ratio,
+    )
     if math.hypot(dx, dy) < deadzone:
         return None
     angle = math.degrees(math.atan2(dy, dx)) % 360.0

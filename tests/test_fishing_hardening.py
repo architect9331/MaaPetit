@@ -20,6 +20,7 @@ from maapetit.agent.action import cast_aim_mapping
 from maapetit.agent.action import coastal_fishing as cf_mod
 from maapetit.agent.action import inland_lake_fishing as il_mod
 from maapetit.agent.bazaar_fishing_vision import BazaarOtherCastHit
+from maapetit.agent.cast_aim_prediction import MovingSpeedStore
 from maapetit.agent.coastal_ai import FishDetection
 from maapetit.agent import coastal_vision as cv_mod
 from maapetit.agent.coastal_vision import CastReticle, FishShadow, _has_nearby_bullseye_beacon, _split_reticle_move
@@ -1250,7 +1251,9 @@ class TestManualStopSummary(unittest.TestCase):
         self._caught_count += 1
         return fsh_mod.CastCaught(name="沙丁鱼")
 
-    def _run_until_stopped(self, module, action, params: dict, **stubs) -> dict:
+    def _run_until_stopped(
+        self, module, action, params: dict, *, expected_catches: int = 2, **stubs
+    ) -> dict:
         stubs = {
             "Runtime": lambda _context: self.runtime,
             "FishingVision": lambda **_kw: SimpleNamespace(
@@ -1272,8 +1275,9 @@ class TestManualStopSummary(unittest.TestCase):
         (day,) = ledger["days"].values()
         (session,) = day["sessions"]
         self.assertEqual(session["status"], "stopped")
-        self.assertEqual(session["catches"], 2)
-        self.assertEqual(session["fish"], {"沙丁鱼": 2})
+        self.assertEqual(session["catches"], expected_catches)
+        if expected_catches:
+            self.assertEqual(session["fish"], {"沙丁鱼": expected_catches})
         return session
 
     def test_log_after_stop_goes_to_agent_stdout(self) -> None:
@@ -1412,17 +1416,162 @@ class TestManualStopSummary(unittest.TestCase):
             tracker = ensure_call["tracker"]
             self.assertIsNotNone(tracker)
             # The automatic measurement fails with these stubbed vision objects;
-            # the same startup must still seed the built-in fallback before aim.
+            # the same startup must still seed the in-memory built-in fallback
+            # before aim, without persisting an observed-looking cache.
             self.assertIsNotNone(tracker.reticle_gain)
             cache_root = Path(cache_dir) / "config" / "cast_aim_v2"
-            self.assertTrue((cache_root / "coastal-1280x720.json").is_file())
-            self.assertTrue((cache_root / "reach-coastal-1280x720.json").is_file())
-            self.assertTrue((cache_root / "local-coastal-1280x720.json").is_file())
+            self.assertFalse((cache_root / "coastal-1280x720.json").exists())
+            self.assertFalse((cache_root / "reach-coastal-1280x720.json").exists())
+            self.assertFalse((cache_root / "local-coastal-1280x720.json").exists())
             independent_aim.assert_called_once()
             independent_kwargs = independent_aim.call_args.kwargs
             self.assertEqual(independent_kwargs["calibration_mode"], "coastal")
             self.assertIs(independent_kwargs["initial_target"], fish)
             self.assertIs(independent_kwargs["session_tracker"], tracker)
+
+    def test_coastal_caught_advances_speed_band_and_persists_it(self) -> None:
+        fish = FishShadow(640.0, 300.0, 500, 40.0, (620, 285, 40, 30), 150.0)
+        no_sea = np.zeros((720, 1280), dtype=np.uint8)
+        action = cf_mod.CoastalFishingAction()
+        action._finish_cast_and_reel = self._finish_cast
+        self.runtime.frame_viewport = SimpleNamespace(content_size=(1280, 720))
+        trackers: list[cv_mod.CoastalAdaptiveTracker] = []
+
+        def fake_v2(*_args, **kwargs) -> cv_mod.AimResult:
+            tracker = kwargs["session_tracker"]
+            if not trackers:
+                self.assertTrue(
+                    tracker.attach_moving_speed_store(
+                        MovingSpeedStore("coastal", (1280, 720), sector="up")
+                    )
+                )
+            trackers.append(tracker)
+            tracker.note_release_attempt(35.0, 0.0, "direct")
+            return cv_mod.AimResult("hit_cast", self.frame, (640, 300))
+
+        with tempfile.TemporaryDirectory() as cache_dir, patch.dict(
+            os.environ, {"MAAPETIT_DATA_DIR": cache_dir}
+        ), patch(
+            "maapetit.agent.cast_aim_entry.aim_and_cast_reticle_v2",
+            side_effect=fake_v2,
+        ):
+            self._run_until_stopped(
+                cf_mod,
+                action,
+                {"cast_strategy": "independent_reticle"},
+                pitch_to_top_down=lambda *_a, **_kw: None,
+                segment_open_ocean=lambda *_a, **_kw: no_sea,
+                segment_coastal_scene=lambda *_a, **_kw: (no_sea, no_sea),
+                detect_ocean_side=lambda *_a, **_kw: "left",
+                detect_fish_shadows=lambda *_a, **_kw: [fish],
+            )
+            self.assertEqual(trackers[0].moving_speed_range.direct_max_speed_px_s, 44.0)
+            self.assertEqual(trackers[0].moving_speed_range.predict_max_speed_px_s, 100.0)
+            loaded = MovingSpeedStore("coastal", (1280, 720), sector="up").load()
+            self.assertIsNotNone(loaded)
+            assert loaded is not None
+            self.assertEqual(loaded.direct_max_speed_px_s, 44.0)
+            self.assertEqual(loaded.predict_max_speed_px_s, 100.0)
+
+    def test_coastal_confirmed_escape_tightens_used_speed_band_and_persists_it(self) -> None:
+        fish = FishShadow(640.0, 300.0, 500, 40.0, (620, 285, 40, 30), 150.0)
+        no_sea = np.zeros((720, 1280), dtype=np.uint8)
+        action = cf_mod.CoastalFishingAction()
+
+        def finish_with_escape(*_args, **_kwargs):
+            self.runtime.stopped = True
+            return fsh_mod.CastEscaped(frame=self.frame)
+
+        action._finish_cast_and_reel = finish_with_escape
+        self.runtime.frame_viewport = SimpleNamespace(content_size=(1280, 720))
+        trackers: list[cv_mod.CoastalAdaptiveTracker] = []
+
+        def fake_v2(*_args, **kwargs) -> cv_mod.AimResult:
+            tracker = kwargs["session_tracker"]
+            if not trackers:
+                self.assertTrue(
+                    tracker.attach_moving_speed_store(
+                        MovingSpeedStore("coastal", (1280, 720), sector="up")
+                    )
+                )
+            trackers.append(tracker)
+            tracker.note_release_attempt(80.0, 0.0, "predict")
+            return cv_mod.AimResult("hit_cast", self.frame, (640, 300))
+
+        with tempfile.TemporaryDirectory() as cache_dir, patch.dict(
+            os.environ, {"MAAPETIT_DATA_DIR": cache_dir}
+        ), patch(
+            "maapetit.agent.cast_aim_entry.aim_and_cast_reticle_v2",
+            side_effect=fake_v2,
+        ):
+            self._run_until_stopped(
+                cf_mod,
+                action,
+                {"cast_strategy": "independent_reticle"},
+                expected_catches=0,
+                pitch_to_top_down=lambda *_a, **_kw: None,
+                segment_open_ocean=lambda *_a, **_kw: no_sea,
+                segment_coastal_scene=lambda *_a, **_kw: (no_sea, no_sea),
+                detect_ocean_side=lambda *_a, **_kw: "left",
+                detect_fish_shadows=lambda *_a, **_kw: [fish],
+            )
+            self.assertEqual(trackers[0].moving_speed_range.direct_max_speed_px_s, 40.0)
+            self.assertEqual(trackers[0].moving_speed_range.predict_max_speed_px_s, 74.0)
+            loaded = MovingSpeedStore("coastal", (1280, 720), sector="up").load()
+            self.assertIsNotNone(loaded)
+            assert loaded is not None
+            self.assertEqual(loaded.predict_max_speed_px_s, 74.0)
+            self.assertEqual(loaded.predict_escapes, 1)
+
+    def test_coastal_empty_miss_discards_attempt_without_changing_speed_bands(self) -> None:
+        fish = FishShadow(640.0, 300.0, 500, 40.0, (620, 285, 40, 30), 150.0)
+        no_sea = np.zeros((720, 1280), dtype=np.uint8)
+        action = cf_mod.CoastalFishingAction()
+
+        def finish_with_empty_miss(*_args, **_kwargs):
+            self.runtime.stopped = True
+            return fsh_mod.CastMiss(frame=self.frame)
+
+        action._finish_cast_and_reel = finish_with_empty_miss
+        self.runtime.frame_viewport = SimpleNamespace(content_size=(1280, 720))
+        trackers: list[cv_mod.CoastalAdaptiveTracker] = []
+
+        def fake_v2(*_args, **kwargs) -> cv_mod.AimResult:
+            tracker = kwargs["session_tracker"]
+            if not trackers:
+                self.assertTrue(
+                    tracker.attach_moving_speed_store(
+                        MovingSpeedStore("coastal", (1280, 720), sector="up")
+                    )
+                )
+            trackers.append(tracker)
+            tracker.note_release_attempt(80.0, 0.0, "predict")
+            return cv_mod.AimResult("hit_cast", self.frame, (640, 300))
+
+        with tempfile.TemporaryDirectory() as cache_dir, patch.dict(
+            os.environ, {"MAAPETIT_DATA_DIR": cache_dir}
+        ), patch(
+            "maapetit.agent.cast_aim_entry.aim_and_cast_reticle_v2",
+            side_effect=fake_v2,
+        ):
+            self._run_until_stopped(
+                cf_mod,
+                action,
+                {"cast_strategy": "independent_reticle"},
+                expected_catches=0,
+                pitch_to_top_down=lambda *_a, **_kw: None,
+                segment_open_ocean=lambda *_a, **_kw: no_sea,
+                segment_coastal_scene=lambda *_a, **_kw: (no_sea, no_sea),
+                detect_ocean_side=lambda *_a, **_kw: "left",
+                detect_fish_shadows=lambda *_a, **_kw: [fish],
+            )
+            tracker = trackers[0]
+            self.assertEqual(tracker.moving_speed_range.direct_max_speed_px_s, 40.0)
+            self.assertEqual(tracker.moving_speed_range.predict_max_speed_px_s, 100.0)
+            self.assertIsNone(tracker._last_release_attempt)
+            self.assertFalse(
+                (Path(cache_dir) / "config" / "cast_aim_v2" / "speed-coastal-1280x720-up.json").exists()
+            )
 
     def test_coastal_range_retry_center_recheck(self) -> None:
         self._check_coastal_range_retry("center_recheck")

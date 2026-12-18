@@ -76,11 +76,14 @@ fn clear_cast_aim_files(root: &std::path::Path, mode: &str) -> std::io::Result<u
         format!("{mode}-"),
         format!("local-{mode}-"),
         format!("reach-{mode}-"),
-        format!("speed-{mode}-"),
     ];
     let scoped_prefixes = [
-        format!("view-{mode}-"),
-        format!("speed-view-{mode}-"),
+        (format!("view-{mode}-"), true),
+        // MovingSpeedStore writes both the unscoped
+        // speed-{mode}-{W}x{H}.json and per-direction
+        // speed-{mode}-{W}x{H}-{sector}.json.  The direction is part of the
+        // filename suffix, so it must be validated before deleting.
+        (format!("speed-{mode}-"), false),
     ];
     let sectors = [
         "right", "down_right", "down", "down_left",
@@ -94,15 +97,31 @@ fn clear_cast_aim_files(root: &std::path::Path, mode: &str) -> std::io::Result<u
         let Some(name) = name.to_str() else { continue };
         let scoped_rest = scoped_prefixes
             .iter()
-            .find_map(|prefix| name.strip_prefix(prefix.as_str()));
-        if let Some(rest) = scoped_rest {
+            .find_map(|(prefix, require_sector)| {
+                name.strip_prefix(prefix.as_str())
+                    .map(|rest| (rest, *require_sector))
+            });
+        if let Some((rest, require_sector)) = scoped_rest {
             let parsed = rest
                 .strip_suffix(".json")
-                .and_then(|s| s.split_once('-'))
-                .and_then(|(dimensions, sector)| {
+                .and_then(|stem| {
+                    let (dimensions, sector) = match stem.split_once('-') {
+                        Some((dimensions, sector)) => (dimensions, Some(sector)),
+                        None => (stem, None),
+                    };
+                    if require_sector && sector.is_none() {
+                        return None;
+                    }
                     let (width, height) = dimensions.split_once('x')?;
-                    (is_dimension(width) && is_dimension(height) && sectors.contains(&sector))
-                        .then_some(())
+                    if !(is_dimension(width) && is_dimension(height)) {
+                        return None;
+                    }
+                    if let Some(sector) = sector {
+                        if !sectors.contains(&sector) {
+                            return None;
+                        }
+                    }
+                    Some(())
                 });
             if parsed.is_some() && entry.file_type()?.is_file() {
                 fs::remove_file(entry.path())?;
@@ -189,25 +208,66 @@ fn reset_only_selected_cast_aim_mode() {
     assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 0);
     let dir = root.join("config/cast_aim_v2");
     fs::create_dir_all(&dir).unwrap();
-    for f in [
-        "pond-1280x720.json", "pond-1920x1200.json", "local-pond-1280x720.json",
-        "reach-pond-1280x720.json", "coastal-1280x720.json", "local-coastal-1280x720.json",
-        "reach-coastal-1280x720.json", "pond-1920x1200.json.bak", "pond-1x.json",
-        "local-pond-x.json", "settings.json",
-        "view-pond-1280x720-left.json", "view-pond-1920x1200-up_right.json",
-        "view-coastal-1280x720-up.json", "view-pond-1280x720-diagonal.json",
-        "view-pond-1280x720.json", "view-pond-1280x720-left.json.bak",
-        "speed-pond-1280x720.json", "speed-view-pond-1280x720-left.json",
-        "speed-coastal-1280x720.json", "speed-view-coastal-1280x720-up.json",
-        "speed-pond-1280x720-left.json",
-    ] {
-        fs::write(dir.join(f), "{}").unwrap();
+    let sectors = [
+        "right", "down_right", "down", "down_left",
+        "left", "up_left", "up", "up_right",
+    ];
+    // Every production name from CastAimGainStore and MovingSpeedStore.  In
+    // particular the real per-view speed key is
+    // speed-{mode}-{W}x{H}-{sector}.json, not the fictitious speed-view-*.
+    let mut pond = vec![
+        "pond-1280x720.json".to_string(),
+        "local-pond-1280x720.json".to_string(),
+        "reach-pond-1280x720.json".to_string(),
+        "speed-pond-1280x720.json".to_string(),
+    ];
+    let mut coastal = vec![
+        "coastal-1280x720.json".to_string(),
+        "local-coastal-1280x720.json".to_string(),
+        "reach-coastal-1280x720.json".to_string(),
+        "speed-coastal-1280x720.json".to_string(),
+    ];
+    for sector in sectors {
+        pond.push(format!("view-pond-1280x720-{sector}.json"));
+        pond.push(format!("speed-pond-1280x720-{sector}.json"));
+        coastal.push(format!("view-coastal-1280x720-{sector}.json"));
+        coastal.push(format!("speed-coastal-1280x720-{sector}.json"));
+    }
+    for name in pond.iter().chain(coastal.iter()) {
+        fs::write(dir.join(name), "{}").unwrap();
+    }
+    let decoys = [
+        "pond-1920x1200.json.bak",
+        "pond-1x.json",
+        "pond-01280x720.json",
+        "local-pond-x.json",
+        "settings.json",
+        "view-pond-1280x720.json",
+        "view-pond-1280x720-diagonal.json",
+        "view-pond-1280x720-left.json.bak",
+        "speed-pond-1280x720-diagonal.json",
+        "speed-pond-1280x720-left.json.bak",
+        "speed-view-pond-1280x720-left.json",
+    ];
+    for name in decoys {
+        fs::write(dir.join(name), "{}").unwrap();
     }
     fs::create_dir(dir.join("pond-800x600.json")).unwrap();
-    assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 8);
+    assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), pond.len());
     assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 0);
-    assert_eq!(clear_cast_aim_files(&root, "coastal").unwrap(), 6);
-    assert_eq!(fs::read_dir(&dir).unwrap().count(), 9);
+    for name in &pond {
+        assert!(!dir.join(name).exists(), "failed to clear {name}");
+    }
+    for name in &coastal {
+        assert!(dir.join(name).exists(), "wrong mode was cleared: {name}");
+    }
+    assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 0);
+    assert_eq!(clear_cast_aim_files(&root, "coastal").unwrap(), coastal.len());
+    for name in decoys {
+        assert!(dir.join(name).exists(), "invalid name was removed: {name}");
+    }
+    assert!(dir.join("pond-800x600.json").is_dir());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), decoys.len() + 1);
     fs::remove_dir_all(&root).unwrap();
 }
 

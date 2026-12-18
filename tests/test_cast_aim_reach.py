@@ -89,12 +89,12 @@ class CastAimDefaultFallbackTests(unittest.TestCase):
                 )
             self.assertEqual(default_gain("pond", (1280, 720)), (5.6249, 7.0055))
             self.assertIsNotNone(tracker.reticle_gain)
-            self.assertTrue(os.path.isfile(os.path.join(tmp, "config", "cast_aim_v2", "pond-1280x720.json")))
-            self.assertTrue(
-                os.path.isfile(os.path.join(tmp, "config", "cast_aim_v2", "reach-pond-1280x720.json"))
-            )
+            # A failed measurement is a memory-only fallback, never an observed
+            # calibration that a later launch could mistake for real data.
+            root = os.path.join(tmp, "config", "cast_aim_v2")
+            self.assertFalse(os.path.exists(root))
 
-    def test_coastal_default_includes_local_table_and_persists(self) -> None:
+    def test_coastal_default_is_memory_only_after_failed_measurement(self) -> None:
         from maapetit.agent.action import cast_aim_mapping as mapping
         from maapetit.agent.coastal_vision import CoastalAdaptiveTracker
 
@@ -114,12 +114,41 @@ class CastAimDefaultFallbackTests(unittest.TestCase):
                     )
                 )
             self.assertIsNotNone(tracker.reticle_gain)
-            self.assertTrue(
-                os.path.isfile(os.path.join(tmp, "config", "cast_aim_v2", "local-coastal-1280x720.json"))
-            )
-            self.assertTrue(
-                os.path.isfile(os.path.join(tmp, "config", "cast_aim_v2", "reach-coastal-1280x720.json"))
-            )
+            root = os.path.join(tmp, "config", "cast_aim_v2")
+            self.assertFalse(os.path.exists(root))
+
+    def test_disabled_auto_calibration_does_not_hide_later_enabled_measurement(self) -> None:
+        from maapetit.agent.action import cast_aim_mapping as mapping
+        from maapetit.agent.coastal_vision import CoastalAdaptiveTracker
+
+        runtime = SimpleNamespace(
+            stopped=False,
+            frame_viewport=SimpleNamespace(content_size=(1280, 720)),
+            log=lambda *_a, **_kw: None,
+        )
+        tracker = CoastalAdaptiveTracker()
+        failed = SimpleNamespace(succeeded=False, result=None)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            with patch.object(mapping, "run_cast_aim_calibration", return_value=failed) as run:
+                self.assertTrue(
+                    mapping.ensure_cast_aim_ready(
+                        runtime, None, None, None, mode="pond", tracker=tracker, auto_calibrate=False
+                    )
+                )
+                run.assert_not_called()
+                self.assertIsNotNone(tracker.reticle_gain)
+                root = os.path.join(tmp, "config", "cast_aim_v2")
+                self.assertFalse(os.path.exists(root))
+
+                # Switching the option back On must actually try to measure;
+                # the earlier built-in value is not an observed cache.
+                self.assertTrue(
+                    mapping.ensure_cast_aim_ready(
+                        runtime, None, None, None, mode="pond", tracker=tracker, auto_calibrate=True
+                    )
+                )
+                run.assert_called_once()
+                self.assertFalse(os.path.exists(root))
 
 
 if __name__ == "__main__":

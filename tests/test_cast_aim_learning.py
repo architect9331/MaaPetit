@@ -36,17 +36,41 @@ class CastAimViewSectorTests(unittest.TestCase):
             with self.subTest(sector=sector):
                 self.assertEqual(view_sector_for_target(x, y, size), sector)
 
-    def test_centre_deadzone_and_other_content_sizes(self) -> None:
-        self.assertIsNone(view_sector_for_target(640, 420, (1280, 720)))
-        self.assertIsNone(view_sector_for_target(650, 430, (1280, 720)))
-        # The player pivot scales with the normalized capture, not a fixed pixel.
-        self.assertIsNone(view_sector_for_target(960, 630, (1920, 1080)))
-        self.assertEqual(view_sector_for_target(1100, 630, (1920, 1080)), "right")
+    def test_normalized_coordinates_use_reference_geometry_at_every_resolution(self) -> None:
+        # FishShadow coordinates stay in the normalized 1280x720 frame.  The
+        # actual content size belongs to the cache key only and must never move
+        # the pivot, dead-zone or angular boundaries.
+        samples = (
+            ("right", (760, 420)),
+            ("down_right", (760, 560)),
+            ("down", (640, 580)),
+            ("down_left", (520, 560)),
+            ("left", (520, 420)),
+            ("up_left", (520, 280)),
+            ("up", (640, 260)),
+            ("up_right", (760, 280)),
+            ("down_right", (960, 630)),
+            ("left", (300, 420)),
+        )
+        for sector, point in samples:
+            for size in ((1280, 720), (1920, 1080), (2560, 1440), (1920, 1200), (800, 600)):
+                with self.subTest(sector=sector, size=size):
+                    self.assertEqual(view_sector_for_target(*point, size), sector)
+
+    def test_centre_deadzone_is_normalized_for_every_content_size(self) -> None:
+        for size in ((1280, 720), (1920, 1080), (2560, 1440), (1920, 1200), (800, 600)):
+            with self.subTest(size=size):
+                self.assertIsNone(view_sector_for_target(640, 420, size))
+                self.assertIsNone(view_sector_for_target(650, 430, size))
 
     def test_file_name_only_accepts_real_sectors(self) -> None:
         self.assertEqual(
             view_gain_filename("pond", (1280, 720), "up_right"),
             "view-pond-1280x720-up_right.json",
+        )
+        self.assertEqual(
+            view_gain_filename("coastal", (1920, 1080), "down_right"),
+            "view-coastal-1920x1080-down_right.json",
         )
         with self.assertRaises(ValueError):
             view_gain_filename("pond", (1280, 720), "diagonal")

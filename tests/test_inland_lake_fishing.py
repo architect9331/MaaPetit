@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+from maapetit.agent.action import cast_aim_mapping
 from maapetit.agent.action import inland_lake_fishing as ilf
 from maapetit.agent.action.inland_lake_fishing import (
     InlandLakeFishingAction,
@@ -936,6 +937,10 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 "maapetit.agent.action.cast_aim_mapping.run_cast_aim_calibration",
                 return_value=SimpleNamespace(succeeded=False, result=None),
             ),
+            patch(
+                "maapetit.agent.action.cast_aim_mapping._apply_builtin_cast_aim",
+                wraps=cast_aim_mapping._apply_builtin_cast_aim,
+            ) as fallback_apply_aim,
         ):
             res = self._run_world(
                 world,
@@ -950,10 +955,11 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                     "there is no fish to aim at in this route test"
                 ),
             )
-            default_cache = os.path.join(
-                cache_dir, "config", "cast_aim_v2", "pond-1280x720.json"
-            )
-            self.assertTrue(os.path.isfile(default_cache))
+            # A failed measurement still seeds the built-in fallback for this
+            # run, but that memory default must not masquerade as a measured cache.
+            fallback_apply_aim.assert_called_once()
+            cache_root = os.path.join(cache_dir, "config", "cast_aim_v2")
+            self.assertFalse(os.path.exists(cache_root))
         self.assertTrue(res.succeeded)
         independent_aim.assert_not_called()
 

@@ -185,25 +185,24 @@ def _apply_builtin_cast_aim(
     content_size: tuple[int, int],
     tracker: CoastalAdaptiveTracker | None,
 ) -> bool:
-    """Seed a usable in-memory cache from the maintainer's 1280x720 snapshot."""
+    """Seed a memory-only fallback from the maintainer's 1280x720 snapshot.
+
+    The built-in table is not evidence that this user calibrated this mode.
+    Writing it with ``observed=[True, True]`` made a later attempt to turn
+    automatic calibration back on believe that a complete measured cache
+    existed.  Never persist the fallback here: only a successful calibration
+    may create an ``observed`` cache file.  Routine cast feedback can still
+    create its own view-scoped learning files later.
+    """
     gain = builtin_default_gain(mode, content_size)
     if gain is None:
         return False
-    try:
-        store = CastAimGainStore(normalize_cast_aim_mode(mode), content_size)
-    except (OSError, ValueError):
-        return False
-    points = builtin_local_gain_points(mode, content_size)
-    saved = store.save(gain, observed=(True, True), needs_local=bool(points))
-    if points:
-        _save_builtin_local_table(mode, content_size, store)
-    _save_builtin_reach(mode, content_size)
     if tracker is not None:
         tracker.reset_reticle_gain()
         tracker.record_reticle_gain(
             gain[0], gain[1], observed=(True, True), max_gain=CAST_AIM_GAIN_MAX
         )
-    return bool(saved or tracker is not None)
+    return True
 
 
 def ensure_cast_aim_ready(
@@ -295,7 +294,7 @@ def ensure_cast_aim_ready(
     applied = _apply_builtin_cast_aim(calibration_mode, content_size, tracker)
     if applied:
         runtime.log(
-            "自动抛竿标定未完成，已启用内置默认标定并继续钓鱼；"
+            "自动抛竿标定未完成，已启用仅本次内存的内置默认标定并继续钓鱼；"
             "后续实际抛竿的反馈会继续优化倍率。"
         )
     else:
