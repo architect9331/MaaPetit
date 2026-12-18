@@ -229,7 +229,7 @@ describe('desktop navigation collapse', () => {
     expect(sidebar).toContain('connectionPill.dotClassName');
     expect(sidebar).toContain("'mp-nav-conn'");
     expect(sidebar).toContain("<span className={clsx(RAIL_LABEL, 'relative z-[1]')}>{connectionPill.label}</span>");
-    expect(sidebar).toContain('aria-label={deviceLabel ?');
+    expect(sidebar).toContain('aria-label={connectionPill.label}');
     expect(sidebar).toContain('shrink-0 px-3 py-1 flex flex-col gap-1');
     expect(statusBar).not.toContain('id="connection-panel"');
     expect(statusBar).not.toContain('mp-nav-seam');
@@ -241,6 +241,14 @@ describe('desktop navigation collapse', () => {
     expect(sidebar).not.toContain('openDocsPage');
     expect(sidebar).not.toContain('border-t border-border-chrome');
     expect(sidebar).toContain('px-3 py-1 flex flex-col gap-1');
+  });
+
+  it('uses the current connection state as the connection tooltip text', () => {
+    expect(sidebar).toContain('content={connectionPill.label}');
+    expect(sidebar).toContain('aria-label={connectionPill.label}');
+    expect(sidebar).not.toContain('deviceLabel');
+    expect(sidebar).not.toContain('connectionTitle');
+    expect(sidebar).not.toContain("t('controller.idleStandbyHint')");
   });
 
   it('lets the selection highlight sweep over the connection row without hiding its contents', () => {

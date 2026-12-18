@@ -138,10 +138,6 @@ export function DesktopSidebar() {
     [tauriRuntime],
   );
 
-  const activeInstance = useMemo(
-    () => instances.find((instance) => instance.id === activeInstanceId),
-    [instances, activeInstanceId],
-  );
   const connectionStatus = activeInstanceId ? instanceConnectionStatus[activeInstanceId] : undefined;
   // 优先级：已连接 > 连接中 > 空闲 > 未连接。
   // 常驻辅助用自己的连接，它在运行时游戏窗口其实是连着的，启动时也算连接中；
@@ -158,16 +154,6 @@ export function DesktopSidebar() {
             )
           ? 'idle'
           : 'disconnected';
-  const deviceLabel = useMemo(() => {
-    const saved = activeInstance?.savedDevice;
-    return (
-      saved?.windowName ||
-      saved?.adbDeviceName ||
-      saved?.playcoverAddress ||
-      (saved?.gamescopeDisplayNo !== undefined ? `gamescope-${saved.gamescopeDisplayNo}` : '')
-    );
-  }, [activeInstance]);
-  const connectionTitle = connectionState === 'idle' ? t('controller.idleStandbyHint') : undefined;
   const connectionPill = {
     connected: {
       className: 'mp-conn-pill-ok',
@@ -307,7 +293,7 @@ export function DesktopSidebar() {
           over the connection surface; its contents lift themselves above the indicator. */}
       <div className="shrink-0 px-3 py-1 flex flex-col gap-1">
         <Tooltip
-          content={deviceLabel || connectionTitle || (collapsed ? connectionPill.label : undefined)}
+          content={connectionPill.label}
           className={connectPopoverOpen ? 'hidden' : undefined}
         >
           <button
@@ -317,7 +303,7 @@ export function DesktopSidebar() {
             data-connect-trigger="true"
             onClick={(event) => toggleConnectPopover(event.currentTarget)}
             aria-expanded={connectPopoverOpen}
-            aria-label={deviceLabel ? `${connectionPill.label}, ${deviceLabel}` : connectionPill.label}
+            aria-label={connectionPill.label}
             className={clsx(
               'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent font-medium',
               RAIL_ROW,
