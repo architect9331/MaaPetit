@@ -109,7 +109,7 @@ class GuardedCastAimLearningTests(unittest.TestCase):
         tracker: cv_mod.CoastalAdaptiveTracker,
         hit: cv_mod.AimResult | None = None,
     ) -> None:
-        tracker.record_reticle_gain(5.2, 6.2)
+        tracker.record_reticle_gain(5.1, 6.1)
         tracker.finish_flick(self.rt, hit or self.hit)
 
     def test_one_clean_cast_is_memory_only_and_second_agreement_persists(self) -> None:
@@ -123,16 +123,16 @@ class GuardedCastAimLearningTests(unittest.TestCase):
         self.assertEqual(self.base.load(), (5.0, 6.0))
 
         self._start(tracker)
-        tracker.record_reticle_gain(5.2, 6.2)
+        tracker.record_reticle_gain(5.1, 6.1)
         tracker.finish_flick(self.rt, self.hit)
         self.assertIsNone(tracker._guarded_pending)
-        self.assertAlmostEqual(tracker.reticle_gain[0], 5.07)  # type: ignore[index]
-        self.assertAlmostEqual(tracker.reticle_gain[1], 6.07)  # type: ignore[index]
+        self.assertAlmostEqual(tracker.reticle_gain[0], 5.035)  # type: ignore[index]
+        self.assertAlmostEqual(tracker.reticle_gain[1], 6.035)  # type: ignore[index]
         learned = self.view.load()
         self.assertIsNotNone(learned)
         assert learned is not None
-        self.assertAlmostEqual(learned[0], 5.07)
-        self.assertAlmostEqual(learned[1], 6.07)
+        self.assertAlmostEqual(learned[0], 5.035)
+        self.assertAlmostEqual(learned[1], 6.035)
         self.assertEqual(self.base.load(), (5.0, 6.0))
 
     def test_disagreeing_second_cast_replaces_pending_without_writing(self) -> None:
@@ -166,11 +166,52 @@ class GuardedCastAimLearningTests(unittest.TestCase):
         tracker = cv_mod.CoastalAdaptiveTracker()
         tracker.record_reticle_gain(5.0, 6.0)
         self._start(tracker)
-        tracker.record_reticle_gain(5.3, 6.0)  # 6% away on x, above the 5% gate.
+        tracker.record_reticle_gain(5.3, 6.0)  # 6% away on x, above the 3% gate.
         tracker.finish_flick(self.rt, self.hit)
         self.assertIsNone(tracker._guarded_pending)
         self.assertEqual(tracker.reticle_gain, (5.0, 6.0))
         self.assertFalse(self.view.path.exists())
+
+    def test_learning_accepts_up_to_three_percent_on_either_side_and_rejects_beyond(self) -> None:
+        in_range = ((5.0, 6.0, 5.15, 6.18), (5.0, 6.0, 4.85, 5.82))
+        for before_x, before_y, sample_x, sample_y in in_range:
+            with self.subTest(direction="upper" if sample_x > before_x else "lower"):
+                tracker = cv_mod.CoastalAdaptiveTracker()
+                self.base = CastAimGainStore("pond", (1280, 720))
+                self.assertTrue(self.base.save((before_x, before_y)))
+                self.view = CastAimGainStore(
+                    "pond",
+                    (1280, 720),
+                    path=self.base.path.with_name(
+                        view_gain_filename("pond", (1280, 720), "left")
+                    ),
+                )
+                self.adapter = entry_mod._CastAimFlickAdapter(self.view, "left")
+                tracker.record_reticle_gain(before_x, before_y)
+                self._start(tracker)
+                self._finish_xy(tracker, sample_x, sample_y)
+                self.assertIsNotNone(tracker._guarded_pending)
+
+        out_of_range = ((5.0, 6.0, 5.151, 6.0), (5.0, 6.0, 4.849, 6.0))
+        for before_x, before_y, sample_x, sample_y in out_of_range:
+            with self.subTest(direction="upper" if sample_x > before_x else "lower"):
+                tracker = cv_mod.CoastalAdaptiveTracker()
+                self.base = CastAimGainStore("pond", (1280, 720))
+                self.assertTrue(self.base.save((before_x, before_y)))
+                self.view = CastAimGainStore(
+                    "pond",
+                    (1280, 720),
+                    path=self.base.path.with_name(
+                        view_gain_filename("pond", (1280, 720), "left")
+                    ),
+                )
+                self.adapter = entry_mod._CastAimFlickAdapter(self.view, "left")
+                tracker.record_reticle_gain(before_x, before_y)
+                self._start(tracker)
+                self._finish_xy(tracker, sample_x, sample_y)
+                self.assertIsNone(tracker._guarded_pending)
+                self.assertEqual(tracker.reticle_gain, (before_x, before_y))
+                self.assertFalse(self.view.path.exists())
 
         self._start(tracker)
         trial = tracker._flick_trial
@@ -239,7 +280,7 @@ class SectorScopedEntryTests(unittest.TestCase):
             log=lambda *args, **kwargs: None,
         )
         tracker = cv_mod.CoastalAdaptiveTracker()
-        sample = [(5.2, 6.2)]
+        sample = [(5.1, 6.1)]
 
         def fake_core(*_args, tracker=None, **_kwargs):
             tracker.record_reticle_gain(*sample[0])
@@ -276,12 +317,12 @@ class SectorScopedEntryTests(unittest.TestCase):
             )
             learned = right_store.load()
             assert learned is not None
-            self.assertAlmostEqual(learned[0], 5.07)
-            self.assertAlmostEqual(learned[1], 6.07)
+            self.assertAlmostEqual(learned[0], 5.035)
+            self.assertAlmostEqual(learned[1], 6.035)
             self.assertEqual(base.load(), (5.0, 6.0))
             self.assertFalse(left_path.exists())
 
-            sample[0] = (5.2, 6.2)
+            sample[0] = (5.1, 6.1)
             entry_mod.aim_and_cast_reticle_v2(
                 rt, None, None, None,  # type: ignore[arg-type]
                 initial_target=left,
@@ -309,7 +350,7 @@ class SectorScopedEntryTests(unittest.TestCase):
         tracker = cv_mod.CoastalAdaptiveTracker()
 
         def fake_core(*_args, tracker=None, **_kwargs):
-            tracker.record_reticle_gain(5.2, 6.2)
+            tracker.record_reticle_gain(5.1, 6.1)
             return cv_mod.AimResult("hit_cast", None)
 
         centre = cv_mod.FishShadow(640.0, 420.0, 300, 30.0, (620, 410, 40, 20), 120.0)
@@ -344,7 +385,7 @@ class SectorScopedEntryTests(unittest.TestCase):
 
         def fake_core(*_args, tracker=None, local_gain=None, **_kwargs):
             calls.append(local_gain)
-            tracker.record_reticle_gain(5.2, 6.2)
+            tracker.record_reticle_gain(5.1, 6.1)
             return cv_mod.AimResult("hit_cast", None)
 
         def run_wrapper(tracker: cv_mod.CoastalAdaptiveTracker) -> None:

@@ -25,10 +25,10 @@ import math
 from pathlib import Path
 from typing import Literal, cast
 
+from maapetit.agent.cast_aim_defaults import DEFAULT_SPEED_CEILINGS, default_speed_ceilings
 
 # _TrackedFish discards single-frame velocity samples above 220 px/s.
-INITIAL_SPEED_MAX_PX_S = 100.0
-INITIAL_DIRECT_SPEED_MAX_PX_S = 40.0
+INITIAL_DIRECT_SPEED_MAX_PX_S, INITIAL_SPEED_MAX_PX_S = DEFAULT_SPEED_CEILINGS
 SPEED_HARD_MAX_PX_S = 220.0
 MIN_SPEED_RANGE_PX_S = 18.0
 SPEED_TIGHTEN_STEP_PX_S = 6.0
@@ -280,6 +280,7 @@ class MovingSpeedStore:
         self._saved: MovingSpeedRange | None = None
 
     def load(self) -> MovingSpeedRange | None:
+        self._saved = None
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -290,6 +291,19 @@ class MovingSpeedStore:
         if state is not None:
             self._saved = MovingSpeedRange.from_dict(state.to_dict())
         return state
+
+    def default_state(self) -> MovingSpeedRange:
+        """Start from the shipped per-view speed bounds for this setup."""
+        direct, predicted = default_speed_ceilings(self.mode, self.content_size, self.sector)
+        return MovingSpeedRange(
+            direct_max_speed_px_s=direct,
+            predict_max_speed_px_s=predicted,
+        )
+
+    def load_or_default(self) -> MovingSpeedRange:
+        """Load learned bounds, or seed them from the shipped snapshot."""
+        state = self.load()
+        return state if state is not None else self.default_state()
 
     def save(self, state: MovingSpeedRange) -> bool:
         import os

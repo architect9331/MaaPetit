@@ -1465,13 +1465,13 @@ class TestManualStopSummary(unittest.TestCase):
                 detect_ocean_side=lambda *_a, **_kw: "left",
                 detect_fish_shadows=lambda *_a, **_kw: [fish],
             )
-            self.assertEqual(trackers[0].moving_speed_range.direct_max_speed_px_s, 44.0)
-            self.assertEqual(trackers[0].moving_speed_range.predict_max_speed_px_s, 100.0)
+            self.assertEqual(trackers[0].moving_speed_range.direct_max_speed_px_s, 42.0)
+            self.assertEqual(trackers[0].moving_speed_range.predict_max_speed_px_s, 95.0)
             loaded = MovingSpeedStore("coastal", (1280, 720), sector="up").load()
             self.assertIsNotNone(loaded)
             assert loaded is not None
-            self.assertEqual(loaded.direct_max_speed_px_s, 44.0)
-            self.assertEqual(loaded.predict_max_speed_px_s, 100.0)
+            self.assertEqual(loaded.direct_max_speed_px_s, 42.0)
+            self.assertEqual(loaded.predict_max_speed_px_s, 95.0)
 
     def test_coastal_confirmed_escape_tightens_used_speed_band_and_persists_it(self) -> None:
         fish = FishShadow(640.0, 300.0, 500, 40.0, (620, 285, 40, 30), 150.0)
@@ -1515,7 +1515,7 @@ class TestManualStopSummary(unittest.TestCase):
                 detect_ocean_side=lambda *_a, **_kw: "left",
                 detect_fish_shadows=lambda *_a, **_kw: [fish],
             )
-            self.assertEqual(trackers[0].moving_speed_range.direct_max_speed_px_s, 40.0)
+            self.assertEqual(trackers[0].moving_speed_range.direct_max_speed_px_s, 38.0)
             self.assertEqual(trackers[0].moving_speed_range.predict_max_speed_px_s, 74.0)
             loaded = MovingSpeedStore("coastal", (1280, 720), sector="up").load()
             self.assertIsNotNone(loaded)
@@ -1566,8 +1566,8 @@ class TestManualStopSummary(unittest.TestCase):
                 detect_fish_shadows=lambda *_a, **_kw: [fish],
             )
             tracker = trackers[0]
-            self.assertEqual(tracker.moving_speed_range.direct_max_speed_px_s, 40.0)
-            self.assertEqual(tracker.moving_speed_range.predict_max_speed_px_s, 100.0)
+            self.assertEqual(tracker.moving_speed_range.direct_max_speed_px_s, 38.0)
+            self.assertEqual(tracker.moving_speed_range.predict_max_speed_px_s, 95.0)
             self.assertIsNone(tracker._last_release_attempt)
             self.assertFalse(
                 (Path(cache_dir) / "config" / "cast_aim_v2" / "speed-coastal-1280x720-up.json").exists()

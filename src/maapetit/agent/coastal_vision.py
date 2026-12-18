@@ -55,6 +55,9 @@ if TYPE_CHECKING:
 
 COAST_RED_LINE_ROI = (80, 100, 1120, 480)
 PLAYER_SCREEN_CENTER = (640.0, 420.0)
+# A single cast may refine a stable gain by at most 3% per axis.  This applies
+# symmetrically: both suspicious increases and decreases are rejected.
+CAST_AIM_GUARDED_GAIN_TOLERANCE = 0.03
 
 _BOBBER_SCALES = (0.80, 0.88, 0.96, 1.0, 1.08, 1.16)
 _BOBBER_MATCH_THRESHOLD = 0.56
@@ -570,10 +573,11 @@ class CoastalAdaptiveTracker:
             # Reject a large one-cast outlier instead of slowly damping it into
             # the trusted baseline.  Real sensitivity changes of this size
             # should be an explicit reset/recalibration, not silent online drift.
-            if abs(sample - before[axis]) > before[axis] * 0.05:
+            tolerance = before[axis] * CAST_AIM_GUARDED_GAIN_TOLERANCE + 1e-9
+            if abs(sample - before[axis]) > tolerance:
                 self._guarded_pending = None
                 runtime.log(
-                    f"{label}自学习未写入：本次样本偏离稳定倍率超过 5%，"
+                    f"{label}自学习未写入：本次样本偏离稳定倍率超过 ±3%，"
                     f"保留 {before}。",
                     detail=True,
                 )
@@ -697,7 +701,7 @@ class CoastalAdaptiveTracker:
         if self._speed_store is not None and self._speed_store.path == store.path:
             return False
         self._speed_store = store
-        self.moving_speed_range = store.load() or MovingSpeedRange()
+        self.moving_speed_range = store.load_or_default()
         return True
 
     def save_moving_speed(self) -> bool:

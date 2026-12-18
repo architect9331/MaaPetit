@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import math
 import os
 from pathlib import Path
 import tempfile
@@ -8,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from maapetit.agent.cast_aim_defaults import default_gain
+from maapetit.agent.cast_aim_defaults import default_gain, default_local_points, default_reach_spec
 from maapetit.agent.cast_aim_reach import CastAimPathPlanner, CastAimReachStore, default_reach
 
 
@@ -18,8 +17,9 @@ class CastAimReachPlannerTests(unittest.TestCase):
         assert reach is not None
         self.assertTrue(reach.valid)
         self.assertTrue(reach.is_reachable(*reach.anchor))
-        self.assertTrue(reach.is_reachable(317.0, 417.0))
-        self.assertTrue(reach.is_reachable(961.0, 416.0))
+        self.assertTrue(reach.is_reachable(325.0, 484.0))
+        self.assertTrue(reach.is_reachable(530.0, 225.0))
+        self.assertTrue(reach.is_reachable(419.0, 278.0))
         self.assertFalse(reach.is_reachable(640.0, 417.0))
         self.assertFalse(reach.is_reachable(640.0, 450.0))
 
@@ -27,12 +27,12 @@ class CastAimReachPlannerTests(unittest.TestCase):
         reach = default_reach("pond", (1280, 720))
         assert reach is not None
         planner = CastAimPathPlanner(reach)
-        current = (317.0, 417.0)
-        goal = (961.0, 416.0)
+        current = (504.0, 240.0)
+        goal = (432.0, 384.0)
         route, detoured = planner.route(current, goal)
         self.assertTrue(detoured)
         self.assertTrue(reach.is_reachable(*route, inner_margin=0.0))
-        self.assertLess(math.hypot(route[0] - 640.0, route[1] - 417.0), 200.0)
+        self.assertNotEqual(route, goal)
         # Every leg of the planned route must stay reachable; following the
         # waypoints reaches the goal without crossing the hole.
         for _ in range(8):
@@ -49,9 +49,12 @@ class CastAimReachPlannerTests(unittest.TestCase):
         reach = default_reach("pond", (1280, 720))
         assert reach is not None
         planner = CastAimPathPlanner(reach)
-        route, detoured = planner.route((500.0, 300.0), (620.0, 280.0))
+        start, goal = (504.0, 240.0), (516.0, 240.0)
+        self.assertTrue(reach.is_reachable(*start))
+        self.assertTrue(reach.is_reachable(*goal))
+        route, detoured = planner.route(start, goal)
         self.assertFalse(detoured)
-        self.assertEqual(route, (620.0, 280.0))
+        self.assertEqual(route, goal)
 
     def test_reach_store_round_trips_measurement(self) -> None:
         reach = default_reach("coastal", (1280, 720))
@@ -68,6 +71,42 @@ class CastAimReachPlannerTests(unittest.TestCase):
 
 
 class CastAimDefaultFallbackTests(unittest.TestCase):
+    def test_latest_pond_measurement_is_the_shipped_default(self) -> None:
+        self.assertEqual(
+            default_gain("pond", (1280, 720)),
+            (5.714285714285714, 7.2727272727272725),
+        )
+        self.assertEqual(
+            default_local_points("pond", (1280, 720)),
+            (
+                (389.0, 481.0, 5.0, 6.153846153846154, 0.8, 4.0),
+                (430.0, 379.0, 5.714285714285714, 7.636363636363637, 0.8, 4.0),
+                (443.0, 473.0, 5.714285714285714, 6.666666666666667, 0.8, 4.0),
+                (491.0, 356.0, 5.714285714285714, 7.2727272727272725, 0.8, 4.0),
+                (492.0, 342.0, 5.714285714285714, 7.636363636363637, 0.8, 4.0),
+                (560.0, 496.0, 5.166666666666666, 8.080808080808081, 0.8, 4.0),
+            ),
+        )
+        spec = default_reach_spec("pond", (1280, 720))
+        assert spec is not None
+        self.assertEqual(spec.get("player_center"), (640.0, 420.0))
+        self.assertEqual(spec.get("anchor"), (443.0, 475.0))
+        self.assertEqual(
+            spec.get("endpoints"),
+            (
+                ("up", 530.0, 225.0),
+                ("up_right", 531.0, 225.0),
+                ("right", 690.0, 602.0),
+                ("left", 325.0, 484.0),
+                ("up_left", 419.0, 278.0),
+            ),
+        )
+        reach = default_reach("pond", (1280, 720))
+        assert reach is not None
+        self.assertEqual(reach.anchor, (443.0, 475.0))
+        self.assertEqual(len(reach.endpoints), 5)
+        self.assertEqual(reach.endpoints[2], ("right", 690.0, 602.0))
+
     def test_successful_auto_calibration_is_written_to_normal_log(self) -> None:
         from maapetit.agent.action import cast_aim_mapping as mapping
         from maapetit.agent.coastal_vision import CoastalAdaptiveTracker
@@ -119,7 +158,10 @@ class CastAimDefaultFallbackTests(unittest.TestCase):
                         runtime, None, None, None, mode="pond", tracker=tracker
                     )
                 )
-            self.assertEqual(default_gain("pond", (1280, 720)), (5.6249, 7.0055))
+            self.assertEqual(
+                default_gain("pond", (1280, 720)),
+                (5.714285714285714, 7.2727272727272725),
+            )
             self.assertIsNotNone(tracker.reticle_gain)
             # A failed measurement is a memory-only fallback, never an observed
             # calibration that a later launch could mistake for real data.
