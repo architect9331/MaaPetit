@@ -329,6 +329,11 @@ export default {
   },
   aggregator: {
     retrySync: "同期を再試行",
+    viewSellers: "スターコードを見る",
+    publishExternalHint: "ブラウザで gameta.gg の投稿ページを開きます",
+    moreTabs: "その他のタブ",
+    catalogPlanets: "販売中の惑星",
+    catalogSelectHint: "下の「スターコードを見る」から販売中の惑星を表示",
     catalogCategory: {
       furniture: "家具",
       clothing: "服飾",
@@ -795,6 +800,43 @@ export default {
     aiAssistant: 'AI アシスタント',
     hotkeys: 'ショートカットキー',
     general: '一般',
+    aggregatorSource: {
+      navLabel: 'マーケット取得元',
+      title: 'コミュニティマーケットのデータ取得元',
+      subtitle: 'コミュニティマーケットで使用するサーバーとデータソースを選択します。切り替えると自動で最新データを取得します。',
+      serverLabel: 'マーケットサーバーを選択',
+      switchTooltip: 'コミュニティマーケットのサーバーを切り替える',
+      publishHint: '「中国サーバー」ではアプリ内から直接投稿できます。gameta.gg（アジア / アメリカ / ヨーロッパ / 台湾・香港・マカオ）を選択時は、「投稿」ボタンでブラウザの gameta.gg ページを開きます。',
+      short: {
+        cn: '中国',
+        gameta_asia: 'アジア',
+        gameta_us: 'アメリカ',
+        gameta_eu: 'ヨーロッパ',
+        gameta_cht: '台港澳',
+      },
+      options: {
+        cn: {
+          name: '中国サーバー（既定）',
+          desc: 'xbgd.sanha2333.cn のデータを使用。アプリ内での直接投稿・いいね・お手伝いに対応。',
+        },
+        gameta_asia: {
+          name: 'アジアサーバー（Asia）',
+          desc: 'gameta.gg のアジアサーバー向けリアルタイム農作物相場・グレン商店・出品・募集データ。',
+        },
+        gameta_us: {
+          name: 'アメリカサーバー（America）',
+          desc: 'gameta.gg のアメリカサーバー向けリアルタイム農作物相場・グレン商店・出品・募集データ。',
+        },
+        gameta_eu: {
+          name: 'ヨーロッパサーバー（Europe）',
+          desc: 'gameta.gg のヨーロッパサーバー向けリアルタイム農作物相場・グレン商店・出品・募集データ。',
+        },
+        gameta_cht: {
+          name: '台湾・香港・マカオ（TW / HK / MO）',
+          desc: 'gameta.gg の台港澳サーバー向けリアルタイム農作物相場・グレン商店・出品・募集データ。',
+        },
+      },
+    },
     groups: {
       gameEnv: 'ゲーム環境',
       behavior: 'タスク動作',
@@ -4080,6 +4122,16 @@ export default {
     retry: '前回の結果を再適用',
     retryTip: 'ゲームを再操作せず、前回のスキャンキャッシュを再照合して保存します',
     summaryTitle: '今回の照合結果',
+    rememberChoices: '今回の選択をこの端末に保存し、次回の差分同期で自動適用する',
+    memoryCount: '保存した修正：{{count}} 件（差分同期のみ）',
+    clearMemory: '修正履歴を消去',
+    memoryCleared: '修正履歴を消去しました。収集状況は変わりません。元の結果を再適用できます。',
+    recalled: '保存した修正を {{count}} 件適用しました。',
+    memoryFailed: '修正履歴を更新できませんでした。',
+    reviewTitle: '名前の確認（{{count}}）',
+    reviewApply: '適用して再照合（{{count}}）',
+    reviewFailedHint: 'スキャンが中断されました。選択した項目のみ追加し、進捗は上書きしません。上書きを解除するとキャッシュを再適用できます。',
+    reviewHint: '各行で候補を一つ選択します。不明な場合は空欄にしてください。上書き前に全体の件数を再確認します。',
     blockedUnmatched: '未一致',
     unmatchedHint: '{{count}} 件の名前を自動照合できませんでした（スキップして残りを保存）：',
     confirmOverwrite: '上書き保存を確定',

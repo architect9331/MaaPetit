@@ -329,6 +329,11 @@ export default {
   },
   aggregator: {
     retrySync: "동기화 재시도",
+    viewSellers: "스타 코드 보기",
+    publishExternalHint: "브라우저에서 gameta.gg 게시 페이지를 엽니다",
+    moreTabs: "더 보기",
+    catalogPlanets: "판매 플래닛",
+    catalogSelectHint: "아래 \"스타 코드 보기\"를 눌러 판매 플래닛을 확인하세요",
     catalogCategory: {
       furniture: "가구",
       clothing: "의류",
@@ -795,6 +800,43 @@ export default {
     aiAssistant: 'AI 도우미',
     hotkeys: '단축키',
     general: '일반',
+    aggregatorSource: {
+      navLabel: '커뮤니티 마켓 소스',
+      title: '커뮤니티 마켓 데이터 소스',
+      subtitle: '커뮤니티 마켓 탭에서 불러올 서버와 데이터 소스를 선택합니다. 변경 시 해당 서버의 실시간 데이터를 자동으로 불러옵니다.',
+      serverLabel: '마켓 서버 선택',
+      switchTooltip: '커뮤니티 마켓 서버 소스 전환',
+      publishHint: '중국 서버(CN)에서는 앱 내에서 바로 게시할 수 있습니다. gameta.gg(아시아 / 아메리카 / 유럽 / 대만·홍콩·마카오) 선택 시 게시 버튼을 누르면 브라우저에서 해당 gameta.gg 페이지가 열립니다.',
+      short: {
+        cn: '중국',
+        gameta_asia: '아시아',
+        gameta_us: '아메리카',
+        gameta_eu: '유럽',
+        gameta_cht: '대만/홍콩',
+      },
+      options: {
+        cn: {
+          name: '중국 서버 (기본값)',
+          desc: 'xbgd.sanha2333.cn 기반 데이터. 앱 내 직접 게시 및 좋아요·도움 신청을 지원합니다.',
+        },
+        gameta_asia: {
+          name: '아시아 서버 (Asia)',
+          desc: 'gameta.gg 아시아 서버의 실시간 작물 시세, 글렌 상점, 위탁 및 구함 데이터.',
+        },
+        gameta_us: {
+          name: '아메리카 서버 (America)',
+          desc: 'gameta.gg 아메리카 서버의 실시간 작물 시세, 글렌 상점, 위탁 및 구함 데이터.',
+        },
+        gameta_eu: {
+          name: '유럽 서버 (Europe)',
+          desc: 'gameta.gg 유럽 서버의 실시간 작물 시세, 글렌 상점, 위탁 및 구함 데이터.',
+        },
+        gameta_cht: {
+          name: '대만/홍콩/마카오 (TW / HK / MO)',
+          desc: 'gameta.gg 대만·홍콩·마카오 서버의 실시간 작물 시세, 글렌 상점, 위탁 및 구함 데이터.',
+        },
+      },
+    },
     groups: {
       gameEnv: '게임 환경',
       behavior: '작업 동작',
@@ -4068,6 +4110,16 @@ export default {
     retry: '이전 결과 다시 적용',
     retryTip: '게임을 다시 조작하지 않고 마지막 스캔 캐시를 다시 대조해 저장합니다',
     summaryTitle: '이번 매칭 요약',
+    rememberChoices: '이번 선택을 기기에 저장하고 다음 증분 동기화에 자동 적용',
+    memoryCount: '저장된 수정 내역: {{count}}건 (증분 전용)',
+    clearMemory: '수정 내역 지우기',
+    memoryCleared: '수정 내역을 지웠습니다. 수집 기록은 유지되며 원본 결과를 다시 적용할 수 있습니다.',
+    recalled: '저장된 수정 내역 {{count}}건을 적용했습니다.',
+    memoryFailed: '기기의 수정 내역을 업데이트하지 못했습니다.',
+    reviewTitle: '이름 확인 ({{count}})',
+    reviewApply: '적용 후 재확인 ({{count}})',
+    reviewFailedHint: '스캔 중단. 선택한 항목만 추가하며 기존 진행 상황은 유지됩니다. 덮어쓰기를 끄면 캐시를 다시 적용할 수 있습니다.',
+    reviewHint: '이름별로 하나만 선택하세요. 확실하지 않으면 비워 두세요. 덮어쓰기 전에 전체 결과의 수량을 다시 확인합니다.',
     blockedUnmatched: '미매칭',
     unmatchedHint: '{{count}}개 이름은 자동 매칭에 실패했습니다 (건너뛰고 나머지 저장됨):',
     confirmOverwrite: '덮어쓰기 저장 확인',
