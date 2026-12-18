@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { aggregatorFetch, aggregatorCacheStatus, aggregatorClearCache, aggregatorWindowKey, aggregatorWindowJitter, clearAggregatorOwnerTokens } from '@/services/aggregatorService';
-import type { AggregatorFetchRequest, AggregatorFetchResponse, AggregatorListData, AggregatorItem, AggregatorCacheStatus, VegetablePresetData } from '@/types/aggregator';
+import type { AggregatorFetchRequest, AggregatorFetchResponse, AggregatorListData, AggregatorItem, AggregatorCacheStatus, VegetablePresetData } from '@/market/contract';
 import { isGametaSource } from './aggregatorUtils';
 import { scheduleResetReload } from './resetScheduler';
 

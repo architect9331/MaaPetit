@@ -1,4 +1,4 @@
-import type { AggregatorSource } from './config';
+import type { AggregatorSource } from '@/types/config';
 /** Contract v2.0.0: keep camelCase DTO fields aligned with commands/aggregator.rs. */
 export type AggregatorEndpoint = 'shop_items' | 'shop_hot' | 'shop_item_catalog' | 'vegetable_preset' | 'vegetable_prices' | 'vegetable_export' | 'featured_flowers' | 'consignment_items' | 'wanted_items' | 'wanted_offers' | 'my_posts';
 export type AggregatorChannel = 'shop' | 'vegetable_price' | 'featured_flower' | 'consignment' | 'wanted';
