@@ -952,7 +952,7 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
 class FishingCustomStopSchemaAndMcpTests(unittest.TestCase):
     def test_no_catch_alert_is_opt_in_for_each_fishing_task(self):
         manifest = json.loads((ROOT / "tasks/Fishing.json").read_text(encoding="utf-8"))
-        key = "Fishing_NoCatchNotify"
+        key = "SharedFishing_NoCatchNotify"
         option = manifest["option"][key]
         self.assertEqual(option["type"], "switch")
         self.assertEqual(option["default_case"], "No")

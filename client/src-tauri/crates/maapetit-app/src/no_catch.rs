@@ -33,7 +33,8 @@ impl TaskPreference {
             FishingScene::Pond => "fishing_inland_lake",
             FishingScene::Bazaar => "fishing_bazaar_bridge",
         };
-        task["taskName"] == name && task["optionValues"]["Fishing_NoCatchNotify"]["value"] == true
+        task["taskName"] == name
+            && task["optionValues"]["SharedFishing_NoCatchNotify"]["value"] == true
     }
 }
 
@@ -188,7 +189,7 @@ mod tests {
             key: "a".into(),
             scene: FishingScene::Coast,
         };
-        let mut data = json!({"instances":[{"id":"i","tasks":[{"id":"a","taskName":"fishing_coastal"},{"id":"b","taskName":"fishing_coastal","optionValues":{"Fishing_NoCatchNotify":{"value":true}}}]}]});
+        let mut data = json!({"instances":[{"id":"i","tasks":[{"id":"a","taskName":"fishing_coastal"},{"id":"b","taskName":"fishing_coastal","optionValues":{"SharedFishing_NoCatchNotify":{"value":true}}}]}]});
         assert!(!pref.enabled(&data));
         data["instances"][0]["tasks"][0]["id"] = json!("b");
         data["instances"][0]["tasks"][1]["id"] = json!("a");
@@ -240,7 +241,7 @@ mod tests {
             .map(|(id, name)| {
                 json!({
                     "id":id, "taskName":name,
-                    "optionValues":{"Fishing_NoCatchNotify":{"type":"switch","value":revision>0}}
+                    "optionValues":{"SharedFishing_NoCatchNotify":{"type":"switch","value":revision>0}}
                 })
             });
             config
