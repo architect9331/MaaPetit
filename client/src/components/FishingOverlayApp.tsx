@@ -102,7 +102,7 @@ function SpeciesRow({ item }: { item: OverlaySpeciesItem }) {
         ? t('fishingOverlay.tierPurpleShort')
         : t('fishingOverlay.tierNormalShort');
 
-  const displayName = localizedCreatureName(item.name, i18n.language || 'zh-CN');
+  const displayName = localizedCreatureName(item.name, uiLanguage(i18n.language));
 
   return (
     <div className="flex items-center justify-between gap-2 py-[2px] text-[11px] leading-tight">
@@ -749,7 +749,7 @@ export function FishingOverlayApp() {
                         : 'text-slate-100'
                   }`}
                 >
-                  {localizedCreatureName(vm.lastCatch.name, i18n.language || 'zh-CN')}
+                  {localizedCreatureName(vm.lastCatch.name, uiLanguage(i18n.language))}
                 </span>
                 {vm.lastCatch.radiant && (
                   <span className="rounded bg-fuchsia-500/25 px-1 py-0.5 text-[9px] font-semibold text-fuchsia-200 shrink-0">

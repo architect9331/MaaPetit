@@ -66,8 +66,13 @@ const TASK_ACTIONS: Record<string, string> = {
 };
 
 export function actionMeta(id = '') {
-  return ACTIONS.find((action) => action.id === id)
-    ?? { id, label: TASK_ACTIONS[id] ?? id, color: '#8a7f73', hint: '这个动作只在内置任务里使用。' };
+  const found = ACTIONS.find((action) => action.id === id);
+  return {
+    id: found?.id ?? id,
+    label: actionLabel(id),
+    color: found?.color ?? '#8a7f73',
+    hint: actionHint(id),
+  };
 }
 
 const ACTION_KEYS: Record<string, string> = {

@@ -9,7 +9,7 @@
  *   友邻(NPC)帮浇水 1~4 次：+15% / +25% / +35% / +50%
  */
 
-import i18n, { uiLanguage } from '@/i18n';
+import { uiLanguage } from '@/i18n';
 import {
   localizedFlowerFamilyName,
   localizedPackName,
@@ -701,7 +701,7 @@ function isZhLocale(): boolean {
 }
 
 export function getFlowerCategoryLabel(id: FlowerCategoryId | 'all'): string {
-  const packLocale = resolveHandbookPackLocale(i18n.language || 'zh-CN');
+  const packLocale = resolveHandbookPackLocale(uiLanguage());
   if (packLocale === 'vi') return VI_FLOWER_CATEGORIES[id];
   if (packLocale === 'zh-TW' || packLocale === 'ja' || packLocale === 'ko') {
     return EXTRA_FLOWER_CATEGORIES[packLocale][id];
@@ -715,7 +715,7 @@ export function getFamilyDef(family: FlowerFamilyId): FlowerFamilyDef {
 }
 
 export function getFamilyName(family: FlowerFamilyId): string {
-  const lang = i18n.language || 'zh-CN';
+  const lang = uiLanguage();
   const packLocale = resolveHandbookPackLocale(lang);
   if (packLocale === 'vi' && VI_FLOWER_FAMILY_NAMES[family]) return VI_FLOWER_FAMILY_NAMES[family];
   if (packLocale === 'zh-TW' || packLocale === 'ja' || packLocale === 'ko') {
@@ -765,7 +765,7 @@ function viColorName(family: FlowerFamilyId, color: FlowerColorId): string | und
 }
 
 export function getColorName(family: FlowerFamilyId, color: FlowerColorId): string {
-  const lang = i18n.language || 'zh-CN';
+  const lang = uiLanguage();
   const packLocale = resolveHandbookPackLocale(lang);
   if (packLocale === 'vi') {
     const vi = viColorName(family, color);
@@ -787,7 +787,7 @@ export function getColorName(family: FlowerFamilyId, color: FlowerColorId): stri
 }
 
 export function getFlowerDisplayName(family: FlowerFamilyId, color: FlowerColorId): string {
-  const lang = i18n.language || 'zh-CN';
+  const lang = uiLanguage();
   const packLocale = resolveHandbookPackLocale(lang);
   if (packLocale === 'vi') {
     // Vietnamese puts the colour after the flower name.

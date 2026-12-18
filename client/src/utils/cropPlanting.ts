@@ -7,7 +7,7 @@
  * - BFertilizerTypeCfg / BFertilizerNPKCfg / BFertilizerNumScoreCfg / BFertilizerNumScoreMapCfg / BFertilizerTimeCfg
  * - BCropTradingCfg / BCropTradingLimitCfg / BCropTradingNumCfg
  */
-import i18n, { uiLanguage } from '@/i18n';
+import { uiLanguage } from '@/i18n';
 import { isVietnameseLanguage, localizedItemName, localizedPackName, resolveHandbookPackLocale } from './handbook';
 import {
   EXTRA_COLOR_TAG_LABELS,
@@ -33,10 +33,10 @@ function isZhLocale(): boolean {
 }
 
 function isViLocale(): boolean {
-  return isVietnameseLanguage(i18n.language || '');
+  return isVietnameseLanguage(uiLanguage());
 }
 
-export function localizeCropPlantName(zhName: string, language = i18n.language || 'zh-CN'): string {
+export function localizeCropPlantName(zhName: string, language = uiLanguage()): string {
   const packLocale = resolveHandbookPackLocale(language);
   if (!packLocale) return zhName;
   const official = localizedPackName(zhName, language);
@@ -49,7 +49,7 @@ export function localizeCropPlantName(zhName: string, language = i18n.language |
 export function getColorTagDisplay(tag: MutantColorTag): string {
   const info = MUTANT_COLOR_TAGS.find((item) => item.tag === tag);
   if (!info) return tag;
-  const lang = i18n.language || 'zh-CN';
+  const lang = uiLanguage();
   const extra = resolveExtraCropLocale(lang);
   if (extra) return EXTRA_COLOR_TAG_LABELS[extra][tag] ?? info.enLabel;
   if (isViLocale()) return info.viLabel;
