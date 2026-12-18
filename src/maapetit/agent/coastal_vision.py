@@ -3943,27 +3943,29 @@ class _ReticleServo:
                 and trial.overshot_axes[axis]
                 and observed > gain
             )
-            block_upward_after_direct = (
+            skip_closed_loop_after_direct = (
                 self.flick
                 and not direct
                 and self._tracker.axis_established(axis)
                 and trial is not None
                 and trial.direct_observed[axis]
-                and observed > gain
+                and not trial.overshot_axes[axis]
             )
-            block_upward = block_upward_on_overshoot or block_upward_after_direct
+            if skip_closed_loop_after_direct:
+                self._tracker.clear_correction_gain(axis)
+                return (None, False)
+            block_upward = block_upward_on_overshoot
             if self.flick and self._tracker.axis_established(axis):
-                # In observed = sent / delta space, symmetric delta error (+-25%) becomes an
-                # asymmetric upward ratchet ([0.80g, 1.333g]). Once established, cap upward
-                # observations tightly at 1.25g while allowing clean direct overshoots down to
-                # 0.65g (abs(delta) >= 20) so an inflated gain settles back down without waiting
-                # for two-step confirmation.
+                # Use multiplicatively symmetric tolerance ([g/1.28, g*1.28]) in observed = sent/delta
+                # space so random pixel jitter has zero net upward or downward ratchet bias. Widen the
+                # lower bound to 0.65g only when the direct flick demonstrably overshot the target.
+                overshot_axis = trial is not None and trial.overshot_axes[axis]
                 if observed > gain:
-                    out_of_tolerance = observed > gain * 1.25
-                elif direct and abs(delta) >= 20:
+                    out_of_tolerance = observed > gain * 1.28
+                elif direct and overshot_axis and abs(delta) >= 20:
                     out_of_tolerance = observed < gain * 0.65
                 else:
-                    out_of_tolerance = observed < gain * 0.75
+                    out_of_tolerance = observed < (gain / 1.28)
             else:
                 out_of_tolerance = (direct or self.flick) and abs(delta - expected) > tolerance
             if out_of_tolerance:
@@ -4949,6 +4951,7 @@ def _confirm_verified_hit(
     reuse_frame: Frame | None = None,
     reuse_anchor_xy: tuple[int, int] | None = None,
     confirm_unseen_hit: bool = False,
+    confirm_fragmented_unseen_hit: bool = False,
 ) -> _VerifiedHitOutcome:
     """Recheck a coastal solid-ring lock before release, nudging once if off-center."""
     cur_target = _phase_target(phase)
@@ -4994,11 +4997,11 @@ def _confirm_verified_hit(
     stable_lock = (reuse_frame is None or reuse_anchor_xy is not None) and drift <= _COASTAL_CAST_RECHECK_DRIFT
     can_cast_without_detection = stable_lock and relocated is None and not wrong_quality
     if (
-        confirm_unseen_hit
-        and recheck_ret is not None
+        recheck_ret is not None
         and recheck_ret.state == "hit"
         and nearby is None
         and can_cast_without_detection
+        and (confirm_unseen_hit or (confirm_fragmented_unseen_hit and recheck_ret.transitions >= 4))
         and monotonic_fn() + 0.12 < aim_deadline
     ):
         # For chained casts where no independent fish shadow was detected under the solid ring,
@@ -5294,6 +5297,7 @@ def aim_and_cast_reticle(
     direct_first_move: bool = False,
     unhide_upward_on_miss: bool = False,
     confirm_unseen_hit: bool = False,
+    initial_frame: Frame | None = None,
 ) -> AimResult:
     """Hold Left Mouse Button and closed-loop steer the cast reticle onto a fish until solid HIT.
 
@@ -5339,7 +5343,7 @@ def aim_and_cast_reticle(
     init_now = task_time.monotonic()
     active_tracker = tracker if tracker is not None else CoastalAdaptiveTracker()
     trial = active_tracker._flick_trial if trace_approach else None
-    evidence = _AimEvidence(last_frame=runtime.capture())
+    evidence = _AimEvidence(last_frame=initial_frame if initial_frame is not None else runtime.capture())
     servo = _ReticleServo(active_tracker, runtime.capture_vertical_scale, flick=trace_approach)
     if trace_approach and not active_tracker.allow_flick():
         direct_pending = False
@@ -5360,6 +5364,8 @@ def aim_and_cast_reticle(
     last_move_delta: tuple[int, int] | None = None
     post_flick_pullbacks = 0
     mid_aim_pullback_used = False
+    mid_aim_recovering = False
+    mid_aim_recovery_cycles = 0
     mid_aim_await_change = False
     mid_aim_dup_waits = 0
     reticle_ever_seen = False
@@ -5395,7 +5401,7 @@ def aim_and_cast_reticle(
     set_left_hold(adapter, True, allow_background=False)
     try:
         initial_hold_s = (
-            max(0.18, min(0.20, fallback_hold_s))
+            max(0.14, min(0.16, fallback_hold_s))
             if trace_approach
             else max(0.18, min(0.25, fallback_hold_s))
         )
@@ -5472,6 +5478,21 @@ def aim_and_cast_reticle(
                     if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
                         loop_exit = _ExitStaminaExhausted(frame=frame)
                         break
+                if (
+                    trace_approach
+                    and reticle_ever_seen
+                    and not settling
+                    and post_flick_pullbacks == 0
+                    and mid_aim_recovery_cycles >= 1
+                    and missing_ret_streak >= 2
+                ):
+                    runtime.log("闭环恢复后再次丢失抛竿落点，提前取消本次瞄准。", detail=True)
+                    loop_exit = _ExitNeedCancelPull(
+                        reason="no_reticle",
+                        abort_triggered=False,
+                        target=_phase_target(phase),
+                    )
+                    break
                 # After a large flick, a reticle clipped near the screen edge can disappear on
                 # the first settle frame; pull back proportionally (split into safe chunks) up
                 # to twice so high-gain flicks actually bring the reticle back into view.
@@ -5536,6 +5557,7 @@ def aim_and_cast_reticle(
                         pb_dy = -240
                     mid_aim_pullback_used = True
                     if pb_dx != 0 or pb_dy != 0:
+                        mid_aim_recovering = True
                         runtime.log(
                             f"闭环纠偏后准星丢失，反向限幅回拉 ({pb_dx},{pb_dy}) 尝试找回。",
                             detail=True,
@@ -5590,6 +5612,7 @@ def aim_and_cast_reticle(
                             detail=True,
                         )
                     if mid_aim_unhide_fallback:
+                        mid_aim_recovering = True
                         servo.clear_history()
                         if trial is not None:
                             trial.rejected = "闭环丢失回拉"
@@ -5622,6 +5645,9 @@ def aim_and_cast_reticle(
 
             reticle_ever_seen = True
             missing_ret_streak = 0
+            if mid_aim_recovering:
+                mid_aim_recovery_cycles += 1
+                mid_aim_recovering = False
             mid_aim_await_change = False
             mid_aim_dup_waits = 0
             if not settling or post_flick_pullbacks > 0:
@@ -5831,6 +5857,7 @@ def aim_and_cast_reticle(
                     reuse_frame=post_nudge_frame,
                     reuse_anchor_xy=reuse_anchor,
                     confirm_unseen_hit=confirm_unseen_hit,
+                    confirm_fragmented_unseen_hit=trace_approach,
                 )
                 if not isinstance(recheck_res, _RecheckContinue):
                     loop_exit = recheck_res

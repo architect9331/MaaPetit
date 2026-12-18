@@ -124,6 +124,7 @@ def _run_confirm(
     reuse_frame: np.ndarray | None = None,
     reuse_anchor_xy: tuple[int, int] | None = None,
     confirm_unseen_hit: bool = False,
+    confirm_fragmented_unseen_hit: bool = False,
 ):
     return cv_mod._confirm_verified_hit(
         ret=ret, phase=cv_mod._ApproachTarget(target=cv_mod._TrackedFish.from_live(fish, 0.0)),
@@ -135,6 +136,7 @@ def _run_confirm(
         abort_check=abort_check, move_fn=move_fn or (lambda *_a, **_kw: True),
         monotonic_fn=monotonic_fn or (lambda: 0.0),
         reuse_frame=reuse_frame, reuse_anchor_xy=reuse_anchor_xy, confirm_unseen_hit=confirm_unseen_hit,
+        confirm_fragmented_unseen_hit=confirm_fragmented_unseen_hit,
     )
 
 
@@ -293,7 +295,7 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
                     )
                 self.assertEqual(result.status, "hit_cast")
                 self.assertEqual([c.args[1:] for c in move.call_args_list], [(chunk, 0) for dx in expected for chunk in ([448] * 3 if dx == 1344 else [dx])])
-                self.assertEqual([round(sec * 1000) for sec in waits if 0.02 <= sec < 0.2], waits_ms)
+                self.assertEqual([round(sec * 1000) for sec in waits[1:] if 0.02 <= sec < 0.2], waits_ms)
                 if len(expected) == 1:
                     expected_gain = 4.0 if positions else 3.872
                     self.assertEqual(tracker.reticle_gain, (expected_gain, 4.0))
@@ -1073,6 +1075,21 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         )
         self.assertEqual(res_dl, cv_mod._ExitNeedCancelPull("timeout", False, cv_mod._TrackedFish.from_live(target, 0.0)))
 
+        # Unseen-fish fragmented ring (transitions >= 4) triggers 65ms recheck even when confirm_unseen_hit=False;
+        # clean rings (transitions < 4) release without sleeping.
+        for tr_n, seq_r, exp_t, exp_s in (
+            (4, [replace(hit, transitions=4), _ret("miss", 640, 340)], cv_mod._RecheckContinue, 1),
+            (4, [replace(hit, transitions=4), replace(hit, transitions=2)], cv_mod._ExitHitLocked, 1),
+            (2, [replace(hit, transitions=2)], cv_mod._ExitHitLocked, 0),
+        ):
+            sl_f, it_r = [], iter(seq_r)
+            res_f = _run_confirm(
+                replace(hit, transitions=tr_n), target, servo,
+                rt=_aim_rt(_F1, sleep=sl_f.append), detect_reticle=lambda *_a: next(it_r),
+                scan_fish=lambda *_a: [], confirm_unseen_hit=False, confirm_fragmented_unseen_hit=True,
+            )
+            self.assertEqual((type(res_f), len(sl_f)), (exp_t, exp_s))
+
     def test_settle_fast_exit_stale_red_protection_and_red_stuck_guards(self) -> None:
         # Fast settle exit on sample 2 (far + nearly stopped) and overshoot preservation.
         sleeps, logs = [], []
@@ -1083,7 +1100,25 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         )
         settle_logs = [m for m in logs if m.startswith("首段复测：")]
         self.assertEqual((res.status, len(settle_logs), settle_logs[1].endswith("结束观察。")), ("hit_cast", 2, True))
-        self.assertAlmostEqual(sleeps[0], 0.20, places=3)
+        self.assertAlmostEqual(sleeps[0], 0.16, places=3)
+
+        # initial_frame skips pre-LMB runtime.capture().
+        caps_init = [0]
+        with (
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+        ):
+            r_init = cv_mod.aim_and_cast_reticle(
+                SimpleNamespace(stopped=False, controller=object(), capture_vertical_scale=1.0,
+                                capture=lambda: (caps_init.__setitem__(0, caps_init[0] + 1), _F1)[1],
+                                sleep=lambda _s: None, log=lambda *_a, **_kw: None),  # type: ignore[arg-type]
+                SimpleNamespace(release=lambda: None, check=lambda: None),  # type: ignore[arg-type]
+                SimpleNamespace(detect_cast_reticle=lambda *_a, **_kw: _ret("hit", 640, 340)),  # type: ignore[arg-type]
+                SimpleNamespace(tool_tab_ready=False),  # type: ignore[arg-type]
+                mode="strict", ocean_side="left", initial_target=_fish(640, 340), direct_first_move=True,
+                verify_fish_before_release=False, initial_frame=_F1,
+            )
+        self.assertEqual((r_init.status, caps_init[0]), ("hit_cast", 1))
 
         tr_os = _tracker(3.5, 3.5, samples=1)
         res, _, _ = _run_aim([_ret("miss", 400, 340), _ret("miss", 700, 340), _ret("miss", 712, 340), _ret("hit", 640, 340)], _fish(640, 340), tracker=tr_os, frames=[_F1, _F1, _F2, _F3], verify=False)
@@ -1331,28 +1366,53 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
             if exp_y_up:
                 self.assertGreater(tr_m.reticle_gain[1], 3.2 * 1.2)
 
-        # 5. Established axis: 0.25 weight, blocks upward closed-loop after direct, breaks ratchet ([0.65g, 1.25g]), allows 2-cast DPI jump.
+        # 5. Established axis: symmetric direct tolerance [g/1.28, g*1.28], symmetric closed-loop skip
+        # after clean direct (no downward ratchet), 0.65g lower bound & downward closed-loop only on overshoot.
         tr_st = _tracker(4.6, 7.5, seeded=(4.6, 7.5))
         tr_st.begin_flick(rt, "pond")  # type: ignore[arg-type]
         assert tr_st._flick_trial is not None
         sv_st = cv_mod._ReticleServo(tr_st, 1.0, flick=True)
         _cal_step(sv_st, (500, 400), (440, 0), (600, 400), direct=True)
         self.assertEqual((tr_st._flick_trial.direct_observed[0], round(tr_st._flick_trial.values[0] or 0.0, 4)), (True, 4.55))
-        _cal_step(sv_st, (600, 400), (162, 0), (630, 400))
-        _cal_step(sv_st, (630, 400), (150, 0), (650, 400))
+        _cal_step(sv_st, (600, 400), (162, 0), (630, 400))  # upward closed-loop skipped
+        _cal_step(sv_st, (630, 400), (150, 0), (650, 400))  # out-of-tol upward skipped
+        _cal_step(sv_st, (650, 400), (166, 0), (690, 400))  # downward closed-loop ALSO skipped when no overshoot
         self.assertEqual((round(tr_st._flick_trial.values[0] or 0.0, 4), 0 not in tr_st._correction_gain), (4.55, True))
-        _cal_step(sv_st, (650, 400), (166, 0), (690, 400))
+        tr_st._flick_trial.overshot_axes[0] = True
+        _cal_step(sv_st, (690, 400), (166, 0), (730, 400))  # downward closed-loop allowed once overshot
         self.assertAlmostEqual(tr_st._flick_trial.values[0] or 0.0, 4.45, places=4)
 
         tr_inf = _tracker(6.2, 7.5, seeded=(6.2, 7.5))
         tr_inf.begin_flick(rt, "pond")  # type: ignore[arg-type]
         assert tr_inf._flick_trial is not None
         sv_inf = cv_mod._ReticleServo(tr_inf, 1.0, flick=True)
-        _cal_step(sv_inf, (500, 400), (400, 0), (550, 400), direct=True)  # 1.29g > 1.25g rejected
+        _cal_step(sv_inf, (500, 400), (400, 0), (550, 400), direct=True)  # 1.29g > 1.28g rejected
         self.assertIsNone(tr_inf._flick_trial.values[0])
         sv_inf.clear_history()
-        _cal_step(sv_inf, (500, 400), (450, 0), (600, 400), direct=True)  # 0.726g >= 0.65g accepted downward
+        _cal_step(sv_inf, (500, 400), (450, 0), (600, 400), direct=True)  # 0.726g < g/1.28 rejected without overshoot
+        self.assertIsNone(tr_inf._flick_trial.values[0])
+        sv_inf.clear_history()
+        tr_inf._flick_trial.overshot_axes[0] = True
+        _cal_step(sv_inf, (500, 400), (450, 0), (600, 400), direct=True)  # 0.726g >= 0.65g accepted on overshoot
         self.assertAlmostEqual(tr_inf._flick_trial.values[0] or 0.0, 0.75 * 6.2 + 0.25 * 4.5, places=4)
+
+        # 5b. Mid-aim lost-reticle recovery capped at 1 cycle (1-frame flicker tolerated; 2nd sustained loss exits early).
+        frames_c = [np.full((720, 1280, 3), i * 11 % 250, dtype=np.uint8) for i in range(1, 20)]
+        tr_cap = _tracker(4.0, 4.0, samples=1)
+        tr_cap.record_flick_result(overshot=True, axes=(True, True))
+        tr_cap.record_flick_result(overshot=True, axes=(True, True))
+        exit_reasons_c: list[str] = []
+        with patch.object(
+            cv_mod,
+            "_execute_cancel_pull",
+            side_effect=lambda ex, **_kw: (exit_reasons_c.append(ex.reason), cv_mod._ReleaseCancelled(ex.reason, True, None))[1],
+        ):
+            res_c, moves_c, _ = _run_aim(
+                [_ret("miss", 600, 420), None, None, _ret("miss", 600, 440), None, _ret("miss", 600, 455), None, None],
+                _fish(600, 520), tracker=tr_cap, frames=frames_c, verify=False, unhide=True,
+            )
+        pb_moves = [m for m in moves_c if m == (0, -240)]
+        self.assertEqual((res_c.status, exit_reasons_c, len(pb_moves)), ("cancelled", ["no_reticle"], 1))
 
         tr_dpi = _tracker(4.6, 7.5, seeded=(4.6, 7.5))
         for _ in range(2):

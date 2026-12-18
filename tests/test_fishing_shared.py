@@ -314,7 +314,7 @@ class FishingSharedTests(unittest.TestCase):
             rt_ok = _FakeRuntime(["tab_on", "tab_off"])
             ok = fs.confirm_cast_entered(rt_ok, vision)
             self.assertEqual(ok, fs.CastConfirmed(frame="tab_off"))
-            self.assertEqual(rt_ok.sleeps, [0.06])
+            self.assertEqual(rt_ok.sleeps, [0.05, 0.05])
 
         stamina_kw = NO_STAMINA_KEYWORDS[0]
         with patch.object(fs.task_time, "monotonic", side_effect=_FakeClock(0.5).monotonic):
@@ -322,6 +322,32 @@ class FishingSharedTests(unittest.TestCase):
                 _FakeRuntime(["tab_on", "tab_off"], texts={"tab_off": stamina_kw}), vision,
             )
             self.assertEqual(stam, fs.CastConfirmStamina(frame="tab_off"))
+
+        # Fast-path skips stamina OCR when food HUD confirms non-zero stamina or rod is active,
+        # but still runs OCR when hunger is zero or low-stamina toast is flagged.
+        with patch.object(fs.task_time, "monotonic", side_effect=_FakeClock(0.5).monotonic):
+            rt_fast = _FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw})
+            self.assertEqual(
+                fs.confirm_cast_entered(rt_fast, vision, food_vision=_FakeFoodVision(hunger_zero=False)),
+                fs.CastConfirmed(frame="tab_off"),
+            )
+            self.assertEqual(rt_fast.sleeps, [0.05])
+            v_rod = SimpleNamespace(
+                tool_tab_ready=True, rod_action_ready=True,
+                is_tool_visible=lambda _f: False, is_fishing_rod_active=lambda _f: True,
+            )
+            self.assertEqual(
+                fs.confirm_cast_entered(_FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), v_rod),
+                fs.CastConfirmed(frame="tab_off"),
+            )
+            self.assertEqual(
+                fs.confirm_cast_entered(
+                    _FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}),
+                    v_rod,
+                    food_vision=_FakeFoodVision(hunger_zero=True),
+                ),
+                fs.CastConfirmStamina(frame="tab_off"),
+            )
 
         with patch.object(fs.task_time, "monotonic", side_effect=_FakeClock(1.2).monotonic):
             unconf = fs.confirm_cast_entered(

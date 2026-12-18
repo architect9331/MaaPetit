@@ -4090,6 +4090,14 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
             aim_det(shifted)
             self.assertEqual(seg_calls, [False, False, False])
 
+            # Seeded water mask avoids tick-0 segmentation on low-diff frames (<= 6.0) and refreshes when scene shifts (> 6.0).
+            seg_calls.clear()
+            seeded_det = ilf._make_locked_aim_fish_detector(seg, seed_frame=frame, seed_water_mask=water)  # type: ignore[arg-type]
+            seeded_det(frame)
+            self.assertEqual(seg_calls, [])
+            seeded_det(np.full((720, 1280, 3), 20, dtype=np.uint8))  # diff=20 > 6.0 triggers refresh
+            self.assertEqual(seg_calls, [False])
+
         # 3. Patrol low-water frame and patrol seg=None both avoid re-segmenting inside fish/plan calls.
         wl_line = np.zeros((720, 1280), dtype=np.uint8)
         wl_line[100:520, 628:652] = 255
@@ -4169,7 +4177,7 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
             return pc[0], durs
 
         pc1, d1 = _ret_case(170.0, [20.0])
-        self.assertTrue((pc1, len(d1)) == (1, 1) and ilf.SHORE_RETURN_FIRST_PULSE_S < d1[0] <= 0.46)
+        self.assertTrue((pc1, len(d1)) == (1, 1) and ilf.SHORE_RETURN_FIRST_PULSE_S < d1[0] <= 0.52)
         self.assertEqual(_ret_case(None, [30.0], moved=1), (1, []))
         self.assertEqual(len(_ret_case(90.0, [125.0, 190.0, 255.0], shift=(-100.0, 0.0))[1]), 1)
         _, d4 = _ret_case(130.0, [70.0, 30.0], shift=(-40.0, 0.0), moved=1)
@@ -4309,7 +4317,33 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
 
         q_moves, q_sleeps = [], []
         ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, dy: q_moves.append((dx, dy)) or True).restore_pitch_quick(self._inland_rt(sleep=q_sleeps.append), _PopupAdapterStub())  # type: ignore[arg-type]
-        self.assertEqual((q_moves, q_sleeps), ([(0, 270), (0, 270)], [0.02, 0.02, 0.05]))
+        self.assertEqual((q_moves, q_sleeps), ([(0, 270), (0, 270)], [0.015, 0.015, 0.025]))
+
+        # Shore approach skips redundant 80ms settle + recapture when plan_line_with_seg already returned an InlandSegResult.
+        ap_sleeps, ap_caps = [], [0]
+        seg_edge = InlandSegResult(np.zeros_like(pond_w), pond_w, 0, pond_w.size)
+        with (
+            patch.object(ilf, "_hold_keys_pulse"),
+            patch.object(ilf, "_measure_ground_shift_px", return_value=(40.0, 0.0)),
+            patch.object(ilf, "_measure_shore_distance_px", side_effect=[180.0, 95.0]),
+        ):
+            ilf._approach_shore_airwall(
+                self._inland_rt(lambda: (ap_caps.__setitem__(0, ap_caps[0] + 1), f0)[1], sleep=ap_sleeps.append),  # type: ignore[arg-type]
+                _PopupAdapterStub(), target, f0, detect_fish=lambda _f: [target],  # type: ignore[arg-type]
+                plan_line_fn=lambda _f: self._plan(90.0), target_quality="all", skip_zones=[],
+                water_mask=pond_w, segment_frame=lambda _f: self.fail("should reuse cached seg"),
+                detect_fish_with_water=lambda _f, _w: [target],
+                plan_line_with_seg=lambda _f: (self._plan(90.0), seg_edge),
+            )
+        self.assertEqual((ap_caps[0], ap_sleeps), (1, [ilf.SHORE_APPROACH_SETTLE_S]))
+
+        # _confirm_inland_fish uses elapsed-aware wait when stationary and 45ms settle when walking.
+        cf_mono = [10.03]
+        with patch.object(ilf.task_time, "monotonic", side_effect=lambda: cf_mono[0]):
+            sl_stat, sl_walk = [], []
+            ilf._confirm_inland_fish(self._inland_rt(lambda: f0, sleep=sl_stat.append), target, lambda _f: [target], target_quality="all", skip_zones=[], frame_at=10.0, was_walking=False)  # type: ignore[arg-type]
+            ilf._confirm_inland_fish(self._inland_rt(lambda: f0, sleep=sl_walk.append), target, lambda _f: [target], target_quality="all", skip_zones=[], frame_at=10.0, was_walking=True)  # type: ignore[arg-type]
+        self.assertEqual((round(sl_stat[0], 3), round(sl_walk[0], 3)), (0.015, 0.045))
 
     def test_emit_telemetry_escape_recast_and_flick_bobber_guard(self) -> None:
         from collections import Counter
@@ -4320,7 +4354,7 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
 
         # 1. Telemetry splits phase timings within 32 top-level keys and guards unlabeled/exception stop reasons.
         budget = TimeBudget(clock=lambda: 0.0)
-        for k, v in (("seg", 0.03), ("patrol", 4.2), ("approach", 1.5), ("aim", 2.4), ("cast", 0.5), ("bite_wait", 5.0), ("reel", 8.5), ("settle", 1.2), ("eat", 0.4), ("seg_in_aim", 0.06)):
+        for k, v in (("seg", 0.03), ("patrol", 4.2), ("approach", 1.5), ("aim", 2.4), ("cast", 0.5), ("bite_wait", 5.0), ("reel", 8.5), ("settle", 1.2), ("eat", 0.4), ("seg_in_aim", 0.06), ("guard", 0.3), ("patrol_scan", 0.9), ("confirm", 0.4), ("pitch", 0.2), ("retract", 0.6)):
             budget.add(k, v)
         budget._counts["aim_tick"] = 12
         phase_logs, recorded = [], []
@@ -4334,7 +4368,7 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
         self.assertTrue(len(recorded) == 3 and len(recorded[0]) <= 32 and recorded[0]["bite_s"] == 6.2)
         san = telemetry_mod._sanitize_value({"action": "inland", "metrics": recorded[0]})
         assert isinstance(san, dict) and isinstance(san["metrics"], dict)
-        self.assertEqual(san["metrics"]["phase_detail"], {"cast_s": 0.5, "bite_wait_s": 5.0, "reel_s": 8.5, "settle_s": 1.2, "seg_in_aim_s": 0.06, "aim_ticks": 12})
+        self.assertEqual(san["metrics"]["phase_detail"], {"cast_s": 0.5, "bite_wait_s": 5.0, "reel_s": 8.5, "settle_s": 1.2, "seg_in_aim_s": 0.06, "guard_s": 0.3, "patrol_scan_s": 0.9, "confirm_s": 0.4, "pitch_s": 0.2, "retract_s": 0.6, "aim_ticks": 12})
         self.assertEqual((recorded[1]["stop_reason"], recorded[2]["stop_reason"]), ("failed_unlabeled", "exception:RuntimeError"))
         self.assertTrue(any("阶段耗时明细" in m and "巡逻=4.2s" in m and "靠岸回线=1.5s" in m and kw.get("after_stop") is True for m, kw in phase_logs))
 
@@ -4387,6 +4421,43 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
             chk_b, _ = ilf._make_inland_escape_checker(lambda _f: [near_f], (674, 345), segment_frame=lambda _f: seg_ok, detect_fish_with_water=lambda _f, _w: [near_f], runtime=self._inland_rt(log=lambda m, **_kw: bob_logs.append(m)), flick=True)  # type: ignore[arg-type]
             self.assertFalse(any(chk_b(np.full((720, 1280, 3), i * 15, dtype=np.uint8), 3.0 + i * 0.5, 0.0) for i in range(6)))
         self.assertTrue(any("超出落点" in m for m in bob_logs) and not any("改用真实浮标" in m for m in bob_logs))
+
+        # 4. Post-ripple late escape check (>=12.5s): retracts on sustained distant fish, blocked by active ripple / gold / weak fish.
+        far_f = self._fish(1060, 350, 420)
+        for mode_p, exp_ret in (("away", True), ("ripple", False), ("gold", False), ("weak", False)):
+            r_vals = [True, True, True] if mode_p == "ripple" else [True, False, False, False, False, False]
+            r_it = iter(r_vals)
+            weak_fn = (lambda _f, _w: [FishShadow(680, 350, 300, 18.0, (660, 330, 40, 40), 120)]) if mode_p == "weak" else None
+            with patch.object(ilf, "detect_inland_bobber_ripple", side_effect=lambda *_a: next(r_it, mode_p == "ripple")):
+                chk_p, _ = ilf._make_inland_escape_checker(
+                    lambda _f: [far_f], (674, 345), segment_frame=lambda _f: seg_ok,
+                    detect_fish_with_water=lambda _f, _w: [far_f], detect_weak_fish=weak_fn,
+                    gold_target=(mode_p == "gold"),
+                )
+                self.assertFalse(chk_p(np.full((720, 1280, 3), 10, dtype=np.uint8), 1.5, 0.0))  # sets ripple_seen
+                fired = any(chk_p(np.full((720, 1280, 3), (i + 2) * 17, dtype=np.uint8), 12.6 + i * 0.7, 0.0) for i in range(5))
+            self.assertEqual(fired, exp_ret)
+
+        # 5. Post-catch footprints capture skips runtime.capture() when not ready / cooldown / scheduled not due.
+        fp_caps, fp_claims = [0], [0]
+        stats_fp = SimpleNamespace(account_key="acct1", try_detect_account=lambda *_a, **_kw: None, record_catch=lambda *_a, **_kw: None)
+        for ready, sched, due, cd, exp_cap in ((False, False, False, 0.0, 0), (True, True, False, 0.0, 0), (True, False, False, 999.0, 0), (True, False, False, 0.0, 1)):
+            fp_caps[0] = fp_claims[0] = 0
+            with (
+                patch.object(ilf.task_time, "monotonic", return_value=10.0),
+                patch.object(ilf, "aim_and_cast_reticle", return_value=AimResult("hit_cast", f0, (590, 404))),
+                patch.object(ilf, "finish_cast_and_reel", return_value=CastCaught(name="鲤鱼")),
+                patch.object(ilf, "is_scheduled_footprints_claim_due", return_value=due),
+                patch.object(ilf, "maybe_claim_hud_footprints", side_effect=lambda *_a, **_kw: fp_claims.__setitem__(0, fp_claims[0] + 1)),
+            ):
+                ilf._fish_confirmed_target(
+                    self._inland_rt(lambda: (fp_caps.__setitem__(0, fp_caps[0] + 1), f0)[1]), _PopupAdapterStub(), SimpleNamespace(reticle_ready=False), None, None, None, CoastalAdaptiveTracker(), SimpleNamespace(timed_stop=lambda: None, note_catch=lambda: None), None, stats_fp,  # type: ignore[arg-type]
+                    Counter(), ilf._SessionCounters(), [], target=esc_t, target_frame=f0, detect_fish=lambda _f: [],
+                    target_quality="all", verify_fish_before_release=True, predictive_lead=False, direct_first_move=False,
+                    bite_timeout=20.0, reel_timeout=12.0, auto_eat=True, record_harvest=False,
+                    footprints_vision=SimpleNamespace(ready=ready), footprints_state=SimpleNamespace(is_scheduled_mode=sched, cooldown_until=cd),  # type: ignore[arg-type]
+                )
+            self.assertEqual((fp_caps[0], fp_claims[0]), (exp_cap, exp_cap))
 
 
 if __name__ == "__main__":
