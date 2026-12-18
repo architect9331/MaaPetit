@@ -218,6 +218,36 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_tasks_cover_non_developer_task_manifests() {
+        let tasks_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../tasks");
+        let mut expected = std::collections::BTreeMap::new();
+        for entry in std::fs::read_dir(tasks_dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let manifest: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+            let Some(tasks) = manifest.get("task").and_then(serde_json::Value::as_array) else {
+                continue;
+            };
+            for task in tasks {
+                if task["developer_only"].as_bool() == Some(true) {
+                    continue;
+                }
+                let key = task["name"].as_str().unwrap().to_owned();
+                let entry = task["entry"].as_str().unwrap().to_owned();
+                expected.insert(key, entry);
+            }
+        }
+        let actual: std::collections::BTreeMap<_, _> = ORDINARY
+            .iter()
+            .map(|task| (task.key.to_owned(), task.entry.to_owned()))
+            .collect();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn appended_jobs_do_not_reuse_positions_after_partial_submission() {
         let mut jobs = SubmittedJobs::default();
         jobs.accepted(91, 2, "MaaPetit_ClaimMail", Some("claim_mail"));

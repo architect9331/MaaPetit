@@ -13,9 +13,6 @@
 //! 普通开放平台机器人的主动推送已于 2025-04-21 下线，但扫码绑定的个人机器人对绑定者
 //! （须先加为 QQ 好友）主动私聊是该通道的设计能力，AUTO-MAS 的同名渠道即按此实现。
 
-mod window;
-pub use window::{Admission as WindowAdmission, NotificationWindow};
-
 pub mod weixin;
 pub mod qq_command_api;
 
