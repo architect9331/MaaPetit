@@ -126,8 +126,6 @@
   "task.pier_bypass_test.description": "Tác vụ kiểm thử dành cho nhà phát triển: bắt đầu gần một cầu tàu gỗ ven biển, đi vòng qua nó dọc bãi biển, đi thêm một đoạn ngắn rồi quay mượt 180 độ để đi qua lại hai bên cầu tàu, đồng thời ghi thống kê lượt vượt 3-DOF so với phương án dự phòng mà không câu cá.",
   "task.inspect_daily_ui.label": "Xuất ảnh chụp giao diện & Hiệu chỉnh OCR",
   "task.inspect_daily_ui.description": "Lưu ảnh chụp màn hình 1280×720 đã che UID cùng tọa độ OCR toàn màn hình vào debug/calibration/ để hiệu chỉnh mẫu nhanh chóng.",
-  "task.clear_cast_aim_cache.label": "Xóa bộ nhớ hiệu chuẩn ném cần",
-  "task.clear_cast_aim_cache.description": "Xóa dữ liệu hiệu chuẩn ném cần độc lập trên máy này (hệ số, bảng cục bộ và vùng phao có thể tới). Lần sau chọn Ngắm hiệu chuẩn độc lập khi câu, nó sẽ tự hiệu chuẩn lại; nếu thất bại sẽ dùng dữ liệu mặc định tích hợp.",
   "task.daily_routine.label": "Chuỗi việc hằng ngày trọn gói (Giữ chỗ cho nhà phát triển)",
   "task.daily_routine.description": "Khung giữ chỗ cho chuỗi việc hằng ngày trọn gói của Petit Planet. Chỉ hiển thị ở Chế độ nhà phát triển trong khi đang hiệu chỉnh giao diện.",
   "task.crop_market_check.label": "Kiểm tra giá & Bán tại Cửa hàng Glenn (Giữ chỗ cho nhà phát triển)",

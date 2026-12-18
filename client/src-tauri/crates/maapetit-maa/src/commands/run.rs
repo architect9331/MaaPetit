@@ -40,6 +40,62 @@ pub fn reset_flick_calibration(state: &MaaState, mode: &str, confirmed: bool) ->
     clear_flick_files(&root, mode).map_err(|e| e.to_string())
 }
 
+/// Remove the independent cast-aim calibration for one mode at every resolution.
+/// This stays separate from the legacy flick cache and from the other mode.
+pub fn reset_cast_aim_calibration(state: &MaaState, mode: &str, confirmed: bool) -> Result<usize, String> {
+    if !confirmed || !matches!(mode, "pond" | "coastal") {
+        return Err("Invalid cast-aim calibration reset request".into());
+    }
+    let root = maapetit_storage::get_app_data_dir()?;
+    let installing = state.installing.lock().map_err(|e| e.to_string())?;
+    if *installing || has_running_tasks(state)? {
+        return Err("Stop all tasks before resetting calibration".into());
+    }
+    clear_cast_aim_files(&root, mode).map_err(|e| e.to_string())
+}
+
+fn clear_cast_aim_files(root: &std::path::Path, mode: &str) -> std::io::Result<usize> {
+    use std::{fs, io};
+    let mut dir = root.to_path_buf();
+    for part in ["config", "cast_aim_v2"] {
+        dir.push(part);
+        let metadata = match dir.symlink_metadata() {
+            Ok(metadata) => metadata,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e),
+        };
+        #[cfg(windows)]
+        let redirected = std::os::windows::fs::MetadataExt::file_attributes(&metadata) & 0x400 != 0;
+        #[cfg(not(windows))]
+        let redirected = metadata.is_symlink();
+        if redirected || !metadata.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid calibration directory"));
+        }
+    }
+    let prefixes = [
+        format!("{mode}-"),
+        format!("local-{mode}-"),
+        format!("reach-{mode}-"),
+    ];
+    let mut removed = 0;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        for prefix in &prefixes {
+            let Some(rest) = name.strip_prefix(prefix.as_str()) else { continue };
+            let Some((width, height)) = rest.strip_suffix(".json").and_then(|s| s.split_once('x')) else { continue };
+            let dimension = |s: &str| !s.starts_with('0') && !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            if dimension(width) && dimension(height) && entry.file_type()?.is_file() {
+                fs::remove_file(entry.path())?;
+                removed += 1;
+            }
+            break;
+        }
+    }
+    Ok(removed)
+}
+
 fn clear_flick_files(root: &std::path::Path, mode: &str) -> std::io::Result<usize> {
     use std::{fs, io};
     let mut dir = root.to_path_buf();
@@ -94,6 +150,31 @@ fn reset_only_selected_flick_mode() {
     assert_eq!(clear_flick_files(&root, "pond").unwrap(), 0);
     assert_eq!(clear_flick_files(&root, "coastal").unwrap(), 1);
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn reset_only_selected_cast_aim_mode() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("cast-aim-reset-{}-{}", std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 0);
+    let dir = root.join("config/cast_aim_v2");
+    fs::create_dir_all(&dir).unwrap();
+    for f in [
+        "pond-1280x720.json", "pond-1920x1200.json", "local-pond-1280x720.json",
+        "reach-pond-1280x720.json", "coastal-1280x720.json", "local-coastal-1280x720.json",
+        "reach-coastal-1280x720.json", "pond-1920x1200.json.bak", "pond-1x.json",
+        "local-pond-x.json", "settings.json",
+    ] {
+        fs::write(dir.join(f), "{}").unwrap();
+    }
+    fs::create_dir(dir.join("pond-800x600.json")).unwrap();
+    assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 4);
+    assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 0);
+    assert_eq!(clear_cast_aim_files(&root, "coastal").unwrap(), 3);
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 5);
     fs::remove_dir_all(&root).unwrap();
 }
 

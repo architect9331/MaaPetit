@@ -126,8 +126,6 @@
   "task.pier_bypass_test.description": "开发者调试任务：在木码头附近海边启动后自动绕过木码头，过码头后再沿海岸续行一小段即自动平滑掉头折返，在木码头左右两侧持续来回跑并实时统计 3-DOF 位姿与兜底绕行成功率，不切钓竿也不钓鱼。",
   "task.inspect_daily_ui.label": "一键采图与 OCR 校准导出",
   "task.inspect_daily_ui.description": "保存当前 1280×720（自动遮挡 UID）截图及全屏 OCR 坐标到 debug/calibration/，便于快速校准模板。",
-  "task.clear_cast_aim_cache.label": "清除抛竿标定缓存",
-  "task.clear_cast_aim_cache.description": "删除本机保存的独立抛竿标定（增益、局部表和可达范围）。下次选择「独立标定瞄准」运行钓鱼时会自动重新标定；标定失败则继续使用内置默认标定。",
   "task.daily_routine.label": "日常一条龙（开发中占位）",
   "task.daily_routine.description": "《星布谷地》日常一条龙占位框架，仅在开发者模式下可见，待实机 UI 校准完成后正式开放。",
   "task.crop_market_check.label": "格连菜市查价与出货（开发中占位）",

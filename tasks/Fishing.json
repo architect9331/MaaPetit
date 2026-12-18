@@ -1981,22 +1981,6 @@
       "option": [
         "Inspect_Tag"
       ]
-    },
-    {
-      "name": "clear_cast_aim_cache",
-      "label": "$task.clear_cast_aim_cache.label",
-      "description": "$task.clear_cast_aim_cache.description",
-      "group": [
-        "experimental"
-      ],
-      "default_check": false,
-      "entry": "MaaPetit_ClearCastAimCache",
-      "controller": [
-        "petit_windows",
-        "petit_linux_gamescope",
-        "petit_linux_portal",
-        "petit_macos"
-      ]
     }
   ]
 }

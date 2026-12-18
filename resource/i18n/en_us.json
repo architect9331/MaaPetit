@@ -126,8 +126,6 @@
   "task.pier_bypass_test.description": "Developer test task: starts near a wooden coastal pier, bypasses it along the beach, walks a short run-out distance, then smoothly turns 180 degrees to shuttle back and forth across both sides of the pier while logging 3-DOF vs fallback pass stats without fishing.",
   "task.inspect_daily_ui.label": "Export UI Capture & OCR Calibration",
   "task.inspect_daily_ui.description": "Saves a 1280×720 UID-masked screenshot and full-screen OCR coordinates to debug/calibration/ for quick template calibration.",
-  "task.clear_cast_aim_cache.label": "Clear Cast-Aim Calibration Cache",
-  "task.clear_cast_aim_cache.description": "Deletes this computer's independent cast-aim calibration (gain, local table, and reachable range). The next fishing run with Independent Calibrated Aim selected will calibrate again automatically; if that fails, the built-in default is used.",
   "task.daily_routine.label": "All-in-One Daily Routine (Dev Placeholder)",
   "task.daily_routine.description": "Placeholder framework for the Petit Planet all-in-one daily routine. Visible only in Developer Mode while UI calibration is in progress.",
   "task.crop_market_check.label": "Glenn's Market Price Check & Sell (Dev Placeholder)",
