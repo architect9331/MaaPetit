@@ -583,7 +583,7 @@ export function CropWorkbenchModal({
                         const detail = cropDetails[crop.seedId];
                         const fruitId = detail?.fruits.normal;
                         const planted = fruitId !== undefined && ownedFruits.has(fruitId);
-                        const name = localizedItemName(crop.name, detail?.enName, i18n.language || 'zh-CN');
+                        const name = localizedItemName(crop.name, detail?.enName, lang);
                         const cycleText = isZh
                           ? `${crop.stages} 天熟 · ${crop.rounds} 茬`
                           : crop.singleDay
@@ -697,7 +697,7 @@ export function CropWorkbenchModal({
                       const detail = cropDetails[crop.seedId];
                       const fruitId = detail?.fruits.normal;
                       const planted = fruitId !== undefined && ownedFruits.has(fruitId);
-                      const name = localizedItemName(crop.name, detail?.enName, i18n.language || 'zh-CN');
+                      const name = localizedItemName(crop.name, detail?.enName, lang);
                       const cycleText = isZh
                         ? `${crop.stages} 天熟 · ${crop.rounds} 茬`
                         : crop.singleDay
@@ -932,7 +932,7 @@ export function CropWorkbenchModal({
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="text-sm font-bold text-text-primary">
-                                    {localizedItemName(entry.mutant.name, undefined, i18n.language || 'zh-CN')}
+                                    {localizedItemName(entry.mutant.name, undefined, lang)}
                                   </span>
                                   {entry.mutant.isMaterial && (
                                     <span className="rounded bg-warning/20 px-1.5 py-0.5 text-[10px] font-bold text-text-primary">
@@ -1954,7 +1954,7 @@ export function CropWorkbenchModal({
                         {t('cropWorkbench.totalRevenueLabel')}
                       </p>
                       <p className="mt-1 text-2xl font-bold text-text-primary tabular-nums">
-                        {marketPlan.totalRevenue.toLocaleString()}{' '}
+                        {marketPlan.totalRevenue.toLocaleString(lang)}{' '}
                         <span className="text-xs font-medium text-text-secondary">
                           {t('cropWorkbench.coinUnit')}
                         </span>
@@ -1965,7 +1965,7 @@ export function CropWorkbenchModal({
                         {t('cropWorkbench.friendGainLabel')}
                       </p>
                       <p className="mt-1 text-2xl font-bold text-text-primary tabular-nums">
-                        +{marketPlan.friendExtraGain.toLocaleString()}
+                        +{marketPlan.friendExtraGain.toLocaleString(lang)}
                       </p>
                     </div>
                     <div className="rounded-2xl border border-border bg-bg-primary p-4">
@@ -1994,7 +1994,7 @@ export function CropWorkbenchModal({
                       <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
                       <span>
                         {t('cropWorkbench.nonCurrentLossWarn', {
-                          loss: marketPlan.nonCurrentLoss.toLocaleString(),
+                          loss: marketPlan.nonCurrentLoss.toLocaleString(lang),
                         })}
                       </span>
                     </div>

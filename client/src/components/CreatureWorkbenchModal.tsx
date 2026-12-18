@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
 import { BookOpen, Check, Pin, RotateCcw, Target } from 'lucide-react';
@@ -164,7 +165,7 @@ export function CreatureWorkbenchModal({
   onJumpToStarsea,
 }: Props) {
   const { t, i18n } = useTranslation();
-  const language = i18n.resolvedLanguage ?? i18n.language;
+  const language = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
   const isPage = variant === 'page';
   const isMobile = useIsMobile();
   const modeInHeader = isPage && !isMobile;

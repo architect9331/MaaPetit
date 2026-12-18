@@ -2,7 +2,10 @@ import notifications from './notifications/vi-VN';
 
 // 越南语（Tiếng Việt）为社区维护语言：新增文案无需同步本文件，缺失的键在运行时自动回退 en-US。
 // Community-maintained locale: new keys need not be added here; missing keys fall back to en-US at runtime.
+import chromeBundle from './chrome/vi-VN';
+
 export default {
+  ...chromeBundle,
   handbook: {
     plusSuffix: " (Nâng cao)",
     locateOnIslet: "Tô sáng",
@@ -874,6 +877,8 @@ export default {
     themeSystem: 'Theo hệ thống',
     showOptionPreview: 'Hiện xem trước tùy chọn',
     showOptionPreviewHint: 'Hiển thị xem nhanh các tùy chọn trong danh sách tác vụ',
+    interfaceMotionEnabled: 'Chuyển động nhẹ trên giao diện',
+    interfaceMotionEnabledHint: 'Bật hiệu ứng nhẹ cho nút, khi đổi trang và thanh chọn. Cài đặt Giảm chuyển động của hệ thống luôn được ưu tiên.',
     openLogDir: 'Mở thư mục nhật ký',
     // Custom accents
     customAccents: 'Màu nhấn tùy chỉnh',
@@ -1442,6 +1447,20 @@ export default {
     needResource: 'Vui lòng tải tài nguyên trước',
   },
 
+  runHistory: {
+    title: 'Lịch sử chạy',
+    empty: 'Chưa có lượt chạy',
+    error: 'Không tải được lịch sử chạy',
+    manual: 'Thủ công',
+    schedule: 'Theo lịch',
+    startup: 'Khi khởi động',
+    completed: 'Hoàn thành',
+    failed: 'Thất bại',
+    stopped: 'Đã dừng',
+    rejected: 'Không khởi động được',
+    skipped: 'Bỏ qua',
+  },
+
   // Logs
   logs: {
     resizeHeightHint: "Kéo để chỉnh chiều cao nhật ký, nhấp đúp để đặt lại",
@@ -1720,6 +1739,16 @@ export default {
     lockedHint: 'Đã khóa xuyên nhấp (giữ Alt)',
   },
 
+  transfer: {
+    conflict: 'Một máy khách khác đã đổi cấu hình. Bản sửa của bạn chưa được lưu. Đang làm mới cài đặt.',
+    title: 'Chuyển cấu hình',
+    backup: 'Sao lưu',
+    restore: 'Khôi phục',
+    import: 'Nhập',
+    export: 'Xuất',
+    confirm: 'Thay phiên bản, tác vụ và cài đặt dùng chung? Hệ thống sẽ tạo bản sao lưu trước. Thông tin xác thực, kênh thông báo và đường dẫn cục bộ không được đưa vào.',
+    done: 'Xong',
+  },
   webserver: {
     devices: 'Thiết bị đã ghép nối',
     revokeAll: 'Hủy tất cả',
@@ -3007,6 +3036,34 @@ export default {
     levelRoadmapTitle: 'Lộ trình & Mở khóa cấp trồng trọt 1–12',
     currentLevelHint: 'Cấp hiện tại: Lv.{{lv}} (nhấn cấp bất kỳ để đồng bộ giới hạn phân ủ)',
     reqPrefix: 'Yêu cầu',
+    levelRequirements: {
+      1: 'Nâng Cây Luca lên Lv.2',
+      2: 'Thu hoạch tổng cộng 20 cây',
+      3: 'Thu hoạch tổng cộng 40 cây',
+      4: 'Thu hoạch tổng cộng 40 cây + Thu hoạch 2 cây Kỳ dị',
+      5: 'Thu hoạch tổng cộng 40 cây + Thu hoạch 2 cây Tươi tốt',
+      6: 'Thu hoạch tổng cộng 60 cây',
+      7: 'Thu hoạch tổng cộng 180 cây',
+      8: 'Thu hoạch tổng cộng 180 cây + Thu hoạch 5 cây Kỳ dị',
+      9: 'Thu hoạch tổng cộng 250 cây + Bón phân tổng cộng 80 lần',
+      10: 'Thu hoạch tổng cộng 300 cây + Bón phân tổng cộng 100 lần',
+      11: 'Thu hoạch 10 cây Kỳ dị + Thu hoạch 10 cây Tươi tốt',
+      12: 'Thu hoạch tổng cộng 350 cây + Thu hoạch 1 cây Vàng / Vua quả',
+    },
+    levelUnlocks: {
+      1: 'Mở cây Kỳ dị / Tươi tốt · Mở hạt Lúa nước và Ớt · Giới hạn phân mỗi lần 15→20 bao',
+      2: 'Mở thùng phân và Phân bội thu · Mở hạt Lúa mì và Cà chua · Giới hạn phân mỗi lần 20→25 bao',
+      3: 'Mở Phân tinh phẩm · Mở hạt Khoai tây, Cà rốt và Dứa · Giới hạn phân mỗi lần 25→30 bao',
+      4: 'Mở hạt Dưa lưới và Ngô · Giới hạn phân mỗi lần 30→35 bao',
+      5: 'Mở Phân thúc rễ · Mở hạt Bắp cải và Cà tím · Giới hạn phân mỗi lần 35→40 bao',
+      6: 'Mở Vua Mộng Ảo (ô 2×2 Tươi tốt + Kỳ dị) · Mở hạt Dưa chuột và Dâu tây · Giới hạn phân mỗi lần 40→45 bao',
+      7: 'Giới hạn phân mỗi lần 45→50 bao',
+      8: 'Giới hạn phân mỗi lần 50→55 bao',
+      9: 'Giới hạn phân mỗi lần 55→60 bao',
+      10: 'Giới hạn phân mỗi lần 60→65 bao',
+      11: 'Giới hạn phân mỗi lần 65→70 bao',
+      12: 'Mở 68 Vua Rực Rỡ (gồm 17 chất liệu hiếm) · Danh hiệu: Lão nông dưới ruộng · Giới hạn phân mỗi lần 70→75 bao',
+    },
     unselectCrop: 'Bỏ chọn cây trồng',
     selectAllCrop: 'Chọn tất cả',
   },

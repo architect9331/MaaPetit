@@ -8,7 +8,7 @@ import ko from '@/i18n/locales/ko-KR';
 import zh from '@/i18n/locales/zh-CN';
 import tw from '@/i18n/locales/zh-TW';
 import { CROP_CATALOG, localizeCropPlantName, MUTANT_COLOR_TAGS } from '@/utils/cropPlanting';
-import i18n from '@/i18n';
+import i18n, { setLanguage, type SupportedLanguage } from '@/i18n';
 import { CUISINE_RECIPES, filterRecipes, getApplianceLabel, getBuffFamilyLabel, getCategoryLabel, getQualityLabel, getRecipeBuffLabel, getRecipeDetailNote, getRecipeName, getRecipeNote, getRecipeTagLabel, getSlotLabel } from '@/utils/cuisineRecipes';
 import { FLOWER_FAMILIES, FLOWER_RECIPES, getColorName, getFamilyColorTiers, getFamilyName, getFamilyRecipes, getFlowerDisplayName, getFlowerIconName } from '@/utils/flowerHybrid';
 import { daysUntilBirthday, handbookCreatureDescription, handbookName, handbookRecipeDescription, localizedItemName, matchesHandbookQuery, neighborBondUnlock, neighborText, readKnownProgress, vietnameseName } from '@/utils/handbook';
@@ -284,11 +284,9 @@ describe('Vietnamese handbook names', () => {
   });
 
   describe('with the Vietnamese UI', () => {
-    // The Node harness stubs i18n (tests/stubs/i18n.ts), so set the active language directly.
-    const setLanguage = (language: string) => { (i18n as { language: string }).language = language; };
-    let previous = 'zh-CN';
+    let previous: SupportedLanguage = 'en-US';
     beforeEach(() => {
-      previous = i18n.language;
+      previous = (i18n.language || 'en-US') as SupportedLanguage;
       setLanguage('vi-VN');
     });
     afterEach(() => setLanguage(previous));

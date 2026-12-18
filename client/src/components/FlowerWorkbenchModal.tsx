@@ -37,6 +37,7 @@ import { matchesHandbookQuery, matchesProgress } from '@/utils/handbook';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
 import { AlbumControls } from './handbook/AlbumControls';
 import clsx from 'clsx';
@@ -1847,7 +1848,7 @@ export function FlowerWorkbenchModal({
                         </span>
                         <div className="flex items-center gap-2 font-mono tabular-nums">
                           <span className="text-text-secondary">
-                            {t('flowerWorkbench.capacityReferenceLoad', { load: totalLoad.toLocaleString(), limit: CHUNK_LOAD_LIMIT.toLocaleString() })}
+                            {t('flowerWorkbench.capacityReferenceLoad', { load: totalLoad.toLocaleString(uiLanguage()), limit: CHUNK_LOAD_LIMIT.toLocaleString(uiLanguage()) })}
                           </span>
                           <span
                             className={clsx(

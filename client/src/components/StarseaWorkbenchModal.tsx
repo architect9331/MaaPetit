@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import { Check, ChevronRight, MapPin, X } from 'lucide-react';
 import clsx from 'clsx';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
@@ -197,7 +198,7 @@ function IsletDetails({
   onJumpToNeighbor,
 }: DetailProps) {
   const { t, i18n } = useTranslation();
-  const locale = i18n.resolvedLanguage ?? i18n.language;
+  const locale = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
   const name = handbookName(islet.names, locale);
   const sectionId = useId();
   const creatureGroups = getIsletCreatureGroups(islet);
@@ -685,7 +686,7 @@ export function StarseaWorkbenchModal({
   ...links
 }: Props) {
   const { t, i18n } = useTranslation();
-  const locale = i18n.resolvedLanguage ?? i18n.language;
+  const locale = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
   const isPage = variant === 'page';
   const initial = initialIsletId ? isletById.get(initialIsletId) : undefined;
   const [selected, setSelected] = useState<string | null>(initial?.id ?? null);

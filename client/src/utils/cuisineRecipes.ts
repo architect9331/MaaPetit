@@ -8,7 +8,7 @@
  * - 手头食材反查（支持父类隐含匹配与普通/特优/顶级品质模式）
  */
 
-import i18n from '@/i18n';
+import i18n, { uiLanguage } from '@/i18n';
 import recipeData from '@resource-data/cuisine_recipes.json';
 import { isVietnameseLanguage, localizedPackName, matchesHandbookQuery, vietnameseName } from './handbook';
 import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale, type CookingLocaleTables } from './cuisineRecipesLocales';
@@ -355,11 +355,11 @@ const SEARCH_SYNONYM_MAP: Readonly<Record<string, string>> = {
 export const CUISINE_RECIPES: ReadonlyArray<CuisineRecipe> = recipeData as ReadonlyArray<CuisineRecipe>;
 
 function isZhLocale(): boolean {
-  return (i18n.language || '').toLowerCase().startsWith('zh');
+  return uiLanguage().toLowerCase().startsWith('zh');
 }
 
 function isViLocale(): boolean {
-  return isVietnameseLanguage(i18n.language || '');
+  return isVietnameseLanguage(uiLanguage());
 }
 
 function extraCooking(): CookingLocaleTables | null {

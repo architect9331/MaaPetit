@@ -10,7 +10,7 @@ import {
 } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
-import i18n from '@/i18n';
+import i18n, { uiLanguage } from '@/i18n';
 import { localizedCreatureName } from '@/utils/handbookCreatures';
 import { SelectDropdown } from './ui/SelectDropdown';
 import {
@@ -203,27 +203,26 @@ export const MODE_META: Record<
   },
 };
 
-/** Active UI language for Intl formatting (falls back to zh-CN, the original display locale). */
-function uiLanguage(): string {
-  return i18n.language || 'zh-CN';
+function activeLanguage(): string {
+  return uiLanguage();
 }
 
 function isChineseUi(): boolean {
-  return uiLanguage().toLowerCase().startsWith('zh');
+  return activeLanguage().toLowerCase().startsWith('zh');
 }
 
 export function formatTimeOnly(iso?: string | null): string {
   if (!iso) return '--:--:--';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso.slice(11, 19) || iso;
-  return date.toLocaleTimeString(uiLanguage(), { hour12: false });
+  return date.toLocaleTimeString(activeLanguage(), { hour12: false });
 }
 
 export function formatDateTime(iso?: string | null): string {
   if (!iso) return i18n.t('stats.fishing.noRecord');
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(uiLanguage(), { hour12: false });
+  return date.toLocaleString(activeLanguage(), { hour12: false });
 }
 
 type ChartMetric = FishingChartMetric;
@@ -232,7 +231,7 @@ type LeftChartView = 'calendar' | 'trend' | 'hourly';
 
 /** Monday-first weekday headers in the active UI language (Chinese keeps 一…日). */
 function weekdayLabels(): string[] {
-  const format = new Intl.DateTimeFormat(uiLanguage(), {
+  const format = new Intl.DateTimeFormat(activeLanguage(), {
     weekday: isChineseUi() ? 'narrow' : 'short',
     timeZone: 'UTC',
   });
@@ -256,7 +255,7 @@ function shiftMonth(monthKey: string, delta: number): string {
 function formatMonthLabel(monthKey: string): string {
   const [y, m] = monthKey.split('-').map(Number);
   if (isChineseUi() || !y || !m) return i18n.t('stats.fishing.monthLabel', { year: y, month: m });
-  return new Intl.DateTimeFormat(uiLanguage(), { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(
+  return new Intl.DateTimeFormat(activeLanguage(), { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(
     new Date(Date.UTC(y, m - 1, 1)),
   );
 }
@@ -316,7 +315,7 @@ export function FishingReportPanel({
   onChangeProfitSettings?: (next: FishingProfitSettings) => void;
 }) {
   const { t, i18n: i18nCtx } = useTranslation();
-  const lang = i18nCtx.language || 'zh-CN';
+  const lang = uiLanguage(i18nCtx.language);
   const num = (val: number) => val.toLocaleString(lang);
   const fishName = (name: string) => localizedCreatureName(name, lang);
   const T = (key: string, vars?: Record<string, unknown>) => t(`stats.fishing.panel.${key}`, vars);
@@ -449,7 +448,7 @@ export function FishingReportPanel({
       const ra = raritySortRank(getFishRarity(a[0], knownFishRarity[a[0]]));
       const rb = raritySortRank(getFishRarity(b[0], knownFishRarity[b[0]]));
       if (ra !== rb) return ra - rb;
-      return b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN');
+      return b[1] - a[1] || a[0].localeCompare(b[0], uiLanguage());
     });
   }, [daysMap, knownFishRarity]);
 
@@ -492,7 +491,7 @@ export function FishingReportPanel({
       const ra = raritySortRank(getFishRarity(a[0], selectedDayRarityMap[a[0]]));
       const rb = raritySortRank(getFishRarity(b[0], selectedDayRarityMap[b[0]]));
       if (ra !== rb) return ra - rb;
-      return b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN');
+      return b[1] - a[1] || a[0].localeCompare(b[0], uiLanguage());
     });
   }, [selectedDoc?.fish, selectedDayRarityMap]);
 
@@ -1601,7 +1600,7 @@ export function FishingReportPanel({
                           const ra = raritySortRank(getFishRarity(a[0], sessionRarityMap[a[0]]));
                           const rb = raritySortRank(getFishRarity(b[0], sessionRarityMap[b[0]]));
                           if (ra !== rb) return ra - rb;
-                          return b[1] - a[1] || a[0].localeCompare(b[0], 'zh-CN');
+                          return b[1] - a[1] || a[0].localeCompare(b[0], uiLanguage());
                         });
                       const cph = calcCatchesPerHour(session.catches, session.duration_secs);
                       const sessionProfit = estimateFishingProfit(

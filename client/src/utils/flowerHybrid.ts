@@ -9,7 +9,7 @@
  *   友邻(NPC)帮浇水 1~4 次：+15% / +25% / +35% / +50%
  */
 
-import i18n from '@/i18n';
+import i18n, { uiLanguage } from '@/i18n';
 import {
   localizedFlowerFamilyName,
   localizedPackName,
@@ -697,7 +697,7 @@ const EN_COLOR_NAMES: Record<FlowerColorId, string> = {
 };
 
 function isZhLocale(): boolean {
-  return (i18n.language || '').toLowerCase().startsWith('zh');
+  return uiLanguage().toLowerCase().startsWith('zh');
 }
 
 export function getFlowerCategoryLabel(id: FlowerCategoryId | 'all'): string {

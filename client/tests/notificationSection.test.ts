@@ -1,3 +1,4 @@
+import i18n, { detectSystemLanguage } from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
@@ -33,14 +34,6 @@ vi.mock('@/utils/paths', async (importOriginal) => ({
   isTauri: () => settings.desktop,
 }));
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t(key: string, options?: { name?: string; minutes?: number }) {
-      if (key === 'notification.addChannel') return '添加' + options?.name;
-      return options?.minutes ? key + ' ' + options.minutes : key;
-    },
-  }),
-}));
 
 vi.mock('@/stores/appStore', async () => {
   const { defaultExternalNotificationSettings } = await import('@/types/config');
@@ -80,9 +73,8 @@ vi.mock('@/components/settings/notification/useNotificationHistory', () => ({
 }));
 
 function fishingToggle(markup: string): string | undefined {
-  return markup.match(
-    /<button[^>]*aria-label="notificationReport\.includeFishingStats"[^>]*>/,
-  )?.[0];
+  const label = i18n.t('notificationReport.includeFishingStats').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return markup.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`))?.[0];
 }
 
 it('keeps a paused channel testable above the results and report without exposing its URL', () => {
@@ -91,20 +83,32 @@ it('keeps a paused channel testable above the results and report without exposin
     const markup = renderToStaticMarkup(createElement(NotificationSection));
     expect(markup).toContain('https://example.org');
     expect(markup).not.toContain('private');
-    expect(markup).toContain('aria-checked="false" aria-label="notification.channelCustomWebhook #1 · notification.channelAutomatic"');
-    expect(markup).toContain('aria-checked="true" aria-label="notification.channelCustomWebhook #2 · notification.channelAutomatic"');
-    expect(markup).toContain('>notification.channelCustomWebhook #1</span>');
-    expect(markup).toContain('>notification.channelCustomWebhook #2</span>');
-    expect(markup).toMatch(/notification\.channelAutomatic.*notification\.sendTest.*notification\.lastSend.*notificationReport\.detailLevel.*notificationReport\.includeFishingStats.*notificationReport\.previewTitle/s);
+    const webhook = i18n.t('notification.channelCustomWebhook');
+    const automatic = i18n.t('notification.channelAutomatic');
+    expect(markup).toContain(`aria-checked="false" aria-label="${webhook} #1 · ${automatic}"`);
+    expect(markup).toContain(`aria-checked="true" aria-label="${webhook} #2 · ${automatic}"`);
+    expect(markup).toContain(`>${i18n.t('notification.channelCustomWebhook')} #1</span>`);
+    expect(markup).toContain(`>${i18n.t('notification.channelCustomWebhook')} #2</span>`);
+    const ordered = [
+      'notification.channelAutomatic',
+      'notification.sendTest',
+      'notification.lastSend',
+      'notificationReport.detailLevel',
+      'notificationReport.includeFishingStats',
+      'notificationReport.previewTitle',
+    ].map((key) => i18n.t(key).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    expect(markup).toMatch(new RegExp(ordered.join('.*'), 's'));
   } finally {
     settings.webhook = false;
   }
 });
 
 function activeDetailLabel(markup: string): string | undefined {
-  return markup.match(
-    /<button[^>]*aria-pressed="true"[^>]*>(notificationReport\.detail(?:Compact|Detailed))<\/button>/,
-  )?.[1];
+  for (const key of ['notificationReport.detailCompact', 'notificationReport.detailDetailed'] as const) {
+    const label = i18n.t(key);
+    if (new RegExp(`aria-pressed="true"[^>]*>${label}</button>`).test(markup)) return label;
+  }
+  return undefined;
 }
 
 it('keeps fishing statistics enabled in both detail modes', () => {
@@ -116,24 +120,23 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   expect(compactToggle).toBeDefined();
   expect(compactToggle).toContain('aria-checked="true"');
   expect(compactToggle).not.toContain('disabled=""');
-  expect(activeDetailLabel(compact)).toBe('notificationReport.detailCompact');
-  expect(compact).toContain('失败任务 #2');
-  expect(compact).toContain('抛竿 52 次 · 渔获 48 条');
+  expect(activeDetailLabel(compact)).toBe(i18n.t('notificationReport.detailCompact'));
+  expect(compact).toContain(reportPreview(undefined, 'compact', true, 'failure').content);
   expect(compact).not.toContain('虹鳟');
   expect(compact).not.toContain('<select');
   expect(compact).not.toContain('type="checkbox"');
 
   settings.detailLevel = 'detailed';
   const detailed = renderToStaticMarkup(createElement(NotificationSection));
-  expect(detailed).toContain('12-16 · 定时 · 任务失败');
-  expect(detailed).toContain('已确认成功 1 项 · 失败 1 项');
-  expect(detailed).toContain('紫品质  虹鳟 ×7');
-  expect(detailed).toContain('aggregator.priceSubscriptions.title');
+  const detailedSample = reportPreview(undefined, 'detailed', true, 'failure');
+  expect(detailed).toContain(detailedSample.title);
+  expect(detailed).toContain(detailedSample.content.split('\n').find((line) => line.includes('虹鳟')));
+  expect(detailed).toContain(i18n.t('aggregator.priceSubscriptions.title'));
   const detailedToggle = fishingToggle(detailed);
   expect(detailedToggle).toBeDefined();
   expect(detailedToggle).toContain('aria-checked="true"');
   expect(detailedToggle).not.toContain('disabled=""');
-  expect(activeDetailLabel(detailed)).toBe('notificationReport.detailDetailed');
+  expect(activeDetailLabel(detailed)).toBe(i18n.t('notificationReport.detailDetailed'));
 });
 
 it('marks the chosen QQ format and shows its experimental preview', () => {
@@ -141,7 +144,7 @@ it('marks the chosen QQ format and shows its experimental preview', () => {
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
     expect(markup).toMatch(/aria-pressed="true"[^>]*>Markdown [(]β[)]/);
-    expect(markup).toContain('notification.qqExperiment');
+    expect(markup).toContain(i18n.t('notification.qqExperiment'));
     expect(markup).toContain('QQ Markdown');
     expect(markup).toContain('Webhook JSON');
     expect(markup.match(/<pre /g)).toHaveLength(2);
@@ -155,8 +158,8 @@ it('exposes the offline lab only in explicit validation builds', () => {
     for (const flag of [undefined, '0', '1']) {
       vi.stubEnv('VITE_CLAWBOT_LAB', flag);
       const markup = renderToStaticMarkup(createElement(NotificationSection));
-      expect(markup.includes('添加notification.wxName')).toBe(flag !== '1');
-      expect(markup.includes('微信 ClawBot · 离线验证')).toBe(flag === '1');
+      expect(markup.includes(i18n.t('notification.addChannel', { name: i18n.t('notification.wxName') }))).toBe(flag !== '1');
+      expect(markup.includes(i18n.t('chrome.clawbot.offlineTrigger'))).toBe(flag === '1');
       expect(markup).not.toContain('模拟测试发送');
     }
   } finally {
@@ -168,12 +171,13 @@ it.each([undefined, true, false])('shows the legacy special catch preference %s 
   settings.special = value;
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
-    const toggle = markup.match(/<button[^>]*aria-label="notification.special"[^>]*>/)?.[0];
+    const special = i18n.t('notification.special').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const toggle = markup.match(new RegExp(`<button[^>]*aria-label="${special}"[^>]*>`))?.[0];
     expect(toggle).toContain(`aria-checked="${value !== false}"`);
     expect(toggle).not.toContain('disabled');
-    expect(markup).toContain('notification.noTasks');
-    expect(markup).toContain('notification.addWarning');
-    expect(markup).toContain('notification.compatibility');
+    expect(markup).toContain(i18n.t('notification.noTasks'));
+    expect(markup).toContain(i18n.t('notification.addWarning'));
+    expect(markup).toContain(i18n.t('notification.compatibility'));
   } finally {
     settings.special = undefined;
   }
@@ -185,10 +189,10 @@ it('hides all fields and disables testing when only the headers are locked', () 
     const markup = renderToStaticMarkup(createElement(NotificationSection));
     const [first, locked] = markup.match(/<article.*?<\/article>/gs)!;
     expect(first).toContain('https://example.org');
-    expect(locked).toContain('notification.lockedChannelSummary');
+    expect(locked).toContain(i18n.t('notification.lockedChannelSummary'));
     expect(locked).not.toMatch(/example.org|private|<input|<textarea/);
     expect(locked.match(/<button[^>]+>/g)?.every(button => button.includes('disabled'))).toBe(true);
-    expect(markup).not.toContain('notification.addWarning');
+    expect(markup).not.toContain(i18n.t('notification.addWarning'));
   } finally {
     settings.webhook = settings.locked = false;
   }
@@ -198,8 +202,14 @@ it('lists each interval in the current profile, including disabled and invalid v
   settings.tasks = true;
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
-    expect(markup).toMatch(/coastal #1.*every 30.*coastal #2.*every 60.*coastal #3.*notification.invalid.*inland_lake #1.*notification.off/s);
-    expect(markup).not.toContain('every 90');
+    const every = (minutes: number) => i18n.t('notification.every', { minutes });
+    const coastal = i18n.t('notification.coastal');
+    const lake = i18n.t('notification.inland_lake');
+    expect(markup).toMatch(new RegExp(
+      `${coastal} #1.*${every(30)}.*${coastal} #2.*${every(60)}.*${coastal} #3.*${i18n.t('notification.invalid')}.*${lake} #1.*${i18n.t('notification.off')}`,
+      's',
+    ));
+    expect(markup).not.toContain(every(90));
   } finally {
     settings.tasks = false;
   }
@@ -210,9 +220,9 @@ it('does not infer missing credentials or expose desktop-only links on the web',
   settings.webhook = true;
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
-    expect(markup).toContain('notification.channelsTitle');
-    expect(markup).toContain('notification.desktopStatus');
-    expect(markup).toContain('notification.channelAutomatic');
+    expect(markup).toContain(i18n.t('notification.channelsTitle', { count: 2 }));
+    expect(markup).toContain(i18n.t('notification.desktopStatus'));
+    expect(markup).toContain(i18n.t('notification.channelAutomatic'));
     expect(markup).not.toMatch(/notification\.(missing|noTargets|receivers|manage|sendTest|setup)/);
   } finally {
     settings.desktop = true;
@@ -225,7 +235,11 @@ it('matches the host language fallback and omits disabled statistics', () => {
     title: '12-16 · Scheduled · Failed',
     content: '09:00 to 09:35 (about 35 min)\nConfirmed succeeded 1 · Failed 1\nSucceeded jobs #1\nFailed jobs #2\nCheck the local run history\nMaaPetit',
   });
-  expect(reportPreview('system', 'compact', false).content).toBe('09:00 至 09:35（约 35 分钟）\n成功 1/2\n失败任务 #2\nMaaPetit敬上');
+  expect(reportPreview('system', 'compact', false).content).toBe(
+    detectSystemLanguage().toLowerCase().startsWith('zh')
+      ? '09:00 至 09:35（约 35 分钟）\n成功 1/2\n失败任务 #2\nMaaPetit敬上'
+      : '09:00 to 09:35 (about 35 min)\nSucceeded 1/2\nFailed jobs #2\nMaaPetit',
+  );
 });
 
 const hook = { type: 'customWebhook' as const, url: 'https://example.org/private', headers: '', body: '{"text":"{title} {content} {time}"}' };
@@ -255,7 +269,7 @@ it('keeps invalid templates folded and out of manual and automatic delivery', ()
   settings.body = 'private-template';
   try {
     const html = renderToStaticMarkup(createElement(NotificationSection));
-    expect(html).toContain('notification.badBody');
+    expect(html).toContain(i18n.t('notification.badBody'));
     expect(html).not.toMatch(/private|notification\.(sendTest|active)/);
   } finally {
     settings.webhook = false;
@@ -263,9 +277,9 @@ it('keeps invalid templates folded and out of manual and automatic delivery', ()
   }
 });
 
-it.each(['system', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR'])(
+it.each(['system', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN'])(
   'uses the host catch language for %s', language => {
-    expect(catchPreviewLanguage(language)).toBe(language === 'system' ? 'zh-CN' : language);
+    expect(catchPreviewLanguage(language)).toBe(language === 'system' ? detectSystemLanguage() : language);
   },
 );
 
@@ -280,7 +294,7 @@ it('formats QQ Markdown previews with escaped titles and bodies', () => {
 
 it('renders the current history, including empty, pending and omitted states', () => {
   const empty = renderToStaticMarkup(createElement(NotificationHistory, { snapshot: { automatic: [], tests: [] } }));
-  expect(empty).toContain('notification.historyEmpty');
+  expect(empty).toContain(i18n.t('notification.historyEmpty'));
   const entry = { requestId: 'auto', source: 'completed' as const, runId: null, startedAt: 1,
     finishedAt: null, channels: [
       { type: 'customWebhook' as const, id: 'abcdefgh' },
@@ -291,12 +305,12 @@ it('renders the current history, including empty, pending and omitted states', (
   const html = renderToStaticMarkup(createElement(NotificationHistory, { snapshot: {
     automatic: [entry], tests: [{ ...entry, requestId: 'test', source: 'test' }],
   } }));
-  expect(html).toContain('notification.historyAutomatic');
-  expect(html).toContain('notification.lastSendTest');
-  expect(html).toContain('notification.historyPending');
-  expect(html).toContain('notification.historyOmittedChannels');
-  expect(html).toContain('notification.channelCustomWebhook abcdefgh');
-  expect(html).toContain('notification.channelQqBot qqsample');
-  expect(html).toContain('notification.channelWeixin wxsample');
-  expect(html).toContain('notification.historyOtherChannel fallback');
+  expect(html).toContain(i18n.t('notification.historyAutomatic'));
+  expect(html).toContain(i18n.t('notification.lastSendTest'));
+  expect(html).toContain(i18n.t('notification.historyPending'));
+  expect(html).toContain(i18n.t('notification.historyOmittedChannels', { count: 3 }));
+  expect(html).toContain(`${i18n.t('notification.channelCustomWebhook')} abcdefgh`);
+  expect(html).toContain(`${i18n.t('notification.channelQqBot')} qqsample`);
+  expect(html).toContain(`${i18n.t('notification.channelWeixin')} wxsample`);
+  expect(html).toContain(`${i18n.t('notification.historyOtherChannel')} fallback`);
 });

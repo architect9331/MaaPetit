@@ -6,11 +6,11 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ChevronDown, ChevronUp, Fish, GripHorizontal, Lock, Sparkles, Unlock } from 'lucide-react';
 
 import type { FishingStatsResponse } from '@/components/FishingReportPanel';
+import { resolveLanguagePreference, uiLanguage, type LanguagePreference } from '@/i18n';
 import {
   FishingDynamicIsland,
   type IslandVisualState,
 } from '@/components/fishing/FishingDynamicIsland';
-import { resolveLanguagePreference, type LanguagePreference } from '@/i18n';
 import { useOverlayWindowSync } from '@/hooks/useOverlayWindowSync';
 import type {
   FishingIslandCollapseMode,
@@ -72,7 +72,7 @@ const DEFAULT_CONFIG: OverlayBackendConfig = {
 };
 
 function formatNumber(n: number): string {
-  return n.toLocaleString('zh-CN');
+  return n.toLocaleString(uiLanguage());
 }
 
 function formatOneDecimal(n: number): string {

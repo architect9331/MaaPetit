@@ -1,3 +1,4 @@
+import { uiLanguage } from '@/i18n';
 import examples from './reportExamples.json';
 
 export function reportPreview(
@@ -6,14 +7,16 @@ export function reportPreview(
   includeFishingStats: boolean,
   event: 'progress' | 'failure' = 'failure',
 ) {
-  const locale = !language || ['system', 'zh-CN', 'zh-TW'].includes(language) ? 'zh-CN' : 'en-US';
+  // Sample copy exists only for simplified Chinese and English.
+  const resolved = uiLanguage(language);
+  const locale = resolved === 'zh-CN' || resolved === 'zh-TW' ? 'zh-CN' : 'en-US';
   const key = `${event}/${locale}/${detailLevel}/${includeFishingStats ? 'with' : 'without'}` as const;
   return examples[key];
 }
 
-// The catch event has a different language table from scheduled reports.
+/** Catch-notification sample language. Every supported UI language has its own copy. */
 export function catchPreviewLanguage(language: string) {
-  return ['en-US', 'zh-TW', 'ja-JP', 'ko-KR'].includes(language) ? language : 'zh-CN';
+  return uiLanguage(language);
 }
 
 export function reportMarkdownPreview({ title, content }: { title: string; content: string }) {

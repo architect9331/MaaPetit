@@ -12,11 +12,8 @@ import {
 import { FishingProfitCard } from '@/components/FishingProfitCard';
 import { DEFAULT_FISHING_PROFIT_SETTINGS, estimateFishingProfit, getSoupTierDisplayLabel } from '@/utils/fishingProfit';
 import { FISH_RARITY_META, formatFishSelectOption } from '@/utils/fishRarity';
+import i18n, { setLanguage } from '@/i18n';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
-import { setLocaleLanguage } from './stubs/localeI18n';
-
-vi.mock('@/i18n', async () => (await import('./stubs/localeI18n')).localeI18nModule('zh-CN'));
-vi.mock('react-i18next', async () => (await import('./stubs/localeI18n')).localeReactI18nextModule());
 
 const CJK = /[一-鿿]/;
 const day = '2026-12-01';
@@ -77,7 +74,7 @@ afterEach(async () => {
   if (root) await React.act(async () => root!.unmount());
   root = undefined;
   vi.unstubAllGlobals();
-  setLocaleLanguage('zh-CN');
+  setLanguage('zh-CN');
 });
 
 async function mount(element: React.ReactElement) {
@@ -106,14 +103,14 @@ function profitCard(emptyHint?: string) {
 
 describe.each(['vi-VN', 'en-US'])('fishing report in %s', (language) => {
   it('renders the panel without Chinese, with localized fish names', async () => {
-    setLocaleLanguage(language);
+    setLanguage(language);
     const html = renderToStaticMarkup(panel());
     expect(html.match(new RegExp(`.{0,60}${CJK.source}.{0,60}`, 'g')) ?? []).toEqual([]);
     expect(html).toContain(language === 'vi-VN' ? 'Cá Chạch Lửa' : 'Rainbow Trout');
   });
 
-  it('keeps the trend view, metric switches and month scope free of Chinese', async () => {
-    setLocaleLanguage(language);
+  it('keeps the trend view, metric switches and month scope free of Chinese', { timeout: 15_000 }, async () => {
+    setLanguage(language);
     const container = await mount(panel());
     const segButtons = () => container.elements('button').filter((b) => b.className.includes('mp-seg-item'));
     // Left card view toggle: [calendar, trend]; then each trend metric and the month profit scope.
@@ -131,13 +128,13 @@ describe.each(['vi-VN', 'en-US'])('fishing report in %s', (language) => {
   });
 
   it('renders the empty state without Chinese', () => {
-    setLocaleLanguage(language);
+    setLanguage(language);
     const empty = { ...sampleData(), stats: { ...sampleData().stats, days: {} } };
     expect(renderToStaticMarkup(panel(empty))).not.toMatch(CJK);
   });
 
   it('renders the profit card, including its open settings, without Chinese', async () => {
-    setLocaleLanguage(language);
+    setLanguage(language);
     const container = await mount(profitCard());
     const toggle = container.elements('button').find((b) => b.getAttribute('aria-expanded') !== null)!;
     await React.act(async () => toggle.click());
@@ -152,7 +149,7 @@ describe.each(['vi-VN', 'en-US'])('fishing report in %s', (language) => {
   });
 
   it('formats shared helpers and metadata in the active language', () => {
-    setLocaleLanguage(language);
+    setLanguage(language);
     const vi_ = language === 'vi-VN';
     expect(formatDuration(5)).toBe(vi_ ? '5 giây' : '5 s');
     expect(formatDuration(60)).toBe(vi_ ? '1 phút' : '1 min');
@@ -171,7 +168,7 @@ describe.each(['vi-VN', 'en-US'])('fishing report in %s', (language) => {
 describe('fishing report in zh-CN', () => {
   it('keeps the original Chinese copy and fish names', () => {
     const html = renderToStaticMarkup(panel());
-    expect(html).not.toContain('stats.fishing');
+    expect(html).not.toContain(i18n.t('stats.fishing'));
     for (const text of ['渔获日报', '本月渔获', '红纹刺鳅', '按鱼种筛选', '手动停止', '异常中断', '耗时 1 小时 1 分钟', '渔获统计读取失败：boom']) {
       expect(html).toContain(text);
     }

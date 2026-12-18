@@ -3,12 +3,8 @@ import type { Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SelectDropdownProps } from '@/components/ui/SelectDropdown';
 import { localizedCreatureName } from '@/utils/handbookCreatures';
+import { setLanguage } from '@/i18n';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
-import { setLocaleLanguage } from './stubs/localeI18n';
-
-// Real locale files behind both `@/i18n` and react-i18next (shared instance).
-vi.mock('@/i18n', async () => (await import('./stubs/localeI18n')).localeI18nModule('zh-CN'));
-vi.mock('react-i18next', async () => (await import('./stubs/localeI18n')).localeReactI18nextModule());
 
 const fixture = vi.hoisted(() => ({
   fish: {} as Record<string, unknown>,
@@ -101,7 +97,7 @@ let root: Root | undefined;
 type Dom = ReturnType<typeof makeWorkbenchDom>;
 
 async function renderPage(language: string): Promise<Dom> {
-  setLocaleLanguage(language);
+  setLanguage(language);
   const dom = makeWorkbenchDom();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('document', dom.document);
@@ -201,7 +197,7 @@ afterEach(async () => {
   if (root) await React.act(async () => root!.unmount());
   root = undefined;
   vi.unstubAllGlobals();
-  setLocaleLanguage('zh-CN');
+  setLanguage('zh-CN');
 });
 
 describe('TaskStatsPage localization', () => {

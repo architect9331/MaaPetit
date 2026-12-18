@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage } from '@/i18n';
 import { CUISINE_RECIPES } from '@/utils/cuisineRecipes';
 
 const mocks = vi.hoisted(() => ({
@@ -65,7 +66,6 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('@/i18n', async () => (await import('./stubs/localeI18n')).localeI18nModule('zh-CN'));
 vi.mock('sonner', () => ({
   toast: {
     success: mocks.toastSuccess,
@@ -138,6 +138,7 @@ describe('albumService lifecycle', () => {
   let storage: MemoryStorage;
 
   beforeEach(() => {
+    setLanguage('zh-CN');
     vi.clearAllMocks();
     storage = new MemoryStorage();
     vi.stubGlobal('localStorage', storage);
@@ -162,6 +163,7 @@ describe('albumService lifecycle', () => {
   });
 
   afterEach(() => {
+    setLanguage('en-US');
     vi.unstubAllGlobals();
   });
 
