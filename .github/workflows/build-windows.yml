@@ -12,6 +12,11 @@ on:
         required: false
         default: false
         type: boolean
+      windows_release_only:
+        description: 'Build and publish only the Windows release; skip mirrors, Linux, macOS and MirrorChyan dispatch.'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -233,7 +238,7 @@ jobs:
           RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
         run: uv run --no-project python scripts/publish_release.py publish
       - name: Trigger MirrorChyanUploading
-        if: steps.publish.outputs.published == 'true'
+        if: steps.publish.outputs.published == 'true' && !inputs.windows_release_only
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -243,7 +248,7 @@ jobs:
 
   mirrors:
     needs: [prepare, publish]
-    if: ${{ !inputs.windows_only && needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.mirror_enabled == 'true' }}
+    if: ${{ !inputs.windows_only && !inputs.windows_release_only && needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.mirror_enabled == 'true' }}
     uses: ./.github/workflows/sync-update-mirrors.yml
     with:
       ref: ${{ needs.prepare.outputs.sha }}
@@ -254,7 +259,7 @@ jobs:
 
   linux:
     needs: [prepare, publish]
-    if: ${{ !inputs.windows_only && needs.prepare.outputs.should_build == 'true' && needs.publish.outputs.published == 'true' }}
+    if: ${{ !inputs.windows_only && !inputs.windows_release_only && needs.prepare.outputs.should_build == 'true' && needs.publish.outputs.published == 'true' }}
     permissions:
       contents: write
     uses: ./.github/workflows/build-linux.yml
@@ -266,7 +271,7 @@ jobs:
 
   macos:
     needs: prepare
-    if: ${{ !inputs.windows_only && needs.prepare.outputs.should_build == 'true' }}
+    if: ${{ !inputs.windows_only && !inputs.windows_release_only && needs.prepare.outputs.should_build == 'true' }}
     permissions:
       contents: write
       actions: write
@@ -284,6 +289,7 @@ jobs:
     if: >-
       !cancelled() &&
       !inputs.windows_only &&
+      !inputs.windows_release_only &&
       needs.prepare.outputs.should_build == 'true' &&
       needs.publish.outputs.published == 'true' &&
       needs.macos.result != 'cancelled'
