@@ -344,10 +344,16 @@ impl TaskGroup {
         let jobs = match super::maa_agent::start_tasks(events, &reservation.state, request).await {
             Ok(jobs) => jobs,
             Err(error) => {
-                if let Err(cleanup) =
-                    super::maa_agent::stop_agent(&reservation.state, &reservation.instance)
+                let state = Arc::clone(&reservation.state);
+                let instance = reservation.instance.clone();
+                match tokio::task::spawn_blocking(move || {
+                    super::maa_agent::stop_agent(&state, &instance)
+                })
+                .await
                 {
-                    log::warn!("Agent cleanup failed: {cleanup}");
+                    Ok(Err(cleanup)) => log::warn!("Agent cleanup failed: {cleanup}"),
+                    Err(join_err) => log::warn!("Agent cleanup join failed: {join_err}"),
+                    Ok(Ok(())) => {}
                 }
                 reservation.check()?;
                 return Err(error);
@@ -449,6 +455,29 @@ impl TaskGroup {
         running
     }
 
+    /// Recheck progress eligibility after the asynchronous journal read.
+    pub fn progress_guard(
+        &self,
+        task: Option<i64>,
+        entry: &'static str,
+    ) -> impl FnOnce() -> bool + use<> {
+        let stop = self.reservation.stop.clone();
+        let tasker = self.jobs.tasker.clone();
+        move || {
+            if stop.requested() || !tasker.running() {
+                return false;
+            }
+            task.is_none_or(|id| {
+                matches!(TaskStatus::query(&tasker, id), Ok(TaskStatus::Running))
+                    && tasker
+                        .get_task_detail(id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|detail| detail.entry == entry)
+            })
+        }
+    }
+
     /// Resolve native entries while the group still owns its tasker.
     pub fn ids_for_entries(&self, entries: &[&str]) -> Option<Vec<i64>> {
         let mut ids = Vec::new();
@@ -476,6 +505,9 @@ impl TaskGroup {
     /// The stop signal is scoped to the original group.
     pub fn stopped(&self) -> bool {
         self.reservation.stop.requested()
+    }
+    pub fn stop_reason(&self) -> Option<crate::StopReason> {
+        self.reservation.stop.reason()
     }
     pub fn exit_requested(&self) -> bool {
         self.reservation.stop.exit_requested()
@@ -554,7 +586,7 @@ mod update_activity_tests {
             .submit_prepared("run", Prepared { request, reply })
             .unwrap();
         use crate::StopReason::*;
-        for reason in [PreparationFailed, PreparationCancelled, Expired] {
+        for reason in [PreparationFailed, PreparationCancelled, Expired, ExplorationRestart] {
             assert_eq!(
                 crate::request_stop(&state, "i", "run", reason).unwrap(),
                 crate::StopOutcome::NoLongerActive
@@ -655,6 +687,41 @@ mod update_activity_tests {
                 .unwrap()
                 .finish_connection(&stale)
                 .is_err());
+        }
+    }
+
+    #[test]
+    fn exploration_restart_only_stops_the_observed_running_assist() {
+        use crate::StopOutcome::{NoLongerActive, Requested};
+        let state = Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        for id in ["other", "maapetit-exploration"] {
+            let run = crate::ActiveRun {
+                id: "current".into(),
+                trigger: crate::RunTrigger::Manual,
+                started_at: 0,
+                policy: None,
+            };
+            let permit = Reservation::acquire(&state, id, run, &events).unwrap();
+            let restart = |run| {
+                crate::request_stop(&state, id, run, crate::StopReason::ExplorationRestart).unwrap()
+            };
+            assert_eq!(restart("current"), NoLongerActive);
+            let set_status = |status: &str| {
+                let mut instances = state.instances.lock().unwrap();
+                let runtime = instances.get_mut(id).unwrap();
+                runtime.task_run_state.overall_status = Some(status.into());
+            };
+            set_status("Failed");
+            assert_eq!(restart("current"), NoLongerActive);
+            set_status("Running");
+            assert_eq!(restart("stale"), NoLongerActive);
+            if id == "other" {
+                assert_eq!(restart("current"), NoLongerActive);
+            } else {
+                assert_eq!(restart("current"), Requested);
+                assert_eq!(permit.signal().reason(), Some(crate::StopReason::ExplorationRestart));
+            }
         }
     }
 

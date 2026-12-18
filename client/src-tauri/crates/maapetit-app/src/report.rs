@@ -29,6 +29,7 @@ pub enum ReportOutcome {
     Rejected,
     Coastal,
     InlandLake,
+    BazaarBridge,
 }
 
 impl ReportOutcome {
@@ -39,7 +40,7 @@ impl ReportOutcome {
             Self::Failed => "❌",
             Self::Stopped => "⏹️",
             Self::Rejected => "⚠️",
-            Self::Coastal | Self::InlandLake => "🎣",
+            Self::Coastal | Self::InlandLake | Self::BazaarBridge => "🎣",
         }
     }
 }
@@ -156,6 +157,10 @@ impl RunReport {
             ReportOutcome::Rejected => text.get("启动未完成", "Start failed"),
             ReportOutcome::Coastal => text.get("海岸巡逻进度", "Coastal fishing progress"),
             ReportOutcome::InlandLake => text.get("鱼塘钓鱼进度", "Inland lake fishing progress"),
+            ReportOutcome::BazaarBridge => text.get(
+                "星空街市绕桥钓鱼进度",
+                "Galactic Bazaar Bridge fishing progress",
+            ),
         };
         let title = match (text.zh, date.as_deref()) {
             (true, Some(date)) => format!("【{status}】{source} · {date}"),
@@ -206,7 +211,7 @@ impl RunReport {
         let has_jobs = self.jobs(text, detailed, lines);
         let progress = matches!(
             self.outcome,
-            ReportOutcome::Coastal | ReportOutcome::InlandLake
+            ReportOutcome::Coastal | ReportOutcome::InlandLake | ReportOutcome::BazaarBridge
         );
         if include_fishing && !matches!(self.outcome, ReportOutcome::Rejected) {
             match fishing {
@@ -754,7 +759,7 @@ mod tests {
             .timestamp_millis();
         if progress {
             RunReport::new(
-                ReportOutcome::Coastal,
+                ReportOutcome::BazaarBridge,
                 Trigger::Manual,
                 start,
                 start + 1_800_000,
@@ -781,7 +786,7 @@ mod tests {
         std::fs::create_dir_all(&ledger).unwrap();
         std::fs::File::create(ledger.join("store.lock")).unwrap();
         let mut row = json!({
-            "session_id": "one", "mode": "coastal", "status": "running",
+            "session_id": "one", "mode": "bazaar_bridge", "status": "running",
             "casts": 52, "catches": 48, "duration_secs": 1800,
             "radiant_catches": 1, "gold_rarity_catches": 3, "purple_catches": 7,
             "gold_catches": 1, "new_catches": 2, "escaped": 3, "timeouts": 1, "eats": 2,
@@ -805,7 +810,7 @@ mod tests {
                 .to_string(),
             )
             .unwrap();
-            let mode = progress.then_some("coastal");
+            let mode = progress.then_some("bazaar_bridge");
             let stats = maapetit_account::fishing_report_stats(&root, "example", &[7], mode)
                 .await
                 .unwrap();
@@ -850,11 +855,14 @@ mod tests {
         )
         .unwrap();
         drop(active);
-        assert!(
-            maapetit_account::fishing_report_stats(&root, "example", &[7], Some("coastal"))
-                .await
-                .is_none()
-        );
+        assert!(maapetit_account::fishing_report_stats(
+            &root,
+            "example",
+            &[7],
+            Some("bazaar_bridge")
+        )
+        .await
+        .is_none());
         std::fs::remove_dir_all(root).unwrap();
         let expected: Value = serde_json::from_str(include_str!(
             "../../../../src/notifications/reportExamples.json"

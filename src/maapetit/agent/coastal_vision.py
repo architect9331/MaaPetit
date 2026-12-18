@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 import math
 from pathlib import Path
+import time as wall_time
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
@@ -29,7 +30,7 @@ import numpy as np
 from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.flick_calibration import FlickCalibration, FlickTrial, GainHistory
 from maapetit.agent.coastal_ai import get_coastal_segmenter, get_fish_detector, get_reticle_classifier
-from maapetit.agent import debug_hud
+from maapetit.agent import debug_hud, video_annotations
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.time_budget import timed_fn
 
@@ -315,6 +316,8 @@ class AimResult:
     target_box: tuple[int, int, int, int] | None = None
     target_conf: float | None = None
     target_is_gold: bool = False
+    #: perf_counter timestamp at the mouse release that actually cast this line (None for cancels).
+    released_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -1971,6 +1974,7 @@ def plan_coastal_contour_2d(
 
     tx_full, ty_full = _march_arc(eff_look_px)
     px_far, py_far = _march_arc(max(eff_look_px, float(preview_px)))
+    video_annotations.publish("path", [player_xy, (tx_full, ty_full), (px_far, py_far)])
 
     bearing_deg = math.degrees(math.atan2(tx_full - float(player_xy[0]), float(player_xy[1]) - ty_full))
     preview_bearing_deg = math.degrees(math.atan2(px_far - float(player_xy[0]), float(player_xy[1]) - py_far))
@@ -4100,6 +4104,7 @@ class _AimEvidence:
         cancel_reason: str | None = None,
         target: _TrackedFish | None = None,
         clear_target_source: bool = False,
+        released_at: float | None = None,
     ) -> AimResult:
         return AimResult(
             status,
@@ -4117,6 +4122,7 @@ class _AimEvidence:
             target_box=target.box if target is not None else None,
             target_conf=target.conf if target is not None else None,
             target_is_gold=target.is_gold if target is not None else False,
+            released_at=released_at,
         )
 
 
@@ -4934,6 +4940,7 @@ def aim_and_cast_reticle(
         )
 
     plan: _ReleasePlan
+    release_at: float | None = None
     set_left_hold(adapter, True, allow_background=False)
     try:
         runtime.sleep(max(0.18, min(0.25, fallback_hold_s)))
@@ -5307,6 +5314,7 @@ def aim_and_cast_reticle(
             )
     finally:
         set_left_hold(adapter, False, allow_background=False)
+        release_at = wall_time.perf_counter()
 
     if isinstance(plan, _ReleaseStamina):
         return AimResult("stamina", plan.frame, None)
@@ -5328,5 +5336,6 @@ def aim_and_cast_reticle(
         cancel_reason=None,
         target=plan.target,
         clear_target_source=plan.clear_target_source,
+        released_at=release_at,
     )
 
