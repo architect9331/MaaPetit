@@ -1014,6 +1014,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         for raw_strategy, expected_direct, expected_label in (
             (None, False, "落点复核微调"),
             ("flick_cast", True, "甩狙"),
+            ("adaptive_flick", True, "甩狙2.0"),
             ("center_recheck", False, "落点复核微调"),
         ):
             with self.subTest(cast_strategy=raw_strategy):
@@ -1058,6 +1059,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                     "no_catch_stop_minutes": 0,
                     "approach_shore": False,
                 }
+                params["motion_lead"] = True
                 if raw_strategy is not None:
                     params["cast_strategy"] = raw_strategy
 
@@ -1071,6 +1073,8 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 self.assertTrue(result.succeeded)
                 self.assertEqual(len(aim_calls), 1)
                 self.assertEqual(aim_calls[0]["direct_first_move"], expected_direct)
+                self.assertEqual(aim_calls[0]["motion_lead"], raw_strategy == "adaptive_flick")
+                self.assertEqual(aim_calls[0]["adaptive_mode"], "pond" if raw_strategy == "adaptive_flick" else None)
                 self.assertTrue(aim_calls[0]["verify_fish_before_release"])
                 self.assertFalse(aim_calls[0]["predictive_lead"])
                 self.assertTrue(any(f"抛竿策略：{expected_label}" in msg for msg in world.logs))

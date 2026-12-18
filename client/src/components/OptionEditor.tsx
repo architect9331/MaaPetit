@@ -1014,7 +1014,8 @@ export function OptionEditor({
 
   // 选项超过 4 个时使用 ComboBox（带搜索功能）
   const useComboBox = optionDef.cases.length > 4;
-  const flickMode = selectedCaseName !== 'flick_cast' ? null
+  const adaptiveFlick = selectedCaseName === 'adaptive_flick';
+  const flickMode = selectedCaseName !== 'flick_cast' && !adaptiveFlick ? null
     : optionKey === 'CoastalFishing_CastStrategy' ? 'coastal'
     : optionKey === 'InlandLakeFishing_CastStrategy' ? 'pond' : null;
   const SelectComponent = useComboBox ? OptionSelectComboBox : OptionSelectDropdown;
@@ -1047,7 +1048,12 @@ export function OptionEditor({
           />
         )}
         {flickMode && (
-          <FlickResetButton key={flickMode} mode={flickMode} disabled={effectiveDisabled} />
+          <FlickResetButton
+            key={`${flickMode}-${selectedCaseName}`}
+            mode={flickMode}
+            adaptive={adaptiveFlick}
+            disabled={effectiveDisabled}
+          />
         )}
         <SelectComponent
           // 折叠箭头或校准按钮存在时，由它们将整组控件贴右。

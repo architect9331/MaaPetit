@@ -16,6 +16,10 @@ GainPair = tuple[float | None, float | None]
 
 # V1 could save gains inherited from failed casts. Never seed the new filter with them.
 _CACHE_VERSION = 2
+# V2 adaptive files used a resized screenshot as the key. They cannot be attributed to a device.
+# V3 could learn the camera-follow speed instead of the input response on featureless water.
+_ADAPTIVE_VERSION = 4
+ADAPTIVE_GAIN_MAX = 40.0
 
 
 @dataclass
@@ -59,22 +63,26 @@ class GainHistory:
 
 
 class FlickCalibration:
-    def __init__(self, key: tuple[Literal["coastal", "pond"], int, int]):
+    def __init__(self, key: tuple[Literal["coastal", "pond"], int, int], *, adaptive: bool = False):
         from maapetit.agent.runtime_paths import data_directory
 
         self.key = key
+        self._version = _ADAPTIVE_VERSION if adaptive else _CACHE_VERSION
+        self._gain_max = ADAPTIVE_GAIN_MAX if adaptive else 10.0
         mode, width, height = key
+        if adaptive:
+            mode = f"adaptive_{mode}"
         self.path = data_directory(app_root()) / "config" / "flick_calibration" / f"{mode}-{width}x{height}.json"
         self._saved: GainPair = (None, None)
 
     def load(self) -> GainPair | None:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or data.get("version") != _CACHE_VERSION:
+            if not isinstance(data, dict) or data.get("version") != self._version:
                 return None
             x, y = data["x"], data["y"]
             for value in (x, y):
-                if value is not None and (type(value) not in (float, int) or not 0.5 <= value <= 10.0):
+                if value is not None and (type(value) not in (float, int) or not 0.5 <= value <= self._gain_max):
                     return None
             if x is None and y is None:
                 return None
@@ -87,6 +95,10 @@ class FlickCalibration:
         # Never promote a default or a previous cancelled cast on an unobserved axis.
         x = gain[0] if observed[0] else self._saved[0]
         y = gain[1] if observed[1] else self._saved[1]
+        if self._version == _ADAPTIVE_VERSION and any(
+            v is not None and not 0.5 <= v <= self._gain_max for v in (x, y)
+        ):
+            return False
         if (x, y) == self._saved:
             return True
         tmp: Path | None = None
@@ -96,7 +108,7 @@ class FlickCalibration:
                 dir=self.path.parent, mode="w", encoding="utf-8", delete=False,
             ) as stream:
                 tmp = Path(stream.name)
-                json.dump({"version": _CACHE_VERSION, "x": x, "y": y}, stream, allow_nan=False)
+                json.dump({"version": self._version, "x": x, "y": y}, stream, allow_nan=False)
             os.replace(tmp, self.path)
             tmp = None
             self._saved = (x, y)

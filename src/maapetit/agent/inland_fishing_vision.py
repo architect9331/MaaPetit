@@ -18,6 +18,7 @@ import math
 import cv2
 import numpy as np
 
+from maapetit.agent.adaptive_flick import bank_offset
 from maapetit.agent.coastal_ai import get_fish_detector
 from maapetit.agent.coastal_vision import (
     PLAYER_SCREEN_CENTER,
@@ -289,6 +290,7 @@ def is_fish_separated_by_land_barrier(
     water_mask: Frame | None,
     *,
     player_xy: tuple[float, float] = (float(PLAYER_TILE_CENTER_XY[0]), float(PLAYER_TILE_CENTER_XY[1])),
+    bank_aware: bool = False,
 ) -> bool:
     """Return True when a grass bridge or wide land peninsula separates the player from `fish`'s pond.
 
@@ -349,6 +351,16 @@ def is_fish_separated_by_land_barrier(
     # 2. Detect wide land peninsula separating player from the next pond ahead.
     first_w_idx = next((idx for idx, v in enumerate(samples) if v), None)
     if first_w_idx is None:
+        # The ray ends at 96% of the distance. A close fish touching a sloping
+        # bank can have no wet samples, even when its center is in this pond.
+        # Never bypass a water/land/water crossing or the wide peninsula limit.
+        if bank_aware and total_dist <= INLAND_LAND_BARRIER_MAX_SPAN_PX:
+            offset = bank_offset(water_mask, fx, fy)
+            if offset is not None:
+                dx, dy = offset
+                ix, iy = round(fx * w / 1280), round(fy * h / 720)
+                if water_mask[iy, ix] > 0 and (fx - px) * dx + (fy - py) * dy > 0:
+                    return False
         return True
     first_t = 0.06 + (0.90 * first_w_idx / max(1, _BARRIER_RAY_SAMPLES - 1))
     land_span_px = first_t * total_dist
@@ -357,9 +369,11 @@ def is_fish_separated_by_land_barrier(
     return False
 
 
-def is_ready_to_cast_inland(fish: FishShadow, *, water_mask: Frame | None = None) -> bool:
+def is_ready_to_cast_inland(
+    fish: FishShadow, *, water_mask: Frame | None = None, bank_aware: bool = False,
+) -> bool:
     """Return True when the fish is inside the asymmetric cast band (tight upper for sunken ponds, unclipped lower)."""
-    if is_fish_separated_by_land_barrier(fish, water_mask):
+    if is_fish_separated_by_land_barrier(fish, water_mask, bank_aware=bank_aware):
         return False
     if fish.cy >= INLAND_READY_MIN_Y and fish.dist_to_player <= INLAND_READY_MAX_DIST_PX:
         return True

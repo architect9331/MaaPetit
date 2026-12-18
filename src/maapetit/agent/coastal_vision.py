@@ -26,8 +26,11 @@ from typing import TYPE_CHECKING, Literal
 import cv2
 import numpy as np
 
+from maapetit.agent.adaptive_flick import (
+    AdaptiveProfile, AxisResponse, CastMode, SwimTrack, camera_shift, raw_size, safe_lead, scene_sample,
+)
 from maapetit.agent.img_types import Frame, MaskBool
-from maapetit.agent.flick_calibration import FlickCalibration, FlickTrial, GainHistory
+from maapetit.agent.flick_calibration import ADAPTIVE_GAIN_MAX, FlickCalibration, FlickTrial, GainHistory
 from maapetit.agent.coastal_ai import get_coastal_segmenter, get_fish_detector, get_reticle_classifier
 from maapetit.agent import debug_hud
 from maapetit.agent.daily.runtime import RESOURCE
@@ -98,6 +101,10 @@ class FishShadow:
     dist_to_player: float
     is_gold: bool = False
     source: str = "primary"
+    # Steering metadata only. Never change the detector center, hit verification,
+    # fish velocity or calibration samples to the displaced aiming point.
+    bank_offset: tuple[int, int] | None = None
+    lead_water: Frame | None = field(default=None, compare=False, repr=False)
 
 
 ADAPTIVE_FISH_BRANCHES: tuple[str, ...] = (
@@ -157,6 +164,13 @@ COASTAL_CAST_STRATEGY_SPECS: dict[str, CoastalCastStrategySpec] = {
     "flick_cast": CoastalCastStrategySpec(
         key="flick_cast",
         label_zh="甩狙",
+        verify_fish_before_release=True,
+        predictive_lead=False,
+        direct_first_move=True,
+    ),
+    "adaptive_flick": CoastalCastStrategySpec(
+        key="adaptive_flick",
+        label_zh="甩狙2.0",
         verify_fish_before_release=True,
         predictive_lead=False,
         direct_first_move=True,
@@ -408,6 +422,7 @@ class CoastalAdaptiveTracker:
         self._last_activity_at: float | None = None
         self._last_relax_at: float | None = None
         self._calib_baseline: _CalibBaseline | None = None
+        self.adaptive_profile: AdaptiveProfile | None = None
         self._reticle_gain: _ReticleGain | None = None
         self._reticle_samples: tuple[int, int] = (0, 0)
         self._flick_cache: FlickCalibration | None = None
@@ -4028,6 +4043,443 @@ class _ReticleServo:
         return _NudgeSlipped(last_frame=back)
 
 
+class _AdaptiveReticleServo(_ReticleServo):
+    """Reuse input splitting and the lock/release guards without training Flick Cast."""
+
+    def __init__(self, tracker: CoastalAdaptiveTracker, vertical_scale: float, profile: AdaptiveProfile) -> None:
+        super().__init__(tracker, vertical_scale, flick=True)
+        self.profile = profile
+        self.x, self.y = profile.begin()
+        self._before: Frame | None = None
+        self._after: Frame | None = None
+        self.shift: tuple[float, float] | None = None
+        self.just_confirmed = False
+        self._probe_first = profile.probe_next
+        self._regions: dict[int, tuple[tuple[int, int], float]] = {}
+        self._local_used = False
+        self._reference: _TrackedFish | None = None
+        self.swim: SwimTrack | None = None
+        self._motion_origin: _TrackedFish | None = None
+        self._sent_gains = (1.0, 1.0)
+        self._lead_input = (0, 0)
+        self.bank: tuple[int, int] | None = None
+        self.lead = (0.0, 0.0)
+        self._refresh_gains()
+
+    def _refresh_gains(self) -> None:
+        self.gain_x = self.x.working_gain
+        self.gain_y = self.y.working_gain / self._vertical_scale
+
+    def _clear_input(self) -> None:
+        # A failed release check consumes the previous command, not necessarily
+        # the track. Never use that command again for calibration or clamping.
+        super().clear_history()
+        self._before = self._after = self.shift = None
+        self._reference = self._motion_origin = None
+        self.bank = None
+        self.just_confirmed = False
+
+    def clear_history(self) -> None:
+        self._clear_input()
+        if self.swim is not None:
+            self.swim.reset()
+        self.lead = (0.0, 0.0)
+
+    def prepare_sample(
+        self, frame: Frame, ret: CastReticle, *, eligible: bool, reference: _TrackedFish | None = None,
+    ) -> None:
+        self._before = scene_sample(frame) if eligible else None
+        self._reference = reference if eligible and not self._local_used and ret.state == 'miss' else None
+        if self.swim is not None:
+            # A rejected solid lock may be the start of a new motion interval,
+            # but never a calibration reference (even if the next ring is dashed).
+            self._motion_origin = reference if eligible and not self._local_used and ret.state in ('hit', 'miss') else None
+            self._sent_gains = self.gain_x, self.gain_y
+            if self._motion_origin is None:
+                self.swim.reset()
+        self._after = self.shift = None
+
+    def measure(self, frame: Frame) -> None:
+        # Called once for EACH response frame, including repeated polls with the
+        # same mutable capture buffer. Never compare two successive polls instead
+        # of the pre-command image and the latest one.
+        prev = self._history.prev_ret
+        self.shift = self._after = None
+        if prev is not None and self._before is not None and not self._sample_consumed:
+            self._after = scene_sample(frame)
+            self.shift = camera_shift(self._before, self._after, (prev.cx, prev.cy))
+
+    def compensated(self, ret: CastReticle) -> CastReticle:
+        if self.shift is None:
+            return ret
+        dx, dy = self.shift
+        return replace(ret, cx=round(ret.cx - dx), cy=round(ret.cy - dy))
+
+    def response(self, ret: CastReticle) -> tuple[float, float, float] | None:
+        if self._sample_consumed:
+            return None
+        sample = self._history.motion_sample(self.compensated(ret))
+        if sample is None:
+            return None
+        dx, dy, rx, ry = sample
+        ex, ey = dx / self.gain_x, dy / self.gain_y
+        travel = math.hypot(ex, ey)
+        if travel < 4.0:
+            return None
+        return travel, math.hypot(rx, ry), (rx * ex + ry * ey) / travel
+
+    def awaiting_response(self, ret: CastReticle, *, near: bool = False) -> bool:
+        sample = self.response(ret)
+        if sample is None:
+            return False
+        travel, _, progress = sample
+        # A 240-count probe can travel just 6px at the largest supported gain.
+        return progress < min(4.0 if near else 5.0, travel * 0.25)
+
+    def is_clamped(self, ret: CastReticle) -> bool:
+        sample = self._history.motion_sample(self.compensated(ret))
+        if sample is None:
+            return False
+        dx, dy, rx, ry = sample
+        expected = math.hypot(dx / self.gain_x, dy / self.gain_y)
+        return math.hypot(dx, dy) >= 90 and math.hypot(rx, ry) < min(6.0, expected * 0.25)
+
+    def probe_move(self, ret: CastReticle, phase: _MicroProbing) -> tuple[int, int]:
+        if self.bank is None:
+            return super().probe_move(ret, phase)
+        nx, ny = self.bank
+        length = math.hypot(nx, ny)
+        if not length:
+            return super().probe_move(ret, phase)
+        side = (14, -14, 24, -24, 9, -9)[phase.step - 1]
+        x = phase.target.x + nx - side * ny / length
+        y = phase.target.y + ny + side * nx / length
+        return (max(-320, min(320, round((x - ret.cx) * self.gain_x))),
+                max(-220, min(220, round((y - ret.cy) * self.gain_y))))
+
+    def center_step(
+        self, offset: tuple[float, float], *, drift: float, isolated: bool, ordinary: bool, confidence: float,
+    ) -> float:
+        """Take one bounded step toward the *observed* fish, never a predicted point."""
+        x, y = offset
+        distance = math.hypot(x, y)
+        if distance == 0:
+            return 0.0
+        base = min(_COASTAL_CAST_CENTER_STEP_FRACTION, _COASTAL_CAST_CENTER_MAX_STEP / distance)
+        # Large off-center solid locks were left 40-60px away by the 30px cap.
+        # Only enlarge the step when every significant axis is calibrated. Do
+        # not chase a switching target, a moving camera or an uncertain lock.
+        if (not ordinary or not isolated or drift > 8 or confidence < 0.65 or not 48 <= distance <= 82
+                or (abs(x) > 10 and not self.x.ready) or (abs(y) > 10 and not self.y.ready)):
+            return base
+        # Blend the change in over 12px, with a residual margin for turns.
+        maximum = min(50.0, _COASTAL_CAST_CENTER_MAX_STEP + (distance - 48.0) * 1.5)
+        return min(0.80, maximum / distance)
+
+    def nudging_lock(self) -> bool:
+        prev = self._history.prev_ret
+        return prev is not None and prev.state == "hit" and not self._sample_consumed
+
+    def observe_move(self, frame: Frame, ret: CastReticle, *, direct: bool) -> None:
+        sample = self._history.motion_sample(ret)
+        prev = self._history.prev_ret
+        self.just_confirmed = False
+        if self._sample_consumed or sample is None or prev is None:
+            return
+        if self._after is None:
+            self.measure(frame)
+        self._sample_consumed = True
+        if self._before is None or prev.state != 'miss' or ret.state == 'red' or self.is_clamped(ret):
+            self._reference = None
+            return
+        if self.shift is None:
+            # Screen travel alone includes the following camera. Defer to a fresh
+            # detection of the same fish, or skip this command entirely.
+            return
+        self._reference = None
+        dx, dy, rx, ry = sample
+        sx, sy = self.shift
+        for idx, (axis, sent, travel, scale) in enumerate((
+            (self.x, dx, rx - sx, 1.0), (self.y, dy, ry - sy, self._vertical_scale),
+        )):
+            pending = axis.candidate is not None
+            if axis.observe(sent, travel, scale):
+                self.just_confirmed |= pending
+                if math.hypot(sx, sy) <= 6 and abs(travel) >= 20:
+                    self._regions[idx] = ((prev.cx, prev.cy), sent * scale / travel)
+        self._refresh_gains()
+
+    def recovered_progress(
+        self, ret: CastReticle, fishes: list[FishShadow], now: float,
+    ) -> bool:
+        """A follow camera can cancel screen motion. Confirm closure before retrying."""
+        old = self._reference
+        sample = self._history.motion_sample(ret)
+        if (old is None or not old.live_synced or self.shift is not None or sample is None
+                or ret.state != 'miss' or not 0.0 <= now - old.last_seen_at <= 0.95):
+            return False
+        possible = [f for f in fishes if f.is_gold == old.is_gold and math.hypot(f.cx-old.x, f.cy-old.y) <= 120]
+        if len(possible) != 1 or not 0.5 * old.area <= possible[0].area_px <= 2 * old.area:
+            return False
+        fish = possible[0]
+        dx, dy, rx, ry = sample
+        tx, ty = rx - (fish.cx - old.x), ry - (fish.cy - old.y)
+        ex, ey = dx / self.gain_x, dy / self.gain_y
+        expected = math.hypot(ex, ey)
+        travel = math.hypot(tx, ty)
+        old_gap = math.hypot(old.x - ret.cx + rx, old.y - ret.cy + ry)
+        gap = math.hypot(fish.cx - ret.cx, fish.cy - ret.cy)
+        return (expected >= 20 and 16 <= travel <= 2.5 * expected and old_gap - gap >= 14
+                and tx * ex + ty * ey >= 0.85 * travel * expected)
+
+    def observe_target(
+        self, ret: CastReticle, fish: FishShadow, detections: list[FishShadow], now: float, runtime: RuntimeProtocol,
+    ) -> None:
+        """Cancel common camera translation with the change in target-to-ring error."""
+        old, self._reference = self._reference, None
+        sample = self._history.motion_sample(ret)
+        if (old is None or not old.live_synced or sample is None or self.shift is not None
+                or not self._sample_consumed
+                or ret.state == 'red' or self._local_used or old.is_gold != fish.is_gold
+                or not 0 <= now - old.last_seen_at <= 0.8):
+            return
+        fx, fy = fish.cx - old.x, fish.cy - old.y
+        # Reject swaps, ambiguous schools and changes in apparent fish size.
+        if (math.hypot(fx, fy) > 120 or not 0.5 * old.area <= fish.area_px <= 2 * old.area
+                or sum(f.is_gold == old.is_gold and math.hypot(f.cx - old.x, f.cy - old.y) <= 120
+                       for f in detections) != 1):
+            return
+        dx, dy, rx, ry = sample
+        tx, ty = rx - fx, ry - fy
+        # A large transverse change usually means the fish swam or changed identity.
+        ex, ey = dx / self.gain_x, dy / self.gain_y
+        if tx * ex + ty * ey < 0.78 * math.hypot(tx, ty) * math.hypot(ex, ey):
+            return
+        used = False
+        for axis, sent, travel, scale in (
+            (self.x, dx, tx, 1.0), (self.y, dy, ty, self._vertical_scale),
+        ):
+            if abs(sent) < 120 or abs(travel) < 24 or sent * travel <= 0:
+                continue
+            value = sent * scale / travel
+            if not 0.5 <= value <= ADAPTIVE_GAIN_MAX:
+                continue
+            # Do not let one independently moving fish dislodge an established
+            # gain or produce a long follow-up in the same attempt.
+            if axis.confirmed and not 0.60 * axis.gain <= value <= 1.60 * axis.gain:
+                continue
+            pending = axis.candidate is not None
+            if axis.observe(sent, travel, scale, relative=True):
+                self.just_confirmed |= pending
+            used = True
+        if used:
+            self._refresh_gains()
+            runtime.log(
+                f"自适应相对位移：落点 ({rx},{ry})，鱼影 ({fx:.0f},{fy:.0f})，"
+                f"净移动 ({tx:.0f},{ty:.0f})，工作倍率 ({self.gain_x:.2f},{self.gain_y:.2f})。", detail=True,
+            )
+
+    def commit(self, runtime: RuntimeProtocol) -> None:
+        # Limit each axis to one regional vote per verified cast.
+        for idx, (xy, value) in self._regions.items():
+            (self.x, self.y)[idx].record_region(xy, value)
+        self.profile.commit(runtime, self.x, self.y)
+
+    def track_local(self, target: _TrackedFish, ret: CastReticle, now: float) -> FishShadow | None:
+        # Never chain template matches, classify gold, or verify release with a crop.
+        allow = not self._local_used
+        self._local_used = False
+        if (not allow or self._before is None or self._after is None or self.shift is None
+                or math.hypot(*self.shift) > 4 or target.is_gold or not target.live_synced
+                or now - target.last_seen_at > 0.42 or ret.state != 'miss'):
+            return None
+        prev = self._history.prev_ret
+        if prev is None or min(math.hypot(target.x - r.cx, target.y - r.cy) for r in (prev, ret)) < 115:
+            return None
+        x, y = round(target.x / 2), round(target.y / 2)
+        if not 48 <= x < 592 or not 48 <= y < 312:
+            return None
+        patch = self._before[y-12:y+12, x-16:x+16]
+        if patch.std() < 6 or patch[8:16, 10:22].mean() > patch.mean() - 4:
+            return None
+        scores = cv2.matchTemplate(self._after[y-40:y+40, x-44:x+44], patch, cv2.TM_CCOEFF_NORMED)
+        _, peak, _, (i, j) = cv2.minMaxLoc(scores)
+        scores[max(0,j-6):j+7, max(0,i-6):i+7] = -1
+        if peak < 0.84 or peak - float(scores.max()) < 0.08:
+            return None
+        dx, dy = (i - 28) * 2, (j - 28) * 2
+        if math.hypot(dx, dy) > 42 or math.hypot(target.x + dx - ret.cx, target.y + dy - ret.cy) < 85:
+            return None
+        self._local_used = True
+        bx, by, w, h = target.box
+        return FishShadow(target.x + dx, target.y + dy, target.area, (target.conf or 0) * 100,
+                          (bx + dx, by + dy, w, h), 0.0, source=target.source)
+
+    def predict_swim(
+        self, ret: CastReticle, current: _TrackedFish, detections: list[FishShadow], now: float,
+        water: Frame | None, runtime: RuntimeProtocol, *, failed_check: bool = False,
+    ) -> None:
+        """Estimate the fish displacement in the pre-command scene, not in raw screen space."""
+        track = self.swim
+        self.lead = (0.0, 0.0)
+        origin, self._motion_origin = self._motion_origin, None
+        if track is None:
+            return
+        def skip(reason: str) -> None:
+            track.reset()
+            runtime.log(f"鱼影预判跳过：{reason}。", detail=True)
+
+        sample = self._history.motion_sample(ret)
+        if origin is None or not origin.live_synced or sample is None or not self._sample_consumed:
+            skip("缺少连续的有效观测")
+            return
+        if ret.state != 'miss' and not (failed_check and ret.state == 'hit'):
+            skip("落点无效或已经锁定")
+            return
+        if current.last_seen_at != now or self._local_used:
+            skip("未重新检测到当前鱼影")
+            return
+        if current.is_gold or origin.is_gold or self.bank is not None or self.is_clamped(ret):
+            skip("金色鱼影、贴岸或移动受限")
+            return
+        dt = now - origin.last_seen_at
+        if not 0.05 <= dt <= 0.75:
+            skip("观测间隔超出范围")
+            return
+        close = [f for f in detections if math.hypot(f.cx-current.x, f.cy-current.y) <= 110]
+        if (len(close) != 1 or math.hypot(close[0].cx-current.x, close[0].cy-current.y) > 1
+                or not 0.55 * origin.area <= close[0].area_px <= 1.8 * origin.area):
+            skip("附近多目标或鱼影大小突变")
+            return
+        if close[0].bank_offset is not None:
+            skip("贴岸保护")
+            return
+        dx, dy, rx, ry = sample
+        inferred = self.shift is None
+        if self.shift is not None:
+            sx, sy = self.shift
+        else:
+            # Infer pan from the applied command only on previously learned axes.
+            # Never feed this measurement back into the relative gain estimator.
+            if not self.x.ready or not self.y.ready:
+                skip("背景配准失败且倍率尚未确认")
+                return
+            if math.hypot(rx, ry) < 8:
+                skip("无法确认输入响应")
+                return
+            gx, gy = self._sent_gains
+            ex, ey = dx / gx, dy / gy
+            sx, sy = rx - ex, ry - ey
+            if (math.hypot(sx, sy) > 125 or math.hypot(ex, ey) > 300
+                    or rx * ex + ry * ey < 0.15 * (ex * ex + ey * ey)):
+                skip("镜头偏移或输入响应不可信")
+                return
+            self._reference = None
+        tx, ty = current.x - origin.x - sx, current.y - origin.y - sy
+        if failed_check:
+            # A new fish near the ring is not necessarily the one we followed.
+            # Reject swaps in the motion-compensated frame, including a second
+            # plausible fish near the old projected position.
+            radius = min(135.0, 14.0 + dt * 220.0)
+            if (math.hypot(tx, ty) > radius or sum(
+                math.hypot(f.cx - origin.x - sx, f.cy - origin.y - sy) <= radius for f in detections
+            ) != 1):
+                skip("复核目标跳变或身份不明")
+                return
+        previous = track.ahead
+        track.update(tx, ty, dt, latency=dt * 0.85, inferred=inferred)
+        if track.samples:
+            self.lead = safe_lead(water, current.x, current.y, track.ahead)
+            if self.lead == (0.0, 0.0):
+                skip("预判路径靠岸或缺少可靠水域")
+                return
+        elif previous == (0.0, 0.0):
+            skip("静止、速度过低或位移异常")
+            return
+        if track.samples or previous != (0.0, 0.0):
+            state = '停游/降级' if not track.samples else '起游' if track.samples == 1 else '直游'
+            runtime.log(
+                f"鱼影运动预判[{state}] 来源={'倍率推算' if inferred else '背景配准'}，"
+                f"间隔 {dt * 1000:.0f}ms，净位移 ({tx:.1f},{ty:.1f})，"
+                f"提前 ({self.lead[0]:.1f},{self.lead[1]:.1f})，上次提前量与本帧位移差 "
+                f"{math.hypot(tx-previous[0], ty-previous[1]):.1f}px。", detail=True,
+            )
+
+    def resume_recheck(
+        self, frame: Frame, ret: CastReticle, current: _TrackedFish, detections: list[FishShadow],
+        water: Frame | None, runtime: RuntimeProtocol,
+    ) -> None:
+        """Consume a failed verification frame exactly once, independently of gain learning."""
+        if self.swim is None:
+            self.clear_history()
+            return
+        # The camera may have moved since the preview. Re-register the actual
+        # recheck frame against the pre-input scene, not against the preview.
+        prev = self._history.prev_ret
+        self.shift = None
+        if prev is not None and self._before is not None:
+            self.shift = camera_shift(self._before, scene_sample(frame), (prev.cx, prev.cy))
+        self.predict_swim(ret, current, detections, current.last_seen_at, water, runtime, failed_check=True)
+        self._clear_input()
+
+    def update_lead(self, old: _TrackedFish, new: _TrackedFish, now: float) -> None:
+        self.lead = (0.0, 0.0)
+        if (new.last_seen_at != now or new.vel_samples < 2 or new.vel_samples <= old.vel_samples
+                or self._local_used or new.is_gold
+                or self.shift is None or math.hypot(*self.shift) > 4 or new.speed < 24):
+            return
+        dx, dy = new.x - old.x, new.y - old.y
+        if dx * old.vx + dy * old.vy < 0.85 * max(1, math.hypot(dx, dy) * old.speed):
+            return
+        seconds = min(0.22, max(0.06, (now - old.last_seen_at) * 0.65), 20.0 / new.speed)
+        self.lead = (new.vx * seconds, new.vy * seconds)
+
+    def approach_move(
+        self, ret: CastReticle, aim_x: float, aim_y: float, dist: float, *,
+        direct: bool = False, center: bool = False,
+    ) -> tuple[int, int]:
+        probing = direct and self._probe_first
+        self._probe_first = False
+        ex, ey = aim_x - ret.cx, aim_y - ret.cy
+        if self.bank is not None:
+            # Do not add a lead or a learned float bias back toward land.
+            ex += self.bank[0]
+            ey += self.bank[1]
+        elif not center and dist > 50:
+            bx, by = self.profile.landing_bias()
+            ex += self.lead[0] - bx
+            ey += self.lead[1] - by
+        self.gain_x = self.x.gain_at(ret.cx, ret.cy)
+        self.gain_y = self.y.gain_at(ret.cx, ret.cy) / self._vertical_scale
+
+        def command(error: float, gain: float, axis: AxisResponse, chunk: int, probe: int, fine: int) -> int:
+            ready = axis.ready
+            if direct and ready and not probing:
+                fraction, limit = (0.94, 4 * chunk) if axis.relative_only else (0.985, 10 * chunk)
+            elif direct:
+                # Scale the first sample for the native resolution. A failed long
+                # cast always gets a short recovery probe, even on a 4K display.
+                fraction, limit = 0.60, round(probe * (1 if probing else self.profile.scale))
+            elif dist > _CAST_DIRECT_MIN_DISTANCE:
+                # At high gains one legal input may move the ring only 6px.
+                fraction = 0.92 if ready else 0.80
+                limit = min(3 * chunk, max(chunk, round(60 * gain))) if ready else chunk
+            else:
+                fraction = 0.88 if center or ready else 0.68
+                limit = min(2 * chunk, max(chunk, round(30 * gain))) if ready else min(chunk, round(fine * self.profile.scale))
+            return max(-limit, min(limit, round(error * gain * fraction)))
+
+        move = (command(ex, self.gain_x, self.x, 460, 320, 180),
+                command(ey, self.gain_y, self.y, 260, 240, 145))
+        if self.swim is not None and self.lead != (0.0, 0.0) and not center and dist > 50 and self.bank is None:
+            # Log the difference after clipping, not just the requested lead.
+            self._lead_input = (
+                move[0] - command(ex - self.lead[0], self.gain_x, self.x, 460, 320, 180),
+                move[1] - command(ey - self.lead[1], self.gain_y, self.y, 260, 240, 145),
+            )
+        return move
+
+
 @dataclass
 class _CastResponse:
     """Track one outstanding move, independently of camera animation and prior moves."""
@@ -4037,6 +4489,7 @@ class _CastResponse:
     samples: int = 0
     first_pixels: Frame | None = None
     frame_updated: bool = False
+    checked_target: bool = False
 
     def observe(self, frame: Frame) -> None:
         self.samples += 1
@@ -4383,6 +4836,13 @@ def _compute_steering_step(
         # around `anchor` (1.35x radius for large fish >= 450 px) so off-center
         # fish heads are locked without bouncing back to centroid or tripping clamping.
         if isinstance(active, _MicroProbing):
+            if (isinstance(servo, _AdaptiveReticleServo) and target.first_live_snap and not target.live_synced
+                    and target.first_snap_miss_streak >= 3 and active.step >= 1):
+                # The full unmasked aiming scans never saw the pre-hold target.
+                # Keep the inward correction and one probe, but do not spend the
+                # rest of the deadline sweeping a pre-pan screen coordinate.
+                runtime.log("瞄准镜头下连续未重获鱼影，停止按旧位置微扫。", detail=True)
+                return _ExitNeedCancelPull(reason="on_target_miss", abort_triggered=False, target=target)
             probing = replace(active, step=active.step + 1)
         else:
             probing = _MicroProbing(
@@ -4393,7 +4853,13 @@ def _compute_steering_step(
                 stuck_steps=0,
             )
             # Step zero makes one inward correction before the six hex probes.
-            if servo.flick and dist > 6.0:
+            if isinstance(servo, _AdaptiveReticleServo) and servo.bank is not None:
+                dx, dy = servo.bank
+                gap = math.hypot(target.x + dx - ret.cx, target.y + dy - ret.cy)
+                if gap > 6:
+                    move = servo.approach_move(ret, target.x, target.y, dist, center=True)
+                    return _SteeringMove(phase=replace(probing, step=0), move=move)
+            elif servo.flick and dist > 6.0:
                 # Prioritize centering over a wide probe, even on slower devices.
                 move = servo.approach_move(ret, target.x, target.y, dist, center=True)
                 return _SteeringMove(phase=replace(probing, step=0), move=move)
@@ -4600,11 +5066,14 @@ def _confirm_verified_hit(
     abort_check: Callable[[Frame, CastReticle | None], str | None] | None,
     move_fn: Callable[..., object],
     monotonic_fn: Callable[[], float],
+    ocean_water: Callable[[], Frame | None] | None = None,
 ) -> _VerifiedHitOutcome:
     """Recheck a coastal solid-ring lock before release, nudging once if off-center."""
     cur_target = _phase_target(phase)
     preview_xy = (ret.cx, ret.cy)
     frame = runtime.capture()
+    tracking = isinstance(servo, _AdaptiveReticleServo) and servo.swim is not None
+    captured_at = monotonic_fn() if tracking else now_t
     evidence.last_frame = frame
     evidence.last_aim_frame = frame
     recheck_ret = detect_reticle(frame, preview_xy)
@@ -4641,7 +5110,13 @@ def _confirm_verified_hit(
     if recheck_ret is not None and recheck_ret.state == "hit" and (nearby is not None or can_cast_without_detection):
         confirmed_target = cur_target
         if nearby is not None:
+            if isinstance(servo, _AdaptiveReticleServo) and stable_lock:
+                servo.observe_target(recheck_ret, nearby, recheck_fish, now_t, runtime)
             edge_x, edge_y = nearby.cx - recheck_ret.cx, nearby.cy - recheck_ret.cy
+            if isinstance(servo, _AdaptiveReticleServo) and servo.profile.mode == "pond" and nearby.bank_offset:
+                # Keep a safe solid lock rather than centering back onto the grass.
+                edge_x += nearby.bank_offset[0]
+                edge_y += nearby.bank_offset[1]
             edge_dist = math.hypot(edge_x, edge_y)
             if (
                 center_nudges_done == 0
@@ -4649,10 +5124,39 @@ def _confirm_verified_hit(
                 and monotonic_fn() + _COASTAL_CAST_CENTER_RECHECK_HEADROOM_S < aim_deadline
             ):
                 step = min(_COASTAL_CAST_CENTER_STEP_FRACTION, _COASTAL_CAST_CENTER_MAX_STEP / edge_dist)
+                isolated = False
+                if isinstance(servo, _AdaptiveReticleServo):
+                    isolated = sum(math.hypot(f.cx - anchor[0], f.cy - anchor[1]) <= 125 for f in recheck_fish) == 1
+                    step = servo.center_step(
+                        (edge_x, edge_y), drift=drift, isolated=isolated,
+                        ordinary=not require_gold and not nearby.is_gold and quality_policy == "all",
+                        confidence=_ai_conf_of(nearby) or 0.0,
+                    )
                 dx = round(edge_x * step * servo.gain_x)
                 dy = round(edge_y * step * servo.gain_y)
                 next_phase = _ApproachTarget(target=_TrackedFish.from_live(nearby, monotonic_fn()))
-                servo.send_single(runtime.controller, recheck_ret, dx, dy, move_fn=move_fn)
+                settle_s = _CAST_AIM_STEP_SETTLE_S
+                if isinstance(servo, _AdaptiveReticleServo):
+                    servo.clear_history()
+                    runtime.log(
+                        f"自适应收心：瞄准点相对中心 ({edge_x:.0f},{edge_y:.0f})，计划移动 {edge_dist * step:.1f}px，"
+                        f"漂移 {drift:.1f}px，局部唯一={isolated}，置信度 {_ai_conf_of(nearby) or 0.0:.2f}。",
+                        detail=True,
+                    )
+                    # A single capped Y command can move only 6.5px at gain 40.
+                    # Split the same bounded centering step on a confirmed axis.
+                    limit_x = 3 * 460 if servo.x.ready else 460
+                    limit_y = 5 * 260 if servo.y.ready else 260
+                    dx, dy = max(-limit_x, min(limit_x, dx)), max(-limit_y, min(limit_y, dy))
+                    servo.send_split(
+                        runtime.controller, recheck_ret, dx, dy, move_fn=move_fn,
+                        between_chunks=lambda: runtime.sleep(_CAST_CHUNK_GAP_S),
+                    )
+                    settle_s = servo.profile.settle_s
+                    if abs(dx) > 460 or abs(dy) > 260:
+                        settle_s = max(0.115, settle_s)
+                else:
+                    servo.send_single(runtime.controller, recheck_ret, dx, dy, move_fn=move_fn)
                 runtime.log(
                     f"抛竿前收心：鱼影偏离落点中心 {edge_dist:.0f}px，微调一次后重新确认。",
                     detail=True,
@@ -4661,10 +5165,13 @@ def _confirm_verified_hit(
                     phase=next_phase,
                     ret=recheck_ret,
                     now_t=now_t,
-                    sleep_s=_CAST_AIM_STEP_SETTLE_S,
+                    sleep_s=settle_s,
                     center_nudge_used=True,
                 )
             confirmed_target = _TrackedFish.from_live(nearby, now_t)
+        if isinstance(servo, _AdaptiveReticleServo):
+            offset = f"{nearby.cx - anchor[0]:.0f},{nearby.cy - anchor[1]:.0f}" if nearby else "未检出"
+            runtime.log(f"自适应松手复核：落点 {anchor}，鱼影相对中心 ({offset})，帧间漂移 {drift:.1f}px。", detail=True)
         evidence.record_hit(frame, recheck_ret)
         runtime.log(
             "抛竿前复核：白实线附近仍有目标鱼影，松手抛竿。" if nearby is not None
@@ -4678,14 +5185,23 @@ def _confirm_verified_hit(
     next_phase = phase
     next_now = now_t
     if relocated is not None:
-        reanchored = _TrackedFish.from_live(relocated, monotonic_fn())
+        reanchored = _TrackedFish.from_live(relocated, captured_at if tracking else monotonic_fn())
         next_phase = _ApproachTarget(target=reanchored)
         next_now = reanchored.last_seen_at
         runtime.log("抛竿前复核未锁定目标，重新定位鱼影继续瞄准。", detail=True)
     elif isinstance(phase, (_ApproachTarget, _MicroProbing)):
         next_phase = replace(phase, target=phase.target.with_cleared_velocity())
-    # Do not calibrate/clamp against a movement from before the recheck.
-    servo.clear_history()
+    # Pause on hit, resume only when the failed recheck supplies a fresh fish.
+    if (isinstance(servo, _AdaptiveReticleServo) and tracking and relocated is not None
+            and recheck_ret is not None and recheck_ret.state in ("hit", "miss")
+            and isinstance(next_phase, _ApproachTarget) and stable_lock):
+        water = relocated.lead_water if servo.profile.mode == "pond" else (ocean_water() if ocean_water else None)
+        servo.resume_recheck(frame, recheck_ret, next_phase.target, recheck_fish, water, runtime)
+        servo.bank = relocated.bank_offset
+    else:
+        if tracking:
+            runtime.log("鱼影预判跳过：复核无连续目标或落点漂移过大。", detail=True)
+        servo.clear_history()
     return _RecheckContinue(
         phase=next_phase,
         ret=recheck_ret,
@@ -4849,6 +5365,8 @@ def aim_and_cast_reticle(
     verify_fish_before_release: bool = False,
     predictive_lead: bool = True,
     direct_first_move: bool = False,
+    adaptive_mode: CastMode | None = None,
+    motion_lead: bool = False,
     unhide_upward_on_miss: bool = False,
 ) -> AimResult:
     """Hold Left Mouse Button and closed-loop steer the cast reticle onto a fish until solid HIT.
@@ -4880,6 +5398,7 @@ def aim_and_cast_reticle(
     # use the new locked-camera position.
     trace_approach = direct_first_move and track_coastal_target
     direct_pending = trace_approach
+    followup_used = False
     settling = False
     response = _CastResponse(deadline=0.0, near=False)
     retry_used = False
@@ -4887,6 +5406,7 @@ def aim_and_cast_reticle(
     retry_pixels: Frame | None = None
     settle_count = 0
     previous_sample: CastReticle | None = None
+    previous_compensated: CastReticle | None = None
     previous_pixels: Frame | None = None
     quality_policy = normalize_fish_target_quality(target_quality)
     adapter.release()
@@ -4894,10 +5414,23 @@ def aim_and_cast_reticle(
 
     init_now = task_time.monotonic()
     active_tracker = tracker if tracker is not None else CoastalAdaptiveTracker()
-    trial = active_tracker._flick_trial if trace_approach else None
+    trial = active_tracker._flick_trial if trace_approach and adaptive_mode is None else None
     evidence = _AimEvidence(last_frame=runtime.capture())
-    servo = _ReticleServo(active_tracker, runtime.capture_vertical_scale, flick=trace_approach)
-    if trace_approach and not active_tracker.allow_flick():
+    adaptive: _AdaptiveReticleServo | None = None
+    if adaptive_mode is not None:
+        size = raw_size(runtime)
+        profile = active_tracker.adaptive_profile
+        if profile is None or profile.mode != adaptive_mode or profile.size != size:
+            profile = AdaptiveProfile(adaptive_mode, size)
+            active_tracker.adaptive_profile = profile
+            runtime.log(f"甩狙2.0原始分辨率 {size or '未知，仅本次学习'}，初始倍率 "
+                        f"({profile.x.gain:.2f},{profile.y.gain:.2f})。", detail=True)
+        adaptive = _AdaptiveReticleServo(active_tracker, runtime.capture_vertical_scale, profile)
+        if motion_lead:
+            adaptive.swim = SwimTrack()
+            runtime.log("甩狙2.0：鱼影运动预判已开启。", detail=True)
+    servo = adaptive or _ReticleServo(active_tracker, runtime.capture_vertical_scale, flick=trace_approach)
+    if adaptive is None and trace_approach and not active_tracker.allow_flick():
         direct_pending = False
         runtime.log("连续两次首段过冲，本次改用分段瞄准。", detail=True)
     phase: _AimPhase = (
@@ -4921,7 +5454,11 @@ def aim_and_cast_reticle(
         if fish_detector is not None:
             fishes = fish_detector(img)
             if exclude_xy is not None and not first_live_snap:
-                return [f for f in fishes if abs(f.cx - exclude_xy[0]) > 72.0 or abs(f.cy - exclude_xy[1]) > 50.0]
+                # The broad glare mask can hide the very last correction. Keep
+                # confident model detections outside the bright center in V3.
+                return [f for f in fishes if abs(f.cx - exclude_xy[0]) > 72.0 or abs(f.cy - exclude_xy[1]) > 50.0
+                        or (adaptive_mode == "pond" and f.source == "ai_fish" and f.peak_contrast >= 65
+                            and math.hypot(f.cx - exclude_xy[0], f.cy - exclude_xy[1]) >= 32)]
             return fishes
         if cached_ocean is None:
             cached_ocean = segment_open_ocean(img, tracker=active_tracker)
@@ -4936,7 +5473,9 @@ def aim_and_cast_reticle(
     plan: _ReleasePlan
     set_left_hold(adapter, True, allow_background=False)
     try:
-        runtime.sleep(max(0.18, min(0.25, fallback_hold_s)))
+        # The first pond capture at 250ms often precedes the ring, which costs
+        # another capture and a missed-frame delay. Let the camera start zooming.
+        runtime.sleep(0.36 if adaptive_mode == "pond" else max(0.18, min(0.25, fallback_hold_s)))
         aim_started_at = task_time.monotonic()
         aim_deadline = aim_started_at + timeout_s
         loop_exit: _LoopExit | None = None
@@ -4986,6 +5525,8 @@ def aim_and_cast_reticle(
                 if unhide_upward_on_miss and not settling and missing_ret_streak in (2, 3, 4):
                     if missing_ret_streak == 2:
                         runtime.log("未识别到抛竿落点，疑似被岸边草地遮挡，尝试上移落点显露。", detail=True)
+                    if adaptive is not None:
+                        adaptive.clear_history()
                     relative_camera(runtime.controller, 0, -240, humanize=False)
                     runtime.sleep(0.09)
                     continue
@@ -5025,10 +5566,33 @@ def aim_and_cast_reticle(
             # Wait for actual reticle motion, even when the game renders fresh
             # scenery. Never stack compensation on an unacknowledged command.
             retry_now = False
-            if trace_approach and ret.state != "hit" and servo.awaiting_response(ret, near=response.near):
+            if adaptive is not None:
+                adaptive.measure(frame)
+            if (adaptive is not None and ret.state == "hit" and adaptive.awaiting_response(ret, near=True)
+                    and now_t < response.deadline - (0.0 if adaptive.nudging_lock() else 0.20)):
+                # A solid ring can appear before the input takes effect. Give the
+                # command a chance to arrive before taking the verification frame.
+                response.observe(frame)
+                runtime.sleep(0.012)
+                continue
+            recovered: list[FishShadow] | None = None
+            waiting = trace_approach and ret.state != "hit" and servo.awaiting_response(ret, near=response.near)
+            if (waiting and adaptive is not None and adaptive.shift is None and ret.state == "miss"
+                    and response.samples >= 2 and now_t >= response.deadline - 0.12 and not response.checked_target):
+                response.checked_target = True
+                cached_ocean = None
+                visible = _scan_fish(frame, None, False)
+                if runtime.stopped:
+                    loop_exit = _ExitUserStopped(frame=frame)
+                    break
+                if adaptive.recovered_progress(ret, visible, now_t):
+                    recovered = visible
+                    waiting = False
+                    runtime.log("镜头运动抵消落点位移，已按鱼影与落点间距确认响应。", detail=True)
+            if waiting:
                 response.observe(frame)
                 if now_t < response.deadline:
-                    runtime.sleep(_CAST_DIRECT_SAMPLE_GAP_S)
+                    runtime.sleep(0.012 if adaptive is not None else _CAST_DIRECT_SAMPLE_GAP_S)
                     continue
                 detail = servo.response_detail(ret, response.samples)
                 if settling or retry_used or ret.state != "miss":
@@ -5064,12 +5628,17 @@ def aim_and_cast_reticle(
                 # Copy a small frame sample; some backends reuse their capture buffer.
                 pixels = frame[::16, ::16]
                 duplicate = previous_pixels is not None and drift == 0 and np.array_equal(previous_pixels, pixels)
+                # Raw pixels still decide duplicate frames. Compare both reticle
+                # positions relative to the same pre-command scene for settling.
+                compensated = adaptive.compensated(ret) if adaptive is not None and adaptive.shift is not None else None
+                if compensated is not None and previous_compensated is not None:
+                    drift = math.hypot(compensated.cx - previous_compensated.cx, compensated.cy - previous_compensated.cy)
                 moving = drift > _CAST_DIRECT_DRIFT_PX
                 if trial is not None and previous is not None:
                     prior_gap = math.hypot(previous.cx - cur_target.x, previous.cy - cur_target.y)
                     if gap - prior_gap >= 24.0:
                         trial.rejected = "首段明显回弹"
-                observe = ret.state != "hit" and (previous is None or moving or duplicate)
+                observe = recovered is None and ret.state != "hit" and (previous is None or moving or duplicate)
                 status = "重复画面" if duplicate else "继续观察" if observe else "结束观察"
                 runtime.log(
                     f"首段复测：落点 {ret.state} ({ret.cx},{ret.cy})，距目标 {gap:.0f}px，"
@@ -5081,15 +5650,19 @@ def aim_and_cast_reticle(
                         loop_exit = _ExitNeedCancelPull(reason="timeout", abort_triggered=False, target=cur_target)
                         break
                     previous_sample = ret
+                    previous_compensated = compensated
                     previous_pixels = pixels.copy()
                     near_or_moving = gap <= _CAST_DIRECT_NEAR_PX or moving
-                    runtime.sleep(_CAST_AIM_STEP_SETTLE_S if near_or_moving else _CAST_DIRECT_SAMPLE_GAP_S)
+                    runtime.sleep(0.016 if adaptive is not None else (
+                        _CAST_AIM_STEP_SETTLE_S if near_or_moving else _CAST_DIRECT_SAMPLE_GAP_S
+                    ))
                     continue
                 if moving or duplicate:
                     servo.clear_history()
-                active_tracker.record_flick_result(
-                    overshot=ret.state != "hit" and servo.crossed_target(ret, cur_target),
-                )
+                if adaptive is None:
+                    active_tracker.record_flick_result(
+                        overshot=ret.state != "hit" and servo.crossed_target(ret, cur_target),
+                    )
 
             # Calibrate before processing a solid lock, including single-step hits.
             before_gain = (servo.gain_x, servo.gain_y)
@@ -5098,6 +5671,26 @@ def aim_and_cast_reticle(
                 runtime.log(f"纠偏重试收到反馈：{servo.response_detail(ret, response.samples + 1)}。", detail=True)
                 servo.clear_history()
                 retrying = False
+            elif adaptive is not None:
+                if not settling and adaptive.has_motion_sample(ret):
+                    # Learn when a new frame normally reflects an input. A missed poll
+                    # costs more than a slightly longer initial wait on slower devices.
+                    # One additional poll costs a full capture and detection.
+                    # Follow repeated late frames past the old 165ms ceiling, but
+                    # do not learn a boundary stall as normal input latency.
+                    if response.samples <= 2:
+                        delta = 0.012 if response.samples else -0.004
+                        adaptive.profile.settle_s = min(0.205, max(0.035, adaptive.profile.settle_s + delta))
+                observed = adaptive.response(ret)
+                if observed is not None:
+                    shift = adaptive.shift
+                    motion = f"({shift[0]:.1f},{shift[1]:.1f})" if shift is not None else "未知"
+                    runtime.log(
+                        f"自适应反馈：镜头偏移 {motion}，沿输入方向 {observed[2]:.1f}px，"
+                        f"额外采样 {response.samples} 次，纠偏等待 {adaptive.profile.settle_s * 1000:.0f}ms。",
+                        detail=True,
+                    )
+                adaptive.observe_move(frame, ret, direct=settling)
             else:
                 servo.calibrate(ret, direct=settling)
             if trace_approach and not settling and before_gain != (servo.gain_x, servo.gain_y):
@@ -5111,6 +5704,19 @@ def aim_and_cast_reticle(
                     detail=True,
                 )
             settling = False
+
+            if adaptive is not None and isinstance(phase, _ApproachTarget):
+                if adaptive.shift is None or math.hypot(*adaptive.shift) > 4:
+                    # Keep camera motion out of the fish velocity estimate and
+                    # project the gold-target gate into the same frame as the ring.
+                    cached_ocean = None
+                    target = phase.target.with_cleared_velocity()
+                    if adaptive.shift is not None and target.live_synced:
+                        sx, sy = adaptive.shift
+                        target = replace(target, x=target.x + sx, y=target.y + sy)
+                    phase = replace(phase, target=target)
+                    cur_target = target
+                    adaptive.lead = (0.0, 0.0)
 
             # Gate incidental gold-target hits before the final release check. Ordinary casts
             # must not be gated against pre-aim coordinates: holding LMB shifts the camera
@@ -5126,6 +5732,10 @@ def aim_and_cast_reticle(
 
             if ret.state == "hit":
                 direct_pending = False
+                if adaptive is not None and adaptive.swim is not None:
+                    # A provisional hit suspends output; the verification frame
+                    # determines whether tracking should resume or end.
+                    adaptive.lead = (0.0, 0.0)
             rechecked = False
             if ret.state == "hit" and hit_allowed and verify_fish_before_release:
                 rechecked = True
@@ -5141,6 +5751,7 @@ def aim_and_cast_reticle(
                     evidence=evidence,
                     detect_reticle=_detect_reticle,
                     scan_fish=_scan_fish,
+                    ocean_water=lambda: cached_ocean,
                     abort_check=abort_check,
                     move_fn=relative_camera,
                     monotonic_fn=task_time.monotonic,
@@ -5188,9 +5799,20 @@ def aim_and_cast_reticle(
             # Cache ocean_mask once on the locked aiming camera (~3x faster loop) and mask out the
             # active cast reticle itself so its glowing ring/halo on dark night water is never
             # self-detected as a moving fish shadow.
+            if adaptive is not None and not rechecked:
+                adaptive.bank = None
             if not rechecked:
                 ret_exclude = (float(ret.cx), float(ret.cy)) if ret.state in ("hit", "miss") else None
-                all_fishes = _scan_fish(frame, ret_exclude, _phase_first_live_snap(phase))
+                local = None
+                if adaptive is not None and isinstance(phase, _ApproachTarget) and quality_policy == "all":
+                    local = adaptive.track_local(phase.target, ret, now_t)
+                old_target = _phase_target(phase)
+                if recovered is not None:
+                    all_fishes = recovered
+                elif local is not None:
+                    all_fishes = [local]
+                else:
+                    all_fishes = _scan_fish(frame, ret_exclude, _phase_first_live_snap(phase))
                 phase = _refresh_phase_from_scan(
                     phase,
                     ret,
@@ -5201,17 +5823,62 @@ def aim_and_cast_reticle(
                     runtime=runtime,
                 )
 
+                if (adaptive is not None and adaptive_mode == "pond" and isinstance(phase, (_ApproachTarget, _MicroProbing))
+                        and phase.target.live_synced and phase.target.last_seen_at == now_t and local is None):
+                    fresh = match_fish_shadow(all_fishes, (phase.target.x, phase.target.y), max_distance=1.0,
+                                              is_gold=phase.target.is_gold)
+                    if fresh is not None and fresh.bank_offset is not None:
+                        adaptive.bank = fresh.bank_offset
+                        runtime.log(f"贴岸鱼影 ({fresh.cx:.0f},{fresh.cy:.0f})，落点向水内偏移 {adaptive.bank}。", detail=True)
+                if adaptive is not None and old_target is not None and isinstance(phase, _ApproachTarget):
+                    current = phase.target
+                    if adaptive.swim is not None:
+                        water = cached_ocean
+                        if adaptive_mode == "pond":
+                            matched = match_fish_shadow(all_fishes, (current.x, current.y), max_distance=1.0)
+                            water = matched.lead_water if matched is not None else None
+                        adaptive.predict_swim(ret, current, all_fishes, now_t, water, runtime)
+                    if current.last_seen_at == now_t and local is None and adaptive.shift is None:
+                        matched = match_fish_shadow(all_fishes, (current.x, current.y), max_distance=1.0)
+                        if matched is not None:
+                            adaptive.observe_target(ret, matched, all_fishes, now_t, runtime)
+                    if adaptive.swim is None:
+                        adaptive.update_lead(old_target, current, now_t)
+                    if current.first_live_snap and current.first_snap_miss_streak == 1 and direct_pending:
+                        # Reacquire after the opening camera transition before issuing
+                        # any command against the stale pre-aim position.
+                        continue
+
             clamp_outcome = _update_clamp_state(phase, ret, servo, runtime=runtime)
             if isinstance(clamp_outcome, _ExitNeedCancelPull):
                 loop_exit = clamp_outcome
                 break
             phase = clamp_outcome
 
+            # A cold probe followed by an independent correction can establish the
+            # gain mid-cast. Allow one long follow-up only on a fresh target lock.
+            if (
+                adaptive is not None and adaptive.just_confirmed and not followup_used and not retry_used
+                and isinstance(phase, _ApproachTarget) and phase.target.last_seen_at == now_t
+                and ret.state == "miss"
+            ):
+                ex, ey = phase.target.x - ret.cx, phase.target.y - ret.cy
+                if (abs(ex) > 120 and adaptive.x.ready) or (abs(ey) > 120 and adaptive.y.ready):
+                    direct_pending = followup_used = True
+                    previous_sample = previous_compensated = previous_pixels = None
+                    settle_count = 0
+                    runtime.log("甩狙2.0已确认倍率，按当前鱼影位置快速补移。", detail=True)
+
+            if adaptive is not None and adaptive.swim is not None:
+                adaptive._lead_input = (0, 0)
+                if not isinstance(phase, _ApproachTarget) or retry_now:
+                    adaptive.swim.reset()
+                    adaptive.lead = (0.0, 0.0)
             step_outcome = _compute_steering_step(
                 phase,
                 ret,
                 servo,
-                predictive_lead=predictive_lead,
+                predictive_lead=predictive_lead and adaptive is None,
                 evidence=evidence,
                 runtime=runtime,
                 direct_first_move=direct_pending,
@@ -5245,6 +5912,8 @@ def aim_and_cast_reticle(
                         break
                     retrying = True
                 reason = "首段直达" if step_outcome.direct else "闭环纠偏"
+                if step_outcome.direct and followup_used:
+                    reason = "校准补移"
                 if isinstance(phase, _MicroProbing):
                     reason = "微扫" if phase.step else "收心纠偏"
                 runtime.log(
@@ -5257,14 +5926,46 @@ def aim_and_cast_reticle(
                     direct=step_outcome.direct, retry=retry_now,
                     probing=isinstance(phase, _MicroProbing) and phase.step > 0,
                 )
+            if adaptive is not None:
+                # Use the recheck image, reticle and observation time as a single
+                # baseline. A correction from a rejected hit is motion-only.
+                resume = (rechecked and adaptive.swim is not None and isinstance(phase, _ApproachTarget)
+                          and phase.target.last_seen_at == now_t and evidence.last_aim_frame is not None)
+                sample_frame = evidence.last_aim_frame if resume else frame
+                adaptive.prepare_sample(
+                    frame if sample_frame is None else sample_frame, ret,
+                    eligible=not retry_now and (not rechecked or resume) and isinstance(phase, _ApproachTarget),
+                    reference=(phase.target if isinstance(phase, _ApproachTarget)
+                               and phase.target.last_seen_at == now_t else None),
+                )
+                if resume:
+                    adaptive._reference = None
+            paced = step_outcome.direct or (adaptive is not None and (
+                abs(move_delta[0]) > 460 or abs(move_delta[1]) > 260
+            ))
             servo.send_split(
                 runtime.controller, ret, move_delta[0], move_delta[1], move_fn=relative_camera,
-                between_chunks=(lambda: runtime.sleep(_CAST_CHUNK_GAP_S)) if step_outcome.direct else None,
+                between_chunks=(lambda: runtime.sleep(_CAST_CHUNK_GAP_S)) if paced else None,
             )
+            if adaptive is not None and adaptive.swim is not None and adaptive.lead != (0.0, 0.0):
+                if not adaptive.has_motion_sample(ret):
+                    runtime.log("鱼影预判未应用：分段输入未全部完成。", detail=True)
+                    adaptive.clear_history()
+                elif adaptive._lead_input == (0, 0):
+                    runtime.log("鱼影预判未应用：近距保护、限幅或取整后输入不变。", detail=True)
+                else:
+                    runtime.log(f"鱼影预判已应用：输入增量 {adaptive._lead_input}，复核续追={rechecked}。", detail=True)
             if trace_approach:
                 response = _CastResponse(task_time.monotonic() + _CAST_RESPONSE_TIMEOUT_S, near=near_correction)
             settling = step_outcome.direct
-            runtime.sleep(_CAST_DIRECT_SETTLE_S if settling else _CAST_AIM_STEP_SETTLE_S)
+            if adaptive is not None:
+                delay = adaptive.profile.settle_s
+                if paced:
+                    multi_chunk = abs(move_delta[0]) > 460 or abs(move_delta[1]) > 260
+                    delay = max(0.115 if multi_chunk else 0.095, delay)
+                runtime.sleep(delay)
+            else:
+                runtime.sleep(_CAST_DIRECT_SETTLE_S if settling else _CAST_AIM_STEP_SETTLE_S)
 
         if loop_exit is None:
             if runtime.stopped:
@@ -5313,6 +6014,10 @@ def aim_and_cast_reticle(
     if isinstance(plan, _ReleaseStopped) or runtime.stopped:
         return AimResult("stopped", evidence.last_frame, evidence.drop_xy)
     if isinstance(plan, _ReleaseCancelled):
+        if adaptive is not None and plan.reason in ("out_of_range", "timeout", "no_reticle"):
+            # A device change can push a formerly safe direct move off screen.
+            # Probe on the next cast without overwriting the last known good file.
+            adaptive.profile.probe_next = True
         return _settle_cancelled_release(
             plan,
             runtime=runtime,
@@ -5322,6 +6027,8 @@ def aim_and_cast_reticle(
             monotonic_fn=task_time.monotonic,
         )
 
+    if adaptive is not None and isinstance(loop_exit, _ExitHitLocked) and not retry_used:
+        adaptive.commit(runtime)
     return evidence.build_result(
         plan.kind,
         plan.frame,
