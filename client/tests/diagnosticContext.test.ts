@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import boundaryCases from './exportPrivacyBoundary.json';
 
 import type { ExternalNotificationSettings } from '../src/types/config';
 import type { ProjectInterface } from '../src/types/interface';
@@ -322,4 +323,9 @@ it('keeps window geometry without exposing window titles or class names', () => 
   expect(toWebLogExport({ logs: [log] })['instance-1'][0].message).toBe(
     'near_misses=[0x12(class="[WINDOW]", title="[WINDOW]", client=800x600)]',
   );
+});
+
+it.each(boundaryCases)('uses shared word boundaries for %s', (message, expected) => {
+  const log = { timestamp: new Date(0), id: 'test', type: 'info' as const, message };
+  expect(toWebLogExport({ logs: [log] })['instance-1'][0].message).toBe(expected);
 });

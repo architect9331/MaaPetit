@@ -1,0 +1,54 @@
+[
+  [
+    "连接192.0.2.42失败",
+    "连接[NETWORK]失败"
+  ],
+  [
+    "接続192.0.2.42:443失敗",
+    "接続[NETWORK]失敗"
+  ],
+  [
+    "邮箱demo@example.org不可用",
+    "邮箱[EMAIL]不可用"
+  ],
+  [
+    "メールdemo@example.orgエラー",
+    "メール[EMAIL]エラー"
+  ],
+  [
+    "访问example.org失败",
+    "访问[NETWORK]失败"
+  ],
+  [
+    "接続先example.orgに到達できません",
+    "接続先[NETWORK]に到達できません"
+  ],
+  [
+    "密钥sk-demo1234567890已失效",
+    "密钥[REDACTED]已失效"
+  ],
+  [
+    "認証sk-demo1234567890エラー",
+    "認証[REDACTED]エラー"
+  ],
+  [
+    "主机localhost:7890异常",
+    "主机[NETWORK]异常"
+  ],
+  [
+    "地址AA:BB:CC:DD:EE:FF无效",
+    "地址[NETWORK]无效"
+  ],
+  [
+    "窗口title=\"demo\"异常",
+    "窗口title=\"[WINDOW]\"异常"
+  ],
+  [
+    "域名example.org和localhost连接超时",
+    "域名[NETWORK]和[NETWORK]连接超时"
+  ],
+  [
+    "task-demo1234567890 uuid=123456789 HTTP 403",
+    "task-demo1234567890 uuid=123456789 HTTP 403"
+  ]
+]

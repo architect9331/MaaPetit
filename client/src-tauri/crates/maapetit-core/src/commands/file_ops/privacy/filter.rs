@@ -52,7 +52,10 @@ impl Filter {
         )))
         .map_err(|_| "无法加载导出脱敏规则")?;
         let compile = |pattern: &str| {
-            RegexBuilder::new(pattern)
+            // The shared policy uses JavaScript's ASCII word boundaries. Scope
+            // the flag to the assertion so CJK literals and UTF-8 stay intact.
+            let pattern = pattern.replace(r"\b", r"(?-u:\b)");
+            RegexBuilder::new(&pattern)
                 .case_insensitive(true)
                 .build()
                 .map_err(|_| "无效的导出脱敏规则".to_owned())
@@ -228,5 +231,27 @@ impl Filter {
             }
             writeln!(writer, "{}", self.line(line.trim_end_matches(['\r', '\n'])))?;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_word_boundaries() {
+        let cases: Vec<(String, String)> = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/exportPrivacyBoundary.json"
+        )))
+        .unwrap();
+        let filter = Filter::new(Path::new("missing-data")).unwrap();
+        let mut failures = Vec::new();
+        for (input, expected) in cases {
+            if filter.line(&input) != expected {
+                failures.push(input);
+            }
+        }
+        assert!(failures.is_empty(), "mismatched redactions: {failures:?}");
     }
 }
