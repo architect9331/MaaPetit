@@ -2001,7 +2001,9 @@ def _clear_line_loss_popup(runtime: Runtime, f_vision: FishingVision) -> bool:
     if fresh is None or runtime.stopped:
         return False
     if has_fishing_blocking_popup_cue(fresh):
-        cleared, latest = dismiss_fishing_blocking_popup(runtime, fresh, defer_monthly_card_with_skip=True)
+        cleared, latest = dismiss_fishing_blocking_popup(
+            runtime, fresh, defer_monthly_card_with_skip=True, ignore_cooldown=True,
+        )
     else:
         cleared, latest = dismiss_line_loss_reward(runtime, fresh)
     if not cleared or runtime.stopped or latest is None or has_fishing_blocking_popup_cue(latest):

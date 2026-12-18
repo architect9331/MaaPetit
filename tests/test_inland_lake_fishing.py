@@ -27,7 +27,7 @@ from maapetit.agent.coastal_vision import (
     FishShadow,
     aim_and_cast_reticle,
 )
-from maapetit.agent.daily.runtime import FULL_ROI, OCRHit
+from maapetit.agent.daily.runtime import FULL_ROI, OCRHit, PopupCooldowns
 from maapetit.agent.fishing_shared import CastCaught, CastEscaped, StaminaReady
 from maapetit.agent.fishing_stats import VALID_MODES, FishingSessionTracker
 from maapetit.agent.fishing_stop import parse_fishing_stop_policy
@@ -2644,6 +2644,7 @@ class _PopupReplayRuntime:
     controller = None
 
     def __init__(self, frame_fn, ocr_fn, on_click=None) -> None:
+        self.popup_cooldowns = PopupCooldowns()
         self._frame_fn = frame_fn
         self._ocr_fn = ocr_fn
         self._on_click = on_click
@@ -2752,6 +2753,30 @@ class InlandLakeBlockingPopupTests(unittest.TestCase):
                     vision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
                     self.assertEqual(ilf._clear_line_loss_popup(rt, vision), expected)
                     self.assertEqual(dismiss.call_count, int(cue))
+
+    def test_line_loss_can_retry_during_normal_popup_cooldown(self) -> None:
+        clean = np.zeros((720, 1280, 3), dtype=np.uint8)
+        vision = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
+        for guide in (True, False):
+            with self.subTest(guide=guide), patch("maapetit.agent.ui_overlays.time.monotonic", return_value=100.0):
+                blocked = np.full_like(clean, (25, 50, 60))
+                if guide:
+                    blocked[565:615, 535:746] = (217, 250, 255)
+                    hits = [OCRHit("知道了", (535, 565, 211, 50))]
+                else:
+                    hits = [OCRHit("获得物品", (500, 130, 160, 30)), OCRHit("点击屏幕继续", (500, 600, 180, 30))]
+                rt = _PopupReplayRuntime(
+                    lambda: clean if len(rt.clicks) > 1 else blocked,
+                    lambda *, roi, frame: hits if frame is blocked else [],
+                )
+                with patch.object(rt, "diagnostic"):
+                    self.assertFalse(ilf.dismiss_fishing_blocking_popup(rt, blocked, max_steps=1)[0])
+                    self.assertFalse(ilf.dismiss_fishing_blocking_popup(rt, blocked)[0])
+                    self.assertEqual(len(rt.clicks), 1)
+                    self.assertTrue(ilf._clear_line_loss_popup(rt, vision))
+                    self.assertEqual(len(rt.clicks), 2)
+                    self.assertFalse(ilf.dismiss_fishing_blocking_popup(rt, blocked)[0])
+                    self.assertEqual(len(rt.clicks), 2)
 
     def test_line_loss_requires_unobstructed_hud_when_available(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

@@ -201,6 +201,15 @@ class GuideConfirmDismissTests(unittest.TestCase):
         self.assertEqual(len(runtime.clicks), 1)
         self.assertFalse(runtime.keys)
 
+    def test_reappearance_on_second_check_revalidates_and_escalates(self) -> None:
+        runtime = _Replay()
+        runtime.capture = Mock(side_effect=[runtime.closed, runtime.popup] * 2 + [runtime.closed] * 2)
+        cleared, latest = dismiss_fishing_blocking_popup(runtime, runtime.popup, max_steps=3)
+        self.assertTrue(cleared)
+        self.assertIs(latest, runtime.closed)
+        self.assertEqual(runtime.clicks, [(*GUIDE_CONFIRM_BUTTON_POINT, False), (*GUIDE_CONFIRM_BUTTON_POINT, True)])
+        self.assertEqual(len(runtime.keys), 1)
+
     def test_stop_during_second_check_prevents_capture(self) -> None:
         runtime = _Replay()
         runtime.sleep = lambda _: setattr(runtime, "stopped", True)
