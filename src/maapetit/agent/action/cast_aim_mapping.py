@@ -288,7 +288,7 @@ def ensure_cast_aim_ready(
                 CastAimReachStore(calibration_mode, content_size).save(reach)
             else:
                 _save_builtin_reach(calibration_mode, content_size)
-            runtime.log("自动抛竿标定完成，已开始使用实测标定。", detail=True)
+            runtime.log("自动抛竿标定成功：浮漂可达范围和鼠标移动倍率已实测并保存，开始使用实测标定。")
             return True
 
     applied = _apply_builtin_cast_aim(calibration_mode, content_size, tracker)

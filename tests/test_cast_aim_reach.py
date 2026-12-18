@@ -68,6 +68,38 @@ class CastAimReachPlannerTests(unittest.TestCase):
 
 
 class CastAimDefaultFallbackTests(unittest.TestCase):
+    def test_successful_auto_calibration_is_written_to_normal_log(self) -> None:
+        from maapetit.agent.action import cast_aim_mapping as mapping
+        from maapetit.agent.coastal_vision import CoastalAdaptiveTracker
+
+        messages: list[str] = []
+
+        def log(message: str, *_args, **kwargs) -> None:
+            if not kwargs.get("detail", False):
+                messages.append(message)
+
+        runtime = SimpleNamespace(
+            stopped=False,
+            frame_viewport=SimpleNamespace(content_size=(1280, 720)),
+            log=log,
+        )
+        tracker = CoastalAdaptiveTracker()
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"MAAPETIT_DATA_DIR": tmp}):
+            with patch.object(
+                mapping,
+                "run_cast_aim_calibration",
+                return_value=SimpleNamespace(succeeded=True, result=None),
+            ):
+                self.assertTrue(
+                    mapping.ensure_cast_aim_ready(
+                        runtime, None, None, None, mode="pond", tracker=tracker
+                    )
+                )
+        self.assertTrue(
+            any("自动抛竿标定成功" in message for message in messages),
+            messages,
+        )
+
     def test_ensure_uses_builtin_default_when_measurement_fails(self) -> None:
         from maapetit.agent.action import cast_aim_mapping as mapping
         from maapetit.agent.coastal_vision import CoastalAdaptiveTracker
