@@ -14,13 +14,15 @@ import { generateId } from '@/stores/helpers';
 import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
 import { inspectChannel } from '@/notifications/channel';
 import { FishingNotifications, SubscriptionLinks } from './notification/FishingNotifications';
+import { QqMarkdownPreview } from './notification/QqMarkdownPreview';
 import { ChannelAutomatic } from './notification/ChannelAutomatic';
 import { useWeixinPanel } from './notification/weixin/useWeixinPanel';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { reportMarkdownPreview, reportPreview } from '@/notifications/reportPreview';
 
-import { DeliveryReceipt, LatestDelivery } from './notification/DeliveryReceipt';
+import { DeliveryReceipt, LatestDelivery, NotificationHistory } from './notification/DeliveryReceipt';
+import { useNotificationHistory } from './notification/useNotificationHistory';
 import { testExternalNotification } from '@/utils/sendExternalNotification';
 
 type BindState = {
@@ -67,6 +69,9 @@ export function NotificationSection() {
       secretStoreError: state.secretStoreError,
       resetLockedConfigSecrets: state.resetLockedConfigSecrets,
     })),
+  );
+  const deliveryHistory = useNotificationHistory(
+    notificationHistory.latest?.source === 'test' ? notificationHistory.latest : null,
   );
   const { delivery, configs } = externalNotification;
   const hasLocked = hasLockedSecrets(lockedSecrets);
@@ -348,6 +353,37 @@ export function NotificationSection() {
               value={delivery.sendWhenStopped}
               onChange={(v) => setExternalNotificationDelivery({ sendWhenStopped: v })}
               disabled={!delivery.enable}
+            />
+          </div>
+        </div>
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className="mp-set-row-label">
+              <span>{t('notification.botCommands')}</span>
+              <HelpTip alwaysVisible content={t('notification.botCommandsHint')} />
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              ariaLabel={t('notification.botCommands')}
+              value={delivery.botCommands === true}
+              onChange={(v) => setExternalNotificationDelivery({ botCommands: v })}
+            />
+          </div>
+        </div>
+        <div className="mp-set-row">
+          <div className="mp-set-row-left">
+            <div className={clsx('mp-set-row-label', delivery.botCommands !== true && '!text-text-muted')}>
+              <span>{t('notification.botControl')}</span>
+              <HelpTip alwaysVisible content={t('notification.botControlHint')} />
+            </div>
+          </div>
+          <div className="mp-set-row-right">
+            <SwitchButton
+              ariaLabel={t('notification.botControl')}
+              value={delivery.botControl === true}
+              onChange={(v) => setExternalNotificationDelivery({ botControl: v })}
+              disabled={delivery.botCommands !== true}
             />
           </div>
         </div>
@@ -748,7 +784,11 @@ export function NotificationSection() {
         );
       })}
 
-      <LatestDelivery latest={notificationHistory.latest} />
+      {deliveryHistory.status === 'ready' && <NotificationHistory snapshot={deliveryHistory.snapshot} />}
+      {deliveryHistory.status === 'legacy' && <LatestDelivery latest={notificationHistory.latest} />}
+      {deliveryHistory.status === 'unavailable' && (
+        <p className="text-xs text-text-muted" role="status">{t('notification.historyUnavailable')}</p>
+      )}
 
       {/* 报告详略与预览 */}
       <div className="mp-card">
@@ -800,7 +840,7 @@ export function NotificationSection() {
         </div>
       </div>
 
-      <div id="notification-report-preview" className="mp-card p-4 space-y-3">
+      <div id="notification-report-preview" className="mp-card flex flex-col gap-3 p-4">
         <h3 className="text-sm font-medium text-text-primary">{t('notificationReport.previewTitle')}</h3>
         <p className="text-xs text-text-muted">{t('notificationReport.previewHint')}</p>
         <div className="flex flex-wrap gap-2" role="group" aria-label={t('notification.qqFormat')}>
@@ -812,13 +852,24 @@ export function NotificationSection() {
             </button>
           ))}
         </div>
-        {[progressPreview, preview].map(example => (
-          <pre key={example.title} className="whitespace-pre-wrap break-words rounded-lg border border-border bg-bg-canvas p-3 font-sans text-sm leading-6 text-text-primary">
-            {previewFormat === 'markdown'
-              ? reportMarkdownPreview(example)
-              : previewFormat === 'json' ? JSON.stringify(example, null, 2)
-                : [example.title, example.content].join('\n')}
-          </pre>
+        {[
+          { example: progressPreview, label: t('notificationReport.intervalPreview') },
+          { example: preview, label: t('notificationReport.endPreview') },
+        ].map(({ example, label }) => (
+          <figure key={label} className="m-0 min-w-0">
+            <figcaption className="mb-2 text-left text-xs font-semibold text-text-secondary">{label}</figcaption>
+            <div className="rounded-lg border border-border bg-bg-canvas p-3 text-sm leading-6 text-text-primary">
+              {previewFormat === 'markdown' ? (
+                <QqMarkdownPreview markdown={reportMarkdownPreview(example)} />
+              ) : (
+                <pre className="whitespace-pre-wrap break-words font-sans">
+                  {previewFormat === 'json'
+                    ? JSON.stringify({ title: example.title, content: example.content }, null, 2)
+                    : [example.title, example.content].join('\n')}
+                </pre>
+              )}
+            </div>
+          </figure>
         ))}
       </div>
       <FishingNotifications language={language} enabled={delivery.sendOnRadiantCatch !== false} automatic={delivery.enable}

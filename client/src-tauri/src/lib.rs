@@ -14,6 +14,22 @@ struct TauriEventSink(tauri::AppHandle);
 
 impl maapetit_maa::EventSink for TauriEventSink {
     fn emit(&self, event: &maapetit_maa::CoreEvent) -> bool {
+        if let maapetit_maa::CoreEvent::StateChanged { instance_id, kind } = event {
+            if let (Some(video), Some(maa)) = (
+                self.0.try_state::<commands::task_video::VideoHub>(),
+                self.0.try_state::<Arc<MaaState>>(),
+            ) {
+                video.on_state(&self.0, maa.inner(), instance_id, kind);
+            }
+        }
+        if let maapetit_maa::CoreEvent::ConfigChanged { .. } = event {
+            if let (Some(video), Some(config)) = (
+                self.0.try_state::<commands::task_video::VideoHub>(),
+                self.0.try_state::<Arc<AppConfigState>>(),
+            ) {
+                video.sync_dev_mode(config.snapshot().value["settings"]["devMode"] == true);
+            }
+        }
         let (event_name, result) = match event {
             maapetit_maa::CoreEvent::MaaCallback(event) => {
                 ("maa-callback", self.0.emit("maa-callback", event))
@@ -255,6 +271,9 @@ pub fn run() {
             maapetit_telemetry::init_at_startup(&app_config);
 
             // 先注册共享状态，再启动依赖这些状态的后台任务，避免启动竞态
+            app.manage(commands::task_video::VideoHub::load(
+                app_config.snapshot().value["settings"]["devMode"] == true,
+            ));
             app.manage(events.clone());
             app.manage(app_config.clone());
             let aggregator = Arc::new(
@@ -351,7 +370,45 @@ pub fn run() {
                 },
             ));
             app.manage(std::sync::OnceLock::from(clock));
+            // QQ 指令网关：有已配置的 QQ 机器人渠道时自动连 QQ 网关收私聊指令
+            let qq_handle = app.handle().clone();
+            let qq_start: maapetit_app::bot::StartNotifier = Arc::new(move |instance_id, request_id| {
+                qq_handle
+                    .emit(
+                        "qq-command-start",
+                        serde_json::json!({ "instanceId": instance_id, "requestId": request_id }),
+                    )
+                    .is_ok()
+            });
+            let qq_stats_handle = app.handle().clone();
+            let qq_stats: maapetit_app::bot::StatNotifier =
+                Arc::new(move |kind, request_id| {
+                    qq_stats_handle
+                        .emit(
+                            "qq-stats-request",
+                            serde_json::json!({ "kind": kind, "requestId": request_id }),
+                        )
+                        .is_ok()
+                });
+            tauri::async_runtime::spawn(maapetit_app::bot::run_qq(
+                app_config.clone(),
+                maa_state.clone(),
+                qq_start.clone(),
+                qq_stats.clone(),
+            ));
+            tauri::async_runtime::spawn(maapetit_app::bot::run_weixin(
+                app_config.clone(),
+                maa_state.clone(),
+                qq_start,
+                qq_stats,
+            ));
             app.manage(maa_state);
+            if let Err(err) = app
+                .state::<commands::task_video::VideoHub>()
+                .show_if_idle(app.handle())
+            {
+                log::warn!("Could not open the task preview: {err}");
+            }
 
             // 启动时异步执行两段式完整性校验（先 Fast 秒出结果，再后台 Full 全量校验），不阻塞窗口创建
             let integrity_events = events.clone();

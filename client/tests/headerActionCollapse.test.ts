@@ -44,18 +44,18 @@ describe('narrow desktop header action collapse', () => {
     expect(toolbar).toContain("desktopHeaderMode && isMobile && 'truncate min-w-0'");
   });
 
-  it('uses the shared label for the new-flow and recently-closed header buttons', () => {
-    expect(workspace).toContain(
-      '<span className="mp-header-action-label">\n                    {t(\'redesign.nav.newInstance\', \'新建自动流\')}\n                  </span>',
-    );
-    expect(workspace).toContain(
-      '<span className="mp-header-action-label">\n                    {t(\'recentlyClosed.title\', \'最近关闭\')}\n                  </span>',
-    );
+  it('keeps workflow creation beside the tabs and history inside the menu', () => {
+    const tabBar = workspace.slice(workspace.indexOf('id="tab-bar-area"'), workspace.indexOf('mp-page-header-right'));
+    expect(tabBar).toContain('ref={addFlowBtnRef}');
+    expect(tabBar).toContain("aria-label={t('redesign.nav.newInstance')}");
+    expect(tabBar).not.toContain('mp-header-action-label');
+    const menu = workspace.slice(workspace.indexOf('ref={addFlowMenuRef}'), workspace.indexOf('ref={quickPickMenuRef}'));
+    expect(menu).toContain("t('recentlyClosed.title')");
   });
 
   it('keeps tooltips for the icon-only header controls', () => {
     expect(minimap).toContain('title={toggleTitle}');
-    expect(schedule).toContain('title={titleText}');
+    expect(schedule).toContain('<Tooltip content={compactIconOnly ? titleText : undefined}>');
     expect(toolbar).toContain('title={getButtonTitle() ?? startStopLabel}');
   });
 
@@ -76,7 +76,7 @@ describe('narrow desktop header action collapse', () => {
   });
 
   it('applies the square rule so every collapsed header action shares one width', () => {
-    expect(workspace.match(/mp-header-action h-8 px-2 rounded-\[8px\]/g)).toHaveLength(2);
+    expect(workspace).toContain('className="mp-ghost-icon"');
     expect(minimap).toContain("'mp-btn mp-btn-sm mp-header-action whitespace-nowrap'");
     expect(minimap.match(/'mp-btn mp-btn-sm mp-header-icon-action'/g)).toHaveLength(2);
     expect(schedule).toContain("'mp-btn mp-btn-sm mp-header-action relative'");
@@ -90,10 +90,10 @@ describe('narrow desktop header action collapse', () => {
   });
 
   it('applies the same contract to the page-level header actions', () => {
-    // 聚合站：刷新 / 身份 / 我的发布（含主色发布按钮，class 中间夹 primary 单独断言）
-    expect(aggregator.match(/mp-btn mp-btn-sm mp-header-action/g)).toHaveLength(3);
+    // 聚合站：区服源 / 刷新 / 身份 / 我的发布（含主色发布按钮，class 中间夹 primary 单独断言）
+    expect(aggregator.match(/mp-btn mp-btn-sm mp-header-action/g)).toHaveLength(4);
     expect(aggregator.match(/aggregator-primary mp-header-action/g)).toHaveLength(1);
-    expect(aggregator.match(/mp-header-action-label/g)).toHaveLength(4);
+    expect(aggregator.match(/mp-header-action-label/g)).toHaveLength(5);
     // 本地相册：选择游戏目录（断点由 sm 统一到 1024px）
     expect(albumHeader).toContain('mp-btn mp-btn-sm mp-header-action');
     expect(albumHeader).toContain('mp-header-action-label">{t(\'photoAlbum.selectGameDir\')}');

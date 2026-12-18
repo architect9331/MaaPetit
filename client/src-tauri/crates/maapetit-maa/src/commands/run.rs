@@ -154,6 +154,22 @@ impl Reservation {
         &self.id
     }
 
+    fn owns_task(&self, id: i64) -> impl Fn() -> bool + Send + 'static {
+        let state = Arc::downgrade(&self.state);
+        let instance = self.instance.clone();
+        let run = self.id.clone();
+        let stop = self.stop.clone();
+        move || {
+            let Some(state) = state.upgrade() else { return false };
+            !stop.requested() && state.instances.lock().is_ok_and(|instances| {
+                instances.get(&instance).is_some_and(|runtime| {
+                    runtime.active_run.as_ref().is_some_and(|active| active.id == run)
+                        && runtime.task_run_state.pending_task_ids.contains(&id)
+                })
+            })
+        }
+    }
+
     fn finished_ids(&self, tasker: &maapetit_hdr::BoundTasker) -> Option<Box<[i64]>> {
         let instances = self
             .state
@@ -328,10 +344,16 @@ impl TaskGroup {
         let jobs = match super::maa_agent::start_tasks(events, &reservation.state, request).await {
             Ok(jobs) => jobs,
             Err(error) => {
-                if let Err(cleanup) =
-                    super::maa_agent::stop_agent(&reservation.state, &reservation.instance)
+                let state = Arc::clone(&reservation.state);
+                let instance = reservation.instance.clone();
+                match tokio::task::spawn_blocking(move || {
+                    super::maa_agent::stop_agent(&state, &instance)
+                })
+                .await
                 {
-                    log::warn!("Agent cleanup failed: {cleanup}");
+                    Ok(Err(cleanup)) => log::warn!("Agent cleanup failed: {cleanup}"),
+                    Err(join_err) => log::warn!("Agent cleanup join failed: {join_err}"),
+                    Ok(Ok(())) => {}
                 }
                 reservation.check()?;
                 return Err(error);
@@ -354,10 +376,56 @@ impl TaskGroup {
         self.jobs.power = None;
     }
 
+    pub fn submitted(&self) -> &crate::SubmittedJobs {
+        &self.jobs.submitted
+    }
+
     /// IDs accepted by MaaFramework.
     pub fn ids(&self) -> &[i64] {
         &self.jobs.ids
     }
+    /// Recheck the live reservation, including tasks appended after submission.
+    pub fn next_no_catch(
+        &mut self,
+    ) -> Option<(crate::NoCatch, crate::FishingScene, impl Fn() -> bool + Send + 'static)> {
+        let events = &mut self.jobs.timeouts;
+        if !events.has_changed().ok()? {
+            return None;
+        }
+        let event = (*events.borrow_and_update())?;
+        if !event.active {
+            return None;
+        }
+        let latest = events.clone();
+        let owned = self.reservation.owns_task(event.task);
+        let tasker = self.jobs.tasker.clone();
+        let live_scene = move || {
+            if !owned() {
+                return None;
+            }
+            let detail = tasker.get_task_detail(event.task).ok()??;
+            let scene = crate::FishingScene::running(&detail)?;
+            if !owned()
+                || !matches!(latest.has_changed(), Ok(false))
+                || *latest.borrow() != Some(event)
+            {
+                return None;
+            }
+            Some(scene)
+        };
+        let scene = live_scene()?;
+        Some((event, scene, move || live_scene() == Some(scene)))
+    }
+
+    pub fn selected_task_key(&self, task: i64) -> Option<String> {
+        let instances = self.reservation.state.instances.lock().ok()?;
+        let runtime = instances.get(&self.reservation.instance)?;
+        if runtime.active_run.as_ref()?.id != self.reservation.id {
+            return None;
+        }
+        runtime.task_run_state.mappings.get(&task).cloned()
+    }
+
     /// Resolve a selected task against this reservation and native task status.
     pub fn running_task_id(&self, selected: &str) -> Option<i64> {
         let ids: Vec<_> = {
@@ -385,6 +453,29 @@ impl TaskGroup {
             }
         }
         running
+    }
+
+    /// Recheck progress eligibility after the asynchronous journal read.
+    pub fn progress_guard(
+        &self,
+        task: Option<i64>,
+        entry: &'static str,
+    ) -> impl FnOnce() -> bool + use<> {
+        let stop = self.reservation.stop.clone();
+        let tasker = self.jobs.tasker.clone();
+        move || {
+            if stop.requested() || !tasker.running() {
+                return false;
+            }
+            task.is_none_or(|id| {
+                matches!(TaskStatus::query(&tasker, id), Ok(TaskStatus::Running))
+                    && tasker
+                        .get_task_detail(id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|detail| detail.entry == entry)
+            })
+        }
     }
 
     /// Resolve native entries while the group still owns its tasker.
@@ -415,6 +506,9 @@ impl TaskGroup {
     pub fn stopped(&self) -> bool {
         self.reservation.stop.requested()
     }
+    pub fn stop_reason(&self) -> Option<crate::StopReason> {
+        self.reservation.stop.reason()
+    }
     pub fn exit_requested(&self) -> bool {
         self.reservation.stop.exit_requested()
     }
@@ -432,7 +526,9 @@ impl TaskGroup {
         let Some(ids) = self.reservation.finished_ids(&self.jobs.tasker) else {
             return true;
         };
-        self.jobs.expected += ids.len().saturating_sub(self.jobs.ids.len());
+        if let Some(appended) = ids.get(self.jobs.ids.len()..) {
+            self.jobs.expected = self.jobs.submitted.append(self.jobs.expected, appended);
+        }
         self.jobs.ids = ids;
         false
     }
@@ -441,6 +537,27 @@ impl TaskGroup {
 #[cfg(test)]
 mod update_activity_tests {
     use super::*;
+
+    #[test]
+    fn appended_task_belongs_only_to_its_live_reservation() {
+        let state = Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        let run = crate::ActiveRun {
+            id: "run".into(),
+            trigger: crate::RunTrigger::Manual,
+            started_at: 42,
+            policy: None,
+        };
+        let permit = Reservation::acquire(&state, "i", run, &events).unwrap();
+        let current = permit.owns_task(7);
+        assert!(!current());
+        let mut instances = state.instances.lock().unwrap();
+        instances.get_mut("i").unwrap().task_run_state.register(7, None);
+        drop(instances);
+        assert!(current());
+        drop(permit);
+        assert!(!current());
+    }
 
     #[test]
     fn accepted_submission_survives_late_cleanup_before_receiver_polls() {
@@ -469,7 +586,7 @@ mod update_activity_tests {
             .submit_prepared("run", Prepared { request, reply })
             .unwrap();
         use crate::StopReason::*;
-        for reason in [PreparationFailed, PreparationCancelled, Expired] {
+        for reason in [PreparationFailed, PreparationCancelled, Expired, ExplorationRestart] {
             assert_eq!(
                 crate::request_stop(&state, "i", "run", reason).unwrap(),
                 crate::StopOutcome::NoLongerActive
@@ -570,6 +687,41 @@ mod update_activity_tests {
                 .unwrap()
                 .finish_connection(&stale)
                 .is_err());
+        }
+    }
+
+    #[test]
+    fn exploration_restart_only_stops_the_observed_running_assist() {
+        use crate::StopOutcome::{NoLongerActive, Requested};
+        let state = Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        for id in ["other", "maapetit-exploration"] {
+            let run = crate::ActiveRun {
+                id: "current".into(),
+                trigger: crate::RunTrigger::Manual,
+                started_at: 0,
+                policy: None,
+            };
+            let permit = Reservation::acquire(&state, id, run, &events).unwrap();
+            let restart = |run| {
+                crate::request_stop(&state, id, run, crate::StopReason::ExplorationRestart).unwrap()
+            };
+            assert_eq!(restart("current"), NoLongerActive);
+            let set_status = |status: &str| {
+                let mut instances = state.instances.lock().unwrap();
+                let runtime = instances.get_mut(id).unwrap();
+                runtime.task_run_state.overall_status = Some(status.into());
+            };
+            set_status("Failed");
+            assert_eq!(restart("current"), NoLongerActive);
+            set_status("Running");
+            assert_eq!(restart("stale"), NoLongerActive);
+            if id == "other" {
+                assert_eq!(restart("current"), NoLongerActive);
+            } else {
+                assert_eq!(restart("current"), Requested);
+                assert_eq!(permit.signal().reason(), Some(crate::StopReason::ExplorationRestart));
+            }
         }
     }
 

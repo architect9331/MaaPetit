@@ -55,8 +55,8 @@ import type {
 import {
   clampAddTaskPanelHeight,
   DEFAULT_MAX_LOGS_PER_INSTANCE,
-  DEFAULT_PIN_CLICK_THROUGH_OPACITY,
   defaultAddTaskPanelHeight,
+  defaultAggregatorSource,
   defaultDebugOverlaySettings,
   defaultExternalNotificationSettings,
   defaultFishingOverlaySettings,
@@ -66,6 +66,8 @@ import {
   normalizeDebugOverlaySettings,
   defaultWindowSize,
   normalizeAddTaskPanelHeight,
+  normalizeAggregatorSource,
+  parseGameServer,
 } from '@/types/config';
 import type {
   ActionConfig,
@@ -175,6 +177,8 @@ export function normalizeFishingOverlaySettings(
     ? (raw.position as FishingOverlayPosition)
     : defaultPosition;
   const showMode = raw.showMode === 'always' ? 'always' : 'fishing';
+  const placementMode: FishingOverlaySettings['placementMode'] =
+    raw.placementMode === 'desktop' ? 'desktop' : 'game';
   const rawOpacity = Number(raw.opacity);
   const opacity = Number.isFinite(rawOpacity)
     ? Math.max(45, Math.min(95, Math.round(rawOpacity)))
@@ -183,6 +187,14 @@ export function normalizeFishingOverlaySettings(
     typeof raw.customX === 'number' && Number.isFinite(raw.customX) ? Math.round(raw.customX) : undefined;
   const customY =
     typeof raw.customY === 'number' && Number.isFinite(raw.customY) ? Math.round(raw.customY) : undefined;
+  const desktopCustomX =
+    typeof raw.desktopCustomX === 'number' && Number.isFinite(raw.desktopCustomX)
+      ? Math.round(raw.desktopCustomX)
+      : undefined;
+  const desktopCustomY =
+    typeof raw.desktopCustomY === 'number' && Number.isFinite(raw.desktopCustomY)
+      ? Math.round(raw.desktopCustomY)
+      : undefined;
   const islandTheme = (VALID_ISLAND_THEMES as readonly string[]).includes(raw.islandTheme ?? '')
     ? (raw.islandTheme as FishingOverlaySettings['islandTheme'])
     : defaultFishingOverlaySettings.islandTheme;
@@ -199,9 +211,12 @@ export function normalizeFishingOverlaySettings(
   return {
     enabled: Boolean(raw.enabled),
     showMode,
+    placementMode,
     position,
     ...(customX !== undefined ? { customX } : {}),
     ...(customY !== undefined ? { customY } : {}),
+    ...(desktopCustomX !== undefined ? { desktopCustomX } : {}),
+    ...(desktopCustomY !== undefined ? { desktopCustomY } : {}),
     collapsed: Boolean(raw.collapsed),
     clickThroughLocked: Boolean(raw.clickThroughLocked),
     antiCapture: raw.antiCapture !== false,
@@ -219,10 +234,10 @@ export function normalizeWindowPinSettings(raw?: Partial<WindowPinSettings> | nu
   if (!raw || typeof raw !== 'object') {
     return { ...defaultWindowPinSettings };
   }
-  const rawOpacity = Number(raw.opacity);
-  const opacity = Number.isFinite(rawOpacity)
+  const rawOpacity = raw.opacity;
+  const opacity = typeof rawOpacity === 'number' && Number.isFinite(rawOpacity)
     ? Math.max(40, Math.min(100, Math.round(rawOpacity)))
-    : defaultWindowPinSettings.opacity;
+    : undefined;
 
   return {
     enabled: Boolean(raw.enabled),
@@ -231,7 +246,6 @@ export function normalizeWindowPinSettings(raw?: Partial<WindowPinSettings> | nu
       raw.clickThrough === undefined
         ? defaultWindowPinSettings.clickThrough
         : Boolean(raw.clickThrough),
-    opacityCustomized: Boolean(raw.opacityCustomized),
   };
 }
 
@@ -601,6 +615,8 @@ export const useAppStore = create<AppState>()(
     backgroundOpacity: 50,
     confirmBeforeDelete: false,
     interfaceMotionEnabled: true,
+    aggregatorSource: defaultAggregatorSource,
+    gameServer: undefined,
     maxLogsPerInstance: DEFAULT_MAX_LOGS_PER_INSTANCE,
     autoClearLogsOnLaunch: true,
     logRetentionDays: DEFAULT_LOG_RETENTION_DAYS,
@@ -649,6 +665,8 @@ export const useAppStore = create<AppState>()(
     },
     setConfirmBeforeDelete: (enabled) => set({ confirmBeforeDelete: enabled }),
     setInterfaceMotionEnabled: (enabled) => set({ interfaceMotionEnabled: enabled }),
+    setAggregatorSource: (source) => set({ aggregatorSource: normalizeAggregatorSource(source) }),
+    setGameServer: (gameServer) => set({ gameServer }),
     setMaxLogsPerInstance: (value) => {
       set({
         maxLogsPerInstance: Math.max(100, Math.min(10000, Math.floor(value))),
@@ -1812,6 +1830,8 @@ export const useAppStore = create<AppState>()(
         backgroundOpacity: effectiveBgOpacity,
         confirmBeforeDelete: config.settings.confirmBeforeDelete ?? false,
         interfaceMotionEnabled: config.settings.interfaceMotionEnabled ?? true,
+        aggregatorSource: normalizeAggregatorSource(config.settings.aggregatorSource),
+        gameServer: parseGameServer(config.settings.gameServer),
         maxLogsPerInstance: config.settings.maxLogsPerInstance ?? DEFAULT_MAX_LOGS_PER_INSTANCE,
         autoClearLogsOnLaunch: config.settings.autoClearLogsOnLaunch ?? true,
         ...resolveLogRetentionPolicy(
@@ -1898,15 +1918,12 @@ export const useAppStore = create<AppState>()(
         hdrCaptureMode: normalizeHdrCaptureMode(config.settings.hdrCaptureMode),
         hdrBrightness: clampHdrBrightness(config.settings.hdrBrightness),
         fishingOverlay: normalizeFishingOverlaySettings(config.settings.fishingOverlay),
-        // 置顶与透明度是纯运行期状态，热同步（preserveLocal）时必须沿用本端内存值，
-        // 否则别的端改个无关设置就会把桌面端正在置顶的窗口取消置顶、透明度也被重置。
-        // 冷启动（内存为空）才回落到默认值。
+        // 热同步不干扰当前窗口。冷启动只恢复偏好，始终从未置顶开始。
         windowPin: preserveLocal
           ? currentState.windowPin
           : normalizeWindowPinSettings({
-              // 只有穿透开关会持久化，置顶与透明度每次都从默认值重新开始。
-              clickThrough:
-                config.settings.windowPinClickThrough ?? defaultWindowPinSettings.clickThrough,
+              clickThrough: config.settings.windowPinClickThrough,
+              opacity: config.settings.windowPinOpacity,
             }),
         onboardingCompleted: config.settings.onboardingCompleted ?? false,
         setupVersion: config.settings.setupVersion ?? 0,
@@ -2616,8 +2633,9 @@ export const useAppStore = create<AppState>()(
         fishingOverlay: normalizeFishingOverlaySettings({
           ...state.fishingOverlay,
           position: state.fishingOverlay.uiMode === 'dynamic-island' ? 'top-center' : 'top-right',
-          customX: undefined,
-          customY: undefined,
+          ...(state.fishingOverlay.placementMode === 'desktop'
+            ? { desktopCustomX: undefined, desktopCustomY: undefined }
+            : { customX: undefined, customY: undefined }),
         }),
         fishingOverlayPreviewResetNonce: state.fishingOverlayPreviewResetNonce + 1,
       })),
@@ -2625,26 +2643,9 @@ export const useAppStore = create<AppState>()(
     // 主窗口置顶（Pin）设置
     windowPin: { ...defaultWindowPinSettings },
     setWindowPin: (patch) =>
-      set((state) => {
-        const next = normalizeWindowPinSettings({ ...state.windowPin, ...patch });
-        // 只有用户真正拖动滑块才算「手动设置过透明度」；自动套用默认 80% 时
-        // 调用方会显式带上 opacityCustomized，避免把自己也标成手动设置。
-        if (patch.opacity !== undefined && patch.opacityCustomized === undefined) {
-          next.opacityCustomized = true;
-        }
-        // 穿透生效且没手动调过透明度时，自动带上默认半透明。
-        // 放在状态更新里而不是 effect 里：置顶那一次就带着 80% 一起下发，
-        // 不会先按 100% 同步一次再纠正，避免窗口闪一下。
-        if (
-          next.enabled &&
-          next.clickThrough &&
-          !next.opacityCustomized &&
-          next.opacity !== DEFAULT_PIN_CLICK_THROUGH_OPACITY
-        ) {
-          next.opacity = DEFAULT_PIN_CLICK_THROUGH_OPACITY;
-        }
-        return { windowPin: next };
-      }),
+      set((state) => ({
+        windowPin: normalizeWindowPinSettings({ ...state.windowPin, ...patch }),
+      })),
 
     // 新用户引导
     onboardingCompleted: false,
@@ -3098,6 +3099,8 @@ function generateConfig(): MxuConfig {
           backgroundOpacity: ba?.backgroundOpacity ?? state.backgroundOpacity,
           confirmBeforeDelete: state.confirmBeforeDelete,
           interfaceMotionEnabled: state.interfaceMotionEnabled,
+          aggregatorSource: state.aggregatorSource,
+          gameServer: state.gameServer,
           maxLogsPerInstance: state.maxLogsPerInstance,
           autoClearLogsOnLaunch: state.autoClearLogsOnLaunch,
           logRetentionDays: state.logRetentionDays,
@@ -3140,6 +3143,7 @@ function generateConfig(): MxuConfig {
           hdrBrightness: state.hdrBrightness,
           fishingOverlay: state.fishingOverlay,
           windowPinClickThrough: state.windowPin.clickThrough,
+          windowPinOpacity: state.windowPin.opacity,
           onboardingCompleted: state.onboardingCompleted,
           setupVersion: state.setupVersion,
           preflightAcks: state.preflightAcks,
@@ -3387,6 +3391,8 @@ useAppStore.subscribe(
       }),
       confirmBeforeDelete: state.confirmBeforeDelete,
       interfaceMotionEnabled: state.interfaceMotionEnabled,
+      aggregatorSource: state.aggregatorSource,
+      gameServer: state.gameServer,
       maxLogsPerInstance: state.maxLogsPerInstance,
       autoClearLogsOnLaunch: state.autoClearLogsOnLaunch,
       logRetentionDays: state.logRetentionDays,
@@ -3421,9 +3427,8 @@ useAppStore.subscribe(
       hdrCaptureMode: state.hdrCaptureMode,
       hdrBrightness: state.hdrBrightness,
       fishingOverlay: state.fishingOverlay,
-      // 置顶与透明度是运行期状态，不参与持久化；只订阅穿透开关这一个布尔值，
-      // 拖动透明度滑块不会触发无谓的防抖保存。
       windowPinClickThrough: state.windowPin.clickThrough,
+      windowPinOpacity: state.windowPin.opacity,
       onboardingCompleted: state.onboardingCompleted,
       setupVersion: state.setupVersion,
       preflightAcks: state.preflightAcks,

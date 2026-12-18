@@ -105,7 +105,48 @@ class AutoRecoveryPhoneTests(TestCase):
             call(338, 42, post_delay=0.65), call(200, 135, post_delay=0.65), call(1161, 664, post_delay=0.65),
             call(1117, 480, post_delay=0.0),
         ])
-        self.assertIn(call("自动复位：好友栏已打开，直接继续。"), runtime.log.call_args_list)
+        self.assertIn(call("自动复位：友呼已打开，直接继续。"), runtime.log.call_args_list)
+
+    def test_retry_only_the_missed_tab_click_before_visiting(self):
+        runtime = self.make_runtime([[self.friends_tab]] * 4 + self._start_rows()
+                                    + [[self.interact], [self.visit], [self.arrived]])
+        capture = runtime.capture.side_effect
+
+        def switching():
+            frame = capture()
+            x = 66 if runtime.click.call_count < 2 else 268
+            frame[25:55, x:x+144] = (80, 190, 235)
+            return frame
+
+        runtime.capture.side_effect = switching
+        self.assertTrue(request_recovery_planet_visit(runtime))
+        self.assertEqual([c.args for c in runtime.click.call_args_list],
+                         [(338, 42), (338, 42), (200, 135), (1161, 664), (1117, 480)])
+        self.assertEqual(runtime.swipe.call_count, 2)
+
+    def test_stuck_visitor_tab_never_scrolls_or_visits(self):
+        runtime = self.make_runtime([[self.friends_tab]] * 12)
+        frame = runtime.capture()
+        frame[25:55, 66:210] = (80, 190, 235)
+        runtime.capture.side_effect = None
+        runtime.capture.return_value = frame
+        self.assertFalse(request_recovery_planet_visit(runtime))
+        self.assertEqual(runtime.click.call_args_list, [call(338, 42, post_delay=0.65)] * 3)
+        runtime.swipe.assert_not_called()
+        self.assertIn("未确认切到", runtime.log.call_args.args[0])
+
+    def test_slow_list_waits_without_clicking_the_tab_again(self):
+        runtime = self.make_runtime([[self.friends_tab]] * 2 + [[self.friends_tab], []] * 2
+                                    + self._start_rows() + [[self.interact], [self.visit], [self.arrived]])
+        self.assertTrue(request_recovery_planet_visit(runtime))
+        self.assertEqual(runtime.click.call_count, 4)
+
+    def test_deadline_while_waiting_for_cards_prevents_further_input(self):
+        runtime = self.make_runtime([[self.friends_tab]] * 3 + [[]])
+        self.assertFalse(request_recovery_planet_visit(runtime, expired=lambda: runtime.sleep.called))
+        runtime.click.assert_called_once()
+        runtime.swipe.assert_not_called()
+        self.assertNotIn("未发送拜访请求", runtime.log.call_args.args[0])
 
     def test_unknown_starting_ui_does_not_send_escape(self):
         runtime = self.make_runtime([[OCRHit("星空好友", (300, 300, 80, 20))]])
@@ -228,6 +269,36 @@ class AutoRecoveryPhoneTests(TestCase):
         self.assertEqual(runtime.swipe.call_count, 4)
         self.assertTrue(all(c.args[1] < c.args[3] for c in runtime.swipe.call_args_list))
         self.assertEqual(runtime.click.call_args_list[1], call(200, 135, post_delay=0.65))
+
+    def test_pinned_notice_offsets_five_cards_and_scrolls_before_the_sixth(self):
+        # Real list ROI clips the first characters of the banner. The sixth
+        # card is only partially visible at y=655 before the first down-scroll.
+        notice = OCRHit("支将在友呼列表中置顶显示", (115, 96, 206, 20))
+        top = self._page(-50)
+        top[1].insert(0, notice)
+        frames = [[self.friends_tab], [self.friends_tab]] + top * 6
+        for i in range(5):
+            frames.extend([[self.friends_tab], [OCRHit(f"好友{i}", (124, 165 + i * 94, 70, 20))],
+                           [self.interact], [self.visit], [self.warning], []])
+        frames += top + self._page(232) * 2
+        frames.extend([[self.friends_tab], [OCRHit("好友5", (124, 353, 70, 20))],
+                       [self.interact], [self.visit], [self.arrived]])
+        runtime = self.make_runtime(frames)
+        self.assertTrue(request_recovery_planet_visit(runtime))
+        self.assertEqual([c.args[1] for c in runtime.click.call_args_list if c.args[0] == 200],
+                         [185, 279, 373, 467, 561, 373])
+        self.assertEqual(runtime.swipe.call_count, 3)
+
+    def test_notice_alone_is_neither_a_card_nor_a_scroll_anchor(self):
+        notice = OCRHit("反将在友呼列表中置顶显示", (115, 97, 225, 17))
+        runtime = self.make_runtime([[self.friends_tab], [notice]])
+        self.assertFalse(auto_recovery._click_friend_card(runtime, 135))
+        runtime.click.assert_not_called()
+        self.assertIsNone(auto_recovery._page_shift([(notice.text, 105)], [(notice.text, 105)]))
+        runtime = self.make_runtime([[self.friends_tab]] * 2 + [[self.friends_tab], [notice]] * 8)
+        self.assertFalse(request_recovery_planet_visit(runtime))
+        runtime.swipe.assert_not_called()
+        runtime.click.assert_called_once_with(338, 42, post_delay=0.65)
 
     def test_failed_rewind_never_selects_or_visits(self):
         for case in ("failed", "expired", "limit"):
@@ -449,6 +520,27 @@ class AutoRecoveryPhoneTests(TestCase):
                 self.assertFalse(auto_recovery._face_coast(runtime, lambda: False))
                 camera.assert_called_once_with(runtime.controller, 240, 0)
 
+    def test_mac_home_requires_both_hud_icons(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for path, x, y in (("ui/multiplayer_entry.png", 100, 16), ("fishing/tool_tab.png", 1190, 580)):
+            self.assertFalse(auto_recovery._mac_world_hud(frame))
+            icon = auto_recovery.load_resource_bgr(path)
+            h, w = icon.shape[:2]
+            frame[y:y+h, x:x+w] = icon
+        self.assertTrue(auto_recovery._mac_world_hud(frame))
+        runtime = self.make_runtime([[]] * 24)
+        runtime.capture.side_effect = lambda: frame
+        runtime.controller = Mock(spec=auto_recovery.MacController)
+        self.assertTrue(auto_recovery._wait_for_home_loaded(runtime))
+        self.assertGreaterEqual(runtime.capture.call_count, 3)
+
+    def test_mac_home_icons_do_not_override_return_button(self):
+        home = OCRHit("回家", (785, 64, 27, 15))
+        runtime = self.make_runtime([[], [home]] * 12)
+        runtime.controller = Mock(spec=auto_recovery.MacController)
+        with patch.object(auto_recovery, "_mac_world_hud", return_value=True), patch.object(auto_recovery, "_HOME_LOAD_TIMEOUT_S", 2):
+            self.assertFalse(auto_recovery._wait_for_home_loaded(runtime))
+
     def test_task_does_not_move_if_home_never_finishes_loading(self):
         home = OCRHit("回家", (785, 64, 27, 15))
         question = OCRHit("确认回家吗？", (585, 326, 98, 18))
@@ -488,6 +580,7 @@ class AutoRecoveryPhoneTests(TestCase):
         for enabled, code, platform, attempts in (
             (True, "", "win32", 0), (True, "12345678", "win32", 0), ("false", "ABCD1234", "win32", 0),
             (True, "ABCD1234", "linux", 0), (True, "ABCD1234", "win32", 1),
+            (True, "12345678", "darwin", 0), (True, "ABCD1234", "darwin", 1),
         ):
             runtime = self.make_runtime([])
             argv = SimpleNamespace(custom_action_param=json.dumps({"use_star_code": enabled, "star_code": code}))
