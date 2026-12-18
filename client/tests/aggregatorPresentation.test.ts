@@ -8,7 +8,7 @@ import { getItemDisplayPrice } from '../src/components/aggregator/aggregatorUtil
 import { mergeVegetablePlayers } from '../src/services/aggregatorService';
 import type { AggregatorItem } from '../src/market/contract';
 
-const fixture = vi.hoisted(() => ({ channel: 'shop', view: 'card', source: 'cn', reset: false, response: null as unknown, owners: {} as Record<string, string>, now: Date.parse('2026-12-08T12:00:00+08:00') }));
+const fixture = vi.hoisted(() => ({ channel: 'shop', view: 'card', source: 'cn', language: 'zh-CN', reset: false, response: null as unknown, owners: {} as Record<string, string>, now: Date.parse('2026-12-08T12:00:00+08:00') }));
 vi.mock('../src/stores/appStore', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/stores/appStore')>();
   const mockStore = Object.assign(
@@ -27,7 +27,7 @@ vi.mock('react', async importOriginal => {
     return actual.useState(initial as never);
   } };
 });
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'zh-CN' } }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: fixture.language } }) }));
 vi.mock('../src/components/aggregator/useAggregatorFeed', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/components/aggregator/useAggregatorFeed')>();
   return { ...actual, useAggregatorFeed: () => ({ response: fixture.response, loading: false, error: '', reset: fixture.reset, now: fixture.now, status: null, crops: [], hot: [], load: vi.fn(), updateItem: vi.fn(), resetPending: fixture.reset }) };
@@ -43,7 +43,7 @@ vi.mock('../src/components/aggregator/aggregatorUtils', async importOriginal => 
 function response(endpoint: string, items: AggregatorItem[]) {
   return { endpoint, windowKey: aggregatorWindowKey(endpoint as 'shop_items', fixture.now), cooldownUntil: 0, source: 'network_fresh', stale: false, data: { items, pagination: { total: items.length } } };
 }
-beforeEach(() => { fixture.channel = 'shop'; fixture.view = 'card'; fixture.source = 'cn'; fixture.reset = false; fixture.response = null; fixture.owners = {}; });
+beforeEach(() => { fixture.channel = 'shop'; fixture.view = 'card'; fixture.source = 'cn'; fixture.language = 'zh-CN'; fixture.reset = false; fixture.response = null; fixture.owners = {}; });
 describe('F-01 reset wording', () => {
   it('renders one reset notice and current periodic footer with no response', () => {
     fixture.channel = 'vegetable_price'; fixture.reset = true;
@@ -172,9 +172,44 @@ describe('F-05 scoped theme contrast', () => {
       fixture.source = 'cn';
       const cnVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
       expect(cnVegHtml).toContain('aggregator.reportRiskBannerTitle');
+
+      // Non-zh-CN locales must localize both crop titles and swap notes (e.g. "丰硕玉米 ×1").
+      fixture.source = 'gameta_asia';
+      fixture.channel = 'wanted';
+      fixture.language = 'vi-VN';
+      fixture.response = response('wanted_items', [
+        { id: 'req-1', item_name: '奇异玉米', item_count: 1, notes: '丰硕玉米 ×1, 奇异甜瓜 ×1' },
+      ]);
+      const viWantedHtml = renderToStaticMarkup(createElement(AggregatorPage));
+      expect(viWantedHtml).toContain('Ngô Kỳ Dị');
+      expect(viWantedHtml).toContain('Ngô Tươi Tốt ×1, Dưa Lưới Kỳ Dị ×1');
+      expect(viWantedHtml).not.toContain('丰硕玉米');
+
+      fixture.channel = 'vegetable_price';
+      fixture.language = 'en-US';
+      fixture.response = response('vegetable_prices', [
+        { id: 'gm-p2', star_code: 'AA11BB22', crops_data: '小麦:6,番茄:20,胡萝卜:48' },
+      ]);
+      const enVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
+      expect(enVegHtml).toContain('Wheat / Tomato / Carrot');
+      expect(enVegHtml).not.toContain('小麦');
+
+      fixture.language = 'ja-JP';
+      const jaVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
+      expect(jaVegHtml).toContain('小麦 / トマト / ニンジン');
+      expect(jaVegHtml).not.toContain('番茄');
+      expect(jaVegHtml).not.toContain('胡萝卜');
+
+      fixture.language = 'ko-KR';
+      const koVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
+      expect(koVegHtml).toContain('밀 / 토마토 / 당근');
+      expect(koVegHtml).not.toContain('小麦');
+      expect(koVegHtml).not.toContain('番茄');
+      expect(koVegHtml).not.toContain('胡萝卜');
     } finally {
       fixture.channel = 'shop';
       fixture.source = 'cn';
+      fixture.language = 'zh-CN';
       fixture.response = null;
     }
   });

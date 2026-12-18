@@ -4,7 +4,7 @@ import { searchShopItemCatalog } from '@/services/aggregatorService';
 import type { ShopItemCatalogEntry } from '@/market/contract';
 import type { AggregatorSource } from '@/types/config';
 import { inputClass } from './AggregatorDialog';
-import { expandLocalizedMarketSearch } from './aggregatorLocale';
+import { expandLocalizedMarketSearch, marketItemName } from './aggregatorLocale';
 import { isGametaSource } from './aggregatorUtils';
 
 /** Single-line item name input with debounced catalog autocomplete scoped to the active source. */
@@ -147,7 +147,7 @@ export function CatalogItemNameInput({
                     : 'text-text-primary hover:bg-bg-hover'
                 }`}
               >
-                <span className="block truncate">{entry.itemName}</span>
+                <span className="block truncate">{marketItemName(entry.itemName, i18n.language)}</span>
               </button>
             </li>
           ))}

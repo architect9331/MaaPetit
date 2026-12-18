@@ -29,11 +29,19 @@ import {
   hasActiveShopFilters,
   type AggregatorShopFilters,
 } from './aggregatorShopFilters';
+import { marketItemName } from './aggregatorLocale';
 
 /** Price listings store their crop names separately from other aggregator items. */
-export function getVegetableReportTarget(item: AggregatorItem, fallback: string): string {
-  const crops = parseCropsData(item.crops_data).map(entry => entry.crop);
-  return crops.length ? [...new Set(crops)].join('、') : String(item.related_name ?? '').trim() || fallback;
+export function getVegetableReportTarget(
+  item: AggregatorItem,
+  fallback: string,
+  formatName: (name: string) => string = (name) => name,
+  separator = '、',
+): string {
+  const crops = parseCropsData(item.crops_data).map(entry => formatName(entry.crop));
+  if (crops.length) return [...new Set(crops)].join(separator);
+  const related = String(item.related_name ?? '').trim();
+  return related ? formatName(related) : fallback;
 }
 
 export const AGGREGATOR_CHANNELS: readonly AggregatorChannel[] = [
@@ -322,6 +330,7 @@ export function filterClientItems(
     search?: string;
     hiddenConsignmentIds?: ReadonlySet<string>;
     now?: number;
+    language?: string;
   } = {},
 ): AggregatorItem[] {
   const endpoint = CHANNEL_ENDPOINT_MAP[channel];
@@ -341,13 +350,20 @@ export function filterClientItems(
   }
 
   const keyword = (options.search ?? '').trim().toLowerCase();
+  const language = options.language;
   if (keyword && ['shop', 'consignment', 'wanted', 'vegetable_price', 'featured_flower'].includes(channel)) {
     list = list.filter((item) => {
-      const parsedCrops = item.crops_data !== undefined
-        ? parseCropsData(item.crops_data).map((entry) => `${entry.crop}:${entry.price}`).join(' ')
+      const parsedCropList = item.crops_data !== undefined ? parseCropsData(item.crops_data) : [];
+      const parsedCrops = parsedCropList.map((entry) => `${entry.crop}:${entry.price}`).join(' ');
+      const localizedCrops = language
+        ? parsedCropList.map((entry) => marketItemName(entry.crop, language)).join(' ')
         : '';
+      const rawItemName = typeof item.item_name === 'string' ? item.item_name : '';
+      const rawFlower = typeof item.flower === 'string' ? item.flower : '';
+      const rawNotes = typeof item.notes === 'string' ? item.notes : '';
       const fields = [
-        typeof item.item_name === 'string' ? item.item_name : '',
+        rawItemName,
+        language && rawItemName ? marketItemName(rawItemName, language) : '',
         getItemStarCode(item),
         getItemAuthorName(item),
         getItemAuthorUid(item),
@@ -360,12 +376,15 @@ export function filterClientItems(
         typeof item.catalog_materials === 'string' ? item.catalog_materials : '',
         typeof item.catalog_material === 'string' ? item.catalog_material : '',
         typeof item.catalog_quality === 'string' ? item.catalog_quality : '',
-        typeof item.flower === 'string' ? item.flower : '',
+        rawFlower,
+        language && rawFlower ? marketItemName(rawFlower, language) : '',
         typeof item.crops_data === 'string' ? item.crops_data : '',
         parsedCrops,
+        localizedCrops,
         typeof item.related_name === 'string' ? item.related_name : '',
         typeof item.title === 'string' ? item.title : '',
-        typeof item.notes === 'string' ? item.notes : '',
+        rawNotes,
+        language && rawNotes ? marketItemName(rawNotes, language) : '',
         typeof item.description === 'string' ? item.description : '',
         typeof item.content === 'string' ? item.content : '',
       ];
@@ -393,6 +412,7 @@ export function buildAggregatorPageView(
     limit: number;
     localSearchPaginated: boolean;
     now: number;
+    language?: string;
   },
 ): AggregatorPageView {
   const safeLimit = Math.max(1, Math.trunc(options.limit) || 24);
@@ -401,6 +421,7 @@ export function buildAggregatorPageView(
     search: options.search,
     hiddenConsignmentIds: options.hiddenConsignmentIds,
     now: options.now,
+    language: options.language,
   });
   const filteredItems = channel === 'shop' && options.shopFilters && hasActiveShopFilters(options.shopFilters)
     ? filterAggregatorShopItems(baseItems, options.shopFilters)

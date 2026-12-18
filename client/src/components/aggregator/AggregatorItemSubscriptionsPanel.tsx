@@ -13,6 +13,7 @@ import {
 } from '@/aggregator/aggregatorItemSubscriptions';
 import { buttonClass, Field, inputClass, primaryClass } from './AggregatorDialog';
 import { CatalogItemNameInput } from './CatalogItemNameInput';
+import { marketItemName } from './aggregatorLocale';
 import { useAppStore } from '@/stores/appStore';
 
 export function AggregatorItemSubscriptionsPanel({
@@ -140,7 +141,7 @@ export function AggregatorItemSubscriptionsPanel({
         </div>
         {favorites.length ? (
           <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-            {favorites.map((name) => <button key={name} type="button" className="h-7 px-2.5 rounded-full border border-border bg-bg-elevated text-xs text-text-secondary hover:border-accent hover:text-accent" onClick={() => selectFavorite(name)}>{name}</button>)}
+            {favorites.map((name) => <button key={name} type="button" className="h-7 px-2.5 rounded-full border border-border bg-bg-elevated text-xs text-text-secondary hover:border-accent hover:text-accent" onClick={() => selectFavorite(name)}>{marketItemName(name, i18n.language)}</button>)}
           </div>
         ) : (
           <p className="text-xs text-text-muted">{t('aggregator.subscriptions.noFavorites')}</p>
@@ -158,7 +159,7 @@ export function AggregatorItemSubscriptionsPanel({
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-12 h-12 shrink-0 rounded-[10px] border border-border bg-bg-canvas flex items-center justify-center text-accent"><BellRing className="w-5 h-5" /></div>
                 <div className="min-w-0">
-                  <h4 className="font-semibold text-sm break-words">{subscription.itemName}</h4>
+                  <h4 className="font-semibold text-sm break-words">{marketItemName(subscription.itemName, i18n.language)}</h4>
                   <p className="mt-1 text-xs text-text-muted inline-flex items-center gap-1"><CalendarClock className="w-3 h-3" />{formatReminderTime(subscription.remindAt)}</p>
                   <p className="mt-1 text-xs font-medium" role="status">
                     {subscription.unconfirmed ? t('notification.deliveryStatus.unknown')

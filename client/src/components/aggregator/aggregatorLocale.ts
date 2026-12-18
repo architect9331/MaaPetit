@@ -1,19 +1,45 @@
 import type { TFunction } from 'i18next';
-import marketNames from '@/data/aggregatorViNames.json';
-import handbookNames from '@/data/handbook/viNames.json';
-import { isVietnameseLanguage, vietnameseName, VI_FLOWER_FAMILY_NAMES } from '@/utils/handbook';
+import enMarketNames from '@/data/aggregator/locales/en.json';
+import jaMarketNames from '@/data/aggregator/locales/ja.json';
+import koMarketNames from '@/data/aggregator/locales/ko.json';
+import zhTwMarketNames from '@/data/aggregator/locales/zh-TW.json';
+import viMarketNames from '@/data/aggregatorViNames.json';
+import {
+  getHandbookPackNames,
+  localizedFlowerFamilyName,
+  resolveHandbookPackLocale,
+  type HandbookPackLocale,
+} from '@/utils/handbook';
 import type { ShopFilterGroupKey } from './aggregatorShopFilters';
 
 /**
- * Display-only localisation for community market data. Upstream listings are published in
- * Chinese; search, filters and mutations must keep using the original values.
+ * Display-only localisation for community market data across all 6 supported UI languages.
+ * Upstream listings are published in Simplified Chinese; search, filters and mutations keep
+ * using the canonical values.
  */
-const MARKET_VI_NAMES: Record<string, string> = marketNames.names;
+const MARKET_LOCALE_NAMES: Readonly<Record<HandbookPackLocale, Readonly<Record<string, string>>>> = {
+  en: enMarketNames.names,
+  'zh-TW': zhTwMarketNames.names,
+  ja: jaMarketNames.names,
+  ko: koMarketNames.names,
+  vi: viMarketNames.names,
+};
 
-// Market shorthand that names a crop or flower family rather than a specific item.
-const VI_ALIASES: Record<string, string | undefined> = {
-  水稻: vietnameseName('稻米'),
-  雏菊: VI_FLOWER_FAMILY_NAMES.daisy,
+function localeAliases(locale: HandbookPackLocale): Record<string, string | undefined> {
+  const handbook = getHandbookPackNames(locale);
+  const langTag = locale === 'zh-TW' ? 'zh-TW' : locale;
+  return {
+    水稻: handbook['稻米'],
+    雏菊: localizedFlowerFamilyName('daisy', langTag),
+  };
+}
+
+const ALIASES_BY_LOCALE: Readonly<Record<HandbookPackLocale, Readonly<Record<string, string | undefined>>>> = {
+  en: localeAliases('en'),
+  'zh-TW': localeAliases('zh-TW'),
+  ja: localeAliases('ja'),
+  ko: localeAliases('ko'),
+  vi: localeAliases('vi'),
 };
 
 const CATALOG_CATEGORY_KEYS: Record<string, string> = {
@@ -102,22 +128,32 @@ const CATALOG_STYLE_KEYS: Record<string, string> = {
   艺术: 'artistic',
 };
 
-function exactVietnamese(key: string): string | undefined {
-  return MARKET_VI_NAMES[key] || vietnameseName(key) || VI_ALIASES[key];
+function exactLocalized(key: string, locale: HandbookPackLocale): string | undefined {
+  return (
+    MARKET_LOCALE_NAMES[locale][key]
+    || getHandbookPackNames(locale)[key]
+    || ALIASES_BY_LOCALE[locale][key]
+  );
 }
 
-// Known names grouped by first character, longest first, for in-text replacement.
-let byFirstChar: Map<string, string[]> | undefined;
-function knownNamesFrom(character: string): string[] {
+// Known names grouped by first character per locale, longest first, for in-text replacement.
+const byFirstCharByLocale = new Map<HandbookPackLocale, Map<string, string[]>>();
+function knownNamesFrom(character: string, locale: HandbookPackLocale): string[] {
+  let byFirstChar = byFirstCharByLocale.get(locale);
   if (!byFirstChar) {
     byFirstChar = new Map();
-    const names = new Set([...Object.keys(MARKET_VI_NAMES), ...Object.keys(handbookNames.names), ...Object.keys(VI_ALIASES)]);
+    const names = new Set([
+      ...Object.keys(MARKET_LOCALE_NAMES[locale]),
+      ...Object.keys(getHandbookPackNames(locale)),
+      ...Object.keys(ALIASES_BY_LOCALE[locale]),
+    ]);
     for (const name of names) {
-      if ([...name].length < 2 || !exactVietnamese(name)) continue;
+      if ([...name].length < 2 || !exactLocalized(name, locale)) continue;
       const first = [...name][0];
       byFirstChar.set(first, [...(byFirstChar.get(first) ?? []), name]);
     }
     for (const list of byFirstChar.values()) list.sort((a, b) => b.length - a.length);
+    byFirstCharByLocale.set(locale, byFirstChar);
   }
   return byFirstChar.get(character) ?? [];
 }
@@ -126,34 +162,37 @@ const CJK = /[\u3400-\u9fff]/;
 const cache = new Map<string, string>();
 
 /**
- * Replaces official item names inside free text (e.g. "热木*10", "丰硕卷心菜一个"), longest match first,
- * keeping the rest of what the user typed.
+ * Replaces official item names inside free text (e.g. "热木*10", "丰硕玉米 ×1", "丰硕卷心菜一个"),
+ * longest match first, keeping the rest of what the user typed.
  */
-function replaceKnownNames(text: string): string {
-  const cached = cache.get(text);
+function replaceKnownNames(text: string, locale: HandbookPackLocale): string {
+  const cacheKey = `${locale}\0${text}`;
+  const cached = cache.get(cacheKey);
   if (cached !== undefined) return cached;
+  const padAroundCjk = locale === 'vi' || locale === 'en' || locale === 'ko';
   let out = '', i = 0, replaced = false;
   while (i < text.length) {
-    const match = knownNamesFrom(text[i]).find(name => text.startsWith(name, i));
+    const match = knownNamesFrom(text[i], locale).find(name => text.startsWith(name, i));
     if (!match) { out += text[i++]; continue; }
-    const vi = exactVietnamese(match)!;
-    const before = out.length && CJK.test(out[out.length - 1]) ? ' ' : '';
-    const after = i + match.length < text.length && CJK.test(text[i + match.length]) ? ' ' : '';
-    out += before + vi + after;
+    const localized = exactLocalized(match, locale)!;
+    const before = padAroundCjk && out.length && CJK.test(out[out.length - 1]) ? ' ' : '';
+    const after = padAroundCjk && i + match.length < text.length && CJK.test(text[i + match.length]) ? ' ' : '';
+    out += before + localized + after;
     i += match.length;
     replaced = true;
   }
   const result = replaced ? out : text;
-  if (cache.size > 2000) cache.clear();
-  cache.set(text, result);
+  if (cache.size > 4000) cache.clear();
+  cache.set(cacheKey, result);
   return result;
 }
 
-/** Official Vietnamese name for a Chinese market item name; free text gets known names replaced inline. */
+/** Official localized name for a Chinese market item name; free text gets known names replaced inline. */
 export function marketItemName(name: string, language: string): string {
-  if (!isVietnameseLanguage(language)) return name;
+  const locale = resolveHandbookPackLocale(language);
+  if (!locale) return name;
   const key = name.trim();
-  return exactVietnamese(key) || replaceKnownNames(name);
+  return exactLocalized(key, locale) || replaceKnownNames(name, locale);
 }
 
 /** Translates the shop catalog's category / quality tags; unknown tags are shown as published. */
@@ -165,7 +204,14 @@ export function catalogTagLabel(tag: string, t: TFunction): string {
   return tag;
 }
 
-function stripViMarks(value: string): string {
+function normalizeSearchToken(value: string, locale: HandbookPackLocale): string {
+  if (locale === 'ja') {
+    // Fold katakana (U+30A1..U+30F6) to hiragana (U+3041..U+3096) so either kana script matches.
+    return value
+      .normalize('NFKC')
+      .replace(/[\u30a1-\u30f6]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60))
+      .toLowerCase();
+  }
   return value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -174,41 +220,46 @@ function stripViMarks(value: string): string {
     .toLowerCase();
 }
 
-let viSearchIndex: Array<{ zh: string; lower: string; norm: string }> | undefined;
-function getViSearchIndex(): Array<{ zh: string; lower: string; norm: string }> {
-  if (!viSearchIndex) {
-    const entries: Array<{ zh: string; lower: string; norm: string }> = [];
+type SearchEntry = { zh: string; lower: string; norm: string };
+const searchIndexByLocale = new Map<HandbookPackLocale, SearchEntry[]>();
+function getLocaleSearchIndex(locale: HandbookPackLocale): SearchEntry[] {
+  let index = searchIndexByLocale.get(locale);
+  if (!index) {
+    const entries: SearchEntry[] = [];
     const seen = new Set<string>();
-    const addTable = (table: Record<string, string | undefined>) => {
-      for (const [zh, vi] of Object.entries(table)) {
-        if (!vi || seen.has(zh)) continue;
-        const lower = vi.toLowerCase();
-        const norm = stripViMarks(vi);
+    const addTable = (table: Readonly<Record<string, string | undefined>>) => {
+      for (const [zh, localized] of Object.entries(table)) {
+        if (!localized || seen.has(zh)) continue;
+        const lower = localized.toLowerCase();
+        const norm = normalizeSearchToken(localized, locale);
         if (!norm) continue;
         seen.add(zh);
         entries.push({ zh, lower, norm });
       }
     };
-    addTable(VI_ALIASES);
-    addTable(handbookNames.names);
-    addTable(MARKET_VI_NAMES);
-    viSearchIndex = entries;
+    addTable(ALIASES_BY_LOCALE[locale]);
+    addTable(getHandbookPackNames(locale));
+    addTable(MARKET_LOCALE_NAMES[locale]);
+    index = entries;
+    searchIndexByLocale.set(locale, index);
   }
-  return viSearchIndex;
+  return index;
 }
 
 /**
- * Expands a Vietnamese market search term into matching canonical Chinese item names
- * joined with `|` (bounded to 64 chars) so the gameta backend can match Vietnamese queries.
+ * Expands a localized market search term (EN / zh-TW / JA / KO / VI) into matching canonical
+ * Simplified Chinese item names joined with `|` (bounded to 64 chars) so the gameta backend
+ * can match queries in any supported UI language.
  */
 export function expandLocalizedMarketSearch(query: string, language: string): string {
   const trimmed = query.trim();
-  if (!trimmed || !isVietnameseLanguage(language)) return trimmed;
+  const locale = resolveHandbookPackLocale(language);
+  if (!trimmed || !locale) return trimmed;
   const lower = trimmed.toLowerCase();
-  const needle = stripViMarks(trimmed);
+  const needle = normalizeSearchToken(trimmed, locale);
   if (!needle) return trimmed;
   const tiers: string[][] = [[], [], [], [], [], []];
-  for (const entry of getViSearchIndex()) {
+  for (const entry of getLocaleSearchIndex(locale)) {
     if (entry.lower === lower) {
       tiers[0].push(entry.zh);
     } else if (entry.norm === needle) {

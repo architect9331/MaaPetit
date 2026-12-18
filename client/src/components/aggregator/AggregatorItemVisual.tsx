@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Package } from 'lucide-react';
 import type { AggregatorItemIcon } from './aggregatorIcons';
 import { aggregatorIconFallback } from './aggregatorIcons';
+import { marketItemName } from './aggregatorLocale';
 
 export function getItemVisualLayout(icons: readonly AggregatorItemIcon[], _variant: 'card' | 'list') {
   const count = icons.length;
@@ -12,9 +13,11 @@ export function getItemVisualLayout(icons: readonly AggregatorItemIcon[], _varia
 export function AggregatorItemVisual({
   icons,
   variant = 'card',
+  language = 'zh-CN',
 }: {
   icons: readonly AggregatorItemIcon[];
   variant?: 'card' | 'list';
+  language?: string;
 }) {
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   const available = icons.filter((icon) => !failed.has(icon.url));
@@ -37,7 +40,9 @@ export function AggregatorItemVisual({
 
   const { shown, remaining } = getItemVisualLayout(available, variant);
   const count = available.length;
-  const title = available.map((icon) => icon.label).join('、');
+  const sep = language.toLowerCase().startsWith('zh') ? '、' : ', ';
+  const localLabel = (label: string) => marketItemName(label, language);
+  const title = available.map((icon) => localLabel(icon.label)).join(sep);
 
   // Artideck spec sizing: 72×72 box for cards; 50/54/58px container-responsive box for list rows
   const size =
@@ -59,12 +64,14 @@ export function AggregatorItemVisual({
       title={title}
       className={`shrink-0 ${size} border border-border bg-bg-canvas overflow-hidden`}
     >
-      {shown.map((icon, index) => (
+      {shown.map((icon, index) => {
+        const displayLabel = localLabel(icon.label);
+        return (
         <img
           key={icon.url}
           src={icon.url}
-          alt={icon.label}
-          title={icon.label}
+          alt={displayLabel}
+          title={displayLabel}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
@@ -99,7 +106,8 @@ export function AggregatorItemVisual({
             }
           }}
         />
-      ))}
+        );
+      })}
       {remaining > 0 && (
         <span
           className={`flex items-center justify-center font-semibold tabular-nums rounded-[4px] bg-bg-panel border border-border text-text-secondary leading-none ${
