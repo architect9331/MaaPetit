@@ -7,6 +7,11 @@ on:
         description: 'Target version (e.g. 0.10.0) or bump rule (patch / minor / major). Leave blank to auto-detect.'
         required: false
         default: ''
+      windows_only:
+        description: 'Only build the Windows packages and upload the workflow artifact; skip release preparation, publish, mirrors, Linux and macOS.'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -37,12 +42,14 @@ jobs:
           filter: blob:none
       - uses: astral-sh/setup-uv@v6
       - name: Prepare release version and changelog
+        if: ${{ !inputs.windows_only }}
         id: prepare
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_VERSION: ${{ inputs.version || '' }}
         run: uv run --no-project python scripts/publish_release.py prepare
       - name: Check mirror sync configuration
+        if: ${{ !inputs.windows_only }}
         id: mirror-cfg
         run: |
           uv run --no-project python - <<'PY'
@@ -55,13 +62,13 @@ jobs:
 
   build:
     needs: prepare
-    if: needs.prepare.outputs.should_build == 'true'
+    if: ${{ inputs.windows_only || needs.prepare.outputs.should_build == 'true' }}
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ needs.prepare.outputs.sha }}
+          ref: ${{ inputs.windows_only && github.sha || needs.prepare.outputs.sha }}
           persist-credentials: false
       - name: Exclude build directories from Windows Defender
         shell: pwsh
@@ -189,6 +196,7 @@ jobs:
   publish:
     needs: [prepare, build]
     if: >-
+      !inputs.windows_only &&
       needs.prepare.outputs.should_build == 'true' &&
       github.event_name == 'workflow_dispatch' &&
       (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
@@ -235,7 +243,7 @@ jobs:
 
   mirrors:
     needs: [prepare, publish]
-    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.mirror_enabled == 'true'
+    if: ${{ !inputs.windows_only && needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.mirror_enabled == 'true' }}
     uses: ./.github/workflows/sync-update-mirrors.yml
     with:
       ref: ${{ needs.prepare.outputs.sha }}
@@ -246,7 +254,7 @@ jobs:
 
   linux:
     needs: [prepare, publish]
-    if: needs.prepare.outputs.should_build == 'true' && needs.publish.outputs.published == 'true'
+    if: ${{ !inputs.windows_only && needs.prepare.outputs.should_build == 'true' && needs.publish.outputs.published == 'true' }}
     permissions:
       contents: write
     uses: ./.github/workflows/build-linux.yml
@@ -258,7 +266,7 @@ jobs:
 
   macos:
     needs: prepare
-    if: needs.prepare.outputs.should_build == 'true'
+    if: ${{ !inputs.windows_only && needs.prepare.outputs.should_build == 'true' }}
     permissions:
       contents: write
       actions: write
@@ -275,6 +283,7 @@ jobs:
     needs: [prepare, publish, macos]
     if: >-
       !cancelled() &&
+      !inputs.windows_only &&
       needs.prepare.outputs.should_build == 'true' &&
       needs.publish.outputs.published == 'true' &&
       needs.macos.result != 'cancelled'
