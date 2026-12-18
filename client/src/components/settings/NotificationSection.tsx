@@ -825,17 +825,19 @@ export function NotificationSection() {
           { example: progressPreview, label: t('notificationReport.intervalPreview') },
           { example: preview, label: t('notificationReport.endPreview') },
         ].map(({ example, label }) => (
-          <figure key={label} className="m-0 min-w-0 rounded-lg border border-border bg-bg-canvas p-3 text-sm leading-6 text-text-primary">
+          <figure key={label} className="m-0 min-w-0">
             <figcaption className="mb-2 text-left text-xs font-semibold text-text-secondary">{label}</figcaption>
-            {previewFormat === 'markdown' ? (
-              <QqMarkdownPreview markdown={reportMarkdownPreview(example)} />
-            ) : (
-              <pre className="whitespace-pre-wrap break-words font-sans">
-                {previewFormat === 'json'
-                  ? JSON.stringify({ title: example.title, content: example.content }, null, 2)
-                  : [example.title, example.content].join('\n')}
-              </pre>
-            )}
+            <div className="rounded-lg border border-border bg-bg-canvas p-3 text-sm leading-6 text-text-primary">
+              {previewFormat === 'markdown' ? (
+                <QqMarkdownPreview markdown={reportMarkdownPreview(example)} />
+              ) : (
+                <pre className="whitespace-pre-wrap break-words font-sans">
+                  {previewFormat === 'json'
+                    ? JSON.stringify({ title: example.title, content: example.content }, null, 2)
+                    : [example.title, example.content].join('\n')}
+                </pre>
+              )}
+            </div>
           </figure>
         ))}
       </div>

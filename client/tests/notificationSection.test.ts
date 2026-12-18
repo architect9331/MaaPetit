@@ -147,9 +147,9 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   expect(activeDetailLabel(detailed)).toBe('notificationReport.detailDetailed');
 });
 
-it('labels each preview above its message without changing the message body', () => {
+it('labels each preview outside its message border without changing the message body', () => {
   const html = renderToStaticMarkup(createElement(NotificationSection));
-  const cards = Array.from(html.matchAll(/<figcaption[^>]*>(.*?)<\/figcaption><pre[^>]*>(.*?)<\/pre>/gs));
+  const cards = Array.from(html.matchAll(/<figcaption[^>]*>(.*?)<\/figcaption><div class="[^"]*\bborder\b[^"]*"><pre[^>]*>(.*?)<\/pre>/gs));
   expect(cards.map(card => card[1])).toEqual(['notificationReport.intervalPreview', 'notificationReport.endPreview']);
   expect(cards[0][2]).toContain('海岸巡逻进度');
   expect(cards[1][2]).toContain('任务失败');
