@@ -268,7 +268,9 @@
         {
           "name": "Yes",
           "label": "$option.common.on",
-          "option": ["CoastalFishing_UseStarCode"],
+          "option": [
+            "CoastalFishing_UseStarCode"
+          ],
           "pipeline_override": {
             "MaaPetit_CoastalFishing": {
               "custom_action_param": {
@@ -299,16 +301,26 @@
         {
           "name": "Yes",
           "label": "$option.common.on",
-          "option": ["CoastalFishing_StarCode"],
+          "option": [
+            "CoastalFishing_StarCode"
+          ],
           "pipeline_override": {
-            "MaaPetit_CoastalFishing": {"custom_action_param": {"use_star_code": true}}
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "use_star_code": true
+              }
+            }
           }
         },
         {
           "name": "No",
           "label": "$option.common.off",
           "pipeline_override": {
-            "MaaPetit_CoastalFishing": {"custom_action_param": {"use_star_code": false}}
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "use_star_code": false
+              }
+            }
           }
         }
       ]
@@ -326,7 +338,11 @@
         }
       ],
       "pipeline_override": {
-        "MaaPetit_CoastalFishing": {"custom_action_param": {"star_code": "{star_code}"}}
+        "MaaPetit_CoastalFishing": {
+          "custom_action_param": {
+            "star_code": "{star_code}"
+          }
+        }
       }
     },
     "CoastalFishing_AutoRadiantScreenshot": {
@@ -479,6 +495,17 @@
               }
             }
           }
+        },
+        {
+          "name": "independent_reticle",
+          "label": "$option.CoastalFishing_CastStrategy.case.independent_reticle",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "cast_strategy": "independent_reticle"
+              }
+            }
+          }
         }
       ]
     },
@@ -571,6 +598,20 @@
             "MaaPetit_CoastalFishing": {
               "custom_action_param": {
                 "cast_strategy": "flick_cast"
+              }
+            }
+          }
+        },
+        {
+          "name": "independent_reticle",
+          "label": "$option.CoastalFishing_CastStrategy.case.independent_reticle",
+          "option": [
+            "CoastalFishing_CastAimAutoCalibrate"
+          ],
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "cast_strategy": "independent_reticle"
               }
             }
           }
@@ -1032,6 +1073,17 @@
               }
             }
           }
+        },
+        {
+          "name": "independent_reticle",
+          "label": "$option.CoastalFishing_CastStrategy.case.independent_reticle",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "cast_strategy": "independent_reticle"
+              }
+            }
+          }
         }
       ]
     },
@@ -1059,6 +1111,20 @@
             "MaaPetit_InlandLakeFishing": {
               "custom_action_param": {
                 "cast_strategy": "flick_cast"
+              }
+            }
+          }
+        },
+        {
+          "name": "independent_reticle",
+          "label": "$option.CoastalFishing_CastStrategy.case.independent_reticle",
+          "option": [
+            "InlandLakeFishing_CastAimAutoCalibrate"
+          ],
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "cast_strategy": "independent_reticle"
               }
             }
           }
@@ -1700,6 +1766,68 @@
           }
         }
       }
+    },
+    "CoastalFishing_CastAimAutoCalibrate": {
+      "type": "switch",
+      "advanced": true,
+      "label": "$option.CoastalFishing_CastAimAutoCalibrate.label",
+      "description": "$option.CoastalFishing_CastAimAutoCalibrate.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "cast_aim_auto_calibrate": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "cast_aim_auto_calibrate": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "InlandLakeFishing_CastAimAutoCalibrate": {
+      "type": "switch",
+      "advanced": true,
+      "label": "$option.InlandLakeFishing_CastAimAutoCalibrate.label",
+      "description": "$option.InlandLakeFishing_CastAimAutoCalibrate.description",
+      "default_case": "Yes",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "cast_aim_auto_calibrate": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "cast_aim_auto_calibrate": false
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "task": [
@@ -1852,6 +1980,22 @@
       ],
       "option": [
         "Inspect_Tag"
+      ]
+    },
+    {
+      "name": "clear_cast_aim_cache",
+      "label": "$task.clear_cast_aim_cache.label",
+      "description": "$task.clear_cast_aim_cache.description",
+      "group": [
+        "experimental"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_ClearCastAimCache",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal",
+        "petit_macos"
       ]
     }
   ]

@@ -224,7 +224,9 @@
     "recognition": "DirectHit",
     "action": "Custom",
     "custom_action": "maapetit.star_visit",
-    "custom_action_param": { "star_code": "" },
+    "custom_action_param": {
+      "star_code": ""
+    },
     "timeout": 150000
   },
   "MaaPetit_ShopItemScan": {
@@ -265,6 +267,12 @@
       "coast_offset_px": 45
     },
     "timeout": 7200000
+  },
+  "MaaPetit_ClearCastAimCache": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.clear_cast_aim_cache",
+    "timeout": 60000
   },
   "MaaPetit_CoastalPatrolTest": {
     "recognition": "DirectHit",
