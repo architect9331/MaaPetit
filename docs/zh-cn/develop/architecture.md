@@ -35,7 +35,7 @@ MaaPetit 运行期由四个层次协同工作：前端界面负责配置管理�
 |                Python 3.12.10 Agent (maapetit.agent)                    |
 |  registration.py -> task_control.py (前后台协同) + mouse_guard.py       |
 |  action/* (自定义动作   ) | recognition/ui_template.py                  |
-|  navigation/* (5 模块)    | ort_ctypes.py -> maafw/onnxruntime_maa.dll  |
+|  navigation/* (7 模块)    | ort_ctypes.py -> maafw/onnxruntime_maa.dll  |
 +-------------------------------------------------------------------------+
 ```
 
@@ -170,13 +170,17 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 
 ### 5. 3D 寻路与海岸巡逻伺服（`navigation/`）
 
-`navigation/` 目录固定由 5 个模块构成：
+`navigation/` 目录固定由 7 个模块构成：
 
 - `models.py`：定义导航目标、姿态结果及 `NavigationError`、`GameWindowClosed` 等结构化异常。
 - `controller.py`：封装角色前后左右移动、疾跑与相机水平/俯仰视角控制原语。
 - `beacon_nav.py`：识别屏幕上的游戏追踪信标与距离读数，实时修正转向以接近目标 NPC 或街市入口。
 - `map_return.py`：处理海岸巡逻在内陆启动或中途跑偏的场景。自动按地图键打开 `M` 地图执行多环 2D 模板定位，解算 360 度环海方位角引导角色返回海岸线并清除临时追踪信标；若识别到角色位于主城内部或淡水区域，则在原地给出明确提示并停止，避免无效乱跑。
 - `smooth_turn.py`：不依赖 `cv2` 与 `numpy` 的纯 Python S-curve 加减速相机伺服模块，用于在海岸礁石尽头执行平滑 180 度转镜掉头，消除瞬时大步长鼠标位移引起的视角卡顿或过冲。
+- `starsea_vision.py`：星海只读截图状态识别。先经 `game_view.py` 的 `scale_vertical_roi` 按 `capture_vertical_scale` 对 1280×720 实机标定 ROI 做 16:10 垂直锚点缩放并映射到实际分辨率，再通过注入的 OCR 按需识别：常规帧只读取区域代号与季节星区前缀（如 `H83`、`沐雪季·禾夏H84区`）、旅行漂流星进度、`星海地图` 标题与 `停船登陆` 提示，仅在确认地图打开后才读取右侧面板（按选卡形态分别解析岛屿名如 `雪泉屿` / `邂逅·…之屿` 或区域卡标题如 `沐雪季·禾夏H84区`）与 `传送到这里` 按钮提示；单一弱证据不作结论，证据不足时返回 `UNKNOWN`，不推测区域或阶段。
+- `starsea_nav.py`：星海目标状态机。消费上述观测，经可配置的 `confirm_frames` 确认去抖与 `unknown_reset_frames` 连续未知容错去抖后输出只读建议：航行在非目标区域时建议 `OPEN_MAP` 打开星海地图；在地图界面先核对是否已选中目标区域并出现 `传送到这里`（预览单座岛屿或选中非目标区域时返回 `SELECT_TARGET`）再推荐传送至月亮中央；进入目标区域后建议驶向目标岛屿，仅在目标区域且见到 `停船登陆` 时进入 `landing-ready`（仅表示可登陆，不宣称已登陆），否则继续观察或按秒计停滞后报告 `BLOCKED`；区域代号只代表中央月亮/区域，不据此宣告抵达具体岛屿；不持有控制器、不发送键鼠、不启动任务。
+- `starsea_map.py`：星海 `M` 地图二维掩码、未知问号与 A\* 航线规划模块。从蓝色星域发光外轮廓提取可航行海域掩码，结合 `resource/data/starsea_qmark_28x28.png` 模板在掩码内检测未知 `?` 岛屿并提取已解锁亮色岛屿障碍点，在避开边界与中间岛屿的前提下生成经过视线剪枝的平滑中间航点。
+- `starsea_pilot.py`：星海纯正北 `M` 图闭环导航模块（当前仅作为内部导航能力提供，尚未接入任务入口与前端配置，且绝不自动按 `F` 登岛）。支持暗雾降亮兼容的橙色船标定位（`locate_boat_on_map`）、结合中央月亮锚点预测图鉴岛屿坐标、任意海面位置直飞（`arrival_mode="point"` / `"island"`）、大角度转向后限程校偏以及对齐后单段最长 8.5s 长巡航与卡死退避脱困；到达目标点或检测到 `停船登陆` 时立即停车交还控制权。
 
 ### 6. 钓鱼视觉与焕彩个体解析（`fishing_vision.py` / `fish_rarity.py` / `food_vision.py`）
 

@@ -1,0 +1,1 @@
+- (星海导航) 实机标定 `starsea_vision` / `starsea_nav` 识别边界与状态机，并新增 `starsea_map` 与 `starsea_pilot` 内部导航模块（支持暗雾船位定位、未知 `?` 检测、A* 绕障规划与长巡航闭环导航，暂不接入任务入口且不自动登岛）。 @6078HITHEDAY
