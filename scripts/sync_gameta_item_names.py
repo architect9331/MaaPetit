@@ -43,7 +43,7 @@ def discover_mcnames_chunk(refresh: bool = False) -> str:
             source,
         )
         if match:
-            return match.group(1)
+            return str(match.group(1))
     raise RuntimeError("Could not locate gameta zh-hans/mcnames Nuxt chunk")
 
 
