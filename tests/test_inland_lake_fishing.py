@@ -1075,6 +1075,183 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 self.assertFalse(aim_calls[0]["predictive_lead"])
                 self.assertTrue(any(f"抛竿策略：{expected_label}" in msg for msg in world.logs))
 
+    def test_knock_sound_option_arms_gate_at_release_and_stops_monitor(self) -> None:
+        cells = {(0, y): "path" for y in range(0, -5, -1)}
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            enable_camera_yaw=True,
+            camera_yaw_deg=0.0,
+            route_style="line",
+        )
+        caught = [False]
+        reel_calls: list[dict[str, object]] = []
+        events: list[str] = []
+
+        class _FakeMonitor:
+            failure_reason = None
+            available = True
+            running = True
+            source = "process"
+
+            def __init__(self, process_id=None) -> None:
+                self.process_id = process_id
+
+            def start(self, *, stopped=None) -> None:
+                events.append("start")
+
+            def stop(self) -> None:
+                events.append("stop")
+
+        class _FakeGate:
+            silence_seconds = 6.0
+
+            def __init__(self, monitor, *, silence_seconds=6.0) -> None:
+                self.monitor = monitor
+                self.silence_seconds = silence_seconds
+                events.append(f"gate:{silence_seconds}")
+
+            def arm(self, released_at=None) -> None:
+                events.append(f"arm:{released_at}")
+
+            @property
+            def available(self) -> bool:
+                return True
+
+            def silent_seconds(self) -> float:
+                return 0.0
+
+        def _detect_fish(_frame) -> list[FishShadow]:
+            if caught[0]:
+                return []
+            if -2.5 <= world.wy <= -0.8:
+                return [
+                    FishShadow(
+                        cx=360.0, cy=360.0, area_px=950, peak_contrast=72.0,
+                        box=(330, 340, 60, 40), dist_to_player=286.0, is_gold=False, source="ai_fish",
+                    )
+                ]
+            return []
+
+        def _fake_aim(_rt, _ad, _cv, _fv, **kwargs) -> AimResult:
+            return AimResult(
+                "hit_cast",
+                world.capture(),
+                drop_xy=(int(kwargs["initial_target"].cx), int(kwargs["initial_target"].cy)),
+                released_at=123.5,
+            )
+
+        def _fake_reel(*_args, **kwargs):
+            reel_calls.append(kwargs)
+            caught[0] = True
+            return CastCaught(name="\u9cab\u9c7c", rarity="blue")
+
+        with (
+            patch.object(ilf, "KnockMonitor", _FakeMonitor),
+            patch.object(ilf, "KnockGate", _FakeGate),
+        ):
+            result = self._run_world(
+                world,
+                params={
+                    "route_end_mode": "stop",
+                    "max_grid_steps": 40,
+                    "no_catch_stop_minutes": 0,
+                    "approach_shore": False,
+                    "knock_sound_gate": True,
+                    "knock_silence_seconds": 9,
+                },
+                fish_detector_fn=_detect_fish,
+                aim_side_effect=_fake_aim,
+                reel_side_effect=_fake_reel,
+            )
+        self.assertTrue(result.succeeded)
+        self.assertIn("start", events)
+        self.assertIn("arm:123.5", events)
+        self.assertIn("stop", events)
+        self.assertIn("gate:9.0", events)
+        self.assertIn("knock_gate", reel_calls[0])
+        self.assertIsInstance(reel_calls[0]["knock_gate"], _FakeGate)
+        self.assertTrue(any("\u78b0\u94a9\u58f0\u68c0\u6d4b\u5df2\u542f\u7528" in msg for msg in world.logs))
+
+    def test_knock_sound_unavailable_falls_back_to_vision_only(self) -> None:
+        cells = {(0, y): "path" for y in range(0, -5, -1)}
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            enable_camera_yaw=True,
+            camera_yaw_deg=0.0,
+            route_style="line",
+        )
+        caught = [False]
+        reel_calls: list[dict[str, object]] = []
+
+        class _FailedMonitor:
+            failure_reason = "no output device"
+            available = False
+            running = False
+            source = None
+
+            def __init__(self, process_id=None) -> None:
+                self.process_id = process_id
+
+            def start(self, *, stopped=None) -> None:
+                pass
+
+            def stop(self) -> None:
+                pass
+
+        class _NoGate:
+            def __init__(self, *_args, **_kwargs) -> None:
+                raise AssertionError("KnockGate must not be created when the monitor is unavailable")
+
+        def _detect_fish(_frame) -> list[FishShadow]:
+            if caught[0]:
+                return []
+            if -2.5 <= world.wy <= -0.8:
+                return [
+                    FishShadow(
+                        cx=360.0, cy=360.0, area_px=950, peak_contrast=72.0,
+                        box=(330, 340, 60, 40), dist_to_player=286.0, is_gold=False, source="ai_fish",
+                    )
+                ]
+            return []
+
+        def _fake_aim(_rt, _ad, _cv, _fv, **kwargs) -> AimResult:
+            return AimResult(
+                "hit_cast",
+                world.capture(),
+                drop_xy=(int(kwargs["initial_target"].cx), int(kwargs["initial_target"].cy)),
+                released_at=123.5,
+            )
+
+        def _fake_reel(*_args, **kwargs):
+            reel_calls.append(kwargs)
+            caught[0] = True
+            return CastCaught(name="\u9cab\u9c7c", rarity="blue")
+
+        with (
+            patch.object(ilf, "KnockMonitor", _FailedMonitor),
+            patch.object(ilf, "KnockGate", _NoGate),
+        ):
+            result = self._run_world(
+                world,
+                params={
+                    "route_end_mode": "stop",
+                    "max_grid_steps": 40,
+                    "no_catch_stop_minutes": 0,
+                    "approach_shore": False,
+                    "knock_sound_gate": True,
+                },
+                fish_detector_fn=_detect_fish,
+                aim_side_effect=_fake_aim,
+                reel_side_effect=_fake_reel,
+            )
+        self.assertTrue(result.succeeded)
+        self.assertIsNone(reel_calls[0]["knock_gate"])
+        self.assertTrue(any("\u56de\u9000\u4e3a\u7eaf\u89c6\u89c9" in msg for msg in world.logs))
+
     def test_auto_radiant_screenshot_option_forwards_directory_uid_mask_and_invalid_dir(self) -> None:
         cells = {(0, y): "path" for y in range(0, -5, -1)}
 
