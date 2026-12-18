@@ -1090,6 +1090,15 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
             )
             self.assertEqual((type(res_f), len(sl_f)), (exp_t, exp_s))
 
+        # Tight deadline (<120ms headroom) refuses direct cast for both chained and fragmented unseen locks.
+        for cu, cf, tr_n in ((True, False, 0), (False, True, 4)):
+            res_tight = _run_confirm(
+                replace(hit, transitions=tr_n), target, servo, aim_deadline=0.10,
+                rt=_aim_rt(_F1), detect_reticle=lambda *_a, t=tr_n: replace(hit, transitions=t),
+                scan_fish=lambda *_a: [], confirm_unseen_hit=cu, confirm_fragmented_unseen_hit=cf,
+            )
+            self.assertEqual(res_tight, cv_mod._ExitNeedCancelPull("timeout", False, cv_mod._TrackedFish.from_live(target, 0.0)))
+
     def test_settle_fast_exit_stale_red_protection_and_red_stuck_guards(self) -> None:
         # Fast settle exit on sample 2 (far + nearly stopped) and overshoot preservation.
         sleeps, logs = [], []

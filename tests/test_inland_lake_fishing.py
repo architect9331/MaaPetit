@@ -4422,7 +4422,7 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
             self.assertFalse(any(chk_b(np.full((720, 1280, 3), i * 15, dtype=np.uint8), 3.0 + i * 0.5, 0.0) for i in range(6)))
         self.assertTrue(any("超出落点" in m for m in bob_logs) and not any("改用真实浮标" in m for m in bob_logs))
 
-        # 4. Post-ripple late escape check (>=12.5s): retracts on sustained distant fish, blocked by active ripple / gold / weak fish.
+        # 4. Post-ripple late escape check (>=12.5s): retracts on sustained distant fish, blocked by active ripple / brief inter-frame ripple / gold / weak fish.
         far_f = self._fish(1060, 350, 420)
         for mode_p, exp_ret in (("away", True), ("ripple", False), ("gold", False), ("weak", False)):
             r_vals = [True, True, True] if mode_p == "ripple" else [True, False, False, False, False, False]
@@ -4438,14 +4438,29 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
                 fired = any(chk_p(np.full((720, 1280, 3), (i + 2) * 17, dtype=np.uint8), 12.6 + i * 0.7, 0.0) for i in range(5))
             self.assertEqual(fired, exp_ret)
 
-        # 5. Post-catch footprints capture skips runtime.capture() when not ready / cooldown / scheduled not due.
-        fp_caps, fp_claims = [0], [0]
+        # Brief active ripple on a non-due inter-frame resets post_ripple_away_streak without extra inference.
+        brief_flags = iter([True, False, False, True, False, False])
+        with patch.object(ilf, "detect_inland_bobber_ripple", side_effect=lambda *_a: next(brief_flags, False)):
+            chk_br, _ = ilf._make_inland_escape_checker(
+                lambda _f: [far_f], (674, 345), segment_frame=lambda _f: seg_ok,
+                detect_fish_with_water=lambda _f, _w: [far_f],
+            )
+            self.assertFalse(chk_br(np.full((720, 1280, 3), 10, dtype=np.uint8), 1.5, 0.0))
+            for idx_b, tb in enumerate((12.6, 13.3, 13.5, 14.0, 14.7)):  # 13.5 is non-due brief ripple -> resets streak
+                self.assertFalse(chk_br(np.full((720, 1280, 3), (idx_b + 3) * 19, dtype=np.uint8), tb, 0.0))
+
+        # 5. Post-catch footprints capture guard + mid-aim gold retarget propagates gold_target=True + water seed pairs source frame.
+        fp_caps, fp_claims, seen_gold, seen_seed = [0], [0], [], []
         stats_fp = SimpleNamespace(account_key="acct1", try_detect_account=lambda *_a, **_kw: None, record_catch=lambda *_a, **_kw: None)
+        f_alt = np.full((720, 1280, 3), 40, dtype=np.uint8)
         for ready, sched, due, cd, exp_cap in ((False, False, False, 0.0, 0), (True, True, False, 0.0, 0), (True, False, False, 999.0, 0), (True, False, False, 0.0, 1)):
             fp_caps[0] = fp_claims[0] = 0
+            seen_gold.clear()
+            seen_seed.clear()
             with (
                 patch.object(ilf.task_time, "monotonic", return_value=10.0),
-                patch.object(ilf, "aim_and_cast_reticle", return_value=AimResult("hit_cast", f0, (590, 404))),
+                patch.object(ilf, "aim_and_cast_reticle", return_value=AimResult("hit_cast", f0, (590, 404), target_is_gold=True)),
+                patch.object(ilf, "_make_inland_escape_checker", side_effect=lambda *_a, **kw: (seen_gold.append(kw.get("gold_target")), (lambda *_x: False, lambda: None))[1]),
                 patch.object(ilf, "finish_cast_and_reel", return_value=CastCaught(name="鲤鱼")),
                 patch.object(ilf, "is_scheduled_footprints_claim_due", return_value=due),
                 patch.object(ilf, "maybe_claim_hud_footprints", side_effect=lambda *_a, **_kw: fp_claims.__setitem__(0, fp_claims[0] + 1)),
@@ -4456,8 +4471,10 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
                     target_quality="all", verify_fish_before_release=True, predictive_lead=False, direct_first_move=False,
                     bite_timeout=20.0, reel_timeout=12.0, auto_eat=True, record_harvest=False,
                     footprints_vision=SimpleNamespace(ready=ready), footprints_state=SimpleNamespace(is_scheduled_mode=sched, cooldown_until=cd),  # type: ignore[arg-type]
+                    target_water_mask=water, target_water_frame=f_alt,
+                    make_aim_fish_detector=lambda sf, sw: (seen_seed.append((sf, sw)), (lambda _img: []))[1],
                 )
-            self.assertEqual((fp_caps[0], fp_claims[0]), (exp_cap, exp_cap))
+            self.assertEqual((fp_caps[0], fp_claims[0], seen_gold, seen_seed[0][0] is f_alt and seen_seed[0][1] is water), (exp_cap, exp_cap, [True], True))
 
 
 if __name__ == "__main__":

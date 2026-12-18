@@ -1783,7 +1783,14 @@ def _make_inland_escape_checker(
         elif not landing_ring:
             ripple_seen = True
             if runtime is not None:
-                runtime.log(f"浮漂周围检测到水波纹（{elapsed:.1f}s），本竿不再按鱼影游走提前收竿，继续等咬钩。", detail=True)
+                if gold_target:
+                    runtime.log(f"浮漂周围检测到水波纹（{elapsed:.1f}s），本竿不再按鱼影游走提前收竿，继续等咬钩。", detail=True)
+                else:
+                    runtime.log(
+                        f"浮漂周围检测到水波纹（{elapsed:.1f}s），暂停常规游走收竿"
+                        f"（{ESCAPE_POST_RIPPLE_CHECK_AFTER_S:.1f}s 后若无波纹且鱼影远离仍会复核），继续等咬钩。",
+                        detail=True,
+                    )
         return ripple_seen
 
     def _check(frame: Frame, now_b: float, bite_start: float) -> bool:
@@ -1797,12 +1804,26 @@ def _make_inland_escape_checker(
         if ripple_seen:
             if gold_target or elapsed < ESCAPE_POST_RIPPLE_CHECK_AFTER_S:
                 return False
+            ref_post = anchored_bobber_xy if anchored_bobber_xy is not None else drop_xy
+            if ref_post is None:
+                return False
             due_post = (
                 post_ripple_pending_escape
                 or post_ripple_last_check_at is None
                 or (now_b - post_ripple_last_check_at) >= ESCAPE_POST_RIPPLE_CHECK_INTERVAL_S
             )
             if not due_post:
+                if (
+                    post_ripple_away_streak > 0
+                    and recent_water is not None
+                    and (now_b - water_at) <= ESCAPE_POST_RIPPLE_CHECK_INTERVAL_S
+                ):
+                    brief_ring = detect_inland_bobber_ripple(frame, recent_water, ref_post)
+                    if not brief_ring and drop_xy is not None and math.dist(ref_post, drop_xy) > 45:
+                        brief_ring = detect_inland_bobber_ripple(frame, recent_water, drop_xy)
+                    if brief_ring:
+                        post_ripple_away_streak = 0
+                        post_ripple_pending_escape = False
                 return False
             h, w = frame.shape[:2]
             view = frame[h // 6:7 * h // 8:3, w // 8:7 * w // 8:3]
@@ -1818,12 +1839,10 @@ def _make_inland_escape_checker(
                 seg_p = segment_frame(frame)
                 if seg_p is not None and seg_p.water_px >= 2000:
                     post_water_mask = seg_p.water_mask
+                    recent_water, water_at = post_water_mask, now_b
                 else:
                     post_ripple_away_streak = 0
                     return False
-            ref_post = anchored_bobber_xy if anchored_bobber_xy is not None else drop_xy
-            if ref_post is None:
-                return False
             if post_water_mask is not None:
                 active_ring = detect_inland_bobber_ripple(frame, post_water_mask, ref_post)
                 if not active_ring and drop_xy is not None and math.dist(ref_post, drop_xy) > 45:
@@ -2063,6 +2082,7 @@ def _fish_confirmed_target(
     recast_used: bool = False,
     chained_cast: bool = False,
     target_water_mask: Frame | None = None,
+    target_water_frame: Frame | None = None,
     make_aim_fish_detector: Callable[[Frame | None, Frame | None], FishDetectorFn] | None = None,
 ) -> _FishAttemptOutcome:
     """Run strict reticle aim -> cast -> bite wait -> reel -> settle for one confirmed inland fish."""
@@ -2070,6 +2090,9 @@ def _fish_confirmed_target(
     cur_target = target
     cur_frame = target_frame
     cur_water = target_water_mask
+    cur_water_frame = target_water_frame if target_water_frame is not None else (
+        target_frame if target_water_mask is not None else None
+    )
 
     def _timed_stop_pending() -> bool:
         return stop_ctrl.timed_stop() is not None
@@ -2113,7 +2136,7 @@ def _fish_confirmed_target(
             adaptive_tracker.begin_flick(runtime, "pond")
         ocean_side, cancel_dir = infer_cancel_hint(cur_target)
         aim_fish_detector = (
-            make_aim_fish_detector(cur_frame, cur_water)
+            make_aim_fish_detector(cur_water_frame, cur_water)
             if make_aim_fish_detector is not None
             else detect_fish
         )
@@ -2185,7 +2208,11 @@ def _fish_confirmed_target(
                 detect_weak_fish=detect_weak_fish,
                 runtime=runtime,
                 flick=direct_first_move,
-                gold_target=cur_target.is_gold or target_quality == "gold_only",
+                gold_target=(
+                    cur_target.is_gold
+                    or bool(aim_res.target_is_gold)
+                    or target_quality == "gold_only"
+                ),
             )
             loop_outcome = finish_cast_and_reel(
                 runtime,
@@ -2252,6 +2279,7 @@ def _fish_confirmed_target(
                 return _FishAttemptOutcome("miss")
             cur_target, cur_frame = refreshed
             cur_water = None
+            cur_water_frame = None
             continue
 
         counters.casts += 1
@@ -2358,6 +2386,7 @@ def _fish_confirmed_target(
                 runtime.log("鱼影游离落点，收竿后原地快速补抛一次。", detail=True)
                 cur_target, cur_frame = refreshed
                 cur_water = None
+                cur_water_frame = None
                 continue
         skip_zones.append((cur_target.cx, cur_target.cy, task_time.monotonic() + SKIP_ZONE_TTL_S))
         return _FishAttemptOutcome("miss")
@@ -2926,7 +2955,8 @@ def _run_confirmed_school_session(
     retrying_range = counters.range_retry is not None
     counters.range_retry = None
     cur_target, cur_frame = initial_target, initial_frame
-    cur_water: Frame | None = water_mask
+    cur_water: Frame | None = water_mask if initial_water_mask_ready else None
+    cur_water_frame: Frame | None = initial_frame if (initial_water_mask_ready and water_mask is not None) else None
     approach_res: _ShoreApproachResult | None = None
     next_skip_until = 0.0
 
@@ -3003,6 +3033,7 @@ def _run_confirmed_school_session(
             return ("continue", now_after_return + 1.2)
         cur_target, cur_frame = approach_res.target, approach_res.frame
         cur_water = post_water
+        cur_water_frame = approach_res.frame if post_water is not None else None
         if approach_res.switched_target:
             retrying_range = False
 
@@ -3050,6 +3081,7 @@ def _run_confirmed_school_session(
             recast_used=retrying_range,
             chained_cast=chained > 0,
             target_water_mask=cur_water,
+            target_water_frame=cur_water_frame,
             make_aim_fish_detector=make_aim_fish_detector,
         )
         retrying_range = False
@@ -3132,6 +3164,7 @@ def _run_confirmed_school_session(
                             cancel_switches += 1
                             cur_target, cur_frame = alt_confirmed
                             cur_water = alt_water
+                            cur_water_frame = alt_cap if alt_water is not None else None
                             continue
                     last_standing_frame = alt_cap
             next_skip_until = task_time.monotonic() + inland_cancel_cooldown_s(outcome.cancel_reason)
@@ -3185,6 +3218,7 @@ def _run_confirmed_school_session(
             break
         cur_target, cur_frame = next_confirmed
         cur_water = after_water
+        cur_water_frame = after_cap if after_water is not None else None
 
     if approach_res is not None:
         with timed("approach"):

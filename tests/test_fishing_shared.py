@@ -348,6 +348,16 @@ class FishingSharedTests(unittest.TestCase):
                 ),
                 fs.CastConfirmStamina(frame="tab_off"),
             )
+            fv_toast = _FakeFoodVision(hud_visible=False, hunger_zero=False)
+            fv_toast._state.low_stamina_toast = True
+            self.assertEqual(
+                fs.confirm_cast_entered(
+                    _FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}),
+                    v_rod,
+                    food_vision=fv_toast,
+                ),
+                fs.CastConfirmStamina(frame="tab_off"),
+            )
 
         with patch.object(fs.task_time, "monotonic", side_effect=_FakeClock(1.2).monotonic):
             unconf = fs.confirm_cast_entered(

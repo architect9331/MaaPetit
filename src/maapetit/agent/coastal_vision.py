@@ -4996,17 +4996,24 @@ def _confirm_verified_hit(
     drift = math.hypot(anchor[0] - preview_xy[0], anchor[1] - preview_xy[1])
     stable_lock = (reuse_frame is None or reuse_anchor_xy is not None) and drift <= _COASTAL_CAST_RECHECK_DRIFT
     can_cast_without_detection = stable_lock and relocated is None and not wrong_quality
-    if (
+    needs_unseen_confirm = (
         recheck_ret is not None
         and recheck_ret.state == "hit"
         and nearby is None
         and can_cast_without_detection
         and (confirm_unseen_hit or (confirm_fragmented_unseen_hit and recheck_ret.transitions >= 4))
-        and monotonic_fn() + 0.12 < aim_deadline
-    ):
-        # For chained casts where no independent fish shadow was detected under the solid ring,
+    )
+    if needs_unseen_confirm and monotonic_fn() + 0.12 >= aim_deadline:
+        return _ExitNeedCancelPull(
+            reason="timeout",
+            abort_triggered=False,
+            target=cur_target,
+        )
+    if needs_unseen_confirm:
+        assert recheck_ret is not None
+        # When no independent fish shadow was detected under a chained or fragmented solid ring,
         # confirm the lock persists 65ms later and re-scan fish so post-catch ripples/fleeing fish
-        # do not trigger immediate empty casts.
+        # or noisy fragments do not trigger immediate empty casts.
         runtime.sleep(_CAST_AIM_STEP_SETTLE_S)
         if runtime.stopped:
             return _ExitUserStopped(frame=frame)
