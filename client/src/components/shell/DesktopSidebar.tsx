@@ -2,10 +2,8 @@ import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
-  BookOpen,
   ChevronDown,
   ChevronUp,
-  ExternalLink,
   Images,
   PanelLeftClose,
   PanelLeftOpen,
@@ -18,7 +16,6 @@ import { useAppStore } from '@/stores/appStore';
 import type { PageView } from '@/stores/types';
 import { isTauri } from '@/utils/paths';
 import { isWin32Instance } from '@/utils/idleRelease';
-import { openDocsPage } from '@/utils/docsLinks';
 import { useExplorationStore } from '@/services/explorationService';
 import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
 import { Tooltip } from '@/components/ui/Tooltip';
@@ -111,7 +108,6 @@ export function DesktopSidebar() {
   const {
     currentPage,
     instances,
-    language,
     activeInstanceId,
     instanceConnectionStatus,
     releaseWindowWhenIdle,
@@ -121,7 +117,6 @@ export function DesktopSidebar() {
     useShallow((state) => ({
       currentPage: state.currentPage,
       instances: state.instances,
-      language: state.language,
       activeInstanceId: state.activeInstanceId,
       instanceConnectionStatus: state.instanceConnectionStatus,
       releaseWindowWhenIdle: state.releaseWindowWhenIdle,
@@ -306,39 +301,9 @@ export function DesktopSidebar() {
           <div className="space-y-1">{visibleTools.map(renderNavItem)}</div>
         </div>
 
-        {/* External shortcut: 文档中心 */}
-        <div className="mt-auto pt-2">
-          <button
-            type="button"
-            data-testid="sidebar-docs-entry"
-            onClick={() => void openDocsPage('', language)}
-            title={
-              collapsed
-                ? t('redesign.nav.docs', '文档中心')
-                : t('docs.openCenterHint', '在浏览器中打开在线文档中心')
-            }
-            aria-label={collapsed ? t('redesign.nav.docs', '文档中心') : undefined}
-            className={clsx(
-              'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
-              RAIL_ROW,
-            )}
-          >
-            <BookOpen
-              className={clsx(RAIL_GLYPH, 'text-text-muted')}
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-            <span className={RAIL_LABEL}>{t('redesign.nav.docs', '文档中心')}</span>
-            <ExternalLink
-              className="mp-nav-fade w-3 h-3 shrink-0 text-text-muted/75"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          </button>
-        </div>
       </nav>
 
-      <div className="relative z-[1] shrink-0 border-t border-border-chrome px-3 py-1 flex flex-col gap-0.5">
+      <div className="relative z-[1] shrink-0 px-3 py-1 flex flex-col gap-1">
         <Tooltip
           content={deviceLabel || connectionTitle || (collapsed ? connectionPill.label : undefined)}
           className={connectPopoverOpen ? 'hidden' : undefined}

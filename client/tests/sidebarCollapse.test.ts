@@ -230,10 +230,17 @@ describe('desktop navigation collapse', () => {
     expect(sidebar).toContain("'mp-nav-conn'");
     expect(sidebar).toContain('<span className={RAIL_LABEL}>{connectionPill.label}</span>');
     expect(sidebar).toContain('aria-label={deviceLabel ?');
-    expect(sidebar).toContain('shrink-0 border-t border-border-chrome px-3 py-1 flex flex-col gap-0.5');
+    expect(sidebar).toContain('shrink-0 px-3 py-1 flex flex-col gap-1');
     expect(statusBar).not.toContain('id="connection-panel"');
     expect(statusBar).not.toContain('mp-nav-seam');
     expect(statusBar).not.toContain('mp-conn-pill');
+  });
+
+  it('removes the docs shortcut and footer divider while keeping standard nav spacing', () => {
+    expect(sidebar).not.toContain('data-testid="sidebar-docs-entry"');
+    expect(sidebar).not.toContain('openDocsPage');
+    expect(sidebar).not.toContain('border-t border-border-chrome');
+    expect(sidebar).toContain('px-3 py-1 flex flex-col gap-1');
   });
 
   it('uses a nav-shaped rounded rectangle and brighter connected state for the connection row', () => {
