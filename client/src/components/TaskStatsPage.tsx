@@ -1058,7 +1058,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       )}
 
       {/* 主滚动区域 */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 md:px-6 md:py-5 flex flex-col">
+      <div className="mp-stats-scroll flex-1 min-h-0 overflow-y-auto px-3 py-3 md:px-6 md:py-5 flex flex-col">
         {activeTab === 'daily' ? (
           reportKind === 'fish' ? (
             <FishingReportPanel
