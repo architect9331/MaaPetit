@@ -167,10 +167,23 @@ impl SubmittedJobs {
         let task = ORDINARY
             .iter()
             .find(|task| task.entry == entry && key.is_none_or(|k| k == task.key));
+        self.register(id, position, task.copied());
+    }
+
+    // Appended native jobs have no trusted task key. Reserve all original
+    // positions, including submissions that failed before receiving an ID.
+    pub(crate) fn append(&mut self, expected: usize, ids: &[i64]) -> usize {
+        for (offset, &id) in ids.iter().enumerate() {
+            self.register(id, expected + offset + 1, None);
+        }
+        expected + ids.len()
+    }
+
+    fn register(&mut self, id: i64, position: usize, task: Option<BuiltinTask>) {
         self.0
             .entry(id)
             .and_modify(|slot| *slot = None)
-            .or_insert(Some((position, task.copied())));
+            .or_insert(Some((position, task)));
     }
 
     pub fn lookup(&self, id: i64) -> Option<(usize, Option<BuiltinTask>)> {
@@ -202,6 +215,18 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn appended_jobs_do_not_reuse_positions_after_partial_submission() {
+        let mut jobs = SubmittedJobs::default();
+        jobs.accepted(91, 2, "MaaPetit_ClaimMail", Some("claim_mail"));
+        let expected = jobs.append(2, &[92, 93]);
+        assert_eq!(expected, 4);
+        assert_eq!(jobs.lookup(91), Some((2, BuiltinTask::named("claim_mail"))));
+        assert_eq!(jobs.lookup(92), Some((3, None)));
+        assert_eq!(jobs.lookup(93), Some((4, None)));
+        assert_eq!(jobs.append(expected, &[]), expected);
     }
 
     #[test]

@@ -436,7 +436,9 @@ impl TaskGroup {
         let Some(ids) = self.reservation.finished_ids(&self.jobs.tasker) else {
             return true;
         };
-        self.jobs.expected += ids.len().saturating_sub(self.jobs.ids.len());
+        if let Some(appended) = ids.get(self.jobs.ids.len()..) {
+            self.jobs.expected = self.jobs.submitted.append(self.jobs.expected, appended);
+        }
         self.jobs.ids = ids;
         false
     }

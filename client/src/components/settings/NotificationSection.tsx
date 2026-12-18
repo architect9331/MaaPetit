@@ -840,7 +840,7 @@ export function NotificationSection() {
         </div>
       </div>
 
-      <div id="notification-report-preview" className="mp-card p-4 space-y-3">
+      <div id="notification-report-preview" className="mp-card flex flex-col gap-3 p-4">
         <h3 className="text-sm font-medium text-text-primary">{t('notificationReport.previewTitle')}</h3>
         <p className="text-xs text-text-muted">{t('notificationReport.previewHint')}</p>
         <div className="flex flex-wrap gap-2" role="group" aria-label={t('notification.qqFormat')}>

@@ -485,7 +485,7 @@ impl Text {
         if tenths == 0 {
             return None;
         }
-        let number = if tenths % 10 == 0 {
+        let number = if tenths.is_multiple_of(10) {
             format!("{}", tenths / 10)
         } else {
             format!("{}.{}", tenths / 10, tenths % 10)
