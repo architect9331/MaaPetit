@@ -95,8 +95,11 @@ impl Runner {
             let (mode, interval) = FishingMode::interval(task)?;
             Some((key, mode, interval))
         })?;
-        *timer = previous;
         let native_id = group.running_task_id(key);
+        if mode == FishingMode::BazaarBridge && native_id.is_none() {
+            return None;
+        }
+        *timer = previous;
         ProgressTimer::tick(timer, key, native_id, mode, interval)
             .map(|(mode, start)| (mode, start, native_id))
     }
