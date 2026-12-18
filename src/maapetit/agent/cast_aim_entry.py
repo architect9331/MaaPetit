@@ -33,6 +33,7 @@ from maapetit.agent.cast_aim_calibration import (
 )
 from maapetit.agent.cast_aim_defaults import default_gain as builtin_default_gain
 from maapetit.agent.cast_aim_defaults import default_local_points as builtin_default_local_points
+from maapetit.agent.cast_aim_prediction import NEAR_MISS_RADIUS_PX, WaterLayerLead
 from maapetit.agent.cast_aim_local_gain import (
     CastAimLocalGainTable,
     LocalGainPoint,
@@ -521,6 +522,7 @@ def _aim_and_cast_reticle_v2_core(
     unhide_upward_on_miss: bool = False,
     local_gain: Callable[[float, float], tuple[float, float] | None] | None = None,
     planner: CastAimPathPlanner | None = None,
+    adaptive_predict: bool = False,
 ) -> AimResult:
     """Hold Left Mouse Button and closed-loop steer the cast reticle onto a fish until solid HIT.
 
@@ -565,6 +567,11 @@ def _aim_and_cast_reticle_v2_core(
 
     init_now = task_time.monotonic()
     active_tracker = tracker if tracker is not None else CoastalAdaptiveTracker()
+    adaptive_enabled = adaptive_predict and verify_fish_before_release
+    adaptive_state = getattr(active_tracker, "water_layer_lead", None)
+    if adaptive_enabled and not isinstance(adaptive_state, WaterLayerLead):
+        adaptive_state = WaterLayerLead()
+    adaptive_probe_done = False
     trial_active = trace_approach and active_tracker.has_active_trial
     evidence = _AimEvidence(last_frame=runtime.capture())
     servo = _CastAimReticleServo(
@@ -807,6 +814,19 @@ def _aim_and_cast_reticle_v2_core(
             rechecked = False
             if ret.state == "hit" and hit_allowed and verify_fish_before_release:
                 rechecked = True
+                adaptive_locked = (
+                    adaptive_enabled
+                    and adaptive_state is not None
+                    and isinstance(cur_target, _TrackedFish)
+                    and cur_target.vel_samples >= 2
+                    and adaptive_state.can_adapt(cur_target.vx, cur_target.vy)
+                )
+                moving_target = (
+                    adaptive_locked
+                    and adaptive_state is not None
+                    and cur_target is not None
+                    and adaptive_state.lead_px(cur_target.vx, cur_target.vy) > 0.0
+                )
                 recheck_res = _confirm_verified_hit(
                     ret=ret,
                     phase=phase,
@@ -822,8 +842,72 @@ def _aim_and_cast_reticle_v2_core(
                     abort_check=abort_check,
                     move_fn=relative_camera,
                     monotonic_fn=task_time.monotonic,
+                    skip_center_nudge=moving_target,
                 )
                 if not isinstance(recheck_res, _RecheckContinue):
+                    if (
+                        adaptive_locked
+                        and adaptive_state is not None
+                        and isinstance(recheck_res, _ExitHitLocked)
+                        and cur_target is not None
+                    ):
+                        lead_dx, lead_dy = adaptive_state.offset(cur_target.vx, cur_target.vy)
+                        adaptive_state.record_solid()
+                        runtime.log(
+                            "移动抛竿预测：虚拟落点已锁实线，正向预测 "
+                            f"{math.hypot(lead_dx, lead_dy):.0f}px（提前 {adaptive_state.lead_s:.2f}s，"
+                            f"鱼影表观速度 {cur_target.speed:.0f}px/s）；"
+                            "像素速度只用于估算候选屏幕提前量，不代表真实游速或水深。",
+                            detail=True,
+                        )
+                        probe = (
+                            None
+                            if adaptive_probe_done
+                            else adaptive_state.next_probe(cur_target.vx, cur_target.vy)
+                        )
+                        if probe is not None and recheck_res.ret is not None:
+                            adaptive_probe_done = True
+                            nudge_res = servo.try_nudge_with_rollback(
+                                runtime,
+                                recheck_res.ret,
+                                round(probe.delta_x * servo.gain_x),
+                                round(probe.delta_y * servo.gain_y),
+                                detect_reticle=_detect_reticle,
+                                move_fn=relative_camera,
+                                accept_post=lambda candidate: candidate.state == "hit",
+                                accept_back=lambda candidate: candidate.state == "hit",
+                            )
+                            if isinstance(nudge_res, _NudgeHit):
+                                if nudge_res.rolled_back:
+                                    adaptive_state.record_probe_back(probe.target_lead_s)
+                                    runtime.log(
+                                        f"移动抛竿预测：再前移到 {probe.target_px:.0f}px 为虚线，"
+                                        "已回拉恢复实线并从原锁定落点抛竿。",
+                                        detail=True,
+                                    )
+                                else:
+                                    adaptive_state.record_probe_success(probe.target_lead_s)
+                                    runtime.log(
+                                        f"移动抛竿预测：前移到 {probe.target_px:.0f}px 仍为实线，"
+                                        "提升下一竿的预测提前量。",
+                                        detail=True,
+                                    )
+                                evidence.record_hit(nudge_res.frame, nudge_res.ret)
+                                recheck_res = _ExitHitLocked(
+                                    ret=nudge_res.ret,
+                                    aim_frame=nudge_res.frame,
+                                    target=recheck_res.target,
+                                )
+                            else:
+                                adaptive_state.record_probe_slip(probe.target_lead_s)
+                                runtime.log(
+                                    "移动抛竿预测：前探及回拉都丢失实线，已缩短预测提前量并继续瞄准。",
+                                    detail=True,
+                                )
+                                phase = _ApproachTarget(target=cur_target.with_cleared_velocity())
+                                direct_pending = False
+                                runtime.sleep(0.065)
+                                continue
                     loop_exit = recheck_res
                     break
                 phase = recheck_res.phase
@@ -887,14 +971,41 @@ def _aim_and_cast_reticle_v2_core(
                 break
             phase = clamp_outcome
 
+            adaptive_lead = (0.0, 0.0)
+            adaptive_active = False
+            if adaptive_enabled and adaptive_state is not None:
+                tracked = _phase_target(phase)
+                if isinstance(tracked, _TrackedFish):
+                    lead_dx, lead_dy = adaptive_state.offset(tracked.vx, tracked.vy)
+                    if (lead_dx != 0.0 or lead_dy != 0.0) and ret.state == "miss":
+                        aim_distance = math.hypot(
+                            tracked.x + lead_dx - ret.cx,
+                            tracked.y + lead_dy - ret.cy,
+                        )
+                        if (
+                            aim_distance <= NEAR_MISS_RADIUS_PX
+                            and adaptive_state.note_near_miss(now_t)
+                        ):
+                            runtime.log(
+                                f"移动抛竿预测：预测点 {aim_distance:.0f}px 内连续为虚线，"
+                                f"缩短提前量至 {adaptive_state.lead_s:.2f}s。",
+                                detail=True,
+                            )
+                            lead_dx, lead_dy = adaptive_state.offset(tracked.vx, tracked.vy)
+                    if lead_dx != 0.0 or lead_dy != 0.0:
+                        adaptive_lead = (lead_dx, lead_dy)
+                        adaptive_active = True
+
             step_outcome = _compute_steering_step(
                 phase,
                 ret,
                 servo,
-                predictive_lead=predictive_lead,
+                predictive_lead=predictive_lead and not adaptive_enabled,
                 evidence=evidence,
                 runtime=runtime,
                 direct_first_move=direct_pending,
+                adaptive_lead=adaptive_lead,
+                suppress_micro_probe=adaptive_active,
             )
             direct_pending = False
             if not isinstance(step_outcome, _SteeringMove):
@@ -1057,6 +1168,7 @@ def aim_and_cast_reticle_v2(
     unhide_upward_on_miss: bool = False,
     calibration_mode: Literal["coastal", "pond"] = "coastal",
     session_tracker: CoastalAdaptiveTracker | None = None,
+    adaptive_predict: bool = False,
 ) -> AimResult:
     """Production entry for the independent cast-aim path.
 
@@ -1154,6 +1266,7 @@ def aim_and_cast_reticle_v2(
             unhide_upward_on_miss=unhide_upward_on_miss,
             local_gain=local_query,
             planner=planner,
+            adaptive_predict=adaptive_predict,
         )
     finally:
         if active_tracker.has_active_trial:

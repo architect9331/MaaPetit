@@ -29,6 +29,7 @@ import numpy as np
 
 from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.cast_aim_calibration import AimGainCache
+from maapetit.agent.cast_aim_prediction import WaterLayerLead
 from maapetit.agent.flick_calibration import FlickCalibration, FlickTrial, GainHistory
 from maapetit.agent.coastal_ai import get_coastal_segmenter, get_fish_detector, get_reticle_classifier
 from maapetit.agent import debug_hud, video_annotations
@@ -433,6 +434,8 @@ class CoastalAdaptiveTracker:
         # Retain at most two recent correction candidates per axis across casts.
         self._correction_gain: dict[int, list[float]] = {}
         self._flick_overshoots = 0
+        # Learned ahead-of-shadow prediction for the current fishing mode.
+        self.water_layer_lead = WaterLayerLead()
 
     def begin_flick(self, runtime: RuntimeProtocol, mode: Literal["coastal", "pond"]) -> None:
         """Load once per capture geometry, after the first real screenshot."""
@@ -4509,6 +4512,8 @@ def _compute_steering_step(
     evidence: _AimEvidence,
     runtime: RuntimeProtocol,
     direct_first_move: bool = False,
+    adaptive_lead: tuple[float, float] = (0.0, 0.0),
+    suppress_micro_probe: bool = False,
 ) -> _SteeringMove | _LoopExit:
     """Advance `_AimPhase` by one tick and compute the reticle delta (or loop exit)."""
     if isinstance(phase, _AwaitingTarget):
@@ -4524,9 +4529,17 @@ def _compute_steering_step(
     ):
         active = _ApproachTarget(target=target, clamped_streak=0)
 
-    dist = math.hypot(target.x - ret.cx, target.y - ret.cy)
+    adaptive_x, adaptive_y = adaptive_lead
+    if suppress_micro_probe and isinstance(active, _MicroProbing):
+        active = _ApproachTarget(target=target, clamped_streak=0)
+    dist = math.hypot(target.x + adaptive_x - ret.cx, target.y + adaptive_y - ret.cy)
     in_micro_probe = isinstance(active, _MicroProbing) and ret.state in ("miss", "red")
-    start_micro_probe = isinstance(active, _ApproachTarget) and dist <= 34.0 and ret.state == "miss"
+    start_micro_probe = (
+        isinstance(active, _ApproachTarget)
+        and dist <= 34.0
+        and ret.state == "miss"
+        and not suppress_micro_probe
+    )
 
     if in_micro_probe or start_micro_probe:
         # Reticle reached the candidate centroid yet stayed dashed (not solid).
@@ -4559,6 +4572,8 @@ def _compute_steering_step(
         return _SteeringMove(phase=probing, move=servo.probe_move(ret, probing))
 
     lead_x, lead_y = target.lead_offset(enabled=predictive_lead)
+    lead_x += adaptive_x
+    lead_y += adaptive_y
     direct = (
         direct_first_move and target.live_synced and isinstance(phase, _ApproachTarget)
         and dist > _CAST_DIRECT_MIN_DISTANCE
@@ -4755,6 +4770,7 @@ def _confirm_verified_hit(
     abort_check: Callable[[Frame, CastReticle | None], str | None] | None,
     move_fn: Callable[..., object],
     monotonic_fn: Callable[[], float],
+    skip_center_nudge: bool = False,
 ) -> _VerifiedHitOutcome:
     """Recheck a coastal solid-ring lock before release, nudging once if off-center."""
     cur_target = _phase_target(phase)
@@ -4800,6 +4816,7 @@ def _confirm_verified_hit(
             edge_dist = math.hypot(edge_x, edge_y)
             if (
                 center_nudges_done == 0
+                and not skip_center_nudge
                 and edge_dist >= _COASTAL_CAST_CENTER_MIN_OFFSET
                 and monotonic_fn() + _COASTAL_CAST_CENTER_RECHECK_HEADROOM_S < aim_deadline
             ):
@@ -5487,4 +5504,3 @@ def aim_and_cast_reticle(
         clear_target_source=plan.clear_target_source,
         released_at=release_at,
     )
-

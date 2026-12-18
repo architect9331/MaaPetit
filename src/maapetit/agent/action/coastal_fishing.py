@@ -3152,6 +3152,7 @@ class CoastalFishingAction(CustomAction):
         independent_tracker = (
             CoastalAdaptiveTracker() if cast_strategy.aim_engine == "independent" else None
         )
+        adaptive_predict = bool(params.get("cast_aim_adaptive_predict", False))
         desired_offset_px = max(-40.0, min(260.0, float(params.get("coast_offset_px", 45.0))))
         auto_recover = not patrol_only and params.get("auto_recover") is True
         try:
@@ -4294,6 +4295,7 @@ class CoastalFishingAction(CustomAction):
                                                 direct_first_move=cast_strategy.direct_first_move,
                                                 calibration_mode="coastal",
                                                 session_tracker=independent_tracker,
+                                                adaptive_predict=adaptive_predict,
                                             )
                                         else:
                                             aim_res = aim_and_cast_reticle(

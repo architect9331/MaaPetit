@@ -1697,6 +1697,7 @@ def _fish_confirmed_target(
     independent_tracker: CoastalAdaptiveTracker | None = None,
     recast_used: bool = False,
     knock_gate: KnockGate | None = None,
+    adaptive_predict: bool = False,
 ) -> _FishAttemptOutcome:
     """Run strict reticle aim -> cast -> bite wait -> reel -> settle for one confirmed inland fish."""
     exhausted_recoveries = 0
@@ -1752,6 +1753,7 @@ def _fish_confirmed_target(
                     unhide_upward_on_miss=True,
                     calibration_mode="pond",
                     session_tracker=independent_tracker,
+                    adaptive_predict=adaptive_predict,
                 )
             else:
                 aim_res = aim_and_cast_reticle(
@@ -2546,6 +2548,7 @@ def _run_confirmed_school_session(
     cast_strategy_key: str = "",
     knock_gate: KnockGate | None = None,
     independent_tracker: CoastalAdaptiveTracker | None = None,
+    adaptive_predict: bool = False,
 ) -> tuple[Literal["continue", "stop", "stopped", "network_disconnected", "rod_equip_failed"], float]:
     """Approach shoreline air-wall, chain catches in the same pond, then step back onto the white line."""
     retrying_range = counters.range_retry is not None
@@ -2617,6 +2620,7 @@ def _run_confirmed_school_session(
             sampler=sampler,
             cast_strategy_key=cast_strategy_key,
             independent_tracker=independent_tracker,
+            adaptive_predict=adaptive_predict,
             recast_used=retrying_range,
             knock_gate=knock_gate,
         )
@@ -3067,6 +3071,7 @@ def run_inland_lake_fishing(
     independent_tracker = (
         CoastalAdaptiveTracker() if cast_strategy.aim_engine == "independent" else None
     )
+    adaptive_predict = bool(params.get("cast_aim_adaptive_predict", False))
     route_end_mode = _normalize_route_end_mode(params.get("route_end_mode", "turnaround"))
     max_grid_steps = max(0, int(params.get("max_grid_steps", 0)))
     footprints_vision = CollectionAssistVision() if bool(params.get("auto_claim_footprints", False)) else None
@@ -3402,6 +3407,7 @@ def run_inland_lake_fishing(
                             cast_strategy_key=cast_strategy.key,
                             knock_gate=knock_gate,
                             independent_tracker=independent_tracker,
+                            adaptive_predict=adaptive_predict,
                         )
                         if new_skip_until > skip_fish_until:
                             skip_fish_until = new_skip_until
