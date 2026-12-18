@@ -25,8 +25,9 @@ class StatsScopeError extends Error {
 }
 
 /**
- * Resolve the ledger key at query time. An explicit stats-page selection wins
- * over the game-detected account; single-account mode never asks for a UID.
+ * Resolve the ledger key at query time. The live detected account wins so a
+ * stale stats-page selection cannot query the wrong ledger; an explicit
+ * non-default selection is only a fallback when detection is unavailable.
  */
 export function resolveQqStatsAccount(
   multiAccountEnabled: boolean,
@@ -34,8 +35,17 @@ export function resolveQqStatsAccount(
   selectedAccountKey?: string | null,
 ): string | null {
   if (!multiAccountEnabled) return 'default';
-  const key = selectedAccountKey?.trim() || detectedAccountKey?.trim();
-  return key ? key : null;
+  const detected = detectedAccountKey?.trim();
+  if (detected) return detected;
+  const selected = selectedAccountKey?.trim();
+  return selected && selected !== 'default' ? selected : null;
+}
+
+export function statsContainsAccount(
+  stats: Pick<FishingStatsResponse, 'accounts'>,
+  accountKey: string,
+): boolean {
+  return Array.isArray(stats.accounts) && stats.accounts.some((account) => account.key === accountKey);
 }
 
 export interface QqStatsScope {
@@ -143,6 +153,9 @@ async function loadStats(scope: QqStatsScope): Promise<FishingStatsResponse> {
     scope.accountKey !== 'default' &&
     stats.multi_account_enabled === false
   ) {
+    throw new StatsScopeError('scope-changed');
+  }
+  if (scope.multiAccountEnabled && !statsContainsAccount(stats, scope.accountKey)) {
     throw new StatsScopeError('scope-changed');
   }
   return stats;

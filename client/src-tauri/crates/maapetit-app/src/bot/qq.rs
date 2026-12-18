@@ -14,7 +14,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::auth;
 use super::channel::{
-    self, commands_enabled, qq_targets, send_qq_reply, target_still_valid, ReplyTarget, Target,
+    self, commands_enabled, qq_targets, send_qq_reply, target_still_valid, QqReply, ReplyTarget,
+    Target,
 };
 use super::command::{self, CommandAction};
 use super::i18n::Lang;
@@ -48,7 +49,7 @@ pub async fn run(
             }
         };
         if last_key.as_ref() != Some(&target) {
-            note(&format!("starting for appId {}", target.app_id));
+            note("starting QQ command gateway");
             last_key = Some(target.clone());
         }
         if let Err(error) = run_gateway(&config, &maa_state, &target, &on_start, &on_stats).await {
@@ -66,7 +67,7 @@ async fn run_gateway(
     on_stats: &StatNotifier,
 ) -> Result<(), String> {
     let mut token = channel::token_for(target).await?;
-    let gateway = qq_command_api::qq_gateway_url(&token).await?;
+    let gateway = qq_command_api::qq_gateway_url(&target.app_id, &token).await?;
 
     let mut request = gateway
         .as_str()
@@ -149,7 +150,16 @@ async fn run_gateway(
                                 let binding_check = || target_still_valid(config, target);
                                 if !commands_enabled(config) {
                                     let reply = Lang::from_config(config).commands_disabled();
-                                    match send_qq_reply(&mut token, target, msg_id, &mut msg_seq, reply, None, None, &binding_check).await {
+                                    match send_qq_reply(QqReply {
+                                        token: &mut token,
+                                        target,
+                                        msg_id,
+                                        seq: &mut msg_seq,
+                                        text: reply,
+                                        markdown_override: None,
+                                        keyboard: None,
+                                        check: &binding_check,
+                                    }).await {
                                         Ok(()) => note("reply sent (command control disabled)"),
                                         Err(error) => note(&format!("reply failed: {}", error.safe_message())),
                                     }
@@ -159,7 +169,16 @@ async fn run_gateway(
                                 match command::plan(content, config, maa_state) {
                                     CommandAction::Reply { text, keyboard } => {
                                         let keyboard = keyboard.then(|| command::keyboard(config));
-                                        match send_qq_reply(&mut token, target, msg_id, &mut msg_seq, &text, None, keyboard, &check).await {
+                                        match send_qq_reply(QqReply {
+                                            token: &mut token,
+                                            target,
+                                            msg_id,
+                                            seq: &mut msg_seq,
+                                            text: &text,
+                                            markdown_override: None,
+                                            keyboard,
+                                            check: &check,
+                                        }).await {
                                             Ok(()) => note("reply sent"),
                                             Err(error) => note(&format!("reply failed: {}", error.safe_message())),
                                         }
@@ -174,7 +193,16 @@ async fn run_gateway(
                                             &name,
                                             on_start,
                                         ).await;
-                                        match send_qq_reply(&mut token, target, msg_id, &mut msg_seq, &reply, None, None, &check).await {
+                                        match send_qq_reply(QqReply {
+                                            token: &mut token,
+                                            target,
+                                            msg_id,
+                                            seq: &mut msg_seq,
+                                            text: &reply,
+                                            markdown_override: None,
+                                            keyboard: None,
+                                            check: &check,
+                                        }).await {
                                             Ok(()) => note("start acknowledgement sent"),
                                             Err(error) => note(&format!("start acknowledgement failed: {}", error.safe_message())),
                                         }
@@ -198,7 +226,10 @@ async fn run_gateway(
                                 heartbeat.as_mut().reset(tokio::time::Instant::now() + interval);
                             }
                             Some(7) => return Err("QQ 网关要求重连".into()),
-                            Some(9) => return Err("QQ 网关会话无效".into()),
+                            Some(9) => {
+                                qq_command_api::qq_invalidate_token(&target.app_id, &token);
+                                return Err("QQ 网关会话无效".into());
+                            }
                             _ => {}
                         }
                     }

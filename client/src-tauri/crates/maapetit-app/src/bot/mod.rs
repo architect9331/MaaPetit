@@ -35,7 +35,7 @@ pub use start::{complete_start, validate_start_request};
 pub use stats::complete_stats;
 pub use weixin::run as run_weixin;
 
-/// Append one line to the rolling gateway log and the app log.
+/// Record one sanitized gateway diagnostic through the standard application log.
 ///
 /// Only command categories and safe diagnostics are passed here. Newlines and
 /// control characters are sanitized so one event cannot forge extra log lines.
@@ -46,15 +46,4 @@ pub(crate) fn note(line: &str) {
         .take(500)
         .collect::<String>();
     log::info!("QQ command gateway: {safe}");
-    let base = maapetit_storage::get_app_data_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    let dir = base.join("logs");
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("qq_gateway.log"))
-    {
-        use std::io::Write;
-        let _ = writeln!(file, "[{}] {safe}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
-    }
 }

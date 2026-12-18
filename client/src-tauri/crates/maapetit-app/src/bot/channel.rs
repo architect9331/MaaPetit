@@ -168,7 +168,9 @@ struct SegmentError {
 fn escape_qq_line(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for c in value.chars() {
-        if c.is_ascii_punctuation() {
+        // QQ renders escaped parentheses as inline LaTeX. Keep them literal;
+        // others remain escaped for QQ Markdown.
+        if c.is_ascii_punctuation() && c != '(' && c != ')' {
             escaped.push('\\');
         }
         escaped.push(c);
@@ -181,16 +183,28 @@ fn should_refresh(failure: &QqSendFailure, refreshed: bool) -> bool {
     failure.is_auth() && !refreshed
 }
 
-async fn send_qq_segments(
-    token: &mut String,
-    target: &Target,
-    msg_id: Option<&str>,
-    seq: &mut u64,
-    chunks: &[String],
+struct QqChunkRequest<'a> {
+    token: &'a mut String,
+    target: &'a Target,
+    msg_id: Option<&'a str>,
+    seq: &'a mut u64,
+    chunks: &'a [String],
     markdown: bool,
     keyboard: Option<Value>,
-    check: &(dyn Fn() -> bool + Send + Sync),
-) -> Result<(), SegmentError> {
+    check: &'a (dyn Fn() -> bool + Send + Sync),
+}
+
+async fn send_qq_segments(request: QqChunkRequest<'_>) -> Result<(), SegmentError> {
+    let QqChunkRequest {
+        token,
+        target,
+        msg_id,
+        seq,
+        chunks,
+        markdown,
+        keyboard,
+        check,
+    } = request;
     for (index, chunk) in chunks.iter().enumerate() {
         let mut refreshed = false;
         loop {
@@ -209,16 +223,16 @@ async fn send_qq_segments(
             } else {
                 None
             };
-            match qq_command_api::qq_send_reply(
+            match qq_command_api::qq_send_reply(qq_command_api::QqReplyRequest {
                 token,
-                &target.app_id,
-                &target.openid,
+                app_id: &target.app_id,
+                openid: &target.openid,
                 msg_id,
-                *seq,
-                chunk,
-                markdown.then_some(chunk.as_str()),
-                keyboard,
-            )
+                seq: *seq,
+                content: chunk,
+                markdown: markdown.then_some(chunk.as_str()),
+                keyboard_rows: keyboard,
+            })
             .await
             {
                 Ok(()) => break,
@@ -241,28 +255,28 @@ async fn send_qq_segments(
     Ok(())
 }
 
-async fn send_qq_chunks(
-    token: &mut String,
-    target: &Target,
-    msg_id: Option<&str>,
-    seq: &mut u64,
-    chunks: &[String],
-    markdown: bool,
-    keyboard: Option<Value>,
-    check: &(dyn Fn() -> bool + Send + Sync),
-) -> Result<(), QqSendFailure> {
-    send_qq_segments(token, target, msg_id, seq, chunks, markdown, keyboard, check)
-        .await
-        .map_err(|error| {
-            if error.accepted > 0 {
-                note(&format!(
-                    "QQ reply partial: accepted {} of {} segments",
-                    error.accepted,
-                    chunks.len()
-                ));
-            }
-            error.failure
-        })
+async fn send_qq_chunks(request: QqChunkRequest<'_>) -> Result<(), QqSendFailure> {
+    let total = request.chunks.len();
+    send_qq_segments(request).await.map_err(|error| {
+        if error.accepted > 0 {
+            note(&format!(
+                "QQ reply partial: accepted {} of {} segments",
+                error.accepted, total
+            ));
+        }
+        error.failure
+    })
+}
+
+pub struct QqReply<'a> {
+    pub token: &'a mut String,
+    pub target: &'a Target,
+    pub msg_id: &'a str,
+    pub seq: &'a mut u64,
+    pub text: &'a str,
+    pub markdown_override: Option<&'a str>,
+    pub keyboard: Option<Value>,
+    pub check: &'a (dyn Fn() -> bool + Send + Sync),
 }
 
 /// Send a command reply. `markdown_override` lets the stats path supply its
@@ -270,16 +284,17 @@ async fn send_qq_chunks(
 ///
 /// Fallbacks are attempted only after a confirmed rejection and only before
 /// any segment was accepted, so an ambiguous timeout never duplicates text.
-pub async fn send_qq_reply(
-    token: &mut String,
-    target: &Target,
-    msg_id: &str,
-    seq: &mut u64,
-    text: &str,
-    markdown_override: Option<&str>,
-    keyboard: Option<Value>,
-    check: &(dyn Fn() -> bool + Send + Sync),
-) -> Result<(), QqSendFailure> {
+pub async fn send_qq_reply(request: QqReply<'_>) -> Result<(), QqSendFailure> {
+    let QqReply {
+        token,
+        target,
+        msg_id,
+        seq,
+        text,
+        markdown_override,
+        keyboard,
+        check,
+    } = request;
     let msg_id = (!msg_id.is_empty()).then_some(msg_id);
     if target.markdown {
         let markdown = match markdown_override {
@@ -298,16 +313,16 @@ pub async fn send_qq_reply(
         match qq_bot_markdown_chunks(&markdown) {
             Ok(chunks) => {
                 let with_keyboard = keyboard.clone();
-                match send_qq_chunks(
-                    token,
+                match send_qq_chunks(QqChunkRequest {
+                    token: &mut *token,
                     target,
                     msg_id,
-                    seq,
-                    &chunks,
-                    true,
-                    with_keyboard,
+                    seq: &mut *seq,
+                    chunks: &chunks,
+                    markdown: true,
+                    keyboard: with_keyboard,
                     check,
-                )
+                })
                 .await
                 {
                     Ok(()) => return Ok(()),
@@ -316,35 +331,53 @@ pub async fn send_qq_reply(
                     {
                         // A confirmed rejection means the Markdown+keyboard message
                         // was not accepted; retry once without the keyboard first.
-                        match send_qq_chunks(
-                            token,
+                        match send_qq_chunks(QqChunkRequest {
+                            token: &mut *token,
                             target,
                             msg_id,
-                            seq,
-                            &chunks,
-                            true,
-                            None,
+                            seq: &mut *seq,
+                            chunks: &chunks,
+                            markdown: true,
+                            keyboard: None,
                             check,
-                        )
+                        })
                         .await
                         {
                             Ok(()) => return Ok(()),
                             Err(plain_failure) if plain_failure.allows_fallback() => {
-                                return send_plain(token, target, msg_id, seq, text, check).await;
+                                return send_plain(
+                                    &mut *token,
+                                    target,
+                                    msg_id,
+                                    &mut *seq,
+                                    text,
+                                    check,
+                                )
+                                .await;
                             }
                             Err(failure) => return Err(failure),
                         }
                     }
                     Err(failure) if failure.allows_fallback() && chunks.len() == 1 => {
-                        return send_plain(token, target, msg_id, seq, text, check).await;
+                        return send_plain(
+                            &mut *token,
+                            target,
+                            msg_id,
+                            &mut *seq,
+                            text,
+                            check,
+                        )
+                        .await;
                     }
                     Err(failure) => return Err(failure),
                 }
             }
-            Err(_) => return send_plain(token, target, msg_id, seq, text, check).await,
+            Err(_) => {
+                return send_plain(&mut *token, target, msg_id, &mut *seq, text, check).await;
+            }
         }
     }
-    send_plain(token, target, msg_id, seq, text, check).await
+    send_plain(&mut *token, target, msg_id, &mut *seq, text, check).await
 }
 
 async fn send_plain(
@@ -356,7 +389,17 @@ async fn send_plain(
     check: &(dyn Fn() -> bool + Send + Sync),
 ) -> Result<(), QqSendFailure> {
     let chunks = qq_bot_text_chunks(text);
-    send_qq_chunks(token, target, msg_id, seq, &chunks, false, None, check).await
+    send_qq_chunks(QqChunkRequest {
+        token,
+        target,
+        msg_id,
+        seq,
+        chunks: &chunks,
+        markdown: false,
+        keyboard: None,
+        check,
+    })
+    .await
 }
 
 /// Send an asynchronous result (stats, start result or timeout) to the original
@@ -384,20 +427,18 @@ pub async fn send_target_message(
                 openid: openid.clone(),
                 markdown: *markdown_enabled,
             };
-            let mut token = qq_command_api::qq_access_token(app_id, app_secret)
-                .await
-                .map_err(|error| error)?;
+            let mut token = qq_command_api::qq_access_token(app_id, app_secret).await?;
             let mut seq = next_active_seq();
-            send_qq_reply(
-                &mut token,
-                &target,
+            send_qq_reply(QqReply {
+                token: &mut token,
+                target: &target,
                 msg_id,
-                &mut seq,
+                seq: &mut seq,
                 text,
-                markdown,
-                None,
-                &check,
-            )
+                markdown_override: markdown,
+                keyboard: None,
+                check: &check,
+            })
             .await
             .map_err(|error| error.safe_message())
         }
@@ -405,14 +446,15 @@ pub async fn send_target_message(
             binding_id,
             context_token,
             ..
-        } => maapetit_notification::weixin::reply_command_checked(
-            binding_id,
-            context_token,
-            text,
-            &check,
-        )
-        .await
-        .map_err(|error| error),
+        } => {
+            maapetit_notification::weixin::reply_command_checked(
+                binding_id,
+                context_token,
+                text,
+                &check,
+            )
+            .await
+        }
     }
 }
 
@@ -446,6 +488,7 @@ mod tests {
 
     #[test]
     fn config_change_and_switch_off_on_invalidate_pending_targets() {
+        let _guard = auth::test_lock();
         let dir = std::env::temp_dir().join(format!("maapetit-bot-epoch-{}", uuid::Uuid::new_v4()));
         let (store, revision) = config_with_switch(&dir, true);
         let epoch = auth::current_epoch(&store);
@@ -459,7 +502,7 @@ mod tests {
             .save_config(revision, json!({"version":"1.0","instances":[],"settings":{"externalNotification":{"delivery":{"enable":true,"botCommands":false},"configs":[]}}}))
             .unwrap();
         let _ = auth::current_epoch(&store);
-        let revision = store
+        let _ = store
             .save_config(_revision, json!({"version":"1.0","instances":[],"settings":{"externalNotification":{"delivery":{"enable":true,"botCommands":true},"configs":[]}}}))
             .unwrap();
         let current_epoch = auth::current_epoch(&store);
@@ -478,6 +521,7 @@ mod tests {
 
     #[test]
     fn switch_off_message_wins_for_current_epoch() {
+        let _guard = auth::test_lock();
         let dir = std::env::temp_dir().join(format!("maapetit-bot-switch-{}", uuid::Uuid::new_v4()));
         let (store, _revision) = config_with_switch(&dir, false);
         let epoch = auth::current_epoch(&store);
@@ -515,5 +559,6 @@ mod tests {
     fn qq_markdown_lines_escape_user_content() {
         assert_eq!(escape_qq_line("a*b_c"), "a\\*b\\_c");
         assert_eq!(escape_qq_line("中文"), "中文");
+        assert_eq!(escape_qq_line("(可选)"), "(可选)");
     }
 }

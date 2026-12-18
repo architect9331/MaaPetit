@@ -171,10 +171,14 @@ impl Sessions {
         Ok(())
     }
 
-    fn begin_poll(&mut self, id: &str) -> Result<(Session, oneshot::Receiver<()>)> {
+    fn expire_pending(&mut self) {
         if self.pending.as_ref().is_some_and(|p| p.session.expired()) {
             self.pending = None;
         }
+    }
+
+    fn begin_poll(&mut self, id: &str) -> Result<(Session, oneshot::Receiver<()>)> {
+        self.expire_pending();
         let pending = self
             .pending
             .as_mut()
@@ -672,11 +676,15 @@ fn classify(reply: Result<Value>) -> SendOutcome {
             }
         }
     }
+    let integer = |key: &str| {
+        value
+            .get(key)
+            .and_then(|field| field.as_i64().or_else(|| field.as_str()?.parse().ok()))
+    };
     log::warn!(
-        "weixin sendmessage unknown response: ret={:?} errcode={:?} keys={:?}",
-        value.get("ret"),
-        value.get("errcode"),
-        value.as_object().map(|object| object.keys().collect::<Vec<_>>())
+        "weixin sendmessage unknown response: ret={:?} errcode={:?}",
+        integer("ret"),
+        integer("errcode")
     );
     SendOutcome::Unknown("微信响应缺少有效的投递状态。".into())
 }
@@ -722,6 +730,7 @@ async fn suspend_active(id: &str) {
 /// 微信 ClawBot 指令通道：当前绑定凭据（正在绑定/验证时暂不轮询）。
 async fn active_bot() -> std::result::Result<Option<(String, String, String, String)>, String> {
     transaction(|state| {
+        state.expire_pending();
         if state.pending.is_some() {
             return Ok(None);
         }
@@ -730,7 +739,14 @@ async fn active_bot() -> std::result::Result<Option<(String, String, String, Str
         };
         let identity = active.identity;
         let id = active.id.clone();
-        let binding = vault::with_held(|store| store.verified(&identity))?;
+        let binding = match vault::with_held(|store| store.verified(&identity)) {
+            Ok(binding) => binding,
+            Err(_) => {
+                // 与 with_binding 一致：凭据已失效时清空活动绑定和挂起验证。
+                *state = Sessions::default();
+                return Err(CHANGED);
+            }
+        };
         Ok(Some((id, binding.token, binding.owner, binding.bot)))
     })
     .await
@@ -738,8 +754,8 @@ async fn active_bot() -> std::result::Result<Option<(String, String, String, Str
 }
 
 pub struct CommandMessage {
-    /// Stable identity for duplicate replay suppression. Falls back to the
-    /// context token when the service omits a message id.
+    /// Stable message-level identity for duplicate replay suppression. Empty
+    /// when the service omits one; never fall back to the session-level token.
     pub id: String,
     pub text: String,
     pub context_token: String,
@@ -793,6 +809,24 @@ fn next_cursor(current: &str, batch: &Value) -> String {
         .unwrap_or_else(|| current.to_string())
 }
 
+fn message_id(message: &Value) -> String {
+    for key in ["message_id", "msg_id", "client_id"] {
+        let Some(value) = message.get(key) else {
+            continue;
+        };
+        if let Some(id) = value.as_str() {
+            if !id.trim().is_empty() {
+                return id.to_string();
+            }
+        } else if let Some(id) = value.as_i64() {
+            return id.to_string();
+        } else if let Some(id) = value.as_u64() {
+            return id.to_string();
+        }
+    }
+    String::new()
+}
+
 fn command_messages(batch: &Value, owner: &str, bot: &str) -> Vec<CommandMessage> {
     let mut messages = Vec::new();
     if let Some(items) = batch["msgs"].as_array() {
@@ -827,13 +861,7 @@ fn command_messages(batch: &Value, owner: &str, bot: &str) -> Vec<CommandMessage
             if parts.is_empty() {
                 continue;
             }
-            let id = message["message_id"]
-                .as_str()
-                .or_else(|| message["msg_id"].as_str())
-                .or_else(|| message["client_id"].as_str())
-                .filter(|id| !id.trim().is_empty())
-                .unwrap_or(context_token)
-                .to_string();
+            let id = message_id(message);
             messages.push(CommandMessage {
                 id,
                 text: parts.join("\n"),
@@ -854,7 +882,8 @@ pub fn active_binding_id() -> Option<String> {
 
 /// 当前活动绑定是否仍是这个 ID（异步指令/统计回复前用于拒绝换绑后的旧请求）。
 pub fn binding_valid(binding_id: &str) -> bool {
-    STATE.lock().ok().is_some_and(|state| {
+    STATE.lock().ok().is_some_and(|mut state| {
+        state.expire_pending();
         state.pending.is_none()
             && state
                 .active
@@ -1270,7 +1299,21 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_poll_releases_wait_and_rejects_late_results() {
+    fn expired_pending_does_not_block_command_polling() {
+    let mut state = Sessions {
+        pending: Some(Pending::new(Session {
+            id: "old".into(),
+            until: Some(Instant::now() - Duration::from_secs(1)),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    state.expire_pending();
+    assert!(state.pending.is_none());
+}
+
+#[test]
+fn cancelling_poll_releases_wait_and_rejects_late_results() {
         let mut state = Sessions::default();
         let start = |id: &str| {
             Pending::new(Session {
@@ -1322,7 +1365,7 @@ mod tests {
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].text, "/menu");
         assert_eq!(messages[0].context_token, "ctx");
-        assert_eq!(messages[0].id, "ctx");
+        assert_eq!(messages[0].id, "");
 
         let with_id = json!({
             "msgs": [{"message_id": "m-1", "message_type": 1, "from_user_id": "owner",
@@ -1330,6 +1373,20 @@ mod tests {
                 "item_list": [{"type": 1, "text_item": {"text": "/menu"}}]}]
         });
         assert_eq!(command_messages(&with_id, "owner", "bot")[0].id, "m-1");
+
+        let fallback_fields = json!({
+            "msgs": [
+                {"message_id": "", "msg_id": "m-2", "message_type": 1, "from_user_id": "owner",
+                 "to_user_id": "bot", "context_token": "ctx",
+                 "item_list": [{"type": 1, "text_item": {"text": "/menu"}}]},
+                {"message_id": 12345, "message_type": 1, "from_user_id": "owner",
+                 "to_user_id": "bot", "context_token": "ctx",
+                 "item_list": [{"type": 1, "text_item": {"text": "/menu"}}]}
+            ]
+        });
+        let parsed = command_messages(&fallback_fields, "owner", "bot");
+        assert_eq!(parsed[0].id, "m-2");
+        assert_eq!(parsed[1].id, "12345");
     }
 
     #[test]

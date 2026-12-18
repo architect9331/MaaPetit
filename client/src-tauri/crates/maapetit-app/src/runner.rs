@@ -286,22 +286,6 @@ impl Runner {
     }
 }
 
-/// Start a saved instance immediately from its saved configuration.
-/// Shares the same admission / launch path as scheduled and startup runs, so the
-/// QQ command gateway does not need the WebView or the web API.
-pub fn start_now(
-    config: Arc<AppConfigState>,
-    maa: Arc<MaaState>,
-    events: Arc<EventBus>,
-    id: String,
-) -> Result<tokio::task::JoinHandle<()>, String> {
-    if id.trim().is_empty() {
-        return Err("缺少实例".into());
-    }
-    let runner = Arc::new(Runner { config, maa, events });
-    Ok(runner.dispatch(Box::from(id.as_str()), Trigger::Manual, None))
-}
-
 /// Stop accepting work and drain native job observers before releasing framework state.
 pub async fn shutdown(maa: &MaaState) {
     maa.runs.close();

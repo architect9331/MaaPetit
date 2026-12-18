@@ -16,7 +16,10 @@ import { setLocaleLanguage } from './stubs/localeI18n';
 vi.mock('@/i18n', async () => (await import('./stubs/localeI18n')).localeI18nModule('zh-CN'));
 vi.mock('react-i18next', async () => (await import('./stubs/localeI18n')).localeReactI18nextModule());
 
-afterEach(() => setLocaleLanguage('zh-CN'));
+afterEach(() => {
+  rememberSelectedFishingAccountKey(null);
+  setLocaleLanguage('zh-CN');
+});
 
 describe('fishingAccounts helpers', () => {
   const accounts: FishingStatsAccount[] = [
@@ -46,6 +49,8 @@ describe('fishingAccounts helpers', () => {
   it('remembers the stats-page-selected account for page-external consumers', () => {
     rememberSelectedFishingAccountKey('CN:200000002');
     expect(getSelectedFishingAccountKey()).toBe('CN:200000002');
+    rememberSelectedFishingAccountKey('default');
+    expect(getSelectedFishingAccountKey()).toBeNull();
     rememberSelectedFishingAccountKey('   ');
     expect(getSelectedFishingAccountKey()).toBeNull();
   });

@@ -11,7 +11,7 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `mod.rs` | 模块入口、`StartNotifier` / `StatNotifier` 回调类型、日志脱敏写入 |
+| `mod.rs` | 模块入口、`StartNotifier` / `StatNotifier` 回调类型、经应用日志的脱敏记录 |
 | `qq.rs` | QQ 官方 WebSocket 网关连接、identify、心跳、C2C 事件分发、配置变更重连 |
 | `weixin.rs` | 微信长轮询循环、换绑 / 游标状态、绑定失效处理 |
 | `command.rs` | 斜杠过滤、指令解析与别名、实例选择、权限判断、菜单/状态/停止 |
@@ -70,7 +70,7 @@ flowchart LR
 
 | 审查点 | 当前状态 | 后续处理 |
 | --- | --- | --- |
-| ①⑥ 桌面入口 / daemon 未接入 | 仅桌面 Tauri 入口 spawn；`start_now` 尚未被 Bot 调用 | 阶段二接入 `maapetitd` / 共享宿主，让启动走宿主统一路径；保持桌面与 daemon 的单实例互斥 |
+| ①⑥ 桌面入口 / daemon 未接入 | 仅桌面 Tauri 入口 spawn；启动经前端 `startWithPreflight` 复用桌面预检 | 阶段二接入 `maapetitd` / 共享宿主，让启动走宿主统一路径；保持桌面与 daemon 的单实例互斥 |
 | ② 事件与策略层 | 指令解析、开关、绑定复核已拆到本目录；Bot 仍是主动请求触发 | 不复制自动通知策略；自动通知继续由 #465 / P4 宿主负责；待 P4 稳定后，Bot 只复用渠道鉴权、发送与结果分类，不改变自己的触发规则 |
 | ③ 启动预检与权限 | #1 已复用前端 `preflightIssues` 与管理员检查，并回传结果/超时 | 阶段二把同等流程放进宿主侧启动接口，`maapetitd` 与桌面共用 |
 | ④ 统计读取与报告生成 | 仍由前端 `qqStatsReport.ts` 生成；`stats.rs` 只管请求归属与生命周期 | 阶段二在 `maapetit-account` / `maapetit-app` 增加只读查询（`FishingProgress` / `FishingDay`）与可复用报告生成，Bot 直接返回宿主结果，前端只保留界面展示 |
@@ -107,7 +107,7 @@ Rust 入口在 `client/src-tauri/src/lib.rs` 中把两个回调传给 `bot::run_
 - QQ 只接受 `target.openid` 对应的用户；微信只接收绑定 owner 的消息。
 - 每条消息执行前用最新配置复核渠道绑定；换绑后旧连接拒绝执行并重连。
 - 网关日志只写指令类型和安全的诊断信息，不写聊天原文、参数、token、上游响应正文。
-- `logs/qq_gateway.log` 的写入经过 `note()`：清理控制字符并截断到 500 字符。
+- `note()` 只走标准 `log` 通道（应用日志预算内），清理控制字符并截断到 500 字符，不再同步写独立的无上限文件。
 - 菜单、状态、启动/停止/超时、错误等固定回复由 `i18n.rs` 按 `settings.language` 选择（`system` 取系统 locale）；统计标题、空数据和读取失败在前端用 `notification.botStats*`。新增或修改固定文案时同时补 `i18n.rs` 和六个 locale，不能只写在中文分支。
 - QQ Markdown 的菜单/状态文本不要使用方括号或连续空格：真实 QQ 客户端会把 `[xxx]` 当链接/引用语法、把连续空格处理成异常换行；实例状态统一用 ` — ` 分隔，避免再次出现错位。
 
@@ -147,7 +147,7 @@ Rust 入口在 `client/src-tauri/src/lib.rs` 中把两个回调传给 `bot::run_
 - `/钓鱼进度` 优先只取 `meta.maa_run_id == activeRunId` 的 running 场次；`/钓鱼小结` 使用同一账本当日（06:00 起）的场次，详略跟随 `detailLevel`。
 - 兼容旧版 Python agent：若场次没有 `maa_run_id`，回退为 `started_at` 不早于当前 `activeRunStartedAt` 的 running 场次，仍排除更早残留的 running；新构建的 runtime 应使用当前 `src/maapetit`，不要只替换 exe。
 - 本地测试包如果只替换了 exe、仍使用旧 Python，会出现 `/钓鱼进度` 查不到本轮的问题；打包时应由 `src/maapetit` 生成 Python 运行时。
-- 统计查询必须在读取账本前固定账号、活动实例、运行号、原生任务 ID、游戏日和详略；多账号统计下优先使用统计页当前选择的账号（TaskStatsPage 通过 `fishingAccounts` 的模块记录和 localStorage 同步），其次使用当前识别到的账号；都未确认时不得回退到列表首项。查询返回的 `selected_key` 与目标不一致时要提示范围已变化。
+- 统计查询必须在读取账本前固定账号、活动实例、运行号、原生任务 ID、游戏日和详略；多账号统计下优先使用当前实时识别到的账号，仅未识别时回退到统计页显式选择的非默认账号（TaskStatsPage 只在用户显式切换下拉时通过 `fishingAccounts` 写入模块记录和 localStorage，删除 UID 或归空会清理）；都未确认时不得回退到列表首项。查询返回的 `selected_key` 与目标不一致、或多账号模式下目标不在 `stats.accounts` 时要提示范围已变化。
 - 前端优先按 `meta.maa_run_id + meta.maa_task_id`（与当前实例的 `pendingTaskIds` 核对）锁定本轮；旧数据缺少 `maa_run_id` 时才退回按 `started_at` 过滤，仍排除更早残留场次。
 
 ### 请求生命周期与去重

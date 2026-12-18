@@ -68,32 +68,40 @@ fn classify_response(status: reqwest::StatusCode, body: &[u8]) -> ReceiptDecisio
         .filter(|text| text.trim_start().starts_with('{'))
         .and_then(|text| serde_json::from_str::<crate::QqReceipt>(text).ok());
     let code = receipt.as_ref().and_then(crate::QqReceipt::rejection_code);
+    let has_message_id = receipt
+        .as_ref()
+        .is_some_and(crate::QqReceipt::has_message_id);
     let rejects_token = receipt
         .as_ref()
         .is_some_and(crate::QqReceipt::rejects_token);
-    if rejects_token
-        || matches!(
-            status,
-            reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
-        )
-    {
-        return ReceiptDecision::Auth(code);
-    }
-    if status.is_success() {
-        if receipt
-            .as_ref()
-            .is_some_and(crate::QqReceipt::confirms_acceptance)
+    if has_message_id {
+        if status.is_success()
+            && receipt
+                .as_ref()
+                .is_some_and(crate::QqReceipt::confirms_acceptance)
         {
             return ReceiptDecision::Accepted;
         }
-        // A message id with a non-zero business code is not a confirmed
-        // acceptance; keep it unknown rather than triggering a retry.
+        // An id means the request may have been accepted. Never refresh the
+        // token or send a fallback after an ambiguous receipt with an id.
+        return ReceiptDecision::Unknown("回执未确认受理");
+    }
+    if rejects_token || status == reqwest::StatusCode::UNAUTHORIZED {
+        return ReceiptDecision::Auth(code);
+    }
+    if status.is_success() {
         if receipt.is_some() && code.is_some() {
             return ReceiptDecision::Rejected(code);
         }
         return ReceiptDecision::Unknown("回执未确认受理");
     }
     if status.is_client_error() {
+        if matches!(
+            status,
+            reqwest::StatusCode::REQUEST_TIMEOUT | reqwest::StatusCode::TOO_MANY_REQUESTS
+        ) {
+            return ReceiptDecision::Unknown("服务端返回错误");
+        }
         return ReceiptDecision::Rejected(code);
     }
     ReceiptDecision::Unknown("服务端返回错误")
@@ -110,7 +118,7 @@ pub fn qq_invalidate_token(app_id: &str, token: &str) {
 }
 
 /// Resolve the WebSocket gateway URL for the bot.
-pub async fn qq_gateway_url(token: &str) -> Result<String, String> {
+pub async fn qq_gateway_url(app_id: &str, token: &str) -> Result<String, String> {
     let response = client()?
         .get(format!("{QQ_API_BASE}/gateway"))
         .header("Authorization", format!("QQBot {token}"))
@@ -118,6 +126,15 @@ pub async fn qq_gateway_url(token: &str) -> Result<String, String> {
         .await
         .map_err(|_| "获取 QQ 网关地址失败：网络请求失败".to_string())?;
     let status = response.status();
+    if matches!(
+        status,
+        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
+    ) {
+        crate::qq_bot_invalidate_token(app_id, token);
+    }
+    if !status.is_success() {
+        return Err(format!("获取 QQ 网关地址失败（HTTP {}）", status.as_u16()));
+    }
     let value: serde_json::Value = response
         .json()
         .await
@@ -136,16 +153,30 @@ pub async fn qq_gateway_url(token: &str) -> Result<String, String> {
 /// shared `qq_bot_text_chunks` / `qq_bot_markdown_chunks` helpers.
 /// Returns `Ok(())` only for a 2xx response with a receipt that confirms
 /// acceptance, matching the automatic notification path's `QqReceipt`.
+pub struct QqReplyRequest<'a> {
+    pub token: &'a str,
+    pub app_id: &'a str,
+    pub openid: &'a str,
+    pub msg_id: Option<&'a str>,
+    pub seq: u64,
+    pub content: &'a str,
+    pub markdown: Option<&'a str>,
+    pub keyboard_rows: Option<serde_json::Value>,
+}
+
 pub async fn qq_send_reply(
-    token: &str,
-    app_id: &str,
-    openid: &str,
-    msg_id: Option<&str>,
-    seq: u64,
-    content: &str,
-    markdown: Option<&str>,
-    keyboard_rows: Option<serde_json::Value>,
+    request: QqReplyRequest<'_>,
 ) -> Result<(), QqSendFailure> {
+    let QqReplyRequest {
+        token,
+        app_id,
+        openid,
+        msg_id,
+        seq,
+        content,
+        markdown,
+        keyboard_rows,
+    } = request;
     let mut payload = serde_json::json!({
         "msg_seq": seq,
         "msg_type": if markdown.is_some() { 2 } else { 0 },
@@ -263,6 +294,34 @@ mod tests {
         assert_eq!(
             classify_response(status(500), b"error"),
             ReceiptDecision::Unknown("服务端返回错误")
+        );
+    }
+
+    #[test]
+    fn ambiguous_receipts_and_transient_errors_never_trigger_fallback() {
+        assert_eq!(
+            classify_response(status(401), br#"{"id":"m","code":401}"#),
+            ReceiptDecision::Unknown("回执未确认受理")
+        );
+        assert_eq!(
+            classify_response(status(400), br#"{"id":"m"}"#),
+            ReceiptDecision::Unknown("回执未确认受理")
+        );
+        assert_eq!(
+            classify_response(status(408), b""),
+            ReceiptDecision::Unknown("服务端返回错误")
+        );
+        assert_eq!(
+            classify_response(status(429), b""),
+            ReceiptDecision::Unknown("服务端返回错误")
+        );
+        assert_eq!(
+            classify_response(status(403), b""),
+            ReceiptDecision::Rejected(None)
+        );
+        assert_eq!(
+            classify_response(status(403), br#"{"code":11200}"#),
+            ReceiptDecision::Auth(Some(11200))
         );
     }
 

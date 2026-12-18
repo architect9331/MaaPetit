@@ -28,6 +28,17 @@ struct AuthState {
 
 static AUTH: LazyLock<Mutex<AuthState>> = LazyLock::new(|| Mutex::new(AuthState::default()));
 
+#[cfg(test)]
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+/// Serialize tests that mutate the process-wide authorization state.
+#[cfg(test)]
+pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn fingerprint(config: &AppConfigState) -> Fingerprint {
     let snapshot = config.snapshot();
     let value = &snapshot.value;

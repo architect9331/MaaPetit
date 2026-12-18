@@ -294,24 +294,30 @@ function App() {
           log.warn('QQ 启动请求在切换界面前后失效，已取消执行');
           return;
         }
-        await taskStartService
-          .startWithPreflight(target)
-          .then(async (outcome) => {
-            log.info(`QQ 指令启动 ${target.name}: ${outcome.status}`);
+        try {
+          const outcome = await taskStartService.startWithPreflight(target);
+          log.info(`QQ 指令启动 ${target.name}: ${outcome.status}`);
+          try {
             await invoke('qq_start_result', {
               requestId,
               status: outcome.status,
               reason: outcome.status === 'failed' ? outcome.reason : undefined,
             });
-          })
-          .catch(async (err) => {
-            log.error(`QQ 指令启动 ${target.name} 失败`, err);
+          } catch (receiptError) {
+            log.warn(`QQ 指令启动回执发送失败 ${target.name}`, receiptError);
+          }
+        } catch (err) {
+          log.error(`QQ 指令启动 ${target.name} 失败`, err);
+          try {
             await invoke('qq_start_result', {
               requestId,
               status: 'failed',
               reason: 'start',
-            }).catch(() => {});
-          });
+            });
+          } catch (receiptError) {
+            log.warn(`QQ 指令失败回执发送失败 ${target.name}`, receiptError);
+          }
+        }
       })();
     }).then((fn) => {
       if (disposed) fn();

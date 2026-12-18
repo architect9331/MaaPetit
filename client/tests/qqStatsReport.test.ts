@@ -3,6 +3,7 @@ import {
   resolveQqStatsAccount,
   resolveQqStatsScope,
   selectQqStatsSessions,
+  statsContainsAccount,
 } from '@/utils/qqStatsReport';
 import type {
   FishingSessionEntry,
@@ -146,10 +147,11 @@ describe('Bot fishing report session selection', () => {
     expect(resolveQqStatsAccount(false, 'CN:102337275')).toBe('default');
   });
 
-  it('multi-account mode uses the stats-page selection, then the detected account, and never guesses when missing', () => {
-    expect(resolveQqStatsAccount(true, 'CN:102337275', 'CN:102337276')).toBe('CN:102337276');
-    expect(resolveQqStatsAccount(true, 'CN:102337275', null)).toBe('CN:102337275');
-    expect(resolveQqStatsAccount(true, 'CN:102337275', '   ')).toBe('CN:102337275');
+  it('prefers the detected account, then an explicit non-default selection, and never guesses when missing', () => {
+    expect(resolveQqStatsAccount(true, 'CN:102337275', 'CN:102337276')).toBe('CN:102337275');
+    expect(resolveQqStatsAccount(true, null, 'CN:102337276')).toBe('CN:102337276');
+    expect(resolveQqStatsAccount(true, '   ', 'CN:102337276')).toBe('CN:102337276');
+    expect(resolveQqStatsAccount(true, null, 'default')).toBeNull();
     expect(resolveQqStatsAccount(true, null)).toBeNull();
     expect(resolveQqStatsAccount(true, '   ')).toBeNull();
     expect(resolveQqStatsAccount(false, 'CN:102337275', 'CN:102337276')).toBe('default');
@@ -175,6 +177,18 @@ describe('Bot fishing report session selection', () => {
     expect(beforeReset?.gameDay).toBe('2026-12-16');
     expect(afterReset?.gameDay).toBe('2026-12-17');
     expect(beforeReset?.accountKey).toBe('default');
+  });
+
+  it('rejects a scoped account that is no longer present in stats.accounts', () => {
+    const response: FishingStatsResponse = {
+      ...stats,
+      accounts: [
+        { key: 'CN:102337276', uid: '102337276', label: 'UID 102337276', days_count: 1, updated_at: null },
+      ],
+    };
+    expect(statsContainsAccount(response, 'CN:102337276')).toBe(true);
+    expect(statsContainsAccount(response, 'CN:102337275')).toBe(false);
+    expect(statsContainsAccount(stats, 'default')).toBe(false);
   });
 
   it('refuses to create a scope when multi-account mode cannot identify the account', () => {

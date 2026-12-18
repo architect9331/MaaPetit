@@ -185,16 +185,24 @@ pub fn validate_start_request(
     let Some(pending) = pending else {
         return Err("启动请求已过期".into());
     };
-    if pending.created_at.elapsed() >= START_PENDING_TTL {
-        return Err("启动请求已过期".into());
-    }
-    if !command::instances(config)
+    let invalid = if pending.created_at.elapsed() >= START_PENDING_TTL {
+        Some("启动请求已过期".to_string())
+    } else if !command::instances(config)
         .iter()
         .any(|(id, _)| id == &pending.instance_id)
     {
-        return Err("找不到实例".into());
+        Some("找不到实例".to_string())
+    } else {
+        channel::target_valid(config, &pending.target).err()
+    };
+    if let Some(reason) = invalid {
+        // A rejected request must release the instance slot immediately; the
+        // timeout task then has nothing left to send a misleading timeout for.
+        if let Ok(mut map) = PENDING_STARTS.lock() {
+            map.remove(request_id);
+        }
+        return Err(reason);
     }
-    channel::target_valid(config, &pending.target)?;
     Ok(())
 }
 
@@ -264,6 +272,7 @@ mod tests {
 
     #[test]
     fn validate_rejects_expired_or_missing_instance_requests() {
+        let _guard = auth::test_lock();
         let dir = std::env::temp_dir().join(format!("maapetit-start-check-{}", Uuid::new_v4()));
         let store = AppConfigState::open(&dir, &dir);
         store
@@ -314,8 +323,8 @@ mod tests {
         assert!(validate_start_request(&store, &missing)
             .unwrap_err()
             .contains("找不到实例"));
-        PENDING_STARTS.lock().unwrap().remove(&expired);
-        PENDING_STARTS.lock().unwrap().remove(&missing);
+        assert!(!PENDING_STARTS.lock().unwrap().contains_key(&expired));
+        assert!(!PENDING_STARTS.lock().unwrap().contains_key(&missing));
         let _ = std::fs::remove_dir_all(dir);
     }
 

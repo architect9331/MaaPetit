@@ -121,10 +121,18 @@ function selectedAccountStorage(): Storage | null {
   }
 }
 
+function normalizeSelectedFishingAccount(key: string | null | undefined): string | null {
+  const normalized = key?.trim();
+  return normalized && normalized !== 'default' ? normalized : null;
+}
+
 function readSelectedFishingAccount(): string | null {
   try {
-    const key = selectedAccountStorage()?.getItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY)?.trim();
-    return key ? key : null;
+    const selected = normalizeSelectedFishingAccount(
+      selectedAccountStorage()?.getItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY),
+    );
+    if (!selected) selectedAccountStorage()?.removeItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY);
+    return selected;
   } catch {
     return null;
   }
@@ -133,8 +141,8 @@ function readSelectedFishingAccount(): string | null {
 let selectedFishingAccountKey: string | null = readSelectedFishingAccount();
 
 export function rememberSelectedFishingAccountKey(key: string | null | undefined): void {
-  const normalized = key?.trim();
-  selectedFishingAccountKey = normalized ? normalized : null;
+  const normalized = normalizeSelectedFishingAccount(key);
+  selectedFishingAccountKey = normalized;
   try {
     const storage = selectedAccountStorage();
     if (normalized) storage?.setItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY, normalized);
