@@ -1,5 +1,38 @@
 use serde::Deserialize;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FishingScene {
+    Coast,
+    Pond,
+    Bazaar,
+}
+
+impl FishingScene {
+    pub(crate) fn from_entry(entry: &str) -> Option<Self> {
+        match entry {
+            "MaaPetit_CoastalFishing" => Some(Self::Coast),
+            "MaaPetit_InlandLakeFishing" => Some(Self::Pond),
+            "MaaPetit_BazaarBridgeFishing" => Some(Self::Bazaar),
+            _ => None,
+        }
+    }
+}
+
+#[test]
+fn only_fishing_tasks_can_raise_alerts() {
+    use FishingScene::*;
+    for (entry, scene) in [
+        ("MaaPetit_CoastalFishing", Some(Coast)),
+        ("MaaPetit_InlandLakeFishing", Some(Pond)),
+        ("MaaPetit_BazaarBridgeFishing", Some(Bazaar)),
+        ("MaaPetit_CoastalPatrolTest", None),
+        ("MaaPetit_Exploration", None),
+        ("", None),
+    ] {
+        assert_eq!(FishingScene::from_entry(entry), scene);
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct NoCatch {
@@ -9,7 +42,7 @@ pub struct NoCatch {
 }
 
 pub(crate) fn consume(line: &str, tx: &tokio::sync::watch::Sender<Option<NoCatch>>) -> bool {
-    let Some(data) = line.strip_prefix("__MAAPETIT_COASTAL_NO_CATCH_V2__") else {
+    let Some(data) = line.strip_prefix("__MAAPETIT_FISHING_NO_CATCH_V2__") else {
         return false;
     };
     if data.len() <= 96 {
@@ -45,12 +78,12 @@ fn only_live_protocol_transitions_are_accepted() {
         r#"{"task":1,"cycle":1,"active":true,"text":"secret"}"#,
     ] {
         assert!(consume(
-            &format!("__MAAPETIT_COASTAL_NO_CATCH_V2__{data}"),
+            &format!("__MAAPETIT_FISHING_NO_CATCH_V2__{data}"),
             &tx
         ));
     }
     assert!(!rx.has_changed().unwrap());
-    let alert = r#"__MAAPETIT_COASTAL_NO_CATCH_V2__{"task":1,"cycle":1,"active":true}"#;
+    let alert = r#"__MAAPETIT_FISHING_NO_CATCH_V2__{"task":1,"cycle":1,"active":true}"#;
     consume(alert, &tx);
     assert!(rx.borrow_and_update().unwrap().active);
     consume(alert, &tx);

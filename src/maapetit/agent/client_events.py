@@ -20,7 +20,7 @@ def _write_event_line(line: str) -> None:
         pass
 
 
-class CoastalCatchWatch:
+class FishingCatchWatch:
     """One alert per five-minute dry spell, independent of patrol stop policy."""
 
     def __init__(self, task: int | None, started: float) -> None:
@@ -45,7 +45,7 @@ class CoastalCatchWatch:
         if type(self._task) is not int or self._task <= 0:
             return
         data = {"task": self._task, "cycle": self._cycle, "active": active}
-        _write_event_line("__MAAPETIT_COASTAL_NO_CATCH_V2__" + json.dumps(data))
+        _write_event_line("__MAAPETIT_FISHING_NO_CATCH_V2__" + json.dumps(data))
 
 
 def emit_client_event(kind: str, data: dict[str, Any]) -> None:

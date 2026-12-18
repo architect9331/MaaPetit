@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable, Literal
 
+from maapetit.agent.client_events import FishingCatchWatch
 from maapetit.agent.task_control import task_time
 
 
@@ -106,10 +107,12 @@ class FishingStopController:
         self._now_fn = now_fn or task_time.monotonic
         self._started_at: float | None = None
         self._no_catch_since: float | None = None
+        self._watch: FishingCatchWatch | None = None
 
-    def start(self) -> float:
+    def start(self, task_id: int | None = None) -> float:
         """Anchor active execution start time. Call only after param/template validation."""
         self._started_at = self._no_catch_since = float(self._now_fn())
+        self._watch = FishingCatchWatch(task_id, self._started_at) if task_id else None
         return self._started_at
 
     def elapsed_seconds(self) -> float:
@@ -118,8 +121,15 @@ class FishingStopController:
             return 0.0
         return max(0.0, float(self._now_fn()) - self._started_at)
 
+    def patrol(self, now: float) -> None:
+        if self._watch is not None and self.timed_stop(now=now) is None:
+            self._watch.patrol(now)
+
     def note_catch(self) -> None:
-        self.restart_no_catch_timer()
+        now = float(self._now_fn())
+        self._no_catch_since = now
+        if self._watch is not None:
+            self._watch.caught(now)
 
     def restart_no_catch_timer(self) -> None:
         """Start a new window after a confirmed catch or successful timeout recovery."""

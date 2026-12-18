@@ -377,7 +377,7 @@ impl TaskGroup {
     /// Recheck the live reservation, including tasks appended after submission.
     pub fn next_no_catch(
         &mut self,
-    ) -> Option<(crate::NoCatch, impl Fn() -> bool + Send + 'static)> {
+    ) -> Option<(crate::NoCatch, crate::FishingScene, impl Fn() -> bool + Send + 'static)> {
         let events = &mut self.jobs.timeouts;
         if !events.has_changed().ok()? {
             return None;
@@ -389,21 +389,19 @@ impl TaskGroup {
         let latest = events.clone();
         let owned = self.reservation.owns_task(event.task);
         let tasker = self.jobs.tasker.clone();
-        let current = move || {
-            owned()
-                && tasker
-                    .get_task_detail(event.task)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|detail| detail.entry == "MaaPetit_CoastalFishing")
-                && matches!(
-                    TaskStatus::query(&tasker, event.task),
-                    Ok(TaskStatus::Running)
-                )
-                && latest.has_changed().is_ok()
-                && *latest.borrow() == Some(event)
+        let live_scene = move || {
+            if !owned()
+                || latest.has_changed().is_err()
+                || *latest.borrow() != Some(event)
+                || !matches!(TaskStatus::query(&tasker, event.task), Ok(TaskStatus::Running))
+            {
+                return None;
+            }
+            let detail = tasker.get_task_detail(event.task).ok()??;
+            crate::FishingScene::from_entry(&detail.entry)
         };
-        current().then_some((event, current))
+        let scene = live_scene()?;
+        Some((event, scene, move || live_scene() == Some(scene)))
     }
 
     /// Resolve a selected task against this reservation and native task status.

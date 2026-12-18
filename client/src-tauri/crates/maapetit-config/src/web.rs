@@ -302,7 +302,7 @@ const DELIVERY: &[&str] = &[
     "sendWhenError",
     "sendWhenStopped",
     "sendOnRadiantCatch",
-    "sendOnCoastalNoCatch",
+    "sendOnFishingNoCatch",
     "detailLevel",
     "includeFishingStats",
 ];

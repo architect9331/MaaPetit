@@ -693,7 +693,7 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
                                       per_outcome_active_s=seconds, pause_after_outcome={1: 600})
                 self.assertEqual(
                     [call.args[0] for call in emit.call_args_list],
-                    ["__MAAPETIT_COASTAL_NO_CATCH_V2__" + json.dumps(
+                    ["__MAAPETIT_FISHING_NO_CATCH_V2__" + json.dumps(
                         {"task": 101, "cycle": i // 2 + 1, "active": active}
                     ) for i, active in enumerate(expected)],
                 )
@@ -702,17 +702,40 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
         policy = fishing_stop.parse_fishing_stop_policy({}, mode="coastal")
         ticks = iter([0.0, 299.999, 300.0])
         controller = fishing_stop.FishingStopController(policy, now_fn=lambda: next(ticks))
-        watch = cf_mod.CoastalCatchWatch(101, controller.start())
+        controller.start(101)
         with patch("maapetit.agent.client_events._write_event_line") as emit:
             for now in ticks:
-                if controller.timed_stop(now=now) is None:
-                    watch.patrol(now)
+                controller.patrol(now)
             emit.assert_not_called()
+
+    def test_pond_watch_follows_catches_and_respects_deadlines(self) -> None:
+        for minutes in (0, 5, 10):
+            clock = _FakeClock()
+            policy = fishing_stop.parse_fishing_stop_policy({"no_catch_stop_minutes": minutes}, mode="inland_lake")
+            controller = fishing_stop.FishingStopController(policy, now_fn=clock.monotonic)
+            controller.start(32)
+            with self.subTest(minutes=minutes), patch("maapetit.agent.client_events._write_event_line") as emit:
+                clock.advance_active(300)
+                controller.patrol(clock.monotonic())
+                if minutes == 5:
+                    emit.assert_not_called()
+                    continue
+                controller.note_catch()
+                clock.advance_paused(600)
+                controller.patrol(clock.monotonic())
+                clock.advance_active(300)
+                controller.patrol(clock.monotonic())
+                self.assertEqual(
+                    [json.loads(call.args[0].removeprefix("__MAAPETIT_FISHING_NO_CATCH_V2__"))
+                     for call in emit.call_args_list],
+                    [{"task": 32, "cycle": n, "active": active}
+                     for n, active in [(1, True), (1, False), (2, True)]],
+                )
 
     def test_coastal_alert_boundary_and_missing_task(self) -> None:
         with patch("maapetit.agent.client_events._write_event_line") as emit:
-            cf_mod.CoastalCatchWatch(None, 0).patrol(300)
-            watch = cf_mod.CoastalCatchWatch(101, 10)
+            fishing_stop.FishingCatchWatch(None, 0).patrol(300)
+            watch = fishing_stop.FishingCatchWatch(101, 10)
             watch.patrol(309.99)
             emit.assert_not_called()
             for _ in range(10):

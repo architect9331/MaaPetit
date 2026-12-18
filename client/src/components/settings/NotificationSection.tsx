@@ -358,14 +358,14 @@ export function NotificationSection() {
         <div className="mp-set-row">
           <div className="mp-set-row-left">
             <div className={clsx('mp-set-row-label', !delivery.enable && '!text-text-muted')}>
-              <span>{t('notification.sendOnCoastalNoCatch')}</span>
+              <span>{t('notification.sendOnFishingNoCatch')}</span>
             </div>
           </div>
           <div className="mp-set-row-right">
             <SwitchButton
-              ariaLabel={t('notification.sendOnCoastalNoCatch')}
-              value={delivery.sendOnCoastalNoCatch === true}
-              onChange={(sendOnCoastalNoCatch) => setExternalNotificationDelivery({ sendOnCoastalNoCatch })}
+              ariaLabel={t('notification.sendOnFishingNoCatch')}
+              value={delivery.sendOnFishingNoCatch === true}
+              onChange={(sendOnFishingNoCatch) => setExternalNotificationDelivery({ sendOnFishingNoCatch })}
               disabled={!delivery.enable}
             />
           </div>

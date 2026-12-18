@@ -7,13 +7,13 @@ const SWITCHES: [&str; 6] = [
     "sendWhenError",
     "sendWhenStopped",
     "sendOnRadiantCatch",
-    "sendOnCoastalNoCatch",
+    "sendOnFishingNoCatch",
 ];
 
 pub fn preference(delivery: &Value, key: &str) -> bool {
     delivery[key]
         .as_bool()
-        .unwrap_or(!matches!(key, "enable" | "sendWhenStopped" | "sendOnCoastalNoCatch"))
+        .unwrap_or(!matches!(key, "enable" | "sendWhenStopped" | "sendOnFishingNoCatch"))
 }
 
 pub fn channels(notification: &Value) -> impl Iterator<Item = (String, &Value)> {

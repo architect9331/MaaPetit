@@ -28,7 +28,7 @@ pub(super) enum Source {
     StartFailed,
     FishingProgress,
     RadiantCatch,
-    CoastalNoCatch,
+    FishingNoCatch,
     Shopping,
     VegetablePrice,
     Test,

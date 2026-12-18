@@ -4,7 +4,7 @@ use super::{
     delivery_history::{self, Source},
 };
 use maapetit_config::AppConfigState;
-use maapetit_maa::{NoCatch, TaskGroup};
+use maapetit_maa::{FishingScene, NoCatch, TaskGroup};
 use std::{collections::HashMap, sync::Arc};
 use uuid::Uuid;
 
@@ -25,46 +25,62 @@ impl Episodes {
         let Ok(id) = Uuid::parse_str(run) else {
             return;
         };
-        let Some((event, current)) = group.next_no_catch() else {
+        let Some((event, scene, current)) = group.next_no_catch() else {
             return;
         };
         if self.admit(event) {
-            if let Some(send) = prepare(config.clone(), id, current) {
+            if let Some(send) = prepare(config.clone(), id, scene, current) {
                 tokio::spawn(send);
             }
         }
     }
 }
 
+fn message(scene: FishingScene, language: Option<&str>) -> (String, &'static str) {
+    let (names, suffix, body) = match language {
+        Some("en-US") => (
+            ["Coastal fishing", "Pond fishing", "Bazaar bridge fishing"],
+            " · No catch for 5 minutes",
+            "Fishing is still running. Check your fishing spot and rod.",
+        ),
+        Some("zh-TW") => (
+            ["海岸釣魚", "魚塘釣魚", "星空街市繞橋釣魚"],
+            "連續 5 分鐘無漁獲",
+            "任務仍在執行，請檢查釣魚位置和釣竿。",
+        ),
+        Some("ja-JP") => (
+            ["海岸釣り", "池釣り", "星空市場の橋釣り"],
+            "で5分間釣果なし",
+            "タスクは継続中です。釣り場と釣り竿を確認してください。",
+        ),
+        Some("ko-KR") => (
+            ["해안 낚시", "연못 낚시", "별빛 시장 다리 낚시"],
+            " 5분간 어획 없음",
+            "작업이 계속 진행 중입니다. 낚시 위치와 낚싯대를 확인하세요.",
+        ),
+        _ => (
+            ["海岸钓鱼", "鱼塘钓鱼", "星空街市绕桥钓鱼"],
+            "连续 5 分钟无渔获",
+            "任务仍在运行，请检查钓鱼位置和鱼竿。",
+        ),
+    };
+    let label = match scene {
+        FishingScene::Coast => names[0],
+        FishingScene::Pond => names[1],
+        FishingScene::Bazaar => names[2],
+    };
+    (format!("{label}{suffix}"), body)
+}
+
 fn prepare(
     config: Arc<AppConfigState>,
     run: Uuid,
+    scene: FishingScene,
     current: impl FnOnce() -> bool,
 ) -> Option<impl std::future::Future<Output = ()>> {
     let snapshot = config.snapshot();
-    let plan = Plan::capture(&config, &snapshot, Some("sendOnCoastalNoCatch"))?;
-    let (title, body) = match snapshot.value["settings"]["language"].as_str() {
-        Some("en-US") => (
-            "No catch for 5 minutes",
-            "Coastal patrol is still running. Check your fishing spot and rod.",
-        ),
-        Some("zh-TW") => (
-            "海岸釣魚連續 5 分鐘無漁獲",
-            "巡邏仍在執行，請檢查釣魚位置和釣竿。",
-        ),
-        Some("ja-JP") => (
-            "海岸釣りで5分間釣果なし",
-            "巡回は継続中です。釣り場と釣り竿を確認してください。",
-        ),
-        Some("ko-KR") => (
-            "해안 낚시 5분간 어획 없음",
-            "순찰이 계속 진행 중입니다. 낚시 위치와 낚싯대를 확인하세요.",
-        ),
-        _ => (
-            "海岸钓鱼连续 5 分钟无渔获",
-            "巡逻仍在运行，请检查钓鱼位置和鱼竿。",
-        ),
-    };
+    let plan = Plan::capture(&config, &snapshot, Some("sendOnFishingNoCatch"))?;
+    let (title, body) = message(scene, snapshot.value["settings"]["language"].as_str());
     Some(async move {
         let recipients = plan.recipients();
         let targets = plan.resolve(&config, &config.snapshot());
@@ -74,10 +90,10 @@ fn prepare(
         delivery_history::track(
             &config,
             Uuid::new_v4(),
-            Source::CoastalNoCatch,
+            Source::FishingNoCatch,
             Some(run),
             recipients.iter().map(|r| r.identity()),
-            dispatch(targets, title.into(), body.into(), None),
+            dispatch(targets, title, body.into(), None),
         )
         .await;
     })
@@ -101,6 +117,22 @@ mod tests {
         assert!(!poll(1, true));
         assert!(poll(2, true));
         assert!(!poll(1, true));
+    }
+
+    #[test]
+    fn alerts_identify_the_native_scene_in_every_language() {
+        use FishingScene::*;
+        for lang in ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR"] {
+            let titles = [Coast, Pond, Bazaar].map(|scene| message(scene, Some(lang)).0);
+            assert!(titles.iter().all(|title| title.contains('5')));
+            assert_eq!(
+                titles
+                    .into_iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len(),
+                3
+            );
+        }
     }
 
     #[tokio::test]
@@ -127,8 +159,8 @@ mod tests {
         });
         for (revision, delivery) in [
             json!({"enable":true}),
-            json!({"enable":false,"sendOnCoastalNoCatch":true}),
-            json!({"enable":true,"sendOnCoastalNoCatch":true}),
+            json!({"enable":false,"sendOnFishingNoCatch":true}),
+            json!({"enable":true,"sendOnFishingNoCatch":true}),
         ]
         .into_iter()
         .enumerate()
@@ -142,30 +174,40 @@ mod tests {
                     }),
                 )
                 .unwrap();
-            let send = prepare(config.clone(), run, || true);
+            let send = prepare(config.clone(), run, FishingScene::Coast, || true);
             if revision < 2 {
                 assert!(send.is_none());
             } else {
                 let live = std::cell::Cell::new(true);
-                let stale = prepare(config.clone(), run, || live.get()).unwrap();
+                let stale =
+                    prepare(config.clone(), run, FishingScene::Coast, || live.get()).unwrap();
                 live.set(false);
                 stale.await;
                 assert!(rx.try_recv().is_err());
                 send.unwrap().await;
             }
         }
-        for _ in 0..2 {
-            assert_eq!(
-                rx.try_recv().unwrap(),
-                json!({"title":"海岸钓鱼连续 5 分钟无渔获","text":"巡逻仍在运行，请检查钓鱼位置和鱼竿。"})
-            );
+        for (scene, title) in [
+            (FishingScene::Coast, "海岸钓鱼连续 5 分钟无渔获"),
+            (FishingScene::Pond, "鱼塘钓鱼连续 5 分钟无渔获"),
+            (FishingScene::Bazaar, "星空街市绕桥钓鱼连续 5 分钟无渔获"),
+        ] {
+            if scene != FishingScene::Coast {
+                prepare(config.clone(), run, scene, || true).unwrap().await;
+            }
+            for _ in 0..2 {
+                assert_eq!(
+                    rx.try_recv().unwrap(),
+                    json!({"title":title,"text":"任务仍在运行，请检查钓鱼位置和鱼竿。"})
+                );
+            }
         }
         assert!(rx.try_recv().is_err());
         let history =
             serde_json::to_value(delivery_history::notification_delivery_history(&config)).unwrap();
         let entries = history["automatic"].as_array().unwrap();
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0]["source"], "coastalNoCatch");
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0]["source"], "fishingNoCatch");
         assert_eq!(entries[0]["runId"], run.to_string());
         assert_eq!(entries[0]["channels"].as_array().unwrap().len(), 2);
         assert!(!history.to_string().contains(&url));
