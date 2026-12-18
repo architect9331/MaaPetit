@@ -1181,8 +1181,8 @@ html.dark .mp-conn-pill-connecting {
   transition: opacity 120ms var(--mp-ease) 110ms;
 }
 
-/* 状态栏接缝块：宽度沿用 .mp-nav-rail 的插值；左右内边距同时从 12px 收到 16px，
-   于是 56px 收起宽度里剩下的 24px 正好容纳 24px 圆点胶囊并居中。 */
+/* 状态栏接缝块：宽度沿用 .mp-nav-rail 的插值；收起时为 1px 右边框让出 1px，
+   左 16px、右 15px 内边距让 56px 宽的接缝正好留下 24px 圆形状态按钮的空间。 */
 .mp-nav-seam {
   padding-inline: 12px;
   transition:
@@ -1190,10 +1190,14 @@ html.dark .mp-conn-pill-connecting {
     padding-inline var(--mp-rail-duration) var(--mp-ease);
 }
 .mp-nav-shell[data-nav-collapsed='true'] .mp-nav-seam {
-  padding-inline: 16px;
+  padding-inline: 16px 15px;
 }
 .mp-nav-conn {
   min-width: 0;
+  height: 24px;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 9999px;
   padding-inline: 8px;
   gap: 6px;
   justify-content: center;
@@ -1202,7 +1206,11 @@ html.dark .mp-conn-pill-connecting {
     padding-inline 160ms var(--mp-ease),
     gap 160ms var(--mp-ease),
     background-color 120ms var(--mp-ease),
-    border-color 120ms var(--mp-ease);
+    border-color 120ms var(--mp-ease),
+    filter 120ms var(--mp-ease);
+}
+.mp-nav-conn:hover {
+  filter: brightness(0.97);
 }
 .mp-nav-shell[data-nav-collapsed='true'] .mp-nav-conn {
   min-width: 24px;

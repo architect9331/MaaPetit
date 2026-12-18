@@ -226,7 +226,7 @@ describe('desktop navigation collapse', () => {
     expect(css).not.toMatch(/\.mp-sidebar-toggle\s*\{[^}]*background:\s*var\(--mp-btn-bg\);/s);
   });
 
-  it('keeps the flat desktop connection control usable when collapsed', () => {
+  it('keeps the desktop connection control usable and state-colored when collapsed', () => {
     expect(statusBar).toMatch(/'w-\[var\(--mp-sidebar-collapsed-width\)\]'\s*:\s*'w-\[var\(--mp-sidebar-width\)\]'/);
     expect(statusBar).toContain('id="connection-panel"');
     expect(statusBar).toContain('data-connect-trigger="true"');
@@ -235,12 +235,26 @@ describe('desktop navigation collapse', () => {
     expect(statusBar).toContain('connectionPill.dotClassName');
     // The label and chevron stay mounted and fold in with the seam instead of unmounting.
     expect(statusBar).toContain('mp-nav-rail mp-nav-seam');
-    expect(statusBar).toContain('className="mp-nav-conn ');
+    expect(statusBar).toMatch(
+      /className=\{clsx\(\s*'mp-nav-conn flex w-full items-center',\s*connectionPill\.className,?\s*\)\}/s,
+    );
+    expect(statusBar).not.toContain('mp-nav-conn flex w-full h-full');
     expect(statusBar).not.toContain('mp-conn-pill mp-nav-conn');
     expect(statusBar).toContain('mp-nav-fade mp-nav-fade-conn');
     expect(statusBar).toContain('<span className="min-w-0 truncate">{connectionPill.label}</span>');
     expect(statusBar).not.toContain('!sidebarCollapsed &&');
     expect(statusBar).toContain('aria-label={deviceLabel ?');
+  });
+
+  it('shapes the desktop connection control as a circle when collapsed and a capsule when expanded', () => {
+    expect(css).toMatch(
+      /\.mp-nav-conn\s*\{[^}]*height:\s*24px;[^}]*border-radius:\s*9999px;/s,
+    );
+    expect(css).toMatch(
+      /\.mp-nav-shell\[data-nav-collapsed='true'\] \.mp-nav-seam\s*\{[^}]*padding-inline:\s*16px 15px;/s,
+    );
+    // 56px collapsed seam - 16px left - 15px right - 1px border = a 24px circle.
+    expect(css).toMatch(/--mp-sidebar-collapsed-width:\s*56px;/);
   });
 
   it('keeps the daily-reset readout on the narrow status bar now that the drawer is gone', () => {
