@@ -732,7 +732,7 @@ class RecipeHintTests(unittest.TestCase):
             select.side_effect, pages.side_effect, items.side_effect = tab, scroll, lookup
             session.inventory_category = lambda f: ("水生生物" if f is purple or f is white else
                                                     "蔬菜类" if f is mushroom else "海岸生物")
-            session.enlarged_text = lambda f, roi: count if f is white else "1" if roi[0] == 350 else "9"
+            session.inventory_text = lambda f, roi: count if f is white else "1" if roi[0] == 350 else "9"
             verify.reset_mock()
             self.assertFalse(session.explore_one())
             chosen = [c.args[4][1] for c in verify.call_args_list]
@@ -951,6 +951,43 @@ class RecipeHintTests(unittest.TestCase):
             names = list(scan_catalog(rt, vision, lambda _: True, lambda _: "甲", True, Mock()))
             self.assertEqual(names, expected)
             self.assertEqual(rt.click.call_count, 1 + len(expected))
+
+    @patch("maapetit.agent.action.recipe_explore.CATALOG_TABS", (("简单", "simple", 80),))
+    @patch("maapetit.agent.action.recipe_explore.catalog_walk")
+    def test_catalog_overlap_does_not_bridge_skipped_pages(self, walk):
+        def card(thumb, y, pending):
+            frame = self.catalog_position(thumb)
+            frame[y-64:y+79, 37:157] = (224, 248, 254)
+            frame[y-57:y+71, 43:151] = (187, 181, 132)
+            if pending:
+                frame[y+45:y+69, 45:139] = (157, 168, 80)
+            return frame
+
+        locked = self.catalog_position(137)
+        for x in (99, 231):
+            locked[300:321, x-9:x+9] = (66, 105, 137)
+        for label, gap in (("locked", locked), ("mastered", card(137, 310, False))):
+            with self.subTest(gap=label):
+                rt, vision = Mock(stopped=False), Mock()
+                # A 75 px thumb shift would falsely match these two same-column cards.
+                first, last = card(100, 464, True), card(175, 156, True)
+
+                def pages():
+                    for frame in (first, gap, last):
+                        rt.capture.return_value = frame
+                        yield frame
+
+                def click(x, y, **kwargs):
+                    if y != 50:
+                        frame = rt.capture.return_value
+                        frame[y-52:y+36, x-66:x-60] = frame[y-52:y+36, x+60:x+66] = (50, 120, 180)
+                    return True
+
+                rt.click.side_effect = click
+                walk.side_effect = [[first], pages()]
+                names = list(scan_catalog(rt, vision, lambda _: True, Mock(side_effect=["甲", "乙"]), True, Mock()))
+                self.assertEqual(names, ["甲", "乙"])
+                self.assertEqual([c.args for c in rt.click.call_args_list], [(80, 50), (97, 464), (97, 156)])
 
     @patch("maapetit.agent.action.recipe_explore.CATALOG_TABS", (("简单", "simple", 80),))
     @patch("maapetit.agent.action.recipe_explore.settled_catalog", side_effect=lambda rt, capture, frame: frame)
@@ -1273,6 +1310,83 @@ class RecipeHintTests(unittest.TestCase):
             frame[y-15:y+20] = 0
             self.assertFalse(catalog_cards(frame, (sx, sy)))
 
+    @staticmethod
+    def ocr_session(width, height):
+        from maapetit.agent.action.recipe_explore import _ExploreSession
+        from maapetit.agent.daily.runtime import Runtime
+        from maapetit.agent.game_view import GameViewport
+
+        # Exercise the real search ROI and de-squashing, stubbing only the OCR backend.
+        rt = Runtime.__new__(Runtime)
+        rt.frame_viewport = GameViewport((width, height), 0, height)
+        rt.context = SimpleNamespace(run_recognition=Mock(return_value=None))
+        return _ExploreSession(rt, {}, Mock()), rt.context.run_recognition
+
+    def test_ultrawide_dish_and_appliance_ocr_stay_inside_panel(self):
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        session, recognize = self.ocr_session(3440, 1440)
+        session.selected(frame)
+        title, fallback = recognize.call_args_list
+        # At 720p the natural panel is centred in 1720 px, with 220 px on either side.
+        x, y, w, h = title.args[2]["MaaPetit_Daily_OCR"]["roi"]
+        self.assertAlmostEqual(x, 220 + 450, delta=1)
+        self.assertAlmostEqual(w, 230, delta=1)
+        self.assertEqual((y, h), (173, 51))
+        self.assertAlmostEqual(fallback.args[1].shape[1], 460, delta=2)
+        session.appliance(frame)
+        x, y, w, h = recognize.call_args.args[2]["MaaPetit_Daily_OCR"]["roi"]
+        self.assertAlmostEqual(x, 220 + 776, delta=1)
+        self.assertAlmostEqual(w, 100, delta=1)
+        self.assertEqual((y, h), (650, 43))
+
+    def test_inventory_ocr_preserves_natural_category_and_count_sizes(self):
+        from maapetit.agent.action.recipe_explore import display_scales, inventory_view
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        for size in ((1920, 1080), (1152, 720), (3440, 1440), (2560, 1080)):
+            with self.subTest(size=size):
+                session, recognize = self.ocr_session(*size)
+                session.inventory_category(frame)
+                panel = inventory_view(frame, display_scales(session.rt))
+                stack_count(panel, (272, 382), session.inventory_text)
+                for call, (w, h) in zip(recognize.call_args_list, [(290, 58), (46, 36)], strict=True):
+                    actual_h, actual_w = call.args[1].shape[:2]
+                    self.assertAlmostEqual(actual_w, w, delta=1)
+                    self.assertEqual(actual_h, h)
+                    self.assertEqual(call.args[2]["MaaPetit_Daily_OCR"]["roi"], [0, 0, actual_w, h])
+
+    def test_inventory_panel_samples_the_same_coordinates_as_clicks(self):
+        from maapetit.agent.action.recipe_explore import inventory_point, inventory_view
+        # Encode source coordinates as colours to check the inverse transform,
+        # including the last column where a rounded resize accumulates error.
+        y, x = np.indices((720, 1280), dtype=np.float32)
+        frame = np.stack((x, y), axis=-1)
+        for scales in ((1., .9), (1280 / 1720, 1.)):
+            panel = inventory_view(frame, scales)
+            for cx, cy in ((64, 215), (136, 243), (340, 589), (385, 640)):
+                observed = panel[cy, cx]
+                expected = cx * scales[0], 360 + (cy - 360) * scales[1]
+                np.testing.assert_allclose(observed, expected, atol=.08)
+                np.testing.assert_allclose(observed, inventory_point(cx, cy, scales), atol=.55)
+
+    def test_portion_ocr_covers_bottom_right_control_and_enlarged_fallback(self):
+        from maapetit.agent.cooking_vision import CookingVision
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        for size in ((1920, 1080), (1152, 720), (3440, 1440)):
+            with self.subTest(size=size):
+                session, recognize = self.ocr_session(*size)
+                vp = session.rt.frame_viewport
+                session.vision = CookingVision(horizontal_scale_fn=lambda: vp.horizontal_scale,
+                                               vertical_scale_fn=lambda: vp.vertical_scale)
+                session.portions(frame)
+                main, fallback = recognize.call_args_list
+                x, y, w, h = main.args[2]["MaaPetit_Daily_OCR"]["roi"]
+                self.assertAlmostEqual(main.args[1].shape[1] - x - w, 40, delta=1)
+                self.assertAlmostEqual(w, 240, delta=1)
+                self.assertLessEqual(y, 575)
+                self.assertGreaterEqual(y + h, 720 - round(78 * vp.vertical_scale))
+                self.assertGreaterEqual(fallback.args[1].shape[0], 2 * (720 - round(80 * vp.vertical_scale) - 590))
+                self.assertAlmostEqual(fallback.args[1].shape[1], 310, delta=3)
+
     def test_scaled_appliance_and_delayed_switch(self):
         import cv2
         from maapetit.agent.action.recipe_explore import open_appliance
@@ -1339,8 +1453,33 @@ class RecipeHintTests(unittest.TestCase):
         self.assertFalse(list(inventory(frame, atlas, ["奇异小麦"], limit=2)))
 
         for hits in (["丰硕小麦", None, None, None], ["丰硕小麦", "小麦", "丰硕小麦", None]):
-            with patch.object(atlas, "identify", side_effect=[None, None, *hits, *([None]*7)]):
+            with patch.object(atlas, "identify", side_effect=[None, None, *hits, *([None]*9)]):
                 self.assertFalse(list(inventory(frame, atlas, wheat, limit=2)))
+
+    def test_scaled_thin_fish_requires_both_half_pixel_checks(self):
+        import cv2
+        from maapetit.agent.recipe_vision import IngredientAtlas, SWATCHES, inventory
+
+        path = ROOT / "resource/data/cuisine_ingredient_icons.npz"
+        atlas = IngredientAtlas(path)
+        frame = np.full((320, 410, 3), (209, 234, 237), np.uint8)
+        cv2.circle(frame, (204, 243), 29, SWATCHES[2], -1)
+        with np.load(path) as source:
+            icon = source["icons"][atlas.names.index("花鳅")]
+        icon = cv2.resize(icon, (62, 62), interpolation=cv2.INTER_AREA)
+        alpha = icon[:, :, 3:] / 255.
+        bg = frame[212:274, 172:234]
+        bg[:] = icon[:, :, :3]*alpha + bg*(1-alpha)
+        frame = cv2.GaussianBlur(frame, (5, 5), .8)
+        self.assertEqual(list(inventory(frame, atlas, {"花鳅"}, limit=2)), [(2, "花鳅", (204, 243))])
+        self.assertFalse(list(inventory(frame, atlas, {"花鳅"}, limit=1)))
+        self.assertFalse(list(inventory(frame, atlas, {"太阳鱼"}, limit=2)))
+        for contrary in (None, "太阳鱼"):
+            with self.subTest(contrary=contrary):
+                # Exactly one integer offset matches. A single agreeing resample is insufficient.
+                responses = [None, None, "花鳅", *([None]*10), "花鳅", contrary]
+                with patch.object(atlas, "identify", side_effect=responses):
+                    self.assertFalse(list(inventory(frame, atlas, {"花鳅"}, limit=2)))
 
     def test_crop_match_respects_quality_without_promoting_other_families(self):
         from maapetit.agent.recipe_vision import IngredientAtlas, SWATCHES

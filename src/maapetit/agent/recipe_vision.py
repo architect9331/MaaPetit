@@ -191,6 +191,31 @@ def quantity_has_digit(frame, center):
     return None
 
 
+def _offset_icon(frame, atlas, center, color):
+    # Only adjust the artwork sample. Keep the ring centre for clicks and count OCR.
+    x, y = center
+    matches = []
+    for dx, dy in ((-1, 0), (1, 0), (-2, 0), (2, 0), (0, -1), (0, -2),
+                   (0, 1), (-1, 1), (1, 1), (-1, -1), (1, -1)):
+        name = atlas.identify(frame, (x + dx, y + dy), color)
+        if name is not None:
+            matches.append((name, dx, dy))
+    if not matches:
+        return None
+    name, dx, dy = matches[0]
+    if len(matches) >= 2:
+        return name if all(hit[0] == name for hit in matches) else None
+    # A thin icon can match at only one neighbouring pixel after resizing.
+    # Require the same full-atlas winner half a pixel to either side of that hit.
+    if abs(dx) + abs(dy) != 1:
+        return None
+    for step in (.5, 1.5):
+        patch = cv2.getRectSubPix(frame, (67, 67), (x + step * dx, y + step * dy))
+        if atlas.identify(patch, (33, 33), color) != name:
+            return None
+    return name
+
+
 def inventory(frame, atlas, allowed, *, limit=1):
     selected = list(selected_ingredients(frame, atlas, allowed, limit))
     yield from selected
@@ -231,15 +256,7 @@ def inventory(frame, atlas, allowed, *, limit=1):
                 # recognized out-of-recipe icon against a narrower list.
                 name = atlas.identify(frame, (center[0], center[1]+2), color)
             if name is None:
-                # A stack's artwork can be off-centre inside the rarity ring.
-                # Keep the ring centre for clicks and count OCR. Require agreement
-                # across offsets before accepting a previously unknown icon.
-                hits = [atlas.identify(frame, (center[0]+dx, center[1]+dy), color)
-                        for dx, dy in ((-1, 0), (1, 0), (-2, 0), (2, 0), (0, -1), (0, -2),
-                                       (0, 1), (-1, 1), (1, 1), (-1, -1), (1, -1))]
-                matches = [hit for hit in hits if hit is not None]
-                if len(matches) >= 2 and len(set(matches)) == 1:
-                    name = matches[0]
+                name = _offset_icon(frame, atlas, center, color)
             if name in allowed and not any(word in name for word in ("巨型","巨大","特大")):
                 yield rank, name, center
 

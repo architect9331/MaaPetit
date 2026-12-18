@@ -22,7 +22,7 @@ from .recipe_hint import dish_title_roi, APPLIANCES, RecipeHintAction, recipe_ca
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.cooking_vision import CookingVision, normalize_cook_max_quality
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
-from maapetit.agent.game_view import GameViewport, panel_x
+from maapetit.agent.game_view import GameViewport, ocr_roi, panel_x
 from maapetit.agent.recipe_survey import read_exploration_picker
 from maapetit.agent.registration import agent_action
 from maapetit.paths import app_root
@@ -41,8 +41,11 @@ def inventory_view(frame, scales):
     sx, sy = scales
     if sx == sy == 1:
         return frame
-    top = round(360*(1-sy))
-    return cv2.resize(frame[top:720-top, :round(420*sx)], (420, 720))
+    # Sample at the same positions as inventory_point. Rounding the panel width
+    # before resizing changes the scale and can shift small icons off centre.
+    panel_to_frame = np.array([[sx, 0, 0], [0, sy, 360 * (1 - sy)]], dtype=np.float32)
+    return cv2.warpAffine(frame, panel_to_frame, (420, 720), flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP,
+                          borderMode=cv2.BORDER_REPLICATE)
 
 
 def inventory_point(x, y, scales):
@@ -735,17 +738,20 @@ def scan_catalog(rt, vision, is_catalog, selected, pending, show, *, recipes=Non
                 if read and category_locked(frame, read, scales):
                     locked = True
                     break
-                if len(locked_rows(frame, scales)) >= 2:
-                    show(f"{title}\n本屏为等级锁定菜谱，跳过")
-                    continue
-                raise InventoryStalled(f"「{label}」第 {page} 屏未确认卡片或等级锁，停止扫描。"
-                                       f"{catalog_diagnostics(rt, frame, scales)}，请核对画面配置。")
-            if pending:
+                if len(locked_rows(frame, scales)) < 2:
+                    raise InventoryStalled(f"「{label}」第 {page} 屏未确认卡片或等级锁，停止扫描。"
+                                           f"{catalog_diagnostics(rt, frame, scales)}，请核对画面配置。")
+                show(f"{title}\n本屏为等级锁定菜谱，跳过")
+            elif pending:
                 cards = [card for card in cards if card[2]]
                 rt.log(f"「{label}」第 {page} 屏发现 {len(cards)} 张待掌握卡片。")
                 if not cards:
                     show(f"{title} · 第 {page} 屏\n本屏没有待掌握菜谱")
-                    continue
+            if not cards:
+                # Selection and scroll displacement only establish overlap on adjacent pages.
+                previous.clear()
+                anchor = prior_thumb = None
+                continue
             known, source = catalog_overlap(frame, cards, previous, anchor, selected, scales, prior_thumb)
             prior_thumb = catalog_thumb(frame, scales)
             rt.log(f"「{label}」第 {page} 屏 · 卡片 {len(cards)} · 滚动条 {prior_thumb} · {source} · 免点 {len(known)} 张")
@@ -1043,22 +1049,24 @@ class _ExploreSession:
         self.records = {}
         self.missed = []
 
-    def texts(self, frame, roi):
-        # Cropped images have their own pixel coordinates, independent of the screen HUD.
-        if isinstance(frame, np.ndarray) and frame.shape[:2] != (720, 1280):
-            hits = self.rt.ocr(frame=frame, roi=roi, anchor="world")
-        else:
-            hits = self.rt.ocr(frame=frame, roi=roi)
+    def texts(self, frame, roi, *, anchor="auto"):
+        hits = ocr_roi(self.rt.ocr, frame=frame, roi=roi, anchor=anchor)
         return [recipe_key(h.text) for h in hits if h.score >= .75]
 
-    def enlarged_text(self, frame, roi):
+    def enlarged_text(self, frame, roi, *, width_scale=1.0):
         x, y, w, h = roi
-        crop = cv2.resize(frame[y:y+h, x:x+w], None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-        return next(iter(self.texts(crop, (0, 0, w * 2, h * 2))), "")
+        crop = cv2.resize(frame[y:y+h, x:x+w], None, fx=2 * width_scale, fy=2, interpolation=cv2.INTER_CUBIC)
+        return next(iter(self.texts(crop, (0, 0, crop.shape[1], crop.shape[0]), anchor="world")), "")
+
+    def inventory_text(self, panel, roi):
+        # inventory_view already restored the panel. Account for Runtime.ocr's 1/sx
+        # expansion in the zoom itself so that the OCR backend sees a uniform 2x.
+        sx, _ = display_scales(self.rt)
+        return self.enlarged_text(panel, roi, width_scale=sx)
 
     def selected(self, frame):
         roi = dish_title_roi((450, 173, 230, 51), *display_scales(self.rt))
-        name = next((n for n in self.texts(frame, roi) if n in self.recipes), None)
+        name = next((n for n in self.texts(frame, roi, anchor="world") if n in self.recipes), None)
         if not name:
             name = self.enlarged_text(frame, roi)
         return name if name in self.recipes else None
@@ -1077,7 +1085,22 @@ class _ExploreSession:
 
     def inventory_category(self, frame):
         roi = (99, 111, 145, 29) if self.free_target or self.batch else (99, 181, 145, 29)
-        return self.enlarged_text(inventory_view(frame, display_scales(self.rt)), roi)
+        return self.inventory_text(inventory_view(frame, display_scales(self.rt)), roi)
+
+    def appliance(self, frame):
+        sx, sy = display_scales(self.rt)
+        roi = (panel_x(776, sx), 720-round(70*sy), round(100*sx), round(43*sy))
+        return self.texts(frame, roi, anchor="world")
+
+    def portions(self, frame):
+        assert self.vision is not None
+        # Match the bottom-right cook button's HUD mapping, including its 16:10 coverage.
+        roi = self.vision.hud_roi((1000, 575, 240, 67), vertical_anchors=(720,))
+        lines = self.texts(frame, roi, anchor="world")
+        if lines:
+            return lines
+        fallback = self.vision.hud_roi((1060, 590, 155, 50), vertical_anchors=(720,))
+        return [self.enlarged_text(frame, fallback)]
 
     def is_catalog(self, frame):
         return "烹饪能力" in self.texts(frame, (1038, 12, 115, 35))
@@ -1235,10 +1258,6 @@ class _ExploreSession:
                 raise InventoryStalled("探索页面发生变化，停止操作。")
             return cur
 
-        def appliance(cur):
-            sx, sy = display_scales(rt)
-            return self.texts(cur, (panel_x(776, sx), 720-round(70*sy), round(100*sx), round(43*sy)))
-
         frame = capture()
         if self.verify_entry:
             rt.log(f"已进入「{name}」的探索选料页。")
@@ -1246,7 +1265,7 @@ class _ExploreSession:
         if not clear_ingredients(rt, vision, capture, frame):
             return self.stop("未能确认食材槽已清空，本菜不再继续投料。", halt=True)
         tool = recipe["appliance"]
-        if not prepare_appliance(rt, capture, appliance, tool):
+        if not prepare_appliance(rt, capture, self.appliance, tool):
             return self.stop("厨具切换或收起失败，请检查底部厨具选择栏。", halt=True)
         conflicts = alternative_recipes(name, self.recipes, self.slots) if self.free_target else []
         chosen = []
@@ -1290,7 +1309,7 @@ class _ExploreSession:
                     if rank not in ranks:
                         excluded_stacks.add(f"{material}（{QUALITY_LABELS[rank]}）品质不符")
                         continue
-                    count = visible_count(page, center, self.enlarged_text)
+                    count = visible_count(page, center, self.inventory_text)
                     key = rank, material, stack_stars(page, center)
                     if ordinary_fish:
                         track_fish_count(unknown_fish, key, count)
@@ -1380,7 +1399,7 @@ class _ExploreSession:
             if category_index(self.inventory_category(confirmed)) != active_tab or best not in candidates_on(confirmed):
                 return self.stop("分类或食材位置已变化。", halt=True)
             panel = inventory_view(confirmed, scales)
-            before = visible_count(panel, best[2], self.enlarged_text)
+            before = visible_count(panel, best[2], self.inventory_text)
             stack = (*best[:2], stack_stars(panel, best[2]))
             initial = initial_counts.setdefault(stack, before)
             if not within_reserve(before, used_stacks, stack, self.reserve, initial):
@@ -1390,7 +1409,7 @@ class _ExploreSession:
             if rt.stopped or not rt.click(*inventory_point(*best[2], scales)):
                 return self.stop("未能点击食材。", halt=True)
             problem = verify_placement(rt, capture, vision, self.atlas, best, chosen, self.reserve,
-                                       self.enlarged_text, self.limit, self.max_quality, before, initial, scales,
+                                       self.inventory_text, self.limit, self.max_quality, before, initial, scales,
                                        references=references, source_icon=icon_sample(panel, best[2]),
                                        used_stacks=used_stacks, stack=stack)
             if problem:
@@ -1404,11 +1423,9 @@ class _ExploreSession:
         ranks_used = [rank for rank, _ in chosen]
         if (not btn or not btn.enabled or len(chosen) != len(groups)
                 or not verified_tray(frame, self.atlas, report, chosen, self.limit, display_scales(rt), references=references)
-                or APPLIANCES[tool] not in appliance(frame)):
+                or APPLIANCES[tool] not in self.appliance(frame)):
             return self.stop("未确认制作条件。", halt=True)
-        portions = self.texts(frame, (1000, 575, 240, 67))
-        if not portions:
-            portions = [self.enlarged_text(frame, (1060, 590, 155, 50))]
+        portions = self.portions(frame)
         if not portion_confirmed(frame, portions, free=bool(self.free_target), button=btn,
                                  report=report, planned=len(groups), scales=display_scales(rt),
                                  allow_rare=self.params.get("confirm_rare") is True and self.limit >= 2):
@@ -1476,7 +1493,7 @@ class _ExploreSession:
             if self.attempted & self.records.keys():
                 rt.log("有已尝试但未确认解锁的菜谱，暂不重复制作。开启「自由烹饪前重新扫描菜谱」可核实。")
             stock = scan_free_inventory(rt, self.free_capture, self.inventory_category, self.atlas,
-                                        self.enlarged_text, show, self.limit, reserve=self.reserve,
+                                        self.inventory_text, show, self.limit, reserve=self.reserve,
                                         unconfirmed_fish=self.unconfirmed_fish)
         except InventoryStalled as error:
             return self.stop(str(error))
