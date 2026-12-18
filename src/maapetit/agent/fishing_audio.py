@@ -72,9 +72,9 @@ class KnockDetector:
     """Streaming detector turning mono PCM into absolute knock sample indices.
 
     `feed` returns sample offsets (counted from the start of the stream) of
-    accepted knock events; callers turn them into wall-clock timestamps.Frames are
-    only judged once their future lookahead audio has arrived, so feed chunk
-    sizes do not change the result.
+    accepted knock events; callers turn them into wall-clock timestamps.
+    Frames are only judged once their future lookahead audio has arrived, so
+    feed chunk sizes do not change the result.
     """
 
     def __init__(self, sample_rate: int) -> None:

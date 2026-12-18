@@ -388,7 +388,7 @@ class _SharedClock:
 
 
 class WaitForBiteKnockGateTests(unittest.TestCase):
-    def _run(self, gate: _BiteGate, *, timeout: float = 10.0):
+    def _run_with_runtime(self, gate, *, timeout: float = 10.0):
         vision = SimpleNamespace(
             tool_tab_ready=False,
             rod_action_ready=False,
@@ -400,7 +400,7 @@ class WaitForBiteKnockGateTests(unittest.TestCase):
             patch.object(fs.task_time, "monotonic", side_effect=_SharedClock(0.3).monotonic),
             patch.object(fv, "has_fishing_blocking_popup_cue", return_value=False),
         ):
-            return fs.wait_for_bite(
+            result = fs.wait_for_bite(
                 runtime,
                 SimpleNamespace(),
                 vision,
@@ -410,6 +410,10 @@ class WaitForBiteKnockGateTests(unittest.TestCase):
                 bite_timeout=timeout,
                 knock_gate=gate,
             )
+        return result, runtime
+
+    def _run(self, gate, *, timeout: float = 10.0):
+        return self._run_with_runtime(gate, timeout=timeout)[0]
 
     def test_no_knock_returns_bite_no_knock(self) -> None:
         res = self._run(_BiteGate(available=True, silent=6.2))
@@ -421,6 +425,33 @@ class WaitForBiteKnockGateTests(unittest.TestCase):
     def test_unavailable_gate_keeps_vision_only_wait(self) -> None:
         res = self._run(_BiteGate(available=False, silent=9.0), timeout=3.0)
         self.assertIsInstance(res, fs.BiteTimeout)
+
+    def test_unavailable_gate_logs_fallback_only_once_per_cast(self) -> None:
+        _, runtime = self._run_with_runtime(_BiteGate(available=False, silent=9.0), timeout=3.0)
+        fallback = [line for line in runtime.logs if "本竿按纯视觉流程等待" in line]
+        self.assertEqual(len(fallback), 1, runtime.logs)
+
+    def test_gate_failing_mid_cast_logs_once_and_keeps_vision_wait(self) -> None:
+        class _FlakyGate:
+            silence_seconds = 6.0
+
+            def __init__(self) -> None:
+                self._calls = 0
+
+            @property
+            def available(self) -> bool:
+                value = self._calls < 2
+                self._calls += 1
+                return value
+
+            def silent_seconds(self) -> float:
+                return 0.2
+
+        gate = _FlakyGate()
+        res, runtime = self._run_with_runtime(gate, timeout=4.0)
+        self.assertIsInstance(res, fs.BiteTimeout)
+        failed = [line for line in runtime.logs if "在等待中失效" in line]
+        self.assertEqual(len(failed), 1, runtime.logs)
 
 
 class FinishCastKnockGateTests(unittest.TestCase):

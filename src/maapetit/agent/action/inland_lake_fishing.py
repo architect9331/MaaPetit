@@ -2824,7 +2824,7 @@ def _setup_knock_gate(
         process_id: int | None = None
         try:
             info = runtime.controller.info
-        except (AttributeError, OSError):
+        except Exception:
             info = None
         if isinstance(info, dict) and is_win32_controller_info(info):
             from maapetit.agent.game_audio import window_process_id

@@ -505,6 +505,8 @@ def wait_for_bite(
             case _ as unreachable:
                 assert_never(unreachable)
 
+    knock_gate_was_available = False
+    knock_gate_warned = False
     while task_time.monotonic() < bite_deadline and not runtime.stopped:
         if duration_expired_fn():
             return BiteStopped() if runtime.stopped else BiteDurationReached(frame=frame)
@@ -623,8 +625,20 @@ def wait_for_bite(
             return BiteEscaped(frame=frame)
 
         knock_silent: float | None = None
-        if knock_gate is not None and knock_gate.available:
-            knock_silent = knock_gate.silent_seconds()
+        if knock_gate is not None:
+            if knock_gate.available:
+                knock_gate_was_available = True
+                knock_silent = knock_gate.silent_seconds()
+            elif not knock_gate_warned:
+                knock_gate_warned = True
+                runtime.log(
+                    "碰钩声检测在等待中失效（音频采集中断或长时间没有音频信号），"
+                    "本竿回退为纯视觉等待。"
+                    if knock_gate_was_available
+                    else "碰钩声检测当前不可用（音频采集未运行、系统静音或没有音频信号），"
+                    "本竿按纯视觉流程等待。",
+                    detail=True,
+                )
         if (
             knock_gate is not None
             and knock_silent is not None

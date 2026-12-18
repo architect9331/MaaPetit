@@ -4155,5 +4155,173 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
             self.assertEqual(find_calls, 2)
 
 
+class KnockGateSetupTests(unittest.TestCase):
+    """Direct tests for `_setup_knock_gate`: PID lookup, fallback logs, stop guards."""
+
+    def _runtime(self, info):
+        logs: list[str] = []
+        runtime = SimpleNamespace(
+            stopped=False,
+            controller=SimpleNamespace(info=info),
+            log=lambda msg, **kw: logs.append(msg),
+            sleep=lambda _s: None,
+        )
+        return runtime, logs
+
+    def _run(self, runtime, *, monitor_cls):
+        with patch.object(ilf, "KnockMonitor", monitor_cls):
+            return ilf._setup_knock_gate(runtime, 9.0)
+
+    def test_passes_window_process_id_from_win32_controller_info(self) -> None:
+        runtime, logs = self._runtime({"type": "win32", "hwnd": 4321})
+        seen: list[int | None] = []
+
+        class _Monitor:
+            running = True
+            source = "process"
+            failure_reason = None
+
+            def __init__(self, process_id=None) -> None:
+                seen.append(process_id)
+                self.process_id = process_id
+
+            def start(self, *, stopped=None) -> None:
+                self.stopped = stopped
+
+            def stop(self) -> None:
+                pass
+
+        with patch("maapetit.agent.game_audio.window_process_id", return_value=9876) as lookup:
+            gate, monitor = self._run(runtime, monitor_cls=_Monitor)
+        lookup.assert_called_once_with(4321)
+        self.assertEqual(seen, [9876])
+        self.assertIsInstance(gate, ilf.KnockGate)
+        self.assertIsInstance(monitor, _Monitor)
+        self.assertTrue(any("游戏进程音频" in line for line in logs), logs)
+        self.assertFalse(any("系统回环" in line for line in logs), logs)
+
+    def test_no_win32_info_falls_back_to_system_capture_and_logs_it(self) -> None:
+        runtime, logs = self._runtime({})
+
+        class _Monitor:
+            running = True
+            source = "system"
+            failure_reason = None
+
+            def __init__(self, process_id=None) -> None:
+                self.process_id = process_id
+
+            def start(self, *, stopped=None) -> None:
+                pass
+
+            def stop(self) -> None:
+                pass
+
+        gate, _ = self._run(runtime, monitor_cls=_Monitor)
+        self.assertIsNotNone(gate)
+        self.assertTrue(any("系统回环音频" in line for line in logs), logs)
+        self.assertTrue(any("可能干扰碰钩识别" in line for line in logs), logs)
+
+    def test_start_failure_returns_none_and_logs_fallback(self) -> None:
+        runtime, logs = self._runtime({})
+        stopped: list[bool] = []
+
+        class _Monitor:
+            running = False
+            source = None
+            failure_reason = "no output device"
+
+            def __init__(self, process_id=None) -> None:
+                pass
+
+            def start(self, *, stopped=None) -> None:
+                pass
+
+            def stop(self) -> None:
+                stopped.append(True)
+
+        gate, monitor = self._run(runtime, monitor_cls=_Monitor)
+        self.assertIsNone(gate)
+        self.assertIsNone(monitor)
+        self.assertTrue(stopped)
+        self.assertTrue(any("回退为纯视觉" in line and "no output device" in line for line in logs), logs)
+
+    def test_task_stopped_is_re_raised_and_monitor_stopped(self) -> None:
+        runtime, logs = self._runtime({})
+        stopped: list[bool] = []
+
+        class _Monitor:
+            running = False
+            source = None
+            failure_reason = None
+
+            def __init__(self, process_id=None) -> None:
+                pass
+
+            def start(self, *, stopped=None) -> None:
+                raise ilf.TaskStopped("用户停止")
+
+            def stop(self) -> None:
+                stopped.append(True)
+
+        with self.assertRaises(ilf.TaskStopped):
+            self._run(runtime, monitor_cls=_Monitor)
+        self.assertTrue(stopped)
+        self.assertFalse(any("回退为纯视觉" in line for line in logs), logs)
+
+    def test_unexpected_os_error_is_logged_as_fallback(self) -> None:
+        runtime, logs = self._runtime({})
+
+        class _Monitor:
+            running = False
+            source = None
+            failure_reason = None
+
+            def __init__(self, process_id=None) -> None:
+                pass
+
+            def start(self, *, stopped=None) -> None:
+                raise OSError("audio service down")
+
+            def stop(self) -> None:
+                pass
+
+        gate, monitor = self._run(runtime, monitor_cls=_Monitor)
+        self.assertIsNone(gate)
+        self.assertIsNone(monitor)
+        self.assertTrue(any("初始化失败" in line and "audio service down" in line for line in logs), logs)
+
+    def test_broken_controller_info_is_ignored(self) -> None:
+        class _BrokenController:
+            @property
+            def info(self):
+                raise TypeError("unexpected controller")
+
+        logs: list[str] = []
+        runtime = SimpleNamespace(
+            stopped=False,
+            controller=_BrokenController(),
+            log=lambda msg, **kw: logs.append(msg),
+            sleep=lambda _s: None,
+        )
+
+        class _Monitor:
+            running = True
+            source = "process"
+            failure_reason = None
+
+            def __init__(self, process_id=None) -> None:
+                self.process_id = process_id
+
+            def start(self, *, stopped=None) -> None:
+                pass
+
+            def stop(self) -> None:
+                pass
+
+        gate, _ = self._run(runtime, monitor_cls=_Monitor)
+        self.assertIsNotNone(gate)
+
+
 if __name__ == "__main__":
     unittest.main()
