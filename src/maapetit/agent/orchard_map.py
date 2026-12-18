@@ -20,8 +20,8 @@ import numpy as np
 from . import diagnostics
 from .img_types import Frame
 from .orchard import (
-    MapFeatures, OrchardError, Point, Tree, aligned, map_features, mask_map_ui, match_features,
-    nameplates, outlined_nameplates, project,
+    MapFeatures, OrchardError, Point, Tree, aligned, landmark_transform, map_features,
+    mask_map_ui, match_features, nameplates, outlined_nameplates, project,
 )
 
 # 第一张地图的原点映射到画布中部。仅拷贝可见地形，留黑区域不可走。
@@ -91,10 +91,60 @@ class _View(NamedTuple):
     features: MapFeatures | None
 
 
+def _check_texture(base: Frame, current: Frame, transform: Frame) -> None:
+    """再用重叠区的明暗边缘复核，避免规则树阵错开一排仍有很多匹配点。"""
+    mapped = cv2.warpPerspective(current, transform, (base.shape[1], base.shape[0]))
+    shared = ((mapped[:, :, 1] > 0) & (base[:, :, 1] > 0)).astype(np.uint8)
+    mask = cv2.erode(shared, np.ones((13, 13), np.uint8)) > 0
+    if np.count_nonzero(mask) < 80000:
+        raise OrchardError("拖图前后的可见重叠区域不足")
+
+    def edges(frame: Frame) -> Frame:
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        return cv2.GaussianBlur(gray, (3, 3), 0)[mask].astype(np.float32) - cv2.GaussianBlur(gray, (13, 13), 0)[mask]
+
+    a, b = edges(base), edges(mapped)
+    scale = float(np.sqrt(np.sum(a * a) * np.sum(b * b)))
+    if not scale or float(np.sum(a * b)) < .22 * scale:
+        raise OrchardError("拖图前后地形纹理不一致")
+
+
+def _adjacent_transform(previous: _View, current: Frame, features: MapFeatures, pan: tuple[int, int]) -> Frame:
+    """只在相邻的单次拖图中使用方向约束。没有足够的双向匹配时保持空白。"""
+    dx, dy = pan
+    if previous.features is None or bool(dx) == bool(dy):
+        raise OrchardError("不能确认相邻拖图方向")
+    u, v = features.descriptors, previous.features.descriptors
+    matcher = cv2.BFMatcher()
+    reverse = matcher.match(v, u)
+    pairs = [a for a, b in matcher.knnMatch(u, v, k=2)
+             if a.distance < .9 * b.distance and reverse[a.trainIdx].trainIdx == a.queryIdx]
+    src = features.points[[m.queryIdx for m in pairs]]
+    dst = previous.features.points[[m.trainIdx for m in pairs]]
+    distance = abs(dx or dy)
+    axis = np.array([-dx, -dy]) / distance
+    delta = dst - src
+    along, across = delta @ axis, delta @ axis[::-1]
+    keep = (along > 24) & (along < 1.35 * distance) & (np.abs(across) < (91 if dx else 64))
+    local = landmark_transform(src[keep], dst[keep], cv2.USAC_MAGSAC)
+    center = project(local, Point(640, 300))
+    shift = np.array([center.x - 640, center.y - 300])
+    if not .35 * distance <= shift @ axis <= 1.25 * distance or abs(shift @ axis[::-1]) > 32:
+        raise OrchardError("实测地图位移与拖图方向不一致")
+    combined = previous.transform @ local
+    for x in (100, 1150):
+        for y in (100, 540):
+            project(local, Point(x, y))
+            project(combined, Point(x, y))
+    _check_texture(previous.image, current, local)
+    return combined
+
+
 class Atlas:
     def __init__(self, first: Frame):
         self.image = np.zeros((*ATLAS_SIZE, 3), np.uint8)
         self.frames: list[_View] = []
+        self._previous: _View | None = None
         self._landmarks: list[Point] = []
         self.add(first)
 
@@ -164,7 +214,8 @@ class Atlas:
                     self._landmarks.append(p)
         return True
 
-    def add(self, frame: Frame) -> bool:
+    def add(self, frame: Frame, *, pan: tuple[int, int] | None = None) -> bool:
+        previous, self._previous = self._previous, None
         clean = sanitized(frame)
         if self.frames and self._fill_nameplate(frame, clean):
             return False
@@ -187,8 +238,17 @@ class Atlas:
                 except OrchardError:
                     continue
             else:
-                return False
-        self.frames.append(_View(clean, mat, features))
+                if previous is None or pan is None:
+                    return False
+                try:
+                    mat = _adjacent_transform(previous, clean, features, pan)
+                    center = project(mat, Point(640, 360))
+                except OrchardError:
+                    return False
+                if any(center.distance(project(v.transform, Point(640, 360))) < 45 for v in self.frames):
+                    return False
+        self._previous = _View(clean, mat, features)
+        self.frames.append(self._previous)
         offset = np.array([[1., 0, OX], [0., 1., OY], [0., 0., 1.]])
         warp = cv2.warpPerspective(clean, offset @ mat, (self.image.shape[1], self.image.shape[0]))
         empty = (self.image[:, :, 1] == 0) & (warp[:, :, 1] > 0)

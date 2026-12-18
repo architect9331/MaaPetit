@@ -256,3 +256,52 @@ def test_four_way_search_cannot_switch_to_another_marker():
           pytest.raises(OrchardError, match="不一致")):
         c._recover_marker(first, None)
     c.adapter._down.assert_not_called()
+
+
+def continuous_pair():
+    # 地图用零值标记未知区域。测试完整重叠时，底图不应随机出现空洞。
+    return tuple(np.maximum(f, 5) for f in scene_pair())
+
+
+def test_known_pan_can_recover_an_adjacent_view_when_the_first_match_fails():
+    first, second = continuous_pair()
+    atlas = Atlas(first)
+    original = atlas.image.copy()
+    with patch.object(orchard_map, "match_features", side_effect=OrchardError("无普通匹配")):
+        assert atlas.add(second, pan=(0, -200))
+    before = original[:, :, 1] != 0
+    assert np.array_equal(original[before], atlas.image[before])
+    assert "南" not in atlas.missing_directions()
+    assert "北" in atlas.missing_directions()
+
+
+@pytest.mark.parametrize("pan", [None, (0, 200), (200, 0), (0, 40), (120, -200)])
+def test_fallback_requires_one_compatible_pan(pan):
+    first, second = continuous_pair()
+    atlas = Atlas(first)
+    original = atlas.image.copy()
+    with patch.object(orchard_map, "match_features", side_effect=OrchardError("无普通匹配")):
+        assert not atlas.add(second, pan=pan)
+    assert np.array_equal(original, atlas.image)
+    assert len(atlas.frames) == 1
+
+
+def test_rejected_view_breaks_the_adjacent_match_chain():
+    first, second = continuous_pair()
+    atlas = Atlas(first)
+    assert not atlas.add(np.zeros_like(second), pan=(0, -200))
+    with (patch.object(orchard_map, "match_features", side_effect=OrchardError("无普通匹配")),
+          patch.object(orchard_map, "_adjacent_transform") as adjacent):
+        assert not atlas.add(second, pan=(0, -200))
+    adjacent.assert_not_called()
+
+
+def test_texture_check_rejects_unrelated_or_too_small_overlap():
+    first, _ = continuous_pair()
+    other = np.random.default_rng(645).integers(30, 126, first.shape, dtype=np.uint8)
+    with pytest.raises(OrchardError, match="纹理"):
+        orchard_map._check_texture(first, other, np.eye(3))
+    partial = np.zeros_like(first)
+    partial[148:198] = first[148:198]
+    with pytest.raises(OrchardError, match="重叠"):
+        orchard_map._check_texture(first, partial, np.eye(3))

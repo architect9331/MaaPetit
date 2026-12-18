@@ -427,7 +427,7 @@ class Controller:
             raw = self.capture()
             if not map_open(raw, self.rt.viewport):
                 raise OrchardError("拖动后地图不可见")
-            atlas.add(reference_view(raw, self.rt.viewport))
+            atlas.add(reference_view(raw, self.rt.viewport), pan=(dx, dy))
             self.status(f"扫描地图 {i}/{len(offsets)}")
             self.rt.log(f"地图扫描 {i}/{len(offsets)}，已拼接 {len(atlas.frames)} 个视野", detail=i % 4 != 0)
         # 保持起点和已有观测不变，按相邻视野逆序补回定位途中经过的地图。

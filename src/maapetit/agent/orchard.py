@@ -135,7 +135,13 @@ def match_features(base: MapFeatures | None, current: MapFeatures | None, *, sou
         if valid.sum() < 24:
             raise OrchardError("南侧拖图与地标运动不一致")
         a, b = a[valid], b[valid]
-    mat, ok = cv2.findHomography(a, b, cv2.RANSAC, 3.)
+    return landmark_transform(a, b, cv2.RANSAC)
+
+
+def landmark_transform(a: Frame, b: Frame, method: int) -> Frame:
+    if len(a) < 24:
+        raise OrchardError("地图匹配不稳定")
+    mat, ok = cv2.findHomography(a, b, method, 3.)
     if mat is None or ok is None or ok.sum() < 24 or ok.mean() < .21:
         raise OrchardError("地图拖动后无法对齐")
     landmarks = b[ok.ravel() > 0]
