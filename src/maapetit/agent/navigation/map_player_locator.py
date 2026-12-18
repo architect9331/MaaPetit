@@ -29,6 +29,8 @@ from maapetit.agent.navigation.models import GameWindowClosed
 from maapetit.agent.task_control import TaskStopped
 
 REF_HEIGHT: float = 1080.0
+_DIM_ORANGE_RG_RATIO = 1.24
+_DIM_ORANGE_RB_DIFF = 26
 TARGET_CENTER_X: float = 0.50
 TARGET_CENTER_Y: float = 0.42
 CLEAR_TOL_X: float = 0.22
@@ -401,6 +403,19 @@ def _segment_orange_mask(
     return mask, hsv, lab
 
 
+def _dim_orange_mask(roi: Frame) -> tuple[Frame, Frame, Frame]:
+    return _segment_orange_mask(
+        roi, s_min=105, v_min=35, lab_a_min=134,
+        rg_ratio_min=_DIM_ORANGE_RG_RATIO, rb_diff_min=_DIM_ORANGE_RB_DIFF,
+    )
+
+
+def has_orange_center(frame: Frame, arrow: MapOrangeArrowInfo) -> bool:
+    """暗角会压低亮度，用低光色度检查三角内部，排除白箭头的棕色轮廓。"""
+    b, g, r, _ = cv2.mean(cv2.getRectSubPix(frame, (3, 3), arrow.centroid))
+    return r - b >= _DIM_ORANGE_RB_DIFF and r >= _DIM_ORANGE_RG_RATIO * g
+
+
 def _measure_arrow_sharpness(roi_bgr: Frame, comp_rect: tuple[int, int, int, int]) -> float:
     bx, by, bw, bh = comp_rect
     pad = 4
@@ -693,9 +708,7 @@ def _find_local_orange_arrow(
     if found is not None:
         return found
 
-    blur_mask, hsv2, lab2 = _segment_orange_mask(
-        roi, s_min=105, v_min=35, lab_a_min=134, rg_ratio_min=1.24, rb_diff_min=26
-    )
+    blur_mask, hsv2, lab2 = _dim_orange_mask(roi)
     return _search_orange_in_mask(
         roi, blur_mask, hsv2, lab2, x1, y1, scale, player_hint, strict=False, relaxed_blur=True
     )
@@ -709,7 +722,22 @@ def _find_global_orange_arrows(
     omask, hsv, lab = _segment_orange_mask(
         frame_bgr, s_min=170, v_min=40, lab_a_min=146, rg_ratio_min=1.36, rb_diff_min=38
     )
-    omask = cv2.bitwise_and(omask, valid_mask)
+    return _strict_orange_arrows(frame_bgr, cv2.bitwise_and(omask, valid_mask), hsv, lab, scale, min_confidence=.72)
+
+
+def has_multiple_player_arrows(frame: Frame, center: tuple[int, int]) -> bool:
+    """相邻名牌可能合并。按完整地图的比例复核局部三角，避免亮底遮掉暗箭头。"""
+    x, y = center
+    scale = frame.shape[0] / REF_HEIGHT
+    dx, dy = round(132 * scale), round(54 * scale)
+    roi = frame[max(0, y-dy):y+dy, max(0, x-dx):x+dx]
+    arrows = _strict_orange_arrows(roi, *_dim_orange_mask(roi), scale, min_confidence=.55)
+    return len(arrows) > 1
+
+
+def _strict_orange_arrows(
+    frame_bgr: Frame, omask: Frame, hsv: Frame, lab: Frame, scale: float, *, min_confidence: float
+) -> list[MapOrangeArrowInfo]:
     num, labels, stats, _ = cv2.connectedComponentsWithStats(omask, connectivity=8)
 
     min_a = max(20.0, 220.0 * scale * scale)
@@ -737,7 +765,7 @@ def _find_global_orange_arrows(
             strict=True,
             relaxed_blur=False,
         )
-        if info is not None and info.confidence >= 0.72:
+        if info is not None and info.confidence >= min_confidence:
             results.append(info)
     return results
 
@@ -766,6 +794,19 @@ def _estimate_player_center(
         return (0.70 * pa_x + 0.30 * pp_x, 0.70 * pa_y + 0.30 * pp_y)
     return (pa_x, pa_y)
 
+
+
+def downward_pointer(frame: Frame, plate: tuple[int, int, int, int]) -> bool:
+    """离屏名牌下方有独立的白色小三角。树上的橙色果实可能盖过通用定位结果。"""
+    height, width = frame.shape[:2]
+    scale = height / REF_HEIGHT
+    x, y, w, h = plate
+    arrow = _find_local_white_arrow(frame, cv2.cvtColor(frame, cv2.COLOR_BGR2HSV), plate, scale,
+                                    _build_valid_mask(height, width, True))
+    if arrow is None or arrow.cardinal_direction != "DOWN" or arrow.confidence < .8:
+        return False
+    ax, ay = arrow.centroid
+    return abs(ax - (x + w / 2)) <= 14 * scale and y + h <= ay <= y + h + 27 * scale
 
 
 def _find_local_white_arrow(
@@ -1086,6 +1127,7 @@ def locate_map_player(
     ocr_reader: Callable[[Frame, tuple[int, int, int, int]], str | None] | None = None,
     enable_global_fallback: bool = True,
     horizontal_scale: float = 1.0,
+    nameplate_candidates: list[tuple[int, int, int, int]] | None = None,
 ) -> MapPlayerLocateFrameResult:
     """Locate the player marker on a single M-map BGR screenshot.
 
@@ -1094,6 +1136,7 @@ def locate_map_player(
 
     21:9 归一化帧横向压扁会破坏箭头 PCA 航向与铭牌字形阈值，此时先还原到自然比例帧检测，
     再把坐标映射回输入帧（压缩归一化帧）。
+    Supply nameplate_candidates in frame pixels to verify pre-detected labels against arrows.
     """
     if not _is_valid_bgr(frame_bgr):
         return MapPlayerLocateFrameResult(
@@ -1111,6 +1154,8 @@ def locate_map_player(
     if hs < 0.999:
         orig_frame = frame_bgr
         frame_bgr = desquash_frame(frame_bgr, hs)
+        if nameplate_candidates is not None:
+            nameplate_candidates = [(round(x / hs), y, round(w / hs), h) for x, y, w, h in nameplate_candidates]
         if ocr_reader is not None:
             def _reader_squeezed(_frame: Frame, roi_xywh: tuple[int, int, int, int]) -> str | None:
                 rx, ry, rw, rh = roi_xywh
@@ -1124,7 +1169,9 @@ def locate_map_player(
     hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
     valid_mask = _build_valid_mask(h_img, w_img, apply_hud_mask=True, horizontal_scale=hs)
 
-    plates, _stroke_mask, _blobs = _detect_nameplate_candidates(frame_bgr, valid_mask, scale)
+    plates = nameplate_candidates
+    if plates is None:
+        plates, _stroke_mask, _blobs = _detect_nameplate_candidates(frame_bgr, valid_mask, scale)
     detections: list[MapPlayerDetection] = []
 
     for plate in plates:

@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import re
+from typing import NamedTuple
 from uuid import uuid4
 
 import cv2
@@ -18,7 +19,10 @@ import numpy as np
 
 from . import diagnostics
 from .img_types import Frame
-from .orchard import OrchardError, Point, Tree, aligned, mask_map_ui, nameplates, project, register
+from .orchard import (
+    MapFeatures, OrchardError, Point, Tree, aligned, map_features, mask_map_ui, match_features,
+    nameplates, outlined_nameplates, project,
+)
 
 # 第一张地图的原点映射到画布中部。仅拷贝可见地形，留黑区域不可走。
 OX, OY = 1024, 800
@@ -74,14 +78,23 @@ def sanitized(frame: Frame) -> Frame:
         center = x + w // 2
         radius = max(80, w // 2 + 10)
         result[y-8:y+h+8, max(0, center-radius):center+radius+1] = 0
+    # 描边也会检出树冠反光。每块向外多遮 8 像素，避免把孤立亮点扩成整条名牌。
+    for x, y, w, h in outlined_nameplates(frame):
+        result[y-8:y+h+8, max(0, x-8):x+w+8] = 0
     mask_map_ui(result)
     return result
+
+
+class _View(NamedTuple):
+    image: Frame
+    transform: Frame
+    features: MapFeatures | None
 
 
 class Atlas:
     def __init__(self, first: Frame):
         self.image = np.zeros((*ATLAS_SIZE, 3), np.uint8)
-        self.frames: list[tuple[Frame, Frame]] = []
+        self.frames: list[_View] = []
         self._landmarks: list[Point] = []
         self.add(first)
 
@@ -89,6 +102,20 @@ class Atlas:
     def points(self) -> list[Point]:
         """用户只能看到拼接后仍像树的点。配准保留全部地标，避免密林边缘丢定位。"""
         return [p for p in self._landmarks if self._has_crown(p)]
+
+    def missing_directions(self) -> list[str]:
+        """检查首帧四周是否确有新观测。方向扩展不代表已扫完整座岛。"""
+        visible = self.image[:, :, 1]
+        top, bottom = OY + 78, OY + 560
+        left, right = OX + 84, OX + 1172
+        # 略过接缝附近的细条，至少要有相当于一小段林区的有效像素。
+        bands = {
+            "北": visible[:top-48, left:right],
+            "南": visible[bottom+48:, left:right],
+            "西": visible[top:bottom, :left-48],
+            "东": visible[top:bottom, right+48:],
+        }
+        return [key for key, band in bands.items() if np.count_nonzero(band) < 120 * 32]
 
     def _has_crown(self, point: Point) -> bool:
         x, y = round(point.x + OX), round(point.y + OY)
@@ -120,7 +147,7 @@ class Atlas:
 
     def _fill_nameplate(self, frame: Frame, clean: Frame) -> bool:
         """同一地图视野中角色移动后，用新观测补齐此前被名牌遮挡的地面。"""
-        base = self.frames[0][0]
+        base = self.frames[0].image
         shared = (base[:, :, 1] > 0) & (clean[:, :, 1] > 0)
         if np.count_nonzero(shared) < 300000:
             return False
@@ -139,16 +166,20 @@ class Atlas:
 
     def add(self, frame: Frame) -> bool:
         clean = sanitized(frame)
+        if self.frames and self._fill_nameplate(frame, clean):
+            return False
+        # 同一帧可能匹配多个参照视野。只提取一次特征，随本次拼图一起释放。
+        features = map_features(clean)
         mat = np.eye(3, dtype=np.float64)
         if self.frames:
-            if self._fill_nameplate(frame, clean):
+            if features is None:
                 return False
             # 优先匹配首帧减少累计漂移，失败才尝试邻接视野。
-            for ref, prev in [self.frames[0], *reversed(self.frames[1:])]:
+            for view in [self.frames[0], *reversed(self.frames[1:])]:
                 try:
-                    mat = prev @ register(ref, clean)
+                    mat = view.transform @ match_features(view.features, features)
                     center = project(mat, Point(640, 360))
-                    if any(center.distance(project(m, Point(640, 360))) < 45 for _, m in self.frames):
+                    if any(center.distance(project(v.transform, Point(640, 360))) < 45 for v in self.frames):
                         return False
                     for corner in (Point(100, 100), Point(1150, 540)):
                         project(mat, corner)
@@ -157,7 +188,7 @@ class Atlas:
                     continue
             else:
                 return False
-        self.frames.append((clean, mat))
+        self.frames.append(_View(clean, mat, features))
         offset = np.array([[1., 0, OX], [0., 1., OY], [0., 0., 1.]])
         warp = cv2.warpPerspective(clean, offset @ mat, (self.image.shape[1], self.image.shape[0]))
         empty = (self.image[:, :, 1] == 0) & (warp[:, :, 1] > 0)
@@ -180,7 +211,7 @@ def version(base: bytes, canvas: bytes) -> str:
 
 def publish(folder: Path, atlas: Atlas, start: Point) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
-    base = cv2.imencode(".png", atlas.frames[0][0])[1].tobytes()
+    base = cv2.imencode(".png", atlas.frames[0].image)[1].tobytes()
     canvas = cv2.imencode(".png", atlas.image)[1].tobytes()
     token = version(base, canvas)
     _replace(folder / "base.png", base)

@@ -12,6 +12,12 @@ Use this route for mature trees at uneven intervals on level ground without guid
 
 Keep the UID in the bottom-right corner visible. The task requires two consecutive matching readings before starting a harvest. It checks the account at each tree and retries on up to two fresh frames if the UID is unreadable. A different account or three unreadable frames pause the task before it reserves any swings for that tree. You can still scan with a blank code. Reservations made without an account in an earlier version prevent repeat swings for the day and carry no wood credit.
 
+### If part of the map is missing
+
+When your nameplate is near the edge of the map, the task tries to pan until it can verify your position. If more than one character could match, move obstructions or adjust the view before scanning again.
+
+The task also tries to stitch in views captured while locating your character. If the log reports limited coverage in a direction, check the black areas in the picker. To cover a missing area, move closer to the grove, clear the selection code and scan again. The progress counter tracks completed pans only.
+
 ### Reading results
 
 - The overlay lists credited trees and those still awaiting verification separately. A tree needs both a credible stamina decrease and a new wood notification to receive credit. A smaller drop than three points with wood received is marked as partial. Old drops and wood picked up after switching trees count only towards the total.

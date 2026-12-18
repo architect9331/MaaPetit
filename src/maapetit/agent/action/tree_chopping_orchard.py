@@ -39,10 +39,14 @@ from maapetit.agent.navigation.map_return import locate_player_on_map_4way
 from maapetit.agent.navigation.map_session import MAP_HEADER_ROI, MAP_TABS_ROI
 from maapetit.agent.navigation.orchard_view import (
     OrchardLocator,
+    PlayerNotFound,
+    confirm_pan,
+    confirm_south_pan,
     map_open,
     map_point,
     player,
     reference_view,
+    south_pointer,
 )
 from maapetit.agent.orchard import (
     OrchardError,
@@ -307,7 +311,7 @@ class Controller:
             frame = self._wait_map(True)
             try:
                 player(frame)
-            except OrchardError:
+            except PlayerNotFound:
                 # 只有在第一次拖动未生效时才重试。
                 if float(cv2.absdiff(before[100:470, 155:1125], frame[100:470, 155:1125]).mean()) >= 4:
                     break
@@ -346,6 +350,46 @@ class Controller:
         if undo:
             self.play(tuple(reversed(undo)))
 
+    def _recover_marker(self, frame: Frame, edge: Point | None,
+                        history: list[Frame] | None = None) -> Frame:
+        south_x = south_pointer(frame)
+        if south_x is not None:
+            for _ in range(3):
+                self.drag((640, 400), (640, 248))
+                shifted = self._wait_map(True)
+                visible = confirm_south_pan(frame, shifted, south_x)
+                if history is not None:
+                    history.append(frame)
+                if visible:
+                    return shifted
+                frame = shifted
+            raise OrchardError("南侧拖图后角色仍不可见，请调整地图范围")
+        if edge is not None:
+            dx = max(-180, min(180, round(640 - edge.x)))
+            dy = max(-165, min(165, round(320 - edge.y)))
+            self.drag((640, 320), (640 + dx, 320 + dy))
+            shifted = self._wait_map(True)
+            confirm_pan(frame, shifted, edge)
+            if history is not None:
+                history.append(frame)
+            return shifted
+        shifted = self._short_pan(frame)
+        if shifted is not None:
+            return shifted
+        found = locate_player_on_map_4way(self.rt, max_swipes=8)
+        if not found["found"] or found["frame"] is None or found["xy"] is None:
+            raise OrchardError("当前视野找不到角色，请打开地图重新定位")
+        # 四向搜索只负责找到大致位置。拖图动画结束后按常规流程核对两帧。
+        settled = self._wait_map(True)
+        mark = player(settled)
+        view = self.rt.viewport
+        measured = Point(*map_point(view, round(mark.x), round(mark.y)))
+        if measured.distance(Point(*found["xy"])) > 32 * view.vertical_scale:
+            raise OrchardError("拖图前后角色标记不一致，请重新定位")
+        if history is not None and found["swipes"]:
+            history.append(frame)
+        return settled
+
     def map_frame(self, *, scan: bool = False) -> Frame:
         self.guard()
         if not map_open(self.capture(), self.rt.viewport):
@@ -354,30 +398,25 @@ class Controller:
             self.rt.sleep(.12)
         with self._on_exit(self._close_if_open, requires_focus=True):
             frame = self._wait_map(True)
+            history: list[Frame] = []
             for retry in range(2):
                 try:
                     player(frame)
                     break
-                except OrchardError:
+                except PlayerNotFound as missing:
                     if retry == 0:
                         self.rt.sleep(.23)
                         frame = self._wait_map(True)
-            else:
-                shifted = self._short_pan(frame)
-                if shifted is not None:
-                    frame = shifted
-                else:
-                    found = locate_player_on_map_4way(self.rt, max_swipes=8)
-                    if not found["found"] or found["frame"] is None:
-                        raise OrchardError("当前视野找不到角色，请打开地图重新定位")
-                    frame = reference_view(found["frame"], self.rt.viewport)
-                    player(frame)
+                    elif scan:
+                        frame = self._recover_marker(frame, missing.edge_hint, history)
+                    else:
+                        frame = self._recover_marker(frame, missing.edge_hint)
             if scan:
-                self.scan(frame)
+                self.scan(frame, tuple(history))
         self.hud()
         return frame
 
-    def scan(self, first: Frame) -> None:
+    def scan(self, first: Frame, history: tuple[Frame, ...] = ()) -> None:
         start = player(first)
         atlas = Atlas(first)
         # 向外拖两圈。各方向的步长保留足够多的重叠地标。
@@ -391,6 +430,16 @@ class Controller:
             atlas.add(reference_view(raw, self.rt.viewport))
             self.status(f"扫描地图 {i}/{len(offsets)}")
             self.rt.log(f"地图扫描 {i}/{len(offsets)}，已拼接 {len(atlas.frames)} 个视野", detail=i % 4 != 0)
+        # 保持起点和已有观测不变，按相邻视野逆序补回定位途中经过的地图。
+        count = len(atlas.frames)
+        for previous in reversed(history):
+            self.guard()
+            atlas.add(previous)
+        if history:
+            self.rt.log(f"已从定位过程补入 {len(atlas.frames)-count} 个视野")
+        missing = atlas.missing_directions()
+        if missing:
+            self.rt.log(f"相对起始视野，{'、'.join(missing)}侧未取得足够的新地图。黑色区域请勿选树。")
         publish(self.folder, atlas, start)
         token = version((self.folder / "base.png").read_bytes(), (self.folder / "atlas.png").read_bytes())
         uid = self.identify_account()
