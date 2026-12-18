@@ -1,0 +1,1 @@
+- Windows 发布构建的传统安装包改用 Inno Setup 7 生成。 @kongxia114
