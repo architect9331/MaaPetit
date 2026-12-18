@@ -129,7 +129,7 @@ class FishingStopController:
     def no_catch_reason_label(self) -> str:
         return f"连续 {self.policy.no_catch_stop_minutes} 分钟未有鱼获"
 
-    def timed_stop(self) -> Literal["duration_reached", "no_catch_reached"] | None:
+    def timed_stop(self, *, now: float | None = None) -> Literal["duration_reached", "no_catch_reached"] | None:
         if self._started_at is None:
             return None
         duration_s = self.policy.max_duration_seconds
@@ -137,7 +137,7 @@ class FishingStopController:
         duration_deadline = self._started_at + duration_s if duration_s else float("inf")
         no_catch_deadline = self._no_catch_since + no_catch_s if self._no_catch_since is not None and no_catch_s else float("inf")
         deadline = min(duration_deadline, no_catch_deadline)
-        if deadline == float("inf") or self._now_fn() < deadline:
+        if deadline == float("inf") or (self._now_fn() if now is None else now) < deadline:
             return None
         return "duration_reached" if duration_deadline <= no_catch_deadline else "no_catch_reached"
 

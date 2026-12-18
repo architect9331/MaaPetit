@@ -50,7 +50,7 @@ from maapetit.agent.claim_assist import (
     warn_if_invalid_scheduled_footprints_time,
 )
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.client_events import emit_radiant_catch
+from maapetit.agent.client_events import CoastalCatchWatch, emit_radiant_catch
 from maapetit.agent.coastal_ai import PierAbsent, PierDetected, PierObstacle, analyze_pier_obstacle
 from maapetit.agent.coastal_pier_pose import (
     CoastalPierLocalizer,
@@ -3167,7 +3167,9 @@ class CoastalFishingAction(CustomAction):
                 return False
 
         stop_ctrl = FishingStopController(stop_policy)
-        stop_ctrl.start()
+        catch_watch = CoastalCatchWatch(
+            getattr(getattr(argv, "task_detail", None), "task_id", None), stop_ctrl.start()
+        )
 
         if pier_shuttle_test:
             bypass_label = "2D 绿线贴边绕行" if unified_pier_contour else "经典 3-DOF 内陆绕行"
@@ -4074,6 +4076,9 @@ class CoastalFishingAction(CustomAction):
                 raw_fishes: list[FishShadow] = []
                 castable: list[FishShadow] = []
                 if stats_tracker is not None:
+                    patrol_at = task_time.monotonic()
+                    if not runtime.stopped and stop_ctrl.timed_stop(now=patrol_at) is None:
+                        catch_watch.patrol(patrol_at)
                     raw_fishes = (
                         detect_fish_shadows(
                             frame,
@@ -4489,6 +4494,7 @@ class CoastalFishingAction(CustomAction):
                                     if record_harvest and loop_outcome.name:
                                         harvest_counts[loop_outcome.name] += 1
                                     stop_ctrl.note_catch()
+                                    catch_watch.caught(last_catch_at)
                                     recovery_used_since_catch = False
                                     if best_fish.is_gold:
                                         gold_catches += 1

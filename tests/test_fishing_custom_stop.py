@@ -672,6 +672,53 @@ class CoastalFishingCustomStopTests(unittest.TestCase):
                 self.assertEqual(stats.finished_kwargs["stop_reason"], "已达到 2 分钟")
                 self.assertFalse(any("异常停止" in msg for msg in runtime.logs))
 
+    def test_coastal_five_minute_alert_only_during_live_patrol(self) -> None:
+        for params, outcomes, recovered, seconds, expected in (
+            ({"auto_recover": False}, ["miss"], False, 301, []),
+            ({"auto_recover": True}, ["miss"], False, 301, []),
+            ({"auto_recover": True, "max_catches": 1}, ["miss", "caught"], True, 301, [True, False]),
+            ({"custom_stop": True, "custom_max_duration_minutes": 5}, ["miss"], False, 301, []),
+            ({"no_catch_stop_minutes": 0, "max_catches": 1}, ["miss", "caught"], False, 100, []),
+            ({"no_catch_stop_minutes": 8, "max_catches": 1}, ["miss", "caught"], False, 301, [True, False]),
+            ({"no_catch_stop_minutes": 0, "max_catches": 2},
+             ["miss", "miss", "caught", "miss", "caught"], False, 301, [True, False, True, False]),
+        ):
+            with self.subTest(params=params), patch("maapetit.agent.client_events._write_event_line") as emit:
+                def visit(*args, **kwargs):
+                    emit.assert_not_called()
+                    return recovered
+
+                with patch.object(cf_mod, "recover_position", side_effect=visit):
+                    self._run_coastal(params, clock=_FakeClock(), outcomes=outcomes,
+                                      per_outcome_active_s=seconds, pause_after_outcome={1: 600})
+                self.assertEqual(
+                    [call.args[0] for call in emit.call_args_list],
+                    ["__MAAPETIT_COASTAL_NO_CATCH_V2__" + json.dumps(
+                        {"task": 101, "cycle": i // 2 + 1, "active": active}
+                    ) for i, active in enumerate(expected)],
+                )
+
+    def test_stop_and_alert_share_a_single_patrol_timestamp(self) -> None:
+        policy = fishing_stop.parse_fishing_stop_policy({}, mode="coastal")
+        ticks = iter([0.0, 299.999, 300.0])
+        controller = fishing_stop.FishingStopController(policy, now_fn=lambda: next(ticks))
+        watch = cf_mod.CoastalCatchWatch(101, controller.start())
+        with patch("maapetit.agent.client_events._write_event_line") as emit:
+            for now in ticks:
+                if controller.timed_stop(now=now) is None:
+                    watch.patrol(now)
+            emit.assert_not_called()
+
+    def test_coastal_alert_boundary_and_missing_task(self) -> None:
+        with patch("maapetit.agent.client_events._write_event_line") as emit:
+            cf_mod.CoastalCatchWatch(None, 0).patrol(300)
+            watch = cf_mod.CoastalCatchWatch(101, 10)
+            watch.patrol(309.99)
+            emit.assert_not_called()
+            for _ in range(10):
+                watch.patrol(310)
+            emit.assert_called_once()
+
     def test_no_catch_recovery_restarts_timer_at_shore_and_preserves_catches(self) -> None:
         clock = _FakeClock()
 

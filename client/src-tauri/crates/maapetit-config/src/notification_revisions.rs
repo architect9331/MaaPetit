@@ -1,18 +1,19 @@
 use serde_json::Value;
 use std::collections::HashMap;
 
-const SWITCHES: [&str; 5] = [
+const SWITCHES: [&str; 6] = [
     "enable",
     "sendWhenComplete",
     "sendWhenError",
     "sendWhenStopped",
     "sendOnRadiantCatch",
+    "sendOnCoastalNoCatch",
 ];
 
 pub fn preference(delivery: &Value, key: &str) -> bool {
     delivery[key]
         .as_bool()
-        .unwrap_or(!matches!(key, "enable" | "sendWhenStopped"))
+        .unwrap_or(!matches!(key, "enable" | "sendWhenStopped" | "sendOnCoastalNoCatch"))
 }
 
 pub fn channels(notification: &Value) -> impl Iterator<Item = (String, &Value)> {
