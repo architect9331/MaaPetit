@@ -5130,7 +5130,7 @@ class _AdaptiveReticleServo(_ReticleServo):
             else:
                 fraction = 0.88 if center or ready else 0.68
                 limit = min(2 * chunk, max(chunk, round(30 * gain))) if ready else min(chunk, round(fine * self.profile.scale))
-            limit = min(limit, chunk * self.chunk_budget)
+            limit = int(min(limit, chunk * self.chunk_budget))
             return max(-limit, min(limit, round(error * gain * fraction)))
 
         move = (command(ex, self.gain_x, self.x, 460, 320, 180),
@@ -6067,8 +6067,8 @@ def _confirm_verified_hit(
                     settle_s = servo.profile.settle_s
                     if abs(dx) > 460 or abs(dy) > 260:
                         settle_s = max(0.115, settle_s)
-                dx = max(-460 * chunks_x, min(460 * chunks_x, dx))
-                dy = max(-260 * chunks_y, min(260 * chunks_y, dy))
+                dx = int(max(-460 * chunks_x, min(460 * chunks_x, dx)))
+                dy = int(max(-260 * chunks_y, min(260 * chunks_y, dy)))
                 send_split = getattr(servo, "send_split", None)
                 if callable(send_split):
                     sent = send_split(
