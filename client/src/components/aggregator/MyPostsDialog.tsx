@@ -11,7 +11,7 @@ import { AGGREGATOR_CHANNELS, formatItemTimestamp, getAggregatorErrorKey } from 
 import { marketItemName } from './aggregatorLocale';
 import { buildDelistRequest, forgetMyPost, getMyPostIconInput, loadMyPosts, MY_POST_DELIST_ACTIONS, type MyPost } from './aggregatorMyPosts';
 
-const rowButton = `${buttonClass} !px-2 !py-1 !min-h-8 text-xs`;
+const rowButton = `${buttonClass} mp-btn-sm`;
 
 export function MyPostsDialog({ onClose, onChanged }: { onClose: () => void; onChanged: (channel: AggregatorChannel) => void }) {
   const { t, i18n } = useTranslation();
@@ -66,7 +66,7 @@ export function MyPostsDialog({ onClose, onChanged }: { onClose: () => void; onC
     if (confirmKey === post.key) {
       return <div className="flex items-center gap-1.5">
         <button type="button" className={rowButton} disabled={loading || busyKey !== null} onClick={() => setConfirmKey(null)}>{t('common.cancel')}</button>
-        <button type="button" className={`${primaryClass} mp-btn-sm !min-h-8 text-xs`} disabled={loading || busyKey !== null} onClick={() => void delist(post)}>{busyKey === post.key ? t('common.loading') : t('common.confirm')}</button>
+        <button type="button" className={`${primaryClass} mp-btn-sm`} disabled={loading || busyKey !== null} onClick={() => void delist(post)}>{busyKey === post.key ? t('common.loading') : t('common.confirm')}</button>
       </div>;
     }
     return <button type="button" className={rowButton} disabled={loading || busyKey !== null} onClick={() => setConfirmKey(post.key)}>{actionLabel(post)}</button>;
@@ -93,7 +93,7 @@ export function MyPostsDialog({ onClose, onChanged }: { onClose: () => void; onC
               <span>{t(`aggregator.channels.${group.channel}`)}</span>
               <span className="tabular-nums text-text-muted">{group.posts.length}</span>
             </h3>
-            <ul className="divide-y divide-border rounded-[8px] border border-border">
+            <ul className="divide-y divide-border rounded-md border border-border">
               {group.posts.map(post => <li key={post.key} data-my-post={post.key} className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 ${post.ended ? 'opacity-60' : ''}`}>
                 <div className="flex items-center gap-3 min-w-0 flex-1">
                   <AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(post.channel, getMyPostIconInput(post))} language={i18n.language} />

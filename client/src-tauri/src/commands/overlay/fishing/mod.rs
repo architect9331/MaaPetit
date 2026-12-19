@@ -107,7 +107,7 @@ fn default_island_theme() -> String {
 }
 
 fn default_island_collapse_mode() -> String {
-    "never".to_string()
+    "pinned-header".to_string()
 }
 
 fn default_island_auto_collapse_sec() -> u32 {

@@ -167,7 +167,7 @@ export function GameKeyInput({ value, onChange, placeholder, disabled, className
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
         aria-label={t('gameKeyInput.ariaLabel')}
-        className="w-full min-w-0 px-3 py-1.5 text-sm rounded-lg border bg-bg-secondary text-text-primary border-border focus:outline-none focus:ring-1 focus:border-accent focus:ring-accent/20"
+        className="w-full min-w-0 px-3 py-1.5 text-sm rounded-lg border bg-bg-secondary text-text-primary border-border mp-field"
       />
       <button
         type="button"

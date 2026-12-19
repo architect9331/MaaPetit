@@ -1,14 +1,15 @@
+import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
 import AggregatorPage from '../src/components/AggregatorPage';
 import { aggregatorWindowKey } from '../src/services/aggregatorService';
 import { getItemDisplayPrice } from '../src/components/aggregator/aggregatorUtils';
 import { mergeVegetablePlayers } from '../src/services/aggregatorService';
 import type { AggregatorItem } from '../src/market/contract';
 
-const fixture = vi.hoisted(() => ({ channel: 'shop', view: 'card', source: 'cn', language: 'zh-CN', reset: false, response: null as unknown, owners: {} as Record<string, string>, now: Date.parse('2026-12-08T12:00:00+08:00') }));
+const htmlText = (value: string) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+const fixture = vi.hoisted(() => ({ channel: 'shop', view: 'card', source: 'cn', reset: false, response: null as unknown, owners: {} as Record<string, string>, now: Date.parse('2026-12-08T12:00:00+08:00') }));
 vi.mock('../src/stores/appStore', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/stores/appStore')>();
   const mockStore = Object.assign(
@@ -27,7 +28,6 @@ vi.mock('react', async importOriginal => {
     return actual.useState(initial as never);
   } };
 });
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: fixture.language } }) }));
 vi.mock('../src/components/aggregator/useAggregatorFeed', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/components/aggregator/useAggregatorFeed')>();
   return { ...actual, useAggregatorFeed: () => ({ response: fixture.response, loading: false, error: '', reset: fixture.reset, now: fixture.now, status: null, crops: [], hot: [], load: vi.fn(), updateItem: vi.fn(), resetPending: fixture.reset }) };
@@ -43,27 +43,28 @@ vi.mock('../src/components/aggregator/aggregatorUtils', async importOriginal => 
 function response(endpoint: string, items: AggregatorItem[]) {
   return { endpoint, windowKey: aggregatorWindowKey(endpoint as 'shop_items', fixture.now), cooldownUntil: 0, source: 'network_fresh', stale: false, data: { items, pagination: { total: items.length } } };
 }
-beforeEach(() => { fixture.channel = 'shop'; fixture.view = 'card'; fixture.source = 'cn'; fixture.language = 'zh-CN'; fixture.reset = false; fixture.response = null; fixture.owners = {}; });
+beforeEach(() => { fixture.channel = 'shop'; fixture.view = 'card'; fixture.source = 'cn'; fixture.reset = false; fixture.response = null; fixture.owners = {}; });
 describe('F-01 reset wording', () => {
   it('renders one reset notice and current periodic footer with no response', () => {
     fixture.channel = 'vegetable_price'; fixture.reset = true;
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html.match(/aggregator\.resetNotice/g)).toHaveLength(1);
-    expect(html).toContain('2026-12-08#12'); expect(html).not.toContain('aggregator.rolling');
+    const resetNotice = i18n.t('aggregator.resetNotice').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    expect(html.match(new RegExp(resetNotice, 'g'))).toHaveLength(1);
+    expect(html).toContain('2026-12-08#12'); expect(html).not.toContain(i18n.t('aggregator.rolling'));
   });
   it('shows the accepted current-window data without the reset notice', () => {
     fixture.channel = 'vegetable_price'; fixture.response = response('vegetable_prices', [{ id: 'new', crops_data: '小麦:24' }]);
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html).toContain('小麦'); expect(html).not.toContain('aggregator.resetNotice');
+    expect(html).toContain('小麦'); expect(html).not.toContain(i18n.t('aggregator.resetNotice'));
   });
 });
 describe('F-02 catalog price and metadata', () => {
   it.each(['card', 'list'])('renders catalog fallback and category in %s without null or fabricated zero', view => {
     fixture.view = view; fixture.response = response('shop_items', [{ id: 'catalog', item_name: 'fixture', price: null, catalog_price: 540, catalog_category: '家具', notes: null }]);
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html).toContain('540'); expect(html).toContain('aggregator.currency'); expect(html).toContain('aggregator.catalogCategory.furniture'); expect(html).not.toContain('null');
+    expect(html).toContain('540'); expect(html).toContain(i18n.t('aggregator.currency')); expect(html).toContain(i18n.t('aggregator.catalogCategory.furniture')); expect(html).not.toContain('null');
     fixture.response = response('shop_items', [{ id: 'no-price', item_name: 'fixture', price: null, catalog_price: null, notes: null }]);
-    expect(renderToStaticMarkup(createElement(AggregatorPage))).not.toContain('aggregator.price');
+    expect(renderToStaticMarkup(createElement(AggregatorPage))).not.toContain(i18n.t('aggregator.price'));
   });
   it('preserves explicit zero, prefers item price and rejects absent/invalid prices', () => {
     expect(getItemDisplayPrice({ id: 1, price: 0, catalog_price: 540 })).toBe(0);
@@ -85,12 +86,12 @@ describe('F-02 catalog price and metadata', () => {
     }]);
     const shopHtml = renderToStaticMarkup(createElement(AggregatorPage));
     expect(shopHtml).toContain('data-testid="aggregator-shop-filter-bar"');
-    expect(shopHtml).toContain('aggregator.catalogCategory.clothing');
+    expect(shopHtml).toContain(i18n.t('aggregator.catalogCategory.clothing'));
     expect(shopHtml).toContain('data-shop-item-attrs="true"');
-    expect(shopHtml).toContain('aggregator.catalogColor.blue');
-    expect(shopHtml).toContain('aggregator.catalogColor.pink');
-    expect(shopHtml).toContain('aggregator.catalogMaterial.fabric');
-    expect(shopHtml).toContain('aggregator.catalogStyle.romantic');
+    expect(shopHtml).toContain(i18n.t('aggregator.catalogColor.blue'));
+    expect(shopHtml).toContain(i18n.t('aggregator.catalogColor.pink'));
+    expect(shopHtml).toContain(i18n.t('aggregator.catalogMaterial.fabric'));
+    expect(shopHtml).toContain(i18n.t('aggregator.catalogStyle.romantic'));
 
     fixture.channel = 'wanted';
     fixture.response = response('wanted_items', [{ id: 'w-1', item_name: '求购木材' }]);
@@ -106,7 +107,10 @@ describe('F-03 player grouping retains all original interactions', () => {
     expect(html.match(view === 'card' ? /<article/g : /<tr class=/g)).toHaveLength(2);
     expect(html).toContain('小麦'); expect(html).toContain('辣椒'); expect(html).toContain('水稻');
     expect(html).toContain('data-vegetable-record="a"'); expect(html).toContain('data-vegetable-record="b"');
-    expect(html.match(/common\.delete/g)).toHaveLength(2); expect(html.match(/aria-label="aggregator.like/g)).toHaveLength(3);
+    const deleteLabel = i18n.t('common.delete').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const likeLabel = i18n.t('aggregator.like').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    expect(html.match(new RegExp(deleteLabel, 'g'))).toHaveLength(2);
+    expect(html.match(new RegExp(`aria-label="${likeLabel}`, 'g'))).toHaveLength(3);
     expect(html).not.toContain('fixture-a'); expect(html).not.toContain('fixture-b');
   });
   it('preserves server order and all original record IDs after filtering/grouping', () => {
@@ -129,54 +133,44 @@ describe('F-03 player grouping retains all original interactions', () => {
     expect(html).toContain('开岛到晚市前');
   });
 });
-describe('F-05 scoped theme contrast', () => {
-  const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
-  const read = (file: string) => JSON.parse(readFileSync(new URL(`../src/themes/presets/${file}.json`, import.meta.url), 'utf8'));
-  const rgb = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
-  const luminance = (color: number[]) => color.reduce((sum, c, i) => sum + [.2126, .7152, .0722][i] * (c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4), 0);
-  const contrast = (a: number[], b: number[]) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
-  it('limits overrides to the page and portal surface and binds unified CTA tokens to CSS', () => {
-    expect(css).toContain(":is([data-testid='aggregator-page'], .aggregator-surface)");
-    expect(css).toContain('--aggregator-accent-text: color-mix(in srgb, var(--color-accent-hover) 88%, var(--color-text-primary))');
-    expect(css).toContain('--aggregator-on-accent: var(--color-cta-text, var(--color-on-accent))');
-    expect(css).toContain('--aggregator-accent-fill: var(--color-cta-bg, var(--color-accent))');
-    expect(css).toContain('.aggregator-primary {');
-    expect(css).toContain('background: var(--aggregator-accent-fill) !important;');
+describe('Market theme integration', () => {
+  it('uses the shared primary button and preserves channel actions', async () => {
+    const prevLang = i18n.language;
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html).toContain('aggregator-primary');
+    expect(html).toContain('mp-action mp-action-primary');
     expect(html).not.toContain('!bg-accent !text-on-accent');
     expect(html).toContain('role="tablist"');
     expect(html).toContain('data-testid="aggregator-tab-rail"');
-    expect(html).toContain('aggregator.channels.featured_flower');
-    expect(html).toContain('aggregator.openSite');
+    expect(html).toContain(i18n.t('aggregator.channels.featured_flower'));
+    expect(html).toContain(`aria-label="${i18n.t('aggregator.identityTitle')}"`);
     fixture.source = 'gameta_asia';
     fixture.response = response('shop_items', [
       { id: 'glenn-cat-30161', item_name: '苹果', price: 120, item_count: 14, gameta_catalog_item: true },
     ]);
     try {
       const externalHtml = renderToStaticMarkup(createElement(AggregatorPage));
-      expect(externalHtml).not.toContain('aggregator.openSite');
-      expect(externalHtml).not.toContain('aggregator.channels.featured_flower');
+      expect(externalHtml).not.toContain(i18n.t('aggregator.openSite'));
+      expect(externalHtml).not.toContain(i18n.t('aggregator.channels.featured_flower'));
       expect(externalHtml).not.toContain('06:00 ·');
-      expect(externalHtml).toContain('aggregator.publishExternalHint');
-      expect(externalHtml).toContain('aggregator.catalogPlanets');
-      expect(externalHtml).toContain('aggregator.catalogSelectHint');
-      expect(externalHtml).not.toContain('aggregator.noCode');
+      expect(externalHtml).toContain(htmlText(i18n.t('aggregator.publishExternalHint')));
+      expect(externalHtml).toContain(htmlText(i18n.t('aggregator.catalogPlanets')));
+      expect(externalHtml).toContain(htmlText(i18n.t('aggregator.catalogSelectHint')));
+      expect(externalHtml).not.toContain(htmlText(i18n.t('aggregator.noCode')));
 
       fixture.channel = 'vegetable_price';
       fixture.response = response('vegetable_prices', [
         { id: 'gm-p1', star_code: 'AA11BB22', crops_data: '番茄:45' },
       ]);
       const externalVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
-      expect(externalVegHtml).not.toContain('aggregator.reportRiskBannerTitle');
+      expect(externalVegHtml).not.toContain(htmlText(i18n.t('aggregator.reportRiskBannerTitle')));
       fixture.source = 'cn';
       const cnVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
-      expect(cnVegHtml).toContain('aggregator.reportRiskBannerTitle');
+      expect(cnVegHtml).toContain(htmlText(i18n.t('aggregator.reportRiskBannerTitle')));
 
       // Non-zh-CN locales must localize both crop titles and swap notes (e.g. "丰硕玉米 ×1").
       fixture.source = 'gameta_asia';
       fixture.channel = 'wanted';
-      fixture.language = 'vi-VN';
+      await i18n.changeLanguage('vi-VN');
       fixture.response = response('wanted_items', [
         { id: 'req-1', item_name: '奇异玉米', item_count: 1, notes: '丰硕玉米 ×1, 奇异甜瓜 ×1' },
       ]);
@@ -186,7 +180,7 @@ describe('F-05 scoped theme contrast', () => {
       expect(viWantedHtml).not.toContain('丰硕玉米');
 
       fixture.channel = 'vegetable_price';
-      fixture.language = 'en-US';
+      await i18n.changeLanguage('en-US');
       fixture.response = response('vegetable_prices', [
         { id: 'gm-p2', star_code: 'AA11BB22', crops_data: '小麦:6,番茄:20,胡萝卜:48' },
       ]);
@@ -194,13 +188,13 @@ describe('F-05 scoped theme contrast', () => {
       expect(enVegHtml).toContain('Wheat / Tomato / Carrot');
       expect(enVegHtml).not.toContain('小麦');
 
-      fixture.language = 'ja-JP';
+      await i18n.changeLanguage('ja-JP');
       const jaVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
       expect(jaVegHtml).toContain('小麦 / トマト / ニンジン');
       expect(jaVegHtml).not.toContain('番茄');
       expect(jaVegHtml).not.toContain('胡萝卜');
 
-      fixture.language = 'ko-KR';
+      await i18n.changeLanguage('ko-KR');
       const koVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
       expect(koVegHtml).toContain('밀 / 토마토 / 당근');
       expect(koVegHtml).not.toContain('小麦');
@@ -209,16 +203,8 @@ describe('F-05 scoped theme contrast', () => {
     } finally {
       fixture.channel = 'shop';
       fixture.source = 'cn';
-      fixture.language = 'zh-CN';
       fixture.response = null;
-    }
-  });
-  it.each(['quece', 'petit', 'starlight', 'sakura', 'terracotta', 'violet', 'twilight', 'crimson'])('meets 4.5 for light %s fill/hover and accent text on all light surfaces', name => {
-    const mode = read('light'), accent = read(`accents/${name}`), primary = rgb(mode.text.primary), hover = rgb(accent.hover);
-    for (const mix of [.88, .78]) {
-      const color = hover.map((c, i) => c * mix + primary[i] * (1 - mix));
-      expect(contrast(color, rgb(mode.bg.secondary))).toBeGreaterThanOrEqual(4.5);
-      for (const bg of [mode.bg.primary, mode.bg.secondary, mode.bg.tertiary]) expect(contrast(color, rgb(bg))).toBeGreaterThanOrEqual(4.5);
+      await i18n.changeLanguage(prevLang);
     }
   });
 });

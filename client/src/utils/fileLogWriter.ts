@@ -48,6 +48,8 @@ export interface FlushFileLogsResult {
 
 export interface FileLogFsAdapter {
   getDebugDir(): Promise<string>;
+  windowLabel?(): Promise<string>;
+  rename?(from: string, to: string): Promise<void>;
   exists(path: string): Promise<boolean>;
   mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
   readDir(path: string): Promise<Array<{ isFile?: boolean; name?: string }>>;
@@ -87,6 +89,11 @@ interface ResolvedFileLogWriterOptions {
   defaultFlushTimeoutMs: number;
   onDiagnostic: (diagnostic: FileLogDiagnostic) => void;
 }
+
+// Keep complete recent batches across an overwrite, without rereading the file over IPC.
+const FILE_BYTES = 4 * 1024 * 1024;
+const OVERLAP_BYTES = 256 * 1024;
+const utf8 = new TextEncoder();
 
 const SEVERITY_WEIGHT: Record<FileLogSeverity, number> = {
   trace: 0,
@@ -178,6 +185,9 @@ export class FileLogWriter {
   private queueBytes = 0;
   private droppedCount = 0;
   private pendingDroppedNotice = 0;
+  private fileBytes = 0;
+  private overlapBytes = 0;
+  private readonly overlap: Array<{ payload: string; bytes: number }> = [];
   private writtenLines = 0;
   private writtenBatches = 0;
   private retryCount = 0;
@@ -245,7 +255,7 @@ export class FileLogWriter {
   enqueue(severity: FileLogSeverity, line: string): void {
     if (this.state !== 'initializing' && this.state !== 'ready') return;
 
-    const entry: QueueEntry = { severity, line, bytes: line.length + 1 };
+    const entry: QueueEntry = { severity, line, bytes: utf8.encode(line).byteLength + 1 };
     const wouldOverflow =
       this.queue.length + 1 > this.options.maxQueueSize ||
       this.queueBytes + entry.bytes > this.options.maxQueueBytes;
@@ -336,23 +346,39 @@ export class FileLogWriter {
         await fs.mkdir(dir, { recursive: true });
       }
 
-      const today = formatLocalDateTime(new Date(), 'date');
-      let maxIndex = 0;
-      try {
-        const prefix = `${today}-`;
-        for (const entry of await fs.readDir(dir)) {
-          if (!entry.isFile) continue;
-          const name = entry.name ?? '';
-          if (!name.startsWith(prefix) || !name.endsWith('.log')) continue;
-          const index = Number.parseInt(name.slice(prefix.length, -'.log'.length), 10);
-          if (Number.isFinite(index) && index > maxIndex) maxIndex = index;
-        }
-      } catch {
-        // 扫描失败不应阻塞日志：从当日 1 号文件重新开始。
-      }
-
       this.logsDir = dir;
-      this.logFileName = `${today}-${maxIndex + 1}.log`;
+      const label = await fs.windowLabel?.().catch(() => undefined);
+      // Known windows have one writer each. Never derive an arbitrary path from a label.
+      if (label && ['main', 'debug-overlay', 'fishing-overlay', 'minimap'].includes(label) && fs.rename) {
+        const name = `client-${label}.log`;
+        const current = `${dir}/${name}`;
+        try {
+          if (await fs.exists(current)) {
+            await fs.rename(current, `${dir}/client-${label}.prev.log`);
+          }
+          this.logFileName = name;
+        } catch {
+          // A locked session may contain the only crash trace. Never truncate it.
+          this.logFileName = `client-${label}-${Date.now()}.log`;
+        }
+      } else {
+        const today = formatLocalDateTime(new Date(), 'date');
+        let maxIndex = 0;
+        try {
+          const prefix = `${today}-`;
+          for (const entry of await fs.readDir(dir)) {
+            if (!entry.isFile) continue;
+            const name = entry.name ?? '';
+            if (!name.startsWith(prefix) || !name.endsWith('.log')) continue;
+            const index = Number.parseInt(name.slice(prefix.length, -'.log'.length), 10);
+            if (Number.isFinite(index) && index > maxIndex) maxIndex = index;
+          }
+        } catch {
+          // 扫描失败不应阻塞日志：从当日 1 号文件重新开始。
+        }
+
+        this.logFileName = `${today}-${maxIndex + 1}.log`;
+      }
       this.state = 'ready';
 
       if (this.queue.length > 0) void this.drain();
@@ -497,9 +523,18 @@ export class FileLogWriter {
     const fs = this.options.fs;
     if (!fs) return false;
 
+    const bytes = utf8.encode(payload).byteLength;
+    const overwrite = this.fileBytes === 0 || this.fileBytes + bytes > FILE_BYTES;
+    const content = overwrite ? this.overlap.map((batch) => batch.payload).join('') + payload : payload;
     for (;;) {
       try {
-        await fs.writeTextFile(filePath, payload, { append: true });
+        await fs.writeTextFile(filePath, content, { append: !overwrite });
+        this.fileBytes = (overwrite ? this.overlapBytes : this.fileBytes) + bytes;
+        this.overlap.push({ payload, bytes });
+        this.overlapBytes += bytes;
+        while (this.overlapBytes > OVERLAP_BYTES) {
+          this.overlapBytes -= this.overlap.shift()!.bytes;
+        }
         return true;
       } catch (error) {
         const kind = classifyWriteError(error);

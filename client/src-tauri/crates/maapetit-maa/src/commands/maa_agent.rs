@@ -138,7 +138,7 @@ fn parse_agent_event_line(line: &str) -> Result<Option<AgentEventPayload>, Strin
     if raw.kind != "fishing.radiant_catch" {
         return Err(format!("unsupported client event kind: {}", raw.kind));
     }
-    if raw.data.mode != "coastal" {
+    if !matches!(raw.data.mode.as_str(), "coastal" | "inland_lake") {
         return Err(format!("unsupported radiant-catch mode: {}", raw.data.mode));
     }
     if raw.event_id.is_empty()
@@ -473,17 +473,73 @@ fn recent_output_tail(recent: &RecentOutput) -> String {
     }
 }
 
-/// 把一行诊断写进 agent 日志文件（文件不存在则创建），保证「子进程零输出」时也留下现场。
-fn append_agent_log(log_file: &Arc<Mutex<Option<std::fs::File>>>, path: &Path, line: &str) {
-    if let Ok(mut guard) = log_file.lock() {
-        if guard.is_none() {
-            *guard = OpenOptions::new().create(true).append(true).open(path).ok();
+// stdout, stderr and connection diagnostics share one writer per process.
+const AGENT_LOG_BYTES: u64 = 8 * 1024 * 1024;
+
+#[derive(Default)]
+struct AgentLog {
+    file: Option<std::fs::File>,
+    written: u64,
+}
+
+impl AgentLog {
+    fn append(&mut self, path: &Path, line: &str, cap: u64) -> std::io::Result<()> {
+        if self.file.is_none() {
+            let file = OpenOptions::new().create(true).append(true).open(path)?;
+            self.written = file.metadata()?.len();
+            self.file = Some(file);
         }
-        if let Some(file) = guard.as_mut() {
-            let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S");
-            let _ = writeln!(file, "{} {}", timestamp, line);
+        let size = line.len() as u64;
+        if size > cap {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "oversized log line"));
         }
+        if self.written.saturating_add(size) > cap {
+            // Close our own handle before renaming on Windows. On failure retry on
+            // the next write without appending beyond the configured budget.
+            self.file.take();
+            std::fs::rename(path, path.with_extension("previous.log"))?;
+            self.file = Some(OpenOptions::new().create_new(true).write(true).open(path)?);
+            self.written = 0;
+        }
+        let result = self.file.as_mut().unwrap().write_all(line.as_bytes());
+        if result.is_ok() {
+            self.written += size;
+        } else {
+            self.file.take();
+        }
+        result
     }
+}
+
+fn append_agent_log(log_file: &Arc<Mutex<AgentLog>>, path: &Path, line: &str) {
+    if let Ok(mut guard) = log_file.lock() {
+        let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S");
+        let text = if line.len() > 65536 {
+            format!("{} {}… [truncated]\n", timestamp, &line[..line.floor_char_boundary(65536)])
+        } else {
+            format!("{} {}\n", timestamp, line)
+        };
+        let _ = guard.append(path, &text, AGENT_LOG_BYTES);
+    }
+}
+
+#[test]
+fn agent_log_keeps_only_previous_and_current_segments() {
+    let dir = std::env::temp_dir().join(format!("maa-log-{}-{}", std::process::id(), Local::now().timestamp_nanos_opt().unwrap()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("agent.log");
+    std::fs::write(&path, "1234").unwrap();
+    let mut writer = AgentLog::default();
+    for part in ["56", "中文", "a"] {
+        writer.append(&path, part, 6).unwrap();
+    }
+    drop(writer);
+    let backup = path.with_extension("previous.log");
+    assert_eq!(std::fs::read_to_string(&backup).unwrap(), "中文");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "a");
+    std::fs::remove_file(backup).unwrap();
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }
 
 /// 自检失败时单独落一份日志，避免与子进程输出日志互相覆盖。
@@ -675,6 +731,7 @@ fn classify_runtime_probe(
 
 /// Owned inputs moved together to the blocking agent launcher.
 struct AgentLaunch {
+    tree_counts: tokio::sync::watch::Sender<Option<crate::tree_count::Snapshot>>,
     timeouts: tokio::sync::watch::Sender<Option<crate::NoCatch>>,
     events: Arc<EventBus>,
     agent: AgentConfig,
@@ -694,6 +751,7 @@ async fn start_single_agent(
     launch: AgentLaunch,
 ) -> Result<Agent, String> {
     let AgentLaunch {
+        tree_counts,
         timeouts,
         events,
         agent,
@@ -804,6 +862,7 @@ async fn start_single_agent(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        cmd.env("MAAPETIT_DEBUG_INSTANCE", &instance_id);
         cmd.env("MAAPETIT_DATA_DIR", maapetit_storage::get_app_data_dir()?);
 
         #[cfg(windows)]
@@ -862,7 +921,7 @@ async fn start_single_agent(
         // agent 日志文件路径（延迟创建：仅在有实际输出时才打开文件）
         let log_filename = format!("mxu-agent-{}-{}.log", agent_index, pid);
         let agent_log_path = Arc::new(get_logs_dir().join(&log_filename));
-        let log_file: Arc<Mutex<Option<std::fs::File>>> = Arc::new(Mutex::new(None));
+        let log_file = Arc::new(Mutex::new(AgentLog::default()));
         let event_bus = events.clone();
         let output = output(events, instance_id.clone());
         let recent_output = recent_output_new();
@@ -884,22 +943,13 @@ async fn start_single_agent(
                         Ok(_) => {
                             let line = String::from_utf8_lossy(&buffer);
                             let clean_line = line.trim_end();
-                            if crate::no_catch::consume(clean_line, &timeouts) {
+                            if crate::tree_count::consume(clean_line, &tree_counts)
+                                || crate::no_catch::consume(clean_line, &timeouts)
+                            {
                                 continue;
                             }
-                            if let Ok(mut guard) = lf.lock() {
-                                if guard.is_none() {
-                                    *guard = OpenOptions::new()
-                                        .create(true)
-                                        .append(true)
-                                        .open(lf_path.as_ref())
-                                        .ok();
-                                }
-                                if let Some(file) = guard.as_mut() {
-                                    let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S");
-                                    let _ = writeln!(file, "{} [stdout] {}", timestamp, clean_line);
-                                }
-                            }
+                            append_agent_log(&lf, lf_path.as_ref(), &format!("[stdout] {clean_line}"));
+
                             match parse_agent_event_line(clean_line) {
                                 Ok(Some(mut event)) => {
                                     event.instance_id = event_instance_id.clone();
@@ -937,19 +987,8 @@ async fn start_single_agent(
                         Ok(_) => {
                             let line = String::from_utf8_lossy(&buffer);
                             let clean_line = line.trim_end();
-                            if let Ok(mut guard) = lf.lock() {
-                                if guard.is_none() {
-                                    *guard = OpenOptions::new()
-                                        .create(true)
-                                        .append(true)
-                                        .open(lf_path.as_ref())
-                                        .ok();
-                                }
-                                if let Some(file) = guard.as_mut() {
-                                    let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S");
-                                    let _ = writeln!(file, "{} [stderr] {}", timestamp, clean_line);
-                                }
-                            }
+                            append_agent_log(&lf, lf_path.as_ref(), &format!("[stderr] {clean_line}"));
+
                             warn!(target: "agent", "[agent#{}][stderr] {}", agent_index, clean_line);
                             let _ = output.send(("stderr", clean_line.to_owned()));
                             push_recent_output(&recent, "stderr", clean_line);
@@ -1041,6 +1080,7 @@ async fn start_single_agent(
 }
 
 pub(super) struct Jobs {
+    pub(super) tree_counts: tokio::sync::watch::Receiver<Option<crate::tree_count::Snapshot>>,
     pub(super) submitted: crate::SubmittedJobs,
     pub(super) timeouts: tokio::sync::watch::Receiver<Option<crate::NoCatch>>,
     #[cfg(windows)]
@@ -1200,6 +1240,7 @@ pub(super) async fn start_tasks(
     // Keep the new agents local until all handshakes have succeeded. On any early
     // return the instance lock is released before the clients and processes drop.
     let configs = agent_configs.unwrap_or_default();
+    let (tree_tx, tree_counts) = tokio::sync::watch::channel(None);
     let (timeout_tx, timeouts) = tokio::sync::watch::channel(None);
     let mut agents = Vec::with_capacity(configs.len());
     let pi_envs = Arc::new(pi_envs.unwrap_or_default());
@@ -1208,6 +1249,7 @@ pub(super) async fn start_tasks(
             return Err("MXU_PRE_ACTION_CANCELLED".into());
         }
         let started = start_single_agent(AgentLaunch {
+            tree_counts: tree_tx.clone(),
             timeouts: timeout_tx.clone(),
             events: Arc::clone(&events),
             agent,
@@ -1326,6 +1368,7 @@ pub(super) async fn start_tasks(
     );
 
     Ok(Jobs {
+        tree_counts,
         submitted,
         timeouts,
         #[cfg(windows)]
@@ -1466,6 +1509,20 @@ mod agent_runtime_tests {
     }
 
     #[test]
+    fn parses_inland_lake_radiant_catch_event() {
+        let line = concat!(
+            "__MAAPETIT_EVENT_V1__",
+            r#"{"v":1,"event_id":"1d8ee7b79ce34f92bbf2281c64ec93ab","kind":"fishing.radiant_catch","occurred_at":"2026-12-12T16:08:01.284+08:00","data":{"mode":"inland_lake","fish_name":"鲤鱼","cast_index":4}}"#
+        );
+        let event = parse_agent_event_line(line)
+            .expect("parse client event")
+            .expect("recognized client event");
+        assert_eq!(event.data.mode, "inland_lake");
+        assert_eq!(event.data.fish_name.as_deref(), Some("鲤鱼"));
+        assert_eq!(event.data.cast_index, Some(4));
+    }
+
+    #[test]
     fn ignores_plain_output_and_rejects_malformed_client_events() {
         assert!(parse_agent_event_line("normal agent output")
             .expect("plain output")
@@ -1479,6 +1536,11 @@ mod agent_runtime_tests {
         assert!(parse_agent_event_line(concat!(
             "__MAAPETIT_EVENT_V1__",
             r#"{"v":1,"event_id":"bad id","kind":"fishing.radiant_catch","occurred_at":"now","data":{"mode":"coastal","fish_name":null,"cast_index":null}}"#
+        ))
+        .is_err());
+        assert!(parse_agent_event_line(concat!(
+            "__MAAPETIT_EVENT_V1__",
+            r#"{"v":1,"event_id":"1d8ee7b79ce34f92bbf2281c64ec93ab","kind":"fishing.radiant_catch","occurred_at":"now","data":{"mode":"spot","fish_name":null,"cast_index":null}}"#
         ))
         .is_err());
     }

@@ -1,3 +1,4 @@
+import { PageFrame, PageHeader } from '@/components/ui/PageFrame';
 import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
@@ -26,32 +27,60 @@ export function PhotoAlbumPage({ open }: PhotoAlbumPageProps) {
 
   if (!album.tauriRuntime) {
     return (
-      <section className="flex-1 min-h-0 flex flex-col bg-bg-canvas text-text-primary overflow-hidden">
-        <header className="mp-page-header">
-          <div className="mp-page-header-left">
-            <h1 className="mp-page-title">{t('photoAlbum.title')}</h1>
-          </div>
-        </header>
+      <PageFrame as="section">
+        <PageHeader title={t('photoAlbum.title')} />
         <div className="flex-1 flex items-center justify-center p-6">
           <div className="max-w-md rounded-xl border border-border bg-bg-elevated p-6 text-center shadow-[var(--mp-card-shadow)] space-y-2">
             <div className="mp-medallion mp-medallion-lg mx-auto text-accent">
               <Images className="h-5 w-5" />
             </div>
-            <h2 className="text-[15px] font-semibold text-text-primary">
+            <h2 className="text-heading font-semibold text-text-primary">
               {t('photoAlbum.desktopOnlyTitle')}
             </h2>
-            <p className="text-[13px] text-text-secondary leading-relaxed">
+            <p className="text-reading text-text-secondary leading-relaxed">
               {t('photoAlbum.desktopOnlyDesc')}
             </p>
           </div>
         </div>
-      </section>
+      </PageFrame>
     );
   }
 
+  const toolbar = album.activeAccount && (
+    <PhotoAlbumToolbar
+      visibleCount={album.visibleEntries.length}
+      selectedCount={album.selectedEntries.length}
+      totalCount={album.sortedEntries.length}
+      dateBuckets={album.dateBuckets}
+      dateFilter={album.dateFilter}
+      onDateFilterChange={(val) => {
+        album.setDateFilter(val);
+        album.handleClearSelection();
+      }}
+      sortOrder={album.sortOrder}
+      onSortOrderChange={album.setSortOrder}
+      quality={album.quality}
+      onQualityChange={album.handleQualityChange}
+      incremental={album.incremental}
+      onToggleIncremental={album.handleToggleIncremental}
+      createUidSubfolder={album.createUidSubfolder}
+      onToggleUidSubfolder={album.handleToggleUidSubfolder}
+      exportDir={album.exportDir}
+      onPickExportDir={() => void album.handlePickExportDir()}
+      onSelectAll={album.handleSelectAllVisible}
+      onInvertSelection={album.handleInvertSelection}
+      onClearSelection={album.handleClearSelection}
+      exporting={album.exporting}
+      exportProgress={album.exportProgress}
+      onCancelExport={album.cancelExport}
+      lastExportResult={album.lastExportResult}
+      onDismissExportResult={() => album.setLastExportResult(null)}
+    />
+  );
+
   return (
-    <section
-      className="flex-1 min-h-0 flex flex-col bg-bg-canvas text-text-primary overflow-hidden"
+    <PageFrame
+      as="section"
       aria-label={t('photoAlbum.title')}
       data-testid="photo-album-page"
     >
@@ -72,57 +101,27 @@ export function PhotoAlbumPage({ open }: PhotoAlbumPageProps) {
         onExport={() => void album.executeExport(album.exportTargets)}
       />
 
-      {album.activeAccount && (
-        <PhotoAlbumToolbar
-          visibleCount={album.visibleEntries.length}
-          selectedCount={album.selectedEntries.length}
-          totalCount={album.sortedEntries.length}
-          dateBuckets={album.dateBuckets}
-          dateFilter={album.dateFilter}
-          onDateFilterChange={(val) => {
-            album.setDateFilter(val);
-            album.handleClearSelection();
-          }}
-          sortOrder={album.sortOrder}
-          onSortOrderChange={album.setSortOrder}
-          quality={album.quality}
-          onQualityChange={album.handleQualityChange}
-          incremental={album.incremental}
-          onToggleIncremental={album.handleToggleIncremental}
-          createUidSubfolder={album.createUidSubfolder}
-          onToggleUidSubfolder={album.handleToggleUidSubfolder}
-          exportDir={album.exportDir}
-          onPickExportDir={() => void album.handlePickExportDir()}
-          onSelectAll={album.handleSelectAllVisible}
-          onInvertSelection={album.handleInvertSelection}
-          onClearSelection={album.handleClearSelection}
-          exporting={album.exporting}
-          exportProgress={album.exportProgress}
-          onCancelExport={album.cancelExport}
-          lastExportResult={album.lastExportResult}
-          onDismissExportResult={() => album.setLastExportResult(null)}
-        />
-      )}
+      {toolbar}
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 md:px-6 py-4 md:py-5">
+      <div className="grow shrink-0 px-[var(--mp-page-gutter)] py-4 md:py-5">
         {album.scanning || album.detecting ? (
           <div className="flex h-64 flex-col items-center justify-center gap-2.5 text-text-secondary">
             <Loader2 className="h-6 w-6 animate-spin text-accent" />
-            <span className="text-[13px]">
+            <span className="text-reading">
               {album.detecting ? t('photoAlbum.detectingGameDir') : t('photoAlbum.scanningAlbum')}
             </span>
           </div>
         ) : !album.activeAccount ? (
-          <div className="mx-auto my-8 max-w-lg rounded-[14px] border border-border bg-bg-elevated p-6 md:p-8 shadow-[var(--mp-card-shadow)] space-y-5">
+          <div className="mx-auto my-8 max-w-lg rounded-xl border border-border bg-bg-elevated p-6 md:p-8 shadow-[var(--mp-card-shadow)] space-y-5">
             <div className="flex items-start gap-3.5">
               <div className="mp-medallion mp-medallion-lg text-accent shrink-0">
                 <Images className="h-5 w-5" />
               </div>
               <div className="space-y-1 min-w-0">
-                <h2 className="text-[16px] font-semibold text-text-primary">
+                <h2 className="text-heading font-semibold text-text-primary">
                   {t('photoAlbum.emptySetupTitle')}
                 </h2>
-                <p className="text-[13px] text-text-secondary leading-relaxed">
+                <p className="text-reading text-text-secondary leading-relaxed">
                   {t('photoAlbum.emptySetupDesc')}
                 </p>
               </div>
@@ -131,14 +130,14 @@ export function PhotoAlbumPage({ open }: PhotoAlbumPageProps) {
             {album.scanError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-[10px] border border-warning/35 bg-warning/10 px-3 py-2.5 text-[12px] text-text-primary"
+                className="flex items-start gap-2 rounded-panel border border-warning/35 bg-warning/10 px-3 py-2.5 text-body text-text-primary"
               >
                 <AlertCircle className="h-4 w-4 shrink-0 text-warning mt-0.5" />
                 <span>{album.scanError}</span>
               </div>
             )}
 
-            <div className="rounded-[10px] border border-border bg-bg-canvas px-3.5 py-3 space-y-1.5 text-[12px] text-text-secondary">
+            <div className="rounded-panel border border-border bg-bg-canvas px-3.5 py-3 space-y-1.5 text-body text-text-secondary">
               <div className="flex items-center gap-1.5 font-medium text-text-primary">
                 <ShieldCheck className="h-3.5 w-3.5 text-accent" />
                 <span>{t('photoAlbum.safetyNoteTitle')}</span>
@@ -166,19 +165,19 @@ export function PhotoAlbumPage({ open }: PhotoAlbumPageProps) {
             </div>
           </div>
         ) : album.visibleEntries.length === 0 ? (
-          <div className="mx-auto my-12 max-w-md rounded-[14px] border border-border bg-bg-elevated p-6 text-center shadow-[var(--mp-card-shadow)] space-y-2">
+          <div className="mx-auto my-12 max-w-md rounded-xl border border-border bg-bg-elevated p-6 text-center shadow-[var(--mp-card-shadow)] space-y-2">
             <div className="mp-medallion mp-medallion-lg mx-auto text-text-muted">
               <ImageIcon className="h-5 w-5" />
             </div>
-            <h2 className="text-[15px] font-semibold text-text-primary">
+            <h2 className="text-heading font-semibold text-text-primary">
               {t('photoAlbum.noPhotosTitle')}
             </h2>
-            <p className="text-[13px] text-text-secondary">{t('photoAlbum.noPhotosDesc')}</p>
+            <p className="text-reading text-text-secondary">{t('photoAlbum.noPhotosDesc')}</p>
           </div>
         ) : (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-text-muted">
-              <span className="truncate" title={album.displayGameDir}>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-body text-text-muted">
+              <span className="truncate" data-mp-tooltip={album.displayGameDir}>
                 {t('photoAlbum.sourcePathHint', { path: album.displayGameDir })}
               </span>
               <span className="shrink-0">{t('photoAlbum.selectionGestureHint')}</span>
@@ -226,6 +225,6 @@ export function PhotoAlbumPage({ open }: PhotoAlbumPageProps) {
         onStep={album.stepPreview}
         onClose={album.closePreview}
       />
-    </section>
+    </PageFrame>
   );
 }

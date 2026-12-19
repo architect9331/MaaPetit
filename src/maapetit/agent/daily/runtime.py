@@ -44,6 +44,9 @@ class OCRHit:
     text: str
     box: tuple[int, int, int, int]
     score: float = 1.0
+    # Raw framework fallbacks can omit a score. Preserve the action's historical
+    # default without showing a made-up 1.000 in the video.
+    video_score: float | None = field(default=None, compare=False, repr=False)
 
     @property
     def center(self) -> tuple[int, int]:
@@ -100,7 +103,7 @@ def _extract_ocr_hits(detail: RecognitionDetail | None, *, unfiltered: bool = Fa
                 text = item.text.strip()
                 box = _normalize_box(item.box)
                 if text and box and box[2] > 0 and box[3] > 0:
-                    hits.append(OCRHit(text=text, box=box, score=float(item.score)))
+                    hits.append(OCRHit(text=text, box=box, score=float(item.score), video_score=float(item.score)))
         if hits:
             return hits
     if unfiltered:
@@ -111,7 +114,7 @@ def _extract_ocr_hits(detail: RecognitionDetail | None, *, unfiltered: bool = Fa
         text = best.text.strip()
         box = _normalize_box(best.box)
         if text and box and box[2] > 0 and box[3] > 0:
-            hits.append(OCRHit(text=text, box=box, score=float(best.score)))
+            hits.append(OCRHit(text=text, box=box, score=float(best.score), video_score=float(best.score)))
             return hits
     raw = detail.raw_detail
     if isinstance(raw, dict):
@@ -125,7 +128,9 @@ def _extract_ocr_hits(detail: RecognitionDetail | None, *, unfiltered: bool = Fa
                     box = _normalize_box(item.get("box"))
                     score = float(item.get("score", 1.0) or 1.0)
                     if isinstance(text, str) and text.strip() and box and box[2] > 0 and box[3] > 0:
-                        hits.append(OCRHit(text=text.strip(), box=box, score=score))
+                        raw_score = item.get("score")
+                        measured = score if raw_score else 0.0 if raw_score == 0 else None
+                        hits.append(OCRHit(text=text.strip(), box=box, score=score, video_score=measured))
                 if hits:
                     return hits
     return hits
@@ -174,6 +179,7 @@ class PopupCooldowns:
 
 
 class Runtime:
+    retry_empty_capture = False
     display_profile = DisplayProfile.WINDOWED
     frame_viewport: GameViewport | None = None
     _viewport_generation: int | None = None
@@ -269,6 +275,14 @@ class Runtime:
         job = self.controller.post_screencap()
         job.wait()
         frame = self.controller.cached_image if job.succeeded else None
+        # FramePool can briefly return an empty frame. Retry before parse_frame
+        # triggers the session safety stop, never reusing a failed job's cache.
+        if self.retry_empty_capture and (frame is None or frame.size == 0):
+            self.sleep(0.05)
+            self._foreground_guard()
+            job = self.controller.post_screencap()
+            job.wait()
+            frame = self.controller.cached_image if job.succeeded else None
         elapsed_ms = (_wall_time.perf_counter() - t0) * 1000.0
         if session is not None and stop_on_bad_frame:
             viewport, valid_frame = session.parse_frame(frame)
@@ -353,7 +367,10 @@ class Runtime:
     def move(self, x: int, y: int) -> bool:
         self._foreground_guard(require_foreground=True)
         cx, cy = self._input_viewport().to_capture(x, y)
-        return bool(self.controller.post_touch_move(cx, cy).wait().succeeded)
+        succeeded = bool(self.controller.post_touch_move(cx, cy).wait().succeeded)
+        if succeeded:
+            video_annotations.publish_input(video_annotations.Input.MOVE, 0, (x, y))
+        return succeeded
 
     def drag_with_preview(
         self, start: tuple[int, int], preview: Callable[[], bool], *, cancel_key: str,
@@ -459,7 +476,7 @@ class Runtime:
 
     def click_box(self, box: tuple[int, int, int, int], *, post_delay: float = 0.45) -> bool:
         x, y, w, h = box
-        video_annotations.publish("boxes", [box])
+        video_annotations.publish("selection", [box])
         return self.click(x + w // 2, y + h // 2, post_delay=post_delay)
 
     def click_panel(self, x: int, y: int, *, post_delay: float = 0.45) -> bool:
@@ -546,6 +563,7 @@ class Runtime:
             )
         if succeeded:
             video_annotations.publish("path", [(x1, y1), (x2, y2)])
+            video_annotations.publish_input(video_annotations.Input.SWIPE, duration_ms)
         if succeeded and post_delay > 0:
             self.sleep(post_delay)
         return succeeded
@@ -564,6 +582,7 @@ class Runtime:
                 return False
             if not adapter.wheel_tick(dy):
                 return False
+            video_annotations.publish_input(video_annotations.Input.SCROLL, dy, (x, y))
             self.sleep(.075)
         return True
 
@@ -613,6 +632,8 @@ class Runtime:
                     ready=(adapter.poll_input_focus if adapter is not None else None),
                 )
             )
+        if succeeded:
+            video_annotations.publish_input(video_annotations.Input.SCROLL, dy or dx, (x, y))
         if succeeded and post_delay > 0:
             self.sleep(post_delay)
         return succeeded
@@ -660,6 +681,12 @@ class Runtime:
                 )
             else:
                 succeeded = bool(self.controller.post_click_key(binding.code).wait().succeeded)
+        if succeeded:
+            if isinstance(target, int):
+                video_annotations.publish_input(video_annotations.Input.TAP, target)
+            else:
+                kind = video_annotations.Input.MOUSE if binding.kind == "mouse" else video_annotations.Input.TAP
+                video_annotations.publish_input(kind, binding.code)
         if succeeded and post_delay > 0:
             self.sleep(post_delay)
         return succeeded
@@ -676,6 +703,8 @@ class Runtime:
         binding = parse_key(target)
         adapter._down(binding)
         try:
+            kind = video_annotations.Input.HOLD_MOUSE if binding.kind == "mouse" else video_annotations.Input.HOLD
+            video_annotations.publish_input(kind, binding.code)
             adapter.wait(duration)
         finally:
             if binding.kind == "mouse":
@@ -700,9 +729,9 @@ class Runtime:
         anchor: str = "auto",
         unfiltered: bool = False,
     ) -> list[OCRHit]:
-        image = self.capture() if frame is None else frame
+        source = self.capture() if frame is None else frame
         search = self._search_roi(roi, anchor)
-        image, ocr_roi, scale_back = _desquash_ocr_input(image, search, self.capture_horizontal_scale)
+        image, ocr_roi, scale_back = _desquash_ocr_input(source, search, self.capture_horizontal_scale)
         override = {
             "MaaPetit_Daily_OCR": {
                 "roi": ocr_roi,
@@ -718,7 +747,12 @@ class Runtime:
         record_perf_sample("ocr", (_wall_time.perf_counter() - t0) * 1000.0)
         hits = _extract_ocr_hits(detail, unfiltered=unfiltered)
         if scale_back != 1.0:
-            hits = [OCRHit(h.text, _rescale_box(h.box, scale_back), h.score) for h in hits]
+            hits = [OCRHit(h.text, _rescale_box(h.box, scale_back), h.score, h.video_score) for h in hits]
+        if hits:
+            video_annotations.publish_frame_boxes(
+                source, (hit.box for hit in hits), label=video_annotations.Label.OCR,
+                scores=(hit.video_score for hit in hits),
+            )
         return hits
 
     def find_text(

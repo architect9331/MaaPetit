@@ -9,6 +9,7 @@ import {
   useLayoutEffect,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import { Eraser, Copy, ChevronUp, ChevronDown, Archive } from 'lucide-react';
 import clsx from 'clsx';
 import { useAppStore, type LogType } from '@/stores/appStore';
@@ -17,7 +18,7 @@ import { ContextMenu, useContextMenu, type MenuItem } from './ContextMenu';
 import { isTauri } from '@/utils/paths';
 import { useExportLogs } from '@/utils/useExportLogs';
 import { FailureFeedbackButton } from './FailureFeedbackButton';
-import { ExportLogsModal } from './settings/ExportLogsModal';
+import { ExportLogsModal } from './settings/system/ExportLogsModal';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { MobileSheet } from './shell/MobileSheet';
 import { getAllLogsFromBackend } from '@/utils/logStdout';
@@ -32,10 +33,10 @@ const EMPTY_LOGS: LogEntry[] = [];
 const timeFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
 function getTimeFormatter(locale?: string): Intl.DateTimeFormat {
-  const key = locale || '';
+  const key = uiLanguage(locale);
   let formatter = timeFormatterCache.get(key);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale || undefined, {
+    formatter = new Intl.DateTimeFormat(key, {
       hour12: false,
       hour: '2-digit',
       minute: '2-digit',
@@ -88,7 +89,7 @@ const LogRow = memo(function LogRow({
         // 富文本内容（focus 消息支持 Markdown/HTML）
         <div
           className={clsx(
-            'py-1 px-2 rounded-[4px] flex items-start gap-3',
+            'py-1 px-2 rounded-xs flex items-start gap-3',
             getLogColor(log.type),
           )}
         >
@@ -103,7 +104,7 @@ const LogRow = memo(function LogRow({
       ) : (
         <div
           className={clsx(
-            'py-1 px-2 rounded-[4px] flex items-start gap-3',
+            'py-1 px-2 rounded-xs flex items-start gap-3',
             getLogColor(log.type),
           )}
         >
@@ -218,7 +219,7 @@ export function LogsPanel({
 
   const handleCopyAll = useCallback(() => {
     const text = visibleLogs
-      .map((log) => `[${log.timestamp.toLocaleTimeString()}] ${log.message}`)
+      .map((log) => `[${log.timestamp.toLocaleTimeString(uiLanguage())}] ${log.message}`)
       .join('\n');
     navigator.clipboard.writeText(text);
   }, [visibleLogs]);
@@ -345,7 +346,7 @@ export function LogsPanel({
             key={log.id}
             log={log}
             instanceId={activeInstanceId}
-            locale={i18n.language}
+            locale={uiLanguage(i18n.language)}
             showDivider={index < visibleLogs.length - 1}
           />
         ))}
@@ -359,7 +360,7 @@ export function LogsPanel({
       className={clsx(
         'flex flex-col overflow-hidden',
         drawerMode
-          ? 'relative shrink-0 border-t border-border bg-[var(--mp-log-bg)]'
+          ? 'relative shrink-0 max-md:border-t max-md:border-border bg-[var(--mp-log-bg)]'
           : 'bg-bg-secondary rounded-lg ring-1 ring-inset ring-border',
         !drawerMode &&
           (instanceId ? 'h-full min-h-0' : isMobile ? 'h-[calc(100dvh-3rem)]' : 'flex-1 min-h-50'),
@@ -370,7 +371,7 @@ export function LogsPanel({
           role="separator"
           aria-orientation="horizontal"
           aria-label={t('logs.title')}
-          title={t('logs.resizeHeightHint')}
+          data-mp-tooltip={t('logs.resizeHeightHint')}
           onPointerDown={onResizeDrawerPointerDown}
           onDoubleClick={onResetDrawerHeight}
           className="mp-resize-h"
@@ -381,8 +382,7 @@ export function LogsPanel({
         <div
           className={clsx(
             'h-10 flex items-center justify-between gap-3 shrink-0 select-none',
-            isMobile ? 'px-3' : 'px-4',
-            drawerOpen && !isMobile && 'border-b border-border',
+            isMobile ? 'px-3' : 'pl-[var(--mp-page-gutter)] pr-4',
           )}
         >
           <button
@@ -410,7 +410,7 @@ export function LogsPanel({
             )}
             {!drawerOpen && latestLog && (
               <span className="text-xs font-mono text-text-muted truncate">
-                [{formatLogTime(latestLog.timestamp, i18n.language)}] {latestLog.message}
+                [{formatLogTime(latestLog.timestamp, uiLanguage(i18n.language))}] {latestLog.message}
               </span>
             )}
           </button>
@@ -423,9 +423,9 @@ export function LogsPanel({
                 disabled={(exportModal.show && exportModal.status === 'exporting')}
                 className={clsx(
                   'p-1 rounded-lg transition-colors',
-                  'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary',
+                  'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
                 )}
-                title={t('debug.exportLogs')}
+                data-mp-tooltip="" aria-label={t('debug.exportLogs')}
               >
                 <Archive className="w-3.5 h-3.5" />
               </button>
@@ -438,9 +438,9 @@ export function LogsPanel({
                 'p-1 rounded-lg transition-colors',
                 !isTauri() && logs.length === 0
                   ? 'text-text-muted cursor-not-allowed'
-                  : 'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary',
+                  : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
               )}
-              title={t('logs.clear')}
+              data-mp-tooltip="" aria-label={t('logs.clear')}
             >
               <Eraser className="w-3.5 h-3.5" />
             </button>
@@ -449,8 +449,8 @@ export function LogsPanel({
                 type="button"
                 onClick={onToggleDrawer}
                 aria-label={drawerOpen ? t('redesign.task.collapseLogs') : t('redesign.task.expandLogs')}
-                title={drawerOpen ? t('redesign.task.collapseLogs') : t('redesign.task.expandLogs')}
-                className="p-1 rounded-lg text-text-secondary hover:bg-bg-tertiary hover:text-text-primary transition-colors"
+                data-mp-tooltip={drawerOpen ? t('redesign.task.collapseLogs') : t('redesign.task.expandLogs')}
+                className="p-1 rounded-lg text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors"
               >
                 {drawerOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
               </button>
@@ -490,9 +490,9 @@ export function LogsPanel({
               disabled={(exportModal.show && exportModal.status === 'exporting')}
               className={clsx(
                 'p-1 rounded-lg transition-colors',
-                'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary',
+                'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
               )}
-              title={t('debug.exportLogs')}
+              data-mp-tooltip="" aria-label={t('debug.exportLogs')}
             >
               <Archive className="w-3.5 h-3.5" />
             </button>
@@ -506,9 +506,9 @@ export function LogsPanel({
                 'p-1 rounded-lg transition-colors',
                 !isTauri() && logs.length === 0
                   ? 'text-text-muted cursor-not-allowed'
-                  : 'text-text-secondary hover:bg-bg-tertiary hover:text-text-primary',
+                  : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
               )}
-              title={t('logs.clear')}
+              data-mp-tooltip="" aria-label={t('logs.clear')}
             >
               <Eraser className="w-3.5 h-3.5" />
             </button>
@@ -555,12 +555,12 @@ export function LogsPanel({
               onClick={handleClear}
               disabled={!isTauri() && logs.length === 0}
               className={clsx(
-                'w-7 h-7 rounded-[6px] inline-flex items-center justify-center transition-colors',
+                'w-7 h-7 rounded-sm inline-flex items-center justify-center transition-colors',
                 !isTauri() && logs.length === 0
                   ? 'text-text-muted cursor-not-allowed'
                   : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
               )}
-              title={t('logs.clear')}
+              data-mp-tooltip={t('logs.clear')}
               aria-label={t('logs.clear')}
             >
               <Eraser className="w-3.5 h-3.5" />
@@ -570,7 +570,7 @@ export function LogsPanel({
         >
           <div
             ref={logsContainerRef}
-            className="flex-1 min-h-0 overflow-y-auto px-3 py-2.5 font-mono text-[12px] leading-5 bg-bg-elevated"
+            className="flex-1 min-h-0 overflow-y-auto px-3 py-2.5 font-mono text-body leading-5 bg-bg-elevated"
             onScroll={handleLogsScroll}
             onContextMenu={handleContextMenu}
           >
@@ -582,7 +582,8 @@ export function LogsPanel({
           ref={logsContainerRef}
           style={drawerMode && drawerOpen && drawerHeight ? { height: `${drawerHeight}px` } : undefined}
           className={clsx(
-            'min-h-0 overflow-y-auto px-4 py-3 font-mono text-[12px] leading-5',
+            'min-h-0 overflow-y-auto pr-4 py-3 font-mono text-body leading-5',
+            drawerMode ? 'pl-[var(--mp-page-gutter)]' : 'pl-4',
             drawerMode
               ? clsx(!drawerHeight && 'h-[var(--mp-log-height)]', 'bg-bg-elevated')
               : 'flex-1 bg-bg-tertiary dark:bg-bg-secondary',

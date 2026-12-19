@@ -61,7 +61,7 @@ export function useExportLogs() {
 
       // 打开所在目录并选中文件
       const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
-      await revealItemInDir(zipPath);
+      await revealItemInDir(zipPath).catch(() => loggers.ui.warn('无法打开导出目录'));
     } catch (err) {
       loggers.ui.error('导出日志失败');
       setExportModal({

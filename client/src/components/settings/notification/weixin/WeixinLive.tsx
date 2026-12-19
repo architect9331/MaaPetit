@@ -1,7 +1,9 @@
+import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { DeliveryReceipt } from '../DeliveryReceipt';
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, ChevronDown, ChevronUp, LoaderCircle, QrCode, Send } from 'lucide-react';
+import { Check, Copy, LoaderCircle, QrCode, Send } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import { ChannelAutomatic } from '../ChannelAutomatic';
 import { invoke } from '@tauri-apps/api/core';
 import { handleWeixinStartError, confirmWeixin, currentWeixin, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, useWeixinSession } from '@/utils/weixinSession';
@@ -66,7 +68,6 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
     : result?.error ?? (result?.status === 'unknown' ? t('notification.binding.unknown') : '');
   const disabled = testing || busy || rebinding;
   const expanded = !id || editing;
-  const Chevron = expanded ? ChevronUp : ChevronDown;
   return (
     <article className="mp-card">
       <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
@@ -84,8 +85,12 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
             </span>
             {id && <span className="text-xs text-text-muted">
               {t('notification.wxHint')}{' '}
-              <button type="button" className="text-accent hover:underline" onClick={() =>
-                document.getElementById('notification-report-preview')?.scrollIntoView({ block: 'nearest' })}>
+              <button type="button" className="font-medium text-text-secondary underline underline-offset-2 hover:text-text-primary" onClick={() => {
+                const preview = document.querySelector<HTMLDetailsElement>('#notification-report-preview');
+                if (!preview) return;
+                preview.open = true;
+                preview.scrollIntoView({ block: 'nearest' });
+              }}>
                 {t('notificationReport.previewTitle')}
               </button>
             </span>}
@@ -94,7 +99,7 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
         <div className="flex flex-wrap items-center gap-2">
           {id && <>
             <ChannelAutomatic channel={t('notification.wxName')} value={automatic} disabled={disabled} onChange={saveWeixinAutomatic} />
-            <button type="button" className={button} disabled={disabled} onClick={() => void testWeixinNotification(id, i18n.resolvedLanguage)}>
+            <button type="button" className={button} disabled={disabled} onClick={() => void testWeixinNotification(id, uiLanguage(i18n.resolvedLanguage))}>
               {testing ? <LoaderCircle className="animate-spin" size={14} /> : <Send size={14} />}
               <span>{testing ? t('notification.testSending') : t('notification.sendTest')}</span>
             </button>
@@ -106,10 +111,10 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
           {id ? (
             <button type="button" className={button + ' mp-btn-ghost'} disabled={busy} aria-expanded={expanded}
               onClick={() => { setEditing(!editing); setAction('view'); }}>
-              <span>{expanded ? t('notification.collapse') : t('notification.edit')}</span><Chevron className="h-3.5 w-3.5" />
+              <span>{expanded ? t('notification.collapse') : t('notification.edit')}</span><DisclosureChevron expanded={expanded} />
             </button>
           ) : !error && (
-            <button type="button" className={button + ' mp-btn-ghost'} disabled={busy} onClick={onClose}>{t('notification.collapse')}<ChevronUp size={14} /></button>
+            <button type="button" className={button + ' mp-btn-ghost'} disabled={busy} onClick={onClose}>{t('notification.collapse')}<DisclosureChevron expanded /></button>
           )}
         </div>
       </div>

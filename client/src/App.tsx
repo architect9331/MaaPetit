@@ -58,6 +58,7 @@ import { listen } from '@tauri-apps/api/event';
 import { taskStartService } from '@/services/taskStartService';
 import { sendQqStats, type QqStatsKind } from '@/utils/qqStatsReport';
 import { useShallow } from 'zustand/react/shallow';
+import { useUiScaleStore } from '@/stores/uiScaleStore';
 import { bindGlobalHotkeys, isGlobalHotkeyActive } from '@/services/globalHotkeys';
 import { logClientDiagnosticContext, loggers } from '@/utils/logger';
 import { collectRuntimeDiagnosticContext } from '@/utils/diagnosticContext';
@@ -66,7 +67,7 @@ import { getAllLogsFromBackend, type LogEntryDto } from '@/utils/logStdout';
 import { cleanupExpiredLogs, cleanupOrphanCache, trimLogBudgets } from '@/utils/logRetention';
 import { useMaaCallbackLogger, useMaaAgentLogger } from '@/utils/useMaaCallbackLogger';
 import { subscribeBackendEvent } from '@/utils/backendEvent';
-import i18n, { getInterfaceLangKey } from '@/i18n';
+import i18n, { getInterfaceLangKey, uiLanguage } from '@/i18n';
 import { applyTheme, resolveThemeMode, registerCustomAccent, clearCustomAccents } from '@/themes';
 import { isWeixinLab, restoreWeixinSession } from '@/utils/weixinSession';
 import { Toaster, toast } from 'sonner';
@@ -91,8 +92,10 @@ import {
   showWindow,
 } from '@/utils/windowUtils';
 import { resolveRestoredWindowBounds } from '@/utils/windowBounds';
+import { isWindowsOS } from '@/utils/paths';
 import { loadLastPage } from '@/utils/pageMemory';
 import { LoadingScreen } from './components/app';
+import { useStarOrderReminder } from '@/utils/useStarOrderReminder';
 import { useAggregatorItemSubscriptionNotifier } from '@/components/app/subscriptionNotifications/useAggregatorItemSubscriptionNotifier';
 import { useAggregatorVegetablePriceSubscriptionNotifier } from '@/components/app/subscriptionNotifications/useAggregatorVegetablePriceSubscriptionNotifier';
 import { DebugOverlaySyncBridge } from '@/components/DebugOverlaySyncBridge';
@@ -235,6 +238,7 @@ function App() {
   useMaaCallbackLogger();
   useAggregatorItemSubscriptionNotifier();
   useAggregatorVegetablePriceSubscriptionNotifier();
+  useStarOrderReminder();
   useMaaAgentLogger();
 
   useEffect(() => {
@@ -367,7 +371,6 @@ function App() {
     onboardingCompleted,
     setupVersion,
     backgroundImage,
-    backgroundOpacity,
   } = useAppStore(
     useShallow((state) => ({
       setProjectInterface: state.setProjectInterface,
@@ -407,7 +410,6 @@ function App() {
       onboardingCompleted: state.onboardingCompleted,
       setupVersion: state.setupVersion,
       backgroundImage: state.backgroundImage,
-      backgroundOpacity: state.backgroundOpacity,
     })),
   );
 
@@ -743,6 +745,10 @@ function App() {
         config.instances.length > 0 ||
         (config.recentlyClosed?.length ?? 0) > 0 ||
         loaded.lockedSecrets.length > 0 ||
+        // 微信独立绑定。只开整点提醒时，可能既没有自动流也没有 QQ 或 Webhook 配置。
+        config.settings.externalNotification?.delivery?.enable === true ||
+        config.settings.exploration?.AssistStarOrder === true ||
+        config.settings.exploration?.starOrderMuted === true ||
         (config.settings.externalNotification?.configs?.length ?? 0) > 0 ||
         Object.keys(config.globalOptionValues ?? {}).length > 0;
       const migratedFlows = shouldImport ? importConfig(config) : [];
@@ -1188,6 +1194,7 @@ function App() {
           language: localAppearance.language,
           backgroundImage: localAppearance.backgroundImage,
           backgroundOpacity: localAppearance.backgroundOpacity,
+          backgroundBlur: localAppearance.backgroundBlur,
           customAccents: localAppearance.customAccents || [],
         });
       }
@@ -1402,12 +1409,25 @@ function App() {
 
   // 主题变化时更新 DOM
   useEffect(() => {
+    const syncBackground = () => {
+      if (!isTauri() || !isWindowsOS()) return;
+      const color = document.documentElement.style.getPropertyValue('--color-bg-canvas');
+      if (color) {
+        const dark = document.documentElement.classList.contains('dark');
+        void invoke<boolean>('set_main_canvas', { color, dark }).then((enabled) => {
+          if (enabled) document.documentElement.dataset.systemBackdrop = 'mica';
+          else delete document.documentElement.dataset.systemBackdrop;
+        }).catch(err => log.warn('同步窗口背景色失败:', err));
+      }
+    };
+    syncBackground();
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     const handleSystemThemeChange = (e: MediaQueryListEvent) => {
       if (theme === 'system') {
         const mode = e.matches ? 'dark' : 'light';
         const { accentColor } = useAppStore.getState();
         applyTheme(mode, accentColor);
+        syncBackground();
       }
     };
     mediaQuery.addEventListener('change', handleSystemThemeChange);
@@ -1653,6 +1673,13 @@ function App() {
         return;
       }
 
+      // 保留用户已有的任务快捷键优先级，不接管浏览器缩放。
+      if (combo === 'Ctrl+0' && isTauri() && !e.defaultPrevented && !isGlobalHotkeyActive(combo)) {
+        e.preventDefault();
+        void useUiScaleStore.getState().apply(100);
+        return;
+      }
+
       // F12 - 开发者工具（生产环境屏蔽）
       if (e.key === 'F12' && import.meta.env.PROD) {
         e.preventDefault();
@@ -1755,7 +1782,7 @@ function App() {
 
   // 同步悬浮小地图几何/外观/autoShow/语言到 Rust 权威态（解决独立 WebView2 存储隔离与重启几何丢失）
   const minimapSettings = useAppStore((state) => state.minimapSettings);
-  const resolvedMinimapLang = i18n.resolvedLanguage || i18n.language || language;
+  const resolvedMinimapLang = uiLanguage(i18n.resolvedLanguage || i18n.language || language);
   const minimapLangSyncedRef = useRef<string | undefined>(undefined);
   const minimapFromChildRef = useRef(false);
   useEffect(() => {
@@ -2014,7 +2041,6 @@ function App() {
     >
       <DesktopAppShell
         backgroundImageDataUrl={backgroundImageDataUrl}
-        backgroundOpacity={backgroundOpacity}
         topBanner={desktopTopBanner}
         globalModals={globalModals}
         mainWorkspace={<DesktopMainWorkspace />}

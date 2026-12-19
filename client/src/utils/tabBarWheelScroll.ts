@@ -112,8 +112,12 @@ export function handleTabBarWheelEvent(event: TabBarWheelEventLike): boolean {
   const delta = computeTabRailWheelScrollDelta(event.deltaX, event.deltaY, event.deltaMode);
   if (delta === 0) return false;
 
-  event.preventDefault();
   const nextScrollLeft = Math.max(0, Math.min(maxScroll, scroller.scrollLeft + delta));
+  // Inline filters should let the page scroll once horizontal movement stops.
+  if (scroller.getAttribute('data-wheel-edge') === 'pass' &&
+      Math.abs(nextScrollLeft - scroller.scrollLeft) < 0.5) return false;
+
+  event.preventDefault();
   if (nextScrollLeft !== scroller.scrollLeft) {
     scroller.scrollLeft = nextScrollLeft;
   }

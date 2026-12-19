@@ -226,7 +226,7 @@ export function FeedbackScreenshots({ report, logs, onCopyText, onPacking }: {
                 <Thumbnail shot={item} />
               </button>
               <button type="button" aria-label={t('common.delete') + ' ' + (i + 1)}
-                className="absolute right-1 top-1 rounded-full bg-black/70 p-1 text-white"
+                className="absolute right-1 top-1 rounded-full bg-black/70 p-1 text-white enabled:hover:bg-[var(--color-danger-cta)]"
                 disabled={busy} onClick={() => setShots(shots.filter((_, j) => i !== j))}>
                 <X size={14} />
               </button>
@@ -238,7 +238,7 @@ export function FeedbackScreenshots({ report, logs, onCopyText, onPacking }: {
       {isTauri() && logs !== null && (
         <div className="space-y-1 text-xs leading-5">
           <label className="inline-flex items-center gap-2 text-text-primary">
-            <input type="checkbox" className="accent-accent" disabled={busy} checked={diagnostics}
+            <input type="checkbox" disabled={busy} checked={diagnostics}
               onChange={(e) => setDiagnostics(e.target.checked)} />
             {t('feedback.diagnostics')}
           </label>
@@ -253,7 +253,7 @@ export function FeedbackScreenshots({ report, logs, onCopyText, onPacking }: {
         <button type="button" disabled={busy || !report} className="mp-btn mp-btn-sm px-2"
           onClick={() => output('zip')}><Archive size={15} />{t('feedback.zip')}</button>
         <button type="button" disabled={busy || !report}
-          className="inline-flex h-8 items-center gap-1 text-[13px] text-accent hover:underline disabled:opacity-50"
+          className="inline-flex h-8 items-center gap-1 text-reading text-accent hover:underline disabled:opacity-50"
           onClick={() => output('copy')}><Images size={15} />{t('feedback.copyImage')}</button>
       </div>
       {shot && (

@@ -1,3 +1,4 @@
+import { FloatingScroll } from '@/components/ui/FloatingScroll';
 import { migrateSharedTab } from '@/utils/spotFishingMigration';
 import { useCallback, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -125,7 +126,7 @@ function PresetCard({
       disabled={disabled}
       onClick={onApply}
       className={clsx(
-        'w-full h-full text-left p-3.5 rounded-[10px] border border-border flex flex-col justify-start',
+        'w-full h-full text-left p-3.5 rounded-panel border border-border flex flex-col justify-start',
         'bg-bg-elevated transition-colors group',
         disabled
           ? 'opacity-50 cursor-not-allowed'
@@ -134,8 +135,8 @@ function PresetCard({
     >
       <div className="w-full flex items-center gap-2 mb-1.5">
         <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" />
-        <span className="text-[13.5px] font-medium text-text-primary truncate">{label}</span>
-        <span className="text-[11.5px] text-text-muted ml-auto shrink-0 tabular-nums">
+        <span className="text-reading font-medium text-text-primary truncate">{label}</span>
+        <span className="text-caption text-text-muted ml-auto shrink-0 tabular-nums">
           {enabledCount}/{totalCount} {t('preset.taskCount')}
         </span>
       </div>
@@ -369,11 +370,11 @@ export function EmptyInstanceGuide({
       )}
     >
       <div className="flex flex-col items-center text-center gap-1.5">
-        <div className="w-11 h-11 rounded-[12px] bg-[var(--mp-accent-soft)] text-accent inline-flex items-center justify-center mb-1">
+        <div className="w-11 h-11 rounded-lg bg-[var(--mp-accent-soft)] text-accent inline-flex items-center justify-center mb-1">
           <ListTodo className="w-5 h-5" />
         </div>
-        <h2 className="text-[16px] font-semibold text-text-primary">{t('preset.emptyTitle')}</h2>
-        <p className="text-[13px] text-text-secondary max-w-[42ch] leading-5">
+        <h2 className="text-heading font-semibold text-text-primary">{t('preset.emptyTitle')}</h2>
+        <p className="text-reading text-text-secondary max-w-md text-balance leading-5">
           {hasPresets ? t('preset.emptySubtitle') : t('preset.emptySubtitleNoPreset')}
         </p>
       </div>
@@ -412,7 +413,7 @@ export function EmptyInstanceGuide({
         <div className="w-full space-y-3 pt-1">
           <div className="flex items-center gap-3">
             <div className="h-px flex-1 bg-border" />
-            <span className="text-[12px] font-medium text-text-muted whitespace-nowrap">
+            <span className="text-body font-medium text-text-muted whitespace-nowrap">
               {t('preset.applyPresetDivider')}
             </span>
             <div className="h-px flex-1 bg-border" />
@@ -439,9 +440,9 @@ export function EmptyInstanceGuide({
 
   if (variant === 'pane') {
     return (
-      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6 flex flex-col">
+      <FloatingScroll className="mp-pane-scroll px-6 py-6 flex flex-col">
         {innerContent}
-      </div>
+      </FloatingScroll>
     );
   }
 
@@ -722,8 +723,8 @@ export function TaskList({
     const emptyBody = desktopMode ? (
       <div className="flex-1 flex flex-col items-center justify-center text-center px-5 py-8 gap-2.5 min-h-[140px]">
         <ListTodo className="w-8 h-8 text-text-muted opacity-30" />
-        <p className="text-[13px] font-medium text-text-secondary">{t('taskList.noTasks')}</p>
-        <p className="text-[12px] text-text-muted leading-5 max-w-[26ch]">
+        <p className="text-reading font-medium text-text-secondary">{t('taskList.noTasks')}</p>
+        <p className="text-body text-text-muted leading-5 max-w-[26ch]">
           {showAddTaskPanel ? t('preset.queueAddingHint') : t('preset.queueEmptyHint')}
         </p>
         {showAddTaskPanel && (
@@ -743,9 +744,9 @@ export function TaskList({
 
     return (
       <>
-        <div
+        <FloatingScroll
           className={clsx(
-            'flex-1 flex flex-col overflow-y-auto',
+            'mp-pane-scroll flex flex-col',
             showPreActions && 'p-3 gap-2',
           )}
           onContextMenu={handleListContextMenu}
@@ -778,7 +779,7 @@ export function TaskList({
             </DndContext>
           )}
           {emptyBody}
-        </div>
+        </FloatingScroll>
         {menuState.isOpen && (
           <ContextMenu items={menuState.items} position={menuState.position} onClose={hideMenu} />
         )}
@@ -788,10 +789,10 @@ export function TaskList({
 
   return (
     <>
-      <div
+      <FloatingScroll
         ref={scrollContainerRef}
         className={clsx(
-          'flex-1 overflow-y-auto overflow-x-hidden',
+          'mp-pane-scroll overflow-x-hidden',
           desktopMode ? 'p-2.5' : 'p-3',
         )}
         onClick={() => !desktopMode && showAddTaskPanel && setShowAddTaskPanel(false)}
@@ -879,7 +880,7 @@ export function TaskList({
             </SortableContext>
           </DndContext>
         </div>
-      </div>
+      </FloatingScroll>
       {menuState.isOpen && (
         <ContextMenu items={menuState.items} position={menuState.position} onClose={hideMenu} />
       )}

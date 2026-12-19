@@ -23,7 +23,14 @@ class FakeFs implements FileLogFsAdapter {
   }
 
   async exists(path: string): Promise<boolean> {
-    return this.existing.has(path);
+    return this.existing.has(path) || this.files.has(path);
+  }
+
+  async rename(from: string, to: string): Promise<void> {
+    const content = this.files.get(from);
+    if (content === undefined) throw new Error('missing file');
+    this.files.set(to, content);
+    this.files.delete(from);
   }
 
   async mkdir(path: string): Promise<void> {
@@ -36,7 +43,7 @@ class FakeFs implements FileLogFsAdapter {
       .map((file) => ({ isFile: true, name: file.slice(path.length + 1) }));
   }
 
-  async writeTextFile(path: string, content: string): Promise<void> {
+  async writeTextFile(path: string, content: string, options?: { append?: boolean }): Promise<void> {
     this.writeCalls += 1;
     this.activeWrites += 1;
     this.maxActiveWrites = Math.max(this.maxActiveWrites, this.activeWrites);
@@ -48,7 +55,7 @@ class FakeFs implements FileLogFsAdapter {
       if (this.writeDelayMs > 0) {
         await new Promise<void>((resolve) => setTimeout(resolve, this.writeDelayMs));
       }
-      this.files.set(path, (this.files.get(path) ?? '') + content);
+      this.files.set(path, (options?.append ? this.files.get(path) ?? '' : '') + content);
     } finally {
       this.activeWrites -= 1;
     }
@@ -85,6 +92,53 @@ function todayLogPath(fs: FakeFs, index = 1): string {
 }
 
 describe('serialization and batching', () => {
+  it('keeps the previous desktop session through restarts without accumulating files', async () => {
+    const fs = new class extends FakeFs {
+      async windowLabel() { return 'main'; }
+    }();
+    for (const line of ['oldest', 'old', 'current']) {
+      const writer = new FileLogWriter({ fs });
+      await writer.startInit();
+      writer.enqueue('info', line);
+      await writer.flush();
+    }
+    expect(fs.files.size).toBe(2);
+    expect(fs.lines(`${fs.dir}/client-main.prev.log`)).toEqual(['old']);
+    expect(fs.lines(`${fs.dir}/client-main.log`)).toEqual(['current']);
+  });
+
+  it('preserves the fault log when startup rotation fails', async () => {
+    const fs = new class extends FakeFs {
+      async windowLabel() { return 'main'; }
+      async rename() { throw new Error('locked'); }
+    }();
+    const path = `${fs.dir}/client-main.log`;
+    fs.files.set(path, 'crash trace');
+    const writer = new FileLogWriter({ fs });
+    await writer.startInit();
+    writer.enqueue('info', 'new session');
+    await writer.flush();
+    expect(fs.content(path)).toBe('crash trace');
+    expect(fs.lines(`${fs.dir}/${writer.getStatus().logFileName}`)).toEqual(['new session']);
+  });
+
+  it('overwrites by UTF-8 size and preserves complete recent batches', async () => {
+    const fs = new FakeFs();
+    const writer = new FileLogWriter({ fs, maxBatchSize: 1 });
+    await writer.startInit();
+    for (let i = 0; i < 24; ++i) {
+      writer.enqueue('info', i + ' 操作'.repeat(30000));
+      await writer.flush();
+    }
+    const text = fs.content(`${fs.dir}/${writer.getStatus().logFileName}`);
+    expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(4 * 1024 * 1024);
+    // 19 batches fit before rollover. Batch 18 overlaps, then 19–23 are appended.
+    const lines = text.trimEnd().split('\n');
+    expect(lines.map((line) => Number.parseInt(line, 10))).toEqual([18, 19, 20, 21, 22, 23]);
+    expect(lines.every((line) => line.endsWith(' 操作'.repeat(30000)))).toBe(true);
+    expect(fs.files.size).toBe(1);
+  });
+
   it('writes 500 concurrent lines strictly FIFO with a single in-flight write', async () => {
     const fs = new FakeFs();
     fs.writeDelayMs = 1;

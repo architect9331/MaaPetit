@@ -20,6 +20,8 @@ Practical setup and feature guides for *Petit Planet* PC players.
   - [Auto Tree Chopping](manual/features/tree-chopping.md): Chops trees along a white-line route; route layout and options.
   - [Resident Assist (11 Items)](manual/features/resident-assist.md): Real-time exploration helpers, global hotkeys, dialogue menu protection, and 3-toggle pickup filters.
   - [Planning Workbenches](manual/features/workbenches.md): Offline calculators and trackers for 17 crops & N-P-K compost, 13 flower families, and all 165 cooking recipes.
+- [Notifications and Troubleshooting](manual/notifications.md) explains channel setup, alerts and receipts.
+
 - [Settings, Themes & Updates](manual/settings.md): UI languages, 8 accent palettes, game keybinds, local web server, incremental updates, and optional diagnostics.
 - [AI Assistant & MCP Setup](manual/ai-assistant.md): Connect your own Claude Code or Codex client over local stdio MCP for guided setup and backed-up config edits.
 - [FAQ & Troubleshooting](manual/faq.md): Fixes for runtime load errors, black captures, blocked input, HDR washout, missed casts, antivirus false positives, and log export.
@@ -42,6 +44,7 @@ Architecture, build scripts, custom agent APIs, and pull request rules for contr
 - [Build & Packaging](develop/build.md): Windows x64 toolchain setup, `scripts/build.ps1` actions, locked runtimes, and local client sync.
 - [Custom Agent Guide](develop/custom-agent.md): Writing custom Actions and Recognitions, cooperative pause/timeout control, 3D navigation, and `ort_ctypes` inference.
 - [Game Audio Capture](develop/game-audio.md): The shared `GameAudioCapture`, process and system loopback, 20 ms audio blocks, and timestamp semantics.
+- [Notification Architecture](develop/notification-architecture.md) covers event sources, recipient authorization, and extension points. [External Notification Delivery IPC v2](develop/notification-delivery-ipc.md) describes commands, channel results, and history queries.
 - [Testing, CI & Release](develop/testing-and-ci.md): `pytest` suite, `scripts/release.py check`, GitHub Actions workflows, delta patches, and mirror sync.
 - [Contributing & PR Guide](develop/contributing.md): Branch workflow, commit format, scope rules, in-game verification, and `AGPL-3.0-only` licensing.
 - [Permanent Non-Goals Statement](develop/non-goals.md): Seven permanently out-of-scope features, technical red lines, and long-term project stance.

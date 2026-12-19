@@ -3,6 +3,7 @@ import {
   buildExportFileName,
   decodePhotoBytes,
   detectImageFormat,
+  directoryDisplayName,
   formatByteSize,
   formatPhotoDateOnly,
   formatPhotoDateTime,
@@ -20,6 +21,15 @@ import {
   xorPhotoBytes,
 } from '@/utils/photoAlbum';
 import { findValidPhDataCandidate, type PhDataProbeFs } from '@/services/photoAlbumService';
+
+describe('photo album directory labels', () => {
+  it('shows only the last folder name so long paths cannot widen the page header', () => {
+    expect(directoryDisplayName('D:\\Games\\Very Long Folder\\星布谷地')).toBe('星布谷地');
+    expect(directoryDisplayName('/home/player/PhData/')).toBe('PhData');
+    expect(directoryDisplayName('  "C:\\Games\\PhData"  ')).toBe('PhData');
+    expect(directoryDisplayName('')).toBe('');
+  });
+});
 
 const SAMPLE_PNG = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,

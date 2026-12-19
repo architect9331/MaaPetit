@@ -167,7 +167,7 @@ export function CatalogItemNameInput({
         width: position.width,
         maxHeight: position.maxHeight,
       }}
-      className={`mxu-overlay-surface fixed overflow-y-auto rounded-[10px] border border-border-strong bg-bg-elevated py-1 shadow-[var(--mp-shadow-popover)] ${portalZClass}`}
+      className={`mxu-overlay-surface fixed overflow-y-auto rounded-panel border border-border-strong bg-bg-elevated py-1 shadow-[var(--mp-shadow-popover)] ${portalZClass}`}
     >
       {suggestions.map((entry, index) => (
         <li key={entry.id || entry.itemName} role="option" aria-selected={index === highlighted}>

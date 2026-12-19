@@ -1,3 +1,4 @@
+import { DateTimePicker } from '@/components/ui/DateTimePicker';
 /**
  * 通用表单控件组件
  * 可在 ActionItem、OptionEditor 等处复用
@@ -38,14 +39,14 @@ export function SwitchButton({ value, onChange, disabled, tabIndex, ariaLabel }:
       disabled={disabled}
       tabIndex={tabIndex}
       className={clsx(
-        'relative w-11 h-6 rounded-full transition-colors flex-shrink-0',
-        value ? 'bg-accent' : 'bg-bg-active',
+        'mp-hover-overlay relative w-11 h-6 rounded-full transition-colors flex-shrink-0',
+        value ? 'bg-cta-bg' : 'bg-switch-off',
         disabled && 'cursor-not-allowed opacity-60',
       )}
     >
       <span
         className={clsx(
-          'absolute top-1 left-1 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200',
+          'mp-switch-thumb absolute top-1 left-1 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200',
           value ? 'translate-x-5' : 'translate-x-0',
         )}
       />
@@ -129,6 +130,7 @@ export function TextInput({
   return (
     <input
       type={type}
+      aria-invalid={hasError || undefined}
       autoComplete={sensitive ? 'off' : undefined}
       spellCheck={sensitive ? false : undefined}
       value={value}
@@ -154,11 +156,9 @@ export function TextInput({
       className={clsx(
         'px-3 py-1.5 text-sm rounded-lg border',
         'bg-bg-secondary text-text-primary',
-        'focus:outline-none focus:ring-1',
+        'mp-field',
         disabled && 'opacity-60 cursor-not-allowed',
-        hasError
-          ? 'border-error focus:border-error focus:ring-error/20'
-          : 'border-border focus:border-accent focus:ring-accent/20',
+        hasError ? 'border-error' : 'border-border',
         className,
       )}
     />
@@ -227,7 +227,7 @@ export function NumberInput({
       className={clsx(
         'w-24 px-3 py-1.5 text-sm rounded-lg border',
         'bg-bg-secondary text-text-primary border-border',
-        'focus:outline-none focus:ring-1 focus:ring-accent/20 focus:border-accent',
+        'mp-field',
         disabled && 'opacity-60 cursor-not-allowed',
         className,
       )}
@@ -352,7 +352,7 @@ export function HotkeyInput({
       className={clsx(
         'px-3 py-1.5 text-sm rounded-lg border cursor-pointer',
         'bg-bg-secondary text-text-primary',
-        'focus:outline-none focus:ring-1 focus:border-accent focus:ring-accent/20 border-border',
+        'mp-field border-border',
         disabled && 'opacity-60 cursor-not-allowed',
         className,
       )}
@@ -361,21 +361,7 @@ export function HotkeyInput({
 }
 
 export function TimeInput({ value, onChange, disabled, className }: TimeInputProps) {
-  return (
-    <input
-      type="time"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      disabled={disabled}
-      className={clsx(
-        'px-3 py-1.5 text-sm rounded-lg border',
-        'bg-bg-secondary text-text-primary border-border',
-        'focus:outline-none focus:ring-1 focus:ring-accent/20 focus:border-accent',
-        disabled && 'opacity-60 cursor-not-allowed',
-        className,
-      )}
-    />
-  );
+  return <DateTimePicker value={value} onChange={onChange} disabled={disabled} className={className} />;
 }
 
 // ============ FileInput 文件路径输入框（纯输入框+浏览按钮，无标签） ============
@@ -461,7 +447,7 @@ export function FileInput({
             'transition-colors',
             disabled && 'opacity-60 cursor-not-allowed',
           )}
-          title={browseTitle || t('action.browse')}
+          data-mp-tooltip={browseTitle || t('action.browse')}
           aria-label={browseTitle || t('action.browse')}
         >
           <FolderOpen className="w-4 h-4" />
@@ -472,7 +458,7 @@ export function FileInput({
           type="button"
           onClick={handleOpen}
           disabled={opening}
-          title={t('silentUpdate.openDirectory')}
+          data-mp-tooltip={t('silentUpdate.openDirectory')}
           aria-label={t('silentUpdate.openDirectory')}
           className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-bg-secondary px-2.5 py-1.5 text-sm text-text-secondary transition-colors hover:bg-bg-hover disabled:cursor-not-allowed disabled:opacity-60"
         >

@@ -2365,6 +2365,43 @@ class FishingStatsPollutedNewCatchesCleanupTests(unittest.TestCase):
 
 
 class FishingStatsGameDayRolloverTests(unittest.TestCase):
+    def test_record_catch_crossing_0600_keeps_one_fish_on_one_game_day(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        reset = datetime(2026, 12, 15, 6, tzinfo=timezone(timedelta(hours=8)))
+        before = reset - timedelta(microseconds=1)
+        after = reset + timedelta(microseconds=9)
+        for radiant in (False, True):
+            with self.subTest(radiant=radiant), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                start = reset - timedelta(seconds=2)
+                with patch.object(fs_mod.FishingSessionTracker, "_now_dt", return_value=start):
+                    tracker = fs_mod.FishingSessionTracker("inland_lake", root=root)
+                # Only the first read during this catch is before the reset.
+                times = iter([before])
+                with patch.object(tracker, "_now_dt", side_effect=lambda: next(times, after)):
+                    tracker.record_catch("测试鱼", rarity="gold", is_radiant=radiant, casts=1)
+                    tracker.record_catch("沙丁鱼", casts=2)
+                    tracker.finish()
+
+                doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+                old, new = doc["days"]["2026-12-14"], doc["days"]["2026-12-15"]
+                for day, hour in ((old, "05"), (new, "06")):
+                    self.assertEqual(day["summary"]["catches"], 1)
+                    self.assertEqual(day["summary"]["casts"], 1)
+                    self.assertEqual(day["hourly"][hour]["catches"], 1)
+                self.assertEqual(old["fish"], {"测试鱼": 1})
+                self.assertEqual(old["fish_rarity"], {"测试鱼": "gold"})
+                self.assertEqual(old.get("radiant_fish", {}), {"测试鱼": 1} if radiant else {})
+                self.assertEqual(old["summary"]["gold_rarity_catches"], 1)
+                self.assertEqual(old["summary"]["radiant_catches"], int(radiant))
+                self.assertEqual(old["last_catch"]["time"], before.isoformat(timespec="seconds"))
+                self.assertEqual(old["last_catch"]["name"], "测试鱼")
+                self.assertEqual(new["fish"], {"沙丁鱼": 1})
+                self.assertEqual(new["summary"]["gold_rarity_catches"], 0)
+                self.assertEqual(new["summary"]["radiant_catches"], 0)
+                self.assertEqual(new["last_catch"]["cast_no"], 1)
+
     def test_a_failed_cross_day_close_keeps_the_old_slice_until_it_is_written(self) -> None:
         from datetime import datetime, timedelta, timezone
 

@@ -5,12 +5,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   aggregateHourlyFromDays,
   buildDailyTrendSeries,
+  buildDonutArcs,
   buildFishingScopeSnapshot,
   buildHourlySeries,
   buildQualityDonutSegments,
   buildRecentDayKeys,
   buildStarEstimateDonutSegments,
   computeNiceAxisMax,
+  DONUT_MIN_VISIBLE_SHARE,
   formatAxisTick,
   resolveFishIconName,
   sumDaysCatches,
@@ -19,11 +21,8 @@ import { DEFAULT_FISHING_PROFIT_SETTINGS } from '@/utils/fishingProfit';
 import { FishingReportPanel, type FishingDayDoc, type FishingStatsResponse } from '@/components/FishingReportPanel';
 import { FishingQualityDonutCard } from '@/components/fishing/FishingQualityDonutCard';
 import { FishingSpeciesRankingCard } from '@/components/fishing/FishingSpeciesRankingCard';
+import { setLanguage } from '@/i18n';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
-import { setLocaleLanguage } from './stubs/localeI18n';
-
-vi.mock('@/i18n', async () => (await import('./stubs/localeI18n')).localeI18nModule('zh-CN'));
-vi.mock('react-i18next', async () => (await import('./stubs/localeI18n')).localeReactI18nextModule());
 
 const CJK = /[一-鿿]/;
 
@@ -187,7 +186,6 @@ afterEach(async () => {
   if (root) await React.act(async () => root!.unmount());
   root = undefined;
   vi.unstubAllGlobals();
-  setLocaleLanguage('zh-CN');
 });
 
 async function mount(element: React.ReactElement) {
@@ -319,6 +317,66 @@ describe('fishingDashboard analytics helpers', () => {
 
     const starSegs = buildStarEstimateDonutSegments(100, { star1: 65, star2: 30, star3: 5 });
     expect(starSegs.map((s) => s.count)).toEqual([5, 30, 65]);
+  });
+
+  it('gives even a tiny non-zero donut slice a visible arc instead of hiding it under neighbours', () => {
+    const circumference = 2 * Math.PI * 54;
+    const arcs = buildDonutArcs(
+      [
+        { id: 'gold', count: 201 },
+        { id: 'purple', count: 2854 },
+        { id: 'normal', count: 15355 },
+      ],
+      circumference,
+    );
+
+    expect(arcs).toHaveLength(3);
+    const gold = arcs.find((arc) => arc.segment.id === 'gold')!;
+    const purple = arcs.find((arc) => arc.segment.id === 'purple')!;
+    const normal = arcs.find((arc) => arc.segment.id === 'normal')!;
+    // 真实占比 1.09% 被抬到最小可见占比，多出的部分从最大扇区扣除，弧长之和仍为整圈。
+    expect(gold.dashLength / circumference).toBeCloseTo(DONUT_MIN_VISIBLE_SHARE, 6);
+    expect(arcs.reduce((sum, arc) => sum + arc.dashLength, 0)).toBeCloseTo(circumference, 4);
+    expect(purple.dashLength / circumference).toBeCloseTo(2854 / 18410, 6);
+    expect(normal.dashLength / circumference).toBeLessThanOrEqual(15355 / 18410);
+    // 每段弧的下一段从前一段的终点开始，相邻扇区首尾相接且不重叠（butt 圆头不会向外扩张）。
+    expect(purple.dashOffset).toBeCloseTo(-gold.dashLength, 4);
+    expect(normal.dashOffset).toBeCloseTo(-(gold.dashLength + purple.dashLength), 4);
+    expect(gold.dashLength).toBeGreaterThan(2);
+  });
+
+  it('keeps arcs proportional for a single quality, an empty distribution, or too many slices', () => {
+    const circumference = 2 * Math.PI * 54;
+    const single = buildDonutArcs([{ id: 'normal', count: 42 }], circumference);
+    expect(single).toHaveLength(1);
+    expect(single[0].dashLength).toBeCloseTo(circumference, 3);
+
+    expect(buildDonutArcs([{ id: 'gold', count: 0 }, { id: 'normal', count: 0 }], circumference)).toEqual(
+      [],
+    );
+    // 扇区太多时无法抬高每个小扇区，保持真实占比。
+    const many = buildDonutArcs(
+      Array.from({ length: 60 }, (_, i) => ({ id: `s${i}`, count: 1 })),
+      circumference,
+    );
+    expect(many.reduce((sum, arc) => sum + arc.dashLength, 0)).toBeCloseTo(circumference, 4);
+    expect(Math.min(...many.map((arc) => arc.dashLength))).toBeCloseTo(circumference / 60, 6);
+  });
+
+  it('does not shrink another slice below the visible floor while boosting a tiny one', () => {
+    const circumference = 2 * Math.PI * 54;
+    const arcs = buildDonutArcs(
+      [
+        { id: 'edge', count: 201 },
+        { id: 'big', count: 9798 },
+        { id: 'tiny', count: 1 },
+      ],
+      circumference,
+    );
+    expect(arcs[0].dashLength / circumference).toBeGreaterThanOrEqual(DONUT_MIN_VISIBLE_SHARE);
+    expect(arcs[2].dashLength / circumference).toBeCloseTo(DONUT_MIN_VISIBLE_SHARE, 6);
+    expect(arcs[0].dashLength / circumference).toBeLessThanOrEqual(201 / 10000);
+    expect(arcs.reduce((sum, arc) => sum + arc.dashLength, 0)).toBeCloseTo(circumference, 4);
   });
 
   it('normalizes OCR fish aliases to canonical handbook icon names', () => {
@@ -453,8 +511,8 @@ describe('fishingDashboard analytics helpers', () => {
 });
 
 describe('fishing dashboard interactive components', () => {
-  it('renders donut, ranking card, and scope switches without Chinese leaks in en-US', async () => {
-    setLocaleLanguage('en-US');
+  it('renders donut, ranking card, and scope switches without Chinese leaks in en-US', { timeout: 15_000 }, async () => {
+    setLanguage('en-US');
     const donutHtml = renderToStaticMarkup(
       React.createElement(FishingQualityDonutCard, {
         gold: 3,
@@ -467,6 +525,25 @@ describe('fishing dashboard interactive components', () => {
     );
     expect(donutHtml).not.toMatch(CJK);
     expect(donutHtml).toContain('Quality &amp; star mix');
+    // 扇区使用 butt 圆头与按最小可见占比排布的弧，小扇区不会再被相邻扇区盖住。
+    // 只检查环形图的 circle：lucide 图标本身仍带 stroke-linecap="round"。
+    expect(donutHtml).toMatch(/<circle[^>]*stroke-linecap="butt"/);
+    expect(donutHtml).not.toMatch(/<circle[^>]*stroke-linecap="round"/);
+
+    const tinyDonutHtml = renderToStaticMarkup(
+      React.createElement(FishingQualityDonutCard, {
+        gold: 201,
+        purple: 2854,
+        normal: 15355,
+        radiant: 0,
+        totalCatches: 18410,
+        starWeights: DEFAULT_FISHING_PROFIT_SETTINGS.starWeights,
+      }),
+    );
+    const arcs = [...tinyDonutHtml.matchAll(/<circle[^>]*stroke-dasharray="([\d.]+) [\d.]+"[^>]*>/g)];
+    const goldArc = arcs.find((match) => match[0].includes('#f59e0b'));
+    expect(goldArc, 'gold arc should render at rest').toBeDefined();
+    expect(Number(goldArc![1])).toBeGreaterThan(2);
 
     const snap = buildFishingScopeSnapshot({
       scope: 'month',

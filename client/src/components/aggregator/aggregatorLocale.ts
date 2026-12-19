@@ -4,6 +4,7 @@ import jaMarketNames from '@/data/aggregator/locales/ja.json';
 import koMarketNames from '@/data/aggregator/locales/ko.json';
 import zhTwMarketNames from '@/data/aggregator/locales/zh-TW.json';
 import viMarketNames from '@/data/aggregatorViNames.json';
+import { uiLanguage } from '@/i18n';
 import {
   getHandbookPackNames,
   localizedFlowerFamilyName,
@@ -190,7 +191,7 @@ function replaceKnownNames(text: string, locale: HandbookPackLocale): string {
 
 /** Official localized name for a Chinese market item name; free text gets known names replaced inline. */
 export function marketItemName(name: string, language: string): string {
-  const locale = resolveHandbookPackLocale(language);
+  const locale = resolveHandbookPackLocale(uiLanguage(language));
   if (!locale) return name;
   const key = name.trim();
   return exactLocalized(key, locale) || replaceKnownNames(name, locale);

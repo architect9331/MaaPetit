@@ -1,3 +1,4 @@
+import { PageFrame, PageHeader, PageToolbar } from '@/components/ui/PageFrame';
 import { migrateSharedTab } from '@/utils/spotFishingMigration';
 import {
   lazy,
@@ -24,7 +25,6 @@ import {
   Download,
   FileText,
   History,
-  Minus,
   Pencil,
   Plus,
   X,
@@ -43,6 +43,7 @@ import {
 } from '@/stores/helpers';
 import { TaskList, AddTaskPanel, LogsPanel } from '@/components';
 import { EmptyInstanceGuide } from '@/components/TaskList';
+import { CheckboxMark } from '@/components/ui/TriStateCheckbox';
 import { TaskDetailPanel } from '@/components/TaskItem';
 import { ContextMenu, useContextMenu, type MenuItem } from '@/components/ContextMenu';
 import {
@@ -67,11 +68,12 @@ import {
 import { getAllMxuSpecialTasks, getAllMxuSpecialTasksOptions } from '@/types/specialTasks';
 import type { SavedTask } from '@/types/config';
 import type { PresetItem } from '@/types/interface';
-import { Tooltip } from '@/components/ui/Tooltip';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useShell } from './ShellContext';
 import { MobileSheet } from './MobileSheet';
 import { TabRail } from '@/components/ui/TabRail';
+import { Segmented } from '@/components/ui/Segmented';
+import { Button } from '@/components/ui/Button';
 
 const LazyRecentlyClosedPanel = lazy(async () => {
   const module = await import('@/components/RecentlyClosedPanel');
@@ -83,9 +85,18 @@ const LOGS_HEIGHT_STORAGE_KEY = 'maapetit-logs-height-v2';
 const DEFAULT_QUEUE_WIDTH = 320;
 const MIN_QUEUE_WIDTH = 260;
 const MAX_QUEUE_WIDTH = 440;
+const MIN_DETAIL_WIDTH = 280;
+const SPLIT_BREAKPOINT = 680;
 const DEFAULT_LOGS_HEIGHT = 256;
 const MIN_LOGS_HEIGHT = 160;
 const MAX_LOGS_HEIGHT = 480;
+
+// Below the breakpoint only one pane is shown. Above the upper bound even
+// the widest queue fits, so resizing no longer changes the split layout.
+function splitLayoutWidth(width: number) {
+  const widestSplit = MAX_QUEUE_WIDTH + MIN_DETAIL_WIDTH;
+  return Math.max(SPLIT_BREAKPOINT - 1, Math.min(Math.round(width), widestSplit));
+}
 
 function readStoredPx(key: string, fallback: number, min: number, max: number): number {
   try {
@@ -173,9 +184,9 @@ export function FlowQuickPickMenu({
               onCloseInstance(inst);
             }}
             className={clsx(
-              'group w-full h-8 px-1 rounded-[6px] transition-colors flex items-center gap-1',
+              'group w-full h-8 px-1 rounded-sm transition-colors flex items-center gap-1',
               active
-                ? 'bg-[var(--mp-selected-bg)] text-accent font-semibold'
+                ? 'mp-btn-selected'
                 : 'text-text-primary hover:bg-bg-hover',
               isClosing && 'opacity-50 pointer-events-none',
             )}
@@ -184,7 +195,7 @@ export function FlowQuickPickMenu({
               type="button"
               role="menuitem"
               onClick={() => onSelect(inst.id)}
-              className="flex-1 min-w-0 h-full px-1.5 text-left text-[13px] flex items-center gap-2 rounded-[4px]"
+              className="flex-1 min-w-0 h-full px-1.5 text-left text-reading flex items-center gap-2 rounded-xs"
             >
               {inst.isRunning && (
                 <span className="w-1.5 h-1.5 rounded-full bg-accent task-running-indicator shrink-0" />
@@ -201,8 +212,8 @@ export function FlowQuickPickMenu({
                   onCloseInstance(inst);
                 }}
                 aria-label={`${closeLabel} ${inst.name}`}
-                title={closeLabel}
-                className="w-6 h-6 rounded-[4px] inline-flex items-center justify-center text-text-muted hover:text-error hover:bg-error/10 transition-colors shrink-0"
+                data-mp-tooltip={closeLabel}
+                className="w-6 h-6 rounded-xs inline-flex items-center justify-center text-text-muted hover:text-error hover:bg-error/10 transition-colors shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -403,14 +414,14 @@ export function DesktopMainWorkspace() {
     readStoredPx(LOGS_HEIGHT_STORAGE_KEY, DEFAULT_LOGS_HEIGHT, MIN_LOGS_HEIGHT, MAX_LOGS_HEIGHT),
   );
   const [containerWidth, setContainerWidth] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1280,
+    splitLayoutWidth(typeof window !== 'undefined' ? window.innerWidth : 1280),
   );
   const [narrowPane, setNarrowPane] = useState<'queue' | 'detail'>('queue');
 
-  const isNarrowSplit = isMobile || containerWidth < 680;
+  const isNarrowSplit = isMobile || containerWidth < SPLIT_BREAKPOINT;
   const maxAllowedQueueWidth = Math.max(
     MIN_QUEUE_WIDTH,
-    Math.min(MAX_QUEUE_WIDTH, containerWidth - 280),
+    Math.min(MAX_QUEUE_WIDTH, containerWidth - MIN_DETAIL_WIDTH),
   );
   const effectiveQueueWidth = Math.max(
     MIN_QUEUE_WIDTH,
@@ -423,7 +434,7 @@ export function DesktopMainWorkspace() {
     if (!el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width;
-      if (width && Number.isFinite(width)) setContainerWidth(Math.round(width));
+      if (width && Number.isFinite(width)) setContainerWidth(splitLayoutWidth(width));
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -920,7 +931,11 @@ export function DesktopMainWorkspace() {
   }, [isRunning, statusMap, tasks]);
 
   const presets = projectInterface?.preset ?? [];
-  const hasFlows = instances.length > 0;
+  const hasQueue = tasks.length > 0 || Boolean(activeInstance?.preActions?.length);
+  const narrowPaneOptions = [
+    { value: 'queue' as const, label: `${t('redesign.mobile.queueTab', '队列')} · ${tasks.length}` },
+    { value: 'detail' as const, label: t('redesign.mobile.configTab', '配置') },
+  ];
   const flowTabLayoutKey = useMemo(
     () =>
       instances
@@ -929,326 +944,241 @@ export function DesktopMainWorkspace() {
     [instances],
   );
 
-  return (
-    <div key="main-view" className="mp-motion-scope flex-1 min-h-0 flex flex-col overflow-hidden bg-bg-canvas">
-      {/* Chapter 8 Scheme A 56px Page Header (Mobile: compact 52px header with flow picker + ⋯ + Start/Stop) */}
-      <header className={clsx('mp-page-header', !isMobile && '!pl-2.5 !pr-4')}>
-        <div
-          id="tab-bar-area"
-          className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden"
-        >
-          {isMobile ? (
-            hasFlows && activeInstance ? (
-              <button
-                type="button"
-                data-testid="mobile-flow-picker"
-                onClick={() => setMobileFlowSheetOpen(true)}
-                aria-expanded={mobileFlowSheetOpen}
-                aria-label={t('redesign.nav.instances', '切换自动流')}
-                className="h-8 px-2.5 rounded-[8px] border border-border bg-bg-panel text-[13px] font-semibold text-text-primary inline-flex items-center gap-1.5 min-w-0 max-w-full hover:bg-bg-hover transition-colors"
-              >
-                {activeInstance.isRunning && (
-                  <span className="w-2 h-2 rounded-full bg-accent task-running-indicator shrink-0" />
-                )}
-                <span className="truncate">{activeInstance.name}</span>
-                <ChevronDown className="w-3.5 h-3.5 text-text-muted shrink-0" />
-              </button>
-            ) : (
-              <span className="mp-page-title">
-                {t('redesign.nav.instances', '自动流')}
-              </span>
-            )
-          ) : hasFlows ? (
-            <TabRail
-              mode="editable"
-              ariaLabel={t('redesign.nav.instances', '自动流')}
-              activeId={activeInstance?.id ?? null}
-              items={instances.map((inst) => {
-                const isActive = inst.id === activeInstance?.id;
-                const isEditing = editingId === inst.id;
-                const isClosing = closingTabSet.has(inst.id);
-                const canClose = canCloseFlowTab({
-                  openInstanceCount,
-                  isRunning: inst.isRunning,
-                  isEditing,
-                  isClosing,
-                });
-                const isClosable = closableFlowTabIds.has(inst.id);
-                const { isVisible: isCloseVisible, isArmed: isCloseArmed } =
-                  getFlowTabCloseVisualState(flowTabCloseSnapshot, {
-                    id: inst.id,
-                    isActive,
-                    isClosable,
-                  });
-                return {
-                  id: inst.id,
-                  content: inst.name,
-                  isRunning: inst.isRunning,
-                  close: {
-                    canClose,
-                    isClosable,
-                    isClosing,
-                    isCloseVisible,
-                    isCloseArmed,
-                  },
-                };
-              })}
-              onSelect={(id) => setActiveInstance(id)}
-              editable={{
-                editing: editingId
-                  ? {
-                      id: editingId,
-                      value: editName,
-                      onChange: setEditName,
-                      onCommit: handleSaveRename,
-                      onCancel: () => setEditingId(null),
-                    }
-                  : null,
-                closeLabel: t('common.close'),
-                renameHint: t('titleBar.renameInstance'),
-                onStartEdit: (id) => {
-                  const inst = instances.find((entry) => entry.id === id);
-                  if (!inst) return;
-                  setEditingId(id);
-                  setEditName(inst.name);
-                },
-                onClose: (id) => {
-                  const inst = instances.find((entry) => entry.id === id);
-                  if (inst) handleRequestCloseInstances([id], inst.name);
-                },
-                onContextMenu: (id, event) => openInstanceContextMenu(event, id),
-                onPointerEnter: (id) =>
-                  flowTabCloseControllerRef.current?.handlePointerEnter(id),
-                onPointerLeave: (id) =>
-                  flowTabCloseControllerRef.current?.handlePointerLeave(id),
-                onPointerDown: (id) =>
-                  flowTabCloseControllerRef.current?.handlePointerDown(id),
-              }}
-              layoutKey={flowTabLayoutKey}
-              revealToken={flowRevealToken}
-              onOverflowChange={setRailOverflow}
-              className="min-w-0 mp-workflow-tabs"
-              scrollClassName="mp-flow-rail-scroll"
-              showEdgeFades
-              trailing={
-                railOverflow ? (
-                  <button
-                    ref={quickPickBtnRef}
-                    type="button"
-                    onClick={handleOpenQuickPick}
-                    aria-expanded={quickPickOpen}
-                    aria-label={t('redesign.nav.instances', '切换自动流')}
-                    title={t('redesign.nav.instances', '切换自动流')}
-                    className="w-6 h-7 rounded-[4px] inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors shrink-0"
-                  >
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  </button>
-                ) : undefined
-              }
-            />
-          ) : (
-            <span className="text-[14px] font-semibold text-text-primary">
-              {t('redesign.nav.instances', '自动流')}
-            </span>
-          )}
-          {!isMobile && (
-            <Tooltip content={t('redesign.nav.newInstance')}>
-              <button
-                ref={addFlowBtnRef}
-                type="button"
-                onClick={handleOpenAddFlowMenu}
-                aria-expanded={addFlowOpen}
-                aria-label={t('redesign.nav.newInstance')}
-                className="mp-ghost-icon"
-              >
-                <Plus className="size-4" />
-              </button>
-            </Tooltip>
-          )}
+  // One pane toolbar for mobile and for narrow desktop split views. It belongs to content layout,
+  // not to the page-level action cluster in the header.
+  const paneToolbar = (isMobile || isNarrowSplit) && hasQueue && (
+    <PageToolbar className="mp-pane-nav min-h-10 flex items-center justify-between gap-2">
+      <Segmented
+        semantic="toggle"
+        ariaLabel={t('redesign.mobile.paneSwitcher', '队列与配置')}
+        value={narrowPane}
+        onChange={setNarrowPane}
+        options={narrowPaneOptions}
+      />
+      {isRunning && runProgress ? (
+        <div className="inline-flex items-center gap-1.5 text-xs text-text-secondary tabular-nums min-w-0">
+          <span className="font-semibold text-accent shrink-0">
+            {runProgress.currentIndex}/{runProgress.total}
+          </span>
+          <span className="font-mono text-text-muted shrink-0">{formatElapsed(runElapsedSec)}</span>
         </div>
+      ) : narrowPane === 'detail' ? (
+        <span className="text-xs text-text-muted tabular-nums truncate">
+          {t('redesign.mobile.selectedCount', {
+            selected: enabledCount,
+            total: tasks.length,
+            defaultValue: `${enabledCount}/${tasks.length} 已选`,
+          })}
+        </span>
+      ) : null}
+    </PageToolbar>
+  );
 
-        <div className={clsx('mp-page-header-right', isMobile && '!gap-1.5')}>
-          {isMobile ? (
-            recentlyClosed.length > 0 && (
-              <button
+  return (
+    <PageFrame key="main-view" split className="mp-motion-scope">
+      <PageHeader
+        className={!isMobile ? '!pr-4' : undefined}
+        title={t('redesign.nav.instances', '自动流')}
+        navigation={
+          isMobile ? (
+            <div id="tab-bar-area" className="min-w-0 flex-1 min-h-8">
+              {activeInstance ? (
+                <button
+                  type="button"
+                  data-testid="mobile-flow-picker"
+                  onClick={() => setMobileFlowSheetOpen(true)}
+                  aria-expanded={mobileFlowSheetOpen}
+                  aria-label={t('redesign.nav.instances', '切换自动流')}
+                className="h-8 px-2.5 rounded-md border border-border bg-bg-panel text-reading font-semibold text-text-primary inline-flex items-center gap-1.5 min-w-0 max-w-full hover:bg-bg-hover transition-colors"
+                >
+                  {activeInstance.isRunning && (
+                    <span className="w-2 h-2 rounded-full bg-accent task-running-indicator shrink-0" />
+                  )}
+                  <span className="truncate">{activeInstance.name}</span>
+                  <ChevronDown className="w-3.5 h-3.5 text-text-muted shrink-0" />
+                </button>
+              ) : (
+                <Button
+                  variant="quiet"
+                  icon={<Plus className="size-4" />}
+                  onClick={() => setMobileFlowSheetOpen(true)}
+                  aria-expanded={mobileFlowSheetOpen}
+                >
+                  {t('redesign.nav.newInstance')}
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div
+              id="tab-bar-area"
+              className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden"
+            >
+              {activeInstance && (
+                <TabRail
+                  mode="editable"
+                  ariaLabel={t('redesign.nav.instances', '自动流')}
+                  activeId={activeInstance?.id ?? null}
+                  items={instances.map((inst) => {
+                    const isActive = inst.id === activeInstance?.id;
+                    const isEditing = editingId === inst.id;
+                    const isClosing = closingTabSet.has(inst.id);
+                    const canClose = canCloseFlowTab({
+                      openInstanceCount,
+                      isRunning: inst.isRunning,
+                      isEditing,
+                      isClosing,
+                    });
+                    const isClosable = closableFlowTabIds.has(inst.id);
+                    const { isVisible: isCloseVisible, isArmed: isCloseArmed } =
+                      getFlowTabCloseVisualState(flowTabCloseSnapshot, {
+                        id: inst.id,
+                        isActive,
+                        isClosable,
+                      });
+                    return {
+                      id: inst.id,
+                      content: inst.name,
+                      isRunning: inst.isRunning,
+                      close: {
+                        canClose,
+                        isClosable,
+                        isClosing,
+                        isCloseVisible,
+                        isCloseArmed,
+                      },
+                    };
+                  })}
+                  onSelect={(id) => setActiveInstance(id)}
+                  editable={{
+                    editing: editingId
+                      ? {
+                          id: editingId,
+                          value: editName,
+                          onChange: setEditName,
+                          onCommit: handleSaveRename,
+                          onCancel: () => setEditingId(null),
+                        }
+                      : null,
+                    closeLabel: t('common.close'),
+                    renameHint: t('titleBar.renameInstance'),
+                    onStartEdit: (id) => {
+                      const inst = instances.find((entry) => entry.id === id);
+                      if (!inst) return;
+                      setEditingId(id);
+                      setEditName(inst.name);
+                    },
+                    onClose: (id) => {
+                      const inst = instances.find((entry) => entry.id === id);
+                      if (inst) handleRequestCloseInstances([id], inst.name);
+                    },
+                    onContextMenu: (id, event) => openInstanceContextMenu(event, id),
+                    onPointerEnter: (id) =>
+                      flowTabCloseControllerRef.current?.handlePointerEnter(id),
+                    onPointerLeave: (id) =>
+                      flowTabCloseControllerRef.current?.handlePointerLeave(id),
+                    onPointerDown: (id) =>
+                      flowTabCloseControllerRef.current?.handlePointerDown(id),
+                  }}
+                  layoutKey={flowTabLayoutKey}
+                  revealToken={flowRevealToken}
+                  onOverflowChange={setRailOverflow}
+                  showEdgeFades
+                  trailing={
+                    railOverflow ? (
+                      <button
+                        ref={quickPickBtnRef}
+                        type="button"
+                        onClick={handleOpenQuickPick}
+                        aria-expanded={quickPickOpen}
+                        aria-label={t('redesign.nav.instances', '切换自动流')}
+                        data-mp-tooltip={t('redesign.nav.instances', '切换自动流')}
+                    className="w-6 h-7 rounded-xs inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors shrink-0"
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </button>
+                    ) : undefined
+                  }
+                />
+              )}
+              <Button
+                ref={addFlowBtnRef}
+                variant="quiet"
+                iconOnly
+                icon={<Plus className="size-4" />}
+                ariaLabel={t('redesign.nav.newInstance')}
+                tooltip={t('redesign.nav.newInstance')}
+                aria-expanded={addFlowOpen}
+                onClick={handleOpenAddFlowMenu}
+              />
+            </div>
+          )
+        }
+        context={
+          !isMobile && isRunning && runProgress ? (
+                <div className="hidden xl:inline-flex items-center gap-2 text-body text-text-secondary tabular-nums whitespace-nowrap mr-1">
+              <span className="w-2 h-2 rounded-full bg-accent task-running-indicator shrink-0" />
+              <span className="font-semibold text-accent">{t('redesign.nav.running')}</span>
+              <span className="text-text-muted">·</span>
+              <span>
+                {runProgress.currentIndex}/{runProgress.total}
+              </span>
+              <span className="text-text-muted">·</span>
+              <span className="font-mono text-text-muted">{formatElapsed(runElapsedSec)}</span>
+            </div>
+          ) : undefined
+        }
+        actions={
+          <>
+            {isMobile && recentlyClosed.length > 0 && (
+              <Button
                 ref={recentBtnRef}
-                type="button"
+                variant="quiet"
+                iconOnly
+                icon={<History className="w-3.5 h-3.5" />}
                 data-testid="mobile-recently-closed"
                 onClick={() => setShowRecentlyClosed((v) => !v)}
                 aria-expanded={showRecentlyClosed}
-                aria-label={t('recentlyClosed.title', '最近关闭')}
-                title={t('recentlyClosed.title', '最近关闭')}
-                className={clsx(
-                  'mp-icon-btn relative',
-                  showRecentlyClosed && '!border-accent !bg-[var(--mp-accent-soft)] !text-accent',
-                )}
-              >
-                <History className="w-3.5 h-3.5" />
-              </button>
-            )
-          ) : (
-            <>
-              {hasFlows && isRunning && runProgress && (
-                <div className="hidden xl:inline-flex items-center gap-2 text-[12px] text-text-secondary tabular-nums whitespace-nowrap mr-1">
-                  <span className="w-2 h-2 rounded-full bg-accent task-running-indicator shrink-0" />
-                  <span className="font-semibold text-accent">{t('redesign.nav.running')}</span>
-                  <span className="text-text-muted">·</span>
-                  <span>
-                    {runProgress.currentIndex}/{runProgress.total}
-                  </span>
-                  <span className="text-text-muted">·</span>
-                  <span className="font-mono text-text-muted">{formatElapsed(runElapsedSec)}</span>
-                </div>
-              )}
+                ariaLabel={t('recentlyClosed.title', '最近关闭')}
+                tooltip={t('recentlyClosed.title', '最近关闭')}
+                className={showRecentlyClosed ? '!bg-[var(--mp-accent-soft)] !text-accent' : undefined}
+              />
+            )}
+            {/* Portal destination for persistent desktop Toolbar header actions. */}
+            <div
+              ref={setToolbarSlotEl}
+              className={clsx('inline-flex items-center gap-1.5 md:gap-2 shrink-0', !activeInstance && 'hidden')}
+            />
+          </>
+        }
+      />
+      {paneToolbar}
 
-              {hasFlows && isNarrowSplit && (
-                <div className="mp-segmented shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setNarrowPane('queue')}
-                    className={clsx('mp-seg-item !h-7 !px-2 text-xs', narrowPane === 'queue' && 'active')}
-                  >
-                    {t('redesign.mobile.queueTab')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setNarrowPane('detail')}
-                    className={clsx('mp-seg-item !h-7 !px-2 text-xs', narrowPane === 'detail' && 'active')}
-                  >
-                    {t('redesign.mobile.configTab')}
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-
-          {/* Portal destination for persistent desktop Toolbar header actions (Desktop: Schedule + Start/Stop; Mobile: Compact Schedule + Start/Stop) */}
-          <div
-            ref={setToolbarSlotEl}
-            className={clsx('inline-flex items-center gap-1.5 md:gap-2 shrink-0', !hasFlows && 'hidden')}
-          />
-        </div>
-      </header>
-
-      {/* Mobile unified Queue / Detail subbar (Q4: single-pane switch across entire 375–767px range) */}
-      {isMobile && hasFlows && (
-        <div className="h-10 shrink-0 px-3 border-b border-border bg-bg-canvas flex items-center justify-between gap-2">
-          <div className="mp-segmented shrink-0">
-            <button
-              type="button"
-              onClick={() => setNarrowPane('queue')}
-              className={clsx('mp-seg-item !h-7 !px-2.5 text-xs', narrowPane === 'queue' && 'active')}
-            >
-              {t('redesign.mobile.queueTab', '队列')} · {tasks.length}
-            </button>
-            <button
-              type="button"
-              onClick={() => setNarrowPane('detail')}
-              className={clsx('mp-seg-item !h-7 !px-2.5 text-xs', narrowPane === 'detail' && 'active')}
-            >
-              {t('redesign.mobile.configTab', '配置')}
-            </button>
-          </div>
-          {isRunning && runProgress ? (
-            <div className="inline-flex items-center gap-1.5 text-xs text-text-secondary tabular-nums min-w-0">
-              <span className="font-semibold text-accent shrink-0">
-                {runProgress.currentIndex}/{runProgress.total}
-              </span>
-              <span className="font-mono text-text-muted shrink-0">{formatElapsed(runElapsedSec)}</span>
-            </div>
-          ) : narrowPane === 'detail' ? (
-            <span className="text-xs text-text-muted tabular-nums truncate">
-              {t('redesign.mobile.selectedCount', {
-                selected: enabledCount,
-                total: tasks.length,
-                defaultValue: `${enabledCount}/${tasks.length} 已选`,
-              })}
-            </span>
-          ) : null}
-        </div>
-      )}
-
-      {/* Zero-Flows Empty State (Chapter 8 m1-05-empty-no-flows.html) */}
-      {!hasFlows ? (
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-6 md:px-8 md:py-10 flex flex-col items-center justify-center gap-6 md:gap-8">
-          <div className="flex flex-col items-center text-center gap-3 max-w-[440px]">
-            <span className="w-12 h-12 rounded-[8px] bg-bg-panel inline-flex items-center justify-center">
-              <img src={GAME_ICONS.footprint} alt="" aria-hidden="true" className="w-7 h-7 object-contain" />
-            </span>
-            <h2 className="text-[18px] font-semibold leading-6 text-text-primary">{t('preset.emptyFlowsTitle')}</h2>
-            <p className="text-sm text-text-muted leading-5">
-              {t('preset.emptyFlowsDesc')}
-            </p>
-            <div className="pt-1">
-              <button type="button" onClick={handleCreateBlankFlow} className="mp-btn mp-btn-sm mp-btn-primary">
-                <Plus className="w-4 h-4" />
-                <span>{t('redesign.nav.blankInstance', '新建空白自动流')}</span>
-              </button>
-            </div>
-          </div>
-
-          {presets.length > 0 && (
-            <div className="w-full max-w-[640px] flex flex-col gap-3">
-              <div className="flex items-center justify-between px-1 text-xs font-semibold text-text-muted">
-                <span>{t('preset.fromPreset', '从内置预设新建')}</span>
-                <span className="font-normal">{t('preset.presetHint')}</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {presets.map((preset) => {
-                  const label = resolveI18nText(preset.label, translations) || preset.name;
-                  const desc = preset.description ? resolveI18nText(preset.description, translations) : '';
-                  return (
-                    <button
-                      key={preset.name}
-                      type="button"
-                      onClick={() => handleCreateFromPreset(preset.name, label)}
-                      className="rounded-[8px] border border-border bg-bg-elevated p-4 flex items-center justify-between gap-3 text-left hover:border-[var(--mp-selected-border)] hover:bg-[var(--mp-accent-soft)] transition-colors"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <img
-                          src={resolvePresetIcon(preset)}
-                          alt=""
-                          aria-hidden="true"
-                          className="w-6 h-6 shrink-0 object-contain"
-                        />
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-text-primary truncate">{label}</div>
-                          {desc && <div className="text-xs text-text-muted mt-0.5 truncate">{desc}</div>}
-                        </div>
-                      </div>
-                      <span className="text-xs text-text-muted tabular-nums shrink-0">
-                        {t('preset.taskItemCount', { count: preset.task.length })}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      ) : (
+      {/* Startup and config sync can briefly leave the workspace without a flow. */}
+      {activeInstance && (
         <>
           {/* Split Workspace: Resizable Queue column (default 320px, 260–440px) + Fluid Detail/AddTask Pane */}
-          <div ref={setSplitContainerEl} className="flex-1 min-h-0 flex overflow-hidden relative">
-        {(!isNarrowSplit || narrowPane === 'queue') && (
+          <div ref={setSplitContainerEl} className="mp-page-panes flex-1 min-h-0 flex overflow-hidden relative">
+        {hasQueue && (!isNarrowSplit || narrowPane === 'queue') && (
           <section
             id="task-queue-area"
             aria-label={t('taskList.title', 'Task Queue')}
             style={isNarrowSplit ? undefined : { width: `${effectiveQueueWidth}px` }}
             className={clsx(
-              'shrink-0 border-r border-border flex flex-col min-h-0 bg-bg-canvas overflow-hidden',
-              isNarrowSplit && 'flex-1 w-full border-r-0',
+              'shrink-0 flex flex-col min-h-0 bg-bg-canvas overflow-hidden',
+              // TaskList already includes 0.625rem of padding around its rows.
+              !isMobile && 'pl-[calc(var(--mp-page-gutter)-0.625rem)]',
+              isNarrowSplit && 'flex-1 w-full',
             )}
           >
             {/* 44px .queue-head */}
-            <div className="h-11 shrink-0 px-4 border-b border-border flex items-center justify-between gap-2 text-[13px] text-text-secondary select-none">
+            <div className="mp-queue-toolbar shrink-0 px-4 flex items-center justify-between gap-2 text-reading text-text-secondary select-none">
               {isRunning && runProgress ? (
                 isMobile ? (
-                  <span className="tabular-nums text-[12.5px] text-text-secondary truncate">
+                  <span className="tabular-nums text-body text-text-secondary truncate">
                     {t('redesign.task.selectedRunInOrder', { selected: enabledCount, total: tasks.length })}
                   </span>
                 ) : (
-                  <span className="tabular-nums text-[12px] text-text-muted shrink-0">
+                  <span className="tabular-nums text-body text-text-muted shrink-0">
                     {t('redesign.task.completedProgress', {
                       completed: runProgress.completed,
                       total: runProgress.total,
@@ -1257,47 +1187,34 @@ export function DesktopMainWorkspace() {
                 )
               ) : (
                 <>
-                  <button
-                    type="button"
+                  <Button
+                    variant="quiet"
+                    iconOnly
                     disabled={!activeInstance || tasks.length === 0 || isRunning}
                     onClick={() => activeInstance && selectAllTasks(activeInstance.id, !allEnabled)}
                     role="checkbox"
                     aria-checked={allEnabled || (someEnabled ? 'mixed' : false)}
-                    aria-label={allEnabled ? t('taskList.deselectAll') : t('taskList.selectAll')}
-                    className="mp-ghost-icon -ml-2 disabled:cursor-not-allowed"
-                    title={allEnabled ? t('taskList.deselectAll') : t('taskList.selectAll')}
-                  >
-                    <span
-                      className={clsx(
-                        'w-4 h-4 rounded-[4px] inline-flex items-center justify-center border transition-colors shrink-0',
-                        allEnabled || someEnabled
-                          ? 'bg-accent border-accent text-on-accent'
-                          : 'bg-bg-elevated border-border-strong',
-                      )}
-                    >
-                      {allEnabled ? (
-                        <Check className="w-3 h-3 stroke-[2.5]" />
-                      ) : someEnabled ? (
-                        <Minus className="w-3 h-3 stroke-[2.5]" />
-                      ) : null}
-                    </span>
-                  </button>
+                    ariaLabel={allEnabled ? t('taskList.deselectAll') : t('taskList.selectAll')}
+                    tooltip={allEnabled ? t('taskList.deselectAll') : t('taskList.selectAll')}
+                    className="-ml-1"
+                    icon={
+                      <CheckboxMark state={allEnabled ? 'on' : someEnabled ? 'mixed' : 'off'} />
+                    }
+                  />
 
-                  <Tooltip content={t('taskList.addTask')}>
-                    <button
-                      id="add-task-button"
-                      type="button"
-                      onClick={() => {
-                        toggleAddTaskPanel();
-                        if (isNarrowSplit) setNarrowPane('detail');
-                      }}
-                      className="mp-ghost-icon"
-                      aria-expanded={showAddTaskPanel}
-                      aria-label={t('taskList.addTask')}
-                    >
-                      <Plus className="size-4" />
-                    </button>
-                  </Tooltip>
+                  <Button
+                    id="add-task-button"
+                    variant="quiet"
+                    iconOnly
+                    icon={<Plus className="size-4" />}
+                    ariaLabel={t('taskList.addTask')}
+                    tooltip={t('taskList.addTask')}
+                    onClick={() => {
+                      toggleAddTaskPanel();
+                      if (isNarrowSplit) setNarrowPane('detail');
+                    }}
+                    aria-expanded={showAddTaskPanel}
+                  />
                 </>
               )}
             </div>
@@ -1315,19 +1232,19 @@ export function DesktopMainWorkspace() {
         )}
 
         {/* Draggable vertical queue resize handle (Chapter 8: 8px hit-area, 2px blue hover guide, double-click reset) */}
-        {!isNarrowSplit && (
+        {hasQueue && !isNarrowSplit && (
           <div
             role="separator"
             aria-orientation="vertical"
             aria-label={t('taskList.title', '调整队列宽度')}
-            title={t('preset.resizeQueueHint')}
+            data-mp-tooltip={t('preset.resizeQueueHint')}
             onPointerDown={handleQueueResizePointerDown}
             onDoubleClick={handleResetQueueWidth}
             className="mp-resize-v"
           />
         )}
 
-        {(!isNarrowSplit || narrowPane === 'detail') && (
+        {(!hasQueue || !isNarrowSplit || narrowPane === 'detail') && (
           <section
             aria-label={
               showAddTaskPanel
@@ -1336,11 +1253,11 @@ export function DesktopMainWorkspace() {
                   ? t('preset.emptyTitle')
                   : t('taskItem.options', 'Task Options')
             }
-            className="flex-1 min-w-0 flex flex-col min-h-0 bg-bg-canvas overflow-hidden"
+            className="mp-page-pane flex-1 min-w-0 flex flex-col min-h-0 bg-bg-canvas overflow-hidden"
           >
             {showAddTaskPanel ? (
               <AddTaskPanel desktopMode onDone={() => setShowAddTaskPanel(false)} />
-            ) : activeInstance && tasks.length === 0 ? (
+            ) : tasks.length === 0 ? (
               <EmptyInstanceGuide
                 instanceId={activeInstance.id}
                 variant="pane"
@@ -1348,14 +1265,12 @@ export function DesktopMainWorkspace() {
                 onAddTask={() => setShowAddTaskPanel(true)}
               />
             ) : (
-              activeInstance && (
-                <TaskDetailPanel
-                  instanceId={activeInstance.id}
-                  task={resolvedSelectedTask}
-                  runElapsedSec={runElapsedSec}
-                  runProgress={runProgress}
-                />
-              )
+              <TaskDetailPanel
+                instanceId={activeInstance.id}
+                task={resolvedSelectedTask}
+                runElapsedSec={runElapsedSec}
+                runProgress={runProgress}
+              />
             )}
           </section>
         )}
@@ -1381,13 +1296,13 @@ export function DesktopMainWorkspace() {
             ref={addFlowMenuRef}
             role="menu"
             style={{ top: addFlowPos.top, left: addFlowPos.left }}
-            className="fixed z-[160] w-[280px] max-h-[75vh] overflow-y-auto rounded-[8px] border border-border-strong bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]"
+            className="fixed z-[160] w-[280px] max-h-[75vh] overflow-y-auto rounded-md border border-border-strong bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]"
           >
             <button
               type="button"
               role="menuitem"
               onClick={handleCreateBlankFlow}
-              className="w-full h-9 px-2 rounded-[4px] text-left text-[13px] font-semibold text-text-primary hover:bg-bg-hover transition-colors flex items-center gap-2"
+              className="w-full h-9 px-2 rounded-xs text-left text-reading font-semibold text-text-primary hover:bg-bg-hover transition-colors flex items-center gap-2"
             >
               <Plus className="w-4 h-4 text-text-secondary shrink-0" />
               <span>{t('redesign.nav.blankInstance', '新建空白自动流')}</span>
@@ -1400,7 +1315,7 @@ export function DesktopMainWorkspace() {
                   setAddFlowOpen(false);
                   setShowRecentlyClosed(true);
                 }}
-                className="flex w-full h-9 items-center gap-2 rounded px-2 text-[13px] text-text-primary hover:bg-bg-hover"
+                className="flex w-full h-9 items-center gap-2 rounded px-2 text-reading text-text-primary hover:bg-bg-hover"
               >
                 <History className="size-4 text-text-secondary" />
                 {t('recentlyClosed.title')}
@@ -1409,7 +1324,7 @@ export function DesktopMainWorkspace() {
             {presets.length > 0 && (
               <>
                 <div className="my-1 h-px bg-border" />
-                <div className="px-2 py-1 text-[12px] font-semibold text-text-muted">
+                <div className="px-2 py-1 text-body font-semibold text-text-muted">
                   {t('preset.fromPreset', '从内置预设新建')}
                 </div>
                 {presets.map((preset) => {
@@ -1420,7 +1335,7 @@ export function DesktopMainWorkspace() {
                       type="button"
                       role="menuitem"
                       onClick={() => handleCreateFromPreset(preset.name, label)}
-                      className="w-full h-9 px-2 rounded-[4px] text-left text-[13px] text-text-primary hover:bg-bg-hover transition-colors flex items-center justify-between gap-2"
+                      className="w-full h-9 px-2 rounded-xs text-left text-reading text-text-primary hover:bg-bg-hover transition-colors flex items-center justify-between gap-2"
                     >
                       <span className="flex items-center gap-2 min-w-0">
                         <img
@@ -1440,12 +1355,12 @@ export function DesktopMainWorkspace() {
               </>
             )}
             <div className="my-1 h-px bg-border" />
-            <div className="px-2 py-1 text-[12px] font-semibold text-text-muted">{t('preset.importToCreate')}</div>
+            <div className="px-2 py-1 text-body font-semibold text-text-muted">{t('preset.importToCreate')}</div>
             <button
               type="button"
               role="menuitem"
               onClick={() => void handleImportNewFlow('clipboard')}
-              className="w-full h-9 px-2 rounded-[4px] text-left text-[13px] text-text-primary hover:bg-bg-hover transition-colors flex items-center gap-2"
+              className="w-full h-9 px-2 rounded-xs text-left text-reading text-text-primary hover:bg-bg-hover transition-colors flex items-center gap-2"
             >
               <ClipboardPaste className="w-4 h-4 text-text-secondary shrink-0" />
               <span>{t('contextMenu.importFromClipboard', '从剪贴板导入')}</span>
@@ -1454,7 +1369,7 @@ export function DesktopMainWorkspace() {
               type="button"
               role="menuitem"
               onClick={() => void handleImportNewFlow('file')}
-              className="w-full h-9 px-2 rounded-[4px] text-left text-[13px] text-text-primary hover:bg-bg-hover transition-colors flex items-center gap-2"
+              className="w-full h-9 px-2 rounded-xs text-left text-reading text-text-primary hover:bg-bg-hover transition-colors flex items-center gap-2"
             >
               <FileText className="w-4 h-4 text-text-secondary shrink-0" />
               <span>{t('contextMenu.importFromTxt', '从 TXT 文件导入')}</span>
@@ -1471,7 +1386,7 @@ export function DesktopMainWorkspace() {
             ref={quickPickMenuRef}
             role="menu"
             style={{ top: quickPickPos.top, left: quickPickPos.left }}
-            className="fixed z-[160] w-[240px] max-h-[300px] overflow-y-auto rounded-[8px] border border-border bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]"
+            className="fixed z-[160] w-[240px] max-h-[300px] overflow-y-auto rounded-md border border-border bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]"
           >
             <FlowQuickPickMenu
               instances={instances}
@@ -1510,7 +1425,7 @@ export function DesktopMainWorkspace() {
           maxHeight="80dvh"
         >
           <div className="divide-y divide-border">
-            {hasFlows && (
+            {activeInstance && (
               <div className="p-3 space-y-1">
                 <div className="px-2 pb-1 text-xs font-semibold text-text-muted">
                   {t('redesign.mobile.currentFlowsHint', '当前自动流（点击切换）')}
@@ -1522,9 +1437,9 @@ export function DesktopMainWorkspace() {
                     <div
                       key={inst.id}
                       className={clsx(
-                        'min-h-10 px-2.5 py-1.5 rounded-[8px] flex items-center gap-2 transition-colors',
+                        'min-h-10 px-2.5 py-1.5 rounded-md flex items-center gap-2 transition-colors',
                         isActive
-                          ? 'bg-[var(--mp-selected-bg)] text-accent font-semibold'
+                          ? 'mp-btn-selected'
                           : 'text-text-primary hover:bg-bg-hover',
                       )}
                     >
@@ -1544,12 +1459,12 @@ export function DesktopMainWorkspace() {
                                 setEditingId(null);
                               }
                             }}
-                            className="flex-1 min-w-0 h-8 px-2 text-[13px] rounded-[6px] border border-accent bg-bg-elevated text-text-primary focus:outline-none"
+                            className="flex-1 min-w-0 h-8 px-2 text-reading rounded-sm border border-accent bg-bg-elevated text-text-primary focus:outline-none"
                           />
                           <button
                             type="button"
                             onClick={handleSaveRename}
-                            className="h-8 px-2.5 rounded-[6px] bg-accent text-on-accent text-xs font-semibold shrink-0"
+                            className="mp-btn mp-btn-sm mp-btn-primary shrink-0"
                           >
                             {t('common.save', '保存')}
                           </button>
@@ -1562,7 +1477,7 @@ export function DesktopMainWorkspace() {
                               setActiveInstance(inst.id);
                               setMobileFlowSheetOpen(false);
                             }}
-                            className="flex-1 min-w-0 flex items-center gap-2 text-left text-[13px]"
+                            className="flex-1 min-w-0 flex items-center gap-2 text-left text-reading"
                           >
                             <span
                               className={clsx(
@@ -1589,7 +1504,7 @@ export function DesktopMainWorkspace() {
                                 setEditingId(inst.id);
                                 setEditName(inst.name);
                               }}
-                              className="w-7 h-7 rounded-[6px] inline-flex items-center justify-center text-text-muted hover:bg-bg-hover hover:text-text-primary"
+                              className="w-7 h-7 rounded-sm inline-flex items-center justify-center text-text-muted hover:bg-bg-hover hover:text-text-primary"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
@@ -1601,7 +1516,7 @@ export function DesktopMainWorkspace() {
                                   setMobileFlowSheetOpen(false);
                                   handleRequestCloseInstances([inst.id], inst.name);
                                 }}
-                                className="w-7 h-7 rounded-[6px] inline-flex items-center justify-center text-text-muted hover:bg-error/10 hover:text-error"
+                                className="w-7 h-7 rounded-sm inline-flex items-center justify-center text-text-muted hover:bg-error/10 hover:text-error"
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>
@@ -1636,7 +1551,7 @@ export function DesktopMainWorkspace() {
                           duplicateInstance(activeInstance.id);
                           setMobileFlowSheetOpen(false);
                         }}
-                        className="w-full h-10 px-2.5 rounded-[8px] flex items-center gap-2.5 text-[13px] font-medium text-text-primary hover:bg-bg-hover text-left"
+                        className="w-full h-10 px-2.5 rounded-md flex items-center gap-2.5 text-reading font-medium text-text-primary hover:bg-bg-hover text-left"
                       >
                         <Copy className="w-4 h-4 text-text-secondary shrink-0" />
                         <span>{t('contextMenu.duplicateInstance', '复制自动流')}</span>
@@ -1647,7 +1562,7 @@ export function DesktopMainWorkspace() {
                             type="button"
                             disabled={activeIndex <= 0}
                             onClick={() => reorderInstances(activeIndex, activeIndex - 1)}
-                            className="h-9 px-2.5 rounded-[8px] border border-border bg-bg-panel/60 text-xs font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5"
+                            className="h-9 px-2.5 rounded-md border border-border bg-bg-panel/60 text-xs font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5"
                           >
                             <ArrowUp className="w-3.5 h-3.5 text-text-secondary shrink-0" />
                             <span>{t('contextMenu.moveUp', '上移')}</span>
@@ -1656,7 +1571,7 @@ export function DesktopMainWorkspace() {
                             type="button"
                             disabled={activeIndex < 0 || activeIndex >= instances.length - 1}
                             onClick={() => reorderInstances(activeIndex, activeIndex + 1)}
-                            className="h-9 px-2.5 rounded-[8px] border border-border bg-bg-panel/60 text-xs font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5"
+                            className="h-9 px-2.5 rounded-md border border-border bg-bg-panel/60 text-xs font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5"
                           >
                             <ArrowDown className="w-3.5 h-3.5 text-text-secondary shrink-0" />
                             <span>{t('contextMenu.moveDown', '下移')}</span>
@@ -1670,7 +1585,7 @@ export function DesktopMainWorkspace() {
                           setMobileFlowSheetOpen(false);
                           handleExportFlowToClipboard(activeInstance);
                         }}
-                        className="w-full h-10 px-2.5 rounded-[8px] flex items-center gap-2.5 text-[13px] font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed text-left"
+                        className="w-full h-10 px-2.5 rounded-md flex items-center gap-2.5 text-reading font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed text-left"
                       >
                         <ClipboardCopy className="w-4 h-4 text-text-secondary shrink-0" />
                         <span>{t('contextMenu.exportToClipboard', '复制配置到剪贴板')}</span>
@@ -1682,7 +1597,7 @@ export function DesktopMainWorkspace() {
                           setMobileFlowSheetOpen(false);
                           handleExportFlowToFile(activeInstance);
                         }}
-                        className="w-full h-10 px-2.5 rounded-[8px] flex items-center gap-2.5 text-[13px] font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed text-left"
+                        className="w-full h-10 px-2.5 rounded-md flex items-center gap-2.5 text-reading font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed text-left"
                       >
                         <Download className="w-4 h-4 text-text-secondary shrink-0" />
                         <span>{t('contextMenu.exportToTxt', '导出配置为 TXT')}</span>
@@ -1704,7 +1619,7 @@ export function DesktopMainWorkspace() {
                   setMobileFlowSheetOpen(false);
                   handleCreateBlankFlow();
                 }}
-                className="w-full h-10 px-2.5 rounded-[8px] flex items-center gap-2.5 text-[13px] font-semibold text-accent hover:bg-bg-hover text-left"
+                className="w-full h-10 px-2.5 rounded-md flex items-center gap-2.5 text-reading font-semibold text-accent hover:bg-bg-hover text-left"
               >
                 <Plus className="w-4 h-4 shrink-0" />
                 <span>{t('redesign.nav.blankInstance', '新建空白自动流')}</span>
@@ -1719,7 +1634,7 @@ export function DesktopMainWorkspace() {
                       setMobileFlowSheetOpen(false);
                       handleCreateFromPreset(preset.name, label);
                     }}
-                    className="w-full h-10 px-2.5 rounded-[8px] flex items-center justify-between gap-2 text-[13px] text-text-primary hover:bg-bg-hover text-left"
+                    className="w-full h-10 px-2.5 rounded-md flex items-center justify-between gap-2 text-reading text-text-primary hover:bg-bg-hover text-left"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <img
@@ -1742,7 +1657,7 @@ export function DesktopMainWorkspace() {
                   setMobileFlowSheetOpen(false);
                   void handleImportNewFlow('clipboard');
                 }}
-                className="w-full h-10 px-2.5 rounded-[8px] flex items-center gap-2.5 text-[13px] text-text-primary hover:bg-bg-hover text-left"
+                className="w-full h-10 px-2.5 rounded-md flex items-center gap-2.5 text-reading text-text-primary hover:bg-bg-hover text-left"
               >
                 <ClipboardPaste className="w-4 h-4 text-text-secondary shrink-0" />
                 <span>{t('contextMenu.importFromClipboard', '从剪贴板导入')}</span>
@@ -1753,7 +1668,7 @@ export function DesktopMainWorkspace() {
                   setMobileFlowSheetOpen(false);
                   void handleImportNewFlow('file');
                 }}
-                className="w-full h-10 px-2.5 rounded-[8px] flex items-center gap-2.5 text-[13px] text-text-primary hover:bg-bg-hover text-left"
+                className="w-full h-10 px-2.5 rounded-md flex items-center gap-2.5 text-reading text-text-primary hover:bg-bg-hover text-left"
               >
                 <FileText className="w-4 h-4 text-text-secondary shrink-0" />
                 <span>{t('contextMenu.importFromTxt', '从 TXT 文件导入')}</span>
@@ -1797,6 +1712,6 @@ export function DesktopMainWorkspace() {
           onCancel={() => setCloseConfirm(null)}
         />
       )}
-    </div>
+    </PageFrame>
   );
 }

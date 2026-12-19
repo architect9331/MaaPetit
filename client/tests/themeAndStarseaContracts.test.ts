@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   isValidHexColor,
   onAccentColor,
+  readableText,
   resolveCtaColors,
   sanitizeHexColor,
   type AccentTheme,
@@ -37,15 +38,15 @@ describe('Light 3-tier and Dark Preset D theme token contracts', () => {
   const dark = readJson<ModeTheme>('dark.json');
 
   it('locks exact 3-tier surfaces for Light and Dark Preset D', () => {
-    expect(light.bg.chrome).toBe('#eef2f7');
-    expect(light.bg.primary).toBe('#f8fafc');
-    expect(light.bg.log).toBe('#f8fafc');
+    expect(light.bg.chrome).toBe('#efefef');
+    expect(light.bg.primary).toBe('#f8f8f8');
+    expect(light.bg.log).toBe('#f8f8f8');
     expect(light.bg.elevated).toBe('#ffffff');
 
-    expect(dark.bg.chrome).toBe('#1e2128');
-    expect(dark.bg.primary).toBe('#16181d');
-    expect(dark.bg.log).toBe('#16181d');
-    expect(dark.bg.elevated).toBe('#242832');
+    expect(dark.bg.chrome).toBe('#212121');
+    expect(dark.bg.primary).toBe('#181818');
+    expect(dark.bg.log).toBe('#181818');
+    expect(dark.bg.elevated).toBe('#282828');
   });
 
   it('maintains WCAG AA >= 4.5:1 contrast for primary & secondary text across all 3 surfaces in both modes', () => {
@@ -111,14 +112,26 @@ describe('Light 3-tier and Dark Preset D theme token contracts', () => {
 
     for (const accent of allAccents) {
       for (const isDark of [false, true]) {
+        const mode = isDark ? dark : light;
+        for (const key of ['default', 'hover'] as const) {
+          const fill = (isDark && accent.dark?.[key]) || accent[key];
+          if (isValidHexColor(fill)) expect(contrastRatio(fill, onAccentColor(fill))).toBeGreaterThanOrEqual(4.5);
+          const text = readableText(fill, mode);
+          for (const bg of [mode.bg.chrome!, mode.bg.primary, mode.bg.secondary, mode.bg.tertiary, mode.bg.elevated!]) {
+            expect(contrastRatio(text, bg)).toBeGreaterThanOrEqual(4.5);
+          }
+        }
         const cta = resolveCtaColors(accent, isDark);
         expect(isValidHexColor(cta.bg)).toBe(true);
         expect(isValidHexColor(cta.hover)).toBe(true);
         expect(cta.text).toBe(onAccentColor(cta.bg));
         expect(cta.hoverText).toBe(onAccentColor(cta.hover));
-        const minContrast = accent.name === 'quece' || accent.name.startsWith('custom-') ? 4.5 : 3.5;
-        expect(contrastRatio(cta.text, cta.bg), `${accent.name} dark=${isDark} bg`).toBeGreaterThanOrEqual(minContrast);
-        expect(contrastRatio(cta.hoverText, cta.hover), `${accent.name} dark=${isDark} hover`).toBeGreaterThanOrEqual(minContrast);
+        if (builtInNames.includes(accent.name)) {
+          expect(cta.text).toBe('#ffffff');
+          expect(cta.hoverText).toBe('#ffffff');
+        }
+        expect(contrastRatio(cta.text, cta.bg), `${accent.name} dark=${isDark} bg`).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(cta.hoverText, cta.hover), `${accent.name} dark=${isDark} hover`).toBeGreaterThanOrEqual(4.5);
       }
     }
 

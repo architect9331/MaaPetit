@@ -49,6 +49,7 @@ import {
 } from '@/types/pretasks';
 import type { TaskConfig, ControllerConfig } from '@/types/maa';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { Button } from '@/components/ui/Button';
 import { normalizeAgentConfigs } from '@/types/interface';
 import {
   buildDesktopWindowControllerConfig,
@@ -1885,8 +1886,8 @@ export function Toolbar({
     return t('taskList.startTasks');
   };
 
-  // 获取按钮的 title 提示
-  const getButtonTitle = () => {
+  // Only explain errors here. Collapsed labels are handled by the shared tooltip.
+  const getButtonHint = () => {
     if (autoConnectError) {
       return autoConnectError;
     }
@@ -1917,51 +1918,25 @@ export function Toolbar({
         : t('taskList.startTasks');
 
   const startStopButton = (
-    <button
-      type="button"
+    <Button
+      variant={isStopping ? 'warning' : isStartStopRunning ? 'danger' : 'primary'}
+      icon={
+        isStopping || isStarting ? (
+          <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+        ) : isStartStopRunning ? (
+          <StopCircle className="w-3.5 h-3.5 shrink-0" />
+        ) : (
+          <Play className="w-3.5 h-3.5 shrink-0" />
+        )
+      }
+      collapseLabel={desktopHeaderMode}
       data-role="start-stop-button"
       onClick={() => void handleStartStop()}
       disabled={isDisabled || isStopping || (isStarting && !isStartStopRunning)}
-      className={clsx(
-        desktopHeaderMode
-          ? clsx(
-              'mp-btn mp-btn-sm whitespace-nowrap shrink-0',
-              !isMobile && 'mp-header-action',
-              isMobile && 'max-w-[116px] overflow-hidden',
-            )
-          : 'flex items-center gap-1.5 px-3.5 h-9 rounded-[8px] text-sm font-semibold whitespace-nowrap shrink-0 transition-all',
-        isStopping
-          ? '!bg-warning !text-white !border-transparent'
-          : isStartStopRunning
-            ? 'mp-btn-danger'
-            : isStarting
-              ? '!bg-success !text-white !border-transparent'
-              : isDisabled
-                ? desktopHeaderMode
-                  ? 'opacity-50 cursor-not-allowed'
-                  : 'bg-bg-active text-text-tertiary cursor-not-allowed'
-                : 'mp-btn-primary',
-      )}
-      title={getButtonTitle() ?? startStopLabel}
+      tooltip={getButtonHint() ?? startStopLabel}
     >
-      {isStopping ? (
-        <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-      ) : isStartStopRunning ? (
-        <StopCircle className="w-3.5 h-3.5 shrink-0" />
-      ) : isStarting ? (
-        <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-      ) : (
-        <Play className="w-3.5 h-3.5 shrink-0" />
-      )}
-      <span
-        className={clsx(
-          desktopHeaderMode && !isMobile && 'mp-header-action-label',
-          desktopHeaderMode && isMobile && 'truncate min-w-0',
-        )}
-      >
-        {startStopLabel}
-      </span>
-    </button>
+      {startStopLabel}
+    </Button>
   );
 
   const barContent = desktopHeaderMode ? (
@@ -1971,7 +1946,7 @@ export function Toolbar({
         <div ref={scheduleAnchorRef} className="relative">
           <ScheduleButton
             desktopHeaderMode
-            compactIconOnly
+            compactIconOnly={!nextScheduleLabel || !!(instance && scheduleExecutions[instance.id])}
             nextScheduleLabel={nextScheduleLabel}
             enabledCount={enabledPolicies.length}
             scheduleExecution={instance ? scheduleExecutions[instance.id] : null}
@@ -2028,7 +2003,7 @@ export function Toolbar({
               ? 'text-text-muted cursor-not-allowed'
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
           )}
-          title={allEnabled ? t('taskList.deselectAll') : t('taskList.selectAll')}
+          data-mp-tooltip={allEnabled ? t('taskList.deselectAll') : t('taskList.selectAll')}
         >
           {allEnabled ? <CheckSquare className="w-4 h-4 shrink-0" /> : <Square className="w-4 h-4 shrink-0" />}
           <span className="hidden @[360px]:inline">
@@ -2047,7 +2022,7 @@ export function Toolbar({
                 ? 'text-text-muted cursor-not-allowed'
                 : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
             )}
-            title={anyExpanded ? t('taskList.collapseAll') : t('taskList.expandAll')}
+            data-mp-tooltip={anyExpanded ? t('taskList.collapseAll') : t('taskList.expandAll')}
           >
             {anyExpanded ? (
               <ChevronsDownUp className="w-4 h-4 shrink-0" />
@@ -2067,10 +2042,10 @@ export function Toolbar({
           className={clsx(
             'flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-sm whitespace-nowrap shrink-0 transition-colors',
             showAddPanel
-              ? 'bg-accent/10 text-accent'
+              ? 'mp-btn-selected'
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
           )}
-          title={t('taskList.addTask')}
+          data-mp-tooltip={t('taskList.addTask')}
         >
           <Plus className="w-4 h-4 shrink-0" />
           <span className="hidden @[360px]:inline">{t('taskList.addTask')}</span>

@@ -126,6 +126,7 @@ export function cropMarketWindowInfo(now = Date.now(), server: GameServer = 'cn'
     return {
       label: i18n.t('quickAssist.marketEvening'),
       nextLabel: i18n.t('quickAssist.marketNextMorning'),
+      nextShortLabel: i18n.t('quickAssist.marketMorning'),
       countdown: nextDailyResetCountdown(now, server),
     };
   }
@@ -133,12 +134,14 @@ export function cropMarketWindowInfo(now = Date.now(), server: GameServer = 'cn'
     return {
       label: i18n.t('quickAssist.marketMidday'),
       nextLabel: i18n.t('quickAssist.marketNextEvening'),
+      nextShortLabel: i18n.t('quickAssist.marketEvening'),
       countdown: formatCountdownMs(serverTimeUntilHour(now, evening, server)),
     };
   }
   return {
     label: i18n.t('quickAssist.marketMorning'),
     nextLabel: i18n.t('quickAssist.marketNextMidday'),
+    nextShortLabel: i18n.t('quickAssist.marketMidday'),
     countdown: formatCountdownMs(serverTimeUntilHour(now, midday, server)),
   };
 }
@@ -199,8 +202,17 @@ export function periodCompleted(data: AccountView | null, task: string, targetSt
 }
 export function periodTaskLabel(task: string, completed: boolean, selected: boolean): string | null {
   if (!requiredItems[task]) return null;
-  const period = task === 'crown' ? '本期' : task === 'weekly_free_gifts' ? '本周' : '本月';
-  return completed ? `${period}已完成` : selected ? `${period}将运行` : `${period}未勾选`;
+  const period = task === 'crown'
+    ? i18n.t('chrome.task.periodCrown')
+    : task === 'weekly_free_gifts'
+      ? i18n.t('chrome.task.periodWeek')
+      : i18n.t('chrome.task.periodMonth');
+  const state = completed
+    ? i18n.t('chrome.task.periodDone')
+    : selected
+      ? i18n.t('chrome.task.periodWill')
+      : i18n.t('chrome.task.periodOff');
+  return i18n.t('chrome.task.periodLabel', { period, state });
 }
 
 let pending: Promise<AccountView> | null = null;
