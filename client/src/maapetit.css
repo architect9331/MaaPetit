@@ -555,18 +555,18 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   color: var(--color-cta-hover-text, var(--color-cta-text, var(--color-on-accent)));
 }
 .mp-action-danger {
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 .mp-action-danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-error) 10%, transparent);
-  color: var(--color-error);
+  color: var(--color-error-text);
 }
 .mp-action-warning {
-  color: var(--color-warning);
+  color: var(--color-warning-text);
 }
 .mp-action-warning:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-warning) 12%, transparent);
-  color: var(--color-warning);
+  color: var(--color-warning-text);
 }
 @media (max-width: 1023px) {
   .mp-action-label-collapse {
@@ -2111,7 +2111,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 @media (max-width: 767px) {
   .mp-page {
-    --mp-page-inset: 52px;
+    --mp-page-inset: var(--mp-header-height, 52px);
     --mp-page-gutter: 12px;
   }
 
