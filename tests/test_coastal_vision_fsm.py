@@ -1474,6 +1474,8 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
             ("mid_aim_miss", True, None, [miss_far, None, None, None, None, None, None, None], None, True, "cancelled", 0),
             ("healthy_hud_toast_ready", True, None, [None, None, None, None, None, None, None, None], SimpleNamespace(ready=True, toast_ready=True, inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=False)), True, "cancelled", 0),
             ("healthy_hud_no_toast_tpl", True, None, [None, None, None, None], SimpleNamespace(ready=True, toast_ready=False, inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=False)), True, "stamina", 1),
+            ("fv_not_ready_toast_ready", True, None, [None, None, None, None], SimpleNamespace(ready=False, toast_ready=True, inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=False)), True, "stamina", 1),
+            ("english_toast_pill_override", True, None, [None, None, None], SimpleNamespace(ready=True, toast_ready=True, has_center_toast_pill=lambda _f: True, inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=False)), True, "stamina", 1),
             ("hunger_zero", True, None, [None, None, None], SimpleNamespace(ready=True, toast_ready=True, inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=True, low_stamina_toast=False)), True, "stamina", 1),
             ("late_toast", True, None, [None, None, None], SimpleNamespace(ready=True, toast_ready=True, inspect=lambda _f, c=[0]: (c.__setitem__(0, c[0] + 1), SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=c[0] >= 2))[1]), True, "stamina", 1),
             ("non_flick_center_recheck", False, None, [miss_far, None, None], SimpleNamespace(ready=True, toast_ready=True, inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=False)), True, "stamina", 1),
@@ -1498,6 +1500,67 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
                     adaptive_mode=amode_flag, verify_fish_before_release=False, initial_frame=f0, timeout_s=4.0, food_vision=fv_hud,
                 )
             self.assertEqual((case_name, res_st.status, ocr_cnt[0]), (case_name, exp_status, exp_ocr))
+
+        # (e) Intentional 41-52px center nudge reused on the next fresh frame measures drift against
+        #     expected_landing_xy (not pre-nudge xy), so an occluded shadow still passes stable_lock,
+        #     while genuine >40px overshoot beyond expected_landing_xy is still rejected.
+        nudge_target = cv_mod.FishShadow(700.0, 340.0, 420, 75.0, (680, 325, 40, 30), 80.0, False, "ai_fish")
+        nudge_hit_pre = cv_mod.CastReticle("hit", 640, 340, 0.95, 0.97, 1, 200)
+        nudge_hit_post = cv_mod.CastReticle("hit", 690, 340, 0.95, 0.97, 1, 200)
+        nudge_hit_over = cv_mod.CastReticle("hit", 745, 340, 0.95, 0.97, 1, 200)
+        nudge_res = cv_mod._confirm_verified_hit(
+            ret=nudge_hit_pre, phase=cv_mod._ApproachTarget(target=cv_mod._TrackedFish.from_initial(nudge_target, 0.0)),
+            now_t=0.0, aim_deadline=4.5, center_nudges_done=0, quality_policy="all",
+            runtime=SimpleNamespace(stopped=False, controller=object(), capture=lambda: f1, sleep=lambda _s: None, log=lambda *_a, **_kw: None),  # type: ignore[arg-type]
+            servo=servo, evidence=cv_mod._AimEvidence(last_frame=f0), detect_reticle=lambda *_a: nudge_hit_pre,
+            scan_fish=lambda *_a: [nudge_target], abort_check=None, move_fn=lambda *_a, **_kw: True, monotonic_fn=lambda: 0.0,
+        )
+        self.assertIsInstance(nudge_res, cv_mod._RecheckContinue)
+        assert isinstance(nudge_res, cv_mod._RecheckContinue)
+        self.assertTrue(nudge_res.center_nudge_used)
+        self.assertIsNotNone(nudge_res.expected_landing_xy)
+        assert nudge_res.expected_landing_xy is not None
+        self.assertEqual(nudge_res.expected_landing_xy, (688, 340))
+
+        # Fresh post-nudge frame landing at (690, 340) (+50px from pre-nudge, 1px from expected) with occluded fish casts!
+        post_ok = cv_mod._confirm_verified_hit(
+            ret=nudge_hit_post, phase=nudge_res.phase, now_t=0.1, aim_deadline=4.5, center_nudges_done=1,
+            quality_policy="all", runtime=rt_n, servo=servo, evidence=cv_mod._AimEvidence(last_frame=f1),  # type: ignore[arg-type]
+            detect_reticle=lambda *_a: self.fail("should reuse post-nudge frame"),
+            scan_fish=lambda *_a: [], abort_check=None, move_fn=lambda *_a, **_kw: True, monotonic_fn=lambda: 0.1,
+            reuse_frame=f2, reuse_anchor_xy=nudge_res.expected_landing_xy,
+        )
+        self.assertIsInstance(post_ok, cv_mod._ExitHitLocked)
+        # Genuine >40px overshoot beyond expected_landing_xy (745 vs 691 = 54px) is still rejected!
+        post_bad = cv_mod._confirm_verified_hit(
+            ret=nudge_hit_over, phase=nudge_res.phase, now_t=0.1, aim_deadline=4.5, center_nudges_done=1,
+            quality_policy="all", runtime=rt_n, servo=servo, evidence=cv_mod._AimEvidence(last_frame=f1),  # type: ignore[arg-type]
+            detect_reticle=lambda *_a: self.fail("should reuse post-nudge frame"),
+            scan_fish=lambda *_a: [], abort_check=None, move_fn=lambda *_a, **_kw: True, monotonic_fn=lambda: 0.1,
+            reuse_frame=f2, reuse_anchor_xy=nudge_res.expected_landing_xy,
+        )
+        self.assertIsInstance(post_bad, cv_mod._RecheckContinue)
+
+        # End-to-end inside aim_and_cast_reticle: 50px intentional nudge lands at (690, 340) with occluded shadow -> casts!
+        e2e_caps = iter([f1, f1, f2])
+        e2e_rt = SimpleNamespace(
+            stopped=False, controller=object(), capture_vertical_scale=1.0, frame_viewport=None,
+            capture=lambda: next(e2e_caps, f2), sleep=lambda _s: None,
+            log=lambda *_a, **_kw: None, find_text=lambda *_a, **_kw: None,
+        )
+        with (
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+        ):
+            e2e_res = cv_mod.aim_and_cast_reticle(
+                e2e_rt, SimpleNamespace(release=lambda: None, check=lambda: None),  # type: ignore[arg-type]
+                SimpleNamespace(detect_cast_reticle=lambda img, *_a, **_kw: nudge_hit_pre if img is f1 else nudge_hit_post),  # type: ignore[arg-type]
+                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False, click_ready=False, is_bite_prompt_visible=lambda _f: False),  # type: ignore[arg-type]
+                mode="strict", ocean_side="right", initial_target=nudge_target, direct_first_move=True,
+                verify_fish_before_release=True, initial_frame=f0, timeout_s=4.0,
+                fish_detector=lambda img: [nudge_target] if img is f1 else [],
+            )
+        self.assertEqual((e2e_res.status, e2e_res.drop_xy), ("hit_cast", (690, 340)))
 
 
 if __name__ == "__main__":

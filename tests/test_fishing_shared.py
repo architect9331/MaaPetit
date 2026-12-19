@@ -323,8 +323,8 @@ class FishingSharedTests(unittest.TestCase):
             )
             self.assertEqual(stam, fs.CastConfirmStamina(frame="tab_off"))
 
-        # Fast-path skips stamina OCR on non-zero food HUD (when toast template is also ready) or active rod;
-        # missing toast_ready or stamina alerts veto fast-path so low-stamina toasts are never missed.
+        # Fast-path skips stamina OCR only when food_vision is fully ready (ready + toast_ready)
+        # AND neither stamina alerts nor a language-agnostic center toast pill are active.
         with patch.object(fs.task_time, "monotonic", side_effect=_FakeClock(0.5).monotonic):
             rt_fast = _FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw})
             fv_ok = _FakeFoodVision(hunger_zero=False)
@@ -344,8 +344,23 @@ class FishingSharedTests(unittest.TestCase):
                 tool_tab_ready=True, rod_action_ready=True,
                 is_tool_visible=lambda _f: False, is_fishing_rod_active=lambda _f: True,
             )
+            # food_vision=None must not bypass OCR even when rod icon looks active.
             self.assertEqual(
                 fs.confirm_cast_entered(_FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), v_rod),
+                fs.CastConfirmStamina(frame="tab_off"),
+            )
+            # ready=False with toast_ready=True cannot inspect toast inside FoodVision -> must run OCR.
+            fv_unready = _FakeFoodVision(ready=False, hunger_zero=False)
+            fv_unready.toast_ready = True
+            self.assertEqual(
+                fs.confirm_cast_entered(_FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), v_rod, food_vision=fv_unready),
+                fs.CastConfirmStamina(frame="tab_off"),
+            )
+            # ready=True + toast_ready=True + active rod skips OCR when no toast pill or alert is present.
+            fv_rod_ok = _FakeFoodVision(hud_visible=False, hunger_zero=False)
+            fv_rod_ok.toast_ready = True
+            self.assertEqual(
+                fs.confirm_cast_entered(_FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), v_rod, food_vision=fv_rod_ok),
                 fs.CastConfirmed(frame="tab_off"),
             )
             self.assertEqual(
@@ -369,6 +384,48 @@ class FishingSharedTests(unittest.TestCase):
                     _FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), v_rod, food_vision=fv_toast,
                 ),
                 fs.CastConfirmStamina(frame="tab_off"),
+            )
+            # Language-agnostic toast pill precheck catches English low-stamina toast even when
+            # FoodVision is ready + toast_ready (zh-CN template misses English text).
+            import cv2
+            import numpy as np
+            from maapetit.agent.stamina.vision import FoodVision
+
+            fv_real = FoodVision()
+            bright_frame = np.full((720, 1280, 3), 210, dtype=np.uint8)
+            black_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+            en_toast_frame = np.full((720, 1280, 3), 180, dtype=np.uint8)
+            en_toast_frame[162:208, 410:872] = (55, 55, 58)
+            cv2.putText(
+                en_toast_frame,
+                "You can't use tools when you're out of Strength.",
+                (422, 192),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                (235, 235, 235),
+                1,
+                cv2.LINE_AA,
+            )
+            self.assertFalse(fv_real.has_center_toast_pill(bright_frame))
+            self.assertFalse(fv_real.has_center_toast_pill(black_frame))
+            self.assertTrue(fv_real.has_center_toast_pill(en_toast_frame))
+
+            fv_en = SimpleNamespace(
+                ready=True,
+                toast_ready=True,
+                inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=False),
+                has_center_toast_pill=fv_real.has_center_toast_pill,
+            )
+            rt_en = SimpleNamespace(
+                stopped=False,
+                sleep=lambda _s: None,
+                capture=lambda: en_toast_frame,
+                find_text=lambda kws, **_kw: object() if any("out of strength" in k.lower() for k in kws) else None,
+            )
+            v_en = SimpleNamespace(tool_tab_ready=True, rod_action_ready=True, is_tool_visible=lambda _f: False, is_fishing_rod_active=lambda _f: True)
+            self.assertEqual(
+                fs.confirm_cast_entered(rt_en, v_en, food_vision=fv_en),  # type: ignore[arg-type]
+                fs.CastConfirmStamina(frame=en_toast_frame),
             )
 
         with patch.object(fs.task_time, "monotonic", side_effect=_FakeClock(1.2).monotonic):

@@ -5893,6 +5893,128 @@ class _RecheckContinue:
     now_t: float
     sleep_s: float | None
     center_nudge_used: bool = False
+    expected_landing_xy: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True)
+class _UnseenConfirmState:
+    frame: Frame
+    captured_at: float
+    recheck_ret: CastReticle | None
+    recheck_fish: list[FishShadow]
+    compatible: list[FishShadow]
+    anchor: tuple[int, int]
+    nearby: FishShadow | None
+    relocated: FishShadow | None
+    can_cast_without_detection: bool
+
+
+def _confirm_unseen_hit_fresh_frame(
+    *,
+    frame: Frame,
+    recheck_ret: CastReticle,
+    preview_xy: tuple[int, int],
+    phase: _AimPhase,
+    cur_target: _TrackedFish | None,
+    require_gold: bool,
+    aim_deadline: float,
+    recheck_fish: list[FishShadow],
+    compatible: list[FishShadow],
+    anchor: tuple[int, int],
+    nearby: FishShadow | None,
+    relocated: FishShadow | None,
+    runtime: RuntimeProtocol,
+    evidence: _AimEvidence,
+    detect_reticle: Callable[[Frame, tuple[int, int] | None], CastReticle | None],
+    scan_fish: Callable[[Frame, tuple[float, float] | None, bool], list[FishShadow]],
+    abort_check: Callable[[Frame, CastReticle | None], str | None] | None,
+    monotonic_fn: Callable[[], float],
+) -> _UnseenConfirmState | _ExitNeedCancelPull | _ExitUserStopped:
+    """Confirm an unseen-shadow solid-ring lock persists on a fresh frame 65ms later."""
+    runtime.sleep(_CAST_AIM_STEP_SETTLE_S)
+    if runtime.stopped:
+        return _ExitUserStopped(frame=frame)
+    frame2 = runtime.capture()
+    captured_at = monotonic_fn()
+    evidence.last_frame = frame2
+    evidence.last_aim_frame = frame2
+    recheck_ret2 = detect_reticle(frame2, (recheck_ret.cx, recheck_ret.cy))
+    evidence.last_ret = recheck_ret2
+    if abort_check is not None:
+        abort_reason2 = abort_check(frame2, recheck_ret2)
+        if abort_reason2:
+            return _ExitNeedCancelPull(
+                reason=str(abort_reason2),
+                abort_triggered=True,
+                target=cur_target,
+            )
+    if runtime.stopped:
+        return _ExitUserStopped(frame=frame2)
+    if monotonic_fn() >= aim_deadline:
+        return _ExitNeedCancelPull(
+            reason="timeout",
+            abort_triggered=False,
+            target=cur_target,
+        )
+    if (
+        recheck_ret2 is not None
+        and recheck_ret2.state == "hit"
+        and math.hypot(recheck_ret2.cx - recheck_ret.cx, recheck_ret2.cy - recheck_ret.cy) <= 25.0
+        and math.hypot(recheck_ret2.cx - preview_xy[0], recheck_ret2.cy - preview_xy[1])
+        <= _COASTAL_CAST_RECHECK_DRIFT
+    ):
+        recheck_fish2 = scan_fish(frame2, None, _phase_first_live_snap(phase))
+        if runtime.stopped:
+            return _ExitUserStopped(frame=frame2)
+        if monotonic_fn() >= aim_deadline:
+            return _ExitNeedCancelPull(
+                reason="timeout",
+                abort_triggered=False,
+                target=cur_target,
+            )
+        compatible2 = [f for f in recheck_fish2 if not require_gold or f.is_gold]
+        anchor2 = (recheck_ret2.cx, recheck_ret2.cy)
+        nearby2 = match_fish_shadow(compatible2, anchor2, max_distance=_COASTAL_CAST_VERIFY_RADIUS)
+        relocated2 = nearby2 or match_fish_shadow(compatible2, anchor2, max_distance=_CAST_TARGET_SNAP_RADIUS)
+        wrong_quality2 = require_gold and match_fish_shadow(
+            recheck_fish2, anchor2, max_distance=_COASTAL_CAST_VERIFY_RADIUS, is_gold=False,
+        ) is not None
+        if nearby2 is not None or (relocated2 is None and not wrong_quality2):
+            return _UnseenConfirmState(
+                frame=frame2,
+                captured_at=captured_at,
+                recheck_ret=recheck_ret2,
+                recheck_fish=recheck_fish2,
+                compatible=compatible2,
+                anchor=anchor2,
+                nearby=nearby2,
+                relocated=relocated2,
+                can_cast_without_detection=True,
+            )
+        runtime.log("抛竿前复核：无鱼影二次确认发现目标偏移，重新瞄准。", detail=True)
+        return _UnseenConfirmState(
+            frame=frame2,
+            captured_at=captured_at,
+            recheck_ret=recheck_ret2,
+            recheck_fish=recheck_fish2,
+            compatible=compatible2,
+            anchor=anchor2,
+            nearby=nearby,
+            relocated=relocated2,
+            can_cast_without_detection=False,
+        )
+    runtime.log("抛竿前复核：无鱼影白实线二次确认未维持锁定，重新瞄准。", detail=True)
+    return _UnseenConfirmState(
+        frame=frame2,
+        captured_at=captured_at,
+        recheck_ret=recheck_ret2,
+        recheck_fish=recheck_fish,
+        compatible=compatible,
+        anchor=anchor,
+        nearby=nearby,
+        relocated=relocated,
+        can_cast_without_detection=False,
+    )
 
 
 _VerifiedHitOutcome = (
@@ -6095,79 +6217,38 @@ def _confirm_verified_hit(
         # When no independent fish shadow was detected under a chained or fragmented solid ring,
         # confirm the lock persists 65ms later and re-scan fish so post-catch ripples/fleeing fish
         # or noisy fragments do not trigger immediate empty casts.
-        runtime.sleep(_CAST_AIM_STEP_SETTLE_S)
-        if runtime.stopped:
-            return _ExitUserStopped(frame=frame)
-        frame2 = runtime.capture()
-        captured_at = monotonic_fn()
-        evidence.last_frame = frame2
-        evidence.last_aim_frame = frame2
-        recheck_ret2 = detect_reticle(frame2, (recheck_ret.cx, recheck_ret.cy))
-        evidence.last_ret = recheck_ret2
-        if abort_check is not None:
-            abort_reason2 = abort_check(frame2, recheck_ret2)
-            if abort_reason2:
-                return _ExitNeedCancelPull(
-                    reason=str(abort_reason2),
-                    abort_triggered=True,
-                    target=cur_target,
-                )
-        if runtime.stopped:
-            return _ExitUserStopped(frame=frame2)
-        if monotonic_fn() >= aim_deadline:
-            return _ExitNeedCancelPull(
-                reason="timeout",
-                abort_triggered=False,
-                target=cur_target,
-            )
-        if (
-            recheck_ret2 is not None
-            and recheck_ret2.state == "hit"
-            and math.hypot(recheck_ret2.cx - recheck_ret.cx, recheck_ret2.cy - recheck_ret.cy) <= 25.0
-            and math.hypot(recheck_ret2.cx - preview_xy[0], recheck_ret2.cy - preview_xy[1])
-            <= _COASTAL_CAST_RECHECK_DRIFT
-        ):
-            recheck_fish2 = scan_fish(frame2, None, _phase_first_live_snap(phase))
-            if runtime.stopped:
-                return _ExitUserStopped(frame=frame2)
-            if monotonic_fn() >= aim_deadline:
-                return _ExitNeedCancelPull(
-                    reason="timeout",
-                    abort_triggered=False,
-                    target=cur_target,
-                )
-            compatible2 = [f for f in recheck_fish2 if not require_gold or f.is_gold]
-            anchor2 = (recheck_ret2.cx, recheck_ret2.cy)
-            nearby2 = match_fish_shadow(compatible2, anchor2, max_distance=_COASTAL_CAST_VERIFY_RADIUS)
-            relocated2 = nearby2 or match_fish_shadow(compatible2, anchor2, max_distance=_CAST_TARGET_SNAP_RADIUS)
-            wrong_quality2 = require_gold and match_fish_shadow(
-                recheck_fish2, anchor2, max_distance=_COASTAL_CAST_VERIFY_RADIUS, is_gold=False,
-            ) is not None
-            if nearby2 is not None or (relocated2 is None and not wrong_quality2):
-                frame = frame2
-                recheck_ret = recheck_ret2
-                recheck_fish = recheck_fish2
-                compatible = compatible2
-                anchor = anchor2
-                nearby = nearby2
-                relocated = relocated2
-                confirmed_on_fresh_frame2 = True
-            else:
-                runtime.log("抛竿前复核：无鱼影二次确认发现目标偏移，重新瞄准。", detail=True)
-                frame = frame2
-                recheck_ret = recheck_ret2
-                recheck_fish = recheck_fish2
-                compatible = compatible2
-                anchor = anchor2
-                relocated = relocated2
-                can_cast_without_detection = False
-                confirmed_on_fresh_frame2 = True
-        else:
-            runtime.log("抛竿前复核：无鱼影白实线二次确认未维持锁定，重新瞄准。", detail=True)
-            frame = frame2
-            recheck_ret = recheck_ret2
-            can_cast_without_detection = False
-            confirmed_on_fresh_frame2 = True
+        unseen_res = _confirm_unseen_hit_fresh_frame(
+            frame=frame,
+            recheck_ret=recheck_ret,
+            preview_xy=preview_xy,
+            phase=phase,
+            cur_target=cur_target,
+            require_gold=require_gold,
+            aim_deadline=aim_deadline,
+            recheck_fish=recheck_fish,
+            compatible=compatible,
+            anchor=anchor,
+            nearby=nearby,
+            relocated=relocated,
+            runtime=runtime,
+            evidence=evidence,
+            detect_reticle=detect_reticle,
+            scan_fish=scan_fish,
+            abort_check=abort_check,
+            monotonic_fn=monotonic_fn,
+        )
+        if not isinstance(unseen_res, _UnseenConfirmState):
+            return unseen_res
+        frame = unseen_res.frame
+        captured_at = unseen_res.captured_at
+        recheck_ret = unseen_res.recheck_ret
+        recheck_fish = unseen_res.recheck_fish
+        compatible = unseen_res.compatible
+        anchor = unseen_res.anchor
+        nearby = unseen_res.nearby
+        relocated = unseen_res.relocated
+        can_cast_without_detection = unseen_res.can_cast_without_detection
+        confirmed_on_fresh_frame2 = True
     locked = recheck_ret is not None and recheck_ret.state == "hit" and (nearby is not None or can_cast_without_detection)
     shift = move_bg
     if camera is not None:
@@ -6282,12 +6363,27 @@ def _confirm_verified_hit(
                         f"抛竿前收心：鱼影偏离落点中心 {edge_dist:.0f}px（第 {center_nudges_done + 1} 次），微调后重新确认。",
                         detail=True,
                     )
+                if (
+                    isinstance(sent, tuple)
+                    and len(sent) == 2
+                    and isinstance(sent[0], (int, float))
+                    and isinstance(sent[1], (int, float))
+                ):
+                    exp_dx = (sent[0] / servo.gain_x) if servo.gain_x > 1e-6 else nudge_vec[0]
+                    exp_dy = (sent[1] / servo.gain_y) if servo.gain_y > 1e-6 else nudge_vec[1]
+                else:
+                    exp_dx, exp_dy = nudge_vec
+                expected_landing_xy = (
+                    int(round(recheck_ret.cx + exp_dx)),
+                    int(round(recheck_ret.cy + exp_dy)),
+                )
                 return _RecheckContinue(
                     phase=next_phase,
                     ret=recheck_ret,
                     now_t=now_t,
                     sleep_s=settle_s,
                     center_nudge_used=True,
+                    expected_landing_xy=expected_landing_xy,
                 )
             confirmed_target = _TrackedFish.from_live(nearby, now_t)
         if isinstance(servo, _AdaptiveReticleServo):
@@ -6961,12 +7057,14 @@ def aim_and_cast_reticle(
                         run_stamina_ocr = False
                         fv_ready = food_vision is not None and bool(getattr(food_vision, "ready", False))
                         fv_toast_ready = food_vision is not None and bool(getattr(food_vision, "toast_ready", False))
-                        if fv_ready or fv_toast_ready:
+                        if fv_ready and fv_toast_ready:
                             assert food_vision is not None
                             st_aim = food_vision.inspect(frame)
-                            if st_aim.hunger_zero or st_aim.low_stamina_toast:
+                            toast_pill_fn = getattr(food_vision, "has_center_toast_pill", None)
+                            has_toast_pill = bool(toast_pill_fn(frame)) if callable(toast_pill_fn) else False
+                            if st_aim.hunger_zero or st_aim.low_stamina_toast or has_toast_pill:
                                 run_stamina_ocr = True
-                            elif st_aim.hud_visible and fv_toast_ready:
+                            elif st_aim.hud_visible:
                                 run_stamina_ocr = False
                             else:
                                 run_stamina_ocr = missing_ret_streak == 3
@@ -7209,7 +7307,11 @@ def aim_and_cast_reticle(
                     pre_move_pixels = nudge_frame[::16, ::16].copy()
                     ret_fresh_after_move = False
                     if flick_enhanced and recheck_res.ret is not None:
-                        post_nudge_anchor_xy = (recheck_res.ret.cx, recheck_res.ret.cy)
+                        post_nudge_anchor_xy = (
+                            recheck_res.expected_landing_xy
+                            if recheck_res.expected_landing_xy is not None
+                            else (recheck_res.ret.cx, recheck_res.ret.cy)
+                        )
                     if trace_approach:
                         response = _CastResponse(task_time.monotonic() + _CAST_RESPONSE_TIMEOUT_S, near=True)
                 if recheck_res.sleep_s is not None:

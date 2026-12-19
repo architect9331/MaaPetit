@@ -366,18 +366,24 @@ def confirm_cast_entered(
             skip_stamina_ocr = False
             fv_ready = food_vision is not None and bool(getattr(food_vision, "ready", False))
             fv_toast_ready = food_vision is not None and bool(getattr(food_vision, "toast_ready", False))
-            if fv_ready or fv_toast_ready:
+            if fv_ready and fv_toast_ready:
                 assert food_vision is not None
                 st = food_vision.inspect(check_frame)
-                stamina_alert = bool(st.hunger_zero) or bool(getattr(st, "low_stamina_toast", False))
-                if not stamina_alert and fv_toast_ready:
-                    if st.hud_visible or (
+                toast_pill_fn = getattr(food_vision, "has_center_toast_pill", None)
+                has_toast_pill = bool(toast_pill_fn(check_frame)) if callable(toast_pill_fn) else False
+                stamina_alert = (
+                    bool(st.hunger_zero)
+                    or bool(getattr(st, "low_stamina_toast", False))
+                    or has_toast_pill
+                )
+                if not stamina_alert and (
+                    st.hud_visible
+                    or (
                         getattr(vision, "rod_action_ready", False)
                         and vision.is_fishing_rod_active(check_frame)
-                    ):
-                        skip_stamina_ocr = True
-            elif getattr(vision, "rod_action_ready", False) and vision.is_fishing_rod_active(check_frame):
-                skip_stamina_ocr = True
+                    )
+                ):
+                    skip_stamina_ocr = True
             if skip_stamina_ocr:
                 return CastConfirmed(frame=check_frame)
             has_stamina_toast = (

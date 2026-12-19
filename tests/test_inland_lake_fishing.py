@@ -4413,6 +4413,24 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
             self.assertEqual(st, "ok")
             self.assertEqual(find_calls, 2)
 
+            # A center toast pill triggers vitality OCR immediately (after cooldown), even before VITALITY_OCR_INTERVAL_S.
+            fd_pill = _DummyFoodVision()
+            fd_pill.has_center_toast_pill = lambda _f: True  # type: ignore[attr-defined]
+            mono[0] += 0.2  # within VITALITY_PILL_OCR_COOLDOWN_S -> still throttled
+            st, _ = ilf._guard_patrol_frame(
+                rt, _PopupAdapterStub(), patrol, idle_frame, f_vision=vision, fd_vision=fd_pill,  # type: ignore[arg-type]
+                detector=_DummyDialogueDetector(), net_guard=_DummyNetworkGuard(),  # type: ignore[arg-type]
+                counters=counters, skip_zones=[], auto_eat=False, popup_state=state,
+            )
+            self.assertEqual((st, find_calls), ("ok", 2))
+            mono[0] += ilf.VITALITY_PILL_OCR_COOLDOWN_S + 0.1
+            st, _ = ilf._guard_patrol_frame(
+                rt, _PopupAdapterStub(), patrol, idle_frame, f_vision=vision, fd_vision=fd_pill,  # type: ignore[arg-type]
+                detector=_DummyDialogueDetector(), net_guard=_DummyNetworkGuard(),  # type: ignore[arg-type]
+                counters=counters, skip_zones=[], auto_eat=False, popup_state=state,
+            )
+            self.assertEqual((st, find_calls), ("ok", 3))
+
     def test_bank_rejoin_moves_forward_and_inward_without_turning_on_straight_and_stair_routes(self) -> None:
         import cv2
 
@@ -5316,7 +5334,7 @@ class KnockGateSetupTests(unittest.TestCase):
         # 1. Constants & 2-step fast restore_pitch_quick.
         self.assertEqual(
             (ilf.VITALITY_OCR_INTERVAL_S, ilf.SHORE_APPROACH_SETTLE_S, ilf.MAX_CHAINED_SCHOOL_CATCHES, ilf.PIVOT_SETTLE_S, ilf.PIVOT_ONE_SHOT_SETTLE_S, ilf.FLICK_CHAIN_INTERVAL_S, ilf.FLICK_CHAIN_MIN_WAIT_S),
-            (60.0, 0.055, 8, 0.065, 0.10, 0.045, 0.015),
+            (30.0, 0.055, 8, 0.065, 0.10, 0.045, 0.015),
         )
         q_moves, q_sleeps = [], []
         ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, dy: q_moves.append((dx, dy)) or True).restore_pitch_quick(_rt(sleep=q_sleeps.append), _PopupAdapterStub())  # type: ignore[arg-type]
@@ -5484,12 +5502,19 @@ class KnockGateSetupTests(unittest.TestCase):
                 )
             self.assertEqual((fp_caps[0], fp_claims[0], seen_gold, seen_seed[0][0] is f_alt and seen_seed[0][1] is water), (exp_cap, exp_cap, [True], True))
 
-        # Escape recast excludes same-spot (<30px) and uses strict detector.
+        # Escape recast excludes same-spot (<30px), uses strict detector, and forwards at_shore/bank_aware.
         same_spot = FishShadow(588.0, 400.0, 400, 75.0, (568, 385, 40, 30), 80.0, False, "ai_fish")
-        strict_calls, loose_calls = [0], [0]
+        strict_calls, loose_calls, ready_flags = [0], [0], []
+        orig_ready_inland = ilf.is_ready_to_cast_inland
+
+        def _spy_ready(*a, **kw):
+            ready_flags.append((kw.get("at_shore"), kw.get("bank_aware")))
+            return orig_ready_inland(*a, **kw)
+
         with (
             patch.object(ilf, "aim_and_cast_reticle", return_value=AimResult("hit_cast", f0, (590, 404))),
             patch.object(ilf, "finish_cast_and_reel", return_value=CastEscaped(frame=f0)),
+            patch.object(ilf, "is_ready_to_cast_inland", side_effect=_spy_ready),
         ):
             out_esc = ilf._fish_confirmed_target(
                 _rt(), _PopupAdapterStub(), SimpleNamespace(reticle_ready=False), None, None, None, CoastalAdaptiveTracker(), SimpleNamespace(timed_stop=lambda: None, note_catch=lambda: None), None, stats_fp,  # type: ignore[arg-type]
@@ -5498,8 +5523,9 @@ class KnockGateSetupTests(unittest.TestCase):
                 detect_fish_strict_with_water=lambda _f, _w: (strict_calls.__setitem__(0, strict_calls[0] + 1), [same_spot])[1],
                 target_quality="all", verify_fish_before_release=True, predictive_lead=False, direct_first_move=False,
                 bite_timeout=20.0, reel_timeout=12.0, auto_eat=True, record_harvest=False, footprints_vision=None, footprints_state=None,  # type: ignore[arg-type]
+                at_shore=True, bank_aware=True,
             )
-        self.assertEqual((out_esc.status, loose_calls[0], strict_calls[0] >= 1), ("miss", 0, True))
+        self.assertEqual((out_esc.status, loose_calls[0], strict_calls[0] >= 1, (True, True) in ready_flags), ("miss", 0, True, True))
 
         # 7. _emit_inland_telemetry respects the 32-key telemetry._sanitize_value cap without displacing upstream keys:
         #    (a) normal flick_cast + white_line includes phase_detail within <=32 keys;
@@ -5509,7 +5535,7 @@ class KnockGateSetupTests(unittest.TestCase):
         budget = TimeBudget(clock=lambda: 0.0)
         for k, v in (("seg", 0.03), ("patrol", 4.2), ("approach", 1.5), ("aim", 2.4), ("cast", 0.5), ("bite_wait", 5.0), ("reel", 8.5), ("settle", 1.2), ("eat", 0.4), ("seg_in_aim", 0.06), ("guard", 0.3), ("patrol_scan", 0.9), ("confirm", 0.4), ("pitch", 0.2), ("retract", 0.6)):
             budget.add(k, v)
-        budget._counts["aim_tick"] = 12
+        budget.increment_count("aim_tick", 12)
         with telemetry_mod.telemetry_scope() as bag_normal:
             ilf._emit_inland_telemetry(
                 ilf._SessionCounters(), runtime=_rt(), patrol=ilf._ContinuousLinePatrol(), budget=budget,  # type: ignore[arg-type]

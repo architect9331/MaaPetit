@@ -72,7 +72,7 @@ _RIPPLE_MIN_RATIO: float = 0.11
 SkipZone = tuple[float, float, float]  # (cx, cy, expire_at_monotonic)
 
 
-def _build_inland_exclusion_mask(
+def build_inland_exclusion_mask(
     bgr: Frame,
     *,
     player_xy: tuple[float, float] = PLAYER_SCREEN_CENTER,
@@ -181,7 +181,7 @@ def detect_inland_fish_shadows(
     hud_and_land = (
         exclusion_mask
         if exclusion_mask is not None
-        else _build_inland_exclusion_mask(
+        else build_inland_exclusion_mask(
             bgr,
             player_xy=player_xy,
             mask_route_line=mask_route_line,
