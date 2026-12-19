@@ -732,6 +732,12 @@ export default {
     }
 },
   // 共通
+  picker: {
+    time: '時刻',
+    hour: '時',
+    minute: '分',
+    tomorrow: '明日',
+  },
   common: {
     retry: "再試行",
     more: "その他",

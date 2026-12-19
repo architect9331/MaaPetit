@@ -1,3 +1,4 @@
+import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -47,10 +48,9 @@ function SortableMovementStep({
         data-mp-tooltip={t('movementSteps.drag')} aria-label={`${t('movementSteps.drag')} ${index + 1}`}>
         <GripVertical size={17} /><span className="text-xs tabular-nums">{index + 1}</span>
       </button>
-      <select className={control} value={direction} aria-label={`${t('movementSteps.direction')} ${index + 1}`}
-        disabled={disabled} onChange={event => onChange([event.target.value as Direction, seconds])}>
-        {directions.map(item => <option key={item} value={item}>{t(`movementSteps.${item}`)}</option>)}
-      </select>
+      <SelectDropdown className="min-w-0" value={direction} ariaLabel={`${t('movementSteps.direction')} ${index + 1}`}
+        disabled={disabled} onChange={next => onChange([next as Direction, seconds])}
+        options={directions.map(item => ({ value: item, label: t(`movementSteps.${item}`) }))} />
       <label className="flex min-w-0 items-center gap-1 text-xs text-text-secondary">
         <input className={`${control} w-full tabular-nums text-center aria-invalid:border-error`}
           inputMode="decimal" aria-invalid={!validStep(step)} disabled={disabled || direction === 'off'}

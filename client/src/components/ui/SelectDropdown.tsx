@@ -45,6 +45,7 @@ export interface ComputeDropdownPositionInput {
   viewportTopOffset?: number;
   minWidth?: number;
   maxMenuHeight?: number;
+  preferredHeight?: number;
   align?: 'start' | 'end';
 }
 
@@ -60,6 +61,7 @@ export function computeDropdownPosition({
   viewportTopOffset = 0,
   minWidth = 160,
   maxMenuHeight = 260,
+  preferredHeight = 200,
   align = 'end',
 }: ComputeDropdownPositionInput): DropdownPosition | null {
   if (triggerRect.bottom < viewportTopOffset || triggerRect.top > viewportHeight) {
@@ -82,7 +84,7 @@ export function computeDropdownPosition({
 
   const spaceBelow = Math.max(0, viewportHeight - triggerRect.bottom - offset - margin);
   const spaceAbove = Math.max(0, triggerRect.top - offset - safeTop);
-  const shouldFlip = spaceBelow < Math.min(200, maxMenuHeight) && spaceAbove > spaceBelow;
+  const shouldFlip = spaceBelow < Math.min(preferredHeight, maxMenuHeight) && spaceAbove > spaceBelow;
 
   if (shouldFlip) {
     return {
@@ -166,6 +168,7 @@ export function useDropdownPosition({
   onClose,
   minWidth = 180,
   maxMenuHeight = 260,
+  preferredHeight = 200,
   align = 'end',
   ownerId,
 }: {
@@ -175,6 +178,7 @@ export function useDropdownPosition({
   onClose: () => void;
   minWidth?: number;
   maxMenuHeight?: number;
+  preferredHeight?: number;
   align?: 'start' | 'end';
   ownerId?: string;
 }) {
@@ -197,6 +201,7 @@ export function useDropdownPosition({
       viewportTopOffset: readTitlebarOffsetPx(),
       minWidth,
       maxMenuHeight,
+      preferredHeight,
       align,
     });
 
@@ -208,7 +213,7 @@ export function useDropdownPosition({
     setPosition(nextPos);
     setHasWallpaper(Boolean(triggerEl.closest('.has-background-image')));
     setPortalZClass(triggerEl.closest('[data-mp-blocking-modal="true"]') ? 'z-[160]' : 'z-[145]');
-  }, [triggerRef, minWidth, maxMenuHeight, align, onClose]);
+  }, [triggerRef, minWidth, maxMenuHeight, preferredHeight, align, onClose]);
 
   useLayoutEffect(() => {
     if (!open) {

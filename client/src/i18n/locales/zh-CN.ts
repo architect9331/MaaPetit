@@ -732,6 +732,12 @@ export default {
     }
 },
   // 通用
+  picker: {
+    time: '时间',
+    hour: '时',
+    minute: '分',
+    tomorrow: '明天',
+  },
   common: {
     retry: "重试",
     more: "更多",

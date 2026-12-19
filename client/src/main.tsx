@@ -56,6 +56,7 @@ function applyBrowserBootstrapTheme(): boolean {
 // Initialize browser theme and extract `#pair=<code>` once before React mounts
 // (prevents unstyled first paint and survives StrictMode double-mount).
 const browserFollowsSystemTheme = isBrowserMainEntry ? applyBrowserBootstrapTheme() : false;
+if (isMinimapWindow) applyTheme('dark', 'quece');
 let initialPairingInvite: string | null = isBrowserMainEntry
   ? consumePairingCodeFromLocation(window.location, window.history)
   : null;

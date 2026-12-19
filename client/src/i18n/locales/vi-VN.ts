@@ -731,6 +731,12 @@ export default {
     }
 },
   // Common
+  picker: {
+    time: 'Giờ',
+    hour: 'Giờ',
+    minute: 'Phút',
+    tomorrow: 'Ngày mai',
+  },
   common: {
     retry: "Thử lại",
     more: "Thêm",
