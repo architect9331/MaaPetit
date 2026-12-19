@@ -51,13 +51,16 @@ DEFAULT_LOCAL_POINTS: dict[tuple[CastAimMode, ContentSize], tuple[tuple[float, .
 DEFAULT_REACH: dict[tuple[CastAimMode, ContentSize], dict[str, object]] = {
     ("pond", (1280, 720)): {
         "player_center": (640.0, 420.0),
-        "anchor": (443.0, 475.0),
+        "anchor": (804.0, 537.0),
         "endpoints": (
-            ("up", 530.0, 225.0),
-            ("up_right", 531.0, 225.0),
-            ("right", 690.0, 602.0),
-            ("left", 325.0, 484.0),
-            ("up_left", 419.0, 278.0),
+            ("up", 821.0, 251.0),
+            ("up_right", 922.0, 424.0),
+            ("right", 996.0, 396.0),
+            ("down_right", 912.0, 616.0),
+            ("down", 772.0, 708.0),
+            ("down_left", 721.0, 622.0),
+            ("left", 565.0, 508.0),
+            ("up_left", 725.0, 346.0),
         ),
         "source": "builtin-maintainer-pond",
     },

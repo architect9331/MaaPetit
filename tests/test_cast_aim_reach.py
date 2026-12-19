@@ -181,9 +181,9 @@ class CastAimReachPlannerTests(unittest.TestCase):
         assert reach is not None
         self.assertTrue(reach.valid)
         self.assertTrue(reach.is_reachable(*reach.anchor))
-        self.assertTrue(reach.is_reachable(325.0, 484.0))
-        self.assertTrue(reach.is_reachable(530.0, 225.0))
-        self.assertTrue(reach.is_reachable(419.0, 278.0))
+        self.assertTrue(reach.is_reachable(821.0, 251.0))
+        self.assertTrue(reach.is_reachable(996.0, 396.0))
+        self.assertTrue(reach.is_reachable(772.0, 708.0))
         self.assertFalse(reach.is_reachable(640.0, 417.0))
         self.assertFalse(reach.is_reachable(640.0, 450.0))
 
@@ -191,8 +191,8 @@ class CastAimReachPlannerTests(unittest.TestCase):
         reach = default_reach("pond", (1280, 720))
         assert reach is not None
         planner = CastAimPathPlanner(reach)
-        current = (504.0, 240.0)
-        goal = (432.0, 384.0)
+        current = (821.0, 251.0)
+        goal = (772.0, 708.0)
         route, detoured = planner.route(current, goal)
         self.assertTrue(detoured)
         self.assertTrue(reach.is_reachable(*route, inner_margin=0.0))
@@ -213,7 +213,7 @@ class CastAimReachPlannerTests(unittest.TestCase):
         reach = default_reach("pond", (1280, 720))
         assert reach is not None
         planner = CastAimPathPlanner(reach)
-        start, goal = (504.0, 240.0), (516.0, 240.0)
+        start, goal = (900.0, 430.0), (930.0, 430.0)
         self.assertTrue(reach.is_reachable(*start))
         self.assertTrue(reach.is_reachable(*goal))
         route, detoured = planner.route(start, goal)
@@ -254,22 +254,25 @@ class CastAimDefaultFallbackTests(unittest.TestCase):
         spec = default_reach_spec("pond", (1280, 720))
         assert spec is not None
         self.assertEqual(spec.get("player_center"), (640.0, 420.0))
-        self.assertEqual(spec.get("anchor"), (443.0, 475.0))
+        self.assertEqual(spec.get("anchor"), (804.0, 537.0))
         self.assertEqual(
             spec.get("endpoints"),
             (
-                ("up", 530.0, 225.0),
-                ("up_right", 531.0, 225.0),
-                ("right", 690.0, 602.0),
-                ("left", 325.0, 484.0),
-                ("up_left", 419.0, 278.0),
+                ("up", 821.0, 251.0),
+                ("up_right", 922.0, 424.0),
+                ("right", 996.0, 396.0),
+                ("down_right", 912.0, 616.0),
+                ("down", 772.0, 708.0),
+                ("down_left", 721.0, 622.0),
+                ("left", 565.0, 508.0),
+                ("up_left", 725.0, 346.0),
             ),
         )
         reach = default_reach("pond", (1280, 720))
         assert reach is not None
-        self.assertEqual(reach.anchor, (443.0, 475.0))
-        self.assertEqual(len(reach.endpoints), 5)
-        self.assertEqual(reach.endpoints[2], ("right", 690.0, 602.0))
+        self.assertEqual(reach.anchor, (804.0, 537.0))
+        self.assertEqual(len(reach.endpoints), 8)
+        self.assertEqual(reach.endpoints[2], ("right", 996.0, 396.0))
 
     def test_successful_auto_calibration_is_written_to_normal_log(self) -> None:
         from maapetit.agent.action import cast_aim_mapping as mapping
