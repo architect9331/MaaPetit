@@ -1,13 +1,12 @@
 import {
   useCallback,
-  useEffect,
   useId,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useMenuNavigation } from './useMenuNavigation';
 import clsx from 'clsx';
 import { Check, MoreHorizontal } from 'lucide-react';
 import { Button, type ButtonVariant } from './Button';
@@ -40,10 +39,6 @@ export interface ActionMenuProps {
   className?: string;
 }
 
-function getEnabledItems(items: HTMLButtonElement[]) {
-  return items.filter((item) => !item.disabled);
-}
-
 /** Shared dropdown menu for page-header actions and compact toolbars. */
 export function ActionMenu({
   label,
@@ -60,10 +55,7 @@ export function ActionMenu({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  const shouldFocusOnOpenRef = useRef(false);
-
   const close = useCallback(() => {
-    shouldFocusOnOpenRef.current = false;
     setOpen(false);
   }, []);
   const { position, hasWallpaper, portalZClass } = useDropdownPosition({
@@ -76,47 +68,7 @@ export function ActionMenu({
     align,
   });
 
-  useEffect(() => {
-    if (!open || !position || !shouldFocusOnOpenRef.current) return;
-    shouldFocusOnOpenRef.current = false;
-    const buttons = getEnabledItems(
-      Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []),
-    );
-    const selected = buttons.find((button) => button.getAttribute('aria-checked') === 'true');
-    (selected ?? buttons[0])?.focus();
-  }, [open, position]);
-
-  const focusMenuItem = (offset: number | 'first' | 'last') => {
-    const buttons = getEnabledItems(
-      Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []),
-    );
-    if (!buttons.length) return;
-    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
-    let next: number;
-    if (offset === 'first') next = 0;
-    else if (offset === 'last') next = buttons.length - 1;
-    else if (current < 0) next = offset > 0 ? 0 : buttons.length - 1;
-    else next = (current + offset + buttons.length) % buttons.length;
-    buttons[next]?.focus();
-  };
-
-  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      focusMenuItem(1);
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault();
-      focusMenuItem(-1);
-    } else if (event.key === 'Home') {
-      event.preventDefault();
-      focusMenuItem('first');
-    } else if (event.key === 'End') {
-      event.preventDefault();
-      focusMenuItem('last');
-    } else if (event.key === 'Tab') {
-      setOpen(false);
-    }
-  };
+  const handleMenuKeyDown = useMenuNavigation(open && !!position, menuRef, triggerRef, close);
 
   return (
     <div className={clsx('relative inline-flex shrink-0', className)}>
@@ -132,7 +84,6 @@ export function ActionMenu({
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => {
-          shouldFocusOnOpenRef.current = !open;
           setOpen((current) => !current);
         }}
         className={clsx(showLabel && 'max-w-[220px]')}
@@ -149,6 +100,7 @@ export function ActionMenu({
                 ref={menuRef}
                 id={menuId}
                 role="menu"
+                tabIndex={-1}
                 inert={!open}
                 aria-hidden={!open}
                 data-mp-select-menu="true"
@@ -176,6 +128,7 @@ export function ActionMenu({
                     <button
                       type="button"
                       role="menuitem"
+                      tabIndex={-1}
                       aria-checked={item.checked}
                       disabled={item.disabled}
                       className={clsx(

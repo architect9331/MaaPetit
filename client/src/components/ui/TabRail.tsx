@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useMenuNavigation } from './useMenuNavigation';
 import clsx from 'clsx';
 import { Check, ChevronDown, MoreHorizontal, X } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
@@ -187,7 +188,6 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
   const activeTriggerProbeRef = useRef<HTMLSpanElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const menuFocusPendingRef = useRef(false);
   const menuId = useId();
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -280,7 +280,6 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
   }, [hasOverflow, menuOpen]);
 
   const closeMenu = useCallback(() => {
-    menuFocusPendingRef.current = false;
     setMenuOpen(false);
   }, []);
   const { position, hasWallpaper, portalZClass } = useDropdownPosition({
@@ -293,31 +292,7 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
     align: 'end',
   });
 
-  useEffect(() => {
-    if (!menuOpen || !position || !menuFocusPendingRef.current) return;
-    menuFocusPendingRef.current = false;
-    const menuItems = menuRef.current?.querySelectorAll<HTMLButtonElement>(
-      '[role="menuitemradio"]',
-    );
-    const selected = menuRef.current?.querySelector<HTMLButtonElement>(
-      '[role="menuitemradio"][aria-checked="true"]',
-    );
-    (selected ?? menuItems?.[0])?.focus();
-  }, [menuOpen, position]);
-
-  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const menuItems = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]');
-    if (!menuItems || menuItems.length === 0) return;
-    const currentIndex = Array.from(menuItems).indexOf(document.activeElement as HTMLButtonElement);
-    let nextIndex: number | null = null;
-    if (event.key === 'ArrowDown') nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % menuItems.length;
-    else if (event.key === 'ArrowUp') nextIndex = currentIndex <= 0 ? menuItems.length - 1 : currentIndex - 1;
-    else if (event.key === 'Home') nextIndex = 0;
-    else if (event.key === 'End') nextIndex = menuItems.length - 1;
-    if (nextIndex === null) return;
-    event.preventDefault();
-    menuItems[nextIndex]?.focus();
-  };
+  const handleMenuKeyDown = useMenuNavigation(menuOpen && !!position, menuRef, triggerRef, closeMenu);
 
   const handleTabKeyDown = (
     event: ReactKeyboardEvent<HTMLButtonElement>,
@@ -436,7 +411,6 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
               activeInOverflow ? 'is-active gap-1.5' : 'gap-1',
             )}
             onClick={() => {
-              if (!menuOpen) menuFocusPendingRef.current = true;
               setMenuOpen((open) => !open);
             }}
           >
@@ -471,6 +445,7 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
                 ref={menuRef}
                 id={menuId}
                 role="menu"
+                tabIndex={-1}
                 inert={!menuOpen}
                 aria-hidden={!menuOpen}
                 data-mp-select-menu="true"
@@ -497,6 +472,7 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
                       key={item.id}
                       type="button"
                       role="menuitemradio"
+                      tabIndex={-1}
                       aria-checked={selected}
                       disabled={item.disabled}
                       className={clsx(
