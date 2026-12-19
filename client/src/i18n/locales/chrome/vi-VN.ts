@@ -281,7 +281,7 @@ export default {
       backToTasks: 'Về danh sách tác vụ',
     },
     crop: {
-      searchPlaceholder: 'Tìm tên cây hoặc phiên âm',
+      searchPlaceholder: 'Tìm tên cây',
       combo: {
         supWithered: 'Công thức cây héo',
         supWitheredNote: '2 cây héo đạt N=10 và K=10 (tinh phẩm +20%). Bù thêm bằng cây thường.',

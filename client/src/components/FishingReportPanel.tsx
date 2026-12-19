@@ -203,26 +203,22 @@ export const MODE_META: Record<
   },
 };
 
-function activeLanguage(): string {
-  return uiLanguage();
-}
-
 function isChineseUi(): boolean {
-  return activeLanguage().toLowerCase().startsWith('zh');
+  return uiLanguage().toLowerCase().startsWith('zh');
 }
 
 export function formatTimeOnly(iso?: string | null): string {
   if (!iso) return '--:--:--';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso.slice(11, 19) || iso;
-  return date.toLocaleTimeString(activeLanguage(), { hour12: false });
+  return date.toLocaleTimeString(uiLanguage(), { hour12: false });
 }
 
 export function formatDateTime(iso?: string | null): string {
   if (!iso) return i18n.t('stats.fishing.noRecord');
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString(activeLanguage(), { hour12: false });
+  return date.toLocaleString(uiLanguage(), { hour12: false });
 }
 
 type ChartMetric = FishingChartMetric;
@@ -231,7 +227,7 @@ type LeftChartView = 'calendar' | 'trend' | 'hourly';
 
 /** Monday-first weekday headers in the active UI language (Chinese keeps 一…日). */
 function weekdayLabels(): string[] {
-  const format = new Intl.DateTimeFormat(activeLanguage(), {
+  const format = new Intl.DateTimeFormat(uiLanguage(), {
     weekday: isChineseUi() ? 'narrow' : 'short',
     timeZone: 'UTC',
   });
@@ -255,7 +251,7 @@ function shiftMonth(monthKey: string, delta: number): string {
 function formatMonthLabel(monthKey: string): string {
   const [y, m] = monthKey.split('-').map(Number);
   if (isChineseUi() || !y || !m) return i18n.t('stats.fishing.monthLabel', { year: y, month: m });
-  return new Intl.DateTimeFormat(activeLanguage(), { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(
+  return new Intl.DateTimeFormat(uiLanguage(), { year: 'numeric', month: 'long', timeZone: 'UTC' }).format(
     new Date(Date.UTC(y, m - 1, 1)),
   );
 }

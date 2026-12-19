@@ -281,7 +281,7 @@ export default {
       backToTasks: '작업 목록으로',
     },
     crop: {
-      searchPlaceholder: '작물 이름 또는 병음 검색',
+      searchPlaceholder: '작물 이름 검색',
       combo: {
         supWithered: '시든 모종 조합',
         supWitheredNote: '시든 모종 2개로 N=10, K=10 (고급 품질 +20%). 부족한 점수는 보통 작물로 채웁니다.',

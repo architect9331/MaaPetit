@@ -88,7 +88,12 @@ function browserStorage(): Storage | null {
 
 /** 从 localStorage 读取语言偏好（可能为 system） */
 export const getStoredLanguagePreference = (): LanguagePreference | null => {
-  const stored = browserStorage()?.getItem('mxu-language');
+  let stored: string | null = null;
+  try {
+    stored = browserStorage()?.getItem('mxu-language') ?? null;
+  } catch {
+    return null;
+  }
   if (!stored) return null;
   if (stored === 'system') return 'system';
   if (stored in SUPPORTED_LANGUAGES) return stored as SupportedLanguage;
@@ -126,7 +131,11 @@ i18n.use(initReactI18next).init({
 export const setLanguage = (pref: LanguagePreference) => {
   const resolved = resolveLanguagePreference(pref);
   void i18n.changeLanguage(resolved);
-  browserStorage()?.setItem('mxu-language', pref);
+  try {
+    browserStorage()?.setItem('mxu-language', pref);
+  } catch {
+    // Restricted storage must not break the in-memory switch.
+  }
 };
 
 export default i18n;

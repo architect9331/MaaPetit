@@ -281,7 +281,7 @@ export default {
       backToTasks: 'タスク一覧に戻る',
     },
     crop: {
-      searchPlaceholder: '作物名またはピンインで検索',
+      searchPlaceholder: '作物名で検索',
       combo: {
         supWithered: '枯れ苗の合わせ',
         supWitheredNote: '枯れ苗 2 つで N=10、K=10（品質向上 +20%）。足りない分は普通の作物で足します。',

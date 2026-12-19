@@ -281,7 +281,7 @@ export default {
       backToTasks: 'Back to task list',
     },
     crop: {
-      searchPlaceholder: 'Search crop name or pinyin',
+      searchPlaceholder: 'Search crop name',
       combo: {
         supWithered: 'Withered seedling combo',
         supWitheredNote: '2 withered seedlings hit N=10 and K=10 (+20% Superior). Top up with normal crops.',
