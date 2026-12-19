@@ -71,8 +71,9 @@ function WindowControls() {
     }
   };
 
+  // Above the workspace and banners (10/20), below modal backdrops (50+).
   return (
-    <div className="mp-window-controls absolute right-0 top-0 z-[200] flex" data-tauri-drag-region>
+    <div className="mp-window-controls absolute right-0 top-0 z-30 flex" data-tauri-drag-region>
       <button
         onClick={handleMinimize}
         className="h-full flex items-center justify-center text-text-secondary hover:bg-bg-hover transition-colors"
