@@ -97,9 +97,6 @@ class MinimapErrorBoundary extends React.Component<
   }
 }
 
-const removeTextTooltip = installTextTooltip();
-import.meta.hot?.dispose(removeTextTooltip);
-
 if (isFishingOverlay) {
   document.documentElement.classList.add('maapetit-overlay-window');
   document.body.classList.add('maapetit-overlay-window');
@@ -107,6 +104,9 @@ if (isFishingOverlay) {
   document.documentElement.classList.add('minimap-transparent');
 } else if (!isDebugOverlay) {
   if (isTauri()) void restoreUiScale();
+  // Fixed-size overlay windows cannot draw DOM tooltips outside their bounds.
+  const removeTextTooltip = installTextTooltip();
+  import.meta.hot?.dispose(removeTextTooltip);
   installTabBarWheelScroll();
   const removeControlMotion = installControlMotion();
   import.meta.hot?.dispose(removeControlMotion);

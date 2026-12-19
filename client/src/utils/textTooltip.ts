@@ -1,9 +1,9 @@
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom';
 
-export const tooltipSurface = 'z-[9999] rounded-lg border border-border bg-bg-tertiary shadow-lg px-3 py-2 text-xs text-text-primary break-words whitespace-normal animate-in fade-in-0 zoom-in-95';
+export const tooltipSurface = 'z-[9999] rounded-lg border border-border bg-bg-tertiary shadow-lg px-3 py-2 text-xs text-text-primary break-words whitespace-pre-line animate-in fade-in-0 zoom-in-95';
 
 const clippedSelector = '.truncate, .text-ellipsis, [class*="line-clamp-"], .mp-action-label';
-const triggerSelector = `${clippedSelector}, .mp-action`;
+const triggerSelector = `[data-mp-tooltip], ${clippedSelector}, .mp-action`;
 
 export function clippedText(el: HTMLElement): string {
   if (el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1) return '';
@@ -37,15 +37,8 @@ export function installTextTooltip(): () => void {
 
   function show(target: HTMLElement) {
     if (!target.isConnected) return hide();
-    // A rich label can be fully visible while its surrounding action has a hint.
-    let text = tooltipText(target);
-    while (!text) {
-      const parent = target.parentElement?.closest<HTMLElement>('[data-mp-tooltip]');
-      if (!parent) return hide();
-      target = parent;
-      text = tooltipText(target);
-    }
-    anchor = target;
+    const text = tooltipText(target);
+    if (!text) return hide();
     const tip = document.createElement('div');
     tip.id = 'mp-text-tooltip';
     tip.setAttribute('role', 'tooltip');
@@ -81,10 +74,16 @@ export function installTextTooltip(): () => void {
     if (!(el instanceof Element)) return;
     if (el.closest('[data-mp-tooltip-trigger]')) return hide();
     if (event.type === 'focusin' && !el.matches(':focus-visible')) return;
-    const target = el.closest<HTMLElement>('[data-mp-tooltip]') ?? el.closest<HTMLElement>(triggerSelector);
-    if (anchor === target) return;
-    if (!target) return hide();
+    // Prefer a clipped child to its surrounding action. Resolve the owner
+    // before starting the delay so moving across rich text keeps the same timer.
+    let candidate = el.closest<HTMLElement>(triggerSelector);
+    while (candidate && candidate !== anchor && !tooltipText(candidate)) {
+      candidate = candidate.parentElement?.closest<HTMLElement>(triggerSelector) ?? null;
+    }
+    if (candidate === anchor) return;
     hide();
+    if (!candidate) return;
+    const target = candidate;
     anchor = target;
     timer = window.setTimeout(() => show(target), event.type === 'focusin' ? 0 : 300);
   }
@@ -102,7 +101,9 @@ export function installTextTooltip(): () => void {
   document.addEventListener('focusout', leave, options);
   document.addEventListener('pointerdown', hide, options);
   document.addEventListener('keydown', hide, options);
-  document.addEventListener('scroll', hide, options);
+  document.addEventListener('scroll', event => {
+    if (anchor && event.target instanceof Node && event.target.contains(anchor)) hide();
+  }, options);
   window.addEventListener('blur', hide, options);
   return () => {
     controller.abort();
