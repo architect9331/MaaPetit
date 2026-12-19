@@ -79,9 +79,9 @@ export function Slider({
         aria-hidden
         className={clsx(tooltipSurface, 'fixed pointer-events-none tabular-nums')}
         style={{
-          left: 'clamp(36px, ' + x + 'px, 100vw - 36px)',
-          top: anchor.top >= 48 ? anchor.top - 8 : anchor.bottom + 8,
-          transform: anchor.top >= 48 ? 'translate(-50%, -100%)' : 'translateX(-50%)',
+          left: `clamp(36px, ${x}px, 100vw - 36px)`,
+          top: anchor.top >= 54 ? anchor.top - 14 : anchor.bottom + 14,
+          translate: anchor.top >= 54 ? '-50% -100%' : '-50% 0',
         }}
       >
         {value}{percent && '%'}
