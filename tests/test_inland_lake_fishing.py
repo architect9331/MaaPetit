@@ -261,6 +261,26 @@ class _FakeFishAI:
 
 
 class InlandFishingVisionTests(unittest.TestCase):
+    def test_direct_shore_reach_accounts_for_depth_and_both_sides(self) -> None:
+        for side in (-1, 1):
+            x = 640 + side * 271
+            for y, ready in ((228, False), (270, True)):
+                fish = FishShadow(x, y, 900, 75, (x - 30, y - 20, 60, 40), math.hypot(271, y - 420))
+                with self.subTest(x=x, y=y):
+                    self.assertTrue(is_ready_to_cast_inland(fish, at_shore=True))
+                    self.assertEqual(is_ready_to_cast_inland(fish, at_shore=True, direct_cast=True), ready)
+        # A larger screen distance along the bank is still in reach.
+        side_fish = FishShadow(986, 601, 900, 75, (956, 581, 60, 40), 390)
+        self.assertTrue(is_ready_to_cast_inland(side_fish, at_shore=True, direct_cast=True))
+
+    def test_direct_reach_preserves_last_chance_to_approach_an_outside_corner(self) -> None:
+        fish = FishShadow(832, 163, 900, 75, (802, 143, 60, 40), 320)
+        water = np.full((720, 1280), 255, dtype=np.uint8)
+        for turn, ready in ((-90, True), (90, False)):
+            self.assertEqual(is_ready_to_cast_inland(
+                fish, water_mask=water, direct_cast=True, approach_shore=True, corner_turn_deg=turn,
+            ), ready)
+
     def test_detect_inland_fish_runs_without_ocean_mask_and_excludes_player_and_line(self) -> None:
         world = _VirtualTileWorld(
             {(0, y): "path" for y in range(0, -6, -1)},
@@ -1720,6 +1740,52 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(result.stop_reason, "到达路线终点")
         self.assertGreaterEqual(world.wx, 2.0)
         self.assertLessEqual(world.wy, -2.5)
+
+    def test_direct_chain_defers_distant_fish_without_skipping_the_school(self) -> None:
+        from ._fishing_fakes import FakeRuntime
+
+        first = FishShadow(986, 601, 900, 75, (956, 581, 60, 40), 390)
+        far = FishShadow(911, 228, 900, 75, (881, 208, 60, 40), 332, is_gold=True)
+        close = FishShadow(911, 273, 900, 75, (881, 253, 60, 40), 308, is_gold=True)
+        other = FishShadow(810, 344, 900, 75, (780, 324, 60, 40), 186)
+        for strategy, scan, confirmed, expected in (
+            ("flick_cast", [far], [far], [first]),
+            ("flick_cast", [close], [far], [first]),
+            ("flick_cast", [far, other], [far, other], [first, other]),
+            ("flick_cast", [close], [close], [first, close]),
+            ("adaptive_flick", [far], [far], [first, far]),
+        ):
+            runtime = FakeRuntime()
+            counters = ilf._SessionCounters()
+            zones = []
+            resumed = []
+            patrol = SimpleNamespace(
+                restore_pitch_quick=lambda *_: None, legacy_white_line=False,
+                resume_from_shore=lambda *_: resumed.append(True),
+            )
+            shore = ilf._ShoreApproachResult(first, runtime.frames[0], ("right",), 0, 0, 0, True)
+            with (
+                self.subTest(strategy=strategy, scan=scan, confirmed=confirmed),
+                patch.object(ilf, "MAX_CHAINED_SCHOOL_CATCHES", 2),
+                patch.object(ilf, "_approach_shore_airwall", return_value=shore),
+                patch.object(ilf, "_fish_confirmed_target", return_value=ilf._FishAttemptOutcome("caught")) as cast,
+            ):
+                status = ilf._run_confirmed_school_session(
+                    runtime, None, patrol, initial_target=first, initial_frame=runtime.frames[0],
+                    water_mask=None, approach_shore=True, segment_frame=lambda _: None, plan_frame=None,
+                    detect_fish=lambda _: confirmed, detect_fish_with_water=lambda *_: scan,
+                    c_vision=None, f_vision=None, detector=None, fd_vision=None, adaptive_tracker=None,
+                    stop_ctrl=SimpleNamespace(check=lambda _: None, timed_stop=lambda: None),
+                    net_guard=None, tracker=None, harvest_counts=None, counters=counters, skip_zones=zones,
+                    target_quality="gold_priority", verify_fish_before_release=True, predictive_lead=False,
+                    bite_timeout=20, reel_timeout=12, auto_eat=False, record_harvest=False,
+                    footprints_vision=None, footprints_state=None, cast_strategy_key=strategy,
+                )
+                self.assertEqual([call.kwargs["target"] for call in cast.call_args_list], expected)
+                self.assertEqual(status, ("continue", 0.0))
+                self.assertEqual(resumed, [True])
+                self.assertIsNone(counters.range_retry)
+                self.assertEqual(zones, [])
 
     def test_chain_rechecks_a_second_frame_and_stops_scanning_at_the_limit(self) -> None:
         from ._fishing_fakes import FakeRuntime

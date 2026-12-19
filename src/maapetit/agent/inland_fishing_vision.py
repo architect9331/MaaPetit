@@ -377,6 +377,21 @@ def is_fish_separated_by_land_barrier(
     return False
 
 
+def within_pond_cast_reach(fish: FishShadow) -> bool:
+    """Is the centre inside the outer arc at both recorded bank heights?"""
+    # 1280x720, before holding the rod. Register the reticle sweeps to the
+    # stationary bank, then fit both water arcs with a shared perspective
+    # scale. The outer radius is three times the inner one (195 x 139 px
+    # at the origin). The water-plane origin shifts with the drop to water.
+    dx = (fish.cx - PLAYER_SCREEN_CENTER[0]) / 585.0
+    for origin_y in (476.0, 536.0):
+        dy = fish.cy - origin_y
+        scale = 1.0 + dy / 1541.0
+        if math.hypot(dx, dy / 417.0) > scale:
+            return False
+    return True
+
+
 def is_ready_to_cast_inland(
     fish: FishShadow,
     *,
@@ -385,18 +400,20 @@ def is_ready_to_cast_inland(
     approach_shore: bool = False,
     at_shore: bool = False,
     bank_aware: bool = False,
+    direct_cast: bool = False,
 ) -> bool:
     """Return True when the fish is inside the asymmetric cast band (or about to be left behind by a corner turn)."""
     if is_fish_separated_by_land_barrier(fish, water_mask, bank_aware=bank_aware):
         return False
-    if fish.cy >= INLAND_READY_MIN_Y and fish.dist_to_player <= INLAND_READY_MAX_DIST_PX:
-        return True
-    if fish.cy >= INLAND_SIDE_READY_MIN_Y and fish.dist_to_player <= INLAND_SIDE_READY_MAX_DIST_PX:
-        return True
-    if fish.cy >= INLAND_LOWER_READY_MIN_Y and fish.dist_to_player <= INLAND_LOWER_READY_MAX_DIST_PX:
-        return True
-    if at_shore and fish.cy >= INLAND_AT_SHORE_READY_MIN_Y and fish.dist_to_player <= INLAND_AT_SHORE_READY_MAX_DIST_PX:
-        return True
+    if not direct_cast or within_pond_cast_reach(fish):
+        if fish.cy >= INLAND_READY_MIN_Y and fish.dist_to_player <= INLAND_READY_MAX_DIST_PX:
+            return True
+        if fish.cy >= INLAND_SIDE_READY_MIN_Y and fish.dist_to_player <= INLAND_SIDE_READY_MAX_DIST_PX:
+            return True
+        if fish.cy >= INLAND_LOWER_READY_MIN_Y and fish.dist_to_player <= INLAND_LOWER_READY_MAX_DIST_PX:
+            return True
+        if at_shore and fish.cy >= INLAND_AT_SHORE_READY_MIN_Y and fish.dist_to_player <= INLAND_AT_SHORE_READY_MAX_DIST_PX:
+            return True
     # Outside-corner rescue: when the route ahead turns away from a visible adjacent-pond fish,
     # rotating the camera first swings the fish off the bottom-side edge forever. Catch it before turning.
     if (

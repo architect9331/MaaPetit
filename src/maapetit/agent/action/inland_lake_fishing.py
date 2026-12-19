@@ -144,6 +144,7 @@ from maapetit.agent.inland_fishing_vision import (
     is_fish_separated_by_land_barrier,
     is_ready_to_cast_inland,
     shift_skip_zones,
+    within_pond_cast_reach,
 )
 from maapetit.agent.navigation.beacon_nav import SPRINT_GLOW_ROI, VK_LSHIFT, _is_sprinting
 from maapetit.agent.navigation.controller import (
@@ -1082,17 +1083,23 @@ def _select_ready_inland_fishes(
     water_mask: Frame | None,
     approach_shore: bool,
     bank_aware: bool = False,
+    direct_cast: bool = False,
     allow_corner_rescue: bool = True,
     plan_frame: Callable[[Frame, InlandSegResult | None], LineContour2DPlan],
 ) -> tuple[list[FishShadow], LineContour2DPlan | None]:
     """Select cast-ready fish, rescuing adjacent-pond fish before an outside corner turns away."""
-    ready = [f for f in castable if is_ready_to_cast_inland(f, water_mask=water_mask, bank_aware=bank_aware)]
+    ready = [
+        f for f in castable
+        if is_ready_to_cast_inland(f, water_mask=water_mask, bank_aware=bank_aware, direct_cast=direct_cast)
+    ]
     if ready or not allow_corner_rescue or not approach_shore or water_mask is None:
         return (ready, None)
     plan = plan_frame(frame, seg_res)
     upcoming_turn_deg = _plan_upcoming_turn_deg(plan)
     if abs(upcoming_turn_deg) < INLAND_CORNER_TURN_MIN_DEG:
         return ([], plan)
+    # A turn away is the last chance to approach the bank. Keep the wider
+    # rescue window here, where we can still move before casting.
     rescued = [
         f
         for f in castable
@@ -1100,6 +1107,7 @@ def _select_ready_inland_fishes(
             f,
             water_mask=water_mask,
             bank_aware=bank_aware,
+            direct_cast=direct_cast,
             corner_turn_deg=upcoming_turn_deg,
             approach_shore=True,
         )
@@ -2180,6 +2188,7 @@ def _confirm_inland_fish(
     target_quality: str,
     skip_zones: list[SkipZone],
     chain_frame_at: float | None = None,
+    require_reach: bool = False,
 ) -> tuple[FishShadow, Frame] | None:
     """Confirm a candidate fish shadow on a second settled frame without turning the camera."""
     delay = FISH_CONFIRM_SETTLE_S
@@ -2200,6 +2209,9 @@ def _confirm_inland_fish(
         skip_zones=skip_zones,
         now=task_time.monotonic(),
     )
+    # A fish can cross the arc between the scan and the settled frame.
+    if require_reach:
+        fishes2 = [f for f in fishes2 if within_pond_cast_reach(f)]
     matched = match_fish_shadow(
         fishes2,
         (candidate.cx, candidate.cy),
@@ -3520,6 +3532,7 @@ def _run_confirmed_school_session(
     return_done_dist = WATER_BANK_RETURN_DONE_LINE_DIST_PX if bank_side != 0 else SHORE_RETURN_DONE_LINE_DIST_PX
 
     bank_aware = cast_strategy_key == "adaptive_flick"
+    direct_cast = cast_strategy_key == "flick_cast"
     if (approach_shore and bank_aware and initial_target.dist_to_player <= SHORE_APPROACH_CLOSE_FISH_PX
             and bank_offset(water_mask, initial_target.cx, initial_target.cy) is not None
             and is_ready_to_cast_inland(initial_target, water_mask=water_mask, bank_aware=True)):
@@ -3669,7 +3682,9 @@ def _run_confirmed_school_session(
                             skip_zones=skip_zones,
                             now=task_time.monotonic(),
                         )
-                        if is_ready_to_cast_inland(f, water_mask=alt_water, bank_aware=bank_aware)
+                        if is_ready_to_cast_inland(
+                            f, water_mask=alt_water, bank_aware=bank_aware, direct_cast=direct_cast,
+                        )
                     ]
                     if alt_ready:
                         alt_confirmed = _confirm_inland_fish(
@@ -3678,6 +3693,7 @@ def _run_confirmed_school_session(
                             detect_fish,
                             target_quality=target_quality,
                             skip_zones=skip_zones,
+                            require_reach=direct_cast,
                         )
                         if alt_confirmed is not None:
                             cancel_switches += 1
@@ -3716,6 +3732,13 @@ def _run_confirmed_school_session(
             )
             if is_ready_to_cast_inland(f, water_mask=after_water, at_shore=at_shore_now, bank_aware=bank_aware)
         ]
+        # At a fixed spot the relaxed shore band can include fish beyond
+        # the outer arc. Leave those visible to patrol without a failed cast,
+        # a forced retry or a spatial skip zone.
+        if direct_cast and nearby_ready:
+            nearby_ready = [f for f in nearby_ready if within_pond_cast_reach(f)]
+            if not nearby_ready:
+                runtime.log("鱼影在当前站位的稳妥抛距外，沿岸靠近后再判断。", detail=True)
         if not nearby_ready:
             break
         next_confirmed = _confirm_inland_fish(
@@ -3725,6 +3748,7 @@ def _run_confirmed_school_session(
             target_quality=target_quality,
             skip_zones=skip_zones,
             chain_frame_at=chain_frame_at,
+            require_reach=direct_cast,
         )
         if next_confirmed is None:
             break
@@ -4865,6 +4889,7 @@ def _run_inland_session(
                     water_mask=water_mask,
                     approach_shore=approach_shore,
                     bank_aware=cast_strategy.key == "adaptive_flick",
+                    direct_cast=cast_strategy.key == "flick_cast",
                     allow_corner_rescue=not patrol.legacy_white_line,
                     plan_frame=plan_frame,
                 )
@@ -4888,6 +4913,7 @@ def _run_inland_session(
                         detect_confirmed if approach_shore or bank is not None else detect_fish,
                         target_quality=target_quality,
                         skip_zones=skip_zones,
+                        require_reach=cast_strategy.key == "flick_cast" and not approach_shore and not water_edge_patrol,
                     )
                     if runtime.stopped:
                         counters.stop_reason = "手动停止"
