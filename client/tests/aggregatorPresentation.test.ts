@@ -153,7 +153,7 @@ describe('Market theme integration', () => {
       expect(externalHtml).not.toContain('06:00 ·');
       expect(externalHtml).toContain(htmlText(i18n.t('aggregator.publishExternalHint')));
       expect(externalHtml).toContain(htmlText(i18n.t('aggregator.catalogPlanets')));
-      expect(externalHtml).toContain(htmlText(i18n.t('aggregator.catalogSelectHint')));
+      expect(externalHtml).toContain(htmlText(i18n.t('aggregator.viewSellers')));
       expect(externalHtml).not.toContain(htmlText(i18n.t('aggregator.noCode')));
 
       fixture.channel = 'vegetable_price';

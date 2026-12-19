@@ -1,3 +1,4 @@
+import { GlennShop } from './aggregator/GlennShop';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { Segmented } from './ui/Segmented';
 import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
@@ -484,11 +485,6 @@ export default function AggregatorPage() {
     }
     if (channel === 'shop') {
       const name = String(item.item_name ?? '').trim(), isFavorite = isAggregatorFavorite(favorites, name);
-      if (isExternalSource && Boolean(item.gameta_catalog_item) && name) {
-        actions.push(
-          <button key="view-sellers" type="button" className={`${compactBtn} mp-btn-selected`} onClick={() => applySearchImmediate(name)}><Search className="w-3.5 h-3.5" /><span>{t('aggregator.viewSellers')}</span></button>,
-        );
-      }
       if (name) {
         actions.push(
           <button key="favorite" type="button" className="mp-icon-btn"
@@ -586,7 +582,7 @@ export default function AggregatorPage() {
       })}</div>}
       {channel !== 'vegetable_price' && <div className="flex flex-wrap items-baseline gap-[5px] min-w-0">
         {displayPrice !== null && <span className="inline-flex items-baseline gap-1 mr-2 text-body tabular-nums"><span className="text-text-secondary">{t('aggregator.price')}</span><strong className={mode === 'card' ? 'text-title font-bold text-accent' : 'text-reading font-bold text-accent'}>{displayPrice}</strong><span className="text-caption text-text-muted">{t('aggregator.currency')}</span></span>}
-        <span className="inline-flex items-baseline gap-1 text-body text-text-secondary tabular-nums">{isExternalSource && Boolean(item.gameta_catalog_item) ? t('aggregator.catalogPlanets') : t('aggregator.quantity')}: <strong className="font-semibold text-text-primary">{String(item.item_count ?? 1)}</strong></span>
+        <span className="inline-flex items-baseline gap-1 text-body text-text-secondary tabular-nums">{t('aggregator.quantity')}: <strong className="font-semibold text-text-primary">{String(item.item_count ?? 1)}</strong></span>
         {(shopTags.length > 0 || classificationText) && <div className="flex flex-wrap gap-1 basis-full">
           {shopTags.map((tag, index) => <span key={index} className="mp-badge mp-badge-neutral">{catalogTagLabel(String(tag), t)}</span>)}
           {classificationText && <span className="mp-badge mp-badge-neutral">{classificationText}</span>}
@@ -652,6 +648,7 @@ export default function AggregatorPage() {
       availability={starVisitAvailability}
     />
   );
+  const copyIdentity = (value: string) => <button type="button" className="inline-flex items-center gap-1 h-6 px-2 rounded-sm bg-[var(--mp-accent-soft)] text-accent font-mono text-xs font-semibold hover:brightness-95 transition-all max-w-full" onClick={() => void copy(value)} data-mp-tooltip={t('aggregator.copyIdentity')}><Copy className="w-3 h-3 shrink-0" /><span className="truncate">{value}</span></button>;
   const identity = (item: AggregatorItem, timestamp?: string, canVisit = activeStatus(item)) => {
     const code = getItemStarCode(item), uid = getItemAuthorUid(item);
     const targetLabel = getItemAuthorName(item) || itemName(item);
@@ -660,7 +657,7 @@ export default function AggregatorPage() {
         <span className="text-body font-medium text-text-secondary truncate min-w-0">{getItemAuthorName(item) || t('aggregator.anonymous')}</span>
         {timestamp !== undefined && <time className="text-xs text-text-muted tabular-nums whitespace-nowrap shrink-0">{timestamp}</time>}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 min-w-0">{code || uid ? <button type="button" className="inline-flex items-center gap-1 h-6 px-2 rounded-sm bg-[var(--mp-accent-soft)] text-accent font-mono text-xs font-semibold hover:brightness-95 transition-all max-w-full" onClick={() => void copy(code || uid)} data-mp-tooltip={t('aggregator.copyIdentity')}><Copy className="w-3 h-3 shrink-0" /><span className="truncate">{code || uid}</span></button> : <span className="text-xs text-text-muted">{isExternalSource && Boolean(item.gameta_catalog_item) ? t('aggregator.catalogSelectHint') : t('aggregator.noCode')}</span>}{renderVisitButton(code, targetLabel, canVisit)}{code && uid && <button type="button" className="inline-flex items-center gap-1 h-6 px-1.5 rounded-sm font-mono text-xs text-text-muted hover:text-accent hover:bg-bg-hover transition-colors max-w-full" onClick={() => void copy(uid)}><span className="truncate">UID {uid}</span></button>}</div>
+      <div className="flex flex-wrap items-center gap-1.5 min-w-0">{code || uid ? copyIdentity(code || uid) : <span className="text-xs text-text-muted">{t('aggregator.noCode')}</span>}{renderVisitButton(code, targetLabel, canVisit)}{code && uid && <button type="button" className="inline-flex items-center gap-1 h-6 px-1.5 rounded-sm font-mono text-xs text-text-muted hover:text-accent hover:bg-bg-hover transition-colors max-w-full" onClick={() => void copy(uid)}><span className="truncate">UID {uid}</span></button>}</div>
     </div>;
   };
   const listingActions = (records: AggregatorItem[], showCompletedInline = true) => channel === 'vegetable_price'
@@ -1004,6 +1001,9 @@ export default function AggregatorPage() {
             </section>
           )
         )
+          : glennShop ? <GlennShop items={items} source={aggregatorSource} view={view}
+              nameOf={itemName} actions={itemActions}
+              renderCode={code => <>{copyIdentity(code)}{renderVisitButton(code)}</>} />
           : view === 'card' ? <div className="grid grid-cols-[repeat(auto-fill,minmax(min(285px,100%),1fr))] gap-4 content-start items-stretch">{listings.map(({ key, item, records, crops }) => {
             const isMine = records.some(record => owners[String(record.id)]);
             const isSingleClosed = channel !== 'vegetable_price' && !activeStatus(item);

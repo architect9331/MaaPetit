@@ -339,7 +339,6 @@ export default {
     publishExternalHint: "將在瀏覽器中開啟 gameta.gg 發佈頁面",
     moreTabs: "更多頻道",
     catalogPlanets: "在售星球",
-    catalogSelectHint: "點擊下方「查看星空碼」查看賣家星球",
     catalogCategory: {
       furniture: "家具",
       clothing: "服飾",
