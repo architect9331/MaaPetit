@@ -282,6 +282,11 @@ describe('FlowQuickPickMenu close actions', () => {
       }),
     );
 
+    const closingItem = dom.document.body.elements('button').find(
+      (button) => button.getAttribute('role') === 'menuitem' && button.textContent.includes('Config 1'),
+    );
+    expect(closingItem?.getAttribute('disabled')).toBe('');
+
     const lastMenuItem = dom.document.body.elements('button').find(
       (button) => button.getAttribute('role') === 'menuitem' && button.textContent.includes('日常领奖'),
     );

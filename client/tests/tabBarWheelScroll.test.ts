@@ -177,16 +177,17 @@ describe('tabBarWheelScroll', () => {
     }
   });
 
-  it('lets the page scroll at the edges of inline filters', () => {
+  it('keeps vertical wheel input on overflowing inline filters at both edges', () => {
     const row = createEl({
-      attrs: { 'data-tab-wheel-scroll': 'true', 'data-wheel-edge': 'pass' },
+      attrs: { 'data-tab-wheel-scroll': 'true' },
       scrollWidth: 400,
       clientWidth: 300,
     });
-    for (const [deltaY, intercepted] of [[-120, false], [120, true], [120, false]] as const) {
+    for (const [deltaY, expectedLeft] of [[-120, 0], [120, 100], [120, 100]] as const) {
       const event = createWheelEvent(row as unknown as EventTarget, { deltaY });
-      expect(handleTabBarWheelEvent(event)).toBe(intercepted);
-      expect(event.defaultPrevented).toBe(intercepted);
+      expect(handleTabBarWheelEvent(event)).toBe(true);
+      expect(event.defaultPrevented).toBe(true);
+      expect(row.scrollLeft).toBe(expectedLeft);
     }
   });
 

@@ -120,6 +120,7 @@ export function GameEngineSection() {
             </div>
             <div className="mp-set-row-right">
               <SwitchButton
+                ariaLabel={t('settings.releaseWindowWhenIdle')}
                 value={releaseWindowWhenIdle}
                 onChange={(v) => setReleaseWindowWhenIdle(v)}
               />
@@ -145,7 +146,7 @@ export function GameEngineSection() {
             </div>
           </div>
           <div className="mp-set-row-right">
-            <SwitchButton value={tcpCompatMode} onChange={(v) => setTcpCompatMode(v)} />
+            <SwitchButton ariaLabel={t('debug.tcpCompatMode')} value={tcpCompatMode} onChange={(v) => setTcpCompatMode(v)} />
           </div>
         </div>
       </div>

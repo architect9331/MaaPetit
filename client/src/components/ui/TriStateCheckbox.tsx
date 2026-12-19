@@ -31,6 +31,7 @@ interface TriStateCheckboxProps {
   state: TaskCheckboxState;
   disabled?: boolean;
   title?: string;
+  ariaLabel?: string;
   onClick: () => void;
   onContextMenu?: (e: MouseEvent) => void;
 }
@@ -39,6 +40,7 @@ export function TriStateCheckbox({
   state,
   disabled,
   title,
+  ariaLabel,
   onClick,
   onContextMenu,
 }: TriStateCheckboxProps) {
@@ -46,6 +48,7 @@ export function TriStateCheckbox({
     <button
       type="button"
       role="checkbox"
+      aria-label={ariaLabel ?? title}
       aria-checked={state === 'on' ? true : state === 'once' ? 'mixed' : false}
       disabled={disabled}
       data-mp-tooltip={title}

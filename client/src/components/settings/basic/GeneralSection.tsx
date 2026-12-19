@@ -119,6 +119,7 @@ export function GeneralSection() {
               </div>
               <div className="mp-set-row-right">
                 <SwitchButton
+                  ariaLabel={t('settings.autoStart')}
                   value={autoStartEnabled}
                   onChange={handleAutoStartToggle}
                   disabled={autoStartLoading}
@@ -166,6 +167,7 @@ export function GeneralSection() {
             </div>
             <div className="mp-set-row-right">
               <SwitchButton
+                ariaLabel={t('settings.autoRunOnLaunch')}
                 value={autoRunOnLaunch}
                 onChange={(v) => setAutoRunOnLaunch(v)}
                 disabled={!autoStartInstanceId}
@@ -182,7 +184,7 @@ export function GeneralSection() {
                 </div>
               </div>
               <div className="mp-set-row-right">
-                <SwitchButton value={minimizeToTray} onChange={(v) => setMinimizeToTray(v)} />
+                <SwitchButton ariaLabel={t('settings.minimizeToTray')} value={minimizeToTray} onChange={(v) => setMinimizeToTray(v)} />
               </div>
             </div>
           )}

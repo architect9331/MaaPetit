@@ -70,7 +70,7 @@ export function resolveTabBarScrollContainer(target: EventTarget | null): HTMLEl
   const start = asElement(target);
   if (!start) return null;
   if (start.closest(EXCLUDED_OVERLAY_SELECTOR)) return null;
-  // TabRail owns its own smooth scrolling and edge fall-through; the document-level
+  // TabRail owns its own smooth scrolling and wheel handling; the document-level
   // fallback must not consume the same wheel event a second time.
   if (start.closest(TAB_RAIL_SELECTOR)) return null;
 
@@ -113,9 +113,6 @@ export function handleTabBarWheelEvent(event: TabBarWheelEventLike): boolean {
   if (delta === 0) return false;
 
   const nextScrollLeft = Math.max(0, Math.min(maxScroll, scroller.scrollLeft + delta));
-  // Inline filters should let the page scroll once horizontal movement stops.
-  if (scroller.getAttribute('data-wheel-edge') === 'pass' &&
-      Math.abs(nextScrollLeft - scroller.scrollLeft) < 0.5) return false;
 
   event.preventDefault();
   if (nextScrollLeft !== scroller.scrollLeft) {
