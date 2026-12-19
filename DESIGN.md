@@ -33,7 +33,27 @@
 
 ## 架构检查
 
-面向 main 的 PR 有一个 [Architecture 工作流](.github/workflows/architecture.yml)。目前暂时非阻塞。
+面向 main 的 PR 和 main 上的推送都会运行 [Architecture 工作流](.github/workflows/architecture.yml)。检查结果暂不阻塞合并，扫描失败或报告格式异常会让任务失败。Actions 摘要按规则统计，完整 JSON 报告可从 architecture 构件下载。
+
+### Python 函数复杂度
+
+Ruff 使用默认阈值。评审时先看调用者需要了解多少细节，再判断哪些决策和状态应该由同一处维护。例如，连续几层原样转发几十个参数时，先区分会话依赖和单次操作的输入。把所有参数塞进一个上下文对象仍然会让调用者依赖全部细节。
+
+| 规则 | 检查项 | 上限 |
+| --- | --- | ---: |
+| C901 | 圈复杂度 | 10 |
+| PLR0911 | return 语句数 | 6 |
+| PLR0912 | 分支数 | 12 |
+| PLR0913 | 参数数（含仅限关键字传入的参数） | 5 |
+| PLR0915 | 语句数 | 50 |
+
+在仓库根目录复现检查，可在命令末尾追加文件路径缩小范围。
+
+```sh
+uvx ruff@0.17.8 check --select C901,PLR0911,PLR0912,PLR0913,PLR0915
+```
+
+### deslop-please
 
 Errors flagged by `deslop-please` must be fixed from first principles, don't do mechanical moves to hide them.
 - `module-cycle` & `tangle`: what is the intended layer of abstraction? Which module should be at which layer?

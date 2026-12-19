@@ -59,6 +59,21 @@ jobs:
           scan Rust-Windows client/src-tauri --lang rust --target x86_64-pc-windows-msvc
           scan Rust-Linux client/src-tauri --lang rust --target x86_64-unknown-linux-gnu
 
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Report Python complexity
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/reports/ruff.json"
+          uvx ruff@0.17.8 check --select C901,PLR0911,PLR0912,PLR0913,PLR0915 \
+            --exit-zero --output-format json . > "$report"
+          jq -er '
+            if type != "array" or any(.[]; (.code | type) != "string")
+            then error("Invalid Ruff report") else . end
+            | "### Ruff · Python complexity (advisory)",
+              (group_by(.code)[] | "- **\(.[0].code)** · \(length) findings")
+          ' "$report" >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@v6
         with:
           name: architecture
