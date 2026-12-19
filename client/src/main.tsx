@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { isTauri } from './utils/paths';
+import { restoreUiScale } from './stores/uiScaleStore';
 import {
   applyHeartbeatReady,
   applyPairSubmitOutcome,
@@ -104,6 +105,7 @@ if (isFishingOverlay) {
 } else if (isMinimapWindow) {
   document.documentElement.classList.add('minimap-transparent');
 } else if (!isDebugOverlay) {
+  if (isTauri()) void restoreUiScale();
   installTabBarWheelScroll();
   const removeControlMotion = installControlMotion();
   import.meta.hot?.dispose(removeControlMotion);

@@ -6,6 +6,7 @@ Open Settings with the gear icon. Desktop settings are grouped under General & I
 
 ![Appearance settings: languages, themes, and 8 built-in accent colors](../../images/settings-appearance-en.png)
 
+- **Interface scale** (desktop): Choose a preset, or use the slider or −/+ buttons to adjust the scale from 50% to 200% in 5% steps (default: 100%). Release the slider to resize text, icons, and controls together. The setting is saved locally. Click **Reset** or press `Ctrl+0` (`Cmd+0` on macOS) in the main window to restore 100%. Existing task shortcuts take priority. The game and separate overlays are unaffected. For the web panel, use browser zoom.
 - **Language**: Choose `System`, `简体中文`, `繁體中文`, `English`, `日本語`, `한국어`, or `Tiếng Việt`. Both Simplified Chinese and English cover the full desktop interface, system tray menu, Fishing Report, and all three planning workbenches (note that in-game OCR templates still target the Simplified Chinese game client). Vietnamese is community-maintained: it covers the core interface, tasks and options, and official handbook names, and falls back to English for anything not yet translated.
 - **Theme**: Switch between `System`, `Light`, and `Dark` modes (also accessible via the sun/moon button in the top-right bar). Rarity tags, Fishing Report calendar heatmaps, workbench chips, and active button foregrounds automatically adapt contrast to the active theme.
 - **Accent Color**: Pick from **8 built-in accent presets**:
@@ -37,6 +38,14 @@ To interact with the window itself while click-through is on, **hold `Alt`** to 
 > While pinned, the client excludes its own window from screen capture and recording (`WDA_EXCLUDEFROMCAPTURE`) so it cannot pollute recognition frames when it overlaps the game; this is reverted when you unpin. As a result, screenshots or recordings of the MaaPetit window appear blank while pinned — that is expected.
 >
 > **Click-through and pinned opacity are Windows-only.** Other platforms offer just **Always on top**; those two options are not shown in the popover.
+
+## Hide UID on Windows
+
+**Settings → Runtime & Hotkeys → Task Execution Policy → Hide UID** is on by default. A black bar covers the UID in the bottom-right corner when a manual task, scheduled task or Resident Assist connects to the game window. You can run tasks with Resident Assist off. Changes take effect once saved, even during a run.
+
+The bar lets clicks through, follows the game window as it moves or resizes, and hides when minimized. It stays briefly during handoff between Resident Assist and a queue, then disappears about 1.5 seconds after all tasks end.
+
+**Check the preview before streaming or sharing.** The bar is a separate desktop overlay. Capture the entire display to include it. In-game screenshots and OBS Game Capture or Window Capture can still show the UID. Exclusive fullscreen may hide the bar. Moving the window, switching tasks or reconnecting can briefly expose the UID. For continuous coverage, add a separate mask in your recording or streaming software.
 
 ## Game Keybinds & Global Hotkeys
 

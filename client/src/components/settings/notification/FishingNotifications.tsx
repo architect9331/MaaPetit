@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { SwitchButton } from '@/components/FormControls';
 import { useOptionalShell } from '@/components/shell/ShellContext';
 import { catchPreviewLanguage } from '@/notifications/reportPreview';
-import { fishingInterval, fishingProgressSpec } from '@/notifications/fishingInterval';
+import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
 import { useAppStore } from '@/stores/appStore';
 
 type Props = {
@@ -24,13 +24,13 @@ export function FishingNotifications({ children, language, enabled, onChange, au
   );
   const counts = new Map<string, number>();
   const intervals = instance?.selectedTasks.flatMap(task => {
-    const spec = fishingProgressSpec(task.taskName);
+    const spec = taskProgressSpec(task.taskName);
     if (!spec) return [];
     const ordinal = (counts.get(task.taskName) ?? 0) + 1;
     counts.set(task.taskName, ordinal);
     const title = t(`notification.${spec.mode}`) + ' #' + ordinal;
     const label = task.customName ? title + ' · ' + task.customName : title;
-    const interval = fishingInterval(task.optionValues, spec);
+    const interval = taskInterval(task.optionValues, spec);
     return (
       <div key={task.id} className="mp-set-row flex-wrap gap-2">
         <div className="mp-set-row-left">

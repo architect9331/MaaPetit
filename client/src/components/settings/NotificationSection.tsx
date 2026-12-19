@@ -278,10 +278,11 @@ export function NotificationSection() {
   const progressPreview = reportPreview(language, detailLevel, includeFishingStats, 'progress');
   const weixin = useWeixinPanel(preview);
   const [previewFormat, setPreviewFormat] = useState<'plain' | 'markdown' | 'json'>('plain');
-  const [previewKind, setPreviewKind] = useState<'end' | 'interval'>('end');
+  const [previewKind, setPreviewKind] = useState<'end' | 'interval' | 'tree'>('end');
   const [addingChannel, setAddingChannel] = useState(false);
   const samples = [
     { kind: 'interval', example: progressPreview, label: t('notificationReport.intervalPreview') },
+    { kind: 'tree', example: reportPreview(language, detailLevel, includeFishingStats, 'tree'), label: t('notificationReport.treePreview') },
     { kind: 'end', example: preview, label: t('notificationReport.endPreview') },
   ] as const;
   const channels = configs.map((config, index) => {
@@ -431,7 +432,7 @@ export function NotificationSection() {
               </SegmentedButton>
             ))}
           </div>
-          <div className="mp-segmented self-start" role="group" aria-label={t('notificationReport.previewTitle')}>
+          <div className="mp-segmented flex-wrap self-start" role="group" aria-label={t('notificationReport.previewTitle')}>
             {samples.map(({ kind, label }) => (
               <SegmentedButton key={kind}
                 active={kind === previewKind}
