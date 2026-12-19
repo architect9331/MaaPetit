@@ -153,7 +153,7 @@ export function DebugSection() {
             <SwitchButton value={saveDraw} onChange={(v) => setSaveDraw(v)} />
           </div>
         </div>
-        {show('debug.videoPreview', 'debug.saveReplay') && <TaskVideoSettings devMode={devMode} />}
+        <TaskVideoSettings devMode={devMode} />
       </div>
       {/* 独立调试信息悬浮窗（桌面端专属；仅 Windows 支持） */}
       {isTauri() && backendOS === 'windows' && (

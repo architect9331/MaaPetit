@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import zh from '../src/i18n/locales/zh-CN';
+import { SettingFilter } from '../src/components/settings/settingFilter';
 import { TaskVideoSettings } from '../src/components/settings/TaskVideoSettings';
 
 const initial = vi.hoisted(() => ({ preview: false, record: false, clips: 5, minutes: 5, bytes: 12648448, movies: ['test.mp4'] }));
@@ -42,6 +43,24 @@ describe('task video controls', () => {
     expect(html).not.toContain('type="number"');
     expect(html.match(/class="mp-set-row[ "]/g)).toHaveLength(2);
     expect(html).toMatch(/保存最近调试视频.*打开文件夹.*清理视频文件.*aria-label="保存最近调试视频"/);
+  });
+
+  it('filters the preview separately from recording limits and file actions', () => {
+    initial.preview = initial.record = true;
+    const render = (key: string) => renderToStaticMarkup(createElement(
+      SettingFilter.Provider,
+      { value: (...keys: string[]) => keys.includes(key) },
+      createElement(TaskVideoSettings, { devMode: true }),
+    ));
+    const preview = render('debug.videoPreview');
+    expect(preview).toContain('实时视频悬浮窗');
+    expect(preview).not.toContain('保存最近调试视频');
+    expect(preview).not.toContain('保留数量');
+    const replay = render('debug.saveReplay');
+    expect(replay).not.toContain('实时视频悬浮窗');
+    expect(replay).toContain('保存最近调试视频');
+    expect(replay).toContain('保留数量');
+    expect(render('debug.devMode')).toBe('');
   });
 
   it('shows both saved limits independently of the preview', () => {
