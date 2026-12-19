@@ -202,6 +202,11 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
     [items, activeId],
   );
   const activeTab = activeIndex >= 0 ? items[activeIndex] : undefined;
+  const activeTriggerLabel = activeTab && (
+    <span className="mp-rail-trigger-label">
+      {typeof activeTab.content === 'string' ? <span>{activeTab.content}</span> : activeTab.content}
+    </span>
+  );
 
   const measure = useCallback(() => {
     tabProbeRefs.current.length = items.length;
@@ -338,7 +343,7 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
         </span>
         {activeTab && (
           <span ref={activeTriggerProbeRef} className="mp-rail-tab !px-2.5 gap-1.5 font-semibold">
-            <span className="mp-rail-trigger-label">{activeTab.content}</span>
+            {activeTriggerLabel}
             <ChevronDown className="w-3 h-3 shrink-0" />
           </span>
         )}
@@ -406,8 +411,8 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
             tabIndex={0}
             onKeyDown={(event) => handleTabKeyDown(event, visibleCount)}
             className={clsx(
-              'mp-rail-tab relative z-[1] !px-2.5 shrink-0',
-              activeInOverflow ? 'is-active gap-1.5' : 'gap-1',
+              'mp-rail-tab relative z-[1] !px-2.5',
+              activeInOverflow ? 'is-active gap-1.5 min-w-0 !shrink' : 'gap-1',
             )}
             onClick={() => {
               setMenuOpen((open) => !open);
@@ -415,7 +420,7 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
           >
             {activeInOverflow && activeTab ? (
               <>
-                <span className="mp-rail-trigger-label">{activeTab.content}</span>
+                {activeTriggerLabel}
                 <ChevronDown className="w-3 h-3 shrink-0" />
               </>
             ) : (
