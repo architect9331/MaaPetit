@@ -1118,7 +1118,7 @@ export function UpdateSection() {
                     onBlur={handleMirrorsBlur}
                     placeholder={t('extraSettings.customMirrorsPlaceholder')}
                     className={clsx(
-                      'w-full px-3 py-2 rounded-md bg-bg-elevated border text-xs font-mono text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent resize-y',
+                      'w-full px-3 py-2 rounded-md bg-bg-elevated border text-xs font-mono text-text-primary placeholder:text-text-muted mp-field resize-y',
                       mirrorsError ? 'border-error' : 'border-border-strong',
                     )}
                   />

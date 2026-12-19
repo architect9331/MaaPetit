@@ -129,6 +129,7 @@ export function TextInput({
   return (
     <input
       type={type}
+      aria-invalid={hasError || undefined}
       autoComplete={sensitive ? 'off' : undefined}
       spellCheck={sensitive ? false : undefined}
       value={value}
@@ -154,11 +155,9 @@ export function TextInput({
       className={clsx(
         'px-3 py-1.5 text-sm rounded-lg border',
         'bg-bg-secondary text-text-primary',
-        'focus:outline-none focus:ring-1',
+        'mp-field',
         disabled && 'opacity-60 cursor-not-allowed',
-        hasError
-          ? 'border-error focus:border-error focus:ring-error/20'
-          : 'border-border focus:border-accent focus:ring-accent/20',
+        hasError ? 'border-error' : 'border-border',
         className,
       )}
     />
@@ -227,7 +226,7 @@ export function NumberInput({
       className={clsx(
         'w-24 px-3 py-1.5 text-sm rounded-lg border',
         'bg-bg-secondary text-text-primary border-border',
-        'focus:outline-none focus:ring-1 focus:ring-accent/20 focus:border-accent',
+        'mp-field',
         disabled && 'opacity-60 cursor-not-allowed',
         className,
       )}
@@ -352,7 +351,7 @@ export function HotkeyInput({
       className={clsx(
         'px-3 py-1.5 text-sm rounded-lg border cursor-pointer',
         'bg-bg-secondary text-text-primary',
-        'focus:outline-none focus:ring-1 focus:border-accent focus:ring-accent/20 border-border',
+        'mp-field border-border',
         disabled && 'opacity-60 cursor-not-allowed',
         className,
       )}
@@ -370,7 +369,7 @@ export function TimeInput({ value, onChange, disabled, className }: TimeInputPro
       className={clsx(
         'px-3 py-1.5 text-sm rounded-lg border',
         'bg-bg-secondary text-text-primary border-border',
-        'focus:outline-none focus:ring-1 focus:ring-accent/20 focus:border-accent',
+        'mp-field',
         disabled && 'opacity-60 cursor-not-allowed',
         className,
       )}

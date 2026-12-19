@@ -183,7 +183,7 @@ export function CustomAccentModal({
                 setNameError(null);
               }}
               placeholder={t('settings.accentNamePlaceholder')}
-              className="w-full px-4 py-2.5 rounded-lg bg-bg-tertiary border border-border text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent/50 transition-all"
+              className="w-full px-4 py-2.5 rounded-lg bg-bg-tertiary border border-border text-sm text-text-primary placeholder:text-text-muted mp-field transition-all"
             />
             {nameError && (
               <p className="text-xs text-error mt-1 flex items-center gap-1">
@@ -213,7 +213,7 @@ export function CustomAccentModal({
                   <HexColorTextInput
                     value={accentMainColor}
                     onCommit={(normalized) => handleMainColorChange(normalized)}
-                    className="flex-1 px-3 py-2 rounded-lg bg-bg-tertiary border border-border text-xs font-mono text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent/50 transition-all"
+                    className="flex-1 px-3 py-2 rounded-lg bg-bg-tertiary border border-border text-xs font-mono text-text-primary placeholder:text-text-muted mp-field transition-all"
                     placeholder="#4F46E5"
                   />
                 </div>
@@ -233,7 +233,7 @@ export function CustomAccentModal({
                   <HexColorTextInput
                     value={accentHoverColor}
                     onCommit={(normalized) => setAccentHoverColor(normalized)}
-                    className="flex-1 px-3 py-2 rounded-lg bg-bg-tertiary border border-border text-xs font-mono text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent/50 transition-all"
+                    className="flex-1 px-3 py-2 rounded-lg bg-bg-tertiary border border-border text-xs font-mono text-text-primary placeholder:text-text-muted mp-field transition-all"
                     placeholder="#4F46E5"
                   />
                 </div>
@@ -253,7 +253,7 @@ export function CustomAccentModal({
                   <HexColorTextInput
                     value={accentLightColor}
                     onCommit={(normalized) => setAccentLightColor(normalized)}
-                    className="flex-1 px-3 py-2 rounded-lg bg-bg-tertiary border border-border text-xs font-mono text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent/50 transition-all"
+                    className="flex-1 px-3 py-2 rounded-lg bg-bg-tertiary border border-border text-xs font-mono text-text-primary placeholder:text-text-muted mp-field transition-all"
                     placeholder="#4F46E5"
                   />
                 </div>
@@ -273,7 +273,7 @@ export function CustomAccentModal({
                   <HexColorTextInput
                     value={accentLightDarkColor}
                     onCommit={(normalized) => setAccentLightDarkColor(normalized)}
-                    className="flex-1 px-3 py-2 rounded-lg bg-bg-tertiary border border-border text-xs font-mono text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent/50 transition-all"
+                    className="flex-1 px-3 py-2 rounded-lg bg-bg-tertiary border border-border text-xs font-mono text-text-primary placeholder:text-text-muted mp-field transition-all"
                     placeholder="#4F46E5"
                   />
                 </div>

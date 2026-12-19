@@ -574,7 +574,7 @@ export function SelectDropdown({
           onKeyDown={handleTriggerKeyDown}
           className={clsx(
             compactTrigger
-              ? 'inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-md text-text-secondary hover:bg-bg-hover hover:text-text-primary aria-expanded:bg-bg-hover aria-expanded:text-accent focus-visible:ring-1 focus-visible:ring-accent focus-visible:outline-none transition-colors'
+              ? 'inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-md text-text-secondary hover:bg-bg-hover hover:text-text-primary aria-expanded:bg-bg-hover aria-expanded:text-accent transition-colors'
               : 'mp-select-trigger w-full min-w-0 flex items-center justify-between gap-2 text-left transition-colors',
             isDisabled ? 'cursor-not-allowed opacity-55' : 'cursor-pointer',
             !compactTrigger && !selectedOption && 'text-text-muted',

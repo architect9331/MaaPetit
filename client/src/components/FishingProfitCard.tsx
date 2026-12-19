@@ -202,7 +202,7 @@ export function FishingProfitCard({
                       aria-label={label}
                       value={settings.starWeights[key]}
                       onChange={(e) => updateWeights(key, e.target.value)}
-                      className="w-14 h-6 rounded-xs border border-border-strong bg-bg-canvas px-1.5 text-right text-xs tabular-nums text-text-primary outline-none focus:border-accent"
+                      className="w-14 h-6 rounded-xs border border-border-strong bg-bg-canvas px-1.5 text-right text-xs tabular-nums text-text-primary mp-field"
                     />
                   </label>
                 ))}
@@ -243,7 +243,7 @@ export function FishingProfitCard({
                     aria-label={T('customMultiplierAria')}
                     value={settings.customSoupMultiplier}
                     onChange={(e) => handleCustomMultChange(e.target.value)}
-                    className="w-14 h-6 rounded-xs border border-border-strong bg-bg-canvas px-1.5 text-right text-xs font-normal tabular-nums text-text-primary outline-none focus:border-accent"
+                    className="w-14 h-6 rounded-xs border border-border-strong bg-bg-canvas px-1.5 text-right text-xs font-normal tabular-nums text-text-primary mp-field"
                   />
                 </label>
               </div>

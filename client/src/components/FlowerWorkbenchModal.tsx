@@ -197,7 +197,7 @@ function QuantityNumberInput({
         if (e.key === 'Enter') e.currentTarget.blur();
       }}
       className={clsx(
-        'w-14 rounded-md border border-border bg-bg-secondary px-1.5 py-0.5 text-right font-mono text-xs font-bold text-text-primary tabular-nums focus:border-accent focus:outline-none',
+        'w-14 rounded-md border border-border bg-bg-secondary px-1.5 py-0.5 text-right font-mono text-xs font-bold text-text-primary tabular-nums mp-field',
         className,
       )}
     />
@@ -2599,7 +2599,7 @@ export function FlowerWorkbenchModal({
                                 e.currentTarget.blur();
                               }
                             }}
-                            className="w-16 rounded-lg border border-border bg-bg-secondary px-2 py-0.5 text-right font-mono text-xs font-semibold text-text-primary tabular-nums focus:border-accent focus:outline-none"
+                            className="w-16 rounded-lg border border-border bg-bg-secondary px-2 py-0.5 text-right font-mono text-xs font-semibold text-text-primary tabular-nums mp-field"
                           />
                           {t('flowerWorkbench.unitPlantShort') && (
                             <span>{t('flowerWorkbench.unitPlantShort')}</span>

@@ -22,7 +22,7 @@ import {
 } from '@/services/routeStudioService';
 import { RouteMapCanvas, type MapCanvasHandle, type MapInfo } from './RouteMapCanvas';
 
-const field = 'w-full rounded-lg border border-border bg-bg-primary px-2.5 py-1.5 text-xs outline-none focus:border-accent';
+const field = 'w-full rounded-lg border border-border bg-bg-primary px-2.5 py-1.5 text-xs mp-field';
 const HISTORY_LIMIT = 100;
 
 /** Key points name their key, so a recorded run of attacks or bell presses reads at a glance. */
@@ -424,7 +424,7 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
       <button onClick={onClose} data-mp-tooltip="返回任务列表" aria-label="返回任务列表" className="rounded-lg p-2 hover:bg-bg-hover"><ArrowLeft className="h-4 w-4" /></button>
       <Route className="h-5 w-5 text-accent-secondary" />
       {route ? <input aria-label="路线名称" value={route.title ?? ''} disabled={readOnly} onChange={(event) => commit({ ...route, title: event.target.value })}
-        className="min-w-0 max-w-sm flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1 text-base font-semibold outline-none hover:border-border focus:border-accent disabled:hover:border-transparent" />
+        className="min-w-0 max-w-sm flex-1 rounded-lg border border-transparent bg-transparent px-2 py-1 text-base font-semibold mp-field" />
         : <h1 className="text-lg font-semibold">路线编辑器</h1>}
       {route && !readOnly && <span className="flex items-center gap-1 text-xs text-text-muted">{saved ? <><Check className="h-3 w-3" />已保存</> : <><Loader2 className="h-3 w-3 animate-spin" />保存中</>}</span>}
       <span className="ml-auto flex items-center gap-1.5">

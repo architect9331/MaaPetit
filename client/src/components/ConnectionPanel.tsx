@@ -1940,7 +1940,7 @@ export function ConnectionPanel({
                   className={clsx(
                     'flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border bg-bg-tertiary border-border text-sm',
                     'text-text-primary placeholder:text-text-muted',
-                    'focus:outline-none focus:border-accent transition-colors',
+                    'mp-field transition-colors',
                     (isConnected || isRunning) && 'opacity-60 cursor-not-allowed',
                   )}
                 />
@@ -1954,7 +1954,7 @@ export function ConnectionPanel({
                   className={clsx(
                     'flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border bg-bg-tertiary border-border text-sm',
                     'text-text-primary placeholder:text-text-muted',
-                    'focus:outline-none focus:border-accent transition-colors',
+                    'mp-field transition-colors',
                     (isConnected || isRunning) && 'opacity-60 cursor-not-allowed',
                   )}
                 />
@@ -1973,7 +1973,7 @@ export function ConnectionPanel({
                   className={clsx(
                     'flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border bg-bg-tertiary border-border text-sm',
                     'text-text-primary placeholder:text-text-muted',
-                    'focus:outline-none focus:border-accent transition-colors',
+                    'mp-field transition-colors',
                     (isConnected || isRunning) && 'opacity-60 cursor-not-allowed',
                   )}
                 />

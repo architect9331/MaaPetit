@@ -127,7 +127,7 @@ export function FeedbackSection({ failure }: { failure?: FailureFeedback }) {
                 <span>{t(`feedback.${key}`)}</span>
                 {key === 'problem' || key === 'steps' ? (
                   <textarea {...field} rows={3} maxLength={2000}
-                    className="block w-full resize-y rounded-lg border border-border-strong bg-bg-elevated px-3 py-2 font-normal focus:border-accent focus:outline-none" />
+                    className="block w-full resize-y rounded-lg border border-border-strong bg-bg-elevated px-3 py-2 font-normal mp-field" />
                 ) : (
                   <input {...field} className="mp-input block w-full font-normal" maxLength={300} />
                 )}
