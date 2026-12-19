@@ -3,6 +3,14 @@ import chromeBundle from './chrome/zh-TW';
 
 export default {
   ...chromeBundle,
+  sorting: {
+    ascending: '升冪',
+    descending: '降冪',
+    name: '名稱',
+    published: '發布時間',
+    likes: '按讚數',
+    date: '日期',
+  },
   handbook: {
     plusSuffix: "（進階）",
     locateOnIslet: "點亮",
@@ -672,8 +680,6 @@ export default {
     "habitatOnly": "僅看小棲地",
     "all": "全部",
     "sort": "價格排序",
-    "priceDesc": "價格高 → 低",
-    "priceAsc": "價格低 → 高",
     "export": "匯出分享",
     "exportFailed": "菜價匯出失敗，請稍後重試",
     "total": "共 {{count}} 筆",
@@ -723,12 +729,6 @@ export default {
         "flower_required": "請選擇花卉。"
     },
     "pageSort": "目前頁面排序",
-    "localSort": {
-        "recent": "目前頁面：最新發佈",
-        "oldest": "目前頁面：最早發佈",
-        "name": "目前頁面：物品名稱",
-        "likes": "目前頁面：最多按讚"
-    }
 },
   // 通用
   picker: {
@@ -3139,9 +3139,6 @@ export default {
     searchPlaceholder: '搜尋菜名、食材、Buff、友鄰或拼音首字母（如：syt、dyzl、yg）',
     clearSearch: '清空搜尋',
     sortDefault: '預設順序',
-    sortStamina: '力氣降序',
-    sortEfficiency: 'CP值降序',
-    sortPrice: '材料價降序',
     zeroRareTooltip: '僅保留全部使用普通品質食材即可製作的食譜（適合日常掛機自動吃食物）',
     zeroRareOnly: '僅零稀有材料',
     unownedOnlyTooltip: '僅展示尚未在圖鑑中標記為已解鎖的食譜',
@@ -3360,8 +3357,6 @@ export default {
     dateFilterLabel: '依拍攝日期篩選',
     allDates: '全部日期 ({{count}})',
     sortLabel: '排序方式',
-    sortNewest: '最新優先',
-    sortOldest: '最早優先',
     qualityLabel: '匯出畫質',
     qualityOriginal: '無損原圖',
     qualityOriginalHint: '優先匯出 .cache 無損原圖 PNG（約 4~5 MB/張）',

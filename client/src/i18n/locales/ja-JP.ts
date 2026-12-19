@@ -3,6 +3,14 @@ import chromeBundle from './chrome/ja-JP';
 
 export default {
   ...chromeBundle,
+  sorting: {
+    ascending: '昇順',
+    descending: '降順',
+    name: '名前',
+    published: '投稿日時',
+    likes: 'いいね数',
+    date: '日付',
+  },
   handbook: {
     plusSuffix: "（上級）",
     locateOnIslet: "ハイライト",
@@ -672,8 +680,6 @@ export default {
     "habitatOnly": "小さな住処のみ",
     "all": "すべて",
     "sort": "価格順",
-    "priceDesc": "価格：高い順",
-    "priceAsc": "価格：安い順",
     "export": "共有テキスト",
     "exportFailed": "価格を出力できませんでした。後で再試行してください",
     "total": "全{{count}}件",
@@ -723,12 +729,6 @@ export default {
         "flower_required": "花を選んでください。"
     },
     "pageSort": "現在のページを並べ替え",
-    "localSort": {
-        "recent": "現在のページ：新しい順",
-        "oldest": "現在のページ：古い順",
-        "name": "現在のページ：名前順",
-        "likes": "現在のページ：いいね順"
-    }
 },
   // 共通
   picker: {
@@ -3181,9 +3181,6 @@ export default {
     searchPlaceholder: '料理名・食材・バフ・タグ・お隣さん名で検索（例：魚スープ、魚類、釣りパワー、ユングォ）',
     clearSearch: '検索をクリア',
     sortDefault: '標準順',
-    sortStamina: 'スタミナ順',
-    sortEfficiency: 'コスパ順',
-    sortPrice: '素材価格順',
     zeroRareTooltip: '通常品質の食材だけで作れるレシピのみ表示（放置時の自動食事用に最適）',
     zeroRareOnly: '通常食材のみ',
     unownedOnlyTooltip: '図鑑でまだ解放済みにチェックしていないレシピのみ表示',
@@ -3403,8 +3400,6 @@ export default {
     dateFilterLabel: '撮影日で絞り込み',
     allDates: 'すべての日付 ({{count}})',
     sortLabel: '並び順',
-    sortNewest: '新しい順',
-    sortOldest: '古い順',
     qualityLabel: '書き出し画質',
     qualityOriginal: '無劣化 PNG',
     qualityOriginalHint: '.cache 無劣化 PNG 原画を優先（約 4〜5 MB/枚）',

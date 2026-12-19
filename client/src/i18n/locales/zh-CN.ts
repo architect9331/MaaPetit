@@ -3,6 +3,14 @@ import chromeBundle from './chrome/zh-CN';
 
 export default {
   ...chromeBundle,
+  sorting: {
+    ascending: '升序',
+    descending: '降序',
+    name: '名称',
+    published: '发布时间',
+    likes: '点赞数',
+    date: '日期',
+  },
   handbook: {
     plusSuffix: "（进阶）",
     locateOnIslet: "点亮",
@@ -672,8 +680,6 @@ export default {
     "habitatOnly": "仅看小栖地",
     "all": "全部",
     "sort": "价格排序",
-    "priceDesc": "价格高 → 低",
-    "priceAsc": "价格低 → 高",
     "export": "导出分享",
     "exportFailed": "菜价导出失败，请稍后重试",
     "total": "共 {{count}} 条",
@@ -723,12 +729,6 @@ export default {
         "flower_required": "请选择花卉。"
     },
     "pageSort": "当前页排序",
-    "localSort": {
-        "recent": "当前页：最新发布",
-        "oldest": "当前页：最早发布",
-        "name": "当前页：物品名称",
-        "likes": "当前页：点赞最多"
-    }
 },
   // 通用
   picker: {
@@ -3152,9 +3152,6 @@ export default {
     searchPlaceholder: '搜索菜名、食材、Buff、友邻或拼音首字母（如：syt、dyzl、yg）',
     clearSearch: '清空搜索',
     sortDefault: '默认顺序',
-    sortStamina: '力气降序',
-    sortEfficiency: '性价比降序',
-    sortPrice: '材料价降序',
     zeroRareTooltip: '仅保留全部使用普通品质食材即可制作的菜谱（适合日常挂机自动吃食物）',
     zeroRareOnly: '仅零稀有材料',
     unownedOnlyTooltip: '仅展示尚未在图鉴中标记为已解锁的食谱',
@@ -3374,8 +3371,6 @@ export default {
     dateFilterLabel: '按拍摄日期筛选',
     allDates: '全部日期 ({{count}})',
     sortLabel: '排序方式',
-    sortNewest: '最新优先',
-    sortOldest: '最早优先',
     qualityLabel: '导出画质',
     qualityOriginal: '无损原图',
     qualityOriginalHint: '优先导出 .cache 无损原图 PNG（约 4~5 MB/张）',

@@ -3,6 +3,14 @@ import chromeBundle from './chrome/en-US';
 
 export default {
   ...chromeBundle,
+  sorting: {
+    ascending: 'Ascending',
+    descending: 'Descending',
+    name: 'Name',
+    published: 'Published',
+    likes: 'Likes',
+    date: 'Date',
+  },
   handbook: {
     plusSuffix: " (Advanced)",
     locateOnIslet: "Highlight",
@@ -672,8 +680,6 @@ export default {
     "habitatOnly": "Habitat only",
     "all": "All",
     "sort": "Price order",
-    "priceDesc": "Price: high → low",
-    "priceAsc": "Price: low → high",
     "export": "Export & share",
     "exportFailed": "Price export failed. Please try again later.",
     "total": "{{count}} items",
@@ -723,12 +729,6 @@ export default {
         "flower_required": "Select a flower."
     },
     "pageSort": "Sort loaded page",
-    "localSort": {
-        "recent": "This page: newest",
-        "oldest": "This page: oldest",
-        "name": "This page: item name",
-        "likes": "This page: most liked"
-    }
 },
   // Common
   picker: {
@@ -3214,9 +3214,6 @@ export default {
     searchPlaceholder: 'Search dish, ingredient, buff, tag, or Neighbor (e.g. Fish Soup, Fishing Power, Yunguo)',
     clearSearch: 'Clear search',
     sortDefault: 'Default',
-    sortStamina: 'Stamina ↓',
-    sortEfficiency: 'Efficiency ↓',
-    sortPrice: 'Cost ↓',
     zeroRareTooltip: 'Show only recipes using all Normal-quality ingredients (ideal for AFK auto-eat)',
     zeroRareOnly: 'Normal Ingredients Only',
     unownedOnlyTooltip: 'Show only recipes not yet marked as unlocked',
@@ -3441,8 +3438,6 @@ export default {
     dateFilterLabel: 'Filter by capture date',
     allDates: 'All dates ({{count}})',
     sortLabel: 'Sort order',
-    sortNewest: 'Newest first',
-    sortOldest: 'Oldest first',
     qualityLabel: 'Export quality',
     qualityOriginal: 'Lossless PNG',
     qualityOriginalHint: 'Prefer .cache lossless PNG originals (~4-5 MB each)',

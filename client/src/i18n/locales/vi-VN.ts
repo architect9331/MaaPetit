@@ -6,6 +6,14 @@ import chromeBundle from './chrome/vi-VN';
 
 export default {
   ...chromeBundle,
+  sorting: {
+    ascending: 'Tăng dần',
+    descending: 'Giảm dần',
+    name: 'Tên',
+    published: 'Ngày đăng',
+    likes: 'Lượt thích',
+    date: 'Ngày',
+  },
   handbook: {
     plusSuffix: " (Nâng cao)",
     locateOnIslet: "Tô sáng",
@@ -671,8 +679,6 @@ export default {
     "habitatOnly": "Chỉ tiểu khu",
     "all": "Tất cả",
     "sort": "Thứ tự giá",
-    "priceDesc": "Giá: cao → thấp",
-    "priceAsc": "Giá: thấp → cao",
     "export": "Xuất & chia sẻ",
     "exportFailed": "Xuất giá thất bại. Vui lòng thử lại sau.",
     "total": "{{count}} vật phẩm",
@@ -722,12 +728,6 @@ export default {
         "flower_required": "Chọn một loài hoa."
     },
     "pageSort": "Sắp xếp trang đã tải",
-    "localSort": {
-        "recent": "Trang này: mới nhất",
-        "oldest": "Trang này: cũ nhất",
-        "name": "Trang này: tên vật phẩm",
-        "likes": "Trang này: nhiều lượt thích nhất"
-    }
 },
   // Common
   picker: {
@@ -3187,9 +3187,6 @@ export default {
     searchPlaceholder: 'Tìm món, nguyên liệu, hiệu ứng, thẻ hoặc Hàng xóm (VD: Súp cá, Sức Mạnh Câu Cá, Yunguo)',
     clearSearch: 'Xóa tìm kiếm',
     sortDefault: 'Mặc định',
-    sortStamina: 'Thể lực ↓',
-    sortEfficiency: 'Hiệu suất ↓',
-    sortPrice: 'Chi phí ↓',
     zeroRareTooltip: 'Chỉ hiện công thức dùng toàn nguyên liệu chất lượng Thường (lý tưởng cho tự động ăn khi treo máy)',
     zeroRareOnly: 'Chỉ nguyên liệu thường',
     unownedOnlyTooltip: 'Chỉ hiện công thức chưa đánh dấu mở khóa',
@@ -3414,8 +3411,6 @@ export default {
     dateFilterLabel: "Lọc theo ngày chụp",
     allDates: "Mọi ngày ({{count}})",
     sortLabel: "Thứ tự sắp xếp",
-    sortNewest: "Mới nhất trước",
-    sortOldest: "Cũ nhất trước",
     qualityLabel: "Chất lượng xuất",
     qualityOriginal: "PNG không nén",
     qualityOriginalHint: "Ưu tiên bản gốc PNG không nén từ .cache (~4-5 MB mỗi ảnh)",

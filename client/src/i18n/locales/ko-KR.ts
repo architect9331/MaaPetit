@@ -3,6 +3,14 @@ import chromeBundle from './chrome/ko-KR';
 
 export default {
   ...chromeBundle,
+  sorting: {
+    ascending: '오름차순',
+    descending: '내림차순',
+    name: '이름',
+    published: '게시일',
+    likes: '좋아요 수',
+    date: '날짜',
+  },
   handbook: {
     plusSuffix: " (고급)",
     locateOnIslet: "강조",
@@ -672,8 +680,6 @@ export default {
     "habitatOnly": "서식지 전용",
     "all": "전체",
     "sort": "가격 정렬",
-    "priceDesc": "가격: 높은 순",
-    "priceAsc": "가격: 낮은 순",
     "export": "내보내기 및 공유",
     "exportFailed": "시세를 내보내지 못했습니다. 나중에 다시 시도하세요",
     "total": "총 {{count}}개",
@@ -723,12 +729,6 @@ export default {
         "flower_required": "꽃을 선택하세요."
     },
     "pageSort": "현재 페이지 정렬",
-    "localSort": {
-        "recent": "현재 페이지: 최신순",
-        "oldest": "현재 페이지: 오래된 순",
-        "name": "현재 페이지: 이름순",
-        "likes": "현재 페이지: 좋아요순"
-    }
 },
   // 공통
   picker: {
@@ -3169,9 +3169,6 @@ export default {
     searchPlaceholder: '요리명, 식재료, 버프, 태그 또는 이웃 출처 검색 (예: 생선 수프, 낚시 파워, 윈궈)',
     clearSearch: '검색어 지우기',
     sortDefault: '기본순',
-    sortStamina: '스태미나 ↓',
-    sortEfficiency: '가성비 ↓',
-    sortPrice: '재료가 ↓',
     zeroRareTooltip: '일반 등급 식재료만으로 만들 수 있는 레시피만 표시 (일상 자동 음식 섭취에 적합)',
     zeroRareOnly: '일반 재료만',
     unownedOnlyTooltip: '도감에 아직 해금으로 표시하지 않은 레시피만 표시',
@@ -3391,8 +3388,6 @@ export default {
     dateFilterLabel: '촬영 날짜별 필터',
     allDates: '전체 날짜 ({{count}})',
     sortLabel: '정렬 기준',
-    sortNewest: '최신순',
-    sortOldest: '오래된순',
     qualityLabel: '내보내기 화질',
     qualityOriginal: '무손실 PNG',
     qualityOriginalHint: '.cache 무손실 PNG 원본 우선 (장당 약 4~5 MB)',

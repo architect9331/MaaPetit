@@ -1,9 +1,9 @@
+import { SortControl } from '@/components/ui/SortControl';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useModalFocusTrap } from './ui/Modal';
 import { DialogFrame } from './ui/DialogFrame';
-import { Segmented } from './ui/Segmented';
 import { ConfirmDialog } from './ConfirmDialog';
 import { CookingHandbookDetail } from './handbook/CookingHandbookDetail';
 import { HandbookBack, HandbookFilterRow, HandbookLayoutToggle, HandbookProgressPill, WorkbenchNavigationBack, handbookSelected, type HandbookLayout } from './handbook/HandbookUI';
@@ -321,6 +321,11 @@ export function CookingWorkbenchModal({
   const [zeroRareOnly, setZeroRareOnly] = useState(false);
   const [unownedOnly, setUnownedOnly] = useState(false);
   const [customOnly, setCustomOnly] = useState(false);
+  const recipeSortOptions = [
+    { value: 'stamina_desc', label: t('cookingWorkbench.sortStaminaFirst') },
+    { value: 'efficiency_desc', label: t('cookingWorkbench.sortEfficiencyFirst') },
+    { value: 'price_desc', label: t('cookingWorkbench.sortPriceFirst') },
+  ] as const;
   const [sortBy, setSortBy] = useState<RecipeSortMode>('default');
 
   // Tab 2: 手头食材反查状态
@@ -748,17 +753,13 @@ export function CookingWorkbenchModal({
                     placeholder={t('cookingWorkbench.searchPlaceholder')}
                     clear={{ label: t('cookingWorkbench.clearSearch'), onClick: () => setQuery('') }}
                   />
-                  <Segmented
-                    semantic="toggle"
-                    size="sm"
-                    ariaLabel={t('cookingWorkbench.sortDefault')}
+                  <SortControl
+                    ariaLabel={t('handbook.sortBy')}
                     value={sortBy}
                     onChange={setSortBy}
                     options={[
                       { value: 'default', label: t('cookingWorkbench.sortDefault') },
-                      { value: 'stamina_desc', label: t('cookingWorkbench.sortStamina') },
-                      { value: 'efficiency_desc', label: t('cookingWorkbench.sortEfficiency') },
-                      { value: 'price_desc', label: t('cookingWorkbench.sortPrice') },
+                      ...recipeSortOptions,
                     ]}
                   />
 
@@ -1108,29 +1109,12 @@ export function CookingWorkbenchModal({
                       ))}
                     </div>
 
-                    <div className="flex items-center gap-1 rounded-lg border border-border/70 bg-bg-secondary p-0.5">
-                      {(
-                        [
-                          { id: 'stamina_desc', label: t('cookingWorkbench.sortStaminaFirst') },
-                          { id: 'efficiency_desc', label: t('cookingWorkbench.sortEfficiencyFirst') },
-                          { id: 'price_desc', label: t('cookingWorkbench.sortPriceFirst') },
-                        ] as const
-                      ).map((s) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          onClick={() => setPantrySort(s.id)}
-                          className={clsx(
-                            'rounded-md px-2 py-1 text-xs font-medium transition-colors',
-                            pantrySort === s.id
-                              ? handbookSelected
-                              : 'text-text-secondary hover:text-text-primary',
-                          )}
-                        >
-                          {s.label}
-                        </button>
-                      ))}
-                    </div>
+                    <SortControl
+                      ariaLabel={t('handbook.sortBy')}
+                      value={pantrySort}
+                      onChange={setPantrySort}
+                      options={recipeSortOptions}
+                    />
                   </div>
                 </div>
               </div>

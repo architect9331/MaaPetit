@@ -1,3 +1,4 @@
+import { SortControl, selectedSort, type SortField } from './ui/SortControl';
 import { CropPriceListings } from './aggregator/CropPriceListings';
 import { GlennShop } from './aggregator/GlennShop';
 import { SearchInput } from '@/components/ui/SearchInput';
@@ -166,17 +167,18 @@ export default function AggregatorPage() {
     }
   }, [isExternalSource, channel]);
   const glennShop = isExternalSource && channel === 'shop';
-  const localSortOptions: readonly LocalItemOrder[] = glennShop
-    ? debounced ? ['name', 'priceAsc', 'priceDesc'] : ['planetsAsc', 'planetsDesc', 'name', 'priceAsc', 'priceDesc']
-    : isExternalSource ? ['recent', 'oldest', 'name'] : ['recent', 'oldest', 'name', 'likes'];
-  const localOrder = localSortOptions.includes(selectedOrder) ? selectedOrder : localSortOptions[0];
-  const sortOptions = localSortOptions.map(value => {
-    if (value === 'planetsAsc' || value === 'planetsDesc') {
-      return { value, label: t('aggregator.catalogPlanets') + (value === 'planetsAsc' ? ' ↑' : ' ↓') };
-    }
-    if (value === 'priceAsc' || value === 'priceDesc') return { value, label: t('aggregator.' + value) };
-    return { value, label: t('aggregator.localSort.' + value) };
-  });
+  const byName: SortField<LocalItemOrder> = {
+    label: t('sorting.name'), value: 'name', direction: 'asc', reverse: 'nameDesc',
+  };
+  const fields: SortField<LocalItemOrder>[] = [];
+  if (glennShop) {
+    if (!debounced) fields.push({ label: t('aggregator.catalogPlanets'), value: 'planetsAsc', direction: 'asc', reverse: 'planetsDesc' });
+    fields.push(byName, { label: t('aggregator.price'), value: 'priceAsc', direction: 'asc', reverse: 'priceDesc' });
+  } else {
+    fields.push({ label: t('sorting.published'), value: 'recent', direction: 'desc', reverse: 'oldest' }, byName);
+    if (!isExternalSource) fields.push({ label: t('sorting.likes'), value: 'likes', direction: 'desc', reverse: 'likesAsc' });
+  }
+  const localOrder = selectedSort(fields, selectedOrder) ? selectedOrder : fields[0].value;
   const pending = useRef(new Set<string>());
   const [clientToken] = useState(getAggregatorClientToken);
   const [initialLikes] = useState(() => loadAggregatorLikes(clientToken));
@@ -697,6 +699,16 @@ export default function AggregatorPage() {
   );
 
   const isCropChannel = channel === 'vegetable_price';
+  const sortControl = isCropChannel ? (
+    <SortControl<'asc' | 'desc'>
+      ariaLabel={t('aggregator.sort')}
+      value={order}
+      options={[{ label: t('aggregator.price'), value: 'desc', direction: 'desc', reverse: 'asc' }]}
+      onChange={next => { setOrder(next); setPage(1); }}
+    />
+  ) : (
+    <SortControl ariaLabel={t('aggregator.pageSort')} value={localOrder} options={fields} onChange={setLocalOrder} />
+  );
   const marketFilters = (isCropChannel || channel === 'featured_flower') && (
     ['', ...(isCropChannel ? feed.crops : FEATURED_FLOWER_TYPES)].map(value => (
       <button
@@ -878,11 +890,7 @@ export default function AggregatorPage() {
             />
           </div>
           <div className="flex items-center gap-1.5 min-w-0">
-            {channel === 'vegetable_price' ? (
-              <SelectDropdown align="start" ariaLabel={t('aggregator.sort')} value={order} onChange={val => { setOrder(val as 'asc' | 'desc'); setPage(1); }} className="w-[116px] shrink-0" triggerClassName="mp-control-xs" minMenuWidth={132} options={[{ value: 'desc', label: t('aggregator.priceDesc') }, { value: 'asc', label: t('aggregator.priceAsc') }]} />
-            ) : (
-              <SelectDropdown align="start" ariaLabel={t('aggregator.pageSort')} value={localOrder} onChange={val => setLocalOrder(val as LocalItemOrder)} className="w-[140px] shrink-0" triggerClassName="mp-control-xs" minMenuWidth={152} options={sortOptions} />
-            )}
+            {sortControl}
             <div data-tab-wheel-scroll="true" className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {!isExternalSource && channel === 'shop' && <label className="mp-hover-overlay inline-flex h-7 px-2.5 rounded-full border border-border-strong bg-bg-elevated items-center gap-1.5 text-xs font-medium text-text-secondary cursor-pointer select-none whitespace-nowrap shrink-0"><input type="checkbox" checked={habitat} onChange={e => { setHabitat(e.target.checked); setPage(1); }} />{t('aggregator.habitatOnly')}</label>}
               {channel === 'vegetable_price' && <>{marketFilters}<button type="button" className="mp-hover-overlay h-7 px-2.5 rounded-full border border-border bg-bg-elevated text-xs text-text-secondary inline-flex items-center gap-1 whitespace-nowrap shrink-0" disabled={busyKeys.includes('export') || feed.resetPending} onClick={() => void exportPrices()}><Download className="w-3 h-3" />{t('aggregator.export')}</button></>}
@@ -898,9 +906,9 @@ export default function AggregatorPage() {
           <form role="search" onSubmit={searchSubmit} className="relative flex-1 min-w-[160px] max-w-[268px] lg:flex-none lg:w-[210px] xl:w-[248px] shrink-0">{searchInput}</form>
           {!isExternalSource && channel === 'shop' && <label className="inline-flex h-8 px-3 rounded-md border border-border-strong bg-bg-elevated items-center gap-2 text-xs font-medium text-text-secondary cursor-pointer select-none whitespace-nowrap shrink-0"><input type="checkbox" checked={habitat} onChange={e => { setHabitat(e.target.checked); setPage(1); }} />{t('aggregator.habitatOnly')}</label>}
           {channel === 'vegetable_price' && <div data-tab-wheel-scroll="true" className="flex items-center gap-1.5 min-w-0 overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{marketFilters}</div>}
-          {channel === 'vegetable_price' && <><SelectDropdown align="start" ariaLabel={t('aggregator.sort')} value={order} onChange={val => { setOrder(val as 'asc' | 'desc'); setPage(1); }} className="min-w-[116px] shrink-0" triggerClassName="mp-control-sm" minMenuWidth={132} options={[{ value: 'desc', label: t('aggregator.priceDesc') }, { value: 'asc', label: t('aggregator.priceAsc') }]} /><button type="button" className="mp-btn mp-btn-sm shrink-0" disabled={busyKeys.includes('export') || feed.resetPending} onClick={() => void exportPrices()}><Download className="w-3.5 h-3.5" />{t('aggregator.export')}</button></>}
+          {channel === 'vegetable_price' && <>{sortControl}<button type="button" className="mp-btn mp-btn-sm shrink-0" disabled={busyKeys.includes('export') || feed.resetPending} onClick={() => void exportPrices()}><Download className="w-3.5 h-3.5" />{t('aggregator.export')}</button></>}
           {channel === 'featured_flower' && <div data-tab-wheel-scroll="true" className="flex items-center gap-1.5 min-w-0 overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{marketFilters}</div>}
-          {channel !== 'vegetable_price' && <SelectDropdown ariaLabel={t('aggregator.pageSort')} value={localOrder} onChange={val => setLocalOrder(val as LocalItemOrder)} className="min-w-[126px] shrink-0" triggerClassName="mp-control-sm" minMenuWidth={152} options={sortOptions} />}
+          {!isCropChannel && sortControl}
           {channel === 'consignment' && hiddenIds.length > 0 && <button type="button" className="mp-btn mp-btn-sm mp-btn-ghost text-accent shrink-0" onClick={() => { hiddenIds.forEach(id => setConsignmentHidden(id, false)); setHiddenIds([]); }}>{t('aggregator.restoreHidden', { count: hiddenIds.length })}</button>}
           {clearFiltersButton}
         </div>

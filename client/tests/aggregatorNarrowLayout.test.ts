@@ -320,8 +320,8 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     fixture.isMobile = true;
     fixture.isBelowLg = true;
     const mobileHtml = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(mobileHtml).not.toContain('w-[122px] shrink-0');
-    expect(mobileHtml).toContain('w-[140px] shrink-0');
+    expect(mobileHtml).toContain('role="search" class="relative flex-1 min-w-0"');
+    expect(mobileHtml).toContain('aria-label="' + i18n.t('aggregator.pageSort') + '"');
 
     fixture.isMobile = false;
     fixture.isBelowLg = true;
