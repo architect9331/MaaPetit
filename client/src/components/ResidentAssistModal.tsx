@@ -45,7 +45,6 @@ import {
 import { GroupSelection } from './ui/GroupSelection';
 import { SwitchTrack } from './ui/SwitchTrack';
 import { Button } from './ui/Button';
-import { ActionMenu } from './ui/ActionMenu';
 import { StatusBadge } from './ui/StatusBadge';
 import { openDocsPage } from '@/utils/docsLinks';
 
@@ -240,13 +239,6 @@ export function ResidentAssistModal({
           >
             {t('docs.tutorial', '教程')}
           </Button>
-          <ActionMenu
-            label={t('common.more')}
-            items={[
-              { label: t('residentAssist.resetDefaults'), icon: <RotateCcw className="size-4" />, onSelect: handleResetDefaults },
-              { label: t('residentAssist.disableAll'), disabled: selectedCount === 0, onSelect: handleDisableAll },
-            ]}
-          />
           <span className="hidden md:inline-flex h-8 items-center gap-1.5 text-xs text-text-secondary">
             <kbd className="mp-kbd">{hotkeyLabel}</kbd>
           </span>
