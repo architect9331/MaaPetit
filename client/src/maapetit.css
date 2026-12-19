@@ -1919,6 +1919,9 @@ html.dark .mp-welcome-prose a {
 } /* end @layer components */
 
 /* Full-window setup screens own their caption. Ordinary dialogs still cover it. */
+body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
+  display: none;
+}
 .mp-startup-screen:has(> .mp-window-controls) {
   --mp-header-height: 48px;
   padding-top: var(--mp-header-height);
