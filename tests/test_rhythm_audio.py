@@ -262,6 +262,21 @@ class TestRounds(unittest.TestCase):
         self.assertAlmostEqual(zero, 1.0 + ra.WHOOSH_PRE, delta=0.15)
         self.assertAlmostEqual(period, 0.55, delta=0.03)
 
+    def test_countdown_beeps_lists_beeps_the_music_keeps_under_the_threshold(self) -> None:
+        tpl = _template("countdown_beep")
+        audio = np.random.default_rng(1).standard_normal(int(4.0 * ra.SR)) * 0.02   # the music
+        for t in (1.0, 1.5, 2.0):
+            i = int(t * ra.SR)
+            audio[i:i + len(tpl)] += tpl
+        self.assertEqual(ra.countdown_beeps(audio, TEMPLATE_DIR), [])   # COUNTDOWN_THR
+        self.assertIsNone(ra.beat_from_countdown(audio, TEMPLATE_DIR))
+        beeps = ra.countdown_beeps(audio, TEMPLATE_DIR, 0.35)
+        self.assertEqual(len(beeps), 3)
+        for (got, score), t in zip(beeps, (1.0, 1.5, 2.0)):
+            self.assertAlmostEqual(got, t + ra.WHOOSH_PRE, delta=0.005)
+            self.assertTrue(0.35 <= score < ra.COUNTDOWN_THR, score)
+        self.assertEqual(ra.countdown_beeps(audio, TEMPLATE_DIR / "missing", 0.35), [])
+
     def test_beat_snap_and_dynamic_slots_for_shorter_bars(self) -> None:
         note = ra.Note(1.0 + 3 * 0.5 / 4.0 + 0.04, "W", 0.9)
         snapped = ra.snap_note_to_beat(note, 1.0, 0.5)

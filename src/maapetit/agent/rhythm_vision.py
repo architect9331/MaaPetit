@@ -80,14 +80,14 @@ class RhythmAudioSource(Protocol):
 
     Note times are on the audio clock; ``clock_offset`` (session clock minus audio
     clock) is known once ``banner_phase`` has started the phase clock, at the whoosh of
-    the first banner's bar or, when the music masks it, from the banner
-    (``phase_source``). ``banner_delay`` is how long after that whoosh the session's
-    first banner frame came, for logs. ``chart_round`` gives the pre-encoded chart's plan for
-    a LISTEN bar (None: replay the detected notes, ``chart_rejection`` says why), and
-    ``chart_keys`` chooses its keys again from the evidence heard since. ``banner_phase``
-    says "END" once a locked chart's last PLAY bar is over. ``begin_session`` takes the
-    song card read before the song; ``known_charts`` are the charts it named while the
-    tracker still trusts them.
+    the first banner's bar or, when the music masks it, from the song's 3-2-1 count-in
+    (``count_in_beeps`` beeps heard) or the banner (``phase_source``). ``banner_delay``
+    is how long after that start the session's first banner frame came, for logs.
+    ``chart_round`` gives the pre-encoded chart's plan for a LISTEN bar (None: replay
+    the detected notes, ``chart_rejection`` says why), and ``chart_keys`` chooses its
+    keys again from the evidence heard since. ``banner_phase`` says "END" once a locked
+    chart's last PLAY bar is over. ``begin_session`` takes the song card read before the
+    song; ``known_charts`` are the charts it named while the tracker still trusts them.
     """
 
     @property
@@ -100,6 +100,8 @@ class RhythmAudioSource(Protocol):
     def banner_delay(self) -> float | None: ...
     @property
     def phase_source(self) -> str | None: ...
+    @property
+    def count_in_beeps(self) -> int | None: ...
     @property
     def bar_period(self) -> float | None: ...
     @property
@@ -1212,10 +1214,15 @@ def run_rhythm_session(
         try:
             how = source.phase_source
             banner_delay = source.banner_delay
+            beeps = source.count_in_beeps
         except Exception:
             return
         if how == "banner":
             log_fn("节奏挑战：首个 whoosh 被音乐盖住，相位钟从横幅起步，谱面网格按检出音符对齐。")
+        elif how == "countdown":
+            heard = f"（听到 {beeps} 声）" if beeps else ""
+            delay = f"，横幅晚 {banner_delay * 1000:.0f}ms 识别" if banner_delay is not None else ""
+            log_fn(f"节奏挑战：首个 whoosh 被音乐盖住，相位钟按 3-2-1 倒数{heard}起步{delay}。")
         elif initial_phase == "LISTEN" and banner_delay is not None:
             log_fn(
                 f"节奏挑战：横幅比首个 whoosh 晚 {banner_delay * 1000:.0f}ms "

@@ -943,6 +943,7 @@ class _FakeAudio:
     bar_period: float | None = None
     banner_delay: float | None = None
     phase_source: str | None = None
+    count_in_beeps: int | None = None
     last_note_at: float | None = None
     chart_rejection = None
     known_charts: tuple = ()
@@ -1071,6 +1072,25 @@ class TestRhythmSessionAudioChart(unittest.TestCase):
                 "节奏挑战第 2 轮：2 次按键相对计划平均 +4ms，最晚 +4ms（发键平均 4ms）。",
             ],
         )
+
+    def test_audio_session_logs_how_the_clock_started_without_the_first_whoosh(self) -> None:
+        for how, beeps, delay, line in (
+            ("banner", None, None, "节奏挑战：首个 whoosh 被音乐盖住，相位钟从横幅起步，谱面网格按检出音符对齐。"),
+            ("countdown", 2, 0.041,
+             "节奏挑战：首个 whoosh 被音乐盖住，相位钟按 3-2-1 倒数（听到 2 声）起步，横幅晚 41ms 识别。"),
+        ):
+            with self.subTest(how=how):
+                clock = [100.0]
+                audio = _FakeAudio(
+                    clock,
+                    [(101.60, "LISTEN"), (103.20, "PLAY"), (104.80, "LISTEN"), (106.40, "PLAY")],
+                )
+                audio.phase_source = how
+                audio.count_in_beeps = beeps
+                audio.banner_delay = delay
+                logs: list[str] = []
+                _run_audio_session(clock, audio, log_fn=logs.append)
+                self.assertEqual([entry for entry in logs if "相位钟" in entry or "横幅" in entry], [line])
 
     def test_a_wait_that_wakes_early_never_spins_at_the_bar_end(self) -> None:
         # A sleep can wake a little early. Short of the earliest bar end by less than the

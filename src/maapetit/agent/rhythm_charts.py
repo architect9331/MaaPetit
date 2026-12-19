@@ -14,7 +14,8 @@ PLAY bar of ``bar`` seconds. Slot ``s`` (sixteenths, may be .5) sounds
 beat after it, and the player repeats the bar one bar later. In ``pattern`` equal letters
 share a key and different letters never do; letters are named in order of first use
 (``canonical``). ``count_in`` holds the 3-2-1 beeps found before the song, in beats
-relative to its first whoosh. ``unsure`` lists slots still waiting for a manual check.
+(``bar / 4``) relative to its first whoosh; ``count_in_beats`` gives a song's whole
+count-in from them. ``unsure`` lists slots still waiting for a manual check.
 Unknown fields are kept when the debug UI saves the file.
 
 Timing model
@@ -35,6 +36,7 @@ from __future__ import annotations
 
 import itertools
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -130,6 +132,16 @@ class ChartLibrary:
             if chart.song == song and chart.level == level:
                 return chart
         return None
+
+
+def count_in_beats(charts: Sequence[Chart]) -> tuple[float, ...]:
+    """A song's 3-2-1 count-in, in beats from its first whoosh, from the beeps its charts
+    heard (``count_in``): one beat apart on beats -3, -2, -1, or for the slow songs that
+    count half beats, on -1, -0.5 and the whoosh. Empty when no chart heard two beeps."""
+    gaps = sorted(b - a for chart in charts for a, b in zip(chart.count_in, chart.count_in[1:]))
+    if not gaps:
+        return ()
+    return (-1.0, -0.5, 0.0) if gaps[len(gaps) // 2] < 0.75 else (-3.0, -2.0, -1.0)
 
 
 def load_library(path: Path | str = DEFAULT_CHARTS) -> ChartLibrary:

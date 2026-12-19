@@ -812,5 +812,164 @@ class TestRuntimeSongCard(unittest.TestCase):
         self.assertIsNone(rt.song_card_cue())
 
 
+class TestCountInStart(unittest.TestCase):
+    """``count_in_start``: the first whoosh's time from the beeps of a known count-in."""
+
+    BEAT = 1.9355 / 4.0
+    COUNTS = (-3.0, -2.0, -1.0)
+
+    def _beeps(self, listen: float, offsets: dict[float, float], score: float = 0.45) -> list[tuple[float, float]]:
+        return [(listen + c * self.BEAT + rar.COUNT_IN_LAG_SEC + off, score) for c, off in offsets.items()]
+
+    def test_the_beeps_on_the_counts_give_their_mean_start(self) -> None:
+        beeps = self._beeps(50.0, {-3.0: 0.006, -2.0: -0.004, -1.0: 0.001})
+        start, n = rar.count_in_start(beeps, self.COUNTS, self.BEAT, 50.03) or (0.0, 0)
+        self.assertAlmostEqual(start, 50.001, delta=1e-9)
+        self.assertEqual(n, 3)
+
+    def test_two_beeps_are_enough_and_one_is_not(self) -> None:
+        for offsets, n in (({-3.0: 0.0, -2.0: 0.0}, 2), ({-3.0: 0.0, -1.0: 0.0}, 2), ({-1.0: 0.0}, 0)):
+            with self.subTest(counts=sorted(offsets)):
+                found = rar.count_in_start(self._beeps(50.0, offsets), self.COUNTS, self.BEAT, 50.0)
+                if n:
+                    self.assertEqual(found, (mock.ANY, n))
+                    assert found is not None
+                    self.assertAlmostEqual(found[0], 50.0, delta=1e-9)
+                else:
+                    self.assertIsNone(found)
+
+    def test_stray_peaks_between_the_counts_do_not_move_it(self) -> None:
+        beeps = self._beeps(50.0, {-3.0: 0.0, -2.0: 0.0, -1.0: 0.0})
+        beeps += [(50.0 - 2.5 * self.BEAT, 0.9), (50.0 - 1.4 * self.BEAT, 0.8), (50.3, 0.9)]
+        found = rar.count_in_start(sorted(beeps), self.COUNTS, self.BEAT, 50.05)
+        assert found is not None
+        self.assertAlmostEqual(found[0], 50.0, delta=1e-9)
+        self.assertEqual(found[1], 3)
+
+    def test_beeps_off_the_beat_or_far_from_the_banner_give_no_start(self) -> None:
+        off_beat = [(50.0 - k * 0.60, 0.5) for k in (1, 2, 3)]     # another tempo's count-in
+        self.assertIsNone(rar.count_in_start(off_beat, self.COUNTS, self.BEAT, 50.0))
+        beeps = self._beeps(50.0, {-3.0: 0.0, -2.0: 0.0, -1.0: 0.0})
+        self.assertIsNone(rar.count_in_start(beeps, self.COUNTS, self.BEAT, 50.0 + rar.COUNT_IN_BANNER_TOL + 0.01))
+        late = self._beeps(50.0, {-3.0: 0.0, -2.0: rar.COUNT_IN_TOL + 0.005, -1.0: 0.0})
+        self.assertEqual((rar.count_in_start(late, self.COUNTS, self.BEAT, 50.0) or (0.0, 0))[1], 2)
+
+    def test_slow_songs_count_half_beats_up_to_the_whoosh(self) -> None:
+        beat = 3.2 / 4.0
+        counts = (-1.0, -0.5, 0.0)
+        beeps = [(50.0 + c * beat + rar.COUNT_IN_LAG_SEC, 0.42) for c in counts]
+        found = rar.count_in_start(beeps, counts, beat, 50.02)
+        assert found is not None
+        self.assertAlmostEqual(found[0], 50.0, delta=1e-9)
+        self.assertEqual(found[1], 3)
+
+
+class _CountInSpy:
+    """Stands in for ``countdown_beeps`` on the audio the runtime joins: it answers
+    ``beeps`` (session clock) and keeps what it was asked."""
+
+    def __init__(self, beeps: list[tuple[float, float]]) -> None:
+        self.beeps = beeps
+        self.calls = 0
+        self.threshold: float | None = None
+        self.span: tuple[float, float] | None = None
+        self._t0 = 0.0
+        self._join = rar._join
+
+    def join(self, blocks: list[AudioBlock]) -> tuple[float, np.ndarray]:
+        self._t0, audio = self._join(blocks)
+        return self._t0, audio
+
+    def countdown_beeps(self, audio: np.ndarray, _template_dir: object,
+                        threshold: float) -> list[tuple[float, float]]:
+        self.calls += 1
+        self.threshold = threshold
+        self.span = (self._t0, self._t0 + len(audio) / SR)
+        return [(t - self._t0, score) for t, score in self.beeps]
+
+
+class TestRuntimeCountIn(unittest.TestCase):
+    """The first session after a song card starts from the song's 3-2-1 when the music
+    masks its first whoosh."""
+
+    CARD = SongCard(numbers=(21,), song="走一起去派对", level="hard", seen_at=100.0, keep_until=400.0, text="")
+    LISTEN = 130.0              # the song's first LISTEN start, its whoosh masked
+    beat = 0.0
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        tracker = rar.RhythmAudioRuntime(bar=2.0).tracker
+        assert tracker is not None
+        tracker.know((21,))
+        cls.beat = (tracker.tempo() or 0.0) / 4.0   # the session's: its tempo's bar / 4
+
+    def _run(self, beeps: list[tuple[float, float]], *, card: SongCard | None = CARD,
+             whooshes: list[float] | None = None) -> tuple[rar.RhythmAudioRuntime, _CountInSpy]:
+        """Begin the session the banner (seen 30 ms into its bar) starts and run the phase
+        clock past the whoosh wait; ``beeps`` are the count-in candidates heard."""
+        rt, capture = _started_runtime()
+        for i in range(int(5.0 / BLOCK_SEC)):       # capture history from 4 s before LISTEN
+            capture.push(self.LISTEN - 4.0 + i * BLOCK_SEC)
+        spy = _CountInSpy(beeps)
+        initial_ts = self.LISTEN + 0.03
+        try:
+            with mock.patch.object(rar, "beat_from_countdown", return_value=None), \
+                    mock.patch.object(rar, "_join", spy.join), \
+                    mock.patch.object(rar, "countdown_beeps", spy.countdown_beeps):
+                self.assertTrue(rt.begin_session(initial_ts, "LISTEN", card))
+                if whooshes is not None:
+                    rt.detector.whooshes = whooshes
+                shown = initial_ts - rar.BANNER_LAG_SEC
+                self.assertEqual(rt.banner_phase(shown + rar.BANNER_START_WAIT_SEC), "LISTEN")
+        finally:
+            rt.end_session()
+        return rt, spy
+
+    def _count_in(self, offsets: dict[float, float]) -> list[tuple[float, float]]:
+        """Beeps on the counts ``offsets`` names, that far off them."""
+        return [(self.LISTEN + c * self.beat + rar.COUNT_IN_LAG_SEC + off, 0.45) for c, off in offsets.items()]
+
+    def test_the_count_in_starts_the_phase_clock_on_the_tracker(self) -> None:
+        rt, spy = self._run(self._count_in({-3.0: 0.004, -2.0: -0.002, -1.0: 0.001}))
+        self.assertEqual(rt.phase_source, "countdown")
+        self.assertEqual(rt.count_in_beeps, 3)
+        origin = self.LISTEN + 0.001                # the mean of the beeps
+        self.assertAlmostEqual(rt._phase_origin or 0.0, origin, delta=1e-9)
+        self.assertAlmostEqual(rt.banner_delay or 0.0, 0.029, delta=1e-9)
+        assert rt.tracker is not None
+        self.assertAlmostEqual(rt.tracker._anchor or 0.0, origin, delta=1e-9)
+        self.assertFalse(rt.tracker._approx)        # an exact start: no grid search on notes
+        self.assertEqual(spy.threshold, rar.COUNT_IN_THR)
+        assert spy.span is not None                 # the audio holds the "3" with a lead
+        self.assertLess(spy.span[0], self.LISTEN - 3.0 * self.beat - 0.3)
+        self.assertGreater(spy.span[1], self.LISTEN + 0.5)
+
+    def test_without_two_beeps_of_the_count_in_the_banner_starts_it(self) -> None:
+        for beeps in ([], self._count_in({-1.0: 0.0}), [(self.LISTEN - k * 0.6, 0.5) for k in (1, 2, 3)]):
+            with self.subTest(beeps=beeps):
+                rt, spy = self._run(beeps)
+                self.assertEqual(spy.calls, 1)
+                self.assertEqual(rt.phase_source, "banner")
+                self.assertIsNone(rt.count_in_beeps)
+                self.assertAlmostEqual(rt._phase_origin or 0.0, self.LISTEN + 0.03 - rar.BANNER_LAG_SEC, delta=1e-9)
+                assert rt.tracker is not None
+                self.assertTrue(rt.tracker._approx)
+
+    def test_only_the_cards_first_session_listens_for_the_count_in(self) -> None:
+        beeps = self._count_in({-3.0: 0.0, -2.0: 0.0, -1.0: 0.0})
+        for card in (None, dataclasses.replace(self.CARD, opening=False),
+                     dataclasses.replace(self.CARD, seen_at=self.LISTEN - SONG_START_SEC - 1.0)):
+            with self.subTest(card=card):
+                rt, spy = self._run(beeps, card=card)
+                self.assertEqual(spy.calls, 0)
+                self.assertEqual(rt.phase_source, "banner")
+
+    def test_the_whoosh_of_the_banner_bar_still_comes_first(self) -> None:
+        rt, spy = self._run(self._count_in({-3.0: 0.0, -2.0: 0.0, -1.0: 0.0}), whooshes=[self.LISTEN + 0.01])
+        self.assertEqual(spy.calls, 0)
+        self.assertEqual(rt.phase_source, "whoosh")
+        self.assertAlmostEqual(rt._phase_origin or 0.0, self.LISTEN + 0.01, delta=1e-9)
+
+
 if __name__ == "__main__":
     unittest.main()

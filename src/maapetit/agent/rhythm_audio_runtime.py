@@ -24,12 +24,13 @@ Block times ``t`` are ``time.perf_counter()`` stamps from the audio engine, and 
 detector derives every whoosh and note time from them. The session runs on the same
 clock, so ``clock_offset`` is 0 and the phase clock starts at the whoosh of the bar the
 session's first banner showed; how late the session saw that banner only goes to the
-log (``banner_delay``). When the music masks that whoosh, the banner itself starts the
-clock (corrected by ``BANNER_LAG_SEC``), and the chart tracker places the round grid
-from the notes: on the charts the song card named, when it was read. Audio that the
-capture lost (a gap or blocks the cursor missed) is fed to the detector as silence, up
-to the 2 s the detector looks back, so detections right after it still get the right
-times.
+log (``banner_delay``). When the music masks that whoosh, the first session of a song
+the card named starts from the song's 3-2-1 count-in when it is heard
+(``count_in_start``); otherwise the banner itself starts the clock (corrected by
+``BANNER_LAG_SEC``) and the chart tracker places the round grid from the notes: on the
+charts the song card named, when it was read. Audio that the capture lost (a gap or
+blocks the cursor missed) is fed to the detector as silence, up to the 2 s the detector
+looks back, so detections right after it still get the right times.
 
 Charts
 ------
@@ -64,7 +65,7 @@ Usage::
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 import logging
 import math
 from pathlib import Path
@@ -84,11 +85,12 @@ from maapetit.agent.rhythm_audio import (
     Note,
     RhythmAudioDetector,
     beat_from_countdown,
+    countdown_beeps,
     snap_note_to_beat,
     snap_note_to_grid,
 )
 from maapetit.agent.rhythm_chart_tracker import ChartTracker, Rejection, RoundPlan
-from maapetit.agent.rhythm_charts import Chart, ChartLibrary, load_library
+from maapetit.agent.rhythm_charts import Chart, ChartLibrary, count_in_beats, load_library
 from maapetit.agent.rhythm_dsp import Signal
 from maapetit.agent.rhythm_song_card import SONG_START_SEC, SongCard, SongCardCue
 
@@ -113,6 +115,18 @@ PLAY_WHOOSH_MAX_BAR = 4.0
 # Without such a whoosh this long after the banner's bar began, the banner starts the
 # phase clock.
 BANNER_START_WAIT_SEC = 0.6
+# In the first session of a song the card named, its 3-2-1 count-in starts the clock
+# instead when heard (``count_in_start``). The music can keep those beeps well under
+# ``COUNTDOWN_THR`` (0.32-0.51 live), so they count from ``COUNT_IN_THR`` once the
+# song's beat leaves no doubt: ``COUNT_IN_MIN_BEEPS`` beeps within ``COUNT_IN_TOL`` of
+# their counts, and the LISTEN start they give within ``COUNT_IN_BANNER_TOL`` of the
+# banner's (which only picks the count). A beep is found ``COUNT_IN_LAG_SEC`` after its
+# count, as seen from the whoosh.
+COUNT_IN_THR = 0.35
+COUNT_IN_MIN_BEEPS = 2
+COUNT_IN_TOL = 0.03
+COUNT_IN_BANNER_TOL = 0.15
+COUNT_IN_LAG_SEC = 0.014
 # ``banner_phase`` says "END" this long after the locked chart's last PLAY bar.
 SONG_END_GRACE_SEC = 0.1
 # How long one cursor read waits, so the feed thread notices a stop within 50 ms.
@@ -146,6 +160,37 @@ PHASE_ANCHOR_TOL = 0.3
 TEMPO_WEIGHT_START = 0.3
 TEMPO_WEIGHT_MIN = 0.01
 TEMPO_WEIGHT_DECAY_BARS = 34.0
+
+
+def count_in_start(beeps: Sequence[tuple[float, float]], counts: Sequence[float], beat: float,
+                   near: float) -> tuple[float, int] | None:
+    """The first whoosh's time a count-in gives, and how many beeps gave it.
+
+    ``beeps`` are ``(time, score)`` candidates (``countdown_beeps``), ``counts`` the
+    song's count-in in beats of ``beat`` seconds from the whoosh (``count_in_beats``).
+    Every beep on every count proposes a start within ``COUNT_IN_BANNER_TOL`` of
+    ``near``; the start the most beeps fit within ``COUNT_IN_TOL`` (then the louder ones)
+    wins, averaged over them. None below ``COUNT_IN_MIN_BEEPS`` beeps.
+    """
+    best: tuple[tuple[int, float], float] | None = None
+    for t, _ in beeps:
+        for count in counts:
+            start = t - COUNT_IN_LAG_SEC - count * beat
+            if abs(start - near) > COUNT_IN_BANNER_TOL:
+                continue
+            fits: list[tuple[float, float]] = []    # start each count's beep gives, score
+            for c in counts:
+                expect = start + c * beat + COUNT_IN_LAG_SEC
+                near_beeps = [(abs(u - expect), u, s) for u, s in beeps if abs(u - expect) <= COUNT_IN_TOL]
+                if near_beeps:
+                    _, u, s = min(near_beeps)
+                    fits.append((u - COUNT_IN_LAG_SEC - c * beat, s))
+            if len(fits) < COUNT_IN_MIN_BEEPS:
+                continue
+            rank = (len(fits), sum(s for _, s in fits))
+            if best is None or rank > best[0]:
+                best = (rank, sum(x for x, _ in fits) / len(fits))
+    return (best[1], best[0][0]) if best is not None else None
 
 
 def _join(blocks: list[AudioBlock]) -> tuple[float, Signal]:
@@ -211,6 +256,10 @@ class RhythmAudioRuntime:
         self._phase_origin: float | None = None
         self._phase_source: str | None = None
         self._banner_delay: float | None = None
+        # The count-in (counts in beats, beat) of the song the card named, for the first
+        # session after the card; the beeps that started the clock.
+        self._count_in: tuple[tuple[float, ...], float] | None = None
+        self._count_in_beeps: int | None = None
 
     # ---------------------------------------------------------------- public
     @property
@@ -225,16 +274,22 @@ class RhythmAudioRuntime:
 
     @property
     def banner_delay(self) -> float | None:
-        """How long after the whoosh that started the phase clock the session's first
-        banner frame came (``initial_ts`` minus the whoosh), for logs; ``None`` until a
-        whoosh has started the clock, or without ``initial_ts``."""
+        """How long after the whoosh (or the count-in's LISTEN start) that started the
+        phase clock the session's first banner frame came, for logs; ``None`` until one has
+        started the clock, or without ``initial_ts``."""
         return self._banner_delay
 
     @property
     def phase_source(self) -> str | None:
-        """What started the phase clock: ``"whoosh"``, ``"banner"`` (its whoosh was
-        masked; the chart tracker places the grid from the notes), None before."""
+        """What started the phase clock: ``"whoosh"``, ``"countdown"`` (its whoosh was
+        masked; the 3-2-1 of the song the card named gave the start), ``"banner"`` (the
+        chart tracker places the grid from the notes), None before."""
         return self._phase_source
+
+    @property
+    def count_in_beeps(self) -> int | None:
+        """How many 3-2-1 beeps started the phase clock (``phase_source`` "countdown")."""
+        return self._count_in_beeps
 
     @property
     def bar_period(self) -> float | None:
@@ -303,7 +358,8 @@ class RhythmAudioRuntime:
         ``initial_ts`` the first valid whoosh starts it. ``song`` is the song card read
         before the song: the chart tracker then follows only the charts it names, from
         their first round when this is the card's first session and it begins on LISTEN
-        within ``SONG_START_SEC`` of the card (``ChartTracker.know``).
+        within ``SONG_START_SEC`` of the card (``ChartTracker.know``); such a session can
+        also start from the song's 3-2-1 count-in (``count_in_start``).
         """
         if not self.available:
             return False
@@ -325,6 +381,8 @@ class RhythmAudioRuntime:
         self._phase_origin = None
         self._phase_source = None
         self._banner_delay = None
+        self._count_in = None
+        self._count_in_beeps = None
         now = time.perf_counter()  # the capture's clock
         count_blocks = self.capture.blocks_since(now - COUNTDOWN_WINDOW_SEC)
         if count_blocks:
@@ -338,7 +396,13 @@ class RhythmAudioRuntime:
         if song is not None and self.tracker is not None:
             from_start = (song.opening and initial_phase == "LISTEN" and initial_ts is not None
                           and 0.0 <= initial_ts - song.seen_at <= SONG_START_SEC)
-            self.tracker.know(song.numbers, from_start=from_start)
+            known = self.tracker.know(song.numbers, from_start=from_start)
+            bar = self.tracker.tempo()
+            if known and from_start and bar:
+                name = self.tracker.known[0].song
+                counts = count_in_beats([c for c in self.tracker.library.charts if c.song == name])
+                if counts:
+                    self._count_in = (counts, bar / 4.0)
         self._active = True
         self._next_position = None
         self._reader = self.capture.reader(since=now - PREROLL_SEC)
@@ -669,9 +733,10 @@ class RhythmAudioRuntime:
         """Start the phase clock; False while it waits for the first bar's whoosh.
 
         Without a banner time, the first valid whoosh starts it. With one, the whoosh of
-        the banner's bar does, and when the music masks it, the banner itself,
-        ``BANNER_LAG_SEC`` early, once ``BANNER_START_WAIT_SEC`` have passed: the chart
-        tracker then places each tempo's grid from the notes. Timing the phase from the
+        the banner's bar does, and when the music masks it, once
+        ``BANNER_START_WAIT_SEC`` have passed, the count-in of the song the card named
+        (``_count_in_start``), else the banner itself, ``BANNER_LAG_SEC`` early, from which
+        the chart tracker places each tempo's grid by the notes. Timing the phase from the
         banner alone would add its detection delay (different every session) to every
         press.
         """
@@ -696,18 +761,37 @@ class RhythmAudioRuntime:
             return False
         if play:
             self._start_phase(shown - bar, "banner", play_start=shown)
+            return True
+        counted = self._count_in_start(shown)
+        if counted is not None:
+            self._count_in_beeps = counted[1]
+            self._start_phase(counted[0], "countdown")
         else:
             self._start_phase(shown, "banner")
         return True
+
+    def _count_in_start(self, shown: float) -> tuple[float, int] | None:
+        """``count_in_start`` of the beeps before ``shown`` (about the banner's LISTEN
+        start), for the first session of a song the card named; None otherwise."""
+        if self._count_in is None:
+            return None
+        counts, beat = self._count_in
+        since = shown + (min(counts) - 1.0) * beat - COUNT_IN_BANNER_TOL
+        blocks = self.capture.blocks_since(since)
+        if not blocks:
+            return None
+        t0, audio = _join(blocks)
+        beeps = [(t0 + t, s) for t, s in countdown_beeps(audio, self.detector.template_dir, COUNT_IN_THR)]
+        return count_in_start(beeps, counts, beat, shown)
 
     def _start_phase(self, origin: float, source: str, play_start: float | None = None) -> None:
         self._clock_offset = 0.0
         self._phase_origin = origin
         self._phase_source = source
-        if source == "whoosh" and self.initial_ts is not None:
+        if source in ("whoosh", "countdown") and self.initial_ts is not None:
             self._banner_delay = self.initial_ts - origin
         if self.tracker is not None:
-            if source == "whoosh":
+            if source in ("whoosh", "countdown"):
                 self.tracker.begin(origin)
             elif play_start is not None:
                 self.tracker.begin(play_start, play=True, approximate=True)

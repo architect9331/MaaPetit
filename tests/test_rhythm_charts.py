@@ -1,6 +1,7 @@
 """The shipped rhythm chart library (``resource/audio/rhythm/charts.json``) and its model."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import unittest
 from collections import defaultdict
@@ -80,6 +81,18 @@ class ShippedChartsTest(unittest.TestCase):
             self.assertEqual([rnd.pattern for rnd in chart.rounds], [r["pattern"] for r in raw["rounds"]])
             self.assertEqual([rnd.slots for rnd in chart.rounds], [r["slots"] for r in raw["rounds"]])
 
+    def test_each_song_counts_in_on_its_beats(self) -> None:
+        songs: dict[str, list[rhythm_charts.Chart]] = defaultdict(list)
+        for chart in rhythm_charts.load_library().charts:
+            songs[chart.song].append(chart)
+        half_beats = {"没有作业的暑假", "放风进行中"}
+        for song, charts in songs.items():
+            counts = rhythm_charts.count_in_beats(charts)
+            self.assertEqual(counts, (-1.0, -0.5, 0.0) if song in half_beats else (-3.0, -2.0, -1.0), song)
+            for chart in charts:   # every beep heard is on one of them
+                for beat in chart.count_in:
+                    self.assertLess(min(abs(beat - c) for c in counts), 0.1, (chart.number, beat))
+
     def test_debug_ui_shares_the_model(self) -> None:
         self.assertIs(chart_io.load_library, rhythm_charts.load_library)
         self.assertIs(chart_io.assign, rhythm_charts.assign)
@@ -117,6 +130,13 @@ class ChartModelTest(unittest.TestCase):
 
     def test_assign_without_notes(self) -> None:
         self.assertEqual(rhythm_charts.assign([], ""), ({}, 0.0, {}))
+
+    def test_a_count_in_needs_two_beeps_heard(self) -> None:
+        chart = rhythm_charts.load_library().charts[0]
+        self.assertEqual(rhythm_charts.count_in_beats([]), ())
+        self.assertEqual(rhythm_charts.count_in_beats([dataclasses.replace(chart, count_in=[-0.98])]), ())
+        halves = dataclasses.replace(chart, count_in=[-0.98, -0.49])
+        self.assertEqual(rhythm_charts.count_in_beats([halves]), (-1.0, -0.5, 0.0))
 
 
 if __name__ == "__main__":

@@ -499,8 +499,11 @@ def _detect_whooshes(audio48: Signal, template_dir: Path) -> list[float]:
     return [float(times[p]) for p in peaks]
 
 
-def _detect_countdown_groups(audio48: Signal, template_dir: Path) -> list[tuple[float, float, float]]:
-    """Find 3-2-1 groups with equal beep spacing; returns (t3, t2, t1)."""
+def countdown_beeps(
+    audio48: Signal, template_dir: Path | str, threshold: float = COUNTDOWN_THR
+) -> list[tuple[float, float]]:
+    """3-2-1 count-in beep candidates: ``(time, score)`` of every template peak scoring at
+    least ``threshold``, 0.15 s apart or more (none without the template)."""
     path = Path(template_dir) / "countdown_beep.npy"
     if not path.exists():
         return []
@@ -508,8 +511,13 @@ def _detect_countdown_groups(audio48: Signal, template_dir: Path) -> list[tuple[
     band = fir_filter(audio48, _bandpass(SR))
     curve = ncc(band, tpl)
     times = np.arange(len(curve)) / SR + WHOOSH_PRE
-    peaks = find_peaks(curve, COUNTDOWN_THR, int(0.15 * SR))
-    beeps = [float(times[p]) for p in peaks]
+    peaks = find_peaks(curve, threshold, int(0.15 * SR))
+    return [(float(times[p]), float(curve[p])) for p in peaks]
+
+
+def _detect_countdown_groups(audio48: Signal, template_dir: Path) -> list[tuple[float, float, float]]:
+    """Find 3-2-1 groups with equal beep spacing; returns (t3, t2, t1)."""
+    beeps = [t for t, _ in countdown_beeps(audio48, template_dir)]
     groups: list[tuple[float, float, float]] = []
     i = 0
     while i + 2 < len(beeps):
