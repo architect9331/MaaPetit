@@ -713,6 +713,7 @@ def _approach_water_bank_side(
     target_quality: str,
     skip_zones: list[SkipZone],
     water_mask: Frame | None = None,
+    bank_aware: bool = False,
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
 ) -> _ShoreApproachResult:
@@ -799,6 +800,7 @@ def _approach_water_bank_side(
         skip_zones=skip_zones,
         now=task_time.monotonic(),
         water_mask=cur_water_mask,
+        bank_aware=bank_aware,
     )
     matched = match_fish_shadow(fishes, (exp_x, exp_y), max_distance=185.0, is_gold=target.is_gold)
     if matched is None and fishes:
@@ -820,6 +822,7 @@ def _approach_shore_airwall(
     target_quality: str,
     skip_zones: list[SkipZone],
     water_mask: Frame | None = None,
+    bank_aware: bool = False,
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
     plan_line_with_seg: Callable[[Frame, InlandSegResult | None], LineContour2DPlan] | None = None,
@@ -860,6 +863,7 @@ def _approach_shore_airwall(
                     skip_zones=skip_zones,
                     now=task_time.monotonic(),
                     water_mask=water_mask,
+                    bank_aware=bank_aware,
                 )
                 matched = match_fish_shadow(
                     fishes,
@@ -982,6 +986,7 @@ def _approach_shore_airwall(
         skip_zones=skip_zones,
         now=task_time.monotonic(),
         water_mask=cur_water_mask,
+        bank_aware=bank_aware,
     )
     matched = match_fish_shadow(fishes, (exp_x, exp_y), max_distance=185.0, is_gold=target.is_gold)
     if matched is None and fishes:
@@ -3727,6 +3732,7 @@ def _run_confirmed_school_session(
                     target_quality=target_quality,
                     skip_zones=skip_zones,
                     water_mask=water_mask,
+                    bank_aware=bank_aware,
                     segment_frame=segment_frame,
                     detect_fish_with_water=detect_patrol_fish_with_water,
                 )
@@ -3741,6 +3747,7 @@ def _run_confirmed_school_session(
                     target_quality=target_quality,
                     skip_zones=skip_zones,
                     water_mask=water_mask,
+                    bank_aware=bank_aware,
                     segment_frame=segment_frame,
                     detect_fish_with_water=detect_patrol_fish_with_water,
                     plan_line_with_seg=plan_frame_with_seg,

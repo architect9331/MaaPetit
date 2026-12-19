@@ -546,6 +546,7 @@ class CoastalAdaptiveTracker:
         # speed, lead-maximum, delayed-lead and gain learning all skip it.
         self._speed_learning_clean = True
         self._speed_learning_reason = ""
+        self._speed_mutation_detected = False
         self._lead_probe_snapshot: tuple[float, float] | None = None
         self._lead_probe_attempted = False
         self._lead_probe_in_progress = False
@@ -837,6 +838,7 @@ class CoastalAdaptiveTracker:
         self._last_release_attempt = None
         self._speed_learning_clean = True
         self._speed_learning_reason = ""
+        self._speed_mutation_detected = False
         self._lead_probe_snapshot = None
         self._lead_probe_attempted = False
         self._lead_probe_in_progress = False
@@ -853,6 +855,7 @@ class CoastalAdaptiveTracker:
         """Reset per-cast quality gates and snapshot the lead ceiling."""
         self._speed_learning_clean = True
         self._speed_learning_reason = ""
+        self._speed_mutation_detected = False
         self._lead_probe_snapshot = (
             self.moving_speed_range.lead_max_px,
             self.moving_speed_range.lead_boundary_px,
@@ -875,6 +878,10 @@ class CoastalAdaptiveTracker:
     @property
     def cast_learning_reason(self) -> str:
         return self._speed_learning_reason
+
+    @property
+    def speed_mutation_detected(self) -> bool:
+        return self._speed_mutation_detected
 
     def mark_cast_dirty(self, reason: str) -> None:
         if not self._speed_learning_clean:
@@ -967,6 +974,7 @@ class CoastalAdaptiveTracker:
             _CAST_SPEED_SHOCK_MIN_DELTA_PX_S,
             _CAST_SPEED_SHOCK_RATIO * previous,
         ):
+            self._speed_mutation_detected = True
             self.mark_cast_dirty("鱼影速度突变")
 
     def adaptive_lead_scale(self, now: float) -> float:
@@ -7230,6 +7238,7 @@ def aim_and_cast_reticle(
                     camera=cam_motion,
                     move_bg=move_bg,
                     predictive_lead=predictive_lead,
+                    active_tracker=active_tracker,
                 )
                 if not isinstance(recheck_res, _RecheckContinue):
                     loop_exit = recheck_res

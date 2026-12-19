@@ -224,6 +224,95 @@ class MovingSpeedRangeTests(unittest.TestCase):
             predict.predict_max_speed_px_s, predict.direct_max_speed_px_s
         )
 
+    def test_clamped_catch_promotions_preserve_near_success_counters(self) -> None:
+        direct = MovingSpeedRange(
+            direct_max_speed_px_s=41.8,
+            predict_max_speed_px_s=95.0,
+            direct_floor_px_s=18.0,
+            reference_direct_px_s=38.0,
+        )
+        for expected in (1, 2):
+            self.assertEqual(
+                direct.record_caught(41.8, 0.0), direct.direct_max_speed_px_s
+            )
+            self.assertEqual(direct.direct_near_successes, expected)
+        self.assertIsNone(direct.record_caught(41.8, 0.0))
+        self.assertEqual(direct.direct_max_speed_px_s, 41.8)
+        self.assertEqual(direct.direct_near_successes, 3)
+        self.assertIsNone(direct.record_caught(41.8, 0.0))
+        self.assertEqual(direct.direct_near_successes, 4)
+
+        predict = MovingSpeedRange(
+            direct_max_speed_px_s=217.5,
+            predict_max_speed_px_s=220.0,
+        )
+        for expected in (1, 2):
+            self.assertEqual(
+                predict.record_caught(220.0, 0.0), predict.predict_max_speed_px_s
+            )
+            self.assertEqual(predict.predict_near_successes, expected)
+        self.assertIsNone(predict.record_caught(220.0, 0.0))
+        self.assertEqual(predict.predict_max_speed_px_s, 220.0)
+        self.assertEqual(predict.predict_near_successes, 3)
+        self.assertIsNone(predict.record_caught(220.0, 0.0))
+        self.assertEqual(predict.predict_near_successes, 4)
+
+    def test_clamped_tightening_preserves_failure_lists(self) -> None:
+        direct = MovingSpeedRange(
+            direct_max_speed_px_s=18.0,
+            predict_max_speed_px_s=95.0,
+        )
+        for _ in range(2):
+            self.assertFalse(direct.tighten(18.0, 0.0, band="direct"))
+        self.assertEqual(len(direct.direct_failure_speeds), 2)
+        self.assertFalse(direct.tighten(18.0, 0.0, band="direct"))
+        self.assertEqual(direct.direct_max_speed_px_s, 18.0)
+        self.assertEqual(direct.direct_failure_speeds, [18.0, 18.0, 18.0])
+        self.assertFalse(direct.tighten(18.0, 0.0, band="direct"))
+        self.assertEqual(direct.direct_failure_speeds, [18.0, 18.0, 18.0])
+
+        predict = MovingSpeedRange(
+            direct_max_speed_px_s=38.0,
+            predict_max_speed_px_s=40.5,
+        )
+        for _ in range(2):
+            self.assertFalse(predict.tighten(40.5, 0.0, band="predict"))
+        self.assertEqual(len(predict.predict_failure_speeds), 2)
+        self.assertFalse(predict.tighten(40.5, 0.0, band="predict"))
+        self.assertEqual(predict.predict_max_speed_px_s, 40.5)
+        self.assertEqual(predict.predict_failure_speeds, [40.5, 40.5, 40.5])
+        self.assertFalse(predict.tighten(40.5, 0.0, band="predict"))
+        self.assertEqual(predict.predict_failure_speeds, [40.5, 40.5, 40.5])
+
+    def test_real_threshold_adjustments_clear_counters_and_failure_lists(self) -> None:
+        direct = MovingSpeedRange()
+        for _ in range(2):
+            self.assertFalse(direct.tighten(35.0, 0.0, band="direct"))
+        self.assertEqual(len(direct.direct_failure_speeds), 2)
+        self.assertTrue(direct.tighten(35.0, 0.0, band="direct"))
+        self.assertEqual(direct.direct_max_speed_px_s, 31.0)
+        self.assertEqual(direct.direct_failure_speeds, [])
+
+        predict = MovingSpeedRange()
+        for _ in range(2):
+            self.assertFalse(predict.tighten(80.0, 0.0, band="predict"))
+        self.assertEqual(len(predict.predict_failure_speeds), 2)
+        self.assertTrue(predict.tighten(80.0, 0.0, band="predict"))
+        self.assertEqual(predict.predict_max_speed_px_s, 87.0)
+        self.assertEqual(predict.predict_failure_speeds, [])
+
+        caught = MovingSpeedRange()
+        for _ in range(2):
+            caught.record_caught(95.0, 0.0)
+        self.assertEqual(caught.predict_near_successes, 2)
+        self.assertEqual(caught.record_caught(95.0, 0.0), 97.0)
+        self.assertEqual(caught.predict_near_successes, 0)
+        for _ in range(2):
+            caught.record_caught(35.0, 0.0)
+        self.assertEqual(caught.direct_near_successes, 2)
+        self.assertEqual(caught.record_caught(35.0, 0.0), 40.0)
+        self.assertEqual(caught.direct_near_successes, 0)
+
     def test_invalid_or_follow_samples_do_not_change_the_tiers(self) -> None:
         state = MovingSpeedRange()
         self.assertFalse(state.tighten(float("nan"), 0.0, band="predict"))

@@ -666,6 +666,7 @@ class _VerifiedHitStep:
     speed_wait_logged: bool = False
     rechecked: bool = False
     verification_attempted: bool = False
+    lead_probe_aborted: bool = False
 
 
 def _record_speed_release(
@@ -762,10 +763,33 @@ def _handle_verified_hit(
     )
     measured_speed = measured_speed if math.isfinite(measured_speed) else 0.0
     rechecked = False
+
+    def _speed_mutated_probe_abort() -> _VerifiedHitStep | None:
+        if not (
+            adaptive_enabled
+            and active_tracker.lead_probe_in_progress
+            and active_tracker.speed_mutation_detected
+        ):
+            return None
+        active_tracker.complete_lead_probe(0.0)
+        runtime.log(
+            "移动抛竿提前量探测：鱼影速度突变，先回退提前量，重新对位后再释放。",
+            detail=True,
+        )
+        return _VerifiedHitStep(
+            "proceed", phase=phase, ret=ret, now_t=now_t,
+            center_nudges_done=center_nudges_done,
+            speed_wait_logged=speed_wait_logged, rechecked=rechecked,
+            lead_probe_aborted=True,
+        )
+
     if adaptive_enabled and tracked is not None and tracked.turn_detected:
         active_tracker.mark_cast_dirty("鱼影掉头")
     if adaptive_enabled and has_velocity_estimate:
         active_tracker.note_adaptive_speed(measured_speed, now_t)
+    probe_abort = _speed_mutated_probe_abort()
+    if probe_abort is not None:
+        return probe_abort
     if (
         adaptive_enabled
         and adaptive_lead_ready
@@ -826,6 +850,9 @@ def _handle_verified_hit(
             active_tracker.note_adaptive_speed(
                 math.hypot(tracked.vx, tracked.vy), now_t
             )
+        probe_abort = _speed_mutated_probe_abort()
+        if probe_abort is not None:
+            return probe_abort
         speed_band = (
             (
                 speed_range.adaptive_band(tracked.vx, tracked.vy, lead_enabled=True)
@@ -1577,6 +1604,9 @@ def _aim_and_cast_reticle_v2_core(
                 ):
                     early_probe_changed = True
                     early_probe_turned = True
+                elif active_tracker.speed_mutation_detected:
+                    early_probe_changed = True
+                    early_probe_turned = False
                 elif (
                     isinstance(early_probe_target, _TrackedFish)
                     and early_probe_speed <= speed_range.direct_max_speed_px_s
@@ -1644,6 +1674,14 @@ def _aim_and_cast_reticle_v2_core(
                 center_nudges_done = verified.center_nudges_done
                 speed_wait_logged = verified.speed_wait_logged
                 rechecked = verified.rechecked
+                if verified.lead_probe_aborted:
+                    probe_aborted_before_release = True
+                    lead_probe_active = False
+                    lead_probe_offset = 0.0
+                    lead_probe_last_stable = 0.0
+                    lead_probe_hit_streak = 0
+                    lead_probe_loss_streak = 0
+                    lead_probe_settle = 0
                 if (
                     verified.verification_attempted
                     and verified.action != "break"
@@ -1762,6 +1800,7 @@ def _aim_and_cast_reticle_v2_core(
                     or not isinstance(probe_target, _TrackedFish)
                     or probe_target.turn_detected
                     or probe_speed <= speed_range.direct_max_speed_px_s
+                    or active_tracker.speed_mutation_detected
                 ):
                     if isinstance(probe_target, _TrackedFish) and probe_target.turn_detected:
                         active_tracker.mark_cast_dirty("鱼影掉头")
@@ -1769,6 +1808,11 @@ def _aim_and_cast_reticle_v2_core(
                         active_tracker.mark_cast_unknown("提前量探测中目标状态改变")
                     active_tracker.complete_lead_probe(0.0)
                     lead_probe_active = False
+                    lead_probe_offset = 0.0
+                    lead_probe_last_stable = 0.0
+                    lead_probe_hit_streak = 0
+                    lead_probe_loss_streak = 0
+                    lead_probe_settle = 0
                 elif ret.state == "hit":
                     lead_probe_loss_streak = 0
                     if lead_probe_settle > 0:

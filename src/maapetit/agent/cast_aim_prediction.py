@@ -268,19 +268,18 @@ class MovingSpeedRange:
             self.predict_near_successes = 0
             if self.direct_near_successes < SPEED_RELAX_MIN_SUCCESSES:
                 return self.direct_max_speed_px_s
-            self.direct_near_successes = 0
             old = self.direct_max_speed_px_s
             ceiling = min(
                 self.predict_max_speed_px_s - SPEED_MIN_PREDICT_GAP_PX_S,
                 self.reference_direct_px_s * SPEED_DIRECT_CEILING_RATIO,
             )
-            self.direct_max_speed_px_s = round(
-                min(ceiling, old + SPEED_RELAX_STEP_PX_S), 4
-            )
-            self.direct_max_speed_px_s = max(
-                self.direct_floor_px_s, self.direct_max_speed_px_s
-            )
-            return None if self.direct_max_speed_px_s == old else self.direct_max_speed_px_s
+            promoted = round(min(ceiling, old + SPEED_RELAX_STEP_PX_S), 4)
+            promoted = max(self.direct_floor_px_s, promoted)
+            if promoted == old:
+                return None
+            self.direct_max_speed_px_s = promoted
+            self.direct_near_successes = 0
+            return self.direct_max_speed_px_s
         self.direct_near_successes = 0
         if speed < self.predict_max_speed_px_s - SPEED_RELAX_MARGIN_PX_S:
             self.predict_near_successes = 0
@@ -288,14 +287,15 @@ class MovingSpeedRange:
         self.predict_near_successes += 1
         if self.predict_near_successes < SPEED_RELAX_MIN_SUCCESSES:
             return self.predict_max_speed_px_s
-        self.predict_near_successes = 0
         old = self.predict_max_speed_px_s
         # A caught prediction may be promoted above the initial 95 px/s ceiling,
         # but never beyond the tracker's hard sample ceiling (220 px/s).
-        self.predict_max_speed_px_s = round(
-            min(SPEED_HARD_MAX_PX_S, old + SPEED_RELAX_STEP_PX_S), 4
-        )
-        return None if self.predict_max_speed_px_s == old else self.predict_max_speed_px_s
+        promoted = round(min(SPEED_HARD_MAX_PX_S, old + SPEED_RELAX_STEP_PX_S), 4)
+        if promoted == old:
+            return None
+        self.predict_max_speed_px_s = promoted
+        self.predict_near_successes = 0
+        return self.predict_max_speed_px_s
 
     @staticmethod
     def _near_boundary(
@@ -357,9 +357,11 @@ class MovingSpeedRange:
                 self.predict_max_speed_px_s,
                 tightened + SPEED_MIN_PREDICT_GAP_PX_S,
             )
-            failures.clear()
+            changed = tightened < old - _EPS
+            if changed:
+                failures.clear()
             self.last_rejected_speed_px_s = round(median_failure, 4)
-            return tightened < old - _EPS
+            return changed
         if used == "predict":
             self.predict_escapes += 1
             self.predict_near_successes = 0
@@ -387,9 +389,11 @@ class MovingSpeedRange:
             tightened = max(floor, old - SPEED_MAX_TIGHTEN_STEP_PX_S, candidate)
             tightened = min(old, round(tightened, 4))
             self.predict_max_speed_px_s = tightened
-            failures.clear()
+            changed = tightened < old - _EPS
+            if changed:
+                failures.clear()
             self.last_rejected_speed_px_s = round(median_failure, 4)
-            return tightened < old - _EPS
+            return changed
         return False
 
     def apply_learning_floors(

@@ -1681,6 +1681,49 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 self.assertLess(world.wx, 1)
                 patrol.close(world)
 
+    def test_confirmed_session_passes_bank_aware_to_both_approach_flows(self) -> None:
+        fish = FishShadow(
+            cx=350.0, cy=340.0, area_px=900, peak_contrast=62.0,
+            box=(320, 320, 60, 40), dist_to_player=300.0, is_gold=False, source="ai_fish",
+        )
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for bank_side, approach_name in (
+            (0, "_approach_shore_airwall"),
+            (1, "_approach_water_bank_side"),
+        ):
+            with self.subTest(bank_side=bank_side):
+                world = _VirtualTileWorld(
+                    {(0, y): "path" for y in range(0, -6, -1)}, start_xy=(0, -2),
+                    axe_equipped=True, route_style="line",
+                )
+                approach = ilf._ShoreApproachResult(fish, frame, ("right",), 1, 40.0, 0.0, True)
+                patrol = ilf._ContinuousLinePatrol()
+                with (
+                    patch.object(ilf, approach_name, return_value=approach) as approach_fn,
+                    patch.object(ilf, "is_fish_separated_by_land_barrier", return_value=False),
+                    patch.object(
+                        ilf, "_fish_confirmed_target", return_value=ilf._FishAttemptOutcome("stop")
+                    ),
+                ):
+                    result = ilf._run_confirmed_school_session(
+                        world, world, patrol, initial_target=fish, initial_frame=frame, water_mask=None,
+                        approach_shore=bank_side == 0, water_bank_side=bank_side,
+                        segment_frame=lambda _: None, plan_frame=plan_white_line_contour_2d,
+                        detect_fish=lambda _: [], detect_fish_with_water=lambda *_: [],
+                        c_vision=None, f_vision=None, detector=None, fd_vision=None,
+                        adaptive_tracker=None, net_guard=None, tracker=None,
+                        stop_ctrl=SimpleNamespace(check=lambda _: None, timed_stop=lambda: None),
+                        harvest_counts=None, counters=ilf._SessionCounters(), skip_zones=[],
+                        target_quality="all", verify_fish_before_release=True,
+                        predictive_lead=False, direct_first_move=False,
+                        bite_timeout=20, reel_timeout=12, auto_eat=False, record_harvest=False,
+                        footprints_vision=None, footprints_state=None,
+                        cast_strategy_key="adaptive_flick",
+                    )
+                    patrol.close(world)
+                self.assertIs(approach_fn.call_args.kwargs["bank_aware"], True)
+                self.assertEqual(result[0], "stop")
+
     def test_range_retry_reuses_white_line_and_shore_approach(self) -> None:
         world = _VirtualTileWorld(
             {(0, y): "path" for y in range(0, -8, -1)}, start_xy=(0.0, -1.0),
