@@ -5302,7 +5302,7 @@ class KnockGateSetupTests(unittest.TestCase):
             )
         self.assertEqual(wb_sleeps, [ilf.SHORE_APPROACH_SETTLE_S, ilf.SHORE_APPROACH_SETTLE_S])
 
-        rs_caps, rs_seg_used = [0], [0]
+        rs_caps, rs_seg_used, rs_fb = [0], [0], [0]
         ap_res = ilf._ShoreApproachResult(target, f0, ("left",), 1, 20.0, 0.0, True, water_mask=water)
         ilf._ContinuousLinePatrol().resume_from_shore(
             _rt(lambda: (rs_caps.__setitem__(0, rs_caps[0] + 1), f0)[1]), _PopupAdapterStub(),  # type: ignore[arg-type]
@@ -5310,7 +5310,14 @@ class KnockGateSetupTests(unittest.TestCase):
             initial_frame=f0, initial_seg=seg_ok,
             plan_line_with_seg=lambda _f, s: (rs_seg_used.__setitem__(0, rs_seg_used[0] + int(s is seg_ok)), plan_ok)[1],
         )
-        self.assertEqual((rs_caps[0], rs_seg_used[0]), (0, 1))
+        # F1: when unrefined initial_seg yields not-found/dead-end, resume_from_shore falls back to full CV plan_line_fn.
+        plan_broken = LineContour2DPlan(found=False, bearing_deg=0.0, preview_bearing_deg=0.0, dist_to_line_px=999.0, reach_px=0.0, rear_px=0, mask_px=0, at_dead_end=False)
+        ilf._ContinuousLinePatrol().resume_from_shore(
+            _rt(), _PopupAdapterStub(), ap_res,  # type: ignore[arg-type]
+            lambda _f: (rs_fb.__setitem__(0, rs_fb[0] + 1), plan_ok)[1], [],
+            initial_frame=f0, initial_seg=seg_ok, plan_line_with_seg=lambda _f, _s: plan_broken,
+        )
+        self.assertEqual((rs_caps[0], rs_seg_used[0], rs_fb[0]), (0, 1, 1))
 
         # 2b. Round 24 F2: _approach_shore_airwall forwards bank_aware=True to land-barrier & readiness checks.
         ba_calls: list[tuple[str, bool]] = []

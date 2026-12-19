@@ -6952,26 +6952,35 @@ def aim_and_cast_reticle(
                 missing_ret_streak += 1
                 max_missing = 7 if unhide_upward_on_miss else 6
                 _show_missing_reticle(missing_ret_streak, max_missing, now_t - aim_started_at, timeout_s)
-                # Only run OCR for zero-stamina toast when reticle has never appeared yet
-                # (mid-aim missing frames cannot be 0-stamina refusal). When food HUD is visible
-                # and shows remaining stamina, skip the 115ms blocking OCR completely.
-                if not reticle_ever_seen and not stamina_ocr_checked and missing_ret_streak in (2, 3):
-                    run_stamina_ocr = False
-                    if food_vision is not None and bool(getattr(food_vision, "ready", False)):
-                        st_aim = food_vision.inspect(frame)
-                        if st_aim.hunger_zero or st_aim.low_stamina_toast:
-                            run_stamina_ocr = True
-                        elif st_aim.hud_visible:
-                            run_stamina_ocr = False
+                # For direct flick_cast (`flick_enhanced`), only run OCR for zero-stamina toast
+                # before the reticle has ever appeared (mid-aim dropouts cannot be 0-stamina
+                # refusal), and skip the 115ms blocking OCR when food HUD + toast template both
+                # confirm stamina is healthy. Keep non-flick strategies on the original streak==2 path.
+                if flick_enhanced:
+                    if not reticle_ever_seen and not stamina_ocr_checked and missing_ret_streak in (2, 3):
+                        run_stamina_ocr = False
+                        fv_ready = food_vision is not None and bool(getattr(food_vision, "ready", False))
+                        fv_toast_ready = food_vision is not None and bool(getattr(food_vision, "toast_ready", False))
+                        if fv_ready or fv_toast_ready:
+                            assert food_vision is not None
+                            st_aim = food_vision.inspect(frame)
+                            if st_aim.hunger_zero or st_aim.low_stamina_toast:
+                                run_stamina_ocr = True
+                            elif st_aim.hud_visible and fv_toast_ready:
+                                run_stamina_ocr = False
+                            else:
+                                run_stamina_ocr = missing_ret_streak == 3
                         else:
-                            run_stamina_ocr = missing_ret_streak == (3 if flick_enhanced else 2)
-                    else:
-                        run_stamina_ocr = missing_ret_streak == (3 if flick_enhanced else 2)
-                    if run_stamina_ocr:
-                        stamina_ocr_checked = True
-                        if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
-                            loop_exit = _ExitStaminaExhausted(frame=frame)
-                            break
+                            run_stamina_ocr = missing_ret_streak == 3
+                        if run_stamina_ocr:
+                            stamina_ocr_checked = True
+                            if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
+                                loop_exit = _ExitStaminaExhausted(frame=frame)
+                                break
+                elif missing_ret_streak == 2:
+                    if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
+                        loop_exit = _ExitStaminaExhausted(frame=frame)
+                        break
                 if (unhide_upward_on_miss and 2 <= missing_ret_streak < max_missing
                         and reveal.advance(frame, runtime, servo, settler, relative_camera)):
                     cam_motion.mark_move_origin()

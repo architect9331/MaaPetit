@@ -1465,13 +1465,19 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         self.assertIsInstance(ru_log, cv_mod._ExitHitLocked)
         self.assertTrue(any("cov=0.97, tr=2, 复核2次=False" in m for m in unseen_logs))
 
-        # (d) aim-loop stamina OCR gating: 0 OCRs after reticle_ever_seen or healthy food HUD,
-        #     immediate OCR on hunger_zero / late low_stamina_toast (at most once).
-        for case_name, det_seq, fv_hud, ocr_hit, exp_status, exp_ocr in (
-            ("mid_aim_miss", [miss_far, None, None, None, None, None, None, None], None, True, "cancelled", 0),
-            ("healthy_hud", [None, None, None, None, None, None, None, None], SimpleNamespace(ready=True, inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=False)), True, "cancelled", 0),
-            ("hunger_zero", [None, None, None], SimpleNamespace(ready=True, inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=True, low_stamina_toast=False)), True, "stamina", 1),
-            ("late_toast", [None, None, None], SimpleNamespace(ready=True, inspect=lambda _f, c=[0]: (c.__setitem__(0, c[0] + 1), SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=c[0] >= 2))[1]), True, "stamina", 1),
+        # (d) aim-loop stamina OCR gating (flick_enhanced only):
+        #     - 0 OCRs after reticle_ever_seen or healthy food HUD with toast_ready=True;
+        #     - fallback OCR when toast_ready=False so low-stamina toasts are never missed;
+        #     - immediate OCR on hunger_zero / late low_stamina_toast;
+        #     - non-flick (adaptive_flick / center_recheck) preserves original streak==2 OCR behavior!
+        for case_name, direct_flag, amode_flag, det_seq, fv_hud, ocr_hit, exp_status, exp_ocr in (
+            ("mid_aim_miss", True, None, [miss_far, None, None, None, None, None, None, None], None, True, "cancelled", 0),
+            ("healthy_hud_toast_ready", True, None, [None, None, None, None, None, None, None, None], SimpleNamespace(ready=True, toast_ready=True, inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=False)), True, "cancelled", 0),
+            ("healthy_hud_no_toast_tpl", True, None, [None, None, None, None], SimpleNamespace(ready=True, toast_ready=False, inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=False)), True, "stamina", 1),
+            ("hunger_zero", True, None, [None, None, None], SimpleNamespace(ready=True, toast_ready=True, inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=True, low_stamina_toast=False)), True, "stamina", 1),
+            ("late_toast", True, None, [None, None, None], SimpleNamespace(ready=True, toast_ready=True, inspect=lambda _f, c=[0]: (c.__setitem__(0, c[0] + 1), SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=c[0] >= 2))[1]), True, "stamina", 1),
+            ("non_flick_center_recheck", False, None, [miss_far, None, None], SimpleNamespace(ready=True, toast_ready=True, inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=False)), True, "stamina", 1),
+            ("non_flick_adaptive_pond", True, "pond", [None, None], SimpleNamespace(ready=True, toast_ready=True, inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=False)), True, "stamina", 1),
         ):
             ocr_cnt = [0]
             it_d = iter(det_seq)
@@ -1488,8 +1494,8 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
                     rt_st, SimpleNamespace(release=lambda: None, check=lambda: None),  # type: ignore[arg-type]
                     SimpleNamespace(detect_cast_reticle=lambda *_a, **_kw: next(it_d, None)),  # type: ignore[arg-type]
                     SimpleNamespace(tool_tab_ready=False, rod_action_ready=False, click_ready=False, is_bite_prompt_visible=lambda _f: False),  # type: ignore[arg-type]
-                    mode="strict", ocean_side="right", initial_target=target, direct_first_move=True,
-                    verify_fish_before_release=False, initial_frame=f0, timeout_s=4.0, food_vision=fv_hud,
+                    mode="strict", ocean_side="right", initial_target=target, direct_first_move=direct_flag,
+                    adaptive_mode=amode_flag, verify_fish_before_release=False, initial_frame=f0, timeout_s=4.0, food_vision=fv_hud,
                 )
             self.assertEqual((case_name, res_st.status, ocr_cnt[0]), (case_name, exp_status, exp_ocr))
 

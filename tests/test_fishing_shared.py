@@ -323,14 +323,23 @@ class FishingSharedTests(unittest.TestCase):
             )
             self.assertEqual(stam, fs.CastConfirmStamina(frame="tab_off"))
 
-        # Fast-path skips stamina OCR on non-zero food HUD or active rod, but stamina alerts veto it.
+        # Fast-path skips stamina OCR on non-zero food HUD (when toast template is also ready) or active rod;
+        # missing toast_ready or stamina alerts veto fast-path so low-stamina toasts are never missed.
         with patch.object(fs.task_time, "monotonic", side_effect=_FakeClock(0.5).monotonic):
             rt_fast = _FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw})
+            fv_ok = _FakeFoodVision(hunger_zero=False)
+            fv_ok.toast_ready = True
             self.assertEqual(
-                fs.confirm_cast_entered(rt_fast, vision, food_vision=_FakeFoodVision(hunger_zero=False)),
+                fs.confirm_cast_entered(rt_fast, vision, food_vision=fv_ok),
                 fs.CastConfirmed(frame="tab_off"),
             )
             self.assertEqual(rt_fast.sleeps, [0.05])
+            fv_no_toast = _FakeFoodVision(hunger_zero=False)
+            fv_no_toast.toast_ready = False
+            self.assertEqual(
+                fs.confirm_cast_entered(_FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), vision, food_vision=fv_no_toast),
+                fs.CastConfirmStamina(frame="tab_off"),
+            )
             v_rod = SimpleNamespace(
                 tool_tab_ready=True, rod_action_ready=True,
                 is_tool_visible=lambda _f: False, is_fishing_rod_active=lambda _f: True,

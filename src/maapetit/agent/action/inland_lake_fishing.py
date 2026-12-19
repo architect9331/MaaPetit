@@ -1028,11 +1028,12 @@ def _return_to_white_line(
         frame = initial_frame if initial_frame is not None else runtime.capture()
         if frame is None:
             return
-        plan = (
-            plan_line_with_seg(frame, initial_seg)
-            if (initial_frame is not None and initial_seg is not None and plan_line_with_seg is not None)
-            else plan_line_fn(frame)
-        )
+        if initial_frame is not None and initial_seg is not None and plan_line_with_seg is not None:
+            plan = plan_line_with_seg(frame, initial_seg)
+            if not plan.found or plan.at_dead_end:
+                plan = plan_line_fn(frame)
+        else:
+            plan = plan_line_fn(frame)
     else:
         frame, plan = observation
     if plan.found and plan.dist_to_line_px <= float(done_line_dist_px):
@@ -1552,11 +1553,12 @@ class _ContinuousLinePatrol:
         frame = initial_frame if initial_frame is not None else runtime.capture()
         if frame is None:
             return
-        plan = (
-            plan_line_with_seg(frame, initial_seg)
-            if (initial_frame is not None and initial_seg is not None and plan_line_with_seg is not None)
-            else plan_line_fn(frame)
-        )
+        if initial_frame is not None and initial_seg is not None and plan_line_with_seg is not None:
+            plan = plan_line_with_seg(frame, initial_seg)
+            if not plan.found or plan.at_dead_end:
+                plan = plan_line_fn(frame)
+        else:
+            plan = plan_line_fn(frame)
         back_keys = tuple(_OPPOSITE_MOVE_KEY[k] for k in approach.keys if k in _OPPOSITE_MOVE_KEY)
         back_vx, back_vy = _shore_move_dir_unit(back_keys)
         away_px = approach.cum_dx * back_vx + approach.cum_dy * back_vy / _SHORE_FORESHORTENING_Y
@@ -5332,6 +5334,8 @@ def _run_inland_session(
                             if (cast_strategy.key != "adaptive_flick" and use_pond_aim_scan)
                             else None
                         )
+                        prev_cancels_for_vitality = counters.aim_cancels
+                        prev_misses_for_vitality = counters.misses
                         school_status, new_skip_until = _run_confirmed_school_session(
                             runtime,
                             adapter,
@@ -5384,6 +5388,11 @@ def _run_inland_session(
                             independent_tracker=independent_tracker,
                             adaptive_predict=adaptive_predict,
                         )
+                        if (
+                            counters.aim_cancels > prev_cancels_for_vitality
+                            or counters.misses > prev_misses_for_vitality
+                        ):
+                            popup_state.next_vitality_check_at = 0.0
                         if new_skip_until > skip_fish_until:
                             skip_fish_until = new_skip_until
                         if school_status == "stop":
