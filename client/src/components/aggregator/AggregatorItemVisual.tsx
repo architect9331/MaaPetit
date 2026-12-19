@@ -4,7 +4,7 @@ import { Package } from 'lucide-react';
 import type { AggregatorItemIcon } from './aggregatorIcons';
 import { aggregatorIconFallback } from './aggregatorIcons';
 
-export function getItemVisualLayout(icons: readonly AggregatorItemIcon[], _variant: 'card' | 'list') {
+export function getItemVisualLayout(icons: readonly AggregatorItemIcon[], _variant: 'card' | 'list' | 'inline') {
   const count = icons.length;
   const maximum = count > 4 ? 3 : 4;
   return { shown: icons.slice(0, maximum), remaining: Math.max(0, count - maximum) };
@@ -15,7 +15,7 @@ export function AggregatorItemVisual({
   variant = 'card',
 }: {
   icons: readonly AggregatorItemIcon[];
-  variant?: 'card' | 'list';
+  variant?: 'card' | 'list' | 'inline';
 }) {
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   const available = icons.filter((icon) => !failed.has(icon.url));
@@ -58,7 +58,7 @@ export function AggregatorItemVisual({
     <div
       data-item-visual={variant}
       data-mp-tooltip={title}
-      className={`shrink-0 ${size} border border-border bg-bg-canvas overflow-hidden`}
+      className={variant === 'inline' ? 'shrink-0 size-5' : `shrink-0 ${size} border border-border bg-bg-canvas overflow-hidden`}
     >
       {shown.map((icon, index) => (
         <img
