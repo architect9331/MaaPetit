@@ -184,7 +184,7 @@ DEFAULT_COASTAL_CAST_STRATEGY = "flick_cast"
 COASTAL_CAST_STRATEGY_SPECS: dict[str, CoastalCastStrategySpec] = {
     "flick_cast": CoastalCastStrategySpec(
         key="flick_cast",
-        label_zh="直推快瞄",
+        label_zh="预判快瞄",
         verify_fish_before_release=True,
         predictive_lead=True,
         direct_first_move=True,
@@ -5732,7 +5732,7 @@ def _compute_steering_step(
     lead_x += adaptive_x
     lead_y += adaptive_y
     if direct and pond is not None and (lead_x or lead_y):
-        runtime.log(f"直推快瞄首推提前量 ({lead_x:.1f},{lead_y:.1f})px。", detail=True)
+        runtime.log(f"预判快瞄首推提前量 ({lead_x:.1f},{lead_y:.1f})px。", detail=True)
     elif lead_x or lead_y:
         runtime.log(
             f"移动鱼纠偏：速度 ({target.vx:.1f},{target.vy:.1f})px/s，提前量 ({lead_x:.1f},{lead_y:.1f})px。",
@@ -6337,7 +6337,7 @@ def _confirm_verified_hit(
                     return _ExitHitLocked(ret=recheck_ret, aim_frame=frame, target=next_phase.target)
                 if pond_lead is not None and pond_lead != (0.0, 0.0):
                     runtime.log(
-                        f"直推快瞄收心：鱼影偏离 {edge_dist:.0f}px，预计再游动 "
+                        f"预判快瞄收心：鱼影偏离 {edge_dist:.0f}px，预计再游动 "
                         f"({pond_lead[0]:.1f},{pond_lead[1]:.1f})px，微调后重新确认。", detail=True,
                     )
                 elif pond_lead is None and tracked is not None and tracked.moving and not isinstance(servo, _AdaptiveReticleServo):
