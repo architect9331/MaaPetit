@@ -1540,6 +1540,12 @@ async fn gameta_mock_fixture() -> (Arc<AggregatorState>, Arc<GametaMock>) {
                         .split('&')
                         .find_map(|kv| kv.strip_prefix("id="))
                         .unwrap_or("0");
+                    if id == "50260" {
+                        let sellers: Vec<_> = (0..68)
+                            .map(|i| json!({"id": i, "code": format!("CD{i:06}")}))
+                            .collect();
+                        return Json(json!({"sellers": sellers})).into_response();
+                    }
                     return Json(json!({
                         "sellers": [{"id": format!("s-{id}"), "code": format!("CD{id}AA"), "price": 125}]
                     }))
@@ -1672,6 +1678,26 @@ fn gameta_state_cache_cooldown_dedup_clear_and_stats() {
             .await
             .unwrap();
         assert_eq!(after_clear_market.source, "memory_cache");
+    });
+}
+
+#[test]
+fn gameta_glenn_item_pages_include_sellers_beyond_the_search_preview() {
+    runtime(async {
+        let (s, _mock) = gameta_mock_fixture().await;
+        let page = s
+            .fetch(AggregatorFetchRequest {
+                endpoint: AggregatorEndpoint::ShopItems,
+                source: Some(AggregatorSource::GametaAsia),
+                search: Some("#50260".into()),
+                page: Some(2),
+                limit: Some(50),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.data["pagination"]["total"], 68);
+        assert_eq!(page.data["items"][17]["star_code"], "CD000067");
     });
 }
 

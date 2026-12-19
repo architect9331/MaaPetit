@@ -736,7 +736,12 @@ async fn fetch_shop_items(
         ));
     }
 
-    let matched = match_glenn_catalog_items(glenn_items, &ctx.search);
+    let mut matched = match_glenn_catalog_items(glenn_items, &ctx.search);
+    // A catalog drill-down requests one exact item and pages through all its sellers.
+    let exact_id = ctx.search.strip_prefix('#').and_then(|s| s.parse::<u64>().ok());
+    if let Some(id) = exact_id {
+        matched.retain(|entry| entry.0 == id);
+    }
     let mut seller_cards: Vec<Value> = Vec::new();
     let mut all_from_cache = catalog_raw.from_cache;
     let mut any_stale = catalog_raw.stale;
@@ -797,7 +802,8 @@ async fn fetch_shop_items(
                     .get("sellers")
                     .and_then(|v| v.as_array())
                 {
-                    for (idx, seller) in sellers.iter().take(30).enumerate() {
+                    let limit = if exact_id.is_some() { sellers.len() } else { 30 };
+                    for (idx, seller) in sellers.iter().take(limit).enumerate() {
                         let code = seller
                             .get("code")
                             .and_then(|v| v.as_str())
