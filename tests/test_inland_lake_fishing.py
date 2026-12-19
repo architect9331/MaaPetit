@@ -4963,9 +4963,19 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
         for plan in (replace(bank, water_side=-1), replace(bank, water_side=0),
                      replace(bank, signed_lateral_px=-ilf.BANK_SLACK_MAX_LATERAL_PX - 1)):
             self.assertFalse(patrol._bank_slack(rt, frame, plan, None))  # type: ignore[arg-type]
-        with patch.object(ilf, "_measure_ground_shift_px", return_value=(0.0, 30.0)):
+        with patch.object(ilf, "_measure_ground_shift", return_value=(0.0, 30.0)):
             self.assertTrue(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
-        with patch.object(ilf, "_measure_ground_shift_px", return_value=(0.0, 2.0)):
+        # Night, snow or sprint blur can make the frame pair unreadable: not a stall.
+        with patch.object(ilf, "_measure_ground_shift", return_value=None):
+            for _ in range(3):
+                self.assertTrue(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
+        self.assertFalse(any("前进受阻" in line for line in logs), logs)
+        # Already on the line: nothing to trim, and no stall check.
+        with patch.object(ilf, "_measure_ground_shift", return_value=(0.0, 0.0)):
+            for _ in range(3):
+                self.assertFalse(patrol._bank_slack(rt, frame, replace(bank, signed_lateral_px=-10.0), frame))  # type: ignore[arg-type]
+        self.assertFalse(patrol._bank_rejoin)
+        with patch.object(ilf, "_measure_ground_shift", return_value=(0.0, 2.0)):
             self.assertTrue(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
             self.assertFalse(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
         self.assertTrue(any("前进受阻" in line for line in logs), logs)

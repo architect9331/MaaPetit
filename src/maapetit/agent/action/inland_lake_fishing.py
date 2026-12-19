@@ -498,13 +498,22 @@ class _ShoreApproachResult:
 
 def _measure_ground_shift_px(prev_frame: Frame, cur_frame: Frame) -> tuple[float, float]:
     """Measure signed world shift `(dx, dy)` in 1280×720 px via phase correlation (excluding HUD & player)."""
+    return _measure_ground_shift(prev_frame, cur_frame) or (0.0, 0.0)
+
+
+def _measure_ground_shift(prev_frame: Frame, cur_frame: Frame) -> tuple[float, float] | None:
+    """Like `_measure_ground_shift_px`, but `None` when the correlation is too weak to tell.
+
+    Night, snow and sprint motion blur can all drop the response. That is no
+    evidence of standing still, so stall checks must not read it as zero.
+    """
     if prev_frame.ndim < 2 or cur_frame.ndim < 2 or prev_frame.shape[:2] != cur_frame.shape[:2]:
-        return (0.0, 0.0)
+        return None
     h, w = prev_frame.shape[:2]
     y0, y1 = int(round(h * 120.0 / 720.0)), int(round(h * 600.0 / 720.0))
     x0, x1 = int(round(w * 200.0 / 1280.0)), int(round(w * 1080.0 / 1280.0))
     if y1 <= y0 + 20 or x1 <= x0 + 20:
-        return (0.0, 0.0)
+        return None
 
     def _prep(img: Frame) -> npt.NDArray[np.float32]:
         crop = img[y0:y1, x0:x1]
@@ -520,7 +529,7 @@ def _measure_ground_shift_px(prev_frame: Frame, cur_frame: Frame) -> tuple[float
     win = cv2.createHanningWindow((440, 240), cv2.CV_32F)
     (sx, sy), response = cv2.phaseCorrelate(p1, p2, window=win)
     if not (math.isfinite(sx) and math.isfinite(sy)) or response < 0.05:
-        return (0.0, 0.0)
+        return None
     scale_x = float(x1 - x0) / 440.0 * (1280.0 / max(1, w))
     scale_y = float(y1 - y0) / 240.0 * (720.0 / max(1, h))
     return (float(sx) * scale_x, float(sy) * scale_y)
@@ -1452,16 +1461,28 @@ class _ContinuousLinePatrol:
         if plan.water_side * lat >= 0.0 or abs(lat) > BANK_SLACK_MAX_LATERAL_PX:
             self._bank_stalls = 0
             return False
+        if abs(lat) <= HEADING_LATERAL_DEADBAND_PX:
+            # On the line no trim happens anyway; a stall here is not a bank stall.
+            self._bank_stalls = 0
+            return False
         if prev is None:
             self._bank_stalls = 0
             return True
-        dx, dy = _measure_ground_shift_px(prev, frame)
-        self._bank_stalls = self._bank_stalls + 1 if math.hypot(dx, dy) < SHORE_AIRWALL_STALL_PX else 0
+        shift = _measure_ground_shift(prev, frame)
+        if shift is None:
+            # Unreadable frame pair: neither moving nor stalled evidence.
+            return True
+        moved = math.hypot(*shift)
+        self._bank_stalls = self._bank_stalls + 1 if moved < SHORE_AIRWALL_STALL_PX else 0
         if self._bank_stalls < BANK_SLACK_STALL_STREAK:
             return True
         self._bank_stalls = 0
         self._bank_rejoin = True
-        runtime.log("白线与水面之间前进受阻，先回到白线再继续巡逻。", detail=True)
+        runtime.log(
+            f"白线与水面之间前进受阻（连续 {BANK_SLACK_STALL_STREAK} 步画面位移仅 {moved:.0f}px），"
+            f"先回到白线再继续巡逻。",
+            detail=True,
+        )
         return False
 
     def _compute_lateral_trim(
