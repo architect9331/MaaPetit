@@ -1,3 +1,5 @@
+mod blur;
+
 use gtk::{
     prelude::*,
     Align::{End, Start},
@@ -10,6 +12,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tauri::WebviewWindow;
+use Backdrop::{Blurred, Opaque, Transparent};
 
 /// GTK allocations are logical pixels, including the theme's button spacing.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -19,13 +22,29 @@ struct Insets {
     height: i32,
 }
 
+/// Keep transparency separate from the compositor's ability to blur.
+#[derive(Clone, Copy, Default)]
+enum Backdrop {
+    #[default]
+    Opaque,
+    Transparent,
+    Blurred,
+}
+
+/// Layout and material form one snapshot for each navigation.
+#[derive(Clone, Copy, Default)]
+struct Layout {
+    insets: Insets,
+    backdrop: Backdrop,
+}
+
 /// Keep the last allocation for WebKit navigations that do not resize the window.
 #[derive(Clone, Default)]
-pub(super) struct Chrome(Arc<Mutex<Insets>>);
+pub(super) struct Chrome(Arc<Mutex<Layout>>);
 
 impl Chrome {
     /// Replace GTK's title row with client-side decorations, retaining Tauri resize handling.
-    pub(super) fn install(&self, window: &WebviewWindow) -> tauri::Result<()> {
+    pub(super) fn install(&self, window: &WebviewWindow, transparent: bool) -> tauri::Result<()> {
         let native = window.gtk_window()?;
         let content = window.default_vbox()?;
         let Some(settings) = native.settings() else {
@@ -94,25 +113,45 @@ impl Chrome {
                 height: left.allocated_height().max(right.allocated_height()),
             };
             let mut last = chrome.0.lock().unwrap();
-            if *last != insets {
-                *last = insets;
+            if last.insets != insets {
+                last.insets = insets;
                 drop(last);
                 chrome.sync(&webview);
             }
         });
+        if transparent {
+            self.0.lock().unwrap().backdrop = Transparent;
+            blur::install(&native, window, self);
+        }
         Ok(())
+    }
+
+    /// Reserve the translucent tint for a compositor advertising active blur.
+    fn set_blur(&self, window: &WebviewWindow, enabled: bool) {
+        self.0.lock().unwrap().backdrop = if enabled { Blurred } else { Transparent };
+        self.sync(window);
     }
 
     /// Reserve space only at the edges containing GTK controls.
     pub(super) fn sync(&self, window: &WebviewWindow) {
-        let Insets {
-            left,
-            right,
-            height,
+        let Layout {
+            insets:
+                Insets {
+                    left,
+                    right,
+                    height,
+                },
+            backdrop,
         } = *self.0.lock().unwrap();
+        let material = match backdrop {
+            Opaque => "delete document.documentElement.dataset.systemBackdrop",
+            Transparent => "document.documentElement.dataset.systemBackdrop = 'transparent'",
+            Blurred => "document.documentElement.dataset.systemBackdrop = 'blur'",
+        };
         let top = if left > 0 { height } else { 0 };
         let _ = window.eval(format!(
             r#"{{
+            {material};
             const style = document.documentElement.style;
             style.setProperty('--gtk-controls-left', '{left}px');
             style.setProperty('--gtk-controls-right', '{right}px');

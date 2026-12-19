@@ -1414,7 +1414,8 @@ function App() {
       if (color) {
         const dark = document.documentElement.classList.contains('dark');
         void invoke<boolean>('set_main_canvas', { color, dark }).then((enabled) => {
-          document.documentElement.toggleAttribute('data-system-backdrop', enabled);
+          if (enabled) document.documentElement.dataset.systemBackdrop = 'mica';
+          else delete document.documentElement.dataset.systemBackdrop;
         }).catch(err => log.warn('同步窗口背景色失败:', err));
       }
     };

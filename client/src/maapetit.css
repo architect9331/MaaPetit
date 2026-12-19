@@ -2503,31 +2503,39 @@ img[data-thumbnail-pending] {
 }
 
 /* Keep the content canvas opaque. Custom wallpapers own both surfaces. */
-@media not (prefers-reduced-transparency: reduce) {
-  html[data-system-backdrop] body:has([data-window-platform]:not(.has-background-image) .mp-nav-rail),
-  html[data-system-backdrop] [data-window-platform]:not(.has-background-image):has(.mp-nav-rail) {
-    background-color: transparent;
-  }
+html[data-system-backdrop] body:has([data-window-platform]:not(.has-background-image) .mp-nav-rail),
+html[data-system-backdrop] [data-window-platform]:not(.has-background-image):has(.mp-nav-rail) {
+  background-color: transparent;
+}
 
-  html[data-system-backdrop] [data-window-platform]:not(.has-background-image) .mp-nav-rail {
-    background-color: color-mix(in srgb, var(--color-bg-chrome) var(--mp-chrome-tint, 32%), transparent);
-  }
+html[data-system-backdrop] [data-window-platform]:not(.has-background-image) .mp-nav-rail {
+  background-color: color-mix(in srgb, var(--color-bg-chrome) var(--mp-chrome-tint, 32%), transparent);
+}
 
-  /* Keep text legible when macOS vibrancy and the app use opposite appearances. */
-  @media (prefers-color-scheme: light) {
-    html.dark [data-window-platform="macos"] {
-      --mp-chrome-tint: 84%;
-    }
+/* Keep text legible when macOS vibrancy and the app use opposite appearances. */
+@media (prefers-color-scheme: light) {
+  html.dark [data-window-platform="macos"] {
+    --mp-chrome-tint: 84%;
   }
-  @media (prefers-color-scheme: dark) {
-    html:not(.dark) [data-window-platform="macos"] {
-      --mp-chrome-tint: 84%;
-    }
+}
+@media (prefers-color-scheme: dark) {
+  html:not(.dark) [data-window-platform="macos"] {
+    --mp-chrome-tint: 84%;
   }
+}
 
-  /* GTK compositors may provide alpha without blur. */
-  [data-window-platform="linux"] {
-    --mp-chrome-tint: 94%;
+/* GTK compositors may provide alpha without blur. */
+html[data-system-backdrop="transparent"] {
+  --mp-chrome-tint: 94%;
+}
+html[data-system-backdrop="blur"] {
+  --mp-chrome-tint: 56%;
+}
+
+/* WebKitGTK may treat a negated, unsupported media feature as unknown. */
+@media (prefers-reduced-transparency: reduce) {
+  html[data-system-backdrop] .mp-nav-rail {
+    --mp-chrome-tint: 100%;
   }
 }
 

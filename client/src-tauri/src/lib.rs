@@ -96,9 +96,10 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 "redeem-codes-changed",
                 self.0.emit("redeem-codes-changed", ()),
             ),
-            maapetit_maa::CoreEvent::IntegrityChanged => {
-                ("integrity-changed", self.0.emit("integrity-changed", ()))
-            }
+            maapetit_maa::CoreEvent::IntegrityChanged => (
+                "integrity-changed",
+                self.0.emit("integrity-changed", ()),
+            ),
             maapetit_maa::CoreEvent::MouseHotkey { action } => (
                 "mxu-mouse-hotkey",
                 self.0.emit("mxu-mouse-hotkey", action.clone()),
@@ -163,12 +164,13 @@ pub fn run() {
     // 在初始化日志、清理 WebView2 缓存及构建 Tauri 前正式抢占同目录单实例锁，
     // 兜底处理冷启动瞬间并发双击导致的竞态。
     let instance_guard = match maapetit_storage::get_app_data_dir() {
-        Ok(data_dir) => {
-            match maapetit_core::single_instance::acquire(&data_dir, runtime::is_autostart()) {
-                maapetit_core::single_instance::AcquireOutcome::Acquired(guard) => Some(guard),
-                maapetit_core::single_instance::AcquireOutcome::HandedOff => std::process::exit(0),
-            }
-        }
+        Ok(data_dir) => match maapetit_core::single_instance::acquire(
+            &data_dir,
+            runtime::is_autostart(),
+        ) {
+            maapetit_core::single_instance::AcquireOutcome::Acquired(guard) => Some(guard),
+            maapetit_core::single_instance::AcquireOutcome::HandedOff => std::process::exit(0),
+        },
         Err(_) => None,
     };
 
@@ -491,16 +493,8 @@ pub fn run() {
                         .title_bar_style(TitleBarStyle::Overlay)
                         .hidden_title(true)
                         .traffic_light_position(LogicalPosition::new(12.0, 12.0));
-                }
-                #[cfg(target_os = "linux")]
-                let backdrop = gdk::Screen::default()
-                    .is_some_and(|screen| screen.is_composited() && screen.rgba_visual().is_some());
-                #[cfg(target_os = "macos")]
-                let backdrop = true;
-                #[cfg(any(target_os = "macos", target_os = "linux"))]
-                if backdrop {
                     builder = builder.transparent(true).initialization_script(
-                        "document.addEventListener('DOMContentLoaded', () => document.documentElement.setAttribute('data-system-backdrop', ''), { once: true });",
+                        "document.addEventListener('DOMContentLoaded', () => document.documentElement.dataset.systemBackdrop = 'vibrancy', { once: true });",
                     );
                 }
                 // WebKitGTK 在映射之前不会运行页面脚本，而前端首屏流程又要自己调用 show()，
@@ -508,10 +502,16 @@ pub fn run() {
                 // 保持原有的防闪烁行为。
                 #[cfg(target_os = "linux")]
                 {
+                    let transparent = gdk::Screen::default().is_some_and(|screen| {
+                        screen.is_composited() && screen.rgba_visual().is_some()
+                    });
                     let chrome = linux_window::Chrome::default();
                     let page = chrome.clone();
-                    let window = builder.on_page_load(move |window, _| page.sync(&window)).build()?;
-                    chrome.install(&window)?;
+                    let window = builder
+                        .transparent(transparent)
+                        .on_page_load(move |window, _| page.sync(&window))
+                        .build()?;
+                    chrome.install(&window, transparent)?;
                     window.show()?;
                 }
                 #[cfg(windows)]
