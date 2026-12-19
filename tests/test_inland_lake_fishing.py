@@ -5097,6 +5097,11 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
         )
         self.assertFalse(is_ready_to_cast_inland(high_near_fish, water_mask=water))
         self.assertTrue(is_ready_to_cast_inland(high_near_fish, water_mask=water, at_shore=True))
+        # Tightened top-edge corner (>=175) & at-shore chain (<=335, >=200) reject out-of-range far fish.
+        top_edge_corner = FishShadow(cx=254.0, cy=152.0, area_px=1200, peak_contrast=88.0, box=(224, 127, 60, 50), dist_to_player=363.0)
+        self.assertFalse(is_ready_to_cast_inland(top_edge_corner, water_mask=water, corner_turn_deg=45.0, approach_shore=True))
+        far_chain_fish = FishShadow(cx=340.0, cy=225.0, area_px=1200, peak_contrast=88.0, box=(310, 200, 60, 50), dist_to_player=365.0)
+        self.assertFalse(is_ready_to_cast_inland(far_chain_fish, water_mask=water, at_shore=True))
 
     def test_preferred_side_sign_never_lets_rear_arm_hijack_forward_leg(self) -> None:
         import cv2

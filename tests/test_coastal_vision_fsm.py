@@ -1438,11 +1438,11 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         self.assertGreater(len(r2_moves), 2)
 
         # 7. Round 2 deep optimizations:
-        # (a) flick tiered center-nudge thresholds (23/32px) vs default (17/18px);
-        self.assertIsNone(cv_mod._plan_verified_center_nudge(22.0, 0.0, tracked=None, center_nudges_done=0, predictive_lead=False, first_min_offset=23.0, second_min_offset=32.0)[0])
-        self.assertIsNotNone(cv_mod._plan_verified_center_nudge(24.0, 0.0, tracked=None, center_nudges_done=0, predictive_lead=False, first_min_offset=23.0, second_min_offset=32.0)[0])
-        self.assertIsNone(cv_mod._plan_verified_center_nudge(31.0, 0.0, tracked=None, center_nudges_done=1, predictive_lead=False, first_min_offset=23.0, second_min_offset=32.0)[0])
-        self.assertIsNotNone(cv_mod._plan_verified_center_nudge(33.0, 0.0, tracked=None, center_nudges_done=1, predictive_lead=False, first_min_offset=23.0, second_min_offset=32.0)[0])
+        # (a) flick tiered center-nudge thresholds (23/25px) vs default (17/18px);
+        self.assertIsNone(cv_mod._plan_verified_center_nudge(22.0, 0.0, tracked=None, center_nudges_done=0, predictive_lead=False, first_min_offset=23.0, second_min_offset=25.0)[0])
+        self.assertIsNotNone(cv_mod._plan_verified_center_nudge(24.0, 0.0, tracked=None, center_nudges_done=0, predictive_lead=False, first_min_offset=23.0, second_min_offset=25.0)[0])
+        self.assertIsNone(cv_mod._plan_verified_center_nudge(24.0, 0.0, tracked=None, center_nudges_done=1, predictive_lead=False, first_min_offset=23.0, second_min_offset=25.0)[0])
+        self.assertIsNotNone(cv_mod._plan_verified_center_nudge(26.0, 0.0, tracked=None, center_nudges_done=1, predictive_lead=False, first_min_offset=23.0, second_min_offset=25.0)[0])
         self.assertIsNotNone(cv_mod._plan_verified_center_nudge(18.0, 0.0, tracked=None, center_nudges_done=1, predictive_lead=False)[0])
 
         # (b) flick micro-probe early exit when pre-hold target was never reacquired for >=3 scans;
