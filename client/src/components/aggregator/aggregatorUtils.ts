@@ -30,11 +30,19 @@ import {
   hasActiveShopFilters,
   type AggregatorShopFilters,
 } from './aggregatorShopFilters';
+import { marketItemName, matchesLocalizedText } from './aggregatorLocale';
 
 /** Price listings store their crop names separately from other aggregator items. */
-export function getVegetableReportTarget(item: AggregatorItem, fallback: string): string {
-  const crops = parseCropsData(item.crops_data).map(entry => entry.crop);
-  return crops.length ? [...new Set(crops)].join('、') : String(item.related_name ?? '').trim() || fallback;
+export function getVegetableReportTarget(
+  item: AggregatorItem,
+  fallback: string,
+  formatName: (name: string) => string = (name) => name,
+  separator = '、',
+): string {
+  const crops = parseCropsData(item.crops_data).map(entry => formatName(entry.crop));
+  if (crops.length) return [...new Set(crops)].join(separator);
+  const related = String(item.related_name ?? '').trim();
+  return related ? formatName(related) : fallback;
 }
 
 export const AGGREGATOR_CHANNELS: readonly AggregatorChannel[] = [
@@ -323,6 +331,7 @@ export function filterClientItems(
     search?: string;
     hiddenConsignmentIds?: ReadonlySet<string>;
     now?: number;
+    language?: string;
   } = {},
 ): AggregatorItem[] {
   const endpoint = CHANNEL_ENDPOINT_MAP[channel];
@@ -341,14 +350,34 @@ export function filterClientItems(
     list = list.filter((item) => !options.hiddenConsignmentIds!.has(String(item.id)));
   }
 
-  const keyword = (options.search ?? '').trim().toLowerCase();
+  const keyword = (options.search ?? '').trim();
+  const language = options.language;
+  const usePinyin = !language || language.toLowerCase().startsWith('zh');
   if (keyword && ['shop', 'consignment', 'wanted', 'vegetable_price', 'featured_flower'].includes(channel)) {
     list = list.filter((item) => {
-      const parsedCrops = item.crops_data !== undefined
-        ? parseCropsData(item.crops_data).map((entry) => `${entry.crop}:${entry.price}`).join(' ')
+      const parsedCropList = item.crops_data !== undefined ? parseCropsData(item.crops_data) : [];
+      const parsedCrops = parsedCropList.map((entry) => `${entry.crop}:${entry.price}`).join(' ');
+      const localizedCrops = language
+        ? parsedCropList.map((entry) => marketItemName(entry.crop, language)).join(' ')
         : '';
+      const rawItemName = typeof item.item_name === 'string' ? item.item_name : '';
+      const rawFlower = typeof item.flower === 'string' ? item.flower : '';
+      const rawNotes = typeof item.notes === 'string' ? item.notes : '';
+      const rawRelated = typeof item.related_name === 'string' ? item.related_name : '';
+      const rawTitle = typeof item.title === 'string' ? item.title : '';
+      const localizedFields = language
+        ? [
+          rawItemName ? marketItemName(rawItemName, language) : '',
+          rawFlower ? marketItemName(rawFlower, language) : '',
+          localizedCrops,
+          rawNotes ? marketItemName(rawNotes, language) : '',
+          rawRelated ? marketItemName(rawRelated, language) : '',
+          rawTitle ? marketItemName(rawTitle, language) : '',
+        ]
+        : [];
       const fields = [
-        typeof item.item_name === 'string' ? item.item_name : '',
+        rawItemName,
+        ...localizedFields,
         getItemStarCode(item),
         getItemAuthorName(item),
         getItemAuthorUid(item),
@@ -361,16 +390,19 @@ export function filterClientItems(
         typeof item.catalog_materials === 'string' ? item.catalog_materials : '',
         typeof item.catalog_material === 'string' ? item.catalog_material : '',
         typeof item.catalog_quality === 'string' ? item.catalog_quality : '',
-        typeof item.flower === 'string' ? item.flower : '',
+        rawFlower,
         typeof item.crops_data === 'string' ? item.crops_data : '',
         parsedCrops,
-        typeof item.related_name === 'string' ? item.related_name : '',
-        typeof item.title === 'string' ? item.title : '',
-        typeof item.notes === 'string' ? item.notes : '',
+        rawRelated,
+        rawTitle,
+        rawNotes,
         typeof item.description === 'string' ? item.description : '',
         typeof item.content === 'string' ? item.content : '',
       ];
-      return matchesPinyinQuery(keyword, ...fields);
+      if (language && fields.some((field) => matchesLocalizedText(field, keyword, language))) {
+        return true;
+      }
+      return usePinyin && matchesPinyinQuery(keyword.toLowerCase(), ...fields);
     });
   }
 
@@ -394,6 +426,7 @@ export function buildAggregatorPageView(
     limit: number;
     localSearchPaginated: boolean;
     now: number;
+    language?: string;
   },
 ): AggregatorPageView {
   const safeLimit = Math.max(1, Math.trunc(options.limit) || 24);
@@ -402,6 +435,7 @@ export function buildAggregatorPageView(
     search: options.search,
     hiddenConsignmentIds: options.hiddenConsignmentIds,
     now: options.now,
+    language: options.language,
   });
   const filteredItems = channel === 'shop' && options.shopFilters && hasActiveShopFilters(options.shopFilters)
     ? filterAggregatorShopItems(baseItems, options.shopFilters)
@@ -409,15 +443,21 @@ export function buildAggregatorPageView(
   const orderedItems = channel === 'vegetable_price'
     ? filteredItems
     : sortClientItems(filteredItems, options.localOrder);
+  const seenListingKeys = new Map<string, number>();
+  const uniqueListingKey = (raw: string) => {
+    const count = seenListingKeys.get(raw) ?? 0;
+    seenListingKeys.set(raw, count + 1);
+    return count === 0 ? raw : `${raw}#${count}`;
+  };
   const allListings: AggregatorListing[] = channel === 'vegetable_price'
     ? mergeVegetablePlayers(orderedItems).map((player) => ({
-      key: player.key,
+      key: uniqueListingKey(player.key),
       item: player.items[0],
       records: player.items,
       crops: player.crops as CropPrice[] | null,
     }))
     : orderedItems.map((item) => ({
-      key: String(item.id),
+      key: uniqueListingKey(String(item.id)),
       item,
       records: [item],
       crops: null as CropPrice[] | null,

@@ -1,5 +1,5 @@
 import type { AggregatorItem } from '@/market/contract';
-import { isValidStarCode, normalizeStarCode } from '@/market/listingRules';
+import { normalizeAlertStarCode } from '@/market/listingRules';
 import { loadAggregatorFavorites } from '@/aggregator/aggregatorFavorites';
 import { subscriptionSettlement } from './subscriptionSettlement';
 
@@ -175,26 +175,71 @@ function itemNameTokens(value: string): string[] {
   return value.split(/[\n,，、;；/|+＋]+/).map((token) => normalizeSubscriptionItemName(token)).filter(Boolean);
 }
 
-export function listingMatchesSubscription(itemName: string, listingName: string): boolean {
+export interface ListingMatchOptions {
+  resolveCanonical?: (token: string) => string | null;
+  formatName?: (name: string) => string;
+}
+
+export function listingMatchesSubscription(
+  itemName: string,
+  listingName: string,
+  options?: ListingMatchOptions,
+): boolean {
   const target = normalizeSubscriptionItemName(itemName);
   const listing = normalizeSubscriptionItemName(listingName);
   if (!target || !listing) return false;
   if (target === listing) return true;
-  const listingTokens = new Set(itemNameTokens(listingName));
-  return itemNameTokens(itemName).some((token) => listingTokens.has(token));
+  const subRawTokens = itemNameTokens(itemName);
+  const listRawTokens = itemNameTokens(listingName);
+  const listingTokens = new Set(listRawTokens);
+  if (subRawTokens.some((token) => listingTokens.has(token))) return true;
+
+  if (options?.resolveCanonical) {
+    const resolvedWhole = options.resolveCanonical(itemName);
+    if (resolvedWhole) {
+      const normalizedWhole = normalizeSubscriptionItemName(resolvedWhole);
+      if (normalizedWhole === listing || listingTokens.has(normalizedWhole)) return true;
+    }
+    for (const token of subRawTokens) {
+      const resolved = options.resolveCanonical(token);
+      if (resolved && listingTokens.has(normalizeSubscriptionItemName(resolved))) return true;
+    }
+  }
+
+  if (options?.formatName) {
+    const format = options.formatName;
+    const localizedListingWhole = normalizeSubscriptionItemName(format(listingName));
+    const localizedTargetWhole = normalizeSubscriptionItemName(format(itemName));
+    if (localizedListingWhole && (localizedListingWhole === target || localizedListingWhole === localizedTargetWhole)) {
+      return true;
+    }
+    const localizedListingTokens = new Set(
+      listRawTokens.map((token) => normalizeSubscriptionItemName(format(token))).filter(Boolean),
+    );
+    if (subRawTokens.some((token) => {
+      const localizedSub = normalizeSubscriptionItemName(format(token));
+      return localizedListingTokens.has(token) || (Boolean(localizedSub) && localizedListingTokens.has(localizedSub));
+    })) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function starCode(item: AggregatorItem): string {
   const value = item.star_code ?? item.starCode;
   if (typeof value !== 'string') return '';
-  const normalized = normalizeStarCode(value);
-  return isValidStarCode(normalized) ? normalized : '';
+  return normalizeAlertStarCode(value);
 }
 
 export interface AggregatorReminderTextLabels {
   noListings: string;
   noStarCodes: string;
   starCodes: string;
+  formatItemName?: (itemName: string) => string;
+  resolveCanonical?: (token: string) => string | null;
+  listSeparator?: string;
 }
 
 const defaultReminderTextLabels: AggregatorReminderTextLabels = {
@@ -208,15 +253,20 @@ export function buildAggregatorReminderItemText(
   listings: readonly AggregatorItem[],
   labels: AggregatorReminderTextLabels = defaultReminderTextLabels,
 ): string {
+  const displayName = labels.formatItemName ? labels.formatItemName(itemName) : itemName;
+  const sep = labels.listSeparator ?? '、';
+  const matchOptions: ListingMatchOptions | undefined = labels.resolveCanonical || labels.formatItemName
+    ? { resolveCanonical: labels.resolveCanonical, formatName: labels.formatItemName }
+    : undefined;
   const matches = listings.filter((item) => {
     const status = String(item.status ?? 'active').trim().toLocaleLowerCase().replace(/[\s-]+/g, '_');
     return !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(status)
-      && listingMatchesSubscription(itemName, String(item.item_name ?? ''));
+      && listingMatchesSubscription(itemName, String(item.item_name ?? ''), matchOptions);
   });
-  if (!matches.length) return `${itemName}\n${labels.noListings}`;
+  if (!matches.length) return `${displayName}\n${labels.noListings}`;
   const codes = [...new Set(matches.map(starCode).filter(Boolean))].slice(0, MAX_STAR_CODES_PER_ITEM);
-  if (!codes.length) return `${itemName}\n${labels.noStarCodes}`;
-  return `${itemName}\n${labels.starCodes}：${codes.join('、')}`;
+  if (!codes.length) return `${displayName}\n${labels.noStarCodes}`;
+  return `${displayName}\n${labels.starCodes}：${codes.join(sep)}`;
 }
 
 export interface DueSubscriptionDispatchResult {

@@ -1,20 +1,46 @@
 import type { TFunction } from 'i18next';
-import marketNames from '@/data/aggregatorViNames.json';
-import handbookNames from '@/data/handbook/viNames.json';
+import enMarketNames from '@/data/aggregator/locales/en.json';
+import jaMarketNames from '@/data/aggregator/locales/ja.json';
+import koMarketNames from '@/data/aggregator/locales/ko.json';
+import zhTwMarketNames from '@/data/aggregator/locales/zh-TW.json';
+import viMarketNames from '@/data/aggregatorViNames.json';
 import { uiLanguage } from '@/i18n';
-import { isVietnameseLanguage, vietnameseName, VI_FLOWER_FAMILY_NAMES } from '@/utils/handbook';
+import {
+  getHandbookPackNames,
+  localizedFlowerFamilyName,
+  resolveHandbookPackLocale,
+  type HandbookPackLocale,
+} from '@/utils/handbook';
 import type { ShopFilterGroupKey } from './aggregatorShopFilters';
 
 /**
- * Display-only localisation for community market data. Upstream listings are published in
- * Chinese; search, filters and mutations must keep using the original values.
+ * Display-only localisation for community market data across all 6 supported UI languages.
+ * Upstream listings are published in Simplified Chinese; search, filters and mutations keep
+ * using the canonical values.
  */
-const MARKET_VI_NAMES: Record<string, string> = marketNames.names;
+const MARKET_LOCALE_NAMES: Readonly<Record<HandbookPackLocale, Readonly<Record<string, string>>>> = {
+  en: enMarketNames.names,
+  'zh-TW': zhTwMarketNames.names,
+  ja: jaMarketNames.names,
+  ko: koMarketNames.names,
+  vi: viMarketNames.names,
+};
 
-// Market shorthand that names a crop or flower family rather than a specific item.
-const VI_ALIASES: Record<string, string | undefined> = {
-  水稻: vietnameseName('稻米'),
-  雏菊: VI_FLOWER_FAMILY_NAMES.daisy,
+function localeAliases(locale: HandbookPackLocale): Record<string, string | undefined> {
+  const handbook = getHandbookPackNames(locale);
+  const langTag = locale === 'zh-TW' ? 'zh-TW' : locale;
+  return {
+    水稻: handbook['稻米'],
+    雏菊: localizedFlowerFamilyName('daisy', langTag),
+  };
+}
+
+const ALIASES_BY_LOCALE: Readonly<Record<HandbookPackLocale, Readonly<Record<string, string | undefined>>>> = {
+  en: localeAliases('en'),
+  'zh-TW': localeAliases('zh-TW'),
+  ja: localeAliases('ja'),
+  ko: localeAliases('ko'),
+  vi: localeAliases('vi'),
 };
 
 const CATALOG_CATEGORY_KEYS: Record<string, string> = {
@@ -103,58 +129,76 @@ const CATALOG_STYLE_KEYS: Record<string, string> = {
   艺术: 'artistic',
 };
 
-function exactVietnamese(key: string): string | undefined {
-  return MARKET_VI_NAMES[key] || vietnameseName(key) || VI_ALIASES[key];
+function exactLocalized(key: string, locale: HandbookPackLocale): string | undefined {
+  return (
+    MARKET_LOCALE_NAMES[locale][key]
+    || getHandbookPackNames(locale)[key]
+    || ALIASES_BY_LOCALE[locale][key]
+  );
 }
 
-// Known names grouped by first character, longest first, for in-text replacement.
-let byFirstChar: Map<string, string[]> | undefined;
-function knownNamesFrom(character: string): string[] {
+// Known names grouped by first character per locale, longest first, for in-text replacement.
+const byFirstCharByLocale = new Map<HandbookPackLocale, Map<string, string[]>>();
+function knownNamesFrom(character: string, locale: HandbookPackLocale): string[] {
+  let byFirstChar = byFirstCharByLocale.get(locale);
   if (!byFirstChar) {
     byFirstChar = new Map();
-    const names = new Set([...Object.keys(MARKET_VI_NAMES), ...Object.keys(handbookNames.names), ...Object.keys(VI_ALIASES)]);
+    const names = new Set([
+      ...Object.keys(MARKET_LOCALE_NAMES[locale]),
+      ...Object.keys(getHandbookPackNames(locale)),
+      ...Object.keys(ALIASES_BY_LOCALE[locale]),
+    ]);
     for (const name of names) {
-      if ([...name].length < 2 || !exactVietnamese(name)) continue;
+      if ([...name].length < 2 || !exactLocalized(name, locale)) continue;
       const first = [...name][0];
       byFirstChar.set(first, [...(byFirstChar.get(first) ?? []), name]);
     }
     for (const list of byFirstChar.values()) list.sort((a, b) => b.length - a.length);
+    byFirstCharByLocale.set(locale, byFirstChar);
   }
   return byFirstChar.get(character) ?? [];
 }
 
 const CJK = /[\u3400-\u9fff]/;
+const LATIN_DIACRITIC_RE = /[\u00C0-\u024F\u1E00-\u1EFF]/;
 const cache = new Map<string, string>();
 
 /**
- * Replaces official item names inside free text (e.g. "热木*10", "丰硕卷心菜一个"), longest match first,
- * keeping the rest of what the user typed.
+ * Replaces official item names inside free text (e.g. "热木*10", "丰硕玉米 ×1", "丰硕卷心菜一个"),
+ * longest match first, keeping the rest of what the user typed.
  */
-function replaceKnownNames(text: string): string {
-  const cached = cache.get(text);
+function replaceKnownNames(text: string, locale: HandbookPackLocale): string {
+  const cacheKey = `${locale}\0${text}`;
+  const cached = cache.get(cacheKey);
   if (cached !== undefined) return cached;
+  const padAroundCjk = locale === 'vi' || locale === 'en' || locale === 'ko';
   let out = '', i = 0, replaced = false;
   while (i < text.length) {
-    const match = knownNamesFrom(text[i]).find(name => text.startsWith(name, i));
+    const match = knownNamesFrom(text[i], locale).find(name => text.startsWith(name, i));
     if (!match) { out += text[i++]; continue; }
-    const vi = exactVietnamese(match)!;
-    const before = out.length && CJK.test(out[out.length - 1]) ? ' ' : '';
-    const after = i + match.length < text.length && CJK.test(text[i + match.length]) ? ' ' : '';
-    out += before + vi + after;
+    const localized = exactLocalized(match, locale)!;
+    const before = padAroundCjk && out.length && CJK.test(out[out.length - 1]) ? ' ' : '';
+    const after = padAroundCjk && i + match.length < text.length && CJK.test(text[i + match.length]) ? ' ' : '';
+    out += before + localized + after;
     i += match.length;
     replaced = true;
   }
   const result = replaced ? out : text;
-  if (cache.size > 2000) cache.clear();
-  cache.set(text, result);
+  if (cache.size > 4000) cache.clear();
+  cache.set(cacheKey, result);
   return result;
 }
 
-/** Official Vietnamese name for a Chinese market item name; free text gets known names replaced inline. */
+function resolveMarketLocale(language: string): HandbookPackLocale | null {
+  return resolveHandbookPackLocale(uiLanguage(language));
+}
+
+/** Official localized name for a Chinese market item name; free text gets known names replaced inline. */
 export function marketItemName(name: string, language: string): string {
-  if (!isVietnameseLanguage(uiLanguage(language))) return name;
+  const locale = resolveMarketLocale(language);
+  if (!locale) return name;
   const key = name.trim();
-  return exactVietnamese(key) || replaceKnownNames(name);
+  return exactLocalized(key, locale) || replaceKnownNames(name, locale);
 }
 
 /** Translates the shop catalog's category / quality tags; unknown tags are shown as published. */
@@ -166,83 +210,270 @@ export function catalogTagLabel(tag: string, t: TFunction): string {
   return tag;
 }
 
-function stripViMarks(value: string): string {
+function normalizeExactText(value: string): string {
+  return value.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function normalizeSearchToken(value: string, locale: HandbookPackLocale | null): string {
+  if (locale === 'ja') {
+    // Fold katakana (U+30A1..U+30F6) to hiragana (U+3041..U+3096) so either kana script matches.
+    return value
+      .normalize('NFKC')
+      .replace(/[\u30a1-\u30f6]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60))
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
   return value
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g, 'd')
     .replace(/Đ/g, 'D')
+    .replace(/\s+/g, ' ')
+    .trim()
     .toLowerCase();
 }
 
-let viSearchIndex: Array<{ zh: string; lower: string; norm: string }> | undefined;
-function getViSearchIndex(): Array<{ zh: string; lower: string; norm: string }> {
-  if (!viSearchIndex) {
-    const entries: Array<{ zh: string; lower: string; norm: string }> = [];
+function queryHasLatinDiacritics(query: string): boolean {
+  return LATIN_DIACRITIC_RE.test(query.normalize('NFC'));
+}
+
+function matchesAllTokens(
+  exactText: string,
+  foldedText: string,
+  exactTokens: readonly string[],
+  locale: HandbookPackLocale | null,
+): boolean {
+  return exactTokens.every(token => {
+    if (locale !== 'ja' && queryHasLatinDiacritics(token)) {
+      return exactText.includes(token);
+    }
+    const foldedToken = normalizeSearchToken(token, locale);
+    return Boolean(foldedToken) && foldedText.includes(foldedToken);
+  });
+}
+
+/**
+ * Locale-aware client-side text matcher for Community Market search across all 6 languages:
+ * - Preserves Vietnamese/Latin diacritics when the user explicitly types accented characters
+ *   (so "ghế" matches chairs, not "Ghẹ", and "bàn" matches tables, not "Bánh").
+ * - Automatically folds diacritics when the user types plain ASCII (so "ca chua" matches "Cà Chua"
+ *   and "go thong" matches "Gỗ Thông Sương Giá").
+ * - Folds Japanese Hiragana/Katakana so "とまと" matches "トマト".
+ * - Supports multi-word token matching (all whitespace-separated terms must match).
+ */
+export function matchesLocalizedText(text: string | undefined | null, query: string, language: string): boolean {
+  if (!text) return false;
+  const trimmed = query.trim();
+  if (!trimmed) return true;
+  const locale = resolveMarketLocale(language);
+  const exactText = normalizeExactText(text);
+  const exactQuery = normalizeExactText(trimmed);
+  if (exactText.includes(exactQuery)) return true;
+
+  const foldedText = normalizeSearchToken(text, locale);
+  const foldedQuery = normalizeSearchToken(trimmed, locale);
+  if (!foldedQuery) return false;
+
+  const exactTokens = exactQuery.split(' ').filter(Boolean);
+  if (exactTokens.length === 0) return false;
+  if (exactTokens.length === 1) {
+    if (locale !== 'ja' && queryHasLatinDiacritics(exactTokens[0])) {
+      return false;
+    }
+    return foldedText.includes(foldedQuery);
+  }
+
+  return matchesAllTokens(exactText, foldedText, exactTokens, locale);
+}
+
+type SearchEntry = { zh: string; lower: string; norm: string };
+const searchIndexByLocale = new Map<HandbookPackLocale, SearchEntry[]>();
+function getLocaleSearchIndex(locale: HandbookPackLocale): SearchEntry[] {
+  let index = searchIndexByLocale.get(locale);
+  if (!index) {
+    const entries: SearchEntry[] = [];
     const seen = new Set<string>();
-    const addTable = (table: Record<string, string | undefined>) => {
-      for (const [zh, vi] of Object.entries(table)) {
-        if (!vi || seen.has(zh)) continue;
-        const lower = vi.toLowerCase();
-        const norm = stripViMarks(vi);
+    const addTable = (table: Readonly<Record<string, string | undefined>>) => {
+      for (const [zh, localized] of Object.entries(table)) {
+        if (!localized || seen.has(zh)) continue;
+        const lower = normalizeExactText(localized);
+        const norm = normalizeSearchToken(localized, locale);
         if (!norm) continue;
         seen.add(zh);
         entries.push({ zh, lower, norm });
       }
     };
-    addTable(VI_ALIASES);
-    addTable(handbookNames.names);
-    addTable(MARKET_VI_NAMES);
-    viSearchIndex = entries;
+    addTable(ALIASES_BY_LOCALE[locale]);
+    addTable(getHandbookPackNames(locale));
+    addTable(MARKET_LOCALE_NAMES[locale]);
+    // Prefer shorter/base names first within the same match tier so e.g. "Gỗ Lửa" ranks ahead of long compounds.
+    entries.sort((a, b) => a.lower.length - b.lower.length || a.zh.length - b.zh.length);
+    index = entries;
+    searchIndexByLocale.set(locale, index);
   }
-  return viSearchIndex;
+  return index;
+}
+
+export interface LocalizedSearchResolution {
+  exact: string[];
+  partialCount: number;
+  uniquePartial: string | null;
 }
 
 /**
- * Expands a Vietnamese market search term into matching canonical Chinese item names
- * joined with `|` (bounded to 64 chars) so the gameta backend can match Vietnamese queries.
+ * Classifies a localized market search query against the active locale dictionary.
+ * Used to distinguish an unambiguous exact item lookup (e.g. "Đèn Cho Người Đi Bộ", "Traffic Light")
+ * from a broad category search (e.g. "ghế", "áo", "bàn", "chair") on Glenn's Shop.
+ */
+export function resolveLocalizedMarketSearch(query: string, language: string): LocalizedSearchResolution {
+  const trimmed = query.trim();
+  const locale = resolveMarketLocale(language);
+  if (!trimmed || !locale) return { exact: [], partialCount: 0, uniquePartial: null };
+  const exactQuery = normalizeExactText(trimmed);
+  const foldedQuery = normalizeSearchToken(trimmed, locale);
+  if (!foldedQuery) return { exact: [], partialCount: 0, uniquePartial: null };
+  const strictDiacritics = locale !== 'ja' && queryHasLatinDiacritics(trimmed);
+  const exactTokens = exactQuery.split(' ').filter(Boolean);
+
+  const exact: string[] = [];
+  let partialCount = 0;
+  let firstPartial: string | null = null;
+  for (const entry of getLocaleSearchIndex(locale)) {
+    if (entry.lower === exactQuery || (!strictDiacritics && entry.norm === foldedQuery)) {
+      exact.push(entry.zh);
+    } else if (
+      entry.lower.includes(exactQuery)
+      || (!strictDiacritics && entry.norm.includes(foldedQuery))
+      || (exactTokens.length > 1 && matchesAllTokens(entry.lower, entry.norm, exactTokens, locale))
+    ) {
+      if (partialCount === 0) firstPartial = entry.zh;
+      partialCount += 1;
+    }
+  }
+  return { exact, partialCount, uniquePartial: partialCount === 1 ? firstPartial : null };
+}
+
+/**
+ * Returns the best single canonical Simplified Chinese item name when a non-zh-CN user searches
+ * by an exact or uniquely identifying localized item name (for single-term backends like the CN aggregator).
+ */
+export function resolvePrimaryChineseSearch(query: string, language: string): string | null {
+  const { exact, uniquePartial } = resolveLocalizedMarketSearch(query, language);
+  return exact[0] ?? uniquePartial ?? null;
+}
+
+/**
+ * Searches the active non-zh-CN market dictionary for autocomplete suggestions using
+ * Vietnamese diacritic awareness, multi-word token matching, and Japanese kana folding.
+ * Returns canonical Simplified Chinese item names ranked exact -> prefix -> substring -> tokens.
+ */
+export function searchLocalizedMarketCatalog(
+  query: string,
+  language: string,
+  limit = 10,
+): string[] {
+  const trimmed = query.trim();
+  const locale = resolveMarketLocale(language);
+  if (!trimmed || !locale || limit <= 0) return [];
+  const exactQuery = normalizeExactText(trimmed);
+  const foldedQuery = normalizeSearchToken(trimmed, locale);
+  if (!foldedQuery) return [];
+  const strictDiacritics = locale !== 'ja' && queryHasLatinDiacritics(trimmed);
+  const exactTokens = exactQuery.split(' ').filter(Boolean);
+
+  const tiers: string[][] = [[], [], [], [], [], [], []];
+  for (const entry of getLocaleSearchIndex(locale)) {
+    if (entry.lower === exactQuery) {
+      tiers[0].push(entry.zh);
+    } else if (!strictDiacritics && entry.norm === foldedQuery) {
+      tiers[1].push(entry.zh);
+    } else if (entry.lower.startsWith(exactQuery)) {
+      if (tiers[2].length < limit) tiers[2].push(entry.zh);
+    } else if (!strictDiacritics && entry.norm.startsWith(foldedQuery)) {
+      if (tiers[3].length < limit) tiers[3].push(entry.zh);
+    } else if (entry.lower.includes(exactQuery)) {
+      if (tiers[4].length < limit) tiers[4].push(entry.zh);
+    } else if (!strictDiacritics && entry.norm.includes(foldedQuery)) {
+      if (tiers[5].length < limit) tiers[5].push(entry.zh);
+    } else if (
+      exactTokens.length > 1
+      && tiers[6].length < limit
+      && matchesAllTokens(entry.lower, entry.norm, exactTokens, locale)
+    ) {
+      tiers[6].push(entry.zh);
+    }
+  }
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const tier of tiers) {
+    for (const zh of tier) {
+      if (seen.has(zh)) continue;
+      seen.add(zh);
+      out.push(zh);
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
+}
+
+/**
+ * Expands a localized market search term (EN / zh-TW / JA / KO / VI) into matching canonical
+ * Simplified Chinese item names joined with `|` (bounded to 64 chars) so the gameta backend
+ * can match queries in any supported UI language.
  */
 export function expandLocalizedMarketSearch(query: string, language: string): string {
   const trimmed = query.trim();
-  if (!trimmed || !isVietnameseLanguage(language)) return trimmed;
-  const lower = trimmed.toLowerCase();
-  const needle = stripViMarks(trimmed);
-  if (!needle) return trimmed;
-  const tiers: string[][] = [[], [], [], [], [], []];
-  for (const entry of getViSearchIndex()) {
-    if (entry.lower === lower) {
+  const locale = resolveMarketLocale(language);
+  if (!trimmed || !locale) return trimmed;
+  const exactQuery = normalizeExactText(trimmed);
+  const foldedQuery = normalizeSearchToken(trimmed, locale);
+  if (!foldedQuery) return trimmed;
+  const strictDiacritics = locale !== 'ja' && queryHasLatinDiacritics(trimmed);
+  const exactTokens = exactQuery.split(' ').filter(Boolean);
+
+  const tiers: string[][] = [[], [], [], [], [], [], []];
+  for (const entry of getLocaleSearchIndex(locale)) {
+    if (entry.lower === exactQuery) {
       tiers[0].push(entry.zh);
-    } else if (entry.norm === needle) {
+    } else if (!strictDiacritics && entry.norm === foldedQuery) {
       tiers[1].push(entry.zh);
-    } else if (entry.lower.startsWith(lower)) {
-      if (tiers[2].length < 6) tiers[2].push(entry.zh);
-    } else if (entry.norm.startsWith(needle)) {
-      if (tiers[3].length < 6) tiers[3].push(entry.zh);
-    } else if (entry.lower.includes(lower)) {
-      if (tiers[4].length < 6) tiers[4].push(entry.zh);
-    } else if (entry.norm.includes(needle)) {
-      if (tiers[5].length < 6) tiers[5].push(entry.zh);
+    } else if (entry.lower.startsWith(exactQuery)) {
+      if (tiers[2].length < 8) tiers[2].push(entry.zh);
+    } else if (!strictDiacritics && entry.norm.startsWith(foldedQuery)) {
+      if (tiers[3].length < 8) tiers[3].push(entry.zh);
+    } else if (entry.lower.includes(exactQuery)) {
+      if (tiers[4].length < 8) tiers[4].push(entry.zh);
+    } else if (!strictDiacritics && entry.norm.includes(foldedQuery)) {
+      if (tiers[5].length < 8) tiers[5].push(entry.zh);
+    } else if (
+      exactTokens.length > 1
+      && tiers[6].length < 8
+      && matchesAllTokens(entry.lower, entry.norm, exactTokens, locale)
+    ) {
+      tiers[6].push(entry.zh);
     }
   }
-  const matches = tiers.flat().slice(0, 6);
+
+  const exactMatches = [...tiers[0], ...tiers[1]];
+  const matches = exactMatches.length > 0 ? exactMatches.slice(0, 6) : tiers.flat().slice(0, 8);
   if (matches.length === 0) return trimmed;
-  let combined = trimmed;
-  let added = 0;
+
+  // Put canonical Chinese matches first so long localized names (e.g. 30+ char Vietnamese furniture)
+  // are never truncated away by the 64-character backend search bound.
+  const included = new Set<string>();
+  let combined = '';
   for (const zh of matches) {
-    const next = `${combined}|${zh}`;
+    const next = combined ? `${combined}|${zh}` : zh;
     if (Array.from(next).length > 64) break;
     combined = next;
-    added += 1;
+    included.add(zh);
   }
-  if (added === 0) {
-    let fallback = '';
-    for (const zh of matches) {
-      const next = fallback ? `${fallback}|${zh}` : zh;
-      if (Array.from(next).length > 64) break;
-      fallback = next;
-    }
-    return fallback || trimmed;
-  }
+  if (!combined) return trimmed;
+  if (included.has(trimmed)) return combined;
+  const withOriginal = `${combined}|${trimmed}`;
+  if (Array.from(withOriginal).length <= 64) return withOriginal;
   return combined;
 }
 

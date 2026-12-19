@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import AggregatorPage from '../src/components/AggregatorPage';
+import { marketItemName } from '../src/components/aggregator/aggregatorLocale';
 import { aggregatorWindowKey } from '../src/services/aggregatorService';
 import { getItemDisplayPrice } from '../src/components/aggregator/aggregatorUtils';
 import { mergeVegetablePlayers } from '../src/services/aggregatorService';
@@ -55,7 +56,7 @@ describe('F-01 reset wording', () => {
   it('shows the accepted current-window data without the reset notice', () => {
     fixture.channel = 'vegetable_price'; fixture.response = response('vegetable_prices', [{ id: 'new', crops_data: '小麦:24' }]);
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html).toContain('小麦'); expect(html).not.toContain(i18n.t('aggregator.resetNotice'));
+    expect(html).toContain(marketItemName('小麦', i18n.language)); expect(html).not.toContain(i18n.t('aggregator.resetNotice'));
   });
 });
 describe('F-02 catalog price and metadata', () => {
@@ -105,7 +106,9 @@ describe('F-03 player grouping retains all original interactions', () => {
     fixture.channel = 'vegetable_price'; fixture.view = view; fixture.owners = { a: 'fixture-a', b: 'fixture-b' }; fixture.response = response('vegetable_prices', rows);
     const html = renderToStaticMarkup(createElement(AggregatorPage));
     expect(html.match(view === 'card' ? /<article/g : /<tr class=/g)).toHaveLength(2);
-    expect(html).toContain('小麦'); expect(html).toContain('辣椒'); expect(html).toContain('水稻');
+    expect(html).toContain(marketItemName('小麦', i18n.language));
+    expect(html).toContain(marketItemName('辣椒', i18n.language));
+    expect(html).toContain(marketItemName('水稻', i18n.language));
     expect(html).toContain('data-vegetable-record="a"'); expect(html).toContain('data-vegetable-record="b"');
     const deleteLabel = i18n.t('common.delete').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const likeLabel = i18n.t('aggregator.like').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -127,14 +130,15 @@ describe('F-03 player grouping retains all original interactions', () => {
       { id: 'v2', author_name: 'Alice', star_code: 'AB12CD34', crops_data: '番茄:46', content: '开岛到晚市前' },
     ]);
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html).toMatch(/<h3[^>]*>辣椒<\/h3>/);
-    expect(html).toMatch(/<h3[^>]*>番茄<\/h3>/);
+    expect(html).toMatch(new RegExp(`<h3[^>]*>${marketItemName('辣椒', i18n.language)}</h3>`));
+    expect(html).toMatch(new RegExp(`<h3[^>]*>${marketItemName('番茄', i18n.language)}</h3>`));
     expect(html).not.toContain('星空码: NQHY2P8G');
     expect(html).toContain('开岛到晚市前');
   });
 });
 describe('Market theme integration', () => {
-  it('uses the shared primary button and preserves channel actions', () => {
+  it('uses the shared primary button and preserves channel actions', async () => {
+    const prevLang = i18n.language;
     const html = renderToStaticMarkup(createElement(AggregatorPage));
     expect(html).toContain('mp-action mp-action-primary');
     expect(html).not.toContain('!bg-accent !text-on-accent');
@@ -165,10 +169,45 @@ describe('Market theme integration', () => {
       fixture.source = 'cn';
       const cnVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
       expect(cnVegHtml).toContain(htmlText(i18n.t('aggregator.reportRiskBannerTitle')));
+
+      // Non-zh-CN locales must localize both crop titles and swap notes (e.g. "丰硕玉米 ×1").
+      fixture.source = 'gameta_asia';
+      fixture.channel = 'wanted';
+      await i18n.changeLanguage('vi-VN');
+      fixture.response = response('wanted_items', [
+        { id: 'req-1', item_name: '奇异玉米', item_count: 1, notes: '丰硕玉米 ×1, 奇异甜瓜 ×1' },
+      ]);
+      const viWantedHtml = renderToStaticMarkup(createElement(AggregatorPage));
+      expect(viWantedHtml).toContain('Ngô Kỳ Dị');
+      expect(viWantedHtml).toContain('Ngô Tươi Tốt ×1, Dưa Lưới Kỳ Dị ×1');
+      expect(viWantedHtml).not.toContain('丰硕玉米');
+
+      fixture.channel = 'vegetable_price';
+      await i18n.changeLanguage('en-US');
+      fixture.response = response('vegetable_prices', [
+        { id: 'gm-p2', star_code: 'AA11BB22', crops_data: '小麦:6,番茄:20,胡萝卜:48' },
+      ]);
+      const enVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
+      expect(enVegHtml).toContain('Wheat / Tomato / Carrot');
+      expect(enVegHtml).not.toContain('小麦');
+
+      await i18n.changeLanguage('ja-JP');
+      const jaVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
+      expect(jaVegHtml).toContain('小麦 / トマト / ニンジン');
+      expect(jaVegHtml).not.toContain('番茄');
+      expect(jaVegHtml).not.toContain('胡萝卜');
+
+      await i18n.changeLanguage('ko-KR');
+      const koVegHtml = renderToStaticMarkup(createElement(AggregatorPage));
+      expect(koVegHtml).toContain('밀 / 토마토 / 당근');
+      expect(koVegHtml).not.toContain('小麦');
+      expect(koVegHtml).not.toContain('番茄');
+      expect(koVegHtml).not.toContain('胡萝卜');
     } finally {
       fixture.channel = 'shop';
       fixture.source = 'cn';
       fixture.response = null;
+      await i18n.changeLanguage(prevLang);
     }
   });
 });
