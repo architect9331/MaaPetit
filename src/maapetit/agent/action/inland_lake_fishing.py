@@ -4150,11 +4150,14 @@ def run_inland_lake_fishing(
             runtime.log("缺少鱼影识别 ONNX 模型 resource/model/fish/fish_det.onnx，无法启动鱼塘自动钓鱼。")
             return InlandLakeFishingResult(False, 0, 0, 0, 0, "missing_fish_model")
 
+        direct_pond = resolve_coastal_cast_strategy(params.get("cast_strategy")).key == "flick_cast"
+
         def _detect_fish_default(img: Frame) -> list[FishShadow]:
             return detect_inland_fish_shadows(
                 img,
                 use_inland_seg=(inland_seg is not None),
                 inland_segmenter=inland_seg,
+                include_lead_water=direct_pond,
             )
 
         detect_fish = _detect_fish_default

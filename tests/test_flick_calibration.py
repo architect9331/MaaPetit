@@ -1,5 +1,6 @@
 from dataclasses import replace
 import json
+import math
 from pathlib import Path
 import random
 import statistics
@@ -10,7 +11,7 @@ from unittest.mock import Mock, patch
 
 from maapetit.agent import coastal_vision as cv
 from maapetit.agent.flick_calibration import (
-    FlickCalibration, FlickModel, FlickObservation, MotionContext, Sample, plan_z,
+    FlickCalibration, FlickModel, FlickObservation, MotionContext, PondMotion, Sample, plan_z,
 )
 from maapetit.agent.game_view import GameViewport
 
@@ -29,6 +30,60 @@ def motion(scale=1.0):
 
 def end(scale=1.0):
     return FlickObservation(2, 1.2, 1, (660, 380 - 180 * scale), (660, 140), "hit", True)
+
+
+class PondMotionTests(unittest.TestCase):
+    def setUp(self):
+        self.trial = FlickModel().snapshot()
+        self.motion = PondMotion()
+        self.frame = 0
+
+    def observe(self, t, x, y=360, *, shift=(0, 0), state="miss", epoch=0, valid=True):
+        self.frame += 1
+        obs = FlickObservation(self.frame, t, epoch, (420, 360), (x, y), state, valid)
+        self.motion.observe(self.trial, obs, shift, min_speed=26, max_lead=52)
+        return self.motion.ahead
+
+    def test_pan_is_removed_and_forecast_uses_observed_cadence(self):
+        self.assertEqual(self.observe(0, 500), (0, 0))
+        self.assertEqual(self.observe(0.25, 450, 350, shift=(-50, -10)), (0, 0))
+        self.assertEqual(self.observe(0.5, 440, 350, shift=(-30, 0)), (10, 0))
+        self.assertEqual(self.observe(1, 480, 350), (40, 0))
+        self.assertEqual(self.observe(1.125, 490, 350), (10, 0))
+        self.assertEqual(self.observe(1.25, 490, 350), (0, 0))
+
+    def test_reversal_turn_loss_and_reacquisition(self):
+        self.observe(0, 500)
+        self.observe(0.25, 520)
+        self.assertEqual(self.observe(0.5, 500), (0, 0))
+        self.assertEqual(self.observe(0.75, 500, 380), (0, 0))
+        self.assertEqual(self.observe(1, 520, valid=False), (0, 0))
+        self.assertEqual(self.observe(1.25, 540), (0, 0))
+        self.assertEqual(self.observe(1.5, 560, state="red"), (0, 0))
+        self.assertEqual(self.observe(1.75, 580), (0, 0))
+        self.assertEqual(self.observe(2, 600, epoch=1), (0, 0))
+        self.assertEqual(self.observe(3, 610, epoch=1), (0, 0))
+        self.assertEqual(self.observe(3.25, 720, epoch=1), (0, 0))
+
+    def test_learned_perspective_is_local_and_does_not_change_calibration(self):
+        model = FlickModel()
+        for _ in range(24):
+            for z in (-0.3, 0.3):
+                learn(model, 0.15 * (1 - z), z)
+                learn(model, 0.2, axis=0)
+        self.trial = model.snapshot()
+        before = model.snapshot()
+        self.observe(0, 920, 300)
+        self.observe(0.25, 924, 330)
+        dx, dy = self.observe(0.5, 928, 360)
+        self.assertGreater(dy, 30)
+        self.assertGreater(dx, 4)
+        self.assertEqual(before, self.trial)
+
+    def test_forecast_cannot_run_away_on_long_steps(self):
+        self.observe(0, 500)
+        self.observe(0.5, 560, 400)
+        self.assertAlmostEqual(math.hypot(*self.observe(1, 620, 440)), 52)
 
 
 class ResponseTests(unittest.TestCase):

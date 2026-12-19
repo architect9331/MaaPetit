@@ -161,6 +161,7 @@ def detect_inland_fish_shadows(
     water_mask: Frame | None = None,
     use_inland_seg: bool = True,
     inland_segmenter: InlandSegmenterAI | None = None,
+    include_lead_water: bool = False,
 ) -> list[FishShadow]:
     """Detect fish shadows and gold-rimmed fish on an inland lake (using `inland_seg` water mask if present)."""
     fish_ai = get_fish_detector()
@@ -253,6 +254,7 @@ def detect_inland_fish_shadows(
                 dist_to_player=d.dist_to_player,
                 is_gold=d.is_gold,
                 source="ai_gold" if d.is_gold else "ai_fish",
+                lead_water=eff_water if include_lead_water else None,
             )
         )
     return filtered

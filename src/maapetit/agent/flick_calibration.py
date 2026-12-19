@@ -291,6 +291,69 @@ class FlickModel:
 
 
 @dataclass
+class PondMotion:
+    """One aiming sequence. Track measured fish positions, never the commanded intercept."""
+
+    last: FlickObservation | None = None
+    velocity: XY | None = None
+    ahead: XY = (0.0, 0.0)
+
+    def observe(
+        self, trial: FlickTrial, obs: FlickObservation | None, shift: XY, *, min_speed: float, max_lead: float,
+    ) -> None:
+        prev, old_v = self.last, self.velocity
+        self.last = self.velocity = None
+        self.ahead = (0.0, 0.0)
+        if obs is None or not obs.association_valid or obs.reticle_state not in ("hit", "miss"):
+            return
+        self.last = obs
+        if prev is None or prev.track_epoch != obs.track_epoch or prev.frame_id + 1 != obs.frame_id:
+            return
+        dt = obs.captured_at - prev.captured_at
+        if not 0.04 <= dt <= 0.60:
+            return
+        x, y = obs.fish_xy
+        x0, y0 = prev.fish_xy[0] + shift[0], prev.fish_xy[1] + shift[1]
+        dx, dy = x - x0, y - y0
+        if not min_speed <= math.hypot(dx, dy) / dt <= 220.0:
+            return
+
+        # Invert the same midpoint response used to plan a flick. Express local
+        # displacement in centre-screen pixels, not absolute world coordinates.
+        # Device sensitivity cancels in the ratio. Cold axes use identity.
+        ax, ay = trial.frozen
+        z = plan_z(y0, y, trial.frame_h)
+        use_y = not trial.uncertain[1] and ay.confidence(z) > 0
+        coupling = ax.coupling if use_y and ax.confidence(0) and not trial.uncertain[0] else 0.0
+        shear = coupling * ((x0 + x) / (2 * trial.frame_w) - 0.5)
+        center = ay.predict(0)[0] if use_y else 1.0
+        vx = (dx - shear * dy) / dt
+        vy = dy / dt * (center / ay.predict(z)[0] if use_y else 1.0)
+        self.velocity = (vx, vy)
+        # With just one displacement the midpoint minimizes worst-case error
+        # between stopping now and swimming for one more observation interval.
+        # Then keep only the speed supported by both intervals along the new
+        # heading. A reversal cancels lead immediately.
+        if old_v is None:
+            fraction = 0.5
+        else:
+            fraction = min(1.0, max(0.0, (old_v[0] * vx + old_v[1] * vy) / (vx * vx + vy * vy)))
+        horizon = dt * fraction
+        ly = vy * horizon
+        if use_y:
+            ly *= ay.predict(plan_z(y, y + ly, trial.frame_h))[0] / center
+        # Solve lx = vx*t + coupling*((x + lx/2)/width - .5)*ly.
+        denom = 1 - coupling * ly / (2 * trial.frame_w)
+        if denom <= 0:
+            return
+        lx = (vx * horizon + coupling * (x / trial.frame_w - 0.5) * ly) / denom
+        length = math.hypot(lx, ly)
+        if length > 0 and math.isfinite(length):
+            scale = min(1.0, max_lead / length)
+            self.ahead = lx * scale, ly * scale
+
+
+@dataclass
 class FlickTrial:
     frozen: tuple[Axis, ...]
     uncertain: tuple[bool, ...]
@@ -302,6 +365,7 @@ class FlickTrial:
     frame_h: int = 720
     frame_w: int = 1280
     z: float = 0.0
+    pond_motion: PondMotion | None = None
 
     def perspective(self, start_x: float, aim_x: float, dy: int, scale: float) -> float:
         if not dy or not all(axis.weight for axis in self.frozen):

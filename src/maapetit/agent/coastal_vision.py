@@ -42,7 +42,7 @@ from maapetit.agent.cast_aim_prediction import (
     SpeedBand,
 )
 from maapetit.agent.flick_calibration import (
-    ADAPTIVE_GAIN_MAX, FlickCalibration, FlickModel, FlickObservation, FlickTrial, MotionContext, plan_z,
+    ADAPTIVE_GAIN_MAX, FlickCalibration, FlickModel, FlickObservation, FlickTrial, MotionContext, PondMotion, plan_z,
 )
 from maapetit.agent.coastal_ai import get_coastal_segmenter, get_fish_detector, get_reticle_classifier
 from maapetit.agent import debug_hud, video_annotations
@@ -544,6 +544,8 @@ class CoastalAdaptiveTracker:
             self._correction_gain.clear()
             self._independent_gain_history = _IndependentGainHistory((None, None))
         self._flick_trial = self._flick_model.snapshot()
+        if mode == "pond":
+            self._flick_trial.pond_motion = PondMotion()
 
     def finish_flick(
         self,
@@ -4588,6 +4590,19 @@ class _ReticleServo:
         direct: bool = False,
         center: bool = False,
     ) -> tuple[int, int]:
+        return self.plan_approach(ret, aim_x, aim_y, dist, direct=direct, center=center)
+
+    def plan_approach(
+        self,
+        ret: CastReticle,
+        aim_x: float,
+        aim_y: float,
+        dist: float,
+        *,
+        direct: bool = False,
+        center: bool = False,
+        feed_forward: tuple[float, float] = (0.0, 0.0),
+    ) -> tuple[int, int]:
         ex = aim_x - ret.cx
         ey = aim_y - ret.cy
         if self.trial:
@@ -4654,8 +4669,12 @@ class _ReticleServo:
                 delta = 1 if error > 0 else -1
             return max(-cap, min(cap, delta))
 
-        dy = bounded(ey * scale_boost, self.gain_y, max_dy)
-        return bounded(ex * scale_boost - self.passive_x(ret, dy), self.gain_x, max_dx), dy
+        # Brake the position error, but keep up with the fish's own movement.
+        # Applying the near-target brake to both leaves a persistent trailing gap.
+        fx, fy = feed_forward
+        dy = bounded((ey - fy) * scale_boost + fy, self.gain_y, max_dy)
+        dx = (ex - fx) * scale_boost + fx - self.passive_x(ret, dy)
+        return bounded(dx, self.gain_x, max_dx), dy
 
     def probe_move(self, ret: CastReticle, phase: _MicroProbing) -> tuple[int, int]:
         off_x, off_y = _MICRO_SWEEP_OFFSETS[phase.step - 1]
@@ -5572,7 +5591,10 @@ def _compute_steering_step(
     target = active.target
     dist = math.hypot(target.x - ret.cx, target.y - ret.cy)
     # A red ring already on the centroid still needs a way back to water.
+    pond = _pond_intercept(servo, target) if predictive_lead and ret.state == "miss" else None
     following = predictive_lead and target.moving and (ret.state != "red" or dist >= 3.0)
+    if pond is not None:
+        following = pond != (0.0, 0.0)
     if (
         isinstance(active, _MicroProbing)
         and (following or math.hypot(target.x - active.anchor[0], target.y - active.anchor[1]) > 48.0)
@@ -5640,7 +5662,10 @@ def _compute_steering_step(
         and dist > _CAST_DIRECT_MIN_DISTANCE
     )
     # Keep the first flick and its crossing test on the same physical target.
-    lead_x, lead_y = target.lead_offset(enabled=following and not direct and ret.state == "miss")
+    if pond is not None and not direct:
+        lead_x, lead_y = pond
+    else:
+        lead_x, lead_y = target.lead_offset(enabled=following and not direct and ret.state == "miss")
     lead_x += adaptive_x
     lead_y += adaptive_y
     if lead_x or lead_y:
@@ -5648,7 +5673,10 @@ def _compute_steering_step(
             f"移动鱼纠偏：速度 ({target.vx:.1f},{target.vy:.1f})px/s，提前量 ({lead_x:.1f},{lead_y:.1f})px。",
             detail=True,
         )
-    move = servo.approach_move(ret, target.x + lead_x, target.y + lead_y, dist, direct=direct)
+    if pond is not None and not direct and isinstance(servo, _ReticleServo):
+        move = servo.plan_approach(ret, target.x + lead_x, target.y + lead_y, dist, feed_forward=pond)
+    else:
+        move = servo.approach_move(ret, target.x + lead_x, target.y + lead_y, dist, direct=direct)
     if getattr(servo, "_last_route_detoured", False):
         # Independent aim took a safe waypoint around the unreachable centre;
         # this must not be treated as a direct first-hit attempt.
@@ -5866,9 +5894,30 @@ def _observe_flick(
             valid = False
         observation = FlickObservation(trial.frame_id, now, trial.epoch, (ret.cx, ret.cy),
                                        (fish.cx, fish.cy), ret.state, valid)
+    if trial.pond_motion is not None:
+        trial.pond_motion.observe(
+            trial, None if clamped else observation, shift, min_speed=_CAST_MOVING_SPEED,
+            max_lead=(_COASTAL_CAST_CENTER_MAX_STEP if fish is not None and fish.lead_water is not None
+                      else _CAST_LEAD_MAX_PX),
+        )
     detail = trial.settle(observation, "限幅" if clamped else "")
     if detail:
         runtime.log(f"甩狙观测：{detail}", detail=True)
+
+
+def _pond_intercept(servo: _ReticleServoLike, target: _TrackedFish) -> tuple[float, float] | None:
+    """None leaves other strategies untouched. Zero cancels stale or unsafe pond lead."""
+    trial = getattr(servo, "trial", None)
+    if not isinstance(trial, FlickTrial) or trial.pond_motion is None:
+        return None
+    motion = trial.pond_motion
+    fish = target.detection
+    if (fish is None or motion.last is None or motion.last.captured_at != target.last_seen_at
+            or motion.last.fish_xy != (fish.cx, fish.cy)):
+        return (0.0, 0.0)
+    if fish.lead_water is not None and motion.ahead != (0.0, 0.0):
+        return safe_lead(fish.lead_water, fish.cx, fish.cy, motion.ahead)
+    return motion.ahead
 
 
 def _plan_verified_center_nudge(
@@ -5878,13 +5927,23 @@ def _plan_verified_center_nudge(
     tracked: _TrackedFish | None,
     center_nudges_done: int,
     predictive_lead: bool,
+    pond_lead: tuple[float, float] | None = None,
 ) -> tuple[tuple[float, float] | None, float, bool]:
     """Decide whether a verified solid-ring lock should recenter before release.
 
     Returns ``(nudge_vector_px_or_None, step_fraction, skipped_moving)``.
     """
     edge_dist = math.hypot(edge_x, edge_y)
-    is_moving = tracked is not None and tracked.moving
+    if pond_lead is not None and pond_lead != (0.0, 0.0):
+        # Keep a good lock when the fish is approaching. Correct once when
+        # its projected position would leave the near-centre tolerance.
+        ax, ay = edge_x + pond_lead[0], edge_y + pond_lead[1]
+        distance = math.hypot(ax, ay)
+        if center_nudges_done or distance <= _COASTAL_CAST_MOVING_SKIP_MAX_OFFSET:
+            return None, 0.0, True
+        step = min(_COASTAL_CAST_CENTER_STEP_FRACTION, _COASTAL_CAST_CENTER_MAX_STEP / distance)
+        return (ax * step, ay * step), step, False
+    is_moving = pond_lead is None and tracked is not None and tracked.moving
     if is_moving:
         assert tracked is not None
         lead_x, lead_y = tracked.lead_offset(enabled=predictive_lead)
@@ -6024,6 +6083,7 @@ def _confirm_verified_hit(
                 edge_y += nearby.bank_offset[1]
             edge_dist = math.hypot(edge_x, edge_y)
             final_edge_dist = edge_dist
+            pond_lead = _pond_intercept(servo, tracked) if predictive_lead and tracked else None
             if isinstance(servo, _AdaptiveReticleServo):
                 # Keep the adaptive strategy's single, bounded correction on the observed fish.
                 skipped_moving = False
@@ -6043,6 +6103,7 @@ def _confirm_verified_hit(
                     tracked=tracked,
                     center_nudges_done=center_nudges_done,
                     predictive_lead=predictive_lead,
+                    pond_lead=pond_lead,
                 )
             if skipped_moving:
                 runtime.log(f"复核仍锁定移动鱼（偏离 {edge_dist:.0f}px），跳过收心。", detail=True)
@@ -6081,7 +6142,12 @@ def _confirm_verified_hit(
                 if sent == (0, 0):
                     evidence.record_hit(frame, recheck_ret)
                     return _ExitHitLocked(ret=recheck_ret, aim_frame=frame, target=next_phase.target)
-                if tracked is not None and tracked.moving and not isinstance(servo, _AdaptiveReticleServo):
+                if pond_lead is not None and pond_lead != (0.0, 0.0):
+                    runtime.log(
+                        f"直推快瞄收心：鱼影偏离 {edge_dist:.0f}px，预计再游动 "
+                        f"({pond_lead[0]:.1f},{pond_lead[1]:.1f})px，微调后重新确认。", detail=True,
+                    )
+                elif pond_lead is None and tracked is not None and tracked.moving and not isinstance(servo, _AdaptiveReticleServo):
                     runtime.log(
                         f"抛竿前收心（移动鱼）：偏离 {edge_dist:.0f}px，带提前量微调后重新确认。",
                         detail=True,
