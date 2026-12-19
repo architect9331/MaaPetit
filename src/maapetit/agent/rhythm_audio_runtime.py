@@ -16,15 +16,20 @@ Threading model
 - The feed thread and the session share the detector under one lock: the session
   reads the pooled key scores (``chart_round``, ``chart_keys``) between two blocks.
 
+- Between sessions the resident loop listens for the song card's sound through a
+  cursor of its own (``song_card_cue``), which catches up on the capture's history
+  after each session.
+
 Block times ``t`` are ``time.perf_counter()`` stamps from the audio engine, and the
 detector derives every whoosh and note time from them. The session runs on the same
 clock, so ``clock_offset`` is 0 and the phase clock starts at the whoosh of the bar the
 session's first banner showed; how late the session saw that banner only goes to the
 log (``banner_delay``). When the music masks that whoosh, the banner itself starts the
 clock (corrected by ``BANNER_LAG_SEC``), and the chart tracker places the round grid
-from the notes. Audio that the capture lost (a gap or blocks the cursor missed) is fed
-to the detector as silence, up to the 2 s the detector looks back, so detections right
-after it still get the right times.
+from the notes: on the charts the song card named, when it was read. Audio that the
+capture lost (a gap or blocks the cursor missed) is fed to the detector as silence, up
+to the 2 s the detector looks back, so detections right after it still get the right
+times.
 
 Charts
 ------
@@ -83,8 +88,9 @@ from maapetit.agent.rhythm_audio import (
     snap_note_to_grid,
 )
 from maapetit.agent.rhythm_chart_tracker import ChartTracker, Rejection, RoundPlan
-from maapetit.agent.rhythm_charts import ChartLibrary, load_library
+from maapetit.agent.rhythm_charts import Chart, ChartLibrary, load_library
 from maapetit.agent.rhythm_dsp import Signal
+from maapetit.agent.rhythm_song_card import SONG_START_SEC, SongCard, SongCardCue
 
 _LOG = logging.getLogger(__name__)
 
@@ -176,6 +182,13 @@ class RhythmAudioRuntime:
             self.tracker = ChartTracker(charts if charts is not None else load_library())
         except Exception:
             _LOG.warning("rhythm chart library unavailable; sessions replay detected notes", exc_info=True)
+        self._card_cue: SongCardCue | None = None
+        try:
+            self._card_cue = SongCardCue.load(self.detector.template_dir)
+        except Exception:
+            _LOG.warning("song card sound template unreadable; cards are read from frames only", exc_info=True)
+        # The resident loop's cursor for ``song_card_cue``.
+        self._cue_reader: AudioReader | None = None
         # Held by the feed thread around each block and by the session while it reads
         # the detector's key scores.
         self._lock = threading.Lock()
@@ -234,6 +247,11 @@ class RhythmAudioRuntime:
         return self.tracker.rejection if self.tracker is not None else None
 
     @property
+    def known_charts(self) -> tuple[Chart, ...]:
+        """The charts the session's song card named, while the tracker still trusts them."""
+        return self.tracker.known if self.tracker is not None else ()
+
+    @property
     def last_note_at(self) -> float | None:
         """Session-clock time of the newest detected note, None before the first."""
         recent = list(self.detector.notes)[-8:]   # weak notes resolve a little out of order
@@ -251,15 +269,41 @@ class RhythmAudioRuntime:
 
     def stop(self) -> None:
         self.end_session()
+        if self._cue_reader is not None:
+            self._cue_reader.close()
+            self._cue_reader = None
         self.capture.stop()
 
-    def begin_session(self, initial_ts: float | None = None, initial_phase: str = "LISTEN") -> bool:
+    def song_card_cue(self) -> float | None:
+        """When a song card appeared (session clock), if its sound was heard since the
+        last call (``SongCardCue``); None otherwise, or without the sound's template.
+
+        For the resident loop between sessions: it never waits, and its cursor is not
+        the session's.
+        """
+        cue = self._card_cue
+        if cue is None or not self.available:
+            return None
+        if self._cue_reader is None or self._cue_reader.closed:
+            self._cue_reader = self.capture.reader()
+        found = None
+        for block in self._cue_reader.read(timeout=0.0):
+            t = cue.feed(block)
+            if t is not None:
+                found = t
+        return found
+
+    def begin_session(self, initial_ts: float | None = None, initial_phase: str = "LISTEN",
+                      song: SongCard | None = None) -> bool:
         """Reset the detector and start feeding it; ``False`` if capture is unavailable.
 
         ``initial_ts`` is the session-clock time of the first banner frame and
         ``initial_phase`` its phase: the phase clock starts at the whoosh of that bar, or
         from the banner when the whoosh is masked (see ``banner_phase``). Without
-        ``initial_ts`` the first valid whoosh starts it.
+        ``initial_ts`` the first valid whoosh starts it. ``song`` is the song card read
+        before the song: the chart tracker then follows only the charts it names, from
+        their first round when this is the card's first session and it begins on LISTEN
+        within ``SONG_START_SEC`` of the card (``ChartTracker.know``).
         """
         if not self.available:
             return False
@@ -291,6 +335,10 @@ class RhythmAudioRuntime:
                 self.beat_period = found[1]
                 if self.tracker is not None:
                     self.tracker.note_countdown(found[1])
+        if song is not None and self.tracker is not None:
+            from_start = (song.opening and initial_phase == "LISTEN" and initial_ts is not None
+                          and 0.0 <= initial_ts - song.seen_at <= SONG_START_SEC)
+            self.tracker.know(song.numbers, from_start=from_start)
         self._active = True
         self._next_position = None
         self._reader = self.capture.reader(since=now - PREROLL_SEC)

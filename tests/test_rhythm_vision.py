@@ -17,6 +17,7 @@ from maapetit.agent import rhythm_vision as rv
 from maapetit.agent.rhythm_chart_tracker import PlanNote, Rejection, RoundPlan
 from maapetit.agent.game_view import DisplayProfile, require_game_frame
 from maapetit.agent.rhythm_audio import Note as AudioNote
+from maapetit.agent.rhythm_song_card import SongCard
 
 
 def _make_samples(
@@ -944,6 +945,7 @@ class _FakeAudio:
     phase_source: str | None = None
     last_note_at: float | None = None
     chart_rejection = None
+    known_charts: tuple = ()
 
     def __init__(
         self,
@@ -961,12 +963,15 @@ class _FakeAudio:
         self.error: str | None = None
         self.clock_offset = clock_offset
         self.begun_at: list[float | None] = []
+        self.begun_song: SongCard | None = None
         self.ended = 0
         self.phase_calls = 0
 
-    def begin_session(self, initial_ts: float | None = None, initial_phase: str = "LISTEN") -> bool:
+    def begin_session(self, initial_ts: float | None = None, initial_phase: str = "LISTEN",
+                      song: SongCard | None = None) -> bool:
         self.begun_at.append(initial_ts)
         self.begun_phase = initial_phase
+        self.begun_song = song
         return self.active
 
     def end_session(self) -> None:
@@ -1009,6 +1014,7 @@ def _run_audio_session(
     *,
     controller: _FakeController | None = None,
     log_fn: Callable[[str], None] | None = None,
+    song: SongCard | None = None,
 ) -> tuple[rv.RhythmSessionResult, _FakeController]:
     if controller is None:
         controller = _FakeController(clock)
@@ -1025,6 +1031,7 @@ def _run_audio_session(
         initial_ts=100.0,
         audio=audio,
         log_fn=log_fn,
+        song=song,
     )
     return res, controller
 
@@ -1348,6 +1355,66 @@ class TestRhythmSessionChart(unittest.TestCase):
         self.assertLess(clock[0], 100.0 + 21.0)
 
 
+class TestRhythmSessionSongCard(unittest.TestCase):
+    """The song card goes to the audio source, and the log says what the session aligns to."""
+
+    CARD = SongCard(numbers=(21,), song="走一起去派对", level="hard", seen_at=70.0,
+                    keep_until=300.0, text="走一起去派对 困难节奏")
+
+    def test_the_card_goes_to_the_audio_source(self) -> None:
+        clock = [100.0]
+        audio = _ChartAudio(clock, _ROUND, [None])
+        audio.known_charts = ("chart 21",)
+        logs: list[str] = []
+        _run_audio_session(clock, audio, log_fn=logs.append, song=self.CARD)
+
+        self.assertIs(audio.begun_song, self.CARD)
+        self.assertIn("节奏挑战：本场曲目「走一起去派对·困难」，只按这张谱面对齐。", logs)
+        self.assertFalse([line for line in logs if "改按全部谱面识别" in line])
+
+    def test_a_card_without_its_level_aligns_to_the_songs_charts(self) -> None:
+        clock = [100.0]
+        card = SongCard(numbers=(19, 20, 21), song="走一起去派对", level=None, seen_at=70.0,
+                        keep_until=300.0, text="走一起去派对")
+        audio = _ChartAudio(clock, _ROUND, [None])
+        audio.known_charts = ("chart 19", "chart 20", "chart 21")
+        logs: list[str] = []
+        _run_audio_session(clock, audio, log_fn=logs.append, song=card)
+
+        self.assertIn("节奏挑战：本场曲目「走一起去派对·难度未读出」，只按这首歌的谱面对齐。", logs)
+
+    def test_a_card_the_charts_cannot_use_is_said(self) -> None:
+        clock = [100.0]
+        audio = _ChartAudio(clock, _ROUND, [None])
+        logs: list[str] = []
+        _run_audio_session(clock, audio, log_fn=logs.append, song=self.CARD)
+
+        self.assertTrue(any("本场曲目「走一起去派对·困难」" in line and "按全部谱面识别" in line for line in logs), logs)
+
+    def test_dropped_card_charts_are_said_once(self) -> None:
+        class DroppingAudio(_ChartAudio):
+            def chart_round(self, start: float, bar: float):
+                self.known_charts = ()   # the tracker gave up on the card's charts
+                return super().chart_round(start, bar)
+
+        clock = [100.0]
+        audio = DroppingAudio(clock, _ROUND, [None, None])
+        audio.known_charts = ("chart 21",)
+        logs: list[str] = []
+        _run_audio_session(clock, audio, log_fn=logs.append, song=self.CARD)
+
+        self.assertEqual(sum("改按全部谱面识别" in line for line in logs), 1, logs)
+
+    def test_no_card_says_nothing(self) -> None:
+        clock = [100.0]
+        audio = _ChartAudio(clock, _ROUND, [None])
+        logs: list[str] = []
+        _run_audio_session(clock, audio, log_fn=logs.append)
+
+        self.assertIsNone(audio.begun_song)
+        self.assertFalse([line for line in logs if "本场曲目" in line])
+
+
 class TestRhythmSessionAudioFallback(unittest.TestCase):
     """A session whose audio cannot start runs on vision like a session without audio."""
 
@@ -1413,7 +1480,8 @@ class TestRhythmSessionAudioFallback(unittest.TestCase):
         clock = [100.0]
 
         class BrokenAudio(_FakeAudio):
-            def begin_session(self, initial_ts: float | None = None, initial_phase: str = "LISTEN") -> bool:
+            def begin_session(self, initial_ts: float | None = None, initial_phase: str = "LISTEN",
+                              song: SongCard | None = None) -> bool:
                 raise RuntimeError("device lost")
 
         audio = BrokenAudio(clock, [])

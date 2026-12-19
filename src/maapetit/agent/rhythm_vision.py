@@ -57,6 +57,8 @@ if TYPE_CHECKING:
     from maapetit.agent.navigation.controller import ForegroundInput
     from maapetit.agent.rhythm_audio import Note as AudioNote
     from maapetit.agent.rhythm_chart_tracker import Rejection, RoundPlan
+    from maapetit.agent.rhythm_charts import Chart
+    from maapetit.agent.rhythm_song_card import SongCard
 
 
 class _WaitJob(Protocol):
@@ -83,7 +85,9 @@ class RhythmAudioSource(Protocol):
     first banner frame came, for logs. ``chart_round`` gives the pre-encoded chart's plan for
     a LISTEN bar (None: replay the detected notes, ``chart_rejection`` says why), and
     ``chart_keys`` chooses its keys again from the evidence heard since. ``banner_phase``
-    says "END" once a locked chart's last PLAY bar is over.
+    says "END" once a locked chart's last PLAY bar is over. ``begin_session`` takes the
+    song card read before the song; ``known_charts`` are the charts it named while the
+    tracker still trusts them.
     """
 
     @property
@@ -102,7 +106,11 @@ class RhythmAudioSource(Protocol):
     def last_note_at(self) -> float | None: ...
     @property
     def chart_rejection(self) -> Rejection | None: ...
-    def begin_session(self, initial_ts: float | None = None, initial_phase: str = "LISTEN") -> bool: ...
+    @property
+    def known_charts(self) -> tuple[Chart, ...]: ...
+    def begin_session(
+        self, initial_ts: float | None = None, initial_phase: str = "LISTEN", song: SongCard | None = None,
+    ) -> bool: ...
     def end_session(self) -> None: ...
     def banner_phase(self, now: float) -> str | None: ...
     def chart_round(self, start: float, bar: float) -> RoundPlan | None: ...
@@ -1070,12 +1078,14 @@ def run_rhythm_session(
     audio: RhythmAudioSource | None = None,
     audio_bias: float = AUDIO_REPLAY_BIAS,
     log_fn: Callable[[str], None] | None = None,
+    song: SongCard | None = None,
 ) -> RhythmSessionResult:
     """Run one complete rhythm-challenge session until the song ends or user stops.
 
     With ``audio``, the session runs on audio alone: ``audio.banner_phase`` replaces the
     banner screenshots and the detected demo sounds replace the host-pose chart. If the
-    audio session cannot start, ``vision`` and ``capture_frame`` run it instead.
+    audio session cannot start, ``vision`` and ``capture_frame`` run it instead. ``song``
+    is the song card the resident loop read before the song (audio mode aligns to it).
 
     Session times (``now_fn``, ``initial_ts``) are on ``time.perf_counter()``, the clock of
     the game audio blocks; any other ``now_fn`` is a simulated clock and is never spun on.
@@ -1089,9 +1099,15 @@ def run_rhythm_session(
     last_verified_banner_at = now
 
     audio_active = False
+    song_charts_trusted = False   # the song card's charts, until the tracker drops them
     if audio is not None:
         try:
-            audio_active = bool(audio.begin_session(now, initial_phase))
+            audio_active = bool(audio.begin_session(now, initial_phase, song))
+            if audio_active and song is not None:
+                try:
+                    song_charts_trusted = bool(audio.known_charts)
+                except Exception:
+                    song_charts_trusted = False
             if log_fn is not None:
                 beat_period = audio.beat_period if audio_active else None
                 if not audio_active:
@@ -1100,6 +1116,12 @@ def run_rhythm_session(
                     log_fn(f"节奏挑战：3-2-1 锁定拍子 {beat_period * 1000:.0f}ms。")
                 else:
                     log_fn("节奏挑战：未捕获 3-2-1，使用 bar/4 回退网格。")
+                if audio_active and song is not None:
+                    if song_charts_trusted:
+                        which = "这张谱面" if len(song.numbers) == 1 else "这首歌的谱面"
+                        log_fn(f"节奏挑战：本场曲目「{song.label}」，只按{which}对齐。")
+                    else:
+                        log_fn(f"节奏挑战：本场曲目「{song.label}」不在谱面库里，按全部谱面识别。")
         except Exception as exc:
             audio_active = False
             if log_fn is not None:
@@ -1241,10 +1263,20 @@ def run_rhythm_session(
 
     def _chart_round(source: RhythmAudioSource, listen_start: float, bar_dur: float) -> RoundPlan | None:
         """The chart plan of the LISTEN bar the session saw start at ``listen_start``."""
+        nonlocal song_charts_trusted
         try:
-            return source.chart_round(listen_start, bar_dur)
+            plan = source.chart_round(listen_start, bar_dur)
         except Exception:
             return None
+        if song_charts_trusted and log_fn is not None:
+            try:
+                still = bool(source.known_charts)
+            except Exception:
+                still = True
+            if not still:
+                song_charts_trusted = False
+                log_fn("节奏挑战：本场曲目的谱面连续几轮对不上（曲名可能读错），改按全部谱面识别。")
+        return plan
 
     def _chart_notes(source: RhythmAudioSource, plan: RoundPlan) -> list[RhythmNote]:
         """A chart plan's notes as replay offsets.

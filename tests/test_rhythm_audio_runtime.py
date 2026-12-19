@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import dataclasses
 import threading
 import time
 import unittest
@@ -12,6 +13,7 @@ import numpy as np
 from maapetit.agent import rhythm_audio_runtime as rar
 from maapetit.agent.game_audio import AudioBlock, GameAudioCapture
 from maapetit.agent.rhythm_audio import HOP, HPSS_WIN, SR, WINDOW_LEN, Note
+from maapetit.agent.rhythm_song_card import SONG_START_SEC, SongCard
 
 BLOCK_SEC = HOP / SR
 
@@ -730,6 +732,68 @@ class TestRuntimeCharts(unittest.TestCase):
         self.assertIsNone(rt.last_note_at)
         rt.detector.notes = [Note(10.5, "A", 0.9), Note(11.2, "W", 0.9), Note(10.9, "D", 0.5)]
         self.assertEqual(rt.last_note_at, 11.2)
+
+
+class TestRuntimeSongCard(unittest.TestCase):
+    CARD = SongCard(numbers=(21,), song="走一起去派对", level="hard", seen_at=100.0, keep_until=400.0, text="")
+
+    def _begin(self, initial_ts: float, phase: str = "LISTEN",
+               card: SongCard | None = None) -> tuple[rar.RhythmAudioRuntime, mock.Mock]:
+        rt, _ = _started_runtime()
+        tracker = rt.tracker
+        assert tracker is not None
+        with mock.patch.object(tracker, "know", wraps=tracker.know) as know:
+            try:
+                self.assertTrue(rt.begin_session(initial_ts, phase, card or self.CARD))
+            finally:
+                rt.end_session()
+        return rt, know
+
+    def test_the_card_names_the_sessions_charts(self) -> None:
+        rt, know = self._begin(130.0)
+        know.assert_called_once_with((21,), from_start=True)
+        self.assertEqual([c.number for c in rt.known_charts], [21])
+
+    def test_only_the_cards_first_listen_start_can_be_the_first_round(self) -> None:
+        for ts, phase, card in (
+            (130.0, "PLAY", self.CARD),
+            (100.0 + SONG_START_SEC + 1.0, "LISTEN", self.CARD),
+            (99.0, "LISTEN", self.CARD),
+            (130.0, "LISTEN", dataclasses.replace(self.CARD, opening=False)),
+        ):
+            with self.subTest(ts=ts, phase=phase, opening=card.opening):
+                _, know = self._begin(ts, phase, card)
+                know.assert_called_once_with((21,), from_start=False)
+
+    def test_a_session_without_a_card_knows_no_chart(self) -> None:
+        rt, _ = _started_runtime()
+        try:
+            self.assertTrue(rt.begin_session(130.0))
+            self.assertEqual(rt.known_charts, ())
+        finally:
+            rt.end_session()
+
+    def test_the_cards_sound_is_listened_for_between_sessions(self) -> None:
+        rt, capture = _started_runtime()
+        self.assertIsNotNone(rt._card_cue)   # the shipped template
+        heard: list[float] = []
+
+        class FakeCue:
+            def feed(self, block: AudioBlock) -> float | None:
+                heard.append(block.t)
+                return block.t - 1.0 if block.t == 5.0 else None
+
+        rt._card_cue = FakeCue()  # type: ignore[assignment]
+        self.assertIsNone(rt.song_card_cue())   # nothing captured yet; never waits
+        for t in (4.96, 4.98, 5.0, 5.02):
+            capture.push(t)
+        self.assertEqual(rt.song_card_cue(), 4.0)
+        self.assertEqual(heard, [4.96, 4.98, 5.0, 5.02])
+        self.assertIsNone(rt.song_card_cue())   # each block is heard once
+        self.assertEqual(len(heard), 4)
+        rt.stop()
+        self.assertTrue(capture.readers[0].closed)
+        self.assertIsNone(rt.song_card_cue())
 
 
 if __name__ == "__main__":
