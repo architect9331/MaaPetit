@@ -16,7 +16,7 @@ Queue action → System notification or webhook GET
 Bot command → Reply to the originating private chat
 ```
 
-"Settings > Notifications & Connections > Notifications" manages automatic delivery and channel tests. The master switch `settings.externalNotification.delivery.enable` defaults to off. Each eligible automatic channel receives the same business information for an event. QQ can use Markdown, WeChat uses plain text and a custom webhook builds a POST request from its configured template.
+"Settings > Notifications & Connections > Notifications" manages automatic delivery and channel tests. The master switch `settings.externalNotification.delivery.enable` defaults to off. Each eligible automatic channel receives the same business information for an event. QQ can use Markdown, WeChat and ServerChan Max use plain text, and a custom webhook builds a POST request from its configured template.
 
 | Entry point | Trigger | History `source` |
 | --- | --- | --- |
@@ -69,7 +69,7 @@ At the end of the run, `history::Run::finish` fixes the outcome. `Summary::final
 
 | Recipient | At capture | Before dispatch |
 | --- | --- | --- |
-| QQ and custom webhooks | Unique channel ID, type and revision from `settings.externalNotification.configs`. Legacy entries without IDs use their original indices. Duplicate IDs are excluded | `maapetit-config/src/notification_revisions.rs` tracks switch and target revisions. Recheck after opening credentials. Drop locked or disabled targets |
+| QQ, ServerChan Max and custom webhooks | Unique channel ID, type and revision from `settings.externalNotification.configs`. Legacy entries without IDs use their original indices. Duplicate IDs are excluded | `maapetit-config/src/notification_revisions.rs` tracks switch and target revisions. Recheck after opening credentials. Drop locked or disabled targets |
 | WeChat ClawBot | The active binding and consent generation from `weixin::automatic_recipient` | `weixin::prepare` verifies the binding and consent. A manual test still requires a valid binding. Automatic delivery defaults to off for new and replacement bindings |
 
 Suppose a progress event captures only QQ and WeChat. While the host reads statistics, the user switches QQ off and on, rebinds WeChat from A to B and adds a webhook. Both original authorizations changed and the webhook was absent at capture. None of these targets qualifies for the old event. The next event captures a fresh plan. Renaming a channel or re-encrypting unchanged values should preserve the revision.
@@ -86,6 +86,7 @@ The host checks task state outside the configuration lock, then marks submission
 - **Radiant catches.** `src/maapetit/agent/client_events.py` emits events. `Catches` in `delivery.rs` retains the last 128 pairs of instance ID and event ID. Different casts can yield the same fish name. Never use that name as a deduplication key. Catch reminders, interval timing and local effects operate independently. `components/RadiantCatchAurora.tsx` reads `delivery.radiantWhale` for the local style. Automatic delivery checks `delivery.sendOnRadiantCatch`. Playing the effect provides no evidence of delivery.
 - **No catch.** `Episodes` in `no_catch.rs` deduplicates by native task and episode. A confirmed catch starts a new period. Check the instance, task preference and current state again before sending. A stop takes priority.
 - **Shopping and prices.** `components/app/subscriptionNotifications/` requests a single-use plan before querying. Star orders use the same `services/subscriptionNotification.ts` service to open and submit plans. `notifications/receipts.ts` matches results by channel ID and type. Any accepted channel makes the batch `accepted`. Otherwise, any `partial` or `unknown` result yields `unconfirmed` to avoid automatic replay. The remaining case is `notAccepted`. Each subscription handler decides how to proceed.
+- **ServerChan Max.** `maapetit-notification/src/serverchan_max.rs` confirms acceptance only for HTTP 200 JSON objects with nonempty, nonduplicate string fields `pushid` and `message_id`. HTTP 400/401/403 are explicit rejections, and HTTP 429 uses `Retry-After` to advise waiting. HTTP 5xx does not read the response body or retry and stays `unknown` (`server_chan_max_unavailable`). Network failures or timeouts after entering Send and response-body read failures or timeouts for 2xx responses are never retried either, preventing duplicate pushes through `/v1/send` without an idempotency key.
 - **Star Order.** `client/src-tauri/src/commands/overlay/star_order/mod.rs` remembers the last processed hour and emits `star-order-hour` only in the first minute of a new hour. `utils/useStarOrderReminder.ts` checks the time and settings before and after requesting a plan. Missed windows are not replayed. The timer uses the subscription delivery API without inspecting game frames.
 
 ## Integrating a new event or channel

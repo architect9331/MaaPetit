@@ -16,6 +16,7 @@
 pub mod desktop;
 mod executor;
 mod qq;
+mod serverchan_max;
 mod submission;
 mod webhook;
 pub use qq::{
@@ -54,6 +55,7 @@ enum NotificationOperation {
     QqToken,
     QqSend,
     CustomWebhook,
+    ServerChanMax,
 }
 
 impl NotificationOperation {
@@ -64,6 +66,7 @@ impl NotificationOperation {
             Self::QqToken => "qq_token",
             Self::QqSend => "qq_send",
             Self::CustomWebhook => "custom_webhook",
+            Self::ServerChanMax => "serverchan_max",
         }
     }
 }
@@ -274,6 +277,9 @@ pub struct NotificationConfig {
     pub format: Option<String>,
     #[serde(rename = "qqMarkdown")]
     pub qq_markdown: Option<String>,
+    // serverChanMax（SendKey 落盘加密）
+    #[serde(rename = "sendKey")]
+    pub send_key: Option<String>,
 }
 
 /// 单个渠道的发送结果
@@ -331,6 +337,9 @@ impl NotificationConfig {
             "qqBot" => present(self.app_id.as_deref())
                 && present(self.app_secret.as_deref())
                 && present(self.user_openid.as_deref()),
+            "serverChanMax" => {
+                serverchan_max::server_chan_max_uid(self.send_key.as_deref().unwrap_or("")).is_ok()
+            }
             _ => false,
         }
     }
@@ -696,7 +705,7 @@ enum DeliveryStatus {
     NotAttempted,
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum DeliveryPhase {
     #[default]
@@ -725,7 +734,7 @@ struct CurrentSegment {
     state: SegmentState,
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum DeliveryCode {
     InvalidConfig,
@@ -735,6 +744,10 @@ enum DeliveryCode {
     Deadline,
     RequestFailed,
     WebhookHttpError,
+    ServerChanMaxRejected,
+    ServerChanMaxRateLimited,
+    ServerChanMaxUnavailable,
+    ServerChanMaxUnconfirmed,
     QqRejected,
     QqResponseUnconfirmed,
     WeixinCandidate,

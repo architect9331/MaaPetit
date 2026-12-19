@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
-import { inspectChannel } from '@/notifications/channel';
+import { inspectChannel, isChannelConfigured } from '@/notifications/channel';
 import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/services/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
 import { DeliveryReceipt, NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
@@ -21,6 +21,7 @@ const settings = vi.hoisted(() => ({
   special: undefined as boolean | undefined,
   markdown: false,
   detailLevel: 'detailed' as 'detailed' | 'compact',
+  serverchan: '' as '' | 'valid' | 'invalid',
 }));
 
 function patrol(id: string, minutes: string) {
@@ -69,7 +70,10 @@ vi.mock('@/stores/appStore', async () => {
         latest: settings.webhook ? { at: 0, source: 'test', results: [] } : null,
       },
       externalNotification: {
-        configs: settings.markdown ? [
+        configs: settings.serverchan ? [{
+          id: 'scm', type: 'serverChanMax',
+          sendKey: settings.serverchan === 'valid' ? 'scx-475415-AbCdEfGhIjKlMnOpQrStUvWx' : 'bad-key',
+        }] : settings.markdown ? [
           { id: 'sample', type: 'qqBot', appId: '', appSecret: '', userOpenid: '', format: 'markdown' },
         ] : settings.webhook ? ['first', 'second'].map((id) => ({
           id: settings.duplicate ? 'duplicate' : id, type: 'customWebhook', enabled: id === 'second',
@@ -331,6 +335,54 @@ it.each([
   expect(inspectChannel({ ...hook, ...fields })).toEqual({ issue });
 });
 
+it('validates and summarizes ServerChan Max without exposing the SendKey', () => {
+  const token = 'AbCdEfGhIjKlMnOpQrStUvWx';
+  const key = `scx-475415-${token}`;
+  expect(token).toHaveLength(24);
+  expect(isChannelConfigured({ type: 'serverChanMax', sendKey: key })).toBe(true);
+  expect(isChannelConfigured({ type: 'serverChanMax', sendKey: 'bad-key' })).toBe(false);
+  expect(inspectChannel({ type: 'serverChanMax', sendKey: ` ${key} ` }))
+    .toEqual({ summary: 'UID 475415 · SendKey …UvWx' });
+  expect(inspectChannel({ type: 'serverChanMax', sendKey: '' })).toEqual({ issue: 'missing' });
+  expect(isChannelConfigured({ type: 'serverChanMax', sendKey: `scx-12345678901234567890-${token}` })).toBe(true);
+  expect(inspectChannel({ type: 'serverChanMax', sendKey: `scx-12345678901234567890-${token}` }))
+    .toEqual({ summary: 'UID 12345678901234567890 · SendKey …UvWx' });
+  for (const sendKey of [
+    'bad-key',
+    'sct-475415-AbCdEfGhIjKlMnOpQrStUvWx',
+    'SCX-475415-AbCdEfGhIjKlMnOpQrStUvWx',
+    'scx-475415-',
+    'scx-abc-AbCdEfGhIjKlMnOpQrStUvWx',
+    `scx-123456789012345678901-${token}`,
+    `scx-475415-${token}x`,
+    `scx-475415-${token.slice(0, 23)}`,
+    `scx-475415-${token.slice(0, 23)}_`,
+  ]) {
+    expect(isChannelConfigured({ type: 'serverChanMax', sendKey })).toBe(false);
+    expect(inspectChannel({ type: 'serverChanMax', sendKey })).toEqual({ issue: 'badSendKey' });
+  }
+});
+
+it('renders ServerChan Max summaries and issues without leaking the key', () => {
+  settings.serverchan = 'valid';
+  try {
+    const markup = renderToStaticMarkup(createElement(NotificationSection));
+    expect(markup).toContain(i18n.t('notification.channelServerChanMax'));
+    expect(markup).toContain('UID 475415');
+    expect(markup).not.toContain('AbCdEfGhIjKlMnOpQrStUvWx');
+    expect(markup).toContain('aria-haspopup="menu"');
+  } finally {
+    settings.serverchan = 'invalid';
+  }
+  try {
+    const markup = renderToStaticMarkup(createElement(NotificationSection));
+    expect(markup).toContain(i18n.t('notification.badSendKey').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+    expect(markup).not.toContain('AbCdEfGhIjKlMnOpQrStUvWx');
+  } finally {
+    settings.serverchan = '';
+  }
+});
+
 it('accepts nested templates, CRLF and colons in header values', () => {
   expect(inspectChannel({ ...hook, headers: 'X-Test: a:b\r\nAccept: application/json' }))
     .toEqual({ summary: 'https://example.org' });
@@ -435,6 +487,7 @@ it('renders the current history, including empty, pending and omitted states', (
     finishedAt: null, channels: [
       { type: 'customWebhook' as const, id: 'abcdefgh' },
       { type: 'qqBot' as const, id: 'qqsample' },
+      { type: 'serverChanMax' as const, id: 'scmsamp1' },
       { type: 'clawbotLive' as const, id: 'wxsample' },
       { type: 'other' as const, id: 'fallback' },
     ], omittedChannels: 3 };
@@ -447,6 +500,7 @@ it('renders the current history, including empty, pending and omitted states', (
   expect(html).toContain(i18n.t('notification.historyOmittedChannels', { count: 3 }));
   expect(html).toContain(`${i18n.t('notification.channelCustomWebhook')} abcdefgh`);
   expect(html).toContain(`${i18n.t('notification.channelQqBot')} qqsample`);
+  expect(html).toContain(`${i18n.t('notification.channelServerChanMax')} scmsamp1`);
   expect(html).toContain(`${i18n.t('notification.channelWeixin')} wxsample`);
   expect(html).toContain(`${i18n.t('notification.historyOtherChannel')} fallback`);
 });

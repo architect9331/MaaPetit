@@ -20,7 +20,7 @@ export type HistorySource = 'completed' | 'failed' | 'stopped' | 'startFailed'
 
 type Evidence = Omit<ChannelDeliveryResult, 'id' | 'type' | 'success' | 'error'>;
 
-export type HistoryChannel = { id: string; type: 'customWebhook' | 'qqBot' | 'clawbotLive' | 'systemNotification' | 'other' }
+export type HistoryChannel = { id: string; type: 'customWebhook' | 'qqBot' | 'serverChanMax' | 'clawbotLive' | 'systemNotification' | 'other' }
   & (Evidence | { status?: undefined });
 
 export interface NotificationRequest {

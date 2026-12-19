@@ -499,7 +499,7 @@ export default {
         "notificationNoListings": "Hiện chưa có tin đăng nào.",
         "notificationNoStarCodes": "Đã tìm thấy tin đăng nhưng không có mã sao nào.",
         "notificationStarCodes": "Mã sao",
-        "notificationSetupNotice": "Bật thông báo bên ngoài và cấu hình WeChat, QQ Bot hoặc Webhook trong Cài đặt thông báo để nhận lời nhắc.",
+        "notificationSetupNotice": "Bật thông báo bên ngoài và cấu hình WeChat, QQ Bot, ServerChan Max hoặc Webhook trong Cài đặt thông báo để nhận lời nhắc.",
         "openNotificationSettings": "Mở Cài đặt thông báo"
     },
     "priceSubscriptions": {

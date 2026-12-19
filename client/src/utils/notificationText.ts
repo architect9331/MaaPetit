@@ -65,6 +65,10 @@ export function notificationSecrets(configs: readonly ExternalNotificationConfig
       secrets.add(config.appSecret);
       continue;
     }
+    if (config.type === 'serverChanMax') {
+      secrets.add(config.sendKey);
+      continue;
+    }
     if (config.type === 'customWebhook') {
       for (const line of config.headers?.split(/\r?\n/) ?? []) {
         const colon = line.indexOf(':');
@@ -104,9 +108,10 @@ const SECRET_PATTERNS = [
   // Unix 绝对路径只在确实像多级路径时脱敏；允许段内空格（macOS 常见），
   // 但单段「/日常」与日期「2024/12/11」保持原样。
   /(?<![\p{L}\p{N}:/])\/[\p{L}\p{N}._~-]+(?:[ \t]+[\p{L}\p{N}._~-]+)*(?:\/[\p{L}\p{N}._~-]+(?:[ \t]+[\p{L}\p{N}._~-]+)*)+\/?/gu,
-  /\b((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|authorization|auth|cookie|session(?:[_-]?(?:id|token))?|credential|sign(?:ature)?|sig)s?\s*[:=：]\s*)(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;，；]+)/gi,
+  /\b((?:password|passwd|pwd|secret|token|send[_-]?key|api[_-]?key|access[_-]?key|authorization|auth|cookie|session(?:[_-]?(?:id|token))?|credential|sign(?:ature)?|sig)s?\s*[:=：]\s*)(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;，；]+)/gi,
   /\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{8,}/gi,
   /\b(?:account|user[_-]?name|uid|open[_-]?id|app[_-]?id)\s*[:=：]\s*(?:"[^"]*"|'[^']*'|[^\s,;，；]+)/gi,
+  /\bscx-\d+-[A-Za-z0-9]+\b/gi,
   /(?=[A-Za-z0-9_-]{32,}\b)(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+/g,
 ];
 

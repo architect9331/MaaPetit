@@ -110,7 +110,11 @@ export function NotificationSection() {
     const bindPhase = bindStates[config.id]?.phase;
     if (bindPhase === 'waiting' || bindPhase === 'scanned') return true;
     if (config.id in expandedOverrides) return expandedOverrides[config.id];
-    return !configured && (config.type === 'qqBot' || !config.url.trim());
+    return !configured && (
+      config.type === 'qqBot'
+      || (config.type === 'customWebhook' && !config.url.trim())
+      || (config.type === 'serverChanMax' && !config.sendKey.trim())
+    );
   };
 
   const pinChannelExpanded = (id: string) => {
@@ -159,6 +163,18 @@ export function NotificationSection() {
       appId: '',
       appSecret: '',
       userOpenid: '',
+    };
+    addExternalNotificationConfig(config);
+    setExpandedOverrides((prev) => ({ ...prev, [id]: true }));
+    enableDeliveryOnFirstAdd();
+  };
+
+  const handleAddServerChanMax = () => {
+    const id = generateId();
+    const config: ExternalNotificationConfig = {
+      id,
+      type: 'serverChanMax',
+      sendKey: '',
     };
     addExternalNotificationConfig(config);
     setExpandedOverrides((prev) => ({ ...prev, [id]: true }));
@@ -274,8 +290,16 @@ export function NotificationSection() {
     pollTimers.current[config.id] = timer;
   };
 
-  const channelName = (config: ExternalNotificationConfig) =>
-    t(config.type === 'customWebhook' ? 'notification.channelCustomWebhook' : 'notification.channelQqBot');
+  const channelName = (config: ExternalNotificationConfig) => {
+    switch (config.type) {
+      case 'customWebhook':
+        return t('notification.channelCustomWebhook');
+      case 'qqBot':
+        return t('notification.channelQqBot');
+      case 'serverChanMax':
+        return t('notification.channelServerChanMax');
+    }
+  };
 
   const { detailLevel, includeFishingStats } = delivery;
   const preview = useMemo(
@@ -295,6 +319,7 @@ export function NotificationSection() {
     ...(desktop && weixin.add ? [weixin.add] : []),
     { id: 'customWebhook', label: t('notification.channelCustomWebhook'), disabled: hasLocked, onSelect: handleAdd },
     { id: 'qqBot', label: t('notification.channelQqBot'), disabled: hasLocked, onSelect: handleAddQq },
+    { id: 'serverChanMax', label: t('notification.channelServerChanMax'), disabled: hasLocked, onSelect: handleAddServerChanMax },
   ];
   const samples = [
     { kind: 'interval', example: progressPreview, label: t('notificationReport.intervalPreview') },
@@ -689,6 +714,52 @@ export function NotificationSection() {
                       />
                     </div>
                   </>
+                )}
+
+                {config.type === 'serverChanMax' && (
+                  <div className="space-y-3">
+                    <div>
+                      <label className={labelClassName}>
+                        <span>{t('notification.serverChanSendKey')}</span>
+                      </label>
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-label={t('notification.serverChanSendKey')}
+                        value={config.sendKey}
+                        onFocus={() => pinChannelExpanded(config.id)}
+                        onChange={(e) => {
+                          pinChannelExpanded(config.id);
+                          updateExternalNotificationConfig(config.id, {
+                            ...config,
+                            sendKey: e.target.value,
+                          });
+                        }}
+                        disabled={channelLocked || hasLocked}
+                        placeholder={
+                          channelLocked || hasLocked
+                            ? t('config.lockedSecretPlaceholder')
+                            : t('notification.serverChanSendKeyPlaceholder')
+                        }
+                        className={inputClassName}
+                      />
+                    </div>
+                    <p className="text-xs leading-5 text-text-secondary">
+                      {t('notification.serverChanSendKeyHint')}{' '}
+                      <button
+                        type="button"
+                        className="underline underline-offset-2 hover:text-text-primary"
+                        onClick={() => {
+                          const url = 'https://doc.max.ft07.com/quickstart/';
+                          if (isTauri()) void openUrl(url);
+                          else window.open(url, '_blank', 'noopener,noreferrer');
+                        }}
+                      >
+                        {t('notification.serverChanDocs')}
+                      </button>
+                    </p>
+                  </div>
                 )}
 
                 {config.type === 'qqBot' && (() => {

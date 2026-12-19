@@ -24,11 +24,14 @@ The legacy batch command `send_external_notifications` returns only `id`, `type`
 | --- | --- | --- |
 | `customWebhook` | `url` and optional `headers` and `body` template | HTTP 2xx for the POST confirms acceptance by the endpoint. Downstream processing is unknown |
 | `qqBot` | `appId`, `appSecret` and `userOpenid`. Use `qqMarkdown` when `format` is `markdown` | Check HTTP status and JSON evidence for each segment. Send the next segment only after acceptance |
+| `serverChanMax` | `sendKey` in the case-sensitive `scx-<uid of 1 to 20 digits>-<24 letters or digits>` format | POST a nonempty JSON title and a `desp` body of at most 32 KB to the dedicated `https://<uid>.max.ft07.com/v1/send` endpoint with Bearer authentication. Accept only HTTP 200 JSON object responses containing nonempty string fields `pushid` and `message_id` with no duplicate keys |
 | `clawbotLive` | Automatic delivery uses the binding and consent generation captured by the host. Tests use the current binding ID. Tokens remain in the local credential store | A candidate response still requires user confirmation. Timeouts, interrupted responses and parsing errors leave the result unknown |
 
 QQ requires HTTP 2xx and a valid UTF-8 JSON object. `id` must be a nonempty string. `timestamp` must be a nonempty string or a signed 64-bit integer. `code`, `retcode`, `errcode` and `errno` are optional. Each supplied code must be the integer `0` or the string `"0"`. Duplicate receipt fields prevent confirmation.
 
 An explicit QQ rejection requires no valid message ID and consistent error codes that identify a recognized rejection. Invalidated tokens are removed from the cache for the next send. WeChat distinguishes candidate responses, revocation and binding changes. A revocation can suspend only a binding that matches the request.
+
+ServerChan Max validates the SendKey, extracts the UID, and requires a nonempty title and a body no larger than 32 KB before sending; malformed values fail as `invalid_config` without echoing the key. HTTP 400, 401 and 403 are explicit rejections and are not retried. HTTP 429 reads integer `Retry-After` seconds and advises waiting (or trying later when the value is 0 or absent) without automatic retry; 401/429 are classified from the status and headers before reading the body, and 400/403 remain explicit rejections even if reading the body fails or the batch deadline expires while reading it. HTTP 5xx responses are never retried and do not read the response body; they immediately remain `unknown` (`server_chan_max_unavailable`) because a gateway error cannot prove upstream did not accept the request. Network failures or timeouts after entering the Send phase, as well as response-body read failures or timeouts for 2xx responses, are never retried automatically and remain `unknown` so `/v1/send` without an idempotency key cannot trigger duplicate pushes. HTTP 200 without a valid receipt and other 2xx responses are unconfirmed (`server_chan_max_unconfirmed`); duplicate receipt fields and non-object JSON count as a missing receipt, and anything that cannot be confirmed stays `unknown`. `DeliveryProgress::snapshot()` includes the sanitized detail for `server_chan_max_unavailable` and `server_chan_max_unconfirmed` in the `unknown` summary. Logs record only status codes, allowlisted error codes and wait seconds; they never include the SendKey, request URL or response body. `notification_network_error` diagnostics contain only redacted fields such as operation, stage, timeout/connect/request flags, I/O kind, OS error code, HTTP status code and suppression count; they never include the SendKey, URL or response body.
 
 ## Channel result
 
@@ -69,6 +72,7 @@ If QQ accepted the first segment but the second response was lost, the result in
 | Configuration and initialization | `invalid_config`, `invalid_url`, `client_init`, `token_failed` |
 | Network and lifecycle | `deadline`, `request_failed`, `response_read_failed`, `interrupted` |
 | Webhook and QQ | `webhook_http_error`, `qq_rejected`, `qq_response_unconfirmed` |
+| ServerChan Max | `server_chan_max_rejected` for explicit rejection, `server_chan_max_rate_limited` for HTTP 429 throttling, `server_chan_max_unavailable` for HTTP 5xx (no retry, still unknown), and `server_chan_max_unconfirmed` when the response lacks a usable receipt |
 | WeChat confirmation | `weixin_candidate` indicates possible acceptance. `weixin_unconfirmed` indicates an inconclusive response. Both return `unknown` |
 | WeChat authorization or rejection | `weixin_changed` indicates a binding or consent change, `weixin_revoked` indicates revoked authorization and `weixin_rejected` indicates explicit rejection |
 
@@ -102,7 +106,7 @@ The main window calls `subscription_notification_available` to check for eligibl
 | Fewer results than expected | `useNotificationHistory.ts` refreshes every 15 seconds while the page is visible. Only a missing command or HTTP 404 falls back to `LatestDelivery`, which excludes host reports. Check authorization on HTTP 401 or 403 |
 | Accepted but not visible | Check the channel, segment counts and recipient. A WeChat candidate still needs confirmation |
 
-See `maapetit-notification/src/lib.rs` and `maapetit-app/src/delivery_history.rs` for implementation details and `client/src/notifications/delivery.ts` for client types.
+See `maapetit-notification/src/lib.rs`, `executor.rs`, `submission.rs`, `serverchan_max.rs` and `maapetit-app/src/delivery_history.rs` for implementation details and `client/src/notifications/delivery.ts` for client types.
 
 ## Delivery evidence and diagnostics
 

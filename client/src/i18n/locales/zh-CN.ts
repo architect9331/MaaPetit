@@ -496,7 +496,7 @@ export default {
         "notificationNoListings": "当前没有查到在售记录。",
         "notificationNoStarCodes": "查到在售记录，但没有可用星空码。",
         "notificationStarCodes": "星空码",
-        "notificationSetupNotice": "请在通知设置中启用外部通知，并配置 微信、QQ 机器人或 Webhook，提醒才会发送。",
+        "notificationSetupNotice": "请在通知设置中启用外部通知，并配置 微信、QQ 机器人、Server酱 Max 或 Webhook，提醒才会发送。",
         "openNotificationSettings": "前往通知设置"
     },
     "priceSubscriptions": {

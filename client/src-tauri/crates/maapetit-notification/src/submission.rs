@@ -68,7 +68,12 @@ impl DeliveryProgress {
     /// replay that request. Preserve legacy webhook tests and direct callers.
     fn client_builder(&self, operation: NotificationOperation) -> reqwest::ClientBuilder {
         let builder = reqwest::Client::builder();
-        if self.guard.is_some() || operation == NotificationOperation::QqSend {
+        if self.guard.is_some()
+            || matches!(
+                operation,
+                NotificationOperation::QqSend | NotificationOperation::ServerChanMax
+            )
+        {
             builder
                 .retry(reqwest::retry::never())
                 .redirect(reqwest::redirect::Policy::none())
@@ -123,20 +128,26 @@ impl DeliveryProgress {
         self.phase = DeliveryPhase::Connect;
     }
 
+    pub(super) fn record_failure(&mut self, code: DeliveryCode, message: String) {
+        // Only explicit rejections resolve an in-flight segment. A lost
+        // response must remain unknown to prevent unsafe automatic retries.
+        if matches!(
+            code,
+            DeliveryCode::QqRejected
+                | DeliveryCode::WebhookHttpError
+                | DeliveryCode::ServerChanMaxRejected
+                | DeliveryCode::ServerChanMaxRateLimited
+                | DeliveryCode::WeixinRevoked
+                | DeliveryCode::WeixinRejected
+        ) {
+            self.segment.state = SegmentState::Rejected;
+        }
+        self.failure = Some((code, message));
+    }
+
     pub(super) fn finish(&mut self, result: Result<(), Failure>) {
         if let Err((code, message)) = result {
-            // Only explicit rejections resolve an in-flight segment. A lost
-            // response must remain unknown to prevent unsafe automatic retries.
-            if matches!(
-                code,
-                DeliveryCode::QqRejected
-                    | DeliveryCode::WebhookHttpError
-                    | DeliveryCode::WeixinRevoked
-                    | DeliveryCode::WeixinRejected
-            ) {
-                self.segment.state = SegmentState::Rejected;
-            }
-            self.failure = Some((code, message));
+            self.record_failure(code, message);
         }
     }
 
@@ -173,7 +184,12 @@ impl DeliveryProgress {
             DeliveryStatus::Accepted => None,
             DeliveryStatus::Unknown => {
                 let detail = match &self.failure {
-                    Some((DeliveryCode::WeixinUnconfirmed, detail)) => detail.as_str(),
+                    Some((
+                        DeliveryCode::WeixinUnconfirmed
+                        | DeliveryCode::ServerChanMaxUnavailable
+                        | DeliveryCode::ServerChanMaxUnconfirmed,
+                        detail,
+                    )) => detail.as_str(),
                     _ => "",
                 };
                 Some(format!(

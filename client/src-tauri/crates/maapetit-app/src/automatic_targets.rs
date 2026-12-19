@@ -487,4 +487,63 @@ mod tests {
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn server_chan_max_destination_requires_valid_key_and_tracks_revision() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = AppConfigState::open(&root, &root);
+        let key = "scx-310529-Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3";
+        let replacement = "scx-314159-Qw8Er7Ty6Ui5Op4As3Df2Gh1";
+        let settings = |key: &str| {
+            json!({
+                "version":"1.0", "instances":[],
+                "settings":{"externalNotification":{
+                    "delivery":{"enable":true},
+                    "configs":[
+                        {"id":"scm","type":"serverChanMax","enabled":true,"sendKey":key},
+                        {"id":"bad","type":"serverChanMax","enabled":true,"sendKey":"bad-key"},
+                        {"id":"off","type":"serverChanMax","enabled":false,"sendKey":key}
+                    ]
+                }}
+            })
+        };
+        let rev = config.commit(0, settings(key)).unwrap();
+        let snapshot = config.snapshot();
+        let plan = Plan::capture_with_weixin(&config, &snapshot, None, || None).unwrap();
+        let targets = plan.resolve_with_weixin(&config, &snapshot, || None, |_| true);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].0.id, "scm");
+        assert_eq!(targets[0].0.kind, "serverChanMax");
+        assert_eq!(targets[0].0.send_key.as_deref(), Some(key));
+
+        let stale = Plan::capture_with_weixin(&config, &snapshot, None, || None).unwrap();
+        config.commit(rev, settings(replacement)).unwrap();
+        assert!(stale
+            .resolve_with_weixin(&config, &config.snapshot(), || None, |_| true)
+            .is_empty());
+        drop(config);
+        std::fs::remove_dir_all(root).unwrap();
+
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = AppConfigState::open(&root, &root);
+        config
+            .commit(
+                0,
+                json!({
+                    "version":"1.0", "instances":[],
+                    "settings":{"externalNotification":{
+                        "delivery":{"enable":true},
+                        "configs":[
+                            {"id":"bad","type":"serverChanMax","enabled":true,"sendKey":"bad-key"},
+                            {"id":"off","type":"serverChanMax","enabled":false,"sendKey":key}
+                        ]
+                    }}
+                }),
+            )
+            .unwrap();
+        let snapshot = config.snapshot();
+        assert!(Plan::capture_with_weixin(&config, &snapshot, None, || None).is_none());
+        drop(config);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

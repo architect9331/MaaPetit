@@ -1348,3 +1348,816 @@ fn explicit_second_rejection_preserves_first_acceptance_in_diagnostics() {
     assert_eq!(wire["currentSegment"]["state"], "rejected");
     check_diagnostic(&result);
 }
+
+fn try_accept_within(
+    listener: std::net::TcpListener,
+    timeout: Duration,
+) -> Option<std::net::TcpStream> {
+    listener.set_nonblocking(true).unwrap();
+    let deadline = std::time::Instant::now() + timeout;
+    while std::time::Instant::now() < deadline {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).unwrap();
+                return Some(stream);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("accept failed: {error}"),
+        }
+    }
+    None
+}
+
+fn serverchan_max_config(send_key: &str) -> NotificationConfig {
+    serde_json::from_value(serde_json::json!({
+        "id": "serverchan-max",
+        "type": "serverChanMax",
+        "sendKey": send_key,
+    }))
+    .unwrap()
+}
+
+fn serverchan_max_response(status_line: &str, headers: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status_line}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+fn serverchan_max_test_key() -> String {
+    format!("scx-475415-{}", "Ab3".repeat(8))
+}
+
+fn serverchan_max_truncated_response(
+    status_line: &str,
+    headers: &str,
+    partial_body: &str,
+    declared_length: usize,
+) -> String {
+    format!(
+        "HTTP/1.1 {status_line}\r\n{headers}Content-Length: {declared_length}\r\nConnection: close\r\n\r\n{partial_body}"
+    )
+}
+
+fn run_serverchan_max_exchange(response: &str) -> (ChannelDeliveryResult, String) {
+    use std::io::Write;
+
+    let key = serverchan_max_test_key();
+    let response = response.to_owned();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut stream = accept_with_timeout(listener).expect("missing ServerChan Max request");
+        let request = String::from_utf8_lossy(&read_full_http_request(&mut stream)).into_owned();
+        stream.write_all(response.as_bytes()).unwrap();
+        stream.flush().unwrap();
+        request
+    });
+    let endpoint = format!("http://{address}/v1/send");
+    let config = serverchan_max_config(&key);
+    let progress = Progress::default();
+    run_async(async {
+        let result = serverchan_max::send_server_chan_max_to(
+            &key,
+            &endpoint,
+            "Test title",
+            "Test body",
+            Deadline::now() + Duration::from_secs(5),
+            &progress,
+        )
+        .await;
+        progress.lock().unwrap().finish(result);
+    });
+    let request = server.join().unwrap();
+    let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
+    (result, request)
+}
+
+#[test]
+fn serverchan_max_key_parsing_derives_endpoint_and_validates_destination() {
+    use serverchan_max::{server_chan_max_endpoint, server_chan_max_uid};
+
+    let key = serverchan_max_test_key();
+    let token = key.rsplit_once('-').unwrap().1;
+    assert_eq!(token.len(), 24);
+    assert_eq!(server_chan_max_uid(&key), Ok("475415"));
+    assert_eq!(server_chan_max_uid(&format!("  {key}  ")), Ok("475415"));
+    assert_eq!(
+        server_chan_max_uid(&format!("scx-1-{token}")),
+        Ok("1")
+    );
+    let uid_20 = "1".repeat(20);
+    assert_eq!(
+        server_chan_max_uid(&format!("scx-{uid_20}-{token}")),
+        Ok(uid_20.as_str())
+    );
+    assert_eq!(
+        server_chan_max_endpoint("475415"),
+        "https://475415.max.ft07.com/v1/send"
+    );
+    let too_short = format!("scx-475415-{}", &token[..23]);
+    let too_long = format!("scx-475415-{token}x");
+    let bad_char = format!("scx-475415-{}_", &token[..23]);
+    let invalid_keys = vec![
+        String::new(),
+        format!("sct-203059-{}", "NmTe".repeat(6)),
+        format!("SCX-167461-{}", "JeIh".repeat(6)),
+        format!("scx-myi-{}", "KzXg".repeat(6)),
+        "scx-475415-".to_string(),
+        format!("scx--{token}"),
+        "scx-475415-abc-def".to_string(),
+        "scx-475415-abc_def".to_string(),
+        format!("scx-{}-{token}", "1".repeat(21)),
+        too_short,
+        too_long,
+        bad_char,
+    ];
+    for invalid in &invalid_keys {
+        let error = server_chan_max_uid(invalid).unwrap_err();
+        assert!(error.contains("SendKey 格式无效"));
+        if invalid.len() >= 4 {
+            assert!(!error.contains(invalid), "error leaked key: {error}");
+        }
+    }
+    let valid = serverchan_max_config(&key);
+    assert!(valid.valid_automatic_destination());
+    assert!(!serverchan_max_config("").valid_automatic_destination());
+    assert!(!serverchan_max_config("scx-475415-bad-key").valid_automatic_destination());
+    for invalid in &invalid_keys {
+        assert!(!serverchan_max_config(invalid).valid_automatic_destination());
+    }
+    assert!(!delivery_config("serverChanMax").valid_automatic_destination());
+}
+
+#[test]
+fn serverchan_max_validates_title_and_body_size_before_network() {
+    use serverchan_max::{validate_server_chan_max_payload, ServerChanMaxDelivery};
+
+    assert!(validate_server_chan_max_payload("Title", &"x".repeat(32 * 1024)).is_ok());
+    assert!(validate_server_chan_max_payload("Title", &"🐟".repeat(8 * 1024)).is_ok());
+    assert!(
+        validate_server_chan_max_payload("Title", &"x".repeat(32 * 1024 + 1))
+            .unwrap_err()
+            .contains("32 KB")
+    );
+    assert!(validate_server_chan_max_payload("   ", "body")
+        .unwrap_err()
+        .contains("标题"));
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let endpoint = format!("http://{address}/v1/send");
+    let cases = [
+        (String::new(), "body".to_string()),
+        ("Title".to_string(), "x".repeat(32 * 1024 + 1)),
+    ];
+    for (title, content) in &cases {
+        let key = serverchan_max_test_key();
+        let config = serverchan_max_config(&key);
+        let progress = Progress::default();
+        run_async(async {
+            let result = ServerChanMaxDelivery {
+                send_key: &key,
+                endpoint: &endpoint,
+                title,
+                content,
+                deadline: Deadline::now() + Duration::from_secs(5),
+                progress: &progress,
+            }
+            .send(Duration::from_secs(1))
+            .await;
+            progress.lock().unwrap().finish(result);
+        });
+        let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
+        assert_eq!(result.status, DeliveryStatus::Failed);
+        assert_eq!(result.safe_error_code, Some(DeliveryCode::InvalidConfig));
+        let error = result.legacy.error.unwrap();
+        if title.is_empty() {
+            assert!(error.contains("标题"));
+        } else {
+            assert!(error.contains("32 KB"));
+        }
+    }
+    assert!(
+        try_accept_within(listener, Duration::from_millis(100)).is_none(),
+        "payload validation must fail before opening a network request"
+    );
+}
+
+#[test]
+fn serverchan_max_receipt_requires_non_empty_unique_push_and_message_ids() {
+    use serverchan_max::server_chan_max_confirms_acceptance;
+
+    for accepted in [
+        r#"{"pushid":"401","message_id":"401"}"#,
+        r#"  {"pushid":"abc","message_id":"def","extra":123}"#,
+    ] {
+        assert!(server_chan_max_confirms_acceptance(accepted.as_bytes()), "{accepted}");
+    }
+    for rejected in [
+        "",
+        "not json",
+        r#"["401","402"]"#,
+        r#"  ["401","402"]"#,
+        r#"{"pushid":"401"}"#,
+        r#"{"message_id":"402"}"#,
+        r#"{"pushid":"","message_id":"402"}"#,
+        r#"{"pushid":"   ","message_id":"402"}"#,
+        r#"{"pushid":"401","message_id":""}"#,
+        r#"{"pushid":"401","pushid":"402","message_id":"403"}"#,
+        r#"{"pushid":"401","message_id":"402","message_id":"403"}"#,
+    ] {
+        assert!(!server_chan_max_confirms_acceptance(rejected.as_bytes()), "{rejected}");
+    }
+}
+
+#[test]
+fn serverchan_max_posts_bearer_key_as_json_to_v1_send() {
+    let key = serverchan_max_test_key();
+    let response = serverchan_max_response(
+        "200 OK",
+        "Content-Type: application/json\r\n",
+        r#"{"pushid":"401","message_id":"msg-9"}"#,
+    );
+    let (result, request) = run_serverchan_max_exchange(&response);
+    assert_eq!(result.status, DeliveryStatus::Accepted);
+    assert!(result.legacy.success);
+    assert!(result.legacy.error.is_none());
+    assert_eq!(result.accepted_segments, 1);
+    assert_eq!(result.total_segments, Some(1));
+    assert_eq!(result.phase, DeliveryPhase::Finished);
+    assert!(request.starts_with("POST /v1/send HTTP/1.1\r\n"));
+    let (head, body) = request.split_once("\r\n\r\n").unwrap();
+    let lower = head.to_ascii_lowercase();
+    assert!(head.contains(&format!("Bearer {key}")), "{head}");
+    assert!(lower.contains("content-type: application/json"));
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["title"], "Test title");
+    assert_eq!(body["desp"], "Test body");
+}
+
+#[test]
+fn serverchan_max_missing_receipt_and_other_2xx_stay_unknown_with_detail() {
+    let key = serverchan_max_test_key();
+    for (status, body, expected_detail) in [
+        ("200 OK", r#"{"pushid":"401"}"#, "有效受理凭据"),
+        ("200 OK", r#"["401","402"]"#, "有效受理凭据"),
+        ("202 Accepted", r#"{"pushid":"401","message_id":"402"}"#, "HTTP 202"),
+        ("204 No Content", "", "HTTP 204"),
+    ] {
+        let response = serverchan_max_response(status, "Content-Type: application/json\r\n", body);
+        let (result, request) = run_serverchan_max_exchange(&response);
+        assert!(request.contains(&key));
+        assert_eq!(result.status, DeliveryStatus::Unknown, "{status}: {result:?}");
+        assert!(!result.legacy.success);
+        assert_eq!(result.current_segment.state, SegmentState::Unknown);
+        assert_eq!(
+            result.safe_error_code,
+            Some(DeliveryCode::ServerChanMaxUnconfirmed)
+        );
+        let error = result.legacy.error.unwrap();
+        assert!(error.contains(expected_detail), "{status}: {error}");
+        assert!(error.contains("投递结果未知"), "{status}: {error}");
+        assert!(!error.contains(&key));
+    }
+}
+
+#[test]
+fn serverchan_max_classifies_explicit_rejections_without_leaking_key() {
+    use serverchan_max::server_chan_max_error_code;
+
+    let key = serverchan_max_test_key();
+    let cases = [
+        ("400 Bad Request", r#"{"error":"invalid_title"}"#, "标题无效"),
+        ("400 Bad Request", r#"{"code":"invalid_body"}"#, "32 KB"),
+        ("401 Unauthorized", r#"{"error":"invalid_key"}"#, "SendKey 无效"),
+        ("403 Forbidden", r#"{"error":"host_mismatch"}"#, "域名不匹配"),
+        ("403 Forbidden", r#"{"error":"key_disabled"}"#, "已停用"),
+        ("403 Forbidden", r#"{"error":"banned"}"#, "封禁"),
+        ("403 Forbidden", r#"{"error":"forbidden"}"#, "forbidden"),
+        ("404 Not Found", "missing", "HTTP 404"),
+    ];
+    for (status, response_body, expected) in cases {
+        let response =
+            serverchan_max_response(status, "Content-Type: application/json\r\n", response_body);
+        let (result, request) = run_serverchan_max_exchange(&response);
+        assert!(request.contains(&key));
+        assert_eq!(result.status, DeliveryStatus::Failed, "{status}: {result:?}");
+        assert_eq!(result.current_segment.state, SegmentState::Rejected);
+        assert_eq!(
+            result.safe_error_code,
+            Some(DeliveryCode::ServerChanMaxRejected)
+        );
+        let error = result.legacy.error.unwrap();
+        assert!(error.contains(expected), "{status}: {error}");
+        assert!(!error.contains(&key), "error leaked key: {error}");
+    }
+    assert_eq!(server_chan_max_error_code(br#"{"error":"banned"}"#), Some("banned"));
+    assert_eq!(
+        server_chan_max_error_code(br#"{"code":"key_disabled"}"#),
+        Some("key_disabled")
+    );
+    assert_eq!(server_chan_max_error_code(br#"{"error":"secret-looking"}"#), None);
+}
+
+#[test]
+fn serverchan_max_429_reports_retry_after_without_retrying() {
+    let key = serverchan_max_test_key();
+    let response = serverchan_max_response(
+        "429 Too Many Requests",
+        "Retry-After: 17\r\nContent-Type: application/json\r\n",
+        r#"{"error":"too_many_requests","scope":"sendkey"}"#,
+    );
+    let (result, request) = run_serverchan_max_exchange(&response);
+    assert!(request.contains(&key));
+    assert_eq!(result.status, DeliveryStatus::Failed);
+    assert_eq!(result.current_segment.state, SegmentState::Rejected);
+    assert_eq!(
+        result.safe_error_code,
+        Some(DeliveryCode::ServerChanMaxRateLimited)
+    );
+    let error = result.legacy.error.unwrap();
+    assert!(error.contains("17 秒"), "{error}");
+    assert!(error.contains("429"), "{error}");
+    assert!(!error.contains(&key));
+
+    for (headers, expected) in [
+        ("Content-Type: application/json\r\n", "稍后重试"),
+        ("Retry-After: 0\r\nContent-Type: application/json\r\n", "稍后重试"),
+    ] {
+        let response = serverchan_max_response("429 Too Many Requests", headers, "");
+        let (result, _) = run_serverchan_max_exchange(&response);
+        assert_eq!(result.status, DeliveryStatus::Failed);
+        assert_eq!(
+            result.safe_error_code,
+            Some(DeliveryCode::ServerChanMaxRateLimited)
+        );
+        let error = result.legacy.error.unwrap();
+        assert!(error.contains(expected), "{error}");
+        if headers.contains("Retry-After: 0") {
+            assert!(!error.contains("0 秒"), "{error}");
+        }
+    }
+}
+
+#[test]
+fn serverchan_max_5xx_returns_unknown_immediately_without_retrying() {
+    use std::io::Write;
+
+    for (status, code) in [
+        ("500 Internal Server Error", "500"),
+        ("502 Bad Gateway", "502"),
+        ("503 Service Unavailable", "503"),
+        ("504 Gateway Timeout", "504"),
+    ] {
+        let key = serverchan_max_test_key();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let response = serverchan_max_response(status, "Content-Type: text/plain\r\n", "busy");
+        let server = std::thread::spawn(move || {
+            let mut stream = accept_with_timeout(listener.try_clone().unwrap())
+                .expect("missing ServerChan Max request");
+            let request = String::from_utf8_lossy(&read_full_http_request(&mut stream)).into_owned();
+            stream.write_all(response.as_bytes()).unwrap();
+            stream.flush().unwrap();
+            let retried = try_accept_within(listener, Duration::from_millis(150)).is_some();
+            (request, retried)
+        });
+        let endpoint = format!("http://{address}/v1/send");
+        let config = serverchan_max_config(&key);
+        let progress = Progress::default();
+        run_async(async {
+            let result = serverchan_max::send_server_chan_max_to(
+                &key,
+                &endpoint,
+                "Test title",
+                "Test body",
+                Deadline::now() + Duration::from_secs(5),
+                &progress,
+            )
+            .await;
+            progress.lock().unwrap().finish(result);
+        });
+        let (request, retried) = server.join().unwrap();
+        assert!(request.contains(&key));
+        assert!(!retried, "{status} must not be retried");
+        let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
+        assert_eq!(result.status, DeliveryStatus::Unknown, "{status}: {result:?}");
+        assert_eq!(result.current_segment.state, SegmentState::Unknown, "{status}");
+        assert_eq!(
+            result.safe_error_code,
+            Some(DeliveryCode::ServerChanMaxUnavailable),
+            "{status}"
+        );
+        let error = result.legacy.error.unwrap();
+        assert!(error.contains(&format!("HTTP {code}")), "{status}: {error}");
+        assert!(error.contains("投递结果未知"), "{status}: {error}");
+        assert!(!error.contains(&key));
+    }
+}
+
+#[test]
+fn serverchan_max_5xx_does_not_wait_for_response_body() {
+    use std::io::Write;
+
+    let key = serverchan_max_test_key();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let mut stream = accept_with_timeout(listener.try_clone().unwrap())
+            .expect("missing ServerChan Max request");
+        let _ = read_full_http_request(&mut stream);
+        let partial = serverchan_max_truncated_response(
+            "502 Bad Gateway",
+            "Content-Type: text/plain\r\n",
+            "",
+            1024,
+        );
+        stream.write_all(partial.as_bytes()).unwrap();
+        stream.flush().unwrap();
+        // Hold the body open until the client has already returned.
+        let _ = done_rx.recv_timeout(Duration::from_secs(3));
+        try_accept_within(listener, Duration::from_millis(120)).is_some()
+    });
+    let endpoint = format!("http://{address}/v1/send");
+    let config = serverchan_max_config(&key);
+    let progress = Progress::default();
+    let started = std::time::Instant::now();
+    run_async(async {
+        let result = serverchan_max::ServerChanMaxDelivery {
+            send_key: &key,
+            endpoint: &endpoint,
+            title: "Test title",
+            content: "Test body",
+            deadline: Deadline::now() + Duration::from_secs(5),
+            progress: &progress,
+        }
+        .send(Duration::from_secs(4))
+        .await;
+        progress.lock().unwrap().finish(result);
+    });
+    let elapsed = started.elapsed();
+    let _ = done_tx.send(());
+    let retried = server.join().unwrap();
+    assert!(!retried, "502 must not be retried");
+    assert!(elapsed < Duration::from_secs(2), "502 must not wait for body: {elapsed:?}");
+    let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
+    assert_eq!(result.status, DeliveryStatus::Unknown);
+    assert_eq!(
+        result.safe_error_code,
+        Some(DeliveryCode::ServerChanMaxUnavailable)
+    );
+    let error = result.legacy.error.unwrap();
+    assert!(error.contains("HTTP 502"), "{error}");
+    assert!(error.contains("投递结果未知"), "{error}");
+}
+
+#[test]
+fn serverchan_max_does_not_retry_network_failure_after_send_start() {
+    let key = serverchan_max_test_key();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut first = accept_with_timeout(listener.try_clone().unwrap())
+            .expect("missing ServerChan Max request");
+        let request = String::from_utf8_lossy(&read_full_http_request(&mut first)).into_owned();
+        drop(first);
+        let retried = try_accept_within(listener, Duration::from_millis(200)).is_some();
+        (request, retried)
+    });
+    let endpoint = format!("http://{address}/v1/send");
+    let config = serverchan_max_config(&key);
+    let progress = Progress::default();
+    run_async(async {
+        let result = serverchan_max::send_server_chan_max_to(
+            &key,
+            &endpoint,
+            "Test title",
+            "Test body",
+            Deadline::now() + Duration::from_secs(5),
+            &progress,
+        )
+        .await;
+        progress.lock().unwrap().finish(result);
+    });
+    let (request, retried) = server.join().unwrap();
+    assert!(request.contains(&key));
+    assert!(!retried, "a lost response after Send must not be retried");
+    let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
+    assert_eq!(result.status, DeliveryStatus::Unknown);
+    assert_eq!(result.current_segment.state, SegmentState::Unknown);
+    assert_eq!(result.safe_error_code, Some(DeliveryCode::RequestFailed));
+    let error = result.legacy.error.unwrap();
+    assert!(error.contains("投递结果未知"), "{error}");
+    assert!(!error.contains(&key));
+}
+
+#[test]
+fn serverchan_max_does_not_retry_2xx_response_read_failure() {
+    use std::io::Write;
+
+    let key = serverchan_max_test_key();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut stream = accept_with_timeout(listener.try_clone().unwrap())
+            .expect("missing ServerChan Max request");
+        let request = String::from_utf8_lossy(&read_full_http_request(&mut stream)).into_owned();
+        let truncated = serverchan_max_truncated_response(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            r#"{"pushid":"401""#,
+            64,
+        );
+        stream.write_all(truncated.as_bytes()).unwrap();
+        stream.flush().unwrap();
+        drop(stream);
+        let retried = try_accept_within(listener, Duration::from_millis(200)).is_some();
+        (request, retried)
+    });
+    let endpoint = format!("http://{address}/v1/send");
+    let config = serverchan_max_config(&key);
+    let progress = Progress::default();
+    run_async(async {
+        let result = serverchan_max::send_server_chan_max_to(
+            &key,
+            &endpoint,
+            "Test title",
+            "Test body",
+            Deadline::now() + Duration::from_secs(5),
+            &progress,
+        )
+        .await;
+        progress.lock().unwrap().finish(result);
+    });
+    let (request, retried) = server.join().unwrap();
+    assert!(request.contains(&key));
+    assert!(!retried, "2xx response read failure must not be retried");
+    let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
+    assert_eq!(result.status, DeliveryStatus::Unknown);
+    assert_eq!(result.current_segment.state, SegmentState::Unknown);
+    assert_eq!(result.safe_error_code, Some(DeliveryCode::ResponseReadFailed));
+    let error = result.legacy.error.unwrap();
+    assert!(error.contains("投递结果未知"), "{error}");
+    assert!(!error.contains(&key));
+}
+
+#[test]
+fn serverchan_max_does_not_retry_2xx_response_read_timeout() {
+    use std::io::{Read, Write};
+
+    let key = serverchan_max_test_key();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut stream = accept_with_timeout(listener.try_clone().unwrap())
+            .expect("missing ServerChan Max request");
+        let request = String::from_utf8_lossy(&read_full_http_request(&mut stream)).into_owned();
+        let partial = serverchan_max_truncated_response(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            r#"{"pushid":"401""#,
+            64,
+        );
+        stream.write_all(partial.as_bytes()).unwrap();
+        stream.flush().unwrap();
+        assert_eq!(
+            stream.read(&mut [0]).unwrap(),
+            0,
+            "client must close after response read timeout"
+        );
+        let retried = try_accept_within(listener, Duration::from_millis(150)).is_some();
+        (request, retried)
+    });
+    let endpoint = format!("http://{address}/v1/send");
+    let config = serverchan_max_config(&key);
+    let progress = Progress::default();
+    run_async(async {
+        let result = serverchan_max::ServerChanMaxDelivery {
+            send_key: &key,
+            endpoint: &endpoint,
+            title: "Test title",
+            content: "Test body",
+            deadline: Deadline::now() + Duration::from_secs(5),
+            progress: &progress,
+        }
+        .send(Duration::from_millis(150))
+        .await;
+        progress.lock().unwrap().finish(result);
+    });
+    let (request, retried) = server.join().unwrap();
+    assert!(request.contains(&key));
+    assert!(!retried, "2xx response read timeout must not be retried");
+    let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
+    assert_eq!(result.status, DeliveryStatus::Unknown);
+    assert_eq!(result.current_segment.state, SegmentState::Unknown);
+    assert_eq!(result.safe_error_code, Some(DeliveryCode::Deadline));
+}
+
+#[test]
+fn serverchan_max_does_not_retry_body_read_failure_for_4xx_or_429() {
+    use std::io::Write;
+
+    let cases = [
+        ("400 Bad Request", "Content-Type: application/json\r\n", DeliveryCode::ServerChanMaxRejected, "HTTP 400"),
+        ("401 Unauthorized", "Content-Type: application/json\r\n", DeliveryCode::ServerChanMaxRejected, "SendKey 无效"),
+        ("403 Forbidden", "Content-Type: application/json\r\n", DeliveryCode::ServerChanMaxRejected, "HTTP 403"),
+        ("429 Too Many Requests", "Retry-After: 17\r\nContent-Type: application/json\r\n", DeliveryCode::ServerChanMaxRateLimited, "17 秒"),
+        ("429 Too Many Requests", "Retry-After: 0\r\nContent-Type: application/json\r\n", DeliveryCode::ServerChanMaxRateLimited, "稍后重试"),
+    ];
+    for (status_line, headers, expected_code, expected_message) in cases {
+        let key = serverchan_max_test_key();
+        let server_key = key.clone();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut first = accept_with_timeout(listener.try_clone().unwrap())
+                .expect("missing ServerChan Max request");
+            let request = String::from_utf8_lossy(&read_full_http_request(&mut first)).into_owned();
+            let truncated =
+                serverchan_max_truncated_response(status_line, headers, r#"{"error":"x""#, 64);
+            first.write_all(truncated.as_bytes()).unwrap();
+            first.flush().unwrap();
+            drop(first);
+            let retried = try_accept_within(listener, Duration::from_millis(150)).is_some();
+            (request, retried)
+        });
+        let endpoint = format!("http://{address}/v1/send");
+        let config = serverchan_max_config(&key);
+        let progress = Progress::default();
+        run_async(async {
+            let result = serverchan_max::send_server_chan_max_to(
+                &key,
+                &endpoint,
+                "Test title",
+                "Test body",
+                Deadline::now() + Duration::from_secs(5),
+                &progress,
+            )
+            .await;
+            progress.lock().unwrap().finish(result);
+        });
+        let (request, retried) = server.join().unwrap();
+        assert!(request.contains(&server_key));
+        assert!(!retried, "{status_line} must not be retried");
+        let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
+        assert_eq!(result.status, DeliveryStatus::Failed, "{status_line}: {result:?}");
+        assert_eq!(result.current_segment.state, SegmentState::Rejected);
+        assert_eq!(result.safe_error_code, Some(expected_code));
+        let error = result.legacy.error.unwrap();
+        assert!(error.contains(expected_message), "{status_line}: {error}");
+        assert!(!error.contains(&key));
+    }
+}
+
+#[test]
+fn serverchan_max_batch_deadline_keeps_explicit_rejection_while_reading_body() {
+    use std::io::{Read, Write};
+
+    for (status_line, expected_message) in [
+        ("400 Bad Request", "HTTP 400"),
+        ("403 Forbidden", "HTTP 403"),
+    ] {
+        let key = serverchan_max_test_key();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut stream = accept_with_timeout(listener).expect("missing ServerChan Max request");
+            let request = String::from_utf8_lossy(&read_full_http_request(&mut stream)).into_owned();
+            let partial = serverchan_max_truncated_response(
+                status_line,
+                "Content-Type: application/json\r\n",
+                r#"{"error":"x""#,
+                64,
+            );
+            stream.write_all(partial.as_bytes()).unwrap();
+            stream.flush().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+            request
+        });
+        let endpoint = format!("http://{address}/v1/send");
+        let task_key = key.clone();
+        let results = run_async(async move {
+            let outer_deadline = Deadline::now() + Duration::from_millis(200);
+            let inner_deadline = Deadline::now() + Duration::from_secs(5);
+            let job = executor::Job {
+                id: "serverchan-max".into(),
+                kind: "serverChanMax".into(),
+                guard: None,
+                send: move |progress: Progress| async move {
+                    serverchan_max::ServerChanMaxDelivery {
+                        send_key: &task_key,
+                        endpoint: &endpoint,
+                        title: "Test title",
+                        content: "Test body",
+                        deadline: inner_deadline,
+                        progress: &progress,
+                    }
+                    .send(Duration::from_secs(5))
+                    .await
+                },
+            };
+            executor::execute([job], outer_deadline).await
+        });
+        let request = server.join().unwrap();
+        assert!(request.contains(&key));
+        assert_eq!(results.len(), 1);
+        let result = &results[0];
+        assert_eq!(result.status, DeliveryStatus::Failed, "{status_line}: {result:?}");
+        assert_eq!(result.current_segment.state, SegmentState::Rejected);
+        assert_eq!(result.safe_error_code, Some(DeliveryCode::ServerChanMaxRejected));
+        let error = result.legacy.error.as_deref().unwrap();
+        assert!(error.contains(expected_message), "{status_line}: {error}");
+        assert!(!error.contains(&key));
+    }
+}
+
+#[test]
+fn serverchan_max_timeout_remains_unknown_without_leaking_key() {
+    use std::io::Read;
+
+    let key = serverchan_max_test_key();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut stream =
+            accept_with_timeout(listener.try_clone().unwrap()).expect("missing timeout request");
+        let request = String::from_utf8_lossy(&read_full_http_request(&mut stream)).into_owned();
+        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        assert_eq!(stream.read(&mut [0]).unwrap(), 0, "client must close on timeout");
+        let retried = try_accept_within(listener, Duration::from_millis(150)).is_some();
+        (request, retried)
+    });
+    let endpoint = format!("http://{address}/v1/send");
+    let config = serverchan_max_config(&key);
+    let progress = Progress::default();
+    run_async(async {
+        let result = serverchan_max::send_server_chan_max_to(
+            &key,
+            &endpoint,
+            "Test title",
+            "Test body",
+            Deadline::now() + Duration::from_millis(300),
+            &progress,
+        )
+        .await;
+        progress.lock().unwrap().finish(result);
+    });
+    let (request, retried) = server.join().unwrap();
+    assert!(request.contains(&key));
+    assert!(!retried, "send timeout must not be retried");
+    let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
+    assert_eq!(result.status, DeliveryStatus::Unknown);
+    assert_eq!(result.current_segment.state, SegmentState::Unknown);
+    assert_eq!(result.safe_error_code, Some(DeliveryCode::Deadline));
+    let error = result.legacy.error.unwrap();
+    assert!(error.contains("投递结果未知"));
+    assert!(!error.contains(&key));
+}
+
+#[test]
+fn serverchan_max_invalid_key_fails_before_network_and_never_echoes_key() {
+    let key = "scx-123456-not-valid";
+    let config = serverchan_max_config(key);
+    let scm = serverchan_max::ServerChanMax {
+        send_key: key.to_string(),
+    };
+    let progress = Progress::default();
+    run_async(async {
+        let result = serverchan_max::send_server_chan_max(
+            &scm,
+            "Test title",
+            "Test body",
+            Deadline::now() + Duration::from_secs(5),
+            &progress,
+        )
+        .await;
+        progress.lock().unwrap().finish(result);
+    });
+    let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
+    assert_eq!(result.status, DeliveryStatus::Failed);
+    assert_eq!(result.safe_error_code, Some(DeliveryCode::InvalidConfig));
+    let error = result.legacy.error.unwrap();
+    assert!(error.contains("SendKey 格式无效"));
+    assert!(!error.contains(key));
+}
+
+#[test]
+fn serverchan_max_sealed_send_key_is_rejected_before_network() {
+    let config = serverchan_max_config("enc:v2:sealed-value");
+    let results = run_async(deliver_batch(
+        [(config, None)],
+        "Test title".into(),
+        "Test body".into(),
+        true,
+        Deadline::now() + Duration::from_secs(5),
+    ));
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].status, DeliveryStatus::Failed);
+    assert_eq!(results[0].safe_error_code, Some(DeliveryCode::InvalidConfig));
+    assert!(!results[0].legacy.error.as_deref().unwrap().contains("sealed-value"));
+}

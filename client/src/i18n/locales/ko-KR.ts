@@ -496,7 +496,7 @@ export default {
         "notificationNoListings": "현재 판매 중인 상품이 없습니다.",
         "notificationNoStarCodes": "판매 목록은 있지만 사용할 수 있는 별 코드가 없습니다.",
         "notificationStarCodes": "별 코드",
-        "notificationSetupNotice": "알림을 받으려면 알림 설정에서 외부 알림을 켜고 WeChat, QQ 봇 또는 Webhook을 설정하세요.",
+        "notificationSetupNotice": "알림을 받으려면 알림 설정에서 외부 알림을 켜고 WeChat, QQ 봇, ServerChan Max 또는 Webhook을 설정하세요.",
         "openNotificationSettings": "알림 설정 열기"
     },
     "priceSubscriptions": {

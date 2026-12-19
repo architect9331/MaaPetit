@@ -12,7 +12,7 @@ import { explicitChannelId, makeLegacyChannelId, parseLegacyChannelIndex, stored
  *
  * 本模块只读取旧版 enc:v1:。配置服务在桌面 IPC 边界统一加解密 enc:v2:。
  *
- * 旧版 GET 通知直接丢弃。仅为 Custom Webhook 和 QQ 机器人读取旧密文。
+ * 旧版 GET 通知直接丢弃。为 Custom Webhook、QQ 机器人和 Server酱 Max 读取旧密文。
  * - 带 `enc:v1:` 前缀但解密失败的字段：不静默清空，保留前缀后的原始串供用户在设置页
  *   看到并修复，同时记警告日志。
  */
@@ -47,6 +47,8 @@ function mapConfigFields(
     case 'qqBot':
       // 只有 ClientSecret 是凭据；AppID 与 openid 是公开标识，明文保存
       return { ...config, appSecret: map(config.appSecret) };
+    case 'serverChanMax':
+      return { ...config, sendKey: map(config.sendKey) };
   }
 }
 
@@ -73,6 +75,8 @@ export function withFieldDefaults(config: ExternalNotificationConfig): ExternalN
         appSecret: asString(config.appSecret),
         userOpenid: asString(config.userOpenid),
       };
+    case 'serverChanMax':
+      return { ...common, type: config.type, sendKey: asString(config.sendKey) };
   }
 }
 
@@ -96,7 +100,7 @@ function normalizeSettings(
           ({ c }) =>
             !!c &&
             typeof c === 'object' &&
-            (c.type === 'customWebhook' || c.type === 'qqBot'),
+            (c.type === 'customWebhook' || c.type === 'qqBot' || c.type === 'serverChanMax'),
         )
         .map(({ c, rawIndex }) => {
           const hasId = typeof c.id === 'string' && c.id.length > 0;

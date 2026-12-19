@@ -332,7 +332,23 @@ export interface QqBotNotificationConfig {
   userOpenid: string;
 }
 
-export type ExternalNotificationConfig = CustomWebhookNotificationConfig | QqBotNotificationConfig;
+/**
+ * Server酱 Max：SendKey 格式为 scx-<uid>-...，专属推送地址由 UID 自动解析，
+ * 不需要也不允许在界面填写自定义 URL。SendKey 落盘加密，日志与摘要不展示完整值。
+ */
+export interface ServerChanMaxNotificationConfig {
+  id: string;
+  /** Automatic delivery is enabled when omitted. */
+  enabled?: boolean;
+  type: 'serverChanMax';
+  /** Server酱 Max SendKey（落盘加密） */
+  sendKey: string;
+}
+
+export type ExternalNotificationConfig =
+  | CustomWebhookNotificationConfig
+  | QqBotNotificationConfig
+  | ServerChanMaxNotificationConfig;
 
 // 外部通知投递条件
 export interface ExternalNotificationDeliverySettings {

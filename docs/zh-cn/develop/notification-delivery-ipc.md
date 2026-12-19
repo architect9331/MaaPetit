@@ -24,11 +24,14 @@
 | --- | --- | --- |
 | `customWebhook` | `url`、可选的 `headers` 和 `body` 模板 | POST 返回 HTTP 2xx 即视为接口受理，不推断下游处理结果 |
 | `qqBot` | `appId`、`appSecret`、`userOpenid`。`format` 为 `markdown` 时使用 `qqMarkdown` | 逐段检查 HTTP 状态和 JSON 回执，只在当前段确认后发送下一段 |
+| `serverChanMax` | `sendKey`，格式为 `scx-<1 至 20 位数字 uid>-<24 位字母数字>`，大小写敏感 | 使用专属地址 `https://<uid>.max.ft07.com/v1/send`，以 Bearer 认证发送 JSON 标题（非空）与 `desp` 正文（不超过 32 KB）。仅 HTTP 200 且返回不含重复键的 JSON 对象、包含非空字符串 `pushid` 与 `message_id` 时确认受理 |
 | `clawbotLive` | 自动投递使用宿主捕获的绑定与授权代次，测试使用当前绑定 ID。令牌保存在本机凭据库 | 候选成功仍需用户确认。超时、响应中断或无法解析时保留未知状态 |
 
 QQ 受理要求 HTTP 2xx 和有效的 UTF-8 JSON 对象。`id` 必须是非空字符串，`timestamp` 必须是非空字符串或有符号 64 位整数。`code`、`retcode`、`errcode`、`errno` 可省略，存在时必须是整数 `0` 或字符串 `"0"`。回执关键字段重复会导致结果无法确认。
 
 没有有效消息 ID 且错误码明确、一致并属于实现识别的拒收码时，QQ 才能判为明确拒收。失效令牌从缓存移除，下次发送重新获取。微信的候选响应、授权撤销和绑定变更分别处理，失效回执只能暂停与该请求匹配的绑定。
+
+ServerChan Max 在发送前校验 SendKey、提取 UID，并校验标题非空且正文不超过 32 KB；非法格式或超限内容直接作为 `invalid_config` 失败且不回显密钥。HTTP 400、401、403 明确拒绝且不重试；HTTP 429 读取 `Retry-After` 整数秒并提示等待（为 0 或缺失时提示稍后重试），不自动重试；401/429 直接依据状态码与响应头分类，400/403 在读体前即记录明确拒绝，即使响应体读取失败或批次截止取消也保留明确拒绝状态。HTTP 5xx 不读取响应体、不自动重试，直接保留未知状态（`server_chan_max_unavailable`），因为网关错误不能证明上游未受理。请求进入 Send 阶段后的网络失败或超时，以及 2xx 响应体读取失败或超时，均不自动重试，保留未知状态，避免无幂等键的 `/v1/send` 重复推送。HTTP 200 缺少有效受理凭据或其他 2xx 响应记为未确认（`server_chan_max_unconfirmed`）；回执字段重复或非 JSON 对象视为缺少凭据，无法确认时保留未知状态。`DeliveryProgress::snapshot()` 会在 `unknown` 摘要中透出 `server_chan_max_unavailable` 和 `server_chan_max_unconfirmed` 的脱敏明细。日志只记录状态码、白名单错误码与等待秒数，不记录 SendKey、请求地址或响应正文；`notification_network_error` 网络诊断仅输出操作、阶段、超时/连接/请求标记、I/O 类型、系统错误码、HTTP 状态码与抑制计数等脱敏字段，不含 SendKey、URL 或响应体。
 
 ## 单渠道返回结构
 
@@ -69,6 +72,7 @@ QQ 受理要求 HTTP 2xx 和有效的 UTF-8 JSON 对象。`id` 必须是非空�
 | 配置与初始化 | `invalid_config`、`invalid_url`、`client_init`、`token_failed` |
 | 网络与生命周期 | `deadline`、`request_failed`、`response_read_failed`、`interrupted` |
 | Webhook 和 QQ | `webhook_http_error`、`qq_rejected`、`qq_response_unconfirmed` |
+| ServerChan Max | `server_chan_max_rejected` 表示明确拒绝，`server_chan_max_rate_limited` 表示 HTTP 429 限流，`server_chan_max_unavailable` 表示 HTTP 5xx 不可用（不重试，保留未知状态），`server_chan_max_unconfirmed` 表示响应缺少可用受理凭据 |
 | 微信待核对 | `weixin_candidate` 表示候选成功，`weixin_unconfirmed` 表示无法确认响应，两者均为 `unknown` |
 | 微信授权或拒收 | `weixin_changed` 表示绑定或授权变化，`weixin_revoked` 表示授权失效，`weixin_rejected` 表示明确拒收 |
 
@@ -102,7 +106,7 @@ QQ 受理要求 HTTP 2xx 和有效的 UTF-8 JSON 对象。`id` 必须是非空�
 | 当前客户端显示的信息少于预期 | `useNotificationHistory.ts` 在页面可见时每 15 秒刷新。主机缺少命令或返回 404 时才回退到 `LatestDelivery`，旧视图不含宿主自动报告。401 或 403 时检查授权 |
 | 提示已受理，设备未显示 | 核对渠道、分段计数和接收端。微信若返回候选成功，仍按待确认处理 |
 
-实现见 `maapetit-notification/src/lib.rs` 和 `maapetit-app/src/delivery_history.rs`。前端类型见 `client/src/notifications/delivery.ts`。
+实现见 `maapetit-notification/src/lib.rs`、`executor.rs`、`submission.rs`、`serverchan_max.rs` 和 `maapetit-app/src/delivery_history.rs`。前端类型见 `client/src/notifications/delivery.ts`。
 
 ## 投递证据和诊断
 

@@ -496,7 +496,7 @@ export default {
         "notificationNoListings": "現在販売中の出品はありません。",
         "notificationNoStarCodes": "出品は見つかりましたが、星空コードがありません。",
         "notificationStarCodes": "星空コード",
-        "notificationSetupNotice": "リマインダーを送るには、通知設定で外部通知を有効にし、WeChat、QQ Bot または Webhook を設定してください。",
+        "notificationSetupNotice": "リマインダーを送るには、通知設定で外部通知を有効にし、WeChat、QQ Bot、ServerChan Max または Webhook を設定してください。",
         "openNotificationSettings": "通知設定を開く"
     },
     "priceSubscriptions": {

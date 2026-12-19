@@ -338,6 +338,7 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
                 &["appId", "appSecret", "userOpenid", "format"][..],
                 "appSecret",
             ),
+            Some("serverChanMax") => (&["sendKey"][..], "sendKey"),
             _ => return Err(Invalid("未知通知渠道")),
         };
         let mut channel = select(item, &["id", "type"]);
@@ -1000,6 +1001,48 @@ mod tests {
         assert!(copied["useCmd"].is_null());
         assert!(!store.web_config().to_string().contains("private"));
         remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn serverchan_max_send_key_is_hidden_and_preserved_on_web_edits() {
+        let root = temp_dir().join(format!("maapetit-serverchan-{}", process_id()));
+        let store = AppConfigState::open(&root, &root);
+        let key = "scx-310529-Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3";
+        let replacement = "scx-314159-Qw8Er7Ty6Ui5Op4As3Df2Gh1";
+        assert_eq!(key.rsplit_once('-').unwrap().1.len(), 24);
+        assert_eq!(replacement.rsplit_once('-').unwrap().1.len(), 24);
+        let saved = json!({"configs":[{"id":"scm","type":"serverChanMax","enabled":false,"sendKey":key}]});
+        let view = store.project_config(&json!({"settings":{"externalNotification":saved}}));
+        assert_eq!(
+            view["settings"]["externalNotification"]["configs"][0],
+            json!({"id":"scm","type":"serverChanMax","enabled":false})
+        );
+        assert!(!view.to_string().contains(key));
+
+        let mut edit = view["settings"]["externalNotification"].clone();
+        edit["configs"][0]["enabled"] = json!(true);
+        edit["configs"][0]["sendKey"] = json!("");
+        let preserved = notifications(&saved, &edit).unwrap();
+        assert_eq!(preserved["configs"][0]["sendKey"], key);
+        assert_eq!(preserved["configs"][0]["enabled"], true);
+
+        edit["configs"][0]["sendKey"] = json!(replacement);
+        let replaced = notifications(&saved, &edit).unwrap();
+        assert_eq!(replaced["configs"][0]["sendKey"], replacement);
+    }
+
+    #[test]
+    fn backup_redaction_removes_serverchan_max_send_key() {
+        let key = "scx-310529-Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3";
+        let mut value = json!({"settings":{"externalNotification":{"configs":[{
+            "id":"scm","type":"serverChanMax","sendKey":key
+        }]}}});
+        assert!(value.to_string().contains(key));
+        crate::redact::strip_credential_fields(&mut value);
+        assert!(value["settings"]["externalNotification"]["configs"][0]
+            .get("sendKey")
+            .is_none());
+        assert!(!value.to_string().contains(key));
     }
 
     #[test]
