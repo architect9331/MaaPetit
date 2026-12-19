@@ -93,6 +93,7 @@ function buildIndex(pages: TocItem[], t: (key: string) => string) {
     const add = (title: string, key: string, option?: string) => {
       if (!title || (!option && title === key) || title.includes('{{')) return;
       const aliases: string[] = [];
+      if (key === 'settings.uiScale') aliases.push(t('settings.uiScalePresets'));
       if (key === 'settings.backgroundImage') {
         aliases.push(t('settings.matchWallpaper'), t('settings.backgroundBlur'), t('settings.backgroundOpacity'));
       }

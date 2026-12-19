@@ -907,6 +907,7 @@ export default {
     selectBackgroundImage: 'Select Background',
     removeBackgroundImage: 'Remove Background',
     uiScale: 'Interface scale',
+    uiScalePresets: 'Zoom presets',
     uiScaleDecrease: 'Zoom out',
     uiScaleIncrease: 'Zoom in',
     uiScaleFailed: 'Could not apply the scale. Please try again.',

@@ -907,6 +907,7 @@ export default {
     selectBackgroundImage: '背景を選択',
     removeBackgroundImage: '背景を削除',
     uiScale: '表示倍率',
+    uiScalePresets: '表示倍率のプリセット',
     uiScaleDecrease: '表示を縮小',
     uiScaleIncrease: '表示を拡大',
     uiScaleFailed: '表示倍率を変更できませんでした。もう一度お試しください。',

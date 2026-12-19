@@ -907,6 +907,7 @@ export default {
     selectBackgroundImage: '배경 선택',
     removeBackgroundImage: '배경 제거',
     uiScale: '화면 배율',
+    uiScalePresets: '화면 배율 프리셋',
     uiScaleDecrease: '화면 축소',
     uiScaleIncrease: '화면 확대',
     uiScaleFailed: '배율을 적용하지 못했습니다. 다시 시도해 주세요.',

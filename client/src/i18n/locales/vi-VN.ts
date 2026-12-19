@@ -879,6 +879,7 @@ export default {
     selectBackgroundImage: 'Chọn ảnh nền',
     removeBackgroundImage: 'Xóa ảnh nền',
     uiScale: 'Tỷ lệ giao diện',
+    uiScalePresets: 'Mức thu phóng đặt sẵn',
     uiScaleDecrease: 'Thu nhỏ giao diện',
     uiScaleIncrease: 'Phóng to giao diện',
     uiScaleFailed: 'Không thể áp dụng tỷ lệ. Vui lòng thử lại.',

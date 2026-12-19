@@ -907,6 +907,7 @@ export default {
     selectBackgroundImage: '選擇背景圖片',
     removeBackgroundImage: '移除背景',
     uiScale: '介面縮放',
+    uiScalePresets: '縮放預設',
     uiScaleDecrease: '縮小介面',
     uiScaleIncrease: '放大介面',
     uiScaleFailed: '無法套用縮放比例，請重試。',
