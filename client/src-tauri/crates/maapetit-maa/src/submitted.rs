@@ -71,6 +71,12 @@ const ORDINARY: &[BuiltinTask] = &[
         en: "Shop Bulk Buy Ingredients",
     },
     BuiltinTask {
+        key: "glen_auto_select_daily_fish",
+        entry: "MaaPetit_GlenAutoSelectDailyFish",
+        zh: "格连自动勾选当日钓获鱼",
+        en: "Glen Shop Auto-Select Today's Fish",
+    },
+    BuiltinTask {
         key: "custom_movement",
         entry: "MaaPetit_CustomMovement",
         zh: "自定义移动",
