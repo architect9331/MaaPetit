@@ -4963,19 +4963,19 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
         for plan in (replace(bank, water_side=-1), replace(bank, water_side=0),
                      replace(bank, signed_lateral_px=-ilf.BANK_SLACK_MAX_LATERAL_PX - 1)):
             self.assertFalse(patrol._bank_slack(rt, frame, plan, None))  # type: ignore[arg-type]
-        with patch.object(ilf, "_measure_ground_shift", return_value=(0.0, 30.0)):
+        with patch.object(ilf, "_measure_bank_motion", return_value=(0.0, 30.0)):
             self.assertTrue(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
         # Night, snow or sprint blur can make the frame pair unreadable: not a stall.
-        with patch.object(ilf, "_measure_ground_shift", return_value=None):
+        with patch.object(ilf, "_measure_bank_motion", return_value=None):
             for _ in range(3):
                 self.assertTrue(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
         self.assertFalse(any("前进受阻" in line for line in logs), logs)
         # Already on the line: nothing to trim, and no stall check.
-        with patch.object(ilf, "_measure_ground_shift", return_value=(0.0, 0.0)):
+        with patch.object(ilf, "_measure_bank_motion", return_value=(0.0, 0.0)):
             for _ in range(3):
                 self.assertFalse(patrol._bank_slack(rt, frame, replace(bank, signed_lateral_px=-10.0), frame))  # type: ignore[arg-type]
         self.assertFalse(patrol._bank_rejoin)
-        with patch.object(ilf, "_measure_ground_shift", return_value=(0.0, 2.0)):
+        with patch.object(ilf, "_measure_bank_motion", return_value=(0.0, 2.0)):
             self.assertTrue(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
             self.assertFalse(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
         self.assertTrue(any("前进受阻" in line for line in logs), logs)
@@ -4985,6 +4985,29 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
         self.assertTrue(patrol._bank_slack(rt, frame, bank, None))  # type: ignore[arg-type]
         self.assertEqual(patrol._compute_lateral_trim(0.0, on_staircase=False, tick_s=0.2,
                                                       careful=False, from_rest=False)[0], None)
+
+    def test_measure_bank_motion_tracks_fast_vertical_shift_past_static_player(self) -> None:
+        rng = np.random.default_rng(7)
+        bg = np.full((720, 1280, 3), 180, dtype=np.uint8)
+        # Scattered snow/grass patches + bright vertical white line.
+        for _ in range(180):
+            x, y = int(rng.integers(200, 1080)), int(rng.integers(0, 720))
+            bg[max(0, y - 6) : y + 6, max(0, x - 6) : x + 6] = int(rng.integers(40, 120))
+        bg[:, 480:496] = 250
+        f1 = bg.copy()
+        f2 = np.roll(bg, 56, axis=0)
+        # Stationary player sprite in the middle (must not pull motion estimate to 0).
+        for f in (f1, f2):
+            f[320:480, 590:690] = (30, 30, 30)
+        moved = ilf._measure_bank_motion(f1, f2)
+        self.assertIsNotNone(moved)
+        assert moved is not None
+        self.assertGreater(math.hypot(*moved), 45.0)
+        still = ilf._measure_bank_motion(f1, f1.copy())
+        self.assertIsNotNone(still)
+        assert still is not None
+        self.assertLess(math.hypot(*still), 1.0)
+        self.assertIsNone(ilf._measure_bank_motion(np.zeros_like(f1), np.zeros_like(f1)))
 
     def test_resume_from_shore_skips_tiny_offset_and_return_caps_at_away_distance(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

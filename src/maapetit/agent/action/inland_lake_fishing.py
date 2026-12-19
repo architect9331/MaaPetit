@@ -496,6 +496,48 @@ class _ShoreApproachResult:
     water_mask: Frame | None = None
 
 
+def _measure_bank_motion(prev_frame: Frame, cur_frame: Frame) -> tuple[float, float] | None:
+    """Measure background motion in 1280x720 px via FB-checked sparse LK optical flow.
+
+    Unlike phase correlation with a fixed center player mask (which locks onto the
+    mask edges or vertical white-line/shore stripes during fast sprints and reports
+    near-zero shift), sparse corner tracking outside the player box tracks perspective
+    walking/sprinting reliably while still reading < 1 px when stuck on an air wall.
+    Returns ``None`` when too few consistent background corners are tracked.
+    """
+    if prev_frame.ndim < 2 or cur_frame.ndim < 2 or prev_frame.shape[:2] != cur_frame.shape[:2]:
+        return None
+    g1 = cv2.cvtColor(prev_frame, cv2.COLOR_BGR2GRAY) if prev_frame.ndim == 3 else prev_frame
+    g2 = cv2.cvtColor(cur_frame, cv2.COLOR_BGR2GRAY) if cur_frame.ndim == 3 else cur_frame
+    s1 = cv2.resize(g1, (480, 270), interpolation=cv2.INTER_AREA)
+    s2 = cv2.resize(g2, (480, 270), interpolation=cv2.INTER_AREA)
+    mask = np.zeros((270, 480), dtype=np.uint8)
+    mask[45:225, 75:405] = 255
+    mask[112:195, 202:278] = 0  # exclude player sprite and immediate shadow
+    pts = cv2.goodFeaturesToTrack(s1, maxCorners=80, qualityLevel=0.02, minDistance=12, mask=mask)
+    if pts is None or len(pts) < 6:
+        return None
+    p2, st, _ = cv2.calcOpticalFlowPyrLK(s1, s2, pts, np.empty_like(pts), winSize=(21, 21), maxLevel=3)
+    if p2 is None or st is None:
+        return None
+    p1_back, st_back, _ = cv2.calcOpticalFlowPyrLK(s2, s1, p2, np.empty_like(p2), winSize=(21, 21), maxLevel=3)
+    if p1_back is None or st_back is None:
+        return None
+    fb_err = np.linalg.norm(pts - p1_back, axis=2).ravel()
+    good = (st.ravel() == 1) & (st_back.ravel() == 1) & (fb_err < 1.5)
+    if int(good.sum()) < 5:
+        return None
+    d = (p2[good, 0] - pts[good, 0]) * (1280.0 / 480.0)
+    med = np.median(d, axis=0)
+    # Forward walking under 3D perspective spreads flow magnitude radially, so scale inlier tolerance.
+    tol = max(6.0, 0.55 * float(math.hypot(float(med[0]), float(med[1]))))
+    inliers = np.linalg.norm(d - med, axis=1) <= tol
+    if int(inliers.sum()) < max(4, int(good.sum()) // 2):
+        return None
+    med = np.median(d[inliers], axis=0)
+    return (float(med[0]), float(med[1]))
+
+
 def _measure_ground_shift_px(prev_frame: Frame, cur_frame: Frame) -> tuple[float, float]:
     """Measure signed world shift `(dx, dy)` in 1280×720 px via phase correlation (excluding HUD & player)."""
     return _measure_ground_shift(prev_frame, cur_frame) or (0.0, 0.0)
@@ -1465,10 +1507,10 @@ class _ContinuousLinePatrol:
             # On the line no trim happens anyway; a stall here is not a bank stall.
             self._bank_stalls = 0
             return False
-        if prev is None:
+        if prev is None or self._after_pause:
             self._bank_stalls = 0
             return True
-        shift = _measure_ground_shift(prev, frame)
+        shift = _measure_bank_motion(prev, frame)
         if shift is None:
             # Unreadable frame pair: neither moving nor stalled evidence.
             return True
