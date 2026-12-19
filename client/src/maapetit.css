@@ -2118,8 +2118,21 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   outline-offset: 2px;
 }
 
+.mp-scale-rail[popover] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-tertiary);
+  box-shadow: 0 0 0 8px var(--color-bg-tertiary), 0 6px 20px var(--color-border);
+}
+
 /* Keep the native range hit area, keyboard controls and forced-colors rendering. */
 @media (forced-colors: none) {
+  .mp-scale-rail[popover] .mp-slider:focus-visible { outline: none; }
   .mp-slider {
     --slider-rail: color-mix(in srgb, var(--color-switch-off) 55%, transparent);
     --slider-track: linear-gradient(to right, var(--color-cta-bg) var(--mp-slider-fill), var(--slider-rail) var(--mp-slider-fill));

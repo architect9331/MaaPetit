@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, Minus, Percent, Plus, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -19,9 +19,33 @@ const PRESETS = [50, 80, 100, 125, 150, 200].map(value => ({
 export function UiScaleControl() {
   const { t } = useTranslation();
   const { percent, error, apply } = useUiScaleStore();
-  // Don't resize the viewport under the pointer while the thumb is being dragged.
+  const rail = useRef<HTMLDivElement>(null);
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
   const value = preview ?? percent;
+  const zoom = value / percent;
+
+  // Keep the native range in the top layer, outside scrolling/clipping ancestors.
+  useLayoutEffect(() => {
+    const node = rail.current;
+    if (!anchor || !node?.showPopover) return;
+    node.popover = 'manual';
+    node.showPopover();
+    return () => {
+      node.hidePopover();
+      node.removeAttribute('popover');
+    };
+  }, [anchor]);
+
+  // Preview locally. Only the final zoom crosses the WebView boundary.
+  useLayoutEffect(() => {
+    const root = document.getElementById('root');
+    if (!root || !anchor || !rail.current?.matches('[popover]')) return;
+    const previous = root.style.zoom;
+    root.style.zoom = String(zoom);
+    return () => { root.style.zoom = previous; };
+  }, [anchor, zoom]);
+
   return (
     <div className="mp-card @container">
       <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 px-4 py-2.5 @[30rem]:grid-cols-[1fr_minmax(12rem,24rem)_auto]">
@@ -34,30 +58,41 @@ export function UiScaleControl() {
             disabled={percent <= UI_SCALE_MIN}
             onClick={() => void apply(percent - UI_SCALE_STEP)}
           />
-          <Slider
-            label={t('settings.uiScale')}
-            percent
-            className="flex-1"
-            min={UI_SCALE_MIN}
-            max={UI_SCALE_MAX}
-            step={UI_SCALE_STEP}
-            value={value}
-            onPointerDown={event => {
-              if (event.button !== 0) return;
-              event.currentTarget.setPointerCapture(event.pointerId);
-              setPreview(percent);
-            }}
-            onChange={next => {
-              if (preview === null) void apply(next);
-              else setPreview(next);
-            }}
-            onPointerUp={event => {
-              if (preview === null) return;
-              setPreview(null);
-              void apply(event.currentTarget.valueAsNumber);
-            }}
-            onLostPointerCapture={() => setPreview(null)}
-          />
+          <div className="min-w-0 flex-1 h-5">
+            <div
+              ref={rail}
+              className="mp-scale-rail flex"
+              style={anchor ? {
+                top: anchor.top, left: anchor.left, width: anchor.width, zoom: 1 / zoom,
+              } : undefined}
+            >
+              <Slider
+                label={t('settings.uiScale')}
+                percent
+                className="w-full"
+                min={UI_SCALE_MIN}
+                max={UI_SCALE_MAX}
+                step={UI_SCALE_STEP}
+                value={value}
+                onPointerDown={event => {
+                  setAnchor(event.currentTarget.getBoundingClientRect());
+                  setPreview(percent);
+                }}
+                onChange={next => {
+                  if (preview === null) void apply(next);
+                  else setPreview(next);
+                }}
+                onPointerUp={event => {
+                  if (preview === null) return;
+                  void apply(event.currentTarget.valueAsNumber);
+                }}
+                onLostPointerCapture={() => {
+                  setAnchor(null);
+                  setPreview(null);
+                }}
+              />
+            </div>
+          </div>
           <Button
             iconOnly
             icon={<Plus size={16} aria-hidden />}
