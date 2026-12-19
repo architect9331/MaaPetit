@@ -568,7 +568,8 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-warning) 12%, transparent);
   color: var(--color-warning-text);
 }
-@media (max-width: 1023px) {
+/* Shared 1080px header breakpoint: collapse action labels below 1080px. */
+@media (max-width: 1079px) {
   .mp-action-label-collapse {
     position: absolute;
     width: 1px;
@@ -681,7 +682,8 @@ html.dark .mp-status-accent {
 .mp-progress-summary-fill.is-success {
   background: var(--color-success);
 }
-@media (min-width: 960px) {
+/* Shared 1080px header breakpoint: reveal progress details at 1080px and above. */
+@media (min-width: 1080px) {
   .mp-progress-summary-label {
     display: inline;
   }
