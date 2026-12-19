@@ -1018,7 +1018,7 @@ export default function AggregatorPage() {
         )
           : isExternalSource && isCropChannel ? <CropPriceListings listings={listings} view={view} identity={identity} />
           : glennShop ? <GlennShop items={items} source={aggregatorSource} view={view}
-              nameOf={itemName} actions={itemActions}
+              nameOf={itemName} actions={itemActions} renderPreview={copyIdentity}
               renderCode={code => <>{copyIdentity(code)}{renderVisitButton(code)}</>} />
           : view === 'card' ? <div className="grid grid-cols-[repeat(auto-fill,minmax(min(285px,100%),1fr))] gap-4 content-start items-stretch">{listings.map(({ key, item, records, crops }) => {
             const isMine = records.some(record => owners[String(record.id)]);

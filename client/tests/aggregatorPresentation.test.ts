@@ -152,7 +152,7 @@ describe('Market theme integration', () => {
       expect(externalHtml).not.toContain(i18n.t('aggregator.channels.featured_flower'));
       expect(externalHtml).not.toContain('06:00 ·');
       expect(externalHtml).toContain(htmlText(i18n.t('aggregator.publishExternalHint')));
-      expect(externalHtml).toContain(htmlText(i18n.t('aggregator.catalogPlanets')));
+      expect(externalHtml).toContain(htmlText(i18n.t('aggregator.planetCount', { count: 14 })));
       expect(externalHtml).toContain(htmlText(i18n.t('aggregator.viewSellers')));
       expect(externalHtml).not.toContain(htmlText(i18n.t('aggregator.noCode')));
 

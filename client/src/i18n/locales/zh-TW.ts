@@ -346,6 +346,8 @@ export default {
     viewSellers: "查看星空碼",
     publishExternalHint: "將在瀏覽器中開啟 gameta.gg 發佈頁面",
     moreTabs: "更多頻道",
+    planetCount: "{{count}} 個星球",
+    planetCount_one: "{{count}} 個星球",
     catalogPlanets: "在售星球",
     catalogCategory: {
       furniture: "家具",

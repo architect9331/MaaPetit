@@ -346,6 +346,8 @@ export default {
     viewSellers: "スターコードを見る",
     publishExternalHint: "ブラウザで gameta.gg の投稿ページを開きます",
     moreTabs: "その他のタブ",
+    planetCount: "{{count}} 惑星",
+    planetCount_one: "{{count}} 惑星",
     catalogPlanets: "販売中の惑星",
     catalogCategory: {
       furniture: "家具",

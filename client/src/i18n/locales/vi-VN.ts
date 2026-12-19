@@ -349,6 +349,8 @@ export default {
     viewSellers: "Xem mã sao",
     publishExternalHint: "Mở trang gameta.gg trên trình duyệt để đăng bài",
     moreTabs: "Mục khác",
+    planetCount: "{{count}} hành tinh",
+    planetCount_one: "{{count}} hành tinh",
     catalogPlanets: "Hành tinh bán",
     catalogCategory: {
       furniture: "Nội thất",

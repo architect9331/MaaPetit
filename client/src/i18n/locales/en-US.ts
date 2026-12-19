@@ -346,6 +346,8 @@ export default {
     viewSellers: "Star Codes",
     publishExternalHint: "Opens gameta.gg in your browser to post",
     moreTabs: "More tabs",
+    planetCount: "{{count}} Planets",
+    planetCount_one: "{{count}} Planet",
     catalogPlanets: "Planets",
     catalogCategory: {
       furniture: "Furniture",
