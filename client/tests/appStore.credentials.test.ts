@@ -273,13 +273,14 @@ describe('wallpaper settings', () => {
     useAppStore.getState().importConfig(config);
     assert.equal(useAppStore.getState().backgroundOpacity, 42);
     assert.equal(useAppStore.getState().backgroundBlur, 6);
-    useAppStore.getState().setBackgroundEffects(73, 15);
+    useAppStore.getState().setBackgroundEffects(73.456, 15.234);
     markReady();
     const saved = flushConfig();
-    assert.equal(saved?.settings.backgroundOpacity, 73);
-    assert.equal(saved?.settings.backgroundBlur, 15);
+    assert.equal(saved?.settings.backgroundOpacity, 73.46);
+    assert.equal(saved?.settings.backgroundBlur, 15.23);
     useAppStore.getState().importConfig(saved!);
-    assert.equal(useAppStore.getState().backgroundBlur, 15);
+    assert.equal(useAppStore.getState().backgroundOpacity, 73.46);
+    assert.equal(useAppStore.getState().backgroundBlur, 15.23);
     useAppStore.getState().setBackgroundEffects(-1, 50);
     assert.equal(useAppStore.getState().backgroundOpacity, 0);
     assert.equal(useAppStore.getState().backgroundBlur, 24);

@@ -81,8 +81,8 @@ export function WallpaperPad({ accents, hasImage, onChoose, onRemove }: Wallpape
   const position = (event: PointerEvent<HTMLDivElement>, rect: DOMRect) => {
     const fraction = (v: number) => Math.min(1, Math.max(0, v));
     return {
-      opacity: Math.round(100 * fraction((event.clientX - rect.left) / rect.width)),
-      blur: Math.round(MAX_BACKGROUND_BLUR * fraction((rect.bottom - event.clientY) / rect.height)),
+      opacity: 100 * fraction((event.clientX - rect.left) / rect.width),
+      blur: MAX_BACKGROUND_BLUR * fraction((rect.bottom - event.clientY) / rect.height),
     };
   };
   const thumb = (

@@ -662,8 +662,8 @@ export const useAppStore = create<AppState>()(
     },
     setBackgroundEffects: (opacity, blur) => {
       const effects = {
-        backgroundOpacity: Math.max(0, Math.min(100, opacity)),
-        backgroundBlur: clampBackgroundBlur(blur),
+        backgroundOpacity: Math.round(Math.max(0, Math.min(100, opacity)) * 100) / 100,
+        backgroundBlur: Math.round(clampBackgroundBlur(blur) * 100) / 100,
       };
       set(effects);
       if (!isTauri()) patchWebUIAppearance(effects);
