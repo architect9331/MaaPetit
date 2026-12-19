@@ -9,6 +9,8 @@ import numpy as np
 from maapetit.agent import coastal_vision as cv
 from maapetit.agent import fishing_vision
 from maapetit.agent.action.inland_lake_fishing import _track_pond_scans
+from maapetit.agent.pond_response import PondResponse
+from maapetit.agent.flick_calibration import FlickModel, FlickObservation, MotionContext, PondMotion
 
 
 class PondPatrolTests(unittest.TestCase):
@@ -59,7 +61,7 @@ class PondPatrolTests(unittest.TestCase):
         blank = np.zeros_like(self.frame)
         live = replace(self.fish, cx=610, cy=260)
         lead = self.opening(blank, live, t=0.5)
-        self.assertAlmostEqual(lead[0], 10, delta=0.5)
+        self.assertAlmostEqual(lead[0], 20, delta=0.5)
         self.assertAlmostEqual(lead[1], 0, delta=0.5)
         self.assertIsNone(self.tracker._flick_trial.pond_motion.velocity)
         other = replace(live, cx=820)
@@ -78,6 +80,121 @@ class PondPatrolTests(unittest.TestCase):
         dx, dy = self.opening(frame, replace(self.fish, cx=x, cy=y + 20))
         self.assertAlmostEqual(dx, 0, delta=1)
         self.assertAlmostEqual(dy, 10, delta=1)
+
+    def test_pre_hold_velocity_is_independent_of_rod_zoom_and_tracks_device_time(self):
+        self.history.observe(self.frame, [self.fish], 0)
+        shift = np.array([[1., 0., -18.], [0., 1., 6.]])
+        held = cv2.warpAffine(self.frame, shift, (1280, 720))
+        self.history.prepare(held, lambda _: [replace(self.fish, cx=694, cy=346)], 0.2)
+        live = replace(self.fish, cx=590, cy=270)
+        zoom = np.zeros_like(self.frame)
+        self.opening(zoom, live, t=0.6)
+        self.history.response.latencies.extend([0.61, 0.67, 0.64])
+        x, y = self.opening(zoom, live, t=0.6)
+        self.assertAlmostEqual(x, 60 * 0.64, delta=1)
+        self.assertAlmostEqual(y, 0, delta=1)
+        self.history.response.record_lock((10, 0), True)
+        self.assertAlmostEqual(self.opening(zoom, live, t=0.6)[0], x + 10, delta=1)
+        self.history.response.record_lock((9, 0), False)
+        self.assertAlmostEqual(self.opening(zoom, live, t=0.6)[0], x, delta=1)
+
+    def test_pre_hold_stop_or_reverse_cancels_patrol_velocity(self):
+        for dx in (0, -10):
+            with self.subTest(dx=dx):
+                self.history.observe(self.frame, [replace(self.fish, cx=680)], 0)
+                self.history.observe(self.frame, [self.fish], 0.25)
+                held = self.frame.copy()
+                held[:40, :40] = 0
+                self.history.prepare(held, lambda _: [replace(self.fish, cx=700 + dx)], 0.45)
+                self.assertEqual(self.opening(np.zeros_like(held), replace(self.fish, cx=600), t=0.75), (0, 0))
+
+    def test_acceleration_is_learned_per_packet_and_axis_without_changing_linear_devices(self):
+        for gain in (0.8, 3.2, 8., 16.):
+            response = PondResponse()
+            for packet in (240, 250, 420, 430):
+                response.observe_axis(0, packet, packet, packet / gain)
+                actual = gain if packet < 300 else gain / 2
+                response.observe_axis(1, packet, packet, packet / actual)
+            self.assertEqual(response.command(240 / gain, 0, gain, gain, 16), (240, 0))
+            self.assertEqual(response.command(0, 240 / gain, gain, gain, 16), (0, 240))
+            self.assertEqual(response.command(430 / gain, 0, gain, gain, 16), (430, 0))
+            self.assertEqual(cv._pond_packet_size(0, 960), 240)
+            self.assertEqual(response.command(0, 960 / gain, gain, gain, 16), (0, 960))
+            self.assertIsNone(response.command(0, 960 / gain, gain, gain, 1))
+
+    def test_nonlinear_command_uses_resulting_packet_size(self):
+        device = PondResponse()
+        for packet, gain in [(100, 6), (100, 6), (300, 3), (300, 3)]:
+            device.observe_axis(0, packet, packet, packet / gain)
+        # At 200 counts the true response is 4.5 units/px. Using the
+        # original 6 units/px to choose an acceleration band would undershoot.
+        self.assertEqual(device.command(200 / 4.5, 0, 6, 6, 16), (200, 0))
+        self.assertEqual(device.command(120, 0, 6, 6, 16), (360, 0))
+
+    def test_first_response_on_slow_device_still_measures_motion_and_rejects_reversal(self):
+        for dt in (0.610, 0.625, 0.672, 0.734):
+            for direction in (-1, 1):
+                with self.subTest(dt=dt, direction=direction):
+                    trial = FlickModel().snapshot()
+                    motion = PondMotion(device=PondResponse(), first_at=1.)
+                    before = FlickObservation(1, 1., 1, (500, 350), (700., 350.), "miss", True)
+                    motion.observe(trial, before, (0., 0.), min_speed=26, max_lead=52)
+                    motion.carry((50., 0.), 0.2, 0.42, 52)
+                    trial.pending = MotionContext(before, (640, 0), 350, 720, 1., (200., 0.), True)
+                    after = FlickObservation(2, 1. + dt, 1, (620, 350),
+                                             (620 + direction * 50 * dt, 350.), "hit", True)
+                    motion.observe(trial, after, (-80., 0.), min_speed=26, max_lead=52)
+                    self.assertAlmostEqual(motion.velocity[0], direction * 50)
+                    if direction == 1:
+                        # The swim-duration prior can shorten the forecast.
+                        self.assertGreater(motion.ahead[0], 0)
+                        self.assertLessEqual(motion.ahead[0], 50 * dt)
+                    else:
+                        self.assertEqual(motion.ahead, (0., 0.))
+
+    def test_distinct_school_outside_zoom_search_does_not_block_pre_hold_speed(self):
+        other = replace(self.fish, cx=200)
+        self.history.observe(self.frame, [self.fish, other], 0)
+        held = self.frame.copy()
+        held[:40, :40] = 0
+        self.history.prepare(held, lambda _: [replace(self.fish, cx=710), other], 0.2)
+        live = replace(self.fish, cx=640)
+        trial = FlickModel().snapshot()
+        motion = trial.pond_motion = PondMotion(device=self.history.response)
+        motion.last = FlickObservation(1, 0.6, 1, (500, 340), (640, 340), "miss", True)
+        self.history.handoff(trial, np.zeros_like(held), [live, other], self.fish, live, 0.6, 52, snap_radius=210)
+        self.assertAlmostEqual(motion.ahead[0], 20, delta=1)
+
+    def test_device_timing_is_updated_by_a_clean_occluded_release(self):
+        clock = [0.0]
+        live = replace(self.fish, cx=720)
+        scans = iter([[live], []])
+        rings = iter([self.ring, replace(self.ring, state="hit", cx=740), replace(self.ring, state="hit", cx=740)])
+        times = iter([0., 0.25, 0.75, 0.92])
+
+        def capture():
+            clock[0] = next(times)
+            return self.frame
+
+        rt = SimpleNamespace(stopped=False, controller=object(), capture_vertical_scale=1.0,
+                             capture=capture, sleep=lambda _: None, log=lambda *a, **kw: None)
+        self.history.observe(self.frame, [self.fish], 0.)
+        self.tracker.begin_flick(rt, "pond")
+        with (
+            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: clock[0]),
+            patch("maapetit.agent.navigation.controller.relative_camera", return_value=True),
+            patch.object(fishing_vision, "set_left_hold", return_value=True),
+        ):
+            result = cv.aim_and_cast_reticle(
+                rt, SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: next(rings)),
+                SimpleNamespace(tool_tab_ready=False), initial_target=self.fish, tracker=self.tracker,
+                fish_detector=lambda _: next(scans), direct_first_move=True,
+                verify_fish_before_release=True, predictive_lead=True,
+            )
+        self.assertEqual(result.status, "hit_cast")
+        self.assertAlmostEqual(self.history.response.delay(0), 0.67)
+        self.assertEqual(self.history.response.margin(), 0)
 
     def test_patrol_to_occluded_white_ring_leads_on_first_input_only(self):
         for bank in (False, True):

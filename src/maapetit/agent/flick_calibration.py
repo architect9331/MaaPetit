@@ -11,6 +11,7 @@ import tempfile
 from typing import Literal, cast
 
 from maapetit.paths import app_root
+from maapetit.agent.pond_response import PondResponse
 
 XY = tuple[float, float]
 _CACHE_VERSION = 5
@@ -331,17 +332,37 @@ class PondMotion:
     ahead: XY = (0.0, 0.0)
     swimming_s: float = 0.0
     resting_s: float = 0.0
+    device: PondResponse | None = None
+    first_at: float | None = None
+    first_feedback: float | None = None
+    horizon: float = 0.0
+    pre_hold_velocity: XY | None = None
+
+    def forecast_time(self, dt: float, speed: float, *, opening: bool) -> float:
+        # Reserve at most the measured lock radius for the movement after
+        # release. Slow fish also cannot travel beyond the remaining swim.
+        base = self.device.delay(dt) if opening and self.device else dt
+        margin = self.device.margin() if self.device and speed else 0.0
+        span = base + min(base, margin / speed) if speed else base
+        self.horizon = span * _remaining_fraction(_SWIM_SECONDS, self.swimming_s, span)
+        return self.horizon
 
     def carry(self, velocity: XY, swimming_s: float, dt: float, max_lead: float) -> None:
         """A single pre-zoom speed is evidence for this push only, never a new measurement."""
-        fraction = _remaining_fraction(_SWIM_SECONDS, swimming_s + dt, dt)
-        horizon = min(0.5 * dt * fraction, max_lead / math.hypot(*velocity))
+        self.swimming_s = swimming_s + dt
+        speed = math.hypot(*velocity)
+        if not speed:
+            self.ahead = (0.0, 0.0)
+            return
+        self.pre_hold_velocity = velocity
+        horizon = min(self.forecast_time(dt, speed, opening=True), max_lead / speed)
         self.ahead = velocity[0] * horizon, velocity[1] * horizon
 
     def observe(
         self, trial: FlickTrial, obs: FlickObservation | None, shift: XY, *, min_speed: float, max_lead: float,
     ) -> None:
         prev = self.last
+        initial_velocity, self.pre_hold_velocity = self.pre_hold_velocity, None
         self.last = None
         self.ahead = (0.0, 0.0)
         if obs is not None and obs.association_valid and obs.reticle_state in ("hit", "miss"):
@@ -349,14 +370,14 @@ class PondMotion:
             if prev is not None and prev.track_epoch == obs.track_epoch and prev.frame_id + 1 == obs.frame_id:
                 origin = prev.fish_xy[0] + shift[0], prev.fish_xy[1] + shift[1]
                 self.advance(trial, origin, obs.fish_xy, obs.captured_at - prev.captured_at,
-                             min_speed=min_speed, max_lead=max_lead)
+                             min_speed=min_speed, max_lead=max_lead, patrol_velocity=initial_velocity)
                 return
         self.velocity = None
         self.swimming_s = self.resting_s = 0.0
 
     def advance(
         self, trial: FlickTrial, origin: XY, current: XY, dt: float, *,
-        min_speed: float, max_lead: float, patrol_velocity: XY | None = None,
+        min_speed: float, max_lead: float, patrol_velocity: XY | None = None, opening: bool = False,
     ) -> None:
         """Measure a displacement after projecting the old point into the current camera."""
         old_v, self.velocity = self.velocity, None
@@ -364,7 +385,12 @@ class PondMotion:
         x0, y0 = origin
         x, y = current
         dx, dy = x - x0, y - y0
-        if not 0.04 <= dt <= POND_MAX_INTERVAL or math.hypot(dx, dy) > POND_MAX_SPEED * dt:
+        limit = POND_MAX_INTERVAL
+        if self.device and trial.pending and trial.pending.before.captured_at == self.first_at:
+            # A single uninterrupted first push includes command splitting
+            # and camera settling. It is not a gap in the patrol track.
+            limit = max(limit, 2 * self.device.delay(POND_MAX_INTERVAL))
+        if not 0.04 <= dt <= limit or math.hypot(dx, dy) > POND_MAX_SPEED * dt:
             self.swimming_s = self.resting_s = 0.0
             return
         if math.hypot(dx, dy) < min_speed * dt:
@@ -400,7 +426,7 @@ class PondMotion:
             fraction = min(1.0, max(0.0, (old_v[0] * vx + old_v[1] * vy) / (vx * vx + vy * vy)))
         self.swimming_s = self.swimming_s + dt if fraction else dt
         self.resting_s = 0.0
-        horizon = dt * fraction * _remaining_fraction(_SWIM_SECONDS, self.swimming_s, dt)
+        horizon = fraction * self.forecast_time(dt, math.hypot(dx, dy) / dt, opening=opening)
         ly = vy * horizon
         if use_y:
             ly *= ay.predict(plan_z(y, y + ly, trial.frame_h))[0] / center

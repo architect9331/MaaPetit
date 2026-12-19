@@ -1961,6 +1961,36 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                     if escaped:
                         self.assertEqual(t, 3.8)
 
+    def test_direct_pond_rechecks_departure_after_overlapping_splash(self) -> None:
+        center = (850, 350)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        water = np.full(frame.shape[:2], 255, dtype=np.uint8)
+        seg = InlandSegResult(white_line_mask=water * 0, water_mask=water, white_line_px=0, water_px=water.size)
+        far = FishShadow(1060, 350, 900, 75, (1020, 325, 80, 50), 420)
+        close = FishShadow(880, 350, 900, 65, (840, 325, 80, 50), 250)
+        for scenario in ("away", "still_near", "hidden", "persistent_ring", "other_strategy"):
+            with (
+                self.subTest(scenario=scenario),
+                patch.object(ilf, "detect_inland_bobber", return_value=center),
+                patch.object(ilf, "detect_inland_bobber_ripple") as ripple,
+            ):
+                fish = [close]
+                check, _ = ilf._make_inland_escape_checker(
+                    lambda _: fish, center, flick=True, segment_frame=lambda _: seg,
+                    resume_after_ripple=scenario != "other_strategy",
+                )
+                for t in (1.0, 1.5, 2.7, 3.1, 3.5, 3.9, 4.0, 7.6, 8.0, 8.4, 8.5):
+                    frame[300:312, 830:842] += 1
+                    ripple.return_value = t <= 2.7 or scenario == "persistent_ring"
+                    if t > 2.7 and scenario != "still_near":
+                        fish = [] if scenario == "hidden" else [far]
+                    escaped = check(frame, t, 0.0)
+                    if escaped:
+                        break
+                self.assertEqual(escaped, scenario in ("away", "persistent_ring"))
+                if escaped:
+                    self.assertEqual(t, 8.5 if scenario == "persistent_ring" else 4.0)
+
     def test_early_contact_before_two_seconds_or_overlapping_splash(self) -> None:
         center = (850, 350)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

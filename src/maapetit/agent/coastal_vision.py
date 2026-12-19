@@ -32,6 +32,7 @@ from maapetit.agent.adaptive_flick import (
 )
 from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.pond_patrol import PondPatrol
+from maapetit.agent.pond_response import PondResponse
 from maapetit.agent.cast_aim_calibration import (
     CAST_AIM_GAIN_MAX,
     AimGainCache,
@@ -543,6 +544,8 @@ class CoastalAdaptiveTracker:
             or (key is not None and not current_flick)
         ):
             self._flick_mode = mode
+            if self.pond_patrol is not None:
+                self.pond_patrol.response = PondResponse()
             self._flick_cache = FlickCalibration(key) if key is not None else None
             saved = self._flick_cache.load() if self._flick_cache else None
             self._flick_model = saved or FlickModel()
@@ -551,7 +554,9 @@ class CoastalAdaptiveTracker:
             self._independent_gain_history = _IndependentGainHistory((None, None))
         self._flick_trial = self._flick_model.snapshot()
         if mode == "pond":
-            self._flick_trial.pond_motion = PondMotion()
+            self._flick_trial.pond_motion = PondMotion(
+                device=self.pond_patrol.response if self.pond_patrol is not None else None,
+            )
 
     def finish_flick(
         self,
@@ -4620,6 +4625,18 @@ class _ReticleServo:
             # observation interval, scaling both axes together only for time.
             dy = round(ey * self.gain_y)
             dx = round((ex - self.passive_x(ret, dy)) * self.gain_x)
+            motion = self.trial.pond_motion if self.trial else None
+            if motion and motion.device and self.trial and self.calibrated:
+                # Acceleration acts on each relative input, not the total sweep.
+                y_shape = self.trial.gain(1) * self.trial.frozen[1].predict(0)[0] / self._vertical_scale
+                # Perspective is a function of vertical image travel, independent
+                # of how many accelerated mouse counts produce that travel.
+                passive = self.passive_x(ret, round(ey * self.trial.gain(1) / self._vertical_scale))
+                adjusted = motion.device.command(
+                    ex - passive, ey * y_shape, self.gain_x, self.gain_y / y_shape, int(self.chunk_budget),
+                )
+                if adjusted is not None:
+                    return adjusted
             scale = max(1.0, abs(dx) / (460 * self.chunk_budget), abs(dy) / (260 * self.chunk_budget))
             return round(dx / scale), round(dy / scale)
         if direct and dist > _CAST_DIRECT_MIN_DISTANCE:
@@ -5868,6 +5885,41 @@ class _DirectHitSlipped:
 _DirectHitOutcome = _DirectHitConfirmed | _DirectHitSlipped
 
 
+def _pond_packet_size(dx: int, dy: int) -> float:
+    return math.hypot(dx, dy) / max(1, math.ceil(abs(dx) / 460), math.ceil(abs(dy) / 260))
+
+
+def _observe_pond_response(
+    trial: FlickTrial, obs: FlickObservation | None, shift: tuple[float, float], now: float,
+) -> None:
+    motion, move = trial.pond_motion, trial.pending
+    if not motion or not motion.device or not move or move.retry or move.probing:
+        return
+    before = move.before
+    if before.captured_at == motion.first_at and now > before.captured_at:
+        motion.first_feedback = now - before.captured_at
+    if (not obs or now <= before.captured_at or not before.association_valid or not obs.association_valid
+            or before.track_epoch != obs.track_epoch or obs.frame_id != before.frame_id + 1
+            or before.reticle_state == "red" or obs.reticle_state not in ("hit", "miss")):
+        return
+    device = motion.device
+    device.record_lock((obs.reticle_xy[0] - obs.fish_xy[0], obs.reticle_xy[1] - obs.fish_xy[1]),
+                       obs.reticle_state == "hit")
+    # A stationary ring relative to the world supplies no sensitivity evidence.
+    # Fish position is used for association only. Never absorb swimming into gain.
+    dx = obs.reticle_xy[0] - before.reticle_xy[0] - shift[0]
+    dy = obs.reticle_xy[1] - before.reticle_xy[1] - shift[1]
+    packet = _pond_packet_size(*move.sent)
+    z = plan_z(before.reticle_xy[1], before.reticle_xy[1] + dy, move.frame_h)
+    if trial.confidence(0):
+        shear = trial.frozen[0].coupling * ((before.reticle_xy[0] + dx / 2) / trial.frame_w - 0.5)
+        device.observe_axis(0, packet, move.sent[0], dx - shear * dy)
+    if trial.confidence(1):
+        y_axis = trial.frozen[1]
+        travel = dy / move.vertical_scale * y_axis.predict(0)[0] / y_axis.predict(z)[0]
+        device.observe_axis(1, packet, move.sent[1], travel)
+
+
 def _observe_flick(
     trial: FlickTrial,
     ret: CastReticle | None,
@@ -5900,6 +5952,8 @@ def _observe_flick(
         observation = FlickObservation(trial.frame_id, now, trial.epoch, (ret.cx, ret.cy),
                                        (fish.cx, fish.cy), ret.state, valid)
     if trial.pond_motion is not None:
+        if not clamped:
+            _observe_pond_response(trial, observation, shift, now)
         trial.pond_motion.observe(
             trial, None if clamped else observation, shift, min_speed=_CAST_MOVING_SPEED,
             max_lead=(_COASTAL_CAST_CENTER_MAX_STEP if fish is not None and fish.lead_water is not None
@@ -6589,12 +6643,17 @@ def _record_flick_input(
     if trial.pending is not None or before is None or target is None:
         trial.pending = None
         return
+    if trial.pond_motion and trial.pond_motion.first_at is None and before.reticle_state == "miss":
+        trial.pond_motion.first_at = before.captured_at
+    speed = (target.vx, target.vy) if target.vel_samples >= 2 else (0.0, 0.0)
+    if trial.pond_motion and trial.pond_motion.pre_hold_velocity is not None:
+        speed = trial.pond_motion.pre_hold_velocity
     trial.pending = MotionContext(
         before, sent, servo.aim_y, trial.frame_h, servo._vertical_scale,
         (sent[0] / trial.gain(0), sent[1] * servo._vertical_scale / trial.gain(1)), direct,
         perspective=trial.perspective(before.reticle_xy[0], servo.aim_x, sent[1], servo._vertical_scale),
         probing=isinstance(phase, _MicroProbing) and phase.step > 0,
-        speed=(target.vx, target.vy) if target.vel_samples >= 2 else (0.0, 0.0),
+        speed=speed,
     )
 
 
@@ -6709,6 +6768,7 @@ def aim_and_cast_reticle(
         else None
     )
     evidence = _AimEvidence(last_frame=runtime.capture())
+    pre_hold_at = task_time.monotonic() if trial and trial.pond_motion and active_tracker.pond_patrol else None
     cam_motion = _AimCameraMotionTracker()
     adaptive: _AdaptiveReticleServo | None = None
     if adaptive_mode is not None:
@@ -6771,7 +6831,13 @@ def aim_and_cast_reticle(
     try:
         # The first pond capture at 250ms often precedes the ring, which costs
         # another capture and a missed-frame delay. Let the camera start zooming.
-        runtime.sleep(0.36 if adaptive_mode == "pond" else max(0.18, min(0.25, fallback_hold_s)))
+        hold = 0.36 if adaptive_mode == "pond" else max(0.18, min(0.25, fallback_hold_s))
+        if (pre_hold_at is not None and active_tracker.pond_patrol is not None and fish_detector is not None
+                and evidence.last_frame is not None and predictive_lead):
+            started = task_time.monotonic()
+            active_tracker.pond_patrol.prepare(evidence.last_frame, fish_detector, pre_hold_at)
+            hold = max(0.0, hold - (task_time.monotonic() - started))
+        runtime.sleep(hold)
         aim_started_at = task_time.monotonic()
         aim_deadline = aim_started_at + timeout_s
         loop_exit: _LoopExit | None = None
@@ -7096,6 +7162,7 @@ def aim_and_cast_reticle(
                         detail = active_tracker.pond_patrol.handoff(
                             trial, frame, all_fishes, initial_target, live.detection, now_t,
                             _COASTAL_CAST_CENTER_MAX_STEP if live.detection.lead_water is not None else _CAST_LEAD_MAX_PX,
+                            snap_radius=_CAST_TARGET_SNAP_RADIUS,
                         )
                         lx, ly = _pond_intercept(servo, live) or (0.0, 0.0)
                         runtime.log(f"鱼塘巡逻预判：{detail}，水域检查后提前量 ({lx:.1f},{ly:.1f})px。", detail=True)
@@ -7314,6 +7381,17 @@ def aim_and_cast_reticle(
 
     if adaptive is not None and isinstance(loop_exit, _ExitHitLocked) and not retry_used:
         adaptive.commit(runtime)
+    if trial and trial.pond_motion and plan.kind == "hit_cast" and not retry_used:
+        motion = trial.pond_motion
+        device = motion.device
+        if device and motion.first_at is not None:
+            # Use capture-to-release time for a clean first hit. With extra
+            # inputs only the first feedback interval belongs to this push.
+            delay = task_time.monotonic() - motion.first_at if servo.move_seq == 1 else motion.first_feedback
+            if delay and 0 < delay <= timeout_s:
+                device.latencies.append(delay)
+                runtime.log(f"鱼塘直推反馈：本次 {delay:.3f}s，预计 {device.delay(delay):.3f}s，"
+                            f"实线可用余量 {device.margin():.1f}px。", detail=True)
     return evidence.build_result(
         plan.kind,
         plan.frame,

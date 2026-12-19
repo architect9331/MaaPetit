@@ -2257,6 +2257,7 @@ def _make_inland_escape_checker(
     runtime: Runtime | None = None,
     flick: bool = False,
     gold_target: bool = False,
+    resume_after_ripple: bool = False,
     on_landing: Callable[[Frame, tuple[int, int]], None] | None = None,
     on_detected_escape: (
         Callable[[tuple[float, float], tuple[int, int], float, float, float], None]
@@ -2270,7 +2271,8 @@ def _make_inland_escape_checker(
     hit with a drifted `drop_xy` retracts quickly (~3.4–3.8 s) instead of waiting out the full
     bite timeout. Tightens the required proximity radius after `ESCAPE_STALE_CHECK_AFTER_S` so
     unalerted fish lingering ~80–105 px away also retract cleanly. Once a ripple is seen at
-    the confirmed bobber, leave this cast to the normal bite detector and timeout.
+    the confirmed bobber, direct pond casts resume visual checks when the ripple fades
+    or the ordinary stale-fish review starts. Other strategies retain full protection.
     """
     no_fish_streak = 0
     last_check_at: float | None = None
@@ -2278,6 +2280,7 @@ def _make_inland_escape_checker(
     anchored_bobber_xy: tuple[int, int] | None = None
     pending_bobber_xy: tuple[int, int] | None = None
     ripple_seen = False
+    ring_visible = False
     landing_ring = False
     splash_seen = remote_logged = False
     recent_water: Frame | None = None
@@ -2330,7 +2333,8 @@ def _make_inland_escape_checker(
         return False
 
     def _contact(frame: Frame, water: Frame, elapsed: float) -> bool:
-        nonlocal ripple_seen, landing_ring, splash_seen
+        nonlocal ripple_seen, landing_ring, splash_seen, ring_visible
+        nonlocal pending_escape, no_fish_streak, empty_streak, prev_nearest_dist
         center = anchored_bobber_xy or drop_xy
         if center is None:
             return False
@@ -2338,17 +2342,29 @@ def _make_inland_escape_checker(
         if not ring and drop_xy is not None and math.dist(center, drop_xy) > 45:
             # The estimated drop may veto a retraction even after locking a distant float.
             ring = detect_inland_bobber_ripple(frame, water, drop_xy)
+        new_ring = ring and not ring_visible
+        ring_visible = ring
         if ring and not splash_seen:
             splash_seen = True
             landing_ring = elapsed < RIPPLE_SPLASH_END_S
             if landing_ring and runtime is not None:
                 runtime.log(f"记录浮漂首圈落水波纹（{elapsed:.1f}s），继续观察后续波纹。", detail=True)
+        if resume_after_ripple and ripple_seen:
+            if ring and elapsed < ESCAPE_STALE_CHECK_AFTER_S:
+                return True
+            ripple_seen = False
+            if runtime is not None:
+                runtime.log(f"波纹保护结束（{elapsed:.1f}s），重新检查浮漂附近鱼影。", detail=True)
         if not ring:
             landing_ring = False
-        elif not landing_ring:
+        elif not landing_ring and (not resume_after_ripple or new_ring or elapsed < ESCAPE_STALE_CHECK_AFTER_S):
             ripple_seen = True
+            pending_escape = False
+            no_fish_streak = empty_streak = 0
+            prev_nearest_dist = None
             if runtime is not None:
-                runtime.log(f"浮漂周围检测到水波纹（{elapsed:.1f}s），本竿不再按鱼影游走提前收竿，继续等咬钩。", detail=True)
+                note = "暂停游走检查" if resume_after_ripple else "本竿不再按鱼影游走提前收竿"
+                runtime.log(f"浮漂周围检测到水波纹（{elapsed:.1f}s），{note}，继续等咬钩。", detail=True)
         return ripple_seen
 
     def _check(frame: Frame, now_b: float, bite_start: float) -> bool:
@@ -2357,7 +2373,7 @@ def _make_inland_escape_checker(
         nonlocal previous_water_view, pending_escape, empty_streak
         nonlocal pending_escape_fish_xy, pending_escape_ref_xy
         nonlocal pending_escape_limit_px, pending_escape_distance_px, pending_escape_elapsed_s
-        if ripple_seen or (drop_xy is None and segment_frame is None):
+        if (ripple_seen and not resume_after_ripple) or (drop_xy is None and segment_frame is None):
             return False
         elapsed = now_b - bite_start
         # Sample before the first fish check, then reuse each fish check's segmentation.
@@ -2496,7 +2512,8 @@ def _make_inland_escape_checker(
         if nearest_dist <= eff_radius:
             # Splash and contact can overlap without a clean gap. Require actual
             # proximity to the hook before promoting a continuous ring.
-            if landing_ring and water_mask is not None and nearest_dist <= ESCAPE_STALE_RADIUS_PX:
+            if (landing_ring and water_mask is not None and nearest_dist <= ESCAPE_STALE_RADIUS_PX
+                    and (not resume_after_ripple or elapsed < ESCAPE_STALE_CHECK_AFTER_S)):
                 ripple_seen = True
                 if runtime is not None:
                     runtime.log(f"连续波纹且浮漂附近已确认鱼影（{elapsed:.1f}s），继续等咬钩。", detail=True)
@@ -2748,6 +2765,7 @@ def _fish_confirmed_target(
                 runtime=runtime,
                 flick=direct_first_move,
                 gold_target=cur_target.is_gold or target_quality == "gold_only",
+                resume_after_ripple=cast_strategy_key == "flick_cast",
                 on_landing=on_landing,
                 on_detected_escape=_note_detected_escape,
             )
