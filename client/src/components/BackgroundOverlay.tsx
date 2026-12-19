@@ -13,7 +13,13 @@ export const WallpaperContext = createContext<{
   preview: (effects: Effects | null) => void;
 } | null>(null);
 
-export function BackgroundOverlay({ imageDataUrl, children }: { imageDataUrl?: string; children: ReactNode }) {
+export function BackgroundOverlay({
+  imageDataUrl, onError, children,
+}: {
+  imageDataUrl?: string;
+  onError?: (url: string) => void;
+  children: ReactNode;
+}) {
   const opacity = useAppStore(state => state.backgroundOpacity);
   const blur = useAppStore(state => state.backgroundBlur);
   const [draft, preview] = useState<Effects | null>(null);
@@ -28,14 +34,20 @@ export function BackgroundOverlay({ imageDataUrl, children }: { imageDataUrl?: s
         <div data-wallpaper-preview={draft ? true : undefined} data-lift-selection={liftSelection || undefined}
           aria-hidden="true" className="absolute inset-0 overflow-hidden pointer-events-none">
           <img
+            key={imageDataUrl}
             src={imageDataUrl}
+            onError={() => onError?.(imageDataUrl)}
             onLoad={event => {
               const pixels = sampleWallpaper(event.currentTarget);
               setDarkness(pixels ? wallpaperDarkness(pixels) : 0);
             }}
             alt=""
-            className="h-full w-full object-cover"
+            className="absolute max-w-none object-cover"
             style={{
+              // Give the blur kernel three radii of image beyond the clipped viewport.
+              inset: -3 * effects.blur,
+              width: `calc(100% + ${6 * effects.blur}px)`,
+              height: `calc(100% + ${6 * effects.blur}px)`,
               opacity: effects.opacity / 100,
               filter: effects.blur ? `blur(${effects.blur}px)` : undefined,
             }}
