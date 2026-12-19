@@ -1,4 +1,4 @@
-import type { ComponentPropsWithoutRef } from 'react';
+import type { ComponentPropsWithoutRef, CSSProperties } from 'react';
 import clsx from 'clsx';
 
 type SliderPointerEvents = Pick<ComponentPropsWithoutRef<'input'>,
@@ -19,6 +19,7 @@ type SliderProps = SliderPointerEvents & ({ id: string; label?: never } | { id?:
 export function Slider({
   id, label, min, max, step, value, percent, disabled, className, onChange, ...pointerEvents
 }: SliderProps) {
+  const fraction = max > min ? Math.max(0, Math.min(1, (value - min) / (max - min))) : 0;
   return (
     <input
       {...pointerEvents}
@@ -32,7 +33,8 @@ export function Slider({
       value={value}
       disabled={disabled}
       onChange={event => onChange(event.currentTarget.valueAsNumber)}
-      className={clsx('min-w-0 h-5 cursor-pointer accent-cta-bg disabled:cursor-not-allowed', className)}
+      style={{ '--mp-slider-fill': `${fraction * 100}%` } as CSSProperties}
+      className={clsx('mp-slider min-w-0 h-5 cursor-pointer disabled:cursor-not-allowed', className)}
     />
   );
 }

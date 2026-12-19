@@ -2118,6 +2118,56 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   outline-offset: 2px;
 }
 
+/* Keep the native range hit area, keyboard controls and forced-colors rendering. */
+@media (forced-colors: none) {
+  .mp-slider {
+    --slider-rail: color-mix(in srgb, var(--color-switch-off) 55%, transparent);
+    --slider-track: linear-gradient(to right, var(--color-cta-bg) var(--mp-slider-fill), var(--slider-rail) var(--mp-slider-fill));
+    --slider-ring: 3px;
+    --slider-shadow: inset 0 0 0 var(--slider-ring) var(--color-cta-text), 0 0 0 1px var(--color-border);
+    appearance: none;
+    background: transparent;
+    border-radius: var(--radius-md);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    html:not([data-mp-motion='off']) .mp-slider {
+      --slider-transition: box-shadow var(--mp-motion-press) var(--mp-ease);
+    }
+  }
+  .mp-slider:enabled:hover { --slider-ring: 2px; }
+  .mp-slider:enabled:active { --slider-ring: 4px; }
+  .mp-slider:disabled { opacity: 0.55; }
+  .mp-slider::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--slider-track);
+  }
+  .mp-slider::-moz-range-track {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--slider-track);
+  }
+  .mp-slider::-webkit-slider-thumb {
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    margin-top: -6px;
+    border-radius: 50%;
+    background: var(--color-cta-bg);
+    box-shadow: var(--slider-shadow);
+    transition: var(--slider-transition, none);
+  }
+  .mp-slider::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--color-cta-bg);
+    box-shadow: var(--slider-shadow);
+    transition: var(--slider-transition, none);
+  }
+}
+
 /* Paint over the existing border so focus never changes the field's size. */
 :is(.mp-input, .mp-select-trigger, .mp-field):hover:not(:disabled, [aria-disabled="true"], [aria-invalid="true"], :focus) {
   border-color: color-mix(in srgb, var(--color-border-strong) 72%, var(--color-text-primary));
