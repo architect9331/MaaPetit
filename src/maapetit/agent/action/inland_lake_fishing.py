@@ -1760,7 +1760,16 @@ class _ContinuousLinePatrol:
                 if plan.found and not plan.at_dead_end and abs(plan.bearing_deg) <= 22.0 and plan.reach_px >= 90.0:
                     break
                 if plan.found and not plan.at_dead_end:
-                    if prev_startup_bearing is not None and prev_startup_bearing * plan.bearing_deg < 0.0:
+                    sym_flip = (
+                        self.pivot_lock_sign != 0
+                        and abs(plan.bearing_deg) >= 75.0
+                        and plan.bearing_deg * self.pivot_lock_sign < 0.0
+                    )
+                    if sym_flip:
+                        # Symmetric horizontal line (~80-90 deg): hold the locked side at full step
+                        # instead of treating the opposite arm as small-angle overshoot and damping to 12px.
+                        startup_flips = 0
+                    elif abs(plan.bearing_deg) < 75.0 and prev_startup_bearing is not None and prev_startup_bearing * plan.bearing_deg < 0.0:
                         startup_flips += 1
                     else:
                         startup_flips = 0
@@ -1768,7 +1777,7 @@ class _ContinuousLinePatrol:
                     gain = self.cam_px_per_deg * 0.85 if self.cam_px_per_deg is not None else 5.0
                     damp = 0.5 ** startup_flips
                     dx = int(max(-240, min(240, round(plan.bearing_deg * gain * damp))))
-                    if (
+                    if sym_flip or (
                         startup_flips == 0
                         and self.pivot_lock_sign != 0
                         and abs(plan.bearing_deg) > 40.0
@@ -2106,7 +2115,8 @@ class _ContinuousLinePatrol:
                 return ("corner_needs_camera", 0.0)
             cur_sign = 1 if ctrl_bearing >= 0.0 else -1
             if self.pivoting and self._pivot_last_sign != 0 and cur_sign != self._pivot_last_sign:
-                self._pivot_flip_streak += 1
+                if abs(ctrl_bearing) < 75.0:
+                    self._pivot_flip_streak += 1
             elif not self.pivoting:
                 self._pivot_ticks = 0
                 self._pivot_flip_streak = 0
@@ -2137,17 +2147,21 @@ class _ContinuousLinePatrol:
                 self._pivot_cum_dx = 0
             if self.pivot_lock_sign != 0:
                 self._pivot_lock_ticks += 1
+            lock_hold_dx = max(700, int(round(65.0 * self.cam_px_per_deg))) if self.cam_px_per_deg is not None else 700
+            lock_reset_dx = max(900, int(round(85.0 * self.cam_px_per_deg))) if self.cam_px_per_deg is not None else 900
+            sym_locked = False
             if self.pivot_lock_sign != 0 and yaw_dx * self.pivot_lock_sign < 0:
                 # Only hold monotonic direction during genuine ~80-90° symmetric horizontal-line
-                # flip-flops within a single corner budget (~700 dx / <= 5 ticks). Beyond that,
+                # flip-flops within a single corner budget (~700 dx or ~65° calibrated / <= 5 ticks). Beyond that,
                 # unlock immediately so Z-bends (L->R) or slight 90° overshoots NEVER spin 180°!
-                if abs(ctrl_bearing) >= 75.0 and self._pivot_cum_dx < 700 and self._pivot_lock_ticks <= 5:
+                if abs(ctrl_bearing) >= 75.0 and self._pivot_cum_dx < lock_hold_dx and self._pivot_lock_ticks <= 5:
                     yaw_dx = self.pivot_lock_sign * max(160, abs(yaw_dx))
+                    sym_locked = True
                 else:
                     self.pivot_lock_sign = 1 if ctrl_bearing >= 0.0 else -1
                     self._pivot_lock_ticks = 1
                     self._pivot_cum_dx = 0
-            if self._pivot_flip_streak > 0:
+            if self._pivot_flip_streak > 0 and not sym_locked and abs(ctrl_bearing) < 75.0:
                 damp = 0.5 ** self._pivot_flip_streak
                 damped = int(round(yaw_dx * damp))
                 if abs(damped) < PIVOT_DAMPED_MIN_DX:
@@ -2161,13 +2175,13 @@ class _ContinuousLinePatrol:
             if one_shot_dx is not None:
                 yaw_dx = one_shot_dx
             self._pivot_cum_dx += abs(yaw_dx)
-            if self._pivot_lock_ticks >= 6 or self._pivot_cum_dx >= 900:
+            if self._pivot_lock_ticks >= 6 or self._pivot_cum_dx >= lock_reset_dx:
                 self._reset_pivot_lock()
             # Left out of the camera measure like the first step after walking: just after a pause the character
             # may still be settling where fishing left it.
             standing = (self.pivoting or self.at_corner) and not self._after_pause
             self.pivoting = True
-            self._pivot_last_sign = 1 if ctrl_bearing >= 0.0 else -1
+            self._pivot_last_sign = 1 if yaw_dx >= 0 else -1
             self.stop_walk(adapter)
             self.straight_ticks = 0
             self.sync_sprint(runtime, adapter, frame, now, want=False)

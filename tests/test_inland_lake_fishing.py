@@ -678,6 +678,74 @@ class InlandFishingVisionTests(unittest.TestCase):
         patrol.step(runtime, adapter, blank, p_zbend, now=1.4, align_camera=True, loop_at_end=True, has_fish_candidate=False, enable_sprint=False)
         self.assertGreater(cam_moves[-1], 0)
 
+    def test_symmetric_horizontal_corner_keeps_full_monotonic_step_without_damped_wiggle(self) -> None:
+        from types import SimpleNamespace
+        from maapetit.agent.action.inland_lake_fishing import _ContinuousLinePatrol
+        from maapetit.agent.navigation.line_contour import LineContour2DPlan
+
+        cam_moves: list[int] = []
+        patrol = _ContinuousLinePatrol(
+            plan_fn=lambda _f: LineContour2DPlan(found=False, at_dead_end=False),
+            camera_move_fn=lambda _c, dx, _dy=0: cam_moves.append(int(dx)),
+        )
+        runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: None, log=lambda *_a, **_kw: None)
+        adapter = SimpleNamespace(
+            foreground=lambda: True,
+            bindings={},
+            wait=lambda *_a, **_kw: None,
+            _down=lambda *_a, **_kw: None,
+            _up=lambda *_a, **_kw: None,
+        )
+        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+        # Alternating symmetric horizontal arms (+85 / -85 deg) must keep turning right at full step (>=160px),
+        # never damping down to 12px micro-wiggles (3 uncalibrated ticks = 900px budget).
+        for idx, deg in enumerate((85.0, -85.0, 84.0)):
+            plan = LineContour2DPlan(found=True, at_dead_end=False, bearing_deg=deg, preview_bearing_deg=deg, reach_px=180.0)
+            patrol.step(
+                runtime, adapter, blank, plan, now=1.0 + idx * 0.2,
+                align_camera=True, loop_at_end=True, has_fish_candidate=False, enable_sprint=False,
+            )
+        self.assertEqual(len(cam_moves), 3)
+        self.assertTrue(all(dx >= 160 for dx in cam_moves), f"expected full monotonic right turns, got {cam_moves}")
+
+        # Calibrated low-sensitivity camera (20 px/deg) needs >900px cumulative turn to clear 90 deg.
+        cal_moves: list[int] = []
+        patrol_cal = _ContinuousLinePatrol(
+            plan_fn=lambda _f: LineContour2DPlan(found=False, at_dead_end=False),
+            camera_move_fn=lambda _c, dx, _dy=0: cal_moves.append(int(dx)),
+        )
+        patrol_cal._cam_px_per_deg_samples = [20.0, 20.0, 20.0]
+        for idx, deg in enumerate((85.0, -85.0, -84.0, -83.0)):
+            plan = LineContour2DPlan(found=True, at_dead_end=False, bearing_deg=deg, preview_bearing_deg=deg, reach_px=180.0)
+            patrol_cal.step(
+                runtime, adapter, blank, plan, now=1.0 + idx * 0.2,
+                align_camera=True, loop_at_end=True, has_fish_candidate=False, enable_sprint=False,
+            )
+        self.assertEqual(len(cal_moves), 4)
+        self.assertTrue(all(dx >= 160 for dx in cal_moves), f"calibrated low-sens camera flipped early: {cal_moves}")
+
+        # Same symmetry during startup alignment must not damp away the pivot_lock_sign guard.
+        start_moves: list[int] = []
+        seq = iter((86.0, -86.0, 83.0, -81.0, 12.0))
+
+        def _plan(_f):
+            deg = next(seq, 12.0)
+            return LineContour2DPlan(found=True, at_dead_end=False, bearing_deg=deg, preview_bearing_deg=deg, reach_px=180.0)
+
+        patrol2 = _ContinuousLinePatrol(
+            plan_fn=_plan,
+            camera_move_fn=lambda _c, dx, _dy=0: start_moves.append(int(dx)),
+        )
+        rt2 = SimpleNamespace(
+            stopped=False, controller=object(), sleep=lambda _s: None,
+            log=lambda *_a, **_kw: None, capture=lambda: blank,
+        )
+        with patch.object(ilf, "pitch_to_top_down"), patch.object(ilf, "ensure_walk_mode"):
+            ok, reason, _, _ = patrol2.startup(rt2, adapter, align_camera=True)  # type: ignore[arg-type]
+        self.assertTrue(ok, reason)
+        self.assertEqual(len(start_moves), 4)
+        self.assertTrue(all(dx >= 160 for dx in start_moves), f"startup wiggled on symmetric line: {start_moves}")
+
     def test_issue_497_cv_spatial_gating_drops_disconnected_bridge_island_and_keeps_connected_corner(self) -> None:
         wl_nn = np.zeros((720, 1280), dtype=np.uint8)
         wl_nn[300:680, 632:648] = 255  # true neural white line along shore
