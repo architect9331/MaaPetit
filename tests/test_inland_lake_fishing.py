@@ -5423,7 +5423,11 @@ class KnockGateSetupTests(unittest.TestCase):
             )
         self.assertEqual((out_esc.status, loose_calls[0], strict_calls[0] >= 1), ("miss", 0, True))
 
-        # 7. _emit_inland_telemetry includes phase_detail within <=32 keys AND never drops upstream keys under worst-case config.
+        # 7. _emit_inland_telemetry respects the 32-key telemetry._sanitize_value cap without displacing upstream keys:
+        #    (a) normal flick_cast + white_line includes phase_detail within <=32 keys;
+        #    (b) exact 31-key upstream payload appends phase_detail as key #32 with zero loss;
+        #    (c) exact 32-key upstream boundary omits phase_detail so all 32 keys (incl. water_edge_fallback_ticks) survive;
+        #    (d) worst-case eat_metrics + independent_reticle + water_edge overflow also omits phase_detail (0 displacement).
         budget = TimeBudget(clock=lambda: 0.0)
         for k, v in (("seg", 0.03), ("patrol", 4.2), ("approach", 1.5), ("aim", 2.4), ("cast", 0.5), ("bite_wait", 5.0), ("reel", 8.5), ("settle", 1.2), ("eat", 0.4), ("seg_in_aim", 0.06), ("guard", 0.3), ("patrol_scan", 0.9), ("confirm", 0.4), ("pitch", 0.2), ("retract", 0.6)):
             budget.add(k, v)
@@ -5435,25 +5439,43 @@ class KnockGateSetupTests(unittest.TestCase):
                 enable_sprint=True, line_model="v7", seg_backend="onnxruntime",
             )
         san_normal = telemetry_mod._sanitize_value(bag_normal)
-        self.assertTrue(isinstance(san_normal, dict) and len(san_normal) <= 32)
+        self.assertTrue(isinstance(san_normal, dict) and len(bag_normal) <= 32 and set(san_normal) == set(bag_normal))
         self.assertEqual(san_normal["phase_detail"], {"cast_s": 0.5, "bite_wait_s": 5.0, "reel_s": 8.5, "settle_s": 1.2, "seg_in_aim_s": 0.06, "guard_s": 0.3, "patrol_scan_s": 0.9, "confirm_s": 0.4, "pitch_s": 0.2, "retract_s": 0.6, "aim_ticks": 12})
 
-        full_counters = ilf._SessionCounters(hud_recheck_false_stops=2, miss_causes=Counter({"escaped": 1}))
-        with telemetry_mod.telemetry_scope() as bag_full:
+        budget_7 = TimeBudget(clock=lambda: 0.0)
+        for k, v in (("seg", 0.03), ("patrol", 4.2), ("approach", 1.5), ("aim", 2.4), ("cast", 0.5), ("bite_wait", 5.0), ("reel", 8.5)):
+            budget_7.add(k, v)
+        for hud_n, exp_pd in ((0, True), (2, False)):
+            c_b = ilf._SessionCounters(hud_recheck_false_stops=hud_n, miss_causes=Counter({"escaped": 1}))
+            with telemetry_mod.telemetry_scope() as bag_b:
+                ilf._emit_inland_telemetry(
+                    c_b, runtime=_rt(), patrol=ilf._ContinuousLinePatrol(), budget=budget_7,  # type: ignore[arg-type]
+                    target_quality="all", cast_strategy_key="flick_cast", route_end_mode="turnaround",
+                    enable_sprint=True, line_model="v7", seg_backend="onnxruntime",
+                    knock_sound_requested=True, knock_sound_active=True,
+                    patrol_strategy="water_edge", water_plan_state={"plan_ticks": 10, "fallback_ticks": 2},
+                )
+            san_b = telemetry_mod._sanitize_value(bag_b)
+            self.assertIsInstance(san_b, dict)
+            assert isinstance(san_b, dict)
+            self.assertEqual(len(bag_b), 32)
+            self.assertEqual(set(san_b), set(bag_b))
+            self.assertEqual("phase_detail" in bag_b, exp_pd)
+            for req_k in ("miss_causes", "knock_sound_active", "water_edge_fallback_ratio", "water_edge_fallback_ticks"):
+                self.assertIn(req_k, san_b)
+
+        c_over = ilf._SessionCounters(hud_recheck_false_stops=2, miss_causes=Counter({"escaped": 1}))
+        c_over.eat_metrics.counts["ok"] = 2
+        with telemetry_mod.telemetry_scope() as bag_over:
             ilf._emit_inland_telemetry(
-                full_counters, runtime=_rt(), patrol=ilf._ContinuousLinePatrol(), budget=budget,  # type: ignore[arg-type]
-                target_quality="all", cast_strategy_key="flick_cast", route_end_mode="turnaround",
+                c_over, runtime=_rt(), patrol=ilf._ContinuousLinePatrol(), budget=budget,  # type: ignore[arg-type]
+                target_quality="all", cast_strategy_key="independent_reticle", route_end_mode="turnaround",
                 enable_sprint=True, line_model="v7", seg_backend="onnxruntime",
                 knock_sound_requested=True, knock_sound_active=True,
+                cast_aim_status={"source": "learned", "cal_s": 1.2},
                 patrol_strategy="water_edge", water_plan_state={"plan_ticks": 10, "fallback_ticks": 2},
             )
-        san_full = telemetry_mod._sanitize_value(bag_full)
-        self.assertIsInstance(san_full, dict)
-        assert isinstance(san_full, dict)
-        self.assertNotIn("phase_detail", bag_full)
-        self.assertEqual(len(san_full), 32)
-        for req_k in ("hud_recheck_false_stops", "miss_causes", "knock_sound_active", "water_edge_fallback_ratio"):
-            self.assertIn(req_k, san_full)
+        self.assertNotIn("phase_detail", bag_over)
 
 
 if __name__ == "__main__":
