@@ -1271,7 +1271,7 @@ export function FlowerWorkbenchModal({
                     ariaLabel={t('handbook.progress')}
                     options={['all', 'missing', 'owned'].map((id) => ({
                       value: id,
-                      label: t('handbook.progress') + ' · ' + t(`handbook.labels.${id}`),
+                      label: id === 'all' ? t('handbook.progress') : t(`handbook.labels.${id}`),
                     }))}
                   />
                   <button
