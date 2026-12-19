@@ -107,10 +107,11 @@ export interface ShellContextValue {
 const ShellContext = createContext<ShellContextValue | null>(null);
 
 /**
- * Breakpoint at which the inline navigation rail automatically collapses. Width only selects
- * this initial state; it never changes the rail's presentation or the seam toggle's visibility.
+ * Shared 1080px header breakpoint: the inline navigation rail automatically collapses below
+ * 1080px. Width only selects this initial state; it never changes the rail's presentation or
+ * the seam toggle's visibility.
  */
-export const NAV_AUTO_COLLAPSE_QUERY = '(max-width: 1023px)';
+export const NAV_AUTO_COLLAPSE_QUERY = '(max-width: 1079px)';
 
 export interface ShellProviderProps {
   showAddTaskPanel: boolean;

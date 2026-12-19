@@ -60,4 +60,12 @@ describe('island strategy comparisons', () => {
     }
     expect(strategyScopes(null).size).toBe(0);
   });
+
+  it('recognizes predictive_flick for pond A/B comparison against flick_cast', () => {
+    const pred = sample('white_line', 'predictive_flick', 14, 15, 300);
+    const base = sample('white_line', 'flick_cast', 10, 15, 300);
+    const result = compareStrategies(pond(pred, pred, base, base), 'speed');
+    expect(result.winner?.name).toBe('白线寻路 × 预判快瞄');
+    expect(result.cast.map((row) => row.name)).toEqual(['预判快瞄', '直推快瞄']);
+  });
 });

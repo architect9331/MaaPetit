@@ -89,7 +89,7 @@ describe('desktop navigation collapse', () => {
   });
 
   it('uses the breakpoint only for automatic collapse and lets manual toggles override it', () => {
-    expect(shell).toContain("export const NAV_AUTO_COLLAPSE_QUERY = '(max-width: 1023px)';");
+    expect(shell).toContain("export const NAV_AUTO_COLLAPSE_QUERY = '(max-width: 1079px)';");
     expect(shell).toContain('const autoCollapsed = useMediaQuery(NAV_AUTO_COLLAPSE_QUERY);');
     expect(shell).toContain('const [sidebarCollapsed, setSidebarCollapsed] = useState(autoCollapsed);');
     expect(shell).toMatch(

@@ -32,6 +32,8 @@ from maapetit.agent.adaptive_flick import (
     AdaptiveProfile, AxisResponse, CastMode, SwimTrack, camera_shift, raw_size, safe_lead, scene_sample,
 )
 from maapetit.agent.img_types import Frame, MaskBool
+from maapetit.agent.pond_patrol import PondPatrol
+from maapetit.agent.pond_response import PondResponse
 from maapetit.agent.game_view import clamp_hs, horizontal_scale_of
 from maapetit.agent.cast_aim_calibration import (
     CAST_AIM_GAIN_MAX,
@@ -44,7 +46,7 @@ from maapetit.agent.cast_aim_prediction import (
     SpeedBand,
 )
 from maapetit.agent.flick_calibration import (
-    ADAPTIVE_GAIN_MAX, FlickCalibration, FlickModel, FlickObservation, FlickTrial, MotionContext, plan_z,
+    ADAPTIVE_GAIN_MAX, FlickCalibration, FlickModel, FlickObservation, FlickTrial, MotionContext, PondMotion, plan_z,
 )
 from maapetit.agent.coastal_ai import get_coastal_segmenter, get_fish_detector, get_reticle_classifier
 from maapetit.agent import debug_hud, video_annotations
@@ -205,6 +207,7 @@ _COASTAL_CAST_CENTER_MAX_NUDGES = 2
 # (one bounded nudge when available) or keep aiming instead of direct release.
 _COASTAL_CAST_SAFE_RELEASE_MAX_OFFSET = 40.0
 _COASTAL_CAST_MOVING_SKIP_MAX_OFFSET = 32.0
+_POND_RELEASE_TOLERANCE_PX = 40.0
 _COASTAL_CAST_CENTER_RECHECK_HEADROOM_S = 0.18
 _CAST_AIM_STEP_SETTLE_S = 0.065
 _CAST_FLICK_STEP_SETTLE_S = 0.050
@@ -290,6 +293,30 @@ def normalize_coastal_cast_strategy(raw: object) -> str:
 def resolve_coastal_cast_strategy(raw: object) -> CoastalCastStrategySpec:
     """Resolve a coastal casting strategy key into its behavior specification."""
     return COASTAL_CAST_STRATEGY_SPECS[normalize_coastal_cast_strategy(raw)]
+
+
+DEFAULT_INLAND_CAST_STRATEGY = "predictive_flick"
+INLAND_CAST_STRATEGY_SPECS: dict[str, CoastalCastStrategySpec] = {
+    "predictive_flick": CoastalCastStrategySpec(
+        key="predictive_flick",
+        label_zh="预判快瞄",
+        verify_fish_before_release=True,
+        predictive_lead=True,
+        direct_first_move=True,
+    ),
+    **COASTAL_CAST_STRATEGY_SPECS,
+}
+
+
+def normalize_inland_cast_strategy(raw: object) -> str:
+    """Normalize inland pond casting strategy to a registered strategy key."""
+    val = str(raw or DEFAULT_INLAND_CAST_STRATEGY).strip().lower()
+    return val if val in INLAND_CAST_STRATEGY_SPECS else DEFAULT_INLAND_CAST_STRATEGY
+
+
+def resolve_inland_cast_strategy(raw: object) -> CoastalCastStrategySpec:
+    """Resolve an inland pond casting strategy key into its behavior specification."""
+    return INLAND_CAST_STRATEGY_SPECS[normalize_inland_cast_strategy(raw)]
 
 
 def normalize_fish_target_quality(raw: object) -> str:
@@ -573,6 +600,7 @@ class CoastalAdaptiveTracker:
         self.adaptive_profile: AdaptiveProfile | None = None
         self._flick_cache: AimGainCache | FlickCalibration | None = None
         self._flick_trial: FlickTrial | _IndependentGainTrial | None = None
+        self.pond_patrol: PondPatrol | None = None
         self._aim_log_label = "甩狙"
         self._independent_gain_history = _IndependentGainHistory()
         # Independent cast-aim only: online samples are held in memory until a
@@ -606,7 +634,17 @@ class CoastalAdaptiveTracker:
         self._adaptive_speed_prev_at = 0.0
         self._lead_transition_until = 0.0
 
-    def begin_flick(self, runtime: RuntimeProtocol, mode: Literal["coastal", "pond"]) -> None:
+    def start_pond_patrol(self) -> PondPatrol:
+        self.pond_patrol = PondPatrol(_CAST_MOVING_SPEED)
+        return self.pond_patrol
+
+    def begin_flick(
+        self,
+        runtime: RuntimeProtocol,
+        mode: Literal["coastal", "pond"],
+        *,
+        pond_motion: bool | None = None,
+    ) -> None:
         """Load once per capture geometry, after the first real screenshot."""
         viewport = getattr(runtime, "frame_viewport", None)
         key = (mode, *viewport.content_size) if viewport is not None else None
@@ -627,6 +665,8 @@ class CoastalAdaptiveTracker:
             or (key is not None and not current_flick)
         ):
             self._flick_mode = mode
+            if self.pond_patrol is not None:
+                self.pond_patrol.response = PondResponse()
             self._flick_cache = FlickCalibration(key) if key is not None else None
             saved = self._flick_cache.load() if self._flick_cache else None
             self._flick_model = saved or FlickModel()
@@ -634,6 +674,11 @@ class CoastalAdaptiveTracker:
             self._correction_gain.clear()
             self._independent_gain_history = _IndependentGainHistory((None, None))
         self._flick_trial = self._flick_model.snapshot()
+        use_pond_motion = (mode == "pond") if pond_motion is None else bool(pond_motion)
+        if use_pond_motion:
+            self._flick_trial.pond_motion = PondMotion(
+                device=self.pond_patrol.response if self.pond_patrol is not None else None,
+            )
 
     def finish_flick(
         self,
@@ -4285,6 +4330,45 @@ def _fish_tracking_radius(dt: float) -> float:
     return max(75.0, min(145.0, 55.0 + 180.0 * max(0.0, dt)))
 
 
+# Logged pond swims stay below ~100 px/s. Fish in one school sit 100-170 px
+# apart, so the generic radius can hand a hidden target to its neighbour.
+_POND_IDENTITY_SPEED = 160.0
+_POND_IDENTITY_SLACK = 25.0
+
+
+def _pond_identity_radius(dt: float) -> float:
+    """Largest displacement still explained by one pond fish between two frames."""
+    return min(_fish_tracking_radius(dt), _POND_IDENTITY_SLACK + _POND_IDENTITY_SPEED * max(0.0, dt))
+
+
+def _pond_projected_target(target: _TrackedFish, shift: tuple[float, float], now: float) -> tuple[float, float]:
+    lead = min(max(0.0, now - target.last_seen_at), 0.6) if target.vel_samples else 0.0
+    return (target.x + shift[0] + target.vx * lead, target.y + shift[1] + target.vy * lead)
+
+
+def capture_view_scale(runtime: object) -> tuple[float, float]:
+    """Residual (horizontal, vertical) squeeze of the normalized 1280x720 frame."""
+    sx = getattr(runtime, "capture_horizontal_scale", 1.0)
+    sy = getattr(runtime, "capture_vertical_scale", 1.0)
+    return (float(sx) if isinstance(sx, (int, float)) and sx > 0 else 1.0,
+            float(sy) if isinstance(sy, (int, float)) and sy > 0 else 1.0)
+
+
+def _ref_dist(dx: float, dy: float, scale: tuple[float, float] = (1.0, 1.0)) -> float:
+    """World distance in 16:9 reference pixels. 16:10 frames arrive squeezed
+    vertically and 21:9 frames horizontally, so undo that before comparing
+    against thresholds measured on 16:9. Window size cancels in normalization."""
+    return math.hypot(dx / scale[0], dy / scale[1])
+
+
+def _is_pond_target(
+    fish: FishShadow, target: _TrackedFish, shift: tuple[float, float], now: float,
+    scale: tuple[float, float] = (1.0, 1.0),
+) -> bool:
+    px, py = _pond_projected_target(target, shift, now)
+    return _ref_dist(fish.cx - px, fish.cy - py, scale) <= _pond_identity_radius(now - target.last_seen_at)
+
+
 def _subpixel_peak_2d(res: Frame, mx: int, my: int) -> tuple[float, float]:
     """Parabolic 1D sub-pixel refinement along X and Y around a `matchTemplate` peak."""
     rh, rw = res.shape[:2]
@@ -4755,6 +4839,12 @@ class _ReticleServo:
             else None
         )
         self._base_y = self.trial.gain(1) if self.trial else 3.2
+        # Snapshot before allow_flick() consumes the consecutive-overrun guard.
+        # A single suspect sample alone does not invalidate the learned gains.
+        self._guard_pond = tracker.flick_overran or (
+            self.trial is not None and self.trial.pond_motion is not None
+            and any(d.candidate is not None for d in tracker._flick_model.detectors)
+        )
         self.aim_x = self.aim_y = 0.0
         self.move_seq = 0
         self.near_move = False
@@ -5008,6 +5098,11 @@ class _ReticleServo:
         p = self.trial.perspective(ret.cx, self.aim_x, dy, self._vertical_scale)
         return self.trial.frozen[0].coupling * p
 
+    @property
+    def full_pond_move(self) -> bool:
+        return (self.trial is not None and self.trial.pond_motion is not None
+                and not self._guard_pond and not self._tracker.flick_overran)
+
     def approach_move(
         self,
         ret: CastReticle,
@@ -5026,6 +5121,25 @@ class _ReticleServo:
             base = self.trial.gain(1)
             self.gain_y *= base / self._base_y
             self._base_y = base
+        if self.full_pond_move:
+            # The aim point already includes safe fish travel. Cover it in one
+            # observation interval, scaling both axes together only for time.
+            dy = round(ey * self.gain_y)
+            dx = round((ex - self.passive_x(ret, dy)) * self.gain_x)
+            motion = self.trial.pond_motion if self.trial else None
+            if motion and motion.device and self.trial and self.calibrated:
+                # Acceleration acts on each relative input, not the total sweep.
+                y_shape = self.trial.gain(1) * self.trial.frozen[1].predict(0)[0] / self._vertical_scale
+                # Perspective is a function of vertical image travel, independent
+                # of how many accelerated mouse counts produce that travel.
+                passive = self.passive_x(ret, round(ey * self.trial.gain(1) / self._vertical_scale))
+                adjusted = motion.device.command(
+                    ex - passive, ey * y_shape, self.gain_x, self.gain_y / y_shape, int(self.chunk_budget),
+                )
+                if adjusted is not None:
+                    return adjusted
+            scale = max(1.0, abs(dx) / (460 * self.chunk_budget), abs(dy) / (260 * self.chunk_budget))
+            return round(dx / scale), round(dy / scale)
         if direct and dist > _CAST_DIRECT_MIN_DISTANCE:
             # Use one feedback interval, even if the vertical input needs splitting.
             # Budget more chunks only after observing the relevant axes. Keep the
@@ -6014,7 +6128,10 @@ def _compute_steering_step(
     target = active.target
     dist = math.hypot(target.x - ret.cx, target.y - ret.cy)
     # A red ring already on the centroid still needs a way back to water.
+    pond = _pond_intercept(servo, target) if predictive_lead and ret.state == "miss" else None
     following = predictive_lead and target.moving and (ret.state != "red" or dist >= 3.0)
+    if pond is not None:
+        following = following or pond != (0.0, 0.0)
     if (
         isinstance(active, _MicroProbing)
         and (following or math.hypot(target.x - active.anchor[0], target.y - active.anchor[1]) > 48.0)
@@ -6081,11 +6198,15 @@ def _compute_steering_step(
         direct_first_move and target.live_synced and isinstance(phase, _ApproachTarget)
         and dist > _CAST_DIRECT_MIN_DISTANCE
     )
-    # Keep the first flick and its crossing test on the same physical target.
-    lead_x, lead_y = target.lead_offset(enabled=following and not direct and ret.state == "miss")
+    if pond is not None:
+        lead_x, lead_y = pond
+    else:
+        lead_x, lead_y = target.lead_offset(enabled=following and not direct and ret.state == "miss")
     lead_x += adaptive_x
     lead_y += adaptive_y
-    if lead_x or lead_y:
+    if direct and pond is not None and (lead_x or lead_y):
+        runtime.log(f"预判快瞄首推提前量 ({lead_x:.1f},{lead_y:.1f})px。", detail=True)
+    elif lead_x or lead_y:
         runtime.log(
             f"移动鱼纠偏：速度 ({target.vx:.1f},{target.vy:.1f})px/s，提前量 ({lead_x:.1f},{lead_y:.1f})px。",
             detail=True,
@@ -6095,7 +6216,7 @@ def _compute_steering_step(
         # Independent aim took a safe waypoint around the unreachable centre;
         # this must not be treated as a direct first-hit attempt.
         direct = False
-    if move == (0, 0) and (lead_x or lead_y):
+    if move == (0, 0) and (lead_x or lead_y or (pond is not None and following)):
         # Already at the intercept. Reobserve instead of sending an empty command.
         return _SteeringMove(phase=active, move=None)
     return _SteeringMove(phase=active, move=move, direct=direct)
@@ -6474,6 +6595,41 @@ class _DirectHitSlipped:
 _DirectHitOutcome = _DirectHitConfirmed | _DirectHitSlipped
 
 
+def _pond_packet_size(dx: int, dy: int) -> float:
+    return math.hypot(dx, dy) / max(1, math.ceil(abs(dx) / 460), math.ceil(abs(dy) / 260))
+
+
+def _observe_pond_response(
+    trial: FlickTrial, obs: FlickObservation | None, shift: tuple[float, float], now: float,
+) -> None:
+    motion, move = trial.pond_motion, trial.pending
+    if not motion or not motion.device or not move or move.retry or move.probing:
+        return
+    before = move.before
+    if before.captured_at == motion.first_at and now > before.captured_at:
+        motion.first_feedback = now - before.captured_at
+    if (not obs or now <= before.captured_at or not before.association_valid or not obs.association_valid
+            or before.track_epoch != obs.track_epoch or obs.frame_id != before.frame_id + 1
+            or before.reticle_state == "red" or obs.reticle_state not in ("hit", "miss")):
+        return
+    device = motion.device
+    device.record_lock((obs.reticle_xy[0] - obs.fish_xy[0], obs.reticle_xy[1] - obs.fish_xy[1]),
+                       obs.reticle_state == "hit")
+    # A stationary ring relative to the world supplies no sensitivity evidence.
+    # Fish position is used for association only. Never absorb swimming into gain.
+    dx = obs.reticle_xy[0] - before.reticle_xy[0] - shift[0]
+    dy = obs.reticle_xy[1] - before.reticle_xy[1] - shift[1]
+    packet = _pond_packet_size(*move.sent)
+    z = plan_z(before.reticle_xy[1], before.reticle_xy[1] + dy, move.frame_h)
+    if trial.confidence(0):
+        shear = trial.frozen[0].coupling * ((before.reticle_xy[0] + dx / 2) / trial.frame_w - 0.5)
+        device.observe_axis(0, packet, move.sent[0], dx - shear * dy)
+    if trial.confidence(1):
+        y_axis = trial.frozen[1]
+        travel = dy / move.vertical_scale * y_axis.predict(0)[0] / y_axis.predict(z)[0]
+        device.observe_axis(1, packet, move.sent[1], travel)
+
+
 def _observe_flick(
     trial: FlickTrial,
     ret: CastReticle | None,
@@ -6495,19 +6651,48 @@ def _observe_flick(
     if ret is not None and fish is not None and any(f is fish for f in fishes):
         anchor = (fish.cx, fish.cy)
         radius = _fish_tracking_radius(0)
+        scale = (1.0, 1.0)
         if previous is not None and not reset:
             anchor = (previous.x + shift[0], previous.y + shift[1])
             radius = _fish_tracking_radius(now - previous.last_seen_at)
-        matches = [f for f in fishes if math.hypot(f.cx - anchor[0], f.cy - anchor[1]) <= radius]
+            if trial.pond_motion is not None and not (trial.pending and trial.pending.direct):
+                # The opening push moves the camera too far to bound by swim speed.
+                # Later moves must not measure a school neighbour as fish speed or gain.
+                radius = _pond_identity_radius(now - previous.last_seen_at)
+                scale = capture_view_scale(runtime)
+        matches = [f for f in fishes if _ref_dist(f.cx - anchor[0], f.cy - anchor[1], scale) <= radius]
         valid = len(matches) == 1 and matches[0] is fish
         if previous is not None and not reset and previous.is_gold != fish.is_gold:
             trial.epoch += 1
             valid = False
         observation = FlickObservation(trial.frame_id, now, trial.epoch, (ret.cx, ret.cy),
                                        (fish.cx, fish.cy), ret.state, valid)
+    if trial.pond_motion is not None:
+        if not clamped:
+            _observe_pond_response(trial, observation, shift, now)
+        trial.pond_motion.observe(
+            trial, None if clamped else observation, shift, min_speed=_CAST_MOVING_SPEED,
+            max_lead=(_COASTAL_CAST_CENTER_MAX_STEP if fish is not None and fish.lead_water is not None
+                      else _CAST_LEAD_MAX_PX),
+        )
     detail = trial.settle(observation, "限幅" if clamped else "")
     if detail:
         runtime.log(f"甩狙观测：{detail}", detail=True)
+
+
+def _pond_intercept(servo: _ReticleServoLike, target: _TrackedFish) -> tuple[float, float] | None:
+    """None leaves other strategies untouched. Zero cancels stale or unsafe pond lead."""
+    trial = getattr(servo, "trial", None)
+    if not isinstance(trial, FlickTrial) or trial.pond_motion is None:
+        return None
+    motion = trial.pond_motion
+    fish = target.detection
+    if (fish is None or motion.last is None or motion.last.captured_at != target.last_seen_at
+            or motion.last.fish_xy != (fish.cx, fish.cy)):
+        return (0.0, 0.0)
+    if fish.lead_water is not None and motion.ahead != (0.0, 0.0):
+        return safe_lead(fish.lead_water, fish.cx, fish.cy, motion.ahead)
+    return motion.ahead
 
 
 def _plan_verified_center_nudge(
@@ -6517,6 +6702,9 @@ def _plan_verified_center_nudge(
     tracked: _TrackedFish | None,
     center_nudges_done: int,
     predictive_lead: bool,
+    pond_lead: tuple[float, float] | None = None,
+    full_pond_move: bool = False,
+    view_scale: tuple[float, float] = (1.0, 1.0),
     first_min_offset: float | None = None,
     second_min_offset: float | None = None,
 ) -> tuple[tuple[float, float] | None, float, bool]:
@@ -6525,9 +6713,26 @@ def _plan_verified_center_nudge(
     Returns ``(nudge_vector_px_or_None, step_fraction, skipped_moving)``.
     """
     edge_dist = math.hypot(edge_x, edge_y)
+    # A bank can veto the offset while the tracked fish is still moving.
     first_min = _COASTAL_CAST_CENTER_MIN_OFFSET if first_min_offset is None else float(first_min_offset)
     second_min = _COASTAL_CAST_CENTER_SECOND_MIN_OFFSET if second_min_offset is None else float(second_min_offset)
     is_moving = tracked is not None and tracked.moving
+    # Pond direct casts already move the full offset, so each recentre is a
+    # second recheck (~0.3s). Pond logs caught every release within 40px of the
+    # fish centre and lost ~1 in 5 between 40 and 60px.
+    skip_offset = _POND_RELEASE_TOLERANCE_PX if full_pond_move else _COASTAL_CAST_MOVING_SKIP_MAX_OFFSET
+    if pond_lead is not None and (is_moving or pond_lead != (0.0, 0.0)):
+        # Keep a good lock when the fish is approaching. Correct once when
+        # its projected position would leave the near-centre tolerance.
+        ax, ay = edge_x + pond_lead[0], edge_y + pond_lead[1]
+        distance = math.hypot(ax, ay)
+        judged = _ref_dist(ax, ay, view_scale) if full_pond_move else distance
+        if center_nudges_done or judged <= skip_offset:
+            return None, 0.0, True
+        if full_pond_move:
+            return (ax, ay), 1.0, False
+        step = min(_COASTAL_CAST_CENTER_STEP_FRACTION, _COASTAL_CAST_CENTER_MAX_STEP / distance)
+        return (ax * step, ay * step), step, False
     if is_moving:
         assert tracked is not None
         lead_x, lead_y = tracked.lead_offset(enabled=predictive_lead)
@@ -6549,8 +6754,13 @@ def _plan_verified_center_nudge(
     if center_nudges_done >= max_nudges:
         return (None, 0.0, False)
     min_offset = first_min if center_nudges_done == 0 else second_min
+    if full_pond_move:
+        min_offset = _POND_RELEASE_TOLERANCE_PX
+        edge_dist = _ref_dist(edge_x, edge_y, view_scale)
     if edge_dist < min_offset:
         return (None, 0.0, False)
+    if full_pond_move:
+        return (edge_x, edge_y), 1.0, False
     base_frac = (
         _COASTAL_CAST_CENTER_STEP_FRACTION
         if center_nudges_done == 0
@@ -6558,6 +6768,58 @@ def _plan_verified_center_nudge(
     )
     step = min(base_frac, _COASTAL_CAST_CENTER_MAX_STEP / edge_dist)
     return ((edge_x * step, edge_y * step), step, False)
+
+
+def _pond_recheck_targets(
+    compatible: list[FishShadow],
+    anchor: tuple[float, float],
+    nearby: FishShadow | None,
+    target: _TrackedFish | None,
+    shift: tuple[float, float],
+    now: float,
+    *,
+    hidden_lock: bool,
+    runtime: RuntimeProtocol,
+) -> tuple[FishShadow | None, FishShadow | None]:
+    """Return the release candidate and the fish to re-aim at in a pond recheck.
+
+    The bright solid ring often hides the fish it locked. A stable solid ring
+    already proves a fish is inside the game's landing radius, so a shadow
+    farther away belongs to another school member, not to a moving target.
+    Re-aiming there makes the ring oscillate between two fish.
+    """
+    if target is not None and not target.live_synced:
+        target = None
+    own = None
+    if target is not None:
+        px, py = _pond_projected_target(target, shift, now)
+        own = min(
+            (f for f in compatible if _is_pond_target(f, target, shift, now, capture_view_scale(runtime))),
+            key=lambda f: math.hypot(f.cx - px, f.cy - py),
+            default=None,
+        )
+    if hidden_lock:
+        if nearby is None:
+            if own is not None:
+                # Positive evidence: the aimed fish itself is visible outside the ring.
+                return None, own
+            if compatible:
+                gap = min(math.hypot(f.cx - anchor[0], f.cy - anchor[1]) for f in compatible)
+                runtime.log(f"白实线遮住目标鱼影，忽略 {gap:.0f}px 外的其他鱼影。", detail=True)
+            return None, None
+        if target is not None and nearby is not own:
+            px, py = _pond_projected_target(target, shift, now)
+            if math.hypot(px - anchor[0], py - anchor[1]) <= _COASTAL_CAST_VERIFY_RADIUS:
+                # The aimed fish should still be under the ring. Don't recentre onto a neighbour.
+                runtime.log("白实线仍锁定目标位置，不向同群其他鱼影收心。", detail=True)
+                return None, None
+        return nearby, nearby
+    if nearby is not None:
+        return nearby, nearby
+    if own is not None:
+        return None, own
+    # Switch fish only after the aimed one has left the ring and the view.
+    return None, match_fish_shadow(compatible, anchor, max_distance=_CAST_TARGET_SNAP_RADIUS)
 
 
 def _confirm_verified_hit(
@@ -6631,17 +6893,34 @@ def _confirm_verified_hit(
     require_gold = (cur_target is not None and cur_target.is_gold) or quality_policy == "gold_only"
     compatible = [f for f in recheck_fish if not require_gold or f.is_gold]
     anchor = (recheck_ret.cx, recheck_ret.cy) if recheck_ret is not None else preview_xy
+    shift = move_bg
+    if camera is not None:
+        if reuse_frame is None:
+            camera.observe(frame)
+        move_bg = camera.move_shift
+        shift = camera.consume_fish_shift()
+    trial = getattr(servo, "trial", None)
+    if not isinstance(trial, FlickTrial):
+        trial = None
+    pond_direct = trial is not None and trial.pond_motion is not None
     nearby = match_fish_shadow(compatible, anchor, max_distance=_COASTAL_CAST_VERIFY_RADIUS)
-    # Look for positive evidence that the fish moved outside the ring. Don't
-    # treat a detector miss (the bright ring can cover the fish) as movement.
-    relocated = nearby or match_fish_shadow(
-        compatible, anchor, max_distance=_CAST_TARGET_SNAP_RADIUS,
-    )
     wrong_quality = require_gold and match_fish_shadow(
         recheck_fish, anchor, max_distance=_COASTAL_CAST_VERIFY_RADIUS, is_gold=False,
     ) is not None
     drift = math.hypot(anchor[0] - preview_xy[0], anchor[1] - preview_xy[1])
     stable_lock = (reuse_frame is None or reuse_anchor_xy is not None) and drift <= _COASTAL_CAST_RECHECK_DRIFT
+    solid = recheck_ret is not None and recheck_ret.state == "hit"
+    if pond_direct:
+        nearby, relocated = _pond_recheck_targets(
+            compatible, anchor, nearby, cur_target, shift, captured_at,
+            hidden_lock=solid and stable_lock and not wrong_quality, runtime=runtime,
+        )
+    else:
+        # Look for positive evidence that the fish moved outside the ring. Don't
+        # treat a detector miss (the bright ring can cover the fish) as movement.
+        relocated = nearby or match_fish_shadow(
+            compatible, anchor, max_distance=_CAST_TARGET_SNAP_RADIUS,
+        )
     can_cast_without_detection = stable_lock and relocated is None and not wrong_quality
     needs_unseen_confirm = (
         recheck_ret is not None
@@ -6694,28 +6973,37 @@ def _confirm_verified_hit(
         relocated = unseen_res.relocated
         can_cast_without_detection = unseen_res.can_cast_without_detection
         confirmed_on_fresh_frame2 = True
-    locked = recheck_ret is not None and recheck_ret.state == "hit" and (nearby is not None or can_cast_without_detection)
-    shift = move_bg
-    if camera is not None:
-        if reuse_frame is None or confirmed_on_fresh_frame2:
+        if camera is not None:
             camera.observe(frame)
-        move_bg = camera.move_shift
-        shift = camera.consume_fish_shift()
+            move_bg = camera.move_shift
+            shift = camera.consume_fish_shift()
+        drift = math.hypot(anchor[0] - preview_xy[0], anchor[1] - preview_xy[1])
+        stable_lock = drift <= _COASTAL_CAST_RECHECK_DRIFT
+        solid = recheck_ret is not None and recheck_ret.state == "hit"
+        if pond_direct:
+            wrong_quality = require_gold and match_fish_shadow(
+                recheck_fish, anchor, max_distance=_COASTAL_CAST_VERIFY_RADIUS, is_gold=False,
+            ) is not None
+            nearby, relocated = _pond_recheck_targets(
+                compatible, anchor, nearby, cur_target, shift, captured_at,
+                hidden_lock=solid and stable_lock and not wrong_quality, runtime=runtime,
+            )
+            can_cast_without_detection = stable_lock and relocated is None and not wrong_quality
+    locked = recheck_ret is not None and recheck_ret.state == "hit" and (nearby is not None or can_cast_without_detection)
     # The ring can pick up a different fish. Carry motion only across a
     # unique, camera-compensated match to the previous live shadow.
     tracked = None
     if relocated is not None and cur_target is not None and cur_target.live_synced:
         previous = cur_target.shifted(*shift)
-        radius = _fish_tracking_radius(captured_at - previous.last_seen_at)
-        matches = [f for f in compatible if math.hypot(f.cx - previous.x, f.cy - previous.y) <= radius]
+        dt = captured_at - previous.last_seen_at
+        radius = _pond_identity_radius(dt) if pond_direct else _fish_tracking_radius(dt)
+        scale = capture_view_scale(runtime) if pond_direct else (1.0, 1.0)
+        matches = [f for f in compatible if _ref_dist(f.cx - previous.x, f.cy - previous.y, scale) <= radius]
         if len(matches) == 1 and matches[0] is relocated and previous.is_gold == relocated.is_gold:
             tracked = previous.updated_from_match(relocated, captured_at)
             if tracked.turn_detected and active_tracker is not None:
                 active_tracker.mark_cast_dirty("鱼影掉头")
     first_hit = False
-    trial = getattr(servo, "trial", None)
-    if not isinstance(trial, FlickTrial):
-        trial = None
     if trial:
         first_hit = bool(locked and trial.pending and trial.pending.direct)
         _observe_flick(
@@ -6741,6 +7029,10 @@ def _confirm_verified_hit(
                 edge_y += nearby.bank_offset[1]
             edge_dist = math.hypot(edge_x, edge_y)
             final_edge_dist = edge_dist
+            full_pond_move = isinstance(servo, _ReticleServo) and servo.full_pond_move
+            pond_lead = _pond_intercept(servo, tracked) if predictive_lead and tracked else None
+            if full_pond_move and pond_lead is None:
+                pond_lead = (0.0, 0.0)
             skipped_moving = False
             nudge_vec: tuple[float, float] | None = None
             if isinstance(servo, _AdaptiveReticleServo):
@@ -6760,10 +7052,20 @@ def _confirm_verified_hit(
                     tracked=tracked,
                     center_nudges_done=center_nudges_done,
                     predictive_lead=predictive_lead,
+                    pond_lead=pond_lead,
+                    full_pond_move=full_pond_move,
+                    view_scale=capture_view_scale(runtime),
                     first_min_offset=center_min_offset,
                     second_min_offset=center_second_min_offset,
                 )
-            unsafe_release = edge_dist >= _COASTAL_CAST_SAFE_RELEASE_MAX_OFFSET
+            unsafe_release = (
+                edge_dist >= _COASTAL_CAST_SAFE_RELEASE_MAX_OFFSET
+                and not skipped_moving
+                and not (
+                    full_pond_move
+                    and _ref_dist(edge_x, edge_y, capture_view_scale(runtime)) <= _POND_RELEASE_TOLERANCE_PX
+                )
+            )
             if (
                 nudge_vec is not None
                 and not isinstance(phase, _MicroProbing)
@@ -6795,12 +7097,18 @@ def _confirm_verified_hit(
                 )
                 and monotonic_fn() + _COASTAL_CAST_CENTER_RECHECK_HEADROOM_S < aim_deadline
             ):
-                dx = round(nudge_vec[0] * servo.gain_x)
-                dy = round(nudge_vec[1] * servo.gain_y)
                 next_phase = _ApproachTarget(target=tracked or _TrackedFish.from_live(nearby, captured_at))
                 limit_time = getattr(servo, "limit_time", None)
                 if callable(limit_time):
                     limit_time(aim_deadline - monotonic_fn())
+                if full_pond_move:
+                    dx, dy = servo.approach_move(
+                        recheck_ret, recheck_ret.cx + nudge_vec[0], recheck_ret.cy + nudge_vec[1],
+                        edge_dist, center=True,
+                    )
+                else:
+                    dx = round(nudge_vec[0] * servo.gain_x)
+                    dy = round(nudge_vec[1] * servo.gain_y)
                 chunk_budget = getattr(servo, "chunk_budget", 1.0)
                 chunks_x = chunks_y = chunk_budget
                 settle_s = center_nudge_settle_s
@@ -6827,7 +7135,12 @@ def _confirm_verified_hit(
                         evidence.record_hit(frame, recheck_ret)
                         return _ExitHitLocked(ret=recheck_ret, aim_frame=frame, target=next_phase.target)
                 else:
-                    if tracked is not None and tracked.moving and not isinstance(servo, _AdaptiveReticleServo):
+                    if pond_lead is not None and pond_lead != (0.0, 0.0):
+                        runtime.log(
+                            f"预判快瞄收心：鱼影偏离 {edge_dist:.0f}px，预计再游动 "
+                            f"({pond_lead[0]:.1f},{pond_lead[1]:.1f})px，微调后重新确认。", detail=True,
+                        )
+                    elif pond_lead is None and tracked is not None and tracked.moving and not isinstance(servo, _AdaptiveReticleServo):
                         runtime.log(
                             f"抛竿前收心（移动鱼）：偏离 {edge_dist:.0f}px，带提前量微调后重新确认。",
                             detail=True,
@@ -7259,12 +7572,17 @@ def _record_flick_input(
     if trial.pending is not None or before is None or target is None:
         trial.pending = None
         return
+    if trial.pond_motion and trial.pond_motion.first_at is None and before.reticle_state == "miss":
+        trial.pond_motion.first_at = before.captured_at
+    speed = (target.vx, target.vy) if target.vel_samples >= 2 else (0.0, 0.0)
+    if trial.pond_motion and trial.pond_motion.pre_hold_velocity is not None:
+        speed = trial.pond_motion.pre_hold_velocity
     trial.pending = MotionContext(
         before, sent, servo.aim_y, trial.frame_h, servo._vertical_scale,
         (sent[0] / trial.gain(0), sent[1] * servo._vertical_scale / trial.gain(1)), direct,
         perspective=trial.perspective(before.reticle_xy[0], servo.aim_x, sent[1], servo._vertical_scale),
         probing=isinstance(phase, _MicroProbing) and phase.step > 0,
-        speed=(target.vx, target.vy) if target.vel_samples >= 2 else (0.0, 0.0),
+        speed=speed,
     )
 
 
@@ -7393,6 +7711,7 @@ def aim_and_cast_reticle(
         else None
     )
     evidence = _AimEvidence(last_frame=initial_frame if initial_frame is not None else runtime.capture())
+    pre_hold_at = task_time.monotonic() if trial and trial.pond_motion and active_tracker.pond_patrol else None
     cam_motion = _AimCameraMotionTracker()
     adaptive: _AdaptiveReticleServo | None = None
     if adaptive_mode is not None:
@@ -7481,6 +7800,11 @@ def aim_and_cast_reticle(
                 else max(0.18, min(0.25, fallback_hold_s))
             )
         )
+        if (pre_hold_at is not None and active_tracker.pond_patrol is not None and fish_detector is not None
+                and evidence.last_frame is not None and predictive_lead):
+            started = task_time.monotonic()
+            active_tracker.pond_patrol.prepare(evidence.last_frame, fish_detector, pre_hold_at)
+            initial_hold_s = max(0.0, initial_hold_s - (task_time.monotonic() - started))
         runtime.sleep(initial_hold_s)
         aim_started_at = task_time.monotonic()
         aim_deadline = aim_started_at + timeout_s
@@ -7660,10 +7984,15 @@ def aim_and_cast_reticle(
             # Observe the long move before calibrating or issuing a second input.
             # Re-enter the normal loop to preserve the deadline and stop checks.
             if settler.active and cur_target is not None and recovered is None:
+                # Measure overshoot against the commanded intercept. Keep the
+                # real detection in the tracking and calibration histories.
+                commanded = cur_target
+                if trial is not None and trial.pond_motion is not None:
+                    commanded = replace(cur_target, x=servo.aim_x, y=servo.aim_y)
                 settle_action, settle_sleep = settler.observe(
                     ret=ret,
                     frame=frame,
-                    cur_target=cur_target,
+                    cur_target=commanded,
                     move_bg=move_bg,
                     last_step_bg=cam_motion.last_step,
                     servo=servo,
@@ -7869,6 +8198,17 @@ def aim_and_cast_reticle(
                         ),
                         clamped=servo.is_clamped(ret, bg_shift=move_bg),
                     )
+                    if (trial.pond_motion is not None and active_tracker.pond_patrol is not None
+                            and predictive_lead and cur_target is not None and not cur_target.live_synced
+                            and initial_target is not None and live is not None and live.detection is not None
+                            and live.last_seen_at == now_t and ret.state == "miss"):
+                        detail = active_tracker.pond_patrol.handoff(
+                            trial, frame, all_fishes, initial_target, live.detection, now_t,
+                            _COASTAL_CAST_CENTER_MAX_STEP if live.detection.lead_water is not None else _CAST_LEAD_MAX_PX,
+                            snap_radius=_CAST_TARGET_SNAP_RADIUS,
+                        )
+                        lx, ly = _pond_intercept(servo, live) or (0.0, 0.0)
+                        runtime.log(f"鱼塘巡逻预判：{detail}，水域检查后提前量 ({lx:.1f},{ly:.1f})px。", detail=True)
 
                 if (adaptive is not None and adaptive_mode == "pond" and isinstance(phase, (_ApproachTarget, _MicroProbing))
                         and phase.target.live_synced and phase.target.last_seen_at == now_t and local is None):
@@ -8113,6 +8453,17 @@ def aim_and_cast_reticle(
 
     if adaptive is not None and isinstance(loop_exit, _ExitHitLocked) and not retry_used:
         adaptive.commit(runtime)
+    if trial and trial.pond_motion and plan.kind == "hit_cast" and not retry_used:
+        motion = trial.pond_motion
+        device = motion.device
+        if device and motion.first_at is not None:
+            # Use capture-to-release time for a clean first hit. With extra
+            # inputs only the first feedback interval belongs to this push.
+            delay = task_time.monotonic() - motion.first_at if servo.move_seq == 1 else motion.first_feedback
+            if delay and 0 < delay <= timeout_s:
+                device.latencies.append(delay)
+                runtime.log(f"鱼塘直推反馈：本次 {delay:.3f}s，预计 {device.delay(delay):.3f}s，"
+                            f"实线可用余量 {device.margin():.1f}px。", detail=True)
     return evidence.build_result(
         plan.kind,
         plan.frame,

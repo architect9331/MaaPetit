@@ -168,6 +168,7 @@ def detect_inland_fish_shadows(
     exclusion_mask: Frame | None = None,
     use_inland_seg: bool = True,
     inland_segmenter: InlandSegmenterAI | None = None,
+    include_lead_water: bool = False,
 ) -> list[FishShadow]:
     """Detect fish shadows and gold-rimmed fish on an inland lake (using `inland_seg` water mask if present)."""
     fish_ai = get_fish_detector()
@@ -264,6 +265,7 @@ def detect_inland_fish_shadows(
                 dist_to_player=d.dist_to_player,
                 is_gold=d.is_gold,
                 source="ai_gold" if d.is_gold else "ai_fish",
+                lead_water=eff_water if include_lead_water else None,
             )
         )
     return filtered
@@ -323,6 +325,7 @@ def filter_castable_inland_fishes(
     target_quality: str = "all",
     skip_zones: Iterable[SkipZone] = (),
     now: float = 0.0,
+    direct_cast: bool = False,
     water_mask: Frame | None = None,
     bank_aware: bool = False,
 ) -> list[FishShadow]:
@@ -331,9 +334,16 @@ def filter_castable_inland_fishes(
     ranked = select_fish_shadows(list(fishes), target_quality=target_quality)
     out: list[FishShadow] = []
     for fish in ranked:
-        if not (fish.cy >= INLAND_FISH_MIN_Y and fish.dist_to_player <= INLAND_FISH_MAX_DIST_PX):
+        if fish.cy < INLAND_FISH_MIN_Y:
             continue
-        if not _fish_in_inland_reach_envelope(fish):
+        # Predictive pond casts fill the mid-lower sides beyond the old circular envelope;
+        # far-side targets are still gated by pond water, land barriers, and (at shore) the dual-bank arc.
+        in_direct_reach = direct_cast and (
+            fish.cy >= INLAND_SIDE_READY_MIN_Y or within_pond_cast_reach(fish)
+        )
+        if not in_direct_reach and fish.dist_to_player > INLAND_FISH_MAX_DIST_PX:
+            continue
+        if not in_direct_reach and not _fish_in_inland_reach_envelope(fish):
             continue
         if not _fish_has_pond_water(fish, water_mask):
             continue
@@ -431,6 +441,26 @@ def is_fish_separated_by_land_barrier(
     return False
 
 
+def within_pond_cast_reach(fish: FishShadow, view_scale: tuple[float, float] = (1.0, 1.0)) -> bool:
+    """Is the centre inside the outer arc at both recorded bank heights?"""
+    # 1280x720, before holding the rod. Register the reticle sweeps to the
+    # stationary bank, then fit both water arcs with a shared perspective
+    # scale. The outer radius is three times the inner one (195 x 139 px
+    # at the origin). The water-plane origin shifts with the drop to water.
+    # Fitted on 16:9. Normalized 16:10 / 21:9 frames squeeze one axis about
+    # the screen centre; undo that first. Window size cancels in normalization.
+    sx, sy = view_scale
+    cx = 640.0 + (fish.cx - 640.0) / (sx if sx > 0 else 1.0)
+    cy = 360.0 + (fish.cy - 360.0) / (sy if sy > 0 else 1.0)
+    dx = (cx - PLAYER_SCREEN_CENTER[0]) / 585.0
+    for origin_y in (476.0, 536.0):
+        dy = cy - origin_y
+        scale = 1.0 + dy / 1541.0
+        if math.hypot(dx, dy / 417.0) > scale:
+            return False
+    return True
+
+
 def is_ready_to_cast_inland(
     fish: FishShadow,
     *,
@@ -439,18 +469,36 @@ def is_ready_to_cast_inland(
     approach_shore: bool = False,
     at_shore: bool = False,
     bank_aware: bool = False,
+    direct_cast: bool = False,
+    view_scale: tuple[float, float] = (1.0, 1.0),
 ) -> bool:
     """Return True when the fish is inside the asymmetric cast band (or about to be left behind by a corner turn)."""
     if is_fish_separated_by_land_barrier(fish, water_mask, bank_aware=bank_aware):
         return False
-    if fish.cy >= INLAND_READY_MIN_Y and fish.dist_to_player <= INLAND_READY_MAX_DIST_PX:
-        return True
-    if fish.cy >= INLAND_SIDE_READY_MIN_Y and fish.dist_to_player <= INLAND_SIDE_READY_MAX_DIST_PX:
-        return True
-    if fish.cy >= INLAND_LOWER_READY_MIN_Y and fish.dist_to_player <= INLAND_LOWER_READY_MAX_DIST_PX:
-        return True
-    if at_shore and fish.cy >= INLAND_AT_SHORE_READY_MIN_Y and fish.dist_to_player <= INLAND_AT_SHORE_READY_MAX_DIST_PX:
-        return True
+    if direct_cast:
+        # Predictive pond casts use the fitted dual-bank reach instead of the old
+        # circular cutoffs that clipped the left/right mid-lower sides:
+        # - Standing at shore (chain cast): anywhere inside the dual-bank outer arc.
+        # - Stopping during patrol with shore approach: fill the mid-lower sides
+        #   (y >= 275) edge-to-edge since a sideways step toward the bank follows,
+        #   while keeping the upper front (255 <= y < 275) inside the outer arc.
+        # - Patrol without shore approach: y >= 255 inside the dual-bank outer arc.
+        if at_shore:
+            if within_pond_cast_reach(fish, view_scale):
+                return True
+        elif approach_shore and fish.cy >= INLAND_SIDE_READY_MIN_Y:
+            return True
+        elif fish.cy >= INLAND_READY_MIN_Y and within_pond_cast_reach(fish, view_scale):
+            return True
+    else:
+        if fish.cy >= INLAND_READY_MIN_Y and fish.dist_to_player <= INLAND_READY_MAX_DIST_PX:
+            return True
+        if fish.cy >= INLAND_SIDE_READY_MIN_Y and fish.dist_to_player <= INLAND_SIDE_READY_MAX_DIST_PX:
+            return True
+        if fish.cy >= INLAND_LOWER_READY_MIN_Y and fish.dist_to_player <= INLAND_LOWER_READY_MAX_DIST_PX:
+            return True
+        if at_shore and fish.cy >= INLAND_AT_SHORE_READY_MIN_Y and fish.dist_to_player <= INLAND_AT_SHORE_READY_MAX_DIST_PX:
+            return True
     # Outside-corner rescue: when the route ahead turns away from a visible adjacent-pond fish,
     # rotating the camera first swings the fish off the bottom-side edge forever. Catch it before turning.
     if (

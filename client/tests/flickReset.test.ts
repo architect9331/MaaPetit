@@ -11,7 +11,7 @@ vi.mock('@/stores/appStore', () => ({
     projectInterface: {
       controller: [], resource: [],
       option: Object.fromEntries(['CoastalFishing_CastStrategy', 'InlandLakeFishing_CastStrategy', 'Other'].map(
-        (key) => [key, { type: 'select', cases: [{ name: 'center_recheck' }, { name: 'flick_cast' }, { name: 'adaptive_flick' }] }],
+        (key) => [key, { type: 'select', cases: [{ name: 'center_recheck' }, { name: 'predictive_flick' }, { name: 'flick_cast' }, { name: 'adaptive_flick' }] }],
       )),
     },
     instances: [{ id: 'other', isRunning: data.running }],
@@ -33,6 +33,7 @@ describe('flick calibration reset', () => {
     const resetFlickPattern = resetFlick.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     expect(render(key, 'center_recheck')).not.toContain(resetFlick);
     expect(render(key, 'flick_cast')).toContain(`aria-label="${resetFlick}"`);
+    expect(render(key, 'predictive_flick')).toContain(`aria-label="${resetFlick}"`);
     expect(render(key, 'adaptive_flick')).toContain(`aria-label="${resetAdaptive}"`);
     expect(render(key, 'adaptive_flick')).not.toContain(`aria-label="${resetFlick}"`);
     expect(render(key, 'flick_cast', true)).toMatch(new RegExp(`aria-label="${resetFlickPattern}"[^>]*disabled`));

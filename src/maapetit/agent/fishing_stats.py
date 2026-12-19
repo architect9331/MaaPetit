@@ -1879,6 +1879,16 @@ class FishingSessionTracker:
         """Record metadata for the most recent catch event (used by live HUD overlay)."""
         cur_dt = self._rollover_if_needed(caught_at)
         cur_dt = self._advance_hourly_time(cur_dt)
+        self._set_last_catch(fish_name, rarity, is_radiant, cast_no, cur_dt)
+
+    def _set_last_catch(
+        self,
+        fish_name: str | None,
+        rarity: str | None,
+        is_radiant: bool,
+        cast_no: int | None,
+        cur_dt: datetime,
+    ) -> None:
         clean_name = str(fish_name or "").strip()[:24]
         resolved = resolve_fish_rarity(clean_name or None, rarity) or "normal"
         effective_cast_no = (
@@ -1931,6 +1941,9 @@ class FishingSessionTracker:
     def note_catch_radiant(self, fish_name: str | None = None) -> None:
         """Record one radiant (`焕彩`) catch, optionally attributed to `fish_name`."""
         self._rollover_if_needed()
+        self._apply_catch_radiant(fish_name)
+
+    def _apply_catch_radiant(self, fish_name: str | None) -> None:
         self.radiant_catches += 1
         if fish_name:
             self.radiant_fish[fish_name] += 1
@@ -1942,6 +1955,9 @@ class FishingSessionTracker:
     ) -> str | None:
         """Record rarity for one caught fish (supports both known species and future unseen species)."""
         self._rollover_if_needed()
+        return self._apply_catch_rarity(fish_name, observed_rarity)
+
+    def _apply_catch_rarity(self, fish_name: str | None, observed_rarity: str | None) -> str | None:
         resolved = resolve_fish_rarity(fish_name, observed_rarity)
         if resolved == "gold":
             self.gold_rarity_catches += 1
@@ -2074,6 +2090,7 @@ class FishingSessionTracker:
         timeouts: int | None = None,
         meta: Mapping[str, Any] | None = None,
     ) -> None:
+        # Choose the game day once so a reset mid-catch cannot split the ledger entry.
         cur_dt = self._rollover_if_needed()
         cur_dt = self._advance_hourly_time(cur_dt)
         self.catches += 1
@@ -2083,19 +2100,14 @@ class FishingSessionTracker:
         if is_new:
             self.new_catches += 1
         if is_radiant:
-            self.note_catch_radiant(fish_name)
+            self._apply_catch_radiant(fish_name)
         if red_pauses > 0:
             self.red_pauses += int(red_pauses)
         if fish_name:
             self.fish[fish_name] += 1
-        resolved_rarity = self.note_catch_rarity(fish_name, rarity)
+        resolved_rarity = self._apply_catch_rarity(fish_name, rarity)
         self._apply_sync(casts=casts, eats=eats, timeouts=timeouts, meta=meta, now_dt=cur_dt)
-        self.note_last_catch(
-            fish_name,
-            rarity=resolved_rarity,
-            is_radiant=is_radiant,
-            caught_at=cur_dt,
-        )
+        self._set_last_catch(fish_name, resolved_rarity, is_radiant, cast_no=None, cur_dt=cur_dt)
         self.flush(force=True)
 
     def upgrade_recent_catch(
@@ -2145,6 +2157,7 @@ class FishingSessionTracker:
         ended_at: str | None = None,
         duration_secs: int | None = None,
         advance_hourly: bool = True,
+        now_dt: datetime | None = None,
     ) -> bool:
         if self.casts <= 0 and self.catches <= 0 and not self._flushed_once:
             return False
@@ -2152,7 +2165,7 @@ class FishingSessionTracker:
         if not force and (now_m - self._last_flush_mono) < self.min_flush_interval_s:
             return False
         if advance_hourly:
-            self._advance_hourly_time()
+            self._advance_hourly_time(now_dt)
         ok = try_upsert_fishing_session(
             session_id=self.session_id,
             mode=self.mode,
@@ -2190,8 +2203,9 @@ class FishingSessionTracker:
         return ok
 
     def flush(self, *, force: bool = False, status: str = "running", stop_reason: str = "", ended_at: str | None = None) -> bool:
+        now_dt = None
         if status == "running":
-            self._rollover_if_needed()
+            now_dt = self._rollover_if_needed()
             if self._rollover_blocked:
                 return False
         return self._flush_current(
@@ -2199,6 +2213,7 @@ class FishingSessionTracker:
             status=status,
             stop_reason=stop_reason,
             ended_at=ended_at,
+            now_dt=now_dt,
         )
 
     def finish(

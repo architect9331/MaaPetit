@@ -8,6 +8,7 @@ const routes = {
   inner_bank: '分段环塘内岸',
 };
 const casts = {
+  predictive_flick: '预判快瞄',
   flick_cast: '直推快瞄',
   adaptive_flick: '甩狙 2.0',
   center_recheck: '落点复核微调',

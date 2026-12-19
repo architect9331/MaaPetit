@@ -120,11 +120,50 @@ def scene_sample(frame: Frame) -> Frame:
 
 def camera_shift(before: Frame, after: Frame, origin: tuple[int, int]) -> tuple[float, float] | None:
     """Estimate pan and zoom at the old ring center from widely distributed background features."""
+    transform = scene_transform(before, after, [origin])
+    if transform is None:
+        return None
+    x, y = origin
+    dx, dy = transform @ (x, y, 2.0) - (x, y)
+    if not (abs(dx) <= 180 and abs(dy) <= 140):
+        return None
+    return float(dx), float(dy)
+
+
+def scene_transform(
+    before: Frame, after: Frame, exclude: list[tuple[int, int]], *, patrol: bool = False, zoom: bool = False,
+) -> Frame | None:
+    """Background similarity transform in half-resolution scene coordinates."""
     mask = np.zeros((360, 640), np.uint8)
     mask[54:302, 64:576] = 255
     mask[110:272, 257:383] = 0  # character and rod
-    x, y = origin
-    cv2.circle(mask, (x // 2, y // 2), 56, (0,), -1)
+    if patrol:
+        # The quest list and action icons stay fixed while the world moves.
+        mask[:165, :205] = mask[270:, :130] = mask[265:, 500:] = 0
+    for x, y in exclude:
+        cv2.circle(mask, (x // 2, y // 2), 28 if patrol else 56, (0,), -1)
+    transform = _flow_transform(before, after, mask)
+    if transform is not None or not zoom:
+        return transform
+    # Raising the rod can move features beyond the optical-flow search window.
+    # Match scale-invariant features only on this transition, never every tick.
+    sift = cv2.SIFT.create(contrastThreshold=0.015)
+    p, d = sift.detectAndCompute(before, mask)
+    q, e = sift.detectAndCompute(after, np.full_like(mask, 255))
+    if len(p) < 12 or len(q) < 12:
+        return None
+    matcher = cv2.BFMatcher()
+    reverse = {m.queryIdx: m.trainIdx for m, n in matcher.knnMatch(e, d, k=2) if m.distance < 0.75 * n.distance}
+    pairs = [m for m, n in matcher.knnMatch(d, e, k=2)
+             if m.distance < 0.75 * n.distance and reverse.get(m.trainIdx) == m.queryIdx]
+    if len(pairs) < 12:
+        return None
+    src = np.array([p[m.queryIdx].pt for m in pairs], dtype=np.float32)
+    dst = np.array([q[m.trainIdx].pt for m in pairs], dtype=np.float32)
+    return _fit_scene(src, dst, 0.5)
+
+
+def _flow_transform(before: Frame, after: Frame, mask: Frame) -> Frame | None:
     points = cv2.goodFeaturesToTrack(before, 96, 0.02, 18, mask=mask)
     if points is None or len(points) < 12:
         return None
@@ -135,16 +174,17 @@ def camera_shift(before: Frame, after: Frame, origin: tuple[int, int]) -> tuple[
     if np.count_nonzero(valid) < 12:
         return None
     src = points[valid].reshape(-1, 2)
-    transform, inliers = cv2.estimateAffinePartial2D(src, tracked[valid].reshape(-1, 2), ransacReprojThreshold=2.0)
-    if transform is None or inliers is None or int(inliers.sum()) < max(10, 0.65 * len(src)):
+    return _fit_scene(src, tracked[valid].reshape(-1, 2), 0.65)
+
+
+def _fit_scene(src: Frame, dst: Frame, min_fraction: float) -> Frame | None:
+    transform, inliers = cv2.estimateAffinePartial2D(src, dst, ransacReprojThreshold=2.0)
+    if transform is None or inliers is None or int(inliers.sum()) < max(10, min_fraction * len(src)):
         return None
     spread = np.ptp(src[inliers.ravel() != 0], axis=0)
     if spread[0] < 120 or spread[1] < 60 or not 0.8 <= transform[0, 0] <= 1.2 or abs(transform[1, 0]) > 0.08:
         return None
-    dx, dy = transform @ (x, y, 2.0) - (x, y)
-    if not (abs(dx) <= 180 and abs(dy) <= 140):
-        return None
-    return float(dx), float(dy)
+    return transform
 
 
 def raw_size(runtime: RuntimeProtocol) -> tuple[int, int] | None:
