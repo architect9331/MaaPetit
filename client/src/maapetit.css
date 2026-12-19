@@ -338,7 +338,7 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   --mp-caption-space: calc(48px + var(--gtk-controls-right, 0px));
 }
 [data-window-platform='linux'] .mp-sidebar-caption {
-  height: max(32px, var(--gtk-left-height, 0px));
+  height: var(--gtk-left-height, 0px);
   flex-shrink: 0;
 }
 [data-window-platform='linux'] .mp-shell-banners:not(:empty) {
