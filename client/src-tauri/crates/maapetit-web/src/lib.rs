@@ -709,6 +709,8 @@ protected_routes! {
     get "/album-sync" => account::read_album_sync,
     get "/redeem-codes" => account::get_redeem_codes_state,
     post "/redeem-codes/status" => account::set_redeem_code_status,
+    get "/cuisine-record" => account::get_cuisine_record,
+    post "/cuisine-record" => account::update_cuisine_record,
     get "/fishing-stats" => account::get_fishing_stats,
     post "/fishing-stats/clear" => account::clear_fishing_stats,
     post "/fishing/flick-calibration/reset" => account::reset_flick_calibration,

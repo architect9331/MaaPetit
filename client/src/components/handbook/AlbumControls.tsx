@@ -53,6 +53,7 @@ export function AlbumControls() {
     lastPlan,
     pendingPlan,
     review,
+    saving,
   } = useAlbum();
   const counts = open && sections.includes('creature') ? readCreatureCounts() : null;
   const choices = [t('album.safe'), t('album.normal'), t('album.fast'), t('album.turbo')];
@@ -78,7 +79,7 @@ export function AlbumControls() {
   const summaryIsWarning = Boolean(
     pendingPlan || (summaryPlan && summaryPlan.totalMatched === 0 && missingCount > 0),
   );
-  const controlsLocked = busy || !!pendingPlan;
+  const controlsLocked = busy || saving || !!pendingPlan;
 
   const triggerLabel = busy
     ? retrying
@@ -152,7 +153,7 @@ export function AlbumControls() {
                   type="button"
                   data-testid="album-sync-start"
                   className="mp-btn mp-btn-sm mp-btn-primary"
-                  disabled={!sections.length || !!pendingPlan}
+                  disabled={!sections.length || !!pendingPlan || saving}
                   onClick={() => void startAlbum()}
                 >
                   <Play className="w-3.5 h-3.5" />
@@ -268,7 +269,7 @@ export function AlbumControls() {
           {saved > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-text-secondary">
               <span>{t('album.memoryCount', { count: saved })}</span>
-              <button type="button" className="mp-btn mp-btn-sm" disabled={busy || !!pendingPlan}
+              <button type="button" className="mp-btn mp-btn-sm" disabled={controlsLocked}
                 onClick={() => {
                   try {
                     clearCorrections();
@@ -301,6 +302,7 @@ export function AlbumControls() {
                 <button
                   type="button"
                   className="mp-btn mp-btn-sm"
+                  disabled={saving}
                   onClick={cancelPendingAlbumOverwrite}
                 >
                   {t('common.cancel')}
@@ -309,7 +311,8 @@ export function AlbumControls() {
                   type="button"
                   data-testid="album-overwrite-confirm-btn"
                   className="mp-btn mp-btn-sm mp-btn-warn font-semibold"
-                  onClick={confirmPendingAlbumOverwrite}
+                  disabled={saving}
+                  onClick={() => void confirmPendingAlbumOverwrite()}
                 >
                   {t('album.confirmOverwrite')}
                 </button>
@@ -380,6 +383,7 @@ export function AlbumControls() {
 
 function AlbumReviewPanel({ review }: { review: AlbumReview }) {
   const { t } = useTranslation();
+  const saving = useAlbum((state) => state.saving);
   const [remember, setRemember] = useState(false);
   const [choices, setChoices] = useState(new Map<number, string>());
   const panel = useRef<HTMLDivElement>(null);
@@ -396,8 +400,8 @@ function AlbumReviewPanel({ review }: { review: AlbumReview }) {
         <button
           type="button"
           className="mp-btn mp-btn-sm mp-btn-primary"
-          disabled={!choices.size}
-          onClick={() => applyAlbumChoices(review, choices, remember)}
+          disabled={!choices.size || saving}
+          onClick={() => void applyAlbumChoices(review, choices, remember)}
         >
           {t('album.reviewApply', { count: choices.size })}
         </button>

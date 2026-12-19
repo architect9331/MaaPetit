@@ -4,17 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import { RotateCcw } from 'lucide-react';
 import {
-  formatMaterialCost,
-  formatStaminaPerCoin,
   getApplianceLabel,
   getCategoryLabel,
   getQualityLabel,
   getRecipeDetailNote,
-  getRecipeMaterialCost,
   getRecipeName,
   getRecipeNote,
   getSlotLabel,
-  getStaminaPerCoin,
   type CuisineRecipe,
 } from '@/utils/cuisineRecipes';
 import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale } from '@/utils/cuisineRecipesLocales';
@@ -37,6 +33,8 @@ interface Props {
   onRecipe: (id: string) => void;
   onIngredient: (id: string) => void;
   onNeighbor?: (id: string) => void;
+  /** 当前账号下的菜谱状态，可点击修改 */
+  statusSlot?: ReactNode;
 }
 
 export function CookingHandbookDetail({
@@ -50,6 +48,7 @@ export function CookingHandbookDetail({
   onRecipe,
   onIngredient,
   onNeighbor,
+  statusSlot,
 }: Props) {
   const { t, i18n } = useTranslation();
   const language = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
@@ -61,8 +60,6 @@ export function CookingHandbookDetail({
     [recipe.ingredients],
   );
   const hasCustomSlots = Boolean(slotSelections && Object.keys(slotSelections).length > 0);
-  const materialCost = getRecipeMaterialCost(recipe, slotSelections);
-  const efficiency = getStaminaPerCoin(recipe, slotSelections);
   const learned = owned.has(recipe.id);
   const category = getCategoryLabel(recipe.category);
   const quality = getQualityLabel(recipe.quality);
@@ -100,14 +97,6 @@ export function CookingHandbookDetail({
         )}
         <div className="flex flex-wrap items-center gap-2 text-sm tabular-nums">
           {recipe.stamina !== null && <span>{t('handbook.stamina', { value: recipe.stamina })}</span>}
-          {materialCost !== null && (
-            <span>{t('handbook.price', { price: formatMaterialCost(materialCost) })}</span>
-          )}
-          {efficiency !== null && (
-            <span>
-              {t('cookingWorkbench.staminaPerCoin', { ratio: formatStaminaPerCoin(efficiency) })}
-            </span>
-          )}
           {buff}
         </div>
         <div className="flex flex-wrap gap-2 text-sm">
@@ -117,6 +106,7 @@ export function CookingHandbookDetail({
           <span className="rounded-md bg-bg-panel border border-border px-2.5 py-1 text-xs">
             {level || unlock}
           </span>
+          {statusSlot}
           <button
             type="button"
             aria-pressed={learned}

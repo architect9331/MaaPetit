@@ -9,6 +9,9 @@ import {
   resolveAlbumItemId,
   type CreatureTab,
   planAlbumSync,
+  prepareDishProgress,
+  readAlbumProgress,
+  setDishProgressStorage,
   type AlbumResults,
   type AlbumSectionKey,
   type AlbumSyncPlan,
@@ -19,6 +22,35 @@ import { recallChoices, rememberChoices } from '@/utils/albumCorrections';
 import { apiGet } from '@/utils/backendApi';
 import i18n from '@/i18n';
 import { isTauri } from '@/utils/paths';
+import { syncCollectedIngredients } from '@/services/cuisineCollectedSync';
+import { cuisineDishProgressStorage } from '@/stores/cuisineRecordStore';
+
+// 菜品收集写进游戏当前账号的料理记录，和料理食谱工作台里的勾选是同一份
+setDishProgressStorage(cuisineDishProgressStorage);
+
+/** 最近一次对齐的料理记录账号：菜品收集写进它，食材收集也写进它 */
+let dishAccount: string | null = null;
+
+/** 对齐到游戏当前账号再读菜品收集；写入前都要调用，弹窗期间工作台可能切了查看的账号 */
+async function alignDishProgress(): Promise<void> {
+  dishAccount = await prepareDishProgress();
+}
+
+/**
+ * Commit album progress (the cooking record write is awaited and rolled back as a whole on failure),
+ * then mirror the collected ingredients into the same account's cooking record for the inventory scan.
+ */
+async function commitAndRecordAlbum(plan: AlbumSyncPlan): Promise<string> {
+  const message = await commitAlbumSync(plan);
+  await syncCollectedIngredients(dishAccount);
+  return message;
+}
+
+/** 正在写入确认后的结果：期间不接受新的确认、扫描或选项修改 */
+function albumLocked(): boolean {
+  const { busy, saving } = useAlbum.getState();
+  return busy || saving;
+}
 
 const INSTANCE_ID = 'maapetit-album-sync';
 const LAST_SESSION_KEY = 'maapetit-album-session-v1';
@@ -52,6 +84,8 @@ type AlbumState = {
   lastPlan: AlbumSyncPlan | null;
   pendingPlan: AlbumSyncPlan | null;
   review: AlbumReview | null;
+  /** 正在写入确认覆盖或纠错框选择的结果 */
+  saving: boolean;
 };
 
 export const useAlbum = create<AlbumState>(() => ({
@@ -67,6 +101,7 @@ export const useAlbum = create<AlbumState>(() => ({
   lastPlan: null,
   pendingPlan: null,
   review: null,
+  saving: false,
 }));
 
 let cancellation: AbortController | null = null;
@@ -92,8 +127,7 @@ async function readAlbumReport(session: string): Promise<AlbumSyncReport | null>
 }
 
 export function setAlbumOverwrite(overwrite: boolean): void {
-  const state = useAlbum.getState();
-  if (state.busy) return;
+  if (albumLocked()) return;
   lastReportResults = null;
   useAlbum.setState((current) => ({
     overwrite,
@@ -104,8 +138,8 @@ export function setAlbumOverwrite(overwrite: boolean): void {
 }
 
 export function toggleAlbumSection(section: AlbumSectionKey): void {
-  const { sections, busy } = useAlbum.getState();
-  if (busy) return;
+  const { sections } = useAlbum.getState();
+  if (albumLocked()) return;
   const exists = sections.includes(section);
   if (exists && sections.length <= 1) return;
   const next = exists ? sections.filter((item) => item !== section) : [...sections, section];
@@ -118,8 +152,8 @@ export function toggleAlbumSection(section: AlbumSectionKey): void {
 }
 
 export function toggleCreatureTab(tab: CreatureTab): void {
-  const { creatureTabs, busy } = useAlbum.getState();
-  if (busy || (creatureTabs.includes(tab) && creatureTabs.length === 1)) return;
+  const { creatureTabs } = useAlbum.getState();
+  if (albumLocked() || (creatureTabs.includes(tab) && creatureTabs.length === 1)) return;
   lastReportResults = null;
   useAlbum.setState((current) => ({
     creatureTabs: creatureTabs.includes(tab)
@@ -153,11 +187,11 @@ function reviewFailedScan(report: AlbumSyncReport, overwrite: boolean): void {
   }
 }
 
-function applyReport(
+async function applyReport(
   report: AlbumSyncReport,
   overwrite: boolean,
   sourceResults?: AlbumResults,
-) {
+): Promise<void> {
   if (!report.results) throw new Error(i18n.t('album.noCache'));
   const originalResults = sourceResults ?? report.results;
   const reportLines = safeReportLines(report);
@@ -196,7 +230,7 @@ function applyReport(
         report = { ...report, results, lines: [...reportLines, message] };
       }
     }
-    applyAlbumPlan(plan, safeReportLines(report), report.results ?? undefined);
+    await applyAlbumPlan(plan, safeReportLines(report), report.results ?? undefined);
     if (!overwrite) offerReview(plan.summaries);
   } catch (error) {
     if (error instanceof AlbumMismatchError) {
@@ -215,13 +249,16 @@ function applyReport(
   }
 }
 
-export function applyAlbumChoices(
+export async function applyAlbumChoices(
   review: AlbumReview,
   choices: ReadonlyMap<number, string>,
   remember = false,
-): void {
-  const state = useAlbum.getState();
-  if (state.busy || state.review !== review || review.overwrite !== state.overwrite || !choices.size) return;
+): Promise<void> {
+  const stale = () => {
+    const state = useAlbum.getState();
+    return state.busy || state.review !== review || review.overwrite !== state.overwrite;
+  };
+  if (stale() || useAlbum.getState().saving || !choices.size) return;
   // Copy only edited tabs. Never alter the cached scan or bypass count/deletion checks.
   const results = { ...review.report.results };
   const selected: AlbumResults = {};
@@ -245,10 +282,14 @@ export function applyAlbumChoices(
     names[row.index] = label;
     results[row.tab] = { ...tab, names };
   }
+  useAlbum.setState({ saving: true });
   try {
+    // 和开始同步一样先对齐到游戏当前账号：纠错框打开期间工作台可能切了查看的账号
+    await alignDishProgress();
+    if (stale()) return;
     if (review.report.status === 'failed') {
       const plan = planAlbumSync(selected, false);
-      const message = commitAlbumSync(plan);
+      const message = await commitAndRecordAlbum(plan);
       const rows = review.rows
         .filter((_, index) => !choices.has(index))
         .map((row) => ({
@@ -267,7 +308,7 @@ export function applyAlbumChoices(
       return;
     }
     const originalResults = review.sourceResults ?? review.report.results;
-    applyReport({ ...review.report, results }, review.overwrite, originalResults ?? undefined);
+    await applyReport({ ...review.report, results }, review.overwrite, originalResults ?? undefined);
     if (remember && !review.overwrite && review.report.status === 'succeeded' && originalResults) {
       try {
         rememberChoices(originalResults, review.rows, choices);
@@ -280,14 +321,16 @@ export function applyAlbumChoices(
     const message = error instanceof Error ? error.message : String(error);
     useAlbum.setState((current) => ({ lines: [...current.lines, message] }));
     notifyToast('error', message);
+  } finally {
+    useAlbum.setState({ saving: false });
   }
 }
 
-export function applyAlbumPlan(
+export async function applyAlbumPlan(
   plan: AlbumSyncPlan,
   reportLines?: string[],
   sourceResults?: AlbumResults,
-): void {
+): Promise<void> {
   lastReportResults = sourceResults ?? null;
   if (plan.totalRemoved > 0) {
     const notice = i18n.t('album.pendingOverwriteToast', { removed: plan.totalRemoved });
@@ -298,7 +341,7 @@ export function applyAlbumPlan(
     notifyToast('warning', notice);
     return;
   }
-  const message = commitAlbumSync(plan);
+  const message = await commitAndRecordAlbum(plan);
   useAlbum.setState((state) => ({
     lines: [...(reportLines ?? state.lines), message],
     lastPlan: plan,
@@ -308,13 +351,18 @@ export function applyAlbumPlan(
   notifyToast(toastKind, message);
 }
 
-export function confirmPendingAlbumOverwrite(): void {
+export async function confirmPendingAlbumOverwrite(): Promise<void> {
   const { pendingPlan } = useAlbum.getState();
-  if (!pendingPlan) return;
+  if (!pendingPlan || albumLocked()) return;
+  useAlbum.setState({ saving: true });
   try {
+    // 和开始同步一样先对齐到游戏当前账号：确认框显示期间工作台可能切了查看的账号，
+    // 切回后菜品收集和扫描时不一样会走下面的重新计算
+    await alignDishProgress();
+    if (useAlbum.getState().pendingPlan !== pendingPlan) return;
     const snapshots = pendingPlan.groupSnapshots ?? pendingPlan.changes;
     const drifted = snapshots.some(
-      (snapshot) => localStorage.getItem(snapshot.key) !== snapshot.before,
+      (snapshot) => readAlbumProgress(snapshot.key) !== snapshot.before,
     );
     if (drifted) {
       if (lastReportResults) {
@@ -328,7 +376,7 @@ export function confirmPendingAlbumOverwrite(): void {
           notifyToast('warning', notice);
           return;
         }
-        const message = commitAlbumSync(refreshed);
+        const message = await commitAndRecordAlbum(refreshed);
         lastReportResults = null;
         useAlbum.setState((state) => ({
           lines: [...state.lines, message],
@@ -345,7 +393,7 @@ export function confirmPendingAlbumOverwrite(): void {
       return;
     }
 
-    const message = commitAlbumSync(pendingPlan);
+    const message = await commitAndRecordAlbum(pendingPlan);
     lastReportResults = null;
     useAlbum.setState((state) => ({
       lines: [...state.lines, message],
@@ -358,10 +406,13 @@ export function confirmPendingAlbumOverwrite(): void {
     lastReportResults = null;
     useAlbum.setState((state) => ({ lines: [...state.lines, message], pendingPlan: null }));
     notifyToast('error', message);
+  } finally {
+    useAlbum.setState({ saving: false });
   }
 }
 
 export function cancelPendingAlbumOverwrite(): void {
+  if (useAlbum.getState().saving) return;
   lastReportResults = null;
   useAlbum.setState((state) => ({
     lines: [...state.lines, i18n.t('album.cancelled')],
@@ -370,7 +421,7 @@ export function cancelPendingAlbumOverwrite(): void {
 }
 
 export async function retryAlbum(): Promise<void> {
-  if (useAlbum.getState().busy) return;
+  if (albumLocked()) return;
   lastReportResults = null;
   useAlbum.setState({ busy: true, retrying: true, pendingPlan: null, review: null, lastPlan: null });
   try {
@@ -382,6 +433,7 @@ export async function retryAlbum(): Promise<void> {
     }
     const report = session ? await readAlbumReport(session) : null;
     if (!report?.results) throw new Error(i18n.t('album.noCache'));
+    await alignDishProgress();
     const { overwrite } = useAlbum.getState();
     if (report.status === 'running' || (overwrite && report.status !== 'succeeded')) {
       const reportLines = safeReportLines(report);
@@ -389,7 +441,7 @@ export async function retryAlbum(): Promise<void> {
       reviewFailedScan(report, overwrite);
       throw new Error(i18n.t('album.failed'));
     }
-    applyReport(report, overwrite);
+    await applyReport(report, overwrite);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     useAlbum.setState((state) => ({ lines: [...state.lines, message] }));
@@ -406,7 +458,7 @@ export function stopAlbum(): void {
 }
 
 export async function startAlbum(): Promise<void> {
-  if (cancellation || useAlbum.getState().busy) return;
+  if (cancellation || albumLocked()) return;
   const { speed, sections, creatureTabs, skipUnchanged, overwrite } = useAlbum.getState();
   if (!sections.length || (sections.includes('creature') && !creatureTabs.length)) return;
   const creatureOptions = sections.includes('creature') ? {
@@ -471,7 +523,11 @@ export async function startAlbum(): Promise<void> {
       failureDetail: async () => {
         finished = true;
         const report = await readAlbumReport(session).catch(() => null);
-        if (report && !signal.aborted) reviewFailedScan(report, overwrite);
+        if (report && !signal.aborted) {
+          // 失败时可能还会在纠错框里保存部分菜品，先加载料理记录（保存时会再对齐一次）
+          await alignDishProgress();
+          reviewFailedScan(report, overwrite);
+        }
         const lines = safeReportLines(report);
         if (lines.length) {
           useAlbum.setState({ lines });
@@ -488,7 +544,9 @@ export async function startAlbum(): Promise<void> {
         const lines = safeReportLines(report);
         if (report) useAlbum.setState({ lines });
         if (!report?.results || report.status !== 'succeeded') throw new Error(i18n.t('album.failed'));
-        applyReport(report, overwrite);
+        await alignDishProgress();
+        if (signal.aborted) throw new Error(i18n.t('album.stopped'));
+        await applyReport(report, overwrite);
       },
       onError: (message, aborted) => {
         finished = true;
