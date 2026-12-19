@@ -17,7 +17,7 @@ from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.controller import relative_camera
 from maapetit.agent.rhythm_vision import RhythmVision, run_rhythm_session
 from maapetit.agent.runtime_paths import data_directory
-from maapetit.agent.task_control import task_time
+from maapetit.agent.task_control import FocusLost, active_session, task_time
 from maapetit.agent.zh_text import normalize_zh_ocr
 from maapetit.paths import app_root
 
@@ -90,17 +90,23 @@ class SignupTargets:
         # The back of the pink head and the purple ears remain visible when
         # looking away from the stage screen. Reject isolated pink costumes.
         hsv = cv2.cvtColor(scene, cv2.COLOR_BGR2HSV)
-        head = cv2.inRange(hsv, np.array([150, 95, 110]), np.array([159, 210, 255]))
-        ears = cv2.inRange(hsv, np.array([126, 130, 85]), np.array([146, 255, 255]))
+        head = cv2.inRange(hsv, np.array([148, 80, 95]), np.array([160, 235, 255]))
+        ears = cv2.inRange(hsv, np.array([126, 105, 75]), np.array([148, 255, 255]))
+        best = 0.0
+        offset = None
         for x, y, w, h, area in cv2.connectedComponentsWithStats(head)[2][1:]:
-            if not (25 < w < 112 and 0.75*h < w < 2*h and 65 < y < 240):
+            if not (16 <= w < 112 and 0.62*h < w < 2*h and 65 < y < 240):
                 continue
             if area < 0.48*w*h:
                 continue
             band = ears[max(0, y-h):y, x:x+w]
-            if cv2.countNonZero(band) > 0.15*w*h:
-                return float((x + w/2) / scene.shape[1] - 0.5), float(area / (w*h))
-        return None, 0.0
+            ear_fraction = cv2.countNonZero(band) / (w*h)
+            if ear_fraction >= 0.075:
+                score = float(area / (w*h) * min(1.0, ear_fraction / 0.2))
+                if score > best:
+                    best = score
+                    offset = float((x + w/2) / scene.shape[1] - 0.5)
+        return offset, best
 
     def locate(self, frame: Frame) -> tuple[float | None, float]:
         # Return horizontal error as a fraction of screen width; retain perspective cues.
@@ -190,7 +196,7 @@ class RhythmChallenge(Runtime):
         return completed == rounds
 
     def _signup(self, targets: SignupTargets, vision: RhythmVision, *, first: bool) -> bool:
-        self._turned_to_target = False
+        self._recently_aligned = False
         submitted_at: float | None = None
         deadline = task_time.monotonic() + (45 if first else 100)
         while task_time.monotonic() < deadline and not self.stopped:
@@ -250,22 +256,28 @@ class RhythmChallenge(Runtime):
         # Do not assume a fixed slot, facing direction or a successful previous step.
         # Sweep in place until a target is visible; recheck after every input.
         offset, score = targets.locate(frame)
+        self._foreground_guard(require_foreground=True)
+        session = active_session()
+        if session and session.generation != self._viewport_generation:
+            self._recently_aligned = False
+            return
         # The player can occlude the host during the last part of the turn.
-        # Take at most one short step on this prediction before searching again.
-        aligned = self._turned_to_target
-        self._turned_to_target = False
-        if (offset is None and not aligned) or (offset is not None and abs(offset) > 0.085):
-            dx = 185 if offset is None else round(max(-360, min(360, offset * 1800)))
+        # Widen the view and measure again before walking.
+        aligned = self._recently_aligned
+        self._recently_aligned = False
+        if offset is None and aligned:
+            self.scroll(640, 360, dy=-240, steps=2)
+        elif offset is None or abs(offset) > 0.035:
+            dx = 150 if offset is None else round(max(-300, min(300, offset * 1200)))
             self._trace(f"转向 dx={dx} 匹配度={score:.3f}", frame, repeat=1.0)
-            self._foreground_guard(require_foreground=True)
             if not relative_camera(self.controller, dx, 0):
                 self.log("节奏挑战：视角调整未成功。", detail=True)
             elif offset is not None and abs(offset) < 0.23:
-                self._turned_to_target = True
+                self._recently_aligned = True
         else:
-            direction = "目标被遮挡" if offset is None else f"偏移={offset:.3f}"
-            self._trace(f"前进 0.35s {direction} 匹配度={score:.3f}", frame, repeat=1.0)
-            self.hold_key("forward", 0.35)
+            self._trace(f"前进 0.22s 偏移={offset:.3f} 匹配度={score:.3f}", frame, repeat=1.0)
+            self.hold_key("forward", 0.22)
+            self._recently_aligned = True
 
     def _select_song(self, frame: Frame, screen: Screen) -> bool:
         track = screen.find("星空漫游指北", (75, 80, 445, 565))
@@ -359,12 +371,28 @@ class RhythmChallenge(Runtime):
                     capture = self._bright_capture
             if banner:
                 wait_seconds = int(task_time.monotonic() - wait_start)
-                result = run_rhythm_session(
-                    self._foreground_input(), self.controller, vision, capture_frame=capture,
-                    sleep_fn=self._beat_pause, is_stopped=lambda: self.stopped,
-                    initial_phase=banner.phase, initial_frame=frame, initial_ts=captured_at,
-                    log_fn=(lambda msg: self.log(msg, detail=True)) if self._trace_dir else None,
-                )
+                session = active_session()
+                generation = self._viewport_generation
+
+                def stopped() -> bool:
+                    if self.stopped:
+                        return True
+                    if session and session.generation != generation:
+                        raise FocusLost()
+                    return False
+
+                try:
+                    result = run_rhythm_session(
+                        self._foreground_input(), self.controller, vision, capture_frame=capture,
+                        sleep_fn=self._beat_pause, is_stopped=stopped,
+                        initial_phase=banner.phase, initial_frame=frame, initial_ts=captured_at,
+                        log_fn=(lambda msg: self.log(msg, detail=True)) if self._trace_dir else None,
+                    )
+                except FocusLost:
+                    self.log("焦点变化，重新识别当前演奏阶段或结算页。")
+                    last_queue = task_time.monotonic()
+                    next_ocr = last_queue
+                    continue
                 self.log(f"节奏挑战演奏结束：{result.outcome}，起始提示 {banner.phase}，"
                          f"共 {result.rounds} 轮、{result.notes_played} 次按键。", detail=True)
                 if result.outcome != "completed":
@@ -373,9 +401,14 @@ class RhythmChallenge(Runtime):
                 self.log(f"开场前等待 {wait_seconds} 秒，演奏完成 {result.rounds} 轮，等待结算。")
                 return True
             now = task_time.monotonic()
+            session = active_session()
+            if session and session.generation != self._viewport_generation:
+                continue
             if now >= next_ocr:
                 screen = Screen(self, self.ocr(frame=frame))
                 next_ocr = now + 1
+                if screen.result():
+                    return True
                 if self._accept_side_vote(frame, screen) or self._accept_prompt(screen):
                     last_queue = now
                 elif screen.queued():

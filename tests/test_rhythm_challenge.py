@@ -46,11 +46,12 @@ def test_host_back_requires_purple_ears_above_pink_head():
     assert offset == 390/640 - 0.5
 
 
-def test_occlusion_after_turn_allows_only_one_step(monkeypatch):
+def test_occlusion_after_turn_widens_view_before_walking(monkeypatch):
     runner = object.__new__(rhythm.RhythmChallenge)
-    runner._turned_to_target = False
+    runner._recently_aligned = False
     runner._foreground_guard = Mock()
     runner.hold_key = Mock()
+    runner.scroll = Mock()
     runner.controller = Mock()
     turn = Mock(return_value=True)
     monkeypatch.setattr(rhythm, "relative_camera", turn)
@@ -60,7 +61,8 @@ def test_occlusion_after_turn_allows_only_one_step(monkeypatch):
         runner._approach_target(targets, np.zeros((10, 10, 3), np.uint8))
     assert turn.call_count == 2
     assert turn.call_args_list[0].args[1] < 0
-    runner.hold_key.assert_called_once_with("forward", 0.35)
+    runner.hold_key.assert_not_called()
+    runner.scroll.assert_called_once_with(640, 360, dy=-240, steps=2)
 
 
 def label(text, x, y):
@@ -282,6 +284,41 @@ def test_direct_join_catches_dim_banner_before_ocr():
     vision.detect_banner.side_effect = [None, Mock(phase="LISTEN")]
     assert rhythm.RhythmChallenge._signup(runner, Mock(), vision, first=True)
     runner.ocr.assert_not_called()
+
+
+def test_refocus_during_song_discards_notes_and_recognizes_results(monkeypatch):
+    runner = runtime()
+    runner.controller = Mock()
+    runner._viewport_generation = 10
+    session = Mock(generation=10)
+    def capture():
+        runner._viewport_generation = session.generation
+        return np.zeros((80, 120, 3), np.uint8)
+
+    runner.capture.side_effect = capture
+    monkeypatch.setattr(rhythm, "active_session", lambda: session)
+
+    def play(*args, is_stopped, **kwargs):
+        assert not is_stopped()
+        session.generation += 1
+        is_stopped()
+        pytest.fail("The previous performance phase should have been discarded")
+
+    monkeypatch.setattr(rhythm, "run_rhythm_session", play)
+    vision = Mock()
+    vision.detect_banner.side_effect = [Mock(phase="LISTEN"), None, None]
+    runner.ocr.return_value = [label("本场奖励", 590, 433), label("舞台总成绩", 378, 413)]
+    assert rhythm.RhythmChallenge._match_and_play(runner, vision, 30)
+    runner.click.assert_not_called()
+
+
+def test_narrow_side_profile_can_be_located_on_either_side():
+    for x in (195, 390):
+        hsv = np.zeros((270, 640, 3), np.uint8)
+        hsv[155:182, x:x + 22] = (153, 135, 167)
+        hsv[136:155, x:x + 6] = (140, 125, 155)
+        offset, _ = rhythm.SignupTargets._host_back(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR))
+        assert offset == (x + 11) / 640 - 0.5
 
 
 def test_settlement_waits_for_world_after_dismissal(monkeypatch):
