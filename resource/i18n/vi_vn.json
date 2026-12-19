@@ -606,5 +606,15 @@
   "option.CoastalFishing_CastAimAdaptivePredict.label": "Độ sớm cho bóng cá di động",
   "option.CoastalFishing_CastAimAdaptivePredict.description": "Khi chọn Ngắm hiệu chuẩn độc lập, tùy chọn thêm độ sớm giới hạn trên màn hình theo phạm vi tốc độ biểu kiến đã học. Độ sớm giảm khi trần tốc độ được chấp nhận được siết lại; bằng 0 với bóng cá vượt phạm vi, khi đó vẫn khóa vòng đặc và chờ bóng cá chậm lại để kiểm tra lại. Tắt chỉ bỏ độ sớm; việc kiểm tra phạm vi tốc độ luôn có hiệu lực. Tốc độ pixel không phải tốc độ bơi hay độ sâu thực tế.",
   "option.InlandLakeFishing_CastAimAdaptivePredict.label": "Độ sớm cho bóng cá di động",
-  "option.InlandLakeFishing_CastAimAdaptivePredict.description": "Khi chọn Ngắm hiệu chuẩn độc lập, tùy chọn thêm độ sớm giới hạn trên màn hình theo phạm vi tốc độ biểu kiến đã học. Độ sớm giảm khi trần tốc độ được chấp nhận được siết lại; bằng 0 với bóng cá vượt phạm vi, khi đó vẫn khóa vòng đặc và chờ bóng cá chậm lại để kiểm tra lại. Tắt chỉ bỏ độ sớm; việc kiểm tra phạm vi tốc độ luôn có hiệu lực. Tốc độ pixel không phải tốc độ bơi hay độ sâu thực tế."
+  "option.InlandLakeFishing_CastAimAdaptivePredict.description": "Khi chọn Ngắm hiệu chuẩn độc lập, tùy chọn thêm độ sớm giới hạn trên màn hình theo phạm vi tốc độ biểu kiến đã học. Độ sớm giảm khi trần tốc độ được chấp nhận được siết lại; bằng 0 với bóng cá vượt phạm vi, khi đó vẫn khóa vòng đặc và chờ bóng cá chậm lại để kiểm tra lại. Tắt chỉ bỏ độ sớm; việc kiểm tra phạm vi tốc độ luôn có hiệu lực. Tốc độ pixel không phải tốc độ bơi hay độ sâu thực tế.",
+  "option.CoastalFishing_AutoResupply.label": "Tự động mua nguyên liệu và nấu ăn khi hết thể lực",
+  "option.CoastalFishing_AutoResupply.description": "Mặc định tắt. Khi hết thể lực và hết thức ăn ở ô nhanh, tự động tìm đến Glenn mua 100 thịt + 100 trứng, đặt bếp di động nấu món ăn hồi thể lực, thu bếp và quay lại bờ biển tiếp tục câu cá.",
+  "option.ShopBuy_AutoNavigate.label": "Tự động tìm đến Glenn mở cửa hàng",
+  "option.ShopBuy_AutoNavigate.description": "Khi bật và chưa mở giao diện cửa hàng, tự động tìm đường đến Glenn, mở thẻ Tạp hóa, mua xong và thoát về màn hình chính.",
+  "option.StaminaResupply_ReturnCoast.label": "Quay lại bờ biển sau khi bổ sung",
+  "option.StaminaResupply_ReturnCoast.description": "Sau khi mua 100 thịt + 100 trứng và nấu xong, tự động quay về bãi biển để tiếp tục câu cá.",
+  "task.stamina_resupply.label": "Bổ sung nguyên liệu Glenn và nấu đồ ăn thể lực",
+  "task.stamina_resupply.description": "Chu trình bổ sung tự động: tìm đến Glenn mua 100 thịt + 100 trứng -> đặt bếp di động nấu ăn -> thu bếp, tùy chọn quay lại bờ biển.",
+  "option.AutoCook_Recipe.input.recipe.placeholder": "Canh Ca Theo Mua (de trong de dung cong thuc hien tai)",
+  "option.PortableAppliance_CustomName.input.custom_name.placeholder": "Bep Nau / Noi / Lo Nuong / May Ep"
 }

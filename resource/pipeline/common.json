@@ -344,9 +344,36 @@
     "custom_action_param": {
       "max_rounds": 0,
       "max_quality": "blue",
+      "recipe": "",
       "auto_max_batch": true
     },
     "timeout": 3600000
+  },
+  "MaaPetit_PortableAppliance_Deploy": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.portable_appliance",
+    "custom_action_param": {
+      "action": "deploy",
+      "target": "cooking_station",
+      "custom_name": "",
+      "open_ui": true,
+      "max_place_retries": 4,
+      "max_scroll_pages": 2
+    },
+    "timeout": 90000
+  },
+  "MaaPetit_PortableAppliance_Stow": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.portable_appliance",
+    "custom_action_param": {
+      "action": "stow",
+      "target": "any",
+      "custom_name": "",
+      "stow_hold_s": 1.5
+    },
+    "timeout": 45000
   },
   "MaaPetit_TreeChopping": {
     "recognition": "DirectHit",
@@ -384,7 +411,24 @@
       },
       "loops": 10,
       "use_custom_loops": false,
-      "custom_loops": 15
+      "custom_loops": 15,
+      "auto_navigate_shop": false,
+      "shop_npc": "格连",
+      "close_shop_after": false
+    },
+    "timeout": 1800000
+  },
+  "MaaPetit_StaminaResupply": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.stamina_resupply",
+    "custom_action_param": {
+      "shop_npc": "格连",
+      "recipe": "肉饼蒸蛋",
+      "shop_loops": 10,
+      "max_quality": "blue",
+      "appliance_target": "any",
+      "return_to_coast": false
     },
     "timeout": 1800000
   },

@@ -3219,6 +3219,18 @@ class CoastalFishingAction(CustomAction):
         cast_aim_status: dict[str, object] = {}
         desired_offset_px = max(-40.0, min(260.0, float(params.get("coast_offset_px", 45.0))))
         auto_recover = not patrol_only and params.get("auto_recover") is True
+        auto_resupply_food = not patrol_only and params.get("auto_resupply_food") is True
+        resupply_recipe = str(params.get("resupply_recipe") or "肉饼蒸蛋").strip() or "肉饼蒸蛋"
+        try:
+            resupply_shop_loops = max(1, min(99, int(params.get("resupply_shop_loops", 10) or 10)))
+        except (TypeError, ValueError):
+            resupply_shop_loops = 10
+        resupply_max_quality = str(params.get("resupply_max_quality") or "blue").strip() or "blue"
+        try:
+            max_resupplies = max(1, min(10, int(params.get("max_resupplies", 3) or 3)))
+        except (TypeError, ValueError):
+            max_resupplies = 3
+        resupply_count = 0
         try:
             recovery_code = parse_recovery_star_code(params) if auto_recover else None
         except ValueError as error:
@@ -3263,6 +3275,8 @@ class CoastalFishingAction(CustomAction):
                 else (" + 优先金边高品质鱼" if target_quality == "gold_priority" else "")
             )
             eat_note = " + 零饥饿自动吃食物" if (auto_eat and food_vision.ready) else ""
+            if auto_resupply_food:
+                eat_note += f" + 无粮自动格连进货做「{resupply_recipe}」"
             if footprints_vision is not None and footprints_vision.ready:
                 fp_note = (
                     f" + 每日 {footprints_state.normalized_scheduled_time} 定时领足迹"
@@ -3626,6 +3640,69 @@ class CoastalFishingAction(CustomAction):
                         return side
                     stop_reason = "码头脱离后环视和地图返岸均失败"
             pier_recovery_failed = True
+            runtime.log(f"{stop_reason}，停止海岸巡逻钓鱼。")
+            return None
+
+        def _resupply_food_and_return(trigger: str) -> str | None:
+            """Auto-buy meat/egg at Glenn's shop, cook stamina food, return to coast, and resume."""
+            nonlocal resupply_count, stop_reason, last_patrol_frame, adaptive_tracker
+            nonlocal last_fish_seen_at, last_no_fish_hint_at
+            nonlocal pier_seen_ticks, pier_bypass_cooldown_until, last_turnaround_walk, last_inland_nudge_walk
+            nonlocal turn_in_place_ticks, turn_in_place_yaw_accum, last_err_x
+            nonlocal fish_confirm_streak, fish_miss_grace, exhausted_recoveries
+            if not auto_resupply_food or resupply_count >= max_resupplies or runtime.stopped:
+                return None
+            resupply_count += 1
+            _brake_live_sprint()
+            _stop_walking()
+            adapter.release()
+            _reset_contour_pier_state()
+            last_patrol_frame = None
+            runtime.log(
+                f"{trigger}，自动触发第 {resupply_count}/{max_resupplies} 次格连商店补货"
+                f"（肉/蛋各 {resupply_shop_loops * 10} 份 → 烹饪「{resupply_recipe}」→ 返回海边续钓）……"
+            )
+            from maapetit.agent.action.stamina_resupply import run_stamina_resupply_chain
+
+            res = run_stamina_resupply_chain(
+                runtime,
+                recipe=resupply_recipe,
+                shop_loops=resupply_shop_loops,
+                max_quality=resupply_max_quality,
+                return_to_coast=True,
+                expired=stop_ctrl.is_duration_reached,
+            )
+            if runtime.stopped or _check_stop_reached() is not None:
+                return None
+            if not res.succeeded:
+                stop_reason = f"自动补给失败（{res.stop_reason or 'unknown'}）"
+                runtime.log(f"{stop_reason}，停止海岸巡逻钓鱼。")
+                return None
+            exhausted_recoveries = 0
+            adaptive_tracker = CoastalAdaptiveTracker()
+            self._cached_player_name = None
+            pier_seen_ticks = 0
+            pier_bypass_cooldown_until = 0.0
+            turn_in_place_ticks = 0
+            turn_in_place_yaw_accum = 0
+            last_err_x = 0.0
+            last_turnaround_walk = -999.0
+            last_inland_nudge_walk = -999.0
+            fish_confirm_streak = 0
+            fish_miss_grace = 0
+            fresh = _prepare_patrol_start(after_pier=True)
+            if runtime.stopped or _check_stop_reached() is not None:
+                return None
+            if fresh is None:
+                stop_reason = network_error_reason or "自动补给返回后未能装备钓竿"
+                runtime.log(f"{stop_reason}，停止海岸巡逻钓鱼。")
+                return None
+            side, _ = _find_coast(fresh, after_pier=True)
+            if side is not None:
+                last_fish_seen_at = last_no_fish_hint_at = task_time.monotonic()
+                runtime.log("自动补给并回到海岸成功，继续海岸巡逻钓鱼。")
+                return side
+            stop_reason = "自动补给返回后未能重新识别海岸"
             runtime.log(f"{stop_reason}，停止海岸巡逻钓鱼。")
             return None
 
@@ -4080,6 +4157,16 @@ class CoastalFishingAction(CustomAction):
                         stop_reason = stamina.stop_reason
                         stamina_stopped = not runtime.stopped
                         walking = False
+                        resupplied_side = _resupply_food_and_return("检测到快捷栏食物/体力耗尽")
+                        if resupplied_side is not None:
+                            ocean_side = resupplied_side
+                            prev_motion_frame = None
+                            place_history.clear()
+                            place_warned = False
+                            stall_ticks = 0
+                            post_eat_hunger_grace_until = task_time.monotonic() + 5.0
+                            stall_grace_until = task_time.monotonic() + 3.2
+                            continue
                         break
                     # `ensure_stamina` 内部一旦调用过 `adapter.release()`（即便取消「还不是很饿」返回 eats_added==0），
                     # 必须同步将 `walking` 置 False，防止外层误以为仍在按住前进键导致状态失步。
@@ -4445,7 +4532,20 @@ class CoastalFishingAction(CustomAction):
                                         exhausted_recoveries = eat_res.next_recoveries
                                         if isinstance(eat_res, FallbackEatStopped) or runtime.stopped:
                                             return False
-                                        if isinstance(eat_res, (FallbackEatUnconfirmed, FallbackEatBlocked)):
+                                        if isinstance(eat_res, FallbackEatBlocked):
+                                            resupplied_side = _resupply_food_and_return("抛竿时体力不足且快捷栏食物已空")
+                                            if resupplied_side is not None:
+                                                ocean_side = resupplied_side
+                                                prev_motion_frame = None
+                                                place_history.clear()
+                                                place_warned = False
+                                                stall_ticks = 0
+                                                post_eat_hunger_grace_until = task_time.monotonic() + 5.0
+                                                loop_outcome = _CastTargetLost()
+                                                break
+                                            loop_outcome = _CastLoopStop(eat_res.stop_reason)
+                                            break
+                                        if isinstance(eat_res, FallbackEatUnconfirmed):
                                             loop_outcome = _CastLoopStop(eat_res.stop_reason)
                                             break
                                         eats += eat_res.eaten

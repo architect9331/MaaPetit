@@ -67,6 +67,29 @@ COOK_MAX_QUALITY_ALLOWED: dict[str, frozenset[str]] = {
 }
 DEFAULT_COOK_MAX_QUALITY = "blue"
 
+# Recipe alias map (canonical in-game Chinese recipe names).
+COOKING_RECIPE_ALIASES: dict[str, str] = {
+    "鱼汤": "时鱼汤",
+    "fish soup": "时鱼汤",
+    "fish_soup": "时鱼汤",
+    "fishsoup": "时鱼汤",
+}
+
+# Calibrated 1280x720 cooking recipe grid & detail card ROIs.
+RECIPE_GRID_XS: tuple[int, ...] = (97, 229, 360)
+RECIPE_GRID_YS: tuple[int, ...] = (163, 316, 470, 606)
+RECIPE_GRID_SWIPE_UP: tuple[int, int, int, int] = (229, 560, 229, 170)
+RECIPE_DETAIL_TITLE_ROI: tuple[int, int, int, int] = (455, 175, 225, 68)
+RECIPE_UNMASTERED_KEYWORDS: tuple[str, ...] = ("待掌握", "未掌握", "未解锁")
+
+
+def resolve_cooking_recipe_name(value: object) -> str:
+    """Resolve user-provided recipe name or alias (e.g. `鱼汤` -> `时鱼汤`)."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    return COOKING_RECIPE_ALIASES.get(raw.casefold(), COOKING_RECIPE_ALIASES.get(raw, raw))
+
 
 def normalize_cook_max_quality(value: object) -> str:
     """Normalize user-selected auto-cook ingredient quality cap, defaulting fail-closed to `blue`."""
@@ -326,11 +349,15 @@ class CookingVision:
 
     def __init__(
         self,
-        image_root: Path = RESOURCE / "image" / "cooking",
+        image_root: Path | None = None,
         *,
         horizontal_scale_fn: Callable[[], float] | None = None,
         vertical_scale_fn: Callable[[], float] | None = None,
     ):
+        if image_root is None:
+            cooking_dir = RESOURCE / "image" / "cooking"
+            exploration_dir = RESOURCE / "image" / "exploration"
+            image_root = cooking_dir if (cooking_dir / "cook_start_btn.png").is_file() else exploration_dir
         self._image_root = image_root
         self._horizontal_scale_fn = horizontal_scale_fn
         self._vertical_scale_fn = vertical_scale_fn

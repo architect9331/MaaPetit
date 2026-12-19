@@ -595,5 +595,7 @@
   "option.MacGacha.input.app.label": "MacGacha 應用程式路徑",
   "option.MacGacha.input.game_id.label": "遊戲 ID（留空自動辨識）",
   "option.MacGacha.input.data_dir.label": "MacGacha 資料目錄（選填）",
-  "option.ShopItemScan_PublishIdentity.input.author_name.placeholder": "最多 15 字"
+  "option.ShopItemScan_PublishIdentity.input.author_name.placeholder": "最多 15 字",
+  "option.AutoCook_Recipe.input.recipe.placeholder": "時魚湯 / 魚湯（留空使用目前所選食譜）",
+  "option.PortableAppliance_CustomName.input.custom_name.placeholder": "烹飪台 / 煮鍋 / 烤箱 / 榨汁機"
 }

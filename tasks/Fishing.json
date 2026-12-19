@@ -292,6 +292,39 @@
         }
       ]
     },
+    "CoastalFishing_AutoResupply": {
+      "type": "switch",
+      "label": "$option.CoastalFishing_AutoResupply.label",
+      "description": "$option.CoastalFishing_AutoResupply.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "auto_resupply_food": true,
+                "resupply_recipe": "肉饼蒸蛋",
+                "resupply_shop_loops": 10,
+                "resupply_max_quality": "blue"
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_CoastalFishing": {
+              "custom_action_param": {
+                "auto_resupply_food": false
+              }
+            }
+          }
+        }
+      ]
+    },
     "CoastalFishing_UseStarCode": {
       "type": "switch",
       "label": "$option.AutoRecovery_UseStarCode.label",
@@ -2036,6 +2069,7 @@
         "CoastalFishing_PierBypassMode",
         "CoastalFishing_SprintMode",
         "CoastalFishing_AutoEat",
+        "CoastalFishing_AutoResupply",
         "CoastalFishing_RecordHarvest",
         "CoastalFishing_AutoRadiantScreenshot",
         "CoastalFishing_AutoClaimFootprints"

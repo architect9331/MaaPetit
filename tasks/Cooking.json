@@ -307,7 +307,8 @@
           "pipeline_override": {
             "MaaPetit_AutoCook": {
               "custom_action_param": {
-                "max_rounds": 0
+                "max_rounds": 0,
+                "use_custom_rounds": false
               }
             }
           }
@@ -318,7 +319,8 @@
           "pipeline_override": {
             "MaaPetit_AutoCook": {
               "custom_action_param": {
-                "max_rounds": 5
+                "max_rounds": 5,
+                "use_custom_rounds": false
               }
             }
           }
@@ -329,7 +331,8 @@
           "pipeline_override": {
             "MaaPetit_AutoCook": {
               "custom_action_param": {
-                "max_rounds": 10
+                "max_rounds": 10,
+                "use_custom_rounds": false
               }
             }
           }
@@ -340,7 +343,8 @@
           "pipeline_override": {
             "MaaPetit_AutoCook": {
               "custom_action_param": {
-                "max_rounds": 20
+                "max_rounds": 20,
+                "use_custom_rounds": false
               }
             }
           }
@@ -351,12 +355,73 @@
           "pipeline_override": {
             "MaaPetit_AutoCook": {
               "custom_action_param": {
-                "max_rounds": 50
+                "max_rounds": 50,
+                "use_custom_rounds": false
+              }
+            }
+          }
+        },
+        {
+          "name": "custom",
+          "label": "$option.AutoCook_MaxRounds.case.custom",
+          "option": [
+            "AutoCook_CustomRounds"
+          ],
+          "pipeline_override": {
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "use_custom_rounds": true
               }
             }
           }
         }
       ]
+    },
+    "AutoCook_CustomRounds": {
+      "type": "input",
+      "label": "$option.AutoCook_CustomRounds.label",
+      "description": "$option.AutoCook_CustomRounds.description",
+      "inputs": [
+        {
+          "name": "custom_rounds",
+          "label": "$option.AutoCook_CustomRounds.input.custom_rounds.label",
+          "description": "$option.AutoCook_CustomRounds.input.custom_rounds.description",
+          "default": "100",
+          "placeholder": "200",
+          "pipeline_type": "int",
+          "verify": "^[1-9][0-9]{0,3}$",
+          "pattern_msg": "$option.AutoCook_CustomRounds.input.custom_rounds.pattern_msg"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_AutoCook": {
+          "custom_action_param": {
+            "custom_rounds": "{custom_rounds}"
+          }
+        }
+      }
+    },
+    "AutoCook_Recipe": {
+      "type": "input",
+      "label": "$option.AutoCook_Recipe.label",
+      "description": "$option.AutoCook_Recipe.description",
+      "inputs": [
+        {
+          "name": "recipe",
+          "label": "$option.AutoCook_Recipe.input.recipe.label",
+          "description": "$option.AutoCook_Recipe.input.recipe.description",
+          "default": "",
+          "placeholder": "$option.AutoCook_Recipe.input.recipe.placeholder",
+          "pipeline_type": "string"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_AutoCook": {
+          "custom_action_param": {
+            "recipe": "{recipe}"
+          }
+        }
+      }
     },
     "AutoCook_MiracleFeastScreenshot": {
       "type": "switch",
@@ -574,9 +639,223 @@
           }
         }
       }
+    },
+    "ShopBuy_AutoNavigate": {
+      "type": "switch",
+      "label": "$option.ShopBuy_AutoNavigate.label",
+      "description": "$option.ShopBuy_AutoNavigate.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_ShopBulkBuy": {
+              "custom_action_param": {
+                "auto_navigate_shop": true,
+                "shop_npc": "格连",
+                "close_shop_after": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_ShopBulkBuy": {
+              "custom_action_param": {
+                "auto_navigate_shop": false,
+                "close_shop_after": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "StaminaResupply_ReturnCoast": {
+      "type": "switch",
+      "label": "$option.StaminaResupply_ReturnCoast.label",
+      "description": "$option.StaminaResupply_ReturnCoast.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_StaminaResupply": {
+              "custom_action_param": {
+                "return_to_coast": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_StaminaResupply": {
+              "custom_action_param": {
+                "return_to_coast": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "PortableAppliance_Target": {
+      "type": "select",
+      "label": "$option.PortableAppliance_Target.label",
+      "description": "$option.PortableAppliance_Target.description",
+      "default_case": "cooking_station",
+      "cases": [
+        {
+          "name": "cooking_station",
+          "label": "$option.PortableAppliance_Target.case.cooking_station",
+          "pipeline_override": {
+            "MaaPetit_PortableAppliance_Deploy": {
+              "custom_action_param": {
+                "target": "cooking_station"
+              }
+            }
+          }
+        },
+        {
+          "name": "pot",
+          "label": "$option.PortableAppliance_Target.case.pot",
+          "pipeline_override": {
+            "MaaPetit_PortableAppliance_Deploy": {
+              "custom_action_param": {
+                "target": "pot"
+              }
+            }
+          }
+        },
+        {
+          "name": "oven",
+          "label": "$option.PortableAppliance_Target.case.oven",
+          "pipeline_override": {
+            "MaaPetit_PortableAppliance_Deploy": {
+              "custom_action_param": {
+                "target": "oven"
+              }
+            }
+          }
+        },
+        {
+          "name": "juicer",
+          "label": "$option.PortableAppliance_Target.case.juicer",
+          "pipeline_override": {
+            "MaaPetit_PortableAppliance_Deploy": {
+              "custom_action_param": {
+                "target": "juicer"
+              }
+            }
+          }
+        },
+        {
+          "name": "any",
+          "label": "$option.PortableAppliance_Target.case.any",
+          "pipeline_override": {
+            "MaaPetit_PortableAppliance_Deploy": {
+              "custom_action_param": {
+                "target": "any"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "PortableAppliance_OpenUI": {
+      "type": "switch",
+      "label": "$option.PortableAppliance_OpenUI.label",
+      "description": "$option.PortableAppliance_OpenUI.description",
+      "default_case": "yes",
+      "cases": [
+        {
+          "name": "yes",
+          "label": "$option.PortableAppliance_OpenUI.case.yes",
+          "pipeline_override": {
+            "MaaPetit_PortableAppliance_Deploy": {
+              "custom_action_param": {
+                "open_ui": true
+              }
+            }
+          }
+        },
+        {
+          "name": "no",
+          "label": "$option.PortableAppliance_OpenUI.case.no",
+          "pipeline_override": {
+            "MaaPetit_PortableAppliance_Deploy": {
+              "custom_action_param": {
+                "open_ui": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "PortableAppliance_CustomName": {
+      "type": "input",
+      "label": "$option.PortableAppliance_CustomName.label",
+      "description": "$option.PortableAppliance_CustomName.description",
+      "inputs": [
+        {
+          "name": "custom_name",
+          "label": "$option.PortableAppliance_CustomName.input.custom_name.label",
+          "description": "$option.PortableAppliance_CustomName.input.custom_name.description",
+          "default": "",
+          "placeholder": "$option.PortableAppliance_CustomName.input.custom_name.placeholder",
+          "pipeline_type": "string"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_PortableAppliance_Deploy": {
+          "custom_action_param": {
+            "custom_name": "{custom_name}"
+          }
+        }
+      }
     }
   },
   "task": [
+    {
+      "name": "portable_appliance_deploy",
+      "label": "$task.portable_appliance_deploy.label",
+      "description": "$task.portable_appliance_deploy.description",
+      "group": [
+        "periodic"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_PortableAppliance_Deploy",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal"
+      ],
+      "option": [
+        "PortableAppliance_Target",
+        "PortableAppliance_OpenUI",
+        "PortableAppliance_CustomName"
+      ]
+    },
+    {
+      "name": "portable_appliance_stow",
+      "label": "$task.portable_appliance_stow.label",
+      "description": "$task.portable_appliance_stow.description",
+      "group": [
+        "periodic"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_PortableAppliance_Stow",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal"
+      ],
+      "option": []
+    },
     {
       "name": "recipe_explore",
       "label": "$task.recipe_explore.label",
@@ -603,6 +882,7 @@
         "petit_macos"
       ],
       "option": [
+        "AutoCook_Recipe",
         "AutoCook_MaxQuality",
         "AutoCook_MaxBatch",
         "AutoCook_MaxRounds",
@@ -638,7 +918,27 @@
       },
       "option": [
         "ShopBuy_Items",
-        "ShopBuy_Loops"
+        "ShopBuy_Loops",
+        "ShopBuy_AutoNavigate"
+      ]
+    },
+    {
+      "name": "stamina_resupply",
+      "label": "$task.stamina_resupply.label",
+      "description": "$task.stamina_resupply.description",
+      "group": [
+        "periodic"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_StaminaResupply",
+      "controller": [
+        "petit_windows",
+        "petit_linux_gamescope",
+        "petit_linux_portal",
+        "petit_macos"
+      ],
+      "option": [
+        "StaminaResupply_ReturnCoast"
       ]
     }
   ]

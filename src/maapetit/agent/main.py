@@ -45,10 +45,12 @@ import maapetit.agent.action.map_player_locate
 import maapetit.agent.action.minimap_goto
 import maapetit.agent.action.motion_calibrate_action
 import maapetit.agent.action.npc_chat
+import maapetit.agent.action.portable_appliance
 import maapetit.agent.action.recipe_explore
 import maapetit.agent.action.recipe_hint
 import maapetit.agent.action.shop_bulk_buy
 import maapetit.agent.action.shop_item_scan
+import maapetit.agent.action.stamina_resupply
 import maapetit.agent.action.star_visit
 import maapetit.agent.action.start_game
 import maapetit.agent.action.tree_chopping
