@@ -415,14 +415,11 @@ it('uses the Bazaar task default and rejects invalid progress intervals', () => 
   }
 });
 
-it('links desktop users to remote access without duplicating the Bot switches', () => {
-  settings.desktop = true;
+it.each([true, false])('links to remote access without duplicating Bot switches (desktop=%s)', (desktop) => {
+  settings.desktop = desktop;
   const html = renderToStaticMarkup(createElement(NotificationSection));
-  for (const key of ['notification.botCommands', 'notification.botControl']) {
-    expect(html).not.toContain(`aria-label="${i18n.t(key)}"`);
-  }
+  expect(html).not.toContain(`aria-label="${i18n.t('notification.botCommands')}"`);
+  expect(html).not.toContain(`aria-label="${i18n.t('notification.botControl')}"`);
   expect(html).toContain(i18n.t('notification.botRemoteRedirectAction'));
-  settings.desktop = false;
-  expect(renderToStaticMarkup(createElement(NotificationSection))).not.toContain(i18n.t('notification.botRemoteRedirectAction'));
   settings.desktop = true;
 });

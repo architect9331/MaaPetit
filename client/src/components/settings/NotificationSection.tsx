@@ -840,21 +840,19 @@ export function NotificationSection() {
         <p className="text-xs text-text-muted" role="status">{t('notification.historyUnavailable')}</p>
       )}
 
-      {desktop && (
-        <div className="mp-card p-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="mp-card-title">{t('notification.botRemoteRedirectTitle')}</h3>
-            <p className="text-xs text-text-muted">{t('notification.botRemoteRedirectHint')}</p>
-          </div>
-          <button
-            type="button"
-            className="mp-btn mp-btn-sm"
-            onClick={() => useAppStore.getState().setSettingsTargetSection('remote#card-bot-control')}
-          >
-            {t('notification.botRemoteRedirectAction')} →
-          </button>
+      <div className="mp-card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="mp-card-title">{t('notification.botRemoteRedirectTitle')}</h3>
+          <p className="text-xs text-text-muted">{t('notification.botRemoteRedirectHint')}</p>
         </div>
-      )}
+        <button
+          type="button"
+          className="mp-btn mp-btn-sm"
+          onClick={() => useAppStore.getState().setSettingsTargetSection('remote#card-bot-control')}
+        >
+          {t('notification.botRemoteRedirectAction')} →
+        </button>
+      </div>
     </section>
   );
 }

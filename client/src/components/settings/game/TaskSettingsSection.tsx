@@ -26,10 +26,10 @@ function TaskOptionCard({ optionKey, instanceId }: { optionKey: string; instance
 
 interface TaskSettingsProps {
   sectionNames: readonly string[];
-  only?: readonly string[];
+  includeOption?: (key: string) => boolean;
   embedded?: boolean;
 }
-export function TaskSettingsSection({ sectionNames, only, embedded }: TaskSettingsProps) {
+export function TaskSettingsSection({ sectionNames, includeOption, embedded }: TaskSettingsProps) {
   const project = useAppStore((state) => state.projectInterface);
   const backendOS = useAppStore((state) => state.backendOS);
   const translations =
@@ -47,14 +47,16 @@ export function TaskSettingsSection({ sectionNames, only, embedded }: TaskSettin
         const keys = (section.option ?? []).filter(
           (key) =>
             project.option?.[key] &&
-            (!only || only.includes(key)) &&
+            (!includeOption || includeOption(key)) &&
             (key !== 'TaskKeepAwake' || isWindowsOS(backendOS)),
         );
         if (!keys.length) return null;
         const rows = keys.map((key) => (
           <TaskOptionCard key={key} optionKey={key} instanceId={instanceId ?? undefined} />
         ));
-        if (embedded) return <div key={section.name}>{rows}</div>;
+        if (embedded) {
+          return <div key={section.name} className="border-b border-border last:border-b-0">{rows}</div>;
+        }
         const description = resolveSettingsText(section.description, undefined, translations);
         return (
           <details key={section.name} open={section.default_expand ?? true} className="mp-card">

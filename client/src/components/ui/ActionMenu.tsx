@@ -140,8 +140,7 @@ export function ActionMenu({
         {showLabel ? <span className="truncate">{label}</span> : null}
       </Button>
 
-      {open &&
-        position &&
+      {position &&
         typeof document !== 'undefined' &&
         createPortal(
           (() => {
@@ -150,6 +149,9 @@ export function ActionMenu({
                 ref={menuRef}
                 id={menuId}
                 role="menu"
+                inert={!open}
+                aria-hidden={!open}
+                data-mp-select-menu="true"
                 aria-label={label}
                 onKeyDown={handleMenuKeyDown}
                 style={{
@@ -159,6 +161,7 @@ export function ActionMenu({
                   left: position.left,
                   minWidth: position.width,
                   maxHeight: position.maxHeight,
+                  transformOrigin: position.bottom != null ? 'bottom' : 'top',
                 }}
                 className={clsx(
                   'mxu-overlay-surface overflow-y-auto rounded-panel border border-border-strong bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]',

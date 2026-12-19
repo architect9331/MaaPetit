@@ -459,8 +459,7 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
         {trailing}
       </div>
 
-      {menuOpen &&
-        position &&
+      {position &&
         typeof document !== 'undefined' &&
         createPortal(
           (() => {
@@ -469,6 +468,9 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
                 ref={menuRef}
                 id={menuId}
                 role="menu"
+                inert={!menuOpen}
+                aria-hidden={!menuOpen}
+                data-mp-select-menu="true"
                 aria-label={overflowLabel}
                 onKeyDown={handleMenuKeyDown}
                 style={{
@@ -478,6 +480,7 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
                   left: position.left,
                   minWidth: position.width,
                   maxHeight: position.maxHeight,
+                  transformOrigin: position.bottom != null ? 'bottom' : 'top',
                 }}
                 className={clsx(
           'mxu-overlay-surface overflow-y-auto rounded-panel border border-border-strong bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]',

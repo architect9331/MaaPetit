@@ -110,6 +110,9 @@ export function UpdateSection() {
     })),
   );
 
+  const [mirrorsOpen, setMirrorsOpen] = useState(
+    () => !!mirrorChyanSettings.customMirrorsOnly || !!mirrorChyanSettings.customMirrors?.length,
+  );
   const [showCdk, setShowCdk] = useState(false);
   const [showGithubPat, setShowGithubPat] = useState(false);
   const cdkInputRef = useRef<HTMLInputElement>(null);
@@ -1089,7 +1092,7 @@ export function UpdateSection() {
 
             {/* 自定义 GitHub 镜像加速 */}
             {isDesktop && !isProxyDisabled && (
-              <details open={(mirrorChyanSettings.customMirrors?.length ?? 0) > 0}>
+              <details open={mirrorsOpen} onToggle={(event) => setMirrorsOpen(event.currentTarget.open)}>
                 <DisclosureSummary className="px-4 py-3 text-sm font-medium">
                   {t('extraSettings.customMirrorsTitle')}{' '}
                   <HelpTip alwaysVisible content={t('extraSettings.customMirrorsHint')} />

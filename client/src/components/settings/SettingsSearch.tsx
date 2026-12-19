@@ -115,7 +115,6 @@ function search(pages: TocItem[], query: string, t: (key: string) => string): Re
         ? group.name !== 'game_engine' && !(group.name === 'macos_host' && controller === 'petit_macos')
         : !['game_keys', 'task_behavior', 'pickup_assist'].includes(group.name)) continue;
       for (const key of group.option ?? []) {
-        if (group.name === 'game_engine' && !['GameDisplayProfile', 'DirectMLAcceleration', 'PlayerPositionCalibration'].includes(key)) continue;
         if (key === 'TaskKeepAwake' && !windows) continue;
         const def = projectInterface?.option?.[key];
         if (def) add(stripInlineRichText(resolveI18nText(def.label, getInterfaceLangKey(language)) || key), key, key);

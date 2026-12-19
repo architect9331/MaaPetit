@@ -102,7 +102,11 @@ export function AiAssistantSection({ embedded = false }: { embedded?: boolean } 
       <button
         type="button"
         data-testid="ai-assistant-docs-link"
-        onClick={() => void openDocsPage('manual/ai-assistant/', language)}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          void openDocsPage('manual/ai-assistant/', language);
+        }}
         data-mp-tooltip={t('docs.openTutorialHint', '在文档中心查看对应教程')}
         className="mp-btn mp-btn-sm shrink-0"
       >

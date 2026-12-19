@@ -23,6 +23,7 @@ import MinimapOverlay from './windows/MinimapOverlay';
 import { DebugOverlayApp } from './components/DebugOverlayApp';
 import { installTextTooltip } from './utils/textTooltip';
 import { installTabBarWheelScroll } from './utils/tabBarWheelScroll';
+import { installControlMotion } from './utils/controlMotion';
 import i18n from './i18n';
 import { useTranslation } from 'react-i18next';
 import './index.css';
@@ -104,6 +105,8 @@ if (isFishingOverlay) {
   document.documentElement.classList.add('minimap-transparent');
 } else if (!isDebugOverlay) {
   installTabBarWheelScroll();
+  const removeControlMotion = installControlMotion();
+  import.meta.hot?.dispose(removeControlMotion);
 }
 
 function BrowserSession() {

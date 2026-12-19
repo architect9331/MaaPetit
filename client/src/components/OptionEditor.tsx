@@ -1200,13 +1200,11 @@ function OptionSelectComboBox({
 
   const closeDropdown = useCallback(() => {
     setOpen(false);
-    setSearchQuery('');
     setActiveIndex(-1);
   }, []);
 
   const closeAndFocusTrigger = useCallback(() => {
     setOpen(false);
-    setSearchQuery('');
     setActiveIndex(-1);
     triggerRef.current?.focus({ preventScroll: true });
   }, []);
@@ -1220,6 +1218,7 @@ function OptionSelectComboBox({
   });
 
   const openDropdown = () => {
+    // Keep the filtered list stable throughout the previous exit animation.
     setSearchQuery('');
     const idx = options.findIndex((opt) => opt.value === value);
     setActiveIndex(idx >= 0 ? idx : options.length > 0 ? 0 : -1);
@@ -1327,11 +1326,14 @@ function OptionSelectComboBox({
     : undefined;
 
   const menuNode =
-    open && !isDisabled && dropdownPos ? (
+    !isDisabled && dropdownPos ? (
       <div
         ref={menuRef}
+        inert={!open}
+        aria-hidden={!open}
+        data-mp-select-menu="true"
         className={clsx(
-          'mxu-overlay-surface fixed overflow-hidden rounded-panel border border-border-strong bg-bg-elevated shadow-[var(--mp-shadow-popover)] flex flex-col animate-in fade-in zoom-in-95 duration-100',
+          'mxu-overlay-surface fixed overflow-hidden rounded-panel border border-border-strong bg-bg-elevated shadow-[var(--mp-shadow-popover)] flex flex-col',
           portalZClass,
         )}
         style={{
@@ -1340,6 +1342,7 @@ function OptionSelectComboBox({
           left: dropdownPos.left,
           width: dropdownPos.width,
           maxHeight: dropdownPos.maxHeight,
+          transformOrigin: dropdownPos.bottom != null ? 'bottom' : 'top',
         }}
       >
         {/* 搜索输入框 */}
@@ -1381,6 +1384,7 @@ function OptionSelectComboBox({
                   id={optionId}
                   type="button"
                   data-index={index}
+                    style={{ animationDelay: Math.min(5, dropdownPos.bottom != null ? filteredOptions.length - index - 1 : index) * 22 + 'ms' }}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => {
                     onChange(opt.value);
