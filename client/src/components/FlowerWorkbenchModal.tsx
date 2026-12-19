@@ -2201,7 +2201,7 @@ export function FlowerWorkbenchModal({
                     </span>
                   </div>
 
-                  {/* 服务端未公开基础概率的透明说明 */}
+                  {/* 出苗规则与产量估算说明 */}
                   <div className="flex items-start gap-2 px-3 py-2 text-xs text-text-secondary leading-relaxed">
                     <Info className="h-4 w-4 mt-0.5 shrink-0 text-accent" />
                     <span>{t('flowerWorkbench.probDisclaimer')}</span>
