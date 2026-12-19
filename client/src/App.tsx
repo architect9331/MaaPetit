@@ -62,6 +62,7 @@ import { useUiScaleStore } from '@/stores/uiScaleStore';
 import { bindGlobalHotkeys, isGlobalHotkeyActive } from '@/services/globalHotkeys';
 import { logClientDiagnosticContext, loggers } from '@/utils/logger';
 import { collectRuntimeDiagnosticContext } from '@/utils/diagnosticContext';
+import { motionAllowed } from '@/utils/controlMotion';
 import { getApiBase } from '@/utils/backendApi';
 import { getAllLogsFromBackend, type LogEntryDto } from '@/utils/logStdout';
 import { cleanupExpiredLogs, cleanupOrphanCache, trimLogBudgets } from '@/utils/logRetention';
@@ -491,12 +492,22 @@ function App() {
 
   // 带退出动画的设置页面关闭
   const closeSettingsWithAnimation = useCallback(() => {
-    setIsSettingsExiting(true);
-    setTimeout(() => {
-      setCurrentPage('main');
+    if (motionAllowed()) setIsSettingsExiting(true);
+    else setCurrentPage('main');
+  }, [setCurrentPage]);
+
+  useEffect(() => {
+    if (!isSettingsExiting) return;
+    if (currentPage !== 'settings') {
+      setIsSettingsExiting(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (useAppStore.getState().currentPage === 'settings') setCurrentPage('main');
       setIsSettingsExiting(false);
     }, PAGE_TRANSITION_DURATION);
-  }, [setCurrentPage]);
+    return () => window.clearTimeout(timer);
+  }, [currentPage, isSettingsExiting, setCurrentPage]);
 
   const initialized = useRef(false);
   // 启动阶段（LoadingScreen）与主界面是两棵不同的树，Toaster 会随切换重挂；
