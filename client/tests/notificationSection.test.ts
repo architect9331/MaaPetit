@@ -2,10 +2,12 @@ import i18n, { detectSystemLanguage } from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
+import { fishingInterval, fishingProgressSpec } from '@/notifications/fishingInterval';
 import { inspectChannel } from '@/notifications/channel';
 import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/notifications/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
 import { NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
+import { QqMarkdownPreview } from '@/components/settings/notification/QqMarkdownPreview';
 import { defaultExternalNotificationSettings } from '@/types/config';
 
 const settings = vi.hoisted(() => ({
@@ -45,6 +47,11 @@ vi.mock('@/stores/appStore', async () => {
         { id: 'current', selectedTasks: [
           patrol('first', '30'), patrol('second', '60'), patrol('invalid', '0'),
           { taskName: 'fishing_inland_lake', id: 'pond', optionValues: {} },
+          { taskName: 'fishing_bazaar_bridge', id: 'bazaar-old', optionValues: {} },
+          { taskName: 'fishing_bazaar_bridge', id: 'bazaar-on', optionValues: {
+            BazaarFishing_IntervalNotify: { type: 'switch', value: true },
+            BazaarFishing_IntervalMinutes: { type: 'input', values: { minutes: '45' } },
+          } },
         ] },
       ] : [],
       lockedSecrets: settings.locked ? [{
@@ -121,7 +128,9 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   expect(compactToggle).toContain('aria-checked="true"');
   expect(compactToggle).not.toContain('disabled=""');
   expect(activeDetailLabel(compact)).toBe(i18n.t('notificationReport.detailCompact'));
-  expect(compact).toContain(reportPreview(undefined, 'compact', true, 'failure').content);
+  const compactSample = reportPreview(undefined, 'compact', true, 'failure');
+  expect(compact).toContain(compactSample.content);
+  expect(compact).toContain('Claim Mailbox');
   expect(compact).not.toContain('Rainbow Trout');
   expect(compact).not.toContain('<select');
   expect(compact).not.toContain('type="checkbox"');
@@ -130,13 +139,30 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   const detailed = renderToStaticMarkup(createElement(NotificationSection));
   const detailedSample = reportPreview(undefined, 'detailed', true, 'failure');
   expect(detailed).toContain(detailedSample.title);
-  expect(detailed).toContain(detailedSample.content.split('\n').find((line) => line.includes('Rainbow Trout')));
+  expect(detailed).toContain('Claim Mailbox');
+  expect(detailed).toContain('Rainbow Trout');
+  expect(detailed).not.toContain('金鳟');
+  expect(detailed).not.toContain('未记录');
+  expect(detailed).not.toContain('未识别渔获 0');
   expect(detailed).toContain(i18n.t('aggregator.priceSubscriptions.title'));
   const detailedToggle = fishingToggle(detailed);
   expect(detailedToggle).toBeDefined();
   expect(detailedToggle).toContain('aria-checked="true"');
   expect(detailedToggle).not.toContain('disabled=""');
   expect(activeDetailLabel(detailed)).toBe(i18n.t('notificationReport.detailDetailed'));
+});
+
+it('labels each preview outside its message border without changing the message body', () => {
+  settings.detailLevel = 'detailed';
+  const html = renderToStaticMarkup(createElement(NotificationSection));
+  const cards = Array.from(html.matchAll(/<figcaption[^>]*>(.*?)<\/figcaption><div class="[^"]*\bborder\b[^"]*"><pre[^>]*>(.*?)<\/pre>/gs));
+  expect(cards.map(card => card[1])).toEqual([
+    i18n.t('notificationReport.intervalPreview'),
+    i18n.t('notificationReport.endPreview'),
+  ]);
+  expect(cards[0][2]).toContain(reportPreview(undefined, 'detailed', true, 'progress').title);
+  expect(cards[1][2]).toContain(reportPreview(undefined, 'detailed', true, 'failure').title);
+  for (const card of cards) expect(card[2]).not.toContain('notificationReport.');
 });
 
 it('marks the chosen QQ format and shows its experimental preview', () => {
@@ -202,14 +228,17 @@ it('lists each interval in the current profile, including disabled and invalid v
   settings.tasks = true;
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
-    const every = (minutes: number) => i18n.t('notification.every', { minutes });
+    const every = (minutes: number) => i18n.t('notification.every', { minutes }).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const coastal = i18n.t('notification.coastal');
     const lake = i18n.t('notification.inland_lake');
+    const bazaar = i18n.t('notification.bazaar_bridge');
+    const invalid = i18n.t('notification.invalid').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const off = i18n.t('notification.off');
     expect(markup).toMatch(new RegExp(
-      `${coastal} #1.*${every(30)}.*${coastal} #2.*${every(60)}.*${coastal} #3.*${i18n.t('notification.invalid')}.*${lake} #1.*${i18n.t('notification.off')}`,
+      `${coastal} #1.*${every(30)}.*${coastal} #2.*${every(60)}.*${coastal} #3.*${invalid}.*${lake} #1.*${off}.*${bazaar} #1.*${off}.*${bazaar} #2.*${every(45)}`,
       's',
     ));
-    expect(markup).not.toContain(every(90));
+    expect(markup).not.toContain(i18n.t('notification.every', { minutes: 90 }));
   } finally {
     settings.tasks = false;
   }
@@ -255,10 +284,10 @@ it('matches the host language fallback and omits disabled statistics', () => {
   expect(vietnamese.content).not.toMatch(/金鳟|红鲑|虹鳟|Failed jobs|Coastal/);
 
   expect(reportPreview('zh-CN', 'compact', false).content).toBe(
-    '09:00 至 09:35（约 35 分钟）\n成功 1/2\n失败任务 #2\nMaaPetit敬上',
+    '09:00–09:35 · 约 35 分钟\n✗ 失败：#2 领取飞件箱\n✓ 成功 1/2：#1\n\nMaaPetit 敬上',
   );
   expect(reportPreview('en-US', 'compact', false).content).toBe(
-    '09:00 to 09:35 (about 35 min)\nSucceeded 1/2\nFailed jobs #2\nMaaPetit',
+    '09:00–09:35 · about 35 min\n✗ Failed: #2 Claim Mailbox\n✓ Succeeded 1/2: #1\n\nRegards, MaaPetit',
   );
   expect(reportPreview('system', 'compact', false)).toEqual(
     reportPreview(detectSystemLanguage(), 'compact', false),
@@ -308,13 +337,39 @@ it.each(['system', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN'])(
   },
 );
 
-it('formats QQ Markdown previews with escaped titles and bodies', () => {
-  expect(reportMarkdownPreview({ title: '[Report] *today*', content: 'Job #1\nMaaPetit' }))
-    .toBe('**\\[Report\\] \\*today\\***\n\nJob \\#1\nMaaPetit');
-  for (const event of ['progress', 'failure'] as const) {
-    const example = reportPreview('zh-CN', 'detailed', true, event);
-    expect(reportMarkdownPreview(example)).toMatch(/\nMaaPetit敬上$/);
+it.each(['compact', 'detailed'] as const)('keeps named failures in %s reports without leaking QQ markup', detail => {
+  for (const include of [true, false]) {
+    const failure = reportPreview('zh-CN', detail, include);
+    const md = reportMarkdownPreview(failure);
+    expect(md).toContain('❌');
+    expect(md).toContain('：#2 领取飞件箱');
+    expect(failure.content).toContain('：#2 领取飞件箱');
+    expect(failure.content).not.toMatch(/❌|🎣|###|\*\*/);
+    expect(md.includes('进食 2 次')).toBe(include);
+    expect(failure.content.includes('进食 2 次')).toBe(include);
   }
+});
+
+it('formats QQ Markdown previews with host layouts and line-start escaping', () => {
+  expect(reportMarkdownPreview({ title: '[Report] *today*', content: '# Heading\nJob #1\nMaaPetit 敬上' }))
+    .toBe('**\\[Report\\] \\*today\\***\n\n\\# Heading\nJob #1\nMaaPetit 敬上');
+  for (const event of ['progress', 'failure'] as const) {
+    const detailed = reportPreview('zh-CN', 'detailed', true, event);
+    const md = reportMarkdownPreview(detailed);
+    expect(md).toMatch(/^### /);
+    expect(md).not.toContain('\\#');
+    expect(md).toMatch(/\n\nMaaPetit 敬上$/);
+    const compact = reportPreview('zh-CN', 'compact', true, event);
+    expect(reportMarkdownPreview(compact)).toMatch(/\n\nMaaPetit 敬上$/);
+  }
+  const rendered = renderToStaticMarkup(createElement(QqMarkdownPreview, {
+    markdown: reportMarkdownPreview(reportPreview('zh-CN', 'detailed', true, 'failure')),
+  }));
+  expect(rendered).toContain('<blockquote');
+  expect(rendered).toContain('<hr');
+  expect(rendered).toContain('<strong');
+  expect(rendered).not.toContain('###');
+  expect(rendered).not.toContain('**');
 });
 
 it('renders the current history, including empty, pending and omitted states', () => {
@@ -338,4 +393,31 @@ it('renders the current history, including empty, pending and omitted states', (
   expect(html).toContain(`${i18n.t('notification.channelQqBot')} qqsample`);
   expect(html).toContain(`${i18n.t('notification.channelWeixin')} wxsample`);
   expect(html).toContain(`${i18n.t('notification.historyOtherChannel')} fallback`);
+});
+
+it('uses the Bazaar task default and rejects invalid progress intervals', () => {
+  const spec = fishingProgressSpec('fishing_bazaar_bridge')!;
+  const toggle = { type: 'switch', value: true };
+  expect(fishingInterval({}, spec)).toBe('off');
+  expect(fishingInterval({ BazaarFishing_IntervalNotify: toggle }, spec)).toBe(30);
+  for (const [minutes, expected] of [['1', 1], ['9999', 9999], ['0', 'invalid'], ['10000', 'invalid'], ['', 'invalid'], ['1.5', 'invalid'], [' 30', 'invalid']] as const) {
+    expect(fishingInterval({
+      BazaarFishing_IntervalNotify: toggle,
+      BazaarFishing_IntervalMinutes: { type: 'input', values: { minutes } },
+    }, spec)).toBe(expected);
+  }
+});
+
+it('renders Bot query and remote start/stop switches off by default with control gated on queries', () => {
+  const html = renderToStaticMarkup(createElement(NotificationSection));
+  const queryLabel = i18n.t('notification.botCommands').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const controlLabel = i18n.t('notification.botControl').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const querySwitch = html.match(new RegExp(`<button[^>]*aria-label="${queryLabel}"[^>]*>`))?.[0];
+  const controlSwitch = html.match(new RegExp(`<button[^>]*aria-label="${controlLabel}"[^>]*>`))?.[0];
+  expect(querySwitch).toBeTruthy();
+  expect(querySwitch).toContain('aria-checked="false"');
+  expect(querySwitch).not.toContain('disabled=""');
+  expect(controlSwitch).toBeTruthy();
+  expect(controlSwitch).toContain('aria-checked="false"');
+  expect(controlSwitch).toContain('disabled=""');
 });

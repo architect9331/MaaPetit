@@ -4,6 +4,7 @@ import { uiLanguage } from '@/i18n';
 import { command, query, watchJournal } from '@/services/hostClient';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
+import { TabRail } from './ui/TabRail';
 import { toast } from 'sonner';
 import {
   ArrowLeft,
@@ -60,7 +61,9 @@ import {
   buildFishingStatsApiPath,
   buildFishingStatsExportFilename,
   formatFishingAccountOption,
+  getSelectedFishingAccountKey,
   localizeFishingAccountLabel,
+  rememberSelectedFishingAccountKey,
   resolveClearAccountTarget,
   resolvePreferredAccountKey,
   resolveRemovableUidTarget,
@@ -141,6 +144,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const selectedAccountKeyRef = useRef<string | null>(null);
   const prevMultiAccountStatsRef = useRef(multiAccountStats);
   const requestSeqRef = useRef(0);
+
   const [loading, setLoading] = useState(true);
   const [clearing, setClearing] = useState(false);
   const [removingUid, setRemovingUid] = useState(false);
@@ -252,6 +256,8 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       setPendingRemoveUidTarget(null);
       selectedAccountKeyRef.current = nextKey;
       setSelectedAccountKey(nextKey);
+      // 只记录用户显式选择，加载时自动解析的账号不作为 Bot 的持久回退。
+      rememberSelectedFishingAccountKey(nextKey);
       void loadStats(false, nextKey);
     },
     [loadStats],
@@ -270,6 +276,9 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         });
         if (seq === requestSeqRef.current) {
           const merged = mergeStatsAccounts(res.fishing?.accounts, res.harvest?.accounts);
+          if (getSelectedFishingAccountKey() === target.key) {
+            rememberSelectedFishingAccountKey(null);
+          }
           const effectiveMulti = multiAccountStatsRef.current;
           const nextKey = resolvePreferredAccountKey(
             merged,
@@ -365,6 +374,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
     if (prevMultiAccountStatsRef.current === multiAccountStats) return;
     prevMultiAccountStatsRef.current = multiAccountStats;
     const targetKey = multiAccountStats ? null : 'default';
+    if (targetKey === null) rememberSelectedFishingAccountKey(null);
     selectedAccountKeyRef.current = targetKey;
     setSelectedAccountKey(targetKey);
     void loadStats(false, targetKey);
@@ -672,28 +682,17 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               <ArrowLeft className="h-5 w-5 text-text-secondary" />
             </button>
           )}
-          <div role="tablist" aria-label={t('stats.page.tabs.label')} className="mp-rail min-w-0">
-            <div className="mp-rail-scroll">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'daily'}
-                onClick={() => setActiveTab('daily')}
-                className={clsx('mp-rail-tab', activeTab === 'daily' && 'active')}
-              >
-                {t('stats.page.tabs.daily')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'overview'}
-                onClick={() => setActiveTab('overview')}
-                className={clsx('mp-rail-tab', activeTab === 'overview' && 'active')}
-              >
-                {t('stats.page.tabs.overview')}
-              </button>
-            </div>
-          </div>
+          <TabRail
+            ariaLabel={t('stats.page.tabs.label')}
+            activeId={activeTab}
+            items={[
+              { id: 'daily', content: t('stats.page.tabs.daily') },
+              { id: 'overview', content: t('stats.page.tabs.overview') },
+            ]}
+            layoutKey={`${t('stats.page.tabs.daily')}|${t('stats.page.tabs.overview')}`}
+            onSelect={setActiveTab}
+            className="min-w-0"
+          />
 
           {!isMobile && (sortedAccounts.length > 1 ? (
             <SelectDropdown

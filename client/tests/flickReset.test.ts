@@ -11,7 +11,7 @@ vi.mock('@/stores/appStore', () => ({
     projectInterface: {
       controller: [], resource: [],
       option: Object.fromEntries(['CoastalFishing_CastStrategy', 'InlandLakeFishing_CastStrategy', 'Other'].map(
-        (key) => [key, { type: 'select', cases: [{ name: 'center_recheck' }, { name: 'flick_cast' }] }],
+        (key) => [key, { type: 'select', cases: [{ name: 'center_recheck' }, { name: 'flick_cast' }, { name: 'adaptive_flick' }] }],
       )),
     },
     instances: [{ id: 'other', isRunning: data.running }],
@@ -28,10 +28,14 @@ function render(optionKey: string, caseName: string, disabled = false) {
 
 describe('flick calibration reset', () => {
   it.each(['CoastalFishing_CastStrategy', 'InlandLakeFishing_CastStrategy'])('follows %s selection', (key) => {
-    expect(render(key, 'center_recheck')).not.toContain(i18n.t('optionEditor.resetFlick'));
-    const resetFlick = i18n.t('optionEditor.resetFlick').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    expect(render(key, 'flick_cast')).toContain(`aria-label="${i18n.t('optionEditor.resetFlick')}"`);
-    expect(render(key, 'flick_cast', true)).toMatch(new RegExp(`aria-label="${resetFlick}"[^>]*disabled`));
+    const resetFlick = i18n.t('optionEditor.resetFlick');
+    const resetAdaptive = i18n.t('optionEditor.resetAdaptiveFlick');
+    const resetFlickPattern = resetFlick.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    expect(render(key, 'center_recheck')).not.toContain(resetFlick);
+    expect(render(key, 'flick_cast')).toContain(`aria-label="${resetFlick}"`);
+    expect(render(key, 'adaptive_flick')).toContain(`aria-label="${resetAdaptive}"`);
+    expect(render(key, 'adaptive_flick')).not.toContain(`aria-label="${resetFlick}"`);
+    expect(render(key, 'flick_cast', true)).toMatch(new RegExp(`aria-label="${resetFlickPattern}"[^>]*disabled`));
   });
   it('does not render for unrelated options', () => {
     expect(render('Other', 'flick_cast')).not.toContain(i18n.t('optionEditor.resetFlick'));

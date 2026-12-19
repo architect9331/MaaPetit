@@ -31,7 +31,7 @@ MaaPetit runs as a single desktop process (`MaaPetit.exe`, built from the Tauri 
 |  - registration.py (@agent_action / @agent_recognition + FailureEvidence|
 |  - task_control.py (ForegroundSession) & mouse_guard.py (SHM client)    |
 |  - ort_ctypes.py v2 -> maafw/onnxruntime_maa.dll (fish_det, coastal_seg)|
-|  - navigation/ (5 modules), fishing/cooking/daily/resident-assist loops |
+|  - navigation/ (6 modules), fishing/cooking/daily/resident-assist loops |
 +-------------------------------------------------------------------------+
 
 External setup sidecar (src/maapetit/mcp.py):
@@ -47,7 +47,7 @@ The frontend uses React 19, Vite, and Zustand stores, sharing the same bundle be
 - **Theme engine**: supports dark and light modes with 8 accent presets (`quece` default, `petit`, `starlight`, `sakura`, `terracotta`, `violet`, `twilight`, `crimson`) under `client/src/themes/presets/accents/`.
 - **Offline planning workbenches**: pure client-side calculators requiring no game connection:
   - `client/src/utils/cropPlantingData.ts`: 17 crops, 68 radiant crop kings, 153 fruit entries, 6 mutation color tags, 5-tier `RADIANT_PITY_TABLE`, and 12 planting progression levels (`PLANTING_LEVELS`).
-  - `client/src/utils/flowerHybrid.ts`: 4 categories, 14 flower families (7 permanent, 6 starry sea, 1 seasonal) (up to 300 planted slots).
+  - `client/src/utils/flowerHybrid.ts` defines 14 flower families and scores layouts. `flowerSolver.ts` selects layouts in a Web Worker, with a synchronous quick search as a fallback. Simulations allow up to 999 plants per color or in total for automatic splits.
   - `client/src/utils/cuisineRecipes.ts`: all 165 recipes (`simple`: 44, `signature`: 43, `banquet`: 32, `free`: 9, `secret`: 25, `miracle`: 8, `mysterious`: 4) across 4 cookware types and 8 buff categories.
 
   - The creature, neighbor and starsea views (`CreatureWorkbenchModal.tsx`, `NeighborWorkbenchModal.tsx`, `StarseaWorkbenchModal.tsx`) also live in `client/src/components/`.
@@ -104,12 +104,13 @@ Rather than shipping a separate `onnxruntime` Python wheel, `ort_ctypes.py` bind
 
 ### Navigation & Vision Subsystems
 
-- **`navigation/` (5 modules)**:
+- **`navigation/` (6 modules)**:
   - `models.py`: shared coordinates, result structs, and `NavigationError` / `GameWindowClosed` exceptions.
   - `controller.py`: keyboard/camera movement primitives integrated with `ForegroundSession`.
   - `beacon_nav.py`: 3D HUD tracking-beacon visual servoing.
   - `map_return.py`: opens the `M` map for multi-ring 2D position matching, computes 360-degree sea bearings to walk back to the coast when starting inland or drifting off course, clears temporary tracking pins, and emits an immediate in-place message if started inside town or beside freshwater.
   - `smooth_turn.py`: S-curve 180-degree camera turnaround servo written in pure Python (`ctypes` / math only, zero `cv2` or `numpy` dependency) for rock/dead-end reversals during coastal patrol.
+  - `water_edge.py`: pond shoreline Pure Pursuit planner. Builds an on-bank walking ribbon offset 50 px from the segmented water mask and runs a quarter-resolution geodesic BFS to emit a bank-hugging `LineContour2DPlan`; locks clockwise or counter-clockwise patrol direction, with the task layer falling back to white-line planning on shoreline gaps.
 - **Fishing, Radiant Catches & Safe Auto-Eat**:
   - `fish_rarity.py` and `fishing_vision.py`: combine `fish_det.onnx` shadow detection with `recognize_catch_info()`, matching dialogue bubbles against `ALL_KNOWN_FISH_NAMES` (the union of `ACTIVE_FISH_NAMES` and `EXTRA_FISH_NAMES`) to record first-time catches and radiant individuals (`fishing_stats.py` + `FishingReportPanel.tsx`).
   - `food_vision.py`: verifies an unobstructed main HUD before pressing `Z` to consume stamina food so popups or transitions do not swallow keystrokes.

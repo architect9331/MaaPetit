@@ -4,6 +4,8 @@ import {
   buildFishingStatsApiPath,
   buildFishingStatsExportFilename,
   formatFishingAccountOption,
+  getSelectedFishingAccountKey,
+  rememberSelectedFishingAccountKey,
   resolveClearAccountTarget,
   resolvePreferredAccountKey,
   resolveRemovableUidTarget,
@@ -12,7 +14,9 @@ import {
 import { setLanguage } from '@/i18n';
 
 beforeEach(() => setLanguage('zh-CN'));
-afterEach(() => setLanguage('zh-CN'));
+afterEach(() => {
+  rememberSelectedFishingAccountKey(null);
+});
 
 describe('fishingAccounts helpers', () => {
   const accounts: FishingStatsAccount[] = [
@@ -37,6 +41,15 @@ describe('fishingAccounts helpers', () => {
     expect(resolvePreferredAccountKey(accounts, 'CN:100000001', 'CN:200000002')).toBe('CN:100000001');
     expect(resolvePreferredAccountKey(accounts, 'CN:999999999', 'default')).toBe('CN:200000002');
     expect(resolvePreferredAccountKey([], null, 'default')).toBe('default');
+  });
+
+  it('remembers the stats-page-selected account for page-external consumers', () => {
+    rememberSelectedFishingAccountKey('CN:200000002');
+    expect(getSelectedFishingAccountKey()).toBe('CN:200000002');
+    rememberSelectedFishingAccountKey('default');
+    expect(getSelectedFishingAccountKey()).toBeNull();
+    rememberSelectedFishingAccountKey('   ');
+    expect(getSelectedFishingAccountKey()).toBeNull();
   });
 
   it('builds Web API paths with accountKey query parameter', () => {

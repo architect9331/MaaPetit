@@ -17,6 +17,7 @@ export interface IslandSpeciesDrawerProps {
   vm: FishingOverlayViewModel;
   isLight: boolean;
   clickThroughLocked: boolean;
+  scope?: 'session' | 'today';
   onInteract: () => void;
 }
 
@@ -127,6 +128,7 @@ export const IslandSpeciesDrawer = memo(function IslandSpeciesDrawer({
   vm,
   isLight,
   clickThroughLocked,
+  scope = 'today',
   onInteract,
 }: IslandSpeciesDrawerProps) {
   const { t } = useTranslation();
@@ -186,7 +188,7 @@ export const IslandSpeciesDrawer = memo(function IslandSpeciesDrawer({
               isLight ? 'text-slate-700' : 'text-slate-200/90',
             )}
           >
-            {t('fishingIsland.speciesToday')}{' '}
+            {t(scope === 'session' ? 'fishingIsland.speciesSession' : 'fishingIsland.speciesToday')}{' '}
             <span className="opacity-70">
               ({t('fishingIsland.speciesMeta', { kinds: vm.speciesCount, total: separatedCounts.total })})
             </span>
@@ -289,7 +291,7 @@ export const IslandSpeciesDrawer = memo(function IslandSpeciesDrawer({
             )}
           >
             {displaySpecies.length === 0
-              ? t('fishingIsland.emptyToday')
+              ? t(scope === 'session' ? 'fishingIsland.emptySession' : 'fishingIsland.emptyToday')
               : t('fishingIsland.emptyFilter')}
           </div>
         )}

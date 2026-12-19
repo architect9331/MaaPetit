@@ -100,7 +100,9 @@ pub async fn get_account_state() -> Result<Value, String> {
 
 #[tauri::command]
 pub async fn read_album_sync(session: String) -> Result<Option<Value>, String> {
-    maapetit_account::read_album_sync(session).await
+    maapetit_account::read_album_sync(session)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -140,12 +142,26 @@ pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, Str
 }
 
 #[tauri::command]
+pub async fn get_fishing_stats_readonly(account_key: String) -> Result<Value, String> {
+    maapetit_account::get_fishing_stats_readonly(account_key).await
+}
+
+#[tauri::command]
 pub fn reset_flick_calibration(
     state: State<'_, Arc<MaaState>>,
     mode: String,
     confirmed: bool,
 ) -> Result<usize, String> {
     maapetit_maa::reset_flick_calibration(&state, &mode, confirmed)
+}
+
+#[tauri::command]
+pub fn reset_cast_aim_calibration(
+    state: State<'_, Arc<MaaState>>,
+    mode: String,
+    confirmed: bool,
+) -> Result<usize, String> {
+    maapetit_maa::reset_cast_aim_calibration(&state, &mode, confirmed)
 }
 
 #[tauri::command]
@@ -1344,6 +1360,40 @@ pub fn reset_locked_config_secrets(
     let next = state.reset_locked(revision)?;
     maapetit_maa::emit_config_changed(&events, next, Some(change));
     Ok(next)
+}
+
+/// 前端按内置格式生成钓鱼统计小结后，由指令网关按发起通道（QQ/微信）发回私聊。
+#[tauri::command]
+pub async fn qq_stats_reply(
+    project: State<'_, Arc<AppConfigState>>,
+    request_id: String,
+    plain: String,
+    markdown: Option<String>,
+) -> Result<(), String> {
+    maapetit_app::bot::complete_stats(&project, &request_id, &plain, markdown.as_deref()).await
+}
+
+/// 桌面端执行启动前复核请求 ID、期限、开关、绑定和实例。
+#[tauri::command]
+pub fn qq_start_check(project: State<'_, Arc<AppConfigState>>, request_id: String) -> bool {
+    maapetit_app::bot::validate_start_request(&project, &request_id).is_ok()
+}
+
+/// 预检完成后认领一次性执行资格；失败会撤销尚未执行的请求。
+#[tauri::command]
+pub fn qq_start_claim(project: State<'_, Arc<AppConfigState>>, request_id: String) -> bool {
+    maapetit_app::bot::claim_start_request(&project, &request_id).is_ok()
+}
+
+/// 桌面端完成 QQ/微信启动请求后回传真实结果。
+#[tauri::command]
+pub async fn qq_start_result(
+    project: State<'_, Arc<AppConfigState>>,
+    request_id: String,
+    status: String,
+    reason: Option<String>,
+) -> Result<(), String> {
+    maapetit_app::bot::complete_start(&project, &request_id, &status, reason.as_deref()).await
 }
 
 #[tauri::command]

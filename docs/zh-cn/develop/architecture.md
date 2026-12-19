@@ -35,7 +35,7 @@ MaaPetit 运行期由四个层次协同工作：前端界面负责配置管理�
 |                Python 3.12.10 Agent (maapetit.agent)                    |
 |  registration.py -> task_control.py (前后台协同) + mouse_guard.py       |
 |  action/* (自定义动作   ) | recognition/ui_template.py                  |
-|  navigation/* (5 模块)    | ort_ctypes.py -> maafw/onnxruntime_maa.dll  |
+|  navigation/* (6 模块)    | ort_ctypes.py -> maafw/onnxruntime_maa.dll  |
 +-------------------------------------------------------------------------+
 ```
 
@@ -46,7 +46,7 @@ MaaPetit 运行期由四个层次协同工作：前端界面负责配置管理�
 前端基于 React 19、TypeScript 5.8、Vite 7、Tailwind CSS 4 与 Zustand 5 构建，支持桌面与浏览器双通道通信：
 
 - **桌面与远程同源**：在 Tauri 窗口（Windows 使用 WebView2，Linux 使用 WebKitGTK）内运行时直接调用 `@tauri-apps/api` IPC 命令；在外部浏览器打开局域网地址时，自动切换为请求 Rust Axum 暴露的 REST 接口与 `/ws` WebSocket 实时流，两套入口共用同一份前端组件与状态机。
-- **纯前端离线规划工作台**：农作物与堆肥（`cropPlantingData.ts`，17 种作物、153 种果实条目、5 档保底表、12 级路线）、花朵杂交（`flowerHybrid.ts`，14 个花系：常驻 7、星海 6、赛季限定 1）和料理食谱（`cuisineRecipes.ts`，165 道料理、4 类厨具、8 类 Buff）全部在前端本地解算，无需连接游戏即可独立使用。
+- **纯前端离线规划工作台**：农作物与堆肥（`cropPlantingData.ts`，17 种作物、153 种果实条目、5 档保底表、12 级路线）、花朵杂交（`flowerHybrid.ts`，14 个花系：常驻 7、星海 6、赛季限定 1）和料理食谱（`cuisineRecipes.ts`，165 道料理、4 类厨具、8 类 Buff）全部在前端本地解算，无需连接游戏即可独立使用。花田排阵由 `flowerSolver.ts` 在 Web Worker 中求解，后台不可用时回退到同步快速求解。每色试算数量或自动配比总数上限为 999 株。
 - **其余工作台**：生物、邻居与星海分别由 `CreatureWorkbenchModal.tsx`、`NeighborWorkbenchModal.tsx` 和 `StarseaWorkbenchModal.tsx` 实现。工作台组件位于 `client/src/components/`。
 - **移动端布局**：`hooks/useIsMobile.ts` 监听视口变化，在宽度小于 768 px 时切换为窄屏布局。导航栏在任何宽度都常驻：跨过 1023 px 断点时自动收起为 56 px 图标栏（图标 + 分组细线）或重新展开，展开态始终在当前布局内推开主内容而不使用浮层；手动切换可覆盖当前状态，直到再次跨过断点。收起与展开由 `mp-nav-shell` 上的 `data-nav-collapsed` 驱动一段共享过渡（`maapetit.css` 中的 `.mp-nav-rail` / `.mp-nav-fade` / `.mp-nav-fade-collapsed`）：导轨宽度与状态栏接缝块同速插值，展开态文字先淡出、图标栏标记后淡入，反之亦然；关闭「界面轻动效」或系统开启减少动态效果时立即切换。窄屏弹层复用 `components/shell/` 下的 `MobileSheet.tsx`。
 - **主题系统**：`client/src/themes/` 内置 8 套强调色预设（默认 `quece`，以及 `petit`、`starlight`、`sakura`、`terracotta`、`violet`、`twilight`、`crimson`），统一适配亮色与暗色高对比度色板。
@@ -170,13 +170,14 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 
 ### 5. 3D 寻路与海岸巡逻伺服（`navigation/`）
 
-`navigation/` 目录固定由 5 个模块构成：
+`navigation/` 目录固定由 6 个模块构成：
 
 - `models.py`：定义导航目标、姿态结果及 `NavigationError`、`GameWindowClosed` 等结构化异常。
 - `controller.py`：封装角色前后左右移动、疾跑与相机水平/俯仰视角控制原语。
 - `beacon_nav.py`：识别屏幕上的游戏追踪信标与距离读数，实时修正转向以接近目标 NPC 或街市入口。
 - `map_return.py`：处理海岸巡逻在内陆启动或中途跑偏的场景。自动按地图键打开 `M` 地图执行多环 2D 模板定位，解算 360 度环海方位角引导角色返回海岸线并清除临时追踪信标；若识别到角色位于主城内部或淡水区域，则在原地给出明确提示并停止，避免无效乱跑。
 - `smooth_turn.py`：不依赖 `cv2` 与 `numpy` 的纯 Python S-curve 加减速相机伺服模块，用于在海岸礁石尽头执行平滑 180 度转镜掉头，消除瞬时大步长鼠标位移引起的视角卡顿或过冲。
+- `water_edge.py`：鱼塘水岸寻路规划器。按水域分割掩码向陆侧偏移 50px 生成贴岸行走带，以四分之一分辨率测地 BFS Pure Pursuit 输出与 `LineContour2DPlan` 兼容的贴岸路线；支持锁定顺时针或逆时针巡岸方向，岸线缺口由任务层回退白线规划。
 
 ### 6. 钓鱼视觉与焕彩个体解析（`fishing_vision.py` / `fish_rarity.py` / `food_vision.py`）
 
