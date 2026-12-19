@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, CHANNEL_SITE_URLS, buildAggregatorPageView, detectWindowRollover, nextChannelResetMs, formatCountdownHMS, filterClientItems, sortClientItems, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, getItemLikes, getItemOfferCount, getItemAuthorUid, getMyWantedOfferIds, setMyWantedOfferId, loadSavedViewMode, saveViewMode } from '../src/components/aggregator/aggregatorUtils';
+import { AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, CHANNEL_SITE_URLS, buildAggregatorPageView, formatPagePrices, detectWindowRollover, nextChannelResetMs, formatCountdownHMS, filterClientItems, sortClientItems, validateIdentityInput, validateShopPublishInput, validateVegetableRows, validateFlowerRows, validateConsignmentInput, validateWantedInput, extractOwnerEntriesFromMutationResponse, extractWantedMatches, getItemLikes, getItemOfferCount, getItemAuthorUid, getMyWantedOfferIds, setMyWantedOfferId, loadSavedViewMode, saveViewMode } from '../src/components/aggregator/aggregatorUtils';
 import { responseBelongsToWindow } from '../src/components/aggregator/useAggregatorFeed';
 import { aggregatorWindowKey } from '../src/services/aggregatorService';
 import en from '../src/i18n/locales/en-US';
@@ -106,6 +106,11 @@ describe('channel and reset view model', () => {
     expect(page1.listings).toHaveLength(2);
     expect(page1.listings[0].records.map(r => r.id)).toEqual(['hit-1', 'hit-2']);
     expect(page1.listings[1].records.map(r => r.id)).toEqual(['hit-3']);
+
+    const second = buildAggregatorPageView('vegetable_price', vegResponse, {
+      search: '草莓', localOrder: 'recent', page: 2, limit: 1, localSearchPaginated: true, now,
+    });
+    expect(formatPagePrices(second.listings, name => name === '番茄' ? 'Tomato' : name)).toEqual(['CD34EF56  Tomato 45']);
 
     // Multi-page featured_flower search results slice cleanly across pages and clamp out-of-range page numbers.
     const flowerItems = [

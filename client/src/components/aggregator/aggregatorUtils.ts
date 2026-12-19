@@ -320,6 +320,15 @@ export interface AggregatorListing {
   crops: CropPrice[] | null;
 }
 
+export function formatPagePrices(listings: readonly AggregatorListing[], localName: (name: string) => string): string[] {
+  return listings.flatMap(({ item, crops }) => {
+    if (!crops?.length) return [];
+    const player = getItemStarCode(item) || getItemAuthorUid(item) || getItemAuthorName(item);
+    const prices = crops.map(({ crop, price }) => localName(crop) + ' ' + price);
+    return [[player, ...prices].filter(Boolean).map(value => value.replace(/\s+/g, ' ')).join('  ')];
+  });
+}
+
 export interface AggregatorPageView {
   baseItems: AggregatorItem[];
   items: AggregatorItem[];
