@@ -372,7 +372,7 @@ export function ResidentAssistModal({
             const group = category.id === 'claim' && canRemindStarOrder ? 'claimAndRemind' : category.id;
             const items = ASSIST_ITEMS.filter((item) => item.category === category.id);
             const groupSelected = items.filter((item) => !!explorationSettings[item.key]).length;
-            const groupTitle = t(`residentAssist.groups.${category.id}.title`);
+            const groupTitle = t(`residentAssist.groups.${group}.title`);
             return (
               <section
                 key={category.id}
