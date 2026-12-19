@@ -959,7 +959,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
     return (
       <div
         id="add-task-panel"
-        className="flex-1 min-h-0 flex flex-col px-5 py-5 lg:px-8 lg:py-6 gap-4 bg-bg-canvas overflow-hidden"
+        className="flex-1 min-h-0 flex flex-col px-5 py-5 lg:px-8 lg:py-6 gap-4 rounded-panel bg-bg-canvas overflow-hidden"
       >
         <div className="flex items-center justify-between gap-3 shrink-0">
           <h2 className="text-title font-semibold text-text-primary shrink-0">

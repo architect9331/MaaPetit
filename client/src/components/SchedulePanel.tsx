@@ -1,3 +1,4 @@
+import { FloatingScroll } from './ui/FloatingScroll';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { useState, useCallback, useEffect, useRef, type CSSProperties, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -223,7 +224,10 @@ export function ScheduleQuickPopover({
   };
 
   const policiesList = (
-    <div className={clsx(isMobile ? 'overflow-y-auto divide-y divide-border' : 'max-h-[260px] overflow-y-auto divide-y divide-border')}>
+    <FloatingScroll
+      frameClassName={isMobile ? 'shrink' : 'max-h-[260px]'}
+      className="divide-y divide-border"
+    >
       {policies.length === 0 ? (
         <div className="px-4 py-6 text-center text-xs text-text-muted">
           {t('schedule.noPolicies')}
@@ -232,7 +236,10 @@ export function ScheduleQuickPopover({
         policies.map((policy) => (
           <div
             key={policy.id}
-            className="flex items-center justify-between gap-2 px-2 py-1.5 hover:bg-bg-hover/70 transition-colors"
+            className={clsx(
+              'flex items-center gap-2 py-1.5 hover:bg-bg-hover/70 transition-colors',
+              isMobile ? 'pl-2 pr-4' : 'pl-3 pr-5',
+            )}
           >
             <button
               type="button"
@@ -247,17 +254,15 @@ export function ScheduleQuickPopover({
                 {formatPolicyTimes(policy.times, t)}
               </div>
             </button>
-            <div className="shrink-0 pr-2">
-              <SwitchButton
-                value={policy.enabled}
-                ariaLabel={policy.name}
-                onChange={(v) => handleTogglePolicy(policy.id, v)}
-              />
-            </div>
+            <SwitchButton
+              value={policy.enabled}
+              ariaLabel={policy.name}
+              onChange={(v) => handleTogglePolicy(policy.id, v)}
+            />
           </div>
         ))
       )}
-    </div>
+    </FloatingScroll>
   );
 
   const footerBar = (
