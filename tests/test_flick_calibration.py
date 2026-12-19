@@ -175,6 +175,26 @@ class ResponseTests(unittest.TestCase):
 
 
 class PerspectiveTests(unittest.TestCase):
+    def test_pond_single_outlier_does_not_throttle_a_learned_axis(self):
+        tracker = cv.CoastalAdaptiveTracker()
+        runtime = SimpleNamespace()
+        tracker.begin_flick(runtime, "pond")
+        model = tracker._flick_model
+        for i in range(60):
+            learn(model, 0.15, (-1) ** i * 0.2)
+        start = cv.CastReticle("miss", 600, 420, 0.9, 0.4, 8, 50)
+        for i in range(3):
+            learn(model, 0.3, (-1) ** i * 0.2, (-1) ** i, success=False)
+            tracker.begin_flick(runtime, "pond")
+            servo = cv._ReticleServo(tracker, 1, flick=True)
+            self.assertEqual(servo.trial.confidence(1), 0)
+            _, dy = servo.approach_move(start, 600, 295, 125)
+            if i < 2:
+                self.assertEqual(dy, round(-125 * servo.gain_y))
+            else:
+                # Multiple independent casts now support a changed response.
+                self.assertLess(abs(dy), 125 * servo.gain_y)
+
     def test_second_cast_uses_only_device_response_and_weak_geometry(self):
         for b in (0.025, 0.2, 2.0):
             model = FlickModel()
