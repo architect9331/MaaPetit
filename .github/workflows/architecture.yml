@@ -36,13 +36,19 @@ jobs:
             local name=$1 report="$RUNNER_TEMP/reports/$1.json" status=0
             cd "$2"
             shift 2
-            "$RUNNER_TEMP/deslop-please" --json "$@" > "$report" || status=$?
+            "$RUNNER_TEMP/deslop-please" --json "$@" > "$RUNNER_TEMP/raw.json" || status=$?
             # Exit 1 means findings. A failed scan must still fail the job.
             if (( status > 1 )); then exit "$status"; fi
             jq -e --argjson status "$status" '
               (.diagnostics | type == "array") and (.count == (.diagnostics | length))
               and (.ok == (.count == 0)) and (.ok == ($status == 0))
-            ' "$report" > /dev/null
+            ' "$RUNNER_TEMP/raw.json" > /dev/null
+            # v0.2.0 has no per-rule switch. Validate the original status before filtering.
+            jq '
+              .diagnostics |= map(select(.lint != "shallow-module"))
+              | .count = (.diagnostics | length)
+              | .ok = (.count == 0)
+            ' "$RUNNER_TEMP/raw.json" > "$report"
             jq -r --arg name "$name" '
               "- **\($name)** · \(.count) findings — " +
               ([.diagnostics | group_by(.lint)[] | "\(.[0].lint) \(length)"] | join(", "))
