@@ -186,6 +186,39 @@ describe('channel and reset view model', () => {
     expect(filterClientItems('wanted', localizedWanted, { search: 'とうもろこし', language: 'ja-JP', now }).map(i => i.id)).toEqual(['w-corn']);
     expect(filterClientItems('wanted', localizedWanted, { search: '옥수수', language: 'ko-KR', now }).map(i => i.id)).toEqual(['w-corn']);
     expect(filterClientItems('wanted', localizedWanted, { search: '信號燈', language: 'zh-TW', now }).map(i => i.id)).toEqual(['w-lamp']);
+
+    // Duplicate upstream item IDs must still receive distinct React listing keys, and multi-word Vietnamese search must match all words.
+    const dupConsignResponse = {
+      endpoint: 'consignment_items',
+      windowKey: '',
+      data: {
+        items: [
+          { id: 'rack-same', item_name: '蓝莓', star_code: 'ASIA-DWPJJ4MG', created_at: '2026-12-08T12:10:00Z' },
+          { id: 'rack-same', item_name: '菠萝', star_code: 'ASIA-DWPJJ4MG', created_at: '2026-12-08T12:10:00Z' },
+          { id: 'rack-ore', item_name: '陨星矿石', star_code: 'ASIA-GR7RJXWH', created_at: '2026-12-08T12:11:00Z' },
+        ],
+        pagination: { page: 1, limit: 24, total: 3 },
+      },
+    } as AggregatorFetchResponse<{ items: { id: string; item_name: string; star_code: string; created_at: string }[]; pagination: { page: number; limit: number; total: number } }>;
+    const allView = buildAggregatorPageView('consignment', dupConsignResponse, {
+      localOrder: 'recent',
+      page: 1,
+      limit: 24,
+      localSearchPaginated: false,
+      now,
+      language: 'vi-VN',
+    });
+    expect(new Set(allView.listings.map(l => l.key)).size).toBe(3);
+    const oreView = buildAggregatorPageView('consignment', dupConsignResponse, {
+      search: 'Thiên Thạch',
+      localOrder: 'recent',
+      page: 1,
+      limit: 24,
+      localSearchPaginated: true,
+      now,
+      language: 'vi-VN',
+    });
+    expect(oreView.listings.map(l => l.item.id)).toEqual(['rack-ore']);
   });
 });
 describe('all publishing forms validate before issuing mutations', () => {

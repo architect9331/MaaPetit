@@ -233,7 +233,7 @@ export default function AggregatorPage() {
   }), [channel, fetchPage, fetchLimit, sendServerSearch, fetchSearch, habitat, crop, order, flower, isExternalSource, aggregatorSource]);
   const feed = useAggregatorFeed(query, {
     aggregateAllPages,
-    maxPages: externalLocalSearch ? 40 : localSearchActive ? LOCAL_SEARCH_MAX_PAGES : SHOP_FILTER_MAX_PAGES,
+    maxPages: externalLocalSearch ? 80 : localSearchActive ? LOCAL_SEARCH_MAX_PAGES : SHOP_FILTER_MAX_PAGES,
     preserveSearch: shopAggregatedFilter && sendServerSearch,
   });
   const response = feed.response && feed.responseMatchesRequest !== false && feed.response.endpoint === query.endpoint && (!aggregateAllPages || feed.aggregated === true) && responseBelongsToWindow(feed.response, feed.now) ? feed.response : null;

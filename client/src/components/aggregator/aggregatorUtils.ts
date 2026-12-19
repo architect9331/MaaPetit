@@ -442,15 +442,21 @@ export function buildAggregatorPageView(
   const orderedItems = channel === 'vegetable_price'
     ? filteredItems
     : sortClientItems(filteredItems, options.localOrder);
+  const seenListingKeys = new Map<string, number>();
+  const uniqueListingKey = (raw: string) => {
+    const count = seenListingKeys.get(raw) ?? 0;
+    seenListingKeys.set(raw, count + 1);
+    return count === 0 ? raw : `${raw}#${count}`;
+  };
   const allListings: AggregatorListing[] = channel === 'vegetable_price'
     ? mergeVegetablePlayers(orderedItems).map((player) => ({
-      key: player.key,
+      key: uniqueListingKey(player.key),
       item: player.items[0],
       records: player.items,
       crops: player.crops as CropPrice[] | null,
     }))
     : orderedItems.map((item) => ({
-      key: String(item.id),
+      key: uniqueListingKey(String(item.id)),
       item,
       records: [item],
       crops: null as CropPrice[] | null,
