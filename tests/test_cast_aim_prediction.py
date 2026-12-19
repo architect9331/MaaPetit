@@ -16,45 +16,51 @@ from maapetit.agent import fishing_vision as fv_mod
 from maapetit.agent.cast_aim_defaults import (
     DEFAULT_SPEED_SNAPSHOT,
     default_speed_ceilings,
+    default_speed_floors,
 )
 from maapetit.agent.cast_aim_prediction import (
     INITIAL_DIRECT_SPEED_MAX_PX_S,
     INITIAL_SPEED_MAX_PX_S,
     MAX_LEAD_PX,
-    MAX_LEAD_S,
     MIN_SPEED_RANGE_PX_S,
-    SPEED_TIGHTEN_STEP_PX_S,
     MovingSpeedRange,
     MovingSpeedStore,
 )
 
 
 class MovingSpeedRangeTests(unittest.TestCase):
-    def test_default_speed_bounds_use_latest_snapshot_with_five_percent_shrink(self) -> None:
+    def test_default_speed_bounds_use_latest_snapshot_without_extra_shrink(self) -> None:
         expected = {
-            "left": (38.0, 95.0),
-            "up": (38.0, 95.0),
-            "up_right": (38.0, 95.0),
-            "up_left": (20.4809, 20.4809),
+            "right": (38.0, 95.0),
+            "down_right": (38.0, 95.0),
+            "down": (38.0, 95.0),
+            "down_left": (38.0, 95.0),
+            "left": (31.1195, 35.8982),
+            "up_left": (18.0, 25.5588),
+            "up": (40.0, 42.8008),
+            "up_right": (32.0449, 95.0),
+            "": (38.0, 95.0),
         }
-        for (mode, size, name), _raw in DEFAULT_SPEED_SNAPSHOT.items():
-            self.assertEqual(mode, "pond")
-            self.assertEqual(size, (1280, 720))
-            self.assertIn(name, expected)
+        self.assertEqual(set(DEFAULT_SPEED_SNAPSHOT), {
+            ("pond", (1280, 720), name) for name in expected
+        })
         for sector, bounds in expected.items():
-            self.assertEqual(default_speed_ceilings("pond", (1280, 720), sector), bounds)
+            with self.subTest(sector=sector):
+                self.assertEqual(
+                    default_speed_ceilings("pond", (1280, 720), sector), bounds
+                )
         self.assertEqual(default_speed_ceilings("coastal", (1280, 720), "left"), (38.0, 95.0))
-        self.assertEqual(default_speed_ceilings("pond", (1280, 720), "right"), (38.0, 95.0))
+        self.assertEqual(default_speed_ceilings("pond", (1280, 720), "down"), (38.0, 95.0))
         self.assertEqual(default_speed_ceilings("pond", (1920, 1080), "left"), (38.0, 95.0))
 
     def test_missing_or_invalid_speed_store_starts_from_view_default_without_saving(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             for sector, bounds in {
-                "left": (38.0, 95.0),
-                "up": (38.0, 95.0),
-                "up_right": (38.0, 95.0),
-                "up_left": (20.4809, 20.4809),
+                "left": (31.1195, 35.8982),
+                "up": (40.0, 42.8008),
+                "up_right": (32.0449, 95.0),
+                "up_left": (18.0, 25.5588),
             }.items():
                 file = path / f"speed-pond-1280x720-{sector}.json"
                 store = MovingSpeedStore("pond", (1280, 720), sector=sector, path=file)
@@ -70,12 +76,27 @@ class MovingSpeedRangeTests(unittest.TestCase):
                     store.load_or_default().direct_max_speed_px_s, bounds[0]
                 )
 
-            custom = MovingSpeedRange(direct_max_speed_px_s=34.0, predict_max_speed_px_s=82.0)
+            direct_floor, predict_floor = default_speed_floors(
+                "pond", (1280, 720), "left"
+            )
+            custom = MovingSpeedRange(
+                direct_max_speed_px_s=34.0,
+                predict_max_speed_px_s=82.0,
+                direct_floor_px_s=direct_floor,
+                predict_floor_px_s=predict_floor,
+            )
             custom.record_caught(33.0, 0.0)
             file = path / "speed-pond-1280x720-left.json"
             store = MovingSpeedStore("pond", (1280, 720), sector="left", path=file)
             self.assertTrue(store.save(custom))
-            self.assertEqual(store.load_or_default(), custom)
+            loaded = store.load_or_default()
+            self.assertEqual(
+                (loaded.direct_max_speed_px_s, loaded.predict_max_speed_px_s),
+                (34.0, 82.0),
+            )
+            self.assertGreaterEqual(
+                loaded.direct_floor_px_s, 31.1195 * 0.90 - 1e-6
+            )
 
     def test_two_bands_are_distinct_and_optional_lead_only_applies_to_the_faster_band(self) -> None:
         state = MovingSpeedRange()
@@ -92,29 +113,42 @@ class MovingSpeedRangeTests(unittest.TestCase):
         self.assertTrue(state.within_range(80.0, 0.0, lead_enabled=True))
         self.assertFalse(state.within_range(80.0, 0.0, lead_enabled=False))
 
-    def test_lead_duration_and_offset_are_derived_from_the_learned_band_span(self) -> None:
-        state = MovingSpeedRange()
-        self.assertAlmostEqual(state.lead_s, MAX_LEAD_S * 57.0 / 182.0)
+    def test_lead_duration_and_offset_are_derived_from_the_physical_delay(self) -> None:
+        state = MovingSpeedRange(lead_max_px=25.5)
+        self.assertAlmostEqual(state.lead_s, 0.30)
+        speed = math.hypot(70.0, 50.0)
+        required = (speed - 38.0) * state.lead_s
         dx, dy = state.offset(70.0, 50.0)
-        self.assertAlmostEqual(dx, 70.0 * state.lead_s)
-        self.assertAlmostEqual(dy, 50.0 * state.lead_s)
+        self.assertAlmostEqual(dx, 70.0 / speed * required)
+        self.assertAlmostEqual(dy, 50.0 / speed * required)
         self.assertAlmostEqual(state.lead_px(70.0, 50.0), math.hypot(dx, dy))
         self.assertEqual(state.offset(30.0, 0.0), (0.0, 0.0))
-        self.assertEqual(state.offset(120.0, 0.0), (0.0, 0.0))
+        # A fish that is only followable keeps half of the learned lead.
+        dx, dy = state.offset(150.0, 0.0)
+        self.assertAlmostEqual(dx, 25.5 * 0.5)
+        self.assertEqual(dy, 0.0)
         self.assertEqual(state.offset(70.0, 50.0, lead_enabled=False), (0.0, 0.0))
-        self.assertLessEqual(state.lead_px(220.0, 0.0), MAX_LEAD_PX)
+        # An unprobed view does not invent a persistent lead.
+        self.assertEqual(MovingSpeedRange().offset(70.0, 50.0), (0.0, 0.0))
 
         state = MovingSpeedRange(
-            direct_max_speed_px_s=60.0, predict_max_speed_px_s=100.0
+            direct_max_speed_px_s=60.0,
+            predict_max_speed_px_s=100.0,
+            reference_direct_px_s=60.0,
+            lead_max_px=20.0,
         )
-        self.assertAlmostEqual(state.lead_s, MAX_LEAD_S * 40.0 / 160.0)
-        self.assertAlmostEqual(state.offset(80.0, 0.0)[0], 80.0 * state.lead_s)
+        self.assertAlmostEqual(state.lead_s, 0.30)
+        self.assertAlmostEqual(state.offset(80.0, 0.0)[0], (80.0 - 60.0) * 0.30)
 
         state = MovingSpeedRange(
-            direct_max_speed_px_s=60.0, predict_max_speed_px_s=60.0
+            direct_max_speed_px_s=30.0,
+            predict_max_speed_px_s=100.0,
+            reference_direct_px_s=60.0,
         )
-        self.assertEqual(state.lead_s, 0.0)
-        self.assertEqual(state.offset(55.0, 0.0), (0.0, 0.0))
+        self.assertAlmostEqual(state.lead_s, 0.50)
+        state.apply_probed_lead_max(30.0)
+        self.assertAlmostEqual(state.lead_max_px, 25.5)
+        self.assertAlmostEqual(state.lead_boundary_px, 30.0)
 
     def test_only_verified_releases_inside_the_used_band_are_counted(self) -> None:
         state = MovingSpeedRange()
@@ -136,39 +170,56 @@ class MovingSpeedRangeTests(unittest.TestCase):
         self.assertEqual(state.record_caught(95.0, 0.0), INITIAL_SPEED_MAX_PX_S)
         self.assertEqual(state.predict_max_speed_px_s, INITIAL_SPEED_MAX_PX_S)
         self.assertEqual(state.predict_near_successes, 1)
-        self.assertEqual(state.record_caught(95.0, 0.0), 99.0)
-        self.assertEqual(state.predict_max_speed_px_s, 99.0)
+        self.assertEqual(state.record_caught(95.0, 0.0), INITIAL_SPEED_MAX_PX_S)
+        self.assertEqual(state.record_caught(95.0, 0.0), 97.0)
+        self.assertEqual(state.predict_max_speed_px_s, 97.0)
         self.assertEqual(state.predict_near_successes, 0)
 
         self.assertEqual(state.record_caught(35.0, 0.0), state.direct_max_speed_px_s)
-        self.assertEqual(state.record_caught(35.0, 0.0), 42.0)
-        self.assertEqual(state.direct_max_speed_px_s, 42.0)
+        self.assertEqual(state.record_caught(35.0, 0.0), state.direct_max_speed_px_s)
+        self.assertEqual(state.record_caught(35.0, 0.0), 40.0)
+        self.assertEqual(state.direct_max_speed_px_s, 40.0)
+        for _ in range(3):
+            state.record_caught(35.0, 0.0)
+        self.assertEqual(state.direct_max_speed_px_s, 41.8)
         self.assertLessEqual(
             state.direct_max_speed_px_s, state.predict_max_speed_px_s
         )
+        self.assertGreaterEqual(
+            state.direct_max_speed_px_s, state.direct_floor_px_s
+        )
 
-    def test_a_failed_recheck_tightens_only_the_band_that_was_used(self) -> None:
+    def test_a_failed_recheck_tightens_only_after_three_consistent_failures(self) -> None:
         state = MovingSpeedRange()
+        self.assertFalse(state.tighten(35.0, 0.0, band="direct"))
+        self.assertFalse(state.tighten(35.0, 0.0, band="direct"))
+        self.assertEqual(state.direct_max_speed_px_s, INITIAL_DIRECT_SPEED_MAX_PX_S)
         self.assertTrue(state.tighten(35.0, 0.0, band="direct"))
-        self.assertEqual(state.direct_escapes, 1)
-        self.assertEqual(state.direct_max_speed_px_s, 29.0)
+        self.assertEqual(state.direct_escapes, 3)
+        self.assertEqual(state.direct_max_speed_px_s, 31.0)
         self.assertEqual(state.predict_max_speed_px_s, INITIAL_SPEED_MAX_PX_S)
         self.assertEqual(state.last_rejected_speed_px_s, 35.0)
         direct_floor = state.direct_max_speed_px_s
-        for _ in range(6):
+        for _ in range(15):
             state.tighten(35.0, 0.0, band="direct", lead_enabled=True)
         self.assertEqual(state.direct_max_speed_px_s, MIN_SPEED_RANGE_PX_S)
         self.assertLessEqual(state.direct_max_speed_px_s, direct_floor)
         self.assertEqual(state.predict_max_speed_px_s, INITIAL_SPEED_MAX_PX_S)
 
         predict = MovingSpeedRange()
+        self.assertFalse(predict.tighten(80.0, 0.0, band="predict"))
+        self.assertFalse(predict.tighten(80.0, 0.0, band="predict"))
+        self.assertEqual(predict.predict_max_speed_px_s, INITIAL_SPEED_MAX_PX_S)
         self.assertTrue(predict.tighten(80.0, 0.0, band="predict"))
         self.assertEqual(predict.direct_max_speed_px_s, INITIAL_DIRECT_SPEED_MAX_PX_S)
-        self.assertEqual(predict.predict_max_speed_px_s, 74.0)
-        self.assertEqual(predict.predict_escapes, 1)
-        for _ in range(20):
-            predict.tighten(200.0, 0.0, band="predict")
-        self.assertEqual(predict.predict_max_speed_px_s, predict.direct_max_speed_px_s)
+        self.assertEqual(predict.predict_max_speed_px_s, 87.0)
+        self.assertEqual(predict.predict_escapes, 3)
+        for _ in range(33):
+            predict.tighten(80.0, 0.0, band="predict")
+        self.assertAlmostEqual(
+            predict.predict_max_speed_px_s,
+            predict.direct_max_speed_px_s + 2.5,
+        )
         self.assertGreaterEqual(
             predict.predict_max_speed_px_s, predict.direct_max_speed_px_s
         )
@@ -370,6 +421,7 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
         adaptive_predict: bool = True,
         ret_state: str = "hit",
         tracker: cv_mod.CoastalAdaptiveTracker | None = None,
+        speed_range: MovingSpeedRange | None = None,
         confirm_effect=None,
         refresh_speeds: list[float] | None = None,
         steering_effect=None,
@@ -404,7 +456,7 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
         coastal = SimpleNamespace(detect_cast_reticle=lambda _frame, **_kw: ret)
         fishing = SimpleNamespace(tool_tab_ready=False, rod_action_ready=False)
         active_tracker = tracker or cv_mod.CoastalAdaptiveTracker()
-        active_tracker.moving_speed_range = MovingSpeedRange()
+        active_tracker.moving_speed_range = speed_range or MovingSpeedRange()
         confirm_calls: list[tuple[object, cv_mod.CastReticle]] = []
         refresh_calls: list[float] = []
         steering_calls: list[dict[str, object]] = []
@@ -427,6 +479,10 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
             steering_calls.append({"phase": phase, "ret": ret, **kwargs})
             if steering_effect is not None:
                 return steering_effect(phase, ret, kwargs)
+            # A no-move steering frame still consumes real frame time in the
+            # production loop; advance the fake clock so timed half-lead
+            # settling cannot spin forever.
+            clock[0] += 0.05
             return cv_mod._SteeringMove(phase=phase, move=None, direct=False)
 
         with (
@@ -486,6 +542,7 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
             refresh_speeds=[80.0],
             steering_effect=steering_effect,
             tracker=tracker,
+            speed_range=MovingSpeedRange(lead_max_px=25.5),
         )
         self.assertEqual(confirm, [])
         self.assertEqual(len(refresh), 1)
@@ -494,7 +551,8 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
         self.assertIsInstance(lead, tuple)
         assert isinstance(lead, tuple)
         self.assertAlmostEqual(
-            float(lead[0]), 80.0 * tracker.moving_speed_range.lead_s
+            float(lead[0]),
+            (80.0 - 38.0) * tracker.moving_speed_range.lead_s,
         )
         self.assertEqual(float(lead[1]), 0.0)
         self.assertTrue(steering[0]["suppress_micro_probe"])
@@ -509,6 +567,7 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
             refresh_speeds=[80.0],
             steering_effect=steering_effect,
             tracker=tracker_off,
+            speed_range=MovingSpeedRange(lead_max_px=25.5),
         )
         self.assertEqual(confirm_off, [])
         self.assertEqual(len(steering_off), 1)
@@ -521,14 +580,15 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
         result, tracker, confirm, refresh, steering, logs, _elapsed = self._run(
             vx=150.0,
             tracker=tracker,
+            speed_range=MovingSpeedRange(lead_max_px=25.5),
             ret_state="hit",
             refresh_speeds=[180.0, 80.0],
         )
         self.assertEqual(getattr(result, "status", None), "hit_cast")
-        self.assertEqual(len(refresh), 2)
+        self.assertGreaterEqual(len(refresh), 2)
         self.assertEqual(len(confirm), 1)
-        self.assertEqual(len(steering), 1)
-        self.assertEqual(steering[0]["adaptive_lead"], (0.0, 0.0))
+        self.assertGreaterEqual(len(steering), 1)
+        self.assertEqual(steering[0]["adaptive_lead"], (12.75, 0.0))
         self.assertTrue(steering[0]["suppress_micro_probe"])
         fast_phase = steering[0]["phase"]
         self.assertIsInstance(fast_phase, cv_mod._ApproachTarget)
@@ -536,7 +596,7 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
         self.assertAlmostEqual(fast_phase.target.vx, 180.0)
         self.assertEqual(tracker.moving_speed_range.predict_accepted, 1)
         self.assertAlmostEqual(tracker.moving_speed_range.last_predict_speed_px_s or 0.0, 80.0)
-        self.assertTrue(any("超过当前可预判上限" in message for message in logs))
+        self.assertTrue(any("超过当前可预判提前量上限" in message for message in logs))
         self.assertTrue(any("保持实线锁定并跟随鱼影" in message for message in logs))
         self.assertTrue(any("鱼影已减速到可放行范围" in message for message in logs))
 
@@ -545,12 +605,13 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
         result, tracker, confirm, refresh, steering, logs, _elapsed = self._run(
             vx=300.0,
             tracker=tracker,
+            speed_range=MovingSpeedRange(lead_max_px=25.5),
             refresh_speeds=[float("nan"), 90.0],
         )
         self.assertEqual(getattr(result, "status", None), "hit_cast")
-        self.assertEqual(len(refresh), 2)
+        self.assertGreaterEqual(len(refresh), 2)
         self.assertEqual(len(confirm), 1)
-        self.assertEqual(len(steering), 1)
+        self.assertGreaterEqual(len(steering), 1)
         self.assertEqual(steering[0]["adaptive_lead"], (0.0, 0.0))
         self.assertTrue(steering[0]["suppress_micro_probe"])
         unmeasured_phase = steering[0]["phase"]
@@ -560,7 +621,7 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
         self.assertEqual(tracker.moving_speed_range.predict_accepted, 1)
         self.assertTrue(any("暂时测不到它的完整速度" in message for message in logs))
 
-    def test_failed_prediction_recheck_tightens_predict_ceiling_and_waits_for_a_new_slower_sample(self) -> None:
+    def test_failed_prediction_recheck_keeps_threshold_and_waits_for_new_solid_release(self) -> None:
         tracker = cv_mod.CoastalAdaptiveTracker()
 
         def confirm_effect(call: int, phase, ret, kwargs):
@@ -582,30 +643,37 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
         result, tracker, confirm, refresh, steering, logs, _elapsed = self._run(
             vx=80.0,
             tracker=tracker,
+            speed_range=MovingSpeedRange(lead_max_px=25.5),
             confirm_effect=confirm_effect,
-            refresh_speeds=[70.0],
         )
         self.assertEqual(getattr(result, "status", None), "hit_cast")
         self.assertEqual(len(confirm), 2)
-        self.assertEqual(len(refresh), 1)
+        self.assertGreaterEqual(len(refresh), 1)
         self.assertEqual(len(steering), 1)
         self.assertEqual(
             tracker.moving_speed_range.direct_max_speed_px_s,
             INITIAL_DIRECT_SPEED_MAX_PX_S,
         )
-        self.assertEqual(tracker.moving_speed_range.predict_max_speed_px_s, 74.0)
-        self.assertEqual(tracker.moving_speed_range.predict_escapes, 1)
+        self.assertEqual(
+            tracker.moving_speed_range.predict_max_speed_px_s,
+            INITIAL_SPEED_MAX_PX_S,
+        )
+        self.assertEqual(tracker.moving_speed_range.predict_escapes, 0)
         self.assertEqual(tracker.moving_speed_range.predict_accepted, 1)
-        self.assertAlmostEqual(tracker.moving_speed_range.last_predict_speed_px_s or 0.0, 70.0)
+        self.assertAlmostEqual(
+            tracker.moving_speed_range.last_predict_speed_px_s or 0.0, 80.0
+        )
         carried = steering[0]["phase"]
         assert isinstance(carried, cv_mod._ApproachTarget)
         self.assertAlmostEqual(carried.target.vx, 80.0)
         self.assertEqual(carried.target.vel_samples, 2)
-        self.assertEqual(steering[0]["adaptive_lead"], (0.0, 0.0))
+        lead = steering[0]["adaptive_lead"]
+        assert isinstance(lead, tuple)
+        self.assertGreater(float(lead[0]), 0.0)
         self.assertTrue(steering[0]["suppress_micro_probe"])
-        self.assertTrue(any("对应速度档收紧" in message for message in logs))
+        self.assertFalse(any("对应速度档收紧" in message for message in logs))
 
-    def test_failed_direct_recheck_tightens_only_direct_then_uses_prediction_if_still_in_the_faster_band(self) -> None:
+    def test_failed_direct_recheck_keeps_threshold_and_releases_on_next_solid(self) -> None:
         tracker = cv_mod.CoastalAdaptiveTracker()
 
         def confirm_effect(call: int, phase, ret, kwargs):
@@ -633,19 +701,20 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
         self.assertEqual(len(confirm), 2)
         self.assertEqual(refresh, [])
         self.assertEqual(len(steering), 1)
-        self.assertEqual(tracker.moving_speed_range.direct_max_speed_px_s, 29.0)
         self.assertEqual(
-            tracker.moving_speed_range.predict_max_speed_px_s, INITIAL_SPEED_MAX_PX_S
+            tracker.moving_speed_range.direct_max_speed_px_s,
+            INITIAL_DIRECT_SPEED_MAX_PX_S,
         )
-        self.assertEqual(tracker.moving_speed_range.direct_escapes, 1)
-        self.assertEqual(tracker.moving_speed_range.direct_accepted, 0)
-        self.assertEqual(tracker.moving_speed_range.predict_accepted, 1)
-        lead = steering[0]["adaptive_lead"]
-        self.assertIsInstance(lead, tuple)
-        assert isinstance(lead, tuple)
-        self.assertGreater(float(lead[0]), 0.0)
+        self.assertEqual(
+            tracker.moving_speed_range.predict_max_speed_px_s,
+            INITIAL_SPEED_MAX_PX_S,
+        )
+        self.assertEqual(tracker.moving_speed_range.direct_escapes, 0)
+        self.assertEqual(tracker.moving_speed_range.direct_accepted, 1)
+        self.assertEqual(tracker.moving_speed_range.predict_accepted, 0)
+        self.assertEqual(steering[0]["adaptive_lead"], (0.0, 0.0))
 
-    def test_tracker_two_tier_learning_survives_reload_and_failed_attempt_is_cleared(self) -> None:
+    def test_tracker_two_tier_learning_survives_reload_and_clean_evidence_only(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "speed-pond-1280x720-left.json"
             store = MovingSpeedStore(
@@ -654,29 +723,37 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
             tracker = cv_mod.CoastalAdaptiveTracker()
             self.assertTrue(tracker.attach_moving_speed_store(store))
             tracker.moving_speed_range = MovingSpeedRange()
+            for _ in range(2):
+                tracker.note_release_attempt(35.0, 0.0, "direct")
+                self.assertEqual(
+                    tracker.confirm_cast_caught(),
+                    tracker.moving_speed_range.direct_max_speed_px_s,
+                )
             tracker.note_release_attempt(35.0, 0.0, "direct")
-            self.assertEqual(tracker.confirm_cast_caught(), tracker.moving_speed_range.direct_max_speed_px_s)
-            tracker.note_release_attempt(35.0, 0.0, "direct")
-            self.assertEqual(tracker.confirm_cast_caught(), 42.0)
-            self.assertEqual(tracker.moving_speed_range.direct_max_speed_px_s, 42.0)
+            self.assertEqual(tracker.confirm_cast_caught(), 40.0)
+            self.assertEqual(tracker.moving_speed_range.direct_max_speed_px_s, 40.0)
 
+            for _ in range(2):
+                tracker.note_release_attempt(80.0, 0.0, "predict")
+                before = tracker.confirm_cast_miss(confirmed_detected=True)
+                self.assertEqual(before, (40.0, 95.0, False))
             tracker.note_release_attempt(80.0, 0.0, "predict")
-            before = tracker.confirm_cast_miss()
+            before = tracker.confirm_cast_miss(confirmed_detected=True)
             self.assertIsNotNone(before)
             assert before is not None
             self.assertTrue(before[2])
-            self.assertEqual(tracker.moving_speed_range.predict_max_speed_px_s, 74.0)
-            self.assertIsNone(tracker.confirm_cast_miss())
+            self.assertEqual(tracker.moving_speed_range.predict_max_speed_px_s, 87.0)
+            self.assertIsNone(tracker.confirm_cast_miss(confirmed_detected=True))
 
             loaded = MovingSpeedStore(
                 "pond", (1280, 720), sector="left", path=path
             ).load()
             assert loaded is not None
-            self.assertEqual(loaded.direct_max_speed_px_s, 42.0)
-            self.assertEqual(loaded.predict_max_speed_px_s, 74.0)
+            self.assertEqual(loaded.direct_max_speed_px_s, 40.0)
+            self.assertEqual(loaded.predict_max_speed_px_s, 87.0)
             self.assertEqual(loaded.direct_accepted, 0)
             self.assertEqual(loaded.direct_escapes, 0)
-            self.assertEqual(loaded.predict_escapes, 1)
+            self.assertEqual(loaded.predict_escapes, 3)
 
 
 if __name__ == "__main__":

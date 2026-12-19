@@ -4457,13 +4457,12 @@ class CoastalFishingAction(CustomAction):
                                     else:
                                         if not isinstance(loop_outcome, _AimCancelled):
                                             casts += 1
-                                        # Close the coastal moving-speed learning loop.
-                                        # Only a real caught fish may relax the
-                                        # band that was used; only an explicitly
-                                        # confirmed escape may tighten it.  Misses,
-                                        # cancelled aims, empty casts and other
-                                        # non-authoritative outcomes just discard
-                                        # the pending release attempt.
+                                        # Close the moving-speed learning loop.
+                                        # Coastal CastEscaped only proves that no fish
+                                        # was detected outside the bobber radius; it is
+                                        # not positive proof that a tracked fish moved
+                                        # away.  Only real catches train here; confirmed
+                                        # detected escapes train in inland_lake_fishing.
                                         if independent_tracker is not None:
                                             if isinstance(loop_outcome, CastCaught):
                                                 promoted = independent_tracker.confirm_cast_caught()
@@ -4473,17 +4472,6 @@ class CoastalFishingAction(CustomAction):
                                                         "直接档≤"
                                                         f"{independent_tracker.moving_speed_range.direct_max_speed_px_s:.0f}px/s，"
                                                         "预判档≤"
-                                                        f"{independent_tracker.moving_speed_range.predict_max_speed_px_s:.0f}px/s。",
-                                                        detail=True,
-                                                    )
-                                            elif isinstance(loop_outcome, CastEscaped):
-                                                change = independent_tracker.confirm_cast_miss()
-                                                if change is not None and change[2]:
-                                                    runtime.log(
-                                                        "移动抛竿速度档自学习：确认已检测到的鱼影离开落点范围，"
-                                                        f"直接档 {change[0]:.0f}→"
-                                                        f"{independent_tracker.moving_speed_range.direct_max_speed_px_s:.0f}px/s，"
-                                                        f"预判档 {change[1]:.0f}→"
                                                         f"{independent_tracker.moving_speed_range.predict_max_speed_px_s:.0f}px/s。",
                                                         detail=True,
                                                     )

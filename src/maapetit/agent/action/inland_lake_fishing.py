@@ -2776,7 +2776,9 @@ def _fish_confirmed_target(
     ) -> None:
         if independent_tracker is None:
             return
-        change = independent_tracker.confirm_cast_miss()
+        # This callback is invoked only after a positive fish detection outside
+        # the landing radius, so it is a valid speed-threshold failure sample.
+        change = independent_tracker.confirm_cast_miss(confirmed_detected=True)
         if change is not None and change[2]:
             runtime.log(
                 "移动抛竿速度档自学习：确认已检测到的鱼影离开落点范围，"
@@ -3059,6 +3061,12 @@ def _fish_confirmed_target(
             if isinstance(loop_outcome, CastMiss) and loop_outcome.cause:
                 counters.miss_causes[loop_outcome.cause] += 1
             bite_out_tag = "miss"
+        # A miss/escape consumed any pending release sample.  A confirmed
+        # detected escape was already scored by _note_detected_escape; this is
+        # an idempotent cleanup for no-knock, empty, and other non-authoritative
+        # outcomes that must never teach the speed tiers.
+        if independent_tracker is not None:
+            independent_tracker.clear_release_attempt()
         # 补抛可能紧接着开始，先保存本竿结果，避免等到下一次钓获才更新。
         stats_tracker.try_detect_account(runtime, frame=cur_frame)
         stats_tracker.sync(

@@ -38,7 +38,11 @@ from maapetit.agent.cast_aim_learning import (
     view_gain_filename,
     view_sector_for_target,
 )
-from maapetit.agent.cast_aim_prediction import MovingSpeedRange, MovingSpeedStore
+from maapetit.agent.cast_aim_prediction import (
+    MAX_LEAD_PX,
+    MovingSpeedRange,
+    MovingSpeedStore,
+)
 from maapetit.agent.cast_aim_local_gain import (
     CastAimLocalGainTable,
     LocalGainPoint,
@@ -127,8 +131,17 @@ _NUDGE_MIN_TRAVEL_RATIO = 0.30
 _NUDGE_MAX_TRAVEL_RATIO = 1.80
 _NUDGE_MIN_DIRECTION_COS = 0.75
 
+# Adaptive lead calibration: probe in small steps from zero until the solid
+# lock breaks, then keep a safety margin below that measured boundary.
+_CAST_LEAD_PROBE_STEP_PX = 7.0
+_CAST_LEAD_PROBE_CONFIRM_FRAMES = 2
+_CAST_LEAD_PROBE_STOP_FRAMES = 2
+_CAST_LEAD_PROBE_SETTLE_FRAMES = 1
 _CAST_RESPONSE_MAX_RETRIES = 2
 _CAST_RESPONSE_MIN_FRESH_SAMPLES = 3
+_CAST_RELEASE_OBSERVATION_S = 0.42
+_CAST_RELEASE_OBSERVATION_STEP_S = 0.06
+
 
 @dataclass
 class _CastAimReticleHistory:
@@ -661,23 +674,50 @@ def _record_speed_release(
     adaptive_enabled: bool,
 ) -> None:
     """Persist a verified release sample and explain its speed tier."""
-    recorded_band = speed_range.record_solid(
-        tracked.vx, tracked.vy, lead_enabled=adaptive_enabled,
+    if not active_tracker.cast_learning_clean:
+        return
+    if tracked.turn_detected:
+        active_tracker.mark_cast_dirty("鱼影掉头")
+        return
+    recorded_band = (
+        speed_range.adaptive_band(tracked.vx, tracked.vy, lead_enabled=True)
+        if adaptive_enabled
+        else speed_range.band(tracked.vx, tracked.vy, lead_enabled=False)
+    )
+    if recorded_band not in ("direct", "predict"):
+        return
+    speed_range.record_solid(
+        tracked.vx,
+        tracked.vy,
+        band=recorded_band,
+        lead_enabled=adaptive_enabled,
     )
     lead_note = "；直接抛竿档，不使用提前量"
     if recorded_band == "predict":
-        lead_dx, lead_dy = speed_range.offset(tracked.vx, tracked.vy)
+        lead_dx, lead_dy = speed_range.adaptive_offset(tracked.vx, tracked.vy)
         lead_note = (
-            f"；预判档，提前量 {speed_range.lead_s:.2f}s / "
-            f"{math.hypot(lead_dx, lead_dy):.0f}px"
+            f"；预判档，延迟 {speed_range.lead_time_s:.2f}s / "
+            f"{math.hypot(lead_dx, lead_dy):.0f}px（上限 {speed_range.lead_max_px:.1f}px）"
         )
-    active_tracker.note_release_attempt(tracked.vx, tracked.vy, recorded_band)
-    active_tracker.save_moving_speed()
+    active_tracker.note_release_attempt(
+        tracked.vx,
+        tracked.vy,
+        recorded_band,
+        observe=adaptive_enabled and recorded_band == "predict",
+    )
+    if adaptive_enabled and speed_range.lead_max_known:
+        cap_text = (
+            f"提前量≤{speed_range.lead_max_px:.0f}px"
+            f"（测得上限 {speed_range.lead_boundary_px:.0f}px）"
+        )
+    elif adaptive_enabled:
+        cap_text = "提前量尚未测得"
+    else:
+        cap_text = f"预判档≤{speed_range.predict_max_speed_px_s:.0f}px/s"
     runtime.log(
         "移动抛竿测速：鱼影表观速度 "
         f"{math.hypot(tracked.vx, tracked.vy):.0f}px/s 在已测可放行范围 "
-        f"（直接档≤{speed_range.direct_max_speed_px_s:.0f}px/s，"
-        f"预判档≤{speed_range.predict_max_speed_px_s:.0f}px/s）内，复核仍为实线"
+        f"（直接档≤{speed_range.direct_max_speed_px_s:.0f}px/s，{cap_text}）内，复核仍为实线"
         f"{lead_note}。像素速度只用于屏幕落点控制，不代表真实游速或水深。",
         detail=True,
     )
@@ -712,13 +752,47 @@ def _handle_verified_hit(
     tracked = _phase_target(phase)
     tracked = tracked if isinstance(tracked, _TrackedFish) else None
     has_velocity_estimate = tracked is not None and tracked.vel_samples >= 2
+    measured_speed = (
+        math.hypot(tracked.vx, tracked.vy)
+        if tracked is not None and has_velocity_estimate
+        else 0.0
+    )
+    measured_speed = measured_speed if math.isfinite(measured_speed) else 0.0
+    rechecked = False
+    if adaptive_enabled and tracked is not None and tracked.turn_detected:
+        active_tracker.mark_cast_dirty("鱼影掉头")
+    if (
+        adaptive_enabled
+        and has_velocity_estimate
+        and measured_speed > speed_range.direct_max_speed_px_s
+        and measured_speed <= speed_range.predict_max_speed_px_s + 1e-6
+        and not speed_range.lead_max_known
+        and active_tracker.cast_learning_clean
+        and (
+            not active_tracker.lead_probe_attempted
+            or active_tracker.lead_probe_in_progress
+        )
+    ):
+        # The first predictive cast in this direction must measure how far the
+        # reticle can be led before the solid lock breaks.  Steering continues;
+        # release waits for the probe to finish or be marked cleanly failed.
+        return _VerifiedHitStep(
+            "proceed", phase=phase, ret=ret, now_t=now_t,
+            center_nudges_done=center_nudges_done,
+            speed_wait_logged=speed_wait_logged, rechecked=rechecked,
+        )
     speed_band = (
-        speed_range.band(tracked.vx, tracked.vy, lead_enabled=adaptive_enabled)
+        (
+            speed_range.adaptive_band(tracked.vx, tracked.vy, lead_enabled=True)
+            if adaptive_enabled
+            else speed_range.band(tracked.vx, tracked.vy, lead_enabled=False)
+        )
         if tracked is not None
         else "unknown"
     )
+    if adaptive_enabled and tracked is not None:
+        active_tracker.note_adaptive_band(speed_band, now_t)
     wait_for_speed = has_velocity_estimate and speed_band in ("follow", "unknown")
-    rechecked = False
     if wait_for_speed:
         # Too fast even for the prediction tier (or invalid speed measurement).
         # Keep LMB held and keep following the fish: never spend a release
@@ -735,33 +809,51 @@ def _handle_verified_hit(
         )
         tracked = _phase_target(phase)
         tracked = tracked if isinstance(tracked, _TrackedFish) else None
+        if adaptive_enabled and tracked is not None and tracked.turn_detected:
+            active_tracker.mark_cast_dirty("鱼影掉头")
         still_measurable = (
             tracked is not None
             and tracked.vel_samples >= 2
             and math.isfinite(math.hypot(tracked.vx, tracked.vy))
         )
         speed_band = (
-            speed_range.band(tracked.vx, tracked.vy, lead_enabled=adaptive_enabled)
+            (
+                speed_range.adaptive_band(tracked.vx, tracked.vy, lead_enabled=True)
+                if adaptive_enabled
+                else speed_range.band(tracked.vx, tracked.vy, lead_enabled=False)
+            )
             if still_measurable and tracked is not None
             else "unknown"
         )
+        if adaptive_enabled and tracked is not None:
+            active_tracker.note_adaptive_band(speed_band, now_t)
         wait_for_speed = not still_measurable or speed_band in ("follow", "unknown")
         if wait_for_speed:
             if not speed_wait_logged:
                 if still_measurable and tracked is not None:
-                    cap = (
-                        speed_range.predict_max_speed_px_s
-                        if adaptive_enabled
-                        else speed_range.direct_max_speed_px_s
+                    if adaptive_enabled and speed_range.lead_max_known:
+                        cap = speed_range.lead_max_px
+                        tier_text = "可预判提前量上限"
+                        unit = "px"
+                    else:
+                        cap = (
+                            speed_range.predict_max_speed_px_s
+                            if adaptive_enabled
+                            else speed_range.direct_max_speed_px_s
+                        )
+                        tier_text = "可预判上限" if adaptive_enabled else "直接抛竿上限"
+                        unit = "px/s"
+                    cap_note = (
+                        f"提前量≤{speed_range.lead_max_px:.0f}px"
+                        if adaptive_enabled and speed_range.lead_max_known
+                        else f"预判档≤{speed_range.predict_max_speed_px_s:.0f}px/s"
                     )
-                    tier_text = "可预判上限" if adaptive_enabled else "直接抛竿上限"
                     runtime.log(
                         "移动抛竿测速：鱼影表观速度 "
                         f"{math.hypot(tracked.vx, tracked.vy):.0f}px/s 超过当前{tier_text} "
-                        f"{cap:.0f}px/s；保持实线锁定并跟随鱼影，"
+                        f"{cap:.0f}{unit}；保持实线锁定并跟随鱼影，"
                         "等它减速到范围内再抛竿。"
-                        f"（直接档≤{speed_range.direct_max_speed_px_s:.0f}px/s，"
-                        f"预判档≤{speed_range.predict_max_speed_px_s:.0f}px/s）",
+                        f"（直接档≤{speed_range.direct_max_speed_px_s:.0f}px/s，{cap_note}）",
                         detail=True,
                     )
                 else:
@@ -773,15 +865,14 @@ def _handle_verified_hit(
             speed_wait_logged = True
             rechecked = True
         elif speed_wait_logged and tracked is not None:
-            cap = (
-                speed_range.predict_max_speed_px_s
-                if adaptive_enabled
-                else speed_range.direct_max_speed_px_s
+            reduced_cap = (
+                f"提前量≤{speed_range.lead_max_px:.0f}px"
+                if adaptive_enabled and speed_range.lead_max_known
+                else f"≤{speed_range.predict_max_speed_px_s if adaptive_enabled else speed_range.direct_max_speed_px_s:.0f}px/s"
             )
             runtime.log(
                 "移动抛竿测速：鱼影已减速到可放行范围 "
-                f"（{math.hypot(tracked.vx, tracked.vy):.0f}px/s ≤ "
-                f"{cap:.0f}px/s），重新复核实线。",
+                f"（{math.hypot(tracked.vx, tracked.vy):.0f}px/s，{reduced_cap}），重新复核实线。",
                 detail=True,
             )
             speed_wait_logged = False
@@ -801,7 +892,20 @@ def _handle_verified_hit(
             center_nudges_done=center_nudges_done,
             speed_wait_logged=speed_wait_logged, rechecked=rechecked,
         )
-
+    if (
+        adaptive_enabled
+        and tracked is not None
+        and speed_range.lead_max_known
+        and speed_band == "predict"
+        and active_tracker.adaptive_lead_scale(now_t) < 1.0
+    ):
+        # Half-lead settling after a slowdown: keep steering with half lead and
+        # only release once the reticle has had time to settle at the new lead.
+        return _VerifiedHitStep(
+            "proceed", phase=phase, ret=ret, now_t=now_t,
+            center_nudges_done=center_nudges_done,
+            speed_wait_logged=speed_wait_logged, rechecked=rechecked,
+        )
     rechecked = True
     moving_measured = (
         tracked is not None
@@ -824,6 +928,7 @@ def _handle_verified_hit(
         move_fn=move_fn,
         monotonic_fn=monotonic_fn,
         skip_center_nudge=moving_measured,
+        active_tracker=active_tracker,
     )
     if not isinstance(recheck_res, _RecheckContinue):
         if (
@@ -840,37 +945,15 @@ def _handle_verified_hit(
             speed_wait_logged=speed_wait_logged, rechecked=rechecked,
         )
 
-    if moving_measured and tracked is not None and not recheck_res.center_nudge_used:
-        old_direct = speed_range.direct_max_speed_px_s
-        old_predict = speed_range.predict_max_speed_px_s
-        changed = speed_range.tighten(
-            tracked.vx,
-            tracked.vy,
-            band=speed_band,
-            lead_enabled=adaptive_enabled,
-        )
-        if changed:
-            active_tracker.save_moving_speed()
-            runtime.log(
-                "移动抛竿测速：此前可放行的鱼影 "
-                f"{math.hypot(tracked.vx, tracked.vy):.0f}px/s 在复核时没能保持实线，"
-                f"对应速度档收紧（直接 {old_direct:.0f}→{speed_range.direct_max_speed_px_s:.0f}px/s，"
-                f"预判 {old_predict:.0f}→{speed_range.predict_max_speed_px_s:.0f}px/s）；"
-                "继续跟随，等它回到新范围内再复核。",
-                detail=True,
-            )
-        else:
-            runtime.log(
-                "移动抛竿测速：复核未保持实线，但对应速度档已在保留下限 "
-                f"（直接 {speed_range.direct_max_speed_px_s:.0f}，"
-                f"预判 {speed_range.predict_max_speed_px_s:.0f}px/s）。",
-                detail=True,
-            )
+    # A failed pre-release recheck is an aiming outcome, not a cast failure:
+    # keep the scored speed tiers unchanged.  Only a real catch or a positively
+    # confirmed escape after the cast may teach the thresholds through
+    # confirm_cast_caught()/confirm_cast_miss().
     phase = recheck_res.phase
     # _confirm_verified_hit clears velocity when its recheck cannot confirm a
     # release. Carry the just-rejected sample through that cleared steering
     # state so the next solid frame must supply a fresh in-range measurement
-    # instead of bypassing the tightened range.
+    # instead of bypassing the learned range.
     if (
         moving_measured
         and tracked is not None
@@ -885,6 +968,8 @@ def _handle_verified_hit(
                 vx=tracked.vx,
                 vy=tracked.vy,
                 vel_samples=tracked.vel_samples,
+                velocity_history=((tracked.vx, tracked.vy),),
+                velocity_history_times=(tracked.last_seen_at,),
             ),
         )
     now_t = recheck_res.now_t
@@ -926,6 +1011,8 @@ def _resolve_adaptive_steering_lead(
     verify_fish_before_release: bool,
     adaptive_enabled: bool,
     speed_range: MovingSpeedRange,
+    active_tracker: CoastalAdaptiveTracker | None = None,
+    now_t: float | None = None,
 ) -> tuple[tuple[float, float], bool, bool]:
     """Return (lead, lead_active, speed_blocked) for the current steering tick."""
     adaptive_lead = (0.0, 0.0)
@@ -938,26 +1025,40 @@ def _resolve_adaptive_steering_lead(
         and math.isfinite(math.hypot(tracked.vx, tracked.vy))
     )
     speed_band = (
-        speed_range.band(tracked.vx, tracked.vy, lead_enabled=adaptive_enabled)
+        (
+            speed_range.adaptive_band(tracked.vx, tracked.vy, lead_enabled=True)
+            if adaptive_enabled
+            else speed_range.band(tracked.vx, tracked.vy, lead_enabled=False)
+        )
         if adaptive_tracking and tracked is not None
         else "unknown"
     )
+    if active_tracker is not None and now_t is not None:
+        active_tracker.note_adaptive_band(speed_band, now_t)
     speed_blocked = (
         adaptive_tracking and speed_band in ("follow", "unknown")
     ) or (
-        verify_fish_before_release
-        and tracked is not None
-        and tracked.vel_samples >= 2
+        adaptive_enabled
+        and verify_fish_before_release
         and speed_band == "unknown"
     )
     if (
         adaptive_enabled
         and adaptive_tracking
         and tracked is not None
-        and speed_band == "predict"
+        and speed_band in ("predict", "follow")
     ):
-        lead_dx, lead_dy = speed_range.offset(tracked.vx, tracked.vy)
+        lead_dx, lead_dy = speed_range.adaptive_offset(
+            tracked.vx, tracked.vy, lead_enabled=True
+        )
         if lead_dx != 0.0 or lead_dy != 0.0:
+            scale = (
+                active_tracker.adaptive_lead_scale(now_t)
+                if active_tracker is not None and now_t is not None
+                else 1.0
+            )
+            lead_dx *= scale
+            lead_dy *= scale
             adaptive_lead = (lead_dx, lead_dy)
             adaptive_active = True
     return adaptive_lead, adaptive_active, speed_blocked
@@ -1077,6 +1178,12 @@ def _aim_and_cast_reticle_v2_core(
     cached_ocean: Frame | None = None
     missing_ret_streak = 0
     center_nudges_done = 0
+    lead_probe_active = False
+    lead_probe_offset = 0.0
+    lead_probe_last_stable = 0.0
+    lead_probe_hit_streak = 0
+    lead_probe_loss_streak = 0
+    lead_probe_settle = 0
 
     def _detect_reticle(img: Frame, hint: tuple[int, int] | None = None) -> CastReticle | None:
         return detect_runtime_reticle(coastal, runtime, img, hint_xy=hint)
@@ -1398,16 +1505,123 @@ def _aim_and_cast_reticle_v2_core(
                     runtime=runtime,
                 )
 
+            scan_target = _phase_target(phase)
+            if (
+                adaptive_enabled
+                and isinstance(scan_target, _TrackedFish)
+                and scan_target.turn_detected
+            ):
+                active_tracker.mark_cast_dirty("鱼影掉头")
+
             clamp_outcome = _update_clamp_state(phase, ret, servo, runtime=runtime)
             if isinstance(clamp_outcome, _ExitNeedCancelPull):
                 loop_exit = clamp_outcome
                 break
             phase = clamp_outcome
 
+            probe_target = _phase_target(phase)
+            probe_tracking = (
+                isinstance(probe_target, _TrackedFish)
+                and probe_target.vel_samples >= 2
+                and math.isfinite(math.hypot(probe_target.vx, probe_target.vy))
+            )
+            probe_speed = (
+                math.hypot(probe_target.vx, probe_target.vy)
+                if probe_tracking and isinstance(probe_target, _TrackedFish)
+                else 0.0
+            )
+            if (
+                adaptive_enabled
+                and not lead_probe_active
+                and ret.state == "hit"
+                and probe_tracking
+                and isinstance(probe_target, _TrackedFish)
+                and probe_speed > speed_range.direct_max_speed_px_s
+                and probe_speed <= speed_range.predict_max_speed_px_s + 1e-6
+                and not speed_range.lead_max_known
+                and active_tracker.cast_learning_clean
+                and not active_tracker.lead_probe_attempted
+            ):
+                active_tracker.begin_lead_probe()
+                lead_probe_active = True
+                lead_probe_offset = 0.0
+                lead_probe_last_stable = 0.0
+                lead_probe_hit_streak = 0
+                lead_probe_loss_streak = 0
+                lead_probe_settle = 0
+                runtime.log(
+                    "移动抛竿提前量探测：从 0px 开始逐步外移，确认实线稳定边界。",
+                    detail=True,
+                )
+            if lead_probe_active:
+                if (
+                    not probe_tracking
+                    or not isinstance(probe_target, _TrackedFish)
+                    or probe_target.turn_detected
+                    or probe_speed <= speed_range.direct_max_speed_px_s
+                ):
+                    if isinstance(probe_target, _TrackedFish) and probe_target.turn_detected:
+                        active_tracker.mark_cast_dirty("鱼影掉头")
+                    else:
+                        active_tracker.mark_cast_unknown("提前量探测中目标状态改变")
+                    active_tracker.complete_lead_probe(0.0)
+                    lead_probe_active = False
+                elif ret.state == "hit":
+                    lead_probe_loss_streak = 0
+                    if lead_probe_settle > 0:
+                        lead_probe_settle -= 1
+                    else:
+                        lead_probe_hit_streak += 1
+                        if lead_probe_hit_streak >= _CAST_LEAD_PROBE_CONFIRM_FRAMES:
+                            lead_probe_last_stable = lead_probe_offset
+                            if lead_probe_offset >= MAX_LEAD_PX - 1e-6:
+                                active_tracker.complete_lead_probe(MAX_LEAD_PX)
+                                runtime.log(
+                                    f"移动抛竿提前量探测：到上限 {MAX_LEAD_PX:.0f}px 仍为实线，"
+                                    "使用安全余量后的提前量。",
+                                    detail=True,
+                                )
+                                lead_probe_active = False
+                            else:
+                                lead_probe_offset = min(
+                                    MAX_LEAD_PX,
+                                    lead_probe_offset + _CAST_LEAD_PROBE_STEP_PX,
+                                )
+                                lead_probe_hit_streak = 0
+                                lead_probe_settle = _CAST_LEAD_PROBE_SETTLE_FRAMES
+                elif ret.state == "miss":
+                    lead_probe_hit_streak = 0
+                    lead_probe_loss_streak += 1
+                    if lead_probe_loss_streak >= _CAST_LEAD_PROBE_STOP_FRAMES:
+                        boundary = lead_probe_last_stable
+                        active_tracker.complete_lead_probe(boundary)
+                        runtime.log(
+                            f"移动抛竿提前量探测：实线在 {boundary:.0f}px 附近断开，"
+                            "记录稳定边界并回退到安全提前量。",
+                            detail=True,
+                        )
+                        lead_probe_active = False
+                        lead_probe_offset = boundary
+                else:
+                    active_tracker.mark_cast_unknown("提前量探测中落点异常")
+                    active_tracker.complete_lead_probe(0.0)
+                    lead_probe_active = False
+
             adaptive_lead, adaptive_active, speed_blocked = _resolve_adaptive_steering_lead(
                 phase, verify_fish_before_release=verify_fish_before_release,
                 adaptive_enabled=adaptive_enabled, speed_range=speed_range,
+                active_tracker=active_tracker, now_t=now_t,
             )
+            if (
+                lead_probe_active
+                and isinstance(probe_target, _TrackedFish)
+                and probe_speed > 1e-6
+            ):
+                adaptive_lead = (
+                    probe_target.vx / probe_speed * lead_probe_offset,
+                    probe_target.vy / probe_speed * lead_probe_offset,
+                )
+                adaptive_active = True
 
             step_outcome = _compute_steering_step(
                 phase,
@@ -1508,6 +1722,80 @@ def _aim_and_cast_reticle_v2_core(
             )
     finally:
         set_left_hold(adapter, False, allow_background=False)
+
+    if isinstance(plan, _ReleaseCastNow):
+        observation_required = (
+            active_tracker.release_observation_required
+            or active_tracker.lead_probe_completed
+        )
+        if (
+            adaptive_enabled
+            and observation_required
+            and active_tracker.cast_learning_clean
+            and not runtime.stopped
+        ):
+            obs_target = plan.target
+            if not isinstance(obs_target, _TrackedFish):
+                active_tracker.mark_cast_unknown("释放后目标不可见")
+            else:
+                obs_phase: _AimPhase = _ApproachTarget(
+                    target=replace(obs_target, first_live_snap=False)
+                )
+                obs_ret = CastReticle(
+                    state="miss",
+                    cx=int(obs_target.x),
+                    cy=int(obs_target.y),
+                    score=0.0,
+                    coverage=0.0,
+                    transitions=0,
+                    inner_bright=0,
+                )
+                obs_deadline = (
+                    task_time.monotonic() + _CAST_RELEASE_OBSERVATION_S
+                )
+                seen = 0
+                missed = 0
+                while (
+                    task_time.monotonic() < obs_deadline
+                    and not runtime.stopped
+                    and active_tracker.cast_learning_clean
+                ):
+                    runtime.sleep(_CAST_RELEASE_OBSERVATION_STEP_S)
+                    obs_frame = runtime.capture()
+                    obs_fishes = _scan_fish(obs_frame, None, False)
+                    previous_target = _phase_target(obs_phase)
+                    previous_seen = (
+                        previous_target.last_seen_at
+                        if isinstance(previous_target, _TrackedFish)
+                        else 0.0
+                    )
+                    obs_phase = _refresh_phase_from_scan(
+                        obs_phase,
+                        obs_ret,
+                        obs_fishes,
+                        task_time.monotonic(),
+                        track_coastal_target=track_coastal_target,
+                        quality_policy=quality_policy,
+                        runtime=runtime,
+                    )
+                    current = _phase_target(obs_phase)
+                    if (
+                        isinstance(current, _TrackedFish)
+                        and current.last_seen_at > previous_seen + 1e-6
+                    ):
+                        seen += 1
+                        missed = 0
+                        if current.turn_detected:
+                            active_tracker.mark_cast_dirty("鱼影掉头")
+                            break
+                        if seen >= 2:
+                            active_tracker.mark_release_observation_done()
+                            break
+                    else:
+                        missed += 1
+                        if missed >= 2:
+                            active_tracker.mark_cast_unknown("释放后目标丢失")
+                            break
 
     if isinstance(plan, _ReleaseStamina):
         return AimResult("stamina", plan.frame, None)
@@ -1732,6 +2020,7 @@ def aim_and_cast_reticle_v2(
     planner = CastAimPathPlanner(reach_map) if reach_map is not None and reach_map.valid else None
     active_tracker.start_aim_session(cache_adapter, guarded_learning=True)
     active_tracker.clear_release_attempt()
+    active_tracker.begin_cast_learning()
     result: AimResult | None = None
     try:
         result = _aim_and_cast_reticle_v2_core(
@@ -1758,6 +2047,7 @@ def aim_and_cast_reticle_v2(
             adaptive_predict=adaptive_predict,
         )
     finally:
+        active_tracker.finish_cast_learning(runtime, result)
         if active_tracker.has_active_trial:
             if result is None:
                 active_tracker.abort_aim_session()

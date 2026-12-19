@@ -18,26 +18,49 @@ bounded by the learned range instead of being applied to every moving shadow.
 
 from __future__ import annotations
 
+import statistics
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import json
 import math
 from pathlib import Path
 from typing import Literal, cast
 
-from maapetit.agent.cast_aim_defaults import DEFAULT_SPEED_CEILINGS, default_speed_ceilings
+from maapetit.agent.cast_aim_defaults import (
+    DEFAULT_SPEED_CEILINGS,
+    SPEED_DIRECT_CEILING_RATIO,
+    SPEED_DIRECT_FLOOR_RATIO,
+    SPEED_HARD_FLOOR_PX_S,
+    SPEED_MIN_PREDICT_GAP_PX_S,
+    default_speed_ceilings,
+    default_speed_floors,
+)
 
 # _TrackedFish discards single-frame velocity samples above 220 px/s.
 INITIAL_DIRECT_SPEED_MAX_PX_S, INITIAL_SPEED_MAX_PX_S = DEFAULT_SPEED_CEILINGS
 SPEED_HARD_MAX_PX_S = 220.0
-MIN_SPEED_RANGE_PX_S = 18.0
-SPEED_TIGHTEN_STEP_PX_S = 6.0
-SPEED_RELAX_STEP_PX_S = 4.0
+MIN_SPEED_RANGE_PX_S = SPEED_HARD_FLOOR_PX_S
+# A single cast never changes a threshold.  Confirmed losses must repeat at
+# speeds close to the active boundary; cautious catches need a longer streak.
+SPEED_TIGHTEN_STEP_PX_S = 4.0
+SPEED_MAX_TIGHTEN_STEP_PX_S = 8.0
+SPEED_TIGHTEN_MIN_FAILURES = 3
+SPEED_TIGHTEN_BAND_MARGIN_RATIO = 0.20
+SPEED_TIGHTEN_MIN_BAND_MARGIN_PX_S = 6.0
+SPEED_RELAX_STEP_PX_S = 2.0
+SPEED_RELAX_MIN_SUCCESSES = 3
 # Do not promote a band from far below its current ceiling: a slow fish cannot
 # prove that a much faster shadow can be released safely.
 SPEED_RELAX_MARGIN_PX_S = 10.0
 MAX_LEAD_S = 0.36
 MAX_LEAD_PX = 46.0
+# The adaptive lead uses a physical delay estimate instead of the legacy
+# gap-derived value.  The first tier keeps a narrow learning range so this
+# delay remains a stable per-machine scale.
+LEAD_BASE_TIME_S = 0.30
+LEAD_MIN_TIME_S = 0.20
+LEAD_MAX_TIME_S = 0.50
+LEAD_MAX_USABLE_RATIO = 0.85
 _EPS = 1e-6
 SPEED_CACHE_VERSION = 1
 SpeedBand = Literal["unknown", "direct", "predict", "follow"]
@@ -58,15 +81,58 @@ class MovingSpeedRange:
     last_direct_speed_px_s: float | None = None
     last_predict_speed_px_s: float | None = None
     last_rejected_speed_px_s: float | None = None
+    # Recent positively-confirmed failures near this band's boundary.  A
+    # threshold is only allowed to move after several independent records.
+    direct_failure_speeds: list[float] = field(default_factory=list)
+    predict_failure_speeds: list[float] = field(default_factory=list)
+    direct_floor_px_s: float = MIN_SPEED_RANGE_PX_S
+    predict_floor_px_s: float = MIN_SPEED_RANGE_PX_S
+    # The direct release threshold is intentionally kept near its per-view
+    # starting value.  It is the reference for the per-machine delay estimate.
+    reference_direct_px_s: float = INITIAL_DIRECT_SPEED_MAX_PX_S
+    # Maximum reliable screen lead for this view/direction.  Zero means it has
+    # not been measured yet; a probe is then required before predictive casts.
+    lead_max_px: float = 0.0
+    lead_boundary_px: float = 0.0
 
     def __post_init__(self) -> None:
+        self.direct_floor_px_s = max(
+            MIN_SPEED_RANGE_PX_S, float(self.direct_floor_px_s)
+        )
+        self.predict_floor_px_s = max(
+            self.direct_floor_px_s + SPEED_MIN_PREDICT_GAP_PX_S,
+            float(self.predict_floor_px_s),
+        )
         self.direct_max_speed_px_s = max(
-            MIN_SPEED_RANGE_PX_S, float(self.direct_max_speed_px_s)
+            self.direct_floor_px_s, float(self.direct_max_speed_px_s)
         )
         self.predict_max_speed_px_s = min(
             SPEED_HARD_MAX_PX_S,
-            max(self.direct_max_speed_px_s, float(self.predict_max_speed_px_s)),
+            max(
+                self.direct_max_speed_px_s + SPEED_MIN_PREDICT_GAP_PX_S,
+                self.predict_floor_px_s,
+                float(self.predict_max_speed_px_s),
+            ),
         )
+        self.direct_max_speed_px_s = min(
+            self.direct_max_speed_px_s,
+            self.predict_max_speed_px_s - SPEED_MIN_PREDICT_GAP_PX_S,
+        )
+        self.direct_max_speed_px_s = max(
+            self.direct_floor_px_s, self.direct_max_speed_px_s
+        )
+        self.predict_floor_px_s = min(
+            SPEED_HARD_MAX_PX_S,
+            max(self.predict_floor_px_s, self.direct_max_speed_px_s + SPEED_MIN_PREDICT_GAP_PX_S),
+        )
+        reference = float(self.reference_direct_px_s)
+        if not math.isfinite(reference) or reference <= 0.0:
+            reference = self.direct_max_speed_px_s
+        self.reference_direct_px_s = max(MIN_SPEED_RANGE_PX_S, reference)
+        self.lead_boundary_px = max(0.0, min(MAX_LEAD_PX, float(self.lead_boundary_px)))
+        self.lead_max_px = max(0.0, min(MAX_LEAD_PX, float(self.lead_max_px)))
+        if self.lead_boundary_px > 0.0:
+            self.lead_max_px = min(self.lead_max_px, self.lead_boundary_px)
 
     @staticmethod
     def _speed(vx: float, vy: float) -> float | None:
@@ -89,13 +155,87 @@ class MovingSpeedRange:
             return "predict"
         return "follow"
 
+    @property
+    def lead_max_known(self) -> bool:
+        return self.lead_max_px > _EPS
+
+    @property
+    def lead_time_s(self) -> float:
+        """Per-machine lead delay estimate, kept near the direct tier's value."""
+        reference = max(MIN_SPEED_RANGE_PX_S, float(self.reference_direct_px_s))
+        current = max(MIN_SPEED_RANGE_PX_S, float(self.direct_max_speed_px_s))
+        raw = LEAD_BASE_TIME_S * reference / current
+        return min(LEAD_MAX_TIME_S, max(LEAD_MIN_TIME_S, raw))
+
+    def adaptive_band(
+        self, vx: float, vy: float, *, lead_enabled: bool
+    ) -> SpeedBand:
+        """Classify with the measured lead ceiling when it is available.
+
+        Before a ceiling has been measured, fall back to the old prediction
+        tier so a cast cannot get stuck while a first probe is pending.  The
+        controller still waits for that probe before releasing a predictive
+        cast; this fallback only governs the steering state.
+        """
+        speed = self._speed(vx, vy)
+        if speed is None:
+            return "unknown"
+        if speed <= self.direct_max_speed_px_s + _EPS:
+            return "direct"
+        if not lead_enabled:
+            return "follow"
+        if self.lead_max_known:
+            required = max(0.0, speed - self.direct_max_speed_px_s) * self.lead_time_s
+            return "predict" if required <= self.lead_max_px + _EPS else "follow"
+        if speed <= self.predict_max_speed_px_s + _EPS:
+            return "predict"
+        return "follow"
+
+    def adaptive_offset(
+        self, vx: float, vy: float, *, lead_enabled: bool = True
+    ) -> tuple[float, float]:
+        """Lead from ``(speed - direct) * delay``, bounded by the probed max.
+
+        While a fish is only followable (required lead above the measured
+        ceiling), keep half of the maximum lead on the reticle so it remains
+        ahead without chasing a target that is still too fast to release.
+        """
+        speed = self._speed(vx, vy)
+        if speed is None or not lead_enabled or speed <= self.direct_max_speed_px_s + _EPS:
+            return 0.0, 0.0
+        required = max(0.0, speed - self.direct_max_speed_px_s) * self.lead_time_s
+        if self.lead_max_known:
+            distance = min(self.lead_max_px, required)
+        else:
+            # Unknown ceiling: follow without inventing a persistent lead.
+            return 0.0, 0.0
+        if required > self.lead_max_px + _EPS:
+            distance = self.lead_max_px * 0.5
+        if distance <= _EPS:
+            return 0.0, 0.0
+        return vx / speed * distance, vy / speed * distance
+
+    def apply_probed_lead_max(self, boundary_px: float) -> None:
+        """Record a measured solid-lock boundary with a small safety margin."""
+        self.lead_boundary_px = max(0.0, min(MAX_LEAD_PX, float(boundary_px)))
+        self.lead_max_px = round(
+            min(MAX_LEAD_PX, self.lead_boundary_px * LEAD_MAX_USABLE_RATIO), 4
+        )
+
     def within_range(self, vx: float, vy: float, *, lead_enabled: bool = True) -> bool:
         """Whether this speed may be released rather than only followed."""
         return self.band(vx, vy, lead_enabled=lead_enabled) in ("direct", "predict")
 
-    def record_solid(self, vx: float, vy: float, *, lead_enabled: bool = True) -> SpeedBand:
+    def record_solid(
+        self,
+        vx: float,
+        vy: float,
+        *,
+        band: SpeedBand | None = None,
+        lead_enabled: bool = True,
+    ) -> SpeedBand:
         """Count a verified solid release and remember which learned tier it used."""
-        band = self.band(vx, vy, lead_enabled=lead_enabled)
+        band = band or self.band(vx, vy, lead_enabled=lead_enabled)
         speed = self._speed(vx, vy)
         if speed is None or band not in ("direct", "predict"):
             return band
@@ -107,28 +247,38 @@ class MovingSpeedRange:
             self.last_predict_speed_px_s = speed
         return band
 
-    def record_caught(self, vx: float, vy: float, *, lead_enabled: bool = True) -> float | None:
-        """Promote the used band after an actual catch; returns the new ceiling."""
-        band = self.band(vx, vy, lead_enabled=lead_enabled)
+    def record_caught(
+        self,
+        vx: float,
+        vy: float,
+        *,
+        band: SpeedBand | None = None,
+        lead_enabled: bool = True,
+    ) -> float | None:
+        """Promote the used band after a real catch, requiring repeated success."""
+        used = band or self.band(vx, vy, lead_enabled=lead_enabled)
         speed = self._speed(vx, vy)
-        if speed is None or band not in ("direct", "predict"):
+        if speed is None or used not in ("direct", "predict"):
             return None
-        if band == "direct":
+        if used == "direct":
             if speed < self.direct_max_speed_px_s - SPEED_RELAX_MARGIN_PX_S:
                 self.direct_near_successes = 0
                 return self.direct_max_speed_px_s
             self.direct_near_successes += 1
             self.predict_near_successes = 0
-            if self.direct_near_successes < 2:
+            if self.direct_near_successes < SPEED_RELAX_MIN_SUCCESSES:
                 return self.direct_max_speed_px_s
             self.direct_near_successes = 0
             old = self.direct_max_speed_px_s
+            ceiling = min(
+                self.predict_max_speed_px_s - SPEED_MIN_PREDICT_GAP_PX_S,
+                self.reference_direct_px_s * SPEED_DIRECT_CEILING_RATIO,
+            )
             self.direct_max_speed_px_s = round(
-                min(
-                    self.predict_max_speed_px_s,
-                    old + SPEED_RELAX_STEP_PX_S,
-                ),
-                4,
+                min(ceiling, old + SPEED_RELAX_STEP_PX_S), 4
+            )
+            self.direct_max_speed_px_s = max(
+                self.direct_floor_px_s, self.direct_max_speed_px_s
             )
             return None if self.direct_max_speed_px_s == old else self.direct_max_speed_px_s
         self.direct_near_successes = 0
@@ -136,16 +286,29 @@ class MovingSpeedRange:
             self.predict_near_successes = 0
             return self.predict_max_speed_px_s
         self.predict_near_successes += 1
-        if self.predict_near_successes < 2:
+        if self.predict_near_successes < SPEED_RELAX_MIN_SUCCESSES:
             return self.predict_max_speed_px_s
         self.predict_near_successes = 0
         old = self.predict_max_speed_px_s
-        # A caught prediction may be promoted above the initial 100 px/s ceiling,
+        # A caught prediction may be promoted above the initial 95 px/s ceiling,
         # but never beyond the tracker's hard sample ceiling (220 px/s).
         self.predict_max_speed_px_s = round(
-            min(220.0, old + SPEED_RELAX_STEP_PX_S), 4
+            min(SPEED_HARD_MAX_PX_S, old + SPEED_RELAX_STEP_PX_S), 4
         )
         return None if self.predict_max_speed_px_s == old else self.predict_max_speed_px_s
+
+    @staticmethod
+    def _near_boundary(
+        speed: float, limit: float, *, require_above: float | None = None
+    ) -> bool:
+        """Only label failures near the active boundary as a speed problem."""
+        if require_above is not None and speed <= require_above + _EPS:
+            return False
+        margin = max(
+            SPEED_TIGHTEN_MIN_BAND_MARGIN_PX_S,
+            limit * SPEED_TIGHTEN_BAND_MARGIN_RATIO,
+        )
+        return speed >= limit - margin - _EPS
 
     def tighten(
         self,
@@ -155,53 +318,126 @@ class MovingSpeedRange:
         band: SpeedBand | None = None,
         lead_enabled: bool = True,
     ) -> bool:
-        """Tighten the failed band, dropping its ceiling below the failed speed."""
+        """Record a positively-confirmed escape; move a threshold only after 3.
+
+        Failures far below the active boundary are ignored because they are not
+        evidence that the speed tier itself is unsafe.  Each real failure adds
+        one observation; three recent near-boundary failures are required before
+        the ceiling moves, and one update is limited to a small step.
+        """
         speed = self._speed(vx, vy)
         if speed is None:
             return False
         used = band or self.band(vx, vy, lead_enabled=lead_enabled)
+        self.last_rejected_speed_px_s = speed
         if used == "direct":
             self.direct_escapes += 1
             self.direct_near_successes = 0
+            if not self._near_boundary(speed, self.direct_max_speed_px_s):
+                return False
+            failures = self.direct_failure_speeds
+            failures.append(round(speed, 4))
+            del failures[:-SPEED_TIGHTEN_MIN_FAILURES]
+            if len(failures) < SPEED_TIGHTEN_MIN_FAILURES:
+                return False
+            median_failure = statistics.median(failures)
             old = self.direct_max_speed_px_s
-            candidate = min(old - SPEED_TIGHTEN_STEP_PX_S, speed - SPEED_TIGHTEN_STEP_PX_S)
-            tightened = max(MIN_SPEED_RANGE_PX_S, candidate)
+            candidate = min(
+                old - SPEED_TIGHTEN_STEP_PX_S,
+                median_failure - SPEED_TIGHTEN_STEP_PX_S,
+            )
+            tightened = max(
+                self.direct_floor_px_s,
+                old - SPEED_MAX_TIGHTEN_STEP_PX_S,
+                candidate,
+            )
             tightened = min(old, round(tightened, 4))
             self.direct_max_speed_px_s = tightened
-            self.predict_max_speed_px_s = max(tightened, self.predict_max_speed_px_s)
-            self.last_rejected_speed_px_s = speed
+            self.predict_max_speed_px_s = max(
+                self.predict_max_speed_px_s,
+                tightened + SPEED_MIN_PREDICT_GAP_PX_S,
+            )
+            failures.clear()
+            self.last_rejected_speed_px_s = round(median_failure, 4)
             return tightened < old - _EPS
         if used == "predict":
             self.predict_escapes += 1
             self.predict_near_successes = 0
+            if not self._near_boundary(
+                speed,
+                self.predict_max_speed_px_s,
+                require_above=self.direct_max_speed_px_s,
+            ):
+                return False
+            failures = self.predict_failure_speeds
+            failures.append(round(speed, 4))
+            del failures[:-SPEED_TIGHTEN_MIN_FAILURES]
+            if len(failures) < SPEED_TIGHTEN_MIN_FAILURES:
+                return False
+            median_failure = statistics.median(failures)
             old = self.predict_max_speed_px_s
-            candidate = min(old - SPEED_TIGHTEN_STEP_PX_S, speed - SPEED_TIGHTEN_STEP_PX_S)
-            tightened = max(self.direct_max_speed_px_s, candidate)
+            candidate = min(
+                old - SPEED_TIGHTEN_STEP_PX_S,
+                median_failure - SPEED_TIGHTEN_STEP_PX_S,
+            )
+            floor = max(
+                self.predict_floor_px_s,
+                self.direct_max_speed_px_s + SPEED_MIN_PREDICT_GAP_PX_S,
+            )
+            tightened = max(floor, old - SPEED_MAX_TIGHTEN_STEP_PX_S, candidate)
             tightened = min(old, round(tightened, 4))
             self.predict_max_speed_px_s = tightened
-            self.last_rejected_speed_px_s = speed
+            failures.clear()
+            self.last_rejected_speed_px_s = round(median_failure, 4)
             return tightened < old - _EPS
         return False
 
+    def apply_learning_floors(
+        self, direct_floor: float, predict_floor: float
+    ) -> None:
+        """Enforce this build's relative floors and minimum predictive gap."""
+        reference = max(MIN_SPEED_RANGE_PX_S, float(self.reference_direct_px_s))
+        self.direct_floor_px_s = max(
+            MIN_SPEED_RANGE_PX_S,
+            float(direct_floor),
+            reference * SPEED_DIRECT_FLOOR_RATIO,
+        )
+        self.predict_floor_px_s = max(
+            self.direct_floor_px_s + SPEED_MIN_PREDICT_GAP_PX_S,
+            float(predict_floor),
+        )
+        self.direct_max_speed_px_s = max(
+            self.direct_floor_px_s, self.direct_max_speed_px_s
+        )
+        self.predict_max_speed_px_s = min(
+            SPEED_HARD_MAX_PX_S,
+            max(
+                self.predict_max_speed_px_s,
+                self.direct_max_speed_px_s + SPEED_MIN_PREDICT_GAP_PX_S,
+                self.predict_floor_px_s,
+            ),
+        )
+        self.direct_max_speed_px_s = min(
+            self.direct_max_speed_px_s,
+            self.predict_max_speed_px_s - SPEED_MIN_PREDICT_GAP_PX_S,
+            reference * SPEED_DIRECT_CEILING_RATIO,
+        )
+        self.direct_max_speed_px_s = max(
+            self.direct_floor_px_s, round(self.direct_max_speed_px_s, 4)
+        )
+        self.predict_max_speed_px_s = round(self.predict_max_speed_px_s, 4)
+        self.predict_floor_px_s = round(self.predict_floor_px_s, 4)
+
     @property
     def lead_s(self) -> float:
-        """Lead duration derived from the learned prediction ceiling."""
-        usable = self.predict_max_speed_px_s - self.direct_max_speed_px_s
-        span = SPEED_HARD_MAX_PX_S - self.direct_max_speed_px_s
-        ratio = max(0.0, min(1.0, usable / max(span, _EPS)))
-        if self.predict_max_speed_px_s <= self.direct_max_speed_px_s:
-            return 0.0
-        return MAX_LEAD_S * ratio
+        """Compatibility alias for the physical per-machine lead delay."""
+        return self.lead_time_s
 
     def offset(
         self, vx: float, vy: float, *, lead_enabled: bool = True
     ) -> tuple[float, float]:
-        """Optional screen lead only in the learned prediction band."""
-        speed = self._speed(vx, vy)
-        if self.band(vx, vy, lead_enabled=lead_enabled) != "predict" or speed is None:
-            return 0.0, 0.0
-        distance = min(MAX_LEAD_PX, speed * self.lead_s)
-        return vx / speed * distance, vy / speed * distance
+        """Compatibility alias for the bounded physical lead offset."""
+        return self.adaptive_offset(vx, vy, lead_enabled=lead_enabled)
 
     def lead_px(self, vx: float, vy: float, *, lead_enabled: bool = True) -> float:
         dx, dy = self.offset(vx, vy, lead_enabled=lead_enabled)
@@ -231,6 +467,20 @@ class MovingSpeedRange:
         def optional(name: str) -> float | None:
             value = raw.get(name)
             return float(value) if isinstance(value, (int, float)) and math.isfinite(value) else None
+        def number(name: str, default: float) -> float:
+            value = raw.get(name)
+            if isinstance(value, (int, float)) and math.isfinite(value):
+                return float(value)
+            return default
+        def speeds(name: str) -> list[float]:
+            value = raw.get(name)
+            if not isinstance(value, list):
+                return []
+            result: list[float] = []
+            for item in value:
+                if isinstance(item, (int, float)) and math.isfinite(item):
+                    result.append(round(float(item), 4))
+            return result[-SPEED_TIGHTEN_MIN_FAILURES:]
         return cls(
             direct_max_speed_px_s=direct,
             predict_max_speed_px_s=predict,
@@ -243,6 +493,13 @@ class MovingSpeedRange:
             last_direct_speed_px_s=optional("last_direct_speed_px_s"),
             last_predict_speed_px_s=optional("last_predict_speed_px_s"),
             last_rejected_speed_px_s=optional("last_rejected_speed_px_s"),
+            direct_failure_speeds=speeds("direct_failure_speeds"),
+            predict_failure_speeds=speeds("predict_failure_speeds"),
+            direct_floor_px_s=number("direct_floor_px_s", MIN_SPEED_RANGE_PX_S),
+            predict_floor_px_s=number("predict_floor_px_s", MIN_SPEED_RANGE_PX_S),
+            reference_direct_px_s=number("reference_direct_px_s", direct),
+            lead_max_px=number("lead_max_px", 0.0),
+            lead_boundary_px=number("lead_boundary_px", 0.0),
         )
 
 
@@ -295,15 +552,37 @@ class MovingSpeedStore:
     def default_state(self) -> MovingSpeedRange:
         """Start from the shipped per-view speed bounds for this setup."""
         direct, predicted = default_speed_ceilings(self.mode, self.content_size, self.sector)
+        direct_floor, predict_floor = default_speed_floors(
+            self.mode, self.content_size, self.sector
+        )
         return MovingSpeedRange(
             direct_max_speed_px_s=direct,
             predict_max_speed_px_s=predicted,
+            direct_floor_px_s=direct_floor,
+            predict_floor_px_s=predict_floor,
+            reference_direct_px_s=direct,
         )
 
     def load_or_default(self) -> MovingSpeedRange:
-        """Load learned bounds, or seed them from the shipped snapshot."""
+        """Load learned bounds, or seed them from the shipped snapshot.
+
+        Older files are kept, but are brought up to this build's relative
+        floors and minimum predictive gap before they can train further.
+        """
         state = self.load()
-        return state if state is not None else self.default_state()
+        if state is None:
+            return self.default_state()
+        direct, _predicted = default_speed_ceilings(
+            self.mode, self.content_size, self.sector
+        )
+        direct_floor, predict_floor = default_speed_floors(
+            self.mode, self.content_size, self.sector
+        )
+        # The shipped direct threshold is the per-machine reference; learned
+        # values remain in a narrow band around it.
+        state.reference_direct_px_s = direct
+        state.apply_learning_floors(direct_floor, predict_floor)
+        return state
 
     def save(self, state: MovingSpeedRange) -> bool:
         import os

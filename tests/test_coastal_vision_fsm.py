@@ -88,7 +88,7 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
             self.assertFalse(target.updated_from_match(replace(fish, cx=x), 1).moving)
         self.assertFalse(target.updated_from_match(replace(fish, cx=700), 1.5).moving)
         fast = target.updated_from_match(replace(fish, cx=680, cy=370), 1)
-        self.assertAlmostEqual(np.hypot(*fast.lead_offset(enabled=True)), 28)
+        self.assertAlmostEqual(np.hypot(*fast.lead_offset(enabled=True)), 24)
 
     def test_moving_fish_leaves_probe_and_first_flick_keeps_raw_target(self):
         fish = cv_mod.FishShadow(620, 340, 400, 82, (600, 325, 40, 30), 180)
@@ -136,8 +136,9 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
     def test_recheck_retains_only_unambiguous_swimming_and_releases_close_without_nudge(self):
         fish = cv_mod.FishShadow(600, 340, 400, 82, (580, 325, 40, 30), 180)
         target = replace(cv_mod._TrackedFish.from_live(fish, 1), vx=80, vel_samples=1)
-        # Reticle is slightly ahead of/close to the swimming fish (edge_dist=20px, aim_dist=44px).
-        ring = cv_mod.CastReticle("hit", 610, 340, 0.9, 0.9, 0, 190)
+        # Reticle is close to the swimming fish (edge_dist=10px), inside the
+        # tightened center dead-zone, so rechecking releases without a nudge.
+        ring = cv_mod.CastReticle("hit", 620, 340, 0.9, 0.9, 0, 190)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         for locked, ambiguous in [(True, False), (False, False), (False, True)]:
             fishes = [replace(fish, cx=630)]
@@ -146,7 +147,8 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
             result = cv_mod._confirm_verified_hit(
                 ret=ring, phase=cv_mod._ApproachTarget(target), now_t=1.2, aim_deadline=4,
                 center_nudges_done=0, quality_policy="all", move_bg=(10, 0),
-                runtime=SimpleNamespace(capture=lambda: frame, stopped=False, log=lambda *a, **kw: None),
+                runtime=SimpleNamespace(capture=lambda: frame, stopped=False, controller=None,
+                                        sleep=lambda _: None, log=lambda *a, **kw: None),
                 servo=cv_mod._ReticleServo(cv_mod.CoastalAdaptiveTracker(), 1),
                 evidence=cv_mod._AimEvidence(frame),
                 detect_reticle=lambda *_: ring if locked else replace(ring, state="miss"),
@@ -584,7 +586,7 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
     def test_flick_rechecks_before_one_bounded_retry(self) -> None:
         fish = cv_mod.FishShadow(690, 340, 400, 82, (670, 325, 40, 30), 180, False, "ai_fish")
         for outcome, expected_moves in (
-            ("late_hit", 1), ("retry_hit", 2), ("stuck", 2), ("frozen", 1), ("clamped_retry", 2),
+            ("late_hit", 1), ("retry_hit", 2), ("stuck", 5), ("frozen", 1), ("clamped_retry", 5),
         ):
             with self.subTest(outcome=outcome):
                 moves: list[int] = []
@@ -833,7 +835,8 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
                 SimpleNamespace(detect_cast_reticle=lambda *a, **kw: ring), SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),
                 ocean_side="right", initial_target=fish, fish_detector=lambda _: [fish], direct_first_move=True,
             )
-        self.assertEqual(sum(call.args[1] for call in move.call_args_list), 998)
+        expected_travel = 2118 if updated else 1318
+        self.assertEqual(sum(call.args[1] for call in move.call_args_list), expected_travel)
         cancel.assert_called_once()
         self.assertEqual(cancel.call_args.args[0].reason, reason)
 

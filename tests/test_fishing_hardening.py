@@ -1435,7 +1435,16 @@ class TestManualStopSummary(unittest.TestCase):
         fish = FishShadow(640.0, 300.0, 500, 40.0, (620, 285, 40, 30), 150.0)
         no_sea = np.zeros((720, 1280), dtype=np.uint8)
         action = cf_mod.CoastalFishingAction()
-        action._finish_cast_and_reel = self._finish_cast
+        caught = 0
+
+        def finish_three_caught(*_args, **_kwargs):
+            nonlocal caught
+            caught += 1
+            if caught == 3:
+                self.runtime.stopped = True
+            return fsh_mod.CastCaught(name="沙丁鱼")
+
+        action._finish_cast_and_reel = finish_three_caught
         self.runtime.frame_viewport = SimpleNamespace(content_size=(1280, 720))
         trackers: list[cv_mod.CoastalAdaptiveTracker] = []
 
@@ -1461,21 +1470,22 @@ class TestManualStopSummary(unittest.TestCase):
                 cf_mod,
                 action,
                 {"cast_strategy": "independent_reticle"},
+                expected_catches=3,
                 pitch_to_top_down=lambda *_a, **_kw: None,
                 segment_open_ocean=lambda *_a, **_kw: no_sea,
                 segment_coastal_scene=lambda *_a, **_kw: (no_sea, no_sea),
                 detect_ocean_side=lambda *_a, **_kw: "left",
                 detect_fish_shadows=lambda *_a, **_kw: [fish],
             )
-            self.assertEqual(trackers[0].moving_speed_range.direct_max_speed_px_s, 42.0)
+            self.assertEqual(trackers[0].moving_speed_range.direct_max_speed_px_s, 40.0)
             self.assertEqual(trackers[0].moving_speed_range.predict_max_speed_px_s, 95.0)
             loaded = MovingSpeedStore("coastal", (1280, 720), sector="up").load()
             self.assertIsNotNone(loaded)
             assert loaded is not None
-            self.assertEqual(loaded.direct_max_speed_px_s, 42.0)
+            self.assertEqual(loaded.direct_max_speed_px_s, 40.0)
             self.assertEqual(loaded.predict_max_speed_px_s, 95.0)
 
-    def test_coastal_confirmed_escape_tightens_used_speed_band_and_persists_it(self) -> None:
+    def test_coastal_escape_does_not_train_speed_band_and_clears_attempt(self) -> None:
         fish = FishShadow(640.0, 300.0, 500, 40.0, (620, 285, 40, 30), 150.0)
         no_sea = np.zeros((720, 1280), dtype=np.uint8)
         action = cf_mod.CoastalFishingAction()
@@ -1518,12 +1528,9 @@ class TestManualStopSummary(unittest.TestCase):
                 detect_fish_shadows=lambda *_a, **_kw: [fish],
             )
             self.assertEqual(trackers[0].moving_speed_range.direct_max_speed_px_s, 38.0)
-            self.assertEqual(trackers[0].moving_speed_range.predict_max_speed_px_s, 74.0)
-            loaded = MovingSpeedStore("coastal", (1280, 720), sector="up").load()
-            self.assertIsNotNone(loaded)
-            assert loaded is not None
-            self.assertEqual(loaded.predict_max_speed_px_s, 74.0)
-            self.assertEqual(loaded.predict_escapes, 1)
+            self.assertEqual(trackers[0].moving_speed_range.predict_max_speed_px_s, 95.0)
+            self.assertIsNone(trackers[0]._last_release_attempt)
+            self.assertIsNone(MovingSpeedStore("coastal", (1280, 720), sector="up").load())
 
     def test_coastal_empty_miss_discards_attempt_without_changing_speed_bands(self) -> None:
         fish = FishShadow(640.0, 300.0, 500, 40.0, (620, 285, 40, 30), 150.0)
