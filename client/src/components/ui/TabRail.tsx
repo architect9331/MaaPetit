@@ -181,6 +181,7 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
   } = props;
   const containerRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const tabProbeRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const triggerProbeRef = useRef<HTMLSpanElement>(null);
   const activeTriggerProbeRef = useRef<HTMLSpanElement>(null);
@@ -328,10 +329,12 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
     else if (event.key === 'End') nextIndex = visibleTabs.length - 1;
     if (nextIndex === null) return;
     event.preventDefault();
-    const target = visibleTabs[nextIndex];
+    const step = event.key === 'ArrowLeft' || event.key === 'End' ? -1 : 1;
+    const index = findNextEnabledOptionIndex(visibleTabs, nextIndex, step);
+    const target = visibleTabs[index];
     if (!target) return;
-    onSelect(target.id);
-    if (target.domId) document.getElementById(target.domId)?.focus();
+    if (target.id !== activeId) onSelect(target.id);
+    tabRefs.current[index]?.focus();
   };
 
   return (
@@ -385,6 +388,7 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
             return (
               <button
                 key={item.id}
+                ref={(button) => { tabRefs.current[index] = button; }}
                 type="button"
                 id={item.domId}
                 role="tab"
