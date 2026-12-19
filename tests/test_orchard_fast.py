@@ -1,13 +1,15 @@
 """同列定时走位只省去离树定位，下一次挥斧仍需实测位置与独立收据。"""
-import pytest
+from collections import Counter
+from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 
 from maapetit.agent.orchard import OrchardError, Point, Tree
 from maapetit.agent.orchard_map import OX, OY, Selection, cell, terrain
 from maapetit.agent.orchard_navigation import Route
-from maapetit.agent.task_control import FocusLost
-from tests.test_orchard import config
+from maapetit.agent.task_control import FocusLost, TaskStopped
+from tests.test_orchard import config, fake_controller
 from tests.test_orchard_sweep import run_field
 
 
@@ -84,6 +86,26 @@ def test_observed_pace_applies_only_to_next_straight_step(dy, dx, adjusted):
     assert route.lane_step().milliseconds == 900
 
 
+@pytest.mark.parametrize("blocked,expected_ms", [(False, 992), (True, 800)])
+def test_two_consistent_short_legs_correct_pace_only_with_clear_runout(blocked, expected_ms):
+    route = make_lane(y=207)
+    for i in [3, 4]:
+        tree = Tree(f"T{i:02}", Point(650, 175 + (i - 1) * 32), 1, 40.)
+        route.trees.append(tree)
+        route.remaining[tree.name] = tree.center
+    for short, expected in [(11, 800), (7, 896)]:
+        step = route.lane_step()
+        assert step and step.milliseconds == expected
+        route.observe_lane(step, Point(step.goal.x, step.goal.y - short))
+        route.approach(step.tree.stand(), lambda pulses, goal: goal, arrival=step.tree, refine=True)
+    if blocked:
+        x, y = cell(Point(637, 286))
+        route.grid[y + 1, x] = 0
+    third = route.lane_step()
+    assert third and third.milliseconds == expected_ms
+    assert "T04" in route.remaining
+
+
 @pytest.mark.parametrize("dx,dy,allowed", [(0, -5, True), (0, -8, True), (0, -2, False),
                                           (2, -5, False), (0, 6, False)])
 def test_short_progress_in_a_clear_corridor(dx, dy, allowed):
@@ -101,6 +123,130 @@ def test_no_shortcut_after_missed_swing(tmp_path, monkeypatch):
     assert not result and cuts == [0, 1]
     c.rt.hold_key.assert_not_called()
     assert set(c.book.confirmed) == {"T02"}
+
+
+def test_picking_up_old_wood_after_turning_requires_facing_the_tree_again():
+    c = fake_controller()
+    c.opts = config(orchard_fast=True)
+    c.ensure_stamina = c.save_progress = MagicMock()
+    c.ledger = MagicMock()
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    c.hud = lambda: frame
+    c.feed = lambda image: Counter()
+    route = make_lane(side=-1)
+    tree = route.trees[1]
+    events = []
+
+    def position(pulses, expected):
+        assert not pulses
+        events.append("map")
+        return tree.stand()
+
+    def play(steps):
+        assert all(p.right_ms < 0 and not p.forward_ms for p in steps)
+        events.append("face")
+
+    def collect(image, attempt=None, **kw):
+        if not c.prompt(image):
+            return 0
+        assert attempt is None
+        c.book.receive(Counter({"碎木": 1}), attempt)
+        events.append("old")
+        return 1
+
+    def swing(attempt, image):
+        events.append("swing")
+        attempt.reserved, attempt.levels = 3, (5, 4, 3, 2)
+        c.book.receive(Counter({"热木": 3}), attempt)
+        return frame
+
+    c.play, c.collect, c.swing = play, collect, swing
+    c.prompt = lambda image: events == ["face"]
+    visit = route.approach(tree.stand(), position, arrival=tree, refine=True)
+    c.harvest(visit, route, position)
+    assert events == ["face", "old", "map", "face", "swing"]
+    assert c.book.confirmed == {"T02": {"热木": 3}}
+    assert c.book.total == {"热木": 3, "碎木": 1}
+
+
+@pytest.mark.parametrize("dx,dy", [(17, 0), (0, 5), (-8, 0)])
+def test_pickup_moving_off_the_verified_side_blocks_the_swing(dx, dy):
+    route = make_lane()
+    tree = route.trees[1]
+    stand = tree.stand()
+    visit = route.approach(stand, lambda pulses, goal: goal, arrival=tree, refine=True)
+    with pytest.raises(OrchardError, match="拾取"):
+        route.face_after_pickup(visit, lambda pulses, goal: Point(stand.x + dx, stand.y + dy))
+    assert route.last_stand == stand
+
+
+def test_return_route_cuts_a_backtrack_without_changing_the_ledger_or_rear_side():
+    route = make_lane()
+    near = Tree("T03", Point(650, 247), 1, 40.)
+    route.trees.append(near)
+    route.remaining.clear()
+    pending = route.trees.copy()
+    start = Point(662, 263)
+    ordered = route.pickup_order(start, pending)
+    assert ordered == [near, pending[1], pending[0]]
+    assert pending == route.trees and not route.remaining
+    visit = route.approach(start, lambda steps, goal: goal, back_of=ordered[0])
+    assert visit.at == start and visit.tree.side == -near.side and not visit.facing
+
+
+def test_resume_collects_at_the_second_pending_tree_before_moving(tmp_path, monkeypatch):
+    cases = [(3, "热木")] * 2
+
+    def stop_before_return(cuts):
+        if cuts == 2:
+            raise TaskStopped("pause")
+
+    with pytest.raises(TaskStopped):
+        run_field(tmp_path, monkeypatch, cases, fast=True, stops=stop_before_return)
+    c, cuts, done = run_field(tmp_path, monkeypatch, cases, fast=True, resume_drop=Point(661, 201.5))
+    assert done and not cuts and not c.book.attempts
+    assert c.book.snapshot()["unassigned"] == {"热木": 1}
+
+
+def test_south_facing_return_checks_the_near_side_of_the_screen_once():
+    c = fake_controller()
+    route = make_lane(heading=-1)
+    route.remaining.clear()
+    tree = route.trees[1]
+    foot = tree.foot()
+    start = Point(foot.x + 14.5, foot.y + 4.5)
+    here = start
+
+    def travel(steps, goal):
+        nonlocal here
+        assert steps and all(not p.dx and not p.dy for p in steps)
+        here = goal
+        return goal
+
+    c.ledger = MagicMock()
+    c.hud = MagicMock()
+    c.prompt = lambda frame: here.y <= foot.y - 8 and not c.collect.called
+    c.collect = MagicMock(return_value=1)
+    walk = MagicMock(side_effect=travel)
+    c.check_other_side(tree, start, route, walk)
+    assert walk.call_count == 1 and here.x > foot.x
+    c.collect.assert_called_once_with(c.hud.return_value, None, recovery=True)
+    c.ledger.checked.assert_called_once()
+
+
+@pytest.mark.parametrize("obstacle", ["wall", "tree"])
+def test_south_facing_return_never_crosses_an_unseen_edge_or_a_neighbour(obstacle):
+    route = make_lane(heading=-1, side=-1)
+    route.remaining.clear()
+    tree = route.last = route.trees[1]
+    if obstacle == "wall":
+        _, y = cell(tree.foot())
+        route.floor[:y, :] = route.grid[:y, :] = 0
+    else:
+        route.trees.append(Tree("other", Point(tree.center.x + 10, tree.center.y - 20), 1, 40.))
+    move = MagicMock()
+    assert route.front_pickup(tree, tree.stand(), move) is None
+    move.assert_not_called()
 
 
 def test_landing_short_requires_another_position_before_swing(tmp_path, monkeypatch):
@@ -145,6 +291,51 @@ def test_fast_lane_corrects_small_cross_track_error_before_turning(offset):
     else:
         assert not calls and visit.at == start
     assert all(p.right_ms and not p.forward_ms for p in visit.facing)
+
+
+@pytest.mark.parametrize("side,heading", [(1, -1), (-1, 1)])
+def test_stuck_beside_trunk_uses_one_diagonal_and_confirms_landing(side, heading):
+    route = make_lane(side=side, heading=heading)
+    tree = route.trees[1]
+    foot = tree.foot()
+    visit = route.approach(tree.stand(), lambda steps, goal: goal, arrival=tree)
+    near = Point(foot.x - side * 4.5, foot.y + 3.5)
+    stuck = Point(foot.x - side * 5, foot.y + 3.5)
+    landed = Point(foot.x - side * 11, foot.y - 3.5)
+    travel = MagicMock(side_effect=[near, stuck, landed])
+    result = route.realign(visit, travel, allow_diagonal=True)
+    assert travel.call_count == 3 and result.at == landed == route.last_stand
+    steps, target = travel.call_args.args
+    assert steps and all(p.right_ms * side * heading < 0 and p.forward_ms * heading > 0 for p in steps)
+    assert target.distance(landed) <= 3 and result.tree == tree
+    assert all(p.right_ms * side * heading > 0 and not p.forward_ms for p in result.facing)
+
+
+@pytest.mark.parametrize("case", ["disabled", "blocked", "reversed", "unverified", "missed"])
+def test_diagonal_escape_stops_without_a_safe_route_and_a_verified_landing(case):
+    route = make_lane(heading=-1)
+    tree = route.trees[1]
+    foot = tree.foot()
+    visit = route.approach(tree.stand(), lambda steps, goal: goal, arrival=tree)
+    near = Point(foot.x - (6.5 if case == "reversed" else 4.5), foot.y + 3.5)
+    stuck = Point(foot.x - 5, foot.y + 3.5)
+    if case == "unverified":
+        route.history._verified = False
+    calls = []
+
+    def travel(steps, goal):
+        calls.append(steps)
+        if len(calls) == 1:
+            return near
+        if case == "blocked":
+            x, y = cell(Point(foot.x - 12, foot.y - 3))
+            route.grid[y, x] = 0
+        return stuck
+
+    with pytest.raises(OrchardError, match="未挥斧"):
+        route.realign(visit, travel, allow_diagonal=case != "disabled")
+    assert len(calls) == (3 if case == "missed" else 2)
+    assert route.last_stand == visit.at
 
 
 def test_failed_alignment_leaves_tree_unattempted():
