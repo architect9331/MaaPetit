@@ -348,6 +348,64 @@ export function resolvePrimaryChineseSearch(query: string, language: string): st
 }
 
 /**
+ * Searches the active non-zh-CN market dictionary for autocomplete suggestions using
+ * Vietnamese diacritic awareness, multi-word token matching, and Japanese kana folding.
+ * Returns canonical Simplified Chinese item names ranked exact -> prefix -> substring -> tokens.
+ */
+export function searchLocalizedMarketCatalog(
+  query: string,
+  language: string,
+  limit = 10,
+): string[] {
+  const trimmed = query.trim();
+  const locale = resolveHandbookPackLocale(language);
+  if (!trimmed || !locale || limit <= 0) return [];
+  const exactQuery = normalizeExactText(trimmed);
+  const foldedQuery = normalizeSearchToken(trimmed, locale);
+  if (!foldedQuery) return [];
+  const strictDiacritics = locale !== 'ja' && queryHasLatinDiacritics(trimmed);
+  const exactTokens = exactQuery.split(' ').filter(Boolean);
+
+  const tiers: string[][] = [[], [], [], [], [], [], []];
+  for (const entry of getLocaleSearchIndex(locale)) {
+    if (entry.lower === exactQuery) {
+      tiers[0].push(entry.zh);
+    } else if (!strictDiacritics && entry.norm === foldedQuery) {
+      tiers[1].push(entry.zh);
+    } else if (entry.lower.startsWith(exactQuery)) {
+      if (tiers[2].length < limit) tiers[2].push(entry.zh);
+    } else if (!strictDiacritics && entry.norm.startsWith(foldedQuery)) {
+      if (tiers[3].length < limit) tiers[3].push(entry.zh);
+    } else if (entry.lower.includes(exactQuery)) {
+      if (tiers[4].length < limit) tiers[4].push(entry.zh);
+    } else if (!strictDiacritics && entry.norm.includes(foldedQuery)) {
+      if (tiers[5].length < limit) tiers[5].push(entry.zh);
+    } else if (exactTokens.length > 1 && tiers[6].length < limit) {
+      const allMatch = exactTokens.every(token => {
+        if (locale !== 'ja' && queryHasLatinDiacritics(token)) {
+          return entry.lower.includes(token);
+        }
+        const foldedToken = normalizeSearchToken(token, locale);
+        return Boolean(foldedToken) && entry.norm.includes(foldedToken);
+      });
+      if (allMatch) tiers[6].push(entry.zh);
+    }
+  }
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const tier of tiers) {
+    for (const zh of tier) {
+      if (seen.has(zh)) continue;
+      seen.add(zh);
+      out.push(zh);
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
+}
+
+/**
  * Expands a localized market search term (EN / zh-TW / JA / KO / VI) into matching canonical
  * Simplified Chinese item names joined with `|` (bounded to 64 chars) so the gameta backend
  * can match queries in any supported UI language.

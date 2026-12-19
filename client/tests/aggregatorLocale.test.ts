@@ -10,6 +10,7 @@ import {
   matchesLocalizedText,
   resolveLocalizedMarketSearch,
   resolvePrimaryChineseSearch,
+  searchLocalizedMarketCatalog,
 } from '@/components/aggregator/aggregatorLocale';
 import { DEFAULT_VEGETABLE_CROPS, FEATURED_FLOWER_TYPES, getChannelSiteUrl, isGametaSource } from '@/components/aggregator/aggregatorUtils';
 
@@ -137,6 +138,14 @@ describe('community market localisation', () => {
     expect(resolvePrimaryChineseSearch('歩行者用信号機', 'ja-JP')).toBe('行人信号灯');
     expect(resolvePrimaryChineseSearch('보행자 신호등', 'ko-KR')).toBe('行人信号灯');
     expect(resolvePrimaryChineseSearch('行人信號燈', 'zh-TW')).toBe('行人信号灯');
+
+    // Localized catalog autocomplete returns ranked canonical matches across languages with strict Vietnamese accents.
+    const chairSuggestions = searchLocalizedMarketCatalog('ghế', 'vi-VN', 10);
+    expect(chairSuggestions.length).toBeGreaterThan(0);
+    expect(chairSuggestions.every((zh) => marketItemName(zh, 'vi-VN').toLowerCase().includes('ghế'))).toBe(true);
+    expect(searchLocalizedMarketCatalog('ca chua', 'vi-VN', 5)).toContain('番茄');
+    expect(searchLocalizedMarketCatalog('とまと', 'ja-JP', 5)).toContain('番茄');
+    expect(searchLocalizedMarketCatalog('토마토', 'ko-KR', 5)).toContain('番茄');
   });
 
   it('routes publish/site links to xbgd for CN and gameta.gg for external regions', () => {

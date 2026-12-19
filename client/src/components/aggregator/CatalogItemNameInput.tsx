@@ -1,10 +1,17 @@
-import { useEffect, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useRef, useState, type Ref } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { searchShopItemCatalog } from '@/services/aggregatorService';
 import type { ShopItemCatalogEntry } from '@/market/contract';
 import type { AggregatorSource } from '@/types/config';
+import { useDropdownPosition } from '../ui/SelectDropdown';
 import { inputClass } from './AggregatorDialog';
-import { expandLocalizedMarketSearch, marketItemName, resolvePrimaryChineseSearch } from './aggregatorLocale';
+import {
+  expandLocalizedMarketSearch,
+  marketItemName,
+  resolvePrimaryChineseSearch,
+  searchLocalizedMarketCatalog,
+} from './aggregatorLocale';
 import { isGametaSource } from './aggregatorUtils';
 
 /** Single-line item name input with debounced catalog autocomplete scoped to the active source. */
@@ -36,7 +43,33 @@ export function CatalogItemNameInput({
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(-1);
   const skipNextQueryRef = useRef<string | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const localInputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLUListElement>(null);
+
+  const setMergedInputRef = useCallback((node: HTMLInputElement | null) => {
+    localInputRef.current = node;
+    if (typeof inputRef === 'function') {
+      inputRef(node);
+    } else if (inputRef && 'current' in inputRef) {
+      (inputRef as { current: HTMLInputElement | null }).current = node;
+    }
+  }, [inputRef]);
+
+  const closeMenu = useCallback(() => {
+    setOpen(false);
+    setHighlighted(-1);
+  }, []);
+
+  const menuOpen = open && suggestions.length > 0;
+  const { position, hasWallpaper, portalZClass } = useDropdownPosition({
+    open: menuOpen,
+    triggerRef: localInputRef,
+    menuRef,
+    onClose: closeMenu,
+    minWidth: 180,
+    maxMenuHeight: 224,
+    align: 'start',
+  });
 
   useEffect(() => {
     const trimmed = value.trim();
@@ -54,12 +87,21 @@ export function CatalogItemNameInput({
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
-        const query = isGametaSource(source)
-          ? expandLocalizedMarketSearch(trimmed, i18n.language)
-          : localizeSelection
-            ? (resolvePrimaryChineseSearch(trimmed, i18n.language) || trimmed)
-            : trimmed;
-        const entries = await searchShopItemCatalog(query, 5, source);
+        let entries: ShopItemCatalogEntry[] = [];
+        if (localizeSelection) {
+          const localMatches = searchLocalizedMarketCatalog(trimmed, i18n.language, 10);
+          if (localMatches.length > 0) {
+            entries = localMatches.map((itemName) => ({ id: itemName, itemName }));
+          }
+        }
+        if (entries.length === 0) {
+          const query = isGametaSource(source)
+            ? expandLocalizedMarketSearch(trimmed, i18n.language)
+            : localizeSelection
+              ? (resolvePrimaryChineseSearch(trimmed, i18n.language) || trimmed)
+              : trimmed;
+          entries = await searchShopItemCatalog(query, localizeSelection ? 8 : 5, source);
+        }
         if (cancelled) return;
         const filtered = entries.filter(entry => {
           const canonical = entry.itemName.trim();
@@ -75,24 +117,13 @@ export function CatalogItemNameInput({
           setOpen(false);
         }
       }
-    }, 250);
+    }, 200);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
   }, [value, disabled, source, i18n.language, localizeSelection]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handlePointerDown = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => document.removeEventListener('mousedown', handlePointerDown);
-  }, [open]);
 
   const pick = (entry: ShopItemCatalogEntry) => {
     const nextValue = localizeSelection ? marketItemName(entry.itemName, i18n.language) : entry.itemName;
@@ -108,8 +139,7 @@ export function CatalogItemNameInput({
     if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape' && open) {
       event.preventDefault();
-      setOpen(false);
-      setHighlighted(-1);
+      closeMenu();
       return;
     }
     if (!open || suggestions.length === 0) return;
@@ -125,10 +155,44 @@ export function CatalogItemNameInput({
     }
   };
 
+  const menuContent = menuOpen && position ? (
+    <ul
+      ref={menuRef}
+      role="listbox"
+      aria-label={t('aggregator.catalog.suggestionsLabel')}
+      style={{
+        top: position.top,
+        bottom: position.bottom,
+        left: position.left,
+        width: position.width,
+        maxHeight: position.maxHeight,
+      }}
+      className={`mxu-overlay-surface fixed overflow-y-auto rounded-[10px] border border-border-strong bg-bg-elevated py-1 shadow-[var(--mp-shadow-popover)] ${portalZClass}`}
+    >
+      {suggestions.map((entry, index) => (
+        <li key={entry.id || entry.itemName} role="option" aria-selected={index === highlighted}>
+          <button
+            type="button"
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => pick(entry)}
+            onMouseEnter={() => setHighlighted(index)}
+            className={`w-full px-3 py-1.5 text-left text-sm transition-colors ${
+              index === highlighted
+                ? 'bg-[var(--mp-accent-soft)] text-accent font-medium'
+                : 'text-text-primary hover:bg-bg-hover'
+            }`}
+          >
+            <span className="block truncate">{marketItemName(entry.itemName, i18n.language)}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  ) : null;
+
   return (
-    <div ref={containerRef} className="relative min-w-0">
+    <div className="relative min-w-0">
       <input
-        ref={inputRef}
+        ref={setMergedInputRef}
         className={inputClass}
         value={value}
         maxLength={maxLength}
@@ -137,35 +201,14 @@ export function CatalogItemNameInput({
         aria-label={ariaLabel ?? t('aggregator.itemName')}
         autoComplete="off"
         role="combobox"
-        aria-expanded={open && suggestions.length > 0}
+        aria-expanded={menuOpen}
         aria-autocomplete="list"
         onChange={e => onChange(e.target.value)}
         onKeyDown={handleKeyDown}
       />
-      {open && suggestions.length > 0 && (
-        <ul
-          role="listbox"
-          aria-label={t('aggregator.catalog.suggestionsLabel')}
-          className="absolute left-0 right-0 z-30 mt-1 max-h-48 overflow-y-auto rounded-[10px] border border-border-strong bg-bg-elevated py-1 shadow-lg"
-        >
-          {suggestions.map((entry, index) => (
-            <li key={entry.id || entry.itemName} role="option" aria-selected={index === highlighted}>
-              <button
-                type="button"
-                onMouseDown={e => e.preventDefault()}
-                onClick={() => pick(entry)}
-                onMouseEnter={() => setHighlighted(index)}
-                className={`w-full px-3 py-1.5 text-left text-sm transition-colors ${
-                  index === highlighted
-                    ? 'bg-[var(--mp-accent-soft)] text-accent font-medium'
-                    : 'text-text-primary hover:bg-bg-hover'
-                }`}
-              >
-                <span className="block truncate">{marketItemName(entry.itemName, i18n.language)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+      {menuContent && typeof document !== 'undefined' && createPortal(
+        hasWallpaper ? <div className="has-background-image">{menuContent}</div> : menuContent,
+        document.body,
       )}
     </div>
   );
