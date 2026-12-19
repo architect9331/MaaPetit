@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n, { setLanguage } from '@/i18n';
 import type { TFunction } from 'i18next';
 import { CookingWorkbenchModal } from '@/components/CookingWorkbenchModal';
@@ -27,7 +27,7 @@ vi.mock('@/components/handbook/HandbookItemIcon', () => ({
 }));
 
 describe('CookingWorkbenchModal Artideck UI sizing & specs', () => {
-  beforeAll(() => setLanguage('zh-CN'));
+  beforeEach(() => setLanguage('zh-CN'));
 
   it('aligns quality, no-buff, and zh-TW terminology with Artideck spec', () => {
     expect(getQualityLabel('normal')).toBe('蓝色');

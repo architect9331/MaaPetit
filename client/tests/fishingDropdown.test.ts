@@ -1,7 +1,7 @@
 import * as React from 'react';
 import type { Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage } from '@/i18n';
 import { FishingReportPanel, type FishingStatsResponse } from '@/components/FishingReportPanel';
 import type { SelectDropdownProps } from '@/components/ui/SelectDropdown';
@@ -18,7 +18,7 @@ vi.mock('@/components/ui/SelectDropdown', () => ({
 
 vi.mock('@/components/FishingProfitCard', () => ({ FishingProfitCard: () => null }));
 
-setLanguage('zh-CN');
+beforeEach(() => setLanguage('zh-CN'));
 
 const day = '2026-12-01';
 function panel(fish: Record<string, number>, key = 'account-a', history = false, selectedDay = day) {

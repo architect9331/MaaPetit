@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveDevProjectFile } from '../devProjectFiles';
 import { formatDuration } from '../src/components/FishingReportPanel';
 import { computeAnchoredPopoverStyle } from '../src/components/shell/popoverPosition';
@@ -76,8 +76,7 @@ describe('devProjectFiles path whitelist & security boundaries', () => {
 });
 
 describe('formatDuration & anchored popover positioning', () => {
-  beforeAll(() => setLanguage('zh-CN'));
-  afterAll(() => setLanguage('en-US'));
+  beforeEach(() => setLanguage('zh-CN'));
 
   it('formats hour boundaries cleanly without 60 分钟 or 1 小时 1 分钟 on exact hours', () => {
     expect(formatDuration(0)).toBe('0 秒');

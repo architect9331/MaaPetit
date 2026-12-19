@@ -184,7 +184,6 @@ afterEach(async () => {
   if (root) await React.act(async () => root!.unmount());
   root = undefined;
   vi.unstubAllGlobals();
-  setLanguage('zh-CN');
 });
 
 async function mount(element: React.ReactElement) {

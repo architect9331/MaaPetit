@@ -74,7 +74,6 @@ afterEach(async () => {
   if (root) await React.act(async () => root!.unmount());
   root = undefined;
   vi.unstubAllGlobals();
-  setLanguage('zh-CN');
 });
 
 async function mount(element: React.ReactElement) {
@@ -185,6 +184,7 @@ describe.each(['vi-VN', 'en-US'])('fishing report in %s', (language) => {
 
 describe('fishing report in zh-CN', () => {
   it('keeps the original Chinese copy and fish names', () => {
+    setLanguage('zh-CN');
     const html = renderToStaticMarkup(panel());
     expect(html).not.toContain('stats.fishing');
     for (const text of ['渔获日报', '本月渔获', '红纹刺鳅', '按鱼种筛选', '手动停止', '异常中断', '耗时 1 小时 1 分钟', '渔获统计读取失败：boom']) {
