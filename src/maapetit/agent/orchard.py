@@ -167,10 +167,63 @@ class MotionSample:
     gain: float
 
 
+def _key_vector(pulse: Pulse) -> tuple[float, float]:
+    """WASD 共按的部分按单位速度分给两个轴。"""
+    diagonal = min(abs(pulse.right_ms), abs(pulse.forward_ms)) * (1 - math.sqrt(.5))
+    return (pulse.right_ms - math.copysign(diagonal, pulse.right_ms),
+            pulse.forward_ms - math.copysign(diagonal, pulse.forward_ms))
+
+
 class MotionHistory:
     """由最近实际执行的短步和地图位移估计偏航与步速，碰撞或转镜时不学习。"""
     def __init__(self) -> None:
         self.history: deque[MotionSample] = deque(maxlen=6)
+        self._lateral: MotionSample | None = None
+        self._turn = 0.
+        self._verified = True
+
+    def reset_estimates(self) -> None:
+        self.history.clear()
+        self._lateral = None
+
+    @property
+    def offset_detected(self) -> bool:
+        return self._lateral is not None
+
+    def orient(self, pulse: Pulse) -> Pulse:
+        """按实测偏角旋转位移，再拆回两个轴各自的按键时长。"""
+        if not self._turn or not (pulse.right_ms or pulse.forward_ms):
+            return pulse
+
+        dx, dy = _key_vector(pulse)
+        c, s = math.cos(self._turn), math.sin(self._turn)
+        x, y = dx * c - dy * s, dx * s + dy * c
+        extra = min(abs(x), abs(y)) * (math.sqrt(2.) - 1.)
+        scale = min(1., 200 / (max(abs(x), abs(y)) + extra))
+        right = round((x + math.copysign(extra, x)) * scale)
+        forward = round((y + math.copysign(extra, y)) * scale)
+        return Pulse(right, forward, pulse.dx, pulse.dy, max(pulse.duration_ms, abs(right), abs(forward)))
+
+    @property
+    def direction_verified(self) -> bool:
+        return self._verified and self._lateral is None
+
+    @property
+    def straight_walk(self) -> bool:
+        """盲走只支持朝南或朝北的单轴输入，偏航补偿交给普通寻路。"""
+        return self.direction_verified and not self._turn
+
+    def check_facing(self) -> None:
+        if not self.direction_verified:
+            raise OrchardError("还没有可核对的新落点，未确认镜头偏角修正，未挥斧")
+
+    def verification_step(self, at: Point, destination: Point) -> Point:
+        """首次换向后留出刹车空间，防止还没测出实际方向就撞到树干。"""
+        distance = at.distance(destination)
+        if self._verified or distance <= 16:
+            return destination
+        ratio = 16 / distance
+        return Point(at.x + ratio * (destination.x - at.x), at.y + ratio * (destination.y - at.y))
 
     def _axis_gain(self, horizontal: bool) -> float:
         # 只从主方向明确的行程学习该轴。两个独立落点不一致时先保留标称速度。
@@ -187,22 +240,63 @@ class MotionHistory:
         return min(1.2, max(.86, median(samples)))
 
     def record(self, tree: Tree, start: Point, end: Point,
-               commands: tuple[Pulse, ...], heading: int) -> None:
+               commands: tuple[Pulse, ...], heading: int, *, clear_path: bool = True,
+               probe: bool = False, landed: Point | None = None) -> None:
+        previous, self._lateral = self._lateral, None
         if not commands or any(p.dx or p.dy for p in commands):
             return
         x = y = 0.
         for p in commands:
-            diagonal = min(abs(p.right_ms), abs(p.forward_ms)) * (1 - math.sqrt(.5))
-            x += p.right_ms - math.copysign(diagonal, p.right_ms)
-            y -= p.forward_ms - math.copysign(diagonal, p.forward_ms)
+            dx, dy = _key_vector(p)
+            x += dx
+            y -= dy
         nominal = complex(x, y) * heading / 25.
         measured = complex(end.x - start.x, end.y - start.y)
-        if abs(nominal) < 15 or abs(measured) < 12:
+        if abs(nominal) < 6 or abs(measured) < 4:
             return
         ratio = measured / nominal
         yaw = math.atan2(ratio.imag, ratio.real)
-        if .65 <= abs(ratio) <= 1.45 and abs(yaw) <= math.radians(24):
-            self.history.append(MotionSample(tree.name, start, end, commands, yaw, abs(ratio)))
+        if self._turn and not self._verified:
+            if not clear_path or not .6 <= abs(ratio) <= 1.45 or abs(yaw) > math.radians(22):
+                raise OrchardError("修正后的实测方向不一致，未挥斧")
+            self._verified = True
+        # 试走只学习方向，至少跨过一格地面，还要经过反向和换向两次实测。
+        if probe:
+            if abs(nominal) < 11 or abs(measured) < 7 or not .5 <= abs(ratio) <= 1.45:
+                return
+        elif abs(nominal) < 15 or abs(measured) < 12 or not .65 <= abs(ratio) <= 1.45:
+            return
+        if self._turn and abs(yaw) > math.radians(30):
+            self._verified = False
+            raise OrchardError("镜头修正后再次偏离方向，请检查镜头朝向")
+        step = MotionSample(tree.name, start, end, commands, yaw, abs(ratio))
+        # 发起试走看单程偏角，返回时只比较两次实测值，避免跨过阈值就误判。
+        if (not probe or previous is None) and abs(yaw) <= math.radians(11 if probe else 24):
+            self.history.append(step)
+            return
+        # 任意方向只能由受控试走和原路返回确认。普通赶路时仍只校正接近 45° 的横移。
+        if (self._turn or not clear_path or (not probe and abs(abs(yaw) - math.pi / 4) > math.radians(10))
+                or any(p.forward_ms or p.right_ms * x <= 0 for p in commands)):
+            return
+        # 起步试走对照往返落点，正常执行时只对照连续同向的横移。
+        if (previous is None or previous.tree != tree.name or previous.end.distance(start) > 1.5
+                or (previous.commands[0].right_ms * x < 0) != probe
+                or (probe and (landed or end).distance(previous.start) > 4)
+                or abs(math.remainder(previous.angle - yaw, math.tau)) > math.radians(13 if probe else 9)):
+            self._lateral = step
+            return
+        # 两次角度可能跨越 ±π，须沿短弧取中点。
+        mean = yaw + math.remainder(previous.angle - yaw, math.tau) / 2
+        self._turn = mean if probe else math.copysign(math.pi / 4, yaw)
+        self._verified = False
+        self.reset_estimates()
+
+    def confirm_return(self, tree: Tree, start: Point, end: Point,
+                         commands: tuple[Pulse, ...], heading: int, *, landed: Point | None = None) -> None:
+        # 用原始往返两段估计偏角。补步只复核落点，不参与估计。
+        self.record(tree, start, end, commands, heading, probe=True, landed=landed)
+        if not self._turn or self._verified:
+            raise OrchardError("往返实测偏角不一致，未挥斧")
 
     def correct(self, at: Point, destination: Point) -> Point:
         if not self.history or at.distance(destination) < 8:

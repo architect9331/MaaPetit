@@ -553,6 +553,8 @@
   "option.TreeChopping_Orchard.hint": "留空启动仅扫描地图。打开 config/orchard/picker.html 选择同一高度的成树，复制选树码粘贴到这里，再启动执行。支持 Windows 前台、简体中文游戏、16:9 或 16:10。重新扫描前请清空选树码。",
   "option.TreeChopping_Orchard.heading": "镜头朝向",
   "option.TreeChopping_Orchard.heading_hint": "仅执行时使用。请先对准地图正北或正南，确保按 W 的移动方向与所选方向一致。切出窗口会停止输入。",
+  "option.TreeChopping_Orchard.fast": "同列快速走位（实验）",
+  "option.TreeChopping_Orchard.fast_hint": "仅限平坦且间距规则的林区。确认木材到账后，沿同一列定时走到相邻树位，再开地图核对落点。换列或通道不明时恢复地图寻路。",
   "option.TreeChopping_Orchard.north": "按 W 往地图上方移动",
   "option.TreeChopping_Orchard.south": "按 W 往地图下方移动",
   "option.TreeChopping_Route.description": "白线路线（推荐）：路面铺耕种土路，路中间印「印花 → 绿茵场」白线，砍树点铺原始沙土路，默认启用 AI 增强识别（模型不可用时自动回退经典视觉）。低俯角倒走白线（实验）：固定低俯角视角并倒着沿白线行走，树冠抬高至画面上方不遮挡路面，仅在脚下 ROI 识别白线、拐角与近身沙土砖。盲砍（双列蛇形）：无需铺路与识树，固定镜头后按自定义树阵格数与按键时长走蛇形路线，适合规则排列的人工树场。地图选树（实验）：用于没有引导地砖的同层林区，需要人工选树。",

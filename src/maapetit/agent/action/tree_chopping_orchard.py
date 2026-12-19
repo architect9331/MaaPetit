@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from maapetit.agent.task_control import task_time
 from collections import Counter
@@ -39,12 +40,14 @@ from maapetit.agent.navigation.map_return import locate_player_on_map_4way
 from maapetit.agent.navigation.map_session import MAP_HEADER_ROI, MAP_TABS_ROI
 from maapetit.agent.navigation.orchard_view import (
     OrchardLocator,
+    map_notice_visible,
     map_open,
     map_point,
     player,
     reference_view,
 )
 from maapetit.agent.orchard import (
+    MotionHistory,
     OrchardError,
     Point,
     Pulse,
@@ -69,7 +72,7 @@ from maapetit.agent.orchard_map import (
     terrain,
     version,
 )
-from maapetit.agent.orchard_navigation import Approach, Route, Travel
+from maapetit.agent.orchard_navigation import Approach, Route, ShortPickup, Travel
 from maapetit.agent.progress_overlay import progress_overlay
 from maapetit.agent.task_control import FocusLost, TaskStopped, active_session
 from maapetit.agent.telemetry import record_task_metrics
@@ -86,6 +89,7 @@ class Options:
     selection: Selection | None
     heading: int
     auto_eat: bool
+    fast: bool = False
 
     @classmethod
     def parse(cls, params: Mapping[str, object]) -> Options:
@@ -96,7 +100,10 @@ class Options:
         if direction not in ("north", "south") or not isinstance(eat, bool):
             raise OrchardError("请核对镜头朝向和自动进食设置")
         code = str(params.get("orchard_code", "")).strip()
-        return cls(Selection.parse(code) if code else None, 1 if direction == "north" else -1, eat)
+        fast = params.get("orchard_fast", False)
+        if not isinstance(fast, bool):
+            raise OrchardError("请核对同列快速走位设置")
+        return cls(Selection.parse(code) if code else None, 1 if direction == "north" else -1, eat, fast)
 
 
 class CanopyBlocked(OrchardError):
@@ -108,6 +115,8 @@ class OrchardDepleted(Exception):
 
 
 class Controller:
+    motion: MotionHistory | None = None
+    lane_ready = False
     display: Callable[[str], None] | None = None
     goal = 0
     language_checked = False
@@ -242,6 +251,7 @@ class Controller:
         """切换期间可能全黑。等界面和名牌在两帧内稳定，不在过渡画面重复按 M。"""
         stable = 0
         last_mark = None
+        covered = False
         for _ in range(32):
             self.guard()
             raw = self.capture()
@@ -251,6 +261,11 @@ class Controller:
             frame = raw
             if ready and opening:
                 frame = reference_view(raw, self.rt.viewport)
+                covered = map_notice_visible(frame)
+                if covered:
+                    stable, last_mark = 0, None
+                    self.rt.sleep(.4)
+                    continue
                 try:
                     mark = player(frame)
                 except OrchardError:
@@ -269,6 +284,8 @@ class Controller:
                     self.language_checked = True
                 return frame
             self.rt.sleep(.085)
+        if covered:
+            raise OrchardError("地图通知持续遮挡，停止输入")
         raise OrchardError("地图切换超时，停止输入")
 
     def close_map(self) -> None:
@@ -405,7 +422,7 @@ class Controller:
         for i, pulse in enumerate(pulses):
             if i:
                 self.rt.sleep(.016)
-            self.pulse(pulse)
+            self.pulse(self.motion.orient(pulse) if self.motion is not None else pulse)
         if pulses:
             self.rt.sleep(.20)
 
@@ -438,6 +455,66 @@ class Controller:
         if status.hunger_zero:
             return 0 if not readings or readings == [0] else None
         return readings[0] if len(readings) == 1 else None
+
+    def _review_energy(self, frame: Frame, *, appearing: bool = False) -> int | None:
+        """用原图、白色与橙色数字的遮罩交叉核对，任意高分结果冲突时不改读数。"""
+        # 淡入时数字从右侧滑入，静止时的裁剪框可能只包含十位。
+        left = 1022 if appearing else 1002
+        x, y, w, h = scale_bottom_anchored_roi((left, 554, 39, 38), self.rt.capture_vertical_scale)
+        crop = frame[y:y+h, x:x+w]
+        if crop.shape[:2] != (h, w) or not crop.size:
+            return None
+        b, g, r = cv2.split(crop)
+        white = ((b >= 138) & (g >= 145) & (r >= 149)).astype("uint8") * 255
+        pale = (b > 135) & (g > 145) & (r > 140) & (g.astype("int16") - b < 62)
+        orange = (r > 140) & (r > 1.3 * g) & (g > 45) & (g > 1.2 * b)
+        mixed = ((pale | orange) * 255).astype("uint8")
+        readings = []
+        for view in (crop, cv2.cvtColor(mixed, cv2.COLOR_GRAY2BGR), cv2.cvtColor(white, cv2.COLOR_GRAY2BGR)):
+            enlarged = cv2.resize(view, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+            image = cv2.copyMakeBorder(enlarged, 8, 8, 8, 8, cv2.BORDER_REPLICATE)
+            roi = (0, 0, image.shape[1], image.shape[0])
+            hits = self.rt.ocr(roi=roi, frame=image, anchor="world", unfiltered=True)
+            values = [h.text for h in hits if h.score >= .90]
+            if not values:
+                if appearing and view is crop:  # 两种白字掩码可能完全相同，不能单独证明新读数。
+                    return None
+                continue
+            if len(values) != 1 or not re.fullmatch(r"0|[1-9][0-9]?|100", values[0]):
+                return None
+            readings.append(int(values[0]))
+        return readings[0] if len(readings) >= 2 and len(set(readings)) == 1 else None
+
+    def swing_levels(self, samples: list[Frame], reserved: int) -> tuple[int, ...]:
+        observed = [(i, v) for i, f in enumerate(samples) if (v := self.energy(f)) is not None]
+        levels = tuple(n for _, n in observed)
+        # 第 0 帧在按键前，第 1 帧处于淡入期。只有后面已读到两次逐点下降才复查第 1 帧。
+        if (reserved == 3 and len(levels) >= 3 and observed[0][0] == 2
+                and levels[0] - levels[-1] == 2
+                and all(a - b in (0, 1) for a, b in zip(levels, levels[1:]))):
+            start = self._review_energy(samples[1], appearing=True)
+            if start is not None and start - levels[0] == 1:
+                return (start, *levels)
+        if len(levels) < 4:
+            return levels
+        jumps = [i for i, (a, b) in enumerate(zip(levels, levels[1:])) if a < b]
+        if jumps == [0]:
+            index, rest = 0, levels[1:]
+        elif jumps == [len(levels) - 2]:
+            index, rest = -1, levels[:-1]
+        else:
+            return levels
+        # 只在其余帧已记录至少两次逐点下降时复核异常端点，不按预期体力反推。
+        if rest[0] - rest[-1] < 2 or any(a - b not in (0, 1) for a, b in zip(rest, rest[1:])):
+            return levels
+        sample_index, _ = observed[index]
+        value = self._review_energy(samples[sample_index])
+        if value is None:
+            return levels
+        checked = (value, *rest) if index == 0 else (*rest, value)
+        if not 0 < checked[0] - checked[-1] <= reserved or any(a < b for a, b in zip(checked, checked[1:])):
+            return levels
+        return checked
 
     def collect(self, frame: Frame, attempt: Attempt | None = None, *, recovery: bool = False) -> int:
         if not self.prompt(frame):
@@ -609,7 +686,7 @@ class Controller:
             raise OrchardError("挥斧结束后操作界面未恢复")
         if samples[-1] is not current:
             samples.append(current)
-        attempt.levels = tuple(v for f in samples if (v := self.energy(f)) is not None)
+        attempt.levels = self.swing_levels(samples, available)
         self.rt.log(f"{tree.name} 挥斧期间体力读数 {attempt.levels}", detail=True)
         self.save_progress()
         return current
@@ -649,14 +726,32 @@ class Controller:
                 if items:
                     break
             if step:
+                if not route.near_target(rear.tree, position):
+                    self.ledger.defer(tree)
+                    self.rt.log(f"{tree.name} 树前距离偏远，未确认拾取，保留待捡记录")
+                    return position
                 break
             self.guard()
-            front = route.front_pickup(rear.tree, position, travel)
+            try:
+                front = route.front_pickup(rear.tree, position, travel,
+                                           verify_short=self.opts.fast and immediate is None)
+            except ShortPickup as short:
+                self.ledger.defer(tree)
+                self.guard()
+                frame = self.hud()
+                if self.prompt(frame):
+                    self.collect(frame, recovery=True)
+                self.rt.log(f"{tree.name} 复查走短，已重新定位，保留待捡记录")
+                return short.at
             if front is None:
                 break
             position = front
             frame = self.hud()
-        self.ledger.checked(self.selection.version, tree)
+        if rear.tree.side == tree.side:
+            self.ledger.defer(tree)
+            self.rt.log(f"{tree.name} 仅复查了来路一侧，背面仍待核实")
+        else:
+            self.ledger.checked(self.selection.version, tree)
         return position
 
     @contextmanager
@@ -695,6 +790,7 @@ class Controller:
         raise CanopyBlocked("两侧仍有遮挡，请调整镜头后继续，未挥斧")
 
     def harvest(self, visit: Approach, route: Route, travel: Travel) -> Point | None:
+        self.lane_ready = False
         tree = visit.tree
         self.ensure_stamina()
         self.collect(self.hud())  # 原有掉落只加入整场总量。
@@ -703,11 +799,20 @@ class Controller:
             self.status(f"{tree.name} · 正对树干")
             self.play(visit.facing)
             frame = self.hud()
-            if self.prompt(frame):
+            picked = self.prompt(frame)
+            if picked:
                 self.collect(frame)
                 frame = self.hud()
             if self.prompt(frame) or self.feed(frame):
                 raise OrchardError("仍有旧掉落或通知，请先清理")
+            if self.opts.fast and picked:
+                self.guard()
+                self.status(f"{tree.name} · 拾取后重新对齐")
+                visit = route.face_after_pickup(visit, travel)
+                self.play(visit.facing)
+                frame = self.hud()
+                if self.prompt(frame) or self.feed(frame):
+                    raise OrchardError("重新对齐后仍有旧掉落或通知，未挥斧")
             try:
                 with self.swing_view(tree, frame) as aimed:
                     attempt = self.book.begin(tree, visit.at)
@@ -718,9 +823,10 @@ class Controller:
                     raise
                 self.guard()
                 self.status(f"{tree.name} · 退回通道重新对齐")
-                visit = route.realign(visit, travel)
+                visit = route.realign(visit, travel, allow_diagonal=self.opts.fast)
                 realigned = True
-        frame = after if aimed is frame else self.hud()
+        fixed_view = aimed is frame
+        frame = after if fixed_view else self.hud()
         if not self.prompt(frame):
             self.rt.sleep(.36)
             frame = self.hud()
@@ -739,6 +845,8 @@ class Controller:
                 measured = self.check_other_side(tree, at, route, travel, immediate=attempt)
             elif attempt.wood >= (attempt.observed_cost or 0) and not self.prompt(current):
                 self.ledger.checked(self.selection.version, tree)
+            self.lane_ready = (attempt.confirmed and not realigned and fixed_view
+                               and not self.prompt(current))
         self.save_progress()
         if not attempt.confirmed:
             reason = "未确认体力下降" if not attempt.hit else "未核实木材到账"
@@ -787,6 +895,7 @@ class Controller:
         attempted, credited = self.ledger.selection_status(selection.version, trees)
         navigator = Route(trees, attempted, heading=self.opts.heading, interval=160,
                           grid=grid, floor=floor, atlas=canvas)
+        self.motion = navigator.history
         self.goal = len(navigator.remaining)
         pending = self.ledger.returns(selection.version, trees, navigator.remaining)
         self.status("核对路线")
@@ -812,17 +921,45 @@ class Controller:
             return locator.position(self.map_frame(), goal)
 
         with self._on_exit(lambda: self.ledger.refresh_picker(selection.version)):
+            if not self.goal and any(navigator.can_resume_pickup(t, at)
+                                     for t in (pending if self.opts.fast else pending[:1])):
+                # 先处理脚边的散落物。仍需沿原计划复查，不能把它算到上一轮的树上。
+                frame = self.hud()
+                if self.prompt(frame):
+                    self.collect(frame, recovery=True)
+                    if self.prompt(self.hud()):
+                        raise OrchardError("脚边仍有拾取提示，保留待捡记录")
+            arrival = None
             for i in range(self.goal):
                 self.status(f"前往第 {i+1} 棵")
-                visit = navigator.approach(at, travel, prepare=self.view_steps)
+                visit = navigator.approach(at, travel, prepare=self.view_steps, arrival=arrival,
+                                           refine=self.opts.fast)
                 measured = self.harvest(visit, navigator, travel)
                 pending = self.ledger.returns(selection.version, trees, navigator.remaining)
-                if i + 1 < self.goal or pending:
+                arrival = None
+                step = navigator.lane_step() if self.opts.fast and self.lane_ready and measured is None else None
+                if step is not None:
+                    self.status(f"同列直行到 {step.tree.name} · {step.milliseconds} ms")
+                    self.guard()
+                    if not self.rt.hold_key(step.direction, step.milliseconds / 1000):
+                        raise OrchardError("同列直行未完成，未挥斧")
+                    self.rt.sleep(.20)
+                    self.guard()
+                    at = locator.position(self.map_frame(), step.goal)
+                    navigator.observe_lane(step, at)
+                    if at.distance(step.goal) <= 14:
+                        arrival = step.tree
+                    else:
+                        self.rt.log("同列直行偏离目标，已重新定位，恢复地图寻路")
+                elif i + 1 < self.goal or pending:
                     at = measured or travel((), visit.tree.foot())
-            for tree in pending:
-                self.guard()
-                at = self.check_other_side(tree, at, navigator, travel)
             if pending:
+                while pending:
+                    self.guard()
+                    if self.opts.fast:
+                        pending = navigator.pickup_order(at, pending)
+                    tree, pending = pending[0], pending[1:]
+                    at = self.check_other_side(tree, at, navigator, travel)
                 self.save_progress()
             return not self.ledger.has_deferred() and len(credited) + len(self.book.confirmed) == len(trees)
 

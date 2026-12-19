@@ -638,6 +638,56 @@ def test_uses_faster_exhaustion_check_without_a_fourth_swing():
     assert c.adapter._down.call_count == 1
 
 
+def test_map_wait_skips_the_notification_that_covers_the_player():
+    c = fake_controller()
+    hidden = scene()
+    hidden[147:253, 905:1250] = (218, 230, 235)
+    hidden[172:221, 934:1180] = 32
+    clear = scene()
+    c.rt.capture.side_effect = [hidden] * 12 + [clear, clear]
+    with patch.object(action, "map_open", return_value=True), patch.object(
+        action, "player", return_value=Point(992, 240)
+    ) as locate:
+        assert c._wait_map(True) is clear
+    assert locate.call_count == 2
+    c.adapter._down.assert_not_called()
+    c.rt.swipe.assert_not_called()
+
+
+def test_persistent_notice_never_triggers_a_map_drag_or_toggle():
+    c = fake_controller()
+    covered = scene()
+    covered[148:252, 874:1171] = (218, 230, 235)
+    c.rt.capture.return_value = covered
+    with patch.object(action, "map_open", return_value=True), patch.object(action, "player") as locate:
+        with pytest.raises(OrchardError, match="通知"):
+            c._wait_map(True)
+    locate.assert_not_called()
+    c.adapter._down.assert_not_called()
+    c.rt.swipe.assert_not_called()
+
+
+def test_cancel_while_waiting_for_map_notice():
+    c = fake_controller()
+    frame = scene()
+    frame[148:252, 874:1171] = (218, 230, 235)
+    c.rt.capture.return_value = frame
+    c.guard = MagicMock(side_effect=[None, TaskStopped("stop")])
+    with patch.object(action, "map_open", return_value=True), patch.object(action, "player") as locate:
+        with pytest.raises(TaskStopped):
+            c._wait_map(True)
+    locate.assert_not_called()
+    c.adapter._down.assert_not_called()
+
+
+def test_light_terrain_and_small_labels_are_not_map_notices():
+    frame = scene()
+    frame[140:270, 830:989] = (215, 235, 242)
+    frame[170:186, 1000:1120] = 242
+    assert not action.map_notice_visible(frame)
+    assert not action.map_notice_visible(np.full_like(frame, 236))
+
+
 def test_waits_for_a_stable_marker_after_open():
     c = fake_controller()
     c.rt.capture_vertical_scale = 1.
@@ -735,7 +785,14 @@ def test_single_map_entry_and_optional_code_share_the_same_task_contract():
     assert route["default_case"] == "line"
     cases = [case for case in route["cases"] if case["name"].startswith("orchard")]
     assert [case["name"] for case in cases] == ["orchard_select"]
-    assert cases[0]["option"] == ["TreeChopping_OrchardCode", "TreeChopping_OrchardHeading", "TreeChopping_AutoEat"]
+    assert cases[0]["option"] == [
+        "TreeChopping_OrchardCode", "TreeChopping_OrchardHeading", "TreeChopping_OrchardFast", "TreeChopping_AutoEat",
+    ]
+    fast = opts["TreeChopping_OrchardFast"]
+    assert fast["default_case"] == "No"
+    for case in fast["cases"]:
+        params = case["pipeline_override"]["MaaPetit_TreeChopping"]["custom_action_param"]
+        assert config(**params).fast is (case["name"] == "Yes")
     code = opts["TreeChopping_OrchardCode"]["inputs"][0]
     assert code["default"] == "" and re.fullmatch(code["verify"], "")
     assert re.fullmatch(code["verify"], "01234abcdef0|125,140;-51,-53|212,110")
