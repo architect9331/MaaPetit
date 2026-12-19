@@ -196,6 +196,74 @@ class PondPatrolTests(unittest.TestCase):
         self.assertAlmostEqual(self.history.response.delay(0), 0.67)
         self.assertEqual(self.history.response.margin(), 0)
 
+    def _school_release(self, recheck_scan, hit_xy=(705, 345)):
+        """First push hits fish A; the recheck frame shows only ``recheck_scan``."""
+        clock = [0.0]
+        logs, sends = [], []
+        scans = iter([[self.fish, replace(self.fish, cy=190)], recheck_scan])
+        hit = replace(self.ring, state="hit", cx=hit_xy[0], cy=hit_xy[1])
+        rings = iter([self.ring, hit, hit])
+        times = iter([0., 0.25, 0.6, 0.75])
+
+        def capture():
+            clock[0] = next(times)
+            return self.frame
+
+        rt = SimpleNamespace(stopped=False, controller=object(), capture_vertical_scale=1.0,
+                             capture=capture, sleep=lambda _: None,
+                             log=lambda message, **kw: logs.append(str(message)))
+        self.history.observe(self.frame, [self.fish], 0.)
+        self.tracker.begin_flick(rt, "pond")
+        with (
+            patch("maapetit.agent.task_control.task_time.monotonic", side_effect=lambda: clock[0]),
+            patch("maapetit.agent.navigation.controller.relative_camera",
+                  side_effect=lambda _, x, y, **kw: sends.append((x, y)) or True),
+            patch.object(fishing_vision, "set_left_hold", return_value=True),
+        ):
+            result = cv.aim_and_cast_reticle(
+                rt, SimpleNamespace(release=lambda: None, check=lambda: None),
+                SimpleNamespace(detect_cast_reticle=lambda *a, **kw: next(rings)),
+                SimpleNamespace(tool_tab_ready=False), initial_target=self.fish, tracker=self.tracker,
+                fish_detector=lambda _: next(scans), direct_first_move=True,
+                verify_fish_before_release=True, predictive_lead=True,
+            )
+        return result, logs, sends
+
+    def test_ring_hiding_target_releases_instead_of_jumping_to_school_neighbour(self):
+        # Replay of a pond cast that alternated between two fish 150px apart.
+        result, logs, sends = self._school_release([replace(self.fish, cy=190)])
+        self.assertEqual(result.status, "hit_cast")
+        self.assertEqual(sends, [(320, 0), (320, 0)])  # only the opening push
+        self.assertTrue(any("白实线遮住目标鱼影" in line for line in logs), logs)
+
+    def test_ring_on_target_does_not_recentre_onto_a_neighbour(self):
+        result, logs, sends = self._school_release([replace(self.fish, cy=460)], hit_xy=(700, 380))
+        self.assertEqual(result.status, "hit_cast")
+        self.assertEqual(sends, [(320, 0), (320, 0)])  # only the opening push
+        self.assertTrue(any("不向同群其他鱼影收心" in line for line in logs), logs)
+
+    def test_pond_identity_gate_keeps_swims_and_rejects_school_neighbours(self):
+        target = cv._TrackedFish.from_live(self.fish, 0.)
+        self.assertTrue(cv._is_pond_target(replace(self.fish, cx=740), target, (0., 0.), 0.4))
+        self.assertFalse(cv._is_pond_target(replace(self.fish, cy=233), target, (0., 0.), 0.39))
+        self.assertTrue(cv._is_pond_target(replace(self.fish, cy=233), target, (0., -100.), 0.39))
+
+    def test_follow_up_flick_does_not_measure_a_school_neighbour(self):
+        rt = SimpleNamespace(log=lambda *a, **kw: None)
+        self.tracker.begin_flick(rt, "pond")
+        trial = cv._ReticleServo(self.tracker, 1, flick=True).trial
+        previous = cv._TrackedFish.from_live(replace(self.fish, cx=775, cy=188), 0.)
+        neighbour = replace(self.fish, cx=754, cy=293)
+        before = FlickObservation(1, 0., 1, (747, 314), (775., 188.), "hit", True)
+        trial.pond_motion.last = before
+        trial.frame_id = 1
+        trial.epoch = 1
+        trial.pending = MotionContext(before, (221, -863), 188, 720, 1., (0., 0.), False)
+        cv._observe_flick(trial, replace(self.ring, state="hit", cx=774, cy=218), neighbour,
+                          [neighbour], 0.39, previous, (0., 0.), rt)
+        self.assertFalse(trial.current.association_valid)
+        self.assertEqual(trial.pond_motion.ahead, (0., 0.))
+
     def test_patrol_to_occluded_white_ring_leads_on_first_input_only(self):
         for bank in (False, True):
             with self.subTest(bank=bank):

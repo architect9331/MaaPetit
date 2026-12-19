@@ -3962,6 +3962,27 @@ def _fish_tracking_radius(dt: float) -> float:
     return max(75.0, min(145.0, 55.0 + 180.0 * max(0.0, dt)))
 
 
+# Logged pond swims stay below ~100 px/s. Fish in one school sit 100-170 px
+# apart, so the generic radius can hand a hidden target to its neighbour.
+_POND_IDENTITY_SPEED = 160.0
+_POND_IDENTITY_SLACK = 25.0
+
+
+def _pond_identity_radius(dt: float) -> float:
+    """Largest displacement still explained by one pond fish between two frames."""
+    return min(_fish_tracking_radius(dt), _POND_IDENTITY_SLACK + _POND_IDENTITY_SPEED * max(0.0, dt))
+
+
+def _pond_projected_target(target: _TrackedFish, shift: tuple[float, float], now: float) -> tuple[float, float]:
+    lead = min(max(0.0, now - target.last_seen_at), 0.6) if target.vel_samples else 0.0
+    return (target.x + shift[0] + target.vx * lead, target.y + shift[1] + target.vy * lead)
+
+
+def _is_pond_target(fish: FishShadow, target: _TrackedFish, shift: tuple[float, float], now: float) -> bool:
+    px, py = _pond_projected_target(target, shift, now)
+    return math.hypot(fish.cx - px, fish.cy - py) <= _pond_identity_radius(now - target.last_seen_at)
+
+
 def _subpixel_peak_2d(res: Frame, mx: int, my: int) -> tuple[float, float]:
     """Parabolic 1D sub-pixel refinement along X and Y around a `matchTemplate` peak."""
     rh, rw = res.shape[:2]
@@ -5944,6 +5965,10 @@ def _observe_flick(
         if previous is not None and not reset:
             anchor = (previous.x + shift[0], previous.y + shift[1])
             radius = _fish_tracking_radius(now - previous.last_seen_at)
+            if trial.pond_motion is not None and not (trial.pending and trial.pending.direct):
+                # The opening push moves the camera too far to bound by swim speed.
+                # Later moves must not measure a school neighbour as fish speed or gain.
+                radius = _pond_identity_radius(now - previous.last_seen_at)
         matches = [f for f in fishes if math.hypot(f.cx - anchor[0], f.cy - anchor[1]) <= radius]
         valid = len(matches) == 1 and matches[0] is fish
         if previous is not None and not reset and previous.is_gold != fish.is_gold:
@@ -6042,6 +6067,58 @@ def _plan_verified_center_nudge(
     return ((edge_x * step, edge_y * step), step, False)
 
 
+def _pond_recheck_targets(
+    compatible: list[FishShadow],
+    anchor: tuple[float, float],
+    nearby: FishShadow | None,
+    target: _TrackedFish | None,
+    shift: tuple[float, float],
+    now: float,
+    *,
+    hidden_lock: bool,
+    runtime: RuntimeProtocol,
+) -> tuple[FishShadow | None, FishShadow | None]:
+    """Return the release candidate and the fish to re-aim at in a pond recheck.
+
+    The bright solid ring often hides the fish it locked. A stable solid ring
+    already proves a fish is inside the game's landing radius, so a shadow
+    farther away belongs to another school member, not to a moving target.
+    Re-aiming there makes the ring oscillate between two fish.
+    """
+    if target is not None and not target.live_synced:
+        target = None
+    own = None
+    if target is not None:
+        px, py = _pond_projected_target(target, shift, now)
+        own = min(
+            (f for f in compatible if _is_pond_target(f, target, shift, now)),
+            key=lambda f: math.hypot(f.cx - px, f.cy - py),
+            default=None,
+        )
+    if hidden_lock:
+        if nearby is None:
+            if own is not None:
+                # Positive evidence: the aimed fish itself is visible outside the ring.
+                return None, own
+            if compatible:
+                gap = min(math.hypot(f.cx - anchor[0], f.cy - anchor[1]) for f in compatible)
+                runtime.log(f"白实线遮住目标鱼影，忽略 {gap:.0f}px 外的其他鱼影。", detail=True)
+            return None, None
+        if target is not None and nearby is not own:
+            px, py = _pond_projected_target(target, shift, now)
+            if math.hypot(px - anchor[0], py - anchor[1]) <= _COASTAL_CAST_VERIFY_RADIUS:
+                # The aimed fish should still be under the ring. Don't recentre onto a neighbour.
+                runtime.log("白实线仍锁定目标位置，不向同群其他鱼影收心。", detail=True)
+                return None, None
+        return nearby, nearby
+    if nearby is not None:
+        return nearby, nearby
+    if own is not None:
+        return None, own
+    # Switch fish only after the aimed one has left the ring and the view.
+    return None, match_fish_shadow(compatible, anchor, max_distance=_CAST_TARGET_SNAP_RADIUS)
+
+
 def _confirm_verified_hit(
     *,
     ret: CastReticle,
@@ -6092,37 +6169,46 @@ def _confirm_verified_hit(
     require_gold = (cur_target is not None and cur_target.is_gold) or quality_policy == "gold_only"
     compatible = [f for f in recheck_fish if not require_gold or f.is_gold]
     anchor = (recheck_ret.cx, recheck_ret.cy) if recheck_ret is not None else preview_xy
-    nearby = match_fish_shadow(compatible, anchor, max_distance=_COASTAL_CAST_VERIFY_RADIUS)
-    # Look for positive evidence that the fish moved outside the ring. Don't
-    # treat a detector miss (the bright ring can cover the fish) as movement.
-    relocated = nearby or match_fish_shadow(
-        compatible, anchor, max_distance=_CAST_TARGET_SNAP_RADIUS,
-    )
-    wrong_quality = require_gold and match_fish_shadow(
-        recheck_fish, anchor, max_distance=_COASTAL_CAST_VERIFY_RADIUS, is_gold=False,
-    ) is not None
-    drift = math.hypot(anchor[0] - preview_xy[0], anchor[1] - preview_xy[1])
-    stable_lock = drift <= _COASTAL_CAST_RECHECK_DRIFT
-    can_cast_without_detection = stable_lock and relocated is None and not wrong_quality
-    locked = recheck_ret is not None and recheck_ret.state == "hit" and (nearby is not None or can_cast_without_detection)
     shift = move_bg
     if camera is not None:
         camera.observe(frame)
         move_bg = camera.move_shift
         shift = camera.consume_fish_shift()
+    trial = getattr(servo, "trial", None)
+    if not isinstance(trial, FlickTrial):
+        trial = None
+    pond_direct = trial is not None and trial.pond_motion is not None
+    nearby = match_fish_shadow(compatible, anchor, max_distance=_COASTAL_CAST_VERIFY_RADIUS)
+    wrong_quality = require_gold and match_fish_shadow(
+        recheck_fish, anchor, max_distance=_COASTAL_CAST_VERIFY_RADIUS, is_gold=False,
+    ) is not None
+    drift = math.hypot(anchor[0] - preview_xy[0], anchor[1] - preview_xy[1])
+    stable_lock = drift <= _COASTAL_CAST_RECHECK_DRIFT
+    solid = recheck_ret is not None and recheck_ret.state == "hit"
+    if pond_direct:
+        nearby, relocated = _pond_recheck_targets(
+            compatible, anchor, nearby, cur_target, shift, captured_at,
+            hidden_lock=solid and stable_lock and not wrong_quality, runtime=runtime,
+        )
+    else:
+        # Look for positive evidence that the fish moved outside the ring. Don't
+        # treat a detector miss (the bright ring can cover the fish) as movement.
+        relocated = nearby or match_fish_shadow(
+            compatible, anchor, max_distance=_CAST_TARGET_SNAP_RADIUS,
+        )
+    can_cast_without_detection = stable_lock and relocated is None and not wrong_quality
+    locked = solid and (nearby is not None or can_cast_without_detection)
     # The ring can pick up a different fish. Carry motion only across a
     # unique, camera-compensated match to the previous live shadow.
     tracked = None
     if relocated is not None and cur_target is not None and cur_target.live_synced:
         previous = cur_target.shifted(*shift)
-        radius = _fish_tracking_radius(captured_at - previous.last_seen_at)
+        dt = captured_at - previous.last_seen_at
+        radius = _pond_identity_radius(dt) if pond_direct else _fish_tracking_radius(dt)
         matches = [f for f in compatible if math.hypot(f.cx - previous.x, f.cy - previous.y) <= radius]
         if len(matches) == 1 and matches[0] is relocated and previous.is_gold == relocated.is_gold:
             tracked = previous.updated_from_match(relocated, captured_at)
     first_hit = False
-    trial = getattr(servo, "trial", None)
-    if not isinstance(trial, FlickTrial):
-        trial = None
     if trial:
         first_hit = bool(locked and trial.pending and trial.pending.direct)
         _observe_flick(
