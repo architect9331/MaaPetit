@@ -484,6 +484,30 @@ class InlandFishingVisionTests(unittest.TestCase):
         shifted = shift_skip_zones([(350.0, 300.0, 100.0), (200.0, 200.0, 10.0)], shift_dx=10.0, shift_dy=80.0, now=50.0)
         self.assertEqual(shifted, [(360.0, 380.0, 100.0)])
 
+    def test_filter_castable_uses_reach_envelope_and_pond_water(self) -> None:
+        normal_left = FishShadow(
+            cx=350.0, cy=340.0, area_px=900, peak_contrast=62.0,
+            box=(320, 320, 60, 40), dist_to_player=300.0, is_gold=False, source="ai_fish",
+        )
+        far_above = FishShadow(
+            cx=640.0, cy=200.0, area_px=900, peak_contrast=62.0,
+            box=(610, 180, 60, 40), dist_to_player=450.0, is_gold=False, source="ai_fish",
+        )
+        water = np.full((720, 1280), 255, dtype=np.uint8)
+        self.assertEqual(
+            filter_castable_inland_fishes([normal_left], water_mask=water),
+            [normal_left],
+        )
+        self.assertEqual(
+            filter_castable_inland_fishes([far_above], water_mask=water),
+            [],
+        )
+        sparse = np.zeros((720, 1280), dtype=np.uint8)
+        self.assertEqual(
+            filter_castable_inland_fishes([normal_left], water_mask=sparse),
+            [],
+        )
+
     def test_bottom_to_top_fish_ordering_and_lateral_shore_approach(self) -> None:
         ahead_fish = FishShadow(
             cx=470.0, cy=290.0, area_px=900, peak_contrast=70.0,
@@ -2014,20 +2038,26 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                         frame[300:312, 830:842] += 1
                         self.assertFalse(check(ring if contact and tick == 3.2 else frame, tick, 0.0))
 
-    def test_flick_window_learns_only_from_ordinary_hits_and_resets_on_timeout(self) -> None:
+    def test_flick_window_learns_from_six_ordinary_hits_and_resets_on_cancel(self) -> None:
         from dataclasses import replace
 
         window = ilf._PondAimWindow()
         fish = FishShadow(850, 350, 900, 75, (810, 325, 80, 50), 270)
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-        hit = AimResult("hit_cast", frame, (850, 350))
-        for sec in (1.1, 1.8, 2.4, 1.7):
+        hit = AimResult("hit_cast", frame, (850, 350), target_box=fish.box)
+        for sec in (1.1, 1.8, 2.4, 1.7, 2.0):
             self.assertEqual(window.timeout(fish), 4.5)
             window.observe(fish, hit, sec)
-        self.assertAlmostEqual(window.timeout(fish), 3.4)
+        self.assertEqual(window.timeout(fish), 4.5)
+        window.observe(fish, hit, 1.5)
+        self.assertAlmostEqual(window.timeout(fish), 3.9)
         for target in (replace(fish, is_gold=True), replace(fish, cy=500), replace(fish, dist_to_player=425)):
             self.assertEqual(window.timeout(target), 4.5)
-        window.observe(fish, AimResult("cancelled", frame, None, cancel_reason="timeout"), 3.4)
+        moved = replace(hit, target_box=(950, 325, 80, 50))
+        self.assertEqual(window.observe(fish, moved, 1.5), "moving")
+        self.assertEqual(window.timeout(fish), 4.5)
+        window.observe(fish, hit, 1.5)
+        window.observe(fish, AimResult("cancelled", frame, None, cancel_reason="out_of_range"), 3.4)
         self.assertEqual(window.timeout(fish), 4.5)
 
     def test_flick_escape_counts_only_new_frames_and_rechecks_before_returning(self) -> None:

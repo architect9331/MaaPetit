@@ -6286,6 +6286,7 @@ class _FlickGateAction:
     exit_state: _ExitNeedCancelPull | None = None
     clear_settling: bool = False
     clear_history: bool = False
+    extend_deadline: bool = False
 
 
 def _evaluate_flick_response_timeout(
@@ -6312,14 +6313,8 @@ def _evaluate_flick_response_timeout(
     # letting `_update_clamp_state` cancel cleanly only after 3 consecutive true clamps.
     if ret.state == "red":
         if not response.frame_updated:
-            runtime.log(f"红圈落点画面未更新，取消本次瞄准（timeout）：{detail}。", detail=True)
-            return (
-                _FlickGateAction(
-                    kind="cancel",
-                    exit_state=_ExitNeedCancelPull(reason="timeout", abort_triggered=False, target=cur_target),
-                ),
-                None,
-            )
+            runtime.log(f"红圈落点画面未更新，转入闭环复核：{detail}。", detail=True)
+            return (_FlickGateAction(kind="fallthrough", clear_settling=True), None)
         if clamped:
             runtime.log(f"红圈落点移动受限，转入闭环脱困复核：{detail}。", detail=True)
             return (_FlickGateAction(kind="fallthrough", clear_settling=True, clear_history=False), None)
@@ -6330,26 +6325,12 @@ def _evaluate_flick_response_timeout(
         if response.frame_updated and not clamped and actual_world >= 12.0:
             runtime.log(f"首段落点偏离预期方向但已产生位移，转入闭环纠偏：{detail}。", detail=True)
             return (_FlickGateAction(kind="fallthrough", clear_settling=True, clear_history=True), None)
-        reason = "out_of_range" if response.frame_updated and clamped else "timeout"
-        runtime.log(f"落点未响应移动，取消本次瞄准（{reason}）：{detail}。", detail=True)
-        return (
-            _FlickGateAction(
-                kind="cancel",
-                exit_state=_ExitNeedCancelPull(reason=reason, abort_triggered=False, target=cur_target),
-            ),
-            None,
-        )
+        runtime.log(f"首段落点未达响应阈值，转入闭环纠偏：{detail}。", detail=True)
+        return (_FlickGateAction(kind="fallthrough", clear_settling=True), None)
 
     if retry_used:
-        reason = "out_of_range" if response.frame_updated and clamped else "timeout"
-        runtime.log(f"落点未响应移动，取消本次瞄准（{reason}）：{detail}。", detail=True)
-        return (
-            _FlickGateAction(
-                kind="cancel",
-                exit_state=_ExitNeedCancelPull(reason=reason, abort_triggered=False, target=cur_target),
-            ),
-            None,
-        )
+        runtime.log(f"纠偏响应仍未达阈值，保持闭环等待：{detail}。", detail=True)
+        return (_FlickGateAction(kind="fallthrough", clear_settling=True), None)
 
     # One extra observation, without a predicted position hint. Do not
     # replay an old delta: rescan the target and recompute the correction.
@@ -6357,14 +6338,8 @@ def _evaluate_flick_response_timeout(
         runtime.log(f"纠偏响应不足，复测落点：{detail}。", detail=True)
         return (_FlickGateAction(kind="continue"), frame[::16, ::16].copy())
     if np.array_equal(retry_pixels, frame[::16, ::16]):
-        runtime.log(f"纠偏复测画面未更新，取消本次瞄准：{detail}。", detail=True)
-        return (
-            _FlickGateAction(
-                kind="cancel",
-                exit_state=_ExitNeedCancelPull(reason="timeout", abort_triggered=False, target=cur_target),
-            ),
-            None,
-        )
+        runtime.log(f"纠偏复测画面未更新，延长观察等待：{detail}。", detail=True)
+        return (_FlickGateAction(kind="continue", extend_deadline=True), None)
     runtime.log(f"纠偏复测仍未响应，重新定位后限幅重试：{detail}。", detail=True)
     return (_FlickGateAction(kind="retry", clear_history=True), None)
 
@@ -6434,16 +6409,12 @@ class _FlickSettler:
         )
         if keep_observing:
             if self.count >= _CAST_DIRECT_MAX_SAMPLES:
-                if not duplicate and (ret.state == "red" or not moving):
-                    runtime.log("首段观察达上限，保留当前落点转入闭环微调。", detail=True)
-                    servo.clear_history()
-                    if trial:
-                        trial.pending = None
-                    self.stop()
-                    return ("done", 0.0)
-                runtime.log("首段落点持续移动或画面未更新，取消本次抛竿。", detail=True)
+                runtime.log("首段观察达上限，保留当前落点转入闭环微调。", detail=True)
+                servo.clear_history()
+                if trial:
+                    trial.pending = None
                 self.stop()
-                return ("cancel", 0.0)
+                return ("done", 0.0)
             self.previous_sample = ret
             self.previous_pixels = pixels.copy()
             self.previous_world_gap = gap
@@ -6796,6 +6767,8 @@ def aim_and_cast_reticle(
                     loop_exit = gate.exit_state
                     break
                 if gate.kind == "continue":
+                    if gate.extend_deadline:
+                        response.deadline = task_time.monotonic() + _CAST_RESPONSE_TIMEOUT_S
                     runtime.sleep(_CAST_AIM_STEP_SETTLE_S)
                     continue
                 if gate.clear_settling:

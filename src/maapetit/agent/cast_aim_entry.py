@@ -127,6 +127,8 @@ _NUDGE_MIN_TRAVEL_RATIO = 0.30
 _NUDGE_MAX_TRAVEL_RATIO = 1.80
 _NUDGE_MIN_DIRECTION_COS = 0.75
 
+_CAST_RESPONSE_MAX_RETRIES = 2
+_CAST_RESPONSE_MIN_FRESH_SAMPLES = 3
 
 @dataclass
 class _CastAimReticleHistory:
@@ -1037,6 +1039,7 @@ def _aim_and_cast_reticle_v2_core(
     settling = False
     response = _CastResponse(deadline=0.0, near=False)
     retry_used = False
+    response_retries = 0
     retrying = False
     retry_pixels: Frame | None = None
     settle_count = 0
@@ -1173,28 +1176,69 @@ def _aim_and_cast_reticle_v2_core(
                 if now_t < response.deadline:
                     runtime.sleep(_CAST_DIRECT_SAMPLE_GAP_S)
                     continue
-                detail = servo.response_detail(ret, response.samples)
-                if settling or retry_used or ret.state != "miss":
-                    reason = "out_of_range" if response.frame_updated and servo.is_clamped(ret) else "timeout"
-                    runtime.log(f"落点未响应移动，取消本次瞄准（{reason}）：{detail}。", detail=True)
-                    loop_exit = _ExitNeedCancelPull(reason=reason, abort_triggered=False, target=cur_target)
-                    break
-                # One extra observation, without a predicted position hint. Do not
-                # replay an old delta: rescan the target and recompute the correction.
-                if retry_pixels is None:
-                    runtime.log(f"纠偏响应不足，复测落点：{detail}。", detail=True)
-                    retry_pixels = frame[::16, ::16].copy()
-                    runtime.sleep(_CAST_AIM_STEP_SETTLE_S)
+                if response.samples < _CAST_RESPONSE_MIN_FRESH_SAMPLES:
+                    runtime.log(
+                        "落点响应等待样本不足，延长一帧观察后再判断。",
+                        detail=True,
+                    )
+                    response.deadline = now_t + _CAST_RESPONSE_TIMEOUT_S * 0.5
+                    runtime.sleep(_CAST_DIRECT_SAMPLE_GAP_S)
                     continue
-                if np.array_equal(retry_pixels, frame[::16, ::16]):
-                    runtime.log(f"纠偏复测画面未更新，取消本次瞄准：{detail}。", detail=True)
-                    loop_exit = _ExitNeedCancelPull(reason="timeout", abort_triggered=False, target=cur_target)
-                    break
-                retry_used = retry_now = True
-                servo.clear_history()
-                if isinstance(phase, _MicroProbing):
-                    phase = _ApproachTarget(target=phase.target)
-                runtime.log(f"纠偏复测仍未响应，重新定位后限幅重试：{detail}。", detail=True)
+                detail = servo.response_detail(ret, response.samples)
+                if settling:
+                    # The first long move is still being observed. Let the
+                    # dedicated settle loop decide when it is safe to reassess;
+                    # a soft response timeout alone must not cancel the cast.
+                    if trial_active:
+                        active_tracker.aim_trial_reject("首段响应超时")
+                    retry_pixels = None
+                elif ret.state != "miss":
+                    # The reticle changed state while feedback was late. Move on
+                    # to the normal closed-loop handling instead of cancelling.
+                    if trial_active:
+                        active_tracker.aim_trial_reject("落点响应超时后状态变化")
+                    retry_pixels = None
+                    retry_used = False
+                    settling = False
+                    runtime.log(
+                        f"落点响应已变化为 {ret.state}，继续闭环纠偏：{detail}。",
+                        detail=True,
+                    )
+                else:
+                    # One extra observation, without a predicted position hint.
+                    # Do not replay an old delta: rescan and recompute.
+                    if retry_pixels is None:
+                        runtime.log(f"纠偏响应不足，复测落点：{detail}。", detail=True)
+                        retry_pixels = frame[::16, ::16].copy()
+                        runtime.sleep(_CAST_AIM_STEP_SETTLE_S)
+                        continue
+                    if np.array_equal(retry_pixels, frame[::16, ::16]):
+                        # Static/duplicate capture is weak evidence; keep waiting
+                        # for a fresh frame instead of cancelling the cast.
+                        runtime.log(
+                            "纠偏复测画面未更新，延长等待后继续观察。",
+                            detail=True,
+                        )
+                        response.deadline = now_t + _CAST_RESPONSE_TIMEOUT_S
+                        runtime.sleep(_CAST_DIRECT_SAMPLE_GAP_S)
+                        continue
+                    if response_retries >= _CAST_RESPONSE_MAX_RETRIES:
+                        if trial_active:
+                            active_tracker.aim_trial_reject("纠偏多次未响应")
+                        runtime.log(
+                            "多次纠偏仍未响应，保持等待直到瞄准超时。",
+                            detail=True,
+                        )
+                        retry_pixels = frame[::16, ::16].copy()
+                        response.deadline = now_t + _CAST_RESPONSE_TIMEOUT_S
+                        runtime.sleep(_CAST_DIRECT_SAMPLE_GAP_S)
+                        continue
+                    response_retries += 1
+                    retry_used = retry_now = True
+                    servo.clear_history()
+                    if isinstance(phase, _MicroProbing):
+                        phase = _ApproachTarget(target=phase.target)
+                    runtime.log(f"纠偏复测仍未响应，重新定位后限幅重试：{detail}。", detail=True)
             retry_pixels = None
 
             # Observe the long move before calibrating or issuing a second input.
@@ -1220,14 +1264,19 @@ def _aim_and_cast_reticle_v2_core(
                 )
                 if observe:
                     if settle_count >= _CAST_DIRECT_MAX_SAMPLES:
-                        runtime.log("首段落点持续移动或画面未更新，取消本次抛竿。", detail=True)
-                        loop_exit = _ExitNeedCancelPull(reason="timeout", abort_triggered=False, target=cur_target)
-                        break
-                    previous_sample = ret
-                    previous_pixels = pixels.copy()
-                    near_or_moving = gap <= _CAST_DIRECT_NEAR_PX or moving
-                    runtime.sleep(_CAST_AIM_STEP_SETTLE_S if near_or_moving else _CAST_DIRECT_SAMPLE_GAP_S)
-                    continue
+                        runtime.log(
+                            "首段落点仍在校准观察上限，转入闭环纠偏。",
+                            detail=True,
+                        )
+                        if trial_active:
+                            active_tracker.aim_trial_reject("首段观察超限")
+                        observe = False
+                    else:
+                        previous_sample = ret
+                        previous_pixels = pixels.copy()
+                        near_or_moving = gap <= _CAST_DIRECT_NEAR_PX or moving
+                        runtime.sleep(_CAST_AIM_STEP_SETTLE_S if near_or_moving else _CAST_DIRECT_SAMPLE_GAP_S)
+                        continue
                 if moving or duplicate:
                     servo.clear_history()
                 active_tracker.record_flick_result(
