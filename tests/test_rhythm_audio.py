@@ -134,6 +134,56 @@ class TestStreaming(unittest.TestCase):
             det.feed(np.zeros(ra.HOP - 1), 0.0)
 
 
+class TestKeyEvidence(unittest.TestCase):
+    def test_pools_scores_into_bins_and_clamps_negative_ones(self) -> None:
+        ev = ra.KeyEvidence(seconds=1.0, bin_sec=0.005, rate=1000)
+        values = np.zeros(20)
+        values[7] = 0.8   # detection time 10.0082
+        values[13] = -0.5  # 10.0142
+        ev.add("A", 10.0012, values)
+        self.assertAlmostEqual(ev.score("A", 10.0082, 0.001), 0.8, places=6)
+        self.assertEqual(ev.score("A", 10.0142, 0.0), 0.0)
+        self.assertEqual(ev.score("A", 10.0192, 0.001), 0.0)
+        self.assertEqual(ev.score("W", 10.0082, 0.01), 0.0)
+        self.assertAlmostEqual(ev.final_until("A"), 10.0202)
+        self.assertEqual(ev.final_until("W"), float("-inf"))
+
+    def test_a_bin_shared_by_two_blocks_keeps_the_larger_score(self) -> None:
+        ev = ra.KeyEvidence(seconds=1.0, bin_sec=0.005, rate=1000)
+        ev.add("D", 20.0012, np.array([0.1, 0.2, 0.3]))
+        ev.add("D", 20.0042, np.array([0.6, 0.1]))
+        self.assertAlmostEqual(ev.score("D", 20.002, 0.0), 0.6, places=6)
+        self.assertAlmostEqual(ev.score("D", 20.0055, 0.0), 0.1, places=6)
+
+    def test_old_bins_fall_out_of_the_ring(self) -> None:
+        ev = ra.KeyEvidence(seconds=0.05, bin_sec=0.005, rate=1000)
+        values = np.full(200, 0.5)
+        values[0] = 0.9
+        ev.add("W", 1.0001, values)
+        self.assertEqual(ev.score("W", 1.0001, 0.0), 0.0)
+        self.assertAlmostEqual(ev.score("W", 1.19, 0.004), 0.5, places=6)
+        ev.reset()
+        self.assertEqual(ev.score("W", 1.19, 0.004), 0.0)
+
+    def test_detector_evidence_matches_its_notes(self) -> None:
+        placements = [("whoosh", 1.0, 0.6), ("a", 1.6, 0.8), ("w", 2.2, 0.8), ("d", 2.8, 0.8)]
+        det = ra.RhythmAudioDetector(hpss=False)
+        t0 = 100.0
+        _feed_all(det, _synthetic_stream(placements, 4.5), t0)
+        self.assertEqual([n.key for n in det.notes], ["A", "W", "D"])
+        for note in det.notes:
+            self.assertAlmostEqual(det.evidence.score(note.key, note.t, 0.003), note.score, places=4)
+            for other in ra.KEYS:
+                if other != note.key:
+                    self.assertLess(det.evidence.score(other, note.t, 0.01), note.score)
+        last_block = t0 + (int(4.5 * ra.SR) // ra.HOP - 1) * ra.HOP / ra.SR
+        for k in ra.KEYS:
+            expected = (int(last_block * ra.SR) - ra.TEMPLATE_LEN + ra.HOP) / ra.SR + ra.PRE + ra.KEY_TIME_OFFSET[k]
+            self.assertAlmostEqual(det.evidence.final_until(k), expected, delta=1e-6)
+        det.reset()
+        self.assertEqual(det.evidence.score("A", det.notes[0].t if det.notes else t0 + 1.6, 0.5), 0.0)
+
+
 class TestRounds(unittest.TestCase):
     def test_slot_and_round_strings(self) -> None:
         bar = 2.0

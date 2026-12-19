@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maapetit.agent.rhythm_audio import DEFAULT_TEMPLATE_DIR, KEYS
+from maapetit.agent.rhythm_audio import DEFAULT_TEMPLATE_DIR, EVIDENCE_BIN, KEYS
 
 DEFAULT_CHARTS = DEFAULT_TEMPLATE_DIR / "charts.json"
 
@@ -51,7 +51,7 @@ DELTA = {"A": -0.024, "D": -0.034, "W": -0.050}
 # Slot 0 is the first beat (four sixteenths) after the LISTEN whoosh.
 SLOT_OFFSET = 4
 # Key scores are max-pooled into bins of this many seconds.
-BIN = 0.005
+BIN = EVIDENCE_BIN
 # A detection this many sixteenths from a chart note matches it.
 MATCH_TOL = 0.35
 # A key's score for a chart note is its maximum this many sixteenths around the note.

@@ -45,6 +45,7 @@ Tunables (module constants)
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -102,6 +103,10 @@ KEY_TIME_OFFSET = {"A": -0.1363, "W": 0.0, "D": 0.0}
 DEFAULT_BAR = 2.181
 GRID_PHASE_SEC = 0.0  # optional 16th-grid phase calibration; 0 = whoosh + bar/4
 KEYS = "AWD"
+# Key scores kept for chart alignment: max-pooled into bins of EVIDENCE_BIN seconds of
+# detection time, over the last EVIDENCE_SEC seconds.
+EVIDENCE_BIN = 0.005
+EVIDENCE_SEC = 8.0
 
 # Band-passed audio kept for the HPSS check (the check reads the last HPSS_WIN).
 _HISTORY_LEN = int((HPSS_WIN + 1.0) * SR)
@@ -241,6 +246,79 @@ class _History:
         return self._buf[self._end - n:self._end]
 
 
+class KeyEvidence:
+    """Each key's NCC max-pooled into ``EVIDENCE_BIN`` bins of detection time.
+
+    Bin ``j`` of key ``k`` holds the largest score (at least 0) of a ``k`` template whose
+    detection time (reference + ``KEY_TIME_OFFSET[k]``) falls in ``[j, j + 1) * bin`` on the
+    audio clock, for the last ``EVIDENCE_SEC`` seconds. The detector writes it from the feed
+    thread and the session reads it; ``final_until`` is the detection time up to which a
+    key's scores are complete, so a reader only trusts windows that end before it.
+    """
+
+    def __init__(self, seconds: float = EVIDENCE_SEC, bin_sec: float = EVIDENCE_BIN,
+                 rate: int = SR) -> None:
+        self.bin = float(bin_sec)
+        self.rate = int(rate)
+        self.size = int(math.ceil(seconds / bin_sec))
+        self._bins = {k: np.zeros(self.size, dtype=np.float32) for k in KEYS}
+        self._newest: dict[str, int | None] = {k: None for k in KEYS}
+        self._final = {k: -math.inf for k in KEYS}
+
+    def reset(self) -> None:
+        for k in KEYS:
+            self._bins[k].fill(0.0)
+            self._newest[k] = None
+            self._final[k] = -math.inf
+
+    def add(self, key: str, t0: float, values: Signal) -> None:
+        """Pool ``values[j]``, the scores at detection times ``t0 + j / rate``."""
+        n = len(values)
+        if n == 0:
+            return
+        bins = self._bins[key]
+        first = math.floor(t0 / self.bin)
+        last = math.floor((t0 + (n - 1) / self.rate) / self.bin)
+        starts = [0]
+        for b in range(first + 1, last + 1):
+            j = math.ceil((b * self.bin - t0) * self.rate)
+            starts.append(min(max(j, starts[-1] + 1), n - 1))
+        maxima = np.maximum.reduceat(np.asarray(values), starts)
+        newest = self._newest[key]
+        for i, b in enumerate(range(first, last + 1)):
+            v = max(float(maxima[i]), 0.0)
+            slot = b % self.size
+            if newest is None or b > newest:
+                if newest is not None:
+                    # Bins nothing was scored into (not expected: lost audio is fed as silence).
+                    for skipped in range(max(newest + 1, b - self.size + 1), b):
+                        bins[skipped % self.size] = 0.0
+                bins[slot] = v
+                newest = b
+            elif b > newest - self.size and v > bins[slot]:
+                bins[slot] = v
+        self._newest[key] = newest
+        self._final[key] = t0 + (n - 1) / self.rate
+
+    def final_until(self, key: str) -> float:
+        return self._final[key]
+
+    def score(self, key: str, t: float, tol: float) -> float:
+        """Largest score of ``key`` in the bins covering ``t +- tol`` (0 outside the kept span)."""
+        newest = self._newest[key]
+        if newest is None:
+            return 0.0
+        lo = max(math.floor((t - tol) / self.bin), newest - self.size + 1)
+        hi = min(math.floor((t + tol) / self.bin), newest)
+        if hi < lo:
+            return 0.0
+        bins = self._bins[key]
+        i0, i1 = lo % self.size, hi % self.size
+        if i0 <= i1:
+            return float(bins[i0:i1 + 1].max())
+        return float(max(bins[i0:].max(), bins[:i1 + 1].max()))
+
+
 class RhythmAudioDetector:
     """Streaming detector. Feed 20 ms (960-sample @48k) blocks; service weak notes.
 
@@ -294,6 +372,10 @@ class RhythmAudioDetector:
         self.whooshes: list[float] = []
         self.notes: list[Note] = []
         self._seen: set[tuple[float, str]] = set()
+        # Kept across reset() so readers holding it stay valid; cleared in place.
+        if not hasattr(self, "evidence"):
+            self.evidence = KeyEvidence()
+        self.evidence.reset()
 
     # ------------------------------------------------------------ streaming
     def feed(self, chunk: Signal, t: float) -> list[Note]:
@@ -337,6 +419,7 @@ class RhythmAudioDetector:
 
             for k in KEYS:
                 key_ncc = self._key_ncc[k].last(_KEY_LAGS)
+                self.evidence.add(k, base / SR + PRE + KEY_TIME_OFFSET[k], key_ncc)
                 j = int(np.argmax(key_ncc))
                 v = float(key_ncc[j])
                 t_ref = (base + j) / SR + PRE
