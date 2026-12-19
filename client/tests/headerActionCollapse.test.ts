@@ -20,8 +20,20 @@ describe('shared header action contract', () => {
     expect(button).not.toContain('display: none');
   });
 
+  it('aligns action buttons and segmented outer boxes with regular and small fields', () => {
+    const segmented = read('../src/components/ui/Segmented.tsx');
+    expect(css).toMatch(/\.mp-btn, \.mp-input, \.mp-select-trigger\s*\{[^}]*height: var\(--mp-control-height\)/);
+    expect(css).toMatch(/\.mp-action\s*\{[^}]*--mp-action-size: var\(--mp-control-height\);[^}]*height: var\(--mp-action-size\)/);
+    expect(css).toMatch(/\.mp-action-sm\s*\{[^}]*--mp-action-size: var\(--mp-control-sm\)/);
+    expect(css).toMatch(/\.mp-segmented-md\s*\{[^}]*--mp-segment-height: var\(--mp-control-height\)/);
+    expect(css).toMatch(/\.mp-segmented\s*\{[^}]*--mp-segment-height: var\(--mp-control-sm\)/);
+    expect(css).toContain('height: calc(var(--mp-segment-height) - 2 * var(--mp-segment-inset))');
+    expect(segmented).toContain("size === 'md' && 'mp-segmented-md'");
+    expect(segmented).not.toMatch(/!h-\d/);
+  });
+
   it('keeps one square icon size and supplies tooltips from the shared primitive', () => {
-    expect(css).toMatch(/\.mp-action-icon\s*\{[^}]*width:\s*32px;[^}]*min-width:\s*32px;/s);
+    expect(css).toMatch(/\.mp-action-icon\s*\{[^}]*width:\s*var\(--mp-action-size\);[^}]*min-width:\s*var\(--mp-action-size\);/s);
     expect(button).toContain('data-mp-tooltip={tooltip}');
     expect(button).toContain('aria-label={ariaLabel}');
   });

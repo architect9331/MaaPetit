@@ -496,7 +496,8 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
+  --mp-action-size: var(--mp-control-height);
+  height: var(--mp-action-size);
   min-width: 0;
   padding-inline: 9px;
   border: 1px solid transparent;
@@ -522,18 +523,14 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   flex-shrink: 0;
 }
 .mp-action-sm {
-  height: 28px;
+  --mp-action-size: var(--mp-control-sm);
   padding-inline: 8px;
   font-size: 12px;
 }
 .mp-action-icon {
-  width: 32px;
-  min-width: 32px;
+  width: var(--mp-action-size);
+  min-width: var(--mp-action-size);
   padding-inline: 0;
-}
-.mp-action-sm.mp-action-icon {
-  width: 28px;
-  min-width: 28px;
 }
 .mp-action-secondary {
   border-color: var(--color-border);
@@ -580,15 +577,6 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
     border-width: 0;
-  }
-}
-@media (max-width: 767px) {
-  .mp-action:not(.mp-action-sm) {
-    height: 36px;
-  }
-  .mp-action-icon:not(.mp-action-sm) {
-    width: 36px;
-    min-width: 36px;
   }
 }
 
@@ -776,18 +764,24 @@ html.dark .mp-tab.active .mp-tab-count {
 
 /* Artideck flat segmented control */
 .mp-segmented {
+  --mp-segment-height: var(--mp-control-sm);
+  /* Include the border and padding in each row, without fixing the height of wrapping groups. */
+  --mp-segment-inset: 3px;
   position: relative;
   display: inline-flex;
   align-items: center;
-  padding: 2px;
+  padding: calc(var(--mp-segment-inset) - 1px);
   border-radius: var(--radius-md);
   background: var(--color-bg-panel, var(--color-bg-tertiary));
   border: 1px solid var(--color-border);
   gap: 2px;
 }
+.mp-segmented-md {
+  --mp-segment-height: var(--mp-control-height);
+}
 .mp-seg-item,
 .mp-segmented-item {
-  height: 26px;
+  height: calc(var(--mp-segment-height) - 2 * var(--mp-segment-inset));
   padding: 0 10px;
   border-radius: var(--radius-sm);
   font-size: var(--text-body);
@@ -991,7 +985,6 @@ table.mp-table.mp-table-compact td {
   gap: 4px;
 }
 .mp-weekdays .mp-segmented-item {
-  height: 28px;
   padding-inline: 4px;
 }
 @container (width < 320px) {
@@ -1094,7 +1087,7 @@ table.mp-table.mp-table-compact td {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 36px;
+  height: var(--mp-control-height);
   max-width: 100%;
   padding: 4px;
   border-radius: var(--radius-md);
@@ -1102,6 +1095,10 @@ table.mp-table.mp-table-compact td {
   border: 1px solid var(--color-border);
   overflow: hidden;
   position: relative;
+}
+.mp-rail-sm {
+  height: var(--mp-control-sm);
+  padding-block: 1px;
 }
 .mp-ghost-icon {
   display: inline-flex;

@@ -861,6 +861,7 @@ export default function AggregatorPage() {
             {viewModeControl}
             <Button
               variant="quiet"
+              size="sm"
               iconOnly
               icon={<RefreshCw className={clsx('size-4', feed.loading && 'animate-spin')} />}
               ariaLabel={t('aggregator.refresh')}
@@ -901,6 +902,7 @@ export default function AggregatorPage() {
           {viewModeControl}
           <Button
             variant="quiet"
+            size="sm"
             iconOnly
             icon={<RefreshCw className={clsx('size-4', feed.loading && 'animate-spin')} />}
             ariaLabel={t('aggregator.refresh')}

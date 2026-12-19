@@ -1242,6 +1242,7 @@ export function FlowerWorkbenchModal({
                     }}
                   />
                   <SelectDropdown
+                    triggerClassName="mp-control-sm"
                     className="w-28"
                     ariaLabel={t('flowerWorkbench.categoryGroupAria')}
                     value={category}
@@ -1263,6 +1264,7 @@ export function FlowerWorkbenchModal({
                     }))}
                   />
                   <SelectDropdown
+                    triggerClassName="mp-control-sm"
                     className="w-28"
                     value={progressFilter}
                     onChange={(id) => {
