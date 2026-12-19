@@ -408,7 +408,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 self.assertEqual(result.target_is_gold, policy == "gold_only")
                 self.assertIs(result.aim_frame, frames[4 if retry_ret is not None else 2])
 
-    def test_coastal_release_nudges_up_to_twice_then_waits_for_solid_ring(self) -> None:
+    def test_coastal_release_nudges_once_then_waits_for_solid_ring(self) -> None:
         fish = FishShadow(460, 300, 500, 90.0, (445, 290, 30, 20), 160, source="ai_fish")
         shifted = FishShadow(500, 300, 500, 90.0, (485, 290, 30, 20), 160, source="ai_fish")
         original = CastReticle("hit", 400, 300, 0.95, 0.85, 0, 120)
@@ -416,15 +416,20 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
         centered = CastReticle("hit", 448, 300, 0.95, 0.85, 0, 120)
         dashed = CastReticle("miss", 420, 300, 0.95, 0.40, 8, 50)
         relocked = CastReticle("hit", 485, 300, 0.95, 0.85, 0, 120)
-        for reticles, detections, final, expected_moves in (
-            ([original, original, centered, centered], [[fish], [fish]], centered, 1),
-            ([original, original, mid, mid, centered, centered], [[fish], [fish], [fish]], centered, 2),
-            ([original, original, mid, mid], [[fish], []], mid, 1),
-            ([original, original, dashed, relocked, relocked], [[fish], [shifted], [shifted]], relocked, 2),
+        # The center nudge is capped at one.  Cases 2 and 4 still make two
+        # camera moves: the single nudge plus a later aim/tracking correction
+        # (the 40px unsafe-release guard, or a re-lock after a dashed ring).
+        for reticles, detections, final, expected_moves, expected_nudges in (
+            ([original, original, centered, centered], [[fish], [fish]], centered, 1, 1),
+            ([original, original, mid, mid, centered, centered], [[fish], [fish], [fish]], centered, 2, 1),
+            ([original, original, mid, mid], [[fish], []], mid, 1, 1),
+            ([original, original, dashed, relocked, relocked], [[fish], [shifted], [shifted]], relocked, 2, 1),
         ):
             with self.subTest(reticles=reticles, detections=detections):
                 runtime = _make_stub_runtime()
                 runtime.capture = Mock(side_effect=[np.zeros((2, 2, 3), dtype=np.uint8) for _ in range(len(reticles) + 1)])
+                logs: list[str] = []
+                runtime.log = lambda message, **kw: logs.append(str(message))
                 events = []
                 with (
                     patch("maapetit.agent.navigation.controller.relative_camera",
@@ -444,6 +449,7 @@ class TestAimMicroProbeAndCancelPull(unittest.TestCase):
                 self.assertEqual(result.drop_xy, (final.cx, final.cy))
                 self.assertIs(events[0], True)
                 self.assertIs(events[-1], False)
+                self.assertEqual(sum("抛竿前收心" in line for line in logs), expected_nudges)
                 self.assertEqual(len(events[1:-1]), expected_moves)
                 self.assertTrue(all(dx > 0 and dy == 0 for dx, dy in events[1:-1]))
 

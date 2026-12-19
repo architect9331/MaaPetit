@@ -2216,9 +2216,14 @@ def _confirm_inland_fish(
     skip_zones: list[SkipZone],
     chain_frame_at: float | None = None,
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
+    detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
     bank_aware: bool = False,
 ) -> tuple[FishShadow, Frame] | None:
-    """Confirm a candidate fish shadow on a second settled frame without turning the camera."""
+    """Confirm a candidate fish shadow on a second settled frame without turning the camera.
+
+    When `detect_fish_with_water` and a settled-frame water mask are available, the detector
+    reuses that mask instead of segmenting the confirmation frame again.
+    """
     delay = FISH_CONFIRM_SETTLE_S
     if chain_frame_at is not None:
         # Already stationary after a catch. Count inference towards the frame interval,
@@ -2239,8 +2244,13 @@ def _confirm_inland_fish(
             if seg2 is not None and seg2.water_px >= 2000
             else None
         )
+    detected_fishes = (
+        detect_fish_with_water(frame2, water_mask)
+        if detect_fish_with_water is not None and water_mask is not None
+        else detect_fish(frame2)
+    )
     fishes2 = filter_castable_inland_fishes(
-        detect_fish(frame2),
+        detected_fishes,
         target_quality=target_quality,
         skip_zones=skip_zones,
         now=task_time.monotonic(),
@@ -3876,6 +3886,7 @@ def _run_confirmed_school_session(
                             target_quality=target_quality,
                             skip_zones=skip_zones,
                             segment_frame=segment_frame,
+                            detect_fish_with_water=detect_patrol_fish_with_water,
                             bank_aware=bank_aware,
                         )
                         if alt_confirmed is not None:
@@ -3924,6 +3935,7 @@ def _run_confirmed_school_session(
             skip_zones=skip_zones,
             chain_frame_at=chain_frame_at,
             segment_frame=segment_frame,
+            detect_fish_with_water=detect_patrol_fish_with_water,
             bank_aware=bank_aware,
         )
         if next_confirmed is None:
@@ -5046,21 +5058,27 @@ def _run_inland_session(
                     patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
                     # The patrol frame was captured while still moving. Measure the bank
                     # on the settled confirmation frame and share that mask with detection.
+                    # _confirm_inland_fish segments that frame once, then invokes the detector,
+                    # so the mask is captured in the segment call instead of segmented again.
                     confirmed_water: Frame | None = None
+                    confirm_with_water = approach_shore or bank is not None
 
-                    def detect_confirmed(img: Frame) -> list[FishShadow]:
+                    def segment_confirmed(img: Frame) -> InlandSegResult | None:
                         nonlocal confirmed_water
                         seg = segment_water_only(img)
                         confirmed_water = seg.water_mask if seg is not None and seg.water_px >= 2000 else None
+                        return seg
+
+                    def detect_confirmed(img: Frame) -> list[FishShadow]:
                         return detect_patrol_fish(img, confirmed_water)
 
                     confirmed = _confirm_inland_fish(
                         runtime,
                         best_fish,
-                        detect_confirmed if approach_shore or bank is not None else detect_fish,
+                        detect_confirmed if confirm_with_water else detect_fish,
                         target_quality=target_quality,
                         skip_zones=skip_zones,
-                        segment_frame=segment_water_only,
+                        segment_frame=segment_confirmed if confirm_with_water else segment_water_only,
                         bank_aware=cast_strategy.key == "adaptive_flick",
                     )
                     if runtime.stopped:

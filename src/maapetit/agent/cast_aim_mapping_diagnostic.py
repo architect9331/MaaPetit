@@ -136,6 +136,9 @@ _RETICLE_SEARCH_MOVES: tuple[tuple[int, int], ...] = (
 # than total displacement, otherwise that tangential slide looks like motion.
 _RANGE_SWEEP_MIN_PROGRESS_PX = 3.0
 _RANGE_SWEEP_STALL_FRAMES = 2
+# A ray that never leaves the anchor (for example a downward direction with no
+# third-person fan extent) must not be recorded as an outer boundary point.
+_RANGE_MIN_ENDPOINT_PX = 8.0
 
 
 def build_local_points(samples: Iterable[MappingSample]) -> tuple[LocalGainPoint, ...]:
@@ -827,12 +830,18 @@ class _MappingDiagnosticSession:
                 # skipped input is not treated as the edge.  The reticle may slide
                 # tangentially after clamping, so forward progress along the ray
                 # is the boundary signal rather than total displacement.
+                # The circle is completed with downward rays: some third-person
+                # camera angles do have a downward fan extent, and a direction
+                # without one is skipped when the reticle cannot leave the anchor.
                 # Midpoints of the measured rays are safe mapping targets inside
                 # the fan.
                 direction_specs = (
                     ("up", 0.0, -1.0),
                     ("up_right", 1.0, -1.0),
                     ("right", 1.0, 0.0),
+                    ("down_right", 1.0, 1.0),
+                    ("down", 0.0, 1.0),
+                    ("down_left", -1.0, 1.0),
                     ("left", -1.0, 0.0),
                     ("up_left", -1.0, -1.0),
                 )
@@ -854,8 +863,18 @@ class _MappingDiagnosticSession:
                     if not boundary_found:
                         self.cancelled, self.reason = True, "range_boundary_not_found"
                         break
-                    endpoints.append((name, endpoint.cx, endpoint.cy))
-                    self.observe(self.evidence.last_frame, endpoint)
+                    if math.hypot(endpoint.cx - anchor.cx, endpoint.cy - anchor.cy) < _RANGE_MIN_ENDPOINT_PX:
+                        # A third-person cast fan may have no downward extent;
+                        # the sweep then stops at (or immediately recovers to)
+                        # the anchor.  Keep measuring the remaining directions
+                        # instead of publishing an interior point as boundary.
+                        self.runtime.log(
+                            f"可达范围扫描 {name}：准星未离开锚点，按该方向无可达范围跳过。",
+                            detail=True,
+                        )
+                    else:
+                        endpoints.append((name, endpoint.cx, endpoint.cy))
+                        self.observe(self.evidence.last_frame, endpoint)
                     returned = self.navigate_to(anchor.cx, anchor.cy, edge)
                     if returned is None:
                         break

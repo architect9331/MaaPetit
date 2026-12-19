@@ -121,9 +121,12 @@ class MovingSpeedRange:
         self.direct_max_speed_px_s = max(
             self.direct_floor_px_s, self.direct_max_speed_px_s
         )
+        # The predictive floor is anchored to the direct *learning* floor, the
+        # same reference ``apply_learning_floors`` uses.  Tying it to the current
+        # direct ceiling made the two entry points disagree after every reload.
         self.predict_floor_px_s = min(
             SPEED_HARD_MAX_PX_S,
-            max(self.predict_floor_px_s, self.direct_max_speed_px_s + SPEED_MIN_PREDICT_GAP_PX_S),
+            max(self.predict_floor_px_s, self.direct_floor_px_s + SPEED_MIN_PREDICT_GAP_PX_S),
         )
         reference = float(self.reference_direct_px_s)
         if not math.isfinite(reference) or reference <= 0.0:
@@ -133,6 +136,9 @@ class MovingSpeedRange:
         self.lead_max_px = max(0.0, min(MAX_LEAD_PX, float(self.lead_max_px)))
         if self.lead_boundary_px > 0.0:
             self.lead_max_px = min(self.lead_max_px, self.lead_boundary_px)
+        # A restored state may carry an old predictive ceiling next to an
+        # already-measured lead.  The lead is authoritative, so mirror it now.
+        self._sync_predict_track()
 
     @staticmethod
     def _speed(vx: float, vy: float) -> float | None:
@@ -140,9 +146,58 @@ class MovingSpeedRange:
         return speed if math.isfinite(speed) else None
 
     @property
+    def predict_ceiling_px_s(self) -> float:
+        """Authoritative predictive speed ceiling for steering and learning.
+
+        Once a lead ceiling has been measured it is the single source of truth:
+        the largest speed whose required screen lead still fits inside
+        ``lead_max_px``.  Until then the learnable ``predict_max_speed_px_s``
+        prior stands in.  The legacy ``predict_max_speed_px_s`` field mirrors
+        this property whenever the lead ceiling is known.
+        """
+        if self.lead_max_known:
+            ceiling = self.direct_max_speed_px_s + self.lead_max_px / self.lead_time_s
+            return min(SPEED_HARD_MAX_PX_S, ceiling)
+        return self.predict_max_speed_px_s
+
+    @property
+    def probe_max_speed_px_s(self) -> float:
+        """Upper bound of the first-probe window while no lead is known yet.
+
+        A probe measures how much screen lead the reticle can hold, so it is
+        worth running up to the fastest speed a full, usable lead could
+        release.  Faster fish stay in follow and never open a probe that could
+        not yield a releasable ceiling.  This keeps the initial window
+        independent of a learned predictive prior that may have collapsed to
+        only a few px/s above the direct tier.
+        """
+        usable_lead = MAX_LEAD_PX * LEAD_MAX_USABLE_RATIO
+        return min(
+            SPEED_HARD_MAX_PX_S,
+            self.direct_max_speed_px_s + usable_lead / self.lead_time_s,
+        )
+
+    @property
     def max_speed_px_s(self) -> float:
         """Compatibility alias: the absolute ceiling when lead is enabled."""
-        return self.predict_max_speed_px_s
+        return self.predict_ceiling_px_s
+
+    def allows_lead_probe(
+        self, vx: float, vy: float, *, lead_enabled: bool = True
+    ) -> bool:
+        """Whether this measurement should open the first lead probe.
+
+        The probe trigger previously reused the predictive speed prior, which
+        could sit only a few px/s above the direct tier and left medium-speed
+        fish permanently in follow.  The probe window now spans the whole
+        range a fully usable lead could release.
+        """
+        if not lead_enabled or self.lead_max_known:
+            return False
+        speed = self._speed(vx, vy)
+        if speed is None:
+            return False
+        return self.direct_max_speed_px_s < speed <= self.probe_max_speed_px_s + _EPS
 
     def band(self, vx: float, vy: float, *, lead_enabled: bool) -> SpeedBand:
         """Classify a fresh measurement into direct / predict / follow."""
@@ -151,7 +206,7 @@ class MovingSpeedRange:
             return "unknown"
         if speed <= self.direct_max_speed_px_s + _EPS:
             return "direct"
-        if lead_enabled and speed <= self.predict_max_speed_px_s + _EPS:
+        if lead_enabled and speed <= self.predict_ceiling_px_s + _EPS:
             return "predict"
         return "follow"
 
@@ -167,29 +222,60 @@ class MovingSpeedRange:
         raw = LEAD_BASE_TIME_S * reference / current
         return min(LEAD_MAX_TIME_S, max(LEAD_MIN_TIME_S, raw))
 
+    def _clamp_predict_ceiling(
+        self, ceiling: float, *, apply_floor: bool = True
+    ) -> float:
+        floor = self.direct_max_speed_px_s + SPEED_MIN_PREDICT_GAP_PX_S
+        if apply_floor:
+            floor = max(floor, self.predict_floor_px_s)
+        return round(
+            min(SPEED_HARD_MAX_PX_S, max(floor, float(ceiling))), 4
+        )
+
+    def _sync_predict_track(self) -> None:
+        """Mirror the authoritative predictive ceiling into the legacy field."""
+        self.predict_max_speed_px_s = self._clamp_predict_ceiling(
+            self.predict_ceiling_px_s
+        )
+
+    def _set_predict_ceiling(self, ceiling: float) -> None:
+        """Write the authoritative predictive ceiling to whichever track owns it.
+
+        With a measured lead the ceiling is converted back into ``lead_max_px``
+        so steering, learning and the legacy speed field cannot drift apart.
+        The learning floor still bounds the mirrored prior, but a measured lead
+        smaller than that floor is not silently widened by a failed cast.
+        """
+        if self.lead_max_known:
+            ceiling = self._clamp_predict_ceiling(ceiling, apply_floor=False)
+            max_lead = MAX_LEAD_PX
+            if self.lead_boundary_px > 0.0:
+                max_lead = min(max_lead, self.lead_boundary_px)
+            lead = (ceiling - self.direct_max_speed_px_s) * self.lead_time_s
+            self.lead_max_px = round(max(0.0, min(max_lead, lead)), 4)
+            self._sync_predict_track()
+            return
+        self.predict_max_speed_px_s = self._clamp_predict_ceiling(ceiling)
+
     def adaptive_band(
         self, vx: float, vy: float, *, lead_enabled: bool
     ) -> SpeedBand:
         """Classify with the measured lead ceiling when it is available.
 
-        Before a ceiling has been measured, fall back to the old prediction
-        tier so a cast cannot get stuck while a first probe is pending.  The
-        controller still waits for that probe before releasing a predictive
-        cast; this fallback only governs the steering state.
+        Until the first lead ceiling is measured, speeds inside the probe
+        window (``direct < speed <= probe_max``) count as predictive so a
+        medium-speed fish reaches verification and can open the probe.  The
+        narrow learned prior must not park those fish in follow: follow never
+        spends a release attempt or a probe, so the ceiling would never be
+        measured.  Speeds above the usable full-lead range still follow.
         """
-        speed = self._speed(vx, vy)
-        if speed is None:
-            return "unknown"
-        if speed <= self.direct_max_speed_px_s + _EPS:
-            return "direct"
-        if not lead_enabled:
-            return "follow"
-        if self.lead_max_known:
-            required = max(0.0, speed - self.direct_max_speed_px_s) * self.lead_time_s
-            return "predict" if required <= self.lead_max_px + _EPS else "follow"
-        if speed <= self.predict_max_speed_px_s + _EPS:
+        if (
+            lead_enabled
+            and not self.lead_max_known
+            and self.allows_lead_probe(vx, vy, lead_enabled=True)
+        ):
             return "predict"
-        return "follow"
+        return self.band(vx, vy, lead_enabled=lead_enabled)
 
     def adaptive_offset(
         self, vx: float, vy: float, *, lead_enabled: bool = True
@@ -221,6 +307,15 @@ class MovingSpeedRange:
         self.lead_max_px = round(
             min(MAX_LEAD_PX, self.lead_boundary_px * LEAD_MAX_USABLE_RATIO), 4
         )
+        self._sync_predict_track()
+
+    def restore_lead_state(self, lead_max_px: float, lead_boundary_px: float) -> None:
+        """Restore a per-cast lead snapshot and refresh the mirrored prior."""
+        self.lead_max_px = max(0.0, min(MAX_LEAD_PX, float(lead_max_px)))
+        self.lead_boundary_px = max(0.0, min(MAX_LEAD_PX, float(lead_boundary_px)))
+        if self.lead_boundary_px > 0.0:
+            self.lead_max_px = min(self.lead_max_px, self.lead_boundary_px)
+        self._sync_predict_track()
 
     def within_range(self, vx: float, vy: float, *, lead_enabled: bool = True) -> bool:
         """Whether this speed may be released rather than only followed."""
@@ -270,7 +365,7 @@ class MovingSpeedRange:
                 return self.direct_max_speed_px_s
             old = self.direct_max_speed_px_s
             ceiling = min(
-                self.predict_max_speed_px_s - SPEED_MIN_PREDICT_GAP_PX_S,
+                max(old, self.predict_ceiling_px_s - SPEED_MIN_PREDICT_GAP_PX_S),
                 self.reference_direct_px_s * SPEED_DIRECT_CEILING_RATIO,
             )
             promoted = round(min(ceiling, old + SPEED_RELAX_STEP_PX_S), 4)
@@ -278,22 +373,25 @@ class MovingSpeedRange:
             if promoted == old:
                 return None
             self.direct_max_speed_px_s = promoted
+            self._sync_predict_track()
             self.direct_near_successes = 0
             return self.direct_max_speed_px_s
         self.direct_near_successes = 0
-        if speed < self.predict_max_speed_px_s - SPEED_RELAX_MARGIN_PX_S:
+        old = self.predict_ceiling_px_s
+        if speed < old - SPEED_RELAX_MARGIN_PX_S:
             self.predict_near_successes = 0
             return self.predict_max_speed_px_s
         self.predict_near_successes += 1
         if self.predict_near_successes < SPEED_RELAX_MIN_SUCCESSES:
             return self.predict_max_speed_px_s
-        old = self.predict_max_speed_px_s
         # A caught prediction may be promoted above the initial 95 px/s ceiling,
         # but never beyond the tracker's hard sample ceiling (220 px/s).
         promoted = round(min(SPEED_HARD_MAX_PX_S, old + SPEED_RELAX_STEP_PX_S), 4)
-        if promoted == old:
+        if promoted <= old + _EPS:
             return None
-        self.predict_max_speed_px_s = promoted
+        self._set_predict_ceiling(promoted)
+        if self.predict_ceiling_px_s <= old + _EPS:
+            return None
         self.predict_near_successes = 0
         return self.predict_max_speed_px_s
 
@@ -353,10 +451,13 @@ class MovingSpeedRange:
             )
             tightened = min(old, round(tightened, 4))
             self.direct_max_speed_px_s = tightened
-            self.predict_max_speed_px_s = max(
-                self.predict_max_speed_px_s,
-                tightened + SPEED_MIN_PREDICT_GAP_PX_S,
-            )
+            if self.lead_max_known:
+                self._sync_predict_track()
+            else:
+                self.predict_max_speed_px_s = max(
+                    self.predict_max_speed_px_s,
+                    tightened + SPEED_MIN_PREDICT_GAP_PX_S,
+                )
             changed = tightened < old - _EPS
             if changed:
                 failures.clear()
@@ -365,9 +466,10 @@ class MovingSpeedRange:
         if used == "predict":
             self.predict_escapes += 1
             self.predict_near_successes = 0
+            old = self.predict_ceiling_px_s
             if not self._near_boundary(
                 speed,
-                self.predict_max_speed_px_s,
+                old,
                 require_above=self.direct_max_speed_px_s,
             ):
                 return False
@@ -377,7 +479,6 @@ class MovingSpeedRange:
             if len(failures) < SPEED_TIGHTEN_MIN_FAILURES:
                 return False
             median_failure = statistics.median(failures)
-            old = self.predict_max_speed_px_s
             candidate = min(
                 old - SPEED_TIGHTEN_STEP_PX_S,
                 median_failure - SPEED_TIGHTEN_STEP_PX_S,
@@ -388,8 +489,8 @@ class MovingSpeedRange:
             )
             tightened = max(floor, old - SPEED_MAX_TIGHTEN_STEP_PX_S, candidate)
             tightened = min(old, round(tightened, 4))
-            self.predict_max_speed_px_s = tightened
-            changed = tightened < old - _EPS
+            self._set_predict_ceiling(tightened)
+            changed = self.predict_ceiling_px_s < old - _EPS
             if changed:
                 failures.clear()
             self.last_rejected_speed_px_s = round(median_failure, 4)
@@ -431,6 +532,8 @@ class MovingSpeedRange:
         )
         self.predict_max_speed_px_s = round(self.predict_max_speed_px_s, 4)
         self.predict_floor_px_s = round(self.predict_floor_px_s, 4)
+        if self.lead_max_known:
+            self._sync_predict_track()
 
     @property
     def lead_s(self) -> float:

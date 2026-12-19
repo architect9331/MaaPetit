@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import replace
 import json
 import os
@@ -459,12 +460,15 @@ class MappingDiagnosticTests(TestCase):
                 "right": (880, 300),
                 "left": (400, 300),
                 "up_left": (400, 180),
+                "down_right": (880, 380),
+                "down": (640, 380),
+                "down_left": (400, 380),
             },
         )
-        self.assertEqual(len(observer_calls), 12)
+        self.assertEqual(len(observer_calls), 18)
         self.assertTrue(all(hint is not None for hint in observer_calls))
         targets = {(round(s.target_x), round(s.target_y)) for s in result.samples}
-        self.assertEqual(len(targets), 6)
+        self.assertEqual(len(targets), 9)
         for expected in (
             (640, 300),
             (640, 234),
@@ -472,6 +476,9 @@ class MappingDiagnosticTests(TestCase):
             (772, 300),
             (508, 300),
             (508, 234),
+            (640, 344),
+            (772, 344),
+            (508, 344),
         ):
             self.assertTrue(
                 any(
@@ -1979,7 +1986,7 @@ class IndependentCastAimEntryTests(TestCase):
             legacy_path = Path(tmp) / "config" / "flick_calibration" / "coastal-1280x720.json"
             self.assertFalse(legacy_path.exists())
 
-    def test_legacy_flick_turn_skips_finish_commit_and_cache_save(self) -> None:
+    def test_legacy_flick_turn_leaves_no_learnable_sample_and_skips_cache_save(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         base = cv_mod.FishShadow(900, 340, 400, 82, (880, 325, 40, 30), 180, False, "ai_fish")
         positions = (900, 920, 940, 920, 900, 900)
@@ -2042,9 +2049,15 @@ class IndependentCastAimEntryTests(TestCase):
                 )
                 tracker.finish_flick(rt, result)  # type: ignore[arg-type]
                 self.assertEqual(result.status, "hit_cast", "\n".join(logs))
-                self.assertFalse(tracker.cast_learning_clean, "\n".join(logs))
-                self.assertEqual(tracker.cast_learning_reason, "鱼影掉头")
-                commit.assert_not_called()
+                # A fish turn is not a dirty cast: it produces no learnable
+                # sample, so learning stays clean and nothing is saved.  The
+                # model commit still runs, but with an empty sample set.
+                self.assertTrue(tracker.cast_learning_clean, "\n".join(logs))
+                self.assertEqual(tracker.cast_learning_reason, "")
+                commit.assert_called_once()
+                committed_trial, committed_success = commit.call_args.args
+                self.assertEqual(committed_trial.best, [None, None])
+                self.assertTrue(committed_success)
                 save.assert_not_called()
                 legacy_path = Path(tmp) / "config" / "flick_calibration" / "coastal-1280x720.json"
                 self.assertFalse(legacy_path.exists())
@@ -2200,6 +2213,174 @@ class IndependentCastAimEntryTests(TestCase):
         self.assertFalse(tracker.lead_probe_in_progress)
         self.assertFalse(tracker.moving_speed_range.lead_max_known)
         self.assertTrue(any("先回退提前量" in message for message in logs))
+
+    def test_handle_verified_hit_skips_center_nudge_for_direct_and_predict(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        fish = cv_mod.FishShadow(500, 300, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish")
+        ret = cv_mod.CastReticle("hit", 510, 300, 0.96, 0.96, 0, 180)
+        base = cv_mod._TrackedFish.from_live(fish, 0.0)
+        cases = (
+            (0.0, 0, "direct"),
+            (60.0, 1, "predict"),
+        )
+        for speed, vel_samples, expected_band in cases:
+            # Both cases have moving_measured == False (vel_samples < 2), so
+            # the old skip_center_nudge=moving_measured logic would have sent a
+            # center nudge and forced a second verification round.
+            tracked = replace(
+                base, vx=speed, vy=0.0, vel_samples=vel_samples, last_seen_at=0.0,
+            )
+            speed_range = MovingSpeedRange()
+            tracker = cv_mod.CoastalAdaptiveTracker()
+            tracker.moving_speed_range = speed_range
+            self.assertEqual(
+                speed_range.adaptive_band(speed, 0.0, lead_enabled=True),
+                expected_band,
+            )
+            logs: list[str] = []
+            runtime = SimpleNamespace(
+                stopped=False,
+                controller=None,
+                sleep=lambda _seconds: None,
+                log=lambda message, **kw: logs.append(str(message)),
+            )
+            phase = cv_mod._ApproachTarget(target=tracked)
+            exit_hit = cv_mod._ExitHitLocked(ret=ret, aim_frame=frame, target=tracked)
+            with patch.object(
+                entry_mod, "_confirm_verified_hit", return_value=exit_hit
+            ) as confirm:
+                step = entry_mod._handle_verified_hit(
+                    runtime=runtime,  # type: ignore[arg-type]
+                    ret=ret,
+                    phase=phase,
+                    frame=frame,
+                    now_t=1.0,
+                    aim_deadline=4.0,
+                    center_nudges_done=0,
+                    speed_range=speed_range,
+                    adaptive_enabled=True,
+                    adaptive_lead_ready=False,
+                    speed_wait_logged=False,
+                    quality_policy="all",
+                    track_coastal_target=True,
+                    active_tracker=tracker,
+                    servo=SimpleNamespace(),  # type: ignore[arg-type]
+                    evidence=cv_mod._AimEvidence(frame),
+                    trial_active=False,
+                    trace_approach=False,
+                    scan_fish=lambda *a, **kw: [],
+                    detect_reticle=lambda *a, **kw: ret,
+                    abort_check=None,
+                    move_fn=lambda *a, **kw: True,
+                    monotonic_fn=lambda: 1.0,
+                )
+            self.assertEqual(confirm.call_count, 1, expected_band)
+            self.assertIs(confirm.call_args.kwargs["skip_center_nudge"], True)
+            self.assertEqual(confirm.call_args.kwargs["center_nudges_done"], 0)
+            self.assertEqual(step.action, "break", expected_band)
+            self.assertIs(step.loop_exit, exit_hit)
+            self.assertTrue(step.verification_attempted)
+            self.assertEqual(step.center_nudges_done, 0)
+            self.assertFalse(any("收心" in message for message in logs), logs)
+
+    def test_handle_verified_hit_keeps_follow_and_unknown_waits(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        fish = cv_mod.FishShadow(500, 300, 300, 80.0, (460, 260, 80, 80), 400.0, False, "ai_fish")
+        ret = cv_mod.CastReticle("hit", 510, 300, 0.96, 0.96, 0, 180)
+        base = cv_mod._TrackedFish.from_live(fish, 0.0)
+        fast = replace(base, vx=200.0, vy=0.0, vel_samples=2)
+        cases = (
+            ("follow", cv_mod._ApproachTarget(target=fast)),
+            ("unknown", cv_mod._AwaitingTarget()),
+        )
+        for expected, phase in cases:
+            speed_range = MovingSpeedRange()
+            tracker = cv_mod.CoastalAdaptiveTracker()
+            tracker.moving_speed_range = speed_range
+            logs: list[str] = []
+            scans: list[object] = []
+            runtime = SimpleNamespace(
+                stopped=False,
+                controller=None,
+                sleep=lambda _seconds: None,
+                log=lambda message, **kw: logs.append(str(message)),
+            )
+
+            def refresh(current_phase, *_args, **_kwargs):
+                return current_phase
+
+            with (
+                patch.object(entry_mod, "_confirm_verified_hit") as confirm,
+                patch.object(entry_mod, "_refresh_phase_from_scan", side_effect=refresh),
+            ):
+                step = entry_mod._handle_verified_hit(
+                    runtime=runtime,  # type: ignore[arg-type]
+                    ret=ret,
+                    phase=phase,
+                    frame=frame,
+                    now_t=1.0,
+                    aim_deadline=4.0,
+                    center_nudges_done=0,
+                    speed_range=speed_range,
+                    adaptive_enabled=True,
+                    adaptive_lead_ready=False,
+                    speed_wait_logged=False,
+                    quality_policy="all",
+                    track_coastal_target=True,
+                    active_tracker=tracker,
+                    servo=SimpleNamespace(),  # type: ignore[arg-type]
+                    evidence=cv_mod._AimEvidence(frame),
+                    trial_active=False,
+                    trace_approach=False,
+                    scan_fish=lambda *a, **kw: scans.append(phase) or [],
+                    detect_reticle=lambda *a, **kw: ret,
+                    abort_check=None,
+                    move_fn=lambda *a, **kw: True,
+                    monotonic_fn=lambda: 1.0,
+                )
+            confirm.assert_not_called()
+            self.assertEqual(step.action, "proceed", expected)
+            self.assertEqual(step.center_nudges_done, 0)
+            if expected == "follow":
+                self.assertEqual(len(scans), 1)
+                self.assertTrue(step.rechecked)
+                self.assertTrue(step.speed_wait_logged)
+                self.assertTrue(any("跟随鱼影" in message for message in logs), logs)
+            else:
+                self.assertEqual(scans, [])
+                self.assertFalse(step.rechecked)
+                self.assertFalse(step.speed_wait_logged)
+
+    def test_two_step_direct_cast_releases_after_one_verification(self) -> None:
+        for speed, expected_band in ((20.0, "direct"), (60.0, "predict")):
+            tracker = cv_mod.CoastalAdaptiveTracker()
+            verified: list[dict[str, object]] = []
+            frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+
+            def confirm_effect(call, phase, ret, kwargs):
+                verified.append(kwargs)
+                return cv_mod._ExitHitLocked(
+                    ret=ret, aim_frame=frame, target=phase.target,
+                )
+
+            def steering_effect(phase, ret, kwargs):
+                return cv_mod._SteeringMove(phase=phase, move=None, direct=False)
+
+            result, confirm_calls, _refresh, _steering, logs = self._run_adaptive_probe(
+                tracker=tracker,
+                confirm_effect=confirm_effect,
+                steering_effect=steering_effect,
+                refresh_speeds=[speed],
+                vx=speed,
+            )
+            text = "\n".join(logs)
+            self.assertEqual(getattr(result, "status", None), "hit_cast", text)
+            self.assertEqual(len(confirm_calls), 1, expected_band)
+            self.assertEqual(len(verified), 1, expected_band)
+            self.assertIs(verified[0]["skip_center_nudge"], True)
+            self.assertEqual(verified[0]["center_nudges_done"], 0)
+            self.assertNotIn("收心", text)
+            self.assertNotIn("第二轮校验", text)
 
     def test_session_tracker_has_trial_and_clears_after_cast(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
@@ -2468,3 +2649,221 @@ class IndependentCastAimEntryTests(TestCase):
                         mode="pond",
                     )
         self.assertFalse(any("标定执行过程中发生异常" in line for line in logs))
+
+    def _run_reticle_timeout_case(
+        self,
+        *,
+        reticles: list[cv_mod.CastReticle],
+        steering,
+        is_clamped: bool | None = None,
+        timeout_s: float = 8.0,
+        response_timeout_s: float = 0.0,
+        min_samples: int = 1,
+    ):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        fish = cv_mod.FishShadow(900, 340, 400, 82, (880, 325, 40, 30), 180, False, "ai_fish")
+        clock = [0.0]
+        logs: list[str] = []
+        sequence = list(reticles)
+        state = {"detect": 0, "capture": 0}
+        steering_calls: list[tuple[object, object, dict[str, object]]] = []
+        calibrate_calls: list[tuple[cv_mod.CastReticle, bool, bool]] = []
+
+        def capture():
+            state["capture"] += 1
+            frame[0, 0, 0] = state["capture"] % 251
+            return frame
+
+        def sleep(seconds):
+            clock[0] += max(0.0, float(seconds))
+
+        def detect(_frame, **_kwargs):
+            index = min(state["detect"], len(sequence) - 1)
+            state["detect"] += 1
+            return sequence[index]
+
+        def refresh(phase, _ret, _fishes, _now, **_kwargs):
+            return phase
+
+        def calibrate_effect(servo_self, ret, *, direct=False):
+            calibrate_calls.append((ret, direct, servo_self.has_motion_sample(ret)))
+            return None
+
+        def steering_effect(phase, ret, *args, **kwargs):
+            steering_calls.append((phase, ret, dict(kwargs)))
+            return steering(phase, len(steering_calls), ret, kwargs)
+
+        def confirm_effect(*, frame, ret, cur_target, **kwargs):
+            return cv_mod._DirectHitConfirmed(
+                exit_state=cv_mod._ExitHitLocked(ret=ret, aim_frame=frame, target=cur_target),
+                center_nudge_used=False,
+            )
+
+        def execute_cancel_effect(exit_state, **kwargs):
+            return cv_mod._ReleaseCancelled(
+                reason=str(getattr(exit_state, "reason", "timeout")),
+                on_red=True,
+                target=getattr(exit_state, "target", None),
+            )
+
+        def settle_cancelled_effect(plan, **kwargs):
+            return cv_mod.AimResult(
+                "cancelled", frame, cancel_reason=getattr(plan, "reason", None)
+            )
+
+        runtime = SimpleNamespace(
+            stopped=False,
+            controller=object(),
+            capture_vertical_scale=1.0,
+            frame_viewport=SimpleNamespace(content_size=(1280, 720)),
+            capture=capture,
+            sleep=sleep,
+            find_text=lambda *a, **kw: None,
+            log=lambda message, **kw: logs.append(str(message)),
+        )
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.record_reticle_gain(4.0, 4.0)
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch.object(entry_mod, "_CAST_RESPONSE_TIMEOUT_S", response_timeout_s)
+            )
+            stack.enter_context(
+                patch.object(entry_mod, "_CAST_RESPONSE_MIN_FRESH_SAMPLES", min_samples)
+            )
+            stack.enter_context(
+                patch.object(entry_mod, "_confirm_direct_hit", side_effect=confirm_effect)
+            )
+            stack.enter_context(
+                patch.object(entry_mod, "_refresh_phase_from_scan", side_effect=refresh)
+            )
+            stack.enter_context(
+                patch.object(entry_mod, "_compute_steering_step", side_effect=steering_effect)
+            )
+            stack.enter_context(
+                patch.object(entry_mod, "_execute_cancel_pull", side_effect=execute_cancel_effect)
+            )
+            stack.enter_context(
+                patch.object(
+                    entry_mod, "_settle_cancelled_release", side_effect=settle_cancelled_effect
+                )
+            )
+            stack.enter_context(
+                patch.object(entry_mod._CastAimReticleServo, "calibrate", calibrate_effect)
+            )
+            if is_clamped is not None:
+                stack.enter_context(
+                    patch.object(
+                        entry_mod._CastAimReticleServo, "is_clamped", return_value=is_clamped
+                    )
+                )
+            stack.enter_context(
+                patch("maapetit.agent.navigation.controller.relative_camera", return_value=True)
+            )
+            stack.enter_context(patch.object(fv_mod, "set_left_hold", return_value=True))
+            stack.enter_context(
+                patch(
+                    "maapetit.agent.task_control.task_time.monotonic",
+                    side_effect=lambda: clock[0],
+                )
+            )
+            result = entry_mod._aim_and_cast_reticle_v2_core(
+                runtime,  # type: ignore[arg-type]
+                SimpleNamespace(release=lambda: None, check=lambda: None),  # type: ignore[arg-type]
+                SimpleNamespace(detect_cast_reticle=detect),  # type: ignore[arg-type]
+                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False),  # type: ignore[arg-type]
+                mode="strict",
+                initial_target=fish,
+                ocean_side="right",
+                timeout_s=timeout_s,
+                fish_detector=lambda _frame: [],
+                direct_first_move=True,
+                predictive_lead=False,
+                verify_fish_before_release=False,
+                tracker=tracker,
+            )
+        return result, logs, steering_calls, calibrate_calls
+
+    def test_response_retry_budget_resets_after_recovery(self) -> None:
+        def miss(x: int) -> cv_mod.CastReticle:
+            return cv_mod.CastReticle("miss", x, 340, 0.9, 0.4, 8, 50)
+
+        reticles = [
+            miss(500), miss(500), miss(500),
+            miss(530), miss(530), miss(530),
+            miss(560), miss(560), miss(560),
+            miss(590),
+            cv_mod.CastReticle("hit", 590, 340, 0.95, 0.97, 0, 195),
+        ]
+        result, logs, _steering_calls, _calibrate_calls = self._run_reticle_timeout_case(
+            reticles=reticles,
+            steering=lambda phase, _index, _ret, _kwargs: cv_mod._SteeringMove(
+                phase=phase, move=(200, 0), direct=False
+            ),
+        )
+        text = "\n".join(logs)
+        self.assertEqual(result.status, "hit_cast", text)
+        self.assertEqual(text.count("重新定位后限幅重试"), 3, text)
+        self.assertNotIn("多次纠偏仍未响应", text)
+
+    def test_response_retry_exhaustion_reaches_clamp_out_of_range(self) -> None:
+        ret = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
+        result, logs, _steering_calls, _calibrate_calls = self._run_reticle_timeout_case(
+            reticles=[ret],
+            steering=lambda phase, _index, _ret, _kwargs: cv_mod._SteeringMove(
+                phase=phase, move=(200, 0), direct=False
+            ),
+            is_clamped=True,
+        )
+        text = "\n".join(logs)
+        self.assertEqual(result.status, "cancelled", text)
+        self.assertEqual(result.cancel_reason, "out_of_range", text)
+        self.assertNotIn("闭环瞄准超时未触发实线命中", text)
+
+    def test_settling_timeout_clears_gain_history_before_direct_calibration(self) -> None:
+        ret = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
+
+        def steering(phase, index, _ret, _kwargs):
+            if index == 1:
+                return cv_mod._SteeringMove(phase=phase, move=(200, 0), direct=True)
+            return cv_mod._ExitNeedCancelPull(
+                reason="test_end",
+                abort_triggered=False,
+                target=cv_mod._phase_target(phase),
+            )
+
+        _result, logs, _steering_calls, calibrate_calls = self._run_reticle_timeout_case(
+            reticles=[ret],
+            steering=steering,
+        )
+        direct_calls = [
+            (ret, direct, has_sample)
+            for ret, direct, has_sample in calibrate_calls
+            if direct
+        ]
+        self.assertEqual(len(direct_calls), 1, (calibrate_calls, logs))
+        self.assertFalse(direct_calls[0][2], (calibrate_calls, logs))
+
+    def test_observe_release_target_skips_missing_capture_frame(self) -> None:
+        fish = cv_mod.FishShadow(900, 340, 400, 82, (880, 325, 40, 30), 180, False, "ai_fish")
+        clock = [0.0]
+        scan_calls: list[object] = []
+        runtime = SimpleNamespace(
+            stopped=False,
+            capture=lambda: None,
+            sleep=lambda seconds: clock.__setitem__(0, clock[0] + float(seconds)),
+            log=lambda *a, **kw: None,
+        )
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        self.assertTrue(tracker.cast_learning_clean)
+        result = entry_mod._observe_release_target(
+            runtime,  # type: ignore[arg-type]
+            active_tracker=tracker,
+            scan_fish=lambda frame, *args, **kwargs: scan_calls.append(frame) or [],
+            obs_target=cv_mod._TrackedFish.from_initial(fish, 0.0),
+            track_coastal_target=True,
+            quality_policy="all",
+            monotonic_fn=lambda: clock[0],
+        )
+        self.assertIsNone(result)
+        self.assertEqual(scan_calls, [])
+        self.assertFalse(tracker.cast_learning_clean)

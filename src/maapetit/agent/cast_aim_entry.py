@@ -140,6 +140,8 @@ _CAST_LEAD_PROBE_STOP_FRAMES = 2
 _CAST_LEAD_PROBE_SETTLE_FRAMES = 1
 _CAST_RESPONSE_MAX_RETRIES = 2
 _CAST_RESPONSE_MIN_FRESH_SAMPLES = 3
+_CAST_CLAMPED_TIMEOUT_LIMIT = 2
+_CAST_CLAMPED_MIN_SAMPLES = 3
 _CAST_RELEASE_OBSERVATION_S = 0.42
 _CAST_RELEASE_OBSERVATION_STEP_S = 0.06
 
@@ -793,10 +795,9 @@ def _handle_verified_hit(
     if (
         adaptive_enabled
         and adaptive_lead_ready
+        and tracked is not None
         and has_velocity_estimate
-        and measured_speed > speed_range.direct_max_speed_px_s
-        and measured_speed <= speed_range.predict_max_speed_px_s + 1e-6
-        and not speed_range.lead_max_known
+        and speed_range.allows_lead_probe(tracked.vx, tracked.vy)
         and active_tracker.cast_learning_clean
         and (
             not active_tracker.lead_probe_attempted
@@ -950,6 +951,11 @@ def _handle_verified_hit(
         and tracked.vel_samples >= 2
         and math.isfinite(math.hypot(tracked.vx, tracked.vy))
     )
+    # Two-step direct cast: targets inside the predictive (second-tier) speed
+    # ceiling have passed the follow gate above.  They get one lock plus this
+    # single verification, then release; pre-release centering and the extra
+    # recheck that follows it stay reserved for speeds above that ceiling.
+    skip_center_nudge = speed_band in ("direct", "predict")
     recheck_res = _confirm_verified_hit(
         ret=ret,
         phase=phase,
@@ -965,7 +971,7 @@ def _handle_verified_hit(
         abort_check=abort_check,
         move_fn=move_fn,
         monotonic_fn=monotonic_fn,
-        skip_center_nudge=moving_measured,
+        skip_center_nudge=skip_center_nudge,
         active_tracker=active_tracker,
     )
     if not isinstance(recheck_res, _RecheckContinue):
@@ -1085,6 +1091,10 @@ def _observe_release_target(
     ):
         runtime.sleep(_CAST_RELEASE_OBSERVATION_STEP_S)
         obs_frame = runtime.capture()
+        if obs_frame is None:
+            # A dropped capture must not be handed to the fish detector; keep
+            # observing until the window closes or a real frame arrives.
+            continue
         obs_now = monotonic_fn()
         obs_fishes = scan_fish(obs_frame, None, False)
         previous_target = _phase_target(obs_phase)
@@ -1365,6 +1375,7 @@ def _aim_and_cast_reticle_v2_core(
         aim_started_at = task_time.monotonic()
         aim_deadline = aim_started_at + timeout_s
         loop_exit: _LoopExit | None = None
+        clamped_timeouts = 0
 
         while task_time.monotonic() < aim_deadline and not runtime.stopped:
             adapter.check()
@@ -1427,7 +1438,18 @@ def _aim_and_cast_reticle_v2_core(
             # Wait for actual reticle motion, even when the game renders fresh
             # scenery. Never stack compensation on an unacknowledged command.
             retry_now = False
-            if trace_approach and ret.state != "hit" and servo.awaiting_response(ret, near=response.near):
+            clamp_recorded = False
+            response_waiting = (
+                trace_approach
+                and ret.state != "hit"
+                and servo.awaiting_response(ret, near=response.near)
+            )
+            if not response_waiting:
+                # A recovered (or newly solid) response ends the retry streak;
+                # the next timeout starts with a fresh retry budget.
+                response_retries = 0
+                clamped_timeouts = 0
+            if response_waiting:
                 response.observe(frame)
                 if now_t < response.deadline:
                     runtime.sleep(_CAST_DIRECT_SAMPLE_GAP_S)
@@ -1447,6 +1469,9 @@ def _aim_and_cast_reticle_v2_core(
                     # a soft response timeout alone must not cancel the cast.
                     if trial_active:
                         active_tracker.aim_trial_reject("首段响应超时")
+                    # Drop the unresolved first-move sample so a later water
+                    # ripple cannot be taught as this cast's direct gain.
+                    servo.clear_history()
                     retry_pixels = None
                 elif ret.state != "miss":
                     # The reticle changed state while feedback was late. Move on
@@ -1455,46 +1480,91 @@ def _aim_and_cast_reticle_v2_core(
                         active_tracker.aim_trial_reject("落点响应超时后状态变化")
                     retry_pixels = None
                     retry_used = False
+                    response_retries = 0
+                    clamped_timeouts = 0
                     settling = False
                     runtime.log(
                         f"落点响应已变化为 {ret.state}，继续闭环纠偏：{detail}。",
                         detail=True,
                     )
                 else:
-                    # One extra observation, without a predicted position hint.
-                    # Do not replay an old delta: rescan and recompute.
-                    if retry_pixels is None:
-                        runtime.log(f"纠偏响应不足，复测落点：{detail}。", detail=True)
-                        retry_pixels = frame[::16, ::16].copy()
-                        runtime.sleep(_CAST_AIM_STEP_SETTLE_S)
-                        continue
-                    if np.array_equal(retry_pixels, frame[::16, ::16]):
-                        # Static/duplicate capture is weak evidence; keep waiting
-                        # for a fresh frame instead of cancelling the cast.
+                    # A full response window with no usable movement is usually
+                    # the max cast radius, not a transient staging error.  Do
+                    # not spend the retry budget on half steps: count the
+                    # clamped timeout now and end the cast on the second one
+                    # instead of waiting for the overall aim deadline.
+                    if (
+                        response.samples >= _CAST_CLAMPED_MIN_SAMPLES
+                        and servo.is_clamped(ret)
+                    ):
+                        clamped_timeouts += 1
                         runtime.log(
-                            "纠偏复测画面未更新，延长等待后继续观察。",
+                            f"纠偏响应不足且移动受限（连续第 {clamped_timeouts} 次），"
+                            f"跳过限幅重试并退出等待：{detail}。",
                             detail=True,
                         )
-                        response.deadline = now_t + _CAST_RESPONSE_TIMEOUT_S
-                        runtime.sleep(_CAST_DIRECT_SAMPLE_GAP_S)
-                        continue
-                    if response_retries >= _CAST_RESPONSE_MAX_RETRIES:
-                        if trial_active:
-                            active_tracker.aim_trial_reject("纠偏多次未响应")
-                        runtime.log(
-                            "多次纠偏仍未响应，保持等待直到瞄准超时。",
-                            detail=True,
+                        if clamped_timeouts >= _CAST_CLAMPED_TIMEOUT_LIMIT:
+                            runtime.log(
+                                f"连续 {_CAST_CLAMPED_TIMEOUT_LIMIT} 次纠偏等待均无有效位移，"
+                                "判定已达最大抛竿半径，放弃本次抛竿。",
+                                detail=True,
+                            )
+                            loop_exit = _ExitNeedCancelPull(
+                                reason="out_of_range",
+                                abort_triggered=False,
+                                target=_phase_target(phase),
+                            )
+                            break
+                        clamp_outcome = _update_clamp_state(
+                            phase,
+                            ret,
+                            servo,
+                            runtime=runtime,
+                            required_clamped=_CAST_CLAMPED_TIMEOUT_LIMIT,
                         )
-                        retry_pixels = frame[::16, ::16].copy()
-                        response.deadline = now_t + _CAST_RESPONSE_TIMEOUT_S
-                        runtime.sleep(_CAST_DIRECT_SAMPLE_GAP_S)
-                        continue
-                    response_retries += 1
-                    retry_used = retry_now = True
-                    servo.clear_history()
-                    if isinstance(phase, _MicroProbing):
-                        phase = _ApproachTarget(target=phase.target)
-                    runtime.log(f"纠偏复测仍未响应，重新定位后限幅重试：{detail}。", detail=True)
+                        if isinstance(clamp_outcome, _ExitNeedCancelPull):
+                            loop_exit = clamp_outcome
+                            break
+                        phase = clamp_outcome
+                        clamp_recorded = True
+                    else:
+                        # One extra observation, without a predicted position
+                        # hint.  Do not replay an old delta: rescan and
+                        # recompute.
+                        if retry_pixels is None:
+                            runtime.log(f"纠偏响应不足，复测落点：{detail}。", detail=True)
+                            retry_pixels = frame[::16, ::16].copy()
+                            runtime.sleep(_CAST_AIM_STEP_SETTLE_S)
+                            continue
+                        if np.array_equal(retry_pixels, frame[::16, ::16]):
+                            # Static/duplicate capture is weak evidence; keep waiting
+                            # for a fresh frame instead of cancelling the cast.
+                            runtime.log(
+                                "纠偏复测画面未更新，延长等待后继续观察。",
+                                detail=True,
+                            )
+                            response.deadline = now_t + _CAST_RESPONSE_TIMEOUT_S
+                            runtime.sleep(_CAST_DIRECT_SAMPLE_GAP_S)
+                            continue
+                        if response_retries >= _CAST_RESPONSE_MAX_RETRIES:
+                            if trial_active:
+                                active_tracker.aim_trial_reject("纠偏多次未响应")
+                            runtime.log(
+                                "多次纠偏仍未响应，转入闭环纠偏并等待限幅判定。",
+                                detail=True,
+                            )
+                            # Fall through to the normal closed-loop handling below,
+                            # like the legacy flow, so _update_clamp_state can turn a
+                            # clamped-at-edge retry streak into out_of_range instead
+                            # of idling here until the overall aim timeout.
+                            retry_pixels = None
+                        else:
+                            response_retries += 1
+                            retry_used = retry_now = True
+                            servo.clear_history()
+                            if isinstance(phase, _MicroProbing):
+                                phase = _ApproachTarget(target=phase.target)
+                            runtime.log(f"纠偏复测仍未响应，重新定位后限幅重试：{detail}。", detail=True)
             retry_pixels = None
 
             # Observe the long move before calibrating or issuing a second input.
@@ -1753,11 +1823,12 @@ def _aim_and_cast_reticle_v2_core(
             ):
                 active_tracker.mark_cast_dirty("鱼影掉头")
 
-            clamp_outcome = _update_clamp_state(phase, ret, servo, runtime=runtime)
-            if isinstance(clamp_outcome, _ExitNeedCancelPull):
-                loop_exit = clamp_outcome
-                break
-            phase = clamp_outcome
+            if not clamp_recorded:
+                clamp_outcome = _update_clamp_state(phase, ret, servo, runtime=runtime)
+                if isinstance(clamp_outcome, _ExitNeedCancelPull):
+                    loop_exit = clamp_outcome
+                    break
+                phase = clamp_outcome
 
             probe_target = _phase_target(phase)
             probe_tracking = (
@@ -1777,9 +1848,7 @@ def _aim_and_cast_reticle_v2_core(
                 and ret.state == "hit"
                 and probe_tracking
                 and isinstance(probe_target, _TrackedFish)
-                and probe_speed > speed_range.direct_max_speed_px_s
-                and probe_speed <= speed_range.predict_max_speed_px_s + 1e-6
-                and not speed_range.lead_max_known
+                and speed_range.allows_lead_probe(probe_target.vx, probe_target.vy)
                 and active_tracker.cast_learning_clean
                 and not active_tracker.lead_probe_attempted
             ):
