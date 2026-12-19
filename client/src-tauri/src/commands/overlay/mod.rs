@@ -10,10 +10,12 @@
 
 pub(super) mod debug;
 pub(super) mod fishing;
+pub(super) mod star_order;
 #[cfg(windows)]
 pub(in crate::commands) mod z_order;
 
 pub(crate) fn close(app: &AppHandle) {
+    star_order::close(app);
     destroy_fishing_overlay(app);
     destroy_debug_overlay(app);
 }
@@ -808,6 +810,12 @@ mod win32_overlay {
         found
     }
 
+    pub(super) fn foreground_game_rect() -> Option<ScreenRect> {
+        probe_game_window()
+            .filter(|game| !game.minimized && game.is_foreground)
+            .and_then(|game| game.client_rect)
+    }
+
     fn primary_work_area() -> ScreenRect {
         let _dpi = PerMonitorDpiGuard::enter();
         let mut rect = Rect::default();
@@ -933,13 +941,17 @@ mod win32_overlay {
         primary_work_area()
     }
 
-    pub(super) fn configure_overlay_window(window: &WebviewWindow, log_prefix: &str, anti_capture: bool) {
+    pub(super) fn configure_overlay_window(
+        window: &WebviewWindow,
+        log_prefix: &str,
+        anti_capture: bool,
+    ) -> bool {
         let Ok(raw_hwnd) = window.hwnd() else {
-            return;
+            return false;
         };
         let hwnd = raw_hwnd.0;
         if hwnd.is_null() {
-            return;
+            return false;
         }
         unsafe {
             // 扩展窗口样式（WS_EX_NOACTIVATE / WS_EX_TRANSPARENT / VISIBLE）完全交由 Tauri/tao
@@ -952,6 +964,7 @@ mod win32_overlay {
                     std::io::Error::last_os_error()
                 );
             }
+            ok != 0
         }
     }
 
@@ -1109,7 +1122,13 @@ mod win32_overlay {
         }
     }
 
-    pub(super) fn configure_overlay_window(_window: &WebviewWindow, _log_prefix: &str, _anti_capture: bool) {}
+    pub(super) fn configure_overlay_window(
+        _window: &WebviewWindow,
+        _log_prefix: &str,
+        _anti_capture: bool,
+    ) -> bool {
+        true
+    }
 
     /// 返回 `true` 表示窗口当前已可见，或显示请求已成功提交给事件循环（实际显隐由后续 `is_visible()` 持续校验）。
     pub(super) fn show_no_activate(window: &WebviewWindow) -> bool {

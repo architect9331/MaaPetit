@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { CollectionCheck } from './handbook/CollectionCheck';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import clsx from 'clsx';
 import type { TFunction } from 'i18next';
 import { GAME_ICONS } from '@/assets/gameIcons';
@@ -346,7 +347,7 @@ export function CookingCatalogGridCard({
   onToggleOwned,
 }: CatalogCardProps) {
   const { t, i18n } = useTranslation();
-  const language = i18n.resolvedLanguage ?? i18n.language;
+  const language = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
   const displayName = getRecipeName(recipe);
   const cost = getRecipeMaterialCost(recipe, slotSelections);
   const eff = getStaminaPerCoin(recipe, slotSelections);
@@ -474,7 +475,7 @@ function CookingCatalogListRow({
   onToggleOwned,
 }: CatalogCardProps) {
   const { t, i18n } = useTranslation();
-  const language = i18n.resolvedLanguage ?? i18n.language;
+  const language = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
   const displayName = getRecipeName(recipe);
   const cost = getRecipeMaterialCost(recipe, slotSelections);
   const eff = getStaminaPerCoin(recipe, slotSelections);

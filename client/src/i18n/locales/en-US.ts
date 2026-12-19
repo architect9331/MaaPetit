@@ -1,11 +1,17 @@
 import notifications from './notifications/en-US';
+import chromeBundle from './chrome/en-US';
 
 export default {
+  ...chromeBundle,
   handbook: {
     plusSuffix: " (Advanced)",
     locateOnIslet: "Highlight",
     coinsAmount: "{{price}} coins",
     creatureAlbum: "Game Album",
+    albumDetailed: "Detailed",
+    albumCompact: "Compact",
+    albumRemaining: "{{remaining}} left",
+    albumComplete: "Complete",
     creatureAlbumHint: "Grouped in default game order. Filters keep original slot numbers and full set progress.",
     otherCreatures: "Other creatures",
     creatureSearchPlaceholder: "Search creature names, sets or pinyin",
@@ -1001,6 +1007,7 @@ export default {
     hdrBrightnessHint: 'Fine-tune tone-mapped brightness relative to Windows SDR white level (50%–150%, default 100%)',
     fishingOverlay: 'Fishing Stats Overlay',
     fishingOverlayHint: 'Display a translucent live fishing report above the game window.',
+    fishingOverlayCaptureFailed: 'Capture protection failed. The fishing overlay is hidden to avoid interfering with game recognition. Retrying in 30 seconds.',
     overlayAntiCapture: 'Exclude from capture',
     overlayAntiCaptureHint: 'On by default. Turn off to show this overlay in supported screenshots, recordings and remote desktop sessions. Some capture methods may then affect game recognition.',
     fishingOverlayShowMode: 'Visibility',
@@ -1521,7 +1528,7 @@ export default {
     collapse: 'Collapse panels above',
     scrollToLogs: 'View logs',
     freeOpenSourceNotice:
-      '[Free & Open-Source Notice] MaaPetit is 100% free and open-source and is never sold by the authors. If you paid for it, request a refund and report the seller immediately! Repo: https://github.com/architect9331/MaaPetit · Official QQ Groups: 1131051992 / 1139251633 / 1129074063 / 1140330401',
+      '[Free & Open-Source Notice] MaaPetit is 100% free and open-source and is never sold by the authors. If you paid for it, request a refund and report the seller immediately! Repo: https://github.com/architect9331/MaaPetit · Official QQ Groups: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     // Log messages
     messages: {
       // Connection messages
@@ -1596,7 +1603,7 @@ export default {
     freeNoticeTitle: 'Free & Open-Source Statement',
     freeNoticeBody:
       'MaaPetit is 100% free and open-source. The authors never sell it on any marketplace or via paid activation keys. If you paid to obtain this software, please request a refund and report the seller immediately!',
-    freeNoticeChannels: 'Official QQ groups: 1131051992 / 1139251633 / 1129074063 / 1140330401 · Official repository:',
+    freeNoticeChannels: 'Official QQ groups: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135 · Official repository:',
     freeNoticeMirrorNote:
       'Note: MirrorChyan is only an optional third-party high-speed download mirror. MaaPetit itself is completely free and unaffiliated with any reseller.',
   },
@@ -2529,6 +2536,15 @@ export default {
         shortLabel: 'Footprints',
         hint: 'Auto-claims permanent milestones and daily lap rewards when you open Loomi Footprints',
       },
+      AssistStarOrder: {
+        label: 'Hourly Star Orders reminder',
+        shortLabel: 'Star Orders',
+        hint: 'Shows a bell every hour and uses enabled notification channels. Mute silences only the local chime.',
+        mute: 'Mute',
+        unmute: 'Unmute',
+        title: 'Star Orders refreshed',
+        message: 'Open the game to check this hour’s orders.',
+      },
       AssistEncyclopedia: {
         label: 'Encyclopedia Auto-Claim',
         shortLabel: 'Encyclopedia',
@@ -2553,6 +2569,10 @@ export default {
         title: 'Gathering & Activities',
         desc: 'Fishing, clamming, bug catching, cooking & rhythm stage',
       },
+      claimAndRemind: {
+        title: 'Rewards and reminders',
+        desc: 'Collect handbook rewards on open and get hourly Star Orders reminders',
+      },
       claim: {
         title: 'UI Auto-Claim',
         desc: 'Claims badges automatically when you open the page (zero OCR during gameplay)',
@@ -2569,7 +2589,7 @@ export default {
     freeNoticeBody:
       'MaaPetit is 100% free and open-source. The authors never sell it on any marketplace or via paid activation keys. If you paid to obtain this software, please request a refund and report the seller immediately!',
     freeNoticeChannels:
-      'Official repository: https://github.com/architect9331/MaaPetit · Official QQ groups: 1131051992 / 1139251633 / 1129074063 / 1140330401',
+      'Official repository: https://github.com/architect9331/MaaPetit · Official QQ groups: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     freeNoticeMirrorNote:
       'Note: MirrorChyan is only an optional third-party high-speed download mirror. MaaPetit itself is completely free and unaffiliated with any reseller.',
     disclaimerBody:
@@ -2601,7 +2621,7 @@ export default {
     welcomeTitle: 'Welcome to MaaPetit',
     welcomeSubtitle: 'Desktop automation & farming planner for Petit Planet. Finish {{count}} steps to get started.',
     githubRepo: 'Official GitHub Repo',
-    qqGroup: 'Official QQ Groups: 1131051992 / 1139251633 / 1129074063 / 1140330401',
+    qqGroup: 'Official QQ Groups: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     agreeContinue: 'Agree & Continue',
     createQueueTitle: 'Create Your First Task Queue',
     recommended: 'Recommended',
@@ -3105,6 +3125,34 @@ export default {
     levelRoadmapTitle: 'Planting Level 1–12 Roadmap & Unlocks',
     currentLevelHint: 'Current level: Lv.{{lv}} (click any level to sync compost cap)',
     reqPrefix: 'Requirement',
+    levelRequirements: {
+      1: 'Upgrade Luca Tree to Lv.2',
+      2: 'Harvest 20 crops',
+      3: 'Harvest 40 crops',
+      4: 'Harvest 40 crops + Harvest 2 Alien crops',
+      5: 'Harvest 40 crops + Harvest 2 Giant crops',
+      6: 'Harvest 60 crops',
+      7: 'Harvest 180 crops',
+      8: 'Harvest 180 crops + Harvest 5 Alien crops',
+      9: 'Harvest 250 crops + Fertilize 80 times',
+      10: 'Harvest 300 crops + Fertilize 100 times',
+      11: 'Harvest 10 Alien crops + Harvest 10 Giant crops',
+      12: 'Harvest 350 crops + Harvest 1 Gold / King crop',
+    },
+    levelUnlocks: {
+      1: 'Unlock Alien & Giant crops · Unlock Rice & Chili seeds · Compost cap 15→20 bags',
+      2: 'Unlock Fertilizer Bin & Prolific Fertilizer · Unlock Wheat & Tomato seeds · Compost cap 20→25 bags',
+      3: 'Unlock Superior Fertilizer · Unlock Potato, Carrot & Pineapple seeds · Compost cap 25→30 bags',
+      4: 'Unlock Melon & Corn seeds · Compost cap 30→35 bags',
+      5: 'Unlock Fast-Grow Fertilizer · Unlock Cabbage & Eggplant seeds · Compost cap 35→40 bags',
+      6: 'Unlock Dream King crops (2×2 Giant + Alien) · Unlock Cucumber & Strawberry seeds · Compost cap 40→45 bags',
+      7: 'Compost cap 45→50 bags',
+      8: 'Compost cap 50→55 bags',
+      9: 'Compost cap 55→60 bags',
+      10: 'Compost cap 60→65 bags',
+      11: 'Compost cap 65→70 bags',
+      12: 'Unlock all 68 Radiant King crops (incl. 17 Material variants) · Title: Master Farmer · Compost cap 70→75 bags',
+    },
     unselectCrop: 'Clear Crop',
     selectAllCrop: 'Select All',
   },

@@ -2,10 +2,12 @@ import { SearchInput } from '@/components/ui/SearchInput';
 import { PageFrame, PageHeader } from '@/components/ui/PageFrame';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import { command, query, watchJournal } from '@/services/hostClient';
 import clsx from 'clsx';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { SelectDropdown } from './ui/SelectDropdown';
+import { useStatsTab } from '@/hooks/useStatsTab';
 import { TabRail } from './ui/TabRail';
 import { toast } from 'sonner';
 import {
@@ -100,6 +102,14 @@ import {
 const MODE_ORDER: readonly FishingMode[] = ['coastal', 'bazaar_bridge', 'inland_lake', 'spot', 'assist'];
 type SpeciesRarityFilter = 'all' | 'rare' | 'gold' | 'purple' | 'radiant';
 
+interface SpeciesFilters {
+  query: string;
+  sort: 'count' | 'rarity' | 'recent';
+  rarity: SpeciesRarityFilter;
+}
+
+const defaultFilters: SpeciesFilters = { query: '', sort: 'count', rarity: 'all' };
+
 const CreatureWorkbenchModal = lazy(async () => {
   const module = await import('./CreatureWorkbenchModal');
   return { default: module.CreatureWorkbenchModal };
@@ -132,8 +142,8 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const assistRunning = useExplorationStore((state) => state.enabled && state.status === 'running');
   const liveActive = anyTaskRunning || assistRunning;
 
-  const [activeTab, setActiveTab] = useState<'daily' | 'overview'>('daily');
-  const [reportKind, setReportKind] = useState<StatsReportKind>('fish');
+  const [activeTab, setActiveTab] = useStatsTab('view', ['daily', 'overview'], 'daily');
+  const [reportKind, setReportKind] = useStatsTab('report', ['fish', 'shore', 'insect'], 'fish');
   const [monthKey, setMonthKey] = useState<string>(() => todayKey.slice(0, 7));
   const [selectedDay, setSelectedDay] = useState<string>(todayKey);
   const [pendingClearTarget, setPendingClearTarget] = useState<
@@ -152,13 +162,20 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   const [removingUid, setRemovingUid] = useState(false);
   const [error, setError] = useState('');
   const [harvestError, setHarvestError] = useState('');
-  const [speciesQuery, setSpeciesQuery] = useState('');
-  const [speciesSort, setSpeciesSort] = useState<'count' | 'rarity' | 'recent'>('count');
-  const [speciesRarityFilter, setSpeciesRarityFilter] = useState<SpeciesRarityFilter>('all');
+  const [filters, setFilters] = useState<Record<StatsReportKind, SpeciesFilters>>({
+    fish: defaultFilters, shore: defaultFilters, insect: defaultFilters,
+  });
+  const { query: speciesQuery, sort: speciesSort, rarity: speciesRarityFilter } = filters[reportKind];
+  const updateFilters = (patch: Partial<SpeciesFilters>) => {
+    setFilters(prev => ({ ...prev, [reportKind]: { ...prev[reportKind], ...patch } }));
+  };
+  const setSpeciesQuery = (query: string) => updateFilters({ query });
+  const setSpeciesSort = (sort: SpeciesFilters['sort']) => updateFilters({ sort });
+  const setSpeciesRarityFilter = (rarity: SpeciesRarityFilter) => updateFilters({ rarity });
   const [overviewHourlyMetric, setOverviewHourlyMetric] = useState<'catches' | 'rate'>('catches');
   const [previewCreatureId, setPreviewCreatureId] = useState<string | null>(null);
   const { t, i18n } = useTranslation();
-  const lang = i18n.language;
+  const lang = uiLanguage(i18n.language);
   const isMobile = useIsMobile();
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
@@ -464,7 +481,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         const tb = b.lastCaughtAt ?? '';
         if (tb !== ta) return tb.localeCompare(ta);
       }
-      return b.count - a.count || a.name.localeCompare(b.name, 'zh-CN');
+      return b.count - a.count || a.name.localeCompare(b.name, lang);
     });
   }, [allSpeciesRows, lang, speciesQuery, speciesRarityFilter, speciesSort]);
 
@@ -691,6 +708,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                 key={id}
                 type="button"
                 role="tab"
+                data-mp-tab-id={id}
                 aria-selected={active}
                 onClick={() => setReportKind(id)}
                 className={clsx('mp-seg-item shrink-0', active && 'active')}
@@ -878,7 +896,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   );
 
   return (
-    <PageFrame>
+    <PageFrame scrollKey={`${reportKind}:${activeTab}`}>
       <PageHeader>
         <div className="mp-page-header-left">
           {!isDesktopShell && (
@@ -1061,7 +1079,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
       )}
 
       {/* 主滚动区域 */}
-      <div className="grow shrink-0 px-3 py-3 md:px-6 md:py-5 flex flex-col">
+      <div className="mp-stats-scroll grow shrink-0 px-3 py-3 md:px-6 md:py-5 flex flex-col">
         {activeTab === 'daily' ? (
           reportKind === 'fish' ? (
             <FishingReportPanel

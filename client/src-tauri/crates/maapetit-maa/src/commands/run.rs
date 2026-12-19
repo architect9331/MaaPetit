@@ -683,9 +683,6 @@ impl TaskGroup {
     pub fn stopped(&self) -> bool {
         self.reservation.stop.requested()
     }
-    pub fn stop_reason(&self) -> Option<crate::StopReason> {
-        self.reservation.stop.reason()
-    }
     pub fn exit_requested(&self) -> bool {
         self.reservation.stop.exit_requested()
     }
@@ -884,6 +881,11 @@ mod update_activity_tests {
                 crate::request_stop(&state, id, run, crate::StopReason::ExplorationRestart).unwrap()
             };
             assert_eq!(restart("current"), NoLongerActive);
+            let _pending = permit.listen().unwrap();
+            assert_eq!(restart("stale"), NoLongerActive);
+            if id == "other" {
+                assert_eq!(restart("current"), NoLongerActive);
+            }
             let set_status = |status: &str| {
                 let mut instances = state.instances.lock().unwrap();
                 let runtime = instances.get_mut(id).unwrap();

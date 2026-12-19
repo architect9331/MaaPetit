@@ -5,6 +5,9 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
+  Bell,
+  Volume2,
+  VolumeX,
   BookOpen,
   Bug,
   ChevronsUp,
@@ -34,6 +37,7 @@ import {
   useExplorationStore,
 } from '@/services/explorationService';
 import {
+  canRemindStarOrder,
   explorationFeatures,
   type ExplorationCategory,
   type ExplorationFeature,
@@ -66,6 +70,7 @@ export const ASSIST_ITEMS: readonly AssistItemMeta[] = [
   { key: 'AssistCrafting', category: 'activity', icon: Hammer },
   { key: 'AssistFootprints', category: 'claim', icon: Footprints },
   { key: 'AssistEncyclopedia', category: 'claim', icon: BookOpen },
+  ...(canRemindStarOrder ? [{ key: 'AssistStarOrder' as const, category: 'claim' as const, icon: Bell }] : []),
 ];
 
 interface CategoryMeta {
@@ -132,6 +137,8 @@ export function ResidentAssistModal({
     [explorationSettings],
   );
   const totalCount = ASSIST_ITEMS.length;
+  const starMuted = explorationSettings.starOrderMuted === true;
+  const soundAction = t(starMuted ? 'residentAssist.features.AssistStarOrder.unmute' : 'residentAssist.features.AssistStarOrder.mute');
 
   if (!open) return null;
 
@@ -198,6 +205,7 @@ export function ResidentAssistModal({
     for (const feature of explorationFeatures) {
       store.setExplorationFeature(feature.key, feature.defaultValue);
     }
+    if (canRemindStarOrder) store.setExplorationFeature('starOrderMuted', false);
   };
 
   const headerContent = isPage ? (
@@ -354,6 +362,7 @@ export function ResidentAssistModal({
         <div className={clsx(isPage ? 'w-full space-y-3' : 'space-y-3.5')}>
           {CATEGORIES.map((category) => {
             const GroupIcon = category.icon;
+            const group = category.id === 'claim' && canRemindStarOrder ? 'claimAndRemind' : category.id;
             const items = ASSIST_ITEMS.filter((item) => item.category === category.id);
             const groupSelected = items.filter((item) => !!explorationSettings[item.key]).length;
             const groupTitle = t(`residentAssist.groups.${category.id}.title`);
@@ -385,7 +394,7 @@ export function ResidentAssistModal({
                       {groupTitle}
                     </h2>
                     <span className="hidden truncate text-xs text-text-muted sm:inline">
-                      {t(`residentAssist.groups.${category.id}.desc`)}
+                      {t(`residentAssist.groups.${group}.desc`)}
                     </span>
                   </div>
                   <GroupSelection
@@ -511,6 +520,21 @@ export function ResidentAssistModal({
                             )}
                           </div>
                         </div>
+                        {item.key === 'AssistStarOrder' && checked && (
+                          <button
+                            type="button"
+                            aria-pressed={starMuted}
+                            aria-label={soundAction}
+                            title={soundAction}
+                            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-text-secondary hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              useAppStore.getState().setExplorationFeature('starOrderMuted', !starMuted);
+                            }}
+                          >
+                            {starMuted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
+                          </button>
+                        )}
                         <div className="shrink-0">
                           <input
                             type="checkbox"

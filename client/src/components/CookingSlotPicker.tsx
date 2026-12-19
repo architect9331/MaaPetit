@@ -10,6 +10,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import clsx from 'clsx';
 import { Check, ChevronDown } from 'lucide-react';
 import {
@@ -46,7 +47,7 @@ export function CookingSlotPicker({
   onSelect: (materialId: number | null) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const lang = i18n.language || 'zh-CN';
+  const lang = uiLanguage(i18n.language);
   const displayMaterialName = useCallback(
     (name: string) => {
       if (isVietnameseLanguage(lang)) {

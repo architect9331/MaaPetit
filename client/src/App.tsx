@@ -66,7 +66,7 @@ import { getAllLogsFromBackend, type LogEntryDto } from '@/utils/logStdout';
 import { cleanupExpiredLogs, cleanupOrphanCache, trimLogBudgets } from '@/utils/logRetention';
 import { useMaaCallbackLogger, useMaaAgentLogger } from '@/utils/useMaaCallbackLogger';
 import { subscribeBackendEvent } from '@/utils/backendEvent';
-import i18n, { getInterfaceLangKey } from '@/i18n';
+import i18n, { getInterfaceLangKey, uiLanguage } from '@/i18n';
 import { applyTheme, resolveThemeMode, registerCustomAccent, clearCustomAccents } from '@/themes';
 import { isWeixinLab, restoreWeixinSession } from '@/utils/weixinSession';
 import { Toaster, toast } from 'sonner';
@@ -94,6 +94,7 @@ import { resolveRestoredWindowBounds } from '@/utils/windowBounds';
 import { isWindowsOS } from '@/utils/paths';
 import { loadLastPage } from '@/utils/pageMemory';
 import { LoadingScreen } from './components/app';
+import { useStarOrderReminder } from '@/utils/useStarOrderReminder';
 import { useAggregatorItemSubscriptionNotifier } from '@/components/app/subscriptionNotifications/useAggregatorItemSubscriptionNotifier';
 import { useAggregatorVegetablePriceSubscriptionNotifier } from '@/components/app/subscriptionNotifications/useAggregatorVegetablePriceSubscriptionNotifier';
 import { DebugOverlaySyncBridge } from '@/components/DebugOverlaySyncBridge';
@@ -236,6 +237,7 @@ function App() {
   useMaaCallbackLogger();
   useAggregatorItemSubscriptionNotifier();
   useAggregatorVegetablePriceSubscriptionNotifier();
+  useStarOrderReminder();
   useMaaAgentLogger();
 
   useEffect(() => {
@@ -742,6 +744,10 @@ function App() {
         config.instances.length > 0 ||
         (config.recentlyClosed?.length ?? 0) > 0 ||
         loaded.lockedSecrets.length > 0 ||
+        // 微信独立绑定。只开整点提醒时，可能既没有自动流也没有 QQ 或 Webhook 配置。
+        config.settings.externalNotification?.delivery?.enable === true ||
+        config.settings.exploration?.AssistStarOrder === true ||
+        config.settings.exploration?.starOrderMuted === true ||
         (config.settings.externalNotification?.configs?.length ?? 0) > 0 ||
         Object.keys(config.globalOptionValues ?? {}).length > 0;
       const migratedFlows = shouldImport ? importConfig(config) : [];
@@ -1767,7 +1773,7 @@ function App() {
 
   // 同步悬浮小地图几何/外观/autoShow/语言到 Rust 权威态（解决独立 WebView2 存储隔离与重启几何丢失）
   const minimapSettings = useAppStore((state) => state.minimapSettings);
-  const resolvedMinimapLang = i18n.resolvedLanguage || i18n.language || language;
+  const resolvedMinimapLang = uiLanguage(i18n.resolvedLanguage || i18n.language || language);
   const minimapLangSyncedRef = useRef<string | undefined>(undefined);
   const minimapFromChildRef = useRef(false);
   useEffect(() => {

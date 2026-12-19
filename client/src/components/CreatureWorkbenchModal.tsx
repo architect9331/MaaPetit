@@ -1,11 +1,14 @@
+import { CollectionCheck } from './handbook/CollectionCheck';
 import { SegmentedButton } from './ui/Segmented';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CollectionCheck } from './handbook/CollectionCheck';
+import { uiLanguage } from '@/i18n';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
 import { BookOpen, Pin, RotateCcw, Target } from 'lucide-react';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
+import { creatureCardInfo, creatureThumbClass, creatureRankTagClass } from './handbook/creatureCardInfo';
+import { CreatureCard } from './handbook/CreatureCard';
 import { CreatureAlbum } from './handbook/CreatureAlbum';
 import { albumKindLabel, albumKinds, compareAlbumSlots } from '@/utils/creatureAlbum';
 import { AlbumControls } from './handbook/AlbumControls';
@@ -56,25 +59,6 @@ const IDS = new Set(creatureById.keys());
 const PAGE_SIZE = 36;
 const MAX_COMPARE_PLANS = 3;
 
-function creatureThumbClass(rank: number) {
-  if (rank === 3) {
-    return 'mp-chip-gold';
-  }
-  if (rank === 2) {
-    return 'mp-chip-purple';
-  }
-  return 'mp-chip-blue';
-}
-
-function creatureRankTagClass(rank: number) {
-  if (rank === 3) {
-    return 'mp-chip-gold font-semibold';
-  }
-  if (rank === 2) {
-    return 'mp-chip-purple font-semibold';
-  }
-  return 'mp-chip-blue font-semibold';
-}
 /** Creature catalog sources are published in Chinese; unknown ones are shown as-is. */
 const HIGHLIGHT_LABELS: Readonly<Record<'zh-TW' | 'en' | 'ja' | 'ko' | 'vi', Readonly<Record<string, string>>>> = {
   'zh-TW': {
@@ -168,7 +152,7 @@ export function CreatureWorkbenchModal({
   onJumpToStarsea,
 }: Props) {
   const { t, i18n } = useTranslation();
-  const language = i18n.resolvedLanguage ?? i18n.language;
+  const language = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
   const isPage = variant === 'page';
   const isMobile = useIsMobile();
   const modeInHeader = isPage && !isMobile;
@@ -196,6 +180,7 @@ export function CreatureWorkbenchModal({
   const [mode, setMode] = useState<WorkbenchMode>('browse');
   const [id, setId] = useState(initialCreatureId);
   const [layout, setLayout] = useState<HandbookLayout | 'album'>('grid');
+  const [albumMode, setAlbumMode] = useState<'detailed' | 'compact'>('detailed');
   const inAlbum = layout === 'album';
   const [page, setPage] = useState(0);
   const [selectedIsletId, setSelectedIsletId] = useState<string>('any');
@@ -838,13 +823,24 @@ export function CreatureWorkbenchModal({
                       avgPrice: poolSummary.avgPrice,
                     })}
                   </p>
+                  {inAlbum && (
+                    <HandbookChoice
+                      label={t('handbook.creatureAlbum')}
+                      value={albumMode}
+                      onChange={setAlbumMode}
+                      options={[
+                        { id: 'detailed', label: t('handbook.albumDetailed') },
+                        { id: 'compact', label: t('handbook.albumCompact') },
+                      ]}
+                    />
+                  )}
                   <p className="text-text-muted">{t(inAlbum ? 'handbook.creatureAlbumHint' : 'handbook.sharedPlanets')}</p>
                 </div>
               </div>
 
               {visible.length ? (
                 inAlbum ? (
-                  <CreatureAlbum visible={visible} owned={owned} onOpen={setId} onToggle={toggle} />
+                  <CreatureAlbum detailed={albumMode === 'detailed'} visible={visible} owned={owned} onOpen={setId} onToggle={toggle} />
                 ) : layout === 'list' ? (
                   <div className="@container w-full" data-creature-list-stage="true">
                     <div className="hidden @[940px]:grid @[940px]:grid-cols-[262px_150px_minmax(0,1fr)_96px_38px] @[1120px]:grid-cols-[292px_172px_minmax(0,1fr)_110px_40px] @[1400px]:grid-cols-[332px_196px_minmax(0,1fr)_124px_44px] items-center gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5 px-3.5 @[1120px]:px-4 @[1400px]:px-5 pt-0.5 pb-1.5 text-caption font-semibold text-text-muted">
@@ -857,28 +853,8 @@ export function CreatureWorkbenchModal({
                     <div className="flex flex-col gap-3.5 @[940px]:gap-2 pt-2 pr-2 @[940px]:pt-0 @[940px]:pr-0">
                       {visible.slice(shownPage * PAGE_SIZE, (shownPage + 1) * PAGE_SIZE).map((item) => {
                         const displayName = handbookName(item.names, language);
-                        const rankText = label(item.rank === 3 ? 'gold' : item.rank === 2 ? 'purple' : 'common');
-                        const whereText =
-                          item.where === 'hexia'
-                            ? t('handbook.whereShort.hexia')
-                            : item.where === 'tafa'
-                              ? t('handbook.whereShort.tafa')
-                              : item.where.startsWith('starsea')
-                                ? t('handbook.whereShort.starsea')
-                                : t('handbook.whereShort.home');
-                        const locText = item.habitat ? `${whereText} · ${label(item.habitat)}` : whereText;
-                        const seasonPart =
-                          item.seasons.length === 0 || item.seasons.length >= 4
-                            ? label('yearRound')
-                            : item.seasons.map(label).join(language.toLowerCase().startsWith('zh') ? '' : '/');
-                        const timePart =
-                          item.weather !== 'all'
-                            ? label(item.weather)
-                            : item.time !== 'all'
-                              ? label(item.time)
-                              : label('allDay');
-                        const isSeasonRestricted = item.seasons.length === 1;
-                        const isTimeRestricted = item.time !== 'all' || item.weather !== 'all';
+                        const { rankText, locText, seasonPart, timePart, isSeasonRestricted, isTimeRestricted } =
+                          creatureCardInfo(item, language, t);
                         const isRestricted = isSeasonRestricted || isTimeRestricted;
                         const isOwned = owned.has(item.id);
 
@@ -946,7 +922,7 @@ export function CreatureWorkbenchModal({
                               <span
                                 data-creature-l1-time={item.id}
                                 className={clsx(
-                                  'inline-flex items-center h-6 px-2 rounded-xs text-caption whitespace-nowrap',
+                                  'inline-flex items-center min-h-6 px-2 rounded-xs text-caption [overflow-wrap:anywhere]',
                                   isTimeRestricted
                                     ? 'mp-chip-gold font-semibold'
                                     : 'bg-bg-panel text-text-secondary font-medium',
@@ -973,7 +949,7 @@ export function CreatureWorkbenchModal({
                                 {item.price !== null ? t('handbook.coinsAmount', { price: item.price }) : '—'}
                               </span>
                               <span className={clsx(
-                                'inline-flex items-center h-6 px-2 rounded-xs text-caption shrink-0',
+                                'inline-flex items-center min-h-6 px-2 rounded-xs text-caption shrink-0',
                                 isRestricted
                                   ? 'mp-chip-gold font-semibold'
                                   : 'bg-bg-panel text-text-secondary font-medium',
@@ -988,96 +964,9 @@ export function CreatureWorkbenchModal({
                   </div>
                 ) : (
                   <div className="grid grid-cols-[repeat(auto-fill,minmax(285px,1fr))] gap-4 pt-2 pr-2 items-stretch" data-creature-grid="true">
-                    {visible.slice(shownPage * PAGE_SIZE, (shownPage + 1) * PAGE_SIZE).map((item) => {
-                      const displayName = handbookName(item.names, language);
-                      const rankText =
-                        label(item.rank === 3 ? 'gold' : item.rank === 2 ? 'purple' : 'common');
-                      const whereText =
-                        item.where === 'hexia'
-                          ? t('handbook.whereShort.hexia')
-                          : item.where === 'tafa'
-                            ? t('handbook.whereShort.tafa')
-                            : item.where.startsWith('starsea')
-                              ? t('handbook.whereShort.starsea')
-                              : t('handbook.whereShort.home');
-                      const locText = item.habitat
-                        ? `${whereText} · ${label(item.habitat)}`
-                        : whereText;
-                      const seasonPart =
-                        item.seasons.length === 0 || item.seasons.length >= 4
-                          ? label('yearRound')
-                          : item.seasons.map(label).join(language.toLowerCase().startsWith('zh') ? '' : '/');
-                      const timePart =
-                        item.weather !== 'all'
-                          ? label(item.weather)
-                          : item.time !== 'all'
-                            ? label(item.time)
-                            : label('allDay');
-                      const isRestricted =
-                        item.time !== 'all' || item.weather !== 'all' || item.seasons.length === 1;
-                      const footPillText = `${seasonPart} · ${timePart}`;
-                      const isOwned = owned.has(item.id);
-
-                      return (
-                        <article
-                          key={item.id}
-                          data-creature-card={item.id}
-                          className="relative @container min-w-0 mp-surface py-3.5 px-[clamp(14px,5cqi,18px)] hover:border-border-strong transition-colors flex flex-col gap-3"
-                        >
-                          <CollectionCheck
-                            checked={isOwned}
-                            label={`${t('handbook.markOwned')} · ${displayName}`}
-                            onToggle={() => toggle(item.id)}
-                            className="absolute -top-[7px] -right-[7px] z-10"
-                          />
-
-                          <div className="flex items-start gap-[clamp(16px,5.5cqi,20px)] min-w-0">
-                            <div className={clsx(
-                              'w-[72px] h-[72px] rounded-panel p-1 border shrink-0 inline-flex items-center justify-center overflow-hidden',
-                              creatureThumbClass(item.rank),
-                            )}>
-                              <HandbookItemIcon name={item.names['zh-CN']} size={64} />
-                            </div>
-                            <div className="flex-1 min-w-0 min-h-[72px] pt-[1px] flex flex-col gap-[5px]">
-                              <button
-                                type="button"
-                                onClick={() => setId(item.id)}
-                                className="text-heading font-bold text-text-primary pr-3.5 truncate text-left after:absolute after:inset-0 after:rounded-panel"
-                              >
-                                {displayName}
-                              </button>
-                              <div className="flex items-center gap-1 whitespace-nowrap overflow-hidden">
-                                <span className={clsx('mp-badge shrink-0', creatureRankTagClass(item.rank))}>
-                                  {rankText}
-                                </span>
-                                <span className="mp-badge mp-badge-neutral font-medium text-text-secondary shrink-0">
-                                  {label(item.kind)}
-                                </span>
-                              </div>
-                              <div className="flex items-center min-h-[18px] text-caption text-text-secondary">
-                                <span className="truncate">{locText}</span>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="mt-auto pt-1.5 flex items-center justify-between gap-2 text-caption leading-4 text-text-muted tabular-nums">
-                            <span className="text-body font-semibold text-text-primary whitespace-nowrap">
-                              {item.price !== null ? t('handbook.coinsAmount', { price: item.price }) : '—'}
-                            </span>
-                            <span
-                              className={clsx(
-                                'inline-flex items-center h-6 px-2 rounded-xs text-caption shrink-0 whitespace-nowrap',
-                                isRestricted
-                                  ? 'mp-chip-gold font-semibold'
-                                  : 'bg-bg-panel text-text-secondary font-medium',
-                              )}
-                            >
-                              {footPillText}
-                            </span>
-                          </div>
-                        </article>
-                      );
-                    })}
+                    {visible.slice(shownPage * PAGE_SIZE, (shownPage + 1) * PAGE_SIZE).map((item) => (
+                      <CreatureCard key={item.id} item={item} checked={owned.has(item.id)} onOpen={setId} onToggle={toggle} />
+                    ))}
                   </div>
                 )
               ) : (

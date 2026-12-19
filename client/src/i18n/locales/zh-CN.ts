@@ -1,11 +1,17 @@
 import notifications from './notifications/zh-CN';
+import chromeBundle from './chrome/zh-CN';
 
 export default {
+  ...chromeBundle,
   handbook: {
     plusSuffix: "（进阶）",
     locateOnIslet: "点亮",
     coinsAmount: "{{price}} 碎钱",
     creatureAlbum: "游戏图鉴",
+    albumDetailed: "详细",
+    albumCompact: "精简",
+    albumRemaining: "还差 {{remaining}} 种",
+    albumComplete: "已集齐",
     creatureAlbumHint: "按游戏默认顺序分组，筛选后保留原格号。进度按整组计算。",
     otherCreatures: "其他生物",
     creatureSearchPlaceholder: "搜索生物名称、套装或拼音",
@@ -994,6 +1000,7 @@ export default {
     hdrBrightnessHint: '基于系统 SDR 参考白微调色调映射亮度（50%–150%，默认 100%）',
     fishingOverlay: '钓鱼数据悬浮窗',
     fishingOverlayHint: '在游戏画面上叠加半透明实时钓鱼日报。',
+    fishingOverlayCaptureFailed: '防截屏失败。为避免遮挡游戏识别，已暂时隐藏钓鱼悬浮窗，30 秒后自动重试。',
     overlayAntiCapture: '防截屏',
     overlayAntiCaptureHint: '默认开启。关闭后，截图、录屏和远程桌面可能显示此悬浮窗，部分截图方式下可能影响游戏识别。',
     fishingOverlayShowMode: '显示时机',
@@ -1502,7 +1509,7 @@ export default {
     collapse: '折叠上方面板',
     scrollToLogs: '查看日志',
     freeOpenSourceNotice:
-      '【免费开源声明】MaaPetit 完全免费开源，官方从未在闲鱼/淘宝等任何平台售卖，如您是付费购买请立即申请退款并举报商家！官方仓库：https://github.com/architect9331/MaaPetit · 官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401',
+      '【免费开源声明】MaaPetit 完全免费开源，官方从未在闲鱼/淘宝等任何平台售卖，如您是付费购买请立即申请退款并举报商家！官方仓库：https://github.com/architect9331/MaaPetit · 官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     // 日志消息
     messages: {
       // 连接消息
@@ -1575,7 +1582,7 @@ export default {
     freeNoticeTitle: '免费开源防骗声明',
     freeNoticeBody:
       'MaaPetit 完全免费开源，官方从未在闲鱼、淘宝、拼多多等任何平台售卖，也不存在付费卡密或激活码。如果你是通过付费购买获得的本软件，请立即申请退款并举报商家！',
-    freeNoticeChannels: '官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 · 官方仓库：',
+    freeNoticeChannels: '官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135 · 官方仓库：',
     freeNoticeMirrorNote:
       '注：Mirror酱 仅为可选第三方高速下载通道，软件本体 100% 免费，与任何收费商家无关。',
   },
@@ -2484,6 +2491,15 @@ export default {
         shortLabel: '足迹',
         hint: '手动打开足迹手册时自动领取常驻卡片与每日绕圈奖励，领完不强制关闭页面',
       },
+      AssistStarOrder: {
+        label: '星订单整点提醒',
+        shortLabel: '星订单',
+        hint: '整点响铃，游戏前台显示铃铛。静音不影响已启用的外部通知。',
+        mute: '静音',
+        unmute: '恢复铃声',
+        title: '星订单已刷新',
+        message: '打开游戏查看本轮星订单。',
+      },
       AssistEncyclopedia: {
         label: '万象收藏自动领取',
         shortLabel: '图鉴',
@@ -2508,6 +2524,10 @@ export default {
         title: '采集与小游戏',
         desc: '钓鱼、赶海、捕虫、烹饪与节奏舞台',
       },
+      claimAndRemind: {
+        title: '领奖与提醒',
+        desc: '打开手册自动领奖，星订单按整点提醒',
+      },
       claim: {
         title: '界面自动领奖',
         desc: '手动打开对应界面时自动清空待领角标，平时零 OCR 开销',
@@ -2524,7 +2544,7 @@ export default {
     freeNoticeBody:
       'MaaPetit 完全免费开源，官方从未在闲鱼、淘宝、拼多多等任何平台售卖，也不存在付费卡密或激活码。如果你是通过付费购买获得的本软件，请立即申请退款并举报商家！',
     freeNoticeChannels:
-      '官方仓库：https://github.com/architect9331/MaaPetit · 官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401',
+      '官方仓库：https://github.com/architect9331/MaaPetit · 官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     freeNoticeMirrorNote:
       '注：Mirror酱 仅为可选第三方高速下载通道，软件本体 100% 免费，与任何收费商家无关。',
     disclaimerBody:
@@ -2550,7 +2570,7 @@ export default {
     welcomeTitle: '欢迎使用 MaaPetit',
     welcomeSubtitle: '《星布谷地》桌面自动化与种植规划伴侣，完成 {{count}} 步即可开始日常挂机。',
     githubRepo: 'GitHub 官方仓库',
-    qqGroup: '官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401',
+    qqGroup: '官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     agreeContinue: '同意并继续',
     createQueueTitle: '创建第一个任务队列',
     recommended: '推荐',
@@ -3043,6 +3063,34 @@ export default {
     levelRoadmapTitle: '种植能力 1~12 级升级路线与解锁清单',
     currentLevelHint: '当前标记为 Lv.{{lv}}（点击任意等级切换，自动同步配肥上限）',
     reqPrefix: '升级条件',
+    levelRequirements: {
+      1: '露卡树升至 2 级',
+      2: '累计收获作物 20 株',
+      3: '累计收获作物 40 株',
+      4: '累计收获作物 40 株 + 收获奇异作物 2 株',
+      5: '累计收获作物 40 株 + 收获丰硕作物 2 株',
+      6: '累计收获作物 60 株',
+      7: '累计收获作物 180 株',
+      8: '累计收获作物 180 株 + 收获奇异作物 5 株',
+      9: '累计收获作物 250 株 + 累计施肥 80 次',
+      10: '累计收获作物 300 株 + 累计施肥 100 次',
+      11: '收获奇异作物 10 株 + 收获丰硕作物 10 株',
+      12: '累计收获作物 350 株 + 收获金色/果王作物 1 株',
+    },
+    levelUnlocks: {
+      1: '解锁奇异 / 丰硕果苗 · 解锁水稻、辣椒种子 · 单次堆肥上限 15→20 袋',
+      2: '解锁肥料桶 & 硕果累累肥 · 解锁小麦、番茄种子 · 单次堆肥上限 20→25 袋',
+      3: '解锁精品提质肥 · 解锁土豆、胡萝卜、菠萝种子 · 单次堆肥上限 25→30 袋',
+      4: '解锁甜瓜、玉米种子 · 单次堆肥上限 30→35 袋',
+      5: '解锁速生促根肥 · 解锁卷心菜、茄子种子 · 单次堆肥上限 35→40 袋',
+      6: '解锁梦幻果王（2×2 丰硕+奇异） · 解锁黄瓜、草莓种子 · 单次堆肥上限 40→45 袋',
+      7: '单次堆肥上限 45→50 袋',
+      8: '单次堆肥上限 50→55 袋',
+      9: '单次堆肥上限 55→60 袋',
+      10: '单次堆肥上限 60→65 袋',
+      11: '单次堆肥上限 65→70 袋',
+      12: '解锁 68 种焕彩果王（含 17 种稀有材质） · 称号：田下老农 · 单次堆肥上限 70→75 袋',
+    },
     unselectCrop: '取消全选',
     selectAllCrop: '全选本作物',
   },

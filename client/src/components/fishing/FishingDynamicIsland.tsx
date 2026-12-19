@@ -19,13 +19,17 @@ import {
   GitCompareArrows,
   Layers,
   Lock,
+  Route,
   TrendingUp,
   Unlock,
 } from 'lucide-react';
 import clsx from 'clsx';
+import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 
 import type { FishingStatsResponse } from '@/components/FishingReportPanel';
 import { IslandComparisonDrawer } from '@/components/fishing/IslandComparisonDrawer';
+import { IslandStrategyDrawer } from '@/components/fishing/IslandStrategyDrawer';
 import {
   IslandDotOrb,
   IslandLiveActivityBar,
@@ -51,7 +55,7 @@ import type { FishingIslandCollapseMode, FishingIslandTheme } from '@/types/conf
 import { isTauri } from '@/utils/paths';
 
 export type IslandVisualState = 'dot' | 'pill' | 'expanded' | 'toast';
-export type IslandDrawerTab = 'realtime' | 'sessions' | 'versions';
+export type IslandDrawerTab = 'realtime' | 'sessions' | 'versions' | 'strategy';
 
 export interface FishingDynamicIslandProps {
   rootRef: RefObject<HTMLDivElement | null>;
@@ -97,7 +101,7 @@ function resolveGlassTheme(
 }
 
 function formatNumber(n: number): string {
-  return n.toLocaleString('zh-CN');
+  return n.toLocaleString(uiLanguage());
 }
 
 function formatOneDecimal(n: number): string {
@@ -131,6 +135,7 @@ export function FishingDynamicIsland({
   onVisualStateChange,
   onDrawerTabChange,
 }: FishingDynamicIslandProps) {
+  const { t, i18n } = useTranslation();
   const telemetryRef = useRef<DebugTelemetryState | null>(null);
   const [live, setLive] = useState<IslandLiveActivityView>(() =>
     buildIslandLiveActivity(null, vm, fishingActive, preview),
@@ -174,11 +179,11 @@ export function FishingDynamicIsland({
     setLive((prev) => (isSameIslandLiveActivity(prev, computed) ? prev : computed));
   }, []);
 
-  // `vm` / `fishingActive` / `preview` 变更时刷新派生过程条（已做浅比较去重）
+  // `vm` / `fishingActive` / `preview` / `i18n.language` 变更时刷新派生过程条（已做浅比较去重）
   useEffect(() => {
     const computed = buildIslandLiveActivity(telemetryRef.current, vm, fishingActive, preview);
     setLive((prev) => (isSameIslandLiveActivity(prev, computed) ? prev : computed));
-  }, [vm, fishingActive, preview]);
+  }, [vm, fishingActive, preview, i18n.language]);
 
   // 在 effect 中同步视觉形态与抽屉页签到父组件，避免在 setState updater 内同步调用父级 setState
   useEffect(() => {
@@ -534,7 +539,7 @@ export function FishingDynamicIsland({
           <div
             ref={headerRef}
             onPointerDown={handlePointerDown}
-            data-mp-tooltip="轻点展开/收起折线图与对比面板 · 按住拖动位置"
+            data-mp-tooltip={t('fishingIsland.islandTapTitle')}
             className="cursor-grab active:cursor-grabbing px-3.5 pt-2 pb-2.5 space-y-1.5"
           >
             {/* 顶部微条：本次 / 今日 维度切换 + 场次耗时 + App 版本 + 较均效对比徽章 */}
@@ -675,11 +680,11 @@ export function FishingDynamicIsland({
                     isLight ? 'text-slate-500' : 'text-slate-400',
                   )}
                 >
-                  已钓鱼数
+                  {t('fishingIsland.caughtLabel')}
                 </div>
                 <div className="mt-0.5 flex items-baseline gap-0.5 text-[14px] font-extrabold leading-none">
                   <NumberRoller value={formatNumber(vm.totalCatches)} />
-                  <span className="text-[9.5px] font-semibold opacity-70">条</span>
+                  <span className="text-[9.5px] font-semibold opacity-70">{t('fishingIsland.countUnit')}</span>
                 </div>
               </div>
 
@@ -690,7 +695,7 @@ export function FishingDynamicIsland({
                     isLight ? 'text-slate-500' : 'text-slate-400',
                   )}
                 >
-                  实际效率
+                  {t('fishingIsland.actualEfficiency')}
                 </div>
                 <div
                   className={clsx(
@@ -701,7 +706,7 @@ export function FishingDynamicIsland({
                   <NumberRoller
                     value={actualEfficiency > 0 ? formatOneDecimal(actualEfficiency) : '—'}
                   />
-                  <span className="text-[9px] font-semibold opacity-75">/时</span>
+                  <span className="text-[9px] font-semibold opacity-75">{t('fishingIsland.perHour')}</span>
                 </div>
               </div>
 
@@ -712,7 +717,7 @@ export function FishingDynamicIsland({
                     isLight ? 'text-slate-500' : 'text-slate-400',
                   )}
                 >
-                  预估效率
+                  {t('fishingIsland.estimatedEfficiency')}
                 </div>
                 <div
                   className={clsx(
@@ -723,7 +728,7 @@ export function FishingDynamicIsland({
                   <NumberRoller
                     value={estEfficiency > 0 ? formatOneDecimal(estEfficiency) : '—'}
                   />
-                  <span className="text-[9px] font-semibold opacity-75">/时</span>
+                  <span className="text-[9px] font-semibold opacity-75">{t('fishingIsland.perHour')}</span>
                 </div>
               </div>
 
@@ -734,7 +739,7 @@ export function FishingDynamicIsland({
                     isLight ? 'text-slate-500' : 'text-slate-400',
                   )}
                 >
-                  预计收益
+                  {t('fishingIsland.estimatedIncome')}
                 </div>
                 <div
                   className={clsx(
@@ -764,8 +769,8 @@ export function FishingDynamicIsland({
                   }}
                   data-mp-tooltip={
                     clickThroughLocked
-                      ? '已锁定全窗穿透（按住 Alt 悬停可解锁）'
-                      : '点击锁定全窗穿透'
+                      ? t('fishingIsland.lockTitleIslandOn')
+                      : t('fishingIsland.lockTitleIslandOff')
                   }
                   className={clsx(
                     'flex h-6 w-6 items-center justify-center rounded-lg transition-colors',
@@ -792,7 +797,7 @@ export function FishingDynamicIsland({
                       setVisualState('dot');
                       onFocusGame();
                     }}
-                    data-mp-tooltip="" aria-label="立即收缩为灵动点"
+                    data-mp-tooltip={t('fishingIsland.collapseNow')}
                     className={clsx(
                       'flex h-6 w-6 items-center justify-center rounded-lg transition-colors',
                       isLight
@@ -813,7 +818,7 @@ export function FishingDynamicIsland({
                     setVisualState(isExpanded ? 'pill' : 'expanded');
                     onFocusGame();
                   }}
-                  data-mp-tooltip={isExpanded ? '收起为灵动胶囊' : '向下展开折线图与鱼种'}
+                  data-mp-tooltip={isExpanded ? t('fishingIsland.collapseCapsule') : t('fishingIsland.expandChart')}
                   className={clsx(
                     'flex h-6 w-6 items-center justify-center rounded-lg transition-colors',
                     isLight
@@ -839,7 +844,7 @@ export function FishingDynamicIsland({
               {/* 抽屉视图切换：实时趋势 | 场次对比 | 版本对比 */}
               <div
                 className={clsx(
-                  'grid grid-cols-3 gap-1 rounded-lg border p-0.5',
+                  'grid grid-cols-4 gap-1 rounded-lg border p-0.5',
                   isLight
                     ? 'border-slate-300/75 bg-slate-900/[0.04]'
                     : 'border-white/12 bg-white/[0.04]',
@@ -851,6 +856,7 @@ export function FishingDynamicIsland({
                     { key: 'realtime', label: '实时趋势', icon: TrendingUp },
                     { key: 'sessions', label: '场次对比', icon: GitCompareArrows },
                     { key: 'versions', label: '版本对比', icon: Layers },
+                    { key: 'strategy', label: '策略分析', icon: Route },
                   ] as const
                 ).map((tab) => {
                   const Icon = tab.icon;
@@ -895,10 +901,12 @@ export function FishingDynamicIsland({
                     vm={vm}
                     isLight={isLight}
                     clickThroughLocked={clickThroughLocked}
-                    scopeLabel={dataScope === 'session' ? '本次' : '今日'}
+                    scope={dataScope}
                     onInteract={markActivity}
                   />
                 </>
+              ) : drawerTab === 'strategy' ? (
+                <IslandStrategyDrawer stats={stats} isLight={isLight} onInteract={markActivity} />
               ) : (
                 <IslandComparisonDrawer
                   stats={stats}

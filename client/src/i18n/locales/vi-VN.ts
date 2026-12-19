@@ -2,12 +2,19 @@ import notifications from './notifications/vi-VN';
 
 // 越南语（Tiếng Việt）为社区维护语言：新增文案无需同步本文件，缺失的键在运行时自动回退 en-US。
 // Community-maintained locale: new keys need not be added here; missing keys fall back to en-US at runtime.
+import chromeBundle from './chrome/vi-VN';
+
 export default {
+  ...chromeBundle,
   handbook: {
     plusSuffix: " (Nâng cao)",
     locateOnIslet: "Tô sáng",
     coinsAmount: "{{price}} xu",
     creatureAlbum: "Bộ sưu tập",
+    albumDetailed: "Chi tiết",
+    albumCompact: "Thu gọn",
+    albumRemaining: "Còn {{remaining}} loài",
+    albumComplete: "Đã đủ bộ",
     creatureAlbumHint: "Nhóm theo thứ tự mặc định trong game. Khi lọc vẫn giữ số ô ban đầu và tiến độ của cả bộ.",
     otherCreatures: "Sinh vật khác",
     creatureSearchPlaceholder: "Tìm theo tên sinh vật hoặc bộ sưu tập",
@@ -874,6 +881,8 @@ export default {
     themeSystem: 'Theo hệ thống',
     showOptionPreview: 'Hiện xem trước tùy chọn',
     showOptionPreviewHint: 'Hiển thị xem nhanh các tùy chọn trong danh sách tác vụ',
+    interfaceMotionEnabled: 'Chuyển động nhẹ trên giao diện',
+    interfaceMotionEnabledHint: 'Bật hiệu ứng nhẹ cho nút, khi đổi trang và thanh chọn. Cài đặt Giảm chuyển động của hệ thống luôn được ưu tiên.',
     openLogDir: 'Mở thư mục nhật ký',
     // Custom accents
     customAccents: 'Màu nhấn tùy chỉnh',
@@ -969,6 +978,7 @@ export default {
     hdrBrightnessHint: 'Tinh chỉnh độ sáng sau ánh xạ tông màu so với mức trắng SDR của Windows (50%–150%, mặc định 100%)',
     fishingOverlay: 'Lớp phủ thống kê câu cá',
     fishingOverlayHint: 'Hiển thị HUD báo cáo câu cá trực tiếp, bán trong suốt phía trên cửa sổ game. Được loại khỏi ảnh chụp nên nhận dạng CV và nhấp tự động không bị ảnh hưởng.',
+    fishingOverlayCaptureFailed: 'Không thể ngăn chụp màn hình. Đã tạm ẩn cửa sổ nổi câu cá để tránh ảnh hưởng đến nhận diện trò chơi. Sẽ thử lại sau 30 giây.',
     overlayAntiCapture: 'Ẩn khỏi chụp màn hình',
     overlayAntiCaptureHint: 'Mặc định bật. Khi tắt, lớp phủ này có thể xuất hiện trong ảnh chụp, quay màn hình hoặc điều khiển từ xa và có thể ảnh hưởng đến nhận diện game ở một số chế độ chụp.',
     fishingOverlayShowMode: 'Hiển thị',
@@ -1463,6 +1473,20 @@ export default {
     needResource: 'Vui lòng tải tài nguyên trước',
   },
 
+  runHistory: {
+    title: 'Lịch sử chạy',
+    empty: 'Chưa có lượt chạy',
+    error: 'Không tải được lịch sử chạy',
+    manual: 'Thủ công',
+    schedule: 'Theo lịch',
+    startup: 'Khi khởi động',
+    completed: 'Hoàn thành',
+    failed: 'Thất bại',
+    stopped: 'Đã dừng',
+    rejected: 'Không khởi động được',
+    skipped: 'Bỏ qua',
+  },
+
   // Logs
   logs: {
     resizeHeightHint: "Kéo để chỉnh chiều cao nhật ký, nhấp đúp để đặt lại",
@@ -1476,7 +1500,7 @@ export default {
     collapse: 'Thu gọn các bảng phía trên',
     scrollToLogs: 'Xem nhật ký',
     freeOpenSourceNotice:
-      '[Thông báo miễn phí & mã nguồn mở] MaaPetit hoàn toàn miễn phí, mã nguồn mở và không bao giờ được tác giả bán. Nếu bạn đã trả tiền để có nó, hãy yêu cầu hoàn tiền và báo cáo người bán ngay lập tức! Repo: https://github.com/architect9331/MaaPetit · Nhóm QQ chính thức: 1131051992 / 1139251633 / 1129074063 / 1140330401',
+      '[Thông báo miễn phí & mã nguồn mở] MaaPetit hoàn toàn miễn phí, mã nguồn mở và không bao giờ được tác giả bán. Nếu bạn đã trả tiền để có nó, hãy yêu cầu hoàn tiền và báo cáo người bán ngay lập tức! Repo: https://github.com/architect9331/MaaPetit · Nhóm QQ chính thức: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     // Log messages
     messages: {
       // Connection messages
@@ -1551,7 +1575,7 @@ export default {
     freeNoticeTitle: 'Tuyên bố miễn phí & mã nguồn mở',
     freeNoticeBody:
       'MaaPetit hoàn toàn miễn phí và mã nguồn mở. Tác giả không bao giờ bán phần mềm trên bất kỳ sàn thương mại nào hay qua mã kích hoạt trả phí. Nếu bạn đã trả tiền để có phần mềm này, hãy yêu cầu hoàn tiền và tố cáo người bán ngay lập tức!',
-    freeNoticeChannels: 'Nhóm QQ chính thức: 1131051992 / 1139251633 / 1129074063 / 1140330401 · Kho mã chính thức:',
+    freeNoticeChannels: 'Nhóm QQ chính thức: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135 · Kho mã chính thức:',
     freeNoticeMirrorNote:
       'Lưu ý: MirrorChyan chỉ là kênh tải tốc độ cao tùy chọn của bên thứ ba. Bản thân MaaPetit hoàn toàn miễn phí và không liên quan đến bất kỳ người bán lại nào.',
   },
@@ -1753,6 +1777,16 @@ export default {
     lockedHint: 'Đã khóa xuyên nhấp (giữ Alt)',
   },
 
+  transfer: {
+    conflict: 'Một máy khách khác đã đổi cấu hình. Bản sửa của bạn chưa được lưu. Đang làm mới cài đặt.',
+    title: 'Chuyển cấu hình',
+    backup: 'Sao lưu',
+    restore: 'Khôi phục',
+    import: 'Nhập',
+    export: 'Xuất',
+    confirm: 'Thay phiên bản, tác vụ và cài đặt dùng chung? Hệ thống sẽ tạo bản sao lưu trước. Thông tin xác thực, kênh thông báo và đường dẫn cục bộ không được đưa vào.',
+    done: 'Xong',
+  },
   webserver: {
     devices: 'Thiết bị đã ghép nối',
     revokeAll: 'Hủy tất cả',
@@ -2475,6 +2509,15 @@ export default {
         shortLabel: 'Dấu chân',
         hint: 'Tự nhận mốc vĩnh viễn và phần thưởng vòng hằng ngày khi bạn mở Dấu chân Loomi',
       },
+      AssistStarOrder: {
+        label: 'Nhắc đơn hàng sao mỗi giờ',
+        shortLabel: 'Đơn hàng sao',
+        hint: 'Hiện chuông mỗi giờ và gửi qua các kênh đã bật. Tắt tiếng chỉ tắt chuông trên máy.',
+        mute: 'Tắt tiếng',
+        unmute: 'Bật tiếng',
+        title: 'Đơn hàng sao đã làm mới',
+        message: 'Mở trò chơi để xem đơn hàng mới.',
+      },
       AssistEncyclopedia: {
         label: 'Tự nhận Bách khoa',
         shortLabel: 'Bách khoa',
@@ -2499,6 +2542,10 @@ export default {
         title: 'Thu thập & Hoạt động',
         desc: 'Câu cá, bắt sinh vật bờ biển, bắt côn trùng, nấu ăn & sân khấu nhịp điệu',
       },
+      claimAndRemind: {
+        title: 'Nhận thưởng và nhắc giờ',
+        desc: 'Tự nhận thưởng khi mở sổ và nhắc đơn hàng mỗi giờ',
+      },
       claim: {
         title: 'Tự nhận trên giao diện',
         desc: 'Tự nhận huy hiệu khi bạn mở trang (không dùng OCR khi đang chơi)',
@@ -2515,7 +2562,7 @@ export default {
     freeNoticeBody:
       'MaaPetit hoàn toàn miễn phí và mã nguồn mở 100%. Tác giả không bao giờ bán phần mềm trên bất kỳ sàn nào hay qua mã kích hoạt trả phí. Nếu bạn đã trả tiền để có phần mềm này, hãy yêu cầu hoàn tiền và tố cáo người bán ngay!',
     freeNoticeChannels:
-      'Kho mã chính thức: https://github.com/architect9331/MaaPetit · Nhóm QQ chính thức: 1131051992 / 1139251633 / 1129074063 / 1140330401',
+      'Kho mã chính thức: https://github.com/architect9331/MaaPetit · Nhóm QQ chính thức: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     freeNoticeMirrorNote:
       'Lưu ý: MirrorChyan chỉ là máy chủ tải tốc độ cao bên thứ ba tùy chọn. Bản thân MaaPetit hoàn toàn miễn phí và không liên quan đến bất kỳ người bán lại nào.',
     disclaimerBody:
@@ -2547,7 +2594,7 @@ export default {
     welcomeTitle: 'Chào mừng đến với MaaPetit',
     welcomeSubtitle: 'Trợ lý tự động hóa & lập kế hoạch cày cuốc trên máy tính cho Petit Planet. Hoàn thành {{count}} bước để bắt đầu.',
     githubRepo: 'Kho GitHub chính thức',
-    qqGroup: 'Nhóm QQ chính thức: 1131051992 / 1139251633 / 1129074063 / 1140330401',
+    qqGroup: 'Nhóm QQ chính thức: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     agreeContinue: 'Đồng ý & Tiếp tục',
     createQueueTitle: 'Tạo hàng đợi tác vụ đầu tiên',
     recommended: 'Khuyến nghị',
@@ -3051,6 +3098,34 @@ export default {
     levelRoadmapTitle: 'Lộ trình & Mở khóa cấp trồng trọt 1–12',
     currentLevelHint: 'Cấp hiện tại: Lv.{{lv}} (nhấn cấp bất kỳ để đồng bộ giới hạn phân ủ)',
     reqPrefix: 'Yêu cầu',
+    levelRequirements: {
+      1: 'Nâng Cây Luca lên Lv.2',
+      2: 'Thu hoạch tổng cộng 20 cây',
+      3: 'Thu hoạch tổng cộng 40 cây',
+      4: 'Thu hoạch tổng cộng 40 cây + Thu hoạch 2 cây Kỳ dị',
+      5: 'Thu hoạch tổng cộng 40 cây + Thu hoạch 2 cây Tươi tốt',
+      6: 'Thu hoạch tổng cộng 60 cây',
+      7: 'Thu hoạch tổng cộng 180 cây',
+      8: 'Thu hoạch tổng cộng 180 cây + Thu hoạch 5 cây Kỳ dị',
+      9: 'Thu hoạch tổng cộng 250 cây + Bón phân tổng cộng 80 lần',
+      10: 'Thu hoạch tổng cộng 300 cây + Bón phân tổng cộng 100 lần',
+      11: 'Thu hoạch 10 cây Kỳ dị + Thu hoạch 10 cây Tươi tốt',
+      12: 'Thu hoạch tổng cộng 350 cây + Thu hoạch 1 cây Vàng / Vua quả',
+    },
+    levelUnlocks: {
+      1: 'Mở cây Kỳ dị / Tươi tốt · Mở hạt Lúa nước và Ớt · Giới hạn phân mỗi lần 15→20 bao',
+      2: 'Mở thùng phân và Phân bội thu · Mở hạt Lúa mì và Cà chua · Giới hạn phân mỗi lần 20→25 bao',
+      3: 'Mở Phân tinh phẩm · Mở hạt Khoai tây, Cà rốt và Dứa · Giới hạn phân mỗi lần 25→30 bao',
+      4: 'Mở hạt Dưa lưới và Ngô · Giới hạn phân mỗi lần 30→35 bao',
+      5: 'Mở Phân thúc rễ · Mở hạt Bắp cải và Cà tím · Giới hạn phân mỗi lần 35→40 bao',
+      6: 'Mở Vua Mộng Ảo (ô 2×2 Tươi tốt + Kỳ dị) · Mở hạt Dưa chuột và Dâu tây · Giới hạn phân mỗi lần 40→45 bao',
+      7: 'Giới hạn phân mỗi lần 45→50 bao',
+      8: 'Giới hạn phân mỗi lần 50→55 bao',
+      9: 'Giới hạn phân mỗi lần 55→60 bao',
+      10: 'Giới hạn phân mỗi lần 60→65 bao',
+      11: 'Giới hạn phân mỗi lần 65→70 bao',
+      12: 'Mở 68 Vua Rực Rỡ (gồm 17 chất liệu hiếm) · Danh hiệu: Lão nông dưới ruộng · Giới hạn phân mỗi lần 70→75 bao',
+    },
     unselectCrop: 'Bỏ chọn cây trồng',
     selectAllCrop: 'Chọn tất cả',
   },
@@ -4219,10 +4294,10 @@ export default {
     turbo: 'Siêu nhanh',
     scopeLabel: 'Phạm vi đồng bộ',
     sectionCreature: 'Sinh vật',
-    skipUnchanged: 'Bỏ qua thẻ sinh vật có số lượng trùng khớp',
-    skipHint: 'Tiến độ cục bộ hiển thị ở trên. Chỉ so sánh số lượng, không kiểm tra tên. Hãy tắt sau khi đổi tài khoản hoặc chỉnh sửa thủ công; tự tắt ở chế độ ghi đè.',
-    partialHint: 'Khi chỉ chọn một số thẻ sinh vật, bản ghi sinh vật chỉ được bổ sung mà không bị xóa.',
-    skippedAll: 'Số lượng sinh vật đã chọn khớp với tiến độ cục bộ, đã bỏ qua bước cuộn.',
+    skipUnchanged: 'Bỏ qua trang sinh vật khi số lượng đã khớp',
+    skipHint: 'Số liệu phía trên là tiến độ trên máy. Chỉ so số lượng, không đối chiếu tên. Hãy tắt sau khi đổi tài khoản hoặc sửa bản ghi thủ công. Tự tắt khi ghi đè.',
+    partialHint: 'Chỉ chọn một phần trang sinh vật thì bản ghi chỉ được thêm, không bị xóa.',
+    skippedAll: 'Số lượng sinh vật đã chọn khớp tiến độ trên máy, nên đã bỏ qua bước cuộn.',
     sectionPlant: 'Thực vật (Cây trồng / Hoa)',
     sectionDishes: 'Món ăn',
     replace: 'Ghi đè các mục cục bộ không xuất hiện trong lần quét này',
@@ -4236,16 +4311,16 @@ export default {
     retryTip: 'Khớp lại và lưu từ lần quét gần nhất mà không cần điều khiển lại game',
     summaryTitle: 'Tóm tắt đối chiếu',
     pendingSummaryTitle: 'Xem trước đối chiếu chờ xác nhận',
-    rememberChoices: 'Ghi nhớ các lựa chọn này trên thiết bị để tự động áp dụng ở lần đồng bộ tăng dần sau',
-    memoryCount: 'Bản ghi chỉnh sửa cục bộ: {{count}} mục (chỉ tăng dần)',
-    clearMemory: 'Xóa lịch sử chỉnh sửa',
-    memoryCleared: 'Đã xóa lịch sử chỉnh sửa; tiến độ sưu tập không đổi. Bạn có thể áp dụng lại kết quả gốc.',
-    recalled: 'Đã áp dụng {{count}} bản ghi chỉnh sửa đã lưu.',
-    memoryFailed: 'Không thể cập nhật lịch sử chỉnh sửa cục bộ.',
-    reviewTitle: 'Tên cần đối chiếu ({{count}})',
+    rememberChoices: 'Nhớ các lựa chọn này trên máy để lần đồng bộ tăng dần sau tự áp dụng',
+    memoryCount: 'Bản chỉnh trên máy: {{count}} (chỉ đồng bộ tăng dần)',
+    clearMemory: 'Xóa bản chỉnh',
+    memoryCleared: 'Đã xóa bản chỉnh. Tiến độ sưu tập không đổi. Có thể áp dụng lại kết quả gốc.',
+    recalled: 'Đã áp dụng {{count}} bản chỉnh đã lưu.',
+    memoryFailed: 'Không cập nhật được bản chỉnh trên máy.',
+    reviewTitle: 'Đối chiếu tên ({{count}})',
     reviewApply: 'Áp dụng và kiểm tra lại ({{count}})',
-    reviewFailedHint: 'Quá trình quét bị gián đoạn. Chỉ bổ sung các mục bạn chọn, không ghi đè tiến độ hiện có. Có thể tắt ghi đè để áp dụng lại các thẻ đã lưu đệm.',
-    reviewHint: 'Chọn tối đa một mục khớp cho mỗi tên gốc, để trống nếu chưa chắc chắn. Toàn bộ kết quả sẽ được kiểm tra lại trước khi ghi đè.',
+    reviewFailedHint: 'Lần quét bị gián đoạn. Chỉ thêm các mục bạn chọn; tiến độ hiện có được giữ. Tắt ghi đè để áp dụng lại các trang đã lưu.',
+    reviewHint: 'Mỗi tên gốc chỉ chọn tối đa một kết quả. Mục chưa chắc thì để trống. Sau khi áp dụng, toàn bộ kết quả được đối chiếu lại; ghi đè vẫn phải qua bước kiểm số lượng.',
     blockedUnmatched: 'Chưa khớp',
     unmatchedHint: 'Có {{count}} mục OCR không thể tự khớp (đã bỏ qua và lưu các mục còn lại):',
     blankUnmatchedHint: 'Có {{count}} mục không thể nhận diện (vùng ảnh trống hoặc quá mờ; đã bỏ qua và giữ lại các mục đã khớp)',
