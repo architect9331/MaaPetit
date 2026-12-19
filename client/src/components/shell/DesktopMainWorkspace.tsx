@@ -931,8 +931,7 @@ export function DesktopMainWorkspace() {
   }, [isRunning, statusMap, tasks]);
 
   const presets = projectInterface?.preset ?? [];
-  const hasFlows = instances.length > 0;
-  const emptyFlow = hasFlows && !tasks.length && !activeInstance?.preActions?.length;
+  const hasQueue = tasks.length > 0 || Boolean(activeInstance?.preActions?.length);
   const narrowPaneOptions = [
     { value: 'queue' as const, label: `${t('redesign.mobile.queueTab', '队列')} · ${tasks.length}` },
     { value: 'detail' as const, label: t('redesign.mobile.configTab', '配置') },
@@ -947,7 +946,7 @@ export function DesktopMainWorkspace() {
 
   // One pane toolbar for mobile and for narrow desktop split views. It belongs to content layout,
   // not to the page-level action cluster in the header.
-  const paneToolbar = (isMobile || isNarrowSplit) && hasFlows && !emptyFlow && (
+  const paneToolbar = (isMobile || isNarrowSplit) && hasQueue && (
     <PageToolbar className="mp-pane-nav min-h-10 flex items-center justify-between gap-2">
       <Segmented
         semantic="toggle"
@@ -983,7 +982,7 @@ export function DesktopMainWorkspace() {
         navigation={
           isMobile ? (
             <div id="tab-bar-area" className="min-w-0 flex-1 min-h-8">
-              {hasFlows && activeInstance && (
+              {activeInstance ? (
                 <button
                   type="button"
                   data-testid="mobile-flow-picker"
@@ -998,6 +997,15 @@ export function DesktopMainWorkspace() {
                   <span className="truncate">{activeInstance.name}</span>
                   <ChevronDown className="w-3.5 h-3.5 text-text-muted shrink-0" />
                 </button>
+              ) : (
+                <Button
+                  variant="quiet"
+                  icon={<Plus className="size-4" />}
+                  onClick={() => setMobileFlowSheetOpen(true)}
+                  aria-expanded={mobileFlowSheetOpen}
+                >
+                  {t('redesign.nav.newInstance')}
+                </Button>
               )}
             </div>
           ) : (
@@ -1005,7 +1013,7 @@ export function DesktopMainWorkspace() {
               id="tab-bar-area"
               className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden"
             >
-              {hasFlows && (
+              {activeInstance && (
                 <TabRail
                   mode="editable"
                   ariaLabel={t('redesign.nav.instances', '自动流')}
@@ -1106,7 +1114,7 @@ export function DesktopMainWorkspace() {
           )
         }
         context={
-          !isMobile && hasFlows && isRunning && runProgress ? (
+          !isMobile && isRunning && runProgress ? (
                 <div className="hidden xl:inline-flex items-center gap-2 text-body text-text-secondary tabular-nums whitespace-nowrap mr-1">
               <span className="w-2 h-2 rounded-full bg-accent task-running-indicator shrink-0" />
               <span className="font-semibold text-accent">{t('redesign.nav.running')}</span>
@@ -1138,76 +1146,19 @@ export function DesktopMainWorkspace() {
             {/* Portal destination for persistent desktop Toolbar header actions. */}
             <div
               ref={setToolbarSlotEl}
-              className={clsx('inline-flex items-center gap-1.5 md:gap-2 shrink-0', !hasFlows && 'hidden')}
+              className={clsx('inline-flex items-center gap-1.5 md:gap-2 shrink-0', !activeInstance && 'hidden')}
             />
           </>
         }
       />
       {paneToolbar}
 
-      {/* Zero-Flows Empty State (Chapter 8 m1-05-empty-no-flows.html) */}
-      {!hasFlows ? (
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-6 md:px-8 md:py-10 flex flex-col items-center justify-center gap-6 md:gap-8">
-          <div className="flex flex-col items-center text-center gap-3 max-w-[440px]">
-            <span className="w-12 h-12 rounded-md bg-bg-panel inline-flex items-center justify-center">
-              <img src={GAME_ICONS.footprint} alt="" aria-hidden="true" className="w-7 h-7 object-contain" />
-            </span>
-            <h2 className="text-title font-semibold leading-6 text-text-primary">{t('preset.emptyFlowsTitle')}</h2>
-            <p className="text-sm text-text-muted leading-5">
-              {t('preset.emptyFlowsDesc')}
-            </p>
-            <div className="pt-1">
-              <button type="button" onClick={handleCreateBlankFlow} className="mp-btn mp-btn-sm mp-btn-primary">
-                <Plus className="w-4 h-4" />
-                <span>{t('redesign.nav.blankInstance', '新建空白自动流')}</span>
-              </button>
-            </div>
-          </div>
-
-          {presets.length > 0 && (
-            <div className="w-full max-w-[640px] flex flex-col gap-3">
-              <div className="flex items-center justify-between px-1 text-xs font-semibold text-text-muted">
-                <span>{t('preset.fromPreset', '从内置预设新建')}</span>
-                <span className="font-normal">{t('preset.presetHint')}</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {presets.map((preset) => {
-                  const label = resolveI18nText(preset.label, translations) || preset.name;
-                  const desc = preset.description ? resolveI18nText(preset.description, translations) : '';
-                  return (
-                    <button
-                      key={preset.name}
-                      type="button"
-                      onClick={() => handleCreateFromPreset(preset.name, label)}
-                      className="rounded-md border border-border bg-bg-elevated p-4 flex items-center justify-between gap-3 text-left hover:border-[var(--mp-selected-border)] hover:bg-[var(--mp-accent-soft)] transition-colors"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <img
-                          src={resolvePresetIcon(preset)}
-                          alt=""
-                          aria-hidden="true"
-                          className="w-6 h-6 shrink-0 object-contain"
-                        />
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-text-primary truncate">{label}</div>
-                          {desc && <div className="text-xs text-text-muted mt-0.5 truncate">{desc}</div>}
-                        </div>
-                      </div>
-                      <span className="text-xs text-text-muted tabular-nums shrink-0">
-                        {t('preset.taskItemCount', { count: preset.task.length })}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      ) : (
+      {/* Startup and config sync can briefly leave the workspace without a flow. */}
+      {activeInstance && (
         <>
           {/* Split Workspace: Resizable Queue column (default 320px, 260–440px) + Fluid Detail/AddTask Pane */}
           <div ref={setSplitContainerEl} className="mp-page-panes flex-1 min-h-0 flex overflow-hidden relative">
-        {!emptyFlow && (!isNarrowSplit || narrowPane === 'queue') && (
+        {hasQueue && (!isNarrowSplit || narrowPane === 'queue') && (
           <section
             id="task-queue-area"
             aria-label={t('taskList.title', 'Task Queue')}
@@ -1281,7 +1232,7 @@ export function DesktopMainWorkspace() {
         )}
 
         {/* Draggable vertical queue resize handle (Chapter 8: 8px hit-area, 2px blue hover guide, double-click reset) */}
-        {!emptyFlow && !isNarrowSplit && (
+        {hasQueue && !isNarrowSplit && (
           <div
             role="separator"
             aria-orientation="vertical"
@@ -1293,7 +1244,7 @@ export function DesktopMainWorkspace() {
           />
         )}
 
-        {(emptyFlow || !isNarrowSplit || narrowPane === 'detail') && (
+        {(!hasQueue || !isNarrowSplit || narrowPane === 'detail') && (
           <section
             aria-label={
               showAddTaskPanel
@@ -1306,7 +1257,7 @@ export function DesktopMainWorkspace() {
           >
             {showAddTaskPanel ? (
               <AddTaskPanel desktopMode onDone={() => setShowAddTaskPanel(false)} />
-            ) : activeInstance && tasks.length === 0 ? (
+            ) : tasks.length === 0 ? (
               <EmptyInstanceGuide
                 instanceId={activeInstance.id}
                 variant="pane"
@@ -1314,14 +1265,12 @@ export function DesktopMainWorkspace() {
                 onAddTask={() => setShowAddTaskPanel(true)}
               />
             ) : (
-              activeInstance && (
-                <TaskDetailPanel
-                  instanceId={activeInstance.id}
-                  task={resolvedSelectedTask}
-                  runElapsedSec={runElapsedSec}
-                  runProgress={runProgress}
-                />
-              )
+              <TaskDetailPanel
+                instanceId={activeInstance.id}
+                task={resolvedSelectedTask}
+                runElapsedSec={runElapsedSec}
+                runProgress={runProgress}
+              />
             )}
           </section>
         )}
@@ -1476,7 +1425,7 @@ export function DesktopMainWorkspace() {
           maxHeight="80dvh"
         >
           <div className="divide-y divide-border">
-            {hasFlows && (
+            {activeInstance && (
               <div className="p-3 space-y-1">
                 <div className="px-2 pb-1 text-xs font-semibold text-text-muted">
                   {t('redesign.mobile.currentFlowsHint', '当前自动流（点击切换）')}
