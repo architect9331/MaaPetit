@@ -619,8 +619,6 @@ export default {
     "unlike": "取消点赞",
     "closePost": "关闭发布",
     "soldOut": "标记卖完",
-    "hide": "在本机隐藏",
-    "restoreHidden": "恢复隐藏（{{count}}）",
     "viewHelpers": "查看报名帮手",
     "offerHelp": "愿意帮忙",
     "withdraw": "撤回报名",

@@ -619,8 +619,6 @@ export default {
     "unlike": "取消按讚",
     "closePost": "關閉發佈",
     "soldOut": "標記售完",
-    "hide": "在本機隱藏",
-    "restoreHidden": "還原隱藏（{{count}}）",
     "viewHelpers": "檢視報名幫手",
     "offerHelp": "願意幫忙",
     "withdraw": "撤回報名",

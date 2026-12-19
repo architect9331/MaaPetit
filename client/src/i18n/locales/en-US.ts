@@ -619,8 +619,6 @@ export default {
     "unlike": "Unlike",
     "closePost": "Close post",
     "soldOut": "Mark sold out",
-    "hide": "Hide on this device",
-    "restoreHidden": "Restore hidden ({{count}})",
     "viewHelpers": "View helpers",
     "offerHelp": "Offer help",
     "withdraw": "Withdraw offer",

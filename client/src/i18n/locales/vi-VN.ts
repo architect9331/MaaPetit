@@ -622,8 +622,6 @@ export default {
     "unlike": "Bỏ thích",
     "closePost": "Đóng bài đăng",
     "soldOut": "Đánh dấu hết hàng",
-    "hide": "Ẩn trên thiết bị này",
-    "restoreHidden": "Khôi phục mục đã ẩn ({{count}})",
     "viewHelpers": "Xem người hỗ trợ",
     "offerHelp": "Đề nghị hỗ trợ",
     "withdraw": "Rút đề nghị",

@@ -234,7 +234,6 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     expect(consHtml).toContain(i18n.t('aggregator.mine'));
     expect(consHtml).toContain(i18n.t('aggregator.soldOut'));
     expect(consHtml).toContain(i18n.t('common.delete'));
-    expect(consHtml).toContain(i18n.t('aggregator.hide'));
     // Closed card surfaces status pill in header cleanly without duplicating completed text inline
     const completed = i18n.t('aggregator.completed').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     expect(consHtml.match(new RegExp(completed, 'g'))).toHaveLength(1);

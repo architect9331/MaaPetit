@@ -619,8 +619,6 @@ export default {
     "unlike": "좋아요 취소",
     "closePost": "게시 종료",
     "soldOut": "품절 표시",
-    "hide": "이 기기에서 숨기기",
-    "restoreHidden": "숨김 해제 ({{count}})",
     "viewHelpers": "도움 신청자 보기",
     "offerHelp": "도움 제공",
     "withdraw": "도움 신청 취소",

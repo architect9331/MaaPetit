@@ -344,7 +344,6 @@ export function filterClientItems(
   items: AggregatorItem[],
   options: {
     search?: string;
-    hiddenConsignmentIds?: ReadonlySet<string>;
     now?: number;
   } = {},
 ): AggregatorItem[] {
@@ -358,10 +357,6 @@ export function filterClientItems(
       options.now ?? Date.now(),
     ) as { items?: AggregatorItem[] };
     list = Array.isArray(guarded?.items) ? guarded.items : items;
-  }
-
-  if (channel === 'consignment' && options.hiddenConsignmentIds && options.hiddenConsignmentIds.size > 0) {
-    list = list.filter((item) => !options.hiddenConsignmentIds!.has(String(item.id)));
   }
 
   const keyword = (options.search ?? '').trim().toLowerCase();
@@ -411,7 +406,6 @@ export function buildAggregatorPageView(
   options: {
     search?: string;
     shopFilters?: AggregatorShopFilters;
-    hiddenConsignmentIds?: ReadonlySet<string>;
     localOrder: LocalItemOrder;
     page: number;
     limit: number;
@@ -423,7 +417,6 @@ export function buildAggregatorPageView(
   const rawItems = response?.data.items ?? [];
   const baseItems = filterClientItems(channel, rawItems, {
     search: options.search,
-    hiddenConsignmentIds: options.hiddenConsignmentIds,
     now: options.now,
   });
   const filteredItems = channel === 'shop' && options.shopFilters && hasActiveShopFilters(options.shopFilters)

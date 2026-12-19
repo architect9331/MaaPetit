@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { aggregatorFetch, aggregatorCacheStatus, aggregatorClearCache, aggregatorMutate, aggregatorWindowKey, aggregatorWindowStartMs, nextVegetableResetMs, createAggregatorDevClient, mergeVegetablePlayers, normalizeAggregatorRequest, normalizeAggregatorMutation, parseCropsData, sanitizeAggregatorData, filterAggregatorWindowItems, normalizeStarCode, isValidStarCode, isValidGameUid, isValidCropPrice, CROP_PRICE_RANGES, getAggregatorClientToken, getAggregatorIdentity, setAggregatorIdentity, getAggregatorOwnerTokens, setAggregatorOwnerToken, clearAggregatorOwnerTokens, getHiddenConsignmentIds, setConsignmentHidden, splitShopItemNames } from '../src/services/aggregatorService';
+import { aggregatorFetch, aggregatorCacheStatus, aggregatorClearCache, aggregatorMutate, aggregatorWindowKey, aggregatorWindowStartMs, nextVegetableResetMs, createAggregatorDevClient, mergeVegetablePlayers, normalizeAggregatorRequest, normalizeAggregatorMutation, parseCropsData, sanitizeAggregatorData, filterAggregatorWindowItems, normalizeStarCode, isValidStarCode, isValidGameUid, isValidCropPrice, CROP_PRICE_RANGES, getAggregatorClientToken, getAggregatorIdentity, setAggregatorIdentity, getAggregatorOwnerTokens, setAggregatorOwnerToken, clearAggregatorOwnerTokens, splitShopItemNames } from '../src/services/aggregatorService';
 import type { AggregatorEndpoint, AggregatorMutateRequest } from '../src/market/contract';
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), apiGet: vi.fn(), apiPost: vi.fn(), isTauri: vi.fn(() => false) }));
@@ -134,7 +134,7 @@ describe('local identity and ownership helpers', () => {
     expect(isValidCropPrice('unknown', 0)).toBe(true); expect(isValidCropPrice('unknown', 49)).toBe(false); expect(isValidCropPrice('__proto__', 12)).toBe(true);
     expect(splitShopItemNames('one,two\none，three')).toEqual(['one', 'two', 'three']);
   });
-  it('remembers identity/clientToken, scopes owners by window and remembers hidden consignments', () => {
+  it('remembers identity/clientToken and scopes owners by window', () => {
     const storage = new Map<string, string>(); vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) });
     vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => { bytes.fill(42); return bytes; } });
     try {
@@ -144,7 +144,6 @@ describe('local identity and ownership helpers', () => {
       const now = Date.parse('2026-12-08T11:59:59+08:00');
       setAggregatorOwnerToken('vegetable_prices', 'id', 'fixture-owner', now); expect(getAggregatorOwnerTokens('vegetable_prices', now)).toEqual({ id: 'fixture-owner' }); expect(getAggregatorOwnerTokens('vegetable_prices', now + 1000)).toEqual({});
       setAggregatorOwnerToken('wanted_items', 'id', 'fixture-owner', now); expect(getAggregatorOwnerTokens('wanted_items', now + 86_400_000)).toEqual({ id: 'fixture-owner' }); clearAggregatorOwnerTokens('wanted_items', now); expect(getAggregatorOwnerTokens('wanted_items', now)).toEqual({});
-      setConsignmentHidden('id', true); setConsignmentHidden('id', true); expect(getHiddenConsignmentIds()).toEqual(['id']); setConsignmentHidden('id', false); expect(getHiddenConsignmentIds()).toEqual([]);
     } finally { vi.unstubAllGlobals(); }
   });
 });

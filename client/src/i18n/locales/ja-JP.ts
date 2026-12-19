@@ -619,8 +619,6 @@ export default {
     "unlike": "いいねを取り消す",
     "closePost": "投稿を終了",
     "soldOut": "売り切れにする",
-    "hide": "この端末で非表示",
-    "restoreHidden": "非表示を解除（{{count}}）",
     "viewHelpers": "応募者を見る",
     "offerHelp": "手伝う",
     "withdraw": "応募を取り消す",

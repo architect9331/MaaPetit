@@ -56,12 +56,12 @@ describe('channel and reset view model', () => {
     expect(nextChannelResetMs('wanted', now)).toBeNull();
     expect(formatCountdownHMS(3_661_000)).toBe('01:01:01'); expect(formatCountdownHMS(-1)).toBe('00:00');
   });
-  it('rejects stale-window responses and filters timestamp/identity/hidden items before display', () => {
+  it('rejects stale-window responses and filters timestamp/identity items before display', () => {
     const response = { endpoint: 'vegetable_prices', windowKey: aggregatorWindowKey('vegetable_prices', now - 1) } as AggregatorFetchResponse;
     expect(responseBelongsToWindow(response, now)).toBe(false);
     const items = [{ id: 1, star_code: 'AB12CD34', created_at: '2026-12-08 11:59:59' }, { id: 2, star_code: 'AB12CD34', created_at: '2026-12-08 12:00:00' }, { id: 3, author_name: 'other' }];
     expect(filterClientItems('vegetable_price', items, { now, search: 'ab12' }).map(i => i.id)).toEqual([2]);
-    expect(filterClientItems('consignment', items, { hiddenConsignmentIds: new Set(['1', '3']) }).map(i => i.id)).toEqual([2]);
+    expect(filterClientItems('consignment', items, { search: 'other' }).map(i => i.id)).toEqual([3]);
   });
   it('sorts the loaded page by time, name or likes without mutating cached data', () => {
     const items = [{ id: 1, item_name: 'B', likes: 2, created_at: '2026-12-08T12:00:00Z' }, { id: 2, item_name: 'A', likes: 5, created_at: '2026-12-08T13:00:00Z' }];

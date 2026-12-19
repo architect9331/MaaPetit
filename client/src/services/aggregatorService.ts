@@ -681,13 +681,6 @@ export function setAggregatorOwnerToken(endpoint: OwnerChannel, id: string, owne
   writeLocal(`owners.${endpoint}`, { windowKey: aggregatorWindowKey(endpoint, now), tokens });
 }
 export function clearAggregatorOwnerTokens(endpoint: OwnerChannel, now = Date.now()): void { writeLocal(`owners.${endpoint}`, { windowKey: aggregatorWindowKey(endpoint, now), tokens: {} }); }
-export function getHiddenConsignmentIds(): string[] {
-  const values = readLocal<unknown>('hiddenConsignmentIds', []);
-  return Array.isArray(values) ? values.filter(v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v)) : [];
-}
-export function setConsignmentHidden(id: string, hidden: boolean): void {
-  validateAggregatorId(id); const ids = new Set(getHiddenConsignmentIds()); if (hidden) ids.add(id); else ids.delete(id); writeLocal('hiddenConsignmentIds', [...ids]);
-}
 
 export interface MergedVegetablePlayer { key: string; authorName: string; authorUid: string; starCode: string; crops: CropPrice[]; items: AggregatorItem[] }
 export function mergeVegetablePlayers(items: AggregatorItem[]): MergedVegetablePlayer[] {
