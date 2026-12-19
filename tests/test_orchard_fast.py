@@ -338,6 +338,55 @@ def test_diagonal_escape_stops_without_a_safe_route_and_a_verified_landing(case)
     assert route.last_stand == visit.at
 
 
+@pytest.mark.parametrize("heading,side", [(-1, 1), (1, -1)])
+def test_alignment_can_finish_a_short_forward_move_before_facing(heading, side):
+    route = make_lane(heading=heading, side=side)
+    tree = route.trees[1]
+    x, y = tree.center.x - 14 * side, tree.foot().y
+    start = Point(x, y + 6.68 * heading)
+    short = Point(x - .15 * side, y + 5.55 * heading)
+    final = Point(x, y + 1.8 * heading)
+    move = MagicMock(side_effect=[short, final])
+    visit = route.approach(start, move, arrival=tree, refine=True)
+    assert visit.at == final and visit.facing
+    assert move.call_count == 2
+    pulses, goal = move.call_args.args
+    assert all(p.forward_ms > 0 and not p.right_ms for p in pulses)
+    assert goal.y == y and goal.x == short.x
+
+
+@pytest.mark.parametrize("case", ["reverse", "sideways", "stuck", "miss", "unverified", "blocked", "lost"])
+def test_short_alignment_never_spends_a_swing_on_an_unverified_position(case):
+    route = make_lane(heading=-1)
+    tree = route.trees[1]
+    foot = tree.foot()
+    start = Point(foot.x - 14, foot.y - 6.7)
+    calls = 0
+
+    def travel(steps, goal):
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            if case == "lost":
+                raise FocusLost()
+            return start
+        if case == "unverified":
+            route.history._verified = False
+        if case == "blocked":
+            x, y = cell(goal)
+            route.floor[y, x] = 0
+        if case == "reverse":
+            return Point(start.x, foot.y + 5.5)
+        if case == "stuck":
+            return start
+        return Point(start.x + (2 if case == "sideways" else 0), foot.y - 5.5)
+
+    with pytest.raises(FocusLost if case == "lost" else OrchardError):
+        route.approach(start, travel, arrival=tree, refine=True)
+    assert calls == (2 if case in ("lost", "miss") else 1)
+    assert tree.name in route.remaining and route.last == route.trees[0]
+
+
 def test_failed_alignment_leaves_tree_unattempted():
     route = make_lane()
     tree = route.trees[1]

@@ -14,7 +14,9 @@ Use this route for mature trees at uneven intervals on level ground without guid
 
 With fast column travel enabled, if the character picks up an old drop after turning toward a trunk, the task checks the map again and turns back toward the tree. If it cannot verify the position, it stops before using any swings on that tree. Once it has tried all selected trees, the task adjusts the pickup order from the current position. When resuming a pickup-only pass, it first checks for a prompt at any pending tree within reach.
 
-With fast column travel enabled, if the canopy blocks the view and backing away barely moves the character, the task can take one diagonal step back on clear ground on the same side of the trunk. It stops if it cannot confirm the landing.
+In fast column travel, if the canopy blocks the view and backing away barely moves the character, the task can take one diagonal step back on clear ground on the same side of the trunk. If a return trip for loose drops falls short, the task checks the position again. When both readings place the player near the same tree, it collects only the drops within reach and leaves the tree pending.
+
+If a large notification covers the upper right of the map, the task waits for it to clear and checks the position across two frames. If a short step before facing the trunk falls short, the task takes one more step only after verifying the landing and the remaining path. It pauses if the notification persists or the new position cannot be confirmed.
 
 Choose the heading that matches the direction W moves the character. When facing south, the task checks the north side of the tree for drops near the bottom of the screen. If the far side is unreachable, the task checks the foot of the tree from the approach side when possible. The far side stays on the follow-up list. Loose wood picked up on a return trip counts only toward the session total.
 

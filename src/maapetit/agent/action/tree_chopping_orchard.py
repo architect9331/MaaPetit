@@ -40,6 +40,7 @@ from maapetit.agent.navigation.map_return import locate_player_on_map_4way
 from maapetit.agent.navigation.map_session import MAP_HEADER_ROI, MAP_TABS_ROI
 from maapetit.agent.navigation.orchard_view import (
     OrchardLocator,
+    map_notice_visible,
     map_open,
     map_point,
     player,
@@ -71,7 +72,7 @@ from maapetit.agent.orchard_map import (
     terrain,
     version,
 )
-from maapetit.agent.orchard_navigation import Approach, Route, Travel
+from maapetit.agent.orchard_navigation import Approach, Route, ShortPickup, Travel
 from maapetit.agent.progress_overlay import progress_overlay
 from maapetit.agent.task_control import FocusLost, TaskStopped, active_session
 from maapetit.agent.telemetry import record_task_metrics
@@ -250,6 +251,7 @@ class Controller:
         """切换期间可能全黑。等界面和名牌在两帧内稳定，不在过渡画面重复按 M。"""
         stable = 0
         last_mark = None
+        covered = False
         for _ in range(32):
             self.guard()
             raw = self.capture()
@@ -259,6 +261,11 @@ class Controller:
             frame = raw
             if ready and opening:
                 frame = reference_view(raw, self.rt.viewport)
+                covered = map_notice_visible(frame)
+                if covered:
+                    stable, last_mark = 0, None
+                    self.rt.sleep(.4)
+                    continue
                 try:
                     mark = player(frame)
                 except OrchardError:
@@ -277,6 +284,8 @@ class Controller:
                     self.language_checked = True
                 return frame
             self.rt.sleep(.085)
+        if covered:
+            raise OrchardError("地图通知持续遮挡，停止输入")
         raise OrchardError("地图切换超时，停止输入")
 
     def close_map(self) -> None:
@@ -723,7 +732,17 @@ class Controller:
                     return position
                 break
             self.guard()
-            front = route.front_pickup(rear.tree, position, travel)
+            try:
+                front = route.front_pickup(rear.tree, position, travel,
+                                           verify_short=self.opts.fast and immediate is None)
+            except ShortPickup as short:
+                self.ledger.defer(tree)
+                self.guard()
+                frame = self.hud()
+                if self.prompt(frame):
+                    self.collect(frame, recovery=True)
+                self.rt.log(f"{tree.name} 复查走短，已重新定位，保留待捡记录")
+                return short.at
             if front is None:
                 break
             position = front

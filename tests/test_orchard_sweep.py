@@ -397,6 +397,53 @@ def test_front_pickup_can_round_the_trunk_without_cutting_its_corner():
     move.assert_called_once()
 
 
+def test_short_but_verified_return_preserves_the_tree_and_only_collects_loose_wood():
+    c = fake_controller()
+    c.opts = config(orchard_fast=True)
+    t = Tree("A", Point(650, 205), 1, 40.)
+    g, f = terrain(np.full((OY+320, OX+770, 3), (30, 110, 30), np.uint8), Selection("test", [t.center], []))
+    route = Route([t], {"A"}, heading=1, interval=160, grid=g, floor=f)
+    c.hud = MagicMock(return_value=scene())
+    c.ledger = MagicMock()
+    c.collect = MagicMock(return_value=1)
+    landed = Point(659, 223.5)
+    move = MagicMock(side_effect=[landed, Point(659, 224)])
+    c.prompt = lambda frame: move.called and not c.collect.called
+    result = c.check_other_side(t, Point(662, 221.5), route, move)
+    assert result == Point(659, 224)
+    assert move.call_count == 2 and move.call_args.args == ((), landed)
+    c.collect.assert_called_once_with(c.hud.return_value, recovery=True)
+    c.ledger.defer.assert_called_once_with(t)
+    c.ledger.checked.assert_not_called()
+    c.adapter._down.assert_not_called()
+
+
+@pytest.mark.parametrize(("fast", "immediate", "observation", "checks"), [
+    (False, False, Point(659, 223.5), 1),
+    (True, True, Point(659, 223.5), 1),
+    (True, False, Point(662, 221.5), 1),
+    (True, False, Point(659, 223.5), 2),
+])
+def test_unverified_short_return_cannot_clear_or_credit_the_tree(fast, immediate, observation, checks):
+    c = fake_controller()
+    c.opts = config(orchard_fast=fast)
+    t = Tree("A", Point(650, 205), 1, 40.)
+    g, f = terrain(np.full((OY+320, OX+770, 3), (30, 110, 30), np.uint8), Selection("test", [t.center], []))
+    route = Route([t], {"A"}, heading=1, interval=160, grid=g, floor=f)
+    c.hud = MagicMock(return_value=scene())
+    c.ledger = MagicMock()
+    c.prompt = MagicMock(return_value=False)
+    c.collect = MagicMock()
+    attempt = c.book.begin(t, t.stand()) if immediate else None
+    move = MagicMock(side_effect=[observation, Point(654, 211)])
+    with pytest.raises(RouteBlocked, match="偏离站位"):
+        c.check_other_side(t, Point(662, 221.5), route, move, immediate=attempt)
+    assert move.call_count == checks
+    c.collect.assert_not_called()
+    c.ledger.checked.assert_not_called()
+    c.adapter._down.assert_not_called()
+
+
 def test_drift_during_front_pickup_leaves_the_return_pending():
     c = fake_controller()
     t = Tree("A", Point(650, 205), 1, 40.)
