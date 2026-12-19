@@ -732,6 +732,12 @@ export default {
     }
 },
   // 공통
+  picker: {
+    time: '시간',
+    hour: '시',
+    minute: '분',
+    tomorrow: '내일',
+  },
   common: {
     retry: "다시 시도",
     more: "더보기",

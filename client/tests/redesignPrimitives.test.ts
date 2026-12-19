@@ -662,6 +662,17 @@ describe('SelectDropdown helpers', () => {
     expect(html).not.toContain('6 Rows: 6 Rows');
   });
 
+  it('opens a time panel above the trigger when the footer would be clipped below', () => {
+    const input = {
+      triggerRect: { top: 409, bottom: 441, left: 641, right: 739, width: 98 },
+      viewportWidth: 980,
+      viewportHeight: 720,
+      maxMenuHeight: 410,
+    };
+    expect(computeDropdownPosition(input)?.placement).toBe('bottom');
+    expect(computeDropdownPosition({ ...input, preferredHeight: 330 })?.placement).toBe('top');
+  });
+
   it('computes viewport-safe dropdown position respecting titlebar offset without artificial 120px overflow', () => {
     // Tight viewport where only 80px exists below and 40px above (below 32px titlebar)
     const tight = computeDropdownPosition({

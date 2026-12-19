@@ -1,3 +1,4 @@
+import { SelectDropdown } from '@/components/ui/SelectDropdown';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
@@ -102,15 +103,16 @@ export function ClawbotLab({ preview, onClose }: {
             <button type="button" className={button} onClick={() => dispatch(stage === 'scan' ? 'scaned' : 'confirmed')}>
               {stage === 'scan' ? t('chrome.clawbot.scanned') : t('chrome.clawbot.pinOk')}
             </button>
-            <select aria-label={t('chrome.clawbot.faultAria')} value="" className="rounded-md bg-bg-elevated text-xs"
-              onChange={e => dispatch(e.target.value as keyof typeof blocked)}>
-              <option value="" disabled>{t('chrome.clawbot.faultPlaceholder')}</option>
-              <option value="expired">{t('chrome.clawbot.faultExpired')}</option>
-              <option value="verify_code_blocked">{t('chrome.clawbot.faultPin')}</option>
-              <option value="scaned_but_redirect">{t('chrome.clawbot.faultHost')}</option>
-              <option value="binded_redirect">{t('chrome.clawbot.faultBound')}</option>
-              <option value="realname">{t('chrome.clawbot.faultRealname')}</option>
-            </select>
+            <SelectDropdown ariaLabel={t('chrome.clawbot.faultAria')} value=""
+              placeholder={t('chrome.clawbot.faultPlaceholder')} triggerClassName="!h-8 !text-xs"
+              onChange={next => dispatch(next as keyof typeof blocked)}
+              options={[
+                { value: 'expired', label: t('chrome.clawbot.faultExpired') },
+                { value: 'verify_code_blocked', label: t('chrome.clawbot.faultPin') },
+                { value: 'scaned_but_redirect', label: t('chrome.clawbot.faultHost') },
+                { value: 'binded_redirect', label: t('chrome.clawbot.faultBound') },
+                { value: 'realname', label: t('chrome.clawbot.faultRealname') },
+              ]} />
           </div>
         </>}
         {stage === 'context' && <>
@@ -128,10 +130,9 @@ export function ClawbotLab({ preview, onClose }: {
             <div className="mt-2 whitespace-pre-wrap break-words">{preview.title}{'\n'}{preview.content}</div>
           </details>
           <div className="flex flex-wrap items-center gap-2">
-            <select aria-label={t('chrome.clawbot.sceneAria')} className="rounded-lg border border-border-strong bg-bg-elevated p-2 text-xs"
-              value={reply} disabled={pending} onChange={e => { setReply(e.target.value as Reply); setResult(''); }}>
-              {Object.keys(replies).map((key) => <option value={key} key={key}>{t(`chrome.clawbot.reply.${key}`)}</option>)}
-            </select>
+            <SelectDropdown ariaLabel={t('chrome.clawbot.sceneAria')} triggerClassName="!text-xs"
+              value={reply} disabled={pending} onChange={next => { setReply(next as Reply); setResult(''); }}
+              options={Object.keys(replies).map(key => ({ value: key, label: t(`chrome.clawbot.reply.${key}`) }))} />
             <button type="button" className={button} disabled={pending} onClick={test}>{t('chrome.clawbot.testSend')}</button>
           </div>
         </>}
