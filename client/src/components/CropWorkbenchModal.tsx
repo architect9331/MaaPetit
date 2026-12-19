@@ -424,11 +424,6 @@ export function CropWorkbenchModal({
 
   const workbenchContent = (
     <>
-      {(saveFailed || metaSaveFailed) && (
-        <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-text-primary">
-          {t('common.workbenchSaveFailed')}
-        </p>
-      )}
       {isPage ? (
         <PageHeader
           title={t('redesign.nav.crop')}
@@ -520,6 +515,11 @@ export function CropWorkbenchModal({
             </button>
           </div>
         </div>
+      )}
+      {(saveFailed || metaSaveFailed) && (
+        <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-text-primary">
+          {t('common.workbenchSaveFailed')}
+        </p>
       )}
 
       {/* 主体内容区 */}
@@ -2119,7 +2119,7 @@ export function CropWorkbenchModal({
 
   if (isPage) {
     return (
-      <PageFrame>
+      <PageFrame scrollKey={tab}>
         {workbenchContent}
       </PageFrame>
     );

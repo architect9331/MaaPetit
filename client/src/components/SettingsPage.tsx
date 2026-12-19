@@ -337,7 +337,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
 
         {/* 右侧单分组全宽内容 */}
         <FloatingScroll className="mp-pane-scroll" ref={scrollContainerRef} onScroll={trackPaneScroll}>
-          <div className="w-full min-h-full flex flex-col px-3 py-4 md:px-6 md:py-5">
+          <div className="w-full min-h-[calc(100%-var(--mp-pane-inset))] flex flex-col px-3 py-4 md:px-6 md:py-5">
             {effectiveSection === 'appearance' && (
               <AppearanceSection
                 onOpenCreateAccentModal={openCreateAccentModal}

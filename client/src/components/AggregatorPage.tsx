@@ -773,7 +773,7 @@ export default function AggregatorPage() {
     },
   ];
 
-  return <PageFrame as="section" className="aggregator-surface w-full" aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
+  return <PageFrame as="section" scrollKey={`${activePanel}:${channel}:${page}`} className="aggregator-surface w-full" aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
     <PageHeader
       title={t('aggregator.tabTitle')}
       navigation={

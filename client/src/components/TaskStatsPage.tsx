@@ -777,6 +777,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               variant="quiet"
               size="sm"
               icon={<Calendar className="h-3.5 w-3.5" />}
+              tooltip={t('stats.page.header.today')}
               collapseLabel
               onClick={() => {
                 setMonthKey(todayKey.slice(0, 7));
@@ -809,17 +810,17 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             >
               {t('stats.page.header.export')}
             </Button>
-            <Button
-              variant="quiet"
-              iconOnly
-              icon={<RefreshCw className={clsx('h-3.5 w-3.5', loading && 'animate-spin')} />}
-              ariaLabel={t('stats.page.header.refresh')}
-              tooltip={t('stats.page.header.refresh')}
-              disabled={loading}
-              onClick={() => void loadStats()}
-            />
           </div>
         )}
+        <Button
+          variant="quiet"
+          iconOnly
+          icon={<RefreshCw className={clsx('h-3.5 w-3.5', loading && 'animate-spin')} />}
+          ariaLabel={t('stats.page.header.refresh')}
+          tooltip={t('stats.page.header.refresh')}
+          disabled={loading}
+          onClick={() => void loadStats()}
+        />
       </PageToolbar>
 
     </>

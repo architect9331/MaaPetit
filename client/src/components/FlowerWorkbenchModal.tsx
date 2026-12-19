@@ -1107,12 +1107,6 @@ export function FlowerWorkbenchModal({
 
   const workbenchContent = (
     <>
-      {(saveFailed || inventorySaveFailed || maxCountSaveFailed || planSaveFailed) && (
-        <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-text-primary">
-          {inventorySaveFailed || planSaveFailed || maxCountSaveFailed
-            ? t('flowerWorkbench.planSaveFailed') : t('common.workbenchSaveFailed')}
-        </p>
-      )}
       {isPage ? (
         <PageHeader
           title={t('redesign.nav.flower')}
@@ -1201,6 +1195,12 @@ export function FlowerWorkbenchModal({
             </button>
           </div>
         </div>
+      )}
+      {(saveFailed || inventorySaveFailed || maxCountSaveFailed || planSaveFailed) && (
+        <p role="alert" className="shrink-0 border-b border-warning/30 bg-warning/10 px-6 py-2 text-sm text-text-primary">
+          {inventorySaveFailed || planSaveFailed || maxCountSaveFailed
+            ? t('flowerWorkbench.planSaveFailed') : t('common.workbenchSaveFailed')}
+        </p>
       )}
 
       {/* 主体滚动区 */}

@@ -138,7 +138,7 @@ function PointInspector({ point, index, known, map, readOnly, onChange, onRemove
         {ACTIONS.map((item) => <button key={item.id || 'pass'} type="button" aria-pressed={action === item.id} data-mp-tooltip={actionHint(item.id)} onClick={() => action !== item.id && onChange(withAction(point, item.id))}
           className={clsx('inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors',
             action === item.id ? 'mp-btn-selected' : 'border-border text-text-secondary hover:bg-bg-hover')}>
-          {item.color && <span className="h-2 w-2 rounded-full" style={{ background: item.color }} />}{item.label}
+          {item.color && <span className="h-2 w-2 rounded-full" style={{ background: item.color }} />}{actionLabel(item.id)}
         </button>)}
       </div>
       <p className="mt-1.5 text-xs leading-5 text-text-muted">{actionHint(action)}</p>
