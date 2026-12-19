@@ -1,11 +1,17 @@
 import notifications from './notifications/en-US';
+import chromeBundle from './chrome/en-US';
 
 export default {
+  ...chromeBundle,
   handbook: {
     plusSuffix: " (Advanced)",
     locateOnIslet: "Highlight",
     coinsAmount: "{{price}} coins",
     creatureAlbum: "Game Album",
+    albumDetailed: "Detailed",
+    albumCompact: "Compact",
+    albumRemaining: "{{remaining}} left",
+    albumComplete: "Complete",
     creatureAlbumHint: "Grouped in default game order. Filters keep original slot numbers and full set progress.",
     otherCreatures: "Other creatures",
     creatureSearchPlaceholder: "Search creature names, sets or pinyin",
@@ -651,7 +657,11 @@ export default {
       "succeeded": "Arrived at {{target}}'s planet. You can now continue in-game.",
       "cancelled": "Star Code visit cancelled.",
       "timeout": "Timed out waiting for visit confirmation. Check in-game prompts; no duplicate request was sent.",
-      "failedFallback": "Star Code visit did not complete. Check in-game prompts and try again."
+      "failedFallback": "Star Code visit did not complete. Check in-game prompts and try again.",
+      "copyConfirmTitle": "Overwrite the clipboard?",
+      "copyConfirmMessage": "Visit will copy Star Code {{code}} to the clipboard and replace anything already there, including images and files.",
+      "copyConfirmSkipToday": "Don't ask again today",
+      "copyFailed": "Could not copy the Star Code to the clipboard. The visit will still be attempted."
     },
     "mine": "Your post",
     "search": "Search channel",
@@ -722,6 +732,12 @@ export default {
     }
 },
   // Common
+  picker: {
+    time: 'Time',
+    hour: 'Hour',
+    minute: 'Min',
+    tomorrow: 'Tomorrow',
+  },
   common: {
     retry: "Retry",
     more: "More",
@@ -785,6 +801,37 @@ export default {
 
   // Settings
   settings: {
+    navGroups: {
+      basic: 'General & Interface',
+      game: 'Game & Automation',
+      connect: 'Notifications & Connections',
+      system: 'System & Maintenance',
+      support: 'Support & About',
+    },
+    nav: {
+      appearance: 'Appearance & UI',
+      startup: 'Startup & General',
+      overlays: 'Overlays',
+      gameEngine: 'Display & Engine',
+      runtimeHotkeys: 'Runtime & Hotkeys',
+      notification: 'Notifications',
+      remote: 'Remote Access',
+      dataPrivacy: 'Data & Privacy',
+      updateAndNetwork: 'Updates & Network',
+      debug: 'Developer Tools',
+    },
+    cards: {
+      uiInteraction: 'Interaction & Layout',
+      startupTray: 'Startup & System Tray',
+      accountAndCommunity: 'Accounts & Community',
+      displayAndCapture: 'Display & Window Capture',
+      engineAndCompat: 'Recognition & Compatibility',
+      devSwitches: 'Developer Options & Task Recording',
+      envDiagnostics: 'Environment & Paths',
+      storageAndLogs: 'Local Storage & Logs',
+      networkProxy: 'Network Proxy',
+      downloadAcceleration: 'Download Acceleration & Mirrors',
+    },
     hotkeyStartDesc: "Click the key box on the right and press a key or shortcut to record",
     hotkeyStopDesc: "Immediately stops the running workflow (must differ from Start hotkey)",
     hotkeyToggleDesc: "Supports keyboard keys, shortcuts, and mouse Side 1 / Side 2 / Middle buttons",
@@ -859,6 +906,12 @@ export default {
     backgroundOpacity: 'Background Opacity',
     selectBackgroundImage: 'Select Background',
     removeBackgroundImage: 'Remove Background',
+    uiScale: 'Interface scale',
+    uiScaleDecrease: 'Zoom out',
+    uiScaleIncrease: 'Zoom in',
+    uiScaleHint: 'Resize text, icons and controls in the main window only. The game and overlays stay unchanged.',
+    uiScaleFailed: 'Could not apply the scale. Please try again.',
+    uiScaleNotSaved: 'Scale applied but could not be saved on this device.',
     languageSystem: 'System',
     theme: 'Theme',
     themeLight: 'Light',
@@ -965,6 +1018,7 @@ export default {
     hdrBrightnessHint: 'Fine-tune tone-mapped brightness relative to Windows SDR white level (50%–150%, default 100%)',
     fishingOverlay: 'Fishing Stats Overlay',
     fishingOverlayHint: 'Display a translucent live fishing report above the game window.',
+    fishingOverlayCaptureFailed: 'Capture protection failed. The fishing overlay is hidden to avoid interfering with game recognition. Retrying in 30 seconds.',
     overlayAntiCapture: 'Exclude from capture',
     overlayAntiCaptureHint: 'On by default. Turn off to show this overlay in supported screenshots, recordings and remote desktop sessions. Some capture methods may then affect game recognition.',
     fishingOverlayShowMode: 'Visibility',
@@ -1011,6 +1065,7 @@ export default {
     fishingIslandThemeAurora: 'Aurora Starlight',
     fishingIslandThemeSystem: 'Follow App Theme',
     fishingIslandCollapseMode: 'Collapse & Wake Behavior',
+    fishingIslandCollapsePinnedHeader: 'Keep summary visible (hover to show details)',
     fishingIslandCollapseAutoDot: 'Auto-shrink to orb after inactivity (hover to expand)',
     fishingIslandCollapseHoverOnly: 'Keep as orb by default (hover to reveal pill)',
     fishingIslandCollapseNever: 'Never shrink (always keep pill visible)',
@@ -1430,7 +1485,7 @@ export default {
     rescan: 'Rescan',
     noMatchingWindow: 'No matching game window detected. Make sure the game is running and has reached its main window.',
     noMatchingWindowHint: 'If the game is still on the launcher or on another virtual desktop, switch back to the main game screen and click Rescan. On dual monitors, use borderless window mode and run as Administrator.',
-    goToGeneralSettings: 'Go to Settings › General',
+    goToGeneralSettings: 'Go to Settings › Display & Engine',
   },
 
   // Resource
@@ -1484,7 +1539,7 @@ export default {
     collapse: 'Collapse panels above',
     scrollToLogs: 'View logs',
     freeOpenSourceNotice:
-      '[Free & Open-Source Notice] MaaPetit is 100% free and open-source and is never sold by the authors. If you paid for it, request a refund and report the seller immediately! Repo: https://github.com/architect9331/MaaPetit · Official QQ Groups: 1131051992 / 1139251633 / 1129074063 / 1140330401',
+      '[Free & Open-Source Notice] MaaPetit is 100% free and open-source and is never sold by the authors. If you paid for it, request a refund and report the seller immediately! Repo: https://github.com/architect9331/MaaPetit · Official QQ Groups: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     // Log messages
     messages: {
       // Connection messages
@@ -1559,7 +1614,7 @@ export default {
     freeNoticeTitle: 'Free & Open-Source Statement',
     freeNoticeBody:
       'MaaPetit is 100% free and open-source. The authors never sell it on any marketplace or via paid activation keys. If you paid to obtain this software, please request a refund and report the seller immediately!',
-    freeNoticeChannels: 'Official QQ groups: 1131051992 / 1139251633 / 1129074063 / 1140330401 · Official repository:',
+    freeNoticeChannels: 'Official QQ groups: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135 · Official repository:',
     freeNoticeMirrorNote:
       'Note: MirrorChyan is only an optional third-party high-speed download mirror. MaaPetit itself is completely free and unaffiliated with any reseller.',
   },
@@ -1653,6 +1708,13 @@ export default {
     tcpCompatMode: 'Communication Compat Mode',
     tcpCompatModeHint:
       'Try enabling this if the app crashes immediately after starting tasks. Only use in this case, as it may reduce performance',
+    island: 'Debug island',
+    islandMode: 'Display mode',
+    auto: 'Fold after 15s',
+    hover: 'On hover',
+    summary: 'Pin summary',
+    full: 'Pin full card',
+    islandHint: 'Turn off for classic view. Live events roll over in memory. Error reports stay on this device for 24 hours under Replay.',
     debugOverlayTitle: 'Debug HUD Overlay',
     debugOverlayHint:
       'Show an independent translucent debug overlay with live logs, fishing fish-shadow/retreat state, patrol stall recovery, timeout progress, and white/red line reel status',
@@ -2491,6 +2553,15 @@ export default {
         shortLabel: 'Footprints',
         hint: 'Auto-claims permanent milestones and daily lap rewards when you open Loomi Footprints',
       },
+      AssistStarOrder: {
+        label: 'Hourly Star Orders reminder',
+        shortLabel: 'Star Orders',
+        hint: 'Shows a bell every hour and uses enabled notification channels. Mute silences only the local chime.',
+        mute: 'Mute',
+        unmute: 'Unmute',
+        title: 'Star Orders refreshed',
+        message: 'Open the game to check this hour’s orders.',
+      },
       AssistEncyclopedia: {
         label: 'Encyclopedia Auto-Claim',
         shortLabel: 'Encyclopedia',
@@ -2515,6 +2586,10 @@ export default {
         title: 'Gathering & Activities',
         desc: 'Fishing, clamming, bug catching, cooking & rhythm stage',
       },
+      claimAndRemind: {
+        title: 'Rewards and reminders',
+        desc: 'Collect handbook rewards on open and get hourly Star Orders reminders',
+      },
       claim: {
         title: 'UI Auto-Claim',
         desc: 'Claims badges automatically when you open the page (zero OCR during gameplay)',
@@ -2531,7 +2606,7 @@ export default {
     freeNoticeBody:
       'MaaPetit is 100% free and open-source. The authors never sell it on any marketplace or via paid activation keys. If you paid to obtain this software, please request a refund and report the seller immediately!',
     freeNoticeChannels:
-      'Official repository: https://github.com/architect9331/MaaPetit · Official QQ groups: 1131051992 / 1139251633 / 1129074063 / 1140330401',
+      'Official repository: https://github.com/architect9331/MaaPetit · Official QQ groups: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     freeNoticeMirrorNote:
       'Note: MirrorChyan is only an optional third-party high-speed download mirror. MaaPetit itself is completely free and unaffiliated with any reseller.',
     disclaimerBody:
@@ -2563,7 +2638,7 @@ export default {
     welcomeTitle: 'Welcome to MaaPetit',
     welcomeSubtitle: 'Desktop automation & farming planner for Petit Planet. Finish {{count}} steps to get started.',
     githubRepo: 'Official GitHub Repo',
-    qqGroup: 'Official QQ Groups: 1131051992 / 1139251633 / 1129074063 / 1140330401',
+    qqGroup: 'Official QQ Groups: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     agreeContinue: 'Agree & Continue',
     createQueueTitle: 'Create Your First Task Queue',
     recommended: 'Recommended',
@@ -2583,9 +2658,9 @@ export default {
     hdrAuto: 'Auto compensation',
     hdrForce: 'Forced compensation',
     hdrOff: 'Disabled',
-    hdrAutoDesc: 'Auto brightness compensation is enabled; adjust under Settings > General if needed.',
-    hdrForceDesc: 'Forced HDR brightness compensation is active; adjust under Settings > General if overly bright.',
-    hdrOffDesc: 'HDR brightness compensation is off; enable under Settings > General if system HDR is active.',
+    hdrAutoDesc: 'Auto brightness compensation is enabled; adjust under Settings > Display & Engine if needed.',
+    hdrForceDesc: 'Forced HDR brightness compensation is active; adjust under Settings > Display & Engine if overly bright.',
+    hdrOffDesc: 'HDR brightness compensation is off; enable under Settings > Display & Engine if system HDR is active.',
     connectLater: 'Connect Later',
     connectTitleLinux: 'Connect to Petit Planet (Linux)',
     connectSubtitleLinux: 'On Linux, screen and input are handled through Gamescope or the desktop portal — there is no window enumeration.',
@@ -2613,7 +2688,7 @@ export default {
     continueRun: 'Continue',
     duplicateMoveKeysTitle: 'Duplicate Movement Keybinds',
     duplicateMoveKeysDetail:
-      '{{duplicates}}. The four movement directions must use distinct keys. Update them in Settings → Task Settings → Game Keybinds to match the game.',
+      '{{duplicates}}. Use a different key for each direction and match the in-game movement keys.',
     launcherMissingTitle: 'Official Launcher Not Found',
     launcherMissingDetail:
       '"{{path}}" does not exist. Choose launcher.exe again, or clear the field to auto-detect.',
@@ -2852,10 +2927,10 @@ export default {
     rowsN: '{{n}} Rows',
     colsN: '{{n}} Cols',
     clearGarden: 'Clear Flowers',
-    cellBlockedTooltip: '{{name}}: No empty tile in its 3×3 neighborhood (8 surrounding tiles); cannot trigger breeding!',
+    cellBlockedTooltip: '{{name}} has no empty tile sharing an edge. Other plants can still pair with it.',
     cellActiveTooltip: '{{name}}: {{target}} target checks{{byproduct}}',
     cellByproductSuffix: ' · {{count}} byproduct checks',
-    emptyCellTooltip: 'Empty tile (provides budding space for surrounding 3×3 flowers)',
+    emptyCellTooltip: 'Plants sharing an edge with this tile can produce a bud here.',
     obstacleCellTooltip: 'Obstacle (river/cliff/building/path: cannot plant or spawn buds; right-click to clear)',
     blockedBadge: 'Blocked',
     emptyBadge: 'Empty',
@@ -2922,7 +2997,7 @@ export default {
       'Note: adjacent same-color parents can produce "{{colors}}". Avoided automatically on ties; check above to forbid strictly.',
     probPanelTitle: 'Next-Day Target Yield Estimate & Distribution (Reference)',
     probDisclaimer:
-      'Note: Base per-check breeding probability is resolved server-side and is not published in client files, so exact expected yields cannot be guaranteed. Estimates below combine official watering bonuses with slot-collision math to compare crowding and distribution trends.',
+      'The calculator pairs plants in all eight directions. Buds need an empty tile directly above, below, left or right. Yield estimates account for the reference success rate, watering bonuses and competition for space. Actual results may vary.',
     baseRateLabel: 'Base Check Rate (Ref)',
     effectiveRateLabel: 'Boosted Ref Rate',
     expectedDailyYield: 'Expected Daily Yield',
@@ -2939,7 +3014,7 @@ export default {
       'Solves for open grass or custom irregular terrain with parent counts, byproduct avoidance, slot collisions, and compact footprint.',
     generate: 'Select',
     blockedWarning:
-      '{{count}} flower(s) have no empty tile in their 8-tile (3×3) neighborhood and will not breed today.',
+      'Blocked plants ({{count}}) have no empty tile sharing an edge. They get zero checks of their own. Other plants can still pair with them.',
     collectionTitle: 'Flower Catalog Collection Progress',
     collectionDesc:
       'Check off colors you already own to automatically see which new hybrids you can breed next.',
@@ -3067,6 +3142,34 @@ export default {
     levelRoadmapTitle: 'Planting Level 1–12 Roadmap & Unlocks',
     currentLevelHint: 'Current level: Lv.{{lv}} (click any level to sync compost cap)',
     reqPrefix: 'Requirement',
+    levelRequirements: {
+      1: 'Upgrade Luca Tree to Lv.2',
+      2: 'Harvest 20 crops',
+      3: 'Harvest 40 crops',
+      4: 'Harvest 40 crops + Harvest 2 Alien crops',
+      5: 'Harvest 40 crops + Harvest 2 Giant crops',
+      6: 'Harvest 60 crops',
+      7: 'Harvest 180 crops',
+      8: 'Harvest 180 crops + Harvest 5 Alien crops',
+      9: 'Harvest 250 crops + Fertilize 80 times',
+      10: 'Harvest 300 crops + Fertilize 100 times',
+      11: 'Harvest 10 Alien crops + Harvest 10 Giant crops',
+      12: 'Harvest 350 crops + Harvest 1 Gold / King crop',
+    },
+    levelUnlocks: {
+      1: 'Unlock Alien & Giant crops · Unlock Rice & Chili seeds · Compost cap 15→20 bags',
+      2: 'Unlock Fertilizer Bin & Prolific Fertilizer · Unlock Wheat & Tomato seeds · Compost cap 20→25 bags',
+      3: 'Unlock Superior Fertilizer · Unlock Potato, Carrot & Pineapple seeds · Compost cap 25→30 bags',
+      4: 'Unlock Melon & Corn seeds · Compost cap 30→35 bags',
+      5: 'Unlock Fast-Grow Fertilizer · Unlock Cabbage & Eggplant seeds · Compost cap 35→40 bags',
+      6: 'Unlock Dream King crops (2×2 Giant + Alien) · Unlock Cucumber & Strawberry seeds · Compost cap 40→45 bags',
+      7: 'Compost cap 45→50 bags',
+      8: 'Compost cap 50→55 bags',
+      9: 'Compost cap 55→60 bags',
+      10: 'Compost cap 60→65 bags',
+      11: 'Compost cap 65→70 bags',
+      12: 'Unlock all 68 Radiant King crops (incl. 17 Material variants) · Title: Master Farmer · Compost cap 70→75 bags',
+    },
     unselectCrop: 'Clear Crop',
     selectAllCrop: 'Select All',
   },

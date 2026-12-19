@@ -1,3 +1,4 @@
+import { DateTimePicker } from '@/components/ui/DateTimePicker';
 import { useState, useCallback, useEffect, useRef, type CSSProperties, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -253,7 +254,6 @@ function SinglePolicyEditorModal({
     existing ? [...existing.weekdays] : [1, 2, 3, 4, 5],
   );
   const [times, setTimes] = useState<string[]>(existing ? [...existing.times] : ['06:15']);
-  const [addingTime, setAddingTime] = useState(false);
   const [timeDraft, setTimeDraft] = useState('08:00');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
@@ -280,12 +280,10 @@ function SinglePolicyEditorModal({
     setWeekdays((prev) => (prev.length === 7 ? [] : [0, 1, 2, 3, 4, 5, 6]));
   };
 
-  const commitAddTime = () => {
-    if (!TIME_PATTERN.test(timeDraft)) return;
-    if (!times.includes(timeDraft)) {
-      setTimes((prev) => [...prev, timeDraft].sort((a, b) => a.localeCompare(b)));
-    }
-    setAddingTime(false);
+  const commitAddTime = (next: string) => {
+    if (!TIME_PATTERN.test(next)) return;
+    setTimeDraft(next);
+    setTimes(prev => prev.includes(next) ? prev : [...prev, next].sort());
   };
 
   const removeTime = (value: string) => {
@@ -441,41 +439,7 @@ function SinglePolicyEditorModal({
                   </button>
                 </span>
               ))}
-              {addingTime ? (
-                <div className="inline-flex items-center gap-1">
-                  <input
-                    type="time"
-                    value={timeDraft}
-                    onChange={(e) => setTimeDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        commitAddTime();
-                      } else if (e.key === 'Escape') {
-                        setAddingTime(false);
-                      }
-                    }}
-                    className="mp-input !h-8 w-28 font-mono text-xs"
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    onClick={commitAddTime}
-                    className="mp-btn mp-btn-sm mp-btn-primary !px-2.5"
-                  >
-                    {t('common.confirm')}
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setAddingTime(true)}
-                  className="mp-btn mp-btn-sm"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{t('schedule.addTime')}</span>
-                </button>
-              )}
+              <DateTimePicker value={timeDraft} onChange={commitAddTime} addLabel={t('schedule.addTime')} />
             </div>
           </div>
 
@@ -630,12 +594,7 @@ function PolicyCard({
           </div>
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5">
-              <input
-                type="time"
-                value={timeDraft}
-                onChange={(e) => setTimeDraft(e.target.value)}
-                className="mp-input flex-1 !h-8"
-              />
+              <DateTimePicker value={timeDraft} onChange={setTimeDraft} className="flex-1 !h-8" />
               <button
                 onClick={handleAddTime}
                 disabled={!TIME_PATTERN.test(timeDraft) || policy.times.includes(timeDraft)}

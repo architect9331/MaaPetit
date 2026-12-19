@@ -350,6 +350,7 @@ const DELIVERY: &[&str] = &[
     "sendWhenError",
     "sendWhenStopped",
     "sendOnRadiantCatch",
+    "radiantWhale",
     "detailLevel",
     "includeFishingStats",
     "botCommands",

@@ -1,5 +1,7 @@
+import { DateTimePicker } from '@/components/ui/DateTimePicker';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import { Bell, BellRing, CalendarClock, Settings, Star, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -11,7 +13,7 @@ import {
   toDateTimeLocalValue,
   type AggregatorItemSubscription,
 } from '@/aggregator/aggregatorItemSubscriptions';
-import { buttonClass, Field, inputClass, primaryClass } from './AggregatorDialog';
+import { buttonClass, primaryClass } from './AggregatorDialog';
 import { CatalogItemNameInput } from './CatalogItemNameInput';
 import { useAppStore } from '@/stores/appStore';
 
@@ -86,7 +88,7 @@ export function AggregatorItemSubscriptionsPanel({
     }
   };
 
-  const formatReminderTime = (timestamp: number) => new Intl.DateTimeFormat(i18n.language, {
+  const formatReminderTime = (timestamp: number) => new Intl.DateTimeFormat(uiLanguage(i18n.language), {
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(timestamp);
@@ -120,16 +122,11 @@ export function AggregatorItemSubscriptionsPanel({
             <CatalogItemNameInput value={itemName} onChange={setItemName} maxLength={64} ariaLabel={t('aggregator.subscriptions.itemName')} placeholder={t('aggregator.subscriptions.itemPlaceholder')} inputRef={itemNameInputRef} source={aggregatorSource} />
           </div>
         </div>
-        <Field label={t('aggregator.subscriptions.remindAt')}>
-          <input
-            className={inputClass}
-            type="datetime-local"
-            min={toDateTimeLocalValue(Date.now())}
-            value={remindAt}
-            onChange={(event) => setRemindAt(event.target.value)}
-            aria-label={t('aggregator.subscriptions.remindAt')}
-          />
-        </Field>
+        <div className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-text-secondary">
+          <span>{t('aggregator.subscriptions.remindAt')}</span>
+          <DateTimePicker reminder value={remindAt} onChange={setRemindAt}
+            label={t('aggregator.subscriptions.remindAt')} className="w-full" />
+        </div>
         <button type="submit" className={primaryClass}><Bell className="w-3.5 h-3.5" />{t('aggregator.subscriptions.add')}</button>
       </form>
 

@@ -1,11 +1,17 @@
 import notifications from './notifications/ko-KR';
+import chromeBundle from './chrome/ko-KR';
 
 export default {
+  ...chromeBundle,
   handbook: {
     plusSuffix: " (고급)",
     locateOnIslet: "강조",
     coinsAmount: "{{price}} 코인",
     creatureAlbum: "게임 도감",
+    albumDetailed: "상세",
+    albumCompact: "간략",
+    albumRemaining: "{{remaining}}종 남음",
+    albumComplete: "수집 완료",
     creatureAlbumHint: "게임 기본 순서로 묶어 표시합니다. 필터를 적용해도 원래 칸 번호와 세트 전체 진행도가 유지됩니다.",
     otherCreatures: "기타 생물",
     creatureSearchPlaceholder: "생물 이름, 세트 또는 병음 검색",
@@ -651,7 +657,11 @@ export default {
       "succeeded": "{{target}}의 행성에 도착했습니다. 게임에서 바로 진행할 수 있습니다.",
       "cancelled": "스타 코드 방문을 취소했습니다.",
       "timeout": "방문 결과 확인 시간이 초과되었습니다. 게임 내 안내를 확인해 주세요(중복 요청 없음).",
-      "failedFallback": "스타 코드 방문을 완료하지 못했습니다. 게임 내 안내를 확인한 후 다시 시도해 주세요."
+      "failedFallback": "스타 코드 방문을 완료하지 못했습니다. 게임 내 안내를 확인한 후 다시 시도해 주세요.",
+      "copyConfirmTitle": "클립보드를 덮어씁니다",
+      "copyConfirmMessage": "원클릭 방문은 스타 코드 {{code}}를 클립보드에 복사합니다. 클립보드에 있던 내용(이미지와 파일 포함)은 바뀝니다.",
+      "copyConfirmSkipToday": "오늘은 다시 묻지 않기",
+      "copyFailed": "스타 코드를 클립보드에 복사하지 못했습니다. 방문은 그대로 시도합니다."
     },
     "mine": "내 게시물",
     "search": "채널 검색",
@@ -722,6 +732,12 @@ export default {
     }
 },
   // 공통
+  picker: {
+    time: '시간',
+    hour: '시',
+    minute: '분',
+    tomorrow: '내일',
+  },
   common: {
     retry: "다시 시도",
     more: "더보기",
@@ -785,6 +801,37 @@ export default {
 
   // 설정
   settings: {
+    navGroups: {
+      basic: '일반 및 화면',
+      game: '게임 및 자동화',
+      connect: '알림 및 연결',
+      system: '시스템 및 유지 관리',
+      support: '지원 및 정보',
+    },
+    nav: {
+      appearance: '모양 및 화면',
+      startup: '시작 및 일반',
+      overlays: '오버레이',
+      gameEngine: '게임 화면 및 엔진',
+      runtimeHotkeys: '실행 및 단축키',
+      notification: '메시지 알림',
+      remote: '원격 및 외부 접속',
+      dataPrivacy: '데이터 및 개인정보',
+      updateAndNetwork: '업데이트 및 네트워크',
+      debug: '개발자 디버깅',
+    },
+    cards: {
+      uiInteraction: '화면 조작 및 레이아웃',
+      startupTray: '시작 및 시스템 트레이',
+      accountAndCommunity: '계정 통계 및 커뮤니티',
+      displayAndCapture: '화면 및 창 캡처',
+      engineAndCompat: '인식 엔진 및 호환성',
+      devSwitches: '개발자 옵션 및 작업 녹화',
+      envDiagnostics: '환경 및 경로 진단',
+      storageAndLogs: '로컬 저장소 및 로그',
+      networkProxy: '네트워크 프록시',
+      downloadAcceleration: '다운로드 가속 및 미러',
+    },
     hotkeyStartDesc: "오른쪽 키 입력 칸을 클릭한 뒤 원하는 키 또는 조합 키를 눌러 등록하세요",
     hotkeyStopDesc: "실행 중인 플로우 작업을 즉시 중지합니다(시작 단축키와 같을 수 없음)",
     hotkeyToggleDesc: "키보드 키, 조합 키 및 마우스 측면 버튼 1 / 2 / 가운데 버튼 지원",
@@ -859,6 +906,12 @@ export default {
     backgroundOpacity: '배경 불투명도',
     selectBackgroundImage: '배경 선택',
     removeBackgroundImage: '배경 제거',
+    uiScale: '화면 배율',
+    uiScaleDecrease: '화면 축소',
+    uiScaleIncrease: '화면 확대',
+    uiScaleHint: '기본 창의 글자, 아이콘, 버튼 크기를 조절합니다. 게임과 오버레이에는 영향을 주지 않습니다.',
+    uiScaleFailed: '배율을 적용하지 못했습니다. 다시 시도해 주세요.',
+    uiScaleNotSaved: '배율을 적용했지만 이 기기에 저장하지 못했습니다.',
     languageSystem: '시스템',
     theme: '테마',
     themeLight: '라이트',
@@ -960,6 +1013,7 @@ export default {
     hdrBrightnessHint: 'Windows SDR 화이트 레벨을 기준으로 톤 매핑 밝기를 미세 조정합니다 (50%–150%, 기본값 100%)',
     fishingOverlay: '낚시 통계 오버레이',
     fishingOverlayHint: '게임 화면 위에 반투명 실시간 낚시 리포트를 표시합니다.',
+    fishingOverlayCaptureFailed: '캡처 방지에 실패했습니다. 게임 인식을 방해하지 않도록 낚시 오버레이를 잠시 숨기고 30초 후에 다시 시도합니다.',
     overlayAntiCapture: '화면 캡처에서 제외',
     overlayAntiCaptureHint: '기본값은 켜짐입니다. 끄면 스크린샷, 녹화 및 원격 데스크톱에 이 창이 표시될 수 있으며 캡처 방식에 따라 게임 인식에 영향을 줄 수 있습니다.',
     fishingOverlayShowMode: '표시 시점',
@@ -1006,6 +1060,7 @@ export default {
     fishingIslandThemeAurora: '오로라 스타라이트',
     fishingIslandThemeSystem: '앱 테마 따르기',
     fishingIslandCollapseMode: '축소 및 표시 방식',
+    fishingIslandCollapsePinnedHeader: '요약 항상 표시 (마우스를 올리면 상세 정보 표시)',
     fishingIslandCollapseAutoDot: '미조작 시 자동으로 점으로 축소 (마우스 호버 시 표시)',
     fishingIslandCollapseHoverOnly: '기본 점 상태 유지 (마우스 호버 시 캡슐 표시)',
     fishingIslandCollapseNever: '축소 안 함 (항상 캡슐 유지)',
@@ -1425,7 +1480,7 @@ export default {
     rescan: '다시 검색',
     noMatchingWindow: '일치하는 게임 창을 찾지 못했습니다. 게임이 실행되어 메인 화면에 들어갔는지 확인하세요.',
     noMatchingWindowHint: '런처에 머물러 있거나 다른 가상 데스크톱에 있다면 게임 메인 화면으로 돌아간 뒤 「다시 검색」을 클릭하세요. 듀얼 모니터에서는 테두리 없는 창 모드와 관리자 권한 실행을 권장합니다.',
-    goToGeneralSettings: '설정 › 일반으로 이동',
+    goToGeneralSettings: '설정 › 게임 화면 및 엔진으로 이동',
   },
 
   // 리소스
@@ -1479,7 +1534,7 @@ export default {
     collapse: '상단 패널 접기',
     scrollToLogs: '로그 보기',
     freeOpenSourceNotice:
-      '[무료 오픈소스 안내] MaaPetit은 100% 무료 오픈소스 도구이며 공식적으로 판매하지 않습니다. 유료로 구매하셨다면 즉시 환불을 신청하고 판매자를 신고하세요! 공식 저장소: https://github.com/architect9331/MaaPetit · 공식 QQ 그룹: 1131051992 / 1139251633 / 1129074063 / 1140330401',
+      '[무료 오픈소스 안내] MaaPetit은 100% 무료 오픈소스 도구이며 공식적으로 판매하지 않습니다. 유료로 구매하셨다면 즉시 환불을 신청하고 판매자를 신고하세요! 공식 저장소: https://github.com/architect9331/MaaPetit · 공식 QQ 그룹: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     // 로그 메시지
     messages: {
       // 연결 메시지
@@ -1553,7 +1608,7 @@ export default {
     freeNoticeTitle: '무료 오픈소스 및 되팔이 주의 안내',
     freeNoticeBody:
       'MaaPetit은 100% 무료 오픈소스 도구이며, 개발자는 어떤 플랫폼에서도 유료로 판매하거나 유료 인증키를 발급하지 않습니다. 비용을 지불하고 구매하셨다면 즉시 환불을 신청하고 판매자를 신고해 주세요!',
-    freeNoticeChannels: '공식 QQ 그룹: 1131051992 / 1139251633 / 1129074063 / 1140330401 · 공식 저장소:',
+    freeNoticeChannels: '공식 QQ 그룹: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135 · 공식 저장소:',
     freeNoticeMirrorNote:
       '참고: MirrorChyan은 선택 사항인 제3자 고속 다운로드 미러일 뿐이며, 소프트웨어 본체는 완전히 무료입니다.',
   },
@@ -1646,6 +1701,13 @@ export default {
     tcpCompatMode: '통신 호환 모드',
     tcpCompatModeHint:
       '작업 시작 후 앱이 즉시 충돌하면 활성화해 보세요. 이 경우에만 사용하세요, 성능에 영향을 줄 수 있습니다',
+    island: '디버그 아일랜드',
+    islandMode: '표시 방식',
+    auto: '15초 후 축소',
+    hover: '호버로 확장',
+    summary: '요약 고정',
+    full: '전체 고정',
+    islandHint: '일반 기록은 순환하며 오류 기록은 24시간 동안만 보관합니다.',
     debugOverlayTitle: '디버그 정보 오버레이',
     debugOverlayHint:
       '실시간 로그, 어영 탐색/후퇴, 순찰 끼임 복구, 타임아웃 진행률, 릴링 적/백선 감지 상태를 표시하는 독립 반투명 디버그 창',
@@ -2475,6 +2537,15 @@ export default {
         shortLabel: '발자취',
         hint: '발자취 수첩을 열면 상시 보상과 일일 궤도 보상을 자동 수령합니다 (화면 유지)',
       },
+      AssistStarOrder: {
+        label: '별 주문 정각 알림',
+        shortLabel: '별 주문',
+        hint: '정각에 종 아이콘을 표시하고 설정된 채널로 알립니다. 음소거는 기기 소리에만 적용됩니다.',
+        mute: '음소거',
+        unmute: '음소거 해제',
+        title: '별 주문이 갱신되었습니다',
+        message: '게임에서 이번 주문을 확인해 보세요.',
+      },
       AssistEncyclopedia: {
         label: '만상 도감 자동 수령',
         shortLabel: '도감',
@@ -2499,6 +2570,10 @@ export default {
         title: '채집 및 미니게임',
         desc: '낚시, 갯벌 채집, 곤충 채집, 요리 및 리듬 챌린지',
       },
+      claimAndRemind: {
+        title: '보상 및 알림',
+        desc: '수첩을 열면 보상을 받고 매 정각에 별 주문 알림을 받습니다',
+      },
       claim: {
         title: 'UI 자동 보상 수령',
         desc: '해당 화면을 열었을 때만 배지 보상 자동 수령 (평소 OCR 부하 없음)',
@@ -2515,7 +2590,7 @@ export default {
     freeNoticeBody:
       'MaaPetit은 100% 무료 오픈소스 도구이며, 개발자는 어떤 플랫폼에서도 유료로 판매하거나 유료 인증키를 발급하지 않습니다. 비용을 지불하고 구매하셨다면 즉시 환불을 신청하고 판매자를 신고해 주세요!',
     freeNoticeChannels:
-      '공식 저장소: https://github.com/architect9331/MaaPetit · 공식 QQ 그룹: 1131051992 / 1139251633 / 1129074063 / 1140330401',
+      '공식 저장소: https://github.com/architect9331/MaaPetit · 공식 QQ 그룹: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     freeNoticeMirrorNote:
       '참고: MirrorChyan은 선택 사항인 제3자 고속 다운로드 미러일 뿐이며, 소프트웨어 본체는 완전히 무료입니다.',
     disclaimerBody: 'MaaPetit은 비공식 오픈소스 도구로 게임 개발사와 무관합니다. 게임 파일을 수정하거나 메모리를 읽고 쓰지 않고 화면 캡처와 키보드·마우스 입력 시뮬레이션만으로 Petit Planet을 조작하지만, 서드파티 도구는 여전히 게임 약관에 위배될 수 있습니다. ',
@@ -2539,7 +2614,7 @@ export default {
     welcomeTitle: 'MaaPetit에 오신 것을 환영합니다',
     welcomeSubtitle: '데스크톱 자동화 및 재배 플래너. {{count}}단계만 마치면 바로 시작할 수 있습니다.',
     githubRepo: '공식 GitHub 저장소',
-    qqGroup: '공식 QQ 그룹: 1131051992 / 1139251633 / 1129074063 / 1140330401',
+    qqGroup: '공식 QQ 그룹: 1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     agreeContinue: '동의하고 계속',
     createQueueTitle: '첫 작업 대기열 만들기',
     recommended: '추천',
@@ -2559,9 +2634,9 @@ export default {
     hdrAuto: '자동 보정',
     hdrForce: '강제 보정',
     hdrOff: '꺼짐',
-    hdrAutoDesc: '자동 밝기 보정이 켜져 있습니다. 인식 이상 시 「설정 › 게임 환경」에서 조정하세요.',
-    hdrForceDesc: 'HDR 밝기 보정이 강제 적용 중입니다. 너무 밝으면 「설정 › 게임 환경」에서 조정하세요.',
-    hdrOffDesc: 'HDR 밝기 보정이 꺼져 있습니다. 시스템 HDR 사용 시 「설정 › 게임 환경」에서 켜세요.',
+    hdrAutoDesc: '자동 밝기 보정이 켜져 있습니다. 인식 이상 시 「설정 › 게임 화면 및 엔진」에서 조정하세요.',
+    hdrForceDesc: 'HDR 밝기 보정이 강제 적용 중입니다. 너무 밝으면 「설정 › 게임 화면 및 엔진」에서 조정하세요.',
+    hdrOffDesc: 'HDR 밝기 보정이 꺼져 있습니다. 시스템 HDR 사용 시 「설정 › 게임 화면 및 엔진」에서 켜세요.',
     connectLater: '나중에 연결',
     connectTitleLinux: 'Petit Planet 연결 (Linux)',
     connectSubtitleLinux: 'Linux에서는 Gamescope 또는 데스크톱 포털(Portal)을 통해 화면과 입력을 처리하며, 창 열거를 사용하지 않습니다.',
@@ -2588,7 +2663,7 @@ export default {
     fixFirst: '먼저 수정하기',
     continueRun: '계속 실행',
     duplicateMoveKeysTitle: '이동 방향 단축키 중복',
-    duplicateMoveKeysDetail: '{{duplicates}}. 네 방향 이동 키는 서로 달라야 합니다. \'설정 → 작업 설정 → 게임 단축키\'에서 게임 내 설정과 같도록 수정해 주세요.',
+    duplicateMoveKeysDetail: '{{duplicates}}. 네 방향 이동 키를 서로 다르게 지정하고 게임 내 설정과 일치시켜 주세요.',
     launcherMissingTitle: '지정한 공식 런처를 찾을 수 없음',
     launcherMissingDetail: '"{{path}}" 경로가 존재하지 않습니다. launcher.exe를 다시 선택하거나 입력란을 비워 자동 탐색하도록 하세요.',
   },
@@ -2813,10 +2888,10 @@ export default {
     rowsN: '{{n}}행',
     colsN: '{{n}}열',
     clearGarden: '꽃 비우기',
-    cellBlockedTooltip: '{{name}}: 주변 8칸(3×3 범위)에 빈 자리가 없어 교배 판정에 참여할 수 없습니다!',
+    cellBlockedTooltip: '{{name}}의 상하좌우에 빈칸이 없습니다. 다른 꽃의 교배 상대는 될 수 있습니다.',
     cellActiveTooltip: '{{name}}: 목표 판정 {{target}}회{{byproduct}}',
     cellByproductSuffix: ' · 부산물 판정 {{count}}회',
-    emptyCellTooltip: '빈 칸 (주변 3×3 꽃의 교배 발아 공간 제공)',
+    emptyCellTooltip: '상하좌우에 있는 꽃에서 새싹이 자랄 수 있는 빈칸입니다.',
     obstacleCellTooltip: '장애물 (강/절벽/건물/도로: 심기 및 발아 불가, 우클릭으로 지우기)',
     blockedBadge: '막힘',
     emptyBadge: '빈칸',
@@ -2881,7 +2956,7 @@ export default {
     strictNoByproductLabel: '엄격 혼색 방지 (부모 자가 교배 부산물 금지)',
     byproductRiskNotice: '참고: 이 레시피는 같은 색 부모가 인접하면 \'{{colors}}\' 부산물이 나올 수 있습니다. 동점 시 자동 회피하며, 위 항목을 체크하면 엄격하게 차단합니다.',
     probPanelTitle: '익일 목표 수확 기대치 및 확률 분포 (추정 참고)',
-    probDisclaimer: '안내: 단일 교배의 기본 성공 확률은 서버에서 연산되며 클라이언트에 공개되어 있지 않아 절대적으로 정확한 기댓값을 보장할 수 없습니다. 아래 수치는 공식 물주기 보너스와 빈 칸 충돌 모델을 결합한 참고 추정치로, 배치별 밀집 손실과 분포 경향을 비교하는 데 활용됩니다.',
+    probDisclaimer: '계산기는 주변 8칸에서 교배 상대를 찾고 상하좌우의 빈칸만 발아 위치로 계산합니다. 예상 수확량은 참고 성공률, 물주기 보너스, 빈칸 경쟁을 반영한 추정치로 실제 결과와 다를 수 있습니다.',
     baseRateLabel: '단일 기본 성공률 (참고)',
     effectiveRateLabel: '보너스 적용 참고 확률',
     expectedDailyYield: '일일 목표 기대 수확',
@@ -2896,7 +2971,7 @@ export default {
     optimalTitle: '{{rows}}×{{cols}} 최적 고판정 배치 생성',
     optimalDesc: '무제한 잔디 또는 사용자 지정 불규칙 지형에서 부모 수량, 부산물 회피, 빈 칸 충돌 및 밀집도를 함께 고려해 실시간 최적 배치를 계산합니다.',
     generate: '선택',
-    blockedWarning: '현재 {{count}}그루의 꽃이 주변 8칸(3×3 범위)에 유효한 빈 칸이 없어 오늘 교배 판정에 참여하지 않습니다.',
+    blockedWarning: '꽃 {{count}}그루는 상하좌우에 빈칸이 없어 자체 교배 판정이 0회입니다. 다른 꽃의 교배 상대는 될 수 있습니다.',
     collectionTitle: '전체 꽃 도감 수집 현황',
     collectionDesc: '이미 보유한 꽃 색상을 체크하면 현재 바로 교배할 수 있는 새로운 색상을 자동으로 추천합니다.',
     resetToBase: '기본 색상만 남기기',
@@ -3022,6 +3097,34 @@ export default {
     levelRoadmapTitle: '재배 능력 Lv.1~12 성장 로드맵 및 해금 목록',
     currentLevelHint: '현재 선택: Lv.{{lv}} (레벨을 클릭하면 퇴비 배합 상한이 자동 동기화됩니다)',
     reqPrefix: '승급 조건',
+    levelRequirements: {
+      1: '루카 나무를 Lv.2로 올리기',
+      2: '작물 누적 20포기 수확',
+      3: '작물 누적 40포기 수확',
+      4: '작물 누적 40포기 수확 + 기이 작물 2포기 수확',
+      5: '작물 누적 40포기 수확 + 풍작 작물 2포기 수확',
+      6: '작물 누적 60포기 수확',
+      7: '작물 누적 180포기 수확',
+      8: '작물 누적 180포기 수확 + 기이 작물 5포기 수확',
+      9: '작물 누적 250포기 수확 + 비료 누적 80회',
+      10: '작물 누적 300포기 수확 + 비료 누적 100회',
+      11: '기이 작물 10포기 수확 + 풍작 작물 10포기 수확',
+      12: '작물 누적 350포기 수확 + 금색/과일왕 1포기 수확',
+    },
+    levelUnlocks: {
+      1: '기이 / 풍작 모종 해금 · 벼·고추 씨앗 해금 · 1회 퇴비 한도 15→20포',
+      2: '퇴비통 및 풍작 비료 해금 · 밀·토마토 씨앗 해금 · 1회 퇴비 한도 20→25포',
+      3: '고급 품질 비료 해금 · 감자·당근·파인애플 씨앗 해금 · 1회 퇴비 한도 25→30포',
+      4: '멜론·옥수수 씨앗 해금 · 1회 퇴비 한도 30→35포',
+      5: '속성 뿌리 비료 해금 · 양배추·가지 씨앗 해금 · 1회 퇴비 한도 35→40포',
+      6: '몽환 과일왕(2×2 풍작+기이) 해금 · 오이·딸기 씨앗 해금 · 1회 퇴비 한도 40→45포',
+      7: '1회 퇴비 한도 45→50포',
+      8: '1회 퇴비 한도 50→55포',
+      9: '1회 퇴비 한도 55→60포',
+      10: '1회 퇴비 한도 60→65포',
+      11: '1회 퇴비 한도 65→70포',
+      12: '빛나는 과일왕 68종(희귀 재질 17종 포함) 해금 · 칭호: 밭의 고수 · 1회 퇴비 한도 70→75포',
+    },
     unselectCrop: '선택 해제',
     selectAllCrop: '작물 전체 선택',
   },

@@ -155,7 +155,7 @@ const VALID_OVERLAY_POSITIONS: readonly FishingOverlayPosition[] = [
 ];
 
 const VALID_ISLAND_THEMES = ['dark', 'light', 'aurora', 'system'] as const;
-const VALID_ISLAND_COLLAPSE_MODES = ['auto-dot', 'hover-only', 'never'] as const;
+const VALID_ISLAND_COLLAPSE_MODES = ['pinned-header', 'auto-dot', 'hover-only', 'never'] as const;
 
 export function normalizeFishingOverlaySettings(
   raw?: Partial<FishingOverlaySettings> | null,

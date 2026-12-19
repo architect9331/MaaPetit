@@ -180,7 +180,15 @@ export type DebugOverlayPosition =
 
 export type DebugOverlayShowMode = 'always' | 'whenRunning';
 
+export const debugModes = ['auto', 'hover', 'summary', 'full'] as const;
+export type DebugMode = typeof debugModes[number];
+export function isDebugMode(value: unknown): value is DebugMode {
+  return debugModes.some(mode => mode === value);
+}
+
 export interface DebugOverlaySettings {
+  islandMode?: DebugMode;
+  island?: boolean;
   enabled: boolean;
   showMode: DebugOverlayShowMode;
   position: DebugOverlayPosition;
@@ -198,6 +206,8 @@ export interface DebugOverlaySettings {
 }
 
 export const defaultDebugOverlaySettings: DebugOverlaySettings = {
+  island: false,
+  islandMode: 'full',
   enabled: false,
   showMode: 'always',
   position: 'top-left',
@@ -248,6 +258,9 @@ export function normalizeDebugOverlaySettings(
   return {
     enabled: Boolean(raw?.enabled),
     showMode,
+    island: raw?.island === true,
+    islandMode: isDebugMode(raw?.islandMode) ? raw.islandMode
+      : raw?.collapsed ? 'summary' : 'full',
     position: pos,
     customX,
     customY,
@@ -323,6 +336,7 @@ export interface ExternalNotificationDeliverySettings {
   qqCommands?: boolean;
   /** Include coastal radiant catches in external notifications. Missing legacy values default to true. */
   sendOnRadiantCatch?: boolean;
+  radiantWhale?: boolean;
   detailLevel: 'compact' | 'detailed';
   includeFishingStats: boolean;
 }
@@ -340,6 +354,7 @@ export const defaultExternalNotificationSettings: ExternalNotificationSettings =
     sendWhenStopped: false,
     sendWhenError: true,
     sendOnRadiantCatch: true,
+    radiantWhale: false,
     botCommands: false,
     botControl: false,
     detailLevel: 'detailed',
@@ -374,7 +389,7 @@ export type FishingOverlayUiMode = 'classic' | 'dynamic-island';
 export type FishingIslandTheme = 'dark' | 'light' | 'aurora' | 'system';
 
 /** 灵动岛收缩与唤醒方式 */
-export type FishingIslandCollapseMode = 'auto-dot' | 'hover-only' | 'never';
+export type FishingIslandCollapseMode = 'pinned-header' | 'auto-dot' | 'hover-only' | 'never';
 
 /** 钓鱼数据悬浮窗设置 */
 export interface FishingOverlaySettings {
@@ -426,7 +441,7 @@ export const defaultFishingOverlaySettings: FishingOverlaySettings = {
   opacity: 84,
   uiMode: 'dynamic-island',
   islandTheme: 'dark',
-  islandCollapseMode: 'never',
+  islandCollapseMode: 'pinned-header',
   islandAutoCollapseSec: 15,
   islandAutoExpandOnFishing: false,
   islandRareCatchToast: true,

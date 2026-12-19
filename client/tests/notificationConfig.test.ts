@@ -95,6 +95,15 @@ describe('external notification config migration and normalization', () => {
     expect(optedOut.delivery.sendOnRadiantCatch).toBe(false);
   });
 
+  it.each([false, true])('persists the whale effect choice %s independently of delivery', radiantWhale => {
+    const settings = loadExternalNotificationSettings({ externalNotification: {
+      delivery: { enable: false, radiantWhale }, configs: [],
+    } } as unknown as AppSettings);
+    const saved = serializeExternalNotificationSettings(settings, []);
+    expect(saved.delivery.radiantWhale).toBe(radiantWhale);
+    expect(saved.delivery.enable).toBe(false);
+  });
+
   it.each([undefined, true, false])('round trips radiant preference %s without changing a locked channel', initial => {
     const locked = [{
       field: 'headers', reason: 'keyMissing',

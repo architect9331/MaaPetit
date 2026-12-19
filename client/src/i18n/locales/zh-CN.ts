@@ -1,11 +1,17 @@
 import notifications from './notifications/zh-CN';
+import chromeBundle from './chrome/zh-CN';
 
 export default {
+  ...chromeBundle,
   handbook: {
     plusSuffix: "（进阶）",
     locateOnIslet: "点亮",
     coinsAmount: "{{price}} 碎钱",
     creatureAlbum: "游戏图鉴",
+    albumDetailed: "详细",
+    albumCompact: "精简",
+    albumRemaining: "还差 {{remaining}} 种",
+    albumComplete: "已集齐",
     creatureAlbumHint: "按游戏默认顺序分组，筛选后保留原格号。进度按整组计算。",
     otherCreatures: "其他生物",
     creatureSearchPlaceholder: "搜索生物名称、套装或拼音",
@@ -651,7 +657,11 @@ export default {
       "succeeded": "已到达 {{target}} 的星球，可直接在游戏中操作。",
       "cancelled": "已取消星空码拜访。",
       "timeout": "等待拜访结果超时，请检查游戏内提示，未重复发起请求。",
-      "failedFallback": "星空码拜访未完成，请检查游戏内提示后重试。"
+      "failedFallback": "星空码拜访未完成，请检查游戏内提示后重试。",
+      "copyConfirmTitle": "将覆盖剪贴板",
+      "copyConfirmMessage": "「一键前往」会把星空码 {{code}} 复制到剪贴板，剪贴板里原有的内容（包括图片和文件）会被替换。",
+      "copyConfirmSkipToday": "今日内不再提示",
+      "copyFailed": "星空码未能复制到剪贴板，仍会尝试拜访。"
     },
     "mine": "本人发布",
     "search": "搜索频道",
@@ -722,6 +732,12 @@ export default {
     }
 },
   // 通用
+  picker: {
+    time: '时间',
+    hour: '时',
+    minute: '分',
+    tomorrow: '明天',
+  },
   common: {
     retry: "重试",
     more: "更多",
@@ -785,6 +801,37 @@ export default {
 
   // 设置
   settings: {
+    navGroups: {
+      basic: '常规与界面',
+      game: '游戏与自动化',
+      connect: '通知与互联',
+      system: '系统与维护',
+      support: '支持与关于',
+    },
+    nav: {
+      appearance: '外观与界面',
+      startup: '启动与常规',
+      overlays: '悬浮窗',
+      gameEngine: '游戏画面与引擎',
+      runtimeHotkeys: '运行与快捷键',
+      notification: '消息通知',
+      remote: '远程与外部接入',
+      dataPrivacy: '数据与隐私',
+      updateAndNetwork: '更新与网络',
+      debug: '开发者调试',
+    },
+    cards: {
+      uiInteraction: '界面交互与布局',
+      startupTray: '启动与系统托盘',
+      accountAndCommunity: '账号统计与社区服务',
+      displayAndCapture: '画面与窗口采集',
+      engineAndCompat: '识别引擎与兼容',
+      devSwitches: '开发者开关与任务录像',
+      envDiagnostics: '环境与路径诊断',
+      storageAndLogs: '本地存储与日志管理',
+      networkProxy: '网络代理',
+      downloadAcceleration: '下载加速与镜像源',
+    },
     hotkeyStartDesc: "点击右侧按键框后直接按下目标按键或组合键完成录制",
     hotkeyStopDesc: "立即停止当前正在运行的自动流任务（不应与开始任务快捷键相同）",
     hotkeyToggleDesc: "支持键盘按键、组合键以及鼠标侧键 1 / 侧键 2 / 中键",
@@ -859,6 +906,12 @@ export default {
     backgroundOpacity: '背景不透明度',
     selectBackgroundImage: '选择背景图片',
     removeBackgroundImage: '移除背景',
+    uiScale: '界面缩放',
+    uiScaleDecrease: '缩小界面',
+    uiScaleIncrease: '放大界面',
+    uiScaleHint: '调整主窗口的文字、图标和控件大小，不影响游戏和悬浮窗。',
+    uiScaleFailed: '无法应用缩放，请重试。',
+    uiScaleNotSaved: '本次缩放已生效，但无法保存到本机。',
     languageSystem: '系统',
     theme: '主题',
     themeLight: '浅色',
@@ -958,6 +1011,7 @@ export default {
     hdrBrightnessHint: '基于系统 SDR 参考白微调色调映射亮度（50%–150%，默认 100%）',
     fishingOverlay: '钓鱼数据悬浮窗',
     fishingOverlayHint: '在游戏画面上叠加半透明实时钓鱼日报。',
+    fishingOverlayCaptureFailed: '防截屏失败。为避免遮挡游戏识别，已暂时隐藏钓鱼悬浮窗，30 秒后自动重试。',
     overlayAntiCapture: '防截屏',
     overlayAntiCaptureHint: '默认开启。关闭后，截图、录屏和远程桌面可能显示此悬浮窗，部分截图方式下可能影响游戏识别。',
     fishingOverlayShowMode: '显示时机',
@@ -1004,6 +1058,7 @@ export default {
     fishingIslandThemeAurora: '极光星海',
     fishingIslandThemeSystem: '跟随应用主题',
     fishingIslandCollapseMode: '灵动岛收缩与唤醒方式',
+    fishingIslandCollapsePinnedHeader: '上半常驻（移入展开详情，移开只留上半）',
     fishingIslandCollapseAutoDot: '长时间无操作自动收缩为点（鼠标移入自动展示）',
     fishingIslandCollapseHoverOnly: '默认收缩为点（鼠标移入展示，移开收回）',
     fishingIslandCollapseNever: '永不收缩（常驻标准灵动胶囊）',
@@ -1394,7 +1449,7 @@ export default {
     disconnect: '断开连接',
     idleReleased: '已断开游戏窗口，开始任务时会自动重新连接。',
     idleStandby: '空闲',
-    idleStandbyHint: '空闲时不连接游戏窗口，开始任务时会自动连接。可在「设置 → 通用」关闭。',
+    idleStandbyHint: '空闲时不连接游戏窗口，开始任务时会自动连接。可在「设置 → 游戏画面与引擎」关闭。',
     disconnectBusy: '任务正在运行或开始，暂时无法断开。',
     selectDevice: '请选择设备',
     selectWindow: '请选择窗口',
@@ -1412,7 +1467,7 @@ export default {
     rescan: '重新扫描',
     noMatchingWindow: '未检测到匹配的游戏窗口，请检查游戏是否已启动并进入主窗口。',
     noMatchingWindowHint: '若仅停留在启动器或位于其他虚拟桌面，请切回游戏主画面后点击「重新扫描」，双屏建议设为无边框窗口并以管理员身份运行。',
-    goToGeneralSettings: '前往设置 › 通用',
+    goToGeneralSettings: '前往设置 › 游戏画面与引擎',
   },
 
   // 资源
@@ -1465,7 +1520,7 @@ export default {
     collapse: '折叠上方面板',
     scrollToLogs: '查看日志',
     freeOpenSourceNotice:
-      '【免费开源声明】MaaPetit 完全免费开源，官方从未在闲鱼/淘宝等任何平台售卖，如您是付费购买请立即申请退款并举报商家！官方仓库：https://github.com/architect9331/MaaPetit · 官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401',
+      '【免费开源声明】MaaPetit 完全免费开源，官方从未在闲鱼/淘宝等任何平台售卖，如您是付费购买请立即申请退款并举报商家！官方仓库：https://github.com/architect9331/MaaPetit · 官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     // 日志消息
     messages: {
       // 连接消息
@@ -1538,7 +1593,7 @@ export default {
     freeNoticeTitle: '免费开源防骗声明',
     freeNoticeBody:
       'MaaPetit 完全免费开源，官方从未在闲鱼、淘宝、拼多多等任何平台售卖，也不存在付费卡密或激活码。如果你是通过付费购买获得的本软件，请立即申请退款并举报商家！',
-    freeNoticeChannels: '官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 · 官方仓库：',
+    freeNoticeChannels: '官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135 · 官方仓库：',
     freeNoticeMirrorNote:
       '注：Mirror酱 仅为可选第三方高速下载通道，软件本体 100% 免费，与任何收费商家无关。',
   },
@@ -1628,6 +1683,13 @@ export default {
     videosCleared: '已清理视频文件，释放 {{size}}',
     tcpCompatMode: '通信兼容模式',
     tcpCompatModeHint: '若启动任务后软件立即闪退，可尝试开启。仅限此情况使用，否则会影响运行效率',
+    island: '调试灵动岛',
+    islandMode: '悬浮方式',
+    auto: '空闲 15 秒收缩',
+    hover: '悬停展开',
+    summary: '上层常驻',
+    full: '完整卡片常驻',
+    islandHint: '关闭灵动岛可切回原版。正常事件循环覆盖，错误上下文在本机保留 24 小时，可从失败回放查看。',
     debugOverlayTitle: '调试信息悬浮窗',
     debugOverlayHint: '在屏幕上方叠加独立半透明调试面板，实时查看运行日志、钓鱼寻鱼/回退、巡逻卡路、超时进度与收线红白线状态',
     debugOverlayShowMode: '显示时机',
@@ -2446,6 +2508,15 @@ export default {
         shortLabel: '足迹',
         hint: '手动打开足迹手册时自动领取常驻卡片与每日绕圈奖励，领完不强制关闭页面',
       },
+      AssistStarOrder: {
+        label: '星订单整点提醒',
+        shortLabel: '星订单',
+        hint: '整点响铃，游戏前台显示铃铛。静音不影响已启用的外部通知。',
+        mute: '静音',
+        unmute: '恢复铃声',
+        title: '星订单已刷新',
+        message: '打开游戏查看本轮星订单。',
+      },
       AssistEncyclopedia: {
         label: '万象收藏自动领取',
         shortLabel: '图鉴',
@@ -2470,6 +2541,10 @@ export default {
         title: '采集与小游戏',
         desc: '钓鱼、赶海、捕虫、烹饪与节奏舞台',
       },
+      claimAndRemind: {
+        title: '领奖与提醒',
+        desc: '打开手册自动领奖，星订单按整点提醒',
+      },
       claim: {
         title: '界面自动领奖',
         desc: '手动打开对应界面时自动清空待领角标，平时零 OCR 开销',
@@ -2486,7 +2561,7 @@ export default {
     freeNoticeBody:
       'MaaPetit 完全免费开源，官方从未在闲鱼、淘宝、拼多多等任何平台售卖，也不存在付费卡密或激活码。如果你是通过付费购买获得的本软件，请立即申请退款并举报商家！',
     freeNoticeChannels:
-      '官方仓库：https://github.com/architect9331/MaaPetit · 官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401',
+      '官方仓库：https://github.com/architect9331/MaaPetit · 官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     freeNoticeMirrorNote:
       '注：Mirror酱 仅为可选第三方高速下载通道，软件本体 100% 免费，与任何收费商家无关。',
     disclaimerBody:
@@ -2512,7 +2587,7 @@ export default {
     welcomeTitle: '欢迎使用 MaaPetit',
     welcomeSubtitle: '《星布谷地》桌面自动化与种植规划伴侣，完成 {{count}} 步即可开始日常挂机。',
     githubRepo: 'GitHub 官方仓库',
-    qqGroup: '官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401',
+    qqGroup: '官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
     agreeContinue: '同意并继续',
     createQueueTitle: '创建第一个任务队列',
     recommended: '推荐',
@@ -2532,9 +2607,9 @@ export default {
     hdrAuto: '自动补偿',
     hdrForce: '强制补偿',
     hdrOff: '已关闭',
-    hdrAutoDesc: '已启用自动亮度补偿，若识别异常可在「设置 › 通用」调整',
-    hdrForceDesc: '已强制开启 HDR 亮度补偿，若画面过亮可在「设置 › 通用」调整',
-    hdrOffDesc: '当前未启用 HDR 亮度补偿；若系统开启了 HDR，可在「设置 › 通用」调整',
+    hdrAutoDesc: '已启用自动亮度补偿，若识别异常可在「设置 › 游戏画面与引擎」调整',
+    hdrForceDesc: '已强制开启 HDR 亮度补偿，若画面过亮可在「设置 › 游戏画面与引擎」调整',
+    hdrOffDesc: '当前未启用 HDR 亮度补偿；若系统开启了 HDR，可在「设置 › 游戏画面与引擎」调整',
     connectLater: '稍后连接',
     connectTitleLinux: '连接《星布谷地》（Linux）',
     connectSubtitleLinux: 'Linux 通过 Gamescope 或桌面门户（Portal）接管画面与输入，不走窗口枚举。',
@@ -2562,7 +2637,7 @@ export default {
     continueRun: '继续运行',
     duplicateMoveKeysTitle: '移动方向的按键重复',
     duplicateMoveKeysDetail:
-      '{{duplicates}}。四个移动方向需要不同的键，请在「设置 → 任务设置 → 游戏键位」中修改，并和游戏内保持一致。',
+      '{{duplicates}}。四个移动方向需要不同的按键，请检查移动键配置并与游戏内保持一致。',
     launcherMissingTitle: '找不到填写的官方启动器',
     launcherMissingDetail: '「{{path}}」不存在。可以重新选择 launcher.exe，或清空让软件自动查找。',
   },
@@ -2794,10 +2869,10 @@ export default {
     rowsN: '{{n}} 行',
     colsN: '{{n}} 列',
     clearGarden: '清空花朵',
-    cellBlockedTooltip: '{{name}}：周围 8 格（九宫格内）无空位，无法参与杂交判定！',
+    cellBlockedTooltip: '{{name}} 上下左右都没有出苗空位，其他花株仍可与它配对。',
     cellActiveTooltip: '{{name}}：目标判定 {{target}} 次{{byproduct}}',
     cellByproductSuffix: ' · 串色副产物 {{count}} 次',
-    emptyCellTooltip: '空地（可为周围九宫格花朵提供杂交出苗位）',
+    emptyCellTooltip: '空地可供上下左右相邻的花株出苗。',
     obstacleCellTooltip: '障碍物（河/崖/建筑/道路：不可种花，也不算有效空位；右键擦除）',
     blockedBadge: '受阻',
     emptyBadge: '空位',
@@ -2863,7 +2938,7 @@ export default {
     byproductRiskNotice: '提示：该配方亲本相邻自交会串出「{{colors}}」，默认在同分时自动避让；勾选上方可强制零串色。',
     probPanelTitle: '次日目标产出期望与概率分布（估算参考）',
     probDisclaimer:
-      '说明：单次杂交的基础成功率由游戏服务端结算且未在客户端公开，因此无法直接给出绝对准确的期望对比；此处结合官方浇水加成与空位碰撞模型做参考估算，用于直观观察不同阵型的撞格损耗与产出分布趋势。',
+      '计算器在周围 8 格内配对，只将上下左右的空格计为出苗位。产量按参考成功率、浇水加成和多株争用同一空位的情况估算，实际结果可能不同。',
     baseRateLabel: '单次基础成功率（参考）',
     effectiveRateLabel: '加成后参考单次率',
     expectedDailyYield: '预计目标日产期望',
@@ -2879,7 +2954,7 @@ export default {
     optimalDesc:
       '支持在无限草地或自定义不规则地形下，兼顾亲本数量、避串色、空位碰撞与紧凑度实时求解最优摆法。',
     generate: '选用',
-    blockedWarning: '当前有 {{count}} 株花周围 8 格（3×3 九宫格内）没有有效空位，它们当天不会参与杂交判定。',
+    blockedWarning: '{{count}} 株花上下左右都没有出苗空位。计算器将它们自身的判定记为 0 次，其他花株仍可与它们配对。',
     collectionTitle: '全花系图鉴收集进度',
     collectionDesc: '勾选你已拥有的花色，下方会自动推荐当前可直接杂交出的新花色。',
     resetToBase: '重置为仅基础色',
@@ -3005,6 +3080,34 @@ export default {
     levelRoadmapTitle: '种植能力 1~12 级升级路线与解锁清单',
     currentLevelHint: '当前标记为 Lv.{{lv}}（点击任意等级切换，自动同步配肥上限）',
     reqPrefix: '升级条件',
+    levelRequirements: {
+      1: '露卡树升至 2 级',
+      2: '累计收获作物 20 株',
+      3: '累计收获作物 40 株',
+      4: '累计收获作物 40 株 + 收获奇异作物 2 株',
+      5: '累计收获作物 40 株 + 收获丰硕作物 2 株',
+      6: '累计收获作物 60 株',
+      7: '累计收获作物 180 株',
+      8: '累计收获作物 180 株 + 收获奇异作物 5 株',
+      9: '累计收获作物 250 株 + 累计施肥 80 次',
+      10: '累计收获作物 300 株 + 累计施肥 100 次',
+      11: '收获奇异作物 10 株 + 收获丰硕作物 10 株',
+      12: '累计收获作物 350 株 + 收获金色/果王作物 1 株',
+    },
+    levelUnlocks: {
+      1: '解锁奇异 / 丰硕果苗 · 解锁水稻、辣椒种子 · 单次堆肥上限 15→20 袋',
+      2: '解锁肥料桶 & 硕果累累肥 · 解锁小麦、番茄种子 · 单次堆肥上限 20→25 袋',
+      3: '解锁精品提质肥 · 解锁土豆、胡萝卜、菠萝种子 · 单次堆肥上限 25→30 袋',
+      4: '解锁甜瓜、玉米种子 · 单次堆肥上限 30→35 袋',
+      5: '解锁速生促根肥 · 解锁卷心菜、茄子种子 · 单次堆肥上限 35→40 袋',
+      6: '解锁梦幻果王（2×2 丰硕+奇异） · 解锁黄瓜、草莓种子 · 单次堆肥上限 40→45 袋',
+      7: '单次堆肥上限 45→50 袋',
+      8: '单次堆肥上限 50→55 袋',
+      9: '单次堆肥上限 55→60 袋',
+      10: '单次堆肥上限 60→65 袋',
+      11: '单次堆肥上限 65→70 袋',
+      12: '解锁 68 种焕彩果王（含 17 种稀有材质） · 称号：田下老农 · 单次堆肥上限 70→75 袋',
+    },
     unselectCrop: '取消全选',
     selectAllCrop: '全选本作物',
   },

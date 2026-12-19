@@ -1,3 +1,4 @@
+import { DateTimePicker } from '@/components/ui/DateTimePicker';
 /**
  * 通用表单控件组件
  * 可在 ActionItem、OptionEditor 等处复用
@@ -45,7 +46,7 @@ export function SwitchButton({ value, onChange, disabled, tabIndex, ariaLabel }:
     >
       <span
         className={clsx(
-          'absolute top-1 left-1 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200',
+          'mp-switch-thumb absolute top-1 left-1 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200',
           value ? 'translate-x-5' : 'translate-x-0',
         )}
       />
@@ -361,21 +362,7 @@ export function HotkeyInput({
 }
 
 export function TimeInput({ value, onChange, disabled, className }: TimeInputProps) {
-  return (
-    <input
-      type="time"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      disabled={disabled}
-      className={clsx(
-        'px-3 py-1.5 text-sm rounded-lg border',
-        'bg-bg-secondary text-text-primary border-border',
-        'focus:outline-none focus:ring-1 focus:ring-accent/20 focus:border-accent',
-        disabled && 'opacity-60 cursor-not-allowed',
-        className,
-      )}
-    />
-  );
+  return <DateTimePicker value={value} onChange={onChange} disabled={disabled} className={className} />;
 }
 
 // ============ FileInput 文件路径输入框（纯输入框+浏览按钮，无标签） ============

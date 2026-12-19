@@ -1262,6 +1262,7 @@ def _aim_and_cast_reticle_v2_core(
     local_gain: Callable[[float, float], tuple[float, float] | None] | None = None,
     planner: CastAimPathPlanner | None = None,
     adaptive_predict: bool = False,
+    horizontal_scale: float = 1.0,
 ) -> AimResult:
     """Hold Left Mouse Button and closed-loop steer the cast reticle onto a fish until solid HIT.
 
@@ -1359,13 +1360,16 @@ def _aim_and_cast_reticle_v2_core(
                 return [f for f in fishes if abs(f.cx - exclude_xy[0]) > 72.0 or abs(f.cy - exclude_xy[1]) > 50.0]
             return fishes
         if cached_ocean is None:
-            cached_ocean = segment_open_ocean(img, tracker=active_tracker)
+            cached_ocean = segment_open_ocean(
+                img, tracker=active_tracker, horizontal_scale=horizontal_scale,
+            )
         return detect_fish_shadows(
             img,
             ocean_mask=cached_ocean,
             tracker=active_tracker,
             max_y=COASTAL_FISH_MAX_Y if track_coastal_target or verify_fish_before_release else 575,
             exclude_xy=None if track_coastal_target and first_live_snap else exclude_xy,
+            horizontal_scale=horizontal_scale,
         )
 
     plan: _ReleasePlan
@@ -2146,6 +2150,7 @@ def aim_and_cast_reticle_v2(
     calibration_mode: Literal["coastal", "pond"] = "coastal",
     session_tracker: CoastalAdaptiveTracker | None = None,
     adaptive_predict: bool = False,
+    horizontal_scale: float = 1.0,
 ) -> AimResult:
     """Production entry for the independent cast-aim path.
 
@@ -2317,6 +2322,7 @@ def aim_and_cast_reticle_v2(
             local_gain=local_query,
             planner=planner,
             adaptive_predict=adaptive_predict,
+            horizontal_scale=horizontal_scale,
         )
     finally:
         active_tracker.finish_cast_learning(runtime, result)

@@ -1,3 +1,4 @@
+import { SelectDropdown } from '@/components/ui/SelectDropdown';
 /** Tauri v2 独立透明置顶悬浮小地图子窗口（运行态鼠标穿透 / 编辑态点选排除与矩形框选）。 */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -732,18 +733,10 @@ export const MinimapOverlay: React.FC = () => {
             />
           )}
           {!snapshot?.active && islands.length > 0 && (
-            <select
-              value={activeIslandId}
-              onChange={(e) => setPreviewIslandId(e.target.value)}
-              className="max-w-[92px] truncate rounded bg-slate-800 text-[10px] px-1 py-0.5 border border-slate-600"
-              title={t('minimap.selectIsland')}
-            >
-              {islands.map((isl) => (
-                <option key={isl.island_id} value={isl.island_id}>
-                  {isl.planet_name} ({isl.tree_count})
-                </option>
-              ))}
-            </select>
+            <SelectDropdown value={activeIslandId} onChange={setPreviewIslandId}
+              className="min-w-0 max-w-[92px]" triggerClassName="!h-6 !px-1 !text-[10px]"
+              ariaLabel={t('minimap.selectIsland')} minMenuWidth={148}
+              options={islands.map(isl => ({ value: isl.island_id, label: `${isl.planet_name} (${isl.tree_count})` }))} />
           )}
           <button
             onClick={() => void invoke('close_minimap_window')}
