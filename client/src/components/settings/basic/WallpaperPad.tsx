@@ -78,15 +78,17 @@ export function WallpaperPad({ accents, hasImage, onChoose, onRemove }: Wallpape
   const { image, effects: { opacity, blur } } = wallpaper;
   const opacityLabel = t('settings.backgroundOpacity');
   const blurLabel = t('settings.backgroundBlur');
+  // Use half the pad for 0–6px. Settings and keyboard steps remain in CSS pixels.
+  const blurFraction = Math.sqrt(blur / MAX_BACKGROUND_BLUR);
   const position = (event: PointerEvent<HTMLDivElement>, rect: DOMRect) => {
     const fraction = (v: number) => Math.min(1, Math.max(0, v));
     return {
       opacity: 100 * fraction((event.clientX - rect.left) / rect.width),
-      blur: MAX_BACKGROUND_BLUR * fraction((rect.bottom - event.clientY) / rect.height),
+      blur: MAX_BACKGROUND_BLUR * fraction((rect.bottom - event.clientY) / rect.height) ** 2,
     };
   };
   const thumb = (
-    <span className="mp-wallpaper-thumb" style={{ left: `${opacity}%`, bottom: `${blur / MAX_BACKGROUND_BLUR * 100}%` }} />
+    <span className="mp-wallpaper-thumb" style={{ left: `${opacity}%`, bottom: `${blurFraction * 100}%` }} />
   );
 
   return (
