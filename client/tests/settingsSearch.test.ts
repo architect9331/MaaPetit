@@ -4,6 +4,10 @@ import { filterSettings, searchable, type SettingsIndex } from '../src/component
 const index: SettingsIndex = new Map([
   ['appearance', { page: searchable('外观'), entries: [{ key: 'theme', text: searchable('主题') }] }],
   ['engine', { page: searchable('游戏画面'), entries: [{ key: 'hdr', text: searchable('HDR 亮度') }] }],
+  ['update', { page: searchable('更新与网络'), entries: [
+    { key: 'settings.cards.downloadAcceleration', text: searchable('下载加速与镜像源') },
+    { key: 'extraSettings.customMirrorsTitle', text: searchable('自定义 GitHub 镜像站') },
+  ] }],
   ['storage', { page: searchable('数据与隐私'), entries: [
     { key: 'settings.cards.storageAndLogs', text: searchable('存储与日志') },
     { key: 'debug.exportLogs', text: searchable('导出日志') },
@@ -23,6 +27,11 @@ describe('live settings search', () => {
 
   it('keeps section-only matches distinct from missing sections', () => {
     expect(filterSettings(index, '隐私')).toEqual(new Map([['storage', new Set()]]));
+  });
+
+  it('prefers the mirror editor over its heading when both match', () => {
+    expect(filterSettings(index, '镜像').get('update')).toEqual(new Set(['extraSettings.customMirrorsTitle']));
+    expect(filterSettings(index, '加速').get('update')).toEqual(new Set(['settings.cards.downloadAcceleration']));
   });
 
   it('does not expand unrelated rows when a heading and a control both match', () => {

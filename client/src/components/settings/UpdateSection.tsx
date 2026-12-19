@@ -112,6 +112,7 @@ export function UpdateSection() {
     })),
   );
 
+  const searchMirrors = !show() && show('extraSettings.customMirrorsTitle');
   const [mirrorsOpen, setMirrorsOpen] = useState(
     () => !!mirrorChyanSettings.customMirrorsOnly || !!mirrorChyanSettings.customMirrors?.length,
   );
@@ -1095,7 +1096,13 @@ export function UpdateSection() {
 
             {/* 自定义 GitHub 镜像加速 */}
             {isDesktop && !isProxyDisabled && (
-              <details hidden={!show('settings.cards.downloadAcceleration', 'extraSettings.customMirrorsTitle')} open={mirrorsOpen} onToggle={(event) => setMirrorsOpen(event.currentTarget.open)}>
+              <details
+                hidden={!show('settings.cards.downloadAcceleration', 'extraSettings.customMirrorsTitle')}
+                open={searchMirrors || mirrorsOpen}
+                onToggle={event => {
+                  if (!searchMirrors) setMirrorsOpen(event.currentTarget.open);
+                }}
+              >
                 <DisclosureSummary className="px-4 py-3 text-sm font-medium">
                   {t('extraSettings.customMirrorsTitle')}{' '}
                   <HelpTip alwaysVisible content={t('extraSettings.customMirrorsHint')} />

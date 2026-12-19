@@ -238,7 +238,7 @@ export function AppearanceSection({
       </div>
 
       {isTauri() && show('settings.uiScale') && <UiScaleControl />}
-      {show('settings.backgroundImage', 'settings.backgroundOpacity', 'settings.backgroundBlur', 'settings.matchWallpaper') && <WallpaperPad
+      {show('settings.backgroundImage') && <WallpaperPad
         key={backgroundImage}
         accents={accentColors}
         hasImage={!!backgroundImage}

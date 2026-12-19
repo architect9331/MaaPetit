@@ -13,13 +13,12 @@ import { filterSettings, searchable, type Entry, type SettingsIndex } from './se
 // Index labels without mounting every settings section
 // (several of them start native requests or subscriptions on mount).
 function settingsKeys(desktop: boolean, windows: boolean): Record<string, string[]> {
-  const { backgroundImage, fishingOverlay, devMode, projectInterface } = useAppStore.getState();
+  const { fishingOverlay, devMode, projectInterface } = useAppStore.getState();
   const debugBuild = import.meta.env.DEV || isDebugVersion(projectInterface?.version);
   const island = fishingOverlay.uiMode === 'dynamic-island';
   return {
     appearance: [
       'settings.language', 'settings.theme', 'settings.accentColor', 'settings.backgroundImage',
-      ...(backgroundImage ? ['settings.backgroundOpacity', 'settings.backgroundBlur', 'settings.matchWallpaper'] : []),
       'settings.interfaceMotionEnabled', 'settings.showOptionPreview', 'settings.confirmBeforeDelete',
       ...(desktop ? ['settings.uiScale', 'settings.resetWindowLayout'] : []),
     ],
@@ -123,7 +122,7 @@ export function useSettingsSearch(pages: TocItem[], query: string) {
   const { t } = useTranslation();
   const dependencies = useAppStore(useShallow(s => [
     s.backendOS, s.projectInterface, s.language, s.interfaceTranslations, s.devMode,
-    !!s.backgroundImage, s.fishingOverlay, s.instances.find(i => i.id === s.activeInstanceId)?.controllerName,
+    s.fishingOverlay, s.instances.find(i => i.id === s.activeInstanceId)?.controllerName,
   ]));
   const index = useMemo(() => buildIndex(pages, t), [pages, t, dependencies]);
   return useMemo(() => query.trim() ? filterSettings(index, query) : null, [index, query]);
