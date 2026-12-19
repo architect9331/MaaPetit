@@ -62,6 +62,7 @@ import { useUiScaleStore } from '@/stores/uiScaleStore';
 import { bindGlobalHotkeys, isGlobalHotkeyActive } from '@/services/globalHotkeys';
 import { logClientDiagnosticContext, loggers } from '@/utils/logger';
 import { collectRuntimeDiagnosticContext } from '@/utils/diagnosticContext';
+import { motionAllowed } from '@/utils/controlMotion';
 import { getApiBase } from '@/utils/backendApi';
 import { getAllLogsFromBackend, type LogEntryDto } from '@/utils/logStdout';
 import { cleanupExpiredLogs, cleanupOrphanCache, trimLogBudgets } from '@/utils/logRetention';
@@ -425,8 +426,7 @@ function App() {
       return;
     }
 
-    let cancelled = false;
-
+    const request = new AbortController();
     const loadBackgroundImage = async () => {
       try {
         let fileData: Uint8Array;
@@ -440,18 +440,17 @@ function App() {
           ext = backgroundImage.split('.').pop()?.toLowerCase() || 'png';
         } else {
           const suffix = /^[a-f0-9]{64}\.\w+$/i.test(backgroundImage) ? `?name=${backgroundImage}` : '';
-          const resp = await fetch(`${getApiBase()}/background-image${suffix}`);
-          if (!resp.ok) {
-            setBackgroundImageDataUrl(undefined);
-            return;
-          }
+          const resp = await fetch(`${getApiBase()}/background-image${suffix}`, {
+            signal: request.signal,
+          });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
           const buffer = await resp.arrayBuffer();
           fileData = new Uint8Array(buffer);
           const ct = resp.headers.get('content-type') || 'image/png';
           ext = ct.split('/').pop()?.split(';')[0] || 'png';
         }
 
-        if (cancelled) return;
+        if (request.signal.aborted) return;
 
         const mimeMap: Record<string, string> = {
           png: 'image/png',
@@ -473,7 +472,7 @@ function App() {
         blobUrlRef.current = blobUrl;
         setBackgroundImageDataUrl(blobUrl);
       } catch (err) {
-        if (!cancelled) {
+        if (!request.signal.aborted) {
           log.warn('Failed to load background image:', err);
           setBackgroundImageDataUrl(undefined);
         }
@@ -483,7 +482,7 @@ function App() {
     loadBackgroundImage();
 
     return () => {
-      cancelled = true;
+      request.abort();
       if (blobUrlRef.current) {
         URL.revokeObjectURL(blobUrlRef.current);
         blobUrlRef.current = undefined;
@@ -493,12 +492,22 @@ function App() {
 
   // 带退出动画的设置页面关闭
   const closeSettingsWithAnimation = useCallback(() => {
-    setIsSettingsExiting(true);
-    setTimeout(() => {
-      setCurrentPage('main');
+    if (motionAllowed()) setIsSettingsExiting(true);
+    else setCurrentPage('main');
+  }, [setCurrentPage]);
+
+  useEffect(() => {
+    if (!isSettingsExiting) return;
+    if (currentPage !== 'settings') {
+      setIsSettingsExiting(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (useAppStore.getState().currentPage === 'settings') setCurrentPage('main');
       setIsSettingsExiting(false);
     }, PAGE_TRANSITION_DURATION);
-  }, [setCurrentPage]);
+    return () => window.clearTimeout(timer);
+  }, [currentPage, isSettingsExiting, setCurrentPage]);
 
   const initialized = useRef(false);
   // 启动阶段（LoadingScreen）与主界面是两棵不同的树，Toaster 会随切换重挂；
@@ -2041,6 +2050,12 @@ function App() {
     >
       <DesktopAppShell
         backgroundImageDataUrl={backgroundImageDataUrl}
+        onBackgroundError={(url) => {
+          if (blobUrlRef.current !== url) return;
+          URL.revokeObjectURL(url);
+          blobUrlRef.current = undefined;
+          setBackgroundImageDataUrl(undefined);
+        }}
         topBanner={desktopTopBanner}
         globalModals={globalModals}
         mainWorkspace={<DesktopMainWorkspace />}

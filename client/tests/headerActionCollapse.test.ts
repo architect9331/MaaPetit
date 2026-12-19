@@ -1,3 +1,6 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Button } from '../src/components/ui/Button';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
@@ -18,6 +21,16 @@ describe('shared header action contract', () => {
     );
     expect(button).toContain("collapseLabel && 'mp-action-label-collapse'");
     expect(button).not.toContain('display: none');
+  });
+
+  it('keeps text visible without an icon and names icon-only actions', () => {
+    const text = renderToStaticMarkup(createElement(Button, { collapseLabel: true }, 'Save'));
+    expect(text).toContain('Save');
+    expect(text).not.toContain('mp-action-label-collapse');
+    const icon = renderToStaticMarkup(createElement(Button, {
+      iconOnly: true, tooltip: 'Save', icon: createElement('svg'),
+    }));
+    expect(icon).toContain('aria-label="Save"');
   });
 
   it('keeps one square icon size and supplies tooltips from the shared primitive', () => {

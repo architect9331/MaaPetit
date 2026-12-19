@@ -47,6 +47,7 @@ const PhotoAlbumPage = lazy(() =>
 
 export interface DesktopAppShellProps {
   backgroundImageDataUrl?: string;
+  onBackgroundError?: (url: string) => void;
   topBanner?: ReactNode;
   globalModals: ReactNode;
   mainWorkspace: ReactNode;
@@ -60,6 +61,7 @@ type WorkbenchKey = 'crop' | 'flower' | 'cooking' | 'neighbor' | 'creature' | 's
 
 export function DesktopAppShell({
   backgroundImageDataUrl,
+  onBackgroundError,
   topBanner,
   globalModals,
   mainWorkspace,
@@ -228,7 +230,7 @@ export function DesktopAppShell({
       className={`h-[100dvh] md:h-full w-full flex flex-col overflow-x-auto overflow-y-hidden md:overflow-hidden bg-bg-canvas relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
     >
       <div className={`${currentPage === 'aggregator' ? 'min-w-0' : 'min-w-[375px] md:min-w-0'} w-full flex-1 min-h-0 flex flex-col relative`}>
-        <BackgroundOverlay imageDataUrl={backgroundImageDataUrl}>
+        <BackgroundOverlay imageDataUrl={backgroundImageDataUrl} onError={onBackgroundError}>
 
         <ConnectionLostOverlay />
 
