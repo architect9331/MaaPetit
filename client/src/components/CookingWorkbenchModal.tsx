@@ -837,7 +837,7 @@ export function CookingWorkbenchModal({
                         {t('cookingWorkbench.unownedOnly')}
                       </button>
 
-                      {customDishIds.size > 0 && (
+                      {(customOnly || customDishIds.size > 0) && (
                         <button
                           type="button"
                           aria-pressed={customOnly}
