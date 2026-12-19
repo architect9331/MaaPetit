@@ -21,7 +21,7 @@ export function responseBelongsToWindow(response: AggregatorFetchResponse, now: 
   return response.windowKey === aggregatorWindowKey(response.endpoint, now);
 }
 
-async function fetchAggregatedPages(
+export async function fetchAggregatedPages(
   request: AggregatorFetchRequest,
   forceRefresh: boolean,
   isCancelled: () => boolean,

@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, Ellipsis } from 'lucide-react';
 import type { AggregatorItem } from '@/market/contract';
 import type { AggregatorSource } from '@/types/config';
+import { Button } from '../ui/Button';
 import { AnchoredPopover } from '../ui/AnchoredPopover';
 import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
 import { getAggregatorErrorKey, getItemDisplayPrice, getItemStarCode, type AggregatorViewMode } from './aggregatorUtils';
-import { useAggregatorFeed } from './useAggregatorFeed';
+import { fetchAggregatedPages, LOCAL_SEARCH_MAX_PAGES } from './useAggregatorFeed';
 
 type CodeRenderer = (code: string) => ReactNode;
 
@@ -33,76 +34,116 @@ function CodeRows({ items, renderCode }: { items: AggregatorItem[]; renderCode: 
   </div>;
 }
 
-function SellerCodes({ id, source, renderCode, onLoaded }: {
-  onLoaded: (items: AggregatorItem[]) => void;
-  id: string;
-  source: AggregatorSource;
-  renderCode: CodeRenderer;
-}) {
-  const { t } = useTranslation();
-  const request = useMemo(() => ({
-    endpoint: 'shop_items' as const, source, search: '#' + id, page: 1, limit: 30,
-  }), [id, source]);
-  const feed = useAggregatorFeed(request, { aggregateAllPages: true, preserveSearch: true });
-  const items = useMemo(() => feed.response?.data.items.filter(item =>
-    String(item.id).startsWith('glenn-' + id + '-')) ?? [], [feed.response, id]);
-  useEffect(() => {
-    if (feed.responseMatchesRequest && items.length) onLoaded(items);
-  }, [feed.responseMatchesRequest, items, onLoaded]);
-  if (feed.error) return <div role="alert">
-    {t(getAggregatorErrorKey(feed.error))}
-    <button className="mp-btn mp-btn-sm" onClick={() => void feed.load(true)}>{t('aggregator.retrySync')}</button>
-  </div>;
-  if (feed.loading || feed.responseMatchesRequest === false) return <span role="status">{t('common.loading')}</span>;
-  return <CodeRows items={items} renderCode={renderCode} />;
-}
-
-function SellerButton({ records, source, card, renderCode, renderPreview }: {
+function SellerButton({ records, source, capacity, card, renderCode, renderPreview }: {
   records: AggregatorItem[];
   source: AggregatorSource;
+  renderPreview: CodeRenderer;
+  capacity: number;
   card: boolean;
   renderCode: CodeRenderer;
-  renderPreview: CodeRenderer;
 }) {
   const { t } = useTranslation();
-  const anchorRef = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
   const item = records[0];
   const catalog = Boolean(item.gameta_catalog_item);
-  const id = String(item.id).replace(/^glenn-(?:cat-)?/, '').split('-')[0];
-  // Keep the anchor still while open. Only reuse a preview for this catalog snapshot.
-  const loaded = useRef<AggregatorItem[]>([]);
-  const onLoaded = useCallback((items: AggregatorItem[]) => { loaded.current = items; }, []);
-  const [preview, setPreview] = useState<{ item: AggregatorItem; codes: string[] }>();
-  const close = useCallback(() => {
+  const anchorRef = useRef<HTMLButtonElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const activated = useRef(false);
+  const pending = useRef<Promise<AggregatorItem[]> | null>(null);
+  const [result, setResult] = useState<{ items: AggregatorItem[]; sample: string[]; count: number }>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const cancelHover = () => window.clearTimeout(timer.current);
+
+  useEffect(() => {
+    setResult(undefined);
+    setLoading(false);
     setOpen(false);
-    if (catalog && loaded.current.length && preview?.item !== item) {
-      setPreview({ item, codes: sampleCodes(loaded.current) });
-    }
-    loaded.current = [];
-  }, [catalog, item, preview]);
-  const codes = catalog ? (preview?.item === item ? preview.codes : []) : sellerCodes(records).slice(0, 3);
-  const inline = !card && codes.length > 0;
+    setError('');
+    return () => {
+      window.clearTimeout(timer.current);
+      pending.current = null;
+      activated.current = false;
+    };
+  }, [item]);
+
+  // Warm only the targeted product. A click joins the same request, even mid-flight.
+  function load() {
+    if (pending.current) return pending.current;
+    const id = String(item.id).replace(/^glenn-(?:cat-)?/, '').split('-')[0];
+    const request: Promise<AggregatorItem[]> = fetchAggregatedPages(
+      { endpoint: 'shop_items', source, search: '#' + id },
+      false, () => pending.current !== request, LOCAL_SEARCH_MAX_PAGES, true,
+    ).then(response => response?.data.items.filter(row => String(row.id).startsWith('glenn-' + id + '-')) ?? []);
+    pending.current = request;
+    return request;
+  }
+
+  function scheduleHover() {
+    if (pending.current || result || open) return;
+    cancelHover();
+    timer.current = window.setTimeout(() => {
+      const request = load();
+      void request.catch(() => {
+        if (pending.current === request && !activated.current) pending.current = null;
+      });
+    }, 120);
+  }
+
+  const preview = result?.sample ?? (catalog ? [] : sellerCodes(records).slice(0, 3));
+  const inline = capacity > 0 && preview.length > 0;
+  const showDialog = !capacity || inline;
   const label = t('aggregator.viewSellers');
+  async function activate() {
+    cancelHover();
+    if (open && !error) return close();
+    if (showDialog) setOpen(true);
+    if (result) return;
+    activated.current = true;
+    setLoading(true);
+    setError('');
+    const request = load();
+    try {
+      const items = await request;
+      if (pending.current !== request) return;
+      const sample = catalog ? sampleCodes(items) : preview;
+      setResult({ items, sample, count: sellerCodes(items).length });
+      if (!sample.length) setOpen(true);
+    } catch (cause) {
+      if (pending.current !== request) return;
+      setError(getAggregatorErrorKey(cause));
+      setOpen(true);
+    } finally {
+      if (pending.current === request) {
+        pending.current = null;
+        activated.current = false;
+        setLoading(false);
+      }
+    }
+  }
+
   return <>
     <div className={card ? 'mr-auto' : 'flex items-center gap-1 mr-auto @[560px]:mr-0 @[560px]:justify-end @[680px]:w-[172px] @[830px]:w-[306px] @[980px]:w-[440px]'}>
-      {inline && codes.map((code, index) => <span key={code} className={
-        ['hidden @[680px]:flex', 'hidden @[830px]:flex', 'hidden @[980px]:flex'][index]
-      }>{renderPreview(code)}</span>)}
-      <button ref={anchorRef} type="button" aria-label={label} aria-haspopup="dialog"
-        className={inline ? 'mp-btn mp-btn-sm @[680px]:px-2' : 'mp-btn mp-btn-sm'}
-        data-mp-tooltip={inline ? label : undefined}
-        aria-expanded={open} onClick={() => open ? close() : setOpen(true)}>
-        <span className={inline ? 'inline-flex items-center gap-1 @[680px]:hidden' : 'inline-flex items-center gap-1'}>
-          {label}<ChevronDown size={14} className={open ? 'rotate-180' : undefined} />
-        </span>
-        {inline && <Ellipsis size={16} className="hidden @[680px]:block" />}
-      </button>
+      {preview.slice(0, capacity).map(code => <span key={code} className="flex">{renderPreview(code)}</span>)}
+      {(!inline || !result || result.count > capacity || open) && (
+        <Button ref={anchorRef} variant="quiet" iconOnly={inline} ariaLabel={label}
+          icon={inline ? <Ellipsis size={16} /> : undefined}
+          trailing={!inline && !loading && <ChevronDown size={14} className={open ? 'rotate-180' : undefined} />}
+          tooltip={inline ? label : undefined} loading={loading && !open}
+          aria-haspopup={showDialog ? 'dialog' : undefined} aria-expanded={showDialog ? open : undefined}
+          onMouseEnter={scheduleHover} onMouseLeave={cancelHover}
+          onFocus={scheduleHover} onBlur={cancelHover} onClick={activate}>{label}</Button>
+      )}
     </div>
     {open && <AnchoredPopover anchorRef={anchorRef} label={label}
       className="w-[312px] p-3 text-body" onClose={close}>
       <div className="max-h-[40vh] overflow-y-auto">
-        <SellerCodes id={id} source={source} renderCode={renderCode} onLoaded={onLoaded} />
+        {error ? <div role="alert">
+          {t(error)}
+          <Button onClick={activate}>{t('aggregator.retrySync')}</Button>
+        </div> : result ? <CodeRows items={result.items} renderCode={renderCode} />
+          : <span role="status">{t('common.loading')}</span>}
       </div>
     </AnchoredPopover>}
   </>;
@@ -119,6 +160,17 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
 }) {
   const { t } = useTranslation();
   const card = view === 'card';
+  const listRef = useRef<HTMLDivElement>(null);
+  const [capacity, setCapacity] = useState(0);
+  useEffect(() => {
+    if (card || !listRef.current) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      setCapacity(width >= 980 ? 3 : width >= 830 ? 2 : width >= 680 ? 1 : 0);
+    });
+    observer.observe(listRef.current);
+    return () => observer.disconnect();
+  }, [card]);
   // A text search returns seller records instead of catalog entries.
   const groups = new Map<string, AggregatorItem[]>();
   for (const item of items) {
@@ -128,7 +180,7 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
     if (group) group.push(item);
     else groups.set(key, [item]);
   }
-  return <div className={card
+  return <div ref={listRef} className={card
     ? 'grid grid-cols-[repeat(auto-fill,minmax(min(266px,100%),1fr))] gap-3 content-start'
     : 'mp-card divide-y divide-border shrink-0 @container'}>
     {Array.from(groups, ([key, records]) => {
@@ -151,7 +203,7 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
           </div>
         </div>
         <div className={card ? 'flex items-center gap-1' : 'flex items-center gap-1 w-full @[560px]:w-auto'}>
-          {(catalog || !card) && <SellerButton key={source} records={records} card={card} source={source}
+          {(catalog || !card) && <SellerButton key={source} capacity={card ? 0 : capacity} records={records} card={card} source={source}
             renderCode={renderCode} renderPreview={renderPreview} />}
           {actions(item)}
         </div>
