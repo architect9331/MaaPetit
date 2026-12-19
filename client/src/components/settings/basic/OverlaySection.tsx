@@ -225,7 +225,10 @@ export function OverlaySection() {
                       </div>
 
                       {/* 自动化自动展开 & 稀有鱼灵动微通知 */}
-                      <div className="pt-3 border-t border-border space-y-2.5">
+                      <div
+                        hidden={!show('settings.fishingIslandAutoExpand', 'settings.fishingIslandRareToast')}
+                        className="pt-3 border-t border-border space-y-2.5"
+                      >
                         <div hidden={!show('settings.fishingIslandAutoExpand')} className="flex items-center justify-between gap-3 text-xs">
                           <div className="flex items-center gap-1.5">
                             <span className="font-semibold text-text-primary">

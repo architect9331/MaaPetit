@@ -565,10 +565,11 @@ export function UpdateSection() {
 
   return (
     <section id="section-update" className="space-y-4">
-      <div hidden={!show('changelog.viewButton')} className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-bold text-text-primary">{t('settings.nav.updateAndNetwork')}</h2>
         <button
           type="button"
+          hidden={!show('changelog.viewButton')}
           data-testid="open-changelog-from-update"
           onClick={() => setShowChangelogModal(true)}
           className="mp-btn mp-btn-sm"

@@ -84,9 +84,9 @@ export function FeedbackSection({ failure }: { failure?: FailureFeedback }) {
 
   return (
     <section id="section-feedback" className="space-y-4">
-      <div hidden={!show('docs.faq')} className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <h2 className="text-base font-bold text-text-primary">{t('feedback.title')}</h2>
-        <div className="flex items-center gap-2">
+        <div hidden={!show('docs.faq')} className="flex items-center gap-2">
           <button
             type="button"
             data-testid="feedback-faq-docs-link"
