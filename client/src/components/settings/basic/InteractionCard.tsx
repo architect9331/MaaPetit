@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
@@ -8,6 +9,7 @@ import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
 
 export function InteractionCard() {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const {
     showOptionPreview,
@@ -55,12 +57,10 @@ export function InteractionCard() {
     }
   }, [setRightPanelWidth, setRightPanelCollapsed, setAddTaskPanelHeight]);
 
+  if (!show('settings.interfaceMotionEnabled', 'settings.showOptionPreview', 'settings.confirmBeforeDelete', 'settings.resetWindowLayout')) return null;
   return (
     <div className="mp-card">
-      <div className="mp-card-head">
-        <h3 className="mp-card-title">{t('settings.cards.uiInteraction')}</h3>
-      </div>
-      <div className="mp-set-row">
+      <div hidden={!show('settings.interfaceMotionEnabled')} className="mp-set-row">
         <div className="mp-set-row-left">
           <div className="mp-set-row-label">
             <span>{t('settings.interfaceMotionEnabled')}</span>
@@ -76,7 +76,7 @@ export function InteractionCard() {
         </div>
       </div>
 
-      <div className="mp-set-row border-t border-border">
+      <div hidden={!show('settings.showOptionPreview')} className="mp-set-row">
         <div className="mp-set-row-left">
           <div className="mp-set-row-label">
             <span>{t('settings.showOptionPreview')}</span>
@@ -88,7 +88,7 @@ export function InteractionCard() {
         </div>
       </div>
 
-      <div className="mp-set-row">
+      <div hidden={!show('settings.confirmBeforeDelete')} className="mp-set-row">
         <div className="mp-set-row-left">
           <div className="mp-set-row-label">
             <span>{t('settings.confirmBeforeDelete')}</span>
@@ -102,7 +102,7 @@ export function InteractionCard() {
 
       {/* 重置窗口布局 */}
       {isTauri() && (
-        <div className="mp-set-row">
+        <div hidden={!show('settings.resetWindowLayout')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
               <span>{t('settings.resetWindowLayout')}</span>

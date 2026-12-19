@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { SegmentedButton } from '../../ui/Segmented';
 import { Slider } from '@/components/ui/Slider';
 import { useEffect } from 'react';
@@ -13,6 +14,7 @@ import { HelpTip } from '@/components/ui/HelpTip';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 
 export function OverlaySection() {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const {
     fishingOverlay,
@@ -52,7 +54,7 @@ export function OverlaySection() {
           {/* 钓鱼数据悬浮窗（#183 Windows 桌面端专属，与调试悬浮窗保持一致平台边界） */}
           {isWindowsOS(backendOS) && (
             <>
-              <div className="mp-set-row">
+              <div hidden={!show('settings.fishingOverlay')} className="mp-set-row">
                 <div className="mp-set-row-left">
                   <div className="mp-set-row-label">
                     <span>{t('settings.fishingOverlay')}</span>
@@ -68,9 +70,9 @@ export function OverlaySection() {
               </div>
 
               {fishingOverlay.enabled && (
-                <div className="px-4 py-4 border-t border-border bg-bg-canvas space-y-4">
+                <div className="px-4 py-4 border-t border-border bg-bg-canvas space-y-4 hidden has-[>:not([hidden])]:block">
                   {/* 0. 悬浮窗 UI 样式切换下拉框（保留原版，切换灵动岛） */}
-                  <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div hidden={!show('settings.fishingOverlayUiMode')} className="flex flex-wrap items-center justify-between gap-3">
                     <div className="space-y-0.5">
                       <div className="flex items-center gap-1.5 text-xs">
                         <span className="font-semibold text-text-primary">
@@ -110,9 +112,9 @@ export function OverlaySection() {
 
                   {/* 灵动岛专属外观与交互设置 */}
                   {fishingOverlay.uiMode === 'dynamic-island' && (
-                    <div className="rounded-xl border border-border bg-bg-elevated/70 p-3.5 space-y-3.5">
+                    <div hidden={!show('settings.fishingIslandTheme', 'settings.fishingIslandCollapseMode', 'settings.fishingIslandAutoCollapseSec', 'settings.fishingIslandAutoExpand', 'settings.fishingIslandRareToast')} className="rounded-xl border border-border bg-bg-elevated/70 p-3.5 space-y-3.5">
                       {/* 灵动岛主题 */}
-                      <div className="space-y-2">
+                      <div hidden={!show('settings.fishingIslandTheme')} className="space-y-2">
                         <span className="text-xs font-semibold text-text-primary block">
                           {t('settings.fishingIslandTheme')}
                         </span>
@@ -146,7 +148,7 @@ export function OverlaySection() {
                       </div>
 
                       {/* 收缩 / 唤醒方式 */}
-                      <div className="pt-3 border-t border-border space-y-2">
+                      <div hidden={!show('settings.fishingIslandCollapseMode', 'settings.fishingIslandAutoCollapseSec')} className="pt-3 border-t border-border space-y-2">
                         <span className="text-xs font-semibold text-text-primary block">
                           {t('settings.fishingIslandCollapseMode')}
                         </span>
@@ -223,8 +225,11 @@ export function OverlaySection() {
                       </div>
 
                       {/* 自动化自动展开 & 稀有鱼灵动微通知 */}
-                      <div className="pt-3 border-t border-border space-y-2.5">
-                        <div className="flex items-center justify-between gap-3 text-xs">
+                      <div
+                        hidden={!show('settings.fishingIslandAutoExpand', 'settings.fishingIslandRareToast')}
+                        className="pt-3 border-t border-border space-y-2.5"
+                      >
+                        <div hidden={!show('settings.fishingIslandAutoExpand')} className="flex items-center justify-between gap-3 text-xs">
                           <div className="flex items-center gap-1.5">
                             <span className="font-semibold text-text-primary">
                               {t('settings.fishingIslandAutoExpand')}
@@ -241,7 +246,7 @@ export function OverlaySection() {
                           />
                         </div>
 
-                        <div className="flex items-center justify-between gap-3 text-xs">
+                        <div hidden={!show('settings.fishingIslandRareToast')} className="flex items-center justify-between gap-3 text-xs">
                           <div className="flex items-center gap-1.5">
                             <span className="font-semibold text-text-primary">
                               {t('settings.fishingIslandRareToast')}
@@ -261,7 +266,7 @@ export function OverlaySection() {
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between gap-3 text-xs">
+                  <div hidden={!show('settings.overlayAntiCapture')} className="flex items-center justify-between gap-3 text-xs">
                     <div className="flex items-center gap-1.5">
                       <span className="font-semibold text-text-primary">
                         {t('settings.overlayAntiCapture')}
@@ -276,7 +281,7 @@ export function OverlaySection() {
                   </div>
 
                   {/* 1. 显示时机 */}
-                  <div className="space-y-2">
+                  <div hidden={!show('settings.fishingOverlayShowMode')} className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <span className="text-xs font-semibold text-text-primary">
                         {t('settings.fishingOverlayShowMode')}
@@ -332,7 +337,7 @@ export function OverlaySection() {
                   </div>
 
                   {/* 2. 放置区域（跟随游戏画面 / 电脑桌面自定义）与位置预设 */}
-                  <div className="pt-3 border-t border-border space-y-3">
+                  <div hidden={!show('settings.fishingOverlayPlacementMode', 'settings.fishingOverlayPosition')} className="pt-3 border-t border-border space-y-3">
                     <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-1.5 text-xs">
@@ -497,14 +502,14 @@ export function OverlaySection() {
                   </div>
 
                   {/* 3 & 4. 默认展开形态（仅原版） & 鼠标穿透交互 */}
-                  <div
+                  <div hidden={!show('settings.fishingOverlayDefaultState', 'settings.fishingOverlayClickThrough')}
                     className={clsx(
                       'grid grid-cols-1 gap-3 pt-3 border-t border-border',
                       fishingOverlay.uiMode === 'classic' && 'sm:grid-cols-2',
                     )}
                   >
                     {fishingOverlay.uiMode === 'classic' && (
-                      <div className="space-y-2">
+                      <div hidden={!show('settings.fishingOverlayDefaultState')} className="space-y-2">
                         <span className="text-xs font-semibold text-text-primary block">
                           {t('settings.fishingOverlayDefaultState')}
                         </span>
@@ -536,7 +541,7 @@ export function OverlaySection() {
                       </div>
                     )}
 
-                    <div className="space-y-2">
+                    <div hidden={!show('settings.fishingOverlayClickThrough')} className="space-y-2">
                       <span className="text-xs font-semibold text-text-primary block">
                         {t('settings.fishingOverlayClickThrough')}
                       </span>
@@ -569,7 +574,7 @@ export function OverlaySection() {
                   </div>
 
                   {/* 5. 背景不透明度 */}
-                  <div className="pt-3 border-t border-border flex flex-wrap items-center justify-between gap-3">
+                  <div hidden={!show('settings.fishingOverlayOpacity', 'settings.fishingIslandOpacity')} className="pt-3 border-t border-border flex flex-wrap items-center justify-between gap-3">
                     <label
                       htmlFor="fishing-overlay-opacity-slider"
                       className="inline-flex items-center gap-1 text-xs font-semibold text-text-primary"
@@ -611,7 +616,7 @@ export function OverlaySection() {
           )}
 
           {/* 寻路实时悬浮小地图自动弹出 */}
-          <div className="mp-set-row">
+          <div hidden={!show('minimap.autoShowLabel')} className="mp-set-row">
             <div className="mp-set-row-left">
               <div className="mp-set-row-label">
                 <span>{t('minimap.autoShowLabel')}</span>

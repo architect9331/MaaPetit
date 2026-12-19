@@ -31,7 +31,8 @@ it.each(Object.entries({ 'zh-CN': zhCN, 'en-US': enUS, 'zh-TW': zhTW, 'ja-JP': j
       handbook: ['advancedIslet', 'notVisited', 'fruitIndexPill', 'flowerColorPill', 'recipeCollectionPill', 'creatureCollectionPill', 'isletVisitPill'],
       common: ['done'],
       settings: [
-        'autoSaveHint',
+        'searchPlaceholder',
+        'searchEmpty',
         'interfaceMotionEnabled',
         'interfaceMotionEnabledHint',
       ],

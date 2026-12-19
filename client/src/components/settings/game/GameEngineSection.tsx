@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { Slider } from '@/components/ui/Slider';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
@@ -10,6 +11,11 @@ import { TaskSettingsSection } from './TaskSettingsSection';
 import { Segmented } from '../../ui/Segmented';
 
 export function GameEngineSection() {
+  const show = useSettingMatch();
+  const sections = useAppStore(state => state.projectInterface?.setting);
+  const showEngine = show('settings.cards.engineAndCompat', 'debug.tcpCompatMode') ||
+    sections?.some(group => group.name === 'game_engine' &&
+      group.option?.some(key => key !== 'GameDisplayProfile' && show(key)));
   const { t } = useTranslation();
   const {
     releaseWindowWhenIdle,
@@ -35,9 +41,9 @@ export function GameEngineSection() {
     })),
   );
   return (
-    <section id="section-game-engine" className="space-y-4">
+    <section id="section-game-engine" className="@container space-y-4">
       <h2 className="text-base font-bold text-text-primary">{t('settings.nav.gameEngine')}</h2>
-      <div className="mp-card">
+      <div hidden={!show('settings.cards.displayAndCapture', 'settings.hdrCapture', 'settings.hdrBrightness', 'settings.releaseWindowWhenIdle', 'GameDisplayProfile')} className="mp-card">
         <div className="mp-card-head">
           <h3 className="mp-card-title">{t('settings.cards.displayAndCapture')}</h3>
         </div>
@@ -50,7 +56,7 @@ export function GameEngineSection() {
               非 Windows 平台显示这两个开关只会让人以为打开了什么。 */}
         {isWindowsOS(backendOS) && (
           <>
-            <div className="mp-set-row">
+            <div hidden={!show('settings.hdrCapture', 'settings.cards.displayAndCapture')} className="mp-set-row">
               <div className="mp-set-row-left">
                 <div className="mp-set-row-label">
                   <span>{t('settings.hdrCapture')}</span>
@@ -75,7 +81,7 @@ export function GameEngineSection() {
               </div>
             </div>
 
-            <div className={clsx('mp-set-row', hdrCaptureMode === 'off' && 'opacity-50')}>
+            <div hidden={!show('settings.hdrBrightness', 'settings.cards.displayAndCapture')} className={clsx('mp-set-row @max-lg:flex-col @max-lg:items-stretch @max-lg:gap-2', hdrCaptureMode === 'off' && 'opacity-50')}>
               <div className="mp-set-row-left">
                 <label htmlFor="hdr-brightness-slider" className="mp-set-row-label">
                   <span>{t('settings.hdrBrightness')}</span>
@@ -92,7 +98,7 @@ export function GameEngineSection() {
                   value={hdrBrightness}
                   disabled={hdrCaptureMode === 'off'}
                   onChange={setHdrBrightness}
-                  className="w-[150px]"
+                  className="w-[150px] @max-lg:flex-1"
                 />
                 <span className="w-10 text-right text-xs font-mono font-semibold text-text-secondary tabular-nums">
                   {hdrBrightness}%
@@ -111,7 +117,7 @@ export function GameEngineSection() {
         )}
         {/* 截图捕获导致掉帧的问题只在 Windows 上出现 */}
         {isWindowsOS(backendOS) && (
-          <div className="mp-set-row">
+          <div hidden={!show('settings.releaseWindowWhenIdle', 'settings.cards.displayAndCapture')} className="mp-set-row">
             <div className="mp-set-row-left">
               <div className="mp-set-row-label">
                 <span>{t('settings.releaseWindowWhenIdle')}</span>
@@ -128,7 +134,7 @@ export function GameEngineSection() {
         )}
       </div>
       <TaskSettingsSection sectionNames={['macos_host']} />
-      <div className="mp-card">
+      <div hidden={!showEngine} className="mp-card">
         <div className="mp-card-head">
           <h3 className="mp-card-title">{t('settings.cards.engineAndCompat')}</h3>
         </div>
@@ -137,7 +143,7 @@ export function GameEngineSection() {
           includeOption={(key) => key !== 'GameDisplayProfile'}
           embedded
         />
-        <div className="mp-set-row">
+        <div hidden={!show('debug.tcpCompatMode', 'settings.cards.engineAndCompat')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
               <span>{t('debug.tcpCompatMode')}</span>

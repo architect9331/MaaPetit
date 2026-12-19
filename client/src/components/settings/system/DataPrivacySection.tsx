@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { ConfigTransfer } from './ConfigTransfer';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -28,6 +29,7 @@ import { DirectoryButton } from './DirectoryButton';
 const RETENTION_DAY_OPTIONS = [7, 14, 30, 90] as const;
 
 export function DataPrivacySection() {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const {
     instances,
@@ -98,9 +100,13 @@ export function DataPrivacySection() {
     }
   }, [downloadSavePath]);
 
+  const storageVisible = show(
+    'settings.cards.storageAndLogs', 'debug.storageLogs', 'debug.storageCache', 'debug.exportLogs',
+    'debug.clearLogFiles', 'debug.clearCache', 'debug.logRetention', 'settings.autoClearLogsOnLaunch',
+  );
   useEffect(() => {
-    void refreshStorageUsage();
-  }, [refreshStorageUsage]);
+    if (storageVisible) void refreshStorageUsage();
+  }, [refreshStorageUsage, storageVisible]);
 
   const handleClearLogFiles = async () => {
     if (clearingLogs || logsInUse) return;
@@ -185,9 +191,9 @@ export function DataPrivacySection() {
   return (
     <section id="section-data-privacy" className="space-y-4">
       <h2 className="text-base font-bold text-text-primary">{t('settings.nav.dataPrivacy')}</h2>
-      <ConfigTransfer />
+      {show('transfer.title', 'transfer.import', 'transfer.export', 'transfer.backup', 'transfer.restore') && <ConfigTransfer />}
       {/* 本地存储与日志导出 */}
-      <div className="mp-card">
+      <div hidden={!storageVisible} className="mp-card">
         <div className="mp-card-head">
           <h3 className="mp-card-title">{t('settings.cards.storageAndLogs')}</h3>
           <div className="flex flex-wrap gap-2">
@@ -204,7 +210,7 @@ export function DataPrivacySection() {
           </div>
         </div>
 
-        <div className="mp-set-row">
+        <div hidden={!show('settings.cards.storageAndLogs', 'debug.storageLogs', 'debug.exportLogs', 'debug.clearLogFiles')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="flex flex-wrap items-center gap-2">
               <div className="mp-set-row-label">
@@ -248,7 +254,7 @@ export function DataPrivacySection() {
         </div>
 
         <>
-          <div className="mp-set-row">
+          <div hidden={!show('settings.cards.storageAndLogs', 'debug.storageCache', 'debug.clearCache')} className="mp-set-row">
             <div className="mp-set-row-left">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="mp-set-row-label">
@@ -281,7 +287,7 @@ export function DataPrivacySection() {
           </div>
 
           {tauriRuntime && storageUsage && storageUsage.webviewRuntimeBytes > 0 && (
-            <div className="mp-set-row">
+            <div hidden={!show('settings.cards.storageAndLogs')} className="mp-set-row">
               <div className="mp-set-row-left">
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="mp-set-row-label">
@@ -318,7 +324,7 @@ export function DataPrivacySection() {
             </div>
           )}
 
-          <div className="mp-set-row">
+          <div hidden={!show('settings.cards.storageAndLogs', 'debug.logRetention')} className="mp-set-row">
             <div className="mp-set-row-left">
               <div className="mp-set-row-label">
                 <span>{t('debug.logRetention')}</span>
@@ -349,7 +355,7 @@ export function DataPrivacySection() {
           </div>
         </>
 
-        <div className="mp-set-row">
+        <div hidden={!show('settings.cards.storageAndLogs', 'settings.autoClearLogsOnLaunch')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
               <span>{t('settings.autoClearLogsOnLaunch')}</span>
@@ -365,7 +371,7 @@ export function DataPrivacySection() {
         </div>
       </div>
       {/* 帮助改进软件（支持一键关闭全部，也可分项独立开关） */}
-      <div className="mp-card">
+      <div hidden={!show('settings.helpImproveSoftware', 'settings.helpImproveDiagnostics', 'settings.helpImproveUsageTelemetry', 'settings.helpImproveCoastalSamples')} className="mp-card">
         <div className="mp-card-head flex items-center justify-between gap-3">
           <div className="inline-flex items-center gap-1 min-w-0">
             <h3 className="mp-card-title">{t('settings.helpImproveSoftware')}</h3>
@@ -396,7 +402,7 @@ export function DataPrivacySection() {
           )}
         </div>
 
-        <div className="mp-set-row">
+        <div hidden={!show('settings.helpImproveSoftware', 'settings.helpImproveDiagnostics')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
               <span>{t('settings.helpImproveDiagnostics')}</span>
@@ -414,7 +420,7 @@ export function DataPrivacySection() {
           </div>
         </div>
 
-        <div className="mp-set-row">
+        <div hidden={!show('settings.helpImproveSoftware', 'settings.helpImproveUsageTelemetry')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
               <span>{t('settings.helpImproveUsageTelemetry')}</span>
@@ -432,7 +438,7 @@ export function DataPrivacySection() {
           </div>
         </div>
 
-        <div className="mp-set-row">
+        <div hidden={!show('settings.helpImproveSoftware', 'settings.helpImproveCoastalSamples')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
               <span>{t('settings.helpImproveCoastalSamples')}</span>

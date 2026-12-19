@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertCircle } from 'lucide-react';
@@ -23,6 +24,7 @@ const MOUSE_BUTTON_NAMES: Record<number, string> = {
 };
 
 export function HotkeySection({ embedded = false }: { embedded?: boolean } = {}) {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const { hotkeys, setHotkeys } = useAppStore(
     useShallow((state) => ({
@@ -139,25 +141,25 @@ export function HotkeySection({ embedded = false }: { embedded?: boolean } = {})
 
   const rows: ReadonlyArray<{
     field: HotkeyField;
-    label: string;
+    labelKey: string;
     desc: string;
     value: string;
   }> = [
     {
       field: 'startTasks',
-      label: t('settings.hotkeysStartTasks'),
+      labelKey: 'settings.hotkeysStartTasks',
       desc: t('settings.hotkeyStartDesc'),
       value: hotkeys.startTasks || DEFAULT_HOTKEYS.startTasks,
     },
     {
       field: 'stopTasks',
-      label: t('settings.hotkeysStopTasks'),
+      labelKey: 'settings.hotkeysStopTasks',
       desc: t('settings.hotkeyStopDesc'),
       value: hotkeys.stopTasks || DEFAULT_HOTKEYS.stopTasks,
     },
     {
       field: 'toggleDialogue',
-      label: t('residentAssist.hotkeyToggleLabel'),
+      labelKey: 'residentAssist.hotkeyToggleLabel',
       desc: mouseKeysSupported
         ? t('settings.hotkeyToggleDesc')
         : t(
@@ -169,13 +171,15 @@ export function HotkeySection({ embedded = false }: { embedded?: boolean } = {})
   ];
 
   const content = (
-    <div id="card-hotkeys" className="space-y-3">
+    <div hidden={!show('settings.hotkeys', 'settings.hotkeysStartTasks', 'settings.hotkeysStopTasks', 'residentAssist.hotkeyToggleLabel', 'settings.hotkeysGlobal')} id="card-hotkeys" className="space-y-3">
       {embedded && <h3 className="text-sm font-semibold">{t('settings.hotkeys')}</h3>}
 
       <div className="space-y-4">
         {/* 按键映射白卡 */}
-        <div className="mp-card">
-          {rows.map(({ field, label, desc, value }) => {
+        <div hidden={!show('settings.hotkeys', 'settings.hotkeysStartTasks', 'settings.hotkeysStopTasks', 'residentAssist.hotkeyToggleLabel')} className="mp-card">
+          {rows.map(({ field, labelKey, desc, value }) => {
+            if (!show('settings.hotkeys', labelKey)) return null;
+            const label = t(labelKey);
             const defaultVal = DEFAULT_HOTKEYS[field];
             const isRecording = recordingField === field;
             const isCustomized = value !== defaultVal;
@@ -214,7 +218,7 @@ export function HotkeySection({ embedded = false }: { embedded?: boolean } = {})
         </div>
 
         {/* 全局快捷键开关白卡 */}
-        <div className="mp-card">
+        <div hidden={!show('settings.hotkeys', 'settings.hotkeysGlobal')} className="mp-card">
           <div className="mp-set-row">
             <div className="mp-set-row-left">
               <div className="mp-set-row-label">

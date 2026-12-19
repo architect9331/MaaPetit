@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { DisclosureSummary } from '@/components/ui/Disclosure';
 import { useAppStore } from '@/stores/appStore';
 import { isWindowsOS } from '@/utils/paths';
@@ -30,6 +31,7 @@ interface TaskSettingsProps {
   embedded?: boolean;
 }
 export function TaskSettingsSection({ sectionNames, includeOption, embedded }: TaskSettingsProps) {
+  const show = useSettingMatch();
   const project = useAppStore((state) => state.projectInterface);
   const backendOS = useAppStore((state) => state.backendOS);
   const translations =
@@ -47,6 +49,7 @@ export function TaskSettingsSection({ sectionNames, includeOption, embedded }: T
         const keys = (section.option ?? []).filter(
           (key) =>
             project.option?.[key] &&
+            (show(key) || (embedded && show(key === 'GameDisplayProfile' ? 'settings.cards.displayAndCapture' : 'settings.cards.engineAndCompat'))) &&
             (!includeOption || includeOption(key)) &&
             (isWindowsOS(backendOS) || (key !== 'TaskKeepAwake' && key !== 'TaskUidMask')),
         );
@@ -59,7 +62,7 @@ export function TaskSettingsSection({ sectionNames, includeOption, embedded }: T
         }
         const description = resolveSettingsText(section.description, undefined, translations);
         return (
-          <details key={section.name} open={section.default_expand ?? true} className="mp-card">
+          <details key={section.name} open={!show() || (section.default_expand ?? true)} className="mp-card">
             <DisclosureSummary className="px-4 py-3 text-sm font-semibold text-text-primary">
               {resolveSettingsText(section.label, section.name, translations)}{' '}
               {description && <HelpTip alwaysVisible content={description} />}
