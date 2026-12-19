@@ -366,13 +366,13 @@ export function SelectDropdown({
   });
 
   // Scroll highlighted option into view inside menu without moving DOM focus
-  useEffect(() => {
-    if (!open || activeIndex < 0 || !menuRef.current) return;
+  useLayoutEffect(() => {
+    if (!open || !position || activeIndex < 0 || !menuRef.current) return;
     const el = menuRef.current.querySelector<HTMLElement>(`[data-option-index="${activeIndex}"]`);
     if (el && typeof el.scrollIntoView === 'function') {
       el.scrollIntoView({ block: 'nearest' });
     }
-  }, [open, activeIndex]);
+  }, [open, position, activeIndex]);
 
   const openMenu = useCallback(
     (initialDirection?: 'first' | 'last') => {
