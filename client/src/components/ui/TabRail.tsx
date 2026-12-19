@@ -267,7 +267,9 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
   const overflowTabs = items.slice(visibleCount);
   const hasOverflow = overflowTabs.length > 0;
   const activeInOverflow = hasOverflow && activeIndex >= visibleCount;
-  const activeIsVisible = activeIndex >= 0 && activeIndex < visibleCount;
+  const tabStop = visibleTabs[activeIndex] && !visibleTabs[activeIndex].disabled
+    ? activeIndex
+    : visibleTabs.findIndex(item => !item.disabled);
 
   useEffect(() => {
     onOverflowChange?.(hasOverflow);
@@ -323,7 +325,7 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
   ) => {
     if (visibleTabs.length === 0) return;
     let nextIndex: number | null = null;
-    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % visibleTabs.length;
+    if (event.key === 'ArrowRight') nextIndex = currentIndex + 1 < visibleTabs.length ? currentIndex + 1 : 0;
     else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + visibleTabs.length) % visibleTabs.length;
     else if (event.key === 'Home') nextIndex = 0;
     else if (event.key === 'End') nextIndex = visibleTabs.length - 1;
@@ -396,7 +398,7 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
                 aria-controls={item.controls}
                 aria-label={item.ariaLabel}
                 disabled={item.disabled}
-                tabIndex={selected || (!activeIsVisible && !hasOverflow && index === 0) ? 0 : -1}
+                tabIndex={index === tabStop ? 0 : -1}
                 data-selection-key={item.id}
                 data-mp-tab-id={item.id}
                 title={item.title}
@@ -428,6 +430,7 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
             // Keep the overflow trigger in the tab order even when the active tab is visible;
             // otherwise keyboard users could never reach tabs collapsed into the menu.
             tabIndex={0}
+            onKeyDown={(event) => handleTabKeyDown(event, visibleCount)}
             className={clsx(
               'mp-rail-tab relative z-[1] !px-2.5 shrink-0',
               activeInOverflow ? 'is-active gap-1.5' : 'gap-1',
