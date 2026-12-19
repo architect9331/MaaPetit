@@ -2,13 +2,14 @@ import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ShoppingList } from '../src/components/aggregator/ShoppingList';
 import AggregatorPage from '../src/components/AggregatorPage';
 import { aggregatorWindowKey } from '../src/services/aggregatorService';
 import type { AggregatorChannel, AggregatorItem } from '../src/market/contract';
 
 const fixture = vi.hoisted(() => ({
   channel: 'shop' as AggregatorChannel,
-  activePanel: 'channel' as 'channel' | 'shoppingList' | 'subscriptions',
+  activePanel: 'channel' as 'channel' | 'shoppingList',
   view: 'card' as 'card' | 'list',
   isMobile: true,
   isBelowLg: true,
@@ -181,6 +182,25 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     expect(html).toContain(i18n.t('aggregator.viewSellers'));
     expect(html).toContain(i18n.t('aggregator.removeShoppingItem'));
     expect(html).toContain(i18n.t('aggregator.quantity'));
+  });
+
+  it('groups reminders by product and keeps reminder-only items out of the cart', () => {
+    const html = renderToStaticMarkup(createElement(ShoppingList, {
+      items: [{ itemName: '蓝莓', quantity: 4 }],
+      nameOf: name => name, source: 'cn', onQuantity: vi.fn(), renderCode: vi.fn(), renderPreview: vi.fn(),
+      onReminder: vi.fn(), onSaveReminders: () => true,
+      reminders: [
+        { id: 'a', itemName: '蓝莓', remindAt: fixture.now },
+        { id: 'b', itemName: ' 蓝莓 ', remindAt: fixture.now + 1000, sentAt: fixture.now },
+        { id: 'c', itemName: '小麦', remindAt: fixture.now },
+      ],
+    }));
+    expect(html.match(/<article/g)).toHaveLength(2);
+    expect(html.match(/<time /g)).toHaveLength(3);
+    expect(html.match(/<input /g)).toHaveLength(1);
+    expect(html).toContain(i18n.t('aggregator.subscriptions.sent'));
+    expect(html).toContain(i18n.t('aggregator.subscriptions.pending'));
+    expect(html).toContain(i18n.t('aggregator.addShoppingItem'));
   });
 
   it('keeps multi-button consignment and wanted cards wrapped cleanly with header status badges', () => {

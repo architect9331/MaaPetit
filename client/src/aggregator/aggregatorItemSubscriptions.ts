@@ -1,6 +1,5 @@
 import type { AggregatorItem } from '@/market/contract';
 import { isValidStarCode, normalizeStarCode } from '@/market/listingRules';
-import { loadShoppingList } from '@/aggregator/shoppingList';
 import { subscriptionSettlement } from './subscriptionSettlement';
 
 export interface AggregatorItemSubscription {
@@ -165,10 +164,6 @@ export function defaultAggregatorReminderTime(now = Date.now()): number {
 export function toDateTimeLocalValue(timestamp: number): string {
   const date = new Date(timestamp - new Date(timestamp).getTimezoneOffset() * 60_000);
   return date.toISOString().slice(0, 16);
-}
-
-export function loadShoppingListNames(): string[] {
-  return loadShoppingList().map(({ itemName }) => itemName);
 }
 
 function itemNameTokens(value: string): string[] {

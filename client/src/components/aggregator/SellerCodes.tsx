@@ -7,7 +7,6 @@ import { Button } from '../ui/Button';
 import { AnchoredPopover } from '../ui/AnchoredPopover';
 import { getAggregatorErrorKey, getItemStarCode, isGametaSource } from './aggregatorUtils';
 import { fetchAggregatedPages, LOCAL_SEARCH_MAX_PAGES } from './useAggregatorFeed';
-
 import { isActiveShoppingListing } from '@/aggregator/aggregatorItemSubscriptions';
 import { expandLocalizedMarketSearch } from './aggregatorLocale';
 
@@ -90,9 +89,9 @@ export function SellerButton({ records, itemName, source, capacity, card = false
       const id = external && matches.length >= 30 && String(matches[0].id).match(/^glenn-(\d+)-/)?.[1];
       return id ? byId(id) : matches;
     };
-    const request: Promise<AggregatorItem[]> = item
-      ? byId(String(item.id).replace(/^glenn-(?:cat-)?/, '').split('-')[0])
-      : byName(itemName!);
+    const request: Promise<AggregatorItem[]> = records
+      ? byId(String(records[0].id).replace(/^glenn-(?:cat-)?/, '').split('-')[0])
+      : byName(itemName);
     pending.current = request;
     return request;
   }

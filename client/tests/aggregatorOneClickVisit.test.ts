@@ -11,7 +11,7 @@ import type { ProjectInterface } from '../src/types/interface';
 
 const fixture = vi.hoisted(() => ({
   channel: 'shop' as AggregatorChannel,
-  panel: 'channel' as 'channel' | 'shoppingList' | 'subscriptions' | 'priceSubscriptions',
+  panel: 'channel' as 'channel' | 'shoppingList' | 'priceSubscriptions',
   view: 'card' as 'card' | 'list',
   isTauri: true,
   response: null as unknown,

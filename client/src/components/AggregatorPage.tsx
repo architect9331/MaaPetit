@@ -14,7 +14,7 @@ import { flushSaveConfigAsync, useAppStore } from '@/stores/appStore';
 import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
-import { FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, X, HandHeart, EyeOff, Check, ShieldAlert, Flag, Bell, ClipboardList, TrendingUp, Navigation, Loader2, Globe } from 'lucide-react';
+import { FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, X, HandHeart, EyeOff, Check, ShieldAlert, Flag, BellPlus, ClipboardList, TrendingUp, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
 import { aggregatorFetch, aggregatorMutate, aggregatorWindowKey, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, getHiddenConsignmentIds, setConsignmentHidden, parseCropsData, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchRequest, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
@@ -47,7 +47,7 @@ import {
 import { loadShoppingList, MAX_SHOPPING_ITEMS, normalizeShoppingName, saveShoppingList, setShoppingQuantity, type ShoppingItem } from '@/aggregator/shoppingList';
 import { QuantityControl, ShoppingList } from './aggregator/ShoppingList';
 import { aggregatorLikeKey, loadAggregatorLikes, optimisticAggregatorLikeCount, rollbackAggregatorLikeCount, saveAggregatorLikes, setAggregatorLikeState } from './aggregator/aggregatorLikes';
-import { AggregatorItemSubscriptionsPanel, ItemReminderForm } from './aggregator/AggregatorItemSubscriptionsPanel';
+import { ShoppingReminderDialog } from './aggregator/ShoppingReminderDialog';
 import {
   AGGREGATOR_ITEM_SUBSCRIPTIONS_UPDATED,
   loadAggregatorItemSubscriptions,
@@ -74,7 +74,7 @@ import {
 import { requestOneClickStarVisit } from '@/services/starVisitCopyConfirm';
 
 type Overlay = { type: 'reminder'; name: string } | { type: 'identity' } | { type: 'my_posts' } | { type: 'publish' } | { type: 'confirm'; item: AggregatorItem; action: AggregatorMutateRequest } | { type: 'help'; item: AggregatorItem } | { type: 'offers'; item: AggregatorItem } | { type: 'matches'; items: AggregatorItem[] } | { type: 'report_risk'; item: AggregatorItem } | null;
-type AggregatorPanel = 'channel' | 'shoppingList' | 'subscriptions' | 'priceSubscriptions';
+type AggregatorPanel = 'channel' | 'shoppingList' | 'priceSubscriptions';
 const activeStatus = (item: AggregatorItem) => !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(String(item.status ?? 'active'));
 const EMPTY_OWNERS: Record<string, string> = {};
 
@@ -133,7 +133,7 @@ export default function AggregatorPage() {
   const initialPanel = useOptionalShell()?.aggregatorInitialPanel;
   const [shoppingList, setShoppingList] = useState(loadShoppingList), [activePanel, setActivePanel] = useState<AggregatorPanel>(isDesktopRuntime && initialPanel ? initialPanel : 'channel');
   useEffect(() => {
-    if (!isDesktopRuntime || (!addingReminder && activePanel !== 'subscriptions' && activePanel !== 'priceSubscriptions')) return;
+    if (!isDesktopRuntime || (!addingReminder && activePanel !== 'shoppingList' && activePanel !== 'priceSubscriptions')) return;
     let active = true;
     setNotificationConfigured(null);
     void flushSaveConfigAsync().then(async () => {
@@ -359,7 +359,11 @@ export default function AggregatorPage() {
     setShoppingList(next);
     saveShoppingList(next);
   };
-  const activeSubscriptionCount = subscriptions.filter(item => !item.sentAt).length;
+  const openNotificationSettings = () => {
+    const store = useAppStore.getState();
+    store.setSettingsTargetSection('notification');
+    store.setCurrentPage('settings');
+  };
   const visibleChannels = useMemo(
     () => (isExternalSource ? AGGREGATOR_CHANNELS.filter(name => name !== 'featured_flower') : AGGREGATOR_CHANNELS),
     [isExternalSource],
@@ -391,19 +395,6 @@ export default function AggregatorPage() {
       },
       ...(isDesktopRuntime ? [
         {
-          id: 'subscriptions',
-          domId: 'aggregator-tab-subscriptions',
-          content: (
-            <>
-              <Bell className="w-3.5 h-3.5 shrink-0" />
-              <span>{t('aggregator.subscriptions.title')}</span>
-              <span className="tabular-nums">{activeSubscriptionCount}</span>
-            </>
-          ),
-          ariaLabel: t('aggregator.subscriptions.title'),
-          controls: 'aggregator-panel',
-        },
-        {
           id: 'priceSubscriptions',
           domId: 'aggregator-tab-price-subscriptions',
           content: (
@@ -418,13 +409,11 @@ export default function AggregatorPage() {
         },
       ] : []),
     ];
-  }, [visibleChannels, t, activePanel, totalQuantity, isDesktopRuntime, activeSubscriptionCount, priceSubscriptions.length]);
+  }, [visibleChannels, t, activePanel, totalQuantity, isDesktopRuntime, priceSubscriptions.length]);
   const selectedPanelValue = activePanel === 'channel' ? `channel:${channel}` : activePanel;
   const handlePanelChange = (nextValue: string) => {
     if (nextValue === 'shoppingList') {
       setActivePanel('shoppingList');
-    } else if (nextValue === 'subscriptions') {
-      setActivePanel('subscriptions');
     } else if (nextValue === 'priceSubscriptions') {
       setActivePanel('priceSubscriptions');
     } else if (nextValue.startsWith('channel:')) {
@@ -833,26 +822,34 @@ export default function AggregatorPage() {
             icon={<UserRound className="size-4" />}
             items={accountMenuItems}
           />
-          <Button
-            variant="primary"
-            icon={isExternalSource ? <ExternalLink className="size-4" /> : <Plus className="size-4" />}
-            collapseLabel
-            tooltip={isExternalSource ? t('aggregator.publishExternalHint') : t('aggregator.publish')}
-            onClick={handlePublishClick}
-            className="aggregator-primary"
-          >
-            {t('aggregator.publish')}
-          </Button>
+          {activePanel === 'shoppingList' && isDesktopRuntime ? (
+            <Button variant="primary" icon={<BellPlus size={16} />} collapseLabel
+              ariaLabel={t('aggregator.subscriptions.add')} tooltip={t('aggregator.subscriptions.hint')}
+              onClick={() => setOverlay({ type: 'reminder', name: '' })}>
+              {t('aggregator.subscriptions.add')}
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              icon={isExternalSource ? <ExternalLink className="size-4" /> : <Plus className="size-4" />}
+              collapseLabel
+              tooltip={isExternalSource ? t('aggregator.publishExternalHint') : t('aggregator.publish')}
+              onClick={handlePublishClick}
+              className="aggregator-primary"
+            >
+              {t('aggregator.publish')}
+            </Button>
+          )}
         </>
       }
     />
     {visitStatus}
     <div id="aggregator-panel" aria-label={t('aggregator.channelsLabel')} aria-busy={activePanel === 'channel' && feed.loading} className="@container grow shrink-0 px-[var(--mp-page-gutter)] py-3 md:py-4 flex flex-col gap-3">
-      {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'subscriptions' ? <AggregatorItemSubscriptionsPanel subscriptions={subscriptions} onChange={saveSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'shoppingList' ? (
+      {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={openNotificationSettings} /> : activePanel === 'shoppingList' ? (
         <ShoppingList items={shoppingList} nameOf={localName} onQuantity={changeQuantity}
           source={aggregatorSource} renderPreview={copyIdentity}
-          renderCode={code => <>{copyIdentity(code)}{renderVisitButton(code)}</>} reminders={new Set(subscriptions.filter(entry => !entry.sentAt)
-            .map(entry => normalizeShoppingName(entry.itemName)))}
+          renderCode={code => <>{copyIdentity(code)}{renderVisitButton(code)}</>} reminders={isDesktopRuntime ? subscriptions : []}
+          onSaveReminders={saveSubscriptions}
           onReminder={isDesktopRuntime ? name => setOverlay({ type: 'reminder', name }) : undefined} />
       ) : (
       <>
@@ -1047,7 +1044,7 @@ export default function AggregatorPage() {
     </div>
     <footer className="min-h-12 shrink-0 border-t border-border bg-bg-canvas px-3 py-1.5 md:px-6 flex items-center justify-between gap-2 md:gap-3 text-xs text-text-muted">
       <div className="flex items-center gap-2 min-w-0 truncate">
-        {activePanel === 'priceSubscriptions' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.priceSubscriptions.title')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.priceSubscriptions.count', { count: priceSubscriptions.length })}</span></> : activePanel === 'subscriptions' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.subscriptions.title')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.subscriptions.count', { count: subscriptions.length })}</span></> : activePanel === 'shoppingList' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.shoppingList')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.shoppingCount', { count: totalQuantity })}</span></> : <>
+        {activePanel === 'priceSubscriptions' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.priceSubscriptions.title')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.priceSubscriptions.count', { count: priceSubscriptions.length })}</span></> : activePanel === 'shoppingList' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.shoppingList')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.shoppingCount', { count: totalQuantity })}</span></> : <>
         <span className={`mp-pill shrink-0 ${response?.stale ? 'mp-pill-warn' : 'mp-pill-accent'}`} data-mp-tooltip={response?.degradedReason ?? undefined}>{t(`aggregator.sync.${response?.source ?? 'loading'}`)}</span>
         <span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.total', { count: total })}</span>
         <span aria-hidden="true" className="hidden sm:inline">·</span>
@@ -1061,14 +1058,9 @@ export default function AggregatorPage() {
     {overlay?.type === 'my_posts' && <MyPostsDialog onClose={() => setOverlay(null)} onChanged={changed => { if (activePanel === 'channel' && changed === channel) void feed.load(true); }} />}
     {overlay?.type === 'publish' && <PublishDialog key={channel} channel={channel} onClose={() => setOverlay(null)} onPublished={published} />}
     {overlay?.type === 'reminder' && (
-      <AggregatorDialog width={380} title={t('aggregator.subscriptions.add')} onClose={() => setOverlay(null)}>
-        <div className="space-y-3">
-          <h3 className="font-semibold break-words">{localName(overlay.name)}</h3>
-          {notificationConfigured === false && <p role="status" className="text-xs text-warning">{t('aggregator.subscriptions.notificationSetupNotice')}</p>}
-          <ItemReminderForm itemName={overlay.name} subscriptions={subscriptions}
-            onChange={saveSubscriptions} onAdded={() => setOverlay(null)} />
-        </div>
-      </AggregatorDialog>
+      <ShoppingReminderDialog name={overlay.name} displayName={localName(overlay.name)} source={aggregatorSource}
+        subscriptions={subscriptions} onChange={saveSubscriptions} onClose={() => setOverlay(null)}
+        notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={openNotificationSettings} />
     )}
     {overlay?.type === 'report_risk' && (
       <AggregatorDialog
