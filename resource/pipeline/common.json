@@ -337,6 +337,33 @@
     "custom_action": "maapetit.recipe_explore",
     "timeout": 7200000
   },
+  "MaaPetit_CookingInventoryScanNext": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.next.cooking_inventory_scan",
+    "timeout": 900000
+  },
+  "MaaPetit_CookingRecipeScanNext": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.next.cooking_recipe_scan",
+    "timeout": 1200000
+  },
+  "MaaPetit_AutoCookNext": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.next.auto_cook",
+    "custom_action_param": {
+      "max_portions": 0,
+      "max_quality": "blue",
+      "max_stars": 3,
+      "auto_max_batch": true,
+      "stop_when_daily_full": false,
+      "plan": "",
+      "reserve": ""
+    },
+    "timeout": 7200000
+  },
   "MaaPetit_AutoCook": {
     "recognition": "DirectHit",
     "action": "Custom",

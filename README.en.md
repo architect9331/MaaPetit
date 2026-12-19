@@ -85,8 +85,6 @@ See [Quick Start & Install](docs/en-us/manual/quick-start.md) and [Connection, D
 
 ![Cooking Recipe Workbench: all 165 dishes with category counts, buff chance, and base Dough prices](docs/images/cooking-workbench-en.png)
 
-![Pantry Matcher: wide two-column ingredient picker showing cookable and 1-short dishes live](docs/images/cooking-pantry-en.png)
-
 </details>
 
 <details>

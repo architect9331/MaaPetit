@@ -1,0 +1,195 @@
+"""The L1 adapter over the stable edition's ``Runtime``: the construction entry of L1.
+
+Only ``maapetit.agent.next.wiring`` constructs it (``runtime_ops``), once per callback, and
+hands the same instance to every L2 component of that callback, so that an input sent
+through one component makes every other component's observations stale too. It is not
+re-exported from ``maapetit.agent.next.l1``; ``tests/test_next_layers.py`` checks that no
+other production module imports it.
+
+Inputs borrowed from stable-edition action modules (the exception list):
+``recipe_explore.native_inventory_input`` for ``native_click`` and ``native_wheel``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import cv2
+
+from maapetit.agent.game_view import GameViewport, ocr_roi
+from maapetit.agent.img_types import Frame
+from maapetit.agent.task_control import TaskStopped, active_session
+
+from .ops import NOT_SENT, Command, Observation, Sent, TextHit
+
+STOPPED = "任务已停止"
+
+
+def runtime_ops(context: Any) -> "RuntimeOps":
+    """The one adapter of a callback, over a ``Runtime`` built from its context."""
+    from maapetit.agent.daily.runtime import Runtime
+
+    return RuntimeOps(Runtime(context))
+
+
+class RuntimeOps:
+    """``BasicOps`` backed by the stable edition's ``Runtime``.
+
+    Observation validity is (host focus generation, this adapter's invalidation version).
+    The focus part is read from the host's session and never changed here; the version
+    goes up with every command that may have reached the game, sent or uncertain."""
+
+    def __init__(self, runtime: Any):
+        self._rt = runtime
+        self._version = 0
+
+    # ── validity ────────────────────────────────────────────────────────
+    @staticmethod
+    def _focus_generation() -> int:
+        session = active_session()
+        return session.generation if session is not None else 0
+
+    def _validity(self) -> tuple[int, int]:
+        return self._focus_generation(), self._version
+
+    def is_current(self, observation: Observation) -> bool:
+        """No input, focus change or unseen work since ``observation`` was taken. True says
+        only that nothing was recorded, not that the picture is unchanged."""
+        return observation.validity is not None and bool(observation.validity == self._validity())
+
+    def invalidate(self) -> None:
+        """Something L1 cannot see may have changed the screen (a nested call, an interruption)."""
+        self._version += 1
+
+    def _send(self, send: Callable[[], Any], *, held: bool = False) -> Command:
+        if self.stopped:
+            raise TaskStopped(STOPPED)
+        generation = self._focus_generation()
+        try:
+            succeeded = bool(send())
+        finally:
+            # Sent, refused midway or raised: whatever happened, look again before trusting a picture.
+            self._version += 1
+        focus_lost = self._focus_generation() != generation
+        state = Sent.SENT if succeeded else Sent.UNCERTAIN
+        return Command(state, released=(succeeded or None) if held else None, focus_lost=focus_lost)
+
+    # ── observation ─────────────────────────────────────────────────────
+    @property
+    def stopped(self) -> bool:
+        return bool(self._rt.stopped)
+
+    def observe(self) -> Observation:
+        frame = self._rt.capture()  # waits out a pause or focus loss first, so read validity after it
+        viewport = getattr(self._rt, "frame_viewport", None)
+        scales = (viewport.horizontal_scale, viewport.vertical_scale) if isinstance(viewport, GameViewport) else (1.0, 1.0)
+        return Observation(frame, scales, validity=self._validity())
+
+    # ── commands ────────────────────────────────────────────────────────
+    def click(self, x: int, y: int, *, post_delay: float = 0.45) -> Command:
+        return self._send(lambda: self._rt.click(x, y, post_delay=post_delay))
+
+    def click_panel(self, x: int, y: int, *, post_delay: float = 0.45) -> Command:
+        """A hard-coded point in the centred 16:9 panel band (``game_view.click_panel``)."""
+        from maapetit.agent.game_view import click_panel
+
+        return self._send(lambda: click_panel(self._rt, x, y, post_delay=post_delay))
+
+    def press(self, key: int, *, post_delay: float = 0.08) -> Command:
+        return self._send(lambda: self._rt.press_key(key, post_delay=post_delay))
+
+    def native_click(self, x: int, y: int) -> Command:
+        # Foreground Win32 click with a borrowed cursor; the stable edition's retry path.
+        from maapetit.agent.action.recipe_explore import native_inventory_input
+
+        return self._send(lambda: native_inventory_input(self._rt, x, y))
+
+    def wheel(self, x: int, y: int, *, dy: int, ticks: int) -> Command:
+        return self._send(lambda: self._rt.scroll(x, y, dy=dy, steps=ticks, step_interval=0.04, post_delay=0.23))
+
+    def native_wheel(self, x: int, y: int, *, delta: int) -> Command:
+        from maapetit.agent.action.recipe_explore import native_inventory_input
+
+        return self._send(lambda: native_inventory_input(self._rt, x, y, wheel=delta))
+
+    def drag(self, start: tuple[int, int], end: tuple[int, int], *, duration_ms: int,
+             end_hold_ms: int = 0, post_delay: float = 0.22) -> Command:
+        swipe = getattr(self._rt, "swipe", None)
+        if not callable(swipe):
+            return NOT_SENT
+        return self._send(lambda: swipe(*start, *end, duration_ms=duration_ms, end_hold_ms=end_hold_ms,
+                                        post_delay=post_delay), held=True)
+
+    @property
+    def can_move(self) -> bool:
+        """Whether the foreground cursor can be moved without a click (never in background input)."""
+        return callable(getattr(self._rt, "move", None)) and not getattr(self._rt, "allow_background", False)
+
+    def move(self, x: int, y: int) -> Command:
+        if not self.can_move:
+            return NOT_SENT
+        return self._send(lambda: self._rt.move(x, y))
+
+    def wait(self, seconds: float) -> None:
+        self._rt.sleep(seconds)
+
+    def now(self) -> float:
+        """The task clock: pauses with the task (``task_control.task_time``)."""
+        from maapetit.agent.task_control import task_time
+
+        return task_time.monotonic()
+
+    # ── operators and side outputs ──────────────────────────────────────
+    def read(self, image: Frame, roi: tuple[int, int, int, int], *, zoom: float = 1.0,
+             width_scale: float = 1.0, min_score: float = 0.75, anchor: str = "world") -> list[TextHit]:
+        """OCR one region. ``zoom`` enlarges the crop first, as ``_ExploreSession.enlarged_text`` does.
+
+        ``anchor="auto"`` reads a reference ROI the way ``Runtime.ocr`` does by default
+        (panel, HUD and world placements together); detected boxes stay ``"world"``."""
+        if zoom != 1.0:
+            x, y, w, h = roi
+            crop = image[y:y + h, x:x + w]
+            if crop.size == 0:
+                return []
+            image = cv2.resize(crop, None, fx=zoom * width_scale, fy=zoom, interpolation=cv2.INTER_CUBIC)
+            roi = (0, 0, image.shape[1], image.shape[0])
+        hits = ocr_roi(self._rt.ocr, frame=image, roi=roi, anchor="world" if zoom != 1.0 else anchor)
+        scored = ((str(hit.text), float(getattr(hit, "score", 1.0))) for hit in hits)
+        return [TextHit(text, score) for text, score in scored if score >= min_score]
+
+    def account_key(self, observation: Observation) -> str | None:
+        from maapetit.agent.fishing_stats import detect_account_key
+
+        return detect_account_key(self._rt, observation.frame)
+
+    def log(self, text: str) -> None:
+        self._rt.log(text)
+
+    def diagnostic(self, category: str, reason: str, observation: Observation, details: dict[str, Any]) -> None:
+        """Keep a UID-masked failure picture with its details (``Runtime.diagnostic``)."""
+        record = getattr(self._rt, "diagnostic", None)
+        if callable(record):
+            record(category, reason, image=observation.frame, details=details)
+
+    def save_screenshot(self, observation: Observation, path: Path, *, mask_uid: bool = True) -> None:
+        """Save the unscaled game picture behind ``observation`` (a fresh capture when the
+        controller has none), with the UID masked unless ``mask_uid`` is false."""
+        from maapetit.agent.daily.runtime import capture_original_frame
+        from maapetit.agent.diagnostics import save_image
+
+        picture = capture_original_frame(getattr(self._rt, "controller", None), observation.frame)
+        if picture is None and not self.stopped:
+            picture = self._rt.capture()
+        if picture is not None and not self.stopped:
+            save_image(path, picture, full_frame=mask_uid)
+
+    @contextmanager
+    def overlay(self) -> Generator[Callable[..., None], None, None]:
+        """Floating progress next to the game window: ``show(text, images=())`` (Windows only)."""
+        from .overlay import picture_overlay
+
+        with picture_overlay(self._rt) as show:
+            yield show
