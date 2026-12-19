@@ -664,6 +664,7 @@ class _VerifiedHitStep:
     response: _CastResponse | None = None
     speed_wait_logged: bool = False
     rechecked: bool = False
+    verification_attempted: bool = False
 
 
 def _record_speed_release(
@@ -734,6 +735,7 @@ def _handle_verified_hit(
     center_nudges_done: int,
     speed_range: MovingSpeedRange,
     adaptive_enabled: bool,
+    adaptive_lead_ready: bool = True,
     speed_wait_logged: bool,
     quality_policy: str,
     track_coastal_target: bool,
@@ -763,6 +765,7 @@ def _handle_verified_hit(
         active_tracker.mark_cast_dirty("鱼影掉头")
     if (
         adaptive_enabled
+        and adaptive_lead_ready
         and has_velocity_estimate
         and measured_speed > speed_range.direct_max_speed_px_s
         and measured_speed <= speed_range.predict_max_speed_px_s + 1e-6
@@ -894,6 +897,7 @@ def _handle_verified_hit(
         )
     if (
         adaptive_enabled
+        and adaptive_lead_ready
         and tracked is not None
         and speed_range.lead_max_known
         and speed_band == "predict"
@@ -943,6 +947,7 @@ def _handle_verified_hit(
             "break", loop_exit=recheck_res, phase=phase, ret=ret, now_t=now_t,
             center_nudges_done=center_nudges_done,
             speed_wait_logged=speed_wait_logged, rechecked=rechecked,
+            verification_attempted=True,
         )
 
     # A failed pre-release recheck is an aiming outcome, not a cast failure:
@@ -989,19 +994,20 @@ def _handle_verified_hit(
             "continue", phase=phase, ret=ret, now_t=now_t,
             center_nudges_done=center_nudges_done,
             response=response, speed_wait_logged=speed_wait_logged,
-            rechecked=rechecked,
+            rechecked=rechecked, verification_attempted=True,
         )
     if recheck_res.ret is None:
         return _VerifiedHitStep(
             "continue", phase=phase, ret=ret, now_t=now_t,
             center_nudges_done=center_nudges_done,
             response=response, speed_wait_logged=speed_wait_logged,
-            rechecked=rechecked,
+            rechecked=rechecked, verification_attempted=True,
         )
     return _VerifiedHitStep(
         "proceed", phase=phase, ret=recheck_res.ret, now_t=now_t,
         center_nudges_done=center_nudges_done, response=response,
         speed_wait_logged=speed_wait_logged, rechecked=rechecked,
+        verification_attempted=True,
     )
 
 
@@ -1179,6 +1185,10 @@ def _aim_and_cast_reticle_v2_core(
     missing_ret_streak = 0
     center_nudges_done = 0
     lead_probe_active = False
+    # Predictive lead is a second-verification tool: the first aim and first
+    # pre-release check stay direct.  Only after that check has been attempted
+    # and did not finish the cast may steering add the learned lead/probe.
+    prediction_after_first_verification = False
     lead_probe_offset = 0.0
     lead_probe_last_stable = 0.0
     lead_probe_hit_streak = 0
@@ -1437,6 +1447,7 @@ def _aim_and_cast_reticle_v2_core(
                     center_nudges_done=center_nudges_done,
                     speed_range=speed_range,
                     adaptive_enabled=adaptive_enabled,
+                    adaptive_lead_ready=prediction_after_first_verification,
                     speed_wait_logged=speed_wait_logged,
                     quality_policy=quality_policy,
                     track_coastal_target=track_coastal_target,
@@ -1457,6 +1468,16 @@ def _aim_and_cast_reticle_v2_core(
                 center_nudges_done = verified.center_nudges_done
                 speed_wait_logged = verified.speed_wait_logged
                 rechecked = verified.rechecked
+                if (
+                    verified.verification_attempted
+                    and verified.action != "break"
+                    and not prediction_after_first_verification
+                ):
+                    prediction_after_first_verification = True
+                    runtime.log(
+                        "移动抛竿预判：首次复核未完成，进入第二轮校验后启用预判。",
+                        detail=True,
+                    )
                 if verified.response is not None:
                     response = verified.response
                 if verified.ret is not None:
@@ -1532,6 +1553,7 @@ def _aim_and_cast_reticle_v2_core(
             )
             if (
                 adaptive_enabled
+                and prediction_after_first_verification
                 and not lead_probe_active
                 and ret.state == "hit"
                 and probe_tracking
@@ -1613,7 +1635,8 @@ def _aim_and_cast_reticle_v2_core(
                 active_tracker=active_tracker, now_t=now_t,
             )
             if (
-                lead_probe_active
+                prediction_after_first_verification
+                and lead_probe_active
                 and isinstance(probe_target, _TrackedFish)
                 and probe_speed > 1e-6
             ):
@@ -1622,6 +1645,10 @@ def _aim_and_cast_reticle_v2_core(
                     probe_target.vy / probe_speed * lead_probe_offset,
                 )
                 adaptive_active = True
+            if not prediction_after_first_verification:
+                # Keep adaptive micro-probe suppression, but do not move the
+                # reticle ahead of the fish before the first verification.
+                adaptive_lead = (0.0, 0.0)
 
             step_outcome = _compute_steering_step(
                 phase,

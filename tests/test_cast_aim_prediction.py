@@ -526,7 +526,7 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
         self.assertIsNotNone(tracker._last_release_attempt)  # noqa: SLF001
         self.assertTrue(any("直接抛竿档，不使用提前量" in message for message in logs))
 
-    def test_prediction_band_applies_the_learned_lead_only_when_the_switch_is_on(self) -> None:
+    def test_prediction_band_defers_the_learned_lead_until_after_first_verification(self) -> None:
         def steering_effect(phase, ret, _kwargs):
             return cv_mod._ExitHitLocked(
                 ret=ret,
@@ -550,11 +550,9 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
         lead = steering[0]["adaptive_lead"]
         self.assertIsInstance(lead, tuple)
         assert isinstance(lead, tuple)
-        self.assertAlmostEqual(
-            float(lead[0]),
-            (80.0 - 38.0) * tracker.moving_speed_range.lead_s,
-        )
-        self.assertEqual(float(lead[1]), 0.0)
+        self.assertEqual(lead, (0.0, 0.0))
+        # Adaptive control still suppresses the legacy micro-probe; only the
+        # lead offset itself is deferred until the second verification pass.
         self.assertTrue(steering[0]["suppress_micro_probe"])
         self.assertEqual(tracker.moving_speed_range.direct_accepted, 0)
         self.assertEqual(tracker.moving_speed_range.predict_accepted, 0)
@@ -588,7 +586,7 @@ class MovingSpeedGateCoreTests(unittest.TestCase):
         self.assertGreaterEqual(len(refresh), 2)
         self.assertEqual(len(confirm), 1)
         self.assertGreaterEqual(len(steering), 1)
-        self.assertEqual(steering[0]["adaptive_lead"], (12.75, 0.0))
+        self.assertEqual(steering[0]["adaptive_lead"], (0.0, 0.0))
         self.assertTrue(steering[0]["suppress_micro_probe"])
         fast_phase = steering[0]["phase"]
         self.assertIsInstance(fast_phase, cv_mod._ApproachTarget)
