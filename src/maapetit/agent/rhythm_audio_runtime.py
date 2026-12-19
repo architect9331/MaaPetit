@@ -21,10 +21,10 @@ detector derives every whoosh and note time from them. The session runs on the s
 clock, so ``clock_offset`` is 0 and the phase clock starts at the whoosh of the bar the
 session's first banner showed; how late the session saw that banner only goes to the
 log (``banner_delay``). When the music masks that whoosh, the banner itself starts the
-clock, ``BANNER_LAG_SEC`` early, and the chart tracker places the round grid from the
-notes. Audio that the capture lost (a gap or blocks the cursor missed) is fed to the
-detector as silence, up to the 2 s the detector looks back, so detections right after
-it still get the right times.
+clock (corrected by ``BANNER_LAG_SEC``), and the chart tracker places the round grid
+from the notes. Audio that the capture lost (a gap or blocks the cursor missed) is fed
+to the detector as silence, up to the 2 s the detector looks back, so detections right
+after it still get the right times.
 
 Charts
 ------
@@ -90,14 +90,15 @@ _LOG = logging.getLogger(__name__)
 
 PREROLL_SEC = 2.6
 COUNTDOWN_WINDOW_SEC = 6.0
-# The session's first banner frame comes about this long after its bar began (the
-# banner's animation and the resident loop's frame cadence: 129-131 ms measured live,
-# 50-150 ms possible).
-BANNER_LAG_SEC = 0.10
+# The session's first banner frame is seen about this long after its bar began on the
+# audio clock. The resident loop sees the banner up to its 0.1 s cadence after it shows,
+# but the game's sound reaches the loopback about 0.1 s after the frame that shows it:
+# -57, -41, +7 and +24 ms measured live (four sessions, two songs).
+BANNER_LAG_SEC = -0.02
 # A whoosh in this window around the LISTEN start the banner gives starts the phase
 # clock, valid or not: one there is no false positive, and waiting for a note of its
-# bar would hold the start for up to a bar. The banner can be seen late, the whoosh
-# never comes after it.
+# bar would hold the start for up to a bar. The banner can be seen late; the whoosh
+# comes at most a few tens of ms after it.
 BANNER_WHOOSH_EARLY = 0.5
 BANNER_WHOOSH_LATE = 0.15
 # A PLAY banner: its LISTEN bar began one (unknown) bar earlier.

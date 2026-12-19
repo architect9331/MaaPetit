@@ -45,7 +45,8 @@ a round, so they rarely agree.
 ``advance`` scores every tempo's rounds on its own grid as their evidence completes,
 whatever the session's clock does, and ``tempo`` gives the session clock its bar as soon
 as one tempo is left (or a countdown fits only one), ``clock`` that tempo's grid;
-``snap_tempo`` puts a whoosh-spacing estimate on the library tempo.
+``snap_tempo`` puts a whoosh-spacing estimate on the library tempo. A tempo placed late
+is scored only from the rounds whose key evidence is still kept.
 """
 from __future__ import annotations
 
@@ -97,7 +98,9 @@ FIT_PRIOR_WEIGHT = 400.0     # (10 ms point noise / 0.5 ms bar prior) ** 2
 WHOOSH_FIT_TOL = 0.06
 TEMPO_GROUP_TOL = 0.001
 PHASE_FIT_MIN_NOTES = 6      # detected notes, and how well their sixteenth phases agree
-PHASE_FIT_MIN_R = 0.5        # (resultant length), to place a grid on an approximate start
+PHASE_FIT_MIN_R = 0.75       # (resultant length), to place a grid on an approximate start;
+                             # wrong tempos reached 0.63-0.65 on six notes live
+EVIDENCE_KEEP_SEC = 7.0      # rounds scored late must be this recent (KeyEvidence keeps 8 s)
 
 
 class Evidence(Protocol):
@@ -387,7 +390,11 @@ class ChartTracker:
             s16 = bar / 16.0
             last_col = (COLUMNS / 2.0 - 0.5 + SLOT_OFFSET + KEY_SCORE_SLOTS) * s16
             newest = math.floor((done - last_col - anchor) / (2.0 * bar))
-            for n in range(max(self._complete.get(g, -1) + 1, 0), newest + 1):
+            # A tempo placed late starts at the rounds whose key evidence is still kept:
+            # older ones would read as silence.
+            first_col = (SLOT_OFFSET - KEY_SCORE_SLOTS) * s16 - max(abs(d) for d in DELTA.values())
+            kept = math.ceil((done - EVIDENCE_KEEP_SEC - first_col - anchor) / (2.0 * bar))
+            for n in range(max(self._complete.get(g, -1) + 1, kept, 0), newest + 1):
                 col = self._columns(n, anchor + 2.0 * n * bar, bar, evidence)
                 for c in members:
                     self._round_scores[c][n] = self._round_score(c, col)

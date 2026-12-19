@@ -374,6 +374,25 @@ class TrackerTest(unittest.TestCase):
             self.assert_plan_matches(plan, song.truth[n], listen, c.bar, tol=0.006)
         self.assertGreaterEqual(planned, 3)
 
+    def test_a_tempo_placed_late_skips_rounds_whose_evidence_is_gone(self) -> None:
+        # A banner start whose notes reach the tracker only 15.4 s in (bar 1.82 s): the
+        # grid is placed then, and rounds whose notes are older than EVIDENCE_KEEP_SEC
+        # would read as silence, so scoring starts at round 4 (its notes began 4.2 s
+        # before; round 3's 7.8 s before).
+        c = chart(12)
+        song = play(c, rounds=8, seed=9)
+        tracker = ChartTracker(LIBRARY)
+        tracker.begin(song.listens[0] + 0.02, approximate=True)
+        late = song.listens[4] + 0.9
+        t = song.listens[0]
+        while t < song.listens[-1] + 2 * c.bar:
+            song.evidence.final = t
+            tracker.advance(song.evidence, (), [d for d in song.detections if late <= t and d.t <= t])
+            t += 0.1
+        scored = sorted(tracker._round_scores[c.number - 1])
+        self.assertEqual(scored, list(range(3, len(song.listens))))
+        self.assertAlmostEqual(tracker.tempo() or 0.0, c.bar, delta=0.001)
+
     def test_measured_bars_go_on_library_tempos(self) -> None:
         tracker = ChartTracker(LIBRARY)
         self.assertAlmostEqual(tracker.snap_tempo(2.0) or 0.0, chart(13).bar, delta=0.001)

@@ -647,7 +647,7 @@ class TestRuntimeCharts(unittest.TestCase):
         rt.detector.notes = [Note(10.5, "A", 0.9)]
         self.assertIsNone(rt.banner_phase(10.5))    # still waiting for the whoosh
         self.assertIsNone(rt.phase_source)
-        self.assertEqual(rt.banner_phase(10.7), "LISTEN")
+        self.assertEqual(rt.banner_phase(10.13 - rar.BANNER_LAG_SEC + rar.BANNER_START_WAIT_SEC), "LISTEN")
         self.assertEqual(rt.phase_source, "banner")
         self.assertAlmostEqual(rt._phase_origin or 0.0, 10.13 - rar.BANNER_LAG_SEC, delta=1e-9)
         self.assertIsNone(rt.banner_delay)
@@ -661,11 +661,12 @@ class TestRuntimeCharts(unittest.TestCase):
         assert rt.tracker is not None
         rt.initial_ts = 10.13
         rt.detector.notes = [Note(10.5, "A", 0.9)]
-        self.assertEqual(rt.banner_phase(10.7), "LISTEN")
+        origin = 10.13 - rar.BANNER_LAG_SEC
+        self.assertEqual(rt.banner_phase(origin + rar.BANNER_START_WAIT_SEC), "LISTEN")
         bar = rt.tracker.snap_tempo(2.181) or 0.0    # the session bar: the library's 2.1818 s
         self.assertGreater(bar, 2.0)
-        self.assertEqual(rt.banner_phase(10.03 + 4 * bar + 0.05), "LISTEN")    # 8 s of silence
-        self.assertIsNone(rt.banner_phase(10.03 + 10 * bar + 0.05))            # past the grace
+        self.assertEqual(rt.banner_phase(origin + 4 * bar + 0.05), "LISTEN")    # 8 s of silence
+        self.assertIsNone(rt.banner_phase(origin + 10 * bar + 0.05))            # past the grace
 
     def test_the_whoosh_of_the_banner_bar_starts_the_phase_before_it_is_valid(self) -> None:
         rt = rar.RhythmAudioRuntime(bar=2.181)
@@ -677,15 +678,16 @@ class TestRuntimeCharts(unittest.TestCase):
         self.assertAlmostEqual(rt.banner_delay or 0.0, 0.13, delta=1e-9)
 
     def test_a_whoosh_after_the_banner_does_not_start_the_phase(self) -> None:
-        # A cue-shaped sound 270 ms after the banner frame: the bar began before it.
+        # A cue-shaped sound 370 ms after the banner frame: the bar began before it.
         rt = rar.RhythmAudioRuntime(bar=2.181)
         rt.initial_ts = 10.13
-        rt.detector.whooshes = [10.40]
+        rt.detector.whooshes = [10.50]
         rt.detector.notes = [Note(10.5, "A", 0.9)]
-        self.assertIsNone(rt.banner_phase(10.6))
-        self.assertEqual(rt.banner_phase(10.75), "LISTEN")
+        origin = 10.13 - rar.BANNER_LAG_SEC
+        self.assertIsNone(rt.banner_phase(origin + rar.BANNER_START_WAIT_SEC - 0.05))
+        self.assertEqual(rt.banner_phase(origin + rar.BANNER_START_WAIT_SEC), "LISTEN")
         self.assertEqual(rt.phase_source, "banner")
-        self.assertAlmostEqual(rt._phase_origin or 0.0, 10.03, delta=1e-9)
+        self.assertAlmostEqual(rt._phase_origin or 0.0, origin, delta=1e-9)
 
     def test_a_play_banner_without_a_whoosh_starts_the_next_round_on_the_tracker(self) -> None:
         rt = rar.RhythmAudioRuntime(bar=2.181)
@@ -698,13 +700,14 @@ class TestRuntimeCharts(unittest.TestCase):
         rt.initial_ts = 12.13
         rt.initial_phase = "PLAY"
         rt.detector.whooshes = [12.0]               # at the PLAY banner: not this bar's LISTEN start
+        play = 12.13 - rar.BANNER_LAG_SEC
         self.assertIsNone(rt.banner_phase(12.5))
-        self.assertEqual(rt.banner_phase(12.7), "PLAY")
+        self.assertEqual(rt.banner_phase(play + rar.BANNER_START_WAIT_SEC), "PLAY")
         tracker.begin.assert_called_once()
-        self.assertAlmostEqual(tracker.begin.call_args.args[0], 12.03, delta=1e-9)
+        self.assertAlmostEqual(tracker.begin.call_args.args[0], play, delta=1e-9)
         self.assertEqual(tracker.begin.call_args.kwargs, {"play": True, "approximate": True})
-        self.assertAlmostEqual(rt._phase_origin or 0.0, 12.03 - 2.1818, delta=1e-9)
-        self.assertEqual(rt.banner_phase(12.03 + 2.1818 + 0.01), "LISTEN")
+        self.assertAlmostEqual(rt._phase_origin or 0.0, play - 2.1818, delta=1e-9)
+        self.assertEqual(rt.banner_phase(play + 2.1818 + 0.01), "LISTEN")
 
     def test_the_tracker_grid_drives_the_phase_once_its_tempo_is_placed(self) -> None:
         rt = rar.RhythmAudioRuntime(bar=2.181)
