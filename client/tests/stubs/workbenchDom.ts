@@ -2,7 +2,7 @@
 // event APIs used by ReactDOM so reconciliation can be exercised without a new dependency.
 type Listener = (event: WorkbenchEvent) => void;
 
-class WorkbenchEvent {
+export class WorkbenchEvent {
   target: WorkbenchNode | null = null;
   defaultPrevented = false;
   propagationStopped = false;
@@ -87,9 +87,6 @@ class WorkbenchText extends WorkbenchNode {
 }
 
 export class WorkbenchElement extends WorkbenchNode {
-  readonly namespaceURI: string;
-  readonly nodeName: string;
-  readonly tagName: string;
   readonly style: Record<string, unknown> & {
     setProperty: (name: string, value: string) => void;
     removeProperty: (name: string) => void;

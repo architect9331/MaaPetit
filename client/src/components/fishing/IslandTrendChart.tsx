@@ -391,8 +391,8 @@ export const IslandTrendChart = memo(function IslandTrendChart({
                 <span className="text-sky-300">{t('fishingIsland.estimated')}</span> {formatOneDecimal(hovered.estimatedCph)}{t('fishingIsland.perHour')}
               </div>
               <div>
-                <span className="text-amber-300">● {t('fishingIsland.seriesCatches')}</span> {hovered.catches}{t('fishingIsland.countUnit')} ·{' '}
-                <span className="text-rose-300">{t('fishingIsland.seriesFails')}</span> {hovered.failures}{t('fishingIsland.timesUnit')}
+                <span className="text-amber-300">● {t('fishingIsland.seriesCatches')}</span> {t('fishingIsland.catchesShort', { n: hovered.catches })} ·{' '}
+                <span className="text-rose-300">{t('fishingIsland.seriesFails')}</span> {t('fishingIsland.failsShort', { n: hovered.failures })}
               </div>
             </div>
           )}
