@@ -1,3 +1,4 @@
+import { SortControl } from '@/components/ui/SortControl';
 import { CollectionCheck } from './handbook/CollectionCheck';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -785,13 +786,10 @@ export function CreatureWorkbenchModal({
                   />
 
                   {!inAlbum && (
-                    <SelectDropdown
+                    <SortControl
                       ariaLabel={t('handbook.sortBy')}
                       value={filters.sortBy ?? 'default'}
-                      onChange={(val) => change('sortBy', val as CreatureSortMode)}
-                      align="start"
-                      minMenuWidth={140}
-                      triggerClassName={SELECT_CLASS}
+                      onChange={(val) => change('sortBy', val)}
                       options={SORT_OPTIONS.map((value) => ({
                         value,
                         label: t(

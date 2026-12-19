@@ -1,3 +1,4 @@
+import { SortControl } from '@/components/ui/SortControl';
 import { PageFrame, PageHeader, PageHeaderTabs, PageToolbar } from '@/components/ui/PageFrame';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -1139,8 +1140,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
                           ] as const
                         }
                       />
-                      <Segmented
-                        semantic="toggle"
+                      <SortControl
                         ariaLabel={t('stats.page.ranking.sortLabel')}
                         value={speciesSort}
                         onChange={setSpeciesSort}

@@ -1,3 +1,4 @@
+import { SortControl } from '@/components/ui/SortControl';
 import { SearchInput } from '@/components/ui/SearchInput';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -331,8 +332,7 @@ export function HarvestOverviewPanel({
                     { value: 'radiant', label: t('stats.harvest.rarity.radiant') },
                   ] as const}
                 />
-                <Segmented
-                  semantic="toggle"
+                <SortControl
                   ariaLabel={t('stats.harvest.overview.sortLabel')}
                   value={speciesSort}
                   onChange={onSpeciesSortChange}

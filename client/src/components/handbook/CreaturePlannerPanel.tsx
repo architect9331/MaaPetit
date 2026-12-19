@@ -1,3 +1,4 @@
+import { SortControl } from '@/components/ui/SortControl';
 import { CollectionCheck } from './CollectionCheck';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -297,13 +298,10 @@ export function CreaturePlannerPanel({
               label: t(value === 'same-habitat' ? 'handbook.scopeSameHabitat' : 'handbook.scopeAllKinds'),
             }))}
           />
-          <SelectDropdown
+          <SortControl
             ariaLabel={t('handbook.planSort')}
             value={sortBy}
-            onChange={(val) => setSortBy(val as PlanSortMode)}
-            align="start"
-            minMenuWidth={148}
-            triggerClassName={SELECT_CLASS}
+            onChange={setSortBy}
             options={PLAN_SORT_OPTIONS.map((value) => ({
               value,
               label: t(
