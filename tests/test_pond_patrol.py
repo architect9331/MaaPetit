@@ -264,6 +264,21 @@ class PondPatrolTests(unittest.TestCase):
         self.assertFalse(trial.current.association_valid)
         self.assertEqual(trial.pond_motion.ahead, (0., 0.))
 
+    def test_pond_direct_release_skips_recentre_inside_40px(self):
+        plan = cv._plan_verified_center_nudge
+        still = cv._TrackedFish.from_live(self.fish, 0.)
+        for dist, expect in ((17, None), (39, None), (41, (41., 0.))):
+            self.assertEqual(plan(dist, 0., tracked=still, center_nudges_done=0, predictive_lead=True,
+                                  full_pond_move=True, pond_lead=(0., 0.))[0], expect)
+        moving = replace(still, vx=60., vel_samples=2)
+        # A fish swimming out of the ring is judged at its projected position.
+        self.assertIsNone(plan(25, 0., tracked=moving, center_nudges_done=0, predictive_lead=True,
+                               full_pond_move=True, pond_lead=(12., 0.))[0])
+        self.assertEqual(plan(25, 0., tracked=moving, center_nudges_done=0, predictive_lead=True,
+                              full_pond_move=True, pond_lead=(20., 0.))[0], (45., 0.))
+        # Coastal casts keep their tighter recentre threshold.
+        self.assertIsNotNone(plan(25, 0., tracked=still, center_nudges_done=0, predictive_lead=True)[0])
+
     def test_patrol_to_occluded_white_ring_leads_on_first_input_only(self):
         for bank in (False, True):
             with self.subTest(bank=bank):

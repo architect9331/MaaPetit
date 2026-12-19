@@ -591,10 +591,11 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         bank = water.copy()
         bank[:, 735:] = 0
         for mode, mask, enabled, expected in [
-            ("pond", water, True, 115),  # 24 px residual + 12 px early lead
-            ("pond", bank, True, 77),    # projected path would cross land
-            ("pond", water, False, 77),
-            ("coastal", water, True, 61),
+            # Pond releases inside 40 px without recentring, so use a 48 px residual.
+            ("pond", water, True, 230),  # 48 px residual + 24 px early lead
+            ("pond", bank, True, 154),   # projected path would cross land
+            ("pond", water, False, 154),
+            ("coastal", water, True, 123),
         ]:
             with self.subTest(mode=mode, enabled=enabled, bank=mask is bank):
                 clock = [0.0]
@@ -609,9 +610,9 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
                 fish = cv_mod.FishShadow(700, 340, 400, 82, (680, 325, 40, 30), 180, lead_water=mask)
                 ring = cv_mod.CastReticle("miss", 500, 340, 0.9, 0.4, 8, 50)
                 hit = replace(ring, state="hit", cx=700)
-                centered = replace(hit, cx=724)
+                centered = replace(hit, cx=748)
                 rings = iter([ring, hit, hit, centered, centered])
-                scans = iter([[fish], [replace(fish, cx=724)], [replace(fish, cx=724)]])
+                scans = iter([[fish], [replace(fish, cx=748)], [replace(fish, cx=748)]])
                 sends = []
                 def move(_, x, y, **kwargs):
                     sends.append((x, y))
@@ -632,7 +633,7 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
                 self.assertEqual(result.status, "hit_cast")
                 self.assertEqual(sends[-1], (expected, 0))
                 self.assertEqual(len(sends), 3)
-                self.assertEqual(tracker._flick_trial.best[0].d, 176)
+                self.assertEqual(tracker._flick_trial.best[0].d, 152)
 
     def test_shifted_target_and_reanchor_are_not_motion_evidence(self):
         fish = cv_mod.FishShadow(700, 340, 400, 82, (680, 325, 40, 30), 180, False, "ai_fish")

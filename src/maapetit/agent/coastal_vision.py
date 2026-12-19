@@ -151,6 +151,7 @@ _COASTAL_CAST_CENTER_STEP_FRACTION = 0.80
 _COASTAL_CAST_CENTER_SECOND_STEP_FRACTION = 0.70
 _COASTAL_CAST_CENTER_MAX_NUDGES = 2
 _COASTAL_CAST_MOVING_SKIP_MAX_OFFSET = 32.0
+_POND_RELEASE_TOLERANCE_PX = 40.0
 _COASTAL_CAST_CENTER_RECHECK_HEADROOM_S = 0.18
 _CAST_AIM_STEP_SETTLE_S = 0.065
 _CAST_DIRECT_SETTLE_S = 0.120
@@ -6021,12 +6022,16 @@ def _plan_verified_center_nudge(
     edge_dist = math.hypot(edge_x, edge_y)
     # A bank can veto the offset while the tracked fish is still moving.
     is_moving = tracked is not None and tracked.moving
+    # Pond direct casts already move the full offset, so each recentre is a
+    # second recheck (~0.3s). Pond logs caught every release within 40px of the
+    # fish centre and lost ~1 in 5 between 40 and 60px.
+    skip_offset = _POND_RELEASE_TOLERANCE_PX if full_pond_move else _COASTAL_CAST_MOVING_SKIP_MAX_OFFSET
     if pond_lead is not None and (is_moving or pond_lead != (0.0, 0.0)):
         # Keep a good lock when the fish is approaching. Correct once when
         # its projected position would leave the near-centre tolerance.
         ax, ay = edge_x + pond_lead[0], edge_y + pond_lead[1]
         distance = math.hypot(ax, ay)
-        if center_nudges_done or distance <= _COASTAL_CAST_MOVING_SKIP_MAX_OFFSET:
+        if center_nudges_done or distance <= skip_offset:
             return None, 0.0, True
         if full_pond_move:
             return (ax, ay), 1.0, False
@@ -6054,6 +6059,8 @@ def _plan_verified_center_nudge(
         if center_nudges_done == 0
         else _COASTAL_CAST_CENTER_SECOND_MIN_OFFSET
     )
+    if full_pond_move:
+        min_offset = _POND_RELEASE_TOLERANCE_PX
     if edge_dist < min_offset:
         return (None, 0.0, False)
     if full_pond_move:
