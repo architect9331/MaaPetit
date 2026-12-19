@@ -7,6 +7,7 @@ import { CUISINE_RECIPES, LEGACY_RECIPE_ID_MAP } from './cuisineRecipes';
 import { flowerTargets } from './handbookFlowers';
 import { flowerKey, getAllBaseFlowerKeys, getFlowerIconName } from './flowerHybrid';
 import { readKnownProgress } from './handbook';
+import { getMaterialByName } from './materialPrices';
 
 export const CREATURE_TABS = ['fish', 'land', 'star'] as const;
 export type CreatureTab = (typeof CREATURE_TABS)[number];
@@ -52,6 +53,34 @@ export class AlbumMismatchError extends Error {
     }));
     this.mismatches = mismatches;
   }
+}
+
+/** 菜品收集存在游戏当前账号的料理记录里，由料理记录 store 提供读写；值是菜谱 id 数组的 JSON */
+export interface DishProgressStorage {
+  /** 同步前调用：对齐到游戏当前账号并读到最新的记录，返回这个账号；记录读不到时为 null */
+  prepare?: () => Promise<string | null>;
+  getItem: (key: string) => string | null;
+  /** 写入菜品收集；返回 Promise 时等它写完，写盘失败时 reject */
+  setItem: (key: string, value: string) => void | Promise<void>;
+}
+
+/** 菜品收集组的键沿用旧的 localStorage 键名，但读写走 DishProgressStorage */
+const DISH_PROGRESS_KEY = 'maapetit-cuisine-owned-v1';
+let dishStorage: DishProgressStorage | null = null;
+
+export function setDishProgressStorage(storage: DishProgressStorage | null): void {
+  dishStorage = storage;
+}
+
+/** 读一组收集进度的原始值（用于同步前后比对） */
+export function readAlbumProgress(key: string): string | null {
+  if (key === DISH_PROGRESS_KEY) return dishStorage?.getItem(key) ?? null;
+  return localStorage.getItem(key);
+}
+
+/** 同步前把菜品收集对齐到游戏当前账号，返回这个账号（食材收集也写进它）；读不到记录时为 null */
+export async function prepareDishProgress(): Promise<string | null> {
+  return (await dishStorage?.prepare?.()) ?? null;
 }
 
 export interface AlbumStorageChange {
@@ -374,6 +403,51 @@ function catalogEntriesForTab(tab: AlbumTab): [string, Id][] {
   return CUISINE_RECIPES.map((r) => [r.name, r.id]);
 }
 
+/** Material categories that 万象收藏 covers; forage and basic materials are not in it. */
+export type CollectedCategory = 'aquatic' | 'coastal' | 'crop' | 'flower';
+
+/**
+ * Cooking ingredients the handbook marks as collected, as material ids.
+ * `categories` lists only the groups that have saved progress, so a group the user never
+ * synced or ticked reads as "unknown" rather than "nothing collected".
+ */
+export function collectedIngredients(): { items: string[]; categories: CollectedCategory[] } {
+  const names = new Set<string>();
+  const categories: CollectedCategory[] = [];
+  const stored = (group: 'creature' | 'crop' | 'flower', knownIds: ReadonlySet<Id>) => {
+    const raw = localStorage.getItem(`maapetit-${group}-owned-v1`);
+    if (raw === null) return null;
+    const { ids, validStorage } = readStoredOwnedIds(group, raw, knownIds);
+    return validStorage ? ids : null;
+  };
+  const creatureIds = stored('creature', KNOWN_CREATURE_IDS);
+  if (creatureIds) {
+    categories.push('aquatic', 'coastal');
+    for (const creature of creatures) {
+      if (creature.kind !== CREATURE_KINDS.land && creatureIds.has(creature.id)) names.add(creature.names['zh-CN']);
+    }
+  }
+  const cropIds = stored('crop', KNOWN_CROP_IDS);
+  if (cropIds) {
+    categories.push('crop');
+    for (const crop of CROP_CATALOG) for (const fruit of crop.fruits) if (cropIds.has(fruit.id)) names.add(fruit.name);
+  }
+  const flowerIds = stored('flower', KNOWN_FLOWER_IDS);
+  if (flowerIds) {
+    categories.push('flower');
+    for (const { family, color } of flowerTargets.values()) {
+      if (flowerIds.has(flowerKey(family, color))) names.add(getFlowerIconName(family, color));
+    }
+  }
+  const covered = new Set<string>(categories);
+  const items = new Set<string>();
+  for (const name of names) {
+    const material = getMaterialByName(name);
+    if (material && covered.has(material.category)) items.add(String(material.id));
+  }
+  return { items: [...items].sort(), categories };
+}
+
 /** Resolve a catalog label (or variant alias) on a tab to its canonical item ID. */
 export function resolveAlbumItemId(tab: AlbumTab, label: string): Id | null {
   const clean = normalizeName(label);
@@ -391,7 +465,7 @@ export function resolveAlbumItemId(tab: AlbumTab, label: string): Id | null {
 }
 
 /**
- * Compute an album sync plan without mutating `localStorage`.
+ * Compute an album sync plan without mutating `localStorage` or the cooking record.
  *
  * - Incremental mode (`overwrite = false`): merges matched IDs even if individual names fail OCR,
  *   allowing unique edit-distance-1 recovery and returning unmatched diagnostics in `summaries`.
@@ -441,7 +515,7 @@ export function planAlbumSync(results: AlbumResults, overwrite: boolean): AlbumS
     const replaceGroup = overwrite && allGroupTabsPresent;
     const mergedIds = present.flatMap((tab) => resolved[tab]!.ids);
     const key = `maapetit-${spec.group}-owned-v1`;
-    const before = localStorage.getItem(key);
+    const before = readAlbumProgress(key);
     groupSnapshots.push({ key, before });
     if (!replaceGroup && mergedIds.length === 0) continue;
 
@@ -493,14 +567,22 @@ export function planAlbumSync(results: AlbumResults, overwrite: boolean): AlbumS
   };
 }
 
-/** Commit a computed `AlbumSyncPlan` atomically to `localStorage` and notify all workbenches. */
-export function commitAlbumSync(plan: AlbumSyncPlan): string {
+/**
+ * Commit a computed `AlbumSyncPlan` atomically and notify all workbenches. The `localStorage`
+ * groups are written first; the dishes go to the cooking record last and are awaited, so a refused
+ * or failed record write rolls the `localStorage` groups back and rejects without notifying anyone.
+ */
+export async function commitAlbumSync(plan: AlbumSyncPlan): Promise<string> {
+  const dish = plan.changes.find((change) => change.key === DISH_PROGRESS_KEY);
   const written: AlbumStorageChange[] = [];
   try {
+    if (dish && !dishStorage) throw new Error(i18n.t('album.dishRecordUnavailable'));
     for (const change of plan.changes) {
+      if (change === dish) continue;
       localStorage.setItem(change.key, JSON.stringify(change.next));
       written.push(change);
     }
+    if (dish) await dishStorage!.setItem(dish.key, JSON.stringify(dish.next));
   } catch (error) {
     for (const { key, before } of written) {
       if (before === null) localStorage.removeItem(key);
@@ -545,11 +627,11 @@ export function formatAlbumSyncMessage(plan: AlbumSyncPlan): string {
 }
 
 /** Direct helper for non-interactive callers/tests; refuses unconfirmed destructive removals. */
-export function saveAlbum(
+export async function saveAlbum(
   results: AlbumResults,
   overwrite: boolean,
   allowRemovals = false,
-): string {
+): Promise<string> {
   const plan = planAlbumSync(results, overwrite);
   if (plan.totalRemoved > 0 && !allowRemovals) {
     throw new Error(i18n.t('album.cancelled'));

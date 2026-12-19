@@ -3,7 +3,7 @@
 This page describes the structure the cooking features (the agent tasks and the Cooking Recipe Workbench) share: a per-account cooking record, the workbench, and scanning and cooking built on the Agent layered framework (`maapetit.agent.next`). Discussion is in [#842](https://github.com/architect9331/MaaPetit/issues/842), which grew out of [#606](https://github.com/architect9331/MaaPetit/issues/606).
 
 > [!NOTE]
-> Stage 1 is implemented; see "Implementation Status" below. The rest is still a plan, and this page is updated as it lands. The new agent tasks will be in the "Experimental Tasks" group with "(Refactored)" in their names; the existing "Auto-Cooking" and "Recipe discovery and hints" tasks stay unchanged.
+> Stages 1 to 4 are implemented; see "Implementation Status" below. The rest is still a plan, and this page is updated as it lands. The new agent tasks are in the "Experimental Tasks" group with "(Refactored)" in their names; the existing "Auto-Cooking" and "Recipe discovery and hints" tasks are unchanged.
 
 ## Motivation
 
@@ -23,17 +23,17 @@ This page describes the structure the cooking features (the agent tasks and the 
 
 | Stage | Content | Status |
 | --- | --- | --- |
-| 1 | Game catalog: consistency tests and the read-only `cuisine_catalog.py` | Implemented |
-| 2 | Account record | Planned |
-| 3 | Recipe states in the workbench, with "Collection" and the Pantry Matcher merged in | Planned |
-| 4 | Scanning the inventory, recipe states, and proficiency | Planned |
+| 1 | Game catalog: consistency tests and the read-only `cuisine_catalog.py` | Implemented; the two refactored scan tasks read recipes and materials from it |
+| 2 | Account record | Implemented |
+| 3 | Recipe states in the workbench, with "Collection" and the Pantry Matcher merged in | Implemented; the inventory can be edited by hand, and the "Collection" checkmarks live in the account record |
+| 4 | Scanning the inventory, recipe states, and proficiency | Implemented: "Scan Cooking Inventory (Refactored)" and "Scan Cooking Recipes (Refactored)" |
 | 5 | Auto-Cooking (Refactored) | Planned |
 
 ## Features
 
 ### Scan Cooking Inventory (Refactored)
 
-Reads the type, stars, and count of each ingredient from the All list of Free Cook, page by page, and writes them to the current account's cooking record. It never selects ingredients or cooks. It can be started from **Scan inventory** on the workbench Inventory tab.
+Reads the type, stars, and count of each ingredient from the All list of Free Cook, page by page, and writes them to the current account's cooking record. It never selects ingredients or cooks. It can be started from **Scan inventory** on the workbench Inventory tab. For users, see [Scan Cooking Inventory](../manual/features/cooking.md#scan-cooking-inventory-refactored).
 
 - **Counting by position**: each stack is numbered by its row and column in the whole list. A stack shown on two overlapping pages counts once, and two stacks that look alike (same ingredient, stars, and quality) count twice. When two pages read one stack differently, the larger reading is not taken; the stack is recorded as not fully read.
 - **Joining pages**: after a page down, the scan tries every number of rows the new page may have moved and keeps only the offsets both kinds of evidence allow: stacks whole on both pages agree one by one (background, stars, name), and the distance converted from the thumb's move agrees too. A page is joined only when one offset is left. The thumb's conversion starts from a value measured on recordings and is calibrated against the pages joined so far. With none or several left, the walk ends there and the scan is marked partial instead of guessing.
@@ -44,7 +44,7 @@ Reads the type, stars, and count of each ingredient from the All list of Free Co
 
 ### Scan Cooking Recipes (Refactored)
 
-Opens the four recipe tabs in turn, names each card from its dish picture (checking one card per tab first), reads the proficiency from the bottom of the card, and writes it to the account record. It can be started from **Sync cooking station** on the workbench Recipes tab. Unread dishes of a tab are recorded as locked only when the tab's collection count matches the dishes read. The Secret tab shows no count but lists only learned recipes, so the same applies once its end is seen and every name is read.
+Opens the four recipe tabs in turn, names each card from its dish picture (checking one card per tab first), reads the proficiency from the bottom of the card, and writes it to the account record. It can be started from **Sync cooking station** on the workbench Recipes tab. Unread dishes of a tab are recorded as locked only when the tab was read from the top to the end of the list and its collection count matches the dishes read. The Secret tab shows no count but lists only learned recipes, so the same applies once its end is seen and every name is read. When the list stops moving before an end, the whole scan fails and nothing is written.
 
 ### Auto-Cooking (Refactored)
 
@@ -109,7 +109,7 @@ Constraints:
 - Each layer imports only itself and the layer below, and no layer imports the assembly entries; existing code never imports the new package, and `main.py` imports only the assembly entries. Only the assembly entries may import the L1 adapter's construction module, and the `l1` package does not re-export it; inputs L1 borrows from stable-edition action modules are kept on an exception list. `tests/test_next_layers.py` checks all of this.
 - A callback constructs one L1 adapter, shared by every component of that callback. Assembly takes no screenshot, sends no input and writes no record; `tests/test_next_wiring.py` checks this with a fake L1.
 - L1 decides whether an observation is still valid: each observation carries (the host's focus generation, the invalidation version of the callback's adapter). An input that may change the screen (including one with an uncertain result), a focus loss or restore, and work L1 cannot see (`invalidate`) all make earlier observations stale. Upper layers ask `is_current` and never compare the raw numbers.
-- A command has one of three results: not sent, sent, or uncertain (`Command`). Only "not sent" may be retried right away; anything else is followed by a fresh observation. Held inputs such as drags also report whether the release was confirmed and whether focus was lost meanwhile.
+- A command has one of three results: not sent, sent, or uncertain (`Command`). Higher layers decide on `Command.state` (or `sent`, `uncertain` and `not_sent`); a command has no truth value, and `tests/test_next_layers.py` checks this. Only "not sent" may be retried right away or tried another way; anything else is followed by a fresh observation: a scroll is tried another way once the screen shows the list did not move, and a click is repeated only once it shows the first one did nothing. Held inputs such as drags also report whether the release was confirmed and whether focus was lost meanwhile.
 - Features never call each other; they work together through the shared account record.
 - A macro does one small step and returns its outcome (done, or failed with a reason), so a failing step is easy to find. A macro writes its preconditions down as data (for example `PREPARE_REQUIRES` before each round at the stove: no high-quality confirmation, on the cooking screen, Start enabled, daily proficiency not full). The checkpoint (`l3/checkpoint.py`) gathers evidence in that order and stops at the first one that does not hold, so evidence that cannot change the decision is never gathered. When one fails, the macro ends with a clear reason, and the flow that started it decides what that means for the task.
 - A stop always propagates as `TaskStopped`: it produces no result and is never taken as a failure or the end of a list, so a half-read result is never written. L4 only logs what was already done before re-raising it. `MacroFailed` means a business failure only.
@@ -122,7 +122,7 @@ Constraints:
 
 ### Account Record
 
-- Stored in `config/cuisine/`: one file per account, `CN/<UID>.json`, using the same account keys as `config/accounts/`; `default.json` before an account is known. The client (`cuisine.rs` in `maapetit-account`) and the agent (`cuisine_record.py`) share the format and the lock file.
+- Stored in `config/cuisine/`: one file per account, `CN/<UID>.json`, using the same account keys as `config/accounts/`; `default.json` before an account is known. The client (`cuisine.rs` in `maapetit-account`) and the agent (`cuisine_record.py`) share the format and the lock file `store.lock`. On Windows the agent locks only the first byte of that file and writes nothing into it; when the client holds it for more than about 10 seconds, the agent skips this write and reports an error.
 - Content: cooking level, recipe state (locked or unlocked) and proficiency, inventory (material ID and the count at each star level), the collected ingredients synced from the in-game collection, and the dishes collected in the handbook (`collected_recipes`; an older record without the field reads as not recorded). Each entry records its time and source (scan or manual edit).
 - Changes: the inventory and the collected ingredients can be replaced as a whole; the inventory can also be changed one ingredient at a time (`inventory_items`), collected dishes are ticked one dish at a time (`collected_recipes`), and recipe states change one recipe at a time.
 - An inventory scan records three more fields, written only when they say something: `unresolved` lists stacks seen but not fully read (quality, stars, count, with the material ID when the ingredient was recognized and no quality for a missed slot); `coverage` is `partial` when the scan did not cover the whole list, and then `carried` holds the earlier counts of the star levels it did not see (shaped like `items`), with `carried_at` the oldest time among them. A record without these fields is complete and fully read, which is what every record meant before they were added.
@@ -131,7 +131,7 @@ Constraints:
 
 ### Game Catalog
 
-The read-only module `cuisine_catalog.py` links materials, recipes, slot candidates, and unlock conditions by ID. It does not depend on any task, so it is a domain library and imports no agent module. New cooking code reads from it; the existing data files and the readers in the old code stay as they are.
+The read-only module `cuisine_catalog.py` links materials, recipes, slot candidates, and unlock conditions by ID. It does not depend on any task, so it is a domain library and imports no agent module. New cooking code reads from it, and the two refactored scan tasks already do; the existing data files and the readers in the old code stay as they are.
 
 - **Slot candidates**: the existing lists are kept instead of being derived from tags. Candidates derived from tags differ from the existing lists in 291 of 405 slots (for example the King fruits and seasonal materials), so deriving them would change current behavior.
 - **Consistency tests**: `tests/test_cuisine_catalog.py` checks slot candidates and unlock levels dish by dish against the client handbook. Every candidate name must map to exactly one material in the material table; a repeated material name (such as 竹子, Bamboo) in a candidate list makes the catalog fail to load. Known gaps are listed separately; today the only one is 杏鲍菇 (King Oyster Mushroom).
@@ -157,6 +157,6 @@ Tests: recognition uses screenshots or synthetic frames; macros and tasks use a 
 
 - [#822](https://github.com/architect9331/MaaPetit/pull/822) (merged): better recipe scanning and ingredient recognition; the inventory scan reuses its recognition code.
 - [#812](https://github.com/architect9331/MaaPetit/pull/812) (merged): recognizes dimmed cards of mastered recipes that are short of ingredients; the recipe scan recognizes them too.
-- [#909](https://github.com/architect9331/MaaPetit/issues/909), [#910](https://github.com/architect9331/MaaPetit/pull/910), [#911](https://github.com/architect9331/MaaPetit/issues/911), [#912](https://github.com/architect9331/MaaPetit/pull/912), [#352](https://github.com/architect9331/MaaPetit/pull/352), [#687](https://github.com/architect9331/MaaPetit/issues/687): counting rounds, stopping on a full backpack, custom counts, cooking from a list, and skipping the cutscene are implemented in the refactored version; the stable Auto-Cooking is unchanged.
+- [#909](https://github.com/architect9331/MaaPetit/issues/909), [#910](https://github.com/architect9331/MaaPetit/pull/910), [#911](https://github.com/architect9331/MaaPetit/issues/911), [#912](https://github.com/architect9331/MaaPetit/pull/912), [#352](https://github.com/architect9331/MaaPetit/pull/352), [#687](https://github.com/architect9331/MaaPetit/issues/687): counting rounds, stopping on a full backpack, and a custom round count are in the stable Auto-Cooking (#910, #912), and the refactored version counts rounds and stops the same way, counting portions rather than rounds; cooking from a list (#352) and one Esc when the skip button is not recognized (#687) are only in the refactored version.
 - [#817](https://github.com/architect9331/MaaPetit/pull/817) (closed, not merged): planned to remove automatic unlocking and batch Free Cook, deleting `cuisine_slot_items.json`, `cuisine_unlocks.json`, the ingredient icon set, `recipe_vision.py` and `recipe_inventory.py`. Its author closed it after #822 was merged. The refactored inventory scan, chosen ingredients and the recipe scan all use this data and these modules, so a similar removal later would first need them moved into the game catalog or the new code.
 - [#717](https://github.com/architect9331/MaaPetit/pull/717): reading the in-game collection; the inventory scan uses the collected ingredients it syncs.

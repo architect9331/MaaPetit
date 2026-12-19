@@ -28,6 +28,8 @@ pub(super) fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         core_bridge::read_album_sync,
         core_bridge::get_redeem_codes_state,
         core_bridge::set_redeem_code_status,
+        core_bridge::get_cuisine_record,
+        core_bridge::update_cuisine_record,
         task_video::task_video_settings,
         task_video::task_recordings,
         task_video::task_recording_directory,

@@ -102,7 +102,7 @@ describe('workbench detail navigation', () => {
   it('uses the choice foreground for active cooking controls and neutral labels elsewhere', async () => {
     await render(React.createElement(CookingWorkbenchModal, { open: true, onClose }));
     const buttons = dom.document.body.elements('button');
-    const tab = buttons.find((entry) => text(entry) === i18n.t('cookingWorkbench.tabCatalog'));
+    const tab = buttons.find((entry) => text(entry) === i18n.t('cookingWorkbench.tabRecipes'));
     const sort = buttons.find((entry) => text(entry) === i18n.t('cookingWorkbench.sortDefault'));
     expect(tab?.className).toContain('text-choice');
     expect(sort?.className).toContain('mp-seg-item');

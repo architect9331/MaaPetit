@@ -65,6 +65,18 @@ const ORDINARY: &[BuiltinTask] = &[
         en: "Auto-Cooking",
     },
     BuiltinTask {
+        key: "cooking_inventory_scan_next",
+        entry: "MaaPetit_CookingInventoryScanNext",
+        zh: "扫描料理库存（重构版）",
+        en: "Scan Cooking Inventory (Refactored)",
+    },
+    BuiltinTask {
+        key: "cooking_recipe_scan_next",
+        entry: "MaaPetit_CookingRecipeScanNext",
+        zh: "扫描料理菜谱（重构版）",
+        en: "Scan Cooking Recipes (Refactored)",
+    },
+    BuiltinTask {
         key: "shop_bulk_buy",
         entry: "MaaPetit_ShopBulkBuy",
         zh: "商店批量购买食材",
