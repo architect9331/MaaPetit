@@ -850,9 +850,35 @@ class TestCountInStart(unittest.TestCase):
         off_beat = [(50.0 - k * 0.60, 0.5) for k in (1, 2, 3)]     # another tempo's count-in
         self.assertIsNone(rar.count_in_start(off_beat, self.COUNTS, self.BEAT, 50.0))
         beeps = self._beeps(50.0, {-3.0: 0.0, -2.0: 0.0, -1.0: 0.0})
-        self.assertIsNone(rar.count_in_start(beeps, self.COUNTS, self.BEAT, 50.0 + rar.COUNT_IN_BANNER_TOL + 0.01))
+        # Two of them also fit one count later (50.48) and earlier (49.52): the banner's
+        # window must hold none of the three starts.
+        for near in (50.0 + self.BEAT + rar.BANNER_WHOOSH_EARLY + 0.01, 50.0 - self.BEAT - rar.BANNER_WHOOSH_LATE - 0.01):
+            with self.subTest(near=near):
+                self.assertIsNone(rar.count_in_start(beeps, self.COUNTS, self.BEAT, near))
         late = self._beeps(50.0, {-3.0: 0.0, -2.0: rar.COUNT_IN_TOL + 0.005, -1.0: 0.0})
         self.assertEqual((rar.count_in_start(late, self.COUNTS, self.BEAT, 50.0) or (0.0, 0))[1], 2)
+
+    def test_a_banner_seen_late_still_gets_all_three_beeps(self) -> None:
+        # 0.39 s late (seen once live): the start one count later, which two of the beeps
+        # fit, is nearer the banner, but all three fit the right one.
+        beeps = self._beeps(50.0, {-3.0: 0.0, -2.0: 0.0, -1.0: 0.0})
+        found = rar.count_in_start(beeps, self.COUNTS, self.BEAT, 50.39)
+        assert found is not None
+        self.assertAlmostEqual(found[0], 50.0, delta=1e-9)
+        self.assertEqual(found[1], 3)
+
+    def test_two_beeps_one_count_apart_take_the_count_nearer_the_banner(self) -> None:
+        # The "2" and "1" of a slow song also fit as its "3" and "2" half a beat later;
+        # the banner picks (the opening notes of a known chart check it).
+        beat = 2.8235 / 4.0
+        counts = (-1.0, -0.5, 0.0)
+        beeps = [(50.0 + c * beat + rar.COUNT_IN_LAG_SEC, s) for c, s in ((-0.5, 0.44), (0.0, 0.46))]
+        for near, start in ((50.02, 50.0), (50.33, 50.0 + 0.5 * beat)):
+            with self.subTest(near=near):
+                found = rar.count_in_start(beeps, counts, beat, near)
+                assert found is not None
+                self.assertAlmostEqual(found[0], start, delta=1e-9)
+                self.assertEqual(found[1], 2)
 
     def test_slow_songs_count_half_beats_up_to_the_whoosh(self) -> None:
         beat = 3.2 / 4.0
@@ -893,25 +919,30 @@ class TestRuntimeCountIn(unittest.TestCase):
     masks its first whoosh."""
 
     CARD = SongCard(numbers=(21,), song="走一起去派对", level="hard", seen_at=100.0, keep_until=400.0, text="")
+    SLOW_CARD = SongCard(numbers=(6,), song="没有作业的暑假", level="hard", seen_at=100.0, keep_until=400.0, text="")
     LISTEN = 130.0              # the song's first LISTEN start, its whoosh masked
     beat = 0.0
+    slow_beat = 0.0
 
     @classmethod
     def setUpClass(cls) -> None:
-        tracker = rar.RhythmAudioRuntime(bar=2.0).tracker
-        assert tracker is not None
-        tracker.know((21,))
-        cls.beat = (tracker.tempo() or 0.0) / 4.0   # the session's: its tempo's bar / 4
+        for number, attr in ((21, "beat"), (6, "slow_beat")):
+            tracker = rar.RhythmAudioRuntime(bar=2.0).tracker
+            assert tracker is not None
+            tracker.know((number,))
+            setattr(cls, attr, (tracker.tempo() or 0.0) / 4.0)   # the session's: its tempo's bar / 4
 
     def _run(self, beeps: list[tuple[float, float]], *, card: SongCard | None = CARD,
-             whooshes: list[float] | None = None) -> tuple[rar.RhythmAudioRuntime, _CountInSpy]:
-        """Begin the session the banner (seen 30 ms into its bar) starts and run the phase
-        clock past the whoosh wait; ``beeps`` are the count-in candidates heard."""
+             whooshes: list[float] | None = None,
+             banner: float | None = None) -> tuple[rar.RhythmAudioRuntime, _CountInSpy]:
+        """Begin the session the banner (``banner``, else seen 30 ms into its bar) starts
+        and run the phase clock past the whoosh wait; ``beeps`` are the count-in
+        candidates heard."""
         rt, capture = _started_runtime()
         for i in range(int(5.0 / BLOCK_SEC)):       # capture history from 4 s before LISTEN
             capture.push(self.LISTEN - 4.0 + i * BLOCK_SEC)
         spy = _CountInSpy(beeps)
-        initial_ts = self.LISTEN + 0.03
+        initial_ts = self.LISTEN + 0.03 if banner is None else banner
         try:
             with mock.patch.object(rar, "beat_from_countdown", return_value=None), \
                     mock.patch.object(rar, "_join", spy.join), \
@@ -969,6 +1000,22 @@ class TestRuntimeCountIn(unittest.TestCase):
         self.assertEqual(spy.calls, 0)
         self.assertEqual(rt.phase_source, "whoosh")
         self.assertAlmostEqual(rt._phase_origin or 0.0, self.LISTEN + 0.01, delta=1e-9)
+        self.assertEqual(rt._opening_lag, 0.0)
+
+    def test_a_slow_songs_first_banner_frames_the_bar_half_a_beat_before_it(self) -> None:
+        # Live: the banner 389 ms after the bar start, the whoosh masked by the last beep
+        # ("1", on the whoosh) and a cue-shaped sound half a beat later; only the "2" and
+        # "1" heard. Without the half beat, that sound would start the clock half a beat
+        # late (and the two beeps would fit it too).
+        half = 0.5 * self.slow_beat
+        beeps = [(self.LISTEN + c * self.slow_beat + rar.COUNT_IN_LAG_SEC, s) for c, s in ((-0.5, 0.44), (0.0, 0.46))]
+        rt, spy = self._run(beeps, card=self.SLOW_CARD, whooshes=[self.LISTEN + half], banner=self.LISTEN + half + 0.036)
+        self.assertAlmostEqual(rt._opening_lag, half, delta=1e-9)
+        self.assertEqual(spy.calls, 1)
+        self.assertEqual(rt.phase_source, "countdown")
+        self.assertEqual(rt.count_in_beeps, 2)
+        self.assertAlmostEqual(rt._phase_origin or 0.0, self.LISTEN, delta=1e-9)
+        self.assertAlmostEqual(rt.banner_delay or 0.0, half + 0.036, delta=1e-9)
 
 
 if __name__ == "__main__":

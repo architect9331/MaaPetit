@@ -1276,6 +1276,17 @@ class TestRhythmSessionChart(unittest.TestCase):
         self.assertIn("谱面 03 星空漫游指北·困难 R05/13，已锁定，网格校正 +0ms，方向 AW（谱型 XY）", lines[0])
         self.assertIn("2 次按键相对计划", lines[0])
 
+    def test_an_unlocked_plan_logs_a_grid_off_the_sessions_start(self) -> None:
+        # The first round's grid can sit off the LISTEN start the session gave (the
+        # banner's, or a start the opening notes moved): the log says by how much.
+        plan = _plan([(0, "A"), (4, "W")], classes="XY")
+        plan.locked = False
+        plan.lead = float("inf")
+        plan.correction = -0.392
+        self.assertIn("R05/13，领先 ∞，网格校正 -392ms，方向 AW（谱型 XY）", rv._chart_round_text(plan))
+        plan.correction = -0.01
+        self.assertNotIn("网格校正", rv._chart_round_text(plan))
+
     def test_a_provisional_plan_is_asked_again_before_the_first_press(self) -> None:
         clock = [100.0]
         first = _plan([(0, "A"), (4, "W")], provisional=True)

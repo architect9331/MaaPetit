@@ -191,6 +191,9 @@ PLAY_CAPTURE_LOCKOUT_SEC = 0.095
 # A chart note already this late is skipped, not pressed: it belongs to a bar the
 # audio phase clock entered late (tempo not settled yet) and would land on another note.
 CHART_LATE_SKIP_SEC = 0.05
+# A chart plan not locked yet logs its grid's LISTEN start when it is this far from the
+# one the session gave (the session polls the phase every 20 ms).
+CHART_GRID_LOG_SEC = 0.03
 
 # Round-1 slow-song opening calibration: on slow tracks (bar >= 2.20s), the "3-2-1"
 # countdown's final "1" occupies Beat 0..0.5, so LISTEN banner appears 1/8 bar late (~7/8 bar).
@@ -1055,6 +1058,10 @@ def _chart_round_text(plan: RoundPlan) -> str:
     else:
         lead = f"{plan.lead:.1f}" if math.isfinite(plan.lead) else "∞"
         parts.append(f"领先 {lead}")
+        # The grid is off the LISTEN start the session gave: the first round's is the
+        # banner's, and the opening notes can move a start by whole sixteenths.
+        if abs(plan.correction) >= CHART_GRID_LOG_SEC:
+            parts.append(f"网格校正 {plan.correction * 1000:+.0f}ms")
     parts.append(f"方向 {keys}（谱型 {plan.pattern}）")
     filled = sum(not n.heard for n in plan.notes)
     if filled:

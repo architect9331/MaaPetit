@@ -93,6 +93,13 @@ class ShippedChartsTest(unittest.TestCase):
                 for beat in chart.count_in:
                     self.assertLess(min(abs(beat - c) for c in counts), 0.1, (chart.number, beat))
 
+    def test_the_first_banner_shows_one_count_after_the_last_beep(self) -> None:
+        # On the whoosh after -3, -2, -1; half a beat late after the slow songs' -1, -0.5
+        # and the whoosh itself (live: 389 ms after the bar start on a 2.82 s bar).
+        self.assertEqual(rhythm_charts.opening_banner_beat((-3.0, -2.0, -1.0)), 0.0)
+        self.assertEqual(rhythm_charts.opening_banner_beat((-1.0, -0.5, 0.0)), 0.5)
+        self.assertEqual(rhythm_charts.opening_banner_beat(()), 0.0)
+
     def test_debug_ui_shares_the_model(self) -> None:
         self.assertIs(chart_io.load_library, rhythm_charts.load_library)
         self.assertIs(chart_io.assign, rhythm_charts.assign)

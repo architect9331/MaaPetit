@@ -144,6 +144,17 @@ def count_in_beats(charts: Sequence[Chart]) -> tuple[float, ...]:
     return (-1.0, -0.5, 0.0) if gaps[len(gaps) // 2] < 0.75 else (-3.0, -2.0, -1.0)
 
 
+def opening_banner_beat(counts: Sequence[float]) -> float:
+    """The beat, from the first whoosh, that the song's first LISTEN banner shows on: one
+    count after the last count-in beep (``count_in_beats``). The songs counting -3, -2, -1
+    show it on the whoosh; the slow songs that count half beats up to the whoosh itself
+    show it half a beat late, with a cue-shaped sound, as the last beep masks the whoosh.
+    0 without a count-in."""
+    if len(counts) < 2:
+        return 0.0
+    return max(0.0, 2.0 * counts[-1] - counts[-2])
+
+
 def load_library(path: Path | str = DEFAULT_CHARTS) -> ChartLibrary:
     """Read a chart library; ``ValueError`` if a round's pattern does not fit its slots."""
     path = Path(path)

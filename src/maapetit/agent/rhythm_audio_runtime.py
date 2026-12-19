@@ -28,9 +28,11 @@ log (``banner_delay``). When the music masks that whoosh, the first session of a
 the card named starts from the song's 3-2-1 count-in when it is heard
 (``count_in_start``); otherwise the banner itself starts the clock (corrected by
 ``BANNER_LAG_SEC``) and the chart tracker places the round grid from the notes: on the
-charts the song card named, when it was read. Audio that the capture lost (a gap or
-blocks the cursor missed) is fed to the detector as silence, up to the 2 s the detector
-looks back, so detections right after it still get the right times.
+charts the song card named, when it was read. A banner seen late can let a cue-shaped
+sound or the wrong count start the clock a whole step off; on the charts the card
+named, the opening notes then move the grid by whole sixteenths. Audio that the capture
+lost (a gap or blocks the cursor missed) is fed to the detector as silence, up to the
+2 s the detector looks back, so detections right after it still get the right times.
 
 Charts
 ------
@@ -90,7 +92,13 @@ from maapetit.agent.rhythm_audio import (
     snap_note_to_grid,
 )
 from maapetit.agent.rhythm_chart_tracker import ChartTracker, Rejection, RoundPlan
-from maapetit.agent.rhythm_charts import Chart, ChartLibrary, count_in_beats, load_library
+from maapetit.agent.rhythm_charts import (
+    Chart,
+    ChartLibrary,
+    count_in_beats,
+    load_library,
+    opening_banner_beat,
+)
 from maapetit.agent.rhythm_dsp import Signal
 from maapetit.agent.rhythm_song_card import SONG_START_SEC, SongCard, SongCardCue
 
@@ -104,9 +112,11 @@ COUNTDOWN_WINDOW_SEC = 6.0
 # -57, -41, +7 and +24 ms measured live (four sessions, two songs).
 BANNER_LAG_SEC = -0.02
 # A whoosh in this window around the LISTEN start the banner gives starts the phase
-# clock, valid or not: one there is no false positive, and waiting for a note of its
-# bar would hold the start for up to a bar. The banner can be seen late; the whoosh
-# comes at most a few tens of ms after it.
+# clock, valid or not: waiting for a note of its bar would hold the start for up to a
+# bar. The banner can be seen late (0.39 s once live); the whoosh comes at most a few
+# tens of ms after it. On a known chart the opening notes still check a start that came
+# from a cue-shaped sound (``ChartTracker``'s start check): the slow songs sound one half
+# a beat after their masked first whoosh.
 BANNER_WHOOSH_EARLY = 0.5
 BANNER_WHOOSH_LATE = 0.15
 # A PLAY banner: its LISTEN bar began one (unknown) bar earlier.
@@ -119,13 +129,12 @@ BANNER_START_WAIT_SEC = 0.6
 # instead when heard (``count_in_start``). The music can keep those beeps well under
 # ``COUNTDOWN_THR`` (0.32-0.51 live), so they count from ``COUNT_IN_THR`` once the
 # song's beat leaves no doubt: ``COUNT_IN_MIN_BEEPS`` beeps within ``COUNT_IN_TOL`` of
-# their counts, and the LISTEN start they give within ``COUNT_IN_BANNER_TOL`` of the
-# banner's (which only picks the count). A beep is found ``COUNT_IN_LAG_SEC`` after its
-# count, as seen from the whoosh.
+# their counts, and the LISTEN start they give in the banner's whoosh window (which only
+# picks the count). A beep is found ``COUNT_IN_LAG_SEC`` after its count, as seen from
+# the whoosh.
 COUNT_IN_THR = 0.35
 COUNT_IN_MIN_BEEPS = 2
 COUNT_IN_TOL = 0.03
-COUNT_IN_BANNER_TOL = 0.15
 COUNT_IN_LAG_SEC = 0.014
 # ``banner_phase`` says "END" this long after the locked chart's last PLAY bar.
 SONG_END_GRACE_SEC = 0.1
@@ -168,15 +177,19 @@ def count_in_start(beeps: Sequence[tuple[float, float]], counts: Sequence[float]
 
     ``beeps`` are ``(time, score)`` candidates (``countdown_beeps``), ``counts`` the
     song's count-in in beats of ``beat`` seconds from the whoosh (``count_in_beats``).
-    Every beep on every count proposes a start within ``COUNT_IN_BANNER_TOL`` of
-    ``near``; the start the most beeps fit within ``COUNT_IN_TOL`` (then the louder ones)
-    wins, averaged over them. None below ``COUNT_IN_MIN_BEEPS`` beeps.
+    Every beep on every count proposes a start in the banner's whoosh window around
+    ``near`` (``BANNER_WHOOSH_EARLY`` before it to ``BANNER_WHOOSH_LATE`` after); the start
+    the most beeps fit within ``COUNT_IN_TOL`` (then the louder ones, then the one nearer
+    ``near``) wins, averaged over them. None below ``COUNT_IN_MIN_BEEPS`` beeps. A banner
+    seen late leaves two counts in the window: all three beeps pick the start, two (the
+    same beeps one count apart) leave it to the nearer one, which the opening notes of a
+    known chart check (``ChartTracker``'s start check).
     """
-    best: tuple[tuple[int, float], float] | None = None
+    best: tuple[tuple[int, float, float], float] | None = None
     for t, _ in beeps:
         for count in counts:
             start = t - COUNT_IN_LAG_SEC - count * beat
-            if abs(start - near) > COUNT_IN_BANNER_TOL:
+            if not -BANNER_WHOOSH_EARLY <= start - near <= BANNER_WHOOSH_LATE:
                 continue
             fits: list[tuple[float, float]] = []    # start each count's beep gives, score
             for c in counts:
@@ -187,9 +200,10 @@ def count_in_start(beeps: Sequence[tuple[float, float]], counts: Sequence[float]
                     fits.append((u - COUNT_IN_LAG_SEC - c * beat, s))
             if len(fits) < COUNT_IN_MIN_BEEPS:
                 continue
-            rank = (len(fits), sum(s for _, s in fits))
+            fitted = sum(x for x, _ in fits) / len(fits)
+            rank = (len(fits), round(sum(s for _, s in fits), 6), -abs(fitted - near))
             if best is None or rank > best[0]:
-                best = (rank, sum(x for x, _ in fits) / len(fits))
+                best = (rank, fitted)
     return (best[1], best[0][0]) if best is not None else None
 
 
@@ -260,6 +274,9 @@ class RhythmAudioRuntime:
         # session after the card; the beeps that started the clock.
         self._count_in: tuple[tuple[float, ...], float] | None = None
         self._count_in_beeps: int | None = None
+        # How long after its bar began that session's first banner shows (the slow songs':
+        # half a beat, ``opening_banner_beat``).
+        self._opening_lag = 0.0
 
     # ---------------------------------------------------------------- public
     @property
@@ -359,7 +376,9 @@ class RhythmAudioRuntime:
         before the song: the chart tracker then follows only the charts it names, from
         their first round when this is the card's first session and it begins on LISTEN
         within ``SONG_START_SEC`` of the card (``ChartTracker.know``); such a session can
-        also start from the song's 3-2-1 count-in (``count_in_start``).
+        also start from the song's 3-2-1 count-in (``count_in_start``), and its banner
+        frames a bar that began ``opening_banner_beat`` earlier (half a beat for the slow
+        songs).
         """
         if not self.available:
             return False
@@ -383,6 +402,7 @@ class RhythmAudioRuntime:
         self._banner_delay = None
         self._count_in = None
         self._count_in_beeps = None
+        self._opening_lag = 0.0
         now = time.perf_counter()  # the capture's clock
         count_blocks = self.capture.blocks_since(now - COUNTDOWN_WINDOW_SEC)
         if count_blocks:
@@ -403,6 +423,7 @@ class RhythmAudioRuntime:
                 counts = count_in_beats([c for c in self.tracker.library.charts if c.song == name])
                 if counts:
                     self._count_in = (counts, bar / 4.0)
+                    self._opening_lag = opening_banner_beat(counts) * bar / 4.0
         self._active = True
         self._next_position = None
         self._reader = self.capture.reader(since=now - PREROLL_SEC)
@@ -738,7 +759,9 @@ class RhythmAudioRuntime:
         (``_count_in_start``), else the banner itself, ``BANNER_LAG_SEC`` early, from which
         the chart tracker places each tempo's grid by the notes. Timing the phase from the
         banner alone would add its detection delay (different every session) to every
-        press.
+        press. The first banner of a slow song that counts half beats shows half a beat
+        into its bar (``_opening_lag``): its window would otherwise hold the cue-shaped
+        sound there and leave the count-in two counts to choose from.
         """
         banner = self.initial_ts
         if banner is None:
@@ -746,7 +769,7 @@ class RhythmAudioRuntime:
                 return False
             self._start_phase(valid[0], "whoosh")
             return True
-        shown = banner - BANNER_LAG_SEC   # when the banner's bar began, about
+        shown = banner - BANNER_LAG_SEC - self._opening_lag   # when the banner's bar began, about
         play = self.initial_phase == "PLAY"
         if play:
             near = [w for w in self.detector.whooshes
@@ -776,7 +799,7 @@ class RhythmAudioRuntime:
         if self._count_in is None:
             return None
         counts, beat = self._count_in
-        since = shown + (min(counts) - 1.0) * beat - COUNT_IN_BANNER_TOL
+        since = shown + (min(counts) - 1.0) * beat - BANNER_WHOOSH_EARLY
         blocks = self.capture.blocks_since(since)
         if not blocks:
             return None

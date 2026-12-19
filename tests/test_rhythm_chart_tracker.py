@@ -421,6 +421,114 @@ class TrackerTest(unittest.TestCase):
                         self.assert_plan_matches(plan, song.truth[n], listen, c.bar, tol=0.006)
                 self.assertEqual(planned, list(range(len(song.listens))))
 
+    def test_known_opening_notes_move_an_exact_start_a_count_off(self) -> None:
+        # A whoosh or count-in start a whole count off: a cue-shaped sound half a beat
+        # after a masked first whoosh (+2 sixteenths), or a count-in read one count off
+        # (half a beat or a beat, either way). The first round's notes move it, once
+        # enough of them disagree, straight to the truth; every round is then planned.
+        c = chart(6)
+        s16 = c.bar / 16
+        for k in (-4, -2, 2, 4):
+            with self.subTest(sixteenths=k):
+                song = play(c, rounds=5, seed=61)
+                tracker = ChartTracker(LIBRARY)
+                tracker.know([6], from_start=True)
+                tracker.begin(song.listens[0] + k * s16)
+                placed = []
+                for i in range(len(song.truth[0]) + 1):     # round 1's notes one by one
+                    grid = tracker.clock((), song.detections[:i])
+                    assert grid is not None
+                    # Two decimals: the tracker moves by its tempo's sixteenths, not the chart's.
+                    placed.append(round((grid[0] - song.listens[0]) / s16, 2))
+                self.assertEqual(placed[0], k)
+                self.assertEqual(placed[-1], 0.0)
+                self.assertEqual(set(placed), {k, 0.0})
+                for n, listen in enumerate(song.listens):
+                    end = listen + c.bar + 0.1
+                    song.evidence.final = end
+                    plan = tracker.evaluate(listen + k * s16, song.evidence, [d for d in song.detections if d.t <= end])
+                    assert plan is not None
+                    self.assertEqual(plan.chart_round, n)
+                    self.assert_plan_matches(plan, song.truth[n], listen, c.bar, tol=0.006)
+
+    def test_a_round_planned_before_the_start_moved_leaves_the_fit(self) -> None:
+        # A start a beat early on a chart that opens with the same beat-long figure twice:
+        # only round 2's notes move it, so round 1 is planned on the early grid (its notes
+        # matched a beat off). The lock in round 2 fits only the rounds on the moved grid.
+        c = chart(5)
+        s16 = c.bar / 16
+        song = play(c, rounds=6, seed=63)
+        tracker = ChartTracker(LIBRARY)
+        tracker.know([5], from_start=True)
+        tracker.begin(song.listens[0] - 4 * s16)
+        plans = []
+        for listen in song.listens:
+            end = listen + c.bar + 0.1
+            song.evidence.final = end
+            plans.append(tracker.evaluate(listen, song.evidence, [d for d in song.detections if d.t <= end]))
+        early = plans[0]
+        assert early is not None
+        self.assertAlmostEqual(early.listen, song.listens[0] - 4 * s16, delta=1e-6)
+        for n in range(1, len(plans)):
+            with self.subTest(round=n + 1):
+                plan = plans[n]
+                assert plan is not None
+                self.assert_plan_matches(plan, song.truth[n], song.listens[n], c.bar, tol=0.006)
+        self.assertIsNotNone(tracker.locked)
+        grid = tracker.grid()
+        assert grid is not None
+        self.assertAlmostEqual(grid[0], song.listens[0], delta=0.003)
+
+    def test_rounds_scored_before_the_start_moved_are_scored_again(self) -> None:
+        # A start two sixteenths late whose first note the music masks: the two notes left
+        # fit two shifts alike, so only round 2's notes move it. Round 1, scored on the late
+        # grid as the session polls, dropped the chart's first round; once the start moves
+        # it is scored again, and every later round is planned from the first round.
+        c = chart(5)
+        s16 = c.bar / 16
+        song = play(c, rounds=6, seed=64, quiet={(0, 0): 0.2})
+        tracker = ChartTracker(LIBRARY)
+        tracker.know([5], from_start=True)
+        tracker.begin(song.listens[0] + 2 * s16)
+        plans = []
+        t = song.listens[0]
+        for listen in song.listens:
+            end = listen + c.bar + 0.1
+            while t < end:   # the session's phase polls
+                t += 0.05
+                song.evidence.final = t
+                tracker.advance(song.evidence, (), [d for d in song.detections if d.t <= t])
+            plans.append(tracker.evaluate(listen + 2 * s16, song.evidence, [d for d in song.detections if d.t <= end]))
+        for n in range(1, len(plans)):
+            with self.subTest(round=n + 1):
+                plan = plans[n]
+                assert plan is not None
+                self.assertEqual(plan.chart_round, n)
+                self.assert_plan_matches(plan, song.truth[n], song.listens[n], c.bar, tol=0.006)
+
+    def test_an_exact_start_on_the_beat_stays_put(self) -> None:
+        # A stray note on a sixteenth between the first round's notes does not move a
+        # right start, nor do the notes of a song joined mid-way (no prior for the first
+        # round).
+        c = chart(6)
+        s16 = c.bar / 16
+        song = play(c, rounds=3, seed=62)
+        stray = Det(song.listens[0] + (2 + rc.SLOT_OFFSET) * s16 + rc.DELTA["W"], "W")
+        dets = sorted(song.detections + [stray], key=lambda d: d.t)
+        tracker = ChartTracker(LIBRARY)
+        tracker.know([6], from_start=True)
+        tracker.begin(song.listens[0])
+        for i in range(len(dets) + 1):
+            grid = tracker.clock((), dets[:i])
+            assert grid is not None
+            self.assertAlmostEqual(grid[0], song.listens[0], delta=1e-9)
+        tracker = ChartTracker(LIBRARY)
+        tracker.know([6])
+        tracker.begin(song.listens[0] + 2 * s16)
+        grid = tracker.clock((), song.detections)
+        assert grid is not None
+        self.assertAlmostEqual(grid[0], song.listens[0] + 2 * s16, delta=1e-9)
+
     def test_a_misread_card_gives_way_to_the_library(self) -> None:
         # The card named a chart of the same tempo that is not the one playing.
         c = chart(21)
