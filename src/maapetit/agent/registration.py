@@ -14,6 +14,7 @@ from maapetit.agent.debug_hud import debug_hud_scope, emit_log as hud_log, finis
 from maapetit.agent.performance import action_profile
 from maapetit.agent.message_log import message_scope
 from maapetit.agent.model_metrics import model_metrics_scope
+from maapetit.agent.ort_ctypes import ort_provider_scope
 from maapetit.agent.navigation.models import GameWindowClosed, NavigationError
 from maapetit.agent.task_control import TaskStopped, task_session
 from maapetit.agent.telemetry import emit_env_profile_once, emit_event, telemetry_scope
@@ -100,8 +101,13 @@ def agent_action(
             succeeded = False
             outcome = "failed"
             started_at = time.monotonic()
-            with action_profile(argv.node_name) as profile, message_scope(argv.node_name), debug_hud_scope(name, argv.node_name, task_id=task_id), telemetry_scope() as t_metrics, model_metrics_scope(
-                action=str(argv.node_name or name),
+            with (
+                action_profile(argv.node_name) as profile,
+                message_scope(argv.node_name),
+                debug_hud_scope(name, argv.node_name, task_id=task_id),
+                telemetry_scope() as t_metrics,
+                ort_provider_scope(),
+                model_metrics_scope(action=str(argv.node_name or name)),
             ):
                 try:
                     with task_session(context, task_id) as session:
