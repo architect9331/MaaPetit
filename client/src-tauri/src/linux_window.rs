@@ -1,6 +1,7 @@
 mod blur;
 
 use gtk::{
+    glib::Propagation::Proceed,
     prelude::*,
     Align::{End, Start},
     Box as GtkBox, CssProvider, HeaderBar,
@@ -84,6 +85,32 @@ impl Chrome {
         for bar in [&left, &right] {
             overlay.add_overlay(bar);
         }
+
+        // A button-only repaint clears the transparent backing pixels. WebKitGTK
+        // skips partial draws under GtkOverlay, so request a full redraw only
+        // for damage confined to a button group. The full clip cannot retrigger it.
+        let page = webview.clone();
+        let bars = [left.clone(), right.clone()];
+        overlay.connect_draw(move |_, cr| {
+            let Ok((x, y, right, bottom)) = cr.clip_extents() else {
+                return Proceed;
+            };
+            for bar in bars.iter().filter(|bar| bar.is_visible()) {
+                let Some((left, top)) = bar.translate_coordinates(&page, 0, 0) else {
+                    continue;
+                };
+                let (width, height) = (bar.allocated_width(), bar.allocated_height());
+                if x >= f64::from(left)
+                    && right <= f64::from(left + width)
+                    && y >= f64::from(top)
+                    && bottom <= f64::from(top + height)
+                {
+                    page.queue_draw();
+                    break;
+                }
+            }
+            Proceed
+        });
         native.add(&overlay);
         overlay.show_all();
         left.set_no_show_all(true);
