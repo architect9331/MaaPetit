@@ -376,7 +376,9 @@ export function NotificationSection() {
         </div>
       </div>
 
-      <FishingNotifications language={language} enabled={delivery.sendOnRadiantCatch !== false} automatic={delivery.enable}
+      <FishingNotifications whale={delivery.radiantWhale === true}
+        onStyleChange={radiantWhale => setExternalNotificationDelivery({ radiantWhale })}
+        language={language} enabled={delivery.sendOnRadiantCatch !== false} automatic={delivery.enable}
         targets={desktop ? receivers : undefined}
         onChange={sendOnRadiantCatch => setExternalNotificationDelivery({ sendOnRadiantCatch })}>
         <div className="mp-set-row">

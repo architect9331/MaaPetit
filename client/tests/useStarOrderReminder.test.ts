@@ -10,12 +10,14 @@ const host = vi.hoisted(() => ({
   app: {
     explorationSettings: { AssistStarOrder: true, starOrderMuted: true, AssistDialogue: false },
     backendOS: 'windows',
+    fishingOverlay: { enabled: false, islandTheme: 'system' },
+    theme: 'dark',
     debugOverlay: { enabled: true, showMode: 'whenRunning', opacity: 100 },
     instances: [] as { isRunning: boolean }[],
     externalNotification: { delivery: { enable: true } },
   },
 }));
-vi.mock('react', () => ({ useEffect: (run: () => void) => run(), useRef: (current: unknown) => ({ current }) }));
+vi.mock('react', () => ({ useMemo: (run: () => unknown) => run(), useEffect: (run: () => void) => run(), useRef: (current: unknown) => ({ current }) }));
 vi.mock('zustand/react/shallow', () => ({ useShallow: (select: unknown) => select }));
 vi.mock('@/utils/paths', () => ({ isTauri: () => true, isWindowsOS: () => true }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: host.listen }));

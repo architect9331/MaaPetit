@@ -1,3 +1,4 @@
+import { Segmented } from '@/components/ui/Segmented';
 import { NotificationPreview } from './NotificationPreview';
 import { useTranslation } from 'react-i18next';
 import { SwitchButton } from '@/components/FormControls';
@@ -10,12 +11,14 @@ type Props = {
   children: React.ReactNode;
   language: string;
   enabled: boolean;
+  whale: boolean;
+  onStyleChange: (whale: boolean) => void;
   onChange: (enabled: boolean) => void;
   automatic: boolean;
   targets?: string[];
 };
 
-export function FishingNotifications({ children, language, enabled, onChange, automatic, targets }: Props) {
+export function FishingNotifications({ children, language, enabled, whale, onStyleChange, onChange, automatic, targets }: Props) {
   const { t } = useTranslation();
   const shell = useOptionalShell();
   const sample = { lng: catchPreviewLanguage(language) };
@@ -65,6 +68,22 @@ export function FishingNotifications({ children, language, enabled, onChange, au
             <p className="text-xs text-text-secondary leading-5">{t('notification.specialHint')}</p>
           </div>
           <SwitchButton ariaLabel={t('notification.special')} value={enabled} onChange={onChange} />
+        </div>
+        <div className="mp-set-row flex-wrap gap-2">
+          <div className="mp-set-row-left">
+            <span className="mp-set-row-label">{t('radiantCatch.style')}</span>
+            <p className="text-xs text-text-secondary">{t('radiantCatch.island')}</p>
+          </div>
+          <Segmented
+            semantic="toggle"
+            ariaLabel={t('radiantCatch.style')}
+            options={[
+              { value: 'glow', label: t('radiantCatch.glow') },
+              { value: 'whale', label: t('radiantCatch.whale') },
+            ]}
+            value={whale ? 'whale' : 'glow'}
+            onChange={style => onStyleChange(style === 'whale')}
+          />
         </div>
         {(!enabled || !automatic || targets) && (
           <p className="px-4 pb-3 text-xs text-text-secondary">

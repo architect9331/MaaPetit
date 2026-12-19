@@ -21,8 +21,12 @@ pub use commands::library_diagnostics::FailureNotice;
 pub use commands::library_path::maa_library_filename;
 #[cfg(windows)]
 pub use commands::maa_agent::child_process_job;
-pub use commands::maa_agent::{resolve_agent_exec_path, stop_agent, terminate_agent_processes};
+pub use commands::maa_agent::{
+    resolve_agent_exec_path, set_agent_output_memory_only, stop_agent, terminate_agent_processes,
+};
 pub use commands::maa_core::{
+    is_radiant_stopped,
+    radiant_target,
     check_version, connect_controller, create_instance, destroy_instance, destroy_resource,
     get_cached_image, get_connection_status, get_resource_hash, get_task_status, get_version, init,
     is_resource_loaded, is_running, load_resource, matches_resource, override_pipeline, post_click, post_screencap,

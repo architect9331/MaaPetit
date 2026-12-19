@@ -31,9 +31,14 @@ import {
   type DebugLogLevel,
   type DebugTelemetryState,
 } from '@/utils/debugOverlayModel';
+import { DebugIsland } from './DebugIsland';
 import { isTauri } from '@/utils/paths';
 
 interface DebugOverlayOptionsPayload {
+  island?: boolean;
+  glassTheme?: string;
+  islandMode?: import('@/types/config').DebugMode;
+  debugLabels?: Record<string, string>;
   enabled: boolean;
   visible: boolean;
   position: string;
@@ -218,7 +223,7 @@ export function DebugOverlayApp() {
     sizeCommand: 'set_debug_overlay_size',
     layoutEvent: 'debug-overlay-layout',
     fallbackHeaderHeight: HEADER_HEIGHT,
-    layoutKey: options.collapsed,
+    layoutKey: String(options.island) + options.collapsed,
   });
 
   const toggleCollapsed = useCallback(() => {
@@ -268,6 +273,15 @@ export function DebugOverlayApp() {
     void invoke('clear_debug_overlay_logs').catch(() => {});
   }, []);
 
+  const changeMode = useCallback((islandMode: import('@/types/config').DebugMode) => {
+    setOptions(prev => ({ ...prev, islandMode }));
+    void emit('debug-island-mode', islandMode);
+  }, []);
+  const toggleLayer = useCallback(() => {
+    if (options.island) changeMode(options.islandMode === 'summary' ? 'full' : 'summary');
+    else toggleCollapsed();
+  }, [changeMode, options.island, options.islandMode, toggleCollapsed]);
+
   // 抬头栏拖拽（>4px 触发原生拖动）与轻点展开/收起
   const handleHeaderMouseDown = useCallback((e: React.MouseEvent) => {
     if (e.button !== 0) return;
@@ -309,13 +323,13 @@ export function DebugOverlayApp() {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
       if (wasClick) {
-        toggleCollapsed();
+        toggleLayer();
       }
     };
 
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
-  }, [requestResync, toggleCollapsed]);
+  }, [requestResync, toggleLayer]);
 
   const alpha = Math.max(0.35, Math.min(1, options.opacity || 0.86));
   const baseWidth = options.collapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH;
@@ -357,6 +371,15 @@ export function DebugOverlayApp() {
     }
     return telemetry.detail || modeText;
   }, [telemetry, reel, reelBadge.label, timerProgress, patrol?.recovery, shadow?.retreat_reason, modeText, t]);
+
+  if (options.island) {
+    return <DebugIsland rootRef={rootRef} headerRef={headerRef} style={fitTransformStyle ?? {}} theme={options.glassTheme} opacity={alpha}
+      changeMode={changeMode} locked={options.clickThroughLocked}
+      mode={options.islandMode ?? 'full'} labels={options.debugLabels ?? {}}
+      hover
+      drag={handleHeaderMouseDown} lock={toggleLock} collapse={toggleLayer}
+      detail={options.showDetailLogs} toggleDetail={toggleDetailLogs} maxLines={options.maxLogLines} />;
+  }
 
   return (
     <div
@@ -482,7 +505,7 @@ export function DebugOverlayApp() {
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              toggleCollapsed();
+              toggleLayer();
             }}
             aria-expanded={!options.collapsed}
             data-mp-tooltip={options.collapsed ? t('debugOverlay.expand') : t('debugOverlay.collapse')}

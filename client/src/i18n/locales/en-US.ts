@@ -1703,6 +1703,13 @@ export default {
     tcpCompatMode: 'Communication Compat Mode',
     tcpCompatModeHint:
       'Try enabling this if the app crashes immediately after starting tasks. Only use in this case, as it may reduce performance',
+    island: 'Debug island',
+    islandMode: 'Display mode',
+    auto: 'Fold after 15s',
+    hover: 'On hover',
+    summary: 'Pin summary',
+    full: 'Pin full card',
+    islandHint: 'Turn off for classic view. Live events roll over in memory. Error reports stay on this device for 24 hours under Replay.',
     debugOverlayTitle: 'Debug HUD Overlay',
     debugOverlayHint:
       'Show an independent translucent debug overlay with live logs, fishing fish-shadow/retreat state, patrol stall recovery, timeout progress, and white/red line reel status',

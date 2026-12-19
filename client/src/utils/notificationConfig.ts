@@ -135,6 +135,7 @@ function normalizeSettings(
       sendWhenComplete: raw.delivery?.sendWhenComplete ?? true,
       sendWhenError: raw.delivery?.sendWhenError ?? true,
       sendWhenStopped: raw.delivery?.sendWhenStopped === true,
+      radiantWhale: raw.delivery?.radiantWhale === true,
       sendOnRadiantCatch: raw.delivery?.sendOnRadiantCatch !== false,
       botCommands: typeof raw.delivery?.botCommands === 'boolean'
         ? raw.delivery.botCommands

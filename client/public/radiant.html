@@ -1,0 +1,597 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      * {
+        pointer-events: none;
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: transparent;
+        color: white;
+        font-family: system-ui, sans-serif;
+      }
+      #fx {
+        position: fixed;
+        inset: 0;
+        container-type: size;
+      }
+      .island b {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 31cqw;
+      }
+      #fx {
+        overflow: hidden;
+        z-index: 2;
+      }
+      #fx * {
+        pointer-events: none;
+      }
+      #fx > div {
+        position: absolute;
+      }
+      .edge {
+        inset: 0;
+        background: conic-gradient(
+          from 0deg,
+          #88fff9,
+          #ff9aff,
+          #ffe884,
+          #80ffbc,
+          #8ccaff,
+          #ff97d7,
+          #88fff9
+        );
+        padding: max(2px, 0.23cqw);
+        border-radius: inherit;
+        mask:
+          linear-gradient(#000 0 0) content-box,
+          linear-gradient(#000 0 0);
+        mask-composite: exclude;
+      }
+      .halo {
+        inset: 0;
+        box-shadow:
+          inset 0 2cqh 5cqh -1cqh #87ffef,
+          inset 0 -2cqh 6cqh -1cqh #9dd6ff,
+          inset 3cqh 0 6cqh -2cqh #ffb0de,
+          inset -3cqh 0 6cqh -2cqh #ffe591;
+      }
+      .island {
+        top: 3.3%;
+        left: 50%;
+        display: flex;
+        align-items: center;
+        gap: 1cqw;
+        font-size: 1.22cqw;
+        padding: 0.6cqw 1.7cqw 0.6cqw 0.85cqw;
+        background:
+          linear-gradient(115deg, #172c3ce8, #162136df) padding-box,
+          linear-gradient(110deg, #8fffd8, #ffe2a3, #ff9ddd, #a098ff) border-box;
+        border: 0.15cqw solid transparent;
+        border-radius: 10cqw;
+        box-shadow: 0 0.5cqw 2cqw #001b3445;
+        white-space: nowrap;
+        backdrop-filter: blur(14px);
+      }
+      .island b {
+        font-size: 1.65cqw;
+        color: #ffeaad;
+      }
+      .island svg {
+        width: 4cqw;
+      }
+      .island span {
+        border-left: 1px solid #fff4;
+        padding-left: 1cqw;
+      }
+      .bloom {
+        inset: 0;
+        background:
+          radial-gradient(ellipse at 50% 0%, #abeaff88, transparent 46%),
+          radial-gradient(ellipse at 0% 40%, #fc90de53, transparent 35%),
+          radial-gradient(ellipse at 100% 55%, #ffeaa257, transparent 34%);
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0">
+      <defs>
+        <linearGradient id="scales" x2="1" y2=".3">
+          <stop stop-color="#42ded3" />
+          <stop offset=".35" stop-color="#aaa4ff" />
+          <stop offset=".64" stop-color="#ff9fc7" />
+          <stop offset="1" stop-color="#fff18c" />
+        </linearGradient>
+      </defs>
+    </svg>
+    <div id="fx" aria-hidden="true"></div>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      window.startRadiant = async () => {
+      const [fishName, detail, showWhale] = window.radiantCatch;
+      const animations = [];
+      const fish =
+        '<svg viewBox="0 0 116 76"><path fill="#90f6ef" d="M38 35Q9 6 3 11L12 37 3 65Q19 63 38 43M46 22Q55 -10 78 9L81 24M45 54L60 74 81 55"/><path fill="url(#scales)" d="M22 38Q64 -18 113 35Q74 92 22 38"/><path fill="#fff9" d="M34 43Q70 59 107 39Q75 82 34 43"/><circle cx="91" cy="31" r="5" fill="#19354a"/><circle cx="92" cy="29" r="1.8" fill="white"/><path fill="#fff" d="M59 16L62 27 73 30 62 33 59 44 56 33 45 30 56 27Z"/></svg>';
+      function add(cls, html, frames, duration, delay = 0) {
+        const node = document.createElement("div");
+        node.className = cls;
+        node.innerHTML = html;
+        $("fx").append(node);
+        animations.push(node.animate(frames, { duration, delay, fill: "both" }).finished.catch(() => {}));
+        return node;
+      }
+      const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!reduce) {
+        for (const c of ["edge", "halo"])
+          add(
+            c,
+            "",
+            {
+              opacity: [0, 1, 0.65, 0.8, 0],
+              offset: [0, 0.09, 0.36, 0.68, 1],
+              filter: ["hue-rotate(0deg)", "hue-rotate(320deg)"],
+            },
+            showWhale ? 7080 : 4200,
+          );
+        if (showWhale) playSky();
+        else add("bloom", "", { opacity: [0, 0.93, 0.36, 0.78, 0] }, 4200);
+      }
+      const fixed = "translateX(-50%)",
+        small = fixed + " scale(.72)";
+      const island = add(
+        "island",
+        fish + "<b></b><span></span>",
+        reduce
+          ? { transform: [fixed, fixed], opacity: [0, 1, 1, 0] }
+          : {
+              transform: [small, fixed + " scale(1.035)", fixed, fixed, small],
+              opacity: [0, 1, 1, 1, 0],
+              offset: [0, 0.1, 0.15, 0.88, 1],
+            },
+        showWhale && !reduce ? 2640 : 4200,
+        showWhale && !reduce ? 4560 : 0,
+      );
+
+      island.querySelector("b").textContent = fishName;
+      island.querySelector("span").textContent = detail;
+      await Promise.all(animations);
+      document.title = "radiant-finished";
+      // Draw only the upper half at a bounded resolution and frame rate.
+      function playSky() {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1440;
+        canvas.height = 405;
+        canvas.style.cssText =
+          "position:absolute;inset:0;width:100%;height:50%;pointer-events:none;z-index:1;";
+        document.body.append(canvas);
+        const g = canvas.getContext("2d");
+        if (!g) return;
+        const TAU = Math.PI * 2,
+          clamp = (x) => Math.max(0, Math.min(1, x)),
+          smooth = (x) => {
+            x = clamp(x);
+            return x * x * (3 - 2 * x);
+          };
+        g.scale(0.75, 0.75);
+        let seed = 920;
+        const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+        const stars = Array.from({ length: 1120 }, () => [
+          rand() * 1920,
+          rand() * 460,
+          rand() ** 4 * 2.2 + 0.3,
+          rand() * TAU,
+        ]);
+        const freckles = Array.from({ length: 330 }, () => [
+          rand() * 370 - 124,
+          rand() * 105 - 90,
+          rand() ** 3 * 2 + 0.4,
+        ]);
+        function stops(grad, colors) {
+          colors.forEach((v, i) =>
+            grad.addColorStop(i / (colors.length - 1), v),
+          );
+          return grad;
+        }
+        function line(x, y, x1, y1, ...colors) {
+          return stops(g.createLinearGradient(x, y, x1, y1), colors);
+        }
+        function path(d, color, stroke, width = 1) {
+          const p = new Path2D(d);
+          if (color) {
+            g.fillStyle = color;
+            g.fill(p);
+          }
+          if (stroke) {
+            g.strokeStyle = stroke;
+            g.lineWidth = width;
+            g.stroke(p);
+          }
+          return p;
+        }
+        function dot(x, y, r, c) {
+          g.fillStyle = c;
+          g.beginPath();
+          g.arc(x, y, r, 0, TAU);
+          g.fill();
+        }
+        function glow(x, y, w, h, c) {
+          g.save();
+          g.translate(x, y);
+          g.scale(w, h);
+          dot(
+            0,
+            0,
+            1,
+            stops(g.createRadialGradient(0, 0, 0, 0, 0, 1), [c, "transparent"]),
+          );
+          g.restore();
+        }
+        function spark(x, y, r, c = "#fff5cc") {
+          g.save();
+          g.translate(x, y);
+          g.scale(r, r);
+          path(
+            "M0 -1 Q.06 -.08 .72 0 Q.05 .08 0 1 Q-.04 .07 -.72 0 Q-.07 -.07 0 -1",
+            c,
+          );
+          g.restore();
+        }
+        function whale(s) {
+          const beat = Math.sin(s * 3.7),
+            tail = beat * 32;
+          const blue = line(
+            -40,
+            -84,
+            0,
+            88,
+            "#fff3ca",
+            "#68dcc8",
+            "#3479a0",
+            "#272353",
+            "#b095c9",
+          );
+          const pearl = line(
+            0,
+            -5,
+            16,
+            94,
+            "#469fc1",
+            "#85e2ed",
+            "#ffeacb",
+            "#b89cdf",
+          );
+          g.save();
+          g.translate(-214, tail);
+          g.rotate(-0.16 + beat * 0.26);
+          path(
+            "M12 4 C-37 -9 -29 -89 -123 -95 C-83 -65 -124 -13 -40 6 C-106 15 -74 76 -115 90 Q-36 91 12 4",
+            line(
+              -65,
+              -88,
+              -50,
+              84,
+              "#c2faff",
+              "#4780cf",
+              "#162b64",
+              "#467fc0",
+              "#8bf6ec",
+            ),
+            "#a9efff",
+            2,
+          );
+          for (let j of [-1, 1])
+            for (let i = 0; i < 5; i++)
+              path(
+                "M-10 3 Q-64 " + j * (15 + i * 6) + " -96 " + j * (70 + i * 3),
+                null,
+                "#affcff55",
+                1.6,
+              );
+          g.restore();
+          path(
+            "M31 18 Q-50 -24 -123 -134 Q-83 -137 84 -25Z",
+            blue,
+            "#87cdff",
+            2,
+          );
+          const body = path(
+            "M-224 " +
+              tail +
+              " C-130 " +
+              (tail - 6) +
+              " -120 -49 -97 -79 Q-100 -44 -52 -62 C65 -109 235 -88 258 -13 Q265 21 222 49 C97 135 -20 66 -98 28 Q-149 0 -224 " +
+              (tail + 10) +
+              "Z",
+            blue,
+            "#aeffff",
+            2.5,
+          );
+          g.save();
+          g.clip(body);
+          glow(65, -78, 230, 75, "#6bfaffbb");
+          for (const [x, y, r] of freckles) dot(x, y, r, "#cafbffb0");
+          for (const [x, y] of [
+            [-48, -34],
+            [0, -50],
+            [35, -23],
+            [63, -36],
+            [92, -61],
+          ])
+            spark(x, y, 6);
+          path(
+            "M-160 10 C-22 16 75 63 160 23 Q217 21 267 -6 L287 110 L-160 110Z",
+            pearl,
+          );
+          for (let i = 0; i < 12; i++)
+            path(
+              "M" +
+                (155 + i * 10) +
+                " " +
+                (24 - i * 1.9) +
+                " Q" +
+                (133 + i * 11) +
+                " " +
+                (52 + i * 5) +
+                " " +
+                (-13 + i * 7) +
+                " " +
+                (41 + i * 6),
+              null,
+              "#346d9588",
+              1.6,
+            );
+          path("M144 24 Q209 24 259 -5", null, "#122755", 3);
+          path("M-132 -23 Q19 -106 150 -75", null, "#e4fdff99", 4);
+          g.restore();
+          glow(155, 5, 27, 18, "#78f7ff77");
+          dot(155, 5, 6.5, "#071933");
+          dot(157, 3, 2.5, "#fffbd4");
+          g.save();
+          g.translate(64, 31);
+          g.rotate(0.15 + Math.sin(s * 3.7 - 0.86) * 0.28);
+          path(
+            "M-32 -14 C-57 10 -112 92 -199 99 Q-135 131 -43 64 Q-4 39 9 5",
+            line(-85, -8, -43, 106, "#1a3063", "#335fa3", "#92eeff", "#ffe4be"),
+            "#a2f6ff",
+            2,
+          );
+          for (let i = 0; i < 13; i++)
+            dot(
+              -45 - i * 9,
+              22 + 6 * i + Math.sin(i) * 5,
+              1 + (i % 3),
+              "#d2faffaa",
+            );
+          g.restore();
+        }
+        function draw(ms) {
+          const s = ms / 1000,
+            k = smooth(s / 0.85) * (1 - smooth((s - 6.1) / 1.1));
+          g.clearRect(0, 0, 1920, 1080);
+          if (!k) return;
+          g.save();
+          g.globalAlpha = k;
+          g.fillStyle = line(
+            0,
+            0,
+            0,
+            540,
+            "#100d29",
+            "#1f1939",
+            "#393257",
+            "#514976e8",
+            "#847bb675",
+            "#5267a000",
+          );
+          g.fillRect(0, 0, 1920, 540);
+          g.globalCompositeOperation = "lighter";
+          glow(580, 125, 780, 280, "#2a35a388");
+          glow(1440, 90, 620, 320, "#31628577");
+          for (let j = 0; j < 34; j++) {
+            const y = j * 4 + Math.sin(s * 0.8 + j * 0.04) * 40;
+            path(
+              "M-80 " +
+                (310 + y) +
+                " C440 " +
+                (-55 + y) +
+                " 690 " +
+                (290 - y * 0.2) +
+                " 1020 " +
+                (129 + y * 0.7) +
+                " S1600 " +
+                (65 + y) +
+                " 2010 " +
+                (194 + y),
+              null,
+              j < 20 ? "#46ffc514" : "#ffd68713",
+              3,
+            );
+          }
+          for (const [x, y, r, a] of stars) {
+            g.globalAlpha =
+              k * (0.58 + 0.38 * Math.sin(a + s * 2)) * clamp((448 - y) / 148);
+            dot(x, y, r, a > 3 ? "#ffebc2" : "#bcfaff");
+            if (r > 2.35) {
+              glow(x, y, 14, 14, "#749eff90");
+              spark(x, y, r * 4);
+            }
+          }
+          g.globalAlpha = k;
+          g.globalCompositeOperation = "source-over";
+          function planet(px, py, r, palette, tilt) {
+            g.save();
+            g.translate(px, py);
+            g.rotate(tilt);
+            glow(0, 0, r * 1.85, r * 1.8, "#ffcf784d");
+            const ring = (back) => {
+              g.beginPath();
+              g.ellipse(
+                0,
+                0,
+                r * 1.7,
+                r * 0.27,
+                0,
+                back ? Math.PI : 0,
+                back ? TAU : Math.PI,
+              );
+              g.strokeStyle = "#ffdf90cd";
+              g.lineWidth = r * 0.025;
+              g.stroke();
+            };
+            ring(true);
+            dot(
+              0,
+              0,
+              r,
+              stops(
+                g.createRadialGradient(
+                  -r * 0.55,
+                  -r * 0.58,
+                  0,
+                  -r * 0.25,
+                  -r * 0.27,
+                  1.32 * r,
+                ),
+                palette,
+              ),
+            );
+            g.save();
+            g.clip();
+            for (let i = 0; i < 16; i++) {
+              const a = (i - 8) * r * 0.14;
+              g.beginPath();
+              g.moveTo(-r, a);
+              g.bezierCurveTo(
+                -r * 0.5,
+                a + r * 0.35,
+                r * 0.48,
+                a + r * 0.21,
+                r,
+                a - r * 0.03,
+              );
+              g.strokeStyle = i % 3 ? "#fff6c421" : "#44377338";
+              g.lineWidth = r * (0.026 + 0.08 * Math.sin(i) ** 2);
+              g.stroke();
+            }
+            g.restore();
+            ring(false);
+            spark(-r * 1.36, r * 0.16, r * 0.18);
+            g.restore();
+          }
+          planet(
+            258 - s * 11,
+            122 + 11 * Math.sin(s),
+            93,
+            ["#fff8ad", "#53d7c5", "#26749a", "#352959"],
+            -0.3,
+          );
+          planet(
+            1493 + s * 8,
+            148 - 8 * Math.sin(s),
+            63,
+            ["#ffecbf", "#f6a370", "#995375", "#302862"],
+            0.27,
+          );
+          planet(
+            1289 + s * 5,
+            65,
+            19,
+            ["#fff6dc", "#b3ecf3", "#8676cf", "#331e59"],
+            -0.21,
+          );
+          g.globalCompositeOperation = "lighter";
+          for (let i = 0; i < 3; i++) {
+            g.save();
+            g.translate(947, 58);
+            g.rotate(-0.13 + i * 0.08);
+            g.beginPath();
+            g.ellipse(0, 0, 1155, 148 + i * 46, 0, 0, Math.PI);
+            g.strokeStyle = "#ffe0916b";
+            g.lineWidth = 1.3;
+            g.stroke();
+            const a = 0.65 + 0.9 * i + 0.065 * s;
+            spark(
+              1155 * Math.cos(a),
+              (148 + i * 46) * Math.sin(a),
+              12,
+              "#ffdf82",
+            );
+            g.restore();
+          }
+          for (let i = 0; i < 6; i++) {
+            const p = clamp((s - 0.48 - i * 0.73) / 1.4);
+            g.globalAlpha = k * Math.sin(p * Math.PI);
+            const x = 410 + i * 325 - p * 360,
+              y = 10 + p * 196;
+            path(
+              "M" + x + " " + y + "l210 -114",
+              null,
+              line(x, y, x + 210, y - 114, "#fffddd", "#91e9ff00"),
+              2,
+            );
+            spark(x, y, 9);
+          }
+          const p = clamp((s - 0.46) / 4.65),
+            x = 510 + 685 * p,
+            y = 401 - 181 * Math.sin(p * 1.48) - 505 * p ** 7,
+            angle = -0.38 + 0.26 * Math.sin(p * Math.PI * 1.42) - 1.17 * p ** 3;
+          const alpha = smooth(p * 6) * (1 - smooth((p - 0.83) / 0.17));
+          const burst = clamp((s - 4.05) / 1.65);
+          g.globalAlpha = k * Math.sin(burst * Math.PI);
+          glow(1060, 0, 480, 210, "#6dcdffb0");
+          for (let i = 0; i < 90; i++) {
+            const a = i * 2.4,
+              r = (70 + (i % 17) * 16) * Math.sqrt(burst);
+            spark(
+              1060 + Math.cos(a) * r * 1.6,
+              Math.abs(Math.sin(a)) * r,
+              3 + (i % 7),
+              i % 2 ? "#ffefb1" : "#8eeeff",
+            );
+          }
+          g.globalAlpha = k * alpha;
+          glow(x, y, 400, 172, "#39d8ff88");
+          for (let i = 0; i < 235; i++) {
+            const u = (i / 235 + s * 0.47) % 1,
+              b = i * 7.13;
+            const scale = 0.68 + 0.26 * Math.sin(p * Math.PI);
+            const tx = -(218 + u * 365) * scale,
+              ty = 32 * Math.sin(s * 3.7 - u * 6) + Math.sin(b) * (10 + u * 79);
+            const X = x + tx * Math.cos(angle) - ty * Math.sin(angle),
+              Y = y + tx * Math.sin(angle) + ty * Math.cos(angle) - u * 115;
+            g.globalAlpha = k * alpha * (1 - u) * clamp((505 - Y) / 105);
+            dot(X, Y, 1.1 + (i % 4) * 0.54, i % 3 ? "#fcdf8b" : "#fffbd4");
+            if (i % 17 === 0) spark(X, Y, 8);
+          }
+          g.globalAlpha = k * alpha;
+          g.globalCompositeOperation = "source-over";
+          g.translate(x, y);
+          g.rotate(angle);
+          g.scale(
+            0.68 + 0.26 * Math.sin(p * Math.PI),
+            0.68 + 0.26 * Math.sin(p * Math.PI),
+          );
+          whale(s);
+          g.restore();
+        }
+
+        const start = performance.now();
+        let previous = -40;
+        function frame(now) {
+          const elapsed = now - start;
+          if (elapsed - previous >= 1000 / 30 || elapsed >= 7200) {
+            draw(elapsed);
+            previous = elapsed;
+          }
+          if (elapsed < 7200) requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      }
+      };
+    </script>
+  </body>
+</html>
