@@ -4,7 +4,9 @@ import { Package } from 'lucide-react';
 import type { AggregatorItemIcon } from './aggregatorIcons';
 import { aggregatorIconFallback } from './aggregatorIcons';
 
-export function getItemVisualLayout(icons: readonly AggregatorItemIcon[], _variant: 'card' | 'list' | 'inline') {
+type ItemVisualVariant = 'card' | 'list' | 'inline' | 'compact';
+
+export function getItemVisualLayout(icons: readonly AggregatorItemIcon[], _variant: ItemVisualVariant) {
   const count = icons.length;
   const maximum = count > 4 ? 3 : 4;
   return { shown: icons.slice(0, maximum), remaining: Math.max(0, count - maximum) };
@@ -15,10 +17,14 @@ export function AggregatorItemVisual({
   variant = 'card',
 }: {
   icons: readonly AggregatorItemIcon[];
-  variant?: 'card' | 'list' | 'inline';
+  variant?: ItemVisualVariant;
 }) {
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
   const available = icons.filter((icon) => !failed.has(icon.url));
+
+  if (variant === 'compact' && !available.length) {
+    return <div aria-hidden className="size-9 shrink-0 flex items-center justify-center text-text-muted"><Package size={18} /></div>;
+  }
 
   if (!available.length) {
     if (variant === 'card') {
@@ -42,7 +48,9 @@ export function AggregatorItemVisual({
 
   // Artideck spec sizing: 72×72 box for cards; 50/54/58px container-responsive box for list rows
   const size =
-    variant === 'list'
+    variant === 'compact'
+      ? 'size-9 p-0.5 rounded-md grid grid-cols-[repeat(auto-fit,minmax(13px,1fr))] auto-rows-fr [&>:only-child]:col-span-full [&>*]:size-full'
+      : variant === 'list'
       ? count === 1
         ? 'w-[50px] h-[50px] @[1120px]:w-[54px] @[1120px]:h-[54px] @[1400px]:w-[58px] @[1400px]:h-[58px] rounded-md p-[3px] flex items-center justify-center'
         : count === 2
