@@ -1,5 +1,6 @@
 import type { FishingStatsAccount } from '@/components/FishingReportPanel';
 import i18n from '@/i18n';
+import { maskUidInText } from '@/utils/uid';
 
 function parseUpdatedAt(value?: string | null): number {
   if (!value) return Number.MIN_SAFE_INTEGER;
@@ -52,7 +53,7 @@ export function buildFishingStatsApiPath(
 /** 账号显示名：后端为默认账本固定返回中文「默认记录」，按界面语言替换；UID 账号保持原样。 */
 export function localizeFishingAccountLabel(key: string, label: string | null | undefined): string {
   if (key === 'default') return i18n.t('stats.page.account.default');
-  return label ?? key;
+  return maskUidInText(label ?? key);
 }
 
 /** 格式化账号下拉选项文案。 */

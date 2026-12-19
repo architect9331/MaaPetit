@@ -2,6 +2,7 @@ import { FloatingScroll } from '@/components/ui/FloatingScroll';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { useAccountStateStore, periodCompleted, periodTaskLabel, crownTargetStars, crownProgress } from '@/stores/accountStateStore';
 import { useRedeemCodesStore } from '@/stores/redeemCodesStore';
+import { maskUidInText } from '@/utils/uid';
 import { FailureFeedbackButton } from './FailureFeedbackButton';
 import { RedeemCodesPanel } from './RedeemCodesPanel';
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
@@ -634,7 +635,7 @@ export function TaskItem({
     const accName =
       !selectedAcc || selectedAcc.key === 'default'
         ? t('redeemCodes.defaultAccount')
-        : selectedAcc.label;
+        : maskUidInText(selectedAcc.label);
     const done = redeemSummary.redeemed + redeemSummary.invalid;
     const tooltip = t('redeemCodes.taskBadgeTooltip', {
       account: accName,

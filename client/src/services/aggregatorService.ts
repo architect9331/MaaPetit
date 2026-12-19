@@ -10,6 +10,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { apiGet, apiPost } from '@/utils/backendApi';
 import { isTauri } from '@/utils/paths';
 import { matchesPinyinQuery } from '@/utils/pinyinSearch';
+import { maskUid } from '@/utils/uid';
 import { AGGREGATOR_SOURCES, type AggregatorSource } from '@/types/config';
 import type { AggregatorCacheStatus, AggregatorEndpoint, AggregatorFetchRequest, AggregatorFetchResponse, AggregatorItem, AggregatorIdentity, AggregatorIdentityProfile, AggregatorIdentityStore, AggregatorMutateRequest, AggregatorMutateResponse, AggregatorOwnerTokens, ShopItemCatalogData, ShopItemCatalogEntry } from '@/market/contract';
 
@@ -563,11 +564,12 @@ export function formatAggregatorIdentityLabel(
   const name = profile.authorName.trim();
   const code = normalizeStarCode(profile.starCode);
   const uid = profile.authorUid.trim();
-  const main = label || name || code || (uid ? `UID ${uid}` : '') || fallback;
+  const maskedUid = uid ? `UID ${maskUid(uid)}` : '';
+  const main = label || name || code || maskedUid || fallback;
   const details: string[] = [];
   if (name && name !== main) details.push(name);
   if (code && code !== main) details.push(code);
-  else if (!code && uid && `UID ${uid}` !== main) details.push(`UID ${uid}`);
+  else if (!code && maskedUid && maskedUid !== main) details.push(maskedUid);
   return details.length ? `${main} (${details.join(' · ')})` : main;
 }
 
