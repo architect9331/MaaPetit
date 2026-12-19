@@ -2085,6 +2085,8 @@ export default {
     dialogDesc: "Áp dụng cho “{{name}}” · Lần lỡ hoặc lỗi sẽ tự động ghi vào nhật ký chạy",
     deletePolicyBtn: "Xóa lịch trình",
     savePolicyBtn: "Lưu lịch trình",
+    hour: "Giờ",
+    minute: "Phút",
     localTimeHint: "Giờ máy chạy tác vụ",
     shortWeekday0: "CN",
     shortWeekday1: "T2",

@@ -2130,6 +2130,8 @@ export default {
     dialogDesc: "현재 플로우 '{{name}}'에 적용 · 누락 또는 실패 기록은 실행 로그에 자동 저장됩니다",
     deletePolicyBtn: "규칙 삭제",
     savePolicyBtn: "규칙 저장",
+    hour: "시",
+    minute: "분",
     localTimeHint: "실행 기기 현지 시간",
     shortWeekday0: "일",
     shortWeekday1: "월",

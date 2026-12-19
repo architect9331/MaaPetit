@@ -20,11 +20,10 @@ import { ModalPortal } from './ui/Modal';
 import { SwitchButton } from './FormControls';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { ScheduleReset } from './ScheduleReset';
-import { isTargetInsideOwnedSelectMenu } from './ui/SelectDropdown';
+import { SelectDropdown, isTargetInsideOwnedSelectMenu } from './ui/SelectDropdown';
 import { MobileSheet } from './shell/MobileSheet';
 
 const generateId = () => Math.random().toString(36).substring(2, 9);
-const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function formatPolicyWeekdays(
   weekdays: number[],
@@ -80,6 +79,70 @@ function WeekdayPicker({ value, onChange }: { value: number[]; onChange: (days: 
             </SegmentedButton>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+const hours = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
+const minutes = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
+
+function ScheduleTimes({ times, onChange }: { times: string[]; onChange: (times: string[]) => void }) {
+  const { t } = useTranslation();
+  const taken = new Set(times);
+  const addTime = () => {
+    // Prefer whole hours starting at 08:00, then fill unused minutes.
+    for (const minute of minutes) {
+      for (let i = 0; i < 24; i++) {
+        const time = hours[(8 + i) % 24] + ':' + minute;
+        if (!taken.has(time)) {
+          onChange([...times, time]);
+          return;
+        }
+      }
+    }
+  };
+
+  return (
+    <div className="mp-s-row">
+      <div>
+        <div className="mp-s-label">{t('schedule.startTime')}</div>
+        <p className="mp-s-desc">{t('schedule.localTimeHint')}</p>
+      </div>
+      <div className="mp-s-times">
+        {times.map((time, index) => {
+          const [hour, minute] = time.split(':');
+          const segment = (label: string, value: string, values: string[], format: (v: string) => string) => (
+            <SelectDropdown
+              ariaLabel={label}
+              value={value}
+              compactTrigger={{ content: value }}
+              options={values.map((v) => ({ value: v, label: v, disabled: v !== value && taken.has(format(v)) }))}
+              minMenuWidth={80}
+              maxMenuHeight={224}
+              onChange={(v) => onChange(times.map((tm, i) => i === index ? format(v) : tm))}
+            />
+          );
+          return (
+            <div key={index} role="group" aria-label={time} className="mp-time-picker">
+              {segment(t('schedule.hour'), hour, hours, (v) => v + ':' + minute)}
+              <span aria-hidden>:</span>
+              {segment(t('schedule.minute'), minute, minutes, (v) => hour + ':' + v)}
+              <button
+                type="button"
+                className="mp-chip-close grid size-6 place-items-center rounded-md text-text-muted hover:bg-bg-hover hover:text-text-primary"
+                onClick={() => onChange(times.filter((_, i) => i !== index))}
+                aria-label={t('common.delete') + ' ' + time}
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          );
+        })}
+        <button type="button" onClick={addTime} disabled={taken.size >= 1440} className="mp-btn mp-btn-sm">
+          <Plus className="size-3.5" />
+          {t('schedule.addTime')}
+        </button>
       </div>
     </div>
   );
@@ -293,21 +356,7 @@ function SinglePolicyEditorModal({
     existing ? [...existing.weekdays] : [1, 2, 3, 4, 5],
   );
   const [times, setTimes] = useState<string[]>(existing ? [...existing.times] : ['06:15']);
-  const [addingTime, setAddingTime] = useState(false);
-  const [timeDraft, setTimeDraft] = useState('08:00');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-
-  const commitAddTime = () => {
-    if (!TIME_PATTERN.test(timeDraft)) return;
-    if (!times.includes(timeDraft)) {
-      setTimes((prev) => [...prev, timeDraft].sort((a, b) => a.localeCompare(b)));
-    }
-    setAddingTime(false);
-  };
-
-  const removeTime = (value: string) => {
-    setTimes((prev) => prev.filter((x) => x !== value));
-  };
 
   const handleSave = () => {
     const cleanName = name.trim() || t('schedule.defaultPolicyName');
@@ -316,7 +365,7 @@ function SinglePolicyEditorModal({
       name: cleanName,
       enabled: existing?.enabled ?? true,
       weekdays,
-      times,
+      times: [...times].sort(),
     };
     const nextList = existing
       ? policies.map((p) => (p.id === existing.id ? nextPolicy : p))
@@ -354,7 +403,7 @@ function SinglePolicyEditorModal({
                   if (confirmBeforeDelete) setShowDeleteConfirm(true);
                   else performDelete();
                 }}
-                className="mp-icon-btn mr-auto hover:text-error"
+                className="mp-btn mp-btn-sm mp-btn-ghost mr-auto hover:text-error"
                 aria-label={t('schedule.deletePolicyBtn')}
                 data-mp-tooltip={t('schedule.deletePolicyBtn')}
               >
@@ -397,66 +446,7 @@ function SinglePolicyEditorModal({
             <WeekdayPicker value={weekdays} onChange={setWeekdays} />
           </div>
 
-          {/* 开始时间 */}
-          <div className="mp-s-row">
-            <div className="min-w-0">
-              <div className="mp-s-label">{t('schedule.startTime')}</div>
-              <p className="mp-s-desc">{t('schedule.localTimeHint')}</p>
-            </div>
-            <div className="mp-s-times">
-              {times.map((tm) => (
-                <span
-                  key={tm}
-                  className="inline-flex items-center gap-1 h-8 pl-2.5 pr-1.5 rounded-md bg-bg-tertiary text-reading font-medium text-text-primary tabular-nums"
-                >
-                  <span>{tm}</span>
-                  <button
-                    type="button"
-                    onClick={() => removeTime(tm)}
-                    aria-label={`${t('common.delete')} ${tm}`}
-                    className="w-4 h-4 rounded inline-flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-bg-hover"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
-              {addingTime ? (
-                <div className="inline-flex flex-wrap items-center gap-1">
-                  <input
-                    type="time"
-                    value={timeDraft}
-                    onChange={(e) => setTimeDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        commitAddTime();
-                      } else if (e.key === 'Escape') {
-                        setAddingTime(false);
-                      }
-                    }}
-                    className="mp-input mp-control-sm w-28 tabular-nums"
-                    autoFocus
-                  />
-                  <button
-                    type="button"
-                    onClick={commitAddTime}
-                    className="mp-btn mp-btn-sm mp-btn-primary"
-                  >
-                    {t('common.confirm')}
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setAddingTime(true)}
-                  className="mp-btn mp-btn-sm"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{t('schedule.addTime')}</span>
-                </button>
-              )}
-            </div>
-          </div>
+          <ScheduleTimes times={times} onChange={setTimes} />
         </div>
       </DialogFrame>
 
@@ -494,15 +484,7 @@ function PolicyCard({
   const { t, i18n } = useTranslation();
   const confirmBeforeDelete = useAppStore((state) => state.confirmBeforeDelete);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [timeDraft, setTimeDraft] = useState('08:00');
   const weekdayLabels = t('schedule.weekdays', { returnObjects: true }) as string[];
-
-  const handleAddTime = () => {
-    if (!TIME_PATTERN.test(timeDraft)) return;
-    if (policy.times.includes(timeDraft)) return;
-    const newTimes = [...policy.times, timeDraft].sort((a, b) => a.localeCompare(b));
-    onUpdate({ times: newTimes });
-  };
 
   return (
     <div
@@ -561,39 +543,8 @@ function PolicyCard({
             </label>
             <WeekdayPicker value={policy.weekdays} onChange={(weekdays) => onUpdate({ weekdays })} />
           </div>
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-1.5">
-              <input
-                type="time"
-                value={timeDraft}
-                onChange={(e) => setTimeDraft(e.target.value)}
-                className="mp-input mp-control-sm flex-1"
-              />
-              <button
-                onClick={handleAddTime}
-                disabled={!TIME_PATTERN.test(timeDraft) || policy.times.includes(timeDraft)}
-                className="mp-btn mp-btn-sm"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{t('schedule.addTime')}</span>
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {policy.times.map((time) => (
-                <span
-                  key={time}
-                  className="flex items-center gap-1 pl-2 pr-1 py-1 text-xs rounded-lg border border-accent bg-accent/10 text-accent"
-                >
-                  {time}
-                  <button
-                    onClick={() => onUpdate({ times: policy.times.filter((x) => x !== time) })}
-                    className="p-0.5 rounded-lg hover:bg-bg-hover"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
-            </div>
+          <div className="mp-schedule-form">
+            <ScheduleTimes times={policy.times} onChange={(times) => onUpdate({ times: times.sort() })} />
           </div>
         </div>
       ) : (

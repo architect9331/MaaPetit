@@ -2140,6 +2140,8 @@ export default {
     dialogDesc: "現在のフロー「{{name}}」に適用 · スキップや失敗の記録は実行ログに自動保存されます",
     deletePolicyBtn: "ルールを削除",
     savePolicyBtn: "ルールを保存",
+    hour: "時",
+    minute: "分",
     localTimeHint: "実行端末の現地時刻",
     shortWeekday0: "日",
     shortWeekday1: "月",

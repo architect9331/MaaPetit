@@ -759,6 +759,17 @@ table.mp-table.mp-table-compact td {
   min-width: 0;
   max-width: 340px;
 }
+.mp-time-picker {
+  display: inline-flex;
+  align-items: center;
+  height: var(--mp-control-sm);
+  padding-inline: 2px;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-tertiary);
+  font-size: var(--text-reading);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
 .mp-weekdays > .mp-segmented {
   display: grid;
   grid-template-columns: auto repeat(7, minmax(0, 1fr));

@@ -2113,6 +2113,8 @@ export default {
     dialogDesc: "作用于当前实例「{{name}}」· 错过或失败记录自动写入运行日志",
     deletePolicyBtn: "删除策略",
     savePolicyBtn: "保存策略",
+    hour: "小时",
+    minute: "分钟",
     localTimeHint: "按运行设备的本地时间",
     shortWeekday0: "日",
     shortWeekday1: "一",

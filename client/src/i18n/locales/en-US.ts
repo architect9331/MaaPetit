@@ -2140,6 +2140,8 @@ export default {
     dialogDesc: "Applies to “{{name}}” · Missed or failed runs are logged automatically",
     deletePolicyBtn: "Delete schedule",
     savePolicyBtn: "Save schedule",
+    hour: "Hour",
+    minute: "Minute",
     localTimeHint: "Host local time",
     shortWeekday0: "Su",
     shortWeekday1: "Mo",
