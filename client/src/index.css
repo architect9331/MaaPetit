@@ -241,6 +241,9 @@ body {
     'Roboto',
     'Oxygen',
     'Ubuntu',
+    'Microsoft YaHei UI',
+    'PingFang SC',
+    'Noto Sans SC Variable',
     sans-serif;
   background-color: var(--color-bg-primary);
   color: var(--color-text-primary);

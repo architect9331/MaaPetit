@@ -323,6 +323,26 @@ function BrowserSession() {
   );
 }
 
+class AppErrorBoundary extends React.Component<React.PropsWithChildren> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main role="alert" className="grid h-screen place-content-center gap-4 bg-bg-primary text-text-primary">
+        <h1>{i18n.t('common.error')}</h1>
+        <button className="mp-btn mp-btn-primary" onClick={() => window.location.reload()}>
+          {i18n.t('common.retry')}
+        </button>
+      </main>
+    );
+  }
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     {isFishingOverlay ? (
@@ -335,7 +355,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       <DebugOverlayApp />
     ) : (
       <AppTooltipProvider delayDuration={300}>
-        {isTauri() ? <App /> : <BrowserSession />}
+        <AppErrorBoundary>
+          {isTauri() ? <App /> : <BrowserSession />}
+        </AppErrorBoundary>
       </AppTooltipProvider>
     )}
   </React.StrictMode>,

@@ -127,6 +127,18 @@ export function ContextMenu({ items, position, onClose }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [submenuDirection, setSubmenuDirection] = useState<'left' | 'right'>('right');
 
+  useEffect(() => {
+    const trigger = document.activeElement;
+    const menu = menuRef.current;
+    if (!(trigger instanceof HTMLElement) || !trigger.matches(':focus-visible')) return;
+    menu?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    return () => {
+      if (trigger.isConnected && document.activeElement === document.body) {
+        trigger.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
   // 点击外部关闭菜单
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
