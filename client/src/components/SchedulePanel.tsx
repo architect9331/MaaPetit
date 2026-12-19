@@ -159,11 +159,11 @@ export function ScheduleQuickPopover({
   );
 
   const footerBar = (
-    <div className="flex items-center px-5 py-3">
+    <div className="flex items-center px-3 py-1.5">
       <button
         type="button"
         onClick={onAddPolicy}
-        className="inline-flex items-center gap-1 text-reading font-medium text-accent hover:text-accent-hover transition-colors"
+        className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-reading font-medium text-accent hover:bg-bg-hover transition-colors"
       >
         <Plus className="w-3.5 h-3.5" />
         <span>{t('schedule.addPolicyBtn')}</span>
@@ -390,10 +390,10 @@ function SinglePolicyEditorModal({
                 type="button"
                 onClick={toggleEveryday}
                 className={clsx(
-                  'h-8 px-2.5 rounded-md border text-xs font-medium transition-colors',
+                  'mp-hover-overlay h-8 px-2.5 rounded-md border text-xs font-medium transition-colors',
                   weekdays.length === 7
                     ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-semibold'
-                    : 'border-border-strong bg-bg-elevated text-text-secondary hover:border-accent',
+                    : 'border-border-strong bg-bg-elevated text-text-secondary',
                 )}
               >
                 {t('schedule.everyday')}
@@ -407,10 +407,10 @@ function SinglePolicyEditorModal({
                     onClick={() => toggleWeekday(day)}
                     data-mp-tooltip={weekdayLabels[day]}
                     className={clsx(
-                      'w-8 h-8 rounded-md border text-xs font-medium transition-colors inline-flex items-center justify-center',
+                      'mp-hover-overlay w-8 h-8 rounded-md border text-xs font-medium transition-colors inline-flex items-center justify-center',
                       active
                         ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-semibold'
-                        : 'border-border-strong bg-bg-elevated text-text-secondary hover:border-accent',
+                        : 'border-border-strong bg-bg-elevated text-text-secondary',
                     )}
                   >
                     {shortWeekdayLabels[day] ?? weekdayLabels[day]}

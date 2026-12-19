@@ -193,12 +193,12 @@ textarea.mp-input {
   box-shadow: var(--mp-shadow-ctrl);
   transition: background-color var(--mp-motion-press) var(--mp-ease), border-color var(--mp-motion-press) var(--mp-ease), box-shadow var(--mp-motion-press) var(--mp-ease), opacity var(--mp-motion-press) var(--mp-ease), transform var(--mp-motion-press) var(--mp-ease);
 }
-.mp-btn:where(:not(.mp-btn-primary)):hover:not(:disabled) {
-  border-color: var(--color-border-strong);
-  filter: brightness(0.985);
-}
-html.dark .mp-btn:where(:not(.mp-btn-primary)):hover:not(:disabled) {
-  filter: brightness(1.08);
+/* Layer neutral hover over the control's fill, including selected and translucent controls. */
+:is(
+  .mp-btn:not(.mp-btn-primary, .mp-btn-ghost, .mp-btn-danger, .mp-btn-warn),
+  .mp-icon-btn, .mp-select-trigger, .mp-sidebar-toggle, button.mp-btn-selected, .mp-hover-overlay
+):hover:not(:disabled, [aria-disabled="true"]) {
+  background-image: linear-gradient(var(--color-bg-hover), var(--color-bg-hover));
 }
 .mp-btn:disabled {
   opacity: 0.5;
@@ -297,10 +297,6 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
 }
 .mp-icon-btn:hover:not(:disabled) {
   color: var(--color-text-primary);
-  filter: brightness(0.985);
-}
-html.dark .mp-icon-btn:hover:not(:disabled) {
-  filter: brightness(1.08);
 }
 .mp-icon-btn:disabled {
   opacity: 0.45;
@@ -796,12 +792,6 @@ table.mp-table.mp-table-compact td {
   box-shadow: var(--mp-shadow-ctrl);
   color: var(--color-text-primary);
   text-align: left;
-}
-.mp-select-trigger:hover:not(:disabled) {
-  filter: brightness(0.985);
-}
-html.dark .mp-select-trigger:hover:not(:disabled) {
-  filter: brightness(1.06);
 }
 .mp-select-trigger:focus-visible {
   border-color: var(--color-accent);
@@ -1448,10 +1438,6 @@ html[data-mp-motion='off']
 }
 .mp-sidebar-toggle:hover:not(:disabled) {
   color: var(--color-text-primary);
-  filter: brightness(0.985);
-}
-html.dark .mp-sidebar-toggle:hover:not(:disabled) {
-  filter: brightness(1.08);
 }
 @media (any-hover: none) {
   .mp-sidebar-toggle {
