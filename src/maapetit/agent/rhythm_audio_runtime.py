@@ -128,9 +128,9 @@ _SILENCE.setflags(write=False)
 # in-song gap between the last note of one LISTEN bar and the first note of the
 # next can reach ~2.1 bars, so leave a full bar of headroom.
 PHASE_END_SILENCE_BARS = 3.0
-# Before the chart tracker has a grid, note silence ends no session younger than this
-# (as long as the session waits for its first phase): the first rounds can be a few
-# notes the music masks.
+# Until a chart is locked, note silence ends no session younger than this (as long as
+# the session waits for its first phase): the first rounds can be a few notes the music
+# masks, also on a grid placed at once (a whoosh start on a tempo the song card gave).
 START_SILENCE_GRACE_SEC = 20.0
 # Whooshes mark LISTEN starts two bars apart. Adjacent valid whooshes in this range
 # give the real song tempo (the 3-2-1 count-in is only a two-gap estimate).
@@ -602,8 +602,8 @@ class RhythmAudioRuntime:
         ``PHASE_ANCHOR_TOL`` of the predicted LISTEN start re-anchors the phase (a
         cue-shaped false positive farther away is ignored). Missing whooshes only
         free-run between anchors; only a long gap in detected notes (celebration/lobby)
-        ends the session, and not before ``START_SILENCE_GRACE_SEC`` while the chart
-        tracker has no grid. Once the chart tracker has placed the grid of the one tempo
+        ends the session, and not before ``START_SILENCE_GRACE_SEC`` while no chart is
+        locked. Once the chart tracker has placed the grid of the one tempo
         left (``ChartTracker.clock``), that grid is the phase clock; once a chart is
         locked, its fitted grid is, quiet notes do not end the session, and "END" follows
         its last PLAY bar.
@@ -654,7 +654,7 @@ class RhythmAudioRuntime:
         phase = "LISTEN" if index % 2 == 0 else "PLAY"
         if locked is not None:
             return phase
-        if (tracker is not None and grid is None and self.initial_ts is not None
+        if (tracker is not None and self.initial_ts is not None
                 and now - self.initial_ts < START_SILENCE_GRACE_SEC):
             return phase
 

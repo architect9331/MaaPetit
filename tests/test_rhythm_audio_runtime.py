@@ -670,6 +670,22 @@ class TestRuntimeCharts(unittest.TestCase):
         self.assertEqual(rt.banner_phase(origin + 4 * bar + 0.05), "LISTEN")    # 8 s of silence
         self.assertIsNone(rt.banner_phase(origin + 10 * bar + 0.05))            # past the grace
 
+    def test_note_silence_does_not_end_a_young_session_on_a_placed_grid(self) -> None:
+        # A whoosh on a tempo the song card gave places the grid at once; the notes of the
+        # next rounds can still all be masked before a chart locks.
+        rt = rar.RhythmAudioRuntime(bar=2.0)
+        tracker = mock.Mock()
+        tracker.tempo.return_value = 2.0
+        tracker.grid.return_value = None              # no chart locked
+        tracker.clock.return_value = (10.0, 2.0)      # the grid is placed
+        rt.tracker = tracker
+        rt.initial_ts = 10.13
+        rt.detector.whooshes = [10.0]
+        rt.detector.notes = [Note(10.5, "A", 0.9)]
+        self.assertEqual(rt.banner_phase(10.3), "LISTEN")
+        self.assertEqual(rt.banner_phase(10.0 + 4 * 2.0 + 0.05), "LISTEN")   # 8 s of silence
+        self.assertIsNone(rt.banner_phase(10.0 + 11 * 2.0 + 0.05))           # past the grace
+
     def test_the_whoosh_of_the_banner_bar_starts_the_phase_before_it_is_valid(self) -> None:
         rt = rar.RhythmAudioRuntime(bar=2.181)
         rt.initial_ts = 10.13

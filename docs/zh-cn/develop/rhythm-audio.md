@@ -125,7 +125,7 @@ uv run --no-project --with numpy==1.26.4 --with scipy==1.13.1 python tests/fixtu
 - 按键排程使用 whoosh 拟合出的标准 bar。`t_play - t_listen` 是合成相位的间隔，相位在小节中途重锚或轮询抖动时会变化（实测 2.75–2.88 s，真值 2.82 s）。直接拿它当 PLAY 的 bar 长度，会让整个小节的音符整体提前或延后。现在用 `bar_period`（拍子时钟推得的 bar）替换这个间隔，谱面 offset 加上 `bar_period - bar_dur` 的修正；PLAY 期间晚到的音符同样修正。
 - 过滤后的音符吸附到拍子网格（`beat_zero + k * beat_period / 4`），点击使用格点时间；没有 3-2-1 的中途进场才退回 `bar / 4` 网格。吸附只消除检测抖动，不做全局时移。
 - 只有带 LISTEN 音符的 whoosh 才用于重锚合成相位，启动相位的 whoosh 由 banner 时间约束，音乐里的 whoosh 形状误检不会凭空造出回合。锚定之后相位跟随修正后的拍子时钟，连续漏检 whoosh 不会中断会话。
-- 会话结束：锁定谱面后，在它最后一个 PLAY 小节结束时收尾（见下文「谱面锁定」）。没有锁定谱面时由音频活动判定：连续 3 个小节没有检出任何音符（庆祝或回到大厅）时，`banner_phase()` 返回 `None`，再按 4.2 s 无相位超时退出；追踪器还没有网格时，开局 20 s 内不按这条规则结束。
+- 会话结束：锁定谱面后，在它最后一个 PLAY 小节结束时收尾（见下文「谱面锁定」）。没有锁定谱面时由音频活动判定：连续 3 个小节没有检出任何音符（庆祝或回到大厅）时，`banner_phase()` 返回 `None`，再按 4.2 s 无相位超时退出；开局 20 s 内不按这条规则结束。
 - 单个异常的小节间隔（漏检导致 2–3 倍 bar）会被替换：音频模式用 `beat_period × 4`，视觉模式用最近几个小节的中位数。修正 `t_listen` 后再取谱面，异常值不进入 `bar_durations`。
 - PLAY 开始时还没有检出音符的回合，由 `round_notes()` 找最近的 whoosh；whoosh 漏检时按上一个锚点加 bar 外推。
 - 会话时钟（帧时间、相位与按键排程）使用 `time.perf_counter()`，与音频块的 `t` 是同一个时钟，`clock_offset` 恒为 0。Windows 上 Python 3.12 的 `time.monotonic()` 每 15.6 ms 才走一格，按键时间会随之抖动。
@@ -149,7 +149,7 @@ uv run --no-project --with numpy==1.26.4 --with scipy==1.13.1 python tests/fixtu
 - 出谱时还有证据没完整的轮次是临时谱面：第一个音按下前再向追踪器要一次，届时不再成立就改按检出音符。迟到超过 50 ms 的谱面音跳过，不补按。
 - 收尾：锁定谱面的最后一个 PLAY 小节结束 0.1 s 后，`banner_phase()` 返回 `"END"`，会话结束。
 
-开局的 whoosh 可能被音乐盖住。等不到 banner 所在小节的 whoosh 时，相位钟改从 banner 起步：首个 banner 帧减去 `BANNER_LAG_SEC = -0.02 s`（即往后推 20 ms）当作这一小节的起点（实机四场的首个 banner 帧比小节起点早 57、41 ms，晚 7、24 ms）。旧值 0.10 s 沿用了早先约 130 ms 的 banner 延迟，起点因此早 76–157 ms，超过半个十六分，按音符相位对齐时网格会整体早一个十六分。这样的起点可能偏几十毫秒，所以每个曲速的网格要先按检出音符的十六分相位对齐：取它各 LISTEN 小节里检出音符相对十六分格的圆周平均，至少 6 个音、合成长度不低于 0.75 才算对齐（实机里错误曲速的 6 个音也到过 0.63–0.65）。读到曲目卡时，已知谱面的网格直接按主持人的音定位，见下文「曲目识别」。三十二分音符落在半格，只会削弱一致性，不会带偏方向。对齐之前，这个曲速的轮次不打分，也不参与比较；错误曲速的音符一轮之内就偏离它的十六分格，很少能对齐。追踪器还没有网格时，开局 20 s 内连续几个小节检不出音符也不结束会话：有的歌头几轮每轮只有两个音，可能全被音乐盖住。
+开局的 whoosh 可能被音乐盖住。等不到 banner 所在小节的 whoosh 时，相位钟改从 banner 起步：首个 banner 帧减去 `BANNER_LAG_SEC = -0.02 s`（即往后推 20 ms）当作这一小节的起点（实机四场的首个 banner 帧比小节起点早 57、41 ms，晚 7、24 ms）。旧值 0.10 s 沿用了早先约 130 ms 的 banner 延迟，起点因此早 76–157 ms，超过半个十六分，按音符相位对齐时网格会整体早一个十六分。这样的起点可能偏几十毫秒，所以每个曲速的网格要先按检出音符的十六分相位对齐：取它各 LISTEN 小节里检出音符相对十六分格的圆周平均，至少 6 个音、合成长度不低于 0.75 才算对齐（实机里错误曲速的 6 个音也到过 0.63–0.65）。读到曲目卡时，已知谱面的网格直接按主持人的音定位，见下文「曲目识别」。三十二分音符落在半格，只会削弱一致性，不会带偏方向。对齐之前，这个曲速的轮次不打分，也不参与比较；错误曲速的音符一轮之内就偏离它的十六分格，很少能对齐。锁定谱面之前，开局 20 s 内连续几个小节检不出音符也不结束会话：有的歌头几轮每轮只有两个音，可能全被音乐盖住，网格已经放好时也一样。
 
 ## 曲目识别
 
@@ -209,7 +209,7 @@ uv run --no-project --with numpy==1.26.4 --with scipy==1.13.1 python tests/fixtu
 | `BANNER_LAG_SEC` | -0.02 s | `rhythm_audio_runtime.py` | 音频时钟上，首个 banner 帧比所在小节起点晚多少（负值为早）；whoosh 被盖住时，相位钟从 banner 帧减去它起步 |
 | `BANNER_WHOOSH_EARLY` / `BANNER_WHOOSH_LATE` | 0.5 / 0.15 s | `rhythm_audio_runtime.py` | 落在 banner 推算的小节起点前后这个范围内的 whoosh 启动相位钟 |
 | `BANNER_START_WAIT_SEC` | 0.6 s | `rhythm_audio_runtime.py` | 等这个 whoosh 的时间，过后从 banner 起步 |
-| `START_SILENCE_GRACE_SEC` | 20 s | `rhythm_audio_runtime.py` | 追踪器还没有网格时，开局这段时间内音符静音不结束会话 |
+| `START_SILENCE_GRACE_SEC` | 20 s | `rhythm_audio_runtime.py` | 锁定谱面之前，开局这段时间内音符静音不结束会话 |
 | `SONG_END_GRACE_SEC` | 0.1 s | `rhythm_audio_runtime.py` | 锁定谱面的最后一个 PLAY 小节结束后多久收尾 |
 | `DECIDE_LEAD` / `LOCK_LEAD` | 2 / 6 | `rhythm_chart_tracker.py` | 按谱面出谱、锁定谱面所需的领先分数 |
 | `LIBRARY_TEMPO_TOL` | 2.5% | `rhythm_chart_tracker.py` | whoosh 间隔估计吸附到谱库曲速的范围 |
