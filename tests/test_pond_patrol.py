@@ -279,6 +279,39 @@ class PondPatrolTests(unittest.TestCase):
         # Coastal casts keep their tighter recentre threshold.
         self.assertIsNotNone(plan(25, 0., tracked=still, center_nudges_done=0, predictive_lead=True)[0])
 
+    def test_pond_tolerances_are_measured_in_16x9_reference_pixels(self):
+        plan = cv._plan_verified_center_nudge
+        still = cv._TrackedFish.from_live(self.fish, 0.)
+        # 16:10 squeezes y by 0.9 and 21:9 squeezes x by 0.744 after normalization.
+        for scale, edge, expect_nudge in (
+            ((1.0, 0.9), (0., 34.), False),    # 37.8 reference px
+            ((1.0, 0.9), (0., 38.), True),     # 42.2 reference px
+            ((0.744, 1.0), (31., 0.), True),   # 41.7 reference px
+            ((0.744, 1.0), (29., 0.), False),  # 39.0 reference px
+        ):
+            with self.subTest(scale=scale, edge=edge):
+                vec = plan(*edge, tracked=still, center_nudges_done=0, predictive_lead=True,
+                           full_pond_move=True, pond_lead=(0., 0.), view_scale=scale)[0]
+                self.assertEqual(vec is not None, expect_nudge)
+        self.assertEqual(cv.capture_view_scale(SimpleNamespace()), (1.0, 1.0))
+        rt = SimpleNamespace(capture_horizontal_scale=1.0, capture_vertical_scale=0.9)
+        self.assertEqual(cv.capture_view_scale(rt), (1.0, 0.9))
+        # A neighbour 110 px away (outside the 87 px gate) looks 82 px away when squeezed on ultrawide.
+        target = cv._TrackedFish.from_live(self.fish, 0.)
+        neighbour = replace(self.fish, cx=self.fish.cx + 110 * 0.744)
+        self.assertTrue(cv._is_pond_target(neighbour, target, (0., 0.), 0.39))
+        self.assertFalse(cv._is_pond_target(neighbour, target, (0., 0.), 0.39, (0.744, 1.0)))
+
+    def test_pond_reach_arc_follows_the_normalized_aspect(self):
+        from maapetit.agent.inland_fishing_vision import within_pond_cast_reach
+        # Find a fish just outside the 16:9 arc straight ahead, then squeeze it as 16:10 would.
+        far = next(y for y in range(360, 0, -1) if not within_pond_cast_reach(replace(self.fish, cx=640, cy=y)))
+        outside = replace(self.fish, cx=640, cy=far)
+        squeezed = replace(outside, cy=360 + (far - 360) * 0.9)
+        self.assertTrue(within_pond_cast_reach(squeezed))
+        self.assertFalse(within_pond_cast_reach(squeezed, (1.0, 0.9)))
+        self.assertEqual(within_pond_cast_reach(outside, (1.0, 1.0)), within_pond_cast_reach(outside))
+
     def test_patrol_to_occluded_white_ring_leads_on_first_input_only(self):
         for bank in (False, True):
             with self.subTest(bank=bank):

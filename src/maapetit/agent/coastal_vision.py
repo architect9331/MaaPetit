@@ -3979,9 +3979,27 @@ def _pond_projected_target(target: _TrackedFish, shift: tuple[float, float], now
     return (target.x + shift[0] + target.vx * lead, target.y + shift[1] + target.vy * lead)
 
 
-def _is_pond_target(fish: FishShadow, target: _TrackedFish, shift: tuple[float, float], now: float) -> bool:
+def capture_view_scale(runtime: object) -> tuple[float, float]:
+    """Residual (horizontal, vertical) squeeze of the normalized 1280x720 frame."""
+    sx = getattr(runtime, "capture_horizontal_scale", 1.0)
+    sy = getattr(runtime, "capture_vertical_scale", 1.0)
+    return (float(sx) if isinstance(sx, (int, float)) and sx > 0 else 1.0,
+            float(sy) if isinstance(sy, (int, float)) and sy > 0 else 1.0)
+
+
+def _ref_dist(dx: float, dy: float, scale: tuple[float, float] = (1.0, 1.0)) -> float:
+    """World distance in 16:9 reference pixels. 16:10 frames arrive squeezed
+    vertically and 21:9 frames horizontally, so undo that before comparing
+    against thresholds measured on 16:9. Window size cancels in normalization."""
+    return math.hypot(dx / scale[0], dy / scale[1])
+
+
+def _is_pond_target(
+    fish: FishShadow, target: _TrackedFish, shift: tuple[float, float], now: float,
+    scale: tuple[float, float] = (1.0, 1.0),
+) -> bool:
     px, py = _pond_projected_target(target, shift, now)
-    return math.hypot(fish.cx - px, fish.cy - py) <= _pond_identity_radius(now - target.last_seen_at)
+    return _ref_dist(fish.cx - px, fish.cy - py, scale) <= _pond_identity_radius(now - target.last_seen_at)
 
 
 def _subpixel_peak_2d(res: Frame, mx: int, my: int) -> tuple[float, float]:
@@ -5963,6 +5981,7 @@ def _observe_flick(
     if ret is not None and fish is not None and any(f is fish for f in fishes):
         anchor = (fish.cx, fish.cy)
         radius = _fish_tracking_radius(0)
+        scale = (1.0, 1.0)
         if previous is not None and not reset:
             anchor = (previous.x + shift[0], previous.y + shift[1])
             radius = _fish_tracking_radius(now - previous.last_seen_at)
@@ -5970,7 +5989,8 @@ def _observe_flick(
                 # The opening push moves the camera too far to bound by swim speed.
                 # Later moves must not measure a school neighbour as fish speed or gain.
                 radius = _pond_identity_radius(now - previous.last_seen_at)
-        matches = [f for f in fishes if math.hypot(f.cx - anchor[0], f.cy - anchor[1]) <= radius]
+                scale = capture_view_scale(runtime)
+        matches = [f for f in fishes if _ref_dist(f.cx - anchor[0], f.cy - anchor[1], scale) <= radius]
         valid = len(matches) == 1 and matches[0] is fish
         if previous is not None and not reset and previous.is_gold != fish.is_gold:
             trial.epoch += 1
@@ -6014,6 +6034,7 @@ def _plan_verified_center_nudge(
     predictive_lead: bool,
     pond_lead: tuple[float, float] | None = None,
     full_pond_move: bool = False,
+    view_scale: tuple[float, float] = (1.0, 1.0),
 ) -> tuple[tuple[float, float] | None, float, bool]:
     """Decide whether a verified solid-ring lock should recenter before release.
 
@@ -6031,7 +6052,8 @@ def _plan_verified_center_nudge(
         # its projected position would leave the near-centre tolerance.
         ax, ay = edge_x + pond_lead[0], edge_y + pond_lead[1]
         distance = math.hypot(ax, ay)
-        if center_nudges_done or distance <= skip_offset:
+        judged = _ref_dist(ax, ay, view_scale) if full_pond_move else distance
+        if center_nudges_done or judged <= skip_offset:
             return None, 0.0, True
         if full_pond_move:
             return (ax, ay), 1.0, False
@@ -6061,6 +6083,7 @@ def _plan_verified_center_nudge(
     )
     if full_pond_move:
         min_offset = _POND_RELEASE_TOLERANCE_PX
+        edge_dist = _ref_dist(edge_x, edge_y, view_scale)
     if edge_dist < min_offset:
         return (None, 0.0, False)
     if full_pond_move:
@@ -6098,7 +6121,7 @@ def _pond_recheck_targets(
     if target is not None:
         px, py = _pond_projected_target(target, shift, now)
         own = min(
-            (f for f in compatible if _is_pond_target(f, target, shift, now)),
+            (f for f in compatible if _is_pond_target(f, target, shift, now, capture_view_scale(runtime))),
             key=lambda f: math.hypot(f.cx - px, f.cy - py),
             default=None,
         )
@@ -6212,7 +6235,8 @@ def _confirm_verified_hit(
         previous = cur_target.shifted(*shift)
         dt = captured_at - previous.last_seen_at
         radius = _pond_identity_radius(dt) if pond_direct else _fish_tracking_radius(dt)
-        matches = [f for f in compatible if math.hypot(f.cx - previous.x, f.cy - previous.y) <= radius]
+        scale = capture_view_scale(runtime) if pond_direct else (1.0, 1.0)
+        matches = [f for f in compatible if _ref_dist(f.cx - previous.x, f.cy - previous.y, scale) <= radius]
         if len(matches) == 1 and matches[0] is relocated and previous.is_gold == relocated.is_gold:
             tracked = previous.updated_from_match(relocated, captured_at)
     first_hit = False
@@ -6266,6 +6290,7 @@ def _confirm_verified_hit(
                     predictive_lead=predictive_lead,
                     pond_lead=pond_lead,
                     full_pond_move=full_pond_move,
+                    view_scale=capture_view_scale(runtime),
                 )
             if skipped_moving:
                 runtime.log(f"复核仍锁定移动鱼（偏离 {edge_dist:.0f}px），跳过收心。", detail=True)

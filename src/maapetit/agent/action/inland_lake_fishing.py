@@ -54,6 +54,7 @@ from maapetit.agent.coastal_vision import (
     FishShadow,
     RouteRecast,
     aim_and_cast_reticle,
+    capture_view_scale,
     detect_runtime_reticle,
     match_fish_shadow,
     normalize_fish_target_quality,
@@ -1090,11 +1091,13 @@ def _select_ready_inland_fishes(
     direct_cast: bool = False,
     allow_corner_rescue: bool = True,
     plan_frame: Callable[[Frame, InlandSegResult | None], LineContour2DPlan],
+    view_scale: tuple[float, float] = (1.0, 1.0),
 ) -> tuple[list[FishShadow], LineContour2DPlan | None]:
     """Select cast-ready fish, rescuing adjacent-pond fish before an outside corner turns away."""
     ready = [
         f for f in castable
-        if is_ready_to_cast_inland(f, water_mask=water_mask, bank_aware=bank_aware, direct_cast=direct_cast)
+        if is_ready_to_cast_inland(f, water_mask=water_mask, bank_aware=bank_aware, direct_cast=direct_cast,
+                                   view_scale=view_scale)
     ]
     if ready or not allow_corner_rescue or not approach_shore or water_mask is None:
         return (ready, None)
@@ -1114,6 +1117,7 @@ def _select_ready_inland_fishes(
             direct_cast=direct_cast,
             corner_turn_deg=upcoming_turn_deg,
             approach_shore=True,
+            view_scale=view_scale,
         )
     ]
     return (rescued, plan)
@@ -2254,7 +2258,7 @@ def _confirm_inland_fish(
     )
     # A fish can cross the arc between the scan and the settled frame.
     if require_reach:
-        fishes2 = [f for f in fishes2 if within_pond_cast_reach(f)]
+        fishes2 = [f for f in fishes2 if within_pond_cast_reach(f, capture_view_scale(runtime))]
     matched = match_fish_shadow(
         fishes2,
         (candidate.cx, candidate.cy),
@@ -3727,6 +3731,7 @@ def _run_confirmed_school_session(
                         )
                         if is_ready_to_cast_inland(
                             f, water_mask=alt_water, bank_aware=bank_aware, direct_cast=direct_cast,
+                            view_scale=capture_view_scale(runtime),
                         )
                     ]
                     if alt_ready:
@@ -3779,7 +3784,7 @@ def _run_confirmed_school_session(
         # the outer arc. Leave those visible to patrol without a failed cast,
         # a forced retry or a spatial skip zone.
         if direct_cast and nearby_ready:
-            nearby_ready = [f for f in nearby_ready if within_pond_cast_reach(f)]
+            nearby_ready = [f for f in nearby_ready if within_pond_cast_reach(f, capture_view_scale(runtime))]
             if not nearby_ready:
                 runtime.log("鱼影在当前站位的稳妥抛距外，沿岸靠近后再判断。", detail=True)
         if not nearby_ready:
@@ -4942,6 +4947,7 @@ def _run_inland_session(
                     direct_cast=cast_strategy.key == "flick_cast",
                     allow_corner_rescue=not patrol.legacy_white_line,
                     plan_frame=plan_frame,
+                    view_scale=capture_view_scale(runtime),
                 )
                 if ready_fishes:
                     best_fish = ready_fishes[0]
