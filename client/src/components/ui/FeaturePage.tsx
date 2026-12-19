@@ -1,8 +1,7 @@
-import { useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft } from 'lucide-react';
 import clsx from 'clsx';
-import { SelectionIndicator } from './SelectionIndicator';
 
 type IconType = React.ComponentType<{ className?: string }>;
 
@@ -69,21 +68,6 @@ export function Stat({ label, value, detail, warn }: { label: string; value: Rea
     <p className="text-xs text-text-secondary">{label}</p>
     <p className={clsx('mt-1 text-xl font-semibold tabular-nums', warn && 'text-warning')}>{value}</p>
     {detail && <p className="mt-0.5 text-xs leading-5 text-text-muted">{detail}</p>}
-  </div>;
-}
-
-export function Segmented<T extends string>({ value, options, onChange, label, className }: {
-  value: T;
-  options: readonly (readonly [T, string])[];
-  onChange: (value: T) => void;
-  label: string;
-  className?: string;
-}) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  return <div ref={containerRef} role="group" aria-label={label} className={clsx('mp-segmented mp-has-selection-indicator shrink-0', className)}>
-    <SelectionIndicator containerRef={containerRef} activeKey={value} variant="segmented" />
-    {options.map(([id, text]) => <button key={id} type="button" data-selection-key={id} onClick={() => onChange(id)} aria-pressed={value === id}
-      className={clsx('mp-seg-item relative z-[1]', value === id && 'active')}>{text}</button>)}
   </div>;
 }
 

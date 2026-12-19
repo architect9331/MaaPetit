@@ -1,5 +1,5 @@
 import { Slider } from '@/components/ui/Slider';
-import { PageFrame, PageHeader } from '@/components/ui/PageFrame';
+import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
 import { useAppStore } from '@/stores/appStore';
 import { useModalFocusTrap } from './ui/Modal';
 import { DialogFrame } from './ui/DialogFrame';
@@ -18,7 +18,6 @@ import { AlbumControls } from './handbook/AlbumControls';
 import { CollectionCheck } from './handbook/CollectionCheck';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
-import { TabRail } from './ui/TabRail';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -431,9 +430,12 @@ export function CropWorkbenchModal({
         </p>
       )}
       {isPage ? (
-        <PageHeader backBanner={backBanner}>
-          <div className="mp-page-header-left">
-            <TabRail
+        <PageHeader
+          title={t('redesign.nav.crop')}
+          backBanner={backBanner}
+          navigation={
+            <PageHeaderTabs
+              overflowLabel={t('common.more')}
               ariaLabel={t('cropWorkbench.title')}
               activeId={tab}
               items={cropTabs.map((item) => ({
@@ -445,18 +447,17 @@ export function CropWorkbenchModal({
                 setDetailSeed(null);
                 setTab(id);
               }}
-              className="min-w-0"
             />
-          </div>
-          <div className="mp-page-header-right">
+          }
+          context={
             <HandbookProgressPill
               label={t('handbook.fruitIndexPill', '果实图鉴')}
               current={ownedFruits.size}
               total={totalFruitsCount}
             />
-            <AlbumControls />
-          </div>
-        </PageHeader>
+          }
+          actions={<AlbumControls />}
+        />
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-bg-secondary px-6 py-4">
           <div className="flex items-center gap-3.5 min-w-0">
@@ -522,7 +523,7 @@ export function CropWorkbenchModal({
       )}
 
       {/* 主体内容区 */}
-      <div className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'px-6 py-5 space-y-5')}>
+      <div className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'px-[var(--mp-page-gutter,24px)] py-5 space-y-5')}>
         {!isPage && detailCrop ? <div key={detailCrop.seedId}>
           <HandbookBack onBack={() => setDetailSeed(null)} />
           <CropHandbookDetail crop={detailCrop} owned={ownedFruits} onToggle={toggleOwnedFruit} onRecipe={onJumpToRecipe}

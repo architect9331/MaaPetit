@@ -1,5 +1,6 @@
 import { FloatingScroll } from '@/components/ui/FloatingScroll';
-import { PageFrame, PageHeader } from '@/components/ui/PageFrame';
+import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
+import { Button } from '@/components/ui/Button';
 import { SettingsSearch, type SearchTarget, findSetting } from './settings/SettingsSearch';
 import { settingsPages, resolveSettingsTarget } from './settings/navigation';
 import { Fragment, type UIEvent, useState, useEffect, useRef, useCallback, useMemo } from 'react';
@@ -242,48 +243,40 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   }, [projectInterface, settingsTargetSection, setSettingsTargetSection, tocItems]);
 
   const mobileToolbar = isMobile && (
-    <nav
-      aria-label={t('settings.title')}
-      className="mp-pane-nav shrink-0 px-3"
-    >
-      <div className="mp-tabs">
-        {tocItems.map((item) => {
-          const isActive = effectiveSection === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => selectSection(item.id)}
-              className={clsx('mp-tab', isActive && 'active')}
-            >
-              <span>{t(item.labelKey)}</span>
-            </button>
-          );
-        })}
-      </div>
-    </nav>
+    <PageHeaderTabs
+      overflowLabel={t('common.more')}
+      ariaLabel={t('settings.title')}
+      activeId={effectiveSection}
+      items={tocItems.map((item) => ({ id: item.id, content: t(item.labelKey), ariaLabel: t(item.labelKey) }))}
+      layoutKey={tocItems.map((item) => t(item.labelKey)).join('|')}
+      onSelect={selectSection}
+    />
   );
 
   return (
     <PageFrame split className="mp-motion-scope">
-      <PageHeader>
-        <div className="mp-page-header-left">
-          {!isDesktopShell && (
-            <button
+      <PageHeader
+        title={t('settings.title')}
+        leading={
+          !isDesktopShell ? (
+            <Button
+              variant="quiet"
+              iconOnly
+              icon={<ArrowLeft className="size-4" />}
+              ariaLabel={t('common.backToTasks')}
+              tooltip={t('common.backToTasks')}
               onClick={onClose ?? (() => setCurrentPage('main'))}
-              className="p-2 rounded-lg hover:bg-bg-hover transition-colors"
-            >
-              <ArrowLeft className="w-5 h-5 text-text-secondary" />
-            </button>
-          )}
-          <h1 className="mp-page-title">{t('settings.title')}</h1>
+            />
+          ) : undefined
+        }
+        actions={
           <SettingsSearch pages={tocItems} onSelect={(target) => {
             selectSection(target.section);
             setDestination(target);
           }} />
-        </div>
-        <div className="mp-page-header-right max-sm:hidden">
-          <span className="text-xs text-text-muted whitespace-nowrap">
+        }
+        context={
+          <span className="max-sm:hidden text-xs text-text-muted whitespace-nowrap">
             {effectiveSection === 'about'
               ? null
               : effectiveSection === 'feedback'
@@ -292,9 +285,9 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
                   ? t('redesign.mobile.autoSaveShort', '自动保存')
                   : t('settings.autoSaveHint', '所有修改自动保存')}
           </span>
-        </div>
-      </PageHeader>
-      {mobileToolbar}
+        }
+        navigation={mobileToolbar || undefined}
+      />
 
       {/* 主体区域：左侧纯文本目录 + 右侧单分组全宽内容 */}
       <div className={clsx('mp-page-panes flex-1 min-h-0 flex overflow-hidden relative', !isMobile && 'mp-panes-under-header')}>

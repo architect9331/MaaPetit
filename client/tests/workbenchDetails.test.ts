@@ -105,9 +105,11 @@ describe('workbench detail navigation', () => {
     const tab = buttons.find((entry) => text(entry) === i18n.t('cookingWorkbench.tabCatalog'));
     const sort = buttons.find((entry) => text(entry) === i18n.t('cookingWorkbench.sortDefault'));
     expect(tab?.className).toContain('text-choice');
-    expect(sort?.className).toContain('mp-segmented-item is-active');
+    expect(sort?.className).toContain('mp-seg-item');
+    expect(sort?.className).toContain('is-active');
+    expect(sort?.className).toContain('text-text-primary');
     for (const label of [
-      i18n.t('cookingWorkbench.category'), i18n.t('cookingWorkbench.pureStamina'),
+      i18n.t('cookingWorkbench.category'),
     ]) {
       const element = dom.document.body.elements('span').find((entry) => text(entry) === label);
       expect(element, label).toBeDefined();
@@ -319,17 +321,24 @@ describe('creature planner workbench navigation', () => {
     await click(button(new RegExp(i18n.t('handbook.planForCreature').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))));
     expect(dom.document.body.elements('article').length).toBeGreaterThan(0);
 
-    await click(button(i18n.t(i18n.t('handbook.labels.tafa'))));
-    expect(button(i18n.t(i18n.t('handbook.labels.tafa'))).getAttribute('aria-pressed')).toBe('true');
+    // Area choices stay local to the planner and mark the active one.
+    const hexiaChoice = buttons().find(
+      (entry) => entry.getAttribute('aria-pressed') !== null && text(entry).includes(i18n.t('handbook.labels.hexia')),
+    )!;
+    await click(hexiaChoice);
+    expect(hexiaChoice.getAttribute('aria-pressed')).toBe('true');
 
     // Mode toggle switches back to condition search with mp-dex-card grid
     await click(button(i18n.t('handbook.creatureBrowseTab')));
     expect(dom.document.body.elements('article').length).toBeGreaterThan(0);
-    expect(button(new RegExp('^' + i18n.t('handbook.labels.hexia')))).toBeDefined();
+    expect(button(new RegExp(`^${i18n.t('handbook.labels.hexia')}`))).toBeDefined();
     await click(button(i18n.t('handbook.resetFilters')));
-    expect(button(new RegExp('^' + i18n.t('handbook.labels.allAreas')))).toBeDefined();
-    await click(button(new RegExp('^' + i18n.t('handbook.creaturePlannerTab'))));
-    expect(button(i18n.t('handbook.labels.tafa')).getAttribute('aria-pressed')).toBe('true');
+    expect(button(new RegExp(`^${i18n.t('handbook.labels.allAreas')}`))).toBeDefined();
+    await click(button(new RegExp(`^${i18n.t('handbook.creaturePlannerTab')}`)));
+    const preservedArea = buttons().find(
+      (entry) => entry.getAttribute('aria-pressed') !== null && text(entry).includes(i18n.t('handbook.labels.hexia')),
+    );
+    expect(preservedArea?.getAttribute('aria-pressed')).toBe('true');
 
     expect(errors.mock.calls.flat().join(' ')).not.toContain('same key');
   });

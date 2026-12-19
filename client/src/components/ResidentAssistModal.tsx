@@ -14,7 +14,6 @@ import {
   ClipboardList,
   Compass,
   CookingPot,
-  ExternalLink,
   Fish,
   Footprints,
   Gift,
@@ -44,6 +43,8 @@ import {
 } from '@/types/exploration';
 import { GroupSelection } from './ui/GroupSelection';
 import { SwitchTrack } from './ui/SwitchTrack';
+import { Button } from './ui/Button';
+import { StatusBadge } from './ui/StatusBadge';
 import { openDocsPage } from '@/utils/docsLinks';
 
 export interface AssistItemMeta {
@@ -209,46 +210,47 @@ export function ResidentAssistModal({
   };
 
   const headerContent = isPage ? (
-    <PageHeader>
-      <div className="mp-page-header-left">
-        <h1 className="mp-page-title">{t('redesign.nav.assist')}</h1>
-        <span className="mp-pill mp-pill-neutral shrink-0 tabular-nums">
+    <PageHeader
+      title={t('redesign.nav.assist')}
+      context={
+        <StatusBadge tone="neutral">
           {selectedCount}/{totalCount}
-        </span>
-      </div>
-
-      <div className="mp-page-header-right">
-        <button
-          type="button"
-          data-testid="resident-assist-docs-link"
-          onClick={() => void openDocsPage('manual/features/resident-assist/', language)}
-          data-mp-tooltip={t('docs.openTutorialHint', '在文档中心查看对应教程')}
-          className="mp-btn mp-btn-sm mp-header-action"
-        >
-          <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="mp-header-action-label">{t('docs.tutorial', '教程')}</span>
-          <ExternalLink className="h-3 w-3 opacity-70 mp-header-action-label" aria-hidden="true" />
-        </button>
-        <span className="hidden md:inline-flex h-8 items-center gap-1.5 text-xs text-text-secondary">
-          <kbd className="mp-kbd">{hotkeyLabel}</kbd>
-        </span>
-        <label
-          className="relative flex cursor-pointer items-center gap-2 text-reading font-medium text-text-primary whitespace-nowrap"
-          data-mp-tooltip={t('residentAssist.masterTooltip')}
-        >
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label={t('residentAssist.masterSwitchLabel')}
-            data-testid="resident-assist-master-input"
-            className="peer sr-only"
-            checked={assistEnabled}
-            onChange={(event) => handleToggleMaster(event.target.checked)}
-          />
-          <SwitchTrack checked={assistEnabled} />
-        </label>
-      </div>
-    </PageHeader>
+        </StatusBadge>
+      }
+      actions={
+        <>
+          <Button
+            variant="quiet"
+            icon={<BookOpen className="h-3.5 w-3.5" />}
+            collapseLabel
+            tooltip={t('docs.openTutorialHint', '在文档中心查看对应教程')}
+            ariaLabel={t('docs.tutorial', '教程')}
+            data-testid="resident-assist-docs-link"
+            onClick={() => void openDocsPage('manual/features/resident-assist/', language)}
+          >
+            {t('docs.tutorial', '教程')}
+          </Button>
+          <span className="hidden md:inline-flex h-8 items-center gap-1.5 text-xs text-text-secondary">
+            <kbd className="mp-kbd">{hotkeyLabel}</kbd>
+          </span>
+          <label
+            className="relative flex cursor-pointer items-center gap-2 text-reading font-medium text-text-primary whitespace-nowrap"
+            data-mp-tooltip={t('residentAssist.masterTooltip')}
+          >
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label={t('residentAssist.masterSwitchLabel')}
+              data-testid="resident-assist-master-input"
+              className="peer sr-only"
+              checked={assistEnabled}
+              onChange={(event) => handleToggleMaster(event.target.checked)}
+            />
+            <SwitchTrack checked={assistEnabled} />
+          </label>
+        </>
+      }
+    />
   ) : (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg-primary/60 px-5 py-3.5">
       <div className="flex min-w-0 items-center gap-3">
@@ -356,7 +358,7 @@ export function ResidentAssistModal({
       {/* 主体：桌面端 Chapter 8 三张白卡 + 2 列 1px 分割线网格 / 移动端分组卡片 */}
       <div
         className={clsx(
-          isPage ? 'grow shrink-0 px-6 py-4' : 'flex-1 min-h-0 overflow-y-auto p-4 sm:p-5',
+          isPage ? 'grow shrink-0 px-[var(--mp-page-gutter)] py-4' : 'flex-1 min-h-0 overflow-y-auto p-4 sm:p-5',
         )}
       >
         <div className={clsx(isPage ? 'w-full space-y-3' : 'space-y-3.5')}>

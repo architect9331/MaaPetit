@@ -116,6 +116,25 @@ describe('shared UI primitives (DialogFrame, Segmented & KeycapButton)', () => {
     expect(html).toContain('12');
   });
 
+  it('can render option choices as pressed toggle buttons instead of tabs', () => {
+    const html = renderToStaticMarkup(
+      createElement(Segmented, {
+        semantic: 'toggle',
+        ariaLabel: 'Scope',
+        value: 'day',
+        onChange: vi.fn(),
+        options: [
+          { value: 'day', label: 'Day' },
+          { value: 'month', label: 'Month' },
+        ],
+      }),
+    );
+    expect(html).toContain('role="group"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('aria-pressed="false"');
+    expect(html).not.toContain('role="tablist"');
+  });
+
   it('shows reset button on KeycapButton only when customized and not recording', () => {
     const defaultHtml = renderToStaticMarkup(
       createElement(KeycapButton, {

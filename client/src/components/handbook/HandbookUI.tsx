@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { ModalPortal, useModalFocusTrap } from '../ui/Modal';
 import { CollectionCheck } from './CollectionCheck';
+import { ProgressSummary } from '../ui/StatusBadge';
 import { HandbookItemIcon } from './HandbookItemIcon';
 
 export type HandbookLayout = 'grid' | 'list';
@@ -62,20 +63,13 @@ export function HandbookProgressPill({
   total: number;
   tone?: 'accent' | 'ok';
 }) {
-  const pct = Math.min(100, Math.round((current / Math.max(1, total)) * 100));
   return (
-    <div className="mp-dex-prog" aria-label={`${label} ${current}/${total}`}>
-      <span className="hidden md:inline">{label}</span>
-      <span className="text-text-primary">
-        {current} / {total}
-      </span>
-      <span className="mp-dex-prog-bar hidden md:inline-block" aria-hidden="true">
-        <span
-          className={clsx('mp-dex-prog-fill', (tone === 'ok' || pct === 100) && 'ok')}
-          style={{ width: `${pct}%` }}
-        />
-      </span>
-    </div>
+    <ProgressSummary
+      label={label}
+      current={current}
+      total={total}
+      tone={tone === 'ok' || current >= total ? 'success' : 'accent'}
+    />
   );
 }
 
@@ -88,8 +82,9 @@ export function HandbookModal({
   children,
   saveFailed,
   variant = 'modal',
-  headerLeft,
-  headerExtra,
+  navigation,
+  context,
+  actions,
   backBanner,
   noBodyPadding = false,
 }: {
@@ -101,8 +96,9 @@ export function HandbookModal({
   children: ReactNode;
   saveFailed?: boolean;
   variant?: 'modal' | 'page';
-  headerLeft?: ReactNode;
-  headerExtra?: ReactNode;
+  navigation?: ReactNode;
+  context?: ReactNode;
+  actions?: ReactNode;
   backBanner?: ReactNode;
   noBodyPadding?: boolean;
 }) {
@@ -121,18 +117,13 @@ export function HandbookModal({
   if (isPage) {
     return (
       <PageFrame>
-        <PageHeader backBanner={backBanner}>
-          <div className="mp-page-header-left">
-            {headerLeft ? (
-              headerLeft
-            ) : (
-              <h1 id={titleId} className="mp-page-title">
-                {title}
-              </h1>
-            )}
-          </div>
-          {headerExtra && <div className="mp-page-header-right">{headerExtra}</div>}
-        </PageHeader>
+        <PageHeader
+          title={title}
+          backBanner={backBanner}
+          navigation={navigation}
+          context={context}
+          actions={actions}
+        />
         {saveFailed && (
           <p
             role="alert"
@@ -172,7 +163,7 @@ export function HandbookModal({
           <header className="flex items-center justify-between gap-3 border-b border-border p-4 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
               {navigationBack && <WorkbenchNavigationBack onBack={navigationBack} />}
-              <h2 id={titleId} className="min-w-0 text-lg font-bold">
+              <h2 id={titleId} className="min-w-0 text-choice text-title font-semibold">
                 {title}
               </h2>
             </div>

@@ -27,7 +27,7 @@ import {
   type SessionComparisonMetric,
 } from '@/utils/fishingComparison';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
-import { Segmented } from '@/components/ui/FeaturePage';
+import { Segmented, type SegmentedOption } from '@/components/ui/Segmented';
 
 type ModeFilterKey = 'all' | FishingMode;
 
@@ -188,13 +188,13 @@ export function FishingComparisonCard({
     return null;
   }
 
-  const modeFilterOptions: Array<readonly [ModeFilterKey, string]> = [
-    ['all', TC('allModes')],
-    ['coastal', modeShort('coastal')],
-    ['bazaar_bridge', modeShort('bazaar_bridge')],
-    ['inland_lake', modeShort('inland_lake')],
-    ...(hasSpot ? ([['spot', modeShort('spot')]] as const) : []),
-    ['assist', modeShort('assist')],
+  const modeFilterOptions: SegmentedOption<ModeFilterKey>[] = [
+    { value: 'all', label: TC('allModes') },
+    { value: 'coastal', label: modeShort('coastal') },
+    { value: 'bazaar_bridge', label: modeShort('bazaar_bridge') },
+    { value: 'inland_lake', label: modeShort('inland_lake') },
+    ...(hasSpot ? [{ value: 'spot' as const, label: modeShort('spot') }] : []),
+    { value: 'assist', label: modeShort('assist') },
   ];
 
   return (
@@ -214,18 +214,19 @@ export function FishingComparisonCard({
 
         <div className="flex flex-wrap items-center gap-2">
           <Segmented
-            label={TC('tabLabel')}
+            ariaLabel={TC('tabLabel')}
             value={tab}
             onChange={setTab}
             options={
               [
-                ['sessions', TC('tabSessions')],
-                ['versions', TC('tabVersions')],
+                { value: 'sessions', label: TC('tabSessions') },
+                { value: 'versions', label: TC('tabVersions') },
               ] as const
             }
           />
           <Segmented
-            label={TC('modeFilterLabel')}
+            semantic="toggle"
+            ariaLabel={TC('modeFilterLabel')}
             value={modeFilter}
             onChange={setModeFilter}
             options={modeFilterOptions}

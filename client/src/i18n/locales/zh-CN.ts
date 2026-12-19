@@ -3283,6 +3283,7 @@ export default {
       moreActions: '更多操作',
       refreshStats: '刷新统计',
       statsActions: '统计操作',
+      paneSwitcher: '队列与配置',
       autoSaveShort: '自动保存',
     },
   },

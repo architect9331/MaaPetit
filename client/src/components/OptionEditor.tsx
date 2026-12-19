@@ -378,6 +378,7 @@ export function MaskedOptionInput({
         aria-label={hint}
         aria-pressed={visible}
         disabled={disabled}
+        title={hint}
         onClick={() => setRevealed((current) => !current)}
         // Keep the centering offset when mp-motion-scope animates button translate on hover and press.
         className="absolute right-1 top-1/2 -translate-y-1/2! rounded p-1.5 text-text-muted hover:text-text-primary focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"

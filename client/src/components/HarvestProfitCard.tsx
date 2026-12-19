@@ -13,7 +13,7 @@ import {
   type RadiantPolicy,
 } from '@/utils/fishingProfit';
 import { HARVEST_KIND_META, type HarvestKind, type HarvestProfitEstimate } from '@/utils/harvestStats';
-import { Segmented } from './ui/FeaturePage';
+import { Segmented } from './ui/Segmented';
 
 export interface HarvestProfitCardProps {
   kind: HarvestKind;
@@ -159,12 +159,13 @@ export function HarvestProfitCard({
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="font-medium text-text-secondary">{t('stats.harvest.profit.radiantPolicy')}</span>
               <Segmented
-                label={t('stats.harvest.profit.radiantPolicy')}
+                semantic="toggle"
+                ariaLabel={t('stats.harvest.profit.radiantPolicy')}
                 value={settings.radiantPolicy}
                 onChange={handleRadiantPolicyChange}
                 options={[
-                  ['keep', t('stats.harvest.profit.radiantKeep')],
-                  ['sell_star3', t('stats.harvest.profit.radiantSell')],
+                  { value: 'keep', label: t('stats.harvest.profit.radiantKeep') },
+                  { value: 'sell_star3', label: t('stats.harvest.profit.radiantSell') },
                 ] as const}
               />
             </div>

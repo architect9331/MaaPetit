@@ -12,10 +12,12 @@ import {
   ShieldCheck,
   UserRound,
 } from 'lucide-react';
-import { maskUid } from '@/utils/photoAlbum';
+import { directoryDisplayName, maskUid } from '@/utils/photoAlbum';
 import type { PhotoAlbumAccount } from '@/services/photoAlbumService';
-import { Tooltip } from '@/components/ui/Tooltip';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
+import { ActionMenu } from '@/components/ui/ActionMenu';
+import { Button } from '@/components/ui/Button';
+import { StatusBadge } from '@/components/ui/StatusBadge';
 
 export interface PhotoAlbumHeaderProps {
   accounts: readonly PhotoAlbumAccount[];
@@ -62,26 +64,47 @@ export function PhotoAlbumHeader({
   );
 
   const exportCount = selectedCount > 0 ? selectedCount : visibleCount;
+  const gameDirLabel = displayGameDir ? directoryDisplayName(displayGameDir) : '';
+  const exportLabel =
+    selectedCount > 0
+      ? t('photoAlbum.exportSelected', { count: selectedCount })
+      : t('photoAlbum.exportAll', { count: visibleCount });
+  const sourceMenuItems = [
+    {
+      label: t('photoAlbum.rescan'),
+      icon: <RefreshCw className={clsx('size-4', scanning && 'animate-spin')} />,
+      onSelect: onRescan,
+      disabled: scanning || !hasGameDir,
+    },
+    {
+      label: t('photoAlbum.selectGameDir'),
+      icon: <FolderSearch className="size-4" />,
+      onSelect: onPickGameDir,
+    },
+  ];
 
   return (
-    <PageHeader>
-      <div className="mp-page-header-left overflow-hidden">
-        <h1 className="mp-page-title truncate">{t('photoAlbum.title')}</h1>
-        <span
-          className="hidden xl:inline-flex items-center gap-1 rounded-full border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] px-2 h-5 text-caption font-medium text-accent shrink-0"
-          data-mp-tooltip={t('photoAlbum.readOnlyTooltip')}
+    <PageHeader
+      title={t('photoAlbum.title')}
+      context={
+        <>
+        <StatusBadge
+          tone="accent"
+          icon={<ShieldCheck className="h-3 w-3 shrink-0" />}
+          tooltip={t('photoAlbum.readOnlyTooltip')}
+          className="hidden xl:inline-flex"
         >
-          <ShieldCheck className="h-3 w-3 shrink-0" />
-          <span>{t('photoAlbum.readOnlyBadge')}</span>
-        </span>
+          {t('photoAlbum.readOnlyBadge')}
+        </StatusBadge>
         {activeAccount && (
-          <span className="hidden lg:inline-flex items-center rounded-full border border-border bg-bg-panel px-2 h-5 text-caption font-medium tabular-nums text-text-secondary shrink-0">
+          <span className="hidden lg:inline text-xs text-text-muted tabular-nums shrink-0">
             {t('photoAlbum.photoCountPill', { count: activeAccount.photoCount })}
           </span>
         )}
-      </div>
-
-      <div className="mp-page-header-right">
+        </>
+      }
+      actions={
+        <>
         {accounts.length > 0 && (
           <div className="flex items-center gap-1">
             {accounts.length > 1 ? (
@@ -100,58 +123,39 @@ export function PhotoAlbumHeader({
                 <span>{revealUid ? activeAccount?.uid : maskUid(activeAccount?.uid ?? '')}</span>
               </span>
             )}
-            <button
-              type="button"
-              className="mp-icon-btn"
+            <Button
+              variant="quiet"
+              iconOnly
+              icon={revealUid ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              ariaLabel={revealUid ? t('photoAlbum.hideUid') : t('photoAlbum.showUid')}
+              tooltip={revealUid ? t('photoAlbum.hideUid') : t('photoAlbum.showUid')}
               onClick={onToggleRevealUid}
-              data-mp-tooltip={revealUid ? t('photoAlbum.hideUid') : t('photoAlbum.showUid')}
-              aria-label={revealUid ? t('photoAlbum.hideUid') : t('photoAlbum.showUid')}
-            >
-              {revealUid ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-            </button>
+            />
           </div>
         )}
 
-        <Tooltip content={t('photoAlbum.rescan')}>
-          <button
-            type="button"
-            className="mp-ghost-icon"
-            disabled={scanning || !hasGameDir}
-            onClick={onRescan}
-            aria-label={t('photoAlbum.rescan')}
-          >
-            <RefreshCw className={clsx('size-4', scanning && 'animate-spin')} />
-          </button>
-        </Tooltip>
+        <ActionMenu
+          label={gameDirLabel || t('photoAlbum.selectGameDir')}
+          tooltip={displayGameDir || t('photoAlbum.selectGameDir')}
+          icon={<FolderSearch className="h-3.5 w-3.5" />}
+          items={sourceMenuItems}
+          showLabel
+          collapseLabel
+        />
 
-        <button
-          type="button"
-          className="mp-btn mp-btn-sm mp-header-action"
-          onClick={onPickGameDir}
-          data-mp-tooltip={displayGameDir || t('photoAlbum.selectGameDir')}
-        >
-          <FolderSearch className="h-3.5 w-3.5" />
-          <span className="mp-header-action-label">{t('photoAlbum.selectGameDir')}</span>
-        </button>
-
-        <button
-          type="button"
-          className="mp-btn mp-btn-sm mp-btn-primary"
+        <Button
+          variant="primary"
+          icon={exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+          collapseLabel
+          tooltip={exportLabel}
+          ariaLabel={exportLabel}
           disabled={exporting || !activeAccount || exportCount === 0}
           onClick={onExport}
         >
-          {exporting ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Download className="h-3.5 w-3.5" />
-          )}
-          <span>
-            {selectedCount > 0
-              ? t('photoAlbum.exportSelected', { count: selectedCount })
-              : t('photoAlbum.exportAll', { count: visibleCount })}
-          </span>
-        </button>
-      </div>
-    </PageHeader>
+          {exportLabel}
+        </Button>
+        </>
+      }
+    />
   );
 }

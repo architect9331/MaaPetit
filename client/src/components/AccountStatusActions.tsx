@@ -324,7 +324,7 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
       {/* 六大工作台 */}
       <div className="grid grid-cols-3 gap-2">
         {workbenches.map(({ type, icon: Icon, title }) => (
-          <button key={type} type="button" onClick={() => openTile(type)} data-mp-tooltip={t(title)} aria-haspopup="dialog"
+              <button key={type} type="button" onClick={() => openTile(type)} data-mp-tooltip={t(title)} title={t(title)} aria-haspopup="dialog"
             className="group flex min-w-0 flex-col items-center gap-1.5 rounded-xl border border-border/70 bg-bg-primary px-1 py-2.5 text-center hover:border-accent/50 hover:bg-accent/10">
             <span className="grid h-8 w-8 place-items-center rounded-lg bg-accent/10 text-accent"><Icon size={16} /></span>
             <span className="max-w-full text-body font-semibold leading-tight text-text-primary [overflow-wrap:anywhere]">{t(title)}</span>

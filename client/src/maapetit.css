@@ -304,27 +304,6 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   cursor: not-allowed;
 }
 
-/* 顶部操作按钮的窄窗收起契约（<1024px，与悬浮小地图按钮的收起断点一致）：
-   - .mp-header-action-label：文字视觉隐藏，保留读屏名称（勿用 hidden lg:inline，
-     display:none 会连读屏名称一起移除）。
-   - .mp-header-action：按钮收为 32px 方形（定义在 @layer components 之后）。
-   适用于主工作区顶部（新建自动流/最近关闭/小地图/定时/开始停止），
-   以及页面级 .mp-page-header-right 操作区（聚合站、统计、本地相册、常驻辅助）。
-   新增顶部图标按钮时请复用这两个类，不要另造断点。 */
-@media (max-width: 1023px) {
-  .mp-header-action-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border-width: 0;
-  }
-}
-
 /* Keep a draggable strip before the caption buttons even when every tab is occupied. */
 .mp-window-controls {
   height: var(--mp-header-height);
@@ -427,15 +406,22 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
 }
 .mp-page-header {
   height: var(--mp-page-inset);
-  padding: 0 var(--mp-page-gutter);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
+  padding-inline: var(--mp-page-gutter);
   position: sticky;
   top: 0;
   z-index: 30;
   flex-shrink: 0;
+}
+.mp-page-header-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
 }
 /* Filtering the pseudo-element keeps fixed menus relative to the viewport. */
 .mp-page-header::before {
@@ -476,27 +462,235 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
     }
   }
 }
-.mp-page-header-left {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
 .mp-page-header-right {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  min-width: 0;
+  margin-left: auto;
+}
+.mp-page-header-context,
+.mp-page-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mp-page-header-actions {
+  flex-shrink: 0;
 }
 .mp-page-title {
   font-size: var(--text-title);
   font-weight: 600;
-  letter-spacing: -0.015em;
-  line-height: 24px;
-  color: var(--color-text-primary);
+  line-height: var(--text-title--line-height);
   white-space: nowrap;
   flex-shrink: 0;
+}
+.mp-page-toolbar {
+  flex-shrink: 0;
+  padding: 10px var(--mp-page-gutter, 24px);
+}
+
+/* Shared action primitive: one quiet base, one accent focus, one compact label rule. */
+.mp-action {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  min-width: 0;
+  padding-inline: 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 120ms var(--mp-ease), border-color 120ms var(--mp-ease), color 120ms var(--mp-ease);
+}
+.mp-action:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+.mp-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.mp-action svg {
+  flex-shrink: 0;
+}
+.mp-action-sm {
+  height: 28px;
+  padding-inline: 8px;
+  font-size: 12px;
+}
+.mp-action-icon {
+  width: 32px;
+  min-width: 32px;
+  padding-inline: 0;
+}
+.mp-action-sm.mp-action-icon {
+  width: 28px;
+  min-width: 28px;
+}
+.mp-action-secondary {
+  border-color: var(--color-border);
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+}
+.mp-action-secondary:hover:not(:disabled) {
+  border-color: var(--color-border-strong);
+  background: var(--color-bg-hover);
+}
+.mp-action-primary {
+  border-color: transparent;
+  background: var(--color-cta-bg, var(--color-accent));
+  color: var(--color-cta-text, var(--color-on-accent));
+  font-weight: 600;
+}
+.mp-action-primary:hover:not(:disabled) {
+  background: var(--color-cta-hover, var(--color-accent-hover));
+  color: var(--color-cta-hover-text, var(--color-cta-text, var(--color-on-accent)));
+}
+.mp-action-danger {
+  color: var(--color-error);
+}
+.mp-action-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-error) 10%, transparent);
+  color: var(--color-error);
+}
+.mp-action-warning {
+  color: var(--color-warning);
+}
+.mp-action-warning:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-warning) 12%, transparent);
+  color: var(--color-warning);
+}
+@media (max-width: 1023px) {
+  .mp-action-label-collapse {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border-width: 0;
+  }
+}
+@media (max-width: 767px) {
+  .mp-action:not(.mp-action-sm) {
+    height: 36px;
+  }
+  .mp-action-icon:not(.mp-action-sm) {
+    width: 36px;
+    min-width: 36px;
+  }
+}
+
+/* Compact status and collection progress: quieter than a filled pill button. */
+.mp-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding-inline: 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.mp-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+.mp-status-neutral {
+  border-color: var(--color-border);
+  color: var(--color-text-secondary);
+}
+.mp-status-accent {
+  background: var(--mp-accent-soft);
+  color: var(--color-accent-hover);
+}
+.mp-status-success {
+  background: color-mix(in srgb, var(--color-success) 14%, transparent);
+  color: var(--color-success);
+}
+.mp-status-warning {
+  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
+  color: var(--color-warning);
+}
+.mp-status-danger {
+  background: color-mix(in srgb, var(--color-error) 12%, transparent);
+  color: var(--color-error);
+}
+html.dark .mp-status-accent {
+  color: var(--color-accent);
+}
+.mp-progress-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 24px;
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.mp-progress-summary-label {
+  display: none;
+  color: var(--color-text-muted);
+}
+.mp-progress-summary-value {
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+.mp-progress-summary-total {
+  color: var(--color-text-muted);
+  font-weight: 500;
+}
+.mp-progress-summary-track {
+  display: none;
+  width: 56px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--color-bg-panel);
+  flex-shrink: 0;
+}
+.mp-progress-summary-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-accent);
+  transition: width 180ms var(--mp-ease);
+}
+.mp-progress-summary-fill.is-success {
+  background: var(--color-success);
+}
+@media (min-width: 960px) {
+  .mp-progress-summary-label {
+    display: inline;
+  }
+  .mp-progress-summary-track {
+    display: inline-block;
+  }
 }
 .mp-tabs {
   display: flex;
@@ -562,9 +756,6 @@ html.dark .mp-tab.active .mp-tab-count {
   .mp-page-header {
     gap: 12px;
   }
-  .mp-page-header-left {
-    gap: 16px;
-  }
   .mp-page-title {
     font-size: var(--text-title);
   }
@@ -579,11 +770,9 @@ html.dark .mp-tab.active .mp-tab-count {
   .mp-page-header {
     gap: 10px;
   }
-  .mp-page-header-left {
-    gap: 12px;
-  }
   .mp-page-title {
     font-size: var(--text-heading);
+    line-height: var(--text-heading--line-height);
   }
   .mp-tabs {
     gap: 12px;
@@ -669,6 +858,26 @@ html.dark .mp-selection-indicator-segmented {
 .mp-rail-scroll.mp-has-selection-indicator > .mp-rail-tab:is(.active, .is-active) {
   background: transparent;
   box-shadow: none;
+}
+.mp-rail.mp-has-selection-indicator .mp-rail-tab:is(.active, .is-active) {
+  background: transparent;
+  box-shadow: none;
+}
+.mp-rail-trigger-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mp-rail-trigger-label > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .mp-rail-scroll > .mp-selection-indicator-segmented {
   border-radius: var(--radius-xs);
@@ -1734,29 +1943,6 @@ html.dark .mp-welcome-prose a {
   margin-inline: auto;
 }
 
-/* 顶部操作按钮在窄窗收起文字后统一为 32px 圆角方形，避免同一行出现
-   mp-btn-sm / !px-2 / h-8 px-2 三种不同宽度（图标按钮对齐同一网格）。
-   顺带建立定位上下文，让 mp-header-action-label 的绝对定位收敛在按钮内，
-   调用点无需再各自补 relative。
-   必须留在 layer 之外：Tailwind 的 px-* / w-* 在 @layer utilities，
-   会盖掉 @layer components 里的同名声明。 */
-@media (max-width: 1023px) {
-  .mp-header-action {
-    position: relative;
-    width: 2rem;
-    min-width: 2rem;
-    padding-inline: 0;
-    justify-content: center;
-  }
-}
-
-/* 始终只有图标的顶部按钮（小地图编辑/窗口模式），任何宽度下都是 32px 方形。 */
-.mp-header-icon-action {
-  width: 2rem;
-  min-width: 2rem;
-  padding-inline: 0;
-}
-
 /* 相邻按钮合并为一组的容器（小地图开关/编辑/窗口模式等紧凑工具组）：
    首尾保留 8px 圆角，中间无缝共享边框，悬停/聚焦项抬高层级避免边框被邻项遮挡。 */
 .mp-btn-group {
@@ -1884,11 +2070,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
     --mp-page-inset: 52px;
     --mp-page-gutter: 12px;
   }
+
   .mp-page-header {
     gap: 8px;
   }
 
-  .mp-page-header-left {
+  .mp-page-header-nav,
+  .mp-page-header-context,
+  .mp-page-header-actions {
     gap: 8px;
   }
 
@@ -1898,7 +2087,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
   .mp-page-title {
     font-size: var(--text-heading);
-    line-height: 22px;
+    line-height: var(--text-heading--line-height);
   }
 
   .mp-tabs {

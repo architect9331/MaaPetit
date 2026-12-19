@@ -3,6 +3,7 @@ import clsx from 'clsx';
 import { Sparkles, Star } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
+import { Segmented } from '../ui/Segmented';
 import {
   buildQualityDonutSegments,
   buildStarEstimateDonutSegments,
@@ -107,30 +108,20 @@ export function FishingQualityDonutCard({
             </span>
           )}
         </div>
-        <div role="group" aria-label={T('modeLabel')} className="mp-segmented shrink-0">
-          <button
-            type="button"
-            aria-pressed={mode === 'quality'}
-            onClick={() => {
-              setMode('quality');
-              setHoveredId(null);
-            }}
-            className={clsx('mp-seg-item', mode === 'quality' && 'active')}
-          >
-            {T('modeQuality')}
-          </button>
-          <button
-            type="button"
-            aria-pressed={mode === 'star'}
-            onClick={() => {
-              setMode('star');
-              setHoveredId(null);
-            }}
-            className={clsx('mp-seg-item', mode === 'star' && 'active')}
-          >
-            {T('modeStar')}
-          </button>
-        </div>
+        <Segmented
+          semantic="toggle"
+          ariaLabel={T('modeLabel')}
+          value={mode}
+          onChange={(value) => {
+            setMode(value);
+            setHoveredId(null);
+          }}
+          className="shrink-0"
+          options={[
+            { value: 'quality', label: T('modeQuality') },
+            { value: 'star', label: T('modeStar') },
+          ]}
+        />
       </div>
 
       <div className="p-4 flex-1 flex flex-col justify-between gap-4">

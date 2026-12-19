@@ -1,4 +1,3 @@
-import { SegmentedButton } from '../../ui/Segmented';
 import { Slider } from '@/components/ui/Slider';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
@@ -8,6 +7,7 @@ import { isWindowsOS } from '@/utils/paths';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { TaskSettingsSection } from './TaskSettingsSection';
+import { Segmented } from '../../ui/Segmented';
 
 export function GameEngineSection() {
   const { t } = useTranslation();
@@ -61,23 +61,17 @@ export function GameEngineSection() {
                 </div>
               </div>
               <div className="mp-set-row-right">
-                <div className="mp-segmented" role="group" aria-label={t('settings.hdrCapture')}>
-                  {(
-                    [
-                      { value: 'auto', label: t('settings.hdrModeAuto') },
-                      { value: 'force', label: t('settings.hdrModeForce') },
-                      { value: 'off', label: t('settings.hdrModeOff') },
-                    ] as const
-                  ).map((opt) => (
-                    <SegmentedButton
-                      key={opt.value}
-                      onClick={() => setHdrCaptureMode(opt.value)}
-                      active={hdrCaptureMode === opt.value}
-                    >
-                      {opt.label}
-                    </SegmentedButton>
-                  ))}
-                </div>
+                <Segmented
+                  semantic="toggle"
+                  ariaLabel={t('settings.hdrCapture')}
+                  value={hdrCaptureMode}
+                  onChange={setHdrCaptureMode}
+                  options={[
+                    { value: 'auto', label: t('settings.hdrModeAuto') },
+                    { value: 'force', label: t('settings.hdrModeForce') },
+                    { value: 'off', label: t('settings.hdrModeOff') },
+                  ]}
+                />
               </div>
             </div>
 

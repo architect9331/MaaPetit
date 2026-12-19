@@ -1,10 +1,10 @@
 import clsx from 'clsx';
-import { Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { handbookName } from '@/utils/handbook';
 import type { Creature } from '@/utils/handbookCreatures';
 import { creatureCardInfo, creatureRankTagClass, creatureThumbClass } from './creatureCardInfo';
 import { HandbookItemIcon } from './HandbookItemIcon';
+import { Check } from 'lucide-react';
 
 interface Props {
   item: Creature;
@@ -24,7 +24,7 @@ export function CreatureCard({ item, checked, onOpen, onToggle, slot, compact = 
   const album = slot !== undefined;
   const markLabel = `${t('handbook.markOwned')} · ${name}`;
   const number = album && (
-    <span className="absolute -top-2 left-2 rounded border border-border bg-bg-elevated px-1.5 text-xs font-semibold tabular-nums text-text-secondary">
+    <span className="absolute -top-2 left-2 rounded-xs border border-border bg-bg-elevated px-1.5 text-xs font-semibold tabular-nums text-text-secondary">
       {String(slot).padStart(2, '0')}
     </span>
   );
@@ -104,7 +104,7 @@ export function CreatureCard({ item, checked, onOpen, onToggle, slot, compact = 
             <span className={clsx(
               'inline-flex items-center min-h-6 px-2 py-1 rounded-xs text-center',
               isSeasonRestricted || isTimeRestricted
-                ? 'bg-[#fef3c7] text-[#92400e] dark:bg-[rgba(251,191,36,0.14)] dark:text-[#fcd34d] font-semibold'
+                ? 'mp-chip-gold font-semibold'
                 : 'bg-bg-panel text-text-secondary font-medium',
             )}>
               {seasonPart} · {timePart}

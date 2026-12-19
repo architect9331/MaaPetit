@@ -16,6 +16,7 @@ import {
 } from '@/services/updateService';
 import { isTauri, loggers } from '@/utils';
 import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';
+import { TabRail } from '@/components/ui/TabRail';
 
 export type ChangelogTab = 'current' | 'history';
 
@@ -182,31 +183,35 @@ export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogMod
 
           {/* 当前版本 / 历史版本切换栏 */}
           {loadState.status === 'ready' && loadState.entries.length > 0 && (
-            <div
-              role="tablist"
-              aria-label={t('changelog.title')}
-              className="mp-segmented mx-5 my-2.5 self-start shrink-0"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'current'}
-                onClick={() => setTab('current')}
-                className={clsx('mp-seg-item', tab === 'current' && 'active')}
-              >
-                <ScrollText className="w-3.5 h-3.5" aria-hidden="true" />
-                {t('changelog.currentTab')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'history'}
-                onClick={() => setTab('history')}
-                className={clsx('mp-seg-item', tab === 'history' && 'active')}
-              >
-                <History className="w-3.5 h-3.5" aria-hidden="true" />
-                {t('changelog.historyTab', { count: loadState.entries.length })}
-              </button>
+            <div className="mx-5 my-2.5 min-w-0 self-start shrink-0 flex">
+              <TabRail<ChangelogTab>
+                overflowMode="menu"
+                overflowLabel={t('common.more')}
+                ariaLabel={t('changelog.title')}
+                activeId={tab}
+                onSelect={setTab}
+                items={[
+                  {
+                    id: 'current',
+                    content: (
+                      <>
+                        <ScrollText className="w-3.5 h-3.5" aria-hidden="true" />
+                        {t('changelog.currentTab')}
+                      </>
+                    ),
+                  },
+                  {
+                    id: 'history',
+                    content: (
+                      <>
+                        <History className="w-3.5 h-3.5" aria-hidden="true" />
+                        {t('changelog.historyTab', { count: loadState.entries.length })}
+                      </>
+                    ),
+                  },
+                ]}
+                layoutKey={`${t('changelog.currentTab')}|${loadState.entries.length}`}
+              />
             </div>
           )}
 

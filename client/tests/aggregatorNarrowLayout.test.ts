@@ -329,13 +329,10 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     fixture.isBelowLg = true;
     const desktopHtml = renderToStaticMarkup(createElement(AggregatorPage));
     expect(desktopHtml).toContain('flex-wrap lg:flex-nowrap items-start lg:items-center');
-    // 顶部三个图标按钮统一走 mp-header-action 契约（32px 方形 + 视觉隐藏标签），
-    // 不再各用 hidden lg:inline（display:none 会连读屏名称一起移除）。
-    expect(desktopHtml).toContain('mp-btn mp-btn-sm mp-header-action"');
-    expect(desktopHtml).toContain(`mp-header-action-label">${i18n.t('aggregator.identityTitle')}`);
-    expect(desktopHtml).toContain(`mp-header-action-label">${i18n.t('aggregator.myPosts.title')}`);
-    expect(desktopHtml).not.toContain(`hidden lg:inline">${i18n.t('aggregator.identityTitle')}`);
-    expect(desktopHtml).not.toContain(`hidden lg:inline">${i18n.t('aggregator.myPosts.title')}`);
+    expect(desktopHtml).toContain(`aria-label="${i18n.t('aggregator.identityTitle')}"`);
+    expect(desktopHtml).toContain('aria-haspopup="menu"');
+    expect(desktopHtml).toContain('mp-action');
+    expect(desktopHtml).not.toContain('mp-header-action');
   });
 
   it('drops the 375px shell min-width floor when rendering the aggregator page so 320px viewports stay overflow-free', async () => {

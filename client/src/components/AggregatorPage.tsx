@@ -1,6 +1,8 @@
 import { SearchInput } from '@/components/ui/SearchInput';
-import { SegmentedButton } from './ui/Segmented';
-import { PageFrame, PageHeader } from '@/components/ui/PageFrame';
+import { Segmented } from './ui/Segmented';
+import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
+import { ActionMenu, type ActionMenuItem } from './ui/ActionMenu';
+import { Button } from './ui/Button';
 import { useOptionalShell } from './shell/ShellContext';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -9,9 +11,8 @@ import { flushSaveConfigAsync, useAppStore } from '@/stores/appStore';
 import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
-import { Search, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, Star, Copy, ChevronLeft, ChevronRight, Download, X, HandHeart, EyeOff, Check, MoreHorizontal, ShieldAlert, Flag, Bell, ClipboardList, TrendingUp, Navigation, Loader2, Globe, Store, Sprout, Flower2, Package } from 'lucide-react';
+import { Search, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, Star, Copy, ChevronLeft, ChevronRight, Download, X, HandHeart, EyeOff, Check, ShieldAlert, Flag, Bell, ClipboardList, TrendingUp, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
-import { MobileSheet } from './shell/MobileSheet';
 import { aggregatorFetch, aggregatorMutate, aggregatorWindowKey, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, getHiddenConsignmentIds, setConsignmentHidden, parseCropsData, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchRequest, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
 import { AGGREGATOR_CHANNELS, CHANNEL_ENDPOINT_MAP, CHANNEL_OWNER_ENDPOINT, FEATURED_FLOWER_TYPES, PAGE_SIZE_OPTIONS, buildAggregatorPageView, isLocalSearchChannel, formatCountdownHMS, formatItemTimestamp, getChannelSiteUrl, getItemAuthorName, getItemAuthorUid, getItemStarCode, getItemLikes, getItemOfferCount, getItemDisplayPrice, isGametaSource, nextChannelResetMs, loadSavedViewMode, saveViewMode, copyTextToClipboard, openExternalUrl, getMyWantedOfferIds, setMyWantedOfferId, validateIdentityInput, type AggregatorViewMode, type LocalItemOrder } from './aggregator/aggregatorUtils';
@@ -21,7 +22,7 @@ import { MyPostsDialog } from './aggregator/MyPostsDialog';
 import { LOCAL_SEARCH_MAX_PAGES, LOCAL_SEARCH_PAGE_LIMIT, SHOP_FILTER_MAX_PAGES, useAggregatorFeed, responseBelongsToWindow } from './aggregator/useAggregatorFeed';
 import { resolveAggregatorItemIcons } from './aggregator/aggregatorIcons';
 import { AggregatorItemVisual } from './aggregator/AggregatorItemVisual';
-import { AggregatorTabRail, type AggregatorTabItem } from './aggregator/AggregatorTabRail';
+import type { TabRailItem } from './ui/TabRail';
 import { catalogAttributeLabel, catalogTagLabel, expandLocalizedMarketSearch, marketItemName } from './aggregator/aggregatorLocale';
 import { AggregatorShopFilterBar } from './aggregator/AggregatorShopFilterBar';
 import { StarVisitCopyDialog } from './aggregator/StarVisitCopyDialog';
@@ -53,8 +54,7 @@ import { AggregatorVegetablePriceSubscriptionsPanel } from './aggregator/Aggrega
 import { AGGREGATOR_VEGETABLE_PRICE_SUBSCRIPTIONS_UPDATED, loadAggregatorVegetablePriceSubscriptions, saveAggregatorVegetablePriceSubscriptions } from '@/aggregator/aggregatorVegetablePriceSubscriptions';
 import type { AggregatorVegetablePriceSubscription } from '@/aggregator/aggregatorVegetablePriceSubscriptions';
 import clsx from 'clsx';
-import { Tooltip } from '@/components/ui/Tooltip';
-import { SelectDropdown, type SelectDropdownOption } from './ui/SelectDropdown';
+import { SelectDropdown } from './ui/SelectDropdown';
 import { getAggregatorErrorKey, getVegetableReportTarget } from './aggregator/aggregatorUtils';
 import { isPinyinSearchQuery } from '@/utils/pinyinSearch';
 import {
@@ -110,7 +110,6 @@ export default function AggregatorPage() {
       }),
     [isDesktopRuntime, backendOS, projectInterface, preferredControllerName, hasRunningInstance, starVisit.phase],
   );
-  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [channel, setChannel] = useState<AggregatorChannel>('shop'), [search, setSearch] = useState(''), [debounced, setDebounced] = useState('');
   const currentSiteUrl = getChannelSiteUrl(channel, aggregatorSource, i18n.language);
   const handlePublishClick = () => {
@@ -142,7 +141,6 @@ export default function AggregatorPage() {
   const [subscriptionInitialItemName, setSubscriptionInitialItemName] = useState('');
   const [subscriptions, setSubscriptions] = useState(loadAggregatorItemSubscriptions);
   const [priceSubscriptions, setPriceSubscriptions] = useState(loadAggregatorVegetablePriceSubscriptions);
-  useEffect(() => { if (!isMobile && mobileMoreOpen) setMobileMoreOpen(false); }, [isMobile, mobileMoreOpen]);
   const [overlay, setOverlay] = useState<Overlay>(null), [busyKeys, setBusyKeys] = useState<string[]>([]);
   const [localOrder, setLocalOrder] = useState<LocalItemOrder>('recent');
   const prevSourceRef = useRef(aggregatorSource);
@@ -365,93 +363,61 @@ export default function AggregatorPage() {
   const localSortOptions: readonly LocalItemOrder[] = isExternalSource
     ? (['recent', 'oldest', 'name'] as const)
     : (['recent', 'oldest', 'name', 'likes'] as const);
-  const channelLeadingIcon = (name: AggregatorChannel) => {
-    switch (name) {
-      case 'shop': return <Store className="w-3.5 h-3.5 text-text-secondary" />;
-      case 'vegetable_price': return <Sprout className="w-3.5 h-3.5 text-text-secondary" />;
-      case 'featured_flower': return <Flower2 className="w-3.5 h-3.5 text-text-secondary" />;
-      case 'consignment': return <Package className="w-3.5 h-3.5 text-text-secondary" />;
-      case 'wanted': return <HandHeart className="w-3.5 h-3.5 text-text-secondary" />;
-    }
-  };
-  const panelOptions = useMemo<SelectDropdownOption[]>(() => {
-    if (!isMobile) return [];
+  const desktopTabs = useMemo<TabRailItem<string>[]>(() => {
     return [
-      ...visibleChannels.map(name => ({
-        value: `channel:${name}`,
-        label: t(`aggregator.channels.${name}`),
-        leading: channelLeadingIcon(name),
-      })),
-      {
-        value: 'favorites',
-        label: `${t('aggregator.favorites')} (${favorites.length})`,
-        renderLabel: (
-          <span className="inline-flex items-center justify-between gap-2 w-full min-w-0">
-            <span className="truncate">{t('aggregator.favorites')}</span>
-            <span className="text-xs text-text-muted tabular-nums shrink-0">{favorites.length}</span>
-          </span>
-        ),
-        leading: <Star className="w-3.5 h-3.5 fill-current text-accent" />,
-      },
-      ...(isDesktopRuntime ? [
-        {
-          value: 'subscriptions',
-          label: `${t('aggregator.subscriptions.title')} (${activeSubscriptionCount})`,
-          renderLabel: (
-            <span className="inline-flex items-center justify-between gap-2 w-full min-w-0">
-              <span className="truncate">{t('aggregator.subscriptions.title')}</span>
-              <span className="text-xs text-text-muted tabular-nums shrink-0">{activeSubscriptionCount}</span>
-            </span>
-          ),
-          leading: <Bell className="w-3.5 h-3.5 text-accent" />,
-        },
-        {
-          value: 'priceSubscriptions',
-          label: `${t('aggregator.priceSubscriptions.tabTitle')} (${priceSubscriptions.length})`,
-          renderLabel: (
-            <span className="inline-flex items-center justify-between gap-2 w-full min-w-0">
-              <span className="truncate">{t('aggregator.priceSubscriptions.tabTitle')}</span>
-              <span className="text-xs text-text-muted tabular-nums shrink-0">{priceSubscriptions.length}</span>
-            </span>
-          ),
-          leading: <TrendingUp className="w-3.5 h-3.5 text-accent" />,
-        },
-      ] : []),
-    ];
-  }, [isMobile, visibleChannels, t, favorites.length, isDesktopRuntime, activeSubscriptionCount, priceSubscriptions.length]);
-  const desktopTabs = useMemo<AggregatorTabItem[]>(() => {
-    if (isMobile) return [];
-    return [
-      ...visibleChannels.map(name => ({
-        id: `channel:${name}`,
-        domId: `aggregator-tab-${name}`,
-        label: t(`aggregator.channels.${name}`),
-      })),
+      ...visibleChannels.map((name) => {
+        const label = t(`aggregator.channels.${name}`);
+        return {
+          id: `channel:${name}`,
+          domId: `aggregator-tab-${name}`,
+          content: label,
+          ariaLabel: label,
+          controls: 'aggregator-panel',
+        };
+      }),
       {
         id: 'favorites',
         domId: 'aggregator-tab-favorites',
-        label: t('aggregator.favorites'),
-        icon: <Star className={`w-3.5 h-3.5 shrink-0 ${activePanel === 'favorites' ? 'fill-current text-accent' : ''}`} />,
-        badge: favorites.length,
+        content: (
+          <>
+            <Star className={`w-3.5 h-3.5 shrink-0 ${activePanel === 'favorites' ? 'fill-current text-accent' : ''}`} />
+            <span>{t('aggregator.favorites')}</span>
+            <span className="tabular-nums">{favorites.length}</span>
+          </>
+        ),
+        ariaLabel: t('aggregator.favorites'),
+        controls: 'aggregator-panel',
       },
       ...(isDesktopRuntime ? [
         {
           id: 'subscriptions',
           domId: 'aggregator-tab-subscriptions',
-          label: t('aggregator.subscriptions.title'),
-          icon: <Bell className="w-3.5 h-3.5 shrink-0" />,
-          badge: activeSubscriptionCount,
+          content: (
+            <>
+              <Bell className="w-3.5 h-3.5 shrink-0" />
+              <span>{t('aggregator.subscriptions.title')}</span>
+              <span className="tabular-nums">{activeSubscriptionCount}</span>
+            </>
+          ),
+          ariaLabel: t('aggregator.subscriptions.title'),
+          controls: 'aggregator-panel',
         },
         {
           id: 'priceSubscriptions',
           domId: 'aggregator-tab-price-subscriptions',
-          label: t('aggregator.priceSubscriptions.tabTitle'),
-          icon: <TrendingUp className="w-3.5 h-3.5 shrink-0" />,
-          badge: priceSubscriptions.length,
+          content: (
+            <>
+              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+              <span>{t('aggregator.priceSubscriptions.tabTitle')}</span>
+              <span className="tabular-nums">{priceSubscriptions.length}</span>
+            </>
+          ),
+          ariaLabel: t('aggregator.priceSubscriptions.tabTitle'),
+          controls: 'aggregator-panel',
         },
       ] : []),
     ];
-  }, [isMobile, visibleChannels, t, activePanel, favorites.length, isDesktopRuntime, activeSubscriptionCount, priceSubscriptions.length]);
+  }, [visibleChannels, t, activePanel, favorites.length, isDesktopRuntime, activeSubscriptionCount, priceSubscriptions.length]);
   const selectedPanelValue = activePanel === 'channel' ? `channel:${channel}` : activePanel;
   const handlePanelChange = (nextValue: string) => {
     if (nextValue === 'favorites') {
@@ -698,7 +664,7 @@ export default function AggregatorPage() {
   const hasActiveFilters = Boolean(search.trim() || debounced.trim() || crop || flower || habitat || hasShopFilters);
 
   const visitStatus = (starVisit.phase !== 'idle' || starVisit.lastError) && (
-    <div className="shrink-0 px-3 pt-2.5 md:px-5 lg:px-6 flex flex-col gap-2">
+    <div className="shrink-0 px-[var(--mp-page-gutter)] pt-2.5 flex flex-col gap-2">
       {starVisit.phase !== 'idle' && (
         <div role="status" data-testid="star-visit-status" className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-xs text-text-primary">
           <div className="flex items-center gap-2 min-w-0">
@@ -711,7 +677,7 @@ export default function AggregatorPage() {
             </span>
             {starVisit.statusMessage && <span className="text-text-secondary truncate">{starVisit.statusMessage}</span>}
           </div>
-          <button type="button" className="mp-btn mp-btn-sm shrink-0" disabled={starVisit.phase === 'stopping'} onClick={stopStarVisit}>
+          <button type="button" className="mp-btn mp-btn-sm shrink-0" title={starVisit.phase === 'stopping' ? t('aggregator.starVisit.statusStopping') : t('aggregator.starVisit.cancelAction')} disabled={starVisit.phase === 'stopping'} onClick={stopStarVisit}>
             {starVisit.phase === 'stopping' ? t('aggregator.starVisit.stoppingShort') : t('aggregator.starVisit.cancelAction')}
           </button>
         </div>
@@ -745,7 +711,6 @@ export default function AggregatorPage() {
       </button>
     ))
   );
-
   const searchInput = (
     <SearchInput
       aria-label={t('aggregator.search')}
@@ -756,80 +721,107 @@ export default function AggregatorPage() {
     />
   );
 
-  const viewToggle = (
-    <div className="mp-segmented shrink-0" role="group" aria-label={t('handbook.layout')}>
-      {(['card', 'list'] as const).map(mode => (
-        <SegmentedButton
-          key={mode}
-          active={view === mode}
-          data-mp-tooltip={t('aggregator.' + mode + 'View')}
-          aria-label={t('aggregator.' + mode + 'View')}
-          className="!px-2"
-          onClick={() => { setView(mode); saveViewMode(mode); }}
-        >
-          {mode === 'card' ? <LayoutGrid size={14} /> : <List size={14} />}
-        </SegmentedButton>
-      ))}
-    </div>
+  const viewModeControl = (
+    <Segmented
+      semantic="toggle"
+      size="sm"
+      ariaLabel={`${t('aggregator.cardView')} / ${t('aggregator.listView')}`}
+      value={view}
+      onChange={(mode) => {
+        setView(mode);
+        saveViewMode(mode);
+      }}
+      options={[
+        {
+          value: 'card',
+          label: <LayoutGrid className="w-3.5 h-3.5" />,
+          title: t('aggregator.cardView'),
+          ariaLabel: t('aggregator.cardView'),
+        },
+        {
+          value: 'list',
+          label: <List className="w-3.5 h-3.5" />,
+          title: t('aggregator.listView'),
+          ariaLabel: t('aggregator.listView'),
+        },
+      ]}
+    />
   );
+  const sourceLabel = t(`settings.aggregatorSource.short.${aggregatorSource}`);
+  const accountMenuItems: ActionMenuItem[] = [
+    ...(!isExternalSource
+      ? [
+          {
+            label: t('aggregator.identityTitle'),
+            icon: <UserRound className="size-4" />,
+            onSelect: () => setOverlay({ type: 'identity' }),
+          },
+          {
+            label: t('aggregator.myPosts.title'),
+            icon: <ClipboardList className="size-4" />,
+            onSelect: () => setOverlay({ type: 'my_posts' }),
+          },
+        ]
+      : []),
+    {
+      label: t('aggregator.openSite'),
+      icon: <ExternalLink className="size-4" />,
+      onSelect: () => {
+        void openExternalUrl(currentSiteUrl).catch(() => toast.error(t('aggregator.operationFailed')));
+      },
+      separatorBefore: !isExternalSource,
+    },
+  ];
 
-  return <PageFrame as="section" className="w-full" aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
-    <PageHeader>
-      <div className="mp-page-header-left">
-        {isMobile ? (
-          <SelectDropdown
-            align="start"
-            ariaLabel={t('aggregator.channelsLabel')}
-            value={selectedPanelValue}
-            onChange={handlePanelChange}
-            options={panelOptions}
-            className="w-[190px] sm:w-[240px] max-w-full"
-            triggerClassName="mp-control-sm"
-            minMenuWidth={250}
-            maxMenuHeight={380}
+  return <PageFrame as="section" className="aggregator-surface w-full" aria-label={t('aggregator.tabTitle')} data-testid="aggregator-page">
+    <PageHeader
+      title={t('aggregator.tabTitle')}
+      navigation={
+        <PageHeaderTabs
+          overflowLabel={t('aggregator.moreTabs')}
+          items={desktopTabs}
+          activeId={selectedPanelValue}
+          onSelect={handlePanelChange}
+          ariaLabel={t('aggregator.channelsLabel')}
+          testId="aggregator-tab-rail"
+        />
+      }
+      context={
+        <ActionMenu
+          label={sourceLabel}
+          icon={<Globe className="size-4 text-accent" />}
+          showLabel
+          collapseLabel
+          items={[
+            {
+              label: t('settings.aggregatorSource.switchTooltip'),
+              onSelect: openSourceSettings,
+            },
+          ]}
+        />
+      }
+      actions={
+        <>
+          <ActionMenu
+            label={t('aggregator.identityTitle')}
+            icon={<UserRound className="size-4" />}
+            items={accountMenuItems}
           />
-        ) : (
-          <AggregatorTabRail
-            tabs={desktopTabs}
-            activeId={selectedPanelValue}
-            onSelect={handlePanelChange}
-            ariaLabel={t('aggregator.channelsLabel')}
-            moreLabel={t('aggregator.moreTabs')}
-          />
-        )}
-      </div>
-      <div className="mp-page-header-right">
-        {isMobile ? (
-          <>
-            <button type="button" className="mp-btn mp-btn-sm mp-btn-compact-icon" onClick={openSourceSettings} data-mp-tooltip={t('settings.aggregatorSource.switchTooltip')} aria-label={t('settings.aggregatorSource.switchTooltip')}><Globe className="w-3.5 h-3.5 text-accent" /><span className="max-sm:sr-only text-xs font-medium">{t(`settings.aggregatorSource.short.${aggregatorSource}`)}</span></button>
-            <button className="mp-icon-btn" disabled={activePanel !== 'channel' || feed.loading || cooldown > 0 || feed.resetPending} onClick={() => void feed.load(true)} data-mp-tooltip={cooldown ? `${cooldown}s` : t('aggregator.refresh')} aria-label={t('aggregator.refresh')}><RefreshCw className={`w-3.5 h-3.5 ${feed.loading ? 'animate-spin' : ''}`} /></button>
-            <button className="mp-icon-btn" onClick={() => setMobileMoreOpen(true)} data-mp-tooltip={t('common.more', '更多')} aria-label={t('common.more', '更多')}><MoreHorizontal className="w-4 h-4" /></button>
-            <button className="mp-btn mp-btn-sm mp-btn-primary mp-btn-compact-icon" onClick={handlePublishClick} data-mp-tooltip={isExternalSource ? t('aggregator.publishExternalHint') : t('aggregator.publish')}>{isExternalSource ? <ExternalLink className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}<span className="max-sm:sr-only">{t('aggregator.publish')}</span></button>
-          </>
-        ) : (
-          <>
-            <Tooltip content={cooldown ? `${cooldown}s` : t('aggregator.refresh')}>
-              <button
-                type="button"
-                className="mp-ghost-icon"
-                disabled={activePanel !== 'channel' || feed.loading || cooldown > 0 || feed.resetPending}
-                onClick={() => void feed.load(true)}
-                aria-label={t('aggregator.refresh')}
-              >
-                <RefreshCw className={clsx('size-4', feed.loading && 'animate-spin')} />
-              </button>
-            </Tooltip>
-            <button type="button" className="mp-btn mp-btn-sm mp-header-action" onClick={openSourceSettings} data-mp-tooltip={t('settings.aggregatorSource.switchTooltip')} aria-label={t('settings.aggregatorSource.switchTooltip')}><Globe className="w-3.5 h-3.5 text-accent" /><span className="mp-header-action-label">{t(`settings.aggregatorSource.short.${aggregatorSource}`)}</span></button>
-            {!isExternalSource && <button type="button" className="mp-btn mp-btn-sm mp-header-action" onClick={() => setOverlay({ type: 'identity' })} data-mp-tooltip={t('aggregator.identityTitle')} aria-label={t('aggregator.identityTitle')}><UserRound className="w-3.5 h-3.5" /><span className="mp-header-action-label">{t('aggregator.identityTitle')}</span></button>}
-            {!isExternalSource && <button type="button" className="mp-btn mp-btn-sm mp-header-action" onClick={() => setOverlay({ type: 'my_posts' })} data-mp-tooltip={t('aggregator.myPosts.title')} aria-label={t('aggregator.myPosts.title')}><ClipboardList className="w-3.5 h-3.5" /><span className="mp-header-action-label">{t('aggregator.myPosts.title')}</span></button>}
-            {!isExternalSource && <button type="button" className="mp-icon-btn" data-mp-tooltip={t('aggregator.openSite')} aria-label={t('aggregator.openSite')} onClick={() => void openExternalUrl(currentSiteUrl).catch(() => toast.error(t('aggregator.operationFailed')))}><ExternalLink className="w-3.5 h-3.5" /></button>}
-            <button type="button" className="mp-btn mp-btn-sm mp-btn-primary mp-header-action" onClick={handlePublishClick} data-mp-tooltip={isExternalSource ? t('aggregator.publishExternalHint') : t('aggregator.publish')}>{isExternalSource ? <ExternalLink className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}<span className="mp-header-action-label">{t('aggregator.publish')}</span></button>
-          </>
-        )}
-      </div>
-    </PageHeader>
+          <Button
+            variant="primary"
+            icon={isExternalSource ? <ExternalLink className="size-4" /> : <Plus className="size-4" />}
+            collapseLabel
+            tooltip={isExternalSource ? t('aggregator.publishExternalHint') : t('aggregator.publish')}
+            onClick={handlePublishClick}
+            className="aggregator-primary"
+          >
+            {t('aggregator.publish')}
+          </Button>
+        </>
+      }
+    />
     {visitStatus}
-    <div id="aggregator-panel" aria-label={t('aggregator.channelsLabel')} aria-busy={activePanel === 'channel' && feed.loading} className="@container grow shrink-0 px-3 py-3 md:px-5 md:py-4 lg:px-6 flex flex-col gap-3">
+    <div id="aggregator-panel" aria-label={t('aggregator.channelsLabel')} aria-busy={activePanel === 'channel' && feed.loading} className="@container grow shrink-0 px-[var(--mp-page-gutter)] py-3 md:py-4 flex flex-col gap-3">
       {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'subscriptions' ? <AggregatorItemSubscriptionsPanel subscriptions={subscriptions} initialItemName={subscriptionInitialItemName} onChange={saveSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'favorites' ? (
         <section aria-labelledby="aggregator-favorites-heading" className="flex-1 flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
@@ -866,7 +858,16 @@ export default function AggregatorPage() {
         <div className="shrink-0 flex flex-col gap-2 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
             <form role="search" onSubmit={searchSubmit} className="relative flex-1 min-w-0">{searchInput}</form>
-            {viewToggle}
+            {viewModeControl}
+            <Button
+              variant="quiet"
+              iconOnly
+              icon={<RefreshCw className={clsx('size-4', feed.loading && 'animate-spin')} />}
+              ariaLabel={t('aggregator.refresh')}
+              tooltip={cooldown ? `${cooldown}s` : t('aggregator.refresh')}
+              disabled={activePanel !== 'channel' || feed.loading || cooldown > 0 || feed.resetPending}
+              onClick={() => void feed.load(true)}
+            />
           </div>
           <div className="flex items-center gap-1.5 min-w-0">
             {channel === 'vegetable_price' ? (
@@ -897,7 +898,16 @@ export default function AggregatorPage() {
         </div>
         <div className="flex items-center gap-2 shrink-0 ml-auto">
           {!isExternalSource && nextReset && <span className="hidden xl:inline text-xs text-text-muted tabular-nums whitespace-nowrap" data-mp-tooltip={channel === 'shop' ? t('aggregator.shopReset') : t('aggregator.vegetableReset')}>{channel === 'shop' ? '06:00' : '12:00 / 20:00'} · {formatCountdownHMS(nextReset - feed.now)}</span>}
-          {viewToggle}
+          {viewModeControl}
+          <Button
+            variant="quiet"
+            iconOnly
+            icon={<RefreshCw className={clsx('size-4', feed.loading && 'animate-spin')} />}
+            ariaLabel={t('aggregator.refresh')}
+            tooltip={cooldown ? `${cooldown}s` : t('aggregator.refresh')}
+            disabled={activePanel !== 'channel' || feed.loading || cooldown > 0 || feed.resetPending}
+            onClick={() => void feed.load(true)}
+          />
         </div>
       </div>
       )}
@@ -1041,34 +1051,6 @@ export default function AggregatorPage() {
       </div>
       {activePanel === 'channel' && <div className="flex items-center gap-1.5 md:gap-2 shrink-0"><SelectDropdown ariaLabel={t('aggregator.pageSize')} value={String(limit)} onChange={val => { setLimit(Number(val)); setPage(1); }} className="hidden sm:block w-[96px]" triggerClassName="mp-control-xs" minMenuWidth={108} options={PAGE_SIZE_OPTIONS.map(n => ({ value: String(n), label: t('aggregator.perPage', { count: n }) }))} /><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.previousPage')} disabled={effectivePage <= 1 || feed.loading} onClick={() => setPage(Math.max(1, effectivePage - 1))}><ChevronLeft className="w-3.5 h-3.5" /></button><span className="tabular-nums text-text-primary font-medium">{effectivePage} / {totalPages}</span><button className="mp-icon-btn mp-icon-btn-xs" aria-label={t('aggregator.nextPage')} disabled={effectivePage >= totalPages || feed.loading} onClick={() => setPage(Math.min(totalPages, effectivePage + 1))}><ChevronRight className="w-3.5 h-3.5" /></button></div>}
     </footer>
-    {isMobile && mobileMoreOpen && (
-      <MobileSheet open onClose={() => setMobileMoreOpen(false)} title={t('aggregator.tabTitle', '聚合站')}>
-        <div className="divide-y divide-border py-1">
-          <button type="button" onClick={() => { setMobileMoreOpen(false); openSourceSettings(); }} className="w-full h-11 px-4 flex items-center gap-3 text-reading font-medium text-text-primary hover:bg-bg-hover text-left">
-            <Globe className="w-4 h-4 text-accent shrink-0" />
-            <span>{t('settings.aggregatorSource.title')} · {t(`settings.aggregatorSource.short.${aggregatorSource}`)}</span>
-          </button>
-          {!isExternalSource && (
-            <button type="button" onClick={() => { setMobileMoreOpen(false); setOverlay({ type: 'identity' }); }} className="w-full h-11 px-4 flex items-center gap-3 text-reading font-medium text-text-primary hover:bg-bg-hover text-left">
-              <UserRound className="w-4 h-4 text-text-secondary shrink-0" />
-              <span>{t('aggregator.identityTitle')}</span>
-            </button>
-          )}
-          {!isExternalSource && (
-            <button type="button" onClick={() => { setMobileMoreOpen(false); setOverlay({ type: 'my_posts' }); }} className="w-full h-11 px-4 flex items-center gap-3 text-reading font-medium text-text-primary hover:bg-bg-hover text-left">
-              <ClipboardList className="w-4 h-4 text-text-secondary shrink-0" />
-              <span>{t('aggregator.myPosts.title')}</span>
-            </button>
-          )}
-          {!isExternalSource && (
-            <button type="button" onClick={() => { setMobileMoreOpen(false); void openExternalUrl(currentSiteUrl).catch(() => toast.error(t('aggregator.operationFailed'))); }} className="w-full h-11 px-4 flex items-center gap-3 text-reading font-medium text-text-primary hover:bg-bg-hover text-left">
-              <ExternalLink className="w-4 h-4 text-text-secondary shrink-0" />
-              <span>{t('aggregator.openSite')}</span>
-            </button>
-          )}
-        </div>
-      </MobileSheet>
-    )}
     {overlay?.type === 'identity' && <IdentityDialog onClose={() => setOverlay(null)} />}
     {overlay?.type === 'my_posts' && <MyPostsDialog onClose={() => setOverlay(null)} onChanged={changed => { if (activePanel === 'channel' && changed === channel) void feed.load(true); }} />}
     {overlay?.type === 'publish' && <PublishDialog key={channel} channel={channel} onClose={() => setOverlay(null)} onPublished={published} />}
@@ -1176,6 +1158,7 @@ export function StarVisitButton({
         else requestOneClickStarVisit(visitCode, targetLabel);
       }}
       data-mp-tooltip={title}
+      title={title}
       aria-label={`${label} ${visitCode}`}
       className="inline-flex items-center gap-1 h-6 px-2 rounded-sm border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent text-xs font-semibold hover:brightness-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
     >

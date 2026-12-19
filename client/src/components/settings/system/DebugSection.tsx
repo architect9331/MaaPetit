@@ -1,4 +1,3 @@
-import { SegmentedButton } from '../../ui/Segmented';
 import { Slider } from '@/components/ui/Slider';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -13,6 +12,7 @@ import { maaService } from '@/services/maaService';
 import { TaskVideoSettings } from '../TaskVideoSettings';
 import type { DebugOverlayPosition } from '@/types/config';
 import { DirectoryButton } from './DirectoryButton';
+import { Segmented } from '../../ui/Segmented';
 const DEBUG_OVERLAY_POSITIONS: readonly DebugOverlayPosition[] = [
   'top-left',
   'top-center',
@@ -188,19 +188,18 @@ export function DebugSection() {
                 <span className="font-semibold text-text-primary">
                   {t('debug.debugOverlayShowMode')}
                 </span>
-                <div className="mp-segmented">
-                  {(['always', 'whenRunning'] as const).map((mode) => (
-                    <SegmentedButton
-                      key={mode}
-                      onClick={() => setDebugOverlay({ showMode: mode })}
-                      active={debugOverlay.showMode === mode}
-                    >
-                      {mode === 'always'
-                        ? t('debug.debugOverlayShowAlways')
-                        : t('debug.debugOverlayShowWhenRunning')}
-                    </SegmentedButton>
-                  ))}
-                </div>
+                <Segmented
+                  semantic="toggle"
+                  ariaLabel={t('debug.debugOverlayShowMode')}
+                  value={debugOverlay.showMode}
+                  onChange={(value) => setDebugOverlay({ showMode: value })}
+                  options={(['always', 'whenRunning'] as const).map((value) => ({
+                    value,
+                    label: value === 'always'
+                      ? t('debug.debugOverlayShowAlways')
+                      : t('debug.debugOverlayShowWhenRunning'),
+                  }))}
+                />
               </div>
 
               {/* 停靠位置 */}

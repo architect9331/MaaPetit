@@ -1,18 +1,18 @@
 import { CollectionCheck } from './handbook/CollectionCheck';
-import { SegmentedButton } from './ui/Segmented';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
+import { PageHeaderTabs } from '@/components/ui/PageFrame';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
-import { BookOpen, Pin, RotateCcw, Target } from 'lucide-react';
+import { Segmented } from './ui/Segmented';
+import { BookOpen, Grid2X2, List, Pin, RotateCcw, Target } from 'lucide-react';
 import { useHandbookProgress } from '@/hooks/useHandbookProgress';
 import { creatureCardInfo, creatureThumbClass, creatureRankTagClass } from './handbook/creatureCardInfo';
 import { CreatureCard } from './handbook/CreatureCard';
 import { CreatureAlbum } from './handbook/CreatureAlbum';
 import { albumKindLabel, albumKinds, compareAlbumSlots } from '@/utils/creatureAlbum';
 import { AlbumControls } from './handbook/AlbumControls';
-import { useIsMobile } from '@/hooks/useIsMobile';
 import { handbookCreatureDescription, handbookName, isVietnameseLanguage } from '@/utils/handbook';
 import {
   creatureAreaFilters,
@@ -37,14 +37,12 @@ import {
   summarizeCreaturePool,
   type FarmingPlan,
 } from '@/utils/creaturePlanner';
-import { TabRail } from './ui/TabRail';
 import { DialogFrame } from './ui/DialogFrame';
 import { CreaturePlannerPanel } from './handbook/CreaturePlannerPanel';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import {
   HandbookChoice,
   HandbookHero,
-  HandbookLayoutToggle,
   HandbookLink,
   HandbookModal,
   HandbookProgressPill,
@@ -154,29 +152,6 @@ export function CreatureWorkbenchModal({
   const { t, i18n } = useTranslation();
   const language = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
   const isPage = variant === 'page';
-  const isMobile = useIsMobile();
-  const modeInHeader = isPage && !isMobile;
-  const modeGroup = useRef<HTMLDivElement>(null);
-  const pendingFocusIndex = useRef(-1);
-  // The breakpoint moves this group between parents. Capture focus before React detaches it.
-  const attachModeGroup = useCallback((group: HTMLDivElement | null) => {
-    modeGroup.current = group;
-    if (!group) return;
-    return () => {
-      const children = group.querySelectorAll?.('button');
-      pendingFocusIndex.current =
-        children && typeof document !== 'undefined'
-          ? Array.from(children).findIndex((button) => button === document.activeElement)
-          : -1;
-      modeGroup.current = null;
-    };
-  }, []);
-  useLayoutEffect(() => {
-    const idx = pendingFocusIndex.current;
-    pendingFocusIndex.current = -1;
-    if (idx < 0) return;
-    modeGroup.current?.querySelectorAll('button')[idx]?.focus();
-  });
   const [mode, setMode] = useState<WorkbenchMode>('browse');
   const [id, setId] = useState(initialCreatureId);
   const [layout, setLayout] = useState<HandbookLayout | 'album'>('grid');
@@ -510,23 +485,22 @@ export function CreatureWorkbenchModal({
     },
   ];
 
-  const modeChoice = modeInHeader ? (
-    <div ref={attachModeGroup} className="flex min-w-0">
-      <TabRail<WorkbenchMode>
-        ariaLabel={t('handbook.creatures')}
-        activeId={mode}
-        items={modeOptions.map(({ id, label }) => ({ id, content: label }))}
-        layoutKey={modeOptions.map(({ label }) => label).join('|')}
-        onSelect={setMode}
-      />
-    </div>
-  ) : (
+  const modeChoice = (
     <HandbookChoice
-      ref={attachModeGroup}
       value={mode}
       onChange={setMode}
       label={t('handbook.creatures')}
       options={modeOptions}
+    />
+  );
+  const modeNavigation = (
+    <PageHeaderTabs
+      overflowLabel={t('common.more')}
+      ariaLabel={t('handbook.creatures')}
+      activeId={mode}
+      items={modeOptions.map((option) => ({ id: option.id, content: option.label }))}
+      layoutKey={modeOptions.map((option) => option.label).join('|')}
+      onSelect={setMode}
     />
   );
 
@@ -540,25 +514,23 @@ export function CreatureWorkbenchModal({
       onBack={!isPage && creature ? () => setId(null) : undefined}
       title={t('handbook.creatures')}
       saveFailed={saveFailed}
-      headerLeft={modeInHeader ? modeChoice : undefined}
-      headerExtra={
+      navigation={isPage ? modeNavigation : undefined}
+      context={
         isPage ? (
-          <>
-            <HandbookProgressPill
-              label={t('handbook.creatureCollectionPill', '生物收集')}
-              current={owned.size}
-              total={creatures.length}
-            />
-            <AlbumControls />
-          </>
+          <HandbookProgressPill
+            label={t('handbook.creatureCollectionPill', '生物收集')}
+            current={owned.size}
+            total={creatures.length}
+          />
         ) : undefined
       }
+      actions={isPage ? <AlbumControls /> : undefined}
     >
       {!isPage && detailContent ? (
         detailContent
       ) : (
         <div className="flex-1 flex flex-col gap-4">
-          {!modeInHeader && modeChoice}
+          {!isPage && modeChoice}
 
           {mode === 'planner' ? (
             <CreaturePlannerPanel
@@ -656,15 +628,48 @@ export function CreatureWorkbenchModal({
                         )}
                       </button>
                     )}
-                    <HandbookLayoutToggle value={inAlbum ? null : layout} onChange={setLayout}>
-                      <SegmentedButton
-                        onClick={() => setLayout('album')}
-                        active={inAlbum} className="gap-1"
-                      >
-                        <BookOpen size={14} />
-                        {t('handbook.creatureAlbum')}
-                      </SegmentedButton>
-                    </HandbookLayoutToggle>
+                    <Segmented
+                      semantic="toggle"
+                      size="sm"
+                      ariaLabel={t('handbook.layout')}
+                      value={layout}
+                      onChange={setLayout}
+                      options={[
+                        {
+                          value: 'grid' as const,
+                          label: (
+                            <>
+                              <Grid2X2 size={14} />
+                              {t('handbook.grid')}
+                            </>
+                          ),
+                          title: t('handbook.grid'),
+                          ariaLabel: t('handbook.grid'),
+                        },
+                        {
+                          value: 'list' as const,
+                          label: (
+                            <>
+                              <List size={14} />
+                              {t('handbook.list')}
+                            </>
+                          ),
+                          title: t('handbook.list'),
+                          ariaLabel: t('handbook.list'),
+                        },
+                        {
+                          value: 'album' as const,
+                          label: (
+                            <>
+                              <BookOpen size={14} />
+                              {t('handbook.creatureAlbum')}
+                            </>
+                          ),
+                          title: t('handbook.creatureAlbum'),
+                          ariaLabel: t('handbook.creatureAlbum'),
+                        },
+                      ]}
+                    />
                   </div>
                 </div>
 

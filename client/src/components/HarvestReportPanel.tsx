@@ -12,7 +12,7 @@ import {
 import { HarvestCalendarCard } from './HarvestCalendarCard';
 import { HarvestProfitCard } from './HarvestProfitCard';
 import { HarvestSessionList } from './HarvestSessionList';
-import { Segmented } from './ui/FeaturePage';
+import { Segmented } from './ui/Segmented';
 import { raritySortRank } from '@/utils/fishRarity';
 import {
   calcWeightedUnitPrice,
@@ -527,12 +527,13 @@ export function HarvestReportPanel({
             title={profitScope === 'day' ? kt('dayProfitTitle') : kt('monthProfitTitle')}
             headerAside={
               <Segmented
-                label={t('stats.harvest.report.scopeLabel')}
+                semantic="toggle"
+                ariaLabel={t('stats.harvest.report.scopeLabel')}
                 value={profitScope}
                 onChange={setProfitScope}
                 options={[
-                  ['day', t('stats.harvest.report.scopeDay')],
-                  ['month', t('stats.harvest.report.scopeMonth')],
+                  { value: 'day', label: t('stats.harvest.report.scopeDay') },
+                  { value: 'month', label: t('stats.harvest.report.scopeMonth') },
                 ] as const}
               />
             }

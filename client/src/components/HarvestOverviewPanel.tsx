@@ -10,7 +10,7 @@ import {
   RadiantBadge,
 } from './FishingReportPanel';
 import { HarvestProfitCard } from './HarvestProfitCard';
-import { Segmented } from './ui/FeaturePage';
+import { Segmented } from './ui/Segmented';
 import { raritySortRank, type FishRarity } from '@/utils/fishRarity';
 import {
   calcWeightedUnitPrice,
@@ -319,25 +319,27 @@ export function HarvestOverviewPanel({
                   placeholder={kt('searchPlaceholder')}
                 />
                 <Segmented
-                  label={t('stats.harvest.overview.rarityFilterLabel')}
+                  semantic="toggle"
+                  ariaLabel={t('stats.harvest.overview.rarityFilterLabel')}
                   value={speciesRarityFilter}
                   onChange={onSpeciesRarityFilterChange}
                   options={[
-                    ['all', t('stats.harvest.overview.filterAll')],
-                    ['rare', t('stats.harvest.rarity.rare')],
-                    ['gold', t('stats.harvest.rarity.gold')],
-                    ['purple', t('stats.harvest.rarity.purple')],
-                    ['radiant', t('stats.harvest.rarity.radiant')],
+                    { value: 'all', label: t('stats.harvest.overview.filterAll') },
+                    { value: 'rare', label: t('stats.harvest.rarity.rare') },
+                    { value: 'gold', label: t('stats.harvest.rarity.gold') },
+                    { value: 'purple', label: t('stats.harvest.rarity.purple') },
+                    { value: 'radiant', label: t('stats.harvest.rarity.radiant') },
                   ] as const}
                 />
                 <Segmented
-                  label={t('stats.harvest.overview.sortLabel')}
+                  semantic="toggle"
+                  ariaLabel={t('stats.harvest.overview.sortLabel')}
                   value={speciesSort}
                   onChange={onSpeciesSortChange}
                   options={[
-                    ['count', t('stats.harvest.overview.sortCount')],
-                    ['rarity', t('stats.harvest.overview.sortRarity')],
-                    ['recent', t('stats.harvest.overview.sortRecent')],
+                    { value: 'count', label: t('stats.harvest.overview.sortCount') },
+                    { value: 'rarity', label: t('stats.harvest.overview.sortRarity') },
+                    { value: 'recent', label: t('stats.harvest.overview.sortRecent') },
                   ] as const}
                 />
               </div>

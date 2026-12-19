@@ -21,20 +21,20 @@ export function creatureCardInfo(item: Creature, language: string, t: TFunction)
 
 export function creatureThumbClass(rank: number) {
   if (rank === 3) {
-    return 'bg-[#fff8e6] border-[#f3d796] dark:bg-[rgba(245,177,74,0.14)] dark:border-[rgba(245,177,74,0.38)]';
+    return 'mp-chip-gold';
   }
   if (rank === 2) {
-    return 'bg-[#f5effe] border-[#decdf9] dark:bg-[rgba(168,122,255,0.15)] dark:border-[rgba(168,122,255,0.38)]';
+    return 'mp-chip-purple';
   }
-  return 'bg-[#edf5ff] border-[#c5ddfc] dark:bg-[rgba(96,165,250,0.16)] dark:border-[rgba(96,165,250,0.36)]';
+  return 'mp-chip-blue';
 }
 
 export function creatureRankTagClass(rank: number) {
   if (rank === 3) {
-    return 'bg-[#fff8e6] text-[#925c0b] dark:bg-[rgba(245,177,74,0.14)] dark:text-[#f7ca7c] font-semibold';
+    return 'mp-chip-gold font-semibold';
   }
   if (rank === 2) {
-    return 'bg-[#f5effe] text-[#6d31c8] dark:bg-[rgba(168,122,255,0.15)] dark:text-[#d1b5ff] font-semibold';
+    return 'mp-chip-purple font-semibold';
   }
-  return 'bg-[#edf5ff] text-[#2563eb] dark:bg-[rgba(96,165,250,0.16)] dark:text-[#93c5fd] font-semibold';
+  return 'mp-chip-blue font-semibold';
 }

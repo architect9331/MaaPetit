@@ -1,8 +1,8 @@
-import { SegmentedButton } from './ui/Segmented';
 import { Slider } from '@/components/ui/Slider';
-import { PageFrame, PageHeader } from '@/components/ui/PageFrame';
+import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
 import { useModalFocusTrap } from './ui/Modal';
 import { DialogFrame } from './ui/DialogFrame';
+import { Segmented } from './ui/Segmented';
 import { FlowerFormula, FlowerHandbookDetail } from './handbook/FlowerHandbookDetail';
 import { FlowerBreedBoard } from './FlowerBreedBoard';
 import { FlowerPlacementPanel, useFlowerScan } from './FlowerPlacementPanel';
@@ -49,7 +49,6 @@ import { AlbumControls } from './handbook/AlbumControls';
 import { CollectionCheck } from './handbook/CollectionCheck';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
-import { TabRail } from './ui/TabRail';
 import {
   AlertTriangle,
   ArrowDown,
@@ -1106,9 +1105,12 @@ export function FlowerWorkbenchModal({
         </p>
       )}
       {isPage ? (
-        <PageHeader backBanner={backBanner}>
-          <div className="mp-page-header-left">
-            <TabRail
+        <PageHeader
+          title={t('redesign.nav.flower')}
+          backBanner={backBanner}
+          navigation={
+            <PageHeaderTabs
+              overflowLabel={t('common.more')}
               ariaLabel={t('flowerWorkbench.title')}
               activeId={tab}
               items={flowerTabs.map((item) => ({
@@ -1117,18 +1119,17 @@ export function FlowerWorkbenchModal({
               }))}
               layoutKey={flowerTabs.map((item) => item.label).join('|')}
               onSelect={openTab}
-              className="min-w-0"
             />
-          </div>
-          <div className="mp-page-header-right">
+          }
+          context={
             <HandbookProgressPill
               label={t('handbook.flowerColorPill', '花色收集')}
               current={owned.size}
               total={totalCatalogColors}
             />
-            <AlbumControls />
-          </div>
-        </PageHeader>
+          }
+          actions={<AlbumControls />}
+        />
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-bg-secondary px-6 py-4">
           <div className="flex items-center gap-3.5 min-w-0">
@@ -1194,7 +1195,7 @@ export function FlowerWorkbenchModal({
       )}
 
       {/* 主体滚动区 */}
-      <div key={tab} className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'px-6 py-5 space-y-5')}>
+      <div key={tab} className={clsx(isPage ? 'grow shrink-0' : 'flex-1 min-h-0 overflow-y-auto', 'px-[var(--mp-page-gutter,24px)] py-5 space-y-5')}>
         {!isPage && detailColor ? <div key={flowerKey(selectedFamily, detailColor)} className="space-y-4">
           <HandbookBack onBack={() => setDetailColor(null)} />
           <FlowerHandbookDetail family={selectedFamily} color={detailColor}
@@ -1232,26 +1233,26 @@ export function FlowerWorkbenchModal({
                         if (match && value.trim()) handleSelectFamily(match.id);
                       }}
                     />
-                    <div className="mp-segmented" role="group" aria-label={t('flowerWorkbench.categoryGroupAria')}>
-                      {FLOWER_CATEGORIES.map((cat) => (
-                        <SegmentedButton
-                          key={cat.id}
-                          onClick={() => {
-                            setCategory(cat.id);
-                            const list =
-                              cat.id === 'all'
-                                ? FLOWER_FAMILIES
-                                : FLOWER_FAMILIES.filter((f) => f.category === cat.id);
-                            if (list.length > 0 && !list.some((f) => f.id === selectedFamily)) {
-                              handleSelectFamily(list[0].id);
-                            }
-                          }}
-                          active={category === cat.id}
-                        >
-                          {getFlowerCategoryLabel(cat.id)}
-                        </SegmentedButton>
-                      ))}
-                    </div>
+                    <Segmented
+                      semantic="toggle"
+                      size="sm"
+                      ariaLabel={t('flowerWorkbench.categoryGroupAria')}
+                      value={category}
+                      onChange={(value) => {
+                        setCategory(value);
+                        const list =
+                          value === 'all'
+                            ? FLOWER_FAMILIES
+                            : FLOWER_FAMILIES.filter((f) => f.category === value);
+                        if (list.length > 0 && !list.some((f) => f.id === selectedFamily)) {
+                          handleSelectFamily(list[0].id);
+                        }
+                      }}
+                      options={FLOWER_CATEGORIES.map((cat) => ({
+                        value: cat.id,
+                        label: getFlowerCategoryLabel(cat.id),
+                      }))}
+                    />
                     <HandbookChoice
                       value={progressFilter}
                       onChange={setProgressFilter}

@@ -6,6 +6,7 @@ import { formatByteSize, type PhotoExportQuality } from '@/utils/photoAlbum';
 import { openExportDirectory, type PhotoAlbumExportResult } from '@/services/photoAlbumService';
 import { Segmented } from '@/components/ui/Segmented';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
+import { PageToolbar } from '@/components/ui/PageFrame';
 import type { ExportProgressState } from './usePhotoAlbum';
 
 export interface PhotoAlbumToolbarProps {
@@ -76,7 +77,7 @@ export function PhotoAlbumToolbar({
 
   return (
     <>
-      <div className="shrink-0 max-md:border-b max-md:border-border px-4 md:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+      <PageToolbar className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center gap-1">
             <button
@@ -126,6 +127,7 @@ export function PhotoAlbumToolbar({
           )}
 
           <Segmented
+            semantic="toggle"
             size="sm"
             ariaLabel={t('photoAlbum.sortLabel')}
             value={sortOrder}
@@ -139,6 +141,7 @@ export function PhotoAlbumToolbar({
 
         <div className="flex flex-wrap items-center gap-2">
           <Segmented
+            semantic="toggle"
             size="sm"
             ariaLabel={t('photoAlbum.qualityLabel')}
             value={quality}
@@ -196,10 +199,10 @@ export function PhotoAlbumToolbar({
             )}
           </div>
         </div>
-      </div>
+      </PageToolbar>
 
       {exporting && exportProgress && (
-        <div className="shrink-0 max-md:border-b max-md:border-border bg-bg-elevated px-4 md:px-6 py-2.5 flex items-center gap-3">
+        <div className="shrink-0 max-md:border-b max-md:border-border bg-bg-elevated px-[var(--mp-page-gutter)] py-2.5 flex items-center gap-3">
           <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
           <div className="flex-1 min-w-0 space-y-1">
             <div className="flex items-center justify-between gap-2 text-body">
@@ -232,7 +235,7 @@ export function PhotoAlbumToolbar({
       {!exporting && lastExportResult && (
         <div
           className={clsx(
-            'shrink-0 border-b px-4 md:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-body',
+      'shrink-0 border-b px-[var(--mp-page-gutter)] py-2 flex flex-wrap items-center justify-between gap-2 text-body',
             lastExportResult.failed > 0
               ? 'border-warning/35 bg-warning/10 text-text-primary'
               : 'border-success/30 bg-success/10 text-text-primary',

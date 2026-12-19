@@ -10,6 +10,7 @@ import { useAppStore } from '@/stores/appStore';
 import { isTauri } from '@/utils/paths';
 import { SidebarPopover } from './shell/SidebarPopover';
 import { ButtonGroup } from './ui/ButtonGroup';
+import { Button } from './ui/Button';
 import { Tooltip } from './ui/Tooltip';
 
 function formatInvokeError(err: unknown): string {
@@ -29,7 +30,6 @@ export function MinimapToolbarButtons({
   placement?: 'toolbar' | 'header' | 'sidebar';
   collapsed?: boolean;
 }) {
-  const desktopHeaderMode = placement === 'header';
   const { t, i18n } = useTranslation();
   const minimap = useAppStore((state) => state.minimapSettings);
   const updateMinimapSettings = useAppStore((state) => state.updateMinimapSettings);
@@ -275,60 +275,57 @@ export function MinimapToolbarButtons({
 
   return (
     <ButtonGroup ariaLabel={t('minimap.toggleTitle')}>
-      <button
-        type="button"
+      <Button
+        variant="quiet"
+        icon={<MapIcon className="w-4 h-4" />}
+        collapseLabel
+        ariaLabel={toggleTitle}
+        tooltip={toggleTitle}
         aria-disabled={busy}
         onClick={() => void handleToggleWindow()}
         className={clsx(
-          desktopHeaderMode
-            ? 'mp-btn mp-btn-sm mp-header-action whitespace-nowrap'
-            : 'flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-sm transition-colors',
           busy && 'opacity-60',
           visible
             ? 'mp-btn-selected'
             : lastError
               ? 'text-error hover:bg-error/10'
-              : !desktopHeaderMode && 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+              : undefined,
         )}
-        data-mp-tooltip={toggleTitle}
       >
-        <MapIcon className="w-4 h-4" />
-        <span className={desktopHeaderMode ? 'mp-header-action-label' : 'hidden md:inline'}>
-          {t('minimap.toggleTitle')}
-        </span>
-      </button>
-      <button
-        type="button"
+        {t('minimap.toggleTitle')}
+      </Button>
+      <Button
+        variant="quiet"
+        iconOnly
+        icon={editing ? <Lock className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
         disabled={!visible}
         aria-disabled={busy || !visible}
+        ariaLabel={visible ? editTitle : t('minimap.requiresVisible')}
+        tooltip={visible ? editTitle : t('minimap.requiresVisible')}
         onClick={() => void handleToggleEdit()}
         className={clsx(
-          desktopHeaderMode ? 'mp-btn mp-btn-sm mp-header-icon-action' : 'p-1.5 rounded-lg text-sm transition-colors',
-          !visible ? 'opacity-45 cursor-not-allowed' : busy ? 'opacity-60' : '',
+          !visible ? 'opacity-45 cursor-not-allowed' : busy ? 'opacity-60' : undefined,
           editing
             ? 'mp-accent-tint'
-            : !desktopHeaderMode && 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+            : undefined,
         )}
-        data-mp-tooltip={visible ? editTitle : t('minimap.requiresVisible')}
-      >
-        {editing ? <Lock className="w-3.5 h-3.5" /> : <Pencil className="w-3.5 h-3.5" />}
-      </button>
-      <button
-        type="button"
+      />
+      <Button
+        variant="quiet"
+        iconOnly
+        icon={isWindowed ? <Layers className="w-3.5 h-3.5" /> : <AppWindow className="w-3.5 h-3.5" />}
         disabled={!visible}
         aria-disabled={busy || !visible}
+        ariaLabel={visible ? modeTitle : t('minimap.requiresVisible')}
+        tooltip={visible ? modeTitle : t('minimap.requiresVisible')}
         onClick={() => void handleToggleWindowMode()}
         className={clsx(
-          desktopHeaderMode ? 'mp-btn mp-btn-sm mp-header-icon-action' : 'p-1.5 rounded-lg text-sm transition-colors',
-          !visible ? 'opacity-45 cursor-not-allowed' : busy ? 'opacity-60' : '',
+          !visible ? 'opacity-45 cursor-not-allowed' : busy ? 'opacity-60' : undefined,
           isWindowed
-            ? 'bg-indigo-500/20 text-indigo-600 dark:text-indigo-300'
-            : !desktopHeaderMode && 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+            ? '!bg-indigo-500/20 !text-indigo-600 dark:!text-indigo-300'
+            : undefined,
         )}
-        data-mp-tooltip={visible ? modeTitle : t('minimap.requiresVisible')}
-      >
-        {isWindowed ? <Layers className="w-3.5 h-3.5" /> : <AppWindow className="w-3.5 h-3.5" />}
-      </button>
+      />
     </ButtonGroup>
   );
 }

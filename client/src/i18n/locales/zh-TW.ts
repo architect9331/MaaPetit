@@ -3269,6 +3269,7 @@ export default {
       moreActions: '更多操作',
       refreshStats: '重新整理統計',
       statsActions: '統計操作',
+      paneSwitcher: '佇列與設定',
       autoSaveShort: '自動儲存',
     },
   },

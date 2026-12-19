@@ -1,10 +1,9 @@
 import { SearchInput } from '@/components/ui/SearchInput';
-import { SegmentedButton } from './ui/Segmented';
-import { PageFrame, PageHeader } from '@/components/ui/PageFrame';
+import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useModalFocusTrap } from './ui/Modal';
 import { DialogFrame } from './ui/DialogFrame';
-import { TabRail } from './ui/TabRail';
+import { Segmented } from './ui/Segmented';
 import { ConfirmDialog } from './ConfirmDialog';
 import { CookingHandbookDetail } from './handbook/CookingHandbookDetail';
 import { HandbookBack, HandbookLayoutToggle, HandbookProgressPill, WorkbenchNavigationBack, handbookSelected, type HandbookLayout } from './handbook/HandbookUI';
@@ -613,9 +612,12 @@ export function CookingWorkbenchModal({
         </p>
       )}
       {isPage ? (
-        <PageHeader backBanner={backBanner}>
-          <div className="mp-page-header-left">
-            <TabRail
+        <PageHeader
+          title={t('redesign.nav.cooking')}
+          backBanner={backBanner}
+          navigation={
+            <PageHeaderTabs
+              overflowLabel={t('common.more')}
               ariaLabel={t('cookingWorkbench.title')}
               activeId={tab}
               items={cookingTabs.map((item) => ({
@@ -636,18 +638,17 @@ export function CookingWorkbenchModal({
                 setDetailId(null);
                 setTab(id);
               }}
-              className="min-w-0"
             />
-          </div>
-          <div className="mp-page-header-right">
+          }
+          context={
             <HandbookProgressPill
               label={t('handbook.recipeCollectionPill', '食谱收集')}
               current={owned.size}
               total={totalRecipes}
             />
-            <AlbumControls />
-          </div>
-        </PageHeader>
+          }
+          actions={<AlbumControls />}
+        />
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-bg-secondary px-6 py-4">
           <div className="flex items-center gap-3.5 min-w-0">
@@ -750,28 +751,20 @@ export function CookingWorkbenchModal({
                     </div>
                   </div>
 
-                  <div
-                    className="mp-segmented w-full md:w-auto max-w-full overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                    role="group"
-                    aria-label={t('cookingWorkbench.sortDefault')}
-                  >
-                    {(
-                      [
-                        { id: 'default', label: t('cookingWorkbench.sortDefault') },
-                        { id: 'stamina_desc', label: t('cookingWorkbench.sortStamina') },
-                        { id: 'efficiency_desc', label: t('cookingWorkbench.sortEfficiency') },
-                        { id: 'price_desc', label: t('cookingWorkbench.sortPrice') },
-                      ] as const
-                    ).map((opt) => (
-                      <SegmentedButton
-                        key={opt.id}
-                        onClick={() => setSortBy(opt.id)}
-                        active={sortBy === opt.id} className="flex-1 md:flex-none !px-1.5 md:!px-2.5"
-                      >
-                        {opt.label}
-                      </SegmentedButton>
-                    ))}
-                  </div>
+                  <Segmented
+                    semantic="toggle"
+                    size="sm"
+                    ariaLabel={t('cookingWorkbench.sortDefault')}
+                    value={sortBy}
+                    onChange={setSortBy}
+                    className="w-full md:w-auto max-w-full overflow-x-auto overflow-y-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    options={[
+                      { value: 'default', label: t('cookingWorkbench.sortDefault') },
+                      { value: 'stamina_desc', label: t('cookingWorkbench.sortStamina') },
+                      { value: 'efficiency_desc', label: t('cookingWorkbench.sortEfficiency') },
+                      { value: 'price_desc', label: t('cookingWorkbench.sortPrice') },
+                    ]}
+                  />
 
                   <button
                     type="button"

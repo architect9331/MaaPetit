@@ -28,11 +28,7 @@ export function PhotoAlbumPage({ open }: PhotoAlbumPageProps) {
   if (!album.tauriRuntime) {
     return (
       <PageFrame as="section">
-        <PageHeader>
-          <div className="mp-page-header-left">
-            <h1 className="mp-page-title">{t('photoAlbum.title')}</h1>
-          </div>
-        </PageHeader>
+        <PageHeader title={t('photoAlbum.title')} />
         <div className="flex-1 flex items-center justify-center p-6">
           <div className="max-w-md rounded-xl border border-border bg-bg-elevated p-6 text-center shadow-[var(--mp-card-shadow)] space-y-2">
             <div className="mp-medallion mp-medallion-lg mx-auto text-accent">
@@ -107,7 +103,7 @@ export function PhotoAlbumPage({ open }: PhotoAlbumPageProps) {
 
       {toolbar}
 
-      <div className="grow shrink-0 px-4 md:px-6 py-4 md:py-5">
+      <div className="grow shrink-0 px-[var(--mp-page-gutter)] py-4 md:py-5">
         {album.scanning || album.detecting ? (
           <div className="flex h-64 flex-col items-center justify-center gap-2.5 text-text-secondary">
             <Loader2 className="h-6 w-6 animate-spin text-accent" />

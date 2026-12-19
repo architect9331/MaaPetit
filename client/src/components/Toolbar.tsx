@@ -49,6 +49,7 @@ import {
 } from '@/types/pretasks';
 import type { TaskConfig, ControllerConfig } from '@/types/maa';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { Button } from '@/components/ui/Button';
 import { normalizeAgentConfigs } from '@/types/interface';
 import {
   buildDesktopWindowControllerConfig,
@@ -1917,51 +1918,25 @@ export function Toolbar({
         : t('taskList.startTasks');
 
   const startStopButton = (
-    <button
-      type="button"
+    <Button
+      variant={isStopping ? 'warning' : isStartStopRunning ? 'danger' : 'primary'}
+      icon={
+        isStopping || isStarting ? (
+          <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+        ) : isStartStopRunning ? (
+          <StopCircle className="w-3.5 h-3.5 shrink-0" />
+        ) : (
+          <Play className="w-3.5 h-3.5 shrink-0" />
+        )
+      }
+      collapseLabel={desktopHeaderMode}
       data-role="start-stop-button"
       onClick={() => void handleStartStop()}
       disabled={isDisabled || isStopping || (isStarting && !isStartStopRunning)}
-      className={clsx(
-        desktopHeaderMode
-          ? clsx(
-              'mp-btn mp-btn-sm whitespace-nowrap shrink-0',
-              !isMobile && 'mp-header-action',
-              isMobile && 'max-w-[116px] overflow-hidden',
-            )
-          : 'flex items-center gap-1.5 px-3.5 h-9 rounded-md text-sm font-semibold whitespace-nowrap shrink-0 transition-all',
-        isStopping
-          ? '!bg-warning !text-on-warning !border-transparent'
-          : isStartStopRunning
-            ? 'mp-btn-danger'
-            : isStarting
-              ? '!bg-success !text-on-success !border-transparent'
-              : isDisabled
-                ? desktopHeaderMode
-                  ? 'opacity-50 cursor-not-allowed'
-                  : 'bg-bg-active text-text-tertiary cursor-not-allowed'
-                : 'mp-btn-primary',
-      )}
-      data-mp-tooltip={getButtonHint()}
+      tooltip={getButtonHint() ?? startStopLabel}
     >
-      {isStopping ? (
-        <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-      ) : isStartStopRunning ? (
-        <StopCircle className="w-3.5 h-3.5 shrink-0" />
-      ) : isStarting ? (
-        <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-      ) : (
-        <Play className="w-3.5 h-3.5 shrink-0" />
-      )}
-      <span
-        className={clsx(
-          desktopHeaderMode && !isMobile && 'mp-header-action-label',
-          desktopHeaderMode && isMobile && 'truncate min-w-0',
-        )}
-      >
-        {startStopLabel}
-      </span>
-    </button>
+      {startStopLabel}
+    </Button>
   );
 
   const barContent = desktopHeaderMode ? (

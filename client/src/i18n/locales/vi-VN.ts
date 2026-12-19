@@ -3318,6 +3318,7 @@ export default {
       moreActions: 'Thao tác khác',
       refreshStats: 'Làm mới thống kê',
       statsActions: 'Thao tác thống kê',
+      paneSwitcher: 'Hàng đợi và cấu hình',
       autoSaveShort: 'Tự lưu',
     },
   },

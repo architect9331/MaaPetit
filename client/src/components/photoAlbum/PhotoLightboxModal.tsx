@@ -110,6 +110,7 @@ export function PhotoLightboxModal({
             <div className="flex items-center gap-2 shrink-0">
               {entry.cacheFile && entry.upFile && (
                 <Segmented
+                  semantic="toggle"
                   size="sm"
                   ariaLabel={t('photoAlbum.previewQualityLabel')}
                   value={previewQuality}

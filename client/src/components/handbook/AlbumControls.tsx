@@ -32,6 +32,7 @@ import {
 } from '@/utils/albumProgress';
 import { clearCorrections, correctionCount } from '@/utils/albumCorrections';
 import { DialogFrame } from '../ui/DialogFrame';
+import { Button } from '../ui/Button';
 
 export function AlbumControls() {
   const { t } = useTranslation();
@@ -89,27 +90,26 @@ export function AlbumControls() {
 
   return (
     <>
-      <button
-        type="button"
+      <Button
+        variant={pendingPlan ? 'warning' : 'quiet'}
         data-testid="album-sync-trigger"
-        className={clsx(
-          'mp-btn mp-btn-sm shrink-0 whitespace-nowrap',
-          busy && 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent',
-          !busy && pendingPlan && 'border-warning/60 bg-warning/10 text-warning font-semibold',
-        )}
-        data-mp-tooltip={t('album.tip')}
-        aria-label={triggerLabel}
+        className={clsx(busy && '!text-accent')}
+        tooltip={t('album.tip')}
+        ariaLabel={triggerLabel}
+        icon={
+          busy ? (
+            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+          ) : pendingPlan ? (
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <ScanLine className="w-3.5 h-3.5 shrink-0 text-accent" />
+          )
+        }
+        collapseLabel
         onClick={() => setOpen(true)}
       >
-        {busy ? (
-          <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-        ) : pendingPlan ? (
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-warning" />
-        ) : (
-          <ScanLine className="w-3.5 h-3.5 shrink-0 text-accent" />
-        )}
-        <span className="hidden sm:inline">{triggerLabel}</span>
-      </button>
+        {triggerLabel}
+      </Button>
 
       <DialogFrame
         open={open}

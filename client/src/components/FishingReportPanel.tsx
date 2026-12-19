@@ -90,7 +90,7 @@ import { FishingTrendChart } from './fishing/FishingTrendChartCard';
 import { formatAppVersionTag } from '@/utils/fishingComparison';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FishingProfitCard } from './FishingProfitCard';
-import { Segmented } from './ui/FeaturePage';
+import { Segmented } from './ui/Segmented';
 
 export {
   calcCatchesPerHour,
@@ -1344,13 +1344,14 @@ export function FishingReportPanel({
             subtitle={activeProfitFilterHint}
             headerAside={
               <Segmented
-                label={T('profit.scopeLabel')}
+                semantic="toggle"
+                ariaLabel={T('profit.scopeLabel')}
                 value={profitScope}
                 onChange={setProfitScope}
                 options={
                   [
-                    ['day', T('profit.scopeDay')],
-                    ['month', timeScope === 'month' ? T('profit.scopeMonth') : TDash(`scope.${timeScope}`)],
+                    { value: 'day', label: T('profit.scopeDay') },
+                    { value: 'month', label: timeScope === 'month' ? T('profit.scopeMonth') : TDash(`scope.${timeScope}`) },
                   ] as const
                 }
               />

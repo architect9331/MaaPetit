@@ -3299,6 +3299,7 @@ export default {
       moreActions: '더 보기',
       refreshStats: '통계 새로고침',
       statsActions: '통계 작업',
+      paneSwitcher: '대기열 및 설정',
       autoSaveShort: '자동 저장',
     },
   },

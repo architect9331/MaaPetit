@@ -40,8 +40,13 @@ vi.mock('@/hooks/useIsMobile', () => ({
 }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/ui/SelectDropdown', () => ({
+  useDropdownPosition: () => ({
+    position: { top: 48, left: 16, width: 200, maxHeight: 300, placement: 'bottom' },
+    hasWallpaper: false,
+    portalZClass: 'z-[145]',
+  }),
   SelectDropdown: (props: SelectDropdownProps) =>
-    React.createElement('div', { 'aria-label': props.ariaLabel },
+    React.createElement('div', { 'aria-label': props.ariaLabel, 'data-mock-value': props.value },
       props.options.map((option) => React.createElement('span', { key: option.value }, option.label))),
 }));
 vi.mock('@/components/ConfirmDialog', () => ({
@@ -115,6 +120,18 @@ async function renderPage(language: string, storage?: Pick<Storage, 'getItem' | 
 
 function buttonByName(dom: Dom, text: string) {
   return dom.document.body.elements('button').find((b) => (b.getAttribute('aria-label') ?? b.textContent.trim()) === text);
+}
+
+function buttonByText(dom: Dom, text: string) {
+  return dom.document.body.elements('button').find((b) => b.textContent.trim() === text);
+}
+
+async function openStatsMore(dom: Dom) {
+  const more = dom.document.body
+    .elements('button')
+    .find((b) => b.getAttribute('aria-haspopup') === 'menu');
+  expect(more).toBeDefined();
+  await React.act(async () => more!.click());
 }
 
 /** Visible text plus the user-facing attributes of every element. */
@@ -217,11 +234,10 @@ describe('TaskStatsPage navigation', () => {
     await React.act(async () => root!.unmount());
     fixture.isMobile = true;
     const next = await renderPage('en-US', storage);
-    expect(buttonByName(next, 'Overview')?.getAttribute('aria-selected')).toBe('true');
-    const selected = next.document.body.elements('button')
-      .filter(el => el.getAttribute('aria-selected') === 'true')
-      .map(el => el.getAttribute('data-mp-tab-id'));
-    expect(selected).toEqual(['overview', 'insect']);
+    expect(buttonByText(next, 'Overview')?.getAttribute('aria-selected')).toBe('true');
+    const selectedReport = next.document.body.elements('button')
+      .find((el) => el.getAttribute('data-selection-key') === 'insect');
+    expect(selectedReport?.getAttribute('aria-selected')).toBe('true');
   });
 
   it('keeps searches local to each report and restores them on return', async () => {
@@ -230,7 +246,7 @@ describe('TaskStatsPage navigation', () => {
     await React.act(async () => dom.document.body.elements('input')[0].input(KNOWN_FISH));
     await React.act(async () => buttonByName(dom, '赶海报告')!.click());
     expect(dom.document.body.elements('output')[0].getAttribute('data-query')).toBe('');
-    const fish = dom.document.body.elements('button').find(el => el.getAttribute('data-mp-tab-id') === 'fish');
+    const fish = dom.document.body.elements('button').find(el => el.getAttribute('data-selection-key') === 'fish');
     await React.act(async () => fish!.click());
     expect(dom.document.body.elements('input')[0].value).toBe(KNOWN_FISH);
   });
@@ -269,12 +285,14 @@ describe('TaskStatsPage localization', () => {
     expect(copy.split(UNKNOWN_FISH).join('')).not.toMatch(CJK);
 
     // Clear confirmation dialog.
+    await openStatsMore(dom);
     await React.act(async () => buttonByName(dom, language === 'vi-VN' ? 'Xóa thống kê' : 'Clear stats')!.click());
     const dialog = dom.document.body.elements('div').find((el) => el.getAttribute('role') === 'dialog');
     expect(dialog?.textContent).toContain('UID 100000001');
     expect(dialog?.textContent ?? '').not.toMatch(CJK);
     // Cancel clear dialog, then verify Remove UID dialog is localized without CJK and invokes backend command.
     await React.act(async () => buttonByName(dom, language === 'vi-VN' ? 'Hủy' : 'Cancel')!.click());
+    await openStatsMore(dom);
     const removeBtn = buttonByName(dom, language === 'vi-VN' ? 'Xóa UID' : 'Remove UID');
     expect(removeBtn).toBeDefined();
     await React.act(async () => removeBtn!.click());
@@ -304,10 +322,19 @@ describe('TaskStatsPage localization', () => {
   it('keeps the original Chinese copy in zh-CN', async () => {
     const dom = await renderPage('zh-CN');
     const daily = allCopy(dom);
-    for (const text of ['日报', '总览', '渔获报告', '赶海报告', '捕虫报告', '2026 年 12 月', '今天', '清空统计', '移除 UID', 'UID 100000001（2 天）', '默认记录（5 天）']) {
+    for (const text of ['日报', '总览', '渔获报告', '赶海报告', '捕虫报告', '2026 年 12 月', '今天', 'UID 100000001（2 天）', '默认记录（5 天）']) {
       expect(daily).toContain(text);
     }
     expect(daily).toContain('导出本地钓鱼统计 JSON');
+    await openStatsMore(dom);
+    expect(allCopy(dom)).toContain('清空统计');
+    expect(allCopy(dom)).toContain('移除 UID');
+    await React.act(async () => {
+      dom.document.body
+        .elements('button')
+        .find((b) => b.getAttribute('aria-haspopup') === 'menu')!
+        .click();
+    });
 
     await React.act(async () => buttonByName(dom, '总览')!.click());
     const copy = allCopy(dom);

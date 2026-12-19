@@ -119,6 +119,19 @@ export class WorkbenchElement extends WorkbenchNode {
   setAttributeNS(_namespace: string, name: string, value: string) { this.setAttribute(name, value); }
   removeAttribute(name: string) { this.attributes.delete(name); }
   getClientRects() { return this.isConnected ? [{ width: 1, height: 1 }] : []; }
+  clientWidth = 0;
+  clientHeight = 0;
+  closest(selector: string): WorkbenchElement | null {
+    let current: WorkbenchElement | null = this;
+    while (current) {
+      if (
+        (selector === '.has-background-image' && current.className.split(/\s+/).includes('has-background-image'))
+        || (selector === '[data-mp-blocking-modal="true"]' && current.getAttribute('data-mp-blocking-modal') === 'true')
+      ) return current;
+      current = current.parentNode instanceof WorkbenchElement ? current.parentNode : null;
+    }
+    return null;
+  }
   focus() { this.ownerDocument!.activeElement = this; }
 
   elements(tag?: string): WorkbenchElement[] {

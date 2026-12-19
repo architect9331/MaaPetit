@@ -1,4 +1,3 @@
-import { SegmentedButton } from './ui/Segmented';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
@@ -26,7 +25,8 @@ import {
   type Islet,
 } from '@/utils/handbookStarsea';
 import { DialogFrame } from './ui/DialogFrame';
-import { TabRail } from './ui/TabRail';
+import { PageHeaderTabs } from '@/components/ui/PageFrame';
+import { Segmented } from './ui/Segmented';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { MobileSheet } from './shell/MobileSheet';
 import {
@@ -820,55 +820,24 @@ export function StarseaWorkbenchModal({
         noBodyPadding
         title={t('handbook.starsea')}
         saveFailed={saveFailed}
-        headerLeft={
-          !isMobile ? (
-            <TabRail
-              ariaLabel={t('handbook.labels.area')}
-              activeId={region}
-              items={regionRailItems}
-              layoutKey={regionRailLayoutKey}
-              onSelect={changeRegion}
-            />
-          ) : undefined
+        navigation={
+          <PageHeaderTabs
+            overflowLabel={t('common.more')}
+            ariaLabel={t('handbook.labels.area')}
+            activeId={region}
+            items={regionRailItems}
+            layoutKey={regionRailLayoutKey}
+            onSelect={changeRegion}
+          />
         }
-        headerExtra={
-          <>
-            {!isMobile && (
-              <HandbookProgressPill
-                label={t('handbook.isletVisitPill', '星屿探访')}
-                current={owned.size}
-                total={IDS.size}
-              />
-            )}
-            <div className="mp-segmented" role="group" aria-label={t('handbook.layout')}>
-              {viewModes.map((id) => (
-                <SegmentedButton
-                  key={id}
-                  onClick={() => {
-                    setView(id);
-                    setSelected(null);
-                  }}
-                  active={effectiveView === id}
-                >
-                  {t(`handbook.${id}`)}
-                </SegmentedButton>
-              ))}
-            </div>
-          </>
+        context={
+          <HandbookProgressPill
+            label={t('handbook.isletVisitPill', '星屿探访')}
+            current={owned.size}
+            total={IDS.size}
+          />
         }
       >
-        {isMobile && (
-          <div className="shrink-0 px-3 py-2">
-            <TabRail
-              ariaLabel={t('handbook.labels.area')}
-              activeId={region}
-              items={regionRailItems}
-              layoutKey={regionRailLayoutKey}
-              onSelect={changeRegion}
-              className="w-full"
-            />
-          </div>
-        )}
         <div className="grow shrink-0 flex">
           {/* Left Stage: Search + Region visited count + Option B Map (or Grid/List for encounters) */}
           <div className="flex-1 min-w-0 flex flex-col px-3 py-3 md:px-6 md:py-4 gap-3.5">
@@ -882,12 +851,25 @@ export function StarseaWorkbenchModal({
                   }}
                 />
               </div>
-              <span className="text-xs text-text-muted tabular-nums whitespace-nowrap">
-                {t('handbook.visitedCount', {
-                  count: fullRegion.filter((item) => owned.has(item.id)).length,
-                  total: fullRegion.length,
-                })}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-text-muted tabular-nums whitespace-nowrap">
+                  {t('handbook.visitedCount', {
+                    count: fullRegion.filter((item) => owned.has(item.id)).length,
+                    total: fullRegion.length,
+                  })}
+                </span>
+                <Segmented
+                  semantic="toggle"
+                  size="sm"
+                  ariaLabel={t('handbook.layout')}
+                  value={effectiveView}
+                  onChange={(id) => {
+                    setView(id);
+                    setSelected(null);
+                  }}
+                  options={viewModes.map((id) => ({ value: id, label: t(`handbook.${id}`) }))}
+                />
+              </div>
             </div>
 
             {highlightCreature && (
