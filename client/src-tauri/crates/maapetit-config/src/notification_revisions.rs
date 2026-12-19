@@ -47,11 +47,25 @@ struct TaskRevisions {
     no_catch: u64,
 }
 
-fn progress_options(task: &Value) -> Option<(&Value, Option<&Value>)> {
+/// The timer and its revision must read the same options. Keep a missing input
+/// distinct from an explicit null so each task can preserve its legacy parsing.
+pub fn progress_options(task: &Value) -> Option<(&Value, Option<&Value>)> {
     let (toggle, minutes) = match task["taskName"].as_str()? {
         "tree_chopping" => (
             "TreeChopping_IntervalNotify",
             "TreeChopping_IntervalMinutes",
+        ),
+        "fishing_coastal" => (
+            "CoastalFishing_IntervalNotify",
+            "CoastalFishing_IntervalMinutes",
+        ),
+        "fishing_inland_lake" => (
+            "InlandLakeFishing_IntervalNotify",
+            "InlandLakeFishing_IntervalMinutes",
+        ),
+        "fishing_bazaar_bridge" => (
+            "BazaarFishing_IntervalNotify",
+            "BazaarFishing_IntervalMinutes",
         ),
         _ => return None,
     };
@@ -117,7 +131,7 @@ impl NotificationRevisions {
         self.task(instance, task).no_catch
     }
 
-    pub(crate) fn tree_interval(&self, instance: &str, task: &str) -> u64 {
+    pub(crate) fn progress_interval(&self, instance: &str, task: &str) -> u64 {
         self.task(instance, task)
             .interval
             .max(self.switch("enable"))
@@ -292,14 +306,86 @@ mod tests {
             let mut next = data.clone();
             next["instances"][0]["tasks"][0][field] = value;
             state = state.advance(&data, &next, "test", revision);
-            assert_eq!(state.tree_interval("i", "a"), 0);
+            assert_eq!(state.progress_interval("i", "a"), 0);
             data = next;
         }
         let mut changed = data.clone();
         changed["instances"][0]["tasks"][0]["optionValues"]["TreeChopping_IntervalMinutes"] =
             json!({"values":{"minutes":"1"}});
         let state = state.advance(&data, &changed, "test", 5);
-        assert_eq!(state.tree_interval("i", "a"), 5);
+        assert_eq!(state.progress_interval("i", "a"), 5);
+    }
+
+    #[test]
+    fn fishing_revisions_remember_transient_changes_and_ignore_queue_edits() {
+        for (task_name, prefix) in [
+            ("fishing_coastal", "CoastalFishing"),
+            ("fishing_inland_lake", "InlandLakeFishing"),
+            ("fishing_bazaar_bridge", "BazaarFishing"),
+        ] {
+            let toggle = format!("{prefix}_IntervalNotify");
+            let minutes = format!("{prefix}_IntervalMinutes");
+            let mut task = json!({"id":"a","taskName":task_name,"optionValues":{}});
+            task["optionValues"][&toggle] = json!({"value":true});
+            task["optionValues"][&minutes] = json!({"values":{"minutes":"30"}});
+            let on = json!({
+                "settings":{"externalNotification":{"delivery":{"enable":true}}},
+                "instances":[
+                    {"id":"i","tasks":[task]},
+                    {"id":"other","tasks":[task]}
+                ]
+            });
+            let restored = |changed: &Value| {
+                NotificationRevisions::default()
+                    .advance(&on, changed, "test", 1)
+                    .advance(changed, &on, "test", 2)
+            };
+            let mut queued = on.clone();
+            queued["instances"][0]["tasks"][0]["enabled"] = json!(false);
+            queued["instances"][0]["tasks"][0]["enabledByController"] = json!({"pc":false});
+            assert_eq!(restored(&queued).progress_interval("i", "a"), 0);
+
+            let mut disabled = on.clone();
+            disabled["instances"][0]["tasks"][0]["optionValues"][&toggle]["value"] = json!(false);
+            let mut edited = on.clone();
+            edited["instances"][0]["tasks"][0]["optionValues"][&minutes]["values"]["minutes"] =
+                json!("10");
+            let mut deleted = on.clone();
+            deleted["instances"][0]["tasks"] = json!([]);
+            let mut duplicate = on.clone();
+            duplicate["instances"][0]["tasks"] = json!([task, {"id":"a","taskName":"other"}]);
+            let mut ambiguous = on.clone();
+            ambiguous["instances"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":"i"}));
+            let mut switched = on.clone();
+            switched["instances"][0]["tasks"][0]["taskName"] = json!("tree_chopping");
+            for changed in [disabled, edited, deleted, duplicate, ambiguous, switched] {
+                let state = restored(&changed);
+                assert_eq!(state.progress_interval("i", "a"), 2);
+                assert_eq!(state.progress_interval("other", "a"), 0);
+            }
+            let mut off = on.clone();
+            off["settings"]["externalNotification"]["delivery"]["enable"] = json!(false);
+            assert_eq!(restored(&off).progress_interval("i", "a"), 2);
+        }
+    }
+
+    #[test]
+    fn changing_modes_invalidates_identical_options() {
+        let coastal = json!({"instances":[{"id":"i","tasks":[
+            {"id":"a","taskName":"fishing_coastal","optionValues":{
+                "CoastalFishing_IntervalNotify":{"value":true},
+                "InlandLakeFishing_IntervalNotify":{"value":true}
+            }}
+        ]}]});
+        let mut inland = coastal.clone();
+        inland["instances"][0]["tasks"][0]["taskName"] = json!("fishing_inland_lake");
+        let changed = NotificationRevisions::default().advance(&coastal, &inland, "test", 1);
+        assert_eq!(changed.progress_interval("i", "a"), 1);
+        let back = changed.advance(&inland, &coastal, "test", 2);
+        assert_eq!(back.progress_interval("i", "a"), 2);
     }
 
     #[test]
@@ -327,6 +413,7 @@ mod tests {
             json!({"values":{"minutes":"5"}});
         let state = state.advance(&on, &changed, "test", 3);
         assert_eq!(state.no_catch("i", "a"), 2);
+        assert_eq!(state.progress_interval("i", "a"), 3);
     }
 
     #[test]
@@ -363,11 +450,11 @@ mod tests {
         let state = NotificationRevisions::default()
             .advance(&on, &off, "test", 1)
             .advance(&off, &on, "test", 2);
-        assert_eq!(state.tree_interval("i", "a"), 2);
-        assert_eq!(state.tree_interval("i", "b"), 0);
+        assert_eq!(state.progress_interval("i", "a"), 2);
+        assert_eq!(state.progress_interval("i", "b"), 0);
         let disabled = config(false, true);
         let state = state.advance(&on, &disabled, "test", 3).advance(&disabled, &on, "test", 4);
-        assert_eq!(state.tree_interval("i", "b"), 4);
+        assert_eq!(state.progress_interval("i", "b"), 4);
     }
 
     #[test]
