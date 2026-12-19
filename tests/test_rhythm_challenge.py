@@ -1,8 +1,11 @@
 """Regression coverage for queue retries and the confirmed-results boundary."""
+import json
+from pathlib import Path
 from unittest.mock import Mock
 
 import cv2
 import numpy as np
+import pytest
 
 from maapetit.agent import rhythm_challenge as rhythm
 from maapetit.agent.daily.runtime import OCRHit
@@ -67,6 +70,7 @@ def label(text, x, y):
 def runtime():
     runner = Mock(spec=rhythm.RhythmChallenge)
     runner.anchor_roi.side_effect = tuple
+    runner.panel_roi.side_effect = tuple
     runner.capture.return_value = np.zeros((80, 120, 3), np.uint8)
     runner._accept_prompt.side_effect = lambda screen: rhythm.RhythmChallenge._accept_prompt(runner, screen)
     runner.stopped = False
@@ -133,11 +137,12 @@ def test_existing_queue_dialog_takes_priority_over_song_selector():
     runner.click_box.assert_called_once_with(confirm.box)
 
 
-def test_full_team_goes_straight_to_stage_without_queue():
+@pytest.mark.parametrize("intro", ["大家好，我是主持人阿莱！", "记住我的动作，轮到你时，重复动作！"])
+def test_full_team_goes_straight_to_stage_without_queue(intro):
     runner = runtime()
     vision = Mock()
     vision.detect_banner.return_value = None
-    runner.ocr.return_value = [label("大家好，我是主持人阿莱！", 610, 220)]
+    runner.ocr.return_value = [label(intro, 610, 220)]
     assert rhythm.RhythmChallenge._signup(runner, Mock(), vision, first=False)
     runner._approach_target.assert_not_called()
     runner.press_key.assert_not_called()
@@ -157,16 +162,102 @@ def test_settlement_waits_for_world_after_dismissal(monkeypatch):
     world = [label("Esc", 30, 12), label("Tab", 1200, 600)]
     runner.ui = Mock()
     runner.ui.is_main_hud.return_value = False
-    runner.ocr.side_effect = [world, results, results, [], world]
+    stats = [label("1", 705, 330), label("7", 928, 330)]
+    runner.ocr.side_effect = [world, results, results, stats, results, [], world]
     runner.click_panel.return_value = True
     monkeypatch.setattr(rhythm.task_time, "monotonic", lambda: 0)
-    assert rhythm.RhythmChallenge._settle(runner)
+    result = rhythm.RhythmChallenge._settle(runner)
+    assert result and (result.good, result.missed) == (1, 7)
+    assert runner.ocr.call_args_list[3].kwargs["roi"] == (500, 272, 470, 84)
     assert runner.click_panel.call_count == 2
-    assert runner.ocr.call_count == 5
+    assert runner.ocr.call_count == 7
 
 
 def test_no_extra_signup_after_configured_count():
     runner = runtime()
+    runner._settle.return_value = rhythm.Screen(runner, []).scores()
     assert rhythm.RhythmChallenge.run_challenges(runner, 2, 60)
     assert [call.kwargs["first"] for call in runner._signup.call_args_list] == [True, False]
     assert runner._settle.call_count == 2
+
+
+def test_task_options_match_pipeline_and_runtime():
+    root = Path(__file__).resolve().parents[1]
+    config = json.loads((root / "tasks/RhythmChallenge.json").read_text(encoding="utf-8"))
+    task, = config["task"]
+    assert task["group"] == ["galactic_bazaar"]
+    pipeline = json.loads((root / "resource/pipeline/common.json").read_text(encoding="utf-8"))
+    params = pipeline[task["entry"]]["custom_action_param"]
+    assert rhythm.parse_settings(params) == rhythm.parse_settings({}) == (2, 60)
+    assert len(task["option"]) == 2
+    for key in task["option"]:
+        option = config["option"][key]
+        field, = option["inputs"]
+        name = field["name"]
+        assert field["default"] == str(params[name])
+        override = option["pipeline_override"][task["entry"]]["custom_action_param"]
+        assert override == {name: "{" + name + "}"}
+    assert rhythm.parse_settings('{"rounds":"1","interval":"9999"}') == (1, 9999)
+
+
+@pytest.mark.parametrize("value", [0, -1, 10000, "01", "1.0", " 1", True, None])
+def test_invalid_options(value):
+    for key in ("rounds", "interval"):
+        with pytest.raises(ValueError):
+            rhythm.parse_settings({key: value})
+
+
+def test_scores_distinguish_zero_from_missing_and_ignore_unrelated_labels():
+    runner = runtime()
+    hits = [label("999", 20, 30), label("星空漫游指北", 600, 230),
+            label("简单", 610, 260), label("1440*日", 350, 330),
+            label("4800", 350, 450), label("第 2 名", 900, 370),
+            label("34", 680, 288), label("0", 680, 325),
+            label("34 Full Combo", 910, 290), label("0", 920, 330),
+            label("今日剩余可获取街乐果冻：0", 540, 450)]
+    result = rhythm.Screen(runner, hits).scores()
+    assert result == rhythm.Results("星空漫游指北", "简单", 1440, 4800, 2, 34, 0, 0, 34, None, 0)
+    assert "本场街乐果冻 ?" in result.describe()
+    second = rhythm.Screen(runner, [label("40", 910, 460)]).scores()
+    report = rhythm.summary([result, second], 125)
+    assert "2 分 5 秒" in report
+    assert "1440（仅识别 1 场）" in report
+    assert "40（仅识别 1 场）" in report
+
+
+@pytest.mark.parametrize(("first", "limit"), [(True, 45), (False, 100)])
+def test_signup_deadline(monkeypatch, first, limit):
+    runner = runtime()
+    clock = iter([0, limit - 1, limit])
+    monkeypatch.setattr(rhythm.task_time, "monotonic", lambda: next(clock))
+    runner.ocr.return_value = []
+    runner.ui = Mock()
+    vision = Mock()
+    vision.detect_banner.return_value = None
+    assert not rhythm.RhythmChallenge._signup(runner, Mock(), vision, first=first)
+    runner.capture.assert_called_once()
+
+
+def test_visible_queue_refreshes_stage_timeout(monkeypatch):
+    runner = runtime()
+    clock = iter([0, 121, 241, 242])
+    monkeypatch.setattr(rhythm.task_time, "monotonic", lambda: next(clock))
+    runner.ocr.side_effect = [[label("匹配中 3/4", 130, 36)], [], []]
+    vision = Mock()
+    vision.detect_banner.return_value = None
+    assert not rhythm.RhythmChallenge._match_and_play(runner, vision, 30)
+    assert runner.ocr.call_count == 3
+
+
+def test_result_without_return_to_world_does_not_count(monkeypatch):
+    runner = runtime()
+    clock = iter([0, 99, 100])
+    monkeypatch.setattr(rhythm.task_time, "monotonic", lambda: next(clock))
+    runner.ocr.return_value = [label("本场奖励", 590, 433), label("舞台总成绩", 378, 413)]
+    assert rhythm.RhythmChallenge._settle(runner) is None
+    runner.click_panel.assert_called_once()
+    monkeypatch.setattr(rhythm.task_time, "monotonic", lambda: 100)
+    runner._settle.return_value = None
+    assert not rhythm.RhythmChallenge.run_challenges(runner, 2, 30)
+    runner._signup.assert_called_once()
+    assert "完成 0 场" in runner.log.call_args.args[0]

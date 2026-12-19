@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import re
 import time
-from pathlib import Path
 from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
 
 import cv2
 import numpy as np
 
 from maapetit.agent import diagnostics
+from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import OCRHit, RESOURCE, Runtime
 from maapetit.agent.game_view import panel_point
 from maapetit.agent.img_types import Frame
@@ -21,6 +23,56 @@ from maapetit.agent.zh_text import normalize_zh_ocr
 from maapetit.paths import app_root
 
 
+def parse_settings(payload: object) -> tuple[int, int]:
+    params = parse_custom_param(payload)
+
+    def positive(value: object) -> int:
+        if not re.fullmatch(r"[1-9][0-9]{0,3}", str(value)):
+            raise ValueError("Expected an integer from 1 to 9999")
+        return int(str(value))
+
+    return positive(params.get("rounds", 2)), positive(params.get("interval", 60))
+
+
+@dataclass(frozen=True)
+class Results:
+    song: str
+    difficulty: str
+    score: int | None
+    stage: int | None
+    rank: int | None
+    perfect: int | None
+    good: int | None
+    missed: int | None
+    combo: int | None
+    reward: int | None
+    remaining: int | None
+
+    def describe(self) -> str:
+        def show(value: int | None) -> str:
+            return str(value) if value is not None else "?"
+
+        return (f"《{self.song}》{self.difficulty}，个人 {show(self.score)} 分，"
+                f"舞台 {show(self.stage)} 分，排名 {show(self.rank)}。"
+                f"完美 {show(self.perfect)}，优秀 {show(self.good)}，错失 {show(self.missed)}，"
+                f"最高连击 {show(self.combo)}。本场街乐果冻 {show(self.reward)}，"
+                f"今日剩余可获取 {show(self.remaining)}。")
+
+
+def summary(results: Sequence[Results], elapsed: float) -> str:
+    def total(values: Sequence[int | None]) -> str:
+        known = [v for v in values if v is not None]
+        if not known:
+            return "?"
+        suffix = "" if len(known) == len(values) else f"（仅识别 {len(known)} 场）"
+        return f"{sum(known)}{suffix}"
+
+    minutes, seconds = divmod(int(elapsed), 60)
+    return (f"节奏挑战共完成 {len(results)} 场，用时 {minutes} 分 {seconds} 秒。"
+            f"累计个人得分 {total([r.score for r in results])}，"
+            f"街乐果冻 {total([r.reward for r in results])}。")
+
+
 class Screen:
     """Search the same OCR pass for a label within its portion of the screen."""
 
@@ -28,8 +80,8 @@ class Screen:
         self.runtime = runtime
         self.labels = [(normalize_zh_ocr("".join(hit.text.split())), hit) for hit in hits]
 
-    def find(self, pattern: str, roi: tuple[int, int, int, int]) -> OCRHit | None:
-        x, y, w, h = self.runtime.anchor_roi(roi)
+    def find(self, pattern: str, roi: tuple[int, int, int, int], *, panel: bool = False) -> OCRHit | None:
+        x, y, w, h = self.runtime.panel_roi(roi) if panel else self.runtime.anchor_roi(roi)
         for label, hit in self.labels:
             cx, cy = hit.center
             if x <= cx < x+w and y <= cy < y+h and re.search(pattern, label):
@@ -51,6 +103,32 @@ class Screen:
     def world(self) -> bool:
         return bool(self.find("^Esc$", (0, 0, 120, 90))
                     and self.find("^Tab$", (1100, 510, 180, 180)))
+
+    def scores(self) -> Results:
+        """Read only the final panel. Missing digits must not count as zero."""
+        def number(roi: tuple[int, int, int, int], pattern: str = r"^(\d+)$") -> int | None:
+            hit = self.find(pattern, roi, panel=True)
+            if hit is None:
+                return None
+            match = re.search(pattern, normalize_zh_ocr("".join(hit.text.split())))
+            return int(match[1]) if match else None
+
+        song = self.find(".+", (440, 225, 400, 30), panel=True)
+        level = self.find("简单|中等|困难", (500, 256, 280, 28), panel=True)
+        # The grade badge sometimes merges with the personal score as "日".
+        return Results(
+            song=song.text.strip() if song else "曲目未识别",
+            difficulty=level.text.strip() if level else "难度未识别",
+            score=number((310, 318, 148, 42), r"^(\d+)(?:[*★]?[日SABCD])?$"),
+            stage=number((310, 440, 170, 42)),
+            rank=number((840, 360, 140, 40), r"^第([1-4])名$"),
+            perfect=number((665, 281, 75, 32)),
+            good=number((665, 319, 75, 32)),
+            missed=number((895, 319, 80, 32)),
+            combo=number((890, 281, 160, 32), r"^(\d+)(?:FullCo.*)?$"),
+            reward=number((880, 450, 110, 38)),
+            remaining=number((490, 440, 345, 40), r"可获取街乐果冻[：:](\d+)$"),
+        )
 
 
 class SignupTargets:
@@ -148,18 +226,27 @@ class RhythmChallenge(Runtime):
             self.log("缺少节奏挑战演奏模板。")
             return False
         targets = SignupTargets()
+        results: list[Results] = []
+        started = task_time.monotonic()
+        self.log(f"计划完成 {rounds} 场节奏挑战，未满员时每 {interval} 秒尝试提前开始。")
         for index in range(rounds):
+            round_start = task_time.monotonic()
             self.log(f"节奏挑战 {index + 1}/{rounds}：正在报名。")
             if not self._signup(targets, vision, first=index == 0):
                 self.log("报名超时，请检查角色位置、报名交互提示或选曲界面。")
-                return False
+                break
             if not self._match_and_play(vision, interval):
-                return False
-            if not self._settle():
+                break
+            result = self._settle()
+            if result is None:
                 self.log("未能确认结算页已关闭，本场未计数。")
-                return False
-            self.log(f"已关闭节奏挑战结算页，完成 {index + 1}/{rounds} 场。")
-        return True
+                break
+            results.append(result)
+            self.log(result.describe())
+            duration = int(task_time.monotonic() - round_start)
+            self.log(f"已关闭节奏挑战结算页，完成 {len(results)}/{rounds} 场，本场用时 {duration} 秒。")
+        self.log(summary(results, task_time.monotonic() - started))
+        return len(results) == rounds
 
     def _signup(self, targets: SignupTargets, vision: RhythmVision, *, first: bool) -> bool:
         self._turned_to_target = False
@@ -169,23 +256,26 @@ class RhythmChallenge(Runtime):
             # The fourth player can go directly from the join dialog to the
             # stage without a single frame of the matchmaking panel.
             if vision.detect_banner(frame) or vision.detect_banner(cv2.convertScaleAbs(frame, alpha=1.35)):
-                self.log("节奏挑战：跳过匹配界面，已检测到演奏提示。", detail=True)
+                self.log("已直接进入演奏。")
                 return True
             screen = Screen(self, self.ocr(frame=frame))
-            if screen.find("主持人阿莱|正式挑战时间到", (350, 140, 580, 250)):
+            if screen.find("主持人阿莱|记住我的动作|正式挑战时间到", (350, 140, 580, 250)):
                 self._trace("已进入舞台开场", frame)
+                self.log("已进入舞台，等待演奏提示。")
                 return True
             if self._accept_prompt(screen):
                 continue
             if screen.queued():
                 self._trace("已进入匹配", frame)
-                self.log(f"节奏挑战：已进入匹配，人数 {screen.seats() or '?'}/4。")
+                self.log("已进入匹配，等待队友。")
                 return True
             speaker = screen.find("阿莱代班站牌|^阿莱$", (265, 445, 350, 100))
             if speaker:
                 choice = screen.find("^(报名参赛|直接加入|加入)$", (825, 170, 360, 340))
                 if choice:
                     self._trace(f"对话选项 {choice.text} {choice.center}", frame)
+                    if "加入" in choice.text:
+                        self.log("正在加入已有队伍。")
                     self.click_box(choice.box)
                 else:
                     self._trace("推进报名对话", frame)
@@ -241,6 +331,7 @@ class RhythmChallenge(Runtime):
             self.click_box(easy.box)
         elif easy and confirm:
             self._trace("首曲与简单难度已选中，确认报名", frame)
+            self.log("正在报名《星空漫游指北》简单难度。")
             self.click_box(confirm.box)
         else:
             self._trace("等待难度或确认报名按钮", frame)
@@ -248,14 +339,17 @@ class RhythmChallenge(Runtime):
     def _accept_prompt(self, screen: Screen) -> bool:
         body = (350, 235, 580, 165)
         buttons = (400, 395, 500, 110)
-        if screen.find("加入挑战|发起节奏挑战", body):
+        if request := screen.find("加入挑战|发起节奏挑战", body):
             button = screen.find("^(确认|确定|加入)$", buttons)
+            prompt = "加入已有队伍" if "加入" in request.text else "发起节奏挑战"
         elif screen.find("提前开始", body):
             button = screen.find("^(是的|同意|确认|确定)$", buttons)
+            prompt = "提前开始"
         else:
             return False
         if button:
             self.log(f"节奏挑战：确认弹窗 {button.text} {button.center}。", detail=True)
+            self.log(f"正在确认{prompt}。")
             self.click_box(button.box)
             # The signup prompt can briefly reappear while the queue is loading.
             self.sleep(0.5)
@@ -265,10 +359,13 @@ class RhythmChallenge(Runtime):
 
     def _match_and_play(self, vision: RhythmVision, interval: int) -> bool:
         now = task_time.monotonic()
+        wait_start = now
         next_request = now + interval
         last_queue = now
         next_ocr = now
         last_seats = None
+        was_busy = False
+        waiting = False
         while not self.stopped:
             frame = self.capture()
             captured_at = time.monotonic()
@@ -283,6 +380,7 @@ class RhythmChallenge(Runtime):
                     frame = bright
                     capture = self._bright_capture
             if banner:
+                wait_seconds = int(task_time.monotonic() - wait_start)
                 result = run_rhythm_session(
                     self._foreground_input(), self.controller, vision, capture_frame=capture,
                     sleep_fn=self._beat_pause, is_stopped=lambda: self.stopped,
@@ -290,10 +388,11 @@ class RhythmChallenge(Runtime):
                     log_fn=(lambda msg: self.log(msg, detail=True)) if self._trace_dir else None,
                 )
                 self.log(f"节奏挑战演奏结束：{result.outcome}，起始提示 {banner.phase}，"
-                         f"共 {result.rounds} 轮、{result.notes_played} 次按键。")
+                         f"共 {result.rounds} 轮、{result.notes_played} 次按键。", detail=True)
                 if result.outcome != "completed":
                     self.log(f"演奏中断：{result.outcome}。")
                     return False
+                self.log(f"开场前等待 {wait_seconds} 秒，演奏完成 {result.rounds} 轮，等待结算。")
                 return True
             now = task_time.monotonic()
             if now >= next_ocr:
@@ -303,13 +402,18 @@ class RhythmChallenge(Runtime):
                     last_queue = now
                 elif screen.queued():
                     last_queue = now
+                    waiting = False
                     seats = screen.seats()
                     if seats != last_seats:
-                        self.log(f"节奏挑战：匹配人数 {seats or '?'}/4。", detail=True)
+                        if seats is not None:
+                            self.log(f"节奏挑战：匹配人数 {seats}/4。")
                         last_seats = seats
                     busy = screen.find("舞台清场|舞台活动中", (360, 100, 560, 200))
                     if busy:
                         self._trace(f"{busy.text} 等待下次请求", frame)
+                        if not was_busy:
+                            self.log("舞台暂不可用，等待下次提前开始请求。")
+                    was_busy = bool(busy)
                     start = screen.find("提前开始", (190, 500, 280, 155))
                     if seats == 4:
                         next_request = now + interval
@@ -322,6 +426,9 @@ class RhythmChallenge(Runtime):
                 elif now - last_queue > 120:
                     self.log("匹配界面消失后未识别到演奏提示。")
                     return False
+                elif last_seats and not waiting:
+                    waiting = True
+                    self.log("匹配界面已关闭，等待演奏提示。")
             self.sleep(0.075)
         return False
 
@@ -332,19 +439,30 @@ class RhythmChallenge(Runtime):
         self.sleep(seconds)
         return not self.stopped
 
-    def _settle(self) -> bool:
+    def _settle(self) -> Results | None:
         deadline = task_time.monotonic() + 100
         dismissed = False
+        result = None
         while task_time.monotonic() < deadline and not self.stopped:
             frame = self.capture()
-            screen = Screen(self, self.ocr(frame=frame))
+            hits_full = self.ocr(frame=frame)
+            screen = Screen(self, hits_full)
             if screen.result():
+                if result is None:
+                    # Restrict the second pass to the panel so single digits survive OCR.
+                    panel = self.ocr(frame=frame, roi=(260, 210, 780, 310), anchor="panel")
+                    hits = [*panel, *hits_full]
+                    result = Screen(self, hits).scores()
+                    if None in (result.perfect, result.good, result.missed, result.combo):
+                        # Single digits can disappear when the full panel is downscaled.
+                        stats = self.ocr(frame=frame, roi=(500, 272, 470, 84), anchor="panel")
+                        result = Screen(self, [*hits, *stats]).scores()
                 self._trace("识别到本场奖励，点击空白", frame)
                 dismissed = self.click_panel(980, 590) or dismissed
             elif dismissed and (screen.world() or self.ui.is_main_hud(frame)):
                 self._trace("结算已关闭，返回游戏主界面", frame)
-                return True
+                return result
             else:
                 self._trace("等待结算关闭" if dismissed else "等待结算奖励页", frame)
             self.sleep(0.4)
-        return False
+        return None
