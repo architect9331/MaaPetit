@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from itertools import count
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -99,12 +100,20 @@ def _draw_quantity_bar(
     return (cx, cy)
 
 
+class _RewardUntilClicked:
+    """The actual reward screen stays on screen until the continue input."""
+
+    def __init__(self, frame: np.ndarray):
+        self.frame = frame
+
+
 class _FakeAutoCookRuntime:
     """Deterministic offline runtime double for `run_auto_cook_loop` state-machine tests."""
 
-    def __init__(self, frames: list[np.ndarray]):
+    def __init__(self, frames: list[np.ndarray | _RewardUntilClicked]):
         self._frames = list(frames)
         self._idx = 0
+        self._reward_pending = False
         self.stopped = False
         self.clicks: list[tuple[int, int]] = []
         self.keys: list[int] = []
@@ -115,12 +124,18 @@ class _FakeAutoCookRuntime:
 
     def capture(self) -> np.ndarray:
         frame = self._frames[min(self._idx, len(self._frames) - 1)]
+        self._reward_pending = isinstance(frame, _RewardUntilClicked)
+        if isinstance(frame, _RewardUntilClicked):
+            return frame.frame
         self._idx += 1
         return frame
 
     def click(self, x: int, y: int, *, post_delay: float = 0.0) -> bool:
         del post_delay
         self.clicks.append((int(x), int(y)))
+        if (x, y) == (590, 660) and self._reward_pending:
+            self._idx += 1
+            self._reward_pending = False
         return True
 
     def press_key(self, target, *, post_delay: float = 0.0) -> bool:
@@ -137,6 +152,14 @@ class _FakeAutoCookRuntime:
 
 
 class TestCookingVision(unittest.TestCase):
+    def setUp(self) -> None:
+        # Scripted snapshots are captured without wall-clock sleeps.
+        ticker = count()
+        clock = patch("maapetit.agent.action.cooking.task_time.monotonic",
+                      side_effect=lambda: next(ticker) * 0.1)
+        clock.start()
+        self.addCleanup(clock.stop)
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.vision = CookingVision()
@@ -171,7 +194,7 @@ class TestCookingVision(unittest.TestCase):
         reward[649:670, 564:716] = self.english_prompt
         cv2.circle(reward, (640, 173), 17, (255, 255, 255), -1)
         self.assertIsNotNone(self.vision.detect_reward(reward))
-        rt = _FakeAutoCookRuntime([menu, menu, menu, self._make_skip_screen(), reward, blocked, blocked])
+        rt = _FakeAutoCookRuntime([menu, menu, menu, self._make_skip_screen(), _RewardUntilClicked(reward), blocked, blocked])
         tick = iter(i / 2 for i in range(100))
         with patch("maapetit.agent.action.cooking.task_time.monotonic", side_effect=lambda: next(tick)):
             result = run_auto_cook_loop(rt, self.vision, max_rounds=2)
@@ -502,7 +525,7 @@ class TestCookingVision(unittest.TestCase):
         f_blue = self._make_main_screen([normal_bgr, blue_bgr])
         f_skip = self._make_skip_screen()
         f_reward = self._make_reward_screen()
-        rt = _FakeAutoCookRuntime([f_normal, f_normal, f_normal, f_skip, f_reward, f_blue, f_blue])
+        rt = _FakeAutoCookRuntime([f_normal, f_normal, f_normal, f_skip, _RewardUntilClicked(f_reward), f_blue, f_blue])
         res = run_auto_cook_loop(
             rt,
             self.vision,
@@ -646,7 +669,8 @@ class TestCookingVision(unittest.TestCase):
             with self.subTest(enabled=enabled, mask_uid=mask_uid), TemporaryDirectory() as tmp:
                 # Keep the stage-2 result visible over two polls to exercise the once-per-round latch.
                 # The skip glyph persists during the transition. A second Esc would dismiss the result.
-                frames = [menu, menu, menu, skip, skip, showcase, showcase, screenshot, showcase, reward, menu]
+                # First skip at 0.2-second ticks; preserve the showcase until the next paced input.
+                frames = [menu, menu, menu, skip, skip] + [showcase] * 5 + [screenshot, showcase, _RewardUntilClicked(reward), menu]
                 rt = _FakeAutoCookRuntime(frames)
                 sleeps = []
                 rt.sleep = sleeps.append
@@ -739,7 +763,7 @@ class TestCookingVision(unittest.TestCase):
         end = self._make_main_screen([], enabled=False, button_variant="insufficient")
         # One confirmed batch, then two animations returning to an unchanged menu.
         # Extra frames expose a third click without letting a regression loop forever.
-        frames = [menu] * 3 + [skip, reward] + ([menu] * 3 + [skip]) * 2 + [menu] * 4 + [end]
+        frames = [menu] * 3 + [skip, _RewardUntilClicked(reward)] + ([menu] * 3 + [skip]) * 2 + [menu] * 4 + [end]
         rt = _FakeAutoCookRuntime(frames)
         result = run_auto_cook_loop(rt, self.vision, max_rounds=0, auto_max_batch=False)
         self.assertEqual((result.rounds, result.stop_reason), (1, "reward_unconfirmed"))
@@ -754,7 +778,7 @@ class TestCookingVision(unittest.TestCase):
         end = self._make_main_screen([], enabled=False, button_variant="insufficient")
         # Two isolated misses with a confirmed reward between them must not trigger the guard.
         batch = [menu] * 3 + [skip]
-        rt = _FakeAutoCookRuntime(batch + batch + [reward] + batch + batch + [reward, menu, end])
+        rt = _FakeAutoCookRuntime(batch + batch + [_RewardUntilClicked(reward)] + batch + batch + [_RewardUntilClicked(reward), menu, end])
         result = run_auto_cook_loop(rt, self.vision, max_rounds=0, auto_max_batch=False)
         self.assertEqual((result.rounds, result.stop_reason), (2, "ingredients_exhausted"))
         self.assertEqual(sum(x > 1050 for x, _ in rt.clicks), 4)
@@ -807,7 +831,7 @@ class TestCookingVision(unittest.TestCase):
     def test_unrelated_notification_does_not_block_a_real_reward(self) -> None:
         normal = tuple(int(c) for c in SLOT_SWATCH_NORMAL_BGR)
         menu = self._make_main_screen([normal, normal])
-        rt = _FakeAutoCookRuntime([menu] * 3 + [self._make_skip_screen(), self._make_reward_screen(), menu])
+        rt = _FakeAutoCookRuntime([menu] * 3 + [self._make_skip_screen(), _RewardUntilClicked(self._make_reward_screen()), menu])
         rt.ocr = Mock(return_value=[SimpleNamespace(text="力气已满"), SimpleNamespace(text="背包")])
         result = run_auto_cook_loop(rt, self.vision, max_rounds=1)
         self.assertEqual((result.rounds, result.stop_reason), (1, "max_rounds_reached"))
@@ -821,7 +845,7 @@ class TestCookingVision(unittest.TestCase):
         f_reward = self._make_reward_screen()
 
         # Pre-flight + 2 settled normal frames -> click -> skip -> reward -> back to purple main -> halt.
-        rt = _FakeAutoCookRuntime([f_normal, f_normal, f_normal, f_skip, f_reward, f_purple, f_purple])
+        rt = _FakeAutoCookRuntime([f_normal, f_normal, f_normal, f_skip, _RewardUntilClicked(f_reward), f_purple, f_purple])
         res = run_auto_cook_loop(
             rt,
             self.vision,
@@ -846,7 +870,7 @@ class TestCookingVision(unittest.TestCase):
         _draw_quantity_bar(plus, plus_enabled=True)
         for checks, plus_clicks in (([unclear], 0), ([ok, unclear], 0), ([plus, unclear], 1)):
             with self.subTest(plus_clicks=plus_clicks, frames=len(checks)):
-                rt = _FakeAutoCookRuntime([ok, *checks, ok, ok, self._make_skip_screen(), self._make_reward_screen(), ok])
+                rt = _FakeAutoCookRuntime([ok, *checks, ok, ok, self._make_skip_screen(), _RewardUntilClicked(self._make_reward_screen()), ok])
                 rt.diagnostic = Mock()
                 result = run_auto_cook_loop(rt, self.vision, max_quality="white", max_rounds=1, double_check_sec=0)
                 self.assertEqual(result.rounds, 1)
@@ -921,7 +945,7 @@ class TestCookingVision(unittest.TestCase):
         f_skip = self._make_skip_screen()
         f_reward = self._make_reward_screen()
 
-        rt = _FakeAutoCookRuntime([f_purple, f_purple, f_purple, f_modal, f_skip, f_reward, f_gold, f_gold])
+        rt = _FakeAutoCookRuntime([f_purple, f_purple, f_purple, f_modal, f_skip, _RewardUntilClicked(f_reward), f_gold, f_gold])
         res = run_auto_cook_loop(
             rt,
             self.vision,
@@ -951,7 +975,7 @@ class TestCookingVision(unittest.TestCase):
         f_skip = self._make_skip_screen()
         f_reward = self._make_reward_screen()
 
-        rt = _FakeAutoCookRuntime([f_gold, f_gold, f_gold, f_modal, f_skip, f_reward, f_gold])
+        rt = _FakeAutoCookRuntime([f_gold, f_gold, f_gold, f_modal, f_skip, _RewardUntilClicked(f_reward), f_gold])
         res = run_auto_cook_loop(
             rt,
             self.vision,
@@ -996,7 +1020,7 @@ class TestCookingVision(unittest.TestCase):
 
         # Native-purple recipe (no HQ modal) with HQ-tinted Start button -> cooks 1 round -> returns to `食材不足` ->
         # counts the completed round and stops immediately as `ingredients_exhausted` without waiting for round timeout.
-        rt = _FakeAutoCookRuntime([f_hq_purple, f_hq_purple, f_hq_purple, f_skip, f_reward, f_insufficient, f_insufficient])
+        rt = _FakeAutoCookRuntime([f_hq_purple, f_hq_purple, f_hq_purple, f_skip, _RewardUntilClicked(f_reward), f_insufficient, f_insufficient])
         res = run_auto_cook_loop(
             rt,
             self.vision,
@@ -1083,6 +1107,36 @@ class TestCookingVision(unittest.TestCase):
         self.assertEqual(captured["max_rounds"], 10)
         self.assertEqual(captured["max_quality"], "purple")
         self.assertFalse(captured["auto_max_batch"])
+
+    def test_auto_cook_latches_reward_fade_and_waits_for_stable_full_prompt(self) -> None:
+        blank = np.full((720, 1280, 3), (55, 78, 84), dtype=np.uint8)
+        title_only = blank.copy()
+        th, tw = self.title_bgr.shape[:2]
+        title_only[158 : 158 + th, 615 : 615 + tw] = self.title_bgr
+        reward = self._make_reward_screen()
+        skip = self._make_skip_screen()
+        # A stale skip prompt is still visible during the reward animation.
+        _paste_rgba(title_only, self.esc_rgba, 1127, 31)
+        _paste_rgba(title_only, self.ico_rgba, 1229, 30)
+        ctrl = CookingSkipController(self.vision, require_menu_gate=False, require_full_reward=True)
+        decision = ctrl.step(skip, 1.0, allow_standalone_reward=True)
+        self.assertEqual(decision.kind, "skip")
+        ctrl.on_acted(decision, 1.0)
+
+        self.assertEqual(ctrl.step(blank, 1.2).kind, "stage2")
+        self.assertEqual(ctrl.step(title_only, 2.0).kind, "reward_fade")
+        # Temporary missed title detection must not restart blind stage-2 clicks.
+        self.assertEqual(ctrl.step(blank, 2.8).kind, "reward_fade")
+        self.assertEqual(ctrl.step(title_only, 3.8).action, "none")
+        self.assertEqual(ctrl.step(reward, 4.0).action, "none")
+        self.assertEqual(ctrl.step(blank, 4.5).action, "none")
+        self.assertEqual(ctrl.step(reward, 4.6).action, "none")
+        self.assertEqual(ctrl.step(reward, 5.0).action, "none")
+        decision = ctrl.step(reward, 5.4)
+        self.assertEqual((decision.action, decision.kind), ("esc", "reward"))
+        ctrl.on_acted(decision, 5.4)
+        self.assertEqual(ctrl.step(skip, 6.0).kind, "reward_closing")
+        self.assertEqual(ctrl.step(blank, 6.1).action, "none")
 
     def test_skip_controller_spams_any_stage2_and_stops_cleanly_at_reward(self) -> None:
         ctrl = CookingSkipController(self.vision)
@@ -1254,8 +1308,7 @@ class TestCookingVision(unittest.TestCase):
         f_stage2_any = np.full((720, 1280, 3), (110, 95, 80), dtype=np.uint8)
         f_reward = self._make_reward_screen()
 
-        # Advance time via sleep_sec=0.07? Keep fast by passing zero-cooldown runtime check:
-        # Use a short real poll_sec only on the stage2 frame via a custom runtime double.
+        # Keep the arbitrary result visible long enough for two paced clicks.
         class _TimedFakeRuntime(_FakeAutoCookRuntime):
             def __init__(self, frames: list[np.ndarray]):
                 super().__init__(frames)
@@ -1263,7 +1316,8 @@ class TestCookingVision(unittest.TestCase):
 
         from unittest.mock import patch
 
-        rt = _TimedFakeRuntime([f_normal, f_normal, f_normal, f_skip, f_stage2_any, f_stage2_any, f_reward, f_purple, f_purple])
+        rt = _TimedFakeRuntime([f_normal, f_normal, f_normal, f_skip] + [f_stage2_any] * 11
+                               + [_RewardUntilClicked(f_reward), f_purple, f_purple])
 
         def _fake_monotonic() -> float:
             rt.clock += 0.25
@@ -1504,7 +1558,7 @@ class TestCookingVision(unittest.TestCase):
                 f_modal,
                 f_fade_out,
                 f_skip,
-                f_reward,
+                _RewardUntilClicked(f_reward),
                 f_purple,
                 # Round 2 Layer 1: 1 dimmed reward-fade frame -> settle retry recovers bright frame -> frame2
                 f_reward_fade_back,
@@ -1516,7 +1570,7 @@ class TestCookingVision(unittest.TestCase):
                 f_modal,
                 f_fade_out,
                 f_skip,
-                f_reward,
+                _RewardUntilClicked(f_reward),
                 f_ins,
                 # Round 3 Layer 1: stops cleanly on `食材不足`
                 f_ins,
@@ -1680,7 +1734,7 @@ class TestCookingVision(unittest.TestCase):
                 # Round 1 post-click: HQ modal -> skip -> reward -> back to main (game resets to qty=1)
                 f_modal,
                 f_skip,
-                f_reward,
+                _RewardUntilClicked(f_reward),
                 f_p_plus,
                 # Round 2: frame1(qty=1) -> +x2 -> frame1(qty=3 MAX) -> frame2(qty=3 MAX)
                 f_p_plus,
@@ -1690,7 +1744,7 @@ class TestCookingVision(unittest.TestCase):
                 # Round 2 post-click: HQ modal -> skip -> reward -> insufficient
                 f_modal,
                 f_skip,
-                f_reward,
+                _RewardUntilClicked(f_reward),
                 f_ins,
                 # Round 3: insufficient
                 f_ins,
@@ -1743,7 +1797,7 @@ class TestCookingVision(unittest.TestCase):
         self.assertLess(rt_block.clicks[0][0], 1020)
 
         # Opt-out (`auto_max_batch=False`): never touches `+` even when active.
-        rt_off = _FakeAutoCookRuntime([f_p_plus, f_p_plus, f_p_plus, f_modal, f_skip, f_reward, f_p_plus])
+        rt_off = _FakeAutoCookRuntime([f_p_plus, f_p_plus, f_p_plus, f_modal, f_skip, _RewardUntilClicked(f_reward), f_p_plus])
         res_off = run_auto_cook_loop(
             rt_off,
             self.vision,
@@ -1877,7 +1931,7 @@ class TestCookingVision(unittest.TestCase):
                 # Round 1 post-click
                 f_modal,
                 f_skip,
-                f_reward,
+                _RewardUntilClicked(f_reward),
                 f_p_qty1,
                 # Round 2: frame1(qty=1) -> 1 drag -> qty=4 -> 1 `+` click -> frame1(MAX) -> frame2(MAX)
                 f_p_qty1,
@@ -1887,7 +1941,7 @@ class TestCookingVision(unittest.TestCase):
                 # Round 2 post-click -> insufficient
                 f_modal,
                 f_skip,
-                f_reward,
+                _RewardUntilClicked(f_reward),
                 f_ins,
                 f_ins,
             ]
@@ -1980,7 +2034,6 @@ class TestCookingVision(unittest.TestCase):
                     self.phase = "reward"
                     return f_skip
                 if self.phase == "reward":
-                    self.phase = "done"
                     return f_reward
                 if self.phase == "done":
                     return f_ins
@@ -2000,6 +2053,8 @@ class TestCookingVision(unittest.TestCase):
                     self.phase = "modal"
                 elif self.phase == "modal":
                     self.phase = "skip"
+                elif self.phase == "reward" and (x, y) == (590, 660):
+                    self.phase = "done"
                 return True
 
             def move(self, x: int, y: int) -> bool:
@@ -2221,7 +2276,7 @@ class TestAutoCookStallAnd16x10(unittest.TestCase):
 
         # 3 initial menu frames (preflight + 2 settled slot frames), then 10 cutscene frames
         # advancing clock by +1.0s each (10s > old 8s menu arm window), then reward, then menu.
-        frames = [f_menu, f_menu, f_menu] + [f_cutscene_no_skip] * 10 + [f_reward, f_menu]
+        frames = [f_menu, f_menu, f_menu] + [f_cutscene_no_skip] * 10 + [_RewardUntilClicked(f_reward), f_menu]
         rt = _ClockedRuntime(frames)
 
         def _fake_monotonic() -> float:
@@ -2247,8 +2302,8 @@ class TestAutoCookStallAnd16x10(unittest.TestCase):
         self.assertGreater(rt.clicks[0][0], 1050)
         self.assertEqual(rt.clicks[1], (590, 660))
 
-    def test_auto_cook_dismisses_title_only_reward_after_fade_hold_when_skip_misses(self) -> None:
-        """If `点击屏幕继续` stays faded after Stage 1 missed, golden `获得物品` still recovers after hold."""
+    def test_auto_cook_waits_for_full_reward_after_title_fades_in(self) -> None:
+        """The title suspends clicks even when the continue prompt takes several seconds to render."""
         f_menu = self._make_main_16x9()
         f_cutscene = np.full((720, 1280, 3), (85, 110, 130), dtype=np.uint8)
         f_reward_title_only = self._make_reward_16x9(with_continue=False)
@@ -2264,8 +2319,11 @@ class TestAutoCookStallAnd16x10(unittest.TestCase):
                 super().__init__(frames)
                 self.clock = 200.0
 
-        # Cutscene passes >8s, then golden title holds across >=0.7s before clicking continue.
-        frames = [f_menu, f_menu, f_menu] + [f_cutscene] * 10 + [f_reward_title_only, f_reward_title_only, f_reward_title_only, f_menu]
+        # The title alone is insufficient; after the complete prompt appears a new hold is required.
+        f_reward = self._make_reward_16x9()
+        frames = [f_menu, f_menu, f_menu] + [f_cutscene] * 10 + [f_reward_title_only] * 3 + [
+            _RewardUntilClicked(f_reward), f_menu
+        ]
         rt = _ClockedRuntime(frames)
 
         def _fake_monotonic() -> float:

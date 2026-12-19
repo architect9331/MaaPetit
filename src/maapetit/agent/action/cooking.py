@@ -65,9 +65,10 @@ HQ_CONFIRM_RETRY_SEC = 0.50
 HQ_CONFIRM_MAX_ATTEMPTS = 2
 ROUND_CLEAR_TIMEOUT_SEC = 22.0
 START_UI_WAIT_TIMEOUT_SEC = 3.0
-SKIP_COOLDOWN_SEC = 0.18
-REWARD_COOLDOWN_SEC = 0.40
-STAGE2_COOLDOWN_SEC = 0.06
+# Give the result/reward transitions time to render between individual inputs.
+SKIP_COOLDOWN_SEC = 1.2
+REWARD_COOLDOWN_SEC = 0.8
+STAGE2_COOLDOWN_SEC = 1.2
 RESULT_REVEAL_TIMEOUT_SEC = 1.0
 MIRACLE_FEAST_PAUSE_SEC = 1.5
 QUANTITY_MAX_PLUS_CLICKS = 6
@@ -395,10 +396,11 @@ def run_auto_cook_loop(
     hard_start_deadline = start_deadline + 12.0
     # The skip icon may linger while the result opens. A second Esc can
     # dismiss the showcase before its fork has appeared.
-    skip_cooldown = 0.60 if miracle_feast_screenshot_dir is not None else SKIP_COOLDOWN_SEC
+    skip_cooldown = SKIP_COOLDOWN_SEC
     preflight_ctrl = CookingSkipController(
         vision,
         require_menu_gate=False,
+        require_full_reward=True,
         skip_cooldown=skip_cooldown,
         stage2_cooldown=STAGE2_COOLDOWN_SEC,
         reward_cooldown=REWARD_COOLDOWN_SEC,
@@ -449,6 +451,8 @@ def run_auto_cook_loop(
                 deadline_now = now_done
             step_sleep = min(poll_sec, STAGE2_POLL_INTERVAL_SEC) if preflight_ctrl.phase == "stage2" else poll_sec
         elif decision.kind in ("reward_fade", "reward_closing"):
+            if decision.kind == "reward_fade":
+                start_deadline = min(hard_start_deadline, max(start_deadline, now + 4.0))
             step_sleep = min(poll_sec, STAGE2_POLL_INTERVAL_SEC) if decision.kind == "reward_fade" else poll_sec
 
         if deadline_now >= start_deadline:
@@ -584,6 +588,8 @@ def run_auto_cook_loop(
         skip_ctrl = CookingSkipController(
             vision,
             require_menu_gate=False,
+            require_full_reward=True,
+            post_skip_window=round_budget_sec,
             skip_cooldown=skip_cooldown,
             stage2_cooldown=STAGE2_COOLDOWN_SEC,
             reward_cooldown=REWARD_COOLDOWN_SEC,
@@ -698,7 +704,7 @@ def run_auto_cook_loop(
                     allow_standalone_reward=True,
                     check_menu_guards=False,
                 )
-                if decision.kind in ("reward", "reward_fade"):
+                if decision.kind == "reward":
                     reward_seen = True
                 if decision.action == "esc":
                     if now >= next_esc_at:

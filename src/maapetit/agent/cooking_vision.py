@@ -1321,6 +1321,7 @@ class CookingSkipController:
         post_skip_window: float = 10.0,
         reward_close_window: float = 4.0,
         reward_fade_hold: float = 0.70,
+        require_full_reward: bool = False,
         skip_cooldown: float = 0.18,
         stage2_cooldown: float = 0.06,
         stage2_bg_cooldown: float = 0.25,
@@ -1333,6 +1334,8 @@ class CookingSkipController:
         self.post_skip_window = float(post_skip_window)
         self.reward_close_window = float(reward_close_window)
         self.reward_fade_hold = float(reward_fade_hold)
+        self.require_full_reward = bool(require_full_reward)
+        self._reward_ready_since: float | None = None
         self.skip_cooldown = float(skip_cooldown)
         self.stage2_cooldown = float(stage2_cooldown)
         self.stage2_bg_cooldown = float(stage2_bg_cooldown)
@@ -1361,10 +1364,37 @@ class CookingSkipController:
         self._reward_miss = 0
         self._reward_presses = 0
         self._reward_fade_since = None
+        self._reward_ready_since = None
 
     def reset(self) -> None:
         self._disarm_sequence()
         self._cook_menu_armed_until = 0.0
+
+    def _wait_for_full_reward(self, frame: Frame, now: float) -> CookingStepDecision | None:
+        # A glimpse of the banner permanently suspends blind clicks for this round.
+        # Require both localized templates to remain visible before closing the reward.
+        hit = self._vision.detect_reward(frame)
+        if self.phase == "reward_closing":
+            if hit is not None and self._reward_presses < self.max_reward_presses and now <= self._armed_until:
+                return CookingStepDecision("esc", "reward", self.reward_cooldown, hit.primary_score, hit.secondary_score)
+            return CookingStepDecision("none", "reward_closing")
+
+        if hit is not None:
+            if self._reward_fade_since is None:
+                self._reward_fade_since = now
+            if self._reward_ready_since is None:
+                self._reward_ready_since = now
+            if now - self._reward_ready_since >= self.reward_fade_hold:
+                return CookingStepDecision("esc", "reward", self.reward_cooldown, hit.primary_score, hit.secondary_score)
+            return CookingStepDecision("none", "reward_fade", primary_score=hit.primary_score)
+
+        self._reward_ready_since = None
+        title_score = self._vision.detect_reward_title(frame)
+        if title_score is not None and self._reward_fade_since is None:
+            self._reward_fade_since = now
+        if self._reward_fade_since is not None:
+            return CookingStepDecision("none", "reward_fade", primary_score=title_score or 0.0)
+        return None
 
     def step(
         self,
@@ -1413,6 +1443,14 @@ class CookingSkipController:
                 self.arm_from_cook_menu(now)
                 return CookingStepDecision("none", "done" if was_active else "cook_menu")
 
+        # AutoCook checks reward transitions before even a lingering skip prompt.
+        if self.require_full_reward and (
+            self.phase != "idle" or (allow_standalone_reward and self.is_menu_armed(now))
+        ):
+            reward = self._wait_for_full_reward(frame, now)
+            if reward is not None:
+                return reward
+
         # Stage 1: `[Esc] 跳过 ⏭` is strictly gated on prior cooking-menu detection (or active sequence).
         if self.phase != "idle" or self.is_menu_armed(now):
             skip_hit = self._vision.detect_skip(frame)
@@ -1426,7 +1464,7 @@ class CookingSkipController:
                 )
 
         if self.phase == "idle":
-            if allow_standalone_reward and self.is_menu_armed(now):
+            if allow_standalone_reward and self.is_menu_armed(now) and not self.require_full_reward:
                 rew_hit = self._vision.detect_reward(frame)
                 if rew_hit is not None:
                     self._reward_fade_since = None
@@ -1460,7 +1498,7 @@ class CookingSkipController:
             return CookingStepDecision("none", "done")
 
         # Stage 3: full `获得物品` + `点击屏幕继续` screen.
-        rew_hit = self._vision.detect_reward(frame)
+        rew_hit = None if self.require_full_reward else self._vision.detect_reward(frame)
         if rew_hit is not None:
             if self.phase == "reward_closing" and self._reward_presses >= self.max_reward_presses:
                 self._disarm_sequence()
@@ -1483,7 +1521,7 @@ class CookingSkipController:
 
         # Stage 2 (`post_skip`): pause briefly if the golden `获得物品` banner is already fading in,
         # so blind Esc does not accidentally dismiss Stage 3 before transitioning to `reward_closing`.
-        title_score = self._vision.detect_reward_title(frame)
+        title_score = None if self.require_full_reward else self._vision.detect_reward_title(frame)
         if title_score is not None:
             if self._reward_fade_since is None:
                 self._reward_fade_since = now
