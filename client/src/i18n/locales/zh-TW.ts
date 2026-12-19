@@ -533,7 +533,6 @@ export default {
     "shoppingEmpty": "點選格林商店中的購物車，將物品加入清單。",
     "addShoppingItem": "加入購物清單",
     "removeShoppingItem": "從購物清單移除",
-    "searchShoppingItem": "搜尋在售",
     "draftRestored": "已還原此裝置儲存的草稿。",
     "clearDraft": "清除草稿",
     "backdropCloseHint": "草稿尚未發佈；點擊「取消」或右上角關閉可保留內容。",

@@ -533,7 +533,6 @@ export default {
     "shoppingEmpty": "상점에서 장바구니를 눌러 상품을 추가하세요.",
     "addShoppingItem": "쇼핑 목록에 추가",
     "removeShoppingItem": "쇼핑 목록에서 삭제",
-    "searchShoppingItem": "판매 중인 상품 검색",
     "draftRestored": "이 기기에 저장된 임시 글을 복원했습니다.",
     "clearDraft": "임시 글 지우기",
     "backdropCloseHint": "아직 게시되지 않았습니다. 취소 또는 오른쪽 위 닫기 버튼을 누르면 내용이 보존됩니다.",

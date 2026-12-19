@@ -533,7 +533,6 @@ export default {
     "shoppingEmpty": "ショップのカートを押して商品を追加できます。",
     "addShoppingItem": "買い物リストに追加",
     "removeShoppingItem": "買い物リストから削除",
-    "searchShoppingItem": "販売中を検索",
     "draftRestored": "この端末に保存した下書きを復元しました。",
     "clearDraft": "下書きを消去",
     "backdropCloseHint": "下書きは未投稿です。「キャンセル」または右上の閉じるボタンで保持できます。",

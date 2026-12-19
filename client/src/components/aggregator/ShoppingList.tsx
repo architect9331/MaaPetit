@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { Bell, BellRing, Minus, Plus, Search, Trash2 } from 'lucide-react';
+import { Bell, BellRing, Minus, Plus, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { normalizeShoppingName, type ShoppingItem } from '@/aggregator/shoppingList';
+import type { AggregatorSource } from '@/types/config';
+import { SellerButton, useSellerCapacity, type CodeRenderer } from './SellerCodes';
 import { Button } from '../ui/Button';
 import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
@@ -38,19 +40,22 @@ export function QuantityControl({ item, onChange, allowRemoval = false }: {
   </div>;
 }
 
-export function ShoppingList({ items, nameOf, onQuantity, onSearch, onReminder, reminders }: {
+export function ShoppingList({ items, nameOf, onQuantity, source, renderCode, renderPreview, onReminder, reminders }: {
   items: ShoppingItem[];
   nameOf: (name: string) => string;
   onQuantity: (item: ShoppingItem, quantity: number) => void;
-  onSearch: (name: string) => void;
+  source: AggregatorSource;
+  renderCode: CodeRenderer;
+  renderPreview: CodeRenderer;
   onReminder?: (name: string) => void;
   reminders: Set<string>;
 }) {
   const { t } = useTranslation();
+  const { listRef, capacity } = useSellerCapacity();
   if (!items.length) return <p className="flex-1 min-h-56 grid place-items-center text-center text-text-secondary">
     {t('aggregator.shoppingEmpty')}
   </p>;
-  return <section aria-label={t('aggregator.shoppingList')} className="mp-card divide-y divide-border">
+  return <div ref={listRef} aria-label={t('aggregator.shoppingList')} className="mp-card @container divide-y divide-border">
     {items.map(item => {
       const name = item.itemName;
       const hasReminder = reminders.has(normalizeShoppingName(name));
@@ -62,9 +67,9 @@ export function ShoppingList({ items, nameOf, onQuantity, onSearch, onReminder, 
             tag && <span key={i} className="mp-badge mp-badge-neutral">{tag}</span>)}
         </div>
         <div className="flex flex-wrap items-center gap-1 ml-auto">
+          <SellerButton itemName={name} source={source} capacity={capacity}
+            renderPreview={renderPreview} renderCode={renderCode} />
           <QuantityControl item={item} onChange={value => onQuantity(item, value)} />
-          <Button iconOnly icon={<Search size={16} />} ariaLabel={t('aggregator.searchShoppingItem')}
-            tooltip={t('aggregator.searchShoppingItem')} onClick={() => onSearch(name)} />
           {onReminder && <Button iconOnly icon={hasReminder ? <BellRing size={16} className="text-accent" /> : <Bell size={16} />}
             ariaLabel={t('aggregator.subscriptions.add')} tooltip={t('aggregator.subscriptions.add')}
             onClick={() => onReminder(name)} />}
@@ -73,5 +78,5 @@ export function ShoppingList({ items, nameOf, onQuantity, onSearch, onReminder, 
         </div>
       </article>;
     })}
-  </section>;
+  </div>;
 }

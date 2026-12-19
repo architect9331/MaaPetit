@@ -203,16 +203,18 @@ const defaultReminderTextLabels: AggregatorReminderTextLabels = {
   starCodes: '星空码',
 };
 
+export function isActiveShoppingListing(itemName: string, item: AggregatorItem): boolean {
+  const status = String(item.status ?? 'active').trim().toLocaleLowerCase().replace(/[\s-]+/g, '_');
+  return !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(status)
+    && listingMatchesSubscription(itemName, String(item.item_name ?? ''));
+}
+
 export function buildAggregatorReminderItemText(
   itemName: string,
   listings: readonly AggregatorItem[],
   labels: AggregatorReminderTextLabels = defaultReminderTextLabels,
 ): string {
-  const matches = listings.filter((item) => {
-    const status = String(item.status ?? 'active').trim().toLocaleLowerCase().replace(/[\s-]+/g, '_');
-    return !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(status)
-      && listingMatchesSubscription(itemName, String(item.item_name ?? ''));
-  });
+  const matches = listings.filter(item => isActiveShoppingListing(itemName, item));
   if (!matches.length) return `${itemName}\n${labels.noListings}`;
   const codes = [...new Set(matches.map(starCode).filter(Boolean))].slice(0, MAX_STAR_CODES_PER_ITEM);
   if (!codes.length) return `${itemName}\n${labels.noStarCodes}`;

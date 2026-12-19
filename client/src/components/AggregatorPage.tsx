@@ -359,9 +359,6 @@ export default function AggregatorPage() {
     setShoppingList(next);
     saveShoppingList(next);
   };
-  const searchShoppingItem = (itemName: string) => {
-    cancelSearchDebounce(); setChannel('shop'); setActivePanel('channel'); setPage(1); setSearch(itemName); setDebounced(itemName); setServerSearchFallback(false); setCrop(''); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent');
-  };
   const activeSubscriptionCount = subscriptions.filter(item => !item.sentAt).length;
   const visibleChannels = useMemo(
     () => (isExternalSource ? AGGREGATOR_CHANNELS.filter(name => name !== 'featured_flower') : AGGREGATOR_CHANNELS),
@@ -853,7 +850,8 @@ export default function AggregatorPage() {
     <div id="aggregator-panel" aria-label={t('aggregator.channelsLabel')} aria-busy={activePanel === 'channel' && feed.loading} className="@container grow shrink-0 px-[var(--mp-page-gutter)] py-3 md:py-4 flex flex-col gap-3">
       {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'subscriptions' ? <AggregatorItemSubscriptionsPanel subscriptions={subscriptions} onChange={saveSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'shoppingList' ? (
         <ShoppingList items={shoppingList} nameOf={localName} onQuantity={changeQuantity}
-          onSearch={searchShoppingItem} reminders={new Set(subscriptions.filter(entry => !entry.sentAt)
+          source={aggregatorSource} renderPreview={copyIdentity}
+          renderCode={code => <>{copyIdentity(code)}{renderVisitButton(code)}</>} reminders={new Set(subscriptions.filter(entry => !entry.sentAt)
             .map(entry => normalizeShoppingName(entry.itemName)))}
           onReminder={isDesktopRuntime ? name => setOverlay({ type: 'reminder', name }) : undefined} />
       ) : (

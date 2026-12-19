@@ -178,7 +178,7 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
 
     const html = renderToStaticMarkup(createElement(AggregatorPage));
     expect(html).toContain('value="3"');
-    expect(html).toContain(i18n.t('aggregator.searchShoppingItem'));
+    expect(html).toContain(i18n.t('aggregator.viewSellers'));
     expect(html).toContain(i18n.t('aggregator.removeShoppingItem'));
     expect(html).toContain(i18n.t('aggregator.quantity'));
   });
