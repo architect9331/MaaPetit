@@ -1,5 +1,5 @@
 import { FloatingScroll } from '@/components/ui/FloatingScroll';
-import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
+import { PageFrame, PageHeader, PageHeaderTabs, PageToolbar } from '@/components/ui/PageFrame';
 import { Button } from '@/components/ui/Button';
 import { SettingsSearch, type SearchTarget, findSetting } from './settings/SettingsSearch';
 import { settingsPages, resolveSettingsTarget } from './settings/navigation';
@@ -242,6 +242,13 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     setSettingsTargetSection(null);
   }, [projectInterface, settingsTargetSection, setSettingsTargetSection, tocItems]);
 
+  const search = (
+    <SettingsSearch pages={tocItems} onSelect={(target) => {
+      selectSection(target.section);
+      setDestination(target);
+    }} />
+  );
+
   const mobileToolbar = isMobile && (
     <PageHeaderTabs
       overflowLabel={t('common.more')}
@@ -269,12 +276,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
             />
           ) : undefined
         }
-        actions={
-          <SettingsSearch pages={tocItems} onSelect={(target) => {
-            selectSection(target.section);
-            setDestination(target);
-          }} />
-        }
+        actions={isMobile ? undefined : search}
         context={
           <span className="max-sm:hidden text-xs text-text-muted whitespace-nowrap">
             {effectiveSection === 'about'
@@ -288,6 +290,11 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         }
         navigation={mobileToolbar || undefined}
       />
+      {isMobile && (
+        <PageToolbar className="[&>*]:w-full">
+          {search}
+        </PageToolbar>
+      )}
 
       {/* 主体区域：左侧纯文本目录 + 右侧单分组全宽内容 */}
       <div className={clsx('mp-page-panes flex-1 min-h-0 flex overflow-hidden relative', !isMobile && 'mp-panes-under-header')}>
