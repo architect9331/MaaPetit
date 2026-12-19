@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import contextlib
+from dataclasses import replace
 import json
 import math
 import os
@@ -1617,9 +1618,12 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 )
                 self.assertEqual(cast.called, not barrier)
                 self.assertEqual(recover.called, barrier)
-                self.assertEqual(patrol.walking, not barrier)
-                self.assertEqual(world.wy < -2, not barrier)
-                self.assertLess(world.wx, 1)
+                if barrier:
+                    self.assertLess(world.wx, 1)
+                else:
+                    # After the catch the player stays on the bank; the next patrol step walks on from there.
+                    self.assertFalse(patrol.walking)
+                    self.assertEqual((world.wx, world.wy), (1, -2))
                 patrol.close(world)
 
     def test_range_retry_reuses_white_line_and_shore_approach(self) -> None:
@@ -4432,8 +4436,8 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
 
         for side in (-1, 1):
             for stair in (False, True):
-                for distance in (80, 120):
-                    with self.subTest(side=side, stair=stair, distance=distance):
+                for distance, rejoin in [(d, r) for d in (80, 120) for r in (False, True)]:
+                    with self.subTest(side=side, stair=stair, distance=distance, rejoin=rejoin):
                         world = _VirtualTileWorld(
                             {(0, y): "path" for y in range(0, -9, -1)},
                             start_xy=(side * distance / 100, -2.0), axe_equipped=True, route_style="line",
@@ -4451,9 +4455,17 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
                             None, frame, ("right" if side > 0 else "left",), 1, -side * distance, 0, True,
                         )
                         patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda *_: self.fail("unexpected yaw"))
+                        # A stall on the bank sets this; otherwise the player stays between line and water.
+                        patrol._bank_rejoin = rejoin
                         zones = [(300.0, 240.0, float("inf"))]
                         with patch.object(ilf, "_measure_ground_shift_px", return_value=(side * 48, 36)):
                             patrol.resume_from_shore(world, world, approach, lambda _: plan, zones)
+                        if not rejoin:
+                            self.assertEqual(world.key_holds, [])
+                            self.assertEqual((world.wx, world.wy), (side * distance / 100, -2.0))
+                            self.assertEqual(zones, [(300.0, 240.0, float("inf"))])
+                            patrol.close(world)
+                            continue
                         self.assertLess(world.wy, -2.0)
                         self.assertLess(abs(world.wx), distance / 100)
                         self.assertTrue(patrol.walking)
@@ -4937,6 +4949,32 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
         self.assertTrue(patrol.walking)
         self.assertEqual(cam, [])
         self.assertIn("left", pressed_keys)
+
+    def test_bank_side_offset_is_kept_until_the_walk_stalls(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        logs: list[str] = []
+        rt = SimpleNamespace(log=lambda message, **_kw: logs.append(str(message)))
+        bank = LineContour2DPlan(found=True, at_dead_end=False, line_heading_deg=0.0,
+                                 signed_lateral_px=-150.0, water_side=1)
+        patrol = ilf._ContinuousLinePatrol()
+        # Line on the left, water on the right: the player is on the bank, so no strafing back.
+        self.assertTrue(patrol._bank_slack(rt, frame, bank, None))  # type: ignore[arg-type]
+        # Water beyond the line, an unknown water side, or too far from the line: rejoin as before.
+        for plan in (replace(bank, water_side=-1), replace(bank, water_side=0),
+                     replace(bank, signed_lateral_px=-ilf.BANK_SLACK_MAX_LATERAL_PX - 1)):
+            self.assertFalse(patrol._bank_slack(rt, frame, plan, None))  # type: ignore[arg-type]
+        with patch.object(ilf, "_measure_ground_shift_px", return_value=(0.0, 30.0)):
+            self.assertTrue(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
+        with patch.object(ilf, "_measure_ground_shift_px", return_value=(0.0, 2.0)):
+            self.assertTrue(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
+            self.assertFalse(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
+        self.assertTrue(any("前进受阻" in line for line in logs), logs)
+        # Once stalled, keep returning until the player is back on the line.
+        self.assertFalse(patrol._bank_slack(rt, frame, replace(bank, signed_lateral_px=-60.0), None))  # type: ignore[arg-type]
+        self.assertFalse(patrol._bank_slack(rt, frame, replace(bank, signed_lateral_px=-10.0), None))  # type: ignore[arg-type]
+        self.assertTrue(patrol._bank_slack(rt, frame, bank, None))  # type: ignore[arg-type]
+        self.assertEqual(patrol._compute_lateral_trim(0.0, on_staircase=False, tick_s=0.2,
+                                                      careful=False, from_rest=False)[0], None)
 
     def test_resume_from_shore_skips_tiny_offset_and_return_caps_at_away_distance(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

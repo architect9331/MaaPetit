@@ -352,6 +352,10 @@ SHORE_APPROACH_WALK_PX_PER_S: float = 280.0
 SHORE_APPROACH_SETTLE_S: float = 0.04
 SHORE_AIRWALL_STALL_PX: float = 9.0
 SHORE_AIRWALL_CONFIRM_STREAK: int = 2
+# The bank between the white line and the water is free walking room. Hold that offset
+# instead of strafing back, up to this far from the line. A stall there returns to the line.
+BANK_SLACK_MAX_LATERAL_PX: float = 260.0
+BANK_SLACK_STALL_STREAK: int = 2
 SHORE_ALREADY_AT_EDGE_PX: float = 95.0
 SHORE_EDGE_TARGET_PX: float = 85.0
 SHORE_EDGE_TOUCH_PX: float = 115.0
@@ -1196,6 +1200,9 @@ class _ContinuousLinePatrol:
         self._corner_steps: int = 0
         self._corner_last_tap: tuple[float, float, float, bool] | None = None
         self._corner_stalls: int = 0
+        self._bank_rejoin: bool = False
+        self._bank_stalls: int = 0
+        self._bank_prev: Frame | None = None
         self._corner_slopes: list[float] = []
         self._corner_skip: bool = False
         self.at_corner: bool = False
@@ -1425,6 +1432,34 @@ class _ContinuousLinePatrol:
         if rem > 0.005:
             adapter.wait(rem, restore=False)
 
+    def _bank_slack(self, runtime: Runtime, frame: Frame, plan: LineContour2DPlan, prev: Frame | None) -> bool:
+        """Whether to walk on without strafing back, because the player is between the line and the water.
+
+        Two stalled steps there (an air wall or a bank corner ahead) start a return to the
+        white line, and the slack stays off until the player is back on it.
+        """
+        lat = float(plan.signed_lateral_px)
+        if self.legacy_white_line or self.inner_bank is not None:
+            return False
+        if self._bank_rejoin:
+            if abs(lat) <= HEADING_LATERAL_DEADBAND_PX:
+                self._bank_rejoin = False
+            return False
+        if plan.water_side * lat >= 0.0 or abs(lat) > BANK_SLACK_MAX_LATERAL_PX:
+            self._bank_stalls = 0
+            return False
+        if prev is None:
+            self._bank_stalls = 0
+            return True
+        dx, dy = _measure_ground_shift_px(prev, frame)
+        self._bank_stalls = self._bank_stalls + 1 if math.hypot(dx, dy) < SHORE_AIRWALL_STALL_PX else 0
+        if self._bank_stalls < BANK_SLACK_STALL_STREAK:
+            return True
+        self._bank_stalls = 0
+        self._bank_rejoin = True
+        runtime.log("白线与水面之间前进受阻，先回到白线再继续巡逻。", detail=True)
+        return False
+
     def _compute_lateral_trim(
         self,
         signed_lateral_px: float,
@@ -1535,6 +1570,10 @@ class _ContinuousLinePatrol:
             )
             return
         if abs(offset) <= SHORE_RETURN_DONE_LINE_DIST_PX:
+            return
+        if abs(offset) <= BANK_SLACK_MAX_LATERAL_PX and not self._bank_rejoin:
+            # Walking back across the bank gains nothing; patrol holds this offset until it stalls.
+            runtime.log(f"停在白线与水面之间（距白线 {abs(offset):.0f}px）继续巡逻。", detail=True)
             return
         # Aim inside the usual return tolerance, accounting for diagonal speed normalization.
         trim = abs(offset) - SHORE_RETURN_DONE_LINE_DIST_PX / 2
@@ -1733,6 +1772,7 @@ class _ContinuousLinePatrol:
         """Execute one continuous Pure Pursuit step; returns `(status, approx_forward_px)`."""
         last_pivot, self._last_pivot = self._last_pivot, None
         last_pivot_mode, self._last_pivot_mode = self._last_pivot_mode, "bearing"
+        bank_prev, self._bank_prev = self._bank_prev, None
         self._last_pivot_corridor = False
         self._after_pause = self._last_step_at is not None and float(now) - self._last_step_at > CORNER_PAUSE_S
         self._last_step_at = float(now)
@@ -2140,14 +2180,17 @@ class _ContinuousLinePatrol:
         if yaw_dx != 0 and align_camera:
             self._cam(runtime.controller, yaw_dx, 0)
         if on_staircase or on_heading:
+            slack = self._bank_slack(runtime, frame, plan, bank_prev)
             trim_key, trim_s, dur = self._compute_lateral_trim(
-                plan.signed_lateral_px,
+                0.0 if slack else plan.signed_lateral_px,
                 on_staircase=on_staircase,
                 tick_s=tick_s,
                 careful=careful,
                 from_rest=from_rest,
             )
             self._walk_with_lateral_trim(adapter, dur, trim_key, trim_s)
+            if slack:
+                self._bank_prev = frame
         else:
             dur = max(float(tick_s), CAREFUL_PULSE_S) if (careful and from_rest) else float(tick_s)
             adapter.wait(dur, restore=False)
@@ -4092,12 +4135,19 @@ def run_inland_lake_fishing(
             return bank.plan(sr.water_mask if sr is not None else None)
         wl_m = sr.white_line_mask if (sr is not None and sr.white_line_px >= 600) else None
         pref = patrol_ref[0].preferred_side_sign if patrol_ref else 0
-        return plan_white_line_contour_2d(
+        plan = plan_white_line_contour_2d(
             img,
             seg_white_line_mask=wl_m,
             preferred_side_sign=pref,
             fuse_cv_white_line=fuse_cv_white_line,
         )
+        if plan.found and sr is not None and sr.water_mask is not None:
+            player = (float(PLAYER_TILE_CENTER_XY[0]), float(PLAYER_TILE_CENTER_XY[1]))
+            heading = (plan.preview_xy[0] - player[0], plan.preview_xy[1] - player[1])
+            side = detect_water_side(sr.water_mask, player, heading, standoff_px=WATER_EDGE_STANDOFF_PX)
+            if side:
+                plan = replace(plan, water_side=side)
+        return plan
 
     def _plan_water_edge(img: Frame, seg_res: InlandSegResult | None = None) -> LineContour2DPlan | None:
         sr = _segment_frame(img) if seg_res is None else seg_res

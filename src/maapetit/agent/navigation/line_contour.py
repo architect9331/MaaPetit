@@ -120,6 +120,8 @@ class LineContour2DPlan:
     staircase_like: bool = False
     line_heading_deg: float | None = None
     signed_lateral_px: float = 0.0
+    # Side of the walking heading the pond lies on (-1 left, +1 right, 0 unknown). Filled by callers with water masks.
+    water_side: int = 0
 
 
 def _mask_hud_and_player(mask: Frame) -> Frame:
