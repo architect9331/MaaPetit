@@ -7,6 +7,8 @@ from functools import lru_cache
 import cv2
 import numpy as np
 
+from maapetit.agent import video_annotations
+
 from maapetit.paths import app_root
 
 DATA = app_root() / "resource" / "data"
@@ -187,8 +189,10 @@ def _edge_preview(mask, grid: Grid, left: int, top: int) -> bool:
     west, east = cols[:5].max(), cols[-5:].max()
     north, south = rows[:5].max(), rows[-5:].max()
     if over_load_meter(grid.center):
-        # The load meter can mask the top or one side, never the bottom.
-        # All four edges must remain visible, with at most one weak edge.
+        # The label can cover an upper corner on small tiles. Require strong
+        # support along the bottom and opposite side before accepting that case.
+        if south >= .75 and max(west, east) >= .75 and min(west, east) >= .42 and north >= .22:
+            return True
         weak, middle, _ = sorted((west, east, north))
         return bool(south >= .60 and middle >= .50 and weak >= .25)
     # Shading at the bottom or a yellow ground marking anywhere can
@@ -258,6 +262,7 @@ class Stack:
     bud: bool
     count: int | None
     center: Point
+    card_size: tuple[int, int] = (80, 80)
 
 
 def _features(tiles):
@@ -291,7 +296,7 @@ class FlowerVision:
         # The construction HUD follows the screen edges, independently of map scale.
         if name in ("brush", "moon", "items"):
             # Toolbar icons are full color and change slots when the category or tool changes.
-            return self._match(frame[:110, :275], name)
+            return self._match(frame[:110, :275], name, frame, (0, 0))
         x1, y1, x2, y2 = {
             "plant": (410, 472, 1100, 590), "flower": (25, 536, 495, 610),
             "ten": (1070, 75, 1210, 200), "selector": (1160, 75, 1275, 200),
@@ -305,20 +310,25 @@ class FlowerVision:
                 if 39*self.sx <= w <= 56*self.sx and 39*self.sy <= h <= 56*self.sy:
                     # The other selected subcategories are also yellow, so match the glyph.
                     roi_mask = dark[y:y+h, x:x+w]
-                    p = self._match(roi_mask, name)
+                    p = self._match(roi_mask, name, frame, (x1 + x, y1 + y))
                     if p:
                         return int(x1+x+p[0]), int(y1+y+p[1])
         mask = _mask(roi, (160, 200, 210), (255, 255, 255))
-        p = self._match(mask, name)
+        p = self._match(mask, name, frame, (x1, y1))
         return (x1+p[0], y1+p[1]) if p else None
 
-    def _match(self, image, name) -> Point | None:
+    def _match(self, image, name, frame=None, offset=(0, 0)) -> Point | None:
         target = cv2.resize(self.ui[name], None, fx=self.sx, fy=self.sy, interpolation=cv2.INTER_AREA)
         h, w = target.shape[:2]
         if image.shape[0] < h or image.shape[1] < w:
             return None
         _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(image, target, cv2.TM_CCOEFF_NORMED))
-        return (int(x+w//2), int(y+h//2)) if score >= .74 else None
+        if score >= .74:
+            video_annotations.publish_frame_boxes(
+                frame, ((offset[0] + x, offset[1] + y, w, h),), label=video_annotations.Label.BUTTON, scores=(score,),
+            )
+            return int(x+w//2), int(y+h//2)
+        return None
 
     def flowers_open(self, frame) -> bool:
         pos = self.button(frame, "flower")
@@ -382,8 +392,15 @@ class FlowerVision:
         mask = _mask(frame[594:], *bounds)
         # A thin horizontal toolbar edge can join adjacent cards after resizing.
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 1), np.uint8))
-        return [(x, y+594, w, h) for x, y, w, h in _rects(mask)
-                if 75*self.sx <= w <= 83*self.sx and 76*self.sy <= h <= 84*self.sy]
+        boxes: list[tuple[int, int, int, int]] = [
+            (x, y+594, w, h) for x, y, w, h in _rects(mask)
+            if 75*self.sx <= w <= 83*self.sx and 76*self.sy <= h <= 84*self.sy
+        ]
+        if boxes:
+            video_annotations.publish_frame_boxes(
+                frame, boxes, label=video_annotations.Label.MARKED if highlighted else video_annotations.Label.FLOWER,
+            )
+        return boxes
 
     @staticmethod
     def _card_tile(frame, box):
@@ -398,7 +415,7 @@ class FlowerVision:
             if match is not None:
                 x, y, w, h = box
                 result.append(Stack(self.names[match//2], match % 2 == 0,
-                                    self._count(tile), (x+w//2, y+h//2)))
+                                    self._count(tile), (x+w//2, y+h//2), (w, h)))
         return result
 
     def _identify(self, tile):
@@ -406,7 +423,7 @@ class FlowerVision:
         crops = [cv2.resize(tile[y:y+69, x:x+69], (32, 32), interpolation=cv2.INTER_AREA)
                  for y in range(2, 10) for x in range(1, 11)]
         candidates = _features(np.stack(crops))
-        dot = cv2.gemm(candidates, self.icons, 2, np.empty((0, 0), np.float32), 0, flags=cv2.GEMM_2_T)
+        dot = 2 * (candidates @ self.icons.T)
         score = (dot / (np.square(candidates).sum(1)[:, None] + self.energy)).max(axis=0)
         second, best = np.argsort(score)[-2:]
         if score[best] >= .90 and score[best] - score[second] >= .012:

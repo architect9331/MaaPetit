@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import i18n from '@/i18n';
 import {
   defaultDebugOverlaySettings,
   normalizeDebugOverlaySettings,
@@ -15,6 +16,16 @@ import {
 } from '@/utils/debugOverlayModel';
 
 describe('debugOverlayModel', () => {
+  it('keeps independent desktop and game coordinates, including negative monitors', () => {
+    const config = normalizeDebugOverlaySettings({
+      placementMode: 'desktop', desktopPosition: 'custom', desktopCustomX: -1250.6,
+      desktopCustomY: 0, position: 'custom', customX: 130, customY: 80,
+    });
+    expect(config).toMatchObject({ desktopPosition: 'custom', desktopCustomX: -1251, desktopCustomY: 0,
+      position: 'custom', customX: 130, customY: 80 });
+    expect(normalizeDebugOverlaySettings({ ...config, desktopCustomY: NaN }).desktopPosition).toBe('top-center');
+  });
+
   it('normalizes independent debugOverlay settings with safe bounds', () => {
     expect(normalizeDebugOverlaySettings({ antiCapture: false }).antiCapture).toBe(false);
     expect(normalizeDebugOverlaySettings(undefined)).toEqual(defaultDebugOverlaySettings);
@@ -30,6 +41,12 @@ describe('debugOverlayModel', () => {
       }),
     ).toEqual({
       enabled: true,
+      island: false,
+      islandMode: 'full',
+      placementMode: 'game',
+      desktopPosition: 'top-center',
+      desktopCustomX: undefined,
+      desktopCustomY: undefined,
       showMode: 'whenRunning',
       position: 'bottom-left',
       customX: undefined,
@@ -66,7 +83,7 @@ describe('debugOverlayModel', () => {
     expect(
       classifyReelLineBadge({ line_state: 'safe_pull', lmb_down: true }),
     ).toEqual({
-      label: '白/黄线安全拉线',
+      label: i18n.t('chrome.debugHud.reelSafePull'),
       tone: 'safe',
       pulse: false,
     });
@@ -74,7 +91,7 @@ describe('debugOverlayModel', () => {
     expect(
       classifyReelLineBadge({ line_state: 'red_danger', lmb_down: false }),
     ).toEqual({
-      label: '红线预警 · 松手泄压',
+      label: i18n.t('chrome.debugHud.reelRedRelease'),
       tone: 'danger',
       pulse: true,
     });

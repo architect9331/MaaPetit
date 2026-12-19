@@ -1,15 +1,20 @@
-import { useEffect, useMemo } from 'react';
+import { SegmentedButton } from './ui/Segmented';
+import { PageFrame, PageHeader } from '@/components/ui/PageFrame';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { animateDialog } from '../utils/dialogMotion';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
+  Bell,
+  Volume2,
+  VolumeX,
   BookOpen,
   Bug,
   ChevronsUp,
   ClipboardList,
   Compass,
   CookingPot,
-  ExternalLink,
   Fish,
   Footprints,
   Gift,
@@ -32,11 +37,15 @@ import {
   useExplorationStore,
 } from '@/services/explorationService';
 import {
+  canRemindStarOrder,
   explorationFeatures,
   type ExplorationCategory,
   type ExplorationFeature,
 } from '@/types/exploration';
+import { GroupSelection } from './ui/GroupSelection';
 import { SwitchTrack } from './ui/SwitchTrack';
+import { Button } from './ui/Button';
+import { StatusBadge } from './ui/StatusBadge';
 import { openDocsPage } from '@/utils/docsLinks';
 
 export interface AssistItemMeta {
@@ -63,33 +72,26 @@ export const ASSIST_ITEMS: readonly AssistItemMeta[] = [
   { key: 'AssistCrafting', category: 'activity', icon: Hammer },
   { key: 'AssistFootprints', category: 'claim', icon: Footprints },
   { key: 'AssistEncyclopedia', category: 'claim', icon: BookOpen },
+  ...(canRemindStarOrder ? [{ key: 'AssistStarOrder' as const, category: 'claim' as const, icon: Bell }] : []),
 ];
 
 interface CategoryMeta {
   id: ExplorationCategory;
   icon: LucideIcon;
-  badgeTone: string;
-  countTone: string;
 }
 
 const CATEGORIES: readonly CategoryMeta[] = [
   {
     id: 'explore',
     icon: Compass,
-    badgeTone: 'bg-sky-500/16 text-sky-700 dark:text-sky-300',
-    countTone: 'bg-sky-500/16 text-sky-700 dark:text-sky-300',
   },
   {
     id: 'activity',
     icon: Fish,
-    badgeTone: 'bg-emerald-500/16 text-emerald-700 dark:text-emerald-300',
-    countTone: 'bg-emerald-500/16 text-emerald-700 dark:text-emerald-300',
   },
   {
     id: 'claim',
     icon: Gift,
-    badgeTone: 'bg-amber-500/16 text-amber-700 dark:text-amber-300',
-    countTone: 'bg-amber-500/16 text-amber-700 dark:text-amber-300',
   },
 ];
 
@@ -119,6 +121,10 @@ export function ResidentAssistModal({
   const { enabled: assistEnabled, status: assistStatus, error: assistError } =
     useExplorationStore();
   const isPage = variant === 'page';
+  const panelRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (open && !isPage && panelRef.current) return animateDialog(panelRef.current);
+  }, [open, isPage]);
 
   useEffect(() => {
     if (!open || isPage) return;
@@ -137,6 +143,8 @@ export function ResidentAssistModal({
     [explorationSettings],
   );
   const totalCount = ASSIST_ITEMS.length;
+  const starMuted = explorationSettings.starOrderMuted === true;
+  const soundAction = t(starMuted ? 'residentAssist.features.AssistStarOrder.unmute' : 'residentAssist.features.AssistStarOrder.mute');
 
   if (!open) return null;
 
@@ -203,90 +211,54 @@ export function ResidentAssistModal({
     for (const feature of explorationFeatures) {
       store.setExplorationFeature(feature.key, feature.defaultValue);
     }
+    if (canRemindStarOrder) store.setExplorationFeature('starOrderMuted', false);
   };
 
   const headerContent = isPage ? (
-    <header className="mp-page-header">
-      <div className="mp-page-header-left">
-        <h1 className="mp-page-title">{t('redesign.nav.assist')}</h1>
-        <span
-          className={clsx(
-            'mp-pill shrink-0',
-            assistEnabled
-              ? assistStatus === 'error'
-                ? 'mp-pill-warn'
-                : 'mp-pill-ok'
-              : 'mp-pill-neutral',
-          )}
+    <PageHeader
+      title={t('redesign.nav.assist')}
+      context={
+        <StatusBadge
+          tone={assistStatus === 'error' ? 'warning' : assistStatus === 'running' ? 'accent' : 'neutral'}
+          tooltip={getExplorationStatusLabel(assistStatus)}
         >
-          <span
-            className={clsx(
-              'h-1.5 w-1.5 rounded-full',
-              assistEnabled
-                ? assistStatus === 'running'
-                  ? 'bg-success animate-pulse'
-                  : assistStatus === 'error'
-                    ? 'bg-warning'
-                    : 'bg-success'
-                : 'bg-text-muted/70',
-            )}
-          />
-          <span>
-            {getExplorationStatusLabel(assistStatus)} · {selectedCount}/{totalCount}
+          {selectedCount}/{totalCount}
+        </StatusBadge>
+      }
+      actions={
+        <>
+          <Button
+            variant="quiet"
+            icon={<BookOpen className="h-3.5 w-3.5" />}
+            collapseLabel
+            tooltip={t('docs.openTutorialHint', '在文档中心查看对应教程')}
+            ariaLabel={t('docs.tutorial', '教程')}
+            data-testid="resident-assist-docs-link"
+            onClick={() => void openDocsPage('manual/features/resident-assist/', language)}
+          >
+            {t('docs.tutorial', '教程')}
+          </Button>
+          <span className="hidden md:inline-flex h-8 items-center gap-1.5 text-xs text-text-secondary">
+            <kbd className="mp-kbd">{hotkeyLabel}</kbd>
           </span>
-        </span>
-      </div>
-
-      <div className="mp-page-header-right">
-        <button
-          type="button"
-          data-testid="resident-assist-docs-link"
-          onClick={() => void openDocsPage('manual/features/resident-assist/', language)}
-          title={t('docs.openTutorialHint', '在文档中心查看对应教程')}
-          className="mp-btn mp-btn-sm mp-header-action"
-        >
-          <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="mp-header-action-label">{t('docs.tutorial', '教程')}</span>
-          <ExternalLink className="h-3 w-3 opacity-70 mp-header-action-label" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          onClick={handleResetDefaults}
-          title={t('residentAssist.resetDefaults')}
-          className="mp-btn mp-btn-sm mp-header-action"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span className="mp-header-action-label">{t('residentAssist.resetDefaults')}</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleDisableAll}
-          disabled={selectedCount === 0}
-          className="mp-btn mp-btn-sm"
-        >
-          <span>{t('residentAssist.disableAll')}</span>
-        </button>
-        <span className="w-px h-4 bg-border-strong mx-0.5 hidden md:inline-block" aria-hidden="true" />
-        <span className="hidden md:inline-flex h-8 items-center gap-1.5 text-xs text-text-secondary">
-          <kbd className="mp-kbd">{hotkeyLabel}</kbd>
-        </span>
-        <label
-          className="relative flex cursor-pointer items-center gap-2 text-[13px] font-medium text-text-primary whitespace-nowrap"
-          title={t('residentAssist.masterTooltip')}
-        >
-          <span>{t('residentAssist.masterSwitchLabel')}</span>
-          <input
-            type="checkbox"
-            role="switch"
-            data-testid="resident-assist-master-input"
-            className="peer sr-only"
-            checked={assistEnabled}
-            onChange={(event) => handleToggleMaster(event.target.checked)}
-          />
-          <SwitchTrack checked={assistEnabled} />
-        </label>
-      </div>
-    </header>
+          <label
+            className="relative flex cursor-pointer items-center gap-2 text-reading font-medium text-text-primary whitespace-nowrap"
+            data-mp-tooltip={t('residentAssist.masterTooltip')}
+          >
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label={t('residentAssist.masterSwitchLabel')}
+              data-testid="resident-assist-master-input"
+              className="peer sr-only"
+              checked={assistEnabled}
+              onChange={(event) => handleToggleMaster(event.target.checked)}
+            />
+            <SwitchTrack checked={assistEnabled} />
+          </label>
+        </>
+      }
+    />
   ) : (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg-primary/60 px-5 py-3.5">
       <div className="flex min-w-0 items-center gap-3">
@@ -304,7 +276,7 @@ export function ResidentAssistModal({
         </div>
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <h2 className="text-[15px] font-semibold tracking-tight text-text-primary">
+            <h2 className="text-heading font-semibold tracking-tight text-text-primary">
               {t('residentAssist.modalTitle')}
             </h2>
             <span className="mp-kbd">{hotkeyLabel}</span>
@@ -355,7 +327,7 @@ export function ResidentAssistModal({
               : 'border-border/80 bg-bg-secondary text-text-primary hover:border-accent/35 hover:bg-bg-hover',
             selectedCount === 0 && !assistEnabled && 'opacity-50 cursor-not-allowed',
           )}
-          title={t('residentAssist.masterTooltip')}
+          data-mp-tooltip={t('residentAssist.masterTooltip')}
         >
           <span>{t('residentAssist.masterSwitchLabel')}</span>
           <input
@@ -394,16 +366,16 @@ export function ResidentAssistModal({
       {/* 主体：桌面端 Chapter 8 三张白卡 + 2 列 1px 分割线网格 / 移动端分组卡片 */}
       <div
         className={clsx(
-          'flex-1 min-h-0 overflow-y-auto',
-          isPage ? 'px-6 py-4' : 'p-4 sm:p-5',
+          isPage ? 'grow shrink-0 px-[var(--mp-page-gutter)] py-4' : 'flex-1 min-h-0 overflow-y-auto p-4 sm:p-5',
         )}
       >
         <div className={clsx(isPage ? 'w-full space-y-3' : 'space-y-3.5')}>
           {CATEGORIES.map((category) => {
             const GroupIcon = category.icon;
+            const group = category.id === 'claim' && canRemindStarOrder ? 'claimAndRemind' : category.id;
             const items = ASSIST_ITEMS.filter((item) => item.category === category.id);
             const groupSelected = items.filter((item) => !!explorationSettings[item.key]).length;
-            const allOn = groupSelected === items.length;
+            const groupTitle = t(`residentAssist.groups.${group}.title`);
             return (
               <section
                 key={category.id}
@@ -417,46 +389,32 @@ export function ResidentAssistModal({
                   className={clsx(
                     isPage
                       ? 'mp-card-head !py-2.5'
-                      : 'flex flex-wrap items-center justify-between gap-2 px-0.5',
+                      : 'flex items-center justify-between gap-2 px-0.5',
                   )}
                 >
                   <div className="flex min-w-0 items-center gap-2">
                     {!isPage && (
                       <span
-                        className={clsx(
-                          'flex h-6 w-6 shrink-0 items-center justify-center rounded-lg self-center',
-                          category.badgeTone,
-                        )}
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg self-center mp-accent-tint"
                       >
                         <GroupIcon className="h-3.5 w-3.5" />
                       </span>
                     )}
                     <h2 className="mp-card-title">
-                      {t(`residentAssist.groups.${category.id}.title`)}
+                      {groupTitle}
                     </h2>
                     <span className="hidden truncate text-xs text-text-muted sm:inline">
-                      {t(`residentAssist.groups.${category.id}.desc`)}
+                      {t(`residentAssist.groups.${group}.desc`)}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span
-                      className={clsx(
-                        'mp-pill',
-                        groupSelected > 0 ? 'mp-pill-accent' : 'mp-pill-neutral',
-                      )}
-                    >
-                      {groupSelected}/{items.length}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleCategory(category.id, !allOn)}
-                      className="mp-btn mp-btn-sm mp-btn-ghost !h-7 !px-2 text-xs"
-                    >
-                      {allOn
-                        ? t('residentAssist.disableGroup')
-                        : t('residentAssist.enableGroup')}
-                    </button>
-                  </div>
+                  <GroupSelection
+                    label={groupTitle}
+                    selected={groupSelected}
+                    total={items.length}
+                    selectLabel={t('residentAssist.enableGroup')}
+                    clearLabel={t('residentAssist.disableGroup')}
+                    onChange={(enabled) => handleToggleCategory(category.id, enabled)}
+                  />
                 </div>
 
                 <div
@@ -491,15 +449,15 @@ export function ResidentAssistModal({
                                 checked
                                   ? isLive && assistStatus === 'error'
                                     ? 'bg-warning/10'
-                                    : 'bg-[var(--mp-accent-soft)]/50'
-                                  : 'bg-bg-elevated hover:bg-bg-hover/50',
+                                    : 'bg-[var(--mp-selected-bg)]/60 hover:bg-[var(--mp-selected-bg)]'
+                                  : 'hover:bg-bg-hover',
                               )
                             : clsx(
                                 'items-start rounded-xl border p-3',
                                 checked
                                   ? isLive && assistStatus === 'error'
                                     ? 'border-warning/45 bg-warning/10'
-                                    : 'border-accent/40 bg-accent/8'
+                                    : 'border-transparent bg-[var(--mp-selected-bg)]'
                                   : 'border-border/70 bg-bg-secondary/80 hover:border-border-strong hover:bg-bg-hover/65',
                               ),
                         )}
@@ -512,7 +470,7 @@ export function ResidentAssistModal({
                                 checked
                                   ? isLive && assistStatus === 'error'
                                     ? 'bg-warning/18 text-warning'
-                                    : category.badgeTone
+                                    : 'mp-accent-tint'
                                   : 'bg-bg-tertiary text-text-secondary',
                               )}
                             >
@@ -526,9 +484,9 @@ export function ResidentAssistModal({
                                   'leading-5 text-text-primary',
                                   isPage
                                     ? checked
-                                      ? 'text-[13.5px] font-semibold'
-                                      : 'text-[13.5px] font-medium'
-                                    : 'text-[13px] font-semibold',
+                                      ? 'text-reading font-semibold'
+                                      : 'text-reading font-medium'
+                                    : 'text-reading font-semibold',
                                 )}
                               >
                                 {itemLabel}
@@ -542,40 +500,51 @@ export function ResidentAssistModal({
                                 'mt-0.5 text-xs leading-[18px] text-text-muted',
                                 isPage && 'line-clamp-2',
                               )}
-                              title={itemHint}
                             >
                               {itemHint}
                             </p>
                             {item.key === 'AssistPickup' && (
                               <div
-                                className="mt-2 flex flex-wrap gap-1.5"
+                                role="group"
+                                aria-label={itemLabel}
+                                className="mp-segmented mt-2 max-w-full !items-stretch"
                                 onClick={(event) => event.stopPropagation()}
                               >
                                 {PICKUP_MODES.map((mode) => {
                                   const active = pickupMode === mode;
                                   return (
-                                    <button
+                                    <SegmentedButton
                                       key={mode}
-                                      type="button"
                                       onClick={(event) => {
                                         event.stopPropagation();
                                         handleSelectPickupMode(mode);
                                       }}
-                                      className={clsx(
-                                        'h-6 rounded-full border px-2.5 text-xs font-medium transition-colors',
-                                        active
-                                          ? 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent font-semibold'
-                                          : 'border-border bg-bg-canvas text-text-secondary hover:border-accent/40 hover:text-text-primary',
-                                      )}
+                                      className="min-w-0 !h-auto min-h-6 !whitespace-normal !px-1.5 py-1 !text-xs leading-tight [overflow-wrap:anywhere]"
+                                      active={active}
                                     >
                                       {t(`residentAssist.features.AssistPickupModes.${mode}`)}
-                                    </button>
+                                    </SegmentedButton>
                                   );
                                 })}
                               </div>
                             )}
                           </div>
                         </div>
+                        {item.key === 'AssistStarOrder' && checked && (
+                          <button
+                            type="button"
+                            aria-pressed={starMuted}
+                            aria-label={soundAction}
+                            data-mp-tooltip={soundAction}
+                            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-text-secondary hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              useAppStore.getState().setExplorationFeature('starOrderMuted', !starMuted);
+                            }}
+                          >
+                            {starMuted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
+                          </button>
+                        )}
                         <div className="shrink-0">
                           <input
                             type="checkbox"
@@ -600,7 +569,7 @@ export function ResidentAssistModal({
         </div>
       </div>
 
-      {/* 弹窗底栏（桌面独立页已将恢复默认/全部关闭放至顶部操作栏） */}
+      {/* 弹窗底栏 */}
       {!isPage && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-bg-primary/60 px-5 py-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -640,9 +609,9 @@ export function ResidentAssistModal({
 
   if (isPage) {
     return (
-      <div className="flex h-full min-h-0 flex-col bg-bg-canvas">
+      <PageFrame>
         {bodyContent}
-      </div>
+      </PageFrame>
     );
   }
 
@@ -655,6 +624,7 @@ export function ResidentAssistModal({
     >
       <div
         role="dialog"
+        ref={panelRef}
         aria-modal="true"
         aria-label={t('residentAssist.modalTitle')}
         className="flex max-h-[86vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl"

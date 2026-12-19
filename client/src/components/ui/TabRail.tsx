@@ -1,17 +1,21 @@
 import {
   useCallback,
   useEffect,
+  useId,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
+import { useMenuNavigation } from './useMenuNavigation';
 import clsx from 'clsx';
-import { X } from 'lucide-react';
+import { Check, ChevronDown, MoreHorizontal, X } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
 import { SelectionIndicator } from './SelectionIndicator';
-import { findNextEnabledOptionIndex } from './SelectDropdown';
+import { findNextEnabledOptionIndex, useDropdownPosition } from './SelectDropdown';
 import { computeTabRailWheelScrollDelta } from '@/utils/tabBarWheelScroll';
 import {
   computeTabRailScrollLeftForItem,
@@ -69,7 +73,6 @@ export interface TabRailProps<T extends string> {
   onSelect: (id: T) => void;
   ariaLabel: string;
   className?: string;
-  scrollClassName?: string;
   showEdgeFades?: boolean;
   layoutKey?: string;
   /** Increment to reveal the current tab again even when the active id did not change. */
@@ -77,27 +80,459 @@ export interface TabRailProps<T extends string> {
   trailing?: ReactNode;
   editable?: TabRailEditableOptions<T>;
   onOverflowChange?: (overflow: boolean) => void;
+  /**
+   * How narrow page-navigation rails handle overflow.
+   * Scroll keeps every tab in the rail; menu keeps a prefix visible and puts the rest in a menu.
+   * Editable flow rails always scroll so rename/close controls stay in place.
+   */
+  overflowMode?: 'scroll' | 'menu';
+  overflowLabel?: string;
+  /** Optional test id for the rendered tab list. */
+  testId?: string;
 }
 
 const isClosingItem = <T extends string>(item: TabRailItem<T>) => Boolean(item.close?.isClosing);
 const isDisabledItem = <T extends string>(item: TabRailItem<T>) =>
   Boolean(item.disabled || isClosingItem(item));
 
+export interface TabRailLayoutInput {
+  tabWidths: readonly number[];
+  availableWidth: number;
+  compactTriggerWidth: number;
+  activeTriggerWidth?: number;
+  activeIndex: number;
+  gap?: number;
+  railPadding?: number;
+}
+
+export interface TabRailLayoutResult {
+  visibleCount: number;
+  hasOverflow: boolean;
+  activeInOverflow: boolean;
+}
+
+/**
+ * Pure Priority+ overflow calculator used by the shared menu-style TabRail.
+ * It keeps an unclipped prefix of tabs and moves the remainder into an overflow menu.
+ */
+export function computeVisibleTabCount({
+  tabWidths,
+  availableWidth,
+  compactTriggerWidth,
+  activeTriggerWidth,
+  activeIndex,
+  gap = 4,
+  railPadding = 12,
+}: TabRailLayoutInput): TabRailLayoutResult {
+  const count = tabWidths.length;
+  if (count === 0 || availableWidth <= 0) {
+    return { visibleCount: count, hasOverflow: false, activeInOverflow: false };
+  }
+
+  let allWidth = railPadding + gap * Math.max(0, count - 1);
+  for (let i = 0; i < count; i++) allWidth += tabWidths[i];
+  if (allWidth <= availableWidth) {
+    return { visibleCount: count, hasOverflow: false, activeInOverflow: false };
+  }
+
+  const fitWithTrigger = (triggerWidth: number): number => {
+    const budget = availableWidth - railPadding - triggerWidth;
+    if (budget <= 0) return 0;
+    let used = 0;
+    let visible = 0;
+    for (let i = 0; i < count; i++) {
+      const needed = used + tabWidths[i] + gap;
+      if (needed <= budget) {
+        used = needed;
+        visible++;
+      } else {
+        break;
+      }
+    }
+    return visible;
+  };
+
+  const compactCount = fitWithTrigger(compactTriggerWidth);
+  if (activeIndex < 0 || activeIndex < compactCount) {
+    return { visibleCount: compactCount, hasOverflow: true, activeInOverflow: false };
+  }
+
+  const activeCount = fitWithTrigger(
+    Math.max(compactTriggerWidth, activeTriggerWidth ?? compactTriggerWidth),
+  );
+  return { visibleCount: activeCount, hasOverflow: true, activeInOverflow: true };
+}
+
+const RAIL_MENU_GAP = 4;
+// 4px left + 4px right padding + 2px borders + 2px subpixel safety cushion.
+const RAIL_MENU_CHROME_PX = 12;
+
+/** Read-only page navigation that keeps a visible prefix and collapses the rest into a menu. */
+function MenuTabRail<T extends string>(props: TabRailProps<T>) {
+  const {
+    items,
+    activeId,
+    onSelect,
+    ariaLabel,
+    className,
+    overflowLabel = 'More',
+    testId,
+    trailing,
+    onOverflowChange,
+  } = props;
+  const containerRef = useRef<HTMLDivElement>(null);
+  const railRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const tabProbeRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const triggerProbeRef = useRef<HTMLSpanElement>(null);
+  const activeTriggerProbeRef = useRef<HTMLSpanElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [layout, setLayout] = useState<TabRailLayoutResult>(() => ({
+    visibleCount: items.length,
+    hasOverflow: false,
+    activeInOverflow: false,
+  }));
+
+  const activeIndex = useMemo(
+    () => items.findIndex((item) => item.id === activeId),
+    [items, activeId],
+  );
+  const activeTab = activeIndex >= 0 ? items[activeIndex] : undefined;
+  const activeTriggerLabel = activeTab && (
+    <span className="mp-rail-trigger-label">
+      {typeof activeTab.content === 'string' ? <span>{activeTab.content}</span> : activeTab.content}
+    </span>
+  );
+
+  const measure = useCallback(() => {
+    tabProbeRefs.current.length = items.length;
+    const container = containerRef.current;
+    if (!container) return;
+    const availableWidth = Math.floor(container.clientWidth);
+    if (availableWidth <= 0) return;
+
+    const tabWidths = items.map((_, index) => {
+      const element = tabProbeRefs.current[index];
+      return element ? Math.ceil(element.getBoundingClientRect().width) : 0;
+    });
+    if (tabWidths.some((width) => width <= 0)) return;
+
+    const compactTriggerWidth = triggerProbeRef.current
+      ? Math.ceil(triggerProbeRef.current.getBoundingClientRect().width)
+      : 60;
+    const activeTriggerWidth = activeTriggerProbeRef.current
+      ? Math.ceil(activeTriggerProbeRef.current.getBoundingClientRect().width)
+      : compactTriggerWidth;
+
+    const next = computeVisibleTabCount({
+      tabWidths,
+      availableWidth,
+      compactTriggerWidth,
+      activeTriggerWidth: Math.max(compactTriggerWidth, activeTriggerWidth),
+      activeIndex,
+      gap: RAIL_MENU_GAP,
+      railPadding: RAIL_MENU_CHROME_PX,
+    });
+
+    setLayout((previous) =>
+      previous.visibleCount === next.visibleCount &&
+      previous.hasOverflow === next.hasOverflow &&
+      previous.activeInOverflow === next.activeInOverflow
+        ? previous
+        : next,
+    );
+  }, [items, activeIndex]);
+
+  useEffect(() => {
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const container = containerRef.current;
+    if (!container) return;
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(container);
+    let active = true;
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+    if (fonts?.ready) {
+      void fonts.ready.then(() => {
+        if (active) measure();
+      });
+    }
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [measure]);
+
+  const visibleCount = Math.min(layout.visibleCount, items.length);
+  const visibleTabs = items.slice(0, visibleCount);
+  const overflowTabs = items.slice(visibleCount);
+  const hasOverflow = overflowTabs.length > 0;
+  const activeInOverflow = hasOverflow && activeIndex >= visibleCount;
+  const tabStop = visibleTabs[activeIndex] && !visibleTabs[activeIndex].disabled
+    ? activeIndex
+    : visibleTabs.findIndex(item => !item.disabled);
+
+  useEffect(() => {
+    onOverflowChange?.(hasOverflow);
+  }, [hasOverflow, onOverflowChange]);
+
+  useEffect(() => {
+    if (!hasOverflow && menuOpen) setMenuOpen(false);
+  }, [hasOverflow, menuOpen]);
+
+  const closeMenu = useCallback(() => {
+    setMenuOpen(false);
+  }, []);
+  const { position, hasWallpaper, portalZClass } = useDropdownPosition({
+    open: menuOpen,
+    triggerRef,
+    menuRef,
+    onClose: closeMenu,
+    minWidth: 210,
+    maxMenuHeight: 360,
+    align: 'end',
+  });
+
+  const handleMenuKeyDown = useMenuNavigation(menuOpen && !!position, menuRef, triggerRef, closeMenu);
+
+  const handleTabKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    currentIndex: number,
+  ) => {
+    if (visibleTabs.length === 0) return;
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') nextIndex = currentIndex + 1 < visibleTabs.length ? currentIndex + 1 : 0;
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + visibleTabs.length) % visibleTabs.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = visibleTabs.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const step = event.key === 'ArrowLeft' || event.key === 'End' ? -1 : 1;
+    const index = findNextEnabledOptionIndex(visibleTabs, nextIndex, step);
+    const target = visibleTabs[index];
+    if (!target) return;
+    if (target.id !== activeId) onSelect(target.id);
+    tabRefs.current[index]?.focus();
+  };
+
+  return (
+    <div ref={containerRef} className="relative flex min-w-0 flex-1 items-center">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none invisible fixed -top-[9999px] -left-[9999px] inline-flex items-center gap-1 whitespace-nowrap"
+      >
+        {items.map((item, index) => (
+          <span
+            key={item.id}
+            ref={(element) => {
+              tabProbeRefs.current[index] = element;
+            }}
+            className="mp-rail-tab font-semibold"
+          >
+            {item.content}
+          </span>
+        ))}
+        <span ref={triggerProbeRef} className="mp-rail-tab !px-2.5 gap-1 font-semibold">
+          <MoreHorizontal className="w-3.5 h-3.5 shrink-0" />
+          <span className="tabular-nums text-xs">+{items.length}</span>
+          <ChevronDown className="w-3 h-3 shrink-0" />
+        </span>
+        {activeTab && (
+          <span ref={activeTriggerProbeRef} className="mp-rail-tab !px-2.5 gap-1.5 font-semibold">
+            {activeTriggerLabel}
+            <ChevronDown className="w-3 h-3 shrink-0" />
+          </span>
+        )}
+      </div>
+
+      <div
+        ref={railRef}
+        className={clsx('mp-rail mp-has-selection-indicator min-w-0', className)}
+      >
+        <SelectionIndicator
+          containerRef={railRef}
+          activeKey={activeId ?? ''}
+          variant="segmented"
+          layoutKey={`${visibleCount}:${activeInOverflow ? activeId ?? '' : ''}`}
+        />
+        <div
+          role="tablist"
+          aria-label={ariaLabel}
+          data-testid={testId}
+          className="inline-flex min-w-0 items-center gap-1"
+        >
+          {visibleTabs.map((item, index) => {
+            const selected = item.id === activeId;
+            return (
+              <button
+                key={item.id}
+                ref={(button) => { tabRefs.current[index] = button; }}
+                type="button"
+                id={item.domId}
+                role="tab"
+                aria-selected={selected}
+                aria-controls={item.controls}
+                aria-label={item.ariaLabel}
+                disabled={item.disabled}
+                tabIndex={index === tabStop ? 0 : -1}
+                data-selection-key={item.id}
+                data-mp-tab-id={item.id}
+                data-mp-tooltip={item.title}
+                className={clsx('mp-rail-tab relative z-[1]', selected && 'is-active')}
+                onClick={() => onSelect(item.id)}
+                onKeyDown={(event) => handleTabKeyDown(event, index)}
+              >
+                {item.content}
+              </button>
+            );
+          })}
+        </div>
+        {hasOverflow && (
+          <button
+            ref={triggerRef}
+            type="button"
+            data-testid={testId ? `${testId}-overflow-trigger` : undefined}
+            data-selection-key={activeInOverflow ? activeId ?? undefined : undefined}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-controls={menuOpen ? menuId : undefined}
+            aria-label={
+              activeInOverflow && activeTab
+                ? `${activeTab.ariaLabel ?? activeTab.title ?? activeTab.id} · ${overflowLabel}`
+                : overflowLabel
+            }
+            data-mp-tooltip={overflowLabel}
+            // Keep the overflow trigger in the tab order even when the active tab is visible;
+            // otherwise keyboard users could never reach tabs collapsed into the menu.
+            tabIndex={0}
+            onKeyDown={(event) => handleTabKeyDown(event, visibleCount)}
+            className={clsx(
+              'mp-rail-tab relative z-[1] !px-2.5',
+              activeInOverflow ? 'is-active gap-1.5 min-w-0 !shrink' : 'gap-1',
+            )}
+            onClick={() => {
+              setMenuOpen((open) => !open);
+            }}
+          >
+            {activeInOverflow && activeTab ? (
+              <>
+                {activeTriggerLabel}
+                <ChevronDown className="w-3 h-3 shrink-0" />
+              </>
+            ) : (
+              <>
+                <MoreHorizontal className="w-3.5 h-3.5 shrink-0" />
+                <span className="tabular-nums text-xs">+{overflowTabs.length}</span>
+                <ChevronDown
+                  className={clsx(
+                    'w-3 h-3 shrink-0 transition-transform duration-150',
+                    menuOpen && 'rotate-180',
+                  )}
+                />
+              </>
+            )}
+          </button>
+        )}
+        {trailing}
+      </div>
+
+      {position &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          (() => {
+            const menuContent = (
+              <div
+                ref={menuRef}
+                id={menuId}
+                role="menu"
+                tabIndex={-1}
+                inert={!menuOpen}
+                aria-hidden={!menuOpen}
+                data-mp-select-menu="true"
+                aria-label={overflowLabel}
+                onKeyDown={handleMenuKeyDown}
+                style={{
+                  position: 'fixed',
+                  top: position.top,
+                  bottom: position.bottom,
+                  left: position.left,
+                  minWidth: position.width,
+                  maxHeight: position.maxHeight,
+                  transformOrigin: position.bottom != null ? 'bottom' : 'top',
+                }}
+                className={clsx(
+          'mxu-overlay-surface overflow-y-auto rounded-panel border border-border-strong bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]',
+                  portalZClass,
+                )}
+              >
+                {overflowTabs.map((item) => {
+                  const selected = item.id === activeId;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="menuitemradio"
+                      tabIndex={-1}
+                      aria-checked={selected}
+                      disabled={item.disabled}
+                      className={clsx(
+                  'w-full flex items-center justify-between gap-2.5 rounded-md px-2.5 py-2 text-left text-reading transition-colors',
+                        selected
+                          ? 'bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                          : 'text-text-primary hover:bg-bg-hover font-medium',
+                      )}
+                      onClick={() => {
+                        onSelect(item.id);
+                        setMenuOpen(false);
+                        triggerRef.current?.focus();
+                      }}
+                    >
+                      <span className="inline-flex items-center gap-2 min-w-0">
+                        {item.content}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 shrink-0">
+                        {selected && <Check className="w-3.5 h-3.5 text-accent" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+            return hasWallpaper ? <div className="has-background-image">{menuContent}</div> : menuContent;
+          })(),
+          document.body,
+        )}
+    </div>
+  );
+}
+
 /**
  * Shared horizontal tab rail:
  * - The mouse wheel scrolls the rail itself and never changes the active tab.
  * - Selection is controlled and animated with SelectionIndicator.
- * - "readonly" is the page-navigation style; "editable" is the automatic-flow style.
+ * - Editable rails add renaming and close controls to the same tabs.
  * - Page-owned business actions stay in callbacks; the rail owns only display/interaction state.
  */
 export function TabRail<T extends string>({
+  ...props
+}: TabRailProps<T>) {
+  if (props.overflowMode === 'menu' && props.mode !== 'editable') {
+    return <MenuTabRail {...props} />;
+  }
+  return <ScrollTabRail {...props} />;
+}
+
+function ScrollTabRail<T extends string>({
   mode = 'readonly',
   items,
   activeId,
   onSelect,
   ariaLabel,
   className,
-  scrollClassName,
   showEdgeFades = false,
   layoutKey,
   revealToken = 0,
@@ -377,10 +812,7 @@ export function TabRail<T extends string>({
           ref={scrollRef}
           role="tablist"
           aria-label={ariaLabel}
-          className={clsx(
-            'relative mp-rail-scroll mp-has-selection-indicator',
-            scrollClassName,
-          )}
+          className="relative mp-rail-scroll mp-has-selection-indicator"
           onScroll={updateOverflow}
         >
           <SelectionIndicator
@@ -478,7 +910,7 @@ export function TabRail<T extends string>({
                           editingState.onCancel();
                         }
                       }}
-                      className="w-28 h-6 px-1.5 text-xs rounded-[4px] border border-accent bg-bg-elevated text-text-primary focus:outline-none"
+                      className="w-28 h-6 px-1.5 text-xs rounded-xs border border-accent bg-bg-elevated text-text-primary focus:outline-none"
                     />
                   ) : (
                     <>
@@ -487,7 +919,7 @@ export function TabRail<T extends string>({
                       )}
                       <span
                         className={clsx('truncate', hasCloseLayout && 'mp-rail-tab-label')}
-                        title={editable?.renameHint ?? item.title}
+                        data-mp-tooltip={editable?.renameHint ?? item.title}
                       >
                         {item.content}
                       </span>
@@ -499,7 +931,7 @@ export function TabRail<T extends string>({
                             editable?.onClose?.(item.id);
                           }}
                           aria-label={editable?.closeLabel}
-                          title={editable?.closeLabel}
+                          data-mp-tooltip={editable?.closeLabel}
                           className="mp-rail-tab-close w-4 h-4 rounded text-text-muted"
                         >
                           <X className="w-3.5 h-3.5" strokeWidth={2} />
@@ -523,7 +955,7 @@ export function TabRail<T extends string>({
                 aria-label={item.ariaLabel}
                 disabled={item.disabled}
                 tabIndex={item.id === focusableItemId ? 0 : -1}
-                title={item.title}
+                data-mp-tooltip={item.title}
                 data-selection-key={item.id}
                 data-mp-tab-id={item.id}
                 className={clsx(

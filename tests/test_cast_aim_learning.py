@@ -222,7 +222,7 @@ class GuardedCastAimLearningTests(unittest.TestCase):
         self.assertIsNone(tracker._guarded_pending)
         self.assertFalse(self.view.path.exists())
 
-    def test_cancelled_cast_discards_pending_evidence(self) -> None:
+    def test_cancelled_cast_keeps_pending_evidence(self) -> None:
         tracker = cv_mod.CoastalAdaptiveTracker()
         tracker.record_reticle_gain(5.0, 6.0)
         self._start(tracker)
@@ -230,15 +230,20 @@ class GuardedCastAimLearningTests(unittest.TestCase):
         self.assertIsNotNone(tracker._guarded_pending)
         self._start(tracker)
         self._finish(tracker, cv_mod.AimResult("cancelled", None))
-        self.assertIsNone(tracker._guarded_pending)
-
-        self._start(tracker)
-        self._finish(tracker)
         self.assertIsNotNone(tracker._guarded_pending)
         self.assertFalse(self.view.path.exists())
         self.assertEqual(tracker.reticle_gain, (5.0, 6.0))
 
-    def test_aborted_cast_discards_pending_evidence(self) -> None:
+        self._start(tracker)
+        self._finish(tracker)
+        self.assertIsNone(tracker._guarded_pending)
+        learned = self.view.load()
+        self.assertIsNotNone(learned)
+        assert learned is not None
+        self.assertAlmostEqual(learned[0], 5.035)
+        self.assertAlmostEqual(learned[1], 6.035)
+
+    def test_aborted_cast_keeps_pending_evidence(self) -> None:
         tracker = cv_mod.CoastalAdaptiveTracker()
         tracker.record_reticle_gain(5.0, 6.0)
         self._start(tracker)
@@ -246,12 +251,18 @@ class GuardedCastAimLearningTests(unittest.TestCase):
         self.assertIsNotNone(tracker._guarded_pending)
         self._start(tracker)
         tracker.abort_aim_session()
-        self.assertIsNone(tracker._guarded_pending)
-        self._start(tracker)
-        self._finish(tracker)
         self.assertIsNotNone(tracker._guarded_pending)
         self.assertFalse(self.view.path.exists())
         self.assertEqual(tracker.reticle_gain, (5.0, 6.0))
+
+        self._start(tracker)
+        self._finish(tracker)
+        self.assertIsNone(tracker._guarded_pending)
+        learned = self.view.load()
+        self.assertIsNotNone(learned)
+        assert learned is not None
+        self.assertAlmostEqual(learned[0], 5.035)
+        self.assertAlmostEqual(learned[1], 6.035)
 
     def test_non_clean_learning_is_still_immediate_when_not_guarded(self) -> None:
         tracker = cv_mod.CoastalAdaptiveTracker()

@@ -41,7 +41,7 @@ function VideoLimit({ label, unit, value, max, onSave }: {
         max={max}
         step={1}
         value={draft}
-        className="w-20 rounded-lg border border-border-chrome bg-bg-primary px-2 py-1.5 text-center text-text-primary tabular-nums focus:border-accent focus:outline-none"
+        className="w-20 rounded-lg border border-border-chrome bg-bg-primary px-2 py-1.5 text-center text-text-primary tabular-nums mp-field"
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter') event.currentTarget.blur();

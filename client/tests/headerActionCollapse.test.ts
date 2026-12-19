@@ -1,118 +1,80 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-const css = readFileSync(new URL('../src/maapetit.css', import.meta.url), 'utf8');
-const minimap = readFileSync(
-  new URL('../src/components/MinimapToolbarButtons.tsx', import.meta.url),
-  'utf8',
-);
-const schedule = readFileSync(
-  new URL('../src/components/toolbar/ScheduleButton.tsx', import.meta.url),
-  'utf8',
-);
-const toolbar = readFileSync(new URL('../src/components/Toolbar.tsx', import.meta.url), 'utf8');
-const workspace = readFileSync(
-  new URL('../src/components/shell/DesktopMainWorkspace.tsx', import.meta.url),
-  'utf8',
-);
-const aggregator = readFileSync(
-  new URL('../src/components/AggregatorPage.tsx', import.meta.url),
-  'utf8',
-);
-const stats = readFileSync(new URL('../src/components/TaskStatsPage.tsx', import.meta.url), 'utf8');
-const albumHeader = readFileSync(
-  new URL('../src/components/photoAlbum/PhotoAlbumHeader.tsx', import.meta.url),
-  'utf8',
-);
-const assist = readFileSync(
-  new URL('../src/components/ResidentAssistModal.tsx', import.meta.url),
-  'utf8',
-);
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+const css = read('../src/maapetit.css');
+const button = read('../src/components/ui/Button.tsx');
+const toolbar = read('../src/components/Toolbar.tsx');
+const workspace = read('../src/components/shell/DesktopMainWorkspace.tsx');
+const aggregator = read('../src/components/AggregatorPage.tsx');
+const stats = read('../src/components/TaskStatsPage.tsx');
+const albumHeader = read('../src/components/photoAlbum/PhotoAlbumHeader.tsx');
+const assist = read('../src/components/ResidentAssistModal.tsx');
 
-describe('narrow desktop header action collapse', () => {
-  it('defines the shared visually-hidden label at the minimap lg breakpoint', () => {
+describe('shared header action contract', () => {
+  it('keeps the compact label visually hidden while preserving its accessible name', () => {
     expect(css).toMatch(
-      /@media\s*\(max-width:\s*1023px\)\s*\{\s*\.mp-header-action-label\s*\{[^}]*position:\s*absolute;[^}]*width:\s*1px;[^}]*height:\s*1px;[^}]*overflow:\s*hidden;[^}]*clip:\s*rect\(0,\s*0,\s*0,\s*0\);[^}]*white-space:\s*nowrap;/s,
+      /@media\s*\(max-width:\s*1079px\)\s*\{\s*\.mp-action-label-collapse\s*\{[^}]*position:\s*absolute;[^}]*width:\s*1px;[^}]*height:\s*1px;[^}]*overflow:\s*hidden;[^}]*clip:\s*rect\(0,\s*0,\s*0,\s*0\);[^}]*white-space:\s*nowrap;/s,
     );
+    expect(button).toContain("collapseLabel && 'mp-action-label-collapse'");
+    expect(button).not.toContain('display: none');
   });
 
-  it('uses the shared label for minimap, schedule, and start/stop desktop header buttons', () => {
-    expect(minimap).toContain("desktopHeaderMode ? 'mp-header-action-label' : 'hidden md:inline'");
-    expect(schedule).toContain('className="tabular-nums mp-header-action-label"');
-    expect(schedule).not.toContain('hidden @[420px]:inline sm:inline');
-    expect(toolbar).toContain("desktopHeaderMode && !isMobile && 'mp-header-action-label'");
-    expect(toolbar).toContain("desktopHeaderMode && isMobile && 'truncate min-w-0'");
+  it('keeps one square icon size and supplies tooltips from the shared primitive', () => {
+    expect(css).toMatch(/\.mp-action-icon\s*\{[^}]*width:\s*32px;[^}]*min-width:\s*32px;/s);
+    expect(button).toContain('data-mp-tooltip={tooltip}');
+    expect(button).toContain('aria-label={ariaLabel}');
   });
 
-  it('keeps workflow creation beside the tabs and history inside the menu', () => {
-    const tabBar = workspace.slice(workspace.indexOf('id="tab-bar-area"'), workspace.indexOf('mp-page-header-right'));
-    expect(tabBar).toContain('ref={addFlowBtnRef}');
-    expect(tabBar).toContain("aria-label={t('redesign.nav.newInstance')}");
-    expect(tabBar).not.toContain('mp-header-action-label');
-    const menu = workspace.slice(workspace.indexOf('ref={addFlowMenuRef}'), workspace.indexOf('ref={quickPickMenuRef}'));
+  it('uses the same 1080px breakpoint for header actions and handbook progress details', () => {
+    expect(css).toMatch(
+      /@media\s*\(min-width:\s*1080px\)\s*\{\s*\.mp-progress-summary-label\s*\{[^}]*display:\s*inline;[^}]*\}\s*\.mp-progress-summary-track\s*\{[^}]*display:\s*inline-block;[^}]*\}/s,
+    );
+    expect(css).not.toContain('@media (min-width: 960px)');
+    expect(css).not.toContain('@media (max-width: 1023px)');
+  });
+
+  it('uses the shared Button for start/stop and keeps its label when collapsed', () => {
+    expect(toolbar).toContain("import { Button } from '@/components/ui/Button'");
+    expect(toolbar).toContain('collapseLabel={desktopHeaderMode}');
+    expect(toolbar).toContain('tooltip={getButtonHint() ?? startStopLabel}');
+    expect(toolbar).not.toContain('mp-header-action');
+  });
+
+  it('uses shared Button and menu primitives instead of page-specific header buttons', () => {
+    expect(workspace).toContain('ariaLabel={t(\'redesign.nav.newInstance\')}');
+    expect(aggregator).toContain("import { ActionMenu, type ActionMenuItem } from './ui/ActionMenu'");
+    expect(aggregator).toContain('items={accountMenuItems}');
+    expect(aggregator).toContain('className="aggregator-primary"');
+    expect(albumHeader).toContain('items={sourceMenuItems}');
+    expect(albumHeader).toContain('ariaLabel={exportLabel}');
+    expect(albumHeader).toContain('label={gameDirLabel || t(\'photoAlbum.selectGameDir\')}');
+    expect(albumHeader).not.toContain('label={displayGameDir ||');
+    expect(stats).toContain('items={headerMenuItems}');
+    expect(assist).toContain('data-testid="resident-assist-docs-link"');
+    expect(assist).toContain('ariaLabel={t(\'docs.tutorial\'');
+  });
+
+  it('removes the old parallel header action classes and old page button rule', () => {
+    expect(css).not.toContain('.mp-header-action {');
+    expect(css).not.toContain('.mp-header-icon-action {');
+    expect(workspace).not.toContain('mp-ghost-icon');
+    expect(aggregator).not.toContain('mp-header-action');
+    expect(albumHeader).not.toContain('mp-header-action');
+    expect(stats).not.toContain('mp-header-action');
+    expect(assist).not.toContain('mp-header-action');
+  });
+
+  it('keeps workflows creation beside the tab rail and the recovery action in a menu', () => {
+    const tabBarStart = workspace.lastIndexOf('id="tab-bar-area"');
+    const addFlowAt = workspace.indexOf('ref={addFlowBtnRef}', tabBarStart);
+    const button = workspace.slice(addFlowAt, addFlowAt + 500);
+    expect(button).toContain('ref={addFlowBtnRef}');
+    expect(button).toContain("ariaLabel={t('redesign.nav.newInstance')}");
+    const menu = workspace.slice(
+      workspace.indexOf('ref={addFlowMenuRef}'),
+      workspace.indexOf('ref={quickPickMenuRef}'),
+    );
     expect(menu).toContain("t('recentlyClosed.title')");
-  });
-
-  it('keeps tooltips for the icon-only header controls', () => {
-    expect(minimap).toContain('title={toggleTitle}');
-    expect(schedule).toContain('<Tooltip content={compactIconOnly ? titleText : undefined}>');
-    expect(toolbar).toContain('title={getButtonTitle() ?? startStopLabel}');
-  });
-
-  it('defines a 32px square rule for collapsed header actions and icon-only actions', () => {
-    expect(css).toMatch(
-      /@media\s*\(max-width:\s*1023px\)\s*\{\s*\.mp-header-action\s*\{[^}]*position:\s*relative;[^}]*width:\s*2rem;[^}]*min-width:\s*2rem;[^}]*padding-inline:\s*0;[^}]*justify-content:\s*center;/s,
-    );
-    expect(css).toMatch(
-      /\.mp-header-icon-action\s*\{[^}]*width:\s*2rem;[^}]*min-width:\s*2rem;[^}]*padding-inline:\s*0;/s,
-    );
-  });
-
-  it('keeps the square rules outside @layer components so Tailwind px-* cannot win', () => {
-    const layerEnd = css.indexOf('} /* end @layer components */');
-    expect(layerEnd).toBeGreaterThan(0);
-    expect(css.indexOf('.mp-header-action {')).toBeGreaterThan(layerEnd);
-    expect(css.indexOf('.mp-header-icon-action {')).toBeGreaterThan(layerEnd);
-  });
-
-  it('applies the square rule so every collapsed header action shares one width', () => {
-    expect(workspace).toContain('className="mp-ghost-icon"');
-    expect(minimap).toContain("'mp-btn mp-btn-sm mp-header-action whitespace-nowrap'");
-    expect(minimap.match(/'mp-btn mp-btn-sm mp-header-icon-action'/g)).toHaveLength(2);
-    expect(schedule).toContain("'mp-btn mp-btn-sm mp-header-action relative'");
-    expect(toolbar).toContain("!isMobile && 'mp-header-action'");
-  });
-
-  it('keeps the mobile start/stop button out of the square rule', () => {
-    // 桌面开始/停止由 CSS 规则提供定位上下文，class 串里不再需要手写 relative
-    expect(toolbar).toContain("'mp-btn mp-btn-sm whitespace-nowrap shrink-0'");
-    expect(toolbar).toContain("desktopHeaderMode && isMobile && 'truncate min-w-0'");
-  });
-
-  it('applies the same contract to the page-level header actions', () => {
-    // 聚合站：区服源 / 刷新 / 身份 / 我的发布（含主色发布按钮，class 中间夹 primary 单独断言）
-    expect(aggregator.match(/mp-btn mp-btn-sm mp-header-action/g)).toHaveLength(4);
-    expect(aggregator.match(/aggregator-primary mp-header-action/g)).toHaveLength(1);
-    expect(aggregator.match(/mp-header-action-label/g)).toHaveLength(5);
-    // 本地相册：选择游戏目录（断点由 sm 统一到 1024px）
-    expect(albumHeader).toContain('mp-btn mp-btn-sm mp-header-action');
-    expect(albumHeader).toContain('mp-header-action-label">{t(\'photoAlbum.selectGameDir\')}');
-    expect(albumHeader).not.toContain('hidden sm:inline">{t(\'photoAlbum.selectGameDir\')}');
-    // 统计：导出与刷新
-    expect(stats.match(/mp-btn mp-btn-sm mp-header-action/g)).toHaveLength(2);
-    // 常驻辅助：重置默认
-    expect(assist).toContain('mp-btn mp-btn-sm mp-header-action');
-    expect(assist).toContain('title={t(\'residentAssist.resetDefaults\')}');
-  });
-
-  it('stops using display:none labels on page-level header buttons', () => {
-    expect(aggregator).not.toContain('hidden lg:inline">{t(\'aggregator.identityTitle\')}');
-    expect(aggregator).not.toContain('hidden lg:inline">{t(\'aggregator.myPosts.title\')}');
-    expect(albumHeader).not.toContain('hidden sm:inline">{t(\'photoAlbum.selectGameDir\')}');
-  });
-
-  it('reuses mp-icon-btn for the mobile statistics actions', () => {
-    expect(stats.match(/className="mp-icon-btn"/g)).toHaveLength(2);
-    expect(stats).not.toContain('w-9 h-9 rounded-[8px] border border-border-strong');
   });
 });

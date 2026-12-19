@@ -1,3 +1,4 @@
+import { TitleBar } from './TitleBar';
 import { buildInitialPresetSelection, getStarterPresets } from '@/utils/starterPresets';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -343,26 +344,27 @@ export function FirstRunSetup() {
         : t('firstRun.hdrAuto', '自动补偿');
   const hdrDescription =
     hdrCaptureMode === 'off'
-      ? t('firstRun.hdrOffDesc', '当前未启用 HDR 亮度补偿；若系统开启了 HDR，可在「设置 › 通用」调整')
+      ? t('firstRun.hdrOffDesc', '当前未启用 HDR 亮度补偿；若系统开启了 HDR，可在「设置 › 游戏画面与引擎」调整')
       : hdrCaptureMode === 'force'
-        ? t('firstRun.hdrForceDesc', '已强制开启 HDR 亮度补偿，若画面过亮可在「设置 › 通用」调整')
-        : t('firstRun.hdrAutoDesc', '已启用自动亮度补偿，若识别异常可在「设置 › 通用」调整');
+        ? t('firstRun.hdrForceDesc', '已强制开启 HDR 亮度补偿，若画面过亮可在「设置 › 游戏画面与引擎」调整')
+        : t('firstRun.hdrAutoDesc', '已启用自动亮度补偿，若识别异常可在「设置 › 游戏画面与引擎」调整');
   const hdrIsWarn = hdrCaptureMode !== 'off';
 
   return (
     <ModalPortal>
       <div
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="first-run-title"
         data-mp-blocking-modal="true"
-        className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-[150] flex items-center justify-center p-3 sm:p-4 lg:p-6"
+        className="mp-startup-screen fixed inset-0 z-[150] flex items-center justify-center p-3 sm:p-4 lg:p-6"
         style={{ backgroundColor: 'var(--color-bg-panel)' }}
       >
+        <TitleBar />
         <div
-          ref={panelRef}
-          tabIndex={-1}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="first-run-title"
-          className="mxu-overlay-surface flex flex-col w-full max-w-[700px] max-h-[calc(100vh-var(--mp-titlebar-height,0px)-24px)] rounded-[18px] border border-border bg-bg-primary shadow-2xl overflow-hidden outline-none focus:outline-none"
+          className="mxu-overlay-surface flex flex-col w-full max-w-[700px] max-h-full rounded-xl border border-border bg-bg-primary shadow-2xl overflow-hidden outline-none focus:outline-none"
         >
           <div
             data-testid="first-run-scroll-body"
@@ -406,14 +408,14 @@ export function FirstRunSetup() {
             {step === 'notice' && (
               <>
                 <div
-                  className="flex items-center justify-between gap-4 rounded-[14px] px-4 py-3 sm:px-5 sm:py-3.5 border"
+                  className="flex items-center justify-between gap-4 rounded-xl px-4 py-3 sm:px-5 sm:py-3.5 border"
                   style={{
                     background: 'var(--mp-hero-bg)',
                     borderColor: 'var(--mp-hero-border)',
                   }}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-11 h-11 rounded-[12px] border border-bg-secondary bg-bg-secondary overflow-hidden shrink-0 flex items-center justify-center">
+                    <div className="w-11 h-11 rounded-lg border border-bg-secondary bg-bg-secondary overflow-hidden shrink-0 flex items-center justify-center">
                       {!logoError ? (
                         <img
                           src="/favicon.png"
@@ -428,11 +430,11 @@ export function FirstRunSetup() {
                     <div className="min-w-0">
                       <h1
                         id="first-run-title"
-                        className="text-[19px] leading-tight font-semibold text-text-primary"
+                        className="text-title leading-tight font-semibold text-text-primary"
                       >
                         {t('firstRun.welcomeTitle', '欢迎使用 MaaPetit')}
                       </h1>
-                      <p className="text-[12.5px] text-text-secondary mt-0.5 max-w-[420px]">
+                      <p className="text-body text-text-secondary mt-0.5 max-w-[420px]">
                         {t('firstRun.welcomeSubtitle', {
                           count: stepLabels.length,
                           defaultValue: `《星布谷地》桌面自动化与种植规划伴侣，完成 ${stepLabels.length} 步即可开始日常挂机。`,
@@ -448,8 +450,8 @@ export function FirstRunSetup() {
                   />
                 </div>
 
-                <div className="rounded-[12px] border border-border bg-bg-secondary px-4 py-3 flex flex-col gap-1.5 text-[12.5px] leading-[19px] text-text-secondary">
-                  <div className="text-[13.5px] font-semibold text-text-primary flex items-center gap-1.5">
+                <div className="rounded-lg border border-border bg-bg-secondary px-4 py-3 flex flex-col gap-1.5 text-body leading-[19px] text-text-secondary">
+                  <div className="text-reading font-semibold text-text-primary flex items-center gap-1.5">
                     <span className="text-warning text-sm leading-none">✦</span>
                     <span>
                       {t('firstRun.freeNoticeTitle')} · {t('firstRun.stepNotice')}
@@ -474,7 +476,7 @@ export function FirstRunSetup() {
                     <span className="text-text-secondary font-medium tabular-nums">
                       {t(
                         'firstRun.qqGroup',
-                        '官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401',
+                        '官方 QQ 群：1131051992 / 1139251633 / 1129074063 / 1140330401 / 633120135',
                       )}
                     </span>
                   </div>
@@ -488,11 +490,11 @@ export function FirstRunSetup() {
                 <div>
                   <h1
                     id="first-run-title"
-                    className="text-[19px] leading-tight font-semibold text-text-primary"
+                    className="text-title leading-tight font-semibold text-text-primary"
                   >
                     {t('firstRun.selectPresetsTitle', '选择要创建的初始自动流')}
                   </h1>
-                  <p className="text-[12.5px] text-text-secondary mt-1">
+                  <p className="text-body text-text-secondary mt-1">
                     {t(
                       'firstRun.selectPresetsPrompt',
                       '勾选想使用的预设方案，每个勾选项会创建一个独立自动流；之后可随时在顶部「+」增删或新建空白自动流。',
@@ -511,9 +513,9 @@ export function FirstRunSetup() {
                     return (
                       <label
                         key={preset.name}
-                        title={description || title}
+                        data-mp-tooltip={description || title}
                         className={clsx(
-                          'flex items-center gap-3 rounded-[8px] border px-3.5 py-3 cursor-pointer transition-colors',
+                          'flex items-center gap-3 rounded-md border px-3.5 py-3 cursor-pointer transition-colors',
                           checked
                             ? 'border-[var(--color-accent)] bg-accent/[0.08]'
                             : 'border-border bg-bg-elevated hover:bg-bg-hover',
@@ -529,7 +531,7 @@ export function FirstRunSetup() {
                               [preset.name]: e.target.checked,
                             }));
                           }}
-                          className="h-4 w-4 rounded accent-[var(--color-accent)] shrink-0 cursor-pointer"
+                          className="h-4 w-4 rounded shrink-0 cursor-pointer"
                         />
                         <span
                           className={clsx(
@@ -554,7 +556,7 @@ export function FirstRunSetup() {
                             {title}
                           </span>
                           {description && (
-                            <span className="mt-0.5 text-[11.5px] leading-snug text-text-muted line-clamp-2">
+                            <span className="mt-0.5 text-caption leading-snug text-text-muted line-clamp-2">
                               {description}
                             </span>
                           )}
@@ -581,11 +583,11 @@ export function FirstRunSetup() {
                 <div>
                   <h1
                     id="first-run-title"
-                    className="text-[19px] leading-tight font-semibold text-text-primary"
+                    className="text-title leading-tight font-semibold text-text-primary"
                   >
                     {t('firstRun.connectTitleLinux', '连接《星布谷地》（Linux）')}
                   </h1>
-                  <p className="text-[12.5px] text-text-secondary mt-1">
+                  <p className="text-body text-text-secondary mt-1">
                     {t(
                       'firstRun.connectSubtitleLinux',
                       'Linux 通过 Gamescope 或桌面门户（Portal）接管画面与输入，不走窗口枚举。',
@@ -593,8 +595,8 @@ export function FirstRunSetup() {
                   </p>
                 </div>
 
-                <div className="rounded-[12px] border border-border bg-bg-secondary px-4 py-3 text-[12.5px] leading-[19px] text-text-secondary space-y-1.5">
-                  <p className="text-[13.5px] font-semibold text-text-primary">
+                <div className="rounded-lg border border-border bg-bg-secondary px-4 py-3 text-body leading-[19px] text-text-secondary space-y-1.5">
+                  <p className="text-reading font-semibold text-text-primary">
                     {t('firstRun.linuxHowToTitle', '进入主界面后按这个顺序连接')}
                   </p>
                   <p>1. {t('firstRun.linuxStep1', '点击底部状态栏左侧的「未连接」，展开连接面板。')}</p>
@@ -614,11 +616,11 @@ export function FirstRunSetup() {
                   </p>
                 </div>
 
-                <div className="rounded-[12px] border border-border bg-bg-secondary px-4 py-0.5 divide-y divide-border">
+                <div className="rounded-lg border border-border bg-bg-secondary px-4 py-0.5 divide-y divide-border">
                   <div className="min-h-[46px] py-2 flex items-center gap-3">
                     <Info className="w-4 h-4 text-text-muted shrink-0" />
                     <div className="flex-1 min-w-0">
-                      <div className="text-[13.5px] font-medium text-text-primary">
+                      <div className="text-reading font-medium text-text-primary">
                         {t('firstRun.linuxControllerTitle', '可用的 Linux 控制器')}
                       </div>
                       <div className="text-xs text-text-muted mt-0.5 break-words">
@@ -636,7 +638,7 @@ export function FirstRunSetup() {
                   <div className="min-h-[46px] py-2 flex items-center gap-3">
                     <Info className="w-4 h-4 text-text-muted shrink-0" />
                     <div className="flex-1 min-w-0">
-                      <div className="text-[13.5px] font-medium text-text-primary">
+                      <div className="text-reading font-medium text-text-primary">
                         {t('firstRun.linuxScreenCastTitle', '截图与输入权限')}
                       </div>
                       <div className="text-xs text-text-muted mt-0.5">
@@ -657,11 +659,11 @@ export function FirstRunSetup() {
                 <div>
                   <h1
                     id="first-run-title"
-                    className="text-[19px] leading-tight font-semibold text-text-primary"
+                    className="text-title leading-tight font-semibold text-text-primary"
                   >
                     {t('firstRun.connectTitle', '连接《星布谷地》窗口')}
                   </h1>
-                  <p className="text-[12.5px] text-text-secondary mt-1">
+                  <p className="text-body text-text-secondary mt-1">
                     {t('firstRun.connectSubtitle', '选择运行中的游戏窗口，进入主界面前核对权限与画面配置。')}
                   </p>
                 </div>
@@ -677,7 +679,7 @@ export function FirstRunSetup() {
                     )}
                     disabled={connecting || detectedWindows.length === 0}
                     className="flex-1 min-w-0"
-                    triggerClassName="!h-9 text-[13px]"
+                    triggerClassName="!h-9 text-reading"
                     minMenuWidth={280}
                     options={detectedWindows.map((win) => ({
                       value: String(win.handle),
@@ -702,26 +704,26 @@ export function FirstRunSetup() {
                     type="button"
                     onClick={() => void scanWindows()}
                     disabled={scanning || connecting}
-                    title={t('firstRun.rescanWindows', '重新扫描窗口')}
+                    data-mp-tooltip={t('firstRun.rescanWindows', '重新扫描窗口')}
                     aria-label={t('firstRun.rescanWindows', '重新扫描窗口')}
-                    className="mp-btn w-9 h-9 !px-0 shrink-0 justify-center"
+                    className="mp-btn mp-btn-square shrink-0"
                   >
                     <RefreshCw className={clsx('w-4 h-4', scanning && 'animate-spin')} />
                   </button>
                 </div>
 
                 {connectError && (
-                  <div className="flex items-start gap-2 rounded-[10px] border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
+                  <div className="flex items-start gap-2 rounded-panel border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span className="leading-5">{connectError}</span>
                   </div>
                 )}
 
-                <div className="rounded-[12px] border border-border bg-bg-secondary px-4 py-0.5 divide-y divide-border">
+                <div className="rounded-lg border border-border bg-bg-secondary px-4 py-0.5 divide-y divide-border">
                   <div className="min-h-[46px] py-2 flex items-center gap-3">
                     <Info className="w-4 h-4 text-text-muted shrink-0" />
                     <div className="flex-1 min-w-0">
-                      <div className="text-[13.5px] font-medium text-text-primary">
+                      <div className="text-reading font-medium text-text-primary">
                         {t('firstRun.adminCheckTitle', '管理员权限')}
                       </div>
                       <div className="text-xs text-text-muted mt-0.5">
@@ -736,7 +738,7 @@ export function FirstRunSetup() {
                   <div className="min-h-[46px] py-2 flex items-center gap-3">
                     <Info className="w-4 h-4 text-text-muted shrink-0" />
                     <div className="flex-1 min-w-0">
-                      <div className="text-[13.5px] font-medium text-text-primary">
+                      <div className="text-reading font-medium text-text-primary">
                         {t('firstRun.aspectCheckTitle', '窗口画面比例')}
                       </div>
                       <div className="text-xs text-text-muted mt-0.5">
@@ -755,7 +757,7 @@ export function FirstRunSetup() {
                       <Check className="w-4 h-4 text-success shrink-0" />
                     )}
                     <div className="flex-1 min-w-0">
-                      <div className="text-[13.5px] font-medium text-text-primary">
+                      <div className="text-reading font-medium text-text-primary">
                         {t('firstRun.hdrCheckTitle', '系统 HDR 兼容')}
                       </div>
                       <div className="text-xs text-text-muted mt-0.5">{hdrDescription}</div>
@@ -778,12 +780,12 @@ export function FirstRunSetup() {
           <div className="shrink-0 px-5 py-3 sm:px-7 sm:py-3.5 border-t border-border bg-bg-primary">
             {step === 'notice' && (
               <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
-                <label className="inline-flex items-center gap-2 cursor-pointer text-[13px] text-text-primary select-none min-w-0">
+                <label className="inline-flex items-center gap-2 cursor-pointer text-reading text-text-primary select-none min-w-0">
                   <input
                     type="checkbox"
                     checked={accepted}
                     onChange={(e) => setAccepted(e.target.checked)}
-                    className="h-4 w-4 rounded accent-[var(--color-accent)] cursor-pointer shrink-0"
+                    className="h-4 w-4 rounded cursor-pointer shrink-0"
                   />
                   <span>{t('firstRun.acceptNotice')}</span>
                 </label>

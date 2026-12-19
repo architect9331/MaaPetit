@@ -715,7 +715,9 @@ pub fn clear_log_files(
     exclude_file_name: Option<String>,
     confirmed: bool,
 ) -> Result<u64, String> {
-    runtime::clear_log_files(&state, exclude_file_name, confirmed)
+    let deleted = runtime::clear_log_files(&state, exclude_file_name, confirmed)?;
+    crate::debug_trace::clear();
+    Ok(deleted + crate::debug_incidents::clear()?)
 }
 
 #[tauri::command]
@@ -749,7 +751,10 @@ pub async fn export_logs(
     project_version: Option<String>,
     client_context: Option<ExportClientContext>,
 ) -> Result<String, String> {
-    runtime::export_logs(project_name, project_version, client_context).await
+    let diagnostics = tauri::async_runtime::spawn_blocking(crate::debug_export::diagnostics)
+        .await
+        .unwrap_or_default();
+    runtime::export_logs(project_name, project_version, client_context, diagnostics).await
 }
 
 #[tauri::command]

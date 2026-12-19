@@ -1,9 +1,13 @@
+import { SegmentedButton } from '../ui/Segmented';
+import { DisclosureChevron } from '@/components/ui/Disclosure';
+import { NotificationPreview } from './notification/NotificationPreview';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { isTauri } from '@/utils/paths';
 import { hasLockedSecrets, isChannelLocked } from '@/utils/lockedSecrets';
-import { ChevronDown, ChevronUp, Plus, QrCode, Send } from 'lucide-react';
+import { Plus, QrCode, Send } from 'lucide-react';
 import { command } from '@/services/hostClient';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import clsx from 'clsx';
@@ -22,6 +26,7 @@ import { HelpTip } from '@/components/ui/HelpTip';
 import { reportMarkdownPreview, reportPreview } from '@/notifications/reportPreview';
 
 import { DeliveryReceipt, LatestDelivery, NotificationHistory } from './notification/DeliveryReceipt';
+import { Segmented } from '../ui/Segmented';
 import { useNotificationHistory } from './notification/useNotificationHistory';
 import { testExternalNotification } from '@/utils/sendExternalNotification';
 
@@ -40,7 +45,7 @@ const bindingLabels = {
 };
 
 const inputClassName =
-  'w-full rounded-[8px] border border-border-strong bg-bg-elevated px-3 py-2 text-xs font-mono text-text-primary placeholder:text-text-muted outline-none focus:border-accent';
+  'w-full rounded-md border border-border-strong bg-bg-elevated px-3 py-2 text-xs font-mono text-text-primary placeholder:text-text-muted mp-field';
 const labelClassName = 'inline-flex items-center gap-1 text-xs font-semibold text-text-secondary mb-1';
 
 export function NotificationSection() {
@@ -273,6 +278,13 @@ export function NotificationSection() {
   const progressPreview = reportPreview(language, detailLevel, includeFishingStats, 'progress');
   const weixin = useWeixinPanel(preview);
   const [previewFormat, setPreviewFormat] = useState<'plain' | 'markdown' | 'json'>('plain');
+  const [previewKind, setPreviewKind] = useState<'end' | 'interval' | 'tree'>('end');
+  const [addingChannel, setAddingChannel] = useState(false);
+  const samples = [
+    { kind: 'interval', example: progressPreview, label: t('notificationReport.intervalPreview') },
+    { kind: 'tree', example: reportPreview(language, detailLevel, includeFishingStats, 'tree'), label: t('notificationReport.treePreview') },
+    { kind: 'end', example: preview, label: t('notificationReport.endPreview') },
+  ] as const;
   const channels = configs.map((config, index) => {
     const repeated = configs.some(other => other !== config && other.type === config.type);
     const label = repeated ? `${channelName(config)} #${index + 1}` : channelName(config);
@@ -286,15 +298,11 @@ export function NotificationSection() {
   });
   const targets = channels.filter(channel => channel.active).map(channel => channel.label);
   const receivers = delivery.enable && weixin.automatic ? ['ClawBot', ...targets] : targets;
-  const configuredCount = channels.filter(channel => channel.configured).length + Number(weixin.bound);
-
 
   return (
-    <section id="section-notification" className="space-y-4">
+    <section id="section-notification" className="space-y-3">
       {!desktop && <p className="text-xs text-text-secondary">{t('notification.hiddenFields')}</p>}
-      <h2 className="text-base font-bold text-text-primary">{t('notification.title')}</h2>
-
-      {/* 投递条件白卡 */}
+      <h2 className="text-base font-bold text-text-primary">{t('settings.nav.notification')}</h2>
       <div className="mp-card">
         <div className="mp-set-row">
           <div className="mp-set-row-left">
@@ -311,6 +319,16 @@ export function NotificationSection() {
             />
           </div>
         </div>
+      </div>
+      <div className="space-y-1 text-xs leading-5 text-text-secondary empty:hidden" role="status">
+        {delivery.enable && <p className="font-medium text-text-primary">{!desktop ? t('notification.desktopStatus')
+          : receivers.length ? t('notification.receivers', { names: receivers.join(' · ') })
+          : t('notification.noTargets')}</p>}
+        {desktop && weixin.problem && <p className="text-warning">ClawBot · {t(`notification.${weixin.problem}`)}</p>}
+      </div>
+
+      <h3 className="text-sm font-bold text-text-primary">{t('redesign.nav.instances')}</h3>
+      <div className="mp-card">
         <div className="mp-set-row">
           <div className="mp-set-row-left">
             <div className={clsx('mp-set-row-label', !delivery.enable && '!text-text-muted')}>
@@ -356,37 +374,92 @@ export function NotificationSection() {
             />
           </div>
         </div>
+      </div>
+
+      <FishingNotifications whale={delivery.radiantWhale === true}
+        onStyleChange={radiantWhale => setExternalNotificationDelivery({ radiantWhale })}
+        language={language} enabled={delivery.sendOnRadiantCatch !== false} automatic={delivery.enable}
+        targets={desktop ? receivers : undefined}
+        onChange={sendOnRadiantCatch => setExternalNotificationDelivery({ sendOnRadiantCatch })}>
         <div className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
-              <span>{t('notification.botCommands')}</span>
-              <HelpTip alwaysVisible content={t('notification.botCommandsHint')} />
+              <span>{t('notificationReport.includeFishingStats')}</span>
             </div>
           </div>
           <div className="mp-set-row-right">
             <SwitchButton
-              ariaLabel={t('notification.botCommands')}
-              value={delivery.botCommands === true}
-              onChange={(v) => setExternalNotificationDelivery({ botCommands: v })}
+              ariaLabel={t('notificationReport.includeFishingStats')}
+              value={delivery.includeFishingStats}
+              onChange={(v) => setExternalNotificationDelivery({ includeFishingStats: v })}
             />
           </div>
         </div>
+      </FishingNotifications>
+      {desktop && (
+        <>
+          <h3 className="text-sm font-bold text-text-primary">{t('redesign.nav.aggregator')}</h3>
+          <SubscriptionLinks />
+        </>
+      )}
+
+      <h3 className="text-sm font-bold text-text-primary">{t('notification.reportGroup')}</h3>
+      <div className="mp-card">
         <div className="mp-set-row">
           <div className="mp-set-row-left">
-            <div className={clsx('mp-set-row-label', delivery.botCommands !== true && '!text-text-muted')}>
-              <span>{t('notification.botControl')}</span>
-              <HelpTip alwaysVisible content={t('notification.botControlHint')} />
+            <div className="mp-set-row-label">
+              <span>{t('notificationReport.detailLevel')}</span>
             </div>
           </div>
           <div className="mp-set-row-right">
-            <SwitchButton
-              ariaLabel={t('notification.botControl')}
-              value={delivery.botControl === true}
-              onChange={(v) => setExternalNotificationDelivery({ botControl: v })}
-              disabled={delivery.botCommands !== true}
+            <Segmented
+              semantic="toggle"
+              ariaLabel={t('notificationReport.detailLevel')}
+              value={delivery.detailLevel}
+              onChange={(value) => setExternalNotificationDelivery({ detailLevel: value })}
+              options={[
+                { value: 'detailed', label: t('notificationReport.detailDetailed') },
+                { value: 'compact', label: t('notificationReport.detailCompact') },
+              ]}
             />
           </div>
         </div>
+        <NotificationPreview id="notification-report-preview" title={t('notificationReport.previewTitle')}>
+          <p className="text-xs text-text-muted">{t('notificationReport.previewHint')}</p>
+          <div className="mp-segmented flex-wrap self-start" role="group" aria-label={t('notification.qqFormat')}>
+            {(['plain', 'markdown', 'json'] as const).map(item => (
+              <SegmentedButton key={item} active={item === previewFormat}
+                onClick={() => setPreviewFormat(item)}>
+                {item === 'plain' ? t('notification.qqPlain') : item === 'markdown' ? 'QQ Markdown' : 'Webhook JSON'}
+              </SegmentedButton>
+            ))}
+          </div>
+          <div className="mp-segmented flex-wrap self-start" role="group" aria-label={t('notificationReport.previewTitle')}>
+            {samples.map(({ kind, label }) => (
+              <SegmentedButton key={kind}
+                active={kind === previewKind}
+                onClick={() => setPreviewKind(kind)}>
+                {label}
+              </SegmentedButton>
+            ))}
+          </div>
+          {samples.map(({ kind, example, label }) => (
+            <figure key={kind} hidden={kind !== previewKind} className="m-0 min-w-0">
+              <figcaption className="sr-only">{label}</figcaption>
+              <div className="rounded-lg border border-border bg-bg-canvas p-3 text-sm leading-6 text-text-primary">
+                {previewFormat === 'markdown' ? (
+                  <QqMarkdownPreview markdown={reportMarkdownPreview(example)} />
+                ) : (
+                  <pre className="whitespace-pre-wrap break-words font-sans">
+                    {previewFormat === 'json'
+                      ? JSON.stringify({ title: example.title, content: example.content }, null, 2)
+                      : [example.title, example.content].join('\n')}
+                  </pre>
+                )}
+              </div>
+            </figure>
+          ))}
+        </NotificationPreview>
       </div>
 
       {hasLocked && (
@@ -403,7 +476,7 @@ export function NotificationSection() {
               <button
                 type="button"
                 disabled={resettingLocked || Boolean(secretStoreError)}
-                title={secretStoreError ?? undefined}
+                data-mp-tooltip={secretStoreError ?? undefined}
                 onClick={() => setShowResetConfirm(true)}
                 className="mp-btn mp-btn-sm text-error border-error/40 hover:bg-error/10 disabled:opacity-60"
               >
@@ -429,26 +502,24 @@ export function NotificationSection() {
         }}
       />
 
-      <div className="space-y-1 text-xs leading-5 text-text-secondary" role="status">
-        <p className="font-medium text-text-primary">{!delivery.enable
-          ? t('notification.paused')
-          : !desktop ? t('notification.desktopStatus')
-          : receivers.length ? t('notification.receivers', { names: receivers.join(' · ') })
-          : t('notification.noTargets')}</p>
-        {desktop && weixin.problem && <p className="text-warning">ClawBot · {t(`notification.${weixin.problem}`)}</p>}
-        <p>{t('notification.compatibility')}</p>
-        {!delivery.enable && !hasLocked && <p className="text-warning">{t('notification.addWarning')}</p>}
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-bold text-text-primary">
-          {!desktop ? t('notification.channelsTitle', { count: configs.length })
-            : t('notification.channels', { configured: configuredCount, active: receivers.length })}
+          {t('notification.channelsTitle', { count: configs.length + Number(desktop && weixin.bound) })}
         </h3>
+        <button type="button" className="mp-btn mp-btn-sm" aria-expanded={addingChannel}
+          onClick={() => setAddingChannel(!addingChannel)}>
+          <Plus className="size-4" />
+          {t('notification.addDestination')}
+        </button>
+      </div>
+      <div hidden={!addingChannel} className="space-y-2 text-xs text-text-secondary">
+        {desktop && <p className="text-xs text-text-secondary">{t('notification.compatibility')}</p>}
+        {!delivery.enable && !hasLocked && <p className="text-warning">{t('notification.addWarning')}</p>}
         <div className="flex flex-wrap items-center gap-2">
           {desktop && weixin.trigger}
           <button
             type="button"
-            onClick={handleAdd}
+            onClick={() => { handleAdd(); setAddingChannel(false); }}
             disabled={hasLocked}
             className="mp-btn mp-btn-sm disabled:opacity-50"
           >
@@ -457,7 +528,7 @@ export function NotificationSection() {
           </button>
           <button
             type="button"
-            onClick={handleAddQq}
+            onClick={() => { handleAddQq(); setAddingChannel(false); }}
             disabled={hasLocked}
             className="mp-btn mp-btn-sm disabled:opacity-50"
           >
@@ -470,7 +541,7 @@ export function NotificationSection() {
       {desktop && weixin.panel}
 
       {/* 渠道卡片（已配默认折叠摘要，未配/新建/扫码中自动展开） */}
-      {channels.map(({ config, label, summary, channelLocked, configured, issue, active }, index) => {
+      {channels.map(({ config, label, summary, channelLocked, configured, issue }, index) => {
         const channelDelivery = Object.prototype.hasOwnProperty.call(notificationHistory.channels, config.id)
           ? notificationHistory.channels[config.id]
           : undefined;
@@ -480,33 +551,18 @@ export function NotificationSection() {
         const statusText = channelLocked ? t('config.lockedBadge')
           : bindState ? t(bindingLabels[bindState.phase])
           : issue && (desktop || issue !== 'missing') ? t(`notification.${issue}`)
-          : !desktop ? t('notification.unavailable')
-          : active ? t('notification.active') : t('notification.off');
-        const statusTone = active && !bindState ? 'ok' : 'warn';
+          : !desktop ? t('notification.unavailable') : null;
 
         return (
           <article key={config.id || `locked-channel-${index}`} className="mp-card">
             <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-4">
               <div className="min-w-0 flex-1 basis-48 flex items-center gap-3">
-                <span
-                  className={clsx(
-                    'w-2 h-2 rounded-full shrink-0',
-                    statusTone === 'ok' ? 'bg-success' : 'bg-warning',
-                  )}
-                />
                 <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-text-primary truncate">
                       {label}
                     </span>
-                    <span
-                      className={clsx(
-                        'mp-pill',
-                        statusTone === 'ok' ? 'mp-pill-ok' : 'mp-pill-warn',
-                      )}
-                    >
-                      {statusText}
-                    </span>
+                    {statusText && <span className="text-xs text-warning">{statusText}</span>}
                   </div>
                   <div
                     className={clsx(
@@ -530,10 +586,11 @@ export function NotificationSection() {
                 />
                 {configured && (
                   <button
+                    hidden={!expanded}
                     type="button"
-                    onClick={() => void testExternalNotification(config, i18n.resolvedLanguage)}
+                    onClick={() => void testExternalNotification(config, uiLanguage(i18n.resolvedLanguage))}
                     disabled={testing || channelLocked}
-                    className="mp-btn mp-btn-sm disabled:opacity-60"
+                    className="mp-btn mp-btn-sm disabled:opacity-60 [&[hidden]]:!hidden"
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>{t('notification.sendTest')}{config.type === 'qqBot' && config.format === 'markdown' && ' · Markdown'}</span>
@@ -559,11 +616,7 @@ export function NotificationSection() {
                   className="mp-btn mp-btn-sm mp-btn-ghost"
                 >
                   <span>{expanded ? t('notification.collapse') : t('notification.edit')}</span>
-                  {expanded ? (
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  )}
+                  <DisclosureChevron expanded={expanded} />
                 </button>
               </div>
             </div>
@@ -651,7 +704,7 @@ export function NotificationSection() {
                             key={format}
                             type="button"
                             aria-pressed={(config.format ?? 'plain') === format}
-                            className="mp-btn mp-btn-sm aria-pressed:text-accent aria-pressed:border-accent"
+                            className={clsx('mp-btn mp-btn-sm', (config.format ?? 'plain') === format && 'mp-btn-selected')}
                             onClick={() => updateExternalNotificationConfig(config.id, { ...config, format })}
                           >
                             {format === 'plain' ? t('notification.qqPlain') : 'Markdown (β)'}
@@ -702,7 +755,7 @@ export function NotificationSection() {
                         <div className="flex flex-wrap items-start gap-5">
                           {(bindState.phase === 'waiting' || bindState.phase === 'scanned') &&
                             bindState.qrImage && (
-                              <div className="w-[144px] h-[144px] p-2 rounded-[8px] border border-border-strong bg-white shrink-0 flex items-center justify-center">
+                              <div className="w-[144px] h-[144px] p-2 rounded-md border border-border-strong bg-white shrink-0 flex items-center justify-center">
                                 <img
                                   src={bindState.qrImage}
                                   alt={t('notification.qqScanTip')}
@@ -790,92 +843,19 @@ export function NotificationSection() {
         <p className="text-xs text-text-muted" role="status">{t('notification.historyUnavailable')}</p>
       )}
 
-      {/* 报告详略与预览 */}
-      <div className="mp-card">
-        <div className="mp-set-row">
-          <div className="mp-set-row-left">
-            <div className="mp-set-row-label">
-              <span>{t('notificationReport.detailLevel')}</span>
-            </div>
-          </div>
-          <div className="mp-set-row-right">
-            <div
-              className="mp-segmented"
-              role="group"
-              aria-label={t('notificationReport.detailLevel')}
-            >
-              {([
-                { value: 'detailed', label: t('notificationReport.detailDetailed') },
-                { value: 'compact', label: t('notificationReport.detailCompact') },
-              ] as const).map((option) => {
-                const active = delivery.detailLevel === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setExternalNotificationDelivery({ detailLevel: option.value })}
-                    className={clsx('mp-segmented-item', active && 'is-active')}
-                  >
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+      <div className="mp-card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="mp-card-title">{t('notification.botRemoteRedirectTitle')}</h3>
+          <p className="text-xs text-text-muted">{t('notification.botRemoteRedirectHint')}</p>
         </div>
-        <div className="mp-set-row">
-          <div className="mp-set-row-left">
-            <div className="mp-set-row-label">
-              <span>{t('notificationReport.includeFishingStats')}</span>
-            </div>
-          </div>
-          <div className="mp-set-row-right">
-            <SwitchButton
-              ariaLabel={t('notificationReport.includeFishingStats')}
-              value={delivery.includeFishingStats}
-              onChange={(v) => setExternalNotificationDelivery({ includeFishingStats: v })}
-            />
-          </div>
-        </div>
+        <button
+          type="button"
+          className="mp-btn mp-btn-sm"
+          onClick={() => useAppStore.getState().setSettingsTargetSection('remote#card-bot-control')}
+        >
+          {t('notification.botRemoteRedirectAction')} →
+        </button>
       </div>
-
-      <div id="notification-report-preview" className="mp-card flex flex-col gap-3 p-4">
-        <h3 className="text-sm font-medium text-text-primary">{t('notificationReport.previewTitle')}</h3>
-        <p className="text-xs text-text-muted">{t('notificationReport.previewHint')}</p>
-        <div className="flex flex-wrap gap-2" role="group" aria-label={t('notification.qqFormat')}>
-          {(['plain', 'markdown', 'json'] as const).map(item => (
-            <button type="button" key={item} aria-pressed={item === previewFormat}
-              className="mp-btn mp-btn-sm aria-pressed:text-accent aria-pressed:border-accent"
-              onClick={() => setPreviewFormat(item)}>
-              {item === 'plain' ? t('notification.qqPlain') : item === 'markdown' ? 'QQ Markdown' : 'Webhook JSON'}
-            </button>
-          ))}
-        </div>
-        {[
-          { example: progressPreview, label: t('notificationReport.intervalPreview') },
-          { example: preview, label: t('notificationReport.endPreview') },
-        ].map(({ example, label }) => (
-          <figure key={label} className="m-0 min-w-0">
-            <figcaption className="mb-2 text-left text-xs font-semibold text-text-secondary">{label}</figcaption>
-            <div className="rounded-lg border border-border bg-bg-canvas p-3 text-sm leading-6 text-text-primary">
-              {previewFormat === 'markdown' ? (
-                <QqMarkdownPreview markdown={reportMarkdownPreview(example)} />
-              ) : (
-                <pre className="whitespace-pre-wrap break-words font-sans">
-                  {previewFormat === 'json'
-                    ? JSON.stringify({ title: example.title, content: example.content }, null, 2)
-                    : [example.title, example.content].join('\n')}
-                </pre>
-              )}
-            </div>
-          </figure>
-        ))}
-      </div>
-      <FishingNotifications language={language} enabled={delivery.sendOnRadiantCatch !== false} automatic={delivery.enable}
-        targets={desktop ? receivers : undefined}
-        onChange={sendOnRadiantCatch => setExternalNotificationDelivery({ sendOnRadiantCatch })} />
-      {desktop && <SubscriptionLinks />}
     </section>
   );
 }

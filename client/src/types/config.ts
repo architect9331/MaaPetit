@@ -180,7 +180,19 @@ export type DebugOverlayPosition =
 
 export type DebugOverlayShowMode = 'always' | 'whenRunning';
 
+export const debugModes = ['auto', 'hover', 'summary', 'full'] as const;
+export type DebugMode = typeof debugModes[number];
+export function isDebugMode(value: unknown): value is DebugMode {
+  return debugModes.some(mode => mode === value);
+}
+
 export interface DebugOverlaySettings {
+  placementMode?: FishingOverlayPlacementMode;
+  desktopPosition?: DebugOverlayPosition;
+  desktopCustomX?: number;
+  desktopCustomY?: number;
+  islandMode?: DebugMode;
+  island?: boolean;
   enabled: boolean;
   showMode: DebugOverlayShowMode;
   position: DebugOverlayPosition;
@@ -198,6 +210,10 @@ export interface DebugOverlaySettings {
 }
 
 export const defaultDebugOverlaySettings: DebugOverlaySettings = {
+  island: false,
+  placementMode: 'game',
+  desktopPosition: 'top-center',
+  islandMode: 'full',
   enabled: false,
   showMode: 'always',
   position: 'top-left',
@@ -248,6 +264,15 @@ export function normalizeDebugOverlaySettings(
   return {
     enabled: Boolean(raw?.enabled),
     showMode,
+    placementMode: raw?.placementMode === 'desktop' ? 'desktop' : 'game',
+    desktopPosition: raw?.desktopPosition && VALID_DEBUG_OVERLAY_POSITIONS.includes(raw.desktopPosition)
+      && (raw.desktopPosition !== 'custom' || (Number.isFinite(raw.desktopCustomX) && Number.isFinite(raw.desktopCustomY)))
+      ? raw.desktopPosition : 'top-center',
+    desktopCustomX: Number.isFinite(raw?.desktopCustomX) ? Math.round(raw!.desktopCustomX!) : undefined,
+    desktopCustomY: Number.isFinite(raw?.desktopCustomY) ? Math.round(raw!.desktopCustomY!) : undefined,
+    island: raw?.island === true,
+    islandMode: isDebugMode(raw?.islandMode) ? raw.islandMode
+      : raw?.collapsed ? 'summary' : 'full',
     position: pos,
     customX,
     customY,
@@ -323,6 +348,7 @@ export interface ExternalNotificationDeliverySettings {
   qqCommands?: boolean;
   /** Include coastal radiant catches in external notifications. Missing legacy values default to true. */
   sendOnRadiantCatch?: boolean;
+  radiantWhale?: boolean;
   detailLevel: 'compact' | 'detailed';
   includeFishingStats: boolean;
 }
@@ -340,6 +366,7 @@ export const defaultExternalNotificationSettings: ExternalNotificationSettings =
     sendWhenStopped: false,
     sendWhenError: true,
     sendOnRadiantCatch: true,
+    radiantWhale: false,
     botCommands: false,
     botControl: false,
     detailLevel: 'detailed',
@@ -374,7 +401,7 @@ export type FishingOverlayUiMode = 'classic' | 'dynamic-island';
 export type FishingIslandTheme = 'dark' | 'light' | 'aurora' | 'system';
 
 /** 灵动岛收缩与唤醒方式 */
-export type FishingIslandCollapseMode = 'auto-dot' | 'hover-only' | 'never';
+export type FishingIslandCollapseMode = 'pinned-header' | 'auto-dot' | 'hover-only' | 'never';
 
 /** 钓鱼数据悬浮窗设置 */
 export interface FishingOverlaySettings {
@@ -426,7 +453,7 @@ export const defaultFishingOverlaySettings: FishingOverlaySettings = {
   opacity: 84,
   uiMode: 'dynamic-island',
   islandTheme: 'dark',
-  islandCollapseMode: 'never',
+  islandCollapseMode: 'pinned-header',
   islandAutoCollapseSec: 15,
   islandAutoExpandOnFishing: false,
   islandRareCatchToast: true,
@@ -459,6 +486,7 @@ export interface AppSettings {
   language: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'vi-VN';
   backgroundImage?: string; // 背景图片路径
   backgroundOpacity?: number; // 背景图片不透明度 (0-100)
+  backgroundBlur?: number;
   /** 删除等危险操作是否需要二次确认 */
   confirmBeforeDelete?: boolean;
   /** 是否按游戏 UID 分账号隔离钓鱼与收获统计（默认 true；关闭后统一写入默认记录） */

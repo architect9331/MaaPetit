@@ -169,7 +169,8 @@ class PondPatrolTests(unittest.TestCase):
         clock = [0.0]
         live = replace(self.fish, cx=720)
         scans = iter([[live], []])
-        rings = iter([self.ring, replace(self.ring, state="hit", cx=740), replace(self.ring, state="hit", cx=740)])
+        rings = iter([self.ring, replace(self.ring, state="hit", cx=740, transitions=0),
+                      replace(self.ring, state="hit", cx=740, transitions=0)])
         times = iter([0., 0.25, 0.75, 0.92])
 
         def capture():
@@ -201,7 +202,7 @@ class PondPatrolTests(unittest.TestCase):
         clock = [0.0]
         logs, sends = [], []
         scans = iter([[self.fish, replace(self.fish, cy=190)], recheck_scan])
-        hit = replace(self.ring, state="hit", cx=hit_xy[0], cy=hit_xy[1])
+        hit = replace(self.ring, state="hit", cx=hit_xy[0], cy=hit_xy[1], transitions=0)
         rings = iter([self.ring, hit, hit])
         times = iter([0., 0.25, 0.6, 0.75])
 
@@ -321,7 +322,7 @@ class PondPatrolTests(unittest.TestCase):
                 frames = iter([[self.fish], [replace(self.fish, cx=720)], []])
                 scan, patrol = _track_pond_scans(self.tracker, lambda _: next(frames),
                                                 lambda *_: [replace(self.fish, cx=680)])
-                hit = replace(self.ring, state="hit", cx=720 if bank else 740)
+                hit = replace(self.ring, state="hit", cx=720 if bank else 740, transitions=0)
                 rings = iter([self.ring, hit, hit])
                 sends = []
                 rt = SimpleNamespace(stopped=False, controller=object(), capture_vertical_scale=1.0,

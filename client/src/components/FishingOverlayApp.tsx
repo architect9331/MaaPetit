@@ -1,17 +1,18 @@
+import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ChevronDown, ChevronUp, Fish, GripHorizontal, Lock, Sparkles, Unlock } from 'lucide-react';
+import { Fish, GripHorizontal, Lock, Sparkles, Unlock } from 'lucide-react';
 
 import type { FishingStatsResponse } from '@/components/FishingReportPanel';
+import { resolveLanguagePreference, uiLanguage, type LanguagePreference } from '@/i18n';
 import {
   FishingDynamicIsland,
   type IslandDrawerTab,
   type IslandVisualState,
 } from '@/components/fishing/FishingDynamicIsland';
-import { resolveLanguagePreference, type LanguagePreference } from '@/i18n';
 import { useOverlayWindowSync } from '@/hooks/useOverlayWindowSync';
 import type {
   FishingIslandCollapseMode,
@@ -67,7 +68,7 @@ const DEFAULT_CONFIG: OverlayBackendConfig = {
   preview: false,
   uiMode: 'dynamic-island',
   islandTheme: 'dark',
-  islandCollapseMode: 'never',
+  islandCollapseMode: 'pinned-header',
   islandAutoCollapseSec: 15,
   islandAutoExpandOnFishing: false,
   islandRareCatchToast: true,
@@ -75,7 +76,7 @@ const DEFAULT_CONFIG: OverlayBackendConfig = {
 };
 
 function formatNumber(n: number): string {
-  return n.toLocaleString('zh-CN');
+  return n.toLocaleString(uiLanguage());
 }
 
 function formatOneDecimal(n: number): string {
@@ -105,7 +106,7 @@ function SpeciesRow({ item }: { item: OverlaySpeciesItem }) {
         ? t('fishingOverlay.tierPurpleShort')
         : t('fishingOverlay.tierNormalShort');
 
-  const displayName = localizedCreatureName(item.name, i18n.language || 'zh-CN');
+  const displayName = localizedCreatureName(item.name, uiLanguage(i18n.language));
 
   return (
     <div className="flex items-center justify-between gap-2 py-[2px] text-[11px] leading-tight">
@@ -246,7 +247,7 @@ export function FishingOverlayApp() {
 
   const vm = useMemo(
     () => buildFishingOverlayViewModel(stats, new Date(nowTick)),
-    [stats, nowTick],
+    [stats, nowTick, i18n.language],
   );
   const islandVm = useMemo(
     () => buildFishingOverlayViewModelForScope(stats, islandScope, new Date(nowTick)),
@@ -397,7 +398,7 @@ export function FishingOverlayApp() {
         clickThroughLocked={config.clickThroughLocked}
         islandTheme={config.islandTheme ?? 'dark'}
         appTheme={config.appTheme}
-        collapseMode={config.islandCollapseMode ?? 'never'}
+        collapseMode={config.islandCollapseMode ?? 'pinned-header'}
         autoCollapseSec={config.islandAutoCollapseSec ?? 15}
         autoExpandOnFishing={config.islandAutoExpandOnFishing === true}
         rareCatchToast={config.islandRareCatchToast !== false}
@@ -424,7 +425,7 @@ export function FishingOverlayApp() {
       <div
         ref={headerRef}
         onPointerDown={handleHeaderPointerDown}
-        title={t('fishingOverlay.headerHint')}
+        data-mp-tooltip={t('fishingOverlay.headerHint')}
         className="flex items-center justify-between gap-2 px-3 py-2 cursor-grab active:cursor-grabbing border-b border-white/10"
       >
         <div className="flex items-center gap-2 min-w-0">
@@ -477,7 +478,7 @@ export function FishingOverlayApp() {
             type="button"
             data-no-drag="true"
             onClick={toggleClickThroughLock}
-            title={
+            data-mp-tooltip="" aria-label={
               config.clickThroughLocked
                 ? t('fishingOverlay.lockTooltipLocked')
                 : t('fishingOverlay.lockTooltipSmart')
@@ -499,14 +500,11 @@ export function FishingOverlayApp() {
             type="button"
             data-no-drag="true"
             onClick={toggleCollapsed}
-            title={config.collapsed ? t('fishingOverlay.expandTooltip') : t('fishingOverlay.collapseTooltip')}
+            aria-expanded={!config.collapsed}
+            data-mp-tooltip="" aria-label={config.collapsed ? t('fishingOverlay.expandTooltip') : t('fishingOverlay.collapseTooltip')}
             className="flex h-5 w-5 items-center justify-center rounded text-slate-300/80 hover:bg-white/10 hover:text-white transition-colors"
           >
-            {config.collapsed ? (
-              <ChevronDown className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronUp className="h-3.5 w-3.5" />
-            )}
+            <DisclosureChevron expanded={!config.collapsed} />
           </button>
 
           <GripHorizontal className="h-3.5 w-3.5 text-slate-400/70" />
@@ -766,7 +764,7 @@ export function FishingOverlayApp() {
                         : 'text-slate-100'
                   }`}
                 >
-                  {localizedCreatureName(vm.lastCatch.name, i18n.language || 'zh-CN')}
+                  {localizedCreatureName(vm.lastCatch.name, uiLanguage(i18n.language))}
                 </span>
                 {vm.lastCatch.radiant && (
                   <span className="rounded bg-fuchsia-500/25 px-1 py-0.5 text-[9px] font-semibold text-fuchsia-200 shrink-0">

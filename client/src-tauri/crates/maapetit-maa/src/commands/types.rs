@@ -247,6 +247,8 @@ pub struct InstanceRuntime {
     pub controller: Option<ManagedController>,
     /// 当前控制器的配置（用于 ControllerPool 引用管理）
     pub controller_config: Option<ControllerConfig>,
+    /// Actual native window capture target, never inferred from the preferred method.
+    pub(super) isolated_window: Option<u64>,
     pub tasker: Option<BoundTasker>,
     pub(super) agents: Vec<Agent>,
     /// 启动批次代数（用于识别 Agent 启动期间穿插的 stop/重启请求）
@@ -363,13 +365,15 @@ impl LogBuffer {
 pub struct MaaState {
     /// All accepted runs, including reporting after the requesting client disconnects.
     pub runs: TaskTracker,
+    #[cfg(windows)]
+    pub(super) uid_mask: std::sync::OnceLock<std::sync::mpsc::SyncSender<()>>,
     pub library: Library,
     pub resource_dir: Mutex<Option<PathBuf>>,
     pub(crate) instances: Mutex<HashMap<String, InstanceRuntime>>,
     /// 协调更新安装/重启与任务启动，避免在任务运行或启动窗口期触发自动重启
     pub(super) installing: Mutex<bool>,
     /// Controller 连接池：相同配置的 Controller 复用同一个 MaaControllerHandle
-    pub controller_pool: Mutex<HashMap<ControllerConfig, ManagedController>>,
+    pub controller_pool: Mutex<HashMap<ControllerConfig, (ManagedController, Option<u64>)>>,
     pub(super) devices: Devices,
     /// Portal ScreenCast 会话的 restore token（仅存内存，不落盘）
     pub portal_restore_token: Mutex<Option<String>>,

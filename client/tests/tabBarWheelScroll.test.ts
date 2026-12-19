@@ -177,6 +177,19 @@ describe('tabBarWheelScroll', () => {
     }
   });
 
+  it('lets the page scroll at the edges of inline filters', () => {
+    const row = createEl({
+      attrs: { 'data-tab-wheel-scroll': 'true', 'data-wheel-edge': 'pass' },
+      scrollWidth: 400,
+      clientWidth: 300,
+    });
+    for (const [deltaY, intercepted] of [[-120, false], [120, true], [120, false]] as const) {
+      const event = createWheelEvent(row as unknown as EventTarget, { deltaY });
+      expect(handleTabBarWheelEvent(event)).toBe(intercepted);
+      expect(event.defaultPrevented).toBe(intercepted);
+    }
+  });
+
   it('clamps scrollLeft at start/end boundaries while still preventing outer page scroll', () => {
     const scroller = createEl({
       classes: ['mp-rail-scroll'],

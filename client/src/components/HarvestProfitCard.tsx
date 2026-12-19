@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import { RotateCcw, SlidersHorizontal } from 'lucide-react';
 import {
   DEFAULT_FISHING_PROFIT_SETTINGS,
@@ -12,7 +13,7 @@ import {
   type RadiantPolicy,
 } from '@/utils/fishingProfit';
 import { HARVEST_KIND_META, type HarvestKind, type HarvestProfitEstimate } from '@/utils/harvestStats';
-import { Segmented } from './ui/FeaturePage';
+import { Segmented } from './ui/Segmented';
 
 export interface HarvestProfitCardProps {
   kind: HarvestKind;
@@ -99,13 +100,13 @@ export function HarvestProfitCard({
 
       <div className="p-4 space-y-3">
         {settingsOpen && (
-          <div className="rounded-[8px] border border-border bg-bg-canvas p-3.5 space-y-3 text-xs">
+          <div className="rounded-md border border-border bg-bg-canvas p-3.5 space-y-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border">
               <span className="font-semibold text-text-primary">{t('stats.harvest.profit.settingsTitle')}</span>
               <button
                 type="button"
                 onClick={handleReset}
-                className="mp-btn mp-btn-sm mp-btn-ghost !h-7 !px-2 !text-xs"
+                className="mp-btn mp-btn-xs mp-btn-ghost"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>{t('stats.harvest.profit.reset')}</span>
@@ -128,7 +129,7 @@ export function HarvestProfitCard({
                           starWeights: { ...preset.weights },
                         })
                       }
-                      className="rounded-md border border-border bg-bg-elevated px-2 py-0.5 text-[11px] text-text-secondary hover:border-accent hover:text-accent"
+                      className="rounded-md border border-border bg-bg-elevated px-2 py-0.5 text-caption text-text-secondary hover:border-accent hover:text-accent"
                     >
                       {preset.label}
                     </button>
@@ -137,7 +138,7 @@ export function HarvestProfitCard({
               </div>
               <div className="grid grid-cols-3 gap-2">
                 {(['star1', 'star2', 'star3'] as const).map((field, idx) => (
-                  <label key={field} className="flex items-center gap-1.5 rounded-[6px] border border-border bg-bg-elevated px-2 py-1">
+                  <label key={field} className="flex items-center gap-1.5 rounded-sm border border-border bg-bg-elevated px-2 py-1">
                     <span className="text-text-muted shrink-0">{idx + 1}★</span>
                     <input
                       type="number"
@@ -151,19 +152,20 @@ export function HarvestProfitCard({
                 ))}
               </div>
               {weightSum <= 0 && (
-                <p className="text-[11px] text-warning">{t('stats.harvest.profit.weightsZero')}</p>
+                <p className="text-caption text-warning">{t('stats.harvest.profit.weightsZero')}</p>
               )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="font-medium text-text-secondary">{t('stats.harvest.profit.radiantPolicy')}</span>
               <Segmented
-                label={t('stats.harvest.profit.radiantPolicy')}
+                semantic="toggle"
+                ariaLabel={t('stats.harvest.profit.radiantPolicy')}
                 value={settings.radiantPolicy}
                 onChange={handleRadiantPolicyChange}
                 options={[
-                  ['keep', t('stats.harvest.profit.radiantKeep')],
-                  ['sell_star3', t('stats.harvest.profit.radiantSell')],
+                  { value: 'keep', label: t('stats.harvest.profit.radiantKeep') },
+                  { value: 'sell_star3', label: t('stats.harvest.profit.radiantSell') },
                 ] as const}
               />
             </div>
@@ -177,15 +179,15 @@ export function HarvestProfitCard({
         ) : (
           <>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-[8px] border border-border bg-bg-canvas p-3">
+              <div className="rounded-md border border-border bg-bg-canvas p-3">
                 <div className="text-xs text-text-muted">{t('stats.harvest.profit.expected', { p1: pct1, p2: pct2, p3: pct3 })}</div>
                 <div className="mt-1 flex items-baseline gap-1 text-xl font-bold tabular-nums text-text-primary">
                   <span>≈ {formatDough(estimate.directWeighted)}</span>
                   <span className="text-xs font-medium text-text-secondary">{t('stats.harvest.common.coins')}</span>
                 </div>
-                <div className="mt-1 text-[11px] text-text-muted tabular-nums">
+                <div className="mt-1 text-caption text-text-muted tabular-nums">
                   {t('stats.harvest.profit.pricedCount', {
-                    n: estimate.pricedCount.toLocaleString(i18n.language),
+                    n: estimate.pricedCount.toLocaleString(uiLanguage(i18n.language)),
                     unit: meta.unit,
                   })}
                   {estimate.weightedPerHour !== null &&
@@ -193,7 +195,7 @@ export function HarvestProfitCard({
                 </div>
               </div>
 
-              <div className="rounded-[8px] border border-border bg-bg-canvas p-3">
+              <div className="rounded-md border border-border bg-bg-canvas p-3">
                 <div className="text-xs text-text-muted">{t('stats.harvest.profit.range')}</div>
                 <div className="mt-1 flex items-baseline gap-1 text-lg font-bold tabular-nums text-text-primary">
                   <span>{formatDough(estimate.directMin)}</span>
@@ -201,42 +203,42 @@ export function HarvestProfitCard({
                   <span>{formatDough(estimate.directMax)}</span>
                   <span className="text-xs font-medium text-text-secondary">{t('stats.harvest.common.coins')}</span>
                 </div>
-                <div className="mt-1 text-[11px] text-text-muted tabular-nums">
+                <div className="mt-1 text-caption text-text-muted tabular-nums">
                   {t('stats.harvest.profit.rangeHint')}
                 </div>
               </div>
 
-              <div className="rounded-[8px] border border-border bg-bg-canvas p-3">
+              <div className="rounded-md border border-border bg-bg-canvas p-3">
                 <div className="text-xs text-text-muted">{t('stats.harvest.profit.shareTitle')}</div>
                 <div className="mt-1.5 flex h-2 w-full overflow-hidden rounded-full bg-border">
                   {goldShare > 0 && (
                     <div
                       className="h-full bg-amber-500"
                       style={{ width: `${goldShare}%` }}
-                      title={t('stats.harvest.profit.shareGold', { pct: goldShare })}
+                      data-mp-tooltip={t('stats.harvest.profit.shareGold', { pct: goldShare })}
                     />
                   )}
                   {purpleShare > 0 && (
                     <div
                       className="h-full bg-purple-500"
                       style={{ width: `${purpleShare}%` }}
-                      title={t('stats.harvest.profit.sharePurple', { pct: purpleShare })}
+                      data-mp-tooltip={t('stats.harvest.profit.sharePurple', { pct: purpleShare })}
                     />
                   )}
                   {normalShare > 0 && (
                     <div
                       className="h-full bg-slate-400/70"
                       style={{ width: `${normalShare}%` }}
-                      title={t('stats.harvest.profit.shareNormal', { pct: normalShare })}
+                      data-mp-tooltip={t('stats.harvest.profit.shareNormal', { pct: normalShare })}
                     />
                   )}
                 </div>
-                <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[11px] tabular-nums text-text-muted">
-                  <span className="font-semibold text-[#b45309] dark:text-amber-300">{t('stats.harvest.profit.shareGoldShort', { pct: goldShare })}</span>
-                  <span className="font-semibold text-[#7c3aed] dark:text-purple-300">{t('stats.harvest.profit.sharePurpleShort', { pct: purpleShare })}</span>
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-caption tabular-nums text-text-muted">
+                  <span className="font-semibold mp-rarity-gold">{t('stats.harvest.profit.shareGoldShort', { pct: goldShare })}</span>
+                  <span className="font-semibold mp-rarity-purple">{t('stats.harvest.profit.sharePurpleShort', { pct: purpleShare })}</span>
                   <span>{t('stats.harvest.profit.shareNormal', { pct: normalShare })}</span>
                   {estimate.radiantKeptCount > 0 && (
-                    <span className="text-[#c026d3] dark:text-fuchsia-300">
+                    <span className="mp-rarity-radiant">
                       {t('stats.harvest.profit.radiantKept', { n: estimate.radiantKeptCount, unit: meta.unit })}
                     </span>
                   )}

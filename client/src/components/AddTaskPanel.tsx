@@ -1,15 +1,15 @@
+import { FloatingScroll } from '@/components/ui/FloatingScroll';
+import { SearchInput } from '@/components/ui/SearchInput';
+import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  Search,
   Plus,
   Sparkles,
   Loader2,
   AlertCircle,
   ChevronsDown,
-  ChevronDown,
-  ChevronRight,
   GripHorizontal,
 } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
@@ -139,13 +139,13 @@ function TaskButton({
       >
         {/* 不兼容警告标记 */}
         {disabled && incompatibleReason && (
-          <span className="absolute -top-1.5 -right-1.5 flex items-center justify-center w-4 h-4 rounded-full bg-warning text-white">
+          <span className="absolute -top-1.5 -right-1.5 flex items-center justify-center w-4 h-4 rounded-full bg-warning text-on-warning">
             <AlertCircle className="w-3 h-3" />
           </span>
         )}
         {/* 新增任务标记 - 仅在非禁用时显示 */}
         {isNew && !disabled && (
-          <span className="absolute -top-2 -right-2 flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-bold uppercase rounded-full bg-accent text-on-accent animate-pulse-glow-accent">
+          <span className="absolute -top-2 -right-2 flex items-center gap-0.5 px-1.5 py-0.5 text-micro font-bold uppercase rounded-full bg-cta-bg text-cta-text animate-pulse-glow-accent">
             <Sparkles className="w-3 h-3" />
             new
           </span>
@@ -706,15 +706,11 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
         aria-controls={contentId}
         className="flex items-center gap-1.5 w-full py-1 text-left group"
       >
-        {expanded ? (
-          <ChevronDown className="w-3.5 h-3.5 text-text-muted group-hover:text-text-secondary transition-colors" />
-        ) : (
-          <ChevronRight className="w-3.5 h-3.5 text-text-muted group-hover:text-text-secondary transition-colors" />
-        )}
+        <DisclosureChevron expanded={expanded} />
         <span className="text-xs font-medium text-text-secondary group-hover:text-text-primary transition-colors">
           {label}
         </span>
-        {count !== undefined && <span className="text-[10px] text-text-muted">({count})</span>}
+        {count !== undefined && <span className="text-micro text-text-muted">({count})</span>}
         <div className="flex-1 h-px bg-border/30 ml-2" />
       </button>
     );
@@ -871,34 +867,33 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
       <div
         key={key}
         className={clsx(
-          'group min-h-[44px] px-3 py-1.5 rounded-[8px] flex items-center justify-between gap-3 transition-colors',
+          'group min-h-[44px] px-3 py-1.5 rounded-md flex items-center justify-between gap-3 transition-colors',
           disabled ? 'opacity-55 cursor-not-allowed' : 'hover:bg-bg-hover',
         )}
       >
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <TaskMedallion taskName={taskName} size="sm" dimmed={disabled} />
           <span
-            className="text-[14px] font-medium text-text-primary min-w-0 truncate"
-            title={label}
+            className="text-reading font-medium text-text-primary min-w-0 truncate"
           >
             {label}
           </span>
           {isNew && !disabled && (
-            <span className="px-1.5 py-0.5 text-[10px] font-semibold uppercase rounded-full bg-accent text-on-accent shrink-0">
+            <span className="px-1.5 py-0.5 text-micro font-semibold uppercase rounded-full bg-cta-bg text-cta-text shrink-0">
               new
             </span>
           )}
           {count > 0 && (
-            <span className="px-1.5 py-0.5 text-[11px] font-medium rounded-full bg-[var(--mp-accent-soft)] text-accent tabular-nums shrink-0">
+            <span className="px-1.5 py-0.5 text-caption font-medium rounded-full bg-[var(--mp-accent-soft)] text-accent tabular-nums shrink-0">
               ×{count}
             </span>
           )}
           {disabled && incompatibleReason ? (
-            <span className="text-[12px] text-warning flex-1 min-w-0 truncate" title={incompatibleReason}>
+            <span className="text-body text-warning flex-1 min-w-0 truncate">
               {incompatibleReason}
             </span>
           ) : desc ? (
-            <span className="text-[12px] text-text-muted flex-1 min-w-0 truncate" title={desc}>
+            <span className="text-body text-text-muted flex-1 min-w-0 truncate">
               {desc}
             </span>
           ) : null}
@@ -964,22 +959,20 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
     return (
       <div
         id="add-task-panel"
-        className="flex-1 min-h-0 flex flex-col px-5 py-5 lg:px-8 lg:py-6 gap-4 bg-bg-canvas overflow-hidden"
+        className="flex-1 min-h-0 flex flex-col px-5 py-5 lg:px-8 lg:py-6 gap-4 rounded-panel bg-bg-canvas overflow-hidden"
       >
         <div className="flex items-center justify-between gap-3 shrink-0">
-          <h2 className="text-[18px] font-semibold text-text-primary shrink-0">
+          <h2 className="text-title font-semibold text-text-primary shrink-0">
             {t('taskList.addTask')}
           </h2>
-          <div className="relative flex-1 max-w-[420px]">
-            <Search className="w-4 h-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t('addTaskPanel.searchPlaceholder')}
-              className="mp-input w-full pl-9 pr-3"
-            />
-          </div>
+          <SearchInput
+            className="flex-1 max-w-[420px]"
+            compact={false}
+            type="text"
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder={t('addTaskPanel.searchPlaceholder')}
+          />
           <button
             type="button"
             onClick={() => (onDone ? onDone() : setShowAddTaskPanel(false))}
@@ -989,7 +982,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-3">
+        <FloatingScroll className="pr-1 space-y-3">
           {hasGroups ? (
             <>
               {sortedGroups.map((group) => {
@@ -999,7 +992,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
                 const groupLabel = resolveI18nText(group.label, langKey) || group.name;
                 return (
                   <div key={group.name}>
-                    <div className="text-[12px] font-semibold text-text-muted px-3 pt-2 pb-1">
+                    <div className="text-body font-semibold text-text-muted px-3 pt-2 pb-1">
                       {groupLabel}
                     </div>
                     {renderDesktopTaskItems(tasks, groupPre)}
@@ -1008,7 +1001,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
               })}
               {ungroupedTasks.length > 0 && (
                 <div>
-                  <div className="text-[12px] font-semibold text-text-muted px-3 pt-2 pb-1">
+                  <div className="text-body font-semibold text-text-muted px-3 pt-2 pb-1">
                     {t('addTaskPanel.ungroupedTasks')}
                   </div>
                   {renderDesktopTaskItems(ungroupedTasks)}
@@ -1021,7 +1014,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
 
           {instance && ungroupedPretasks.length > 0 && (
             <div>
-              <div className="text-[12px] font-semibold text-text-muted px-3 pt-2 pb-1">
+              <div className="text-body font-semibold text-text-muted px-3 pt-2 pb-1">
                 {t('addTaskPanel.pretasks')}
               </div>
               {renderDesktopTaskItems([], ungroupedPretasks)}
@@ -1030,7 +1023,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
 
           {instance && (
             <div>
-              <div className="text-[12px] font-semibold text-text-muted px-3 pt-2 pb-1">
+              <div className="text-body font-semibold text-text-muted px-3 pt-2 pb-1">
                 {t('addTaskPanel.specialTasks')}
               </div>
               {projectSpecialTasks.length > 0 && renderDesktopTaskItems(projectSpecialTasks)}
@@ -1065,7 +1058,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
               {t('addTaskPanel.noResults')}
             </div>
           )}
-        </div>
+        </FloatingScroll>
       </div>
     );
   }
@@ -1083,7 +1076,7 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
         aria-label={t('addTaskPanel.resizeHandleAriaLabel')}
         onMouseDown={handleResizeStart}
         onKeyDown={handleResizeKeyDown}
-        className="flex items-center justify-center h-2 cursor-ns-resize group hover:bg-accent/10 transition-colors"
+        className="flex items-center justify-center h-2 cursor-ns-resize group hover:bg-bg-hover transition-colors"
       >
         <GripHorizontal className="w-4 h-3 text-text-muted/40 group-hover:text-accent/60 transition-colors" />
       </div>
@@ -1091,24 +1084,18 @@ export function AddTaskPanel({ desktopMode = false, onDone }: AddTaskPanelProps 
       {/* 搜索框 */}
       <div className="px-2 pb-2 border-b border-border">
         <div className="flex items-center gap-1.5">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t('addTaskPanel.searchPlaceholder')}
-              className={clsx(
-                'w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-border',
-                'bg-bg-secondary text-text-primary placeholder:text-text-muted',
-                'focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/20',
-              )}
-            />
-          </div>
+          <SearchInput
+            className="flex-1"
+            compact={false}
+            type="text"
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder={t('addTaskPanel.searchPlaceholder')}
+          />
           <button
             onClick={() => setShowAddTaskPanel(false)}
             className="shrink-0 p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-bg-hover transition-colors"
-            title={t('addTaskPanel.collapse')}
+            data-mp-tooltip="" aria-label={t('addTaskPanel.collapse')}
           >
             <ChevronsDown className="w-4 h-4" />
           </button>

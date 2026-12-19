@@ -6,8 +6,8 @@ import { useAppStore } from '@/stores/appStore.ts';
 import { useShallow } from 'zustand/react/shallow';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { SwitchButton } from '@/components/FormControls.tsx';
-import { CopyValue, WebDevices } from './WebDevices';
-import { renderInlineAddressNode } from './WebPairingModal';
+import { CopyValue, WebDevices } from './remote/WebDevices';
+import { renderInlineAddressNode } from './remote/WebPairingModal';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { SelectDropdown, type SelectDropdownOption } from '@/components/ui/SelectDropdown';
@@ -268,7 +268,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
               <HelpTip alwaysVisible content={t('webserver.enabledHint')} />
             </div>
             {infoFailed ? (
-              <span className="mp-pill mp-pill-neutral text-red-700 dark:text-error">
+              <span className="mp-pill mp-pill-neutral text-error">
                 {t('webserver.unavailable')}
               </span>
             ) : info && (
@@ -329,7 +329,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
             onChange={(e) => setPortInput(e.target.value)}
             onBlur={handlePortBlur}
             onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-            className="mp-input !h-8 w-24 no-spinner font-mono text-center tabular-nums"
+            className="mp-input mp-control-sm w-24 no-spinner font-mono text-center tabular-nums"
           />
         </div>
 
@@ -337,7 +337,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
         {infoFailed ? (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-error/10 px-4 py-3 text-xs text-red-700 dark:text-error"
+            className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-error/10 px-4 py-3 text-xs text-error"
           >
             {t('webserver.statusUnavailable')}
           </div>
@@ -354,7 +354,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
                   value={selected.value}
                   options={dropdownOptions}
                   className="max-w-full"
-                  triggerClassName="!h-8 rounded-lg border border-border bg-bg-elevated/90 px-3 text-[13px]"
+                  triggerClassName="mp-control-sm"
                   minMenuWidth={280}
                   onChange={handleSelectIp}
                 />
@@ -382,7 +382,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
 
         {/* Restart prompt pinned to the very bottom of the Web Server card (Scheme A: mp-btn-warn) */}
         {showRestartPrompt && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-[var(--mp-warn-btn-bg)]/70 px-4 py-3 text-[13px]">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-[var(--mp-warn-btn-bg)]/70 px-4 py-3 text-reading">
             <span className="inline-flex items-center gap-2 text-[var(--mp-warn-btn-text)]">
               <RotateCw size={15} className="shrink-0 text-warning" aria-hidden />
               {t('webserver.restartMessage')}

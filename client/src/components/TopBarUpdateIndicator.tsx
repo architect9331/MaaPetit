@@ -43,7 +43,7 @@ export function handleUpdateIndicatorAction(
   openPanel();
 }
 
-export function TopBarUpdateIndicator({ placement }: { placement: 'titlebar' | 'tabbar' }) {
+export function TopBarUpdateIndicator({ placement }: { placement: 'titlebar' | 'tabbar' | 'sidebar' }) {
   const { t } = useTranslation();
   const download = useAppStore(state => state.downloadStatus);
   const install = useAppStore(state => state.installStatus);
@@ -53,7 +53,7 @@ export function TopBarUpdateIndicator({ placement }: { placement: 'titlebar' | '
   const [open, setOpen] = useState(false);
   const state = updateIndicatorState(download, install, info);
 
-  if ((placement === 'titlebar') !== hasCustomTitleBar() || state === 'hidden') return null;
+  if (state === 'hidden' || (placement !== 'sidebar' && (placement === 'titlebar') !== hasCustomTitleBar())) return null;
 
   const percent = Math.max(0, Math.min(100, Math.round(progress?.progress ?? 0)));
   const determinate = Boolean(progress?.totalSize && percent > 0);
@@ -77,7 +77,7 @@ export function TopBarUpdateIndicator({ placement }: { placement: 'titlebar' | '
         className={`${placement === 'titlebar' ? 'w-7 h-7 mx-0.5' : 'w-8 h-8'} shrink-0 flex items-center justify-center rounded-full text-accent hover:bg-accent/10 transition-colors focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-[-2px] disabled:opacity-60 ${state === 'ready' ? 'bg-accent/15 ring-1 ring-accent/30' : ''}`}
         style={{ outlineOffset: -2 }}
         disabled={state === 'applying'}
-        title={label}
+        data-mp-tooltip={label}
         aria-label={label}
         aria-expanded={open}
         onClick={() => handleUpdateIndicatorAction(state, togglePanel, applyUpdate)}

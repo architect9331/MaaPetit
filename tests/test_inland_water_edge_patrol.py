@@ -251,6 +251,90 @@ class InlandWaterBankApproachTests(unittest.TestCase):
         self.assertEqual(res_right.keys, ("right",))
         self.assertEqual(res_left.keys, ("left",))
 
+    @staticmethod
+    def _filterable_fish(cx: float = 350.0, cy: float = 340.0) -> ilf.FishShadow:
+        return ilf.FishShadow(
+            cx=cx,
+            cy=cy,
+            area_px=900,
+            peak_contrast=62.0,
+            box=(int(cx) - 30, int(cy) - 20, 60, 40),
+            dist_to_player=300.0,
+            is_gold=False,
+            source="ai_fish",
+        )
+
+    def test_approach_water_bank_side_refilters_with_bank_policy(self) -> None:
+        runtime = mock.Mock()
+        runtime.stopped = False
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        runtime.capture.return_value = frame
+        fish = self._filterable_fish()
+
+        def run(*, bank_aware: bool):
+            with (
+                mock.patch.object(ilf, "_hold_keys_pulse"),
+                mock.patch.object(
+                    ilf, "_measure_ground_shift_px", side_effect=[(40.0, 0.0), (0.0, 0.0), (0.0, 0.0)]
+                ),
+                mock.patch(
+                    "maapetit.agent.inland_fishing_vision.is_fish_separated_by_land_barrier",
+                    side_effect=lambda _fish, _mask, *, bank_aware=False: bank_aware,
+                ),
+            ):
+                return ilf._approach_water_bank_side(
+                    runtime,
+                    mock.Mock(),
+                    fish,
+                    frame,
+                    water_side=1,
+                    detect_fish=lambda _img: [fish],
+                    target_quality="all",
+                    skip_zones=[],
+                    bank_aware=bank_aware,
+                )
+
+        blocked = run(bank_aware=True)
+        self.assertIsNone(blocked.target)
+        allowed = run(bank_aware=False)
+        self.assertIsNotNone(allowed.target)
+        self.assertEqual(allowed.target, fish)
+
+    def test_approach_shore_airwall_refilters_with_bank_policy(self) -> None:
+        runtime = mock.Mock()
+        runtime.stopped = False
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        runtime.capture.return_value = frame
+        fish = self._filterable_fish()
+        plan = mock.Mock(found=False, dist_to_line_px=999.0)
+
+        def run(*, bank_aware: bool):
+            with (
+                mock.patch.object(ilf, "_hold_keys_pulse"),
+                mock.patch.object(ilf, "_measure_ground_shift_px", return_value=(60.0, 0.0)),
+                mock.patch(
+                    "maapetit.agent.inland_fishing_vision.is_fish_separated_by_land_barrier",
+                    side_effect=lambda _fish, _mask, *, bank_aware=False: bank_aware,
+                ),
+            ):
+                return ilf._approach_shore_airwall(
+                    runtime,
+                    mock.Mock(),
+                    fish,
+                    frame,
+                    detect_fish=lambda _img: [fish],
+                    plan_line_fn=lambda _frame: plan,
+                    target_quality="all",
+                    skip_zones=[],
+                    bank_aware=bank_aware,
+                )
+
+        blocked = run(bank_aware=True)
+        self.assertIsNone(blocked.target)
+        allowed = run(bank_aware=False)
+        self.assertIsNotNone(allowed.target)
+        self.assertEqual(allowed.target, fish)
+
     def test_return_uses_water_edge_done_threshold(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         plan = LineContour2DPlan(

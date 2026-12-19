@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import clsx from 'clsx';
 import { Tooltip } from './Tooltip';
+import { motionAllowed } from '../../utils/controlMotion';
 
 export interface SelectDropdownOption {
   value: string;
@@ -44,6 +45,7 @@ export interface ComputeDropdownPositionInput {
   viewportTopOffset?: number;
   minWidth?: number;
   maxMenuHeight?: number;
+  preferredHeight?: number;
   align?: 'start' | 'end';
 }
 
@@ -59,6 +61,7 @@ export function computeDropdownPosition({
   viewportTopOffset = 0,
   minWidth = 160,
   maxMenuHeight = 260,
+  preferredHeight = 200,
   align = 'end',
 }: ComputeDropdownPositionInput): DropdownPosition | null {
   if (triggerRect.bottom < viewportTopOffset || triggerRect.top > viewportHeight) {
@@ -81,7 +84,7 @@ export function computeDropdownPosition({
 
   const spaceBelow = Math.max(0, viewportHeight - triggerRect.bottom - offset - margin);
   const spaceAbove = Math.max(0, triggerRect.top - offset - safeTop);
-  const shouldFlip = spaceBelow < Math.min(200, maxMenuHeight) && spaceAbove > spaceBelow;
+  const shouldFlip = spaceBelow < Math.min(preferredHeight, maxMenuHeight) && spaceAbove > spaceBelow;
 
   if (shouldFlip) {
     return {
@@ -165,6 +168,7 @@ export function useDropdownPosition({
   onClose,
   minWidth = 180,
   maxMenuHeight = 260,
+  preferredHeight = 200,
   align = 'end',
   ownerId,
 }: {
@@ -174,6 +178,7 @@ export function useDropdownPosition({
   onClose: () => void;
   minWidth?: number;
   maxMenuHeight?: number;
+  preferredHeight?: number;
   align?: 'start' | 'end';
   ownerId?: string;
 }) {
@@ -196,6 +201,7 @@ export function useDropdownPosition({
       viewportTopOffset: readTitlebarOffsetPx(),
       minWidth,
       maxMenuHeight,
+      preferredHeight,
       align,
     });
 
@@ -207,15 +213,21 @@ export function useDropdownPosition({
     setPosition(nextPos);
     setHasWallpaper(Boolean(triggerEl.closest('.has-background-image')));
     setPortalZClass(triggerEl.closest('[data-mp-blocking-modal="true"]') ? 'z-[160]' : 'z-[145]');
-  }, [triggerRef, minWidth, maxMenuHeight, align, onClose]);
+  }, [triggerRef, minWidth, maxMenuHeight, preferredHeight, align, onClose]);
 
   useLayoutEffect(() => {
     if (!open) {
+      // Keep a non-interactive surface just long enough to fold back. Reopening
+      // cancels the pending unmount before a new position is measured.
+      if (menuRef.current?.inert && motionAllowed()) {
+        const timer = window.setTimeout(() => setPosition(null), 145);
+        return () => window.clearTimeout(timer);
+      }
       setPosition(null);
       return;
     }
     updatePosition();
-  }, [open, updatePosition]);
+  }, [open, updatePosition, menuRef]);
 
   // Register menu element with ownerId while open
   useLayoutEffect(() => {
@@ -366,13 +378,13 @@ export function SelectDropdown({
   });
 
   // Scroll highlighted option into view inside menu without moving DOM focus
-  useEffect(() => {
-    if (!open || activeIndex < 0 || !menuRef.current) return;
+  useLayoutEffect(() => {
+    if (!open || !position || activeIndex < 0 || !menuRef.current) return;
     const el = menuRef.current.querySelector<HTMLElement>(`[data-option-index="${activeIndex}"]`);
     if (el && typeof el.scrollIntoView === 'function') {
       el.scrollIntoView({ block: 'nearest' });
     }
-  }, [open, activeIndex]);
+  }, [open, position, activeIndex]);
 
   const openMenu = useCallback(
     (initialDirection?: 'first' | 'last') => {
@@ -474,8 +486,10 @@ export function SelectDropdown({
   const effectiveLeading = selectedOption?.leading ?? triggerLeading;
 
   const menuContent =
-    open && !isDisabled && position ? (
+    !isDisabled && position ? (
       <div
+        inert={!open}
+        aria-hidden={!open}
         id={listboxId}
         ref={menuRef}
         role="listbox"
@@ -488,9 +502,10 @@ export function SelectDropdown({
           left: position.left,
           width: position.width,
           maxHeight: position.maxHeight,
+          transformOrigin: position.bottom != null ? 'bottom' : 'top',
         }}
         className={clsx(
-          'mxu-overlay-surface fixed overflow-y-auto rounded-[10px] border border-border-strong bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)] outline-none animate-in fade-in zoom-in-95 duration-100 motion-reduce:animate-none',
+          'mxu-overlay-surface fixed overflow-y-auto rounded-panel border border-border-strong bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)] outline-none',
           portalZClass,
         )}
       >
@@ -506,10 +521,10 @@ export function SelectDropdown({
               role="option"
               tabIndex={-1}
               data-option-index={index}
+              style={{ animationDelay: Math.min(5, position.bottom != null ? options.length - index - 1 : index) * 22 + 'ms' }}
               aria-selected={isSelected}
               aria-disabled={opt.disabled || undefined}
               disabled={opt.disabled}
-              title={compactTrigger ? undefined : opt.disabled && opt.disabledReason ? opt.disabledReason : opt.label}
               onMouseDown={(event) => {
                 // Keep DOM focus on the trigger button so ModalFocusTrap never loses focus
                 // and a dialog opened inside `onChange` is never fought over focus.
@@ -520,11 +535,11 @@ export function SelectDropdown({
               }}
               onClick={() => commitOption(opt)}
               className={clsx(
-                'w-full rounded-[6px] px-2.5 py-2 text-left text-[13px] flex items-center justify-between gap-2 transition-colors',
+                'w-full rounded-sm px-2.5 py-2 text-left text-reading flex items-center justify-between gap-2 transition-colors',
                 opt.disabled
                   ? 'opacity-45 cursor-not-allowed text-text-muted'
                   : isSelected
-                    ? 'bg-[var(--mp-selected-bg)] text-accent-hover dark:text-text-primary font-semibold'
+                    ? 'mp-btn-selected'
                     : isActive
                       ? 'bg-bg-hover text-text-primary'
                       : 'text-text-primary hover:bg-bg-hover',
@@ -537,7 +552,7 @@ export function SelectDropdown({
                     {opt.renderLabel ?? opt.label}
                   </span>
                   {(opt.disabled && opt.disabledReason) || opt.description ? (
-                    <span className="block text-[11.5px] font-normal text-text-muted leading-4 mt-0.5 whitespace-normal break-words">
+                    <span className="block text-caption font-normal text-text-muted leading-4 mt-0.5 whitespace-normal break-words">
                       {opt.disabled && opt.disabledReason ? opt.disabledReason : opt.description}
                     </span>
                   ) : null}
@@ -566,7 +581,7 @@ export function SelectDropdown({
           aria-controls={open ? listboxId : undefined}
           aria-activedescendant={activeOptionId}
           disabled={isDisabled}
-          title={title ?? (selectedOption?.disabled && selectedOption.disabledReason ? selectedOption.disabledReason : undefined)}
+          data-mp-tooltip={title ?? (selectedOption?.disabled && selectedOption.disabledReason ? selectedOption.disabledReason : undefined)}
           onClick={() => {
             if (isDisabled) return;
             if (open) closeMenu();
@@ -575,7 +590,7 @@ export function SelectDropdown({
           onKeyDown={handleTriggerKeyDown}
           className={clsx(
             compactTrigger
-              ? 'inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-md text-text-secondary hover:bg-bg-hover hover:text-text-primary aria-expanded:bg-bg-hover aria-expanded:text-accent focus-visible:ring-1 focus-visible:ring-accent focus-visible:outline-none transition-colors'
+              ? 'inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-md text-text-secondary hover:bg-bg-hover hover:text-text-primary aria-expanded:bg-bg-hover aria-expanded:text-accent transition-colors'
               : 'mp-select-trigger w-full min-w-0 flex items-center justify-between gap-2 text-left transition-colors',
             isDisabled ? 'cursor-not-allowed opacity-55' : 'cursor-pointer',
             !compactTrigger && !selectedOption && 'text-text-muted',

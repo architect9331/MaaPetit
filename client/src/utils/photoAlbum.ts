@@ -338,6 +338,12 @@ export function cleanDirPath(input: string): string {
   return input.trim().replace(/^["']+|["']+$/g, '').replace(/[\\/]+$/, '');
 }
 
+/** Last folder name for compact UI labels; the full path remains available for tooltips. */
+export function directoryDisplayName(input: string): string {
+  const cleaned = cleanDirPath(input);
+  return cleaned.split(/[\\/]/).filter(Boolean).pop() ?? input.trim();
+}
+
 /**
  * Normalize a filesystem path into a canonical comparable key (resolving `.` and `..`,
  * unifying separators, and normalizing case for Windows drive/UNC paths).

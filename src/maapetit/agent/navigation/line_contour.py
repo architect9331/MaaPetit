@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import heapq
 import math
 
@@ -124,6 +124,7 @@ class LineContour2DPlan:
     water_side: int = 0
     # True when pond water lies directly ahead of the player's forward walking corridor.
     water_ahead: bool = False
+    video_lane: tuple[tuple[float, float], ...] = field(default=(), compare=False, repr=False)
 
 
 def _mask_hud_and_player(mask: Frame) -> Frame:

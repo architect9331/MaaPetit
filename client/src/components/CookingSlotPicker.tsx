@@ -1,3 +1,4 @@
+import { SearchInput } from '@/components/ui/SearchInput';
 import {
   useCallback,
   useEffect,
@@ -9,8 +10,9 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import clsx from 'clsx';
-import { Check, ChevronDown, Search } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import {
   getMaterialCookingCost,
   searchMaterials,
@@ -45,7 +47,7 @@ export function CookingSlotPicker({
   onSelect: (materialId: number | null) => void;
 }) {
   const { t, i18n } = useTranslation();
-  const lang = i18n.language || 'zh-CN';
+  const lang = uiLanguage(i18n.language);
   const displayMaterialName = useCallback(
     (name: string) => {
       if (isVietnameseLanguage(lang)) {
@@ -216,13 +218,7 @@ export function CookingSlotPicker({
   const pickerBody = open ? (
     <>
       <div className={clsx('relative border-b border-border/70 shrink-0', isMobile ? 'p-2.5' : 'p-2')}>
-        <Search
-          className={clsx(
-            'pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted',
-            isMobile ? 'left-4.5' : 'left-4',
-          )}
-        />
-        <input
+        <SearchInput
           ref={inputRef}
           type="text"
           role="combobox"
@@ -231,16 +227,13 @@ export function CookingSlotPicker({
           aria-autocomplete="list"
           aria-activedescendant={open ? optionId(Math.min(activeIndex, optionItems.length - 1)) : undefined}
           value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
+          onChange={value => {
+            setQuery(value);
             setActiveIndex(0);
           }}
           onKeyDown={handleInputKeyDown}
           placeholder={t('cookingWorkbench.slotPickerSearchPlaceholder')}
-          className={clsx(
-            'w-full rounded-lg border border-border bg-bg-secondary pl-7 pr-2 text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none',
-            isMobile ? 'py-2' : 'py-1.5',
-          )}
+          compact={!isMobile}
         />
       </div>
       <div
@@ -264,7 +257,7 @@ export function CookingSlotPicker({
                 'flex w-full items-center justify-between gap-2 rounded-lg text-left text-xs transition-colors',
                 isMobile ? 'px-3 py-2.5' : 'px-2.5 py-1.5',
                 isSelected
-                  ? 'bg-accent/15 font-semibold text-accent'
+                  ? 'mp-btn-selected'
                   : isActive
                     ? 'bg-bg-hover text-text-primary'
                     : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
@@ -277,12 +270,12 @@ export function CookingSlotPicker({
                   <>
                     {displayMaterialName(entry.name)}
                     {entry.quality === 2 && (
-                      <span className="ml-1 rounded bg-purple-500/20 px-1 py-0.5 text-[10px] font-bold leading-none text-purple-700 dark:text-purple-300">
+                      <span className="ml-1 rounded bg-purple-500/20 px-1 py-0.5 text-micro font-bold leading-none text-purple-700 dark:text-purple-300">
                         {t('cookingWorkbench.purpleShort')}
                       </span>
                     )}
                     {entry.quality === 3 && (
-                      <span className="ml-1 rounded bg-amber-500/25 px-1 py-0.5 text-[10px] font-bold leading-none text-amber-700 dark:text-amber-300">
+                      <span className="ml-1 rounded bg-amber-500/25 px-1 py-0.5 text-micro font-bold leading-none text-amber-700 dark:text-amber-300">
                         {t('cookingWorkbench.goldShort')}
                       </span>
                     )}
@@ -325,7 +318,7 @@ export function CookingSlotPicker({
           missing
             ? 'border-warning/55 bg-warning/15 text-warning font-semibold'
             : selected
-              ? 'border-accent/55 bg-accent/12 text-text-primary hover:border-accent'
+              ? 'mp-btn-selected'
               : slot.quality === 'gold'
                 ? 'border-amber-500/40 bg-amber-500/10 text-text-primary hover:border-accent/50'
                 : slot.quality === 'purple'
@@ -335,17 +328,17 @@ export function CookingSlotPicker({
       >
         <span className={clsx(selected && 'font-semibold')}>{selected ? displayMaterialName(selected.name) : slotName}</span>
         {slot.quality === 'purple' && (
-          <span className="rounded bg-purple-500/20 px-1 py-0.5 text-[10px] font-bold leading-none text-purple-700 dark:text-purple-300">
+          <span className="rounded bg-purple-500/20 px-1 py-0.5 text-micro font-bold leading-none text-purple-700 dark:text-purple-300">
             {t('cookingWorkbench.purpleShort')}
           </span>
         )}
         {slot.quality === 'gold' && (
-          <span className="rounded bg-amber-500/25 px-1 py-0.5 text-[10px] font-bold leading-none text-amber-700 dark:text-amber-300">
+          <span className="rounded bg-amber-500/25 px-1 py-0.5 text-micro font-bold leading-none text-amber-700 dark:text-amber-300">
             {t('cookingWorkbench.goldShort')}
           </span>
         )}
         {selected && (
-          <span className="rounded bg-accent/18 px-1 py-0.5 text-[10px] font-bold leading-none text-accent">
+          <span className="rounded bg-accent/18 px-1 py-0.5 text-micro font-bold leading-none text-accent">
             {t('cookingWorkbench.slotPickerCustomized')}
           </span>
         )}

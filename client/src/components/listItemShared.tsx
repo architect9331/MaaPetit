@@ -172,7 +172,7 @@ export function InlineNameEditor({
         className={clsx(
           'flex-1 px-2 py-1 text-sm rounded-lg border border-accent',
           'bg-bg-primary text-text-primary',
-          'focus:outline-none focus:ring-1 focus:ring-accent/20',
+          'mp-field',
         )}
       />
       <button

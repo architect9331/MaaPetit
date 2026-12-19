@@ -111,12 +111,9 @@ export function ColorPickerPopover({
         aria-expanded={open}
         aria-controls={`color-popover-${id}`}
         onClick={() => setOpen((v) => !v)}
-        className={clsx(
-          'w-14 h-14 rounded-lg border-2 border-border overflow-hidden shadow-sm',
-          'focus:outline-none focus:ring-2 focus:ring-accent/50 focus:border-accent/50',
-        )}
+        className="w-14 h-14 rounded-lg border-2 border-border overflow-hidden shadow-sm"
         style={{ backgroundColor: color }}
-        title={label}
+        data-mp-tooltip="" aria-label={label}
       />
 
       {open && (
@@ -143,36 +140,36 @@ export function ColorPickerPopover({
               />
               <div className="flex items-center gap-1 flex-1">
                 <div className="flex flex-col gap-0.5 flex-1">
-                  <span className="text-[10px] font-medium text-text-muted leading-none">R</span>
+                  <span className="text-micro font-medium text-text-muted leading-none">R</span>
                   <input
                     type="number"
                     min={0}
                     max={255}
                     value={rgbInput.r}
                     onChange={handleRgbChange('r')}
-                    className="w-full px-1.5 py-1 rounded-lg bg-bg-tertiary border border-border text-[11px] font-mono text-text-primary focus:outline-none focus:ring-1 focus:ring-accent/60 focus:border-accent/60"
+                    className="w-full px-1.5 py-1 rounded-lg bg-bg-tertiary border border-border text-caption font-mono text-text-primary mp-field"
                   />
                 </div>
                 <div className="flex flex-col gap-0.5 flex-1">
-                  <span className="text-[10px] font-medium text-text-muted leading-none">G</span>
+                  <span className="text-micro font-medium text-text-muted leading-none">G</span>
                   <input
                     type="number"
                     min={0}
                     max={255}
                     value={rgbInput.g}
                     onChange={handleRgbChange('g')}
-                    className="w-full px-1.5 py-1 rounded-lg bg-bg-tertiary border border-border text-[11px] font-mono text-text-primary focus:outline-none focus:ring-1 focus:ring-accent/60 focus:border-accent/60"
+                    className="w-full px-1.5 py-1 rounded-lg bg-bg-tertiary border border-border text-caption font-mono text-text-primary mp-field"
                   />
                 </div>
                 <div className="flex flex-col gap-0.5 flex-1">
-                  <span className="text-[10px] font-medium text-text-muted leading-none">B</span>
+                  <span className="text-micro font-medium text-text-muted leading-none">B</span>
                   <input
                     type="number"
                     min={0}
                     max={255}
                     value={rgbInput.b}
                     onChange={handleRgbChange('b')}
-                    className="w-full px-1.5 py-1 rounded-lg bg-bg-tertiary border border-border text-[11px] font-mono text-text-primary focus:outline-none focus:ring-1 focus:ring-accent/60 focus:border-accent/60"
+                    className="w-full px-1.5 py-1 rounded-lg bg-bg-tertiary border border-border text-caption font-mono text-text-primary mp-field"
                   />
                 </div>
               </div>

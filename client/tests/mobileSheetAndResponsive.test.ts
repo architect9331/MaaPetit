@@ -12,12 +12,6 @@ import ja from '@/i18n/locales/ja-JP';
 import ko from '@/i18n/locales/ko-KR';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, fallback?: string) => (typeof fallback === 'string' ? fallback : key),
-    i18n: { language: 'zh-CN', resolvedLanguage: 'zh-CN' },
-  }),
-}));
 
 let dom: ReturnType<typeof makeWorkbenchDom>;
 let root: Root;
@@ -284,7 +278,7 @@ describe('MobileSheet modal focus stack, a11y, and gesture safety', () => {
     expect(triggers[1].getAttribute('aria-label')).toContain('(2)');
   });
 
-  it('marks the desktop ScheduleButton label for narrow-window collapse while keeping title and badge', async () => {
+  it('keeps the next schedule in the delegated tooltip when the desktop label collapses', async () => {
     await render(
       React.createElement(ScheduleButton, {
         desktopHeaderMode: true,
@@ -300,10 +294,13 @@ describe('MobileSheet modal focus stack, a11y, and gesture safety', () => {
       .elements('button')
       .find((el) => el.getAttribute('data-schedule-trigger') === 'true');
     expect(trigger).toBeDefined();
-    expect(trigger?.getAttribute('title')).toContain('08:30');
+    expect(trigger?.getAttribute('data-mp-tooltip')).toContain('08:30');
+    expect(trigger?.getAttribute('title')).toBeNull();
     const spans = trigger?.elements('span') ?? [];
-    const label = spans.find((el) => el.textContent === '08:30');
-    expect(label?.className).toContain('mp-header-action-label');
+    const label = spans.find(
+      (el) => el.textContent === '08:30' && el.className.includes('mp-action-label'),
+    );
+    expect(label?.className).toContain('mp-action-label-collapse');
     expect(label?.className).not.toContain('sm:inline');
     expect(spans.some((el) => el.textContent === '2')).toBe(true);
   });
