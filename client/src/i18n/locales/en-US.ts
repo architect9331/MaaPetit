@@ -497,7 +497,7 @@ export default {
     "priceSubscriptions": {
         "tabTitle": "Price alerts",
         "title": "Highest price alerts",
-        "description": "Get notified when a crop you follow or the overall market reaches a new high in the current price window.",
+        "description": "Get alerts when a tracked crop or the market hits a new high.",
         "cropLabel": "Choose a crop",
         "addCrop": "Alert on this crop's high",
         "addAll": "Alert on the overall high",

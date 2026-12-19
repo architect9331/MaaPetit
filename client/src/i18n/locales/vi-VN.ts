@@ -500,7 +500,7 @@ export default {
     "priceSubscriptions": {
         "tabTitle": "Theo dõi giá nông sản",
         "title": "Nhắc giá nông sản cao nhất",
-        "description": "Nhận thông báo khi giá của cây trồng bạn theo dõi hoặc giá cao nhất toàn thị trường đạt mức cao mới trong khung giờ hiện tại.",
+        "description": "Nhận cảnh báo khi giá cây trồng đang theo dõi hoặc giá thị trường lập đỉnh mới.",
         "cropLabel": "Chọn cây trồng",
         "addCrop": "Theo dõi giá đỉnh cây này",
         "addAll": "Theo dõi giá đỉnh toàn thị trường",

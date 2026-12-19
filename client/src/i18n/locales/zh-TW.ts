@@ -497,7 +497,7 @@ export default {
     "priceSubscriptions": {
         "tabTitle": "菜價訂閱",
         "title": "最高菜價提醒",
-        "description": "當訂閱的作物或全品類的菜價在目前時段創下新高時，你會收到通知。",
+        "description": "關注的作物或全市場價格創下時段新高時提醒。",
         "cropLabel": "選擇作物",
         "addCrop": "訂閱此作物最高價",
         "addAll": "訂閱全品類最高價",

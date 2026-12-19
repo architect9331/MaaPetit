@@ -497,7 +497,7 @@ export default {
     "priceSubscriptions": {
         "tabTitle": "가격 알림",
         "title": "최고가 알림",
-        "description": "구독한 작물의 가격이나 시장 전체의 최고가가 현재 시간대의 최고 기록을 경신하면 알려 드립니다.",
+        "description": "관심 작물이나 시장 전체의 가격이 시간대별 최고가를 경신하면 알려 드립니다.",
         "cropLabel": "작물 선택",
         "addCrop": "이 작물 최고가 알림",
         "addAll": "전체 최고가 알림",

@@ -497,7 +497,7 @@ export default {
     "priceSubscriptions": {
         "tabTitle": "価格通知",
         "title": "最高価格アラート",
-        "description": "登録した作物の価格または市場全体の最高価格が現在の時間帯で最高値を更新すると通知します。",
+        "description": "登録した作物や市場全体の価格が時間帯の最高値を更新すると通知します。",
         "cropLabel": "作物を選択",
         "addCrop": "この作物の最高値を通知",
         "addAll": "全作物の最高値を通知",
