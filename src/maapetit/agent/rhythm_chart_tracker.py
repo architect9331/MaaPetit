@@ -47,6 +47,18 @@ whatever the session's clock does, and ``tempo`` gives the session clock its bar
 as one tempo is left (or a countdown fits only one), ``clock`` that tempo's grid;
 ``snap_tempo`` puts a whoosh-spacing estimate on the library tempo. A tempo placed late
 is scored only from the rounds whose key evidence is still kept.
+
+Known chart
+-----------
+When the song card before the song named the chart (``know``; the song's charts when
+the card's difficulty was not read), only those hypotheses are scored, their tempo is the
+session's from the start, and a session that began right after the card favours their
+first round. On an approximate start their grid is placed by the host's notes themselves:
+the offset within ``CHART_SHIFT_SLOTS`` sixteenths of the start at which the most detected
+notes fall on a chart round's notes (no whole-sixteenth ambiguity, and the first round's
+notes are enough). Known charts that do not fit, or whose grid the notes cannot place,
+``KNOWN_MISFIT_ROUNDS`` rounds in a row before one is locked were misread: the whole
+library is scored again from the next rounds.
 """
 from __future__ import annotations
 
@@ -100,6 +112,12 @@ TEMPO_GROUP_TOL = 0.001
 PHASE_FIT_MIN_NOTES = 6      # detected notes, and how well their sixteenth phases agree
 PHASE_FIT_MIN_R = 0.75       # (resultant length), to place a grid on an approximate start;
                              # wrong tempos reached 0.63-0.65 on six notes live
+CHART_SHIFT_SLOTS = 1.5      # a known chart's grid is searched this far around an approximate start
+CHART_SHIFT_TOL_SLOTS = 0.2  # a detection this close to a predicted note matches it
+CHART_SHIFT_MIN_NOTES = 2    # matched notes that place a known chart's grid
+CHART_SHIFT_ROUNDS = 4       # tracker rounds whose notes place it (the lock fit refines it later)
+CHART_SHIFT_PULL = 0.5       # matched notes one sixteenth of distance from the start is worth
+KNOWN_MISFIT_ROUNDS = 3      # rounds in a row a known chart does not fit before it is dropped
 EVIDENCE_KEEP_SEC = 7.0      # rounds scored late must be this recent (KeyEvidence keeps 8 s)
 
 
@@ -225,6 +243,8 @@ class ChartTracker:
         self._locked: tuple[int, int] | None = None
         self._countdown_group: int | None = None
         self._complete: dict[int, int] = {}   # per tempo: last round scored on complete evidence
+        self._known: tuple[int, ...] = ()     # the charts the song card named
+        self._known_misfits = 0               # rounds in a row they did not fit
         self.rejection: Rejection | None = None   # why the last evaluate gave no plan
 
     def begin(self, listen: float, *, play: bool = False, approximate: bool = False) -> None:
@@ -263,6 +283,29 @@ class ChartTracker:
                     self._prior[c] += TEMPO_MISMATCH_PRIOR
         self._countdown_group = fitting.pop() if len(fitting) == 1 else None
 
+    def know(self, numbers: Sequence[int], *, from_start: bool = False) -> bool:
+        """The song card named the charts ``numbers`` (one song): score only their
+        hypotheses (see Known chart in the module docstring). ``from_start``: the session
+        began at the first round after the card, which they then favour. False when the
+        library has none of them or they are not one tempo (nothing changes)."""
+        wanted = {int(n) for n in numbers}
+        indices = tuple(c for c, chart in enumerate(self.charts) if chart.number in wanted)
+        if not indices or len({self._group_of[c] for c in indices}) != 1:
+            return False
+        self._known = indices
+        self._known_misfits = 0
+        for c in range(len(self.charts)):
+            if c not in indices:
+                self._alive[c][:] = False
+            elif from_start:
+                self._prior[c][0] = max(float(self._prior[c][0]), SONG_START_PRIOR)
+        return True
+
+    @property
+    def known(self) -> tuple[Chart, ...]:
+        """The charts the song card named, while they are still trusted (else empty)."""
+        return tuple(self.charts[c] for c in self._known)
+
     # ------------------------------------------------------------- queries
     @property
     def locked(self) -> tuple[Chart, int] | None:
@@ -277,9 +320,9 @@ class ChartTracker:
         return self._fit
 
     def tempo(self) -> float | None:
-        """The session's bar: fitted once locked, else the only tempo still alive (on an
-        approximate start: the only one placed), else the tempo a countdown fitted alone;
-        None while several are possible."""
+        """The session's bar: fitted once locked, else the known chart's, else the only
+        tempo still alive (on an approximate start: the only one placed), else the tempo a
+        countdown fitted alone; None while several are possible."""
         if self._fit is not None:
             return self._fit[1]
         group = self._tempo_group()
@@ -361,7 +404,40 @@ class ChartTracker:
         plan = self._plan(best, columns, evidence, detections, whooshes)
         if plan is not None:
             plan.correction = plan.listen - float(listen)
+        self._check_known(plan)
         return plan
+
+    def _check_known(self, plan: RoundPlan | None) -> None:
+        """Drop known charts that keep misfitting before one is locked (misread card)."""
+        if not self._known:
+            return
+        if plan is not None or self._locked is not None:
+            self._known_misfits = 0
+            return
+        rejection = self.rejection
+        misfit = rejection is not None and (
+            rejection.reason in ("misses", "extras", "unheard", "none", "unplaced")
+            # No clear leader, and the best of them misses notes too.
+            or (rejection.reason == "lead" and rejection.misses > MAX_MISSES)
+        )
+        if misfit:
+            self._known_misfits += 1
+        if self._known_misfits >= KNOWN_MISFIT_ROUNDS:
+            self._release()
+
+    def _release(self) -> None:
+        """Score the whole library again; rounds already over are not scored again, since
+        their key evidence may be gone (``advance`` starts each tempo at its kept rounds)."""
+        self._known = ()
+        self._known_misfits = 0
+        self._locked = None
+        self._fit = None
+        self._points = {}
+        self._complete = {}
+        for c in range(len(self.charts)):
+            self._alive[c][:] = True
+            self._round_scores[c] = {}
+            self._prior[c][:] = 0.0
 
     def advance(
         self, evidence: Evidence, whooshes: Sequence[float] = (), detections: Sequence[Detection] = ()
@@ -390,8 +466,8 @@ class ChartTracker:
             s16 = bar / 16.0
             last_col = (COLUMNS / 2.0 - 0.5 + SLOT_OFFSET + KEY_SCORE_SLOTS) * s16
             newest = math.floor((done - last_col - anchor) / (2.0 * bar))
-            # A tempo placed late starts at the rounds whose key evidence is still kept:
-            # older ones would read as silence.
+            # A tempo placed late (or the library after a misread card) starts at the
+            # rounds whose key evidence is still kept: older ones would read as silence.
             first_col = (SLOT_OFFSET - KEY_SCORE_SLOTS) * s16 - max(abs(d) for d in DELTA.values())
             kept = math.ceil((done - EVIDENCE_KEEP_SEC - first_col - anchor) / (2.0 * bar))
             for n in range(max(self._complete.get(g, -1) + 1, kept, 0), newest + 1):
@@ -447,6 +523,8 @@ class ChartTracker:
 
     # ------------------------------------------------------------ internals
     def _tempo_group(self) -> int | None:
+        if self._known:
+            return self._group_of[self._known[0]]
         if self._anchor is not None:
             groups = {self._group_of[c] for c in range(len(self.charts)) if self._alive[c].any()}
             if self._approx:
@@ -458,21 +536,26 @@ class ChartTracker:
     def _grid_of(
         self, group: int, whooshes: Sequence[float], detections: Sequence[Detection]
     ) -> tuple[float, float, bool]:
-        """``(anchor, bar, placed)`` of a tempo's round grid (see Clock in the module
-        docstring). ``placed`` is False while an approximate start has neither notes that
-        agree on the grid's sixteenths nor a whoosh on it."""
+        """``(anchor, bar, placed)`` of a tempo's round grid (see Clock and Known chart in
+        the module docstring). ``placed`` is False while an approximate start has neither
+        notes that agree on the grid's sixteenths (on the known chart's notes, for its
+        tempo) nor a whoosh on it."""
         if self._fit is not None and self._locked is not None and self._group_of[self._locked[0]] == group:
             return self._fit[0], self._fit[1], True
+        known = bool(self._known) and self._group_of[self._known[0]] == group
         key = (
             self._anchor, len(whooshes), whooshes[-1] if whooshes else None,
             len(detections), detections[-1].t if detections else None,
+            tuple((c, tuple(np.flatnonzero(self._alive[c]))) for c in self._known) if known else None,
         )
         cached = self._grids.get(group)
         if cached is not None and cached[0] == key:
             return cached[1]
         bar = self._group_bar[group]
         anchor = (float(self._anchor) if self._anchor is not None else 0.0) + self._anchor_bars * bar
-        shift = self._phase_shift(anchor, bar, detections) if self._approx else None
+        shift = None
+        if self._approx:
+            shift = self._chart_shift(anchor, bar, detections) if known else self._phase_shift(anchor, bar, detections)
         if shift is not None:
             anchor += shift
         offsets = []
@@ -510,6 +593,53 @@ class ChartTracker:
         if math.hypot(c, s) < PHASE_FIT_MIN_R:
             return None
         return math.atan2(s, c) / (2.0 * np.pi) * s16
+
+    def _chart_shift(self, anchor: float, bar: float, detections: Sequence[Detection]) -> float | None:
+        """Offset of the known chart's grid from an approximate start, from the host's notes.
+
+        For every first round still alive, the detected notes (minus their key's
+        ``DELTA``) are paired with the notes of the chart's rounds they could be, within
+        ``CHART_SHIFT_SLOTS`` sixteenths; the offset the most pairs agree on (within
+        ``CHART_SHIFT_TOL_SLOTS``) wins, less ``CHART_SHIFT_PULL`` per sixteenth from the
+        start, plus a little for a first round a prior favours. None until
+        ``CHART_SHIFT_MIN_NOTES`` notes agree.
+        """
+        if not self._known or len(detections) < CHART_SHIFT_MIN_NOTES:
+            return None
+        s16 = bar / 16.0
+        reach = CHART_SHIFT_SLOTS * s16
+        tol = CHART_SHIFT_TOL_SLOTS * s16
+        onsets = np.array([d.t - DELTA.get(d.key, 0.0) for d in detections], dtype=np.float64)
+        u = onsets - anchor
+        onsets = onsets[(u >= -reach) & (u < 2.0 * bar * CHART_SHIFT_ROUNDS + reach)]
+        if len(onsets) < CHART_SHIFT_MIN_NOTES:
+            return None
+        best: tuple[float, float] | None = None   # value, shift
+        for c, first in ((c, f) for c in self._known for f in np.flatnonzero(self._alive[c])):
+            chart = self.charts[c]
+            times: list[float] = []
+            for n in range(CHART_SHIFT_ROUNDS):
+                j = int(first) + n
+                if j >= len(chart.rounds):
+                    break
+                start = anchor + 2.0 * n * bar
+                times.extend(start + (note.slot + SLOT_OFFSET) * s16 for note in chart.rounds[j].notes)
+            if len(times) < CHART_SHIFT_MIN_NOTES:
+                continue
+            diff = (onsets[:, None] - np.array(times)[None, :]).ravel()
+            cand = np.sort(diff[np.abs(diff) <= reach])
+            if len(cand) < CHART_SHIFT_MIN_NOTES:
+                continue
+            # Windows 2 tol wide over the sorted differences: the most pairs in one.
+            ends = np.searchsorted(cand, cand + 2.0 * tol, side="right")
+            counts = ends - np.arange(len(cand))
+            bonus = 0.5 if self._prior[c][first] > 0.0 else 0.0
+            for i in np.flatnonzero(counts >= CHART_SHIFT_MIN_NOTES):
+                shift = float(cand[i:ends[i]].mean())
+                value = float(counts[i]) - CHART_SHIFT_PULL * abs(shift) / s16 + bonus
+                if best is None or value > best[0]:
+                    best = (value, shift)
+        return best[1] if best is not None else None
 
     def _columns(self, n: int, start: float, bar: float, evidence: Evidence) -> _Columns:
         s16 = bar / 16.0

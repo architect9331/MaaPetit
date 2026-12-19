@@ -374,6 +374,70 @@ class TrackerTest(unittest.TestCase):
             self.assert_plan_matches(plan, song.truth[n], listen, c.bar, tol=0.006)
         self.assertGreaterEqual(planned, 3)
 
+    def test_a_known_chart_is_followed_from_its_first_round(self) -> None:
+        c = chart(21)
+        song = play(c, rounds=6, seed=21)
+        tracker = ChartTracker(LIBRARY)
+        self.assertTrue(tracker.know([21], from_start=True))
+        self.assertEqual(tracker.known, (c,))
+        self.assertAlmostEqual(tracker.tempo() or 0.0, c.bar, delta=0.001)   # before any round
+        plans = run(tracker, song)
+        for n, plan in enumerate(plans):
+            with self.subTest(round=n + 1):
+                assert plan is not None
+                self.assertEqual((plan.chart, plan.chart_round), (c, n))
+                self.assert_plan_matches(plan, song.truth[n], song.listens[n], c.bar, tol=0.006)
+        self.assertEqual(tracker.known, (c,))
+
+    def test_know_takes_charts_of_one_tempo_it_has(self) -> None:
+        tracker = ChartTracker(LIBRARY)
+        self.assertFalse(tracker.know([99]))
+        self.assertFalse(tracker.know([3, 21]))   # two tempos: nothing changes
+        self.assertEqual(tracker.known, ())
+        self.assertIsNone(tracker.tempo())
+        self.assertTrue(tracker.know([19, 20, 21]))   # the card's level was not read
+        self.assertEqual([x.number for x in tracker.known], [19, 20, 21])
+        tracker.reset()
+        self.assertEqual(tracker.known, ())
+
+    def test_a_known_chart_places_a_banner_start_from_its_first_round(self) -> None:
+        # The whoosh was masked and the banner start is off, by up to more than half a
+        # sixteenth (60 ms here), where the notes' sixteenth phases alone would put the
+        # grid a whole sixteenth off. The known chart's notes place it from round 1.
+        c = chart(21)
+        for error in (-0.10, -0.05, 0.0, 0.05):
+            with self.subTest(error=error):
+                song = play(c, rounds=5, seed=31)
+                tracker = ChartTracker(LIBRARY)
+                tracker.know([21], from_start=True)
+                tracker.begin(song.listens[0] + error, approximate=True)
+                planned = []
+                for n, listen in enumerate(song.listens):
+                    end = listen + c.bar + 0.1   # the LISTEN bar's evidence is complete
+                    song.evidence.final = end
+                    plan = tracker.evaluate(listen + error, song.evidence, [d for d in song.detections if d.t <= end])
+                    if plan is not None:
+                        planned.append(n)
+                        self.assert_plan_matches(plan, song.truth[n], listen, c.bar, tol=0.006)
+                self.assertEqual(planned, list(range(len(song.listens))))
+
+    def test_a_misread_card_gives_way_to_the_library(self) -> None:
+        # The card named a chart of the same tempo that is not the one playing.
+        c = chart(21)
+        song = play(c, rounds=12, seed=41)
+        tracker = ChartTracker(LIBRARY)
+        tracker.know([23], from_start=True)
+        plans = run(tracker, song)
+        self.assertEqual(tracker.known, ())
+        for n, plan in enumerate(plans):
+            if plan is not None:
+                self.assertIs(plan.chart, c, n + 1)
+                self.assertEqual([x.slot for x in plan.notes], [s for s, _ in song.truth[n]], n + 1)
+        self.assertGreaterEqual(sum(p is not None for p in plans), len(plans) - 6)
+        locked = tracker.locked
+        assert locked is not None
+        self.assertIs(locked[0], c)
+
     def test_a_tempo_placed_late_skips_rounds_whose_evidence_is_gone(self) -> None:
         # A banner start whose notes reach the tracker only 15.4 s in (bar 1.82 s): the
         # grid is placed then, and rounds whose notes are older than EVIDENCE_KEEP_SEC
