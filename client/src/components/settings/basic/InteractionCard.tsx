@@ -84,7 +84,7 @@ export function InteractionCard() {
           </div>
         </div>
         <div className="mp-set-row-right">
-          <SwitchButton value={showOptionPreview} onChange={(v) => setShowOptionPreview(v)} />
+          <SwitchButton ariaLabel={t('settings.showOptionPreview')} value={showOptionPreview} onChange={(v) => setShowOptionPreview(v)} />
         </div>
       </div>
 
@@ -96,7 +96,7 @@ export function InteractionCard() {
           </div>
         </div>
         <div className="mp-set-row-right">
-          <SwitchButton value={confirmBeforeDelete} onChange={(v) => setConfirmBeforeDelete(v)} />
+          <SwitchButton ariaLabel={t('settings.confirmBeforeDelete')} value={confirmBeforeDelete} onChange={(v) => setConfirmBeforeDelete(v)} />
         </div>
       </div>
 
