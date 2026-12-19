@@ -714,6 +714,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         </div>
         <div className="min-w-0 flex-1">
           <TabRail<StatsReportKind>
+            className="mp-rail-sm"
             overflowMode="menu"
             overflowLabel={t('stats.page.reportKinds.label')}
             ariaLabel={t('stats.page.reportKinds.label')}
@@ -814,6 +815,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
         )}
         <Button
           variant="quiet"
+          size="sm"
           iconOnly
           icon={<RefreshCw className={clsx('h-3.5 w-3.5', loading && 'animate-spin')} />}
           ariaLabel={t('stats.page.header.refresh')}
