@@ -70,7 +70,6 @@ def label(text, x, y):
 def runtime():
     runner = Mock(spec=rhythm.RhythmChallenge)
     runner.anchor_roi.side_effect = tuple
-    runner.panel_roi.side_effect = tuple
     runner.capture.return_value = np.zeros((80, 120, 3), np.uint8)
     runner._accept_prompt.side_effect = lambda screen: rhythm.RhythmChallenge._accept_prompt(runner, screen)
     runner.stopped = False
@@ -162,20 +161,17 @@ def test_settlement_waits_for_world_after_dismissal(monkeypatch):
     world = [label("Esc", 30, 12), label("Tab", 1200, 600)]
     runner.ui = Mock()
     runner.ui.is_main_hud.return_value = False
-    stats = [label("1", 705, 330), label("7", 928, 330)]
-    runner.ocr.side_effect = [world, results, results, stats, results, [], world]
+    runner.ocr.side_effect = [world, results, results, [], world]
     runner.click_panel.return_value = True
     monkeypatch.setattr(rhythm.task_time, "monotonic", lambda: 0)
-    result = rhythm.RhythmChallenge._settle(runner)
-    assert result and (result.good, result.missed) == (1, 7)
-    assert runner.ocr.call_args_list[3].kwargs["roi"] == (500, 272, 470, 84)
+    assert rhythm.RhythmChallenge._settle(runner)
     assert runner.click_panel.call_count == 2
-    assert runner.ocr.call_count == 7
+    assert runner.ocr.call_count == 5
 
 
 def test_no_extra_signup_after_configured_count():
     runner = runtime()
-    runner._settle.return_value = rhythm.Screen(runner, []).scores()
+    runner._settle.return_value = True
     assert rhythm.RhythmChallenge.run_challenges(runner, 2, 60)
     assert [call.kwargs["first"] for call in runner._signup.call_args_list] == [True, False]
     assert runner._settle.call_count == 2
@@ -207,24 +203,6 @@ def test_invalid_options(value):
             rhythm.parse_settings({key: value})
 
 
-def test_scores_distinguish_zero_from_missing_and_ignore_unrelated_labels():
-    runner = runtime()
-    hits = [label("999", 20, 30), label("星空漫游指北", 600, 230),
-            label("简单", 610, 260), label("1440*日", 350, 330),
-            label("4800", 350, 450), label("第 2 名", 900, 370),
-            label("34", 680, 288), label("0", 680, 325),
-            label("34 Full Combo", 910, 290), label("0", 920, 330),
-            label("今日剩余可获取街乐果冻：0", 540, 450)]
-    result = rhythm.Screen(runner, hits).scores()
-    assert result == rhythm.Results("星空漫游指北", "简单", 1440, 4800, 2, 34, 0, 0, 34, None, 0)
-    assert "本场街乐果冻 ?" in result.describe()
-    second = rhythm.Screen(runner, [label("40", 910, 460)]).scores()
-    report = rhythm.summary([result, second], 125)
-    assert "2 分 5 秒" in report
-    assert "1440（仅识别 1 场）" in report
-    assert "40（仅识别 1 场）" in report
-
-
 @pytest.mark.parametrize(("first", "limit"), [(True, 45), (False, 100)])
 def test_signup_deadline(monkeypatch, first, limit):
     runner = runtime()
@@ -254,10 +232,10 @@ def test_result_without_return_to_world_does_not_count(monkeypatch):
     clock = iter([0, 99, 100])
     monkeypatch.setattr(rhythm.task_time, "monotonic", lambda: next(clock))
     runner.ocr.return_value = [label("本场奖励", 590, 433), label("舞台总成绩", 378, 413)]
-    assert rhythm.RhythmChallenge._settle(runner) is None
+    assert not rhythm.RhythmChallenge._settle(runner)
     runner.click_panel.assert_called_once()
     monkeypatch.setattr(rhythm.task_time, "monotonic", lambda: 100)
-    runner._settle.return_value = None
+    runner._settle.return_value = False
     assert not rhythm.RhythmChallenge.run_challenges(runner, 2, 30)
     runner._signup.assert_called_once()
     assert "完成 0 场" in runner.log.call_args.args[0]
