@@ -370,6 +370,36 @@ export default function AggregatorPage() {
   );
   const desktopTabs = useMemo<TabRailItem<string>[]>(() => {
     return [
+      {
+        id: 'shoppingList',
+        domId: 'aggregator-tab-shopping-list',
+        content: (
+          <>
+            <ShoppingCart className="size-4 shrink-0" />
+            <span className="sr-only">{t('aggregator.shoppingList')}</span>
+            <span className="tabular-nums">{totalQuantity}</span>
+          </>
+        ),
+        title: t('aggregator.shoppingList'),
+        ariaLabel: t('aggregator.shoppingList') + ' · ' + totalQuantity,
+        controls: 'aggregator-panel',
+      },
+      ...(isDesktopRuntime ? [
+        {
+          id: 'priceSubscriptions',
+          domId: 'aggregator-tab-price-subscriptions',
+          content: (
+            <>
+              <TrendingUp className="size-4 shrink-0" />
+              <span className="sr-only">{t('aggregator.priceSubscriptions.tabTitle')}</span>
+              <span className="tabular-nums">{priceSubscriptions.length}</span>
+            </>
+          ),
+          title: t('aggregator.priceSubscriptions.tabTitle'),
+          ariaLabel: t('aggregator.priceSubscriptions.tabTitle') + ' · ' + priceSubscriptions.length,
+          controls: 'aggregator-panel',
+        },
+      ] : []),
       ...visibleChannels.map((name) => {
         const label = t(`aggregator.channels.${name}`);
         return {
@@ -380,36 +410,8 @@ export default function AggregatorPage() {
           controls: 'aggregator-panel',
         };
       }),
-      {
-        id: 'shoppingList',
-        domId: 'aggregator-tab-shopping-list',
-        content: (
-          <>
-            <ShoppingCart className={`w-3.5 h-3.5 shrink-0 ${activePanel === 'shoppingList' ? 'text-accent' : ''}`} />
-            <span>{t('aggregator.shoppingList')}</span>
-            <span className="tabular-nums">{totalQuantity}</span>
-          </>
-        ),
-        ariaLabel: t('aggregator.shoppingList'),
-        controls: 'aggregator-panel',
-      },
-      ...(isDesktopRuntime ? [
-        {
-          id: 'priceSubscriptions',
-          domId: 'aggregator-tab-price-subscriptions',
-          content: (
-            <>
-              <TrendingUp className="w-3.5 h-3.5 shrink-0" />
-              <span>{t('aggregator.priceSubscriptions.tabTitle')}</span>
-              <span className="tabular-nums">{priceSubscriptions.length}</span>
-            </>
-          ),
-          ariaLabel: t('aggregator.priceSubscriptions.tabTitle'),
-          controls: 'aggregator-panel',
-        },
-      ] : []),
     ];
-  }, [visibleChannels, t, activePanel, totalQuantity, isDesktopRuntime, priceSubscriptions.length]);
+  }, [visibleChannels, t, totalQuantity, isDesktopRuntime, priceSubscriptions.length]);
   const selectedPanelValue = activePanel === 'channel' ? `channel:${channel}` : activePanel;
   const handlePanelChange = (nextValue: string) => {
     if (nextValue === 'shoppingList') {
