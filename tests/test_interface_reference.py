@@ -25,10 +25,13 @@ def test_interface_reference():
     game_keys = {key for key in options if key.startswith("GameKey_")}
     assert game_keys <= set(keys["global_option"])
     assert game_keys <= set(keys["setting"][0]["option"])
+    profile = load("options/Runtime.json")["option"]["GameDisplayProfile"]
     for locale in ("zh-cn", "en-us"):
         doc = (ROOT / "docs" / locale / "protocol/interface-schema.md").read_text(encoding="utf-8")
-        for path in manifest["languages"].values():
-            assert path in doc
+        for locale_key, path in manifest["languages"].items():
+            assert f'"{locale_key}": "{path}"' in doc or f"`{locale_key}` → `{path}`" in doc
+        for item in profile["cases"]:
+            assert f"`{item['name']}`" in doc
         for controller in manifest["controller"]:
             assert controller["name"] in doc
         for key in options | tasks.keys():

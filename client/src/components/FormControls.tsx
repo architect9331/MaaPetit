@@ -76,6 +76,8 @@ export function SwitchField({ label, hint, value, onChange, disabled }: SwitchFi
 // ============ TextInput 文本输入框（纯输入框，无标签） ============
 
 interface TextInputProps {
+  ariaLabel?: string;
+  describedBy?: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -89,7 +91,7 @@ interface TextInputProps {
   integerOnly?: boolean;
 }
 
-interface HotkeyInputProps {
+interface HotkeyInputProps extends Pick<TextInputProps, 'ariaLabel' | 'describedBy' | 'hasError'> {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -115,6 +117,8 @@ const PIPELINE_HOTKEY_KEY_NAMES: Record<string, string> = {
 };
 
 export function TextInput({
+  ariaLabel,
+  describedBy,
   value,
   onChange,
   placeholder,
@@ -130,6 +134,8 @@ export function TextInput({
   return (
     <input
       type={type}
+      aria-label={ariaLabel}
+      aria-describedby={describedBy}
       aria-invalid={hasError || undefined}
       autoComplete={sensitive ? 'off' : undefined}
       spellCheck={sensitive ? false : undefined}
@@ -317,6 +323,9 @@ export function buildHotkeyCombo(
 }
 
 export function HotkeyInput({
+  ariaLabel,
+  describedBy,
+  hasError,
   value,
   onChange,
   placeholder,
@@ -329,6 +338,9 @@ export function HotkeyInput({
   return (
     <input
       type="text"
+      aria-label={ariaLabel}
+      aria-describedby={describedBy}
+      aria-invalid={hasError || undefined}
       readOnly
       value={value}
       placeholder={
@@ -366,7 +378,7 @@ export function TimeInput({ value, onChange, disabled, className }: TimeInputPro
 
 // ============ FileInput 文件路径输入框（纯输入框+浏览按钮，无标签） ============
 
-interface FileInputProps {
+interface FileInputProps extends Pick<TextInputProps, 'ariaLabel' | 'describedBy' | 'hasError'> {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -384,6 +396,9 @@ const defaultFileFilters = [
 ];
 
 export function FileInput({
+  ariaLabel,
+  describedBy,
+  hasError,
   value,
   onChange,
   placeholder,
@@ -430,6 +445,9 @@ export function FileInput({
   return (
     <div className={clsx('flex min-w-0 gap-2', className)}>
       <TextInput
+        ariaLabel={ariaLabel}
+        describedBy={describedBy}
+        hasError={hasError}
         value={value}
         onChange={onChange}
         placeholder={placeholder}

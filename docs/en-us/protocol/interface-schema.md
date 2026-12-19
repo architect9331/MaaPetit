@@ -1,6 +1,6 @@
 # Interface & Task Schema
 
-MaaPetit implements the MaaFramework ProjectInterface v2 contract split across a root `interface.json` manifest and ten modular fragments under `options/` and `tasks/` at the repository root.
+MaaPetit implements the MaaFramework ProjectInterface v2 contract split across a root `interface.json` manifest and modular fragments under `options/` and `tasks/` at the repository root.
 
 > [!IMPORTANT]
 > `tasks/*.json` and `options/*.json` sit at the repository root alongside `interface.json`, not inside `resource/`. Only `resource/i18n/*.json`, `resource/pipeline/*.json`, `resource/model/**`, and `resource/image/**` live under `resource/`.
@@ -20,11 +20,11 @@ MaaPetit implements the MaaFramework ProjectInterface v2 contract split across a
 | `mirrorchyan_rid` | `string` | `"MaaPetit"` | MirrorChyan project identifier (`mirrorchyan_multiplatform: true`) |
 | `auto_update_ui` / `auto_update_maafw` | `boolean` | `true` | Enables client UI and MaaFramework update checks |
 | `icon` | `string` | `"resource/icon.png"` | Application icon relative to repository root |
-| `agent_OS` | `string[]` | `["win", "linux"]` | Supported operating system targets |
+| `agent_OS` | `string[]` | `["win", "linux", "mac"]` | Supported operating system targets |
 | `languages` | `object` | `zh_cn`, `zh_tw`, `en_us`, `ja_jp`, `ko_kr`, `vi_vn` | Maps locale codes to translation JSON files |
 | `controller` | `object[]` | `[petit_windows, petit_linux_gamescope, petit_linux_portal, petit_macos]` | Win32, Linux and macOS controller definitions (filtered by backend OS) |
 | `resource` | `object[]` | `[default]` | Points MaaFramework at `./resource` for Windows, Linux and macOS controllers |
-| `agent` | `object` | `child_exec`, `child_args` | Spawns `./python/python.exe -u ./agent/main.py <socket_id>` (auto-resolved on Linux) |
+| `agent` | `object` | `child_exec`, `child_args` | Spawns `./python/python.exe -u -m maapetit.agent <socket_id>` (auto-resolved on Linux) |
 | `group` | `object[]` | 6 task groups | UI grouping metadata (`routine`, `game_control`, `periodic`, `experimental`, `daily`, `developer`) |
 | `telemetry` | `object` | `sentry` config | Production crash/trace DSN and diagnostic upload endpoints |
 | `import` | `string[]` | Ordered fragment paths | Ordered list of `options/*.json` and `tasks/*.json` fragments |
@@ -90,7 +90,7 @@ The `petit_macos` controller uses ScreenCaptureKit and GlobalEvent with a 720 px
 
 ### Localization (`$i18n_key`) Resolution
 
-`languages` maps six locale codes to three translation dictionaries:
+`languages` maps each supported locale code to its own translation dictionary:
 
 - `zh_cn` → `resource/i18n/zh_cn.json`
 - `zh_tw` → `resource/i18n/zh_tw.json`

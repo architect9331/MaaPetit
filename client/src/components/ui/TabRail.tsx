@@ -754,6 +754,14 @@ function ScrollTabRail<T extends string>({
     (event: ReactKeyboardEvent<HTMLElement>, currentId: T) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.target !== event.currentTarget) return;
+      if (event.key === 'F2' && editable?.onStartEdit && !editable.editing) {
+        const item = items.find((it) => it.id === currentId);
+        if (item && !isDisabledItem(item)) {
+          event.preventDefault();
+          editable.onStartEdit(currentId);
+        }
+        return;
+      }
       if (isEditable && (event.key === 'Enter' || event.key === ' ')) {
         event.preventDefault();
         const currentItem = items.find((item) => item.id === currentId);
@@ -790,7 +798,7 @@ function ScrollTabRail<T extends string>({
       if (nextItem.id !== activeId) onSelect(nextItem.id);
       itemRefs.current.get(nextItem.id)?.focus();
     },
-    [activeId, editable?.editing?.id, isEditable, items, onSelect],
+    [activeId, editable, isEditable, items, onSelect],
   );
 
   const selectItem = (item: TabRailItem<T>) => {
@@ -860,6 +868,7 @@ function ScrollTabRail<T extends string>({
                     item.disabled && 'opacity-50 cursor-not-allowed',
                   )}
                   onClick={() => selectItem(item)}
+                  aria-keyshortcuts={editable?.onStartEdit ? 'F2' : undefined}
                   onDoubleClick={(event) => {
                     if (!editable?.onStartEdit || isDisabledItem(item) || editing) return;
                     if ((event.target as HTMLElement | null)?.closest('.mp-rail-tab-close')) {

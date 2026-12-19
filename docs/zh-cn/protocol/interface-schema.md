@@ -44,7 +44,7 @@ MaaPetit 采用 MaaFramework ProjectInterface v2 规范（`interface_version: 2`
 | `mirrorchyan_rid` | `"MaaPetit"` | Mirror酱分发资源 ID，`mirrorchyan_multiplatform` 设为 `true` |
 | `auto_update_ui` / `auto_update_maafw` | `true` / `true` | 允许客户端托管界面与底层框架更新检查 |
 | `icon` | `"resource/icon.png"` | 应用图标相对路径 |
-| `agent_OS` | `["win", "linux"]` | 当前支持的目标操作系统标识 |
+| `agent_OS` | `["win", "linux", "mac"]` | 当前支持的目标操作系统标识 |
 
 ### 多语言映射与 `$i18n_key` 解析
 

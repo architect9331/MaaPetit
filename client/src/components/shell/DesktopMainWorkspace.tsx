@@ -231,6 +231,7 @@ function resolvePresetIcon(preset: PresetItem): string {
   const name = preset.name.toLowerCase();
   const icon = preset.icon?.toLowerCase();
   if (name.includes('daily') || icon === 'gift') return GAME_ICONS.gift;
+  if (name === 'coastalfishing') return GAME_ICONS.shell;
   if (name.includes('bazaar') || name.includes('bridge')) return GAME_ICONS.starsea;
   if (name.includes('fish') || icon === 'fish' || icon === 'compass') return GAME_ICONS.fish;
   if (name.includes('cook')) return GAME_ICONS.dish;

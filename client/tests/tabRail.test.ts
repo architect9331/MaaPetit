@@ -317,6 +317,28 @@ describe('TabRail wheel and selection behavior', () => {
     expect(tabs.map(tabIndex)).toEqual(['0', '-1', '-1']);
   });
 
+  it('renames the focused workflow on F2 without switching workflows', async () => {
+    const onSelect = vi.fn();
+    const onStartEdit = vi.fn();
+    await render(
+      React.createElement(TabRail, {
+        mode: 'editable',
+        ariaLabel: 'Workflows',
+        activeId: 'a',
+        items: [{ id: 'a', content: 'A' }, { id: 'b', content: 'B' }],
+        onSelect,
+        editable: { editing: null, closeLabel: 'Close', onStartEdit },
+      }),
+    );
+    const tab = dom.document.body.elements('div')
+      .find((el) => el.getAttribute('data-mp-tab-id') === 'b');
+    await React.act(async () => {
+      tab!.dispatchEvent({ type: 'keydown', key: 'F2', preventDefault: vi.fn() } as never);
+    });
+    expect(onStartEdit).toHaveBeenCalledWith('b');
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it('keeps editable-tab context menus separate from selection', async () => {
     const onSelect = vi.fn();
     const onContextMenu = vi.fn();

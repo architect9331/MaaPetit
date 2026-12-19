@@ -497,6 +497,25 @@ export function TaskList({
   // 滚动容器引用
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
+  const previousQueue = useRef(instance);
+  useEffect(() => {
+    const previous = previousQueue.current;
+    previousQueue.current = instance;
+    if (!instance || previous?.id !== instance.id ||
+        previous.selectedTasks.length !== instance.selectedTasks.length + 1) return;
+    const removed = previous.selectedTasks.findIndex(
+      (task) => !instance.selectedTasks.some((current) => current.id === task.id),
+    );
+    if (removed < 0) return;
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const target = instance.selectedTasks[Math.min(removed, instance.selectedTasks.length - 1)];
+      const buttons = scrollContainerRef.current?.querySelectorAll<HTMLElement>('[data-task-select]');
+      Array.from(buttons ?? []).find((button) => button.dataset.taskSelect === target?.id)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [instance]);
+
   // 当添加新任务后自动滚动到底部
   useEffect(() => {
     if (lastAddedTaskId && scrollContainerRef.current) {
