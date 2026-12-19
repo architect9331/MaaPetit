@@ -732,7 +732,6 @@ export const MinimapOverlay: React.FC = () => {
                 syncPrefsToMain({ opacity: next });
               }}
               className="w-12"
-              data-mp-tooltip={`${t('minimap.opacity')} ${Math.round(opacity * 100)}%`}
             />
           )}
           {!snapshot?.active && islands.length > 0 && (
