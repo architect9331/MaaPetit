@@ -14,6 +14,7 @@ import {
   type SolveMultiRecipeResult as Layout,
 } from './flowerHybrid';
 import { exactFlowerCandidate } from './flowerExact';
+import { annealFlowerCandidate } from './flowerAnneal';
 
 type Field = Pick<Layout, 'rows' | 'cols' | 'cells' | 'obstacles' | 'boundaryMode'>;
 
@@ -145,6 +146,10 @@ export function solveFlowerPlan(
   const decode = (grid: Int8Array) => Array.from(grid, v =>
     v > 0 ? { family: params.family, color: best.parentColors[v - 1] } : null);
   const refine = () => {
+    annealFlowerCandidate(params, best, (grid, score) => {
+      inspected ??= inspect(params, best);
+      return betterScore(params, score, inspected.score) && consider({ ...best, cells: decode(grid) }, score);
+    });
     refinePairs(params, best, (grid, score) => {
       inspected ??= inspect(params, best);
       return betterScore(params, score, inspected.score) && consider({ ...best, cells: decode(grid) }, score);

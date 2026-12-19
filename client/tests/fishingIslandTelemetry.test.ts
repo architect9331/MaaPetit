@@ -334,7 +334,12 @@ describe('buildIslandLiveActivity', () => {
   it('defaults new users to dynamic-island + top-center while preserving classic for legacy configs', () => {
     expect(defaultFishingOverlaySettings.uiMode).toBe('dynamic-island');
     expect(defaultFishingOverlaySettings.position).toBe('top-center');
-    expect(defaultFishingOverlaySettings.islandCollapseMode).toBe('never');
+    expect(defaultFishingOverlaySettings.islandCollapseMode).toBe('pinned-header');
+    expect(normalizeFishingOverlaySettings(undefined).islandCollapseMode).toBe('pinned-header');
+    for (const islandCollapseMode of ['never', 'hover-only', 'auto-dot', 'pinned-header'] as const) {
+      expect(normalizeFishingOverlaySettings({ islandCollapseMode }).islandCollapseMode)
+        .toBe(islandCollapseMode);
+    }
     expect(defaultFishingOverlaySettings.islandAutoExpandOnFishing).toBe(false);
 
     // New user (no persisted fishingOverlay)

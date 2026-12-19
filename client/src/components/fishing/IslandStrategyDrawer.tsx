@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import clsx from 'clsx';
 import { Trophy } from 'lucide-react';
 import type { FishingStatsResponse } from '@/utils/fishingStats';
@@ -9,14 +9,20 @@ import {
 type View = 'summary' | 'route' | 'cast' | 'pair';
 const views = { summary: '总览', route: '寻路', cast: '抛竿', pair: '搭配' } as const;
 
-export function IslandStrategyDrawer({ stats, isLight, onInteract }: {
+export interface StrategySelection {
+  selected: string;
+  goal: Goal;
+  view: View;
+}
+
+export function IslandStrategyDrawer({ stats, isLight, onInteract, selection, onSelect }: {
+  selection: StrategySelection;
+  onSelect: (selection: StrategySelection) => void;
   stats: FishingStatsResponse | null;
   isLight: boolean;
   onInteract: () => void;
 }) {
-  const [selected, setSelected] = useState('');
-  const [goal, setGoal] = useState<Goal>('speed');
-  const [view, setView] = useState<View>('summary');
+  const { selected, goal, view } = selection;
   const scopes = useMemo(() => strategyScopes(stats), [stats]);
   const key = scopes.has(selected) ? selected : scopes.keys().next().value;
   const scope = key && scopes.get(key);
@@ -53,13 +59,13 @@ export function IslandStrategyDrawer({ stats, isLight, onInteract }: {
         <div className="flex flex-wrap">
           {Array.from(scopes.keys(), name => (
             <button type="button" key={name} aria-pressed={key === name}
-              className={chip(key === name)} onClick={() => setSelected(name)}>{name}</button>
+              className={chip(key === name)} onClick={() => onSelect({ ...selection, selected: name })}>{name}</button>
           ))}
         </div>
         <div className="flex rounded-xl bg-slate-500/10 p-0.5">
           {(['speed', 'rate'] as const).map(g => (
             <button type="button" key={g} aria-pressed={goal === g}
-              className={chip(goal === g)} onClick={() => setGoal(g)}>
+              className={chip(goal === g)} onClick={() => onSelect({ ...selection, goal: g })}>
               {g === 'speed' ? '效率' : '上鱼率'}
             </button>
           ))}
@@ -91,7 +97,7 @@ export function IslandStrategyDrawer({ stats, isLight, onInteract }: {
         <div className="flex gap-1">
           {(Object.keys(views) as View[]).filter(v => scope.pond || v === 'summary' || v === 'cast')
             .map(v => <button key={v} type="button" aria-pressed={active === v}
-              className={chip(active === v)} onClick={() => setView(v)}>{views[v]}</button>)}
+              className={chip(active === v)} onClick={() => onSelect({ ...selection, view: v })}>{views[v]}</button>)}
         </div>
         <span className="opacity-75">{active === 'summary' ? '各项最高值 · 含小样本' : '按所选指标排序'}</span>
       </div>

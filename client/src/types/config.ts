@@ -374,7 +374,7 @@ export type FishingOverlayUiMode = 'classic' | 'dynamic-island';
 export type FishingIslandTheme = 'dark' | 'light' | 'aurora' | 'system';
 
 /** 灵动岛收缩与唤醒方式 */
-export type FishingIslandCollapseMode = 'auto-dot' | 'hover-only' | 'never';
+export type FishingIslandCollapseMode = 'pinned-header' | 'auto-dot' | 'hover-only' | 'never';
 
 /** 钓鱼数据悬浮窗设置 */
 export interface FishingOverlaySettings {
@@ -426,7 +426,7 @@ export const defaultFishingOverlaySettings: FishingOverlaySettings = {
   opacity: 84,
   uiMode: 'dynamic-island',
   islandTheme: 'dark',
-  islandCollapseMode: 'never',
+  islandCollapseMode: 'pinned-header',
   islandAutoCollapseSec: 15,
   islandAutoExpandOnFishing: false,
   islandRareCatchToast: true,

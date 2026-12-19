@@ -68,7 +68,7 @@ const DEFAULT_CONFIG: OverlayBackendConfig = {
   preview: false,
   uiMode: 'dynamic-island',
   islandTheme: 'dark',
-  islandCollapseMode: 'never',
+  islandCollapseMode: 'pinned-header',
   islandAutoCollapseSec: 15,
   islandAutoExpandOnFishing: false,
   islandRareCatchToast: true,
@@ -398,7 +398,7 @@ export function FishingOverlayApp() {
         clickThroughLocked={config.clickThroughLocked}
         islandTheme={config.islandTheme ?? 'dark'}
         appTheme={config.appTheme}
-        collapseMode={config.islandCollapseMode ?? 'never'}
+        collapseMode={config.islandCollapseMode ?? 'pinned-header'}
         autoCollapseSec={config.islandAutoCollapseSec ?? 15}
         autoExpandOnFishing={config.islandAutoExpandOnFishing === true}
         rareCatchToast={config.islandRareCatchToast !== false}

@@ -1055,6 +1055,7 @@ export default {
     fishingIslandThemeAurora: '极光星海',
     fishingIslandThemeSystem: '跟随应用主题',
     fishingIslandCollapseMode: '灵动岛收缩与唤醒方式',
+    fishingIslandCollapsePinnedHeader: '上半常驻（移入展开详情，移开只留上半）',
     fishingIslandCollapseAutoDot: '长时间无操作自动收缩为点（鼠标移入自动展示）',
     fishingIslandCollapseHoverOnly: '默认收缩为点（鼠标移入展示，移开收回）',
     fishingIslandCollapseNever: '永不收缩（常驻标准灵动胶囊）',

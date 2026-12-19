@@ -1057,6 +1057,7 @@ export default {
     fishingIslandThemeAurora: '오로라 스타라이트',
     fishingIslandThemeSystem: '앱 테마 따르기',
     fishingIslandCollapseMode: '축소 및 표시 방식',
+    fishingIslandCollapsePinnedHeader: '요약 항상 표시 (마우스를 올리면 상세 정보 표시)',
     fishingIslandCollapseAutoDot: '미조작 시 자동으로 점으로 축소 (마우스 호버 시 표시)',
     fishingIslandCollapseHoverOnly: '기본 점 상태 유지 (마우스 호버 시 캡슐 표시)',
     fishingIslandCollapseNever: '축소 안 함 (항상 캡슐 유지)',

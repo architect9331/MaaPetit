@@ -1057,6 +1057,7 @@ export default {
     fishingIslandThemeAurora: 'オーロラ星海',
     fishingIslandThemeSystem: 'アプリテーマに従う',
     fishingIslandCollapseMode: '収納・展開の動作',
+    fishingIslandCollapsePinnedHeader: '概要を常時表示（マウスを重ねると詳細を表示）',
     fishingIslandCollapseAutoDot: '無操作時に自動でドット収納（ホバーで自動展開）',
     fishingIslandCollapseHoverOnly: '常時ドット収納（ホバー時のみ表示）',
     fishingIslandCollapseNever: '収納しない（常にカプセル表示）',

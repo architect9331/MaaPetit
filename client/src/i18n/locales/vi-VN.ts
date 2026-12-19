@@ -1029,6 +1029,7 @@ export default {
     fishingIslandThemeAurora: 'Cực quang tinh hải',
     fishingIslandThemeSystem: 'Theo chủ đề ứng dụng',
     fishingIslandCollapseMode: 'Chế độ thu gọn & đánh thức',
+    fishingIslandCollapsePinnedHeader: 'Luôn hiện tóm tắt (di chuột vào để xem chi tiết)',
     fishingIslandCollapseAutoDot: 'Tự thu thành chấm khi không thao tác (di chuột để mở)',
     fishingIslandCollapseHoverOnly: 'Thu gọn mặc định (di chuột vào để hiển thị)',
     fishingIslandCollapseNever: 'Không bao giờ thu gọn (luôn hiện thanh viên nang)',

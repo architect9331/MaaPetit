@@ -154,6 +154,10 @@ export function OverlaySection() {
                           {(
                             [
                               {
+                                value: 'pinned-header',
+                                label: t('settings.fishingIslandCollapsePinnedHeader'),
+                              },
+                              {
                                 value: 'auto-dot',
                                 label: t('settings.fishingIslandCollapseAutoDot'),
                               },
@@ -172,6 +176,7 @@ export function OverlaySection() {
                               <button
                                 key={opt.value}
                                 type="button"
+                                aria-pressed={active}
                                 onClick={() => setFishingOverlay({ islandCollapseMode: opt.value })}
                                 className={clsx(
                                   'px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors text-left',
