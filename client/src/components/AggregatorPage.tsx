@@ -11,7 +11,7 @@ import { flushSaveConfigAsync, useAppStore } from '@/stores/appStore';
 import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
-import { ListFilterX, Search, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, Star, Copy, ChevronLeft, ChevronRight, Download, X, HandHeart, EyeOff, Check, ShieldAlert, Flag, Bell, ClipboardList, TrendingUp, Navigation, Loader2, Globe } from 'lucide-react';
+import { FunnelX, Search, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, Star, Copy, ChevronLeft, ChevronRight, Download, X, HandHeart, EyeOff, Check, ShieldAlert, Flag, Bell, ClipboardList, TrendingUp, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
 import { aggregatorFetch, aggregatorMutate, aggregatorWindowKey, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, getHiddenConsignmentIds, setConsignmentHidden, parseCropsData, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchRequest, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
@@ -43,7 +43,7 @@ import {
 } from './aggregator/aggregatorShopFilters';
 import { isAggregatorFavorite, loadAggregatorFavorites, MAX_FAVORITES, toggleAggregatorFavorite } from '@/aggregator/aggregatorFavorites';
 import { aggregatorLikeKey, loadAggregatorLikes, optimisticAggregatorLikeCount, rollbackAggregatorLikeCount, saveAggregatorLikes, setAggregatorLikeState } from './aggregator/aggregatorLikes';
-import { AggregatorItemSubscriptionsPanel } from './aggregator/AggregatorItemSubscriptionsPanel';
+import { AggregatorItemSubscriptionsPanel, ItemReminderForm } from './aggregator/AggregatorItemSubscriptionsPanel';
 import {
   AGGREGATOR_ITEM_SUBSCRIPTIONS_UPDATED,
   loadAggregatorItemSubscriptions,
@@ -69,7 +69,7 @@ import {
 } from '@/services/starVisitService';
 import { requestOneClickStarVisit } from '@/services/starVisitCopyConfirm';
 
-type Overlay = { type: 'identity' } | { type: 'my_posts' } | { type: 'publish' } | { type: 'confirm'; item: AggregatorItem; action: AggregatorMutateRequest } | { type: 'help'; item: AggregatorItem } | { type: 'offers'; item: AggregatorItem } | { type: 'matches'; items: AggregatorItem[] } | { type: 'report_risk'; item: AggregatorItem } | null;
+type Overlay = { type: 'reminder'; name: string } | { type: 'identity' } | { type: 'my_posts' } | { type: 'publish' } | { type: 'confirm'; item: AggregatorItem; action: AggregatorMutateRequest } | { type: 'help'; item: AggregatorItem } | { type: 'offers'; item: AggregatorItem } | { type: 'matches'; items: AggregatorItem[] } | { type: 'report_risk'; item: AggregatorItem } | null;
 type AggregatorPanel = 'channel' | 'favorites' | 'subscriptions' | 'priceSubscriptions';
 const activeStatus = (item: AggregatorItem) => !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(String(item.status ?? 'active'));
 const EMPTY_OWNERS: Record<string, string> = {};
@@ -124,10 +124,12 @@ export default function AggregatorPage() {
   const [shopFilters, setShopFilters] = useState<AggregatorShopFilters>(EMPTY_SHOP_FILTERS);
   const [shopFilterOpen, setShopFilterOpen] = useState(false);
   const [view, setView] = useState<AggregatorViewMode>(loadSavedViewMode), [hiddenIds, setHiddenIds] = useState(getHiddenConsignmentIds), [offerIds, setOfferIds] = useState(getMyWantedOfferIds);
+  const [overlay, setOverlay] = useState<Overlay>(null), [busyKeys, setBusyKeys] = useState<string[]>([]);
+  const addingReminder = overlay?.type === 'reminder';
   const initialPanel = useOptionalShell()?.aggregatorInitialPanel;
   const [favorites, setFavorites] = useState(loadAggregatorFavorites), [activePanel, setActivePanel] = useState<AggregatorPanel>(isDesktopRuntime && initialPanel ? initialPanel : 'channel');
   useEffect(() => {
-    if (!isDesktopRuntime || (activePanel !== 'subscriptions' && activePanel !== 'priceSubscriptions')) return;
+    if (!isDesktopRuntime || (!addingReminder && activePanel !== 'subscriptions' && activePanel !== 'priceSubscriptions')) return;
     let active = true;
     setNotificationConfigured(null);
     void flushSaveConfigAsync().then(async () => {
@@ -137,11 +139,9 @@ export default function AggregatorPage() {
       () => { if (active) setNotificationConfigured(false); },
     );
     return () => { active = false; };
-  }, [activePanel, isDesktopRuntime, externalNotification, canReceiveAutomatically]);
-  const [subscriptionInitialItemName, setSubscriptionInitialItemName] = useState('');
+  }, [addingReminder, activePanel, isDesktopRuntime, externalNotification, canReceiveAutomatically]);
   const [subscriptions, setSubscriptions] = useState(loadAggregatorItemSubscriptions);
   const [priceSubscriptions, setPriceSubscriptions] = useState(loadAggregatorVegetablePriceSubscriptions);
-  const [overlay, setOverlay] = useState<Overlay>(null), [busyKeys, setBusyKeys] = useState<string[]>([]);
   const [selectedOrder, setLocalOrder] = useState<LocalItemOrder>('recent');
   const prevSourceRef = useRef(aggregatorSource);
   useEffect(() => {
@@ -341,10 +341,6 @@ export default function AggregatorPage() {
     setPriceSubscriptions(next);
     return true;
   };
-  const openSubscriptions = (itemName = '') => {
-    setActivePanel('subscriptions');
-    setSubscriptionInitialItemName(itemName);
-  };
   const copy = async (value: string) => { if (await copyTextToClipboard(value)) toast.success(t('aggregator.copied')); else toast.error(t('aggregator.copyFailed')); };
   const toggleFavorite = (item: AggregatorItem) => {
     const itemName = String(item.item_name ?? '').trim();
@@ -427,7 +423,6 @@ export default function AggregatorPage() {
     if (nextValue === 'favorites') {
       setActivePanel('favorites');
     } else if (nextValue === 'subscriptions') {
-      setSubscriptionInitialItemName('');
       setActivePanel('subscriptions');
     } else if (nextValue === 'priceSubscriptions') {
       setActivePanel('priceSubscriptions');
@@ -496,12 +491,19 @@ export default function AggregatorPage() {
       }
       if (name) {
         actions.push(
-          <button key="favorite" type="button" className={`${compactBtn} font-semibold ${isFavorite ? 'mp-accent-tint' : ''}`} aria-label={t(isFavorite ? 'aggregator.removeFavorite' : 'aggregator.addFavorite')} aria-pressed={isFavorite} onClick={() => toggleFavorite(item)}><Star className={`w-3.5 h-3.5 ${isFavorite ? 'fill-current text-accent' : ''}`} /><span>{t(isFavorite ? 'aggregator.favorited' : 'aggregator.addFavorite')}</span></button>,
+          <button key="favorite" type="button" className="mp-icon-btn"
+            aria-label={t(isFavorite ? 'aggregator.removeFavorite' : 'aggregator.addFavorite')}
+            data-mp-tooltip={t(isFavorite ? 'aggregator.removeFavorite' : 'aggregator.addFavorite')}
+            aria-pressed={isFavorite} onClick={() => toggleFavorite(item)}>
+            <Star className={clsx('size-4', isFavorite && 'fill-current text-accent')} />
+          </button>,
         );
       }
       if (isDesktopRuntime && name) {
         actions.push(
-          <button key="subscribe" type="button" className={compactBtn} onClick={() => openSubscriptions(name)} aria-label={t('aggregator.subscriptions.add')} data-mp-tooltip={t('aggregator.subscriptions.add')}><Bell className="w-3.5 h-3.5" /><span>{t('aggregator.subscriptions.add')}</span></button>,
+          <Button key="subscribe" variant="quiet" iconOnly icon={<Bell size={16} />}
+            onClick={() => setOverlay({ type: 'reminder', name })}
+            ariaLabel={t('aggregator.subscriptions.add')} tooltip={t('aggregator.subscriptions.add')} />,
         );
       }
     }
@@ -716,7 +718,7 @@ export default function AggregatorPage() {
     ))
   );
   const clearFiltersButton = (
-    <Button variant="quiet" iconOnly icon={<ListFilterX size={16} />}
+    <Button variant="quiet" iconOnly icon={<FunnelX size={16} />}
       ariaLabel={t('aggregator.clearFilters')} tooltip={t('aggregator.clearFilters')}
       disabled={!hasActiveFilters} onClick={clearAllFilters} />
   );
@@ -831,7 +833,7 @@ export default function AggregatorPage() {
     />
     {visitStatus}
     <div id="aggregator-panel" aria-label={t('aggregator.channelsLabel')} aria-busy={activePanel === 'channel' && feed.loading} className="@container grow shrink-0 px-[var(--mp-page-gutter)] py-3 md:py-4 flex flex-col gap-3">
-      {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'subscriptions' ? <AggregatorItemSubscriptionsPanel subscriptions={subscriptions} initialItemName={subscriptionInitialItemName} onChange={saveSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'favorites' ? (
+      {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'subscriptions' ? <AggregatorItemSubscriptionsPanel subscriptions={subscriptions} onChange={saveSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'favorites' ? (
         <section aria-labelledby="aggregator-favorites-heading" className="flex-1 flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2"><Star className="w-4 h-4 fill-current text-accent" /><h2 id="aggregator-favorites-heading" className="text-base font-semibold">{t('aggregator.favoritesTitle')}</h2></div>
@@ -1063,6 +1065,16 @@ export default function AggregatorPage() {
     {overlay?.type === 'identity' && <IdentityDialog onClose={() => setOverlay(null)} />}
     {overlay?.type === 'my_posts' && <MyPostsDialog onClose={() => setOverlay(null)} onChanged={changed => { if (activePanel === 'channel' && changed === channel) void feed.load(true); }} />}
     {overlay?.type === 'publish' && <PublishDialog key={channel} channel={channel} onClose={() => setOverlay(null)} onPublished={published} />}
+    {overlay?.type === 'reminder' && (
+      <AggregatorDialog width={380} title={t('aggregator.subscriptions.add')} onClose={() => setOverlay(null)}>
+        <div className="space-y-3">
+          <h3 className="font-semibold break-words">{localName(overlay.name)}</h3>
+          {notificationConfigured === false && <p role="status" className="text-xs text-warning">{t('aggregator.subscriptions.notificationSetupNotice')}</p>}
+          <ItemReminderForm itemName={overlay.name} subscriptions={subscriptions}
+            onChange={saveSubscriptions} onAdded={() => setOverlay(null)} />
+        </div>
+      </AggregatorDialog>
+    )}
     {overlay?.type === 'report_risk' && (
       <AggregatorDialog
         title={t('aggregator.reportRiskDialogTitle')}

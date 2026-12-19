@@ -1,5 +1,5 @@
 import { DateTimePicker } from '@/components/ui/DateTimePicker';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import { Bell, BellRing, CalendarClock, Settings, Star, Trash2 } from 'lucide-react';
@@ -19,61 +19,20 @@ import { useAppStore } from '@/stores/appStore';
 
 export function AggregatorItemSubscriptionsPanel({
   subscriptions,
-  initialItemName,
   onChange,
   notificationConfigured,
   onOpenNotificationSettings,
 }: {
   subscriptions: AggregatorItemSubscription[];
-  initialItemName: string;
   onChange: (next: AggregatorItemSubscription[]) => boolean;
   notificationConfigured: boolean;
   onOpenNotificationSettings: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const aggregatorSource = useAppStore((state) => state.aggregatorSource ?? 'cn');
-  const [itemName, setItemName] = useState(initialItemName);
-  const [remindAt, setRemindAt] = useState(() => toDateTimeLocalValue(defaultAggregatorReminderTime()));
+  const [itemName, setItemName] = useState('');
   const [favorites, setFavorites] = useState(loadSavedAggregatorFavoriteNames);
   const itemNameInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (initialItemName) setItemName(initialItemName);
-  }, [initialItemName]);
-
-  const addItem = (event: FormEvent) => {
-    event.preventDefault();
-    const timestamp = new Date(remindAt).getTime();
-    if (!itemName.trim()) {
-      toast.info(t('aggregator.subscriptions.nameRequired'));
-      return;
-    }
-    if (!Number.isFinite(timestamp) || timestamp <= Date.now()) {
-      toast.info(t('aggregator.subscriptions.timeMustBeFuture'));
-      return;
-    }
-    const result = addAggregatorItemSubscription(subscriptions, itemName, timestamp);
-    if (result.status === 'duplicate') {
-      toast.info(t('aggregator.subscriptions.duplicate'));
-      return;
-    }
-    if (result.status === 'limit') {
-      toast.info(t('aggregator.subscriptions.limit', { count: MAX_ITEM_SUBSCRIPTIONS }));
-      return;
-    }
-    if (result.status !== 'added') {
-      toast.info(t('aggregator.subscriptions.invalid'));
-      return;
-    }
-    if (!onChange(result.subscriptions)) {
-      toast.error(t('aggregator.subscriptions.saveFailed'));
-      return;
-    }
-    toast.success(t('aggregator.subscriptions.added'));
-    setItemName('');
-    setRemindAt(toDateTimeLocalValue(defaultAggregatorReminderTime()));
-    setFavorites(loadSavedAggregatorFavoriteNames());
-  };
 
   const selectFavorite = (name: string) => {
     setItemName(name);
@@ -115,20 +74,18 @@ export function AggregatorItemSubscriptionsPanel({
         </div>
       )}
 
-      <form onSubmit={addItem} className="mp-card p-4 grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_220px_auto] items-end gap-3">
+      <ItemReminderForm itemName={itemName} subscriptions={subscriptions} onChange={onChange}
+        onAdded={() => {
+          setItemName('');
+          setFavorites(loadSavedAggregatorFavoriteNames());
+        }}>
         <div className="flex flex-col gap-1.5 min-w-0 text-xs font-medium text-text-secondary">
           <span>{t('aggregator.subscriptions.itemName')}</span>
           <div id="aggregator-subscription-item-name">
             <CatalogItemNameInput value={itemName} onChange={setItemName} maxLength={64} ariaLabel={t('aggregator.subscriptions.itemName')} placeholder={t('aggregator.subscriptions.itemPlaceholder')} inputRef={itemNameInputRef} source={aggregatorSource} />
           </div>
         </div>
-        <div className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-text-secondary">
-          <span>{t('aggregator.subscriptions.remindAt')}</span>
-          <DateTimePicker reminder value={remindAt} onChange={setRemindAt}
-            label={t('aggregator.subscriptions.remindAt')} className="w-full" />
-        </div>
-        <button type="submit" className={primaryClass}><Bell className="w-3.5 h-3.5" />{t('aggregator.subscriptions.add')}</button>
-      </form>
+      </ItemReminderForm>
 
       <section className="mp-card p-4 space-y-3" aria-labelledby="aggregator-subscription-favorites-heading">
         <div className="flex items-center justify-between gap-2">
@@ -171,5 +128,62 @@ export function AggregatorItemSubscriptionsPanel({
         <div className="flex-1 min-h-40 rounded-md border border-dashed border-border-strong bg-bg-elevated flex items-center justify-center text-center p-8 text-sm text-text-muted">{t('aggregator.subscriptions.empty')}</div>
       )}
     </div>
+  );
+}
+
+export function ItemReminderForm({ itemName, subscriptions, onChange, onAdded, children }: {
+  itemName: string;
+  subscriptions: AggregatorItemSubscription[];
+  onChange: (next: AggregatorItemSubscription[]) => boolean;
+  onAdded: () => void;
+  children?: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const [remindAt, setRemindAt] = useState(() => toDateTimeLocalValue(defaultAggregatorReminderTime()));
+  const addItem = (event: FormEvent) => {
+    event.preventDefault();
+    const timestamp = new Date(remindAt).getTime();
+    if (!itemName.trim()) {
+      toast.info(t('aggregator.subscriptions.nameRequired'));
+      return;
+    }
+    if (!Number.isFinite(timestamp) || timestamp <= Date.now()) {
+      toast.info(t('aggregator.subscriptions.timeMustBeFuture'));
+      return;
+    }
+    const result = addAggregatorItemSubscription(subscriptions, itemName, timestamp);
+    if (result.status === 'duplicate') {
+      toast.info(t('aggregator.subscriptions.duplicate'));
+      return;
+    }
+    if (result.status === 'limit') {
+      toast.info(t('aggregator.subscriptions.limit', { count: MAX_ITEM_SUBSCRIPTIONS }));
+      return;
+    }
+    if (result.status !== 'added') {
+      toast.info(t('aggregator.subscriptions.invalid'));
+      return;
+    }
+    if (!onChange(result.subscriptions)) {
+      toast.error(t('aggregator.subscriptions.saveFailed'));
+      return;
+    }
+    toast.success(t('aggregator.subscriptions.added'));
+    setRemindAt(toDateTimeLocalValue(defaultAggregatorReminderTime()));
+    onAdded();
+  };
+
+  return (
+    <form onSubmit={addItem} className={children
+      ? "mp-card p-4 grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_220px_auto] items-end gap-3"
+      : "flex flex-col gap-4"}>
+      {children}
+      <div className="flex min-w-0 flex-col gap-1.5 text-xs font-medium text-text-secondary">
+        <span>{t('aggregator.subscriptions.remindAt')}</span>
+        <DateTimePicker reminder value={remindAt} onChange={setRemindAt}
+          label={t('aggregator.subscriptions.remindAt')} className="w-full" />
+      </div>
+      <button type="submit" className={primaryClass}><Bell className="w-3.5 h-3.5" />{t('aggregator.subscriptions.add')}</button>
+    </form>
   );
 }
