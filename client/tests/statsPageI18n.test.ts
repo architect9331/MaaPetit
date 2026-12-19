@@ -288,7 +288,7 @@ describe('TaskStatsPage localization', () => {
     await openStatsMore(dom);
     await React.act(async () => buttonByName(dom, language === 'vi-VN' ? 'Xóa thống kê' : 'Clear stats')!.click());
     const dialog = dom.document.body.elements('div').find((el) => el.getAttribute('role') === 'dialog');
-    expect(dialog?.textContent).toContain('UID 100000001');
+    expect(dialog?.textContent).toContain('UID 100***001');
     expect(dialog?.textContent ?? '').not.toMatch(CJK);
     // Cancel clear dialog, then verify Remove UID dialog is localized without CJK and invokes backend command.
     await React.act(async () => buttonByName(dom, language === 'vi-VN' ? 'Hủy' : 'Cancel')!.click());
@@ -297,7 +297,7 @@ describe('TaskStatsPage localization', () => {
     expect(removeBtn).toBeDefined();
     await React.act(async () => removeBtn!.click());
     const removeDialog = dom.document.body.elements('div').find((el) => el.getAttribute('role') === 'dialog');
-    expect(removeDialog?.textContent).toContain('UID 100000001');
+    expect(removeDialog?.textContent).toContain('UID 100***001');
     expect(removeDialog?.textContent ?? '').not.toMatch(CJK);
     const confirmRemoveBtn = removeDialog!
       .elements('button')
@@ -322,7 +322,7 @@ describe('TaskStatsPage localization', () => {
   it('keeps the original Chinese copy in zh-CN', async () => {
     const dom = await renderPage('zh-CN');
     const daily = allCopy(dom);
-    for (const text of ['日报', '总览', '渔获报告', '赶海报告', '捕虫报告', '2026 年 12 月', '今天', 'UID 100000001（2 天）', '默认记录（5 天）']) {
+    for (const text of ['日报', '总览', '渔获报告', '赶海报告', '捕虫报告', '2026 年 12 月', '今天', 'UID 100***001（2 天）', '默认记录（5 天）']) {
       expect(daily).toContain(text);
     }
     expect(daily).toContain('导出本地钓鱼统计 JSON');

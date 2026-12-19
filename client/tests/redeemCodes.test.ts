@@ -29,7 +29,7 @@ describe('redeemCodesStore helpers', () => {
         '默认记录',
         '当前账号',
       ),
-    ).toBe('UID 123456789（11/15） · 当前账号');
+    ).toBe('UID 123***789（11/15） · 当前账号');
 
     expect(
       formatRedeemAccountOption(

@@ -292,13 +292,10 @@ export function buildExportFileName(entry: PhotoAlbumEntry, ext: string): string
   return `${safeStem}${safeExt}`;
 }
 
+import { maskUid } from './uid';
+
 /** Mask middle digits of a UID for screenshot/stream privacy (`102***275`). */
-export function maskUid(uid: string): string {
-  const text = uid.trim();
-  if (text.length <= 4) return text;
-  if (text.length <= 6) return `${text.slice(0, 2)}***${text.slice(-1)}`;
-  return `${text.slice(0, 3)}***${text.slice(-3)}`;
-}
+export { maskUid } from './uid';
 
 /**
  * Mask numeric UID path segments (e.g. `...\PhData\100123456` -> `...\PhData\100***456`)
