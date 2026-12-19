@@ -12,7 +12,7 @@ import {
 import { FishingProfitCard } from '@/components/FishingProfitCard';
 import { DEFAULT_FISHING_PROFIT_SETTINGS, estimateFishingProfit, getSoupTierDisplayLabel } from '@/utils/fishingProfit';
 import { FISH_RARITY_META, formatFishSelectOption } from '@/utils/fishRarity';
-import i18n, { setLanguage } from '@/i18n';
+import { setLanguage } from '@/i18n';
 import { makeWorkbenchDom, type WorkbenchElement } from './stubs/workbenchDom';
 
 const CJK = /[一-鿿]/;
@@ -168,7 +168,7 @@ describe.each(['vi-VN', 'en-US'])('fishing report in %s', (language) => {
 describe('fishing report in zh-CN', () => {
   it('keeps the original Chinese copy and fish names', () => {
     const html = renderToStaticMarkup(panel());
-    expect(html).not.toContain(i18n.t('stats.fishing'));
+    expect(html).not.toContain('stats.fishing');
     for (const text of ['渔获日报', '本月渔获', '红纹刺鳅', '按鱼种筛选', '手动停止', '异常中断', '耗时 1 小时 1 分钟', '渔获统计读取失败：boom']) {
       expect(html).toContain(text);
     }

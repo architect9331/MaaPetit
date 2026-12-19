@@ -16,7 +16,8 @@ it('requires acknowledgement and never asks for a PIN or token', () => {
     preview: { title: 'sample', content: 'sample' }, onClose: () => {},
   }));
   expect(markup).toContain(i18n.t('chrome.clawbot.offlineOnly'));
-  expect(markup).toContain(i18n.t('chrome.clawbot.start'));
+  const start = i18n.t('chrome.clawbot.start').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  expect(markup).toMatch(new RegExp(`disabled=""[^>]*>${start}`));
   expect(markup).not.toMatch(/<img|type="password"|type="text"/);
 });
 

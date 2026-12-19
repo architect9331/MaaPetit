@@ -122,7 +122,7 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   expect(compactToggle).not.toContain('disabled=""');
   expect(activeDetailLabel(compact)).toBe(i18n.t('notificationReport.detailCompact'));
   expect(compact).toContain(reportPreview(undefined, 'compact', true, 'failure').content);
-  expect(compact).not.toContain('虹鳟');
+  expect(compact).not.toContain('Rainbow Trout');
   expect(compact).not.toContain('<select');
   expect(compact).not.toContain('type="checkbox"');
 
@@ -160,7 +160,7 @@ it('exposes the offline lab only in explicit validation builds', () => {
       const markup = renderToStaticMarkup(createElement(NotificationSection));
       expect(markup.includes(i18n.t('notification.addChannel', { name: i18n.t('notification.wxName') }))).toBe(flag !== '1');
       expect(markup.includes(i18n.t('chrome.clawbot.offlineTrigger'))).toBe(flag === '1');
-      expect(markup).not.toContain('模拟测试发送');
+      expect(markup).not.toContain(i18n.t('chrome.clawbot.testSend'));
     }
   } finally {
     vi.unstubAllEnvs();
@@ -223,7 +223,9 @@ it('does not infer missing credentials or expose desktop-only links on the web',
     expect(markup).toContain(i18n.t('notification.channelsTitle', { count: 2 }));
     expect(markup).toContain(i18n.t('notification.desktopStatus'));
     expect(markup).toContain(i18n.t('notification.channelAutomatic'));
-    expect(markup).not.toMatch(/notification\.(missing|noTargets|receivers|manage|sendTest|setup)/);
+    for (const key of ['missing', 'noTargets', 'receivers', 'manage', 'sendTest', 'setup'] as const) {
+      expect(markup).not.toContain(i18n.t(`notification.${key}`));
+    }
   } finally {
     settings.desktop = true;
     settings.webhook = false;
@@ -291,7 +293,9 @@ it('keeps invalid templates folded and out of manual and automatic delivery', ()
   try {
     const html = renderToStaticMarkup(createElement(NotificationSection));
     expect(html).toContain(i18n.t('notification.badBody'));
-    expect(html).not.toMatch(/private|notification\.(sendTest|active)/);
+    expect(html).not.toContain('private');
+    expect(html).not.toContain(i18n.t('notification.sendTest'));
+    expect(html).not.toMatch(new RegExp(`mp-pill[^>]*>${i18n.t('notification.active').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
   } finally {
     settings.webhook = false;
     settings.body = '{}';
