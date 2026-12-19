@@ -33,7 +33,7 @@
   --mp-shadow-inset: none;
   --mp-shadow-thumb: 0 1px 2px rgb(0 0 0 / 0.06);
   --mp-shadow-popover: 0 1px 3px rgb(0 0 0 / 0.06), 0 10px 28px -6px rgb(0 0 0 / 0.14);
-  --mp-shadow-dialog: 0 2px 6px rgb(0 0 0 / 0.08), 0 20px 44px -10px rgb(0 0 0 / 0.2);
+  --mp-shadow-dialog: 0 8px 28px rgb(0 0 0 / 0.14);
   --mp-medallion-ring: none;
   --mp-medallion-ring-active: none;
   --mp-sprite-shadow: none;
@@ -83,7 +83,7 @@ html.dark {
   --mp-shadow-thumb: none;
   --mp-thumb-bg: var(--color-bg-active);
   --mp-shadow-popover: 0 12px 32px rgb(0 0 0 / 0.48);
-  --mp-shadow-dialog: 0 20px 48px rgb(0 0 0 / 0.58);
+  --mp-shadow-dialog: 0 8px 28px rgb(0 0 0 / 0.38);
   --mp-medallion-ring: none;
   --mp-medallion-ring-active: none;
   --mp-sprite-shadow: none;
@@ -732,18 +732,64 @@ table.mp-table.mp-table-compact td {
   padding: 6px 8px;
 }
 
-/* Artideck hairline horizontal form rows */
+/* Keep the schedule fields aligned to the weekday rail. */
+.mp-schedule-form, .mp-weekdays {
+  container-type: inline-size;
+}
 .mp-s-row {
-  min-height: 48px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--color-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
+  padding-block: 8px;
+  min-height: 44px;
 }
-.mp-s-row:last-child {
-  border-bottom: none;
+.mp-s-ctrl, .mp-s-row > .mp-weekdays {
+  width: min(340px, 100%);
+  flex-shrink: 0;
+}
+.mp-s-ctrl, .mp-s-times {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mp-s-times {
+  min-width: 0;
+  max-width: 340px;
+}
+.mp-weekdays > .mp-segmented {
+  display: grid;
+  grid-template-columns: auto repeat(7, minmax(0, 1fr));
+  width: 100%;
+  gap: 4px;
+}
+.mp-weekdays .mp-segmented-item {
+  height: 28px;
+  padding-inline: 4px;
+}
+@container (width < 320px) {
+  .mp-weekdays > .mp-segmented {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+  .mp-weekdays .mp-segmented-item:first-child {
+    grid-column: 1 / -1;
+  }
+}
+@container (width < 460px) {
+  .mp-s-row:not(:first-child) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .mp-s-row > .mp-weekdays, .mp-s-ctrl {
+    width: 100%;
+  }
+  .mp-s-times {
+    max-width: none;
+    justify-content: flex-start;
+  }
 }
 .mp-s-label {
   font-size: var(--text-reading);
@@ -758,19 +804,6 @@ table.mp-table.mp-table-compact td {
   margin-top: 2px;
   max-width: 64ch;
 }
-.mp-s-ctrl {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-@media (max-width: 959px) {
-  .mp-s-row {
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-}
-
 /* Artideck recessed input & select box */
 .mp-input {
   border: 1px solid var(--color-border-strong);

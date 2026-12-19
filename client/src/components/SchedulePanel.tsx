@@ -14,6 +14,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { SchedulePolicy } from '@/types/interface';
 import clsx from 'clsx';
 import { ConfirmDialog } from './ConfirmDialog';
+import { SegmentedButton } from './ui/Segmented';
 import { DialogFrame } from './ui/DialogFrame';
 import { ModalPortal } from './ui/Modal';
 import { SwitchButton } from './FormControls';
@@ -44,6 +45,44 @@ function formatPolicyTimes(times: string[], t: (k: string) => string): string {
   if (times.length === 0) return t('schedule.noTimes');
   if (times.length <= 3) return times.join(', ');
   return `${times.length} ${t('schedule.timesSelected')}`;
+}
+
+function WeekdayPicker({ value, onChange }: { value: number[]; onChange: (days: number[]) => void }) {
+  const { t } = useTranslation();
+  const weekdayLabels = t('schedule.weekdays', { returnObjects: true }) as string[];
+  const shortWeekdayLabels = [
+    t('schedule.shortWeekday0'),
+    t('schedule.shortWeekday1'),
+    t('schedule.shortWeekday2'),
+    t('schedule.shortWeekday3'),
+    t('schedule.shortWeekday4'),
+    t('schedule.shortWeekday5'),
+    t('schedule.shortWeekday6'),
+  ];
+  const all = value.length === 7;
+  return (
+    <div className="mp-weekdays">
+      <div className="mp-segmented" role="group" aria-label={t('schedule.repeatDays')}>
+        <SegmentedButton active={all} onClick={() => onChange(all ? [] : [0, 1, 2, 3, 4, 5, 6])}>
+          {t('schedule.everyday')}
+        </SegmentedButton>
+        {[1, 2, 3, 4, 5, 6, 0].map((day) => {
+          const active = value.includes(day);
+          return (
+            <SegmentedButton
+              key={day}
+              active={active}
+              aria-label={weekdayLabels[day]}
+              data-mp-tooltip={weekdayLabels[day]}
+              onClick={() => onChange(active ? value.filter(d => d !== day) : [...value, day].sort((a, b) => a - b))}
+            >
+              {shortWeekdayLabels[day]}
+            </SegmentedButton>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 /** Artideck 02d lightweight desktop quick-toggle popover for ScheduleButton */
@@ -260,27 +299,8 @@ function SinglePolicyEditorModal({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const weekdayLabels = t('schedule.weekdays', { returnObjects: true }) as string[];
-  const shortWeekdayLabels = [
-    t('schedule.shortWeekday0'),
-    t('schedule.shortWeekday1'),
-    t('schedule.shortWeekday2'),
-    t('schedule.shortWeekday3'),
-    t('schedule.shortWeekday4'),
-    t('schedule.shortWeekday5'),
-    t('schedule.shortWeekday6'),
-  ];
   const tzOffset = -new Date().getTimezoneOffset() / 60;
   const tzLabel = `UTC${tzOffset >= 0 ? '+' : ''}${tzOffset}`;
-
-  const toggleWeekday = (day: number) => {
-    setWeekdays((prev) =>
-      prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b),
-    );
-  };
-
-  const toggleEveryday = () => {
-    setWeekdays((prev) => (prev.length === 7 ? [] : [0, 1, 2, 3, 4, 5, 6]));
-  };
 
   const commitAddTime = () => {
     if (!TIME_PATTERN.test(timeDraft)) return;
@@ -357,13 +377,11 @@ function SinglePolicyEditorModal({
           </>
         }
       >
-        <div>
+        <div className="mp-schedule-form">
           {/* 启用策略 */}
           <div className="mp-s-row">
             <div className="mp-s-label">{t('schedule.enablePolicy')}</div>
-            <div className="mp-s-ctrl">
-              <SwitchButton value={enabled} onChange={setEnabled} />
-            </div>
+            <SwitchButton ariaLabel={t('schedule.enablePolicy')} value={enabled} onChange={setEnabled} />
           </div>
 
           {/* 策略名称 */}
@@ -377,7 +395,7 @@ function SinglePolicyEditorModal({
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="mp-input w-64"
+                className="mp-input mp-control-sm w-full"
               />
             </div>
           </div>
@@ -385,39 +403,7 @@ function SinglePolicyEditorModal({
           {/* 重复日期 */}
           <div className="mp-s-row">
             <div className="mp-s-label">{t('schedule.repeatDays')}</div>
-            <div className="mp-s-ctrl flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={toggleEveryday}
-                className={clsx(
-                  'mp-hover-overlay h-8 px-2.5 rounded-md border text-xs font-medium transition-colors',
-                  weekdays.length === 7
-                    ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-semibold'
-                    : 'border-border-strong bg-bg-elevated text-text-secondary',
-                )}
-              >
-                {t('schedule.everyday')}
-              </button>
-              {[1, 2, 3, 4, 5, 6, 0].map((day) => {
-                const active = weekdays.includes(day);
-                return (
-                  <button
-                    key={day}
-                    type="button"
-                    onClick={() => toggleWeekday(day)}
-                    data-mp-tooltip={weekdayLabels[day]}
-                    className={clsx(
-                      'mp-hover-overlay w-8 h-8 rounded-md border text-xs font-medium transition-colors inline-flex items-center justify-center',
-                      active
-                        ? 'border-accent bg-[var(--mp-accent-soft)] text-accent font-semibold'
-                        : 'border-border-strong bg-bg-elevated text-text-secondary',
-                    )}
-                  >
-                    {shortWeekdayLabels[day] ?? weekdayLabels[day]}
-                  </button>
-                );
-              })}
-            </div>
+            <WeekdayPicker value={weekdays} onChange={setWeekdays} />
           </div>
 
           {/* 开始时间 */}
@@ -426,11 +412,11 @@ function SinglePolicyEditorModal({
               <div className="mp-s-label">{t('schedule.startTime')}</div>
               <p className="mp-s-desc">{t('schedule.multiTimesHint', { tz: tzLabel })}</p>
             </div>
-            <div className="mp-s-ctrl flex-wrap gap-1.5 justify-end">
+            <div className="mp-s-times">
               {times.map((tm) => (
                 <span
                   key={tm}
-                  className="inline-flex items-center gap-1.5 h-8 pl-2.5 pr-1.5 rounded-md border border-border-strong bg-bg-elevated text-xs font-mono font-medium text-text-primary tabular-nums"
+                  className="inline-flex items-center gap-1 h-8 pl-2.5 pr-1.5 rounded-md bg-bg-tertiary text-reading font-medium text-text-primary tabular-nums"
                 >
                   <span>{tm}</span>
                   <button
@@ -444,7 +430,7 @@ function SinglePolicyEditorModal({
                 </span>
               ))}
               {addingTime ? (
-                <div className="inline-flex items-center gap-1">
+                <div className="inline-flex flex-wrap items-center gap-1">
                   <input
                     type="time"
                     value={timeDraft}
@@ -457,7 +443,7 @@ function SinglePolicyEditorModal({
                         setAddingTime(false);
                       }
                     }}
-                    className="mp-input mp-control-sm w-28 font-mono"
+                    className="mp-input mp-control-sm w-28 tabular-nums"
                     autoFocus
                   />
                   <button
@@ -482,9 +468,9 @@ function SinglePolicyEditorModal({
           </div>
 
           {/* 当前摘要 */}
-          <div className="mp-s-row">
-            <span className="text-xs text-text-muted">{t('schedule.currentSummary')}</span>
-            <span className="text-reading font-medium text-text-primary tabular-nums">
+          <div className="mt-1 flex items-center justify-between gap-3 border-t border-border pt-3">
+            <span className="shrink-0 text-xs text-text-muted">{t('schedule.currentSummary')}</span>
+            <span className="text-right text-reading font-medium text-accent tabular-nums">
               {formatPolicyWeekdays(weekdays, weekdayLabels, t, i18n.language)} · {formatPolicyTimes(times, t)}
             </span>
           </div>
@@ -527,13 +513,6 @@ function PolicyCard({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [timeDraft, setTimeDraft] = useState('08:00');
   const weekdayLabels = t('schedule.weekdays', { returnObjects: true }) as string[];
-
-  const handleToggleWeekday = (day: number) => {
-    const newWeekdays = policy.weekdays.includes(day)
-      ? policy.weekdays.filter((d) => d !== day)
-      : [...policy.weekdays, day].sort((a, b) => a - b);
-    onUpdate({ weekdays: newWeekdays });
-  };
 
   const handleAddTime = () => {
     if (!TIME_PATTERN.test(timeDraft)) return;
@@ -596,37 +575,7 @@ function PolicyCard({
             <label className="text-xs font-medium text-text-secondary">
               {t('schedule.repeatDays')}
             </label>
-            <div className="flex flex-wrap gap-1">
-              <button
-                aria-pressed={policy.weekdays.length === 7}
-                onClick={() =>
-                  onUpdate({ weekdays: policy.weekdays.length === 7 ? [] : [0, 1, 2, 3, 4, 5, 6] })
-                }
-                className={clsx(
-                  'px-2 py-1 text-xs rounded-lg border',
-                  policy.weekdays.length === 7
-                    ? 'mp-btn-selected'
-                    : 'bg-bg-primary text-text-secondary border-border hover:bg-bg-hover',
-                )}
-              >
-                {t('schedule.everyday')}
-              </button>
-              {[1, 2, 3, 4, 5, 6, 0].map((day) => (
-                <button
-                  key={day}
-                  aria-pressed={policy.weekdays.includes(day)}
-                  onClick={() => handleToggleWeekday(day)}
-                  className={clsx(
-                    'px-2 py-1 text-xs rounded-lg border',
-                    policy.weekdays.includes(day)
-                      ? 'mp-btn-selected'
-                      : 'bg-bg-primary text-text-secondary border-border hover:bg-bg-hover',
-                  )}
-                >
-                  {weekdayLabels[day]}
-                </button>
-              ))}
-            </div>
+            <WeekdayPicker value={policy.weekdays} onChange={(weekdays) => onUpdate({ weekdays })} />
           </div>
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5">
