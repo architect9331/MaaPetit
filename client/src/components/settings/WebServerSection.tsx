@@ -177,6 +177,8 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
   const options = useMemo(() => getAddressOptions(info), [info]);
   const selected = options.find(({ value }) => value === selectedIp) ?? options[0];
   const listeningAddress = selected?.label;
+  // The configured switch and the running listener can disagree until restart.
+  const showEnable = show('webserver.enabled') || (show('webserver.address') && (infoFailed || !listeningAddress));
 
   // Map inline NIC badge onto SelectDropdown options without altering `getAddressOptions`'s return shape.
   const dropdownOptions = useMemo<SelectDropdownOption[]>(
@@ -263,7 +265,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
       {!compact && <h2 className="text-base font-bold text-text-primary">{t('webserver.title')}</h2>}
       <div hidden={!show('webserver.enabled', 'webserver.allowLanAccess', 'webserver.port', 'webserver.address')} className="mp-card overflow-hidden">
         {/* Row 1: Enable server */}
-        <div hidden={!show('webserver.enabled')} className="mp-set-row">
+        <div hidden={!showEnable} className="mp-set-row">
           <div className="flex flex-wrap items-center gap-2">
             <div className="mp-set-row-label">
               {t('webserver.enabled')}
