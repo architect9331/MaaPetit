@@ -279,14 +279,13 @@ function SinglePolicyEditorModal({
   editingPolicyId: string | 'new';
   onClose: () => void;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { instances, updateInstance, confirmBeforeDelete } = useAppStore();
   const instance = instances.find((i) => i.id === instanceId);
   const policies = instance?.schedulePolicies || [];
   const existing =
     editingPolicyId === 'new' ? null : policies.find((p) => p.id === editingPolicyId) ?? null;
 
-  const [enabled, setEnabled] = useState(existing ? existing.enabled : true);
   const [name, setName] = useState(
     existing ? existing.name : `${t('schedule.defaultPolicyName')} ${policies.length + 1}`,
   );
@@ -297,10 +296,6 @@ function SinglePolicyEditorModal({
   const [addingTime, setAddingTime] = useState(false);
   const [timeDraft, setTimeDraft] = useState('08:00');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-
-  const weekdayLabels = t('schedule.weekdays', { returnObjects: true }) as string[];
-  const tzOffset = -new Date().getTimezoneOffset() / 60;
-  const tzLabel = `UTC${tzOffset >= 0 ? '+' : ''}${tzOffset}`;
 
   const commitAddTime = () => {
     if (!TIME_PATTERN.test(timeDraft)) return;
@@ -319,7 +314,7 @@ function SinglePolicyEditorModal({
     const nextPolicy: SchedulePolicy = {
       id: existing ? existing.id : generateId(),
       name: cleanName,
-      enabled,
+      enabled: existing?.enabled ?? true,
       weekdays,
       times,
     };
@@ -359,9 +354,11 @@ function SinglePolicyEditorModal({
                   if (confirmBeforeDelete) setShowDeleteConfirm(true);
                   else performDelete();
                 }}
-                className="mp-btn mp-btn-sm mp-btn-ghost mp-btn-destructive mr-auto"
+                className="mp-icon-btn mr-auto hover:text-error"
+                aria-label={t('schedule.deletePolicyBtn')}
+                data-mp-tooltip={t('schedule.deletePolicyBtn')}
               >
-                {t('schedule.deletePolicyBtn')}
+                <Trash2 aria-hidden className="size-4" />
               </button>
             )}
             <button type="button" onClick={onClose} className="mp-btn mp-btn-sm">
@@ -378,12 +375,6 @@ function SinglePolicyEditorModal({
         }
       >
         <div className="mp-schedule-form">
-          {/* 启用策略 */}
-          <div className="mp-s-row">
-            <div className="mp-s-label">{t('schedule.enablePolicy')}</div>
-            <SwitchButton ariaLabel={t('schedule.enablePolicy')} value={enabled} onChange={setEnabled} />
-          </div>
-
           {/* 策略名称 */}
           <div className="mp-s-row">
             <label htmlFor="schedule-policy-name" className="mp-s-label">
@@ -410,7 +401,7 @@ function SinglePolicyEditorModal({
           <div className="mp-s-row">
             <div className="min-w-0">
               <div className="mp-s-label">{t('schedule.startTime')}</div>
-              <p className="mp-s-desc">{t('schedule.multiTimesHint', { tz: tzLabel })}</p>
+              <p className="mp-s-desc">{t('schedule.localTimeHint')}</p>
             </div>
             <div className="mp-s-times">
               {times.map((tm) => (
@@ -465,14 +456,6 @@ function SinglePolicyEditorModal({
                 </button>
               )}
             </div>
-          </div>
-
-          {/* 当前摘要 */}
-          <div className="mt-1 flex items-center justify-between gap-3 border-t border-border pt-3">
-            <span className="shrink-0 text-xs text-text-muted">{t('schedule.currentSummary')}</span>
-            <span className="text-right text-reading font-medium text-accent tabular-nums">
-              {formatPolicyWeekdays(weekdays, weekdayLabels, t, i18n.language)} · {formatPolicyTimes(times, t)}
-            </span>
           </div>
         </div>
       </DialogFrame>
@@ -552,7 +535,8 @@ function PolicyCard({
             else onDelete();
           }}
           className="p-1 rounded-lg hover:bg-error/10 text-text-muted hover:text-error"
-          data-mp-tooltip="" aria-label={t('common.delete')}
+          data-mp-tooltip={t('schedule.deletePolicyBtn')}
+          aria-label={t('schedule.deletePolicyBtn')}
         >
           <Trash2 className="w-4 h-4" />
         </button>
