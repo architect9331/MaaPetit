@@ -4,6 +4,8 @@ When you are playing *Petit Planet* manually instead of running a task queue, sw
 
 ![Expanded Resident Assist configuration panel](../../../images/resident-assist-en.png)
 
+Use the [Repeat Rhythm Challenge](rhythm-challenge.md) task to automate signup and play several challenges in a row.
+
 ## Master Toggle & Manager
 
 - **Instant Hotkey Control**: Toggle all selected helpers at once with the master switch on the card or the global hotkey (default **`F9`**). Under **Settings → Runtime & Hotkeys -> Toggle Resident Assist**, you can rebind it to any keyboard key, modifier combination, or mouse button (`Mouse Side 1 (MouseX1)`, `Mouse Side 2 (MouseX2)`, or `Middle Click (MouseMiddle)`).

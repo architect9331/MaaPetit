@@ -1,0 +1,62 @@
+{
+  "task": [
+    {
+      "name": "rhythm_challenge_loop",
+      "label": "$task.rhythm_challenge_loop.label",
+      "description": "$task.rhythm_challenge_loop.description",
+      "group": [
+        "galactic_bazaar"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_RhythmChallenge",
+      "option": [
+        "RhythmChallenge_Rounds",
+        "RhythmChallenge_Interval"
+      ]
+    }
+  ],
+  "option": {
+    "RhythmChallenge_Rounds": {
+      "type": "input",
+      "label": "$option.RhythmChallenge_Rounds.label",
+      "description": "$option.RhythmChallenge_Rounds.description",
+      "inputs": [
+        {
+          "name": "rounds",
+          "label": "$option.RhythmChallenge_Rounds.label",
+          "default": "2",
+          "verify": "^[1-9][0-9]{0,3}$",
+          "pattern_msg": "$option.RhythmChallenge.range"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_RhythmChallenge": {
+          "custom_action_param": {
+            "rounds": "{rounds}"
+          }
+        }
+      }
+    },
+    "RhythmChallenge_Interval": {
+      "type": "input",
+      "label": "$option.RhythmChallenge_Interval.label",
+      "description": "$option.RhythmChallenge_Interval.description",
+      "inputs": [
+        {
+          "name": "interval",
+          "label": "$option.RhythmChallenge_Interval.label",
+          "default": "60",
+          "verify": "^[1-9][0-9]{0,3}$",
+          "pattern_msg": "$option.RhythmChallenge.range"
+        }
+      ],
+      "pipeline_override": {
+        "MaaPetit_RhythmChallenge": {
+          "custom_action_param": {
+            "interval": "{interval}"
+          }
+        }
+      }
+    }
+  }
+}
