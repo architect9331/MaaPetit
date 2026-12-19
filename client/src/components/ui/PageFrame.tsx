@@ -35,7 +35,7 @@ export function PageFrame({ as: Root = 'div', split, scrollKey, className, onScr
 }
 
 interface PageHeaderProps {
-  title: ReactNode;
+  title: string;
   /** Optional control placed before the title, such as a back button. */
   leading?: ReactNode;
   /** Page-level view navigation, rendered inline after the title on the main header line. */
@@ -61,10 +61,9 @@ export function PageHeader({
   // wrapper would mask "deep" for its descendants. Buttons and tabs opt out automatically.
   return (
     <>
-      <header data-tauri-drag-region="deep" className={clsx('mp-page-header', className)}>
+      <header aria-label={title} data-tauri-drag-region="deep" className={clsx('mp-page-header', className)}>
         {backBanner && <span className="hidden md:inline-flex shrink-0">{backBanner}</span>}
         {leading}
-        <h1 className="mp-page-title text-choice">{title}</h1>
         {navigation && <div className="mp-page-header-nav">{navigation}</div>}
         {(context || actions) && (
           <div className="mp-page-header-right">

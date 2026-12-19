@@ -4,13 +4,14 @@ import { describe, expect, it } from 'vitest';
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 describe('unified page header contract', () => {
-  it('requires a stable title and keeps navigation on the same header line', () => {
+  it('labels the header without a visible heading and keeps navigation on the same header line', () => {
     const source = read('../src/components/ui/PageFrame.tsx');
-    expect(source).toContain('title: ReactNode;');
+    expect(source).toContain('title: string;');
     expect(source).toContain('navigation?: ReactNode;');
     expect(source).toContain('context?: ReactNode;');
     expect(source).toContain('actions?: ReactNode;');
-    expect(source).toContain('<h1 className="mp-page-title text-choice">{title}</h1>');
+    expect(source).toContain('aria-label={title}');
+    expect(source).not.toContain('<h1');
     expect(source).toContain('<div className="mp-page-header-nav">{navigation}</div>');
     expect(source).not.toContain('mp-page-header-navigation');
     expect(source).not.toContain('mp-page-header-row');
@@ -20,12 +21,6 @@ describe('unified page header contract', () => {
     expect(css).not.toContain('.mp-page-header-navigation');
     expect(css).not.toContain('.mp-page-header-row');
     expect(css).not.toContain('.mp-page-header-left');
-    const titleRule = css.match(/\.mp-page-title \{[^}]*\}/)?.[0] ?? '';
-    expect(titleRule).toContain('font-size: var(--text-title)');
-    expect(titleRule).toContain('line-height: var(--text-title--line-height)');
-    expect(titleRule).not.toContain('color:');
-    expect(titleRule).not.toContain('letter-spacing');
-    expect(titleRule).not.toContain('line-height: 24px');
   });
 
   it('renders page chrome only from the shared header/button/status primitives', () => {

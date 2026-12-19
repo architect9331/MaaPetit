@@ -480,13 +480,6 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
 .mp-page-header-actions {
   flex-shrink: 0;
 }
-.mp-page-title {
-  font-size: var(--text-title);
-  font-weight: 600;
-  line-height: var(--text-title--line-height);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
 .mp-page-toolbar {
   flex-shrink: 0;
   padding: 10px var(--mp-page-gutter, 24px);
@@ -756,9 +749,6 @@ html.dark .mp-tab.active .mp-tab-count {
   .mp-page-header {
     gap: 12px;
   }
-  .mp-page-title {
-    font-size: var(--text-title);
-  }
   .mp-tabs {
     gap: 14px;
   }
@@ -769,10 +759,6 @@ html.dark .mp-tab.active .mp-tab-count {
   }
   .mp-page-header {
     gap: 10px;
-  }
-  .mp-page-title {
-    font-size: var(--text-heading);
-    line-height: var(--text-heading--line-height);
   }
   .mp-tabs {
     gap: 12px;
@@ -2083,11 +2069,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
   .mp-page-header-right {
     gap: 6px;
-  }
-
-  .mp-page-title {
-    font-size: var(--text-heading);
-    line-height: var(--text-heading--line-height);
   }
 
   .mp-tabs {
