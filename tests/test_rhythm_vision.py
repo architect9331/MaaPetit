@@ -12,7 +12,9 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
+from maapetit.agent import rhythm_charts as rc
 from maapetit.agent import rhythm_vision as rv
+from maapetit.agent.rhythm_chart_tracker import PlanNote, Rejection, RoundPlan
 from maapetit.agent.game_view import DisplayProfile, require_game_frame
 from maapetit.agent.rhythm_audio import Note as AudioNote
 
@@ -939,6 +941,9 @@ class _FakeAudio:
     beat_period: float | None = None
     bar_period: float | None = None
     banner_delay: float | None = None
+    phase_source: str | None = None
+    last_note_at: float | None = None
+    chart_rejection = None
 
     def __init__(
         self,
@@ -959,8 +964,9 @@ class _FakeAudio:
         self.ended = 0
         self.phase_calls = 0
 
-    def begin_session(self, initial_ts: float | None = None) -> bool:
+    def begin_session(self, initial_ts: float | None = None, initial_phase: str = "LISTEN") -> bool:
         self.begun_at.append(initial_ts)
+        self.begun_phase = initial_phase
         return self.active
 
     def end_session(self) -> None:
@@ -973,6 +979,12 @@ class _FakeAudio:
             if self.clock[0] < end:
                 return phase
         return None
+
+    def chart_round(self, start: float, bar: float):
+        return None
+
+    def chart_keys(self, plan):
+        return plan
 
     def notes_for_session(self, start: float, bar: float) -> list[AudioNote]:
         return list(self.notes)
@@ -1052,6 +1064,40 @@ class TestRhythmSessionAudioChart(unittest.TestCase):
                 "节奏挑战第 2 轮：2 次按键相对计划平均 +4ms，最晚 +4ms（发键平均 4ms）。",
             ],
         )
+
+    def test_a_wait_that_wakes_early_never_spins_at_the_bar_end(self) -> None:
+        # A sleep can wake a little early. Short of the earliest bar end by less than the
+        # wait resolves, the loop must poll the phase instead of waiting again: that wait
+        # returns at once and would leave a simulated clock where it is.
+        class LateAudio(_FakeAudio):
+            def notes_for_session(self, start: float, bar: float) -> list[AudioNote]:
+                return [AudioNote(start + 1.55, "W", 0.90)]   # past the earliest bar end
+
+        clock = [100.0]
+        checks = [0]
+
+        def early_sleep(sec: float) -> bool:
+            clock[0] += sec - 0.001 if sec > 0.002 else sec
+            return True
+
+        def stopped() -> bool:
+            checks[0] += 1
+            return checks[0] > 100_000
+
+        res = rv.run_rhythm_session(
+            _FakeAdapter(),
+            _FakeController(clock),
+            _NoVision(),
+            capture_frame=_no_capture,
+            sleep_fn=early_sleep,
+            is_stopped=stopped,
+            now_fn=lambda: clock[0],
+            initial_phase="LISTEN",
+            initial_ts=100.0,
+            audio=LateAudio(clock, [(101.60, "LISTEN"), (103.20, "PLAY")]),
+        )
+        self.assertEqual(res.outcome, "completed")
+        self.assertEqual(res.notes_played, 1)
 
     def test_late_audio_notes_are_appended_while_play_runs(self) -> None:
         clock = [100.0]
@@ -1149,6 +1195,159 @@ class TestRhythmSessionAudioOnly(unittest.TestCase):
         self.assertEqual(res.notes_played, 1)
 
 
+_CHART = rc.load_library().charts[2]   # 03 星空漫游指北·困难, 13 rounds
+_ROUND = [(101.60, "LISTEN"), (103.20, "PLAY")]
+
+
+def _plan(notes: list[tuple[float, str]], *, listen: float = 100.0, bar: float = 1.6,
+          classes: str = "XYZXYZ", provisional: bool = False) -> RoundPlan:
+    """A locked chart plan for the round that starts at ``listen``: ``(slot, key)`` notes."""
+    return RoundPlan(
+        chart=_CHART, chart_round=4, tracker_round=4, listen=listen, bar=bar,
+        notes=[PlanNote(slot, cls, listen + (slot + rc.SLOT_OFFSET) * bar / 16, key, heard=True)
+               for (slot, key), cls in zip(notes, classes)],
+        locked=True, provisional=provisional, lead=12.0, misses=0, extras=0, candidates=1,
+    )
+
+
+class _ChartAudio(_FakeAudio):
+    """A fake audio source whose ``chart_round`` hands out ``plans`` in turn (then None)."""
+
+    def __init__(self, clock: list[float], schedule: list[tuple[float, str]],
+                 plans: list[RoundPlan | None], notes: list[AudioNote] | None = None) -> None:
+        super().__init__(clock, schedule, notes)
+        self.plans = list(plans)
+        self.asked: list[float] = []
+        self.key_calls = 0
+
+    def chart_round(self, start: float, bar: float):
+        self.asked.append(self.clock[0])
+        return self.plans.pop(0) if self.plans else None
+
+    def chart_keys(self, plan):
+        self.key_calls += 1
+        return plan
+
+
+class TestRhythmSessionChart(unittest.TestCase):
+    """Audio sessions replay the pre-encoded chart's plan when it has one."""
+
+    def test_a_chart_plan_presses_every_note_on_its_grid(self) -> None:
+        clock = [100.0]
+        audio = _ChartAudio(clock, _ROUND, [_plan([(0, "A"), (4, "W")])])
+        logs: list[str] = []
+        res, controller = _run_audio_session(clock, audio, log_fn=logs.append)
+
+        downs = controller.downs()
+        self.assertEqual([vk for vk, _ in downs], [ord("A"), ord("W")])
+        self.assertAlmostEqual(downs[0][1], 100.4 + 1.6 + rv.AUDIO_REPLAY_BIAS, delta=0.03)
+        self.assertAlmostEqual(downs[1][1], 100.8 + 1.6 + rv.AUDIO_REPLAY_BIAS, delta=0.03)
+        self.assertEqual(res.notes_played, 2)
+        self.assertFalse([line for line in logs if "音频识别到" in line])
+        lines = [line for line in logs if line.startswith("节奏挑战第 1 轮：")]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("谱面 03 星空漫游指北·困难 R05/13，已锁定，网格校正 +0ms，方向 AW（谱型 XY）", lines[0])
+        self.assertIn("2 次按键相对计划", lines[0])
+
+    def test_a_provisional_plan_is_asked_again_before_the_first_press(self) -> None:
+        clock = [100.0]
+        first = _plan([(0, "A"), (4, "W")], provisional=True)
+        second = _plan([(2, "D"), (6, "D")], classes="XX")
+        audio = _ChartAudio(clock, _ROUND, [first, second])
+        _, controller = _run_audio_session(clock, audio)
+
+        downs = controller.downs()
+        self.assertEqual([vk for vk, _ in downs], [ord("D"), ord("D")])
+        self.assertAlmostEqual(downs[0][1], 100.6 + 1.6 + rv.AUDIO_REPLAY_BIAS, delta=0.03)
+        self.assertEqual(len(audio.asked), 2)
+        self.assertLess(audio.asked[1], 100.4 + 1.6 + rv.AUDIO_REPLAY_BIAS)
+
+    def test_a_plan_that_stops_fitting_falls_back_to_the_detections(self) -> None:
+        clock = [100.0]
+        audio = _ChartAudio(
+            clock, _ROUND, [_plan([(0, "A"), (4, "W")], provisional=True), None], [AudioNote(100.5, "D", 0.9)]
+        )
+        audio.chart_rejection = Rejection("03 星空漫游指北·困难 R05/13", (0.0, 4.0), "misses", 0.0, 2, 0)
+        logs: list[str] = []
+        _, controller = _run_audio_session(clock, audio, log_fn=logs.append)
+
+        self.assertEqual([vk for vk, _ in controller.downs()], [ord("D")])
+        self.assertTrue(
+            any("不再成立" in line and "有 2 个音符没听到" in line and "改按检出音符 D" in line for line in logs),
+            logs,
+        )
+
+    def test_each_press_takes_the_keys_heard_up_to_it(self) -> None:
+        class KeyAudio(_ChartAudio):
+            def chart_keys(self, plan):
+                self.key_calls += 1
+                if self.key_calls == 2:   # just before the second press
+                    for note in plan.notes:
+                        note.key = "D"
+                return plan
+
+        clock = [100.0]
+        audio = KeyAudio(clock, _ROUND, [_plan([(0, "A"), (4, "W")])])
+        _, controller = _run_audio_session(clock, audio)
+
+        self.assertEqual([vk for vk, _ in controller.downs()], [ord("A"), ord("D")])
+        self.assertEqual(audio.key_calls, 2)
+
+    def test_late_chart_notes_are_skipped(self) -> None:
+        clock = [100.0]
+        # The first note's press (100.87 s) is already over when PLAY starts at 101.6 s.
+        audio = _ChartAudio(clock, _ROUND, [_plan([(0, "A"), (11, "W")], listen=99.0)])
+        res, controller = _run_audio_session(clock, audio)
+
+        self.assertEqual([vk for vk, _ in controller.downs()], [ord("W")])
+        self.assertEqual(res.notes_played, 1)
+
+    def test_a_round_without_a_chart_plan_says_why(self) -> None:
+        clock = [100.0]
+        audio = _ChartAudio(clock, _ROUND, [None], [AudioNote(100.5, "A", 0.9)])
+        audio.chart_rejection = Rejection("03 星空漫游指北·困难 R05/13", (0.0,), "lead", 1.2, 0, 0)
+        logs: list[str] = []
+        _run_audio_session(clock, audio, log_fn=logs.append)
+
+        line = next(line for line in logs if "音频识别到" in line)
+        self.assertIn("未用谱面：03 星空漫游指北·困难 R05/13 领先 1.2 不够", line)
+
+    def test_the_end_phase_completes_the_session(self) -> None:
+        clock = [100.0]
+        audio = _FakeAudio(clock, _ROUND + [(200.0, "END")])
+        res, _ = _run_audio_session(clock, audio)
+
+        self.assertEqual(res.outcome, "completed")
+        self.assertEqual(res.rounds, 1)
+        self.assertLess(clock[0], 103.5)
+
+    def test_notes_hold_the_session_open_until_the_first_phase(self) -> None:
+        class StartingAudio(_FakeAudio):
+            @property
+            def last_note_at(self) -> float | None:
+                return self.clock[0] - 0.5   # the song is on, its first whooshes masked
+
+        clock = [100.0]
+        audio = StartingAudio(clock, [(106.0, None), (107.6, "LISTEN"), (109.2, "PLAY")])
+        res, _ = _run_audio_session(clock, audio)
+
+        self.assertEqual(res.outcome, "completed")
+        self.assertEqual(res.rounds, 1)
+
+    def test_notes_hold_the_session_open_for_a_limited_time(self) -> None:
+        class NoisyAudio(_FakeAudio):
+            @property
+            def last_note_at(self) -> float | None:
+                return self.clock[0] - 0.5
+
+        clock = [100.0]
+        res, _ = _run_audio_session(clock, NoisyAudio(clock, []))
+
+        self.assertEqual(res.outcome, "completed")
+        self.assertGreater(clock[0], 100.0 + 19.5)
+        self.assertLess(clock[0], 100.0 + 21.0)
+
+
 class TestRhythmSessionAudioFallback(unittest.TestCase):
     """A session whose audio cannot start runs on vision like a session without audio."""
 
@@ -1214,7 +1413,7 @@ class TestRhythmSessionAudioFallback(unittest.TestCase):
         clock = [100.0]
 
         class BrokenAudio(_FakeAudio):
-            def begin_session(self, initial_ts: float | None = None) -> bool:
+            def begin_session(self, initial_ts: float | None = None, initial_phase: str = "LISTEN") -> bool:
                 raise RuntimeError("device lost")
 
         audio = BrokenAudio(clock, [])

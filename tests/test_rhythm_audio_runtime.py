@@ -115,6 +115,13 @@ def _started_runtime(**kwargs: object) -> tuple[rar.RhythmAudioRuntime, _FakeCap
     return rt, capture
 
 
+def _detection_runtime(bar: float) -> rar.RhythmAudioRuntime:
+    """A runtime without the chart library: sessions replay the detected notes."""
+    rt = rar.RhythmAudioRuntime(bar=bar)
+    rt.tracker = None
+    return rt
+
+
 class TestRuntimeCapture(unittest.TestCase):
     def test_creates_a_capture_for_the_game_process(self) -> None:
         rt = rar.RhythmAudioRuntime(4321)
@@ -292,8 +299,10 @@ class TestRuntimeLostAudio(unittest.TestCase):
 
 
 class TestRuntimeRoundNotes(unittest.TestCase):
+    """The phase clock and note windows on whoosh spacing alone (no chart library)."""
+
     def test_round_notes_uses_explicit_bar(self) -> None:
-        rt = rar.RhythmAudioRuntime(bar=2.0)
+        rt = _detection_runtime(bar=2.0)
         rt.detector.notes = [Note(10.0, "A", 0.9), Note(12.5, "W", 0.9)]
         rt.detector.whooshes = [10.0]
 
@@ -305,7 +314,7 @@ class TestRuntimeRoundNotes(unittest.TestCase):
         self.assertEqual([n.key for n in notes], ["A"])
 
     def test_round_notes_extrapolates_missing_whoosh(self) -> None:
-        rt = rar.RhythmAudioRuntime(bar=2.0)
+        rt = _detection_runtime(bar=2.0)
         rt.detector.notes = [Note(10.4, "A", 0.9), Note(18.4, "W", 0.9)]
         rt.detector.whooshes = [10.0]
 
@@ -319,7 +328,7 @@ class TestRuntimeRoundNotes(unittest.TestCase):
         self.assertEqual([n.key for n in notes], ["W"])
 
     def test_notes_for_whoosh_snaps_and_deduplicates_by_slot(self) -> None:
-        rt = rar.RhythmAudioRuntime(bar=2.0)
+        rt = _detection_runtime(bar=2.0)
         whoosh = 10.0
         downbeat = whoosh + 2.0 / 4.0
         step = 2.0 / 16.0
@@ -336,7 +345,7 @@ class TestRuntimeRoundNotes(unittest.TestCase):
         self.assertAlmostEqual(notes[1].t, downbeat + 4 * step, delta=1e-9)
 
     def test_beat_clock_reanchors_to_whoosh_spacing(self) -> None:
-        rt = rar.RhythmAudioRuntime(bar=2.8)
+        rt = _detection_runtime(bar=2.8)
         rt.beat_period = 0.72  # slightly wrong count-in estimate
         rt.beat_zero = 0.0
         rt._beats_per_bar = 4
@@ -367,7 +376,7 @@ class TestRuntimeRoundNotes(unittest.TestCase):
         self.assertTrue(all(a >= b for a, b in zip(weights, weights[1:])))
 
     def test_weighted_tempo_blends_each_new_whoosh_once(self) -> None:
-        rt = rar.RhythmAudioRuntime(bar=2.181)
+        rt = _detection_runtime(bar=2.181)
         rt.beat_period = 0.72
         rt._beats_per_bar = 4
 
@@ -389,7 +398,7 @@ class TestRuntimeRoundNotes(unittest.TestCase):
         self.assertAlmostEqual(rt.beat_period, beat2, delta=1e-9)
 
     def test_weighted_tempo_infers_missed_whoosh_intervals(self) -> None:
-        rt = rar.RhythmAudioRuntime(bar=2.181)
+        rt = _detection_runtime(bar=2.181)
         rt.beat_period = 0.70
         rt._beats_per_bar = 4
 
@@ -401,7 +410,7 @@ class TestRuntimeRoundNotes(unittest.TestCase):
         self.assertEqual(rt._tempo_intervals, 2)
 
     def test_phase_reanchors_to_whoosh_and_corrects_tempo(self) -> None:
-        rt = rar.RhythmAudioRuntime(bar=2.0)
+        rt = _detection_runtime(bar=2.0)
         rt.initial_ts = 10.0
         rt.beat_period = 0.49  # count-in bar 1.96s, slightly fast
         rt.detector.whooshes = [10.0]
@@ -420,7 +429,7 @@ class TestRuntimeRoundNotes(unittest.TestCase):
         self.assertEqual(rt.banner_phase(16.1), "PLAY")
 
     def test_phase_ignores_whoosh_outside_anchor_tolerance(self) -> None:
-        rt = rar.RhythmAudioRuntime(bar=2.0)
+        rt = _detection_runtime(bar=2.0)
         rt.initial_ts = 10.0
         rt.beat_period = 0.5
         rt.detector.whooshes = [10.0]
@@ -433,7 +442,7 @@ class TestRuntimeRoundNotes(unittest.TestCase):
         self.assertAlmostEqual(rt._phase_origin, 10.0, delta=1e-9)
 
     def test_notes_for_session_uses_whoosh_bar_and_nearest_anchor(self) -> None:
-        rt = rar.RhythmAudioRuntime(bar=2.181)
+        rt = _detection_runtime(bar=2.181)
         rt.beat_period = 0.704
         rt._clock_offset = 0.0
         rt.detector.whooshes = [10.0, 15.64, 21.28]
@@ -461,13 +470,13 @@ class TestRuntimeRoundNotes(unittest.TestCase):
         self.assertEqual([n.key for n in notes], ["W"])
 
     def test_notes_for_session_waits_for_clock_offset(self) -> None:
-        rt = rar.RhythmAudioRuntime(bar=2.0)
+        rt = _detection_runtime(bar=2.0)
         rt.detector.whooshes = [10.0]
         rt.detector.notes = [Note(10.5, "A", 0.9)]
         self.assertEqual(rt.notes_for_session(10.0, 2.0), [])
 
     def test_banner_phase_drives_phases_without_screen_capture(self) -> None:
-        rt = rar.RhythmAudioRuntime(bar=2.0)
+        rt = _detection_runtime(bar=2.0)
         rt.initial_ts = 10.0
         rt.beat_period = 0.5
         rt.detector.whooshes = [10.0]
@@ -481,7 +490,7 @@ class TestRuntimeRoundNotes(unittest.TestCase):
         self.assertIsNone(rt.banner_phase(16.7))
 
     def test_banner_phase_waits_for_the_first_valid_whoosh(self) -> None:
-        rt = rar.RhythmAudioRuntime(bar=2.0)
+        rt = _detection_runtime(bar=2.0)
         self.assertIsNone(rt.banner_phase(10.0))
         rt.detector.whooshes = [10.0]  # no note in its LISTEN bar yet: not valid
         self.assertIsNone(rt.banner_phase(10.2))
@@ -495,7 +504,7 @@ class TestRuntimeRoundNotes(unittest.TestCase):
     def test_phase_starts_at_the_whoosh_not_the_banner_frame(self) -> None:
         # The resident loop saw the banner 130 ms after the whoosh. Timing the phase
         # from that frame would make every press of the session 130 ms late.
-        rt = rar.RhythmAudioRuntime(bar=2.0)
+        rt = _detection_runtime(bar=2.0)
         rt.initial_ts = 10.13
         rt.beat_period = 0.5
         rt.detector.whooshes = [10.0]
@@ -511,7 +520,7 @@ class TestRuntimeRoundNotes(unittest.TestCase):
         # The session notices each LISTEN bar a little late (round 1 at the banner
         # frame, later rounds at a phase poll); a note on the first beat must stay in
         # the chart all the same.
-        rt = rar.RhythmAudioRuntime(bar=2.0)
+        rt = _detection_runtime(bar=2.0)
         rt.initial_ts = 10.13
         rt.beat_period = 0.5
         rt.detector.whooshes = [10.0]  # the round-2 whoosh at 14.0 is missed
@@ -531,7 +540,7 @@ class TestRuntimeRoundNotes(unittest.TestCase):
         self.assertAlmostEqual(second[0].t, 14.0, delta=1e-9)
 
     def test_banner_phase_survives_missed_whooshes(self) -> None:
-        rt = rar.RhythmAudioRuntime(bar=2.0)
+        rt = _detection_runtime(bar=2.0)
         rt.initial_ts = 10.0
         rt.beat_period = 0.5
         rt.detector.whooshes = [10.0]  # later cues are buried by the music
@@ -543,6 +552,181 @@ class TestRuntimeRoundNotes(unittest.TestCase):
         rt.detector.notes.append(Note(14.6, "D", 0.9))
         self.assertEqual(rt.banner_phase(14.2), "LISTEN")
         self.assertEqual(rt.banner_phase(16.0), "PLAY")
+
+
+class TestRuntimeCharts(unittest.TestCase):
+    """The chart tracker's tempo and grid drive the phase clock and the session's end."""
+
+    def _first_round(self, rt: rar.RhythmAudioRuntime) -> None:
+        rt.detector.whooshes = [10.0]
+        rt.detector.notes = [Note(10.5, "A", 0.9)]
+
+    def test_a_half_beat_countdown_starts_the_phase_on_the_library_bar(self) -> None:
+        # Charts 4-9 count in on half beats: 4 x 0.353 s would make a 1.41 s bar.
+        rt = rar.RhythmAudioRuntime(bar=2.181)
+        assert rt.tracker is not None
+        rt.beat_period = 0.3529
+        rt.tracker.note_countdown(0.3529)
+        self._first_round(rt)
+        self.assertEqual(rt.banner_phase(10.0), "LISTEN")
+        self.assertEqual(rt.banner_phase(12.80), "LISTEN")
+        self.assertEqual(rt.banner_phase(12.85), "PLAY")
+        self.assertAlmostEqual(rt.bar_period or 0.0, 2.8233, delta=0.001)
+
+    def test_a_whoosh_spacing_estimate_goes_on_the_library_tempo(self) -> None:
+        rt = rar.RhythmAudioRuntime(bar=2.0)
+        rt.beat_period = 0.5   # 2.0 s measured; the library's nearest tempo is 2.0339 s
+        self._first_round(rt)
+        self.assertEqual(rt.banner_phase(10.0), "LISTEN")
+        self.assertEqual(rt.banner_phase(12.02), "LISTEN")
+        self.assertEqual(rt.banner_phase(12.05), "PLAY")
+        self.assertAlmostEqual(rt.bar_period or 0.0, 2.0339, delta=0.001)
+
+    def test_a_tempo_far_from_the_library_is_kept(self) -> None:
+        rt = rar.RhythmAudioRuntime(bar=2.5)
+        rt.beat_period = 0.625
+        self._first_round(rt)
+        self.assertEqual(rt.banner_phase(10.0), "LISTEN")
+        self.assertEqual(rt.banner_phase(12.49), "LISTEN")
+        self.assertEqual(rt.banner_phase(12.51), "PLAY")
+
+    def test_the_locked_grid_runs_the_phase_through_quiet_bars_to_the_end(self) -> None:
+        rt = rar.RhythmAudioRuntime(bar=2.181)
+        assert rt.tracker is not None
+        self._first_round(rt)
+        anchor, bar = 10.004, 2.1818
+        end = anchor + 2 * 13 * bar
+        with mock.patch.object(rt.tracker, "grid", return_value=(anchor, bar)), \
+                mock.patch.object(rt.tracker, "song_end", return_value=end):
+            self.assertEqual(rt.banner_phase(10.1), "LISTEN")
+            self.assertEqual(rt.banner_phase(anchor + bar + 0.01), "PLAY")
+            # Many bars without a detected note: the locked chart keeps the clock.
+            self.assertEqual(rt.banner_phase(anchor + 24 * bar + 0.05), "LISTEN")
+            self.assertEqual(rt.banner_phase(end - 0.05), "PLAY")
+            self.assertEqual(rt.banner_phase(end + rar.SONG_END_GRACE_SEC + 0.01), "END")
+        self.assertEqual(rt._phase_origin, anchor)
+
+    def test_chart_round_asks_the_tracker_at_the_phase_clock_listen_start(self) -> None:
+        rt = rar.RhythmAudioRuntime(bar=2.0)
+        tracker = mock.Mock()
+        tracker.tempo.return_value = 2.0
+        tracker.grid.return_value = None
+        tracker.clock.return_value = None
+        rt.tracker = tracker
+        self.assertIsNone(rt.chart_round(10.13, 2.0))   # the phase clock is not running
+        tracker.evaluate.assert_not_called()
+        self._first_round(rt)
+        self.assertEqual(rt.banner_phase(10.6), "LISTEN")
+        tracker.begin.assert_called_once_with(10.0)
+        tracker.advance.assert_called()
+
+        plan = rt.chart_round(14.12, 2.0)   # seen 120 ms into round 2
+
+        args = tracker.evaluate.call_args.args
+        self.assertAlmostEqual(args[0], 14.0, delta=1e-9)
+        self.assertIs(args[1], rt.detector.evidence)
+        self.assertEqual(args[2], rt.detector.notes)
+        self.assertEqual(args[3], [10.0])
+        self.assertIs(plan, tracker.evaluate.return_value)
+        self.assertIs(rt.chart_keys(plan), tracker.keys.return_value)
+
+    def test_without_the_chart_library_rounds_have_no_plan(self) -> None:
+        with mock.patch.object(rar, "load_library", side_effect=FileNotFoundError("charts.json")):
+            with self.assertLogs(rar._LOG, "WARNING"):
+                rt = rar.RhythmAudioRuntime(bar=2.0)
+        self.assertIsNone(rt.tracker)
+        self._first_round(rt)
+        self.assertEqual(rt.banner_phase(10.6), "LISTEN")
+        self.assertIsNone(rt.chart_round(10.13, 2.0))
+        self.assertIsNone(rt.chart_rejection)
+
+    def test_a_masked_first_whoosh_starts_the_phase_from_the_banner(self) -> None:
+        rt = rar.RhythmAudioRuntime(bar=2.181)
+        assert rt.tracker is not None
+        rt.initial_ts = 10.13
+        rt.detector.notes = [Note(10.5, "A", 0.9)]
+        self.assertIsNone(rt.banner_phase(10.5))    # still waiting for the whoosh
+        self.assertIsNone(rt.phase_source)
+        self.assertEqual(rt.banner_phase(10.7), "LISTEN")
+        self.assertEqual(rt.phase_source, "banner")
+        self.assertAlmostEqual(rt._phase_origin or 0.0, 10.13 - rar.BANNER_LAG_SEC, delta=1e-9)
+        self.assertIsNone(rt.banner_delay)
+        self.assertEqual(rt.clock_offset, 0.0)
+        self.assertTrue(rt.tracker._approx)
+
+    def test_note_silence_does_not_end_a_young_session_without_a_grid(self) -> None:
+        # The first rounds of a song can be two notes each, masked by the music: no note is
+        # detected for several bars, and the chart tracker has nothing to place yet.
+        rt = rar.RhythmAudioRuntime(bar=2.181)
+        assert rt.tracker is not None
+        rt.initial_ts = 10.13
+        rt.detector.notes = [Note(10.5, "A", 0.9)]
+        self.assertEqual(rt.banner_phase(10.7), "LISTEN")
+        bar = rt.tracker.snap_tempo(2.181) or 0.0    # the session bar: the library's 2.1818 s
+        self.assertGreater(bar, 2.0)
+        self.assertEqual(rt.banner_phase(10.03 + 4 * bar + 0.05), "LISTEN")    # 8 s of silence
+        self.assertIsNone(rt.banner_phase(10.03 + 10 * bar + 0.05))            # past the grace
+
+    def test_the_whoosh_of_the_banner_bar_starts_the_phase_before_it_is_valid(self) -> None:
+        rt = rar.RhythmAudioRuntime(bar=2.181)
+        rt.initial_ts = 10.13
+        rt.detector.whooshes = [10.0]               # no note of its bar heard yet
+        self.assertEqual(rt.banner_phase(10.3), "LISTEN")
+        self.assertEqual(rt.phase_source, "whoosh")
+        self.assertEqual(rt._phase_origin, 10.0)
+        self.assertAlmostEqual(rt.banner_delay or 0.0, 0.13, delta=1e-9)
+
+    def test_a_whoosh_after_the_banner_does_not_start_the_phase(self) -> None:
+        # A cue-shaped sound 270 ms after the banner frame: the bar began before it.
+        rt = rar.RhythmAudioRuntime(bar=2.181)
+        rt.initial_ts = 10.13
+        rt.detector.whooshes = [10.40]
+        rt.detector.notes = [Note(10.5, "A", 0.9)]
+        self.assertIsNone(rt.banner_phase(10.6))
+        self.assertEqual(rt.banner_phase(10.75), "LISTEN")
+        self.assertEqual(rt.phase_source, "banner")
+        self.assertAlmostEqual(rt._phase_origin or 0.0, 10.03, delta=1e-9)
+
+    def test_a_play_banner_without_a_whoosh_starts_the_next_round_on_the_tracker(self) -> None:
+        rt = rar.RhythmAudioRuntime(bar=2.181)
+        tracker = mock.Mock()
+        tracker.tempo.return_value = None
+        tracker.snap_tempo.return_value = 2.1818
+        tracker.grid.return_value = None
+        tracker.clock.return_value = None
+        rt.tracker = tracker
+        rt.initial_ts = 12.13
+        rt.initial_phase = "PLAY"
+        rt.detector.whooshes = [12.0]               # at the PLAY banner: not this bar's LISTEN start
+        self.assertIsNone(rt.banner_phase(12.5))
+        self.assertEqual(rt.banner_phase(12.7), "PLAY")
+        tracker.begin.assert_called_once()
+        self.assertAlmostEqual(tracker.begin.call_args.args[0], 12.03, delta=1e-9)
+        self.assertEqual(tracker.begin.call_args.kwargs, {"play": True, "approximate": True})
+        self.assertAlmostEqual(rt._phase_origin or 0.0, 12.03 - 2.1818, delta=1e-9)
+        self.assertEqual(rt.banner_phase(12.03 + 2.1818 + 0.01), "LISTEN")
+
+    def test_the_tracker_grid_drives_the_phase_once_its_tempo_is_placed(self) -> None:
+        rt = rar.RhythmAudioRuntime(bar=2.181)
+        tracker = mock.Mock()
+        tracker.tempo.return_value = 2.0339
+        tracker.grid.return_value = None
+        tracker.clock.return_value = (10.02, 2.0339)
+        rt.tracker = tracker
+        self._first_round(rt)
+        self.assertEqual(rt.banner_phase(10.6), "LISTEN")
+        self.assertEqual(rt._phase_origin, 10.02)
+        self.assertEqual(rt.banner_phase(10.02 + 2.0339 - 0.01), "LISTEN")
+        self.assertEqual(rt.banner_phase(10.02 + 2.0339 + 0.01), "PLAY")
+        clock_args = tracker.clock.call_args.args
+        self.assertEqual(clock_args[0], [10.0])
+        self.assertEqual(clock_args[1], rt.detector.notes)
+
+    def test_last_note_at_is_the_newest_note_heard(self) -> None:
+        rt = rar.RhythmAudioRuntime(bar=2.0)
+        self.assertIsNone(rt.last_note_at)
+        rt.detector.notes = [Note(10.5, "A", 0.9), Note(11.2, "W", 0.9), Note(10.9, "D", 0.5)]
+        self.assertEqual(rt.last_note_at, 11.2)
 
 
 if __name__ == "__main__":

@@ -13,13 +13,29 @@ Threading model
   cursor first replays the capture history (so the listen-bar whoosh that sounded
   just before the banner is not lost) and then follows live blocks.
 
+- The feed thread and the session share the detector under one lock: the session
+  reads the pooled key scores (``chart_round``, ``chart_keys``) between two blocks.
+
 Block times ``t`` are ``time.perf_counter()`` stamps from the audio engine, and the
 detector derives every whoosh and note time from them. The session runs on the same
-clock, so the phase clock starts at the first valid whoosh itself and
-``clock_offset`` is 0; how late the session saw its first banner only goes to the
-log (``banner_delay``). Audio that the capture lost (a gap or blocks the cursor
-missed) is fed to the detector as silence, up to the 2 s the detector looks back, so
-detections right after it still get the right times.
+clock, so ``clock_offset`` is 0 and the phase clock starts at the whoosh of the bar the
+session's first banner showed; how late the session saw that banner only goes to the
+log (``banner_delay``). When the music masks that whoosh, the banner itself starts the
+clock, ``BANNER_LAG_SEC`` early, and the chart tracker places the round grid from the
+notes. Audio that the capture lost (a gap or blocks the cursor missed) is fed to the
+detector as silence, up to the 2 s the detector looks back, so detections right after
+it still get the right times.
+
+Charts
+------
+A :class:`ChartTracker` over the pre-encoded chart library follows the song.
+``chart_round`` asks it for the round the session just heard, and it drives the phase
+clock: the library bar as soon as a count-in or the rounds leave one tempo (a
+whoosh-spacing estimate within 2.5 % of a library tempo is put on it), that tempo's
+round grid once the tracker has placed it, and the fitted grid of the locked chart
+after that. Once the locked chart's last PLAY bar is
+over, ``banner_phase`` returns ``"END"``. Without the library (or for a song it does
+not know), the session replays the detected notes as before.
 
 Tunables
 --------
@@ -34,8 +50,9 @@ Usage::
 
     rt = RhythmAudioRuntime(pid)       # loads resource/audio/rhythm templates
     if rt.start():                     # opens the game's audio (pid None: playback device)
-        rt.begin_session(now)          # reset detector + replay pre-roll
-        phase = rt.banner_phase(now)   # "LISTEN" / "PLAY" / None
+        rt.begin_session(banner_ts, "LISTEN")   # reset detector + replay pre-roll
+        phase = rt.banner_phase(now)   # "LISTEN" / "PLAY" / "END" / None
+        plan = rt.chart_round(listen_start, bar)   # None: replay the detections
         notes = rt.notes_for_session(listen_start, bar)
         rt.end_session()
     rt.stop()
@@ -65,12 +82,32 @@ from maapetit.agent.rhythm_audio import (
     snap_note_to_beat,
     snap_note_to_grid,
 )
+from maapetit.agent.rhythm_chart_tracker import ChartTracker, Rejection, RoundPlan
+from maapetit.agent.rhythm_charts import ChartLibrary, load_library
 from maapetit.agent.rhythm_dsp import Signal
 
 _LOG = logging.getLogger(__name__)
 
 PREROLL_SEC = 2.6
 COUNTDOWN_WINDOW_SEC = 6.0
+# The session's first banner frame comes about this long after its bar began (the
+# banner's animation and the resident loop's frame cadence: 129-131 ms measured live,
+# 50-150 ms possible).
+BANNER_LAG_SEC = 0.10
+# A whoosh in this window around the LISTEN start the banner gives starts the phase
+# clock, valid or not: one there is no false positive, and waiting for a note of its
+# bar would hold the start for up to a bar. The banner can be seen late, the whoosh
+# never comes after it.
+BANNER_WHOOSH_EARLY = 0.5
+BANNER_WHOOSH_LATE = 0.15
+# A PLAY banner: its LISTEN bar began one (unknown) bar earlier.
+PLAY_WHOOSH_MIN_BAR = 1.5
+PLAY_WHOOSH_MAX_BAR = 4.0
+# Without such a whoosh this long after the banner's bar began, the banner starts the
+# phase clock.
+BANNER_START_WAIT_SEC = 0.6
+# ``banner_phase`` says "END" this long after the locked chart's last PLAY bar.
+SONG_END_GRACE_SEC = 0.1
 # How long one cursor read waits, so the feed thread notices a stop within 50 ms.
 _READ_TIMEOUT = 0.05
 # Lost audio is replaced by silence up to the detector's longest look back, the HPSS
@@ -84,6 +121,10 @@ _SILENCE.setflags(write=False)
 # in-song gap between the last note of one LISTEN bar and the first note of the
 # next can reach ~2.1 bars, so leave a full bar of headroom.
 PHASE_END_SILENCE_BARS = 3.0
+# Before the chart tracker has a grid, note silence ends no session younger than this
+# (as long as the session waits for its first phase): the first rounds can be a few
+# notes the music masks.
+START_SILENCE_GRACE_SEC = 20.0
 # Whooshes mark LISTEN starts two bars apart. Adjacent valid whooshes in this range
 # give the real song tempo (the 3-2-1 count-in is only a two-gap estimate).
 WHOOSH_TEMPO_MIN_GAP = 3.0
@@ -118,14 +159,25 @@ class RhythmAudioRuntime:
     """Game audio capture + streaming detector, scoped to one resident-assist run.
 
     ``process_id`` is the game process (``None`` records the default playback device);
-    ``capture`` replaces the capture the runtime would create, for tests.
+    ``capture`` replaces the capture the runtime would create, for tests. ``charts`` is
+    the chart library (default: the one shipped in ``resource/audio/rhythm``); when it
+    cannot be read, ``tracker`` is None and sessions replay the detected notes.
     """
 
     def __init__(self, process_id: int | None = None, *, template_dir: Path | str | None = None,
-                 bar: float = DEFAULT_BAR, capture: GameAudioCapture | None = None) -> None:
+                 bar: float = DEFAULT_BAR, capture: GameAudioCapture | None = None,
+                 charts: ChartLibrary | None = None) -> None:
         self.capture = capture if capture is not None else GameAudioCapture(process_id)
         self.detector = RhythmAudioDetector(template_dir=template_dir or DEFAULT_TEMPLATE_DIR, bar=bar)
         self.bar = float(bar)
+        self.tracker: ChartTracker | None = None
+        try:
+            self.tracker = ChartTracker(charts if charts is not None else load_library())
+        except Exception:
+            _LOG.warning("rhythm chart library unavailable; sessions replay detected notes", exc_info=True)
+        # Held by the feed thread around each block and by the session while it reads
+        # the detector's key scores.
+        self._lock = threading.Lock()
         self._feed_thread: threading.Thread | None = None
         # The session's cursor; closing it ends that session's feed thread.
         self._reader: AudioReader | None = None
@@ -140,8 +192,10 @@ class RhythmAudioRuntime:
         self._tempo_last_whoosh: float | None = None
         self._tempo_intervals = 0
         self.initial_ts: float | None = None
+        self.initial_phase = "LISTEN"
         self._clock_offset: float | None = None
         self._phase_origin: float | None = None
+        self._phase_source: str | None = None
         self._banner_delay: float | None = None
 
     # ---------------------------------------------------------------- public
@@ -157,15 +211,34 @@ class RhythmAudioRuntime:
 
     @property
     def banner_delay(self) -> float | None:
-        """How long after the first valid whoosh the session's first banner frame came
-        (``initial_ts`` minus the whoosh), for logs; ``None`` until ``banner_phase`` has
-        started the phase clock, or without ``initial_ts``."""
+        """How long after the whoosh that started the phase clock the session's first
+        banner frame came (``initial_ts`` minus the whoosh), for logs; ``None`` until a
+        whoosh has started the clock, or without ``initial_ts``."""
         return self._banner_delay
 
     @property
+    def phase_source(self) -> str | None:
+        """What started the phase clock: ``"whoosh"``, ``"banner"`` (its whoosh was
+        masked; the chart tracker places the grid from the notes), None before."""
+        return self._phase_source
+
+    @property
     def bar_period(self) -> float | None:
-        """Canonical bar duration from the whoosh-fitted beat clock, if known."""
-        return self._beat_bar()
+        """The session's bar (``_session_bar`` of the whoosh-fitted beat clock), if known."""
+        return self._session_bar(self._beat_bar())
+
+    @property
+    def chart_rejection(self) -> Rejection | None:
+        """Why the last ``chart_round`` gave no plan (None: it gave one, or no library)."""
+        return self.tracker.rejection if self.tracker is not None else None
+
+    @property
+    def last_note_at(self) -> float | None:
+        """Session-clock time of the newest detected note, None before the first."""
+        recent = list(self.detector.notes)[-8:]   # weak notes resolve a little out of order
+        if not recent:
+            return None
+        return max(note.t for note in recent) + (self._clock_offset or 0.0)
 
     @property
     def available(self) -> bool:
@@ -179,16 +252,21 @@ class RhythmAudioRuntime:
         self.end_session()
         self.capture.stop()
 
-    def begin_session(self, initial_ts: float | None = None) -> bool:
+    def begin_session(self, initial_ts: float | None = None, initial_phase: str = "LISTEN") -> bool:
         """Reset the detector and start feeding it; ``False`` if capture is unavailable.
 
-        ``initial_ts`` is the session-clock time of the first banner frame. It only
-        measures ``banner_delay``: the phase clock starts at the first valid whoosh.
+        ``initial_ts`` is the session-clock time of the first banner frame and
+        ``initial_phase`` its phase: the phase clock starts at the whoosh of that bar, or
+        from the banner when the whoosh is masked (see ``banner_phase``). Without
+        ``initial_ts`` the first valid whoosh starts it.
         """
         if not self.available:
             return False
         self.end_session()
-        self.detector.reset()
+        with self._lock:
+            self.detector.reset()
+        if self.tracker is not None:
+            self.tracker.reset()
         self._anchor_whoosh = None
         self._anchor_round = 0
         self.beat_period = None
@@ -197,8 +275,10 @@ class RhythmAudioRuntime:
         self._tempo_last_whoosh = None
         self._tempo_intervals = 0
         self.initial_ts = initial_ts
+        self.initial_phase = initial_phase
         self._clock_offset = None
         self._phase_origin = None
+        self._phase_source = None
         self._banner_delay = None
         now = time.perf_counter()  # the capture's clock
         count_blocks = self.capture.blocks_since(now - COUNTDOWN_WINDOW_SEC)
@@ -208,6 +288,8 @@ class RhythmAudioRuntime:
             if found is not None:
                 self.beat_zero = count_t + found[0]
                 self.beat_period = found[1]
+                if self.tracker is not None:
+                    self.tracker.note_countdown(found[1])
         self._active = True
         self._next_position = None
         self._reader = self.capture.reader(since=now - PREROLL_SEC)
@@ -295,8 +377,47 @@ class RhythmAudioRuntime:
             audio_bar = self._beat_bar() or (
                 float(self.detector.bar) if self.detector.bar else bar
             )
+        audio_bar = self._session_bar(audio_bar) or audio_bar
         start_audio = self._listen_start(start - self._clock_offset, audio_bar)
         return self.notes_for_window(start_audio, audio_bar)
+
+    def chart_round(self, start: float, bar: float) -> RoundPlan | None:
+        """The chart plan for the LISTEN bar the session saw start at ``start`` (session clock).
+
+        ``start`` goes to the phase clock's nearest LISTEN start, and the tracker picks the
+        round on its own grid. None without a chart library, before the phase clock runs,
+        or when no chart round fits the bar clearly: the session then replays the
+        detected notes.
+        """
+        tracker = self.tracker
+        offset = self._clock_offset
+        if tracker is None or offset is None:
+            return None
+        hint = self._beat_bar() or (float(self.detector.bar) if self.detector.bar else bar)
+        listen = self._listen_start(start - offset, self._session_bar(hint) or hint)
+        with self._lock:
+            return tracker.evaluate(
+                listen, self.detector.evidence, list(self.detector.notes), list(self.detector.whooshes)
+            )
+
+    def chart_keys(self, plan: RoundPlan) -> RoundPlan:
+        """Choose ``plan``'s keys again from the key scores heard so far (``ChartTracker.keys``)."""
+        if self.tracker is None:
+            return plan
+        with self._lock:
+            return self.tracker.keys(plan, self.detector.evidence)
+
+    def _session_bar(self, estimate: float | None) -> float | None:
+        """The bar the session runs on: the chart tracker's tempo once it knows one, else
+        ``estimate`` put on the library tempo within 2.5 % of it (as is when none is)."""
+        tracker = self.tracker
+        if tracker is None:
+            return estimate
+        tempo = tracker.tempo()
+        if tempo is not None:
+            return tempo
+        snapped = tracker.snap_tempo(estimate)
+        return snapped if snapped is not None else estimate
 
     def _listen_start(self, t: float, bar: float) -> float:
         """The phase clock's LISTEN start nearest to ``t`` (``t`` itself before it runs)."""
@@ -422,46 +543,71 @@ class RhythmAudioRuntime:
             self.beat_zero = valid[-1]
 
     def banner_phase(self, now: float) -> str | None:
-        """Synthetic banner phase for the audio-only session: "LISTEN", "PLAY" or None.
+        """Synthetic banner phase for the audio-only session: "LISTEN", "PLAY", "END" or None.
 
-        The phase clock starts at the first valid whoosh, the LISTEN start it marks:
-        the session shares the audio clock, and the banner frame (``initial_ts``)
-        only came later by the time the resident loop took to see it. The tempo is
-        then re-derived from whoosh spacing, and every valid whoosh within
+        The phase clock starts at the whoosh of the bar the first banner showed
+        (``_start_clock``): the session shares the audio clock, and the banner frame
+        (``initial_ts``) only came later by the time the resident loop took to see it.
+        Its bar is the session bar (``_session_bar``: the chart tracker's tempo, else
+        whoosh spacing on the library tempo), and every valid whoosh within
         ``PHASE_ANCHOR_TOL`` of the predicted LISTEN start re-anchors the phase (a
         cue-shaped false positive farther away is ignored). Missing whooshes only
-        free-run between anchors; only a long gap in detected notes
-        (celebration/lobby) ends the session.
+        free-run between anchors; only a long gap in detected notes (celebration/lobby)
+        ends the session, and not before ``START_SILENCE_GRACE_SEC`` while the chart
+        tracker has no grid. Once the chart tracker has placed the grid of the one tempo
+        left (``ChartTracker.clock``), that grid is the phase clock; once a chart is
+        locked, its fitted grid is, quiet notes do not end the session, and "END" follows
+        its last PLAY bar.
         """
         hint = self._beat_bar() or (
             float(self.detector.bar) if self.detector.bar else DEFAULT_BAR
         )
+        hint = self._session_bar(hint) or hint
         valid = self._valid_whooshes(hint)
         bar = self._update_tempo(valid)
         if bar is None:
             bar = float(self.detector.bar) if self.detector.bar else DEFAULT_BAR
-        if self._clock_offset is None:
-            if not valid:
-                return None
-            # Timing the phase from the banner frame would add its detection delay
-            # (50-150 ms, different every session) to every press.
-            self._clock_offset = 0.0
-            self._phase_origin = valid[0]
-            if self.initial_ts is not None:
-                self._banner_delay = self.initial_ts - valid[0]
-        offset = self._clock_offset
-        base = self._phase_origin if self._phase_origin is not None else now
-        if valid:
-            anchor = valid[-1] + offset
-            k = int(round((anchor - base) / (2.0 * bar)))
-            predicted = base + 2.0 * k * bar
-            if abs(anchor - predicted) <= PHASE_ANCHOR_TOL:
-                self._phase_origin = anchor
-                base = anchor
-        if now < base - 0.05:
+        bar = self._session_bar(bar) or bar
+        if self._clock_offset is None and not self._start_clock(now, valid, bar):
             return None
+        offset = self._clock_offset or 0.0
+        tracker = self.tracker
+        locked: tuple[float, float] | None = None
+        grid: tuple[float, float] | None = None
+        if tracker is not None:
+            whooshes = list(self.detector.whooshes)
+            notes = list(self.detector.notes)
+            with self._lock:
+                tracker.advance(self.detector.evidence, whooshes, notes)
+            bar = self._session_bar(bar) or bar
+            locked = tracker.grid()
+            grid = locked if locked is not None else tracker.clock(whooshes, notes)
+        if grid is not None:
+            # A grid's anchor can lie ahead (a session that began on PLAY); the floor
+            # below still gives the phase before it.
+            self._phase_origin, bar = grid
+            base = self._phase_origin + offset
+            end = tracker.song_end() if tracker is not None and locked is not None else None
+            if end is not None and now - offset > end + SONG_END_GRACE_SEC:
+                return "END"
+        else:
+            base = self._phase_origin if self._phase_origin is not None else now
+            if valid:
+                anchor = valid[-1] + offset
+                k = int(round((anchor - base) / (2.0 * bar)))
+                predicted = base + 2.0 * k * bar
+                if abs(anchor - predicted) <= PHASE_ANCHOR_TOL:
+                    self._phase_origin = anchor
+                    base = anchor
+            if now < base - 0.05:
+                return None
         index = int((now - base) // bar)
         phase = "LISTEN" if index % 2 == 0 else "PLAY"
+        if locked is not None:
+            return phase
+        if (tracker is not None and grid is None and self.initial_ts is not None
+                and now - self.initial_ts < START_SILENCE_GRACE_SEC):
+            return phase
 
         last_note = max((note.t for note in self.detector.notes), default=None)
         if last_note is not None:
@@ -469,6 +615,55 @@ class RhythmAudioRuntime:
             if audio_now > last_note + PHASE_END_SILENCE_BARS * bar + 0.1:
                 return None
         return phase
+
+    def _start_clock(self, now: float, valid: list[float], bar: float) -> bool:
+        """Start the phase clock; False while it waits for the first bar's whoosh.
+
+        Without a banner time, the first valid whoosh starts it. With one, the whoosh of
+        the banner's bar does, and when the music masks it, the banner itself,
+        ``BANNER_LAG_SEC`` early, once ``BANNER_START_WAIT_SEC`` have passed: the chart
+        tracker then places each tempo's grid from the notes. Timing the phase from the
+        banner alone would add its detection delay (different every session) to every
+        press.
+        """
+        banner = self.initial_ts
+        if banner is None:
+            if not valid:
+                return False
+            self._start_phase(valid[0], "whoosh")
+            return True
+        shown = banner - BANNER_LAG_SEC   # when the banner's bar began, about
+        play = self.initial_phase == "PLAY"
+        if play:
+            near = [w for w in self.detector.whooshes
+                    if PLAY_WHOOSH_MIN_BAR <= shown - w <= PLAY_WHOOSH_MAX_BAR]
+        else:
+            near = [w for w in self.detector.whooshes
+                    if -BANNER_WHOOSH_EARLY <= w - shown <= BANNER_WHOOSH_LATE]
+        if near:
+            self._start_phase(near[-1], "whoosh")
+            return True
+        if now < shown + BANNER_START_WAIT_SEC:   # one clock: offset 0
+            return False
+        if play:
+            self._start_phase(shown - bar, "banner", play_start=shown)
+        else:
+            self._start_phase(shown, "banner")
+        return True
+
+    def _start_phase(self, origin: float, source: str, play_start: float | None = None) -> None:
+        self._clock_offset = 0.0
+        self._phase_origin = origin
+        self._phase_source = source
+        if source == "whoosh" and self.initial_ts is not None:
+            self._banner_delay = self.initial_ts - origin
+        if self.tracker is not None:
+            if source == "whoosh":
+                self.tracker.begin(origin)
+            elif play_start is not None:
+                self.tracker.begin(play_start, play=True, approximate=True)
+            else:
+                self.tracker.begin(origin, approximate=True)
 
     # --------------------------------------------------------------- feeder
     def _feed_loop(self, reader: AudioReader) -> None:
@@ -488,9 +683,10 @@ class RhythmAudioRuntime:
 
     def _feed(self, block: AudioBlock) -> None:
         """Feed one block, after silence for audio lost just before it."""
-        if self._next_position is not None:
-            lost = min((block.position - self._next_position) // HOP, _FILL_BLOCKS)
-            for k in range(lost, 0, -1):
-                self.detector.feed(_SILENCE, block.t - k * HOP / SR)
-        self.detector.feed(block.samples, block.t)
+        with self._lock:
+            if self._next_position is not None:
+                lost = min((block.position - self._next_position) // HOP, _FILL_BLOCKS)
+                for k in range(lost, 0, -1):
+                    self.detector.feed(_SILENCE, block.t - k * HOP / SR)
+            self.detector.feed(block.samples, block.t)
         self._next_position = block.position + HOP
