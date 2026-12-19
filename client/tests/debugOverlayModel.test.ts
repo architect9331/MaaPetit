@@ -31,6 +31,8 @@ describe('debugOverlayModel', () => {
       }),
     ).toEqual({
       enabled: true,
+      island: false,
+      islandMode: 'full',
       showMode: 'whenRunning',
       position: 'bottom-left',
       customX: undefined,

@@ -4,6 +4,7 @@ import { Sparkles, Star } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import {
+  buildDonutArcs,
   buildQualityDonutSegments,
   buildStarEstimateDonutSegments,
   type DonutSegment,
@@ -71,24 +72,10 @@ export function FishingQualityDonutCard({
 
   const hoveredSeg = segments.find((seg) => seg.id === hoveredId) ?? null;
 
-  const arcSlices = useMemo(() => {
-    if (segmentTotal <= 0) return [];
-    const nonZero = segments.filter((seg) => seg.count > 0);
-    const gapPx = nonZero.length > 1 ? 4 : 0;
-    let offset = 0;
-    return nonZero.map((seg) => {
-      const fraction = seg.count / segmentTotal;
-      const rawLength = fraction * CIRCUMFERENCE;
-      const dashLength = Math.max(2, rawLength - gapPx);
-      const slice = {
-        ...seg,
-        dashArray: `${dashLength} ${Math.max(0, CIRCUMFERENCE - dashLength)}`,
-        dashOffset: -offset,
-      };
-      offset += rawLength;
-      return slice;
-    });
-  }, [segmentTotal, segments]);
+  const arcSlices = useMemo(
+    () => buildDonutArcs(segments, CIRCUMFERENCE),
+    [segments],
+  );
 
   const normalizedWeights = normalizeStarWeights(starWeights);
   const w1 = Math.round(normalizedWeights.p1 * 100);
@@ -151,26 +138,27 @@ export function FishingQualityDonutCard({
                 className="stroke-bg-panel"
               />
               {arcSlices.map((slice) => {
-                const isHovered = hoveredId === slice.id;
+                const seg = slice.segment;
+                const isHovered = hoveredId === seg.id;
                 const isDimmed = hoveredId !== null && !isHovered;
                 return (
                   <circle
-                    key={slice.id}
+                    key={seg.id}
                     cx="72"
                     cy="72"
                     r={RADIUS}
                     fill="none"
-                    stroke={slice.color}
+                    stroke={seg.color}
                     strokeWidth={isHovered ? STROKE + 3.5 : STROKE}
-                    strokeDasharray={slice.dashArray}
+                    strokeDasharray={`${slice.dashLength} ${Math.max(0, CIRCUMFERENCE - slice.dashLength)}`}
                     strokeDashoffset={slice.dashOffset}
-                    strokeLinecap="round"
+                    strokeLinecap="butt"
                     opacity={isDimmed ? 0.38 : 1}
                     className="cursor-pointer transition-[stroke-width,opacity] duration-150 ease-out"
-                    onMouseEnter={() => setHoveredId(slice.id)}
+                    onMouseEnter={() => setHoveredId(seg.id)}
                   >
                     <title>
-                      {`${labelForSegment(slice.id)}: ${num(slice.count)} (${slice.pct}%)`}
+                      {`${labelForSegment(seg.id)}: ${num(seg.count)} (${seg.pct}%)`}
                     </title>
                   </circle>
                 );

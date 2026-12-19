@@ -1,4 +1,6 @@
 mod commands;
+mod debug_trace;
+mod debug_incidents;
 mod tray;
 
 use maapetit_config::AppConfigState;
@@ -30,8 +32,26 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 video.sync_dev_mode(config.snapshot().value["settings"]["devMode"] == true);
             }
         }
+        if debug_trace::active() {
+            match event {
+                maapetit_maa::CoreEvent::AgentOutput { instance_id, stream, line } => {
+                    debug_trace::push(&serde_json::json!({
+                        "instance": instance_id, "source": "Agent", "stream": stream,
+                        "message": line.chars().take(1600).collect::<String>(),
+                        "truncated": line.chars().nth(1600).is_some()
+                    }));
+                }
+                maapetit_maa::CoreEvent::StateChanged { instance_id, kind } => {
+                    debug_trace::push(&serde_json::json!({
+                        "instance": instance_id, "source": "Core", "message": kind
+                    }));
+                }
+                _ => {}
+            }
+        }
         let (event_name, result) = match event {
             maapetit_maa::CoreEvent::MaaCallback(event) => {
+                debug_trace::callback(event.instance_id.as_deref(), &event.message, &event.details);
                 ("maa-callback", self.0.emit("maa-callback", event))
             }
             maapetit_maa::CoreEvent::AgentOutput {
@@ -218,6 +238,7 @@ pub fn run() {
             // 创建 AppConfigState：加载 interface.json 和配置文件
             let base = maapetit_storage::get_exe_directory()?;
             let data_dir = maapetit_storage::get_app_data_dir()?;
+            debug_incidents::start(data_dir.join("debug-island-errors"));
             // Elevation launches before shutdown (UAC can fail). Tauri relaunches
             // after draining services, just before the old process exits.
             let timeout = if init_cli().wait_for_host {

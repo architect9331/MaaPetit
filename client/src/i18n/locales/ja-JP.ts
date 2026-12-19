@@ -1701,6 +1701,13 @@ export default {
     tcpCompatMode: '通信互換モード',
     tcpCompatModeHint:
       'タスク開始後にアプリがすぐにクラッシュする場合は有効にしてください。この場合のみ使用し、それ以外は性能に影響します',
+    island: 'デバッグアイランド',
+    islandMode: '表示方法',
+    auto: '15秒後に縮小',
+    hover: 'ホバーで展開',
+    summary: '上段を固定',
+    full: '全体を固定',
+    islandHint: '通常の記録は上書きし、エラーの記録は24時間だけ保存します。',
     debugOverlayTitle: 'デバッグ情報オーバーレイ',
     debugOverlayHint:
       '実行ログ、魚影検知・後退、巡回スタック復帰、タイムアウト進捗、巻き上げ時の赤/白ライン状態をリアルタイム表示する独立半透明パネル',

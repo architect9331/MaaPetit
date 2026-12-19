@@ -1,3 +1,4 @@
+import { islandGlass } from '@/utils/islandGlass';
 import {
   useCallback,
   useEffect,
@@ -335,28 +336,7 @@ export function FishingDynamicIsland({
   // 注意：透明 WebView2 窗口上严禁在根元素使用外阴影（outer box-shadow）或根 backdrop-filter，
   // 否则外阴影会溢入圆角外的矩形透明区域形成黑色暗底与色差。全部高光仅用 inset 内阴影实现！
   const shellSurfaceStyle: CSSProperties = useMemo(() => {
-    if (resolvedTheme === 'light') {
-      return {
-        background: `linear-gradient(155deg, rgba(247, 250, 255, ${alpha.toFixed(2)}), rgba(235, 243, 253, ${(alpha * 0.96).toFixed(2)}))`,
-        borderColor: live.danger ? 'rgba(244, 63, 94, 0.78)' : 'rgba(255, 255, 255, 0.86)',
-        boxShadow:
-          'inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(148, 163, 184, 0.24)',
-      };
-    }
-    if (resolvedTheme === 'aurora') {
-      return {
-        background: `linear-gradient(145deg, rgba(20, 26, 54, ${alpha.toFixed(2)}), rgba(26, 20, 56, ${(alpha * 0.96).toFixed(2)}), rgba(12, 36, 54, ${alpha.toFixed(2)}))`,
-        borderColor: live.danger ? 'rgba(251, 113, 133, 0.78)' : 'rgba(165, 180, 252, 0.34)',
-        boxShadow:
-          'inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(2, 6, 23, 0.35)',
-      };
-    }
-    return {
-      background: `linear-gradient(155deg, rgba(16, 24, 40, ${alpha.toFixed(2)}), rgba(11, 18, 31, ${(alpha * 0.97).toFixed(2)}))`,
-      borderColor: live.danger ? 'rgba(251, 113, 133, 0.78)' : 'rgba(255, 255, 255, 0.22)',
-      boxShadow:
-        'inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(2, 6, 23, 0.42)',
-    };
+    return islandGlass(resolvedTheme, alpha, live.danger);
   }, [resolvedTheme, alpha, live.danger]);
 
   const handleMouseEnter = useCallback(() => {

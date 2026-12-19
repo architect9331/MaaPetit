@@ -473,17 +473,79 @@ fn recent_output_tail(recent: &RecentOutput) -> String {
     }
 }
 
-/// 把一行诊断写进 agent 日志文件（文件不存在则创建），保证「子进程零输出」时也留下现场。
-fn append_agent_log(log_file: &Arc<Mutex<Option<std::fs::File>>>, path: &Path, line: &str) {
-    if let Ok(mut guard) = log_file.lock() {
-        if guard.is_none() {
-            *guard = OpenOptions::new().create(true).append(true).open(path).ok();
+// stdout, stderr and connection diagnostics share one writer per process.
+static MEMORY_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_agent_output_memory_only(enabled: bool) {
+    MEMORY_ONLY.store(enabled, std::sync::atomic::Ordering::Release);
+}
+
+const AGENT_LOG_BYTES: u64 = 8 * 1024 * 1024;
+
+#[derive(Default)]
+struct AgentLog {
+    file: Option<std::fs::File>,
+    written: u64,
+}
+
+impl AgentLog {
+    fn append(&mut self, path: &Path, line: &str, cap: u64) -> std::io::Result<()> {
+        if self.file.is_none() {
+            let file = OpenOptions::new().create(true).append(true).open(path)?;
+            self.written = file.metadata()?.len();
+            self.file = Some(file);
         }
-        if let Some(file) = guard.as_mut() {
-            let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S");
-            let _ = writeln!(file, "{} {}", timestamp, line);
+        let size = line.len() as u64;
+        if size > cap {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "oversized log line"));
         }
+        if self.written.saturating_add(size) > cap {
+            // Close our own handle before renaming on Windows. On failure retry on
+            // the next write without appending beyond the configured budget.
+            self.file.take();
+            std::fs::rename(path, path.with_extension("previous.log"))?;
+            self.file = Some(OpenOptions::new().create_new(true).write(true).open(path)?);
+            self.written = 0;
+        }
+        let result = self.file.as_mut().unwrap().write_all(line.as_bytes());
+        if result.is_ok() {
+            self.written += size;
+        } else {
+            self.file.take();
+        }
+        result
     }
+}
+
+fn append_agent_log(log_file: &Arc<Mutex<AgentLog>>, path: &Path, line: &str) {
+    if let Ok(mut guard) = log_file.lock() {
+        let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S");
+        let text = if line.len() > 65536 {
+            format!("{} {}… [truncated]\n", timestamp, &line[..line.floor_char_boundary(65536)])
+        } else {
+            format!("{} {}\n", timestamp, line)
+        };
+        let _ = guard.append(path, &text, AGENT_LOG_BYTES);
+    }
+}
+
+#[test]
+fn agent_log_keeps_only_previous_and_current_segments() {
+    let dir = std::env::temp_dir().join(format!("maa-log-{}-{}", std::process::id(), Local::now().timestamp_nanos_opt().unwrap()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("agent.log");
+    std::fs::write(&path, "1234").unwrap();
+    let mut writer = AgentLog::default();
+    for part in ["56", "中文", "a"] {
+        writer.append(&path, part, 6).unwrap();
+    }
+    drop(writer);
+    let backup = path.with_extension("previous.log");
+    assert_eq!(std::fs::read_to_string(&backup).unwrap(), "中文");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "a");
+    std::fs::remove_file(backup).unwrap();
+    std::fs::remove_file(path).unwrap();
+    std::fs::remove_dir(dir).unwrap();
 }
 
 /// 自检失败时单独落一份日志，避免与子进程输出日志互相覆盖。
@@ -806,6 +868,7 @@ async fn start_single_agent(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
+        cmd.env("MAAPETIT_DEBUG_INSTANCE", &instance_id);
         cmd.env("MAAPETIT_DATA_DIR", maapetit_storage::get_app_data_dir()?);
 
         #[cfg(windows)]
@@ -864,7 +927,7 @@ async fn start_single_agent(
         // agent 日志文件路径（延迟创建：仅在有实际输出时才打开文件）
         let log_filename = format!("mxu-agent-{}-{}.log", agent_index, pid);
         let agent_log_path = Arc::new(get_logs_dir().join(&log_filename));
-        let log_file: Arc<Mutex<Option<std::fs::File>>> = Arc::new(Mutex::new(None));
+        let log_file = Arc::new(Mutex::new(AgentLog::default()));
         let event_bus = events.clone();
         let output = output(events, instance_id.clone());
         let recent_output = recent_output_new();
@@ -891,19 +954,11 @@ async fn start_single_agent(
                             {
                                 continue;
                             }
-                            if let Ok(mut guard) = lf.lock() {
-                                if guard.is_none() {
-                                    *guard = OpenOptions::new()
-                                        .create(true)
-                                        .append(true)
-                                        .open(lf_path.as_ref())
-                                        .ok();
-                                }
-                                if let Some(file) = guard.as_mut() {
-                                    let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S");
-                                    let _ = writeln!(file, "{} [stdout] {}", timestamp, clean_line);
-                                }
+                            let memory_only = MEMORY_ONLY.load(std::sync::atomic::Ordering::Acquire);
+                            if !memory_only {
+                                append_agent_log(&lf, lf_path.as_ref(), &format!("[stdout] {clean_line}"));
                             }
+
                             match parse_agent_event_line(clean_line) {
                                 Ok(Some(mut event)) => {
                                     event.instance_id = event_instance_id.clone();
@@ -915,7 +970,9 @@ async fn start_single_agent(
                                     debug!("[agent#{}] Ignored client event: {}", agent_index, err);
                                 }
                             }
-                            info!(target: "agent", "[agent#{}][stdout] {}", agent_index, clean_line);
+                            if !memory_only {
+                                info!(target: "agent", "[agent#{}][stdout] {}", agent_index, clean_line);
+                            }
                             let _ = output.send(("stdout", clean_line.to_owned()));
                             push_recent_output(&recent, "stdout", clean_line);
                         }
@@ -941,20 +998,14 @@ async fn start_single_agent(
                         Ok(_) => {
                             let line = String::from_utf8_lossy(&buffer);
                             let clean_line = line.trim_end();
-                            if let Ok(mut guard) = lf.lock() {
-                                if guard.is_none() {
-                                    *guard = OpenOptions::new()
-                                        .create(true)
-                                        .append(true)
-                                        .open(lf_path.as_ref())
-                                        .ok();
-                                }
-                                if let Some(file) = guard.as_mut() {
-                                    let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S");
-                                    let _ = writeln!(file, "{} [stderr] {}", timestamp, clean_line);
-                                }
+                            let memory_only = MEMORY_ONLY.load(std::sync::atomic::Ordering::Acquire);
+                            if !memory_only {
+                                append_agent_log(&lf, lf_path.as_ref(), &format!("[stderr] {clean_line}"));
                             }
-                            warn!(target: "agent", "[agent#{}][stderr] {}", agent_index, clean_line);
+
+                            if !memory_only {
+                                warn!(target: "agent", "[agent#{}][stderr] {}", agent_index, clean_line);
+                            }
                             let _ = output.send(("stderr", clean_line.to_owned()));
                             push_recent_output(&recent, "stderr", clean_line);
                         }
