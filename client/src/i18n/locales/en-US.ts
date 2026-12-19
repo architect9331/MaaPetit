@@ -664,7 +664,7 @@ export default {
     },
     "mine": "Your post",
     "search": "Search channel",
-    "searchHint": "Search items, nicknames or star codes…",
+    "searchHint": "Search the market…",
     "pinyinSearchPageHint": "Pinyin filters this page only. Turn pages to keep looking.",
     "pinyinSearchHabitatHint": "Pinyin filters the 50 cached habitat listings.",
     "searchTextFallback": "Search nicknames/star codes on the server",

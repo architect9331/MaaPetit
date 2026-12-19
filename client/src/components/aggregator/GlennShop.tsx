@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown } from 'lucide-react';
 import type { AggregatorItem } from '@/market/contract';
 import type { AggregatorSource } from '@/types/config';
-import { SidebarPopover } from '../shell/SidebarPopover';
+import { AnchoredPopover } from '../ui/AnchoredPopover';
 import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
 import { getAggregatorErrorKey, getItemDisplayPrice, getItemStarCode, type AggregatorViewMode } from './aggregatorUtils';
@@ -15,8 +15,8 @@ function CodeRows({ items, renderCode }: { items: AggregatorItem[]; renderCode: 
   const { t } = useTranslation();
   const codes = [...new Set(items.map(getItemStarCode).filter(Boolean))];
   if (!codes.length) return <span className="text-text-muted">{t('aggregator.noCode')}</span>;
-  return <div className="flex flex-wrap gap-2">
-    {codes.map(code => <div key={code} className="flex items-center gap-1">{renderCode(code)}</div>)}
+  return <div className="grid grid-cols-[repeat(auto-fit,minmax(min(132px,100%),1fr))] gap-2">
+    {codes.map(code => <div key={code} className="flex flex-wrap items-center gap-1">{renderCode(code)}</div>)}
   </div>;
 }
 
@@ -52,14 +52,14 @@ function SellerButton({ item, source, renderCode }: {
   return <>
     <button ref={anchorRef} type="button" className="mp-btn mp-btn-sm mr-auto" aria-haspopup="dialog"
       aria-expanded={open} onClick={() => setOpen(!open)}>
-      {t('aggregator.viewSellers')}<ChevronDown size={14} />
+      {t('aggregator.viewSellers')}<ChevronDown size={14} className={open ? 'rotate-180' : undefined} />
     </button>
-    {open && <SidebarPopover anchorRef={anchorRef} collapsed={false} label={t('aggregator.viewSellers')}
-      className="w-[348px] p-3 text-body" onClose={close}>
+    {open && <AnchoredPopover anchorRef={anchorRef} label={t('aggregator.viewSellers')}
+      className="w-[312px] p-3 text-body" onClose={close}>
       <div className="max-h-[40vh] overflow-y-auto">
         <SellerCodes id={String(item.id).replace(/^glenn-cat-/, '')} source={source} renderCode={renderCode} />
       </div>
-    </SidebarPopover>}
+    </AnchoredPopover>}
   </>;
 }
 

@@ -488,12 +488,11 @@ export default function AggregatorPage() {
       const name = String(item.item_name ?? '').trim(), isFavorite = isAggregatorFavorite(favorites, name);
       if (name) {
         actions.push(
-          <button key="favorite" type="button" className="mp-icon-btn"
-            aria-label={t(isFavorite ? 'aggregator.removeFavorite' : 'aggregator.addFavorite')}
-            data-mp-tooltip={t(isFavorite ? 'aggregator.removeFavorite' : 'aggregator.addFavorite')}
-            aria-pressed={isFavorite} onClick={() => toggleFavorite(item)}>
-            <Star className={clsx('size-4', isFavorite && 'fill-current text-accent')} />
-          </button>,
+          <Button key="favorite" variant="quiet" iconOnly
+            icon={<Star className={clsx('size-4', isFavorite && 'fill-current text-accent')} />}
+            ariaLabel={t(isFavorite ? 'aggregator.removeFavorite' : 'aggregator.addFavorite')}
+            tooltip={t(isFavorite ? 'aggregator.removeFavorite' : 'aggregator.addFavorite')}
+            aria-pressed={isFavorite} onClick={() => toggleFavorite(item)} />,
         );
       }
       if (isDesktopRuntime && name) {
