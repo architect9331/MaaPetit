@@ -189,9 +189,13 @@ function replaceKnownNames(text: string, locale: HandbookPackLocale): string {
   return result;
 }
 
+function resolveMarketLocale(language: string): HandbookPackLocale | null {
+  return resolveHandbookPackLocale(uiLanguage(language));
+}
+
 /** Official localized name for a Chinese market item name; free text gets known names replaced inline. */
 export function marketItemName(name: string, language: string): string {
-  const locale = resolveHandbookPackLocale(uiLanguage(language));
+  const locale = resolveMarketLocale(language);
   if (!locale) return name;
   const key = name.trim();
   return exactLocalized(key, locale) || replaceKnownNames(name, locale);
@@ -234,6 +238,21 @@ function queryHasLatinDiacritics(query: string): boolean {
   return LATIN_DIACRITIC_RE.test(query.normalize('NFC'));
 }
 
+function matchesAllTokens(
+  exactText: string,
+  foldedText: string,
+  exactTokens: readonly string[],
+  locale: HandbookPackLocale | null,
+): boolean {
+  return exactTokens.every(token => {
+    if (locale !== 'ja' && queryHasLatinDiacritics(token)) {
+      return exactText.includes(token);
+    }
+    const foldedToken = normalizeSearchToken(token, locale);
+    return Boolean(foldedToken) && foldedText.includes(foldedToken);
+  });
+}
+
 /**
  * Locale-aware client-side text matcher for Community Market search across all 6 languages:
  * - Preserves Vietnamese/Latin diacritics when the user explicitly types accented characters
@@ -247,7 +266,7 @@ export function matchesLocalizedText(text: string | undefined | null, query: str
   if (!text) return false;
   const trimmed = query.trim();
   if (!trimmed) return true;
-  const locale = resolveHandbookPackLocale(language);
+  const locale = resolveMarketLocale(language);
   const exactText = normalizeExactText(text);
   const exactQuery = normalizeExactText(trimmed);
   if (exactText.includes(exactQuery)) return true;
@@ -265,13 +284,7 @@ export function matchesLocalizedText(text: string | undefined | null, query: str
     return foldedText.includes(foldedQuery);
   }
 
-  return exactTokens.every(token => {
-    if (locale !== 'ja' && queryHasLatinDiacritics(token)) {
-      return exactText.includes(token);
-    }
-    const foldedToken = normalizeSearchToken(token, locale);
-    return Boolean(foldedToken) && foldedText.includes(foldedToken);
-  });
+  return matchesAllTokens(exactText, foldedText, exactTokens, locale);
 }
 
 type SearchEntry = { zh: string; lower: string; norm: string };
@@ -315,22 +328,24 @@ export interface LocalizedSearchResolution {
  */
 export function resolveLocalizedMarketSearch(query: string, language: string): LocalizedSearchResolution {
   const trimmed = query.trim();
-  const locale = resolveHandbookPackLocale(language);
+  const locale = resolveMarketLocale(language);
   if (!trimmed || !locale) return { exact: [], partialCount: 0, uniquePartial: null };
   const exactQuery = normalizeExactText(trimmed);
+  const foldedQuery = normalizeSearchToken(trimmed, locale);
+  if (!foldedQuery) return { exact: [], partialCount: 0, uniquePartial: null };
   const strictDiacritics = locale !== 'ja' && queryHasLatinDiacritics(trimmed);
-  const needle = strictDiacritics ? exactQuery : normalizeSearchToken(trimmed, locale);
-  if (!needle) return { exact: [], partialCount: 0, uniquePartial: null };
+  const exactTokens = exactQuery.split(' ').filter(Boolean);
 
   const exact: string[] = [];
   let partialCount = 0;
   let firstPartial: string | null = null;
   for (const entry of getLocaleSearchIndex(locale)) {
-    if (entry.lower === exactQuery || (!strictDiacritics && entry.norm === needle)) {
+    if (entry.lower === exactQuery || (!strictDiacritics && entry.norm === foldedQuery)) {
       exact.push(entry.zh);
     } else if (
       entry.lower.includes(exactQuery)
-      || (!strictDiacritics && entry.norm.includes(needle))
+      || (!strictDiacritics && entry.norm.includes(foldedQuery))
+      || (exactTokens.length > 1 && matchesAllTokens(entry.lower, entry.norm, exactTokens, locale))
     ) {
       if (partialCount === 0) firstPartial = entry.zh;
       partialCount += 1;
@@ -359,7 +374,7 @@ export function searchLocalizedMarketCatalog(
   limit = 10,
 ): string[] {
   const trimmed = query.trim();
-  const locale = resolveHandbookPackLocale(language);
+  const locale = resolveMarketLocale(language);
   if (!trimmed || !locale || limit <= 0) return [];
   const exactQuery = normalizeExactText(trimmed);
   const foldedQuery = normalizeSearchToken(trimmed, locale);
@@ -381,15 +396,12 @@ export function searchLocalizedMarketCatalog(
       if (tiers[4].length < limit) tiers[4].push(entry.zh);
     } else if (!strictDiacritics && entry.norm.includes(foldedQuery)) {
       if (tiers[5].length < limit) tiers[5].push(entry.zh);
-    } else if (exactTokens.length > 1 && tiers[6].length < limit) {
-      const allMatch = exactTokens.every(token => {
-        if (locale !== 'ja' && queryHasLatinDiacritics(token)) {
-          return entry.lower.includes(token);
-        }
-        const foldedToken = normalizeSearchToken(token, locale);
-        return Boolean(foldedToken) && entry.norm.includes(foldedToken);
-      });
-      if (allMatch) tiers[6].push(entry.zh);
+    } else if (
+      exactTokens.length > 1
+      && tiers[6].length < limit
+      && matchesAllTokens(entry.lower, entry.norm, exactTokens, locale)
+    ) {
+      tiers[6].push(entry.zh);
     }
   }
 
@@ -413,33 +425,34 @@ export function searchLocalizedMarketCatalog(
  */
 export function expandLocalizedMarketSearch(query: string, language: string): string {
   const trimmed = query.trim();
-  const locale = resolveHandbookPackLocale(language);
+  const locale = resolveMarketLocale(language);
   if (!trimmed || !locale) return trimmed;
   const exactQuery = normalizeExactText(trimmed);
+  const foldedQuery = normalizeSearchToken(trimmed, locale);
+  if (!foldedQuery) return trimmed;
   const strictDiacritics = locale !== 'ja' && queryHasLatinDiacritics(trimmed);
-  const needle = strictDiacritics ? exactQuery : normalizeSearchToken(trimmed, locale);
-  if (!needle) return trimmed;
-  const tokens = needle.split(' ').filter(Boolean);
+  const exactTokens = exactQuery.split(' ').filter(Boolean);
 
   const tiers: string[][] = [[], [], [], [], [], [], []];
   for (const entry of getLocaleSearchIndex(locale)) {
     if (entry.lower === exactQuery) {
       tiers[0].push(entry.zh);
-    } else if (!strictDiacritics && entry.norm === needle) {
+    } else if (!strictDiacritics && entry.norm === foldedQuery) {
       tiers[1].push(entry.zh);
     } else if (entry.lower.startsWith(exactQuery)) {
       if (tiers[2].length < 8) tiers[2].push(entry.zh);
-    } else if (!strictDiacritics && entry.norm.startsWith(needle)) {
+    } else if (!strictDiacritics && entry.norm.startsWith(foldedQuery)) {
       if (tiers[3].length < 8) tiers[3].push(entry.zh);
     } else if (entry.lower.includes(exactQuery)) {
       if (tiers[4].length < 8) tiers[4].push(entry.zh);
-    } else if (!strictDiacritics && entry.norm.includes(needle)) {
+    } else if (!strictDiacritics && entry.norm.includes(foldedQuery)) {
       if (tiers[5].length < 8) tiers[5].push(entry.zh);
-    } else if (tokens.length > 1) {
-      const hay = strictDiacritics ? entry.lower : entry.norm;
-      if (tokens.every(token => hay.includes(token)) && tiers[6].length < 8) {
-        tiers[6].push(entry.zh);
-      }
+    } else if (
+      exactTokens.length > 1
+      && tiers[6].length < 8
+      && matchesAllTokens(entry.lower, entry.norm, exactTokens, locale)
+    ) {
+      tiers[6].push(entry.zh);
     }
   }
 
@@ -449,13 +462,16 @@ export function expandLocalizedMarketSearch(query: string, language: string): st
 
   // Put canonical Chinese matches first so long localized names (e.g. 30+ char Vietnamese furniture)
   // are never truncated away by the 64-character backend search bound.
+  const included = new Set<string>();
   let combined = '';
   for (const zh of matches) {
     const next = combined ? `${combined}|${zh}` : zh;
     if (Array.from(next).length > 64) break;
     combined = next;
+    included.add(zh);
   }
   if (!combined) return trimmed;
+  if (included.has(trimmed)) return combined;
   const withOriginal = `${combined}|${trimmed}`;
   if (Array.from(withOriginal).length <= 64) return withOriginal;
   return combined;

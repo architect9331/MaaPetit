@@ -92,6 +92,32 @@ describe('community market localisation', () => {
     const longVi = expandLocalizedMarketSearch('Đèn Cho Người Đi Bộ', 'vi-VN');
     expect(longVi.split('|')[0]).toBe('行人信号灯');
     expect(Array.from(longVi).length).toBeLessThanOrEqual(64);
+
+    // Mixed-accent multi-word Vietnamese queries keep strict diacritics per accented token while folding ASCII tokens.
+    expect(expandLocalizedMarketSearch('go lửa', 'vi-VN').split('|')).toContain('热木');
+    expect(resolvePrimaryChineseSearch('den cho người đi bộ', 'vi-VN')).toBe('行人信号灯');
+    const mixedWoodChairs = expandLocalizedMarketSearch('ghe gỗ', 'vi-VN').split('|').filter(t => t !== 'ghe gỗ');
+    expect(mixedWoodChairs.length).toBeGreaterThan(0);
+    expect(mixedWoodChairs.every(zh => marketItemName(zh, 'vi-VN').toLowerCase().includes('gỗ'))).toBe(true);
+  });
+
+  it('preserves valid Hanzi/Kanji homographs in zh-TW and ja market dictionaries', () => {
+    // Regression test: zh-TW homographs identical to zh-CN must stay indexed so searching them
+    // never mis-resolves to a blueprint/create-card compound (e.g. "创想卡：向日葵躺椅").
+    for (const item of ['向日葵躺椅', '向日葵茶几', '不知寒梅地板', '三月李地毯']) {
+      expect(marketItemName(item, 'zh-TW')).toBe(item);
+      expect(resolveLocalizedMarketSearch(item, 'zh-TW').exact).toContain(item);
+      expect(resolvePrimaryChineseSearch(item, 'zh-TW')).toBe(item);
+      expect(searchLocalizedMarketCatalog(item, 'zh-TW', 5)[0]).toBe(item);
+    }
+    expect(expandLocalizedMarketSearch('向日葵躺椅', 'zh-TW')).toBe('向日葵躺椅');
+
+    for (const item of ['原木', '三角眉', '漂流星', '肉']) {
+      expect(resolveLocalizedMarketSearch(item, 'ja-JP').exact).toContain(item);
+      expect(resolvePrimaryChineseSearch(item, 'ja-JP')).toBe(item);
+      expect(searchLocalizedMarketCatalog(item, 'ja-JP', 5)).toContain(item);
+    }
+    expect(expandLocalizedMarketSearch('原木', 'ja-JP')).toBe('原木');
   });
 
   it('matches localized text with Vietnamese diacritic awareness, mixed-accent tokens, and kana folding', () => {

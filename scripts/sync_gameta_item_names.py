@@ -37,6 +37,8 @@ GAMETA_LOCALE_PATHS: dict[str, tuple[str, str]] = {
     "vi": ("../data/vi/mcnames.json", f"{BASE}/vi/"),
 }
 ZH_HANS_DATA_PATH = "../data/zh-hans/mcnames.json"
+# Locales that legitimately share identical Hanzi/Kanji spellings with Simplified Chinese.
+KEEP_IDENTICAL_LOCALES = frozenset({"zh-TW", "ja"})
 
 
 def fetch(path: str, cache_name: str, refresh: bool = False) -> str:
@@ -86,12 +88,22 @@ def parse_mcnames(source: str) -> dict[str, str]:
     return dict(sorted(pairs.items(), key=lambda kv: int(kv[0])))
 
 
-def build_zh_to_locale_map(zh_by_id: dict[str, str], target_by_id: dict[str, str]) -> dict[str, str]:
-    """Join numeric IDs against Simplified Chinese names, dropping identical/untranslated stubs."""
+def build_zh_to_locale_map(
+    zh_by_id: dict[str, str],
+    target_by_id: dict[str, str],
+    *,
+    keep_identical: bool = False,
+) -> dict[str, str]:
+    """Join numeric IDs against Simplified Chinese names.
+
+    Drops untranslated Chinese stubs (`localized == zh_name`) for non-Hanzi locales,
+    while preserving valid homographs for locales that legitimately share characters
+    with Simplified Chinese (such as ``zh-TW`` and ``ja``).
+    """
     mapped: dict[str, str] = {}
     for item_id, zh_name in zh_by_id.items():
         localized = target_by_id.get(item_id, "").strip()
-        if not localized or localized == zh_name:
+        if not localized or (not keep_identical and localized == zh_name):
             continue
         if zh_name not in mapped:
             mapped[zh_name] = localized
@@ -115,7 +127,11 @@ def main() -> None:
         if not chunk:
             raise RuntimeError(f"Could not locate gameta mcnames chunk for {locale} ({data_path})")
         target_by_id = parse_mcnames(fetch(f"_nuxt/{chunk}", f"js/{chunk}"))
-        mapped = build_zh_to_locale_map(zh_by_id, target_by_id)
+        mapped = build_zh_to_locale_map(
+            zh_by_id,
+            target_by_id,
+            keep_identical=locale in KEEP_IDENTICAL_LOCALES,
+        )
 
         if locale == "vi":
             existing_names: dict[str, str] = {}
