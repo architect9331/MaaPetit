@@ -1016,7 +1016,7 @@ export function OptionEditor({
   // 选项超过 4 个时使用 ComboBox（带搜索功能）
   const useComboBox = optionDef.cases.length > 4;
   const adaptiveFlick = selectedCaseName === 'adaptive_flick';
-  const flickMode = selectedCaseName !== 'flick_cast' && !adaptiveFlick ? null
+  const flickMode = selectedCaseName !== 'flick_cast' && selectedCaseName !== 'predictive_flick' && !adaptiveFlick ? null
     : optionKey === 'CoastalFishing_CastStrategy' ? 'coastal'
     : optionKey === 'InlandLakeFishing_CastStrategy' ? 'pond' : null;
   const castAimMode = selectedCaseName !== 'independent_reticle' ? null

@@ -24,6 +24,8 @@ from maapetit.agent.coastal_ai import FishDetection
 from maapetit.agent.coastal_vision import (
     COASTAL_CAST_STRATEGY_SPECS,
     DEFAULT_COASTAL_CAST_STRATEGY,
+    DEFAULT_INLAND_CAST_STRATEGY,
+    INLAND_CAST_STRATEGY_SPECS,
     AimResult,
     CastReticle,
     CoastalAdaptiveTracker,
@@ -1171,7 +1173,8 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         cells = {(0, y): "path" for y in range(0, -5, -1)}
         for raw_strategy, expected_direct, expected_label in (
             (None, True, "预判快瞄"),
-            ("flick_cast", True, "预判快瞄"),
+            ("predictive_flick", True, "预判快瞄"),
+            ("flick_cast", True, "直推快瞄"),
             ("adaptive_flick", True, "甩狙 2.0"),
             ("center_recheck", False, "落点复核微调"),
         ):
@@ -1280,6 +1283,9 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             @property
             def available(self) -> bool:
                 return True
+
+            def knocks(self) -> int:
+                return 0
 
             def silent_seconds(self) -> float:
                 return 0.0
@@ -1753,10 +1759,11 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         close = FishShadow(911, 273, 900, 75, (881, 253, 60, 40), 308, is_gold=True)
         other = FishShadow(810, 344, 900, 75, (780, 324, 60, 40), 186)
         for strategy, scan, confirmed, expected in (
-            ("flick_cast", [far], [far], [first]),
-            ("flick_cast", [close], [far], [first]),
-            ("flick_cast", [far, other], [far, other], [first, other]),
-            ("flick_cast", [close], [close], [first, close]),
+            ("predictive_flick", [far], [far], [first]),
+            ("predictive_flick", [close], [far], [first]),
+            ("predictive_flick", [far, other], [far, other], [first, other]),
+            ("predictive_flick", [close], [close], [first, close]),
+            ("flick_cast", [far], [far], [first, far]),
             ("adaptive_flick", [far], [far], [first, far]),
         ):
             runtime = FakeRuntime()
@@ -2571,17 +2578,17 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
 
         cast_opt = fishing_cfg["option"]["InlandLakeFishing_CastStrategy"]
         self.assertEqual(cast_opt["type"], "select")
-        self.assertEqual(cast_opt["default_case"], DEFAULT_COASTAL_CAST_STRATEGY)
+        self.assertEqual(cast_opt["default_case"], DEFAULT_INLAND_CAST_STRATEGY)
         case_names: list[str] = []
         i18n_refs = [cast_opt["label"], cast_opt["description"]]
         for case in cast_opt["cases"]:
             name = case["name"]
             case_names.append(name)
-            self.assertIn(name, COASTAL_CAST_STRATEGY_SPECS)
+            self.assertIn(name, INLAND_CAST_STRATEGY_SPECS)
             override = case["pipeline_override"]["MaaPetit_InlandLakeFishing"]["custom_action_param"]
             self.assertEqual(override["cast_strategy"], name)
             i18n_refs.append(case["label"])
-        self.assertEqual(case_names, list(COASTAL_CAST_STRATEGY_SPECS))
+        self.assertEqual(case_names, list(INLAND_CAST_STRATEGY_SPECS))
         for ref in i18n_refs:
             self.assertTrue(ref.startswith("$"))
             key = ref[1:]
@@ -2610,7 +2617,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertIn("MaaPetit_InlandLakeFishing", common_pipe)
         param = common_pipe["MaaPetit_InlandLakeFishing"]["custom_action_param"]
         self.assertEqual(common_pipe["MaaPetit_InlandLakeFishing"]["custom_action"], "maapetit.inland_lake_fishing")
-        self.assertEqual(param["cast_strategy"], DEFAULT_COASTAL_CAST_STRATEGY)
+        self.assertEqual(param["cast_strategy"], DEFAULT_INLAND_CAST_STRATEGY)
         self.assertEqual(param["line_model"], DEFAULT_INLAND_LINE_MODEL)
         self.assertIs(param["enable_sprint"], True)
         self.assertEqual((param["sunrise"], param["sunset"]), ("07:00", "16:00"))
@@ -5019,6 +5026,33 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
         wm[int(round(250 * 288 / 720)) : int(round(410 * 288 / 720)), int(round(580 * 480 / 1280)) :] = 255
         self.assertTrue(ilf.detect_water_ahead(wm))
         self.assertFalse(ilf.detect_water_ahead(None))
+
+    def test_predictive_cast_band_fills_mid_lower_sides_and_uses_full_ellipse_at_shore(self) -> None:
+        side_mid = FishShadow(1140.0, 420.0, 900, 75.0, (1110, 400, 60, 40), 500.0)
+        far_edge = FishShadow(1230.0, 520.0, 900, 75.0, (1200, 500, 60, 40), math.hypot(590.0, 100.0))
+        far_top = FishShadow(911.0, 228.0, 900, 75.0, (881, 208, 60, 40), 332.0)
+
+        # Far mid-lower edge fish passes predictive filter but stays outside legacy 560px circle.
+        self.assertEqual(filter_castable_inland_fishes([far_edge], direct_cast=True), [far_edge])
+        self.assertEqual(filter_castable_inland_fishes([far_edge], direct_cast=False), [])
+
+        # Patrol with shore approach fills mid-lower sides edge-to-edge; legacy clips at 395px.
+        self.assertTrue(is_ready_to_cast_inland(side_mid, approach_shore=True, direct_cast=True))
+        self.assertTrue(is_ready_to_cast_inland(far_edge, approach_shore=True, direct_cast=True))
+        self.assertFalse(is_ready_to_cast_inland(side_mid, approach_shore=True, direct_cast=False))
+
+        # At shore (no sideways step), full dual-bank outer arc applies: side_mid passes, far_top fails.
+        self.assertTrue(is_ready_to_cast_inland(side_mid, at_shore=True, direct_cast=True))
+        self.assertFalse(is_ready_to_cast_inland(side_mid, at_shore=True, direct_cast=False))
+        self.assertFalse(is_ready_to_cast_inland(far_top, at_shore=True, direct_cast=True))
+
+        # A/B split: begin_flick(..., pond_motion=False) leaves pond_motion disabled for classic flick_cast.
+        tracker = CoastalAdaptiveTracker()
+        rt = SimpleNamespace(log=lambda *a, **kw: None)
+        tracker.begin_flick(rt, "pond", pond_motion=False)  # type: ignore[arg-type]
+        self.assertIsNone(tracker._flick_trial.pond_motion)  # type: ignore[union-attr]
+        tracker.begin_flick(rt, "pond", pond_motion=True)  # type: ignore[arg-type]
+        self.assertIsNotNone(tracker._flick_trial.pond_motion)  # type: ignore[union-attr]
 
     def test_resume_from_shore_skips_tiny_offset_and_return_caps_at_away_distance(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

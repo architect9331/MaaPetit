@@ -59,7 +59,7 @@ from maapetit.agent.coastal_vision import (
     match_fish_shadow,
     normalize_fish_target_quality,
     reacquire_nearby_fish,
-    resolve_coastal_cast_strategy,
+    resolve_inland_cast_strategy,
 )
 from maapetit.agent.daily.exploration import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
@@ -1148,8 +1148,14 @@ def _select_ready_inland_fishes(
     """Select cast-ready fish, rescuing adjacent-pond fish before an outside corner turns away."""
     ready = [
         f for f in castable
-        if is_ready_to_cast_inland(f, water_mask=water_mask, bank_aware=bank_aware, direct_cast=direct_cast,
-                                   view_scale=view_scale)
+        if is_ready_to_cast_inland(
+            f,
+            water_mask=water_mask,
+            approach_shore=approach_shore,
+            bank_aware=bank_aware,
+            direct_cast=direct_cast,
+            view_scale=view_scale,
+        )
     ]
     if ready or not allow_corner_rescue or not approach_shore or water_mask is None:
         return (ready, None)
@@ -2300,6 +2306,7 @@ def _confirm_inland_fish(
     skip_zones: list[SkipZone],
     chain_frame_at: float | None = None,
     require_reach: bool = False,
+    direct_cast: bool = False,
 ) -> tuple[FishShadow, Frame] | None:
     """Confirm a candidate fish shadow on a second settled frame without turning the camera."""
     delay = FISH_CONFIRM_SETTLE_S
@@ -2319,6 +2326,7 @@ def _confirm_inland_fish(
         target_quality=target_quality,
         skip_zones=skip_zones,
         now=task_time.monotonic(),
+        direct_cast=direct_cast or require_reach,
     )
     # A fish can cross the arc between the scan and the settled frame.
     if require_reach:
@@ -2775,9 +2783,9 @@ def _fish_confirmed_target(
             counters.stop_reason = _timed_stop_label(stop_ctrl)
             return _FishAttemptOutcome("stop")
 
-        aim_engine = resolve_coastal_cast_strategy(cast_strategy_key).aim_engine
+        aim_engine = resolve_inland_cast_strategy(cast_strategy_key).aim_engine
         if direct_first_move and aim_engine != "independent" and cast_strategy_key != "adaptive_flick":
-            adaptive_tracker.begin_flick(runtime, "pond")
+            adaptive_tracker.begin_flick(runtime, "pond", pond_motion=cast_strategy_key == "predictive_flick")
         ocean_side, cancel_dir = infer_cancel_hint(cur_target)
         aim_start = task_time.monotonic()
         with timed("aim"):
@@ -2888,7 +2896,7 @@ def _fish_confirmed_target(
                 runtime=runtime,
                 flick=direct_first_move,
                 gold_target=cur_target.is_gold or target_quality == "gold_only",
-                resume_after_ripple=cast_strategy_key == "flick_cast",
+                resume_after_ripple=cast_strategy_key == "predictive_flick",
                 on_landing=on_landing,
                 on_detected_escape=_note_detected_escape,
             )
@@ -3643,7 +3651,7 @@ def _run_confirmed_school_session(
     return_done_dist = WATER_BANK_RETURN_DONE_LINE_DIST_PX if bank_side != 0 else SHORE_RETURN_DONE_LINE_DIST_PX
 
     bank_aware = cast_strategy_key == "adaptive_flick"
-    direct_cast = cast_strategy_key == "flick_cast"
+    direct_cast = cast_strategy_key == "predictive_flick"
     if (approach_shore and bank_aware and initial_target.dist_to_player <= SHORE_APPROACH_CLOSE_FISH_PX
             and bank_offset(water_mask, initial_target.cx, initial_target.cy) is not None
             and is_ready_to_cast_inland(initial_target, water_mask=water_mask, bank_aware=True)):
@@ -3792,9 +3800,14 @@ def _run_confirmed_school_session(
                             target_quality=target_quality,
                             skip_zones=skip_zones,
                             now=task_time.monotonic(),
+                            direct_cast=direct_cast,
                         )
                         if is_ready_to_cast_inland(
-                            f, water_mask=alt_water, bank_aware=bank_aware, direct_cast=direct_cast,
+                            f,
+                            water_mask=alt_water,
+                            at_shore=approach_res is not None and approach_res.hit_airwall,
+                            bank_aware=bank_aware,
+                            direct_cast=direct_cast,
                             view_scale=capture_view_scale(runtime),
                         )
                     ]
@@ -3806,6 +3819,7 @@ def _run_confirmed_school_session(
                             target_quality=target_quality,
                             skip_zones=skip_zones,
                             require_reach=direct_cast,
+                            direct_cast=direct_cast,
                         )
                         if alt_confirmed is not None:
                             cancel_switches += 1
@@ -3834,23 +3848,38 @@ def _run_confirmed_school_session(
         after_fishes = detect_fish_with_water(after_cap, after_water)
         if adaptive_tracker is not None and adaptive_tracker.pond_patrol is not None:
             adaptive_tracker.pond_patrol.observe(after_cap, after_fishes, chain_frame_at)
-        nearby_ready = [
-            f
-            for f in filter_castable_inland_fishes(
-                after_fishes,
-                target_quality=target_quality,
-                skip_zones=skip_zones,
-                now=task_time.monotonic(),
-            )
-            if is_ready_to_cast_inland(f, water_mask=after_water, at_shore=at_shore_now, bank_aware=bank_aware)
-        ]
-        # At a fixed spot the relaxed shore band can include fish beyond
-        # the outer arc. Leave those visible to patrol without a failed cast,
-        # a forced retry or a spatial skip zone.
-        if direct_cast and nearby_ready:
-            nearby_ready = [f for f in nearby_ready if within_pond_cast_reach(f, capture_view_scale(runtime))]
-            if not nearby_ready:
+        after_castable = filter_castable_inland_fishes(
+            after_fishes,
+            target_quality=target_quality,
+            skip_zones=skip_zones,
+            now=task_time.monotonic(),
+            direct_cast=direct_cast,
+        )
+        view_scale = capture_view_scale(runtime)
+        if direct_cast:
+            nearby_ready = [
+                f
+                for f in after_castable
+                if is_ready_to_cast_inland(
+                    f,
+                    water_mask=after_water,
+                    at_shore=at_shore_now,
+                    bank_aware=bank_aware,
+                    direct_cast=True,
+                    view_scale=view_scale,
+                )
+            ]
+            if not nearby_ready and any(
+                is_ready_to_cast_inland(f, water_mask=after_water, at_shore=at_shore_now, bank_aware=bank_aware)
+                for f in after_castable
+            ):
                 runtime.log("鱼影在当前站位的稳妥抛距外，沿岸靠近后再判断。", detail=True)
+        else:
+            nearby_ready = [
+                f
+                for f in after_castable
+                if is_ready_to_cast_inland(f, water_mask=after_water, at_shore=at_shore_now, bank_aware=bank_aware)
+            ]
         if not nearby_ready:
             break
         next_confirmed = _confirm_inland_fish(
@@ -3861,6 +3890,7 @@ def _run_confirmed_school_session(
             skip_zones=skip_zones,
             chain_frame_at=chain_frame_at,
             require_reach=direct_cast,
+            direct_cast=direct_cast,
         )
         if next_confirmed is None:
             break
@@ -4315,7 +4345,7 @@ def run_inland_lake_fishing(
             runtime.log("缺少鱼影识别 ONNX 模型 resource/model/fish/fish_det.onnx，无法启动鱼塘自动钓鱼。")
             return InlandLakeFishingResult(False, 0, 0, 0, 0, "missing_fish_model")
 
-        direct_pond = resolve_coastal_cast_strategy(params.get("cast_strategy")).key == "flick_cast"
+        direct_pond = resolve_inland_cast_strategy(params.get("cast_strategy")).key == "predictive_flick"
 
         def _detect_fish_default(img: Frame) -> list[FishShadow]:
             return detect_inland_fish_shadows(
@@ -4726,8 +4756,8 @@ def _run_inland_session(
     route_label = "内岸" if bank is not None else "白线"
     approach_shore = bank is None and bool(params.get("approach_shore", True))
     target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
-    cast_strategy = resolve_coastal_cast_strategy(params.get("cast_strategy"))
-    if cast_strategy.key == "flick_cast":
+    cast_strategy = resolve_inland_cast_strategy(params.get("cast_strategy"))
+    if cast_strategy.key == "predictive_flick":
         detect_fish, detect_patrol_fish = _track_pond_scans(adaptive_tracker, detect_fish, detect_patrol_fish)
     motion_lead = cast_strategy.key == "adaptive_flick" and params.get("motion_lead") is True
     independent_tracker = (
@@ -4984,6 +5014,7 @@ def _run_inland_session(
                     target_quality=target_quality,
                     skip_zones=skip_zones,
                     now=now_t,
+                    direct_cast=cast_strategy.key == "predictive_flick",
                 )
                 if can_scan_fish
                 else []
@@ -5009,7 +5040,7 @@ def _run_inland_session(
                     water_mask=water_mask,
                     approach_shore=approach_shore,
                     bank_aware=cast_strategy.key == "adaptive_flick",
-                    direct_cast=cast_strategy.key == "flick_cast",
+                    direct_cast=cast_strategy.key == "predictive_flick",
                     allow_corner_rescue=not patrol.legacy_white_line,
                     plan_frame=plan_frame,
                     view_scale=capture_view_scale(runtime),
@@ -5034,7 +5065,8 @@ def _run_inland_session(
                         detect_confirmed if approach_shore or bank is not None else detect_fish,
                         target_quality=target_quality,
                         skip_zones=skip_zones,
-                        require_reach=cast_strategy.key == "flick_cast" and not approach_shore and not water_edge_patrol,
+                        require_reach=cast_strategy.key == "predictive_flick" and not approach_shore and not water_edge_patrol,
+                        direct_cast=cast_strategy.key == "predictive_flick",
                     )
                     if runtime.stopped:
                         counters.stop_reason = "手动停止"

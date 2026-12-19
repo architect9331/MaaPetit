@@ -1193,9 +1193,20 @@
     "InlandLakeFishing_CastStrategy": {
       "type": "select",
       "label": "$option.CoastalFishing_CastStrategy.label",
-      "description": "$option.CoastalFishing_CastStrategy.description",
-      "default_case": "flick_cast",
+      "description": "$option.InlandLakeFishing_CastStrategy.description",
+      "default_case": "predictive_flick",
       "cases": [
+        {
+          "name": "predictive_flick",
+          "label": "$option.InlandLakeFishing_CastStrategy.case.predictive_flick",
+          "pipeline_override": {
+            "MaaPetit_InlandLakeFishing": {
+              "custom_action_param": {
+                "cast_strategy": "predictive_flick"
+              }
+            }
+          }
+        },
         {
           "name": "flick_cast",
           "label": "$option.CoastalFishing_CastStrategy.case.flick_cast",

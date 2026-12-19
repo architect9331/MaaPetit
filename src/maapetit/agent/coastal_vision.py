@@ -184,7 +184,7 @@ DEFAULT_COASTAL_CAST_STRATEGY = "flick_cast"
 COASTAL_CAST_STRATEGY_SPECS: dict[str, CoastalCastStrategySpec] = {
     "flick_cast": CoastalCastStrategySpec(
         key="flick_cast",
-        label_zh="预判快瞄",
+        label_zh="直推快瞄",
         verify_fish_before_release=True,
         predictive_lead=True,
         direct_first_move=True,
@@ -225,6 +225,30 @@ def normalize_coastal_cast_strategy(raw: object) -> str:
 def resolve_coastal_cast_strategy(raw: object) -> CoastalCastStrategySpec:
     """Resolve a coastal casting strategy key into its behavior specification."""
     return COASTAL_CAST_STRATEGY_SPECS[normalize_coastal_cast_strategy(raw)]
+
+
+DEFAULT_INLAND_CAST_STRATEGY = "predictive_flick"
+INLAND_CAST_STRATEGY_SPECS: dict[str, CoastalCastStrategySpec] = {
+    "predictive_flick": CoastalCastStrategySpec(
+        key="predictive_flick",
+        label_zh="预判快瞄",
+        verify_fish_before_release=True,
+        predictive_lead=True,
+        direct_first_move=True,
+    ),
+    **COASTAL_CAST_STRATEGY_SPECS,
+}
+
+
+def normalize_inland_cast_strategy(raw: object) -> str:
+    """Normalize inland pond casting strategy to a registered strategy key."""
+    val = str(raw or DEFAULT_INLAND_CAST_STRATEGY).strip().lower()
+    return val if val in INLAND_CAST_STRATEGY_SPECS else DEFAULT_INLAND_CAST_STRATEGY
+
+
+def resolve_inland_cast_strategy(raw: object) -> CoastalCastStrategySpec:
+    """Resolve an inland pond casting strategy key into its behavior specification."""
+    return INLAND_CAST_STRATEGY_SPECS[normalize_inland_cast_strategy(raw)]
 
 
 def normalize_fish_target_quality(raw: object) -> str:
@@ -530,7 +554,13 @@ class CoastalAdaptiveTracker:
         self.pond_patrol = PondPatrol(_CAST_MOVING_SPEED)
         return self.pond_patrol
 
-    def begin_flick(self, runtime: RuntimeProtocol, mode: Literal["coastal", "pond"]) -> None:
+    def begin_flick(
+        self,
+        runtime: RuntimeProtocol,
+        mode: Literal["coastal", "pond"],
+        *,
+        pond_motion: bool | None = None,
+    ) -> None:
         """Load once per capture geometry, after the first real screenshot."""
         viewport = getattr(runtime, "frame_viewport", None)
         key = (mode, *viewport.content_size) if viewport is not None else None
@@ -554,7 +584,8 @@ class CoastalAdaptiveTracker:
             self._correction_gain.clear()
             self._independent_gain_history = _IndependentGainHistory((None, None))
         self._flick_trial = self._flick_model.snapshot()
-        if mode == "pond":
+        use_pond_motion = (mode == "pond") if pond_motion is None else bool(pond_motion)
+        if use_pond_motion:
             self._flick_trial.pond_motion = PondMotion(
                 device=self.pond_patrol.response if self.pond_patrol is not None else None,
             )

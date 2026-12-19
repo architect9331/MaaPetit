@@ -318,7 +318,7 @@
       "reel_timeout": 45.0,
       "auto_eat": true,
       "target_quality": "all",
-      "cast_strategy": "flick_cast",
+      "cast_strategy": "predictive_flick",
       "line_model": "v7",
       "route_end_mode": "turnaround",
       "enable_sprint": true,

@@ -277,13 +277,18 @@ def filter_castable_inland_fishes(
     target_quality: str = "all",
     skip_zones: Iterable[SkipZone] = (),
     now: float = 0.0,
+    direct_cast: bool = False,
 ) -> list[FishShadow]:
     """Apply quality policy, cast-reach limits, active spatial skip zones, and bottom-to-top ordering."""
     active_zones = [(zx, zy) for zx, zy, exp in skip_zones if exp > now]
     ranked = select_fish_shadows(list(fishes), target_quality=target_quality)
     out: list[FishShadow] = []
     for fish in ranked:
-        if not (fish.cy >= INLAND_FISH_MIN_Y and fish.dist_to_player <= INLAND_FISH_MAX_DIST_PX):
+        if fish.cy < INLAND_FISH_MIN_Y:
+            continue
+        # Predictive pond casts fill the mid-lower sides beyond the old 560 px circle;
+        # far-side targets are still gated by land barriers and (when at shore) the dual-bank ellipse.
+        if not (direct_cast and fish.cy >= INLAND_SIDE_READY_MIN_Y) and fish.dist_to_player > INLAND_FISH_MAX_DIST_PX:
             continue
         if any(math.hypot(fish.cx - zx, fish.cy - zy) <= SKIP_ZONE_RADIUS_PX for zx, zy in active_zones):
             continue
@@ -411,7 +416,22 @@ def is_ready_to_cast_inland(
     """Return True when the fish is inside the asymmetric cast band (or about to be left behind by a corner turn)."""
     if is_fish_separated_by_land_barrier(fish, water_mask, bank_aware=bank_aware):
         return False
-    if not direct_cast or within_pond_cast_reach(fish, view_scale):
+    if direct_cast:
+        # Predictive pond casts use the fitted dual-bank reach instead of the old
+        # circular cutoffs that clipped the left/right mid-lower sides:
+        # - Standing at shore (chain cast): anywhere inside the dual-bank outer arc.
+        # - Stopping during patrol with shore approach: fill the mid-lower sides
+        #   (y >= 275) edge-to-edge since a sideways step toward the bank follows,
+        #   while keeping the upper front (255 <= y < 275) inside the outer arc.
+        # - Patrol without shore approach: y >= 255 inside the dual-bank outer arc.
+        if at_shore:
+            if within_pond_cast_reach(fish, view_scale):
+                return True
+        elif approach_shore and fish.cy >= INLAND_SIDE_READY_MIN_Y:
+            return True
+        elif fish.cy >= INLAND_READY_MIN_Y and within_pond_cast_reach(fish, view_scale):
+            return True
+    else:
         if fish.cy >= INLAND_READY_MIN_Y and fish.dist_to_player <= INLAND_READY_MAX_DIST_PX:
             return True
         if fish.cy >= INLAND_SIDE_READY_MIN_Y and fish.dist_to_player <= INLAND_SIDE_READY_MAX_DIST_PX:
