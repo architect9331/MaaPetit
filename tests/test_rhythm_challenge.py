@@ -70,8 +70,12 @@ def label(text, x, y):
 def runtime():
     runner = Mock(spec=rhythm.RhythmChallenge)
     runner.anchor_roi.side_effect = tuple
+    runner.hud_roi.side_effect = tuple
     runner.capture.return_value = np.zeros((80, 120, 3), np.uint8)
     runner._accept_prompt.side_effect = lambda screen: rhythm.RhythmChallenge._accept_prompt(runner, screen)
+    runner._accept_side_vote.side_effect = lambda frame, screen: rhythm.RhythmChallenge._accept_side_vote(
+        runner, frame, screen
+    )
     runner.stopped = False
     return runner
 
@@ -134,6 +138,131 @@ def test_existing_queue_dialog_takes_priority_over_song_selector():
                                     label("确认报名", 1100, 659)])
     assert rhythm.RhythmChallenge._accept_prompt(runner, screen)
     runner.click_box.assert_called_once_with(confirm.box)
+
+
+def test_visible_match_panel_prevents_signup_clicks_even_when_seats_unreadable():
+    runner = runtime()
+    vision = Mock()
+    vision.detect_banner.return_value = None
+    runner.ocr.return_value = [label("提前开始", 329, 590), label("阿莱", 360, 480)]
+    assert rhythm.RhythmChallenge._signup(runner, Mock(), vision, first=False)
+    runner.click_panel.assert_not_called()
+    runner.click_box.assert_not_called()
+    runner.press_key.assert_not_called()
+
+
+def test_after_signup_confirmation_does_not_click_blank_during_transition():
+    runner = runtime()
+    vision = Mock()
+    vision.detect_banner.return_value = None
+    confirm = label("确认", 650, 440)
+    runner.ocr.side_effect = [
+        [label("是否加入挑战？", 620, 340), confirm],
+        [label("阿莱", 360, 480)],
+        [label("匹配中 3/4", 130, 36)],
+    ]
+    assert rhythm.RhythmChallenge._signup(runner, Mock(), vision, first=True)
+    runner.click_box.assert_called_once_with(confirm.box)
+    runner.click_panel.assert_not_called()
+    runner.press_key.assert_not_called()
+
+
+def test_after_failed_signup_explicit_interaction_can_be_retried(monkeypatch):
+    runner = runtime()
+    vision = Mock()
+    vision.detect_banner.return_value = None
+    now = 0.0
+    confirm = label("确认", 650, 440)
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    def queue(**_kwargs):
+        if now == 0:
+            return [label("是否加入挑战？", 620, 340), confirm]
+        if runner.press_key.called:
+            return [label("匹配中 3/4", 130, 36)]
+        return [label("报名", 895, 438)]
+
+    runner.ocr.side_effect = queue
+    runner.sleep.side_effect = advance
+    monkeypatch.setattr(rhythm.task_time, "monotonic", lambda: now)
+    assert rhythm.RhythmChallenge._signup(runner, Mock(), vision, first=True)
+    assert 2.5 <= now <= 3.0
+    runner.press_key.assert_called_once_with("interact")
+    runner.click_panel.assert_not_called()
+
+
+@pytest.mark.parametrize("scale_y", [1.0, 0.9])
+def test_side_vote_accepts_yellow_button_on_right(scale_y):
+    runner = runtime()
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    cy = round(201 * scale_y)
+    cv2.ellipse(frame, (1164, cy), (30, round(30 * scale_y)), 0, 0, 360, (192, 200, 201), -1)
+    cv2.ellipse(frame, (1238, cy), (30, round(30 * scale_y)), 0, 0, 360, (100, 208, 245), -1)
+    cv2.rectangle(frame, (1248, cy + 37), (1260, cy + 42), (100, 208, 245), -1)
+    screen = rhythm.Screen(runner, [label("是否提前开始？", 1000, round(206 * scale_y))])
+    assert rhythm.RhythmChallenge._accept_side_vote(runner, frame, screen)
+    runner.click.assert_called_once_with(1238, cy, hold_alt=True)
+
+
+def test_side_vote_requires_both_request_and_button():
+    runner = runtime()
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    screen = rhythm.Screen(runner, [label("是否提前开始？", 1000, 206)])
+    assert rhythm.RhythmChallenge._accept_side_vote(runner, frame, screen)
+    cv2.circle(frame, (1238, 201), 30, (100, 208, 245), -1)
+    screen = rhythm.Screen(runner, [label("是否接受邀请？", 1000, 206)])
+    assert not rhythm.RhythmChallenge._accept_side_vote(runner, frame, screen)
+    runner.click.assert_not_called()
+
+
+def test_match_handles_side_vote_even_with_hidden_queue(monkeypatch):
+    runner = runtime()
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    cv2.circle(frame, (1238, 201), 30, (100, 208, 245), -1)
+    runner.capture.return_value = frame
+    runner.ocr.return_value = [label("是否提前开始?", 1000, 206)]
+    runner.click.side_effect = lambda *args, **kwargs: setattr(runner, "stopped", True)
+    vision = Mock()
+    vision.detect_banner.return_value = None
+    monkeypatch.setattr(rhythm.task_time, "monotonic", lambda: 0)
+    rhythm.RhythmChallenge._match_and_play(runner, vision, 30)
+    runner.click.assert_called_once_with(1238, 201, hold_alt=True)
+    runner._accept_prompt.assert_not_called()
+
+
+def test_hidden_matching_window_reopens_without_resetting_early_start_timer(monkeypatch):
+    runner = runtime()
+    now = 0
+    requests = []
+    expanded = False
+
+    def advance(_seconds):
+        nonlocal now
+        now += 1
+        runner.stopped = now > 10
+
+    def queue(**_kwargs):
+        hits = [label("匹配中 3/4...", 180, 36)]
+        if expanded:
+            hits += [label("退出匹配", 150, 590), label("提前开始", 329, 590)]
+        return hits
+
+    def click(x, y, **_kwargs):
+        nonlocal expanded
+        requests.append((now, x, y))
+        expanded = True
+
+    runner.ocr.side_effect = queue
+    runner.sleep.side_effect = advance
+    runner.click.side_effect = click
+    vision = Mock()
+    vision.detect_banner.return_value = None
+    monkeypatch.setattr(rhythm.task_time, "monotonic", lambda: now)
+    rhythm.RhythmChallenge._match_and_play(runner, vision, 6)
+    assert requests == [(2, 190, 41), (6, 339, 595)]
 
 
 @pytest.mark.parametrize("intro", ["大家好，我是主持人阿莱！", "记住我的动作，轮到你时，重复动作！"])

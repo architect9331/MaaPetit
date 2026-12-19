@@ -40,8 +40,8 @@ class Screen:
         self.runtime = runtime
         self.labels = [(normalize_zh_ocr("".join(hit.text.split())), hit) for hit in hits]
 
-    def find(self, pattern: str, roi: tuple[int, int, int, int]) -> OCRHit | None:
-        x, y, w, h = self.runtime.anchor_roi(roi)
+    def find(self, pattern: str, roi: tuple[int, int, int, int], *, hud: bool = False) -> OCRHit | None:
+        x, y, w, h = self.runtime.hud_roi(roi) if hud else self.runtime.anchor_roi(roi)
         for label, hit in self.labels:
             cx, cy = hit.center
             if x <= cx < x+w and y <= cy < y+h and re.search(pattern, label):
@@ -53,8 +53,16 @@ class Screen:
         match = re.search(r"([1-4])[/／]4", "".join(hit.text.split())) if hit else None
         return int(match[1]) if match else None
 
+    def queue_badge(self) -> OCRHit | None:
+        return self.find(r"匹配中[1-4][/／]4", (0, 0, 330, 80))
+
     def queued(self) -> bool:
-        return self.seats() is not None or bool(self.find("退出匹配", (0, 490, 300, 180)))
+        return (self.seats() is not None
+                or bool(self.find("退出匹配", (0, 490, 300, 180)))
+                or bool(self.find("^提前开始$", (190, 500, 280, 155))))
+
+    def early_vote(self) -> OCRHit | None:
+        return self.find("是否提前开始", (840, 110, 300, 200), hud=True)
 
     def result(self) -> bool:
         return bool(self.find("本场奖励", (470, 365, 480, 125))
@@ -183,6 +191,7 @@ class RhythmChallenge(Runtime):
 
     def _signup(self, targets: SignupTargets, vision: RhythmVision, *, first: bool) -> bool:
         self._turned_to_target = False
+        submitted_at: float | None = None
         deadline = task_time.monotonic() + (45 if first else 100)
         while task_time.monotonic() < deadline and not self.stopped:
             frame = self.capture()
@@ -192,16 +201,19 @@ class RhythmChallenge(Runtime):
                 self.log("已直接进入演奏。")
                 return True
             screen = Screen(self, self.ocr(frame=frame))
+            if screen.queued():
+                self._trace("已进入匹配", frame)
+                self.log("已进入匹配，等待队友。")
+                return True
+            if screen.early_vote():
+                return True
             if screen.find("主持人阿莱|记住我的动作|正式挑战时间到", (350, 140, 580, 250)):
                 self._trace("已进入舞台开场", frame)
                 self.log("已进入舞台，等待演奏提示。")
                 return True
             if self._accept_prompt(screen):
+                submitted_at = task_time.monotonic()
                 continue
-            if screen.queued():
-                self._trace("已进入匹配", frame)
-                self.log("已进入匹配，等待队友。")
-                return True
             speaker = screen.find("阿莱代班站牌|^阿莱$", (265, 445, 350, 100))
             if speaker:
                 choice = screen.find("^(报名参赛|直接加入|加入)$", (825, 170, 360, 340))
@@ -209,18 +221,25 @@ class RhythmChallenge(Runtime):
                     self._trace(f"对话选项 {choice.text} {choice.center}", frame)
                     if "加入" in choice.text:
                         self.log("正在加入已有队伍。")
-                    self.click_box(choice.box)
-                else:
+                        if self.click_box(choice.box):
+                            submitted_at = task_time.monotonic()
+                    else:
+                        self.click_box(choice.box)
+                elif submitted_at is None:
                     self._trace("推进报名对话", frame)
                     self.click_panel(600, 600)
             elif screen.find("选择街舞音乐", (0, 0, 300, 100)):
-                self._select_song(frame, screen)
+                if self._select_song(frame, screen):
+                    submitted_at = task_time.monotonic()
             else:
                 prompt = screen.find("^(报名|阿莱)$", (840, 320, 300, 205))
-                if prompt:
+                # The world interaction can briefly reappear before the
+                # matchmaking panel has finished loading.
+                if prompt and (submitted_at is None or task_time.monotonic() - submitted_at >= 2):
                     self._trace(f"交互 {prompt.text} {prompt.center}", frame)
                     self.press_key("interact")
-                elif not first and (screen.world() or self.ui.is_main_hud(frame)):
+                    submitted_at = None
+                elif submitted_at is None and not first and (screen.world() or self.ui.is_main_hud(frame)):
                     self._approach_target(targets, frame)
                 else:
                     self._trace("等待报名提示或对话", frame)
@@ -248,7 +267,7 @@ class RhythmChallenge(Runtime):
             self._trace(f"前进 0.35s {direction} 匹配度={score:.3f}", frame, repeat=1.0)
             self.hold_key("forward", 0.35)
 
-    def _select_song(self, frame: Frame, screen: Screen) -> None:
+    def _select_song(self, frame: Frame, screen: Screen) -> bool:
         track = screen.find("星空漫游指北", (75, 80, 445, 565))
         easy = screen.find("简单节奏", (530, 610, 220, 110))
         confirm = screen.find("确认报名", (960, 595, 320, 125))
@@ -265,9 +284,34 @@ class RhythmChallenge(Runtime):
         elif easy and confirm:
             self._trace("首曲与简单难度已选中，确认报名", frame)
             self.log("正在报名《星空漫游指北》简单难度。")
-            self.click_box(confirm.box)
+            return self.click_box(confirm.box)
         else:
             self._trace("等待难度或确认报名按钮", frame)
+        return False
+
+    def _accept_side_vote(self, frame: Frame, screen: Screen) -> bool:
+        request = screen.early_vote()
+        if request is None:
+            return False
+
+        # The notification uses icon-only controls. Locate the yellow round
+        # accept button on the right, aligned with the verified request text.
+        _, cy = request.center
+        x, _, w, _ = self.hud_roi((1180, 0, 100, 720))
+        top = max(0, cy - 65)
+        region = frame[top:cy + 50, x:x + w]
+        if not region.size:
+            return True
+        hsv = cv2.cvtColor(region, cv2.COLOR_BGR2HSV)
+        yellow = cv2.inRange(hsv, np.array([15, 65, 100]), np.array([44, 255, 255]))
+        _, _, stats, centers = cv2.connectedComponentsWithStats(yellow)
+        for (_, _, bw, bh, area), (bx, by) in zip(stats[1:], centers[1:]):
+            if (25 <= bw <= 85 and 25 <= bh <= 85 and 0.4 <= bw / bh <= 1.6
+                    and area >= 0.6 * bw * bh and abs(top + by - cy) <= 30):
+                clicked = self.click(round(x + bx), round(top + by), hold_alt=True)
+                self.log(f"节奏挑战：同意队友的提前开始请求{'成功' if clicked else '失败'}。")
+                break
+        return True
 
     def _accept_prompt(self, screen: Screen) -> bool:
         body = (350, 235, 580, 165)
@@ -294,6 +338,7 @@ class RhythmChallenge(Runtime):
         now = task_time.monotonic()
         wait_start = now
         next_request = now + interval
+        next_reopen = now + 2
         last_queue = now
         next_ocr = now
         last_seats = None
@@ -331,7 +376,7 @@ class RhythmChallenge(Runtime):
             if now >= next_ocr:
                 screen = Screen(self, self.ocr(frame=frame))
                 next_ocr = now + 1
-                if self._accept_prompt(screen):
+                if self._accept_side_vote(frame, screen) or self._accept_prompt(screen):
                     last_queue = now
                 elif screen.queued():
                     last_queue = now
@@ -348,6 +393,9 @@ class RhythmChallenge(Runtime):
                             self.log("舞台暂不可用，等待下次提前开始请求。")
                     was_busy = bool(busy)
                     start = screen.find("提前开始", (190, 500, 280, 155))
+                    exit_button = screen.find("退出匹配", (0, 490, 300, 180))
+                    if start or exit_button:
+                        next_reopen = now + 2
                     if seats == 4:
                         next_request = now + interval
                     elif not busy and seats is not None and start and now >= next_request:
@@ -356,6 +404,11 @@ class RhythmChallenge(Runtime):
                         self.log(f"节奏挑战：提前开始点击{'成功' if clicked else '失败'}，"
                                  f"未满员时 {interval} 秒后重试。")
                         next_request = task_time.monotonic() + interval
+                    elif (not busy and seats is not None and not start and not exit_button
+                          and now >= next_reopen and (badge := screen.queue_badge())):
+                        self._trace("匹配窗口已隐藏，尝试重新展开", frame)
+                        self.click(*badge.center, hold_alt=True)
+                        next_reopen = now + 3
                 elif now - last_queue > 120:
                     self.log("匹配界面消失后未识别到演奏提示。")
                     return False
