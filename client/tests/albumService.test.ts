@@ -114,6 +114,13 @@ vi.mock('@/utils/pipelineOverride', () => ({
 vi.mock('@/utils/piEnv', () => ({
   buildPiEnvVars: mocks.buildPiEnvVars,
 }));
+const ingredientSync = vi.hoisted(() => ({ calls: [] as (string | null)[] }));
+vi.mock('@/services/cuisineCollectedSync', () => ({
+  syncCollectedIngredients: async (accountKey: string | null = null) => {
+    ingredientSync.calls.push(accountKey);
+    return true;
+  },
+}));
 
 import {
   applyAlbumChoices,
@@ -128,7 +135,7 @@ import {
   useAlbum,
 } from '@/services/albumService';
 import { clearCorrections, correctionCount, recallChoices } from '@/utils/albumCorrections';
-import { planAlbumSync, readCreatureCounts } from '@/utils/albumProgress';
+import { planAlbumSync, readCreatureCounts, setDishProgressStorage, type DishProgressStorage } from '@/utils/albumProgress';
 import { creatures } from '@/utils/handbookCreatures';
 
 class MemoryStorage implements Storage {
@@ -151,6 +158,9 @@ describe('albumService lifecycle', () => {
     vi.clearAllMocks();
     storage = new MemoryStorage();
     vi.stubGlobal('localStorage', storage);
+    // 菜品收集实际写进料理记录（见 cuisineRecordStore.test.ts）；这里用内存代替，只测同步流程
+    setDishProgressStorage(storage);
+    ingredientSync.calls.length = 0;
     vi.stubGlobal('window', {
       setInterval: vi.fn(() => 1),
       clearInterval: vi.fn(),
@@ -169,6 +179,7 @@ describe('albumService lifecycle', () => {
       lastPlan: null,
       pendingPlan: null,
       review: null,
+      saving: false,
     });
     mocks.appState.globalOptionValues = {};
     mocks.appState.maaVersion = '5.0.0';
@@ -262,7 +273,7 @@ describe('albumService lifecycle', () => {
     await startAlbum();
     const review = useAlbum.getState().review!;
     expect(review.rows).toMatchObject([{ tab: 'star', candidates: ['海胆'] }]);
-    applyAlbumChoices(review, new Map([[0, '海胆']]), true);
+    await applyAlbumChoices(review, new Map([[0, '海胆']]), true);
     expect(readCreatureCounts()).toMatchObject({ fish: { owned: 1 }, star: { owned: 2 } });
     expect(correctionCount()).toBe(1);
     await retryAlbum();
@@ -278,7 +289,7 @@ describe('albumService lifecycle', () => {
     await startAlbum();
     expect(useAlbum.getState().review).toBeNull();
     expect(useAlbum.getState().lastPlan).toBeNull();
-    applyAlbumChoices(stale, new Map([[0, '海胆']]), true);
+    await applyAlbumChoices(stale, new Map([[0, '海胆']]), true);
     expect(correctionCount()).toBe(0);
     expect(storage.getItem(key)).toBe(before);
   });
@@ -375,17 +386,17 @@ describe('albumService lifecycle', () => {
     const first = useAlbum.getState().review!;
     expect(first.rows[0].candidates[0]).toBe('赤魟');
     expect(first.rows[1].candidates).toContain('黄雏菊');
-    applyAlbumChoices(first, new Map([[0, '黄雏菊']]));
+    await applyAlbumChoices(first, new Map([[0, '黄雏菊']]));
     expect(useAlbum.getState().review).toBe(first);
-    applyAlbumChoices(first, new Map([[0, '赤魟']]));
+    await applyAlbumChoices(first, new Map([[0, '赤魟']]));
     expect(storage.getItem('maapetit-creature-owned-v1')).toBeNull();
     const second = useAlbum.getState().review!;
     expect(second.rows.map((r) => r.raw)).toEqual(['錯雏菊']);
-    applyAlbumChoices(second, new Map([[0, '黄雏菊']]));
+    await applyAlbumChoices(second, new Map([[0, '黄雏菊']]));
     expect(storage.getItem(key)).toBe('["daisy:white"]');
     expect(useAlbum.getState().review).toBeNull();
     expect(useAlbum.getState().pendingPlan?.totalRemoved).toBe(1);
-    confirmPendingAlbumOverwrite();
+    await confirmPendingAlbumOverwrite();
     expect(JSON.parse(storage.getItem(key)!)).toEqual(['daisy:yellow']);
     expect(JSON.parse(storage.getItem('maapetit-creature-owned-v1')!)).toHaveLength(2);
     expect(results.fish.names).toEqual(['银鯧', '赤紅']);
@@ -403,15 +414,15 @@ describe('albumService lifecycle', () => {
     expect(first.rows).toHaveLength(2);
     expect(first.rows[0].candidates).not.toContain('白雏菊');
     expect(first.rows[0].candidates.length).toBeLessThanOrEqual(6);
-    applyAlbumChoices(first, new Map([[0, '黄雏菊'], [1, '黄雏菊']]));
+    await applyAlbumChoices(first, new Map([[0, '黄雏菊'], [1, '黄雏菊']]));
     expect(JSON.parse(storage.getItem(key)!)).toEqual(['daisy:white']);
-    applyAlbumChoices(first, new Map([[1, '黄雏菊']]));
+    await applyAlbumChoices(first, new Map([[1, '黄雏菊']]));
     expect(JSON.parse(storage.getItem(key)!)).toEqual(['daisy:white', 'daisy:yellow']);
     expect(useAlbum.getState().lastPlan?.totalUnmatched).toBe(2);
     mocks.apiGet.mockResolvedValue(null);
     await retryAlbum();
     expect(useAlbum.getState().review).toBeNull();
-    applyAlbumChoices(first, new Map([[0, '红雏菊']]));
+    await applyAlbumChoices(first, new Map([[0, '红雏菊']]));
     expect(JSON.parse(storage.getItem(key)!)).toEqual(['daisy:white', 'daisy:yellow']);
   });
 
@@ -427,7 +438,7 @@ describe('albumService lifecycle', () => {
     expect(useAlbum.getState().review?.rows[0].raw).toBe('錯雏菊');
     await retryAlbum();
     expect(storage.getItem(key)).toBe('["daisy:white"]');
-    applyAlbumChoices(useAlbum.getState().review!, new Map([[0, '黄雏菊']]), true);
+    await applyAlbumChoices(useAlbum.getState().review!, new Map([[0, '黄雏菊']]), true);
     expect(correctionCount()).toBe(0);
     expect(JSON.parse(storage.getItem(key)!)).toEqual(['daisy:white', 'daisy:yellow']);
     expect(useAlbum.getState().pendingPlan).toBeNull();
@@ -441,10 +452,10 @@ describe('albumService lifecycle', () => {
     const results = { flower: { count: 1, names: ['錯雏菊'] } };
     mocks.apiGet.mockResolvedValue({ status: 'succeeded', lines: [], results });
     await retryAlbum();
-    applyAlbumChoices(useAlbum.getState().review!, new Map([[0, '黄雏菊']]));
+    await applyAlbumChoices(useAlbum.getState().review!, new Map([[0, '黄雏菊']]));
     expect(correctionCount()).toBe(0);
     await retryAlbum();
-    applyAlbumChoices(useAlbum.getState().review!, new Map([[0, '黄雏菊']]), true);
+    await applyAlbumChoices(useAlbum.getState().review!, new Map([[0, '黄雏菊']]), true);
     expect(correctionCount()).toBe(1);
     storage.setItem(key, '[]');
     await retryAlbum();
@@ -471,7 +482,7 @@ describe('albumService lifecycle', () => {
     await retryAlbum();
     const review = useAlbum.getState().review!;
     vi.spyOn(storage, 'setItem').mockImplementationOnce(() => { throw new Error('quota'); });
-    applyAlbumChoices(review, new Map([[0, '黄雏菊']]), true);
+    await applyAlbumChoices(review, new Map([[0, '黄雏菊']]), true);
     expect(useAlbum.getState().review).toBe(review);
     expect(correctionCount()).toBe(0);
     expect(storage.getItem('maapetit-flower-owned-v1')).toBe('[]');
@@ -529,7 +540,7 @@ describe('albumService lifecycle', () => {
       JSON.stringify([sampleDishes[0].id, sampleDishes[1].id]),
     );
     const plan = planAlbumSync({ dishes: { count: 1, names: [sampleDishes[0].name] } }, true);
-    applyAlbumPlan(plan, ['扫描完成']);
+    await applyAlbumPlan(plan, ['扫描完成']);
 
     expect(useAlbum.getState().pendingPlan).toBe(plan);
     await vi.waitFor(() => {
@@ -622,14 +633,14 @@ describe('albumService lifecycle', () => {
     expect(useAlbum.getState().busy).toBe(false);
   });
 
-  it('clears stale pendingPlan on option toggle and refreshes on localStorage drift before overwrite', () => {
+  it('clears stale pendingPlan on option toggle and refreshes on localStorage drift before overwrite', async () => {
     storage.setItem(
       'maapetit-cuisine-owned-v1',
       JSON.stringify([sampleDishes[0].id, sampleDishes[1].id]),
     );
     const results = { dishes: { count: 1, names: [sampleDishes[0].name] } };
     const plan = planAlbumSync(results, true);
-    applyAlbumPlan(plan, ['扫描完成'], results);
+    await applyAlbumPlan(plan, ['扫描完成'], results);
     expect(useAlbum.getState().pendingPlan?.totalRemoved).toBe(1);
 
     // Manual edit in workbench while waiting for confirmation adds a third dish.
@@ -640,12 +651,12 @@ describe('albumService lifecycle', () => {
     );
 
     // First confirmation detects drift and recalculates removal count (2) instead of blindly writing.
-    confirmPendingAlbumOverwrite();
+    await confirmPendingAlbumOverwrite();
     expect(useAlbum.getState().pendingPlan?.totalRemoved).toBe(2);
     expect(JSON.parse(storage.getItem('maapetit-cuisine-owned-v1')!)).toHaveLength(3);
 
     // Second confirmation with stable storage commits cleanly.
-    confirmPendingAlbumOverwrite();
+    await confirmPendingAlbumOverwrite();
     expect(useAlbum.getState().pendingPlan).toBeNull();
     expect(JSON.parse(storage.getItem('maapetit-cuisine-owned-v1')!)).toEqual([sampleDishes[0].id]);
 
@@ -654,12 +665,12 @@ describe('albumService lifecycle', () => {
       'maapetit-cuisine-owned-v1',
       JSON.stringify([sampleDishes[0].id, sampleDishes[1].id]),
     );
-    applyAlbumPlan(planAlbumSync(results, true), ['扫描完成'], results);
+    await applyAlbumPlan(planAlbumSync(results, true), ['扫描完成'], results);
     expect(useAlbum.getState().pendingPlan).not.toBeNull();
     setAlbumOverwrite(false);
     expect(useAlbum.getState().pendingPlan).toBeNull();
 
-    applyAlbumPlan(planAlbumSync(results, true), ['扫描完成'], results);
+    await applyAlbumPlan(planAlbumSync(results, true), ['扫描完成'], results);
     expect(useAlbum.getState().pendingPlan).not.toBeNull();
     toggleAlbumSection('creature');
     expect(useAlbum.getState().pendingPlan).toBeNull();
@@ -667,14 +678,14 @@ describe('albumService lifecycle', () => {
 
   it('fires warning toast instead of green success when incremental scan matches zero of non-zero expected', async () => {
     const plan = planAlbumSync({ dishes: { count: 3, names: ['   ', '   ', '   '] } }, false);
-    applyAlbumPlan(plan, ['扫描完成']);
+    await applyAlbumPlan(plan, ['扫描完成']);
     await vi.waitFor(() => {
       expect(mocks.toastWarning).toHaveBeenCalledTimes(1);
     });
     expect(mocks.toastSuccess).not.toHaveBeenCalled();
   });
 
-  it('detects drift in an unchanged group during multi-section overwrite confirmation', () => {
+  it('detects drift in an unchanged group during multi-section overwrite confirmation', async () => {
     // Dishes has 1 removal; flower initially matches local storage (0 diff -> not in plan.changes).
     storage.setItem(
       'maapetit-cuisine-owned-v1',
@@ -687,11 +698,11 @@ describe('albumService lifecycle', () => {
     };
     const plan = planAlbumSync(results, true);
     expect(plan.changes.map((c) => c.key)).toEqual(['maapetit-cuisine-owned-v1']);
-    applyAlbumPlan(plan, ['扫描完成'], results);
+    await applyAlbumPlan(plan, ['扫描完成'], results);
 
     // User manually ticks another flower while overwrite confirmation is waiting.
     storage.setItem('maapetit-flower-owned-v1', JSON.stringify(['daisy:white', 'daisy:yellow']));
-    confirmPendingAlbumOverwrite();
+    await confirmPendingAlbumOverwrite();
     // Drift in the previously-unchanged flower group is detected and recalculated (now 2 removals total)!
     expect(useAlbum.getState().pendingPlan?.totalRemoved).toBe(2);
     expect(JSON.parse(storage.getItem('maapetit-flower-owned-v1')!)).toEqual([
@@ -718,7 +729,7 @@ describe('albumService lifecycle', () => {
     expect(review.rows).toHaveLength(2);
     expect(review.rows[1].candidates).toContain('黄雏菊');
 
-    applyAlbumChoices(review, new Map([[0, '黄雏菊']]));
+    await applyAlbumChoices(review, new Map([[0, '黄雏菊']]));
     // Failed-scan incremental apply does NOT fabricate a 1/1 lastPlan and prunes '黄雏菊' from row 1.
     expect(useAlbum.getState().lastPlan).toBeNull();
     const remaining = useAlbum.getState().review!;
@@ -735,11 +746,11 @@ describe('albumService lifecycle', () => {
     await retryAlbum();
     const stage1 = useAlbum.getState().review!;
     expect(stage1.rows).toHaveLength(2);
-    applyAlbumChoices(stage1, new Map([[0, '黄雏菊']]), true);
+    await applyAlbumChoices(stage1, new Map([[0, '黄雏菊']]), true);
     expect(correctionCount()).toBe(0);
     const stage2 = useAlbum.getState().review!;
     expect(stage2.rows).toHaveLength(1);
-    applyAlbumChoices(stage2, new Map([[0, '白雏菊']]), true);
+    await applyAlbumChoices(stage2, new Map([[0, '白雏菊']]), true);
     expect(correctionCount()).toBe(0);
 
     // Rejects picking two different labels that resolve to the same canonical flower ID.
@@ -757,9 +768,131 @@ describe('albumService lifecycle', () => {
     };
     useAlbum.setState({ review: aliasReview, overwrite: false });
     storage.setItem('maapetit-flower-owned-v1', '[]');
-    applyAlbumChoices(aliasReview, new Map([[0, '白大花马齿苋'], [1, '白马齿苋']]));
+    await applyAlbumChoices(aliasReview, new Map([[0, '白大花马齿苋'], [1, '白马齿苋']]));
     // Rejected as canonical duplicate -> review stays untouched and nothing written.
     expect(useAlbum.getState().review).toBe(aliasReview);
     expect(storage.getItem('maapetit-flower-owned-v1')).toBe('[]');
   });
 });
+
+/**
+ * 料理记录按账号保存：工作台可以切到别的账号查看，「同步万象收藏」要写进游戏当前账号。
+ * 这个假的菜品存储记下每次读写落在哪个账号上，写盘可以设成失败。
+ */
+function accountDishStorage(game: string, dishes: Record<string, string[]>) {
+  const state = { viewing: game, failWrite: null as Error | null, prepared: 0 };
+  const writes: { account: string; dishes: string[] }[] = [];
+  const storage: DishProgressStorage = {
+    prepare: async () => {
+      state.prepared++;
+      state.viewing = game;
+      return game;
+    },
+    getItem: () => JSON.stringify([...(dishes[state.viewing] ?? [])].sort()),
+    setItem: async (_key, value) => {
+      await Promise.resolve();
+      if (state.failWrite) throw state.failWrite;
+      dishes[state.viewing] = JSON.parse(value);
+      writes.push({ account: state.viewing, dishes: JSON.parse(value) });
+    },
+  };
+  return { state, writes, storage };
+}
+
+describe('albumService writes into the game account', () => {
+  let storage: MemoryStorage;
+
+  beforeEach(() => {
+    setLanguage('zh-CN');
+    vi.clearAllMocks();
+    storage = new MemoryStorage();
+    vi.stubGlobal('localStorage', storage);
+    vi.stubGlobal('window', { setInterval: vi.fn(() => 1), clearInterval: vi.fn(), dispatchEvent: vi.fn() });
+    ingredientSync.calls.length = 0;
+    useAlbum.setState({
+      busy: false,
+      retrying: false,
+      stopping: false,
+      overwrite: true,
+      sections: ['dishes', 'plant'],
+      lines: [],
+      lastPlan: null,
+      pendingPlan: null,
+      review: null,
+      saving: false,
+    });
+  });
+
+  afterEach(() => {
+    setLanguage('en-US');
+    vi.unstubAllGlobals();
+  });
+
+  const [dishA, dishB] = sampleDishes;
+
+  it('aligns before confirming an overwrite, so dishes and ingredients go to the same account', async () => {
+    const { state, writes, storage: dishStorage } = accountDishStorage('CN:100001', {
+      'CN:100001': [dishA.id, dishB.id],
+      'CN:100002': [dishB.id],
+    });
+    setDishProgressStorage(dishStorage);
+    const results = { dishes: { count: 1, names: [dishA.name] } };
+    await applyAlbumPlan(planAlbumSync(results, true), ['扫描完成'], results);
+    expect(useAlbum.getState().pendingPlan?.totalRemoved).toBe(1);
+
+    state.viewing = 'CN:100002'; // 确认框显示期间，在料理工作台切到了另一个账号
+    const first = confirmPendingAlbumOverwrite();
+    const second = confirmPendingAlbumOverwrite(); // 连点两次只写一次
+    expect(useAlbum.getState().saving).toBe(true);
+    await Promise.all([first, second]);
+
+    expect(state.prepared).toBe(1);
+    expect(writes).toEqual([{ account: 'CN:100001', dishes: [dishA.id] }]);
+    expect(ingredientSync.calls).toEqual(['CN:100001']);
+    expect(useAlbum.getState()).toMatchObject({ pendingPlan: null, saving: false });
+    await vi.waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalledOnce());
+  });
+
+  it('aligns before saving choices from the review list', async () => {
+    const { state, writes, storage: dishStorage } = accountDishStorage('CN:100001', { 'CN:100001': [], 'CN:100002': [] });
+    setDishProgressStorage(dishStorage);
+    useAlbum.setState({ overwrite: false });
+    const typo = `${dishA.name.slice(0, -1)}☆`;
+    const results = { dishes: { count: 1, names: [typo] } };
+    const review = {
+      report: { status: 'succeeded' as const, lines: [], results },
+      overwrite: false,
+      rows: [{ tab: 'dishes' as const, index: 0, raw: typo, candidates: [dishA.name] }],
+    };
+    useAlbum.setState({ review });
+    state.viewing = 'CN:100002';
+    await applyAlbumChoices(review, new Map([[0, dishA.name]]));
+    expect(state.prepared).toBe(1);
+    expect(writes).toEqual([{ account: 'CN:100001', dishes: [dishA.id] }]);
+    expect(ingredientSync.calls).toEqual(['CN:100001']);
+  });
+
+  it('reports a failed record write instead of success and keeps the other groups unchanged', async () => {
+    const { state, writes, storage: dishStorage } = accountDishStorage('CN:100001', { 'CN:100001': [dishA.id, dishB.id] });
+    setDishProgressStorage(dishStorage);
+    storage.setItem('maapetit-crop-owned-v1', JSON.stringify([]));
+    const results = {
+      dishes: { count: 1, names: [dishA.name] },
+      crop: { count: 1, names: ['小麦'] },
+    };
+    await applyAlbumPlan(planAlbumSync(results, true), ['扫描完成'], results);
+    expect(useAlbum.getState().pendingPlan).not.toBeNull();
+
+    state.failWrite = new Error('record write failed');
+    await confirmPendingAlbumOverwrite();
+    expect(writes).toEqual([]);
+    expect(storage.getItem('maapetit-crop-owned-v1')).toBe('[]');
+    expect(ingredientSync.calls).toEqual([]);
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith('record write failed'));
+    const { lines } = useAlbum.getState();
+    expect(lines[lines.length - 1]).toBe('record write failed');
+    expect(useAlbum.getState().lastPlan).toBeNull();
+  });
+});
+

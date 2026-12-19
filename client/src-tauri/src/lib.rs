@@ -115,6 +115,10 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 "redeem-codes-changed",
                 self.0.emit("redeem-codes-changed", ()),
             ),
+            maapetit_maa::CoreEvent::CuisineRecordChanged => (
+                "cuisine-record-changed",
+                self.0.emit("cuisine-record-changed", ()),
+            ),
             maapetit_maa::CoreEvent::IntegrityChanged => (
                 "integrity-changed",
                 self.0.emit("integrity-changed", ()),

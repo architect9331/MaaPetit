@@ -71,7 +71,7 @@ describe('CookingWorkbenchModal Artideck UI sizing & specs', () => {
     expect(getZeroSlotHint(byName.get('神秘的菜')!, mockT)).toBe('异常搭配概率产出');
   });
 
-  it('renders Artideck minmax(285px,1fr) grid with 72x72 quality thumbs, 26x26 corner checks, and clickable static chips', { timeout: 15_000 }, () => {
+  it('renders Artideck minmax(285px,1fr) grid with 72x72 quality thumbs and clickable static chips', { timeout: 15_000 }, () => {
     fixture.layout = 'grid';
     const html = renderToStaticMarkup(
       createElement(CookingWorkbenchModal, {
@@ -88,9 +88,10 @@ describe('CookingWorkbenchModal Artideck UI sizing & specs', () => {
     expect(html).toContain('mp-cook-thumb-purple');
     expect(html).toContain('mp-cook-thumb-normal');
     expect(html).toContain('data-size="64"');
-    expect(html).toContain('absolute -top-[7px] -right-[7px] z-10 w-[26px] h-[26px] rounded-full');
+    // Collection is marked in the recipe details, and quality shows through the thumb background
+    expect(html).not.toContain('mp-cook-check');
     expect(html).toContain('px-[clamp(14px,5cqi,18px)]');
-    expect(html).toContain(i18n.t('cookingWorkbench.costFollowsBase'));
+    expect(html).not.toContain(i18n.t('cookingWorkbench.materialPriceLabel'));
     expect(html).toContain(i18n.t('cookingWorkbench.applianceAnyCard'));
     expect(html).toContain(i18n.t('cookingWorkbench.miracleEmptyHint', { tag: '烧烤' }));
     expect(html).toContain(i18n.t('cookingWorkbench.mysteriousEmptyHint'));
@@ -102,7 +103,7 @@ describe('CookingWorkbenchModal Artideck UI sizing & specs', () => {
     expect(html).toContain('mp-cook-ing-chip relative z-10 cursor-pointer is-purple');
   });
 
-  it('renders single-DOM container-query list rows with L1 7-col headers and zero duplicated card nodes', () => {
+  it('renders single-DOM container-query list rows with L1 5-col headers and zero duplicated card nodes', () => {
     fixture.layout = 'list';
     const html = renderToStaticMarkup(
       createElement(CookingWorkbenchModal, {
@@ -119,13 +120,13 @@ describe('CookingWorkbenchModal Artideck UI sizing & specs', () => {
     expect(html).toContain(i18n.t('cookingWorkbench.listColIngredients'));
     expect(html).toContain(i18n.t('cookingWorkbench.buff'));
     expect(html).toContain(i18n.t('cookingWorkbench.listColStamina'));
-    expect(html).toContain(i18n.t('cookingWorkbench.listColCostEff'));
-    expect(html).toContain(i18n.t('cookingWorkbench.listColOwned'));
+    // The list header has five columns: the cost and collection columns are gone
+    const head = html.match(/<div class="mp-cook-l1-head[^"]*">(.*?)<\/div>/)?.[1] ?? '';
+    expect(head.match(/<span/g) ?? []).toHaveLength(5);
+    expect(head).not.toContain(i18n.t('cookingWorkbench.listColCostEff'));
+    expect(head).not.toContain(i18n.t('cookingWorkbench.listColOwned'));
     // Exactly 1 single-DOM row and 1 icon per recipe (no 3x L1/L2/Mobile DOM duplication)
     const rowMatches = html.match(/data-cooking-list-row="/g) ?? [];
-    const econMatches = html.match(/data-cooking-row-econ="/g) ?? [];
     expect(rowMatches).toHaveLength(CUISINE_RECIPES.length);
-    expect(econMatches).toHaveLength(CUISINE_RECIPES.length);
-    expect(html).toContain(i18n.t('cookingWorkbench.costFollowsBase'));
   });
 });

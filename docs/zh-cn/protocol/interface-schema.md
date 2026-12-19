@@ -144,6 +144,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `inspect_daily_ui` | 一键采图与 OCR 校准导出 | `tasks/Fishing.json` | `developer` | `false` | 是 | `MaaPetit_InspectUI` | `Inspect_Tag` |
 | `auto_recovery` | 自动复位 | `tasks/AutoRecovery.json` | `experimental` | `false` | 否 | `MaaPetit_AutoRecovery` | `AutoRecovery_UseStarCode` 默认关闭，开启后使用 `AutoRecovery_StarCode`（仅 Windows）；`AutoRecovery_CustomMovement` 开关，子选项 `AutoRecovery_Movements` 保存按顺序排列的移动步骤 |
 | `custom_movement` | 自定义移动 | `tasks/CustomMovement.json` | `experimental` | `false` | 否 | `MaaPetit_CustomMovement` | `CustomMovement_Movements` 保存按顺序排列的移动或等待步骤 |
+| `auto_cook_next` | 自动做菜（重构版） | `tasks/Cooking.json` | `experimental` | `false` | 否 | `MaaPetit_AutoCookNext` | `AutoCookNext_Scope`（选 `plan` 时显示 `AutoCookNext_Plan`、`AutoCookNext_MaxStars`、`AutoCookNext_Reserve`）, `AutoCookNext_MaxQuality`, `AutoCookNext_MaxBatch`, `AutoCookNext_StopWhenFull`, `AutoCookNext_MiracleFeastScreenshot` |
 | `daily_routine` | 日常一条龙（开发中占位） | `tasks/Daily.json` | `daily` | `false` | 是 | `MaaPetit_DailyRoutine` | `Daily_Modules`, `Daily_T1_Modules`, `Daily_T2_Modules`, `Daily_BuyStarAnchors`, `Daily_CropMarketMinRatio`, `Daily_StarExpressMaxOrders`, `Daily_ReturnHome`, `Daily_SkipCompletedToday`, `Daily_LittleCornerBrowseCount`, `Daily_DeleteReadMail`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, `GameKey_Interact` |
 | `crop_market_check` | 格连菜市查价与出货（开发中占位） | `tasks/Daily.json` | `daily` | `false` | 是 | `MaaPetit_CropMarket` | `Daily_CropMarketMinRatio`, `GameKey_Map`, `GameKey_Interact` |
 | `galactic_bazaar_daily` | 星空街市每日交游（开发中占位） | `tasks/Daily.json` | `daily` | `false` | 是 | `MaaPetit_GalacticBazaar` | `GameKey_Map`, `GameKey_Phone` |
@@ -219,7 +220,7 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `Nav_Mode` | 寻路目标 | `select` | `"bazaar"` | `bazaar`（星空街市入口）、`aisashani`（找艾莎莎尼）、`custom`（指定友邻） |
 | `Nav_CustomNpc` | 指定友邻名称 | `input` | `"艾莎莎尼"` | 字段 `npc_name` |
 
-#### 3. 自动钓鱼、自动做菜与开发采图（17 项）
+#### 3. 自动钓鱼、自动做菜与开发采图（27 项）
 
 | 选项键名 | 中文标签 | 类型 | 默认值 | 可选 `cases` 或 `inputs` 字段 |
 | --- | --- | --- | --- | --- |
@@ -236,6 +237,16 @@ MaaPetit 在 `interface.json` 中声明 1 个 Windows 控制器与 2 个 Linux �
 | `BazaarFishing_RecordHarvest` | 统计钓获鱼类名称 | `switch` | `"Yes"` | `Yes`, `No` |
 | `AutoCook_MaxQuality` | 食材品质范围 | `select` | `"blue"` | `blue`（蓝色及以下）、`purple`（紫色及以下）、`gold`（金色及以下） |
 | `AutoCook_MaxRounds` | 最大烹饪轮数 | `select` | `"unlimited"` | `unlimited`（映射 `0`）、`5`, `10`, `20`, `50` |
+| `AutoCookNext_Scope` | 做菜范围 | `select` | `"selected"` | `selected`（当前选中的菜，`plan` 置空）、`plan`（按菜谱清单，激活 `AutoCookNext_Plan`、`AutoCookNext_MaxStars`、`AutoCookNext_Reserve`） |
+| `AutoCookNext_Plan` | 菜谱清单 | `input` | `"[]"` | 字段 `plan`（`input_type: "cooking_plan"`）：界面上用列表编辑，保存为 JSON 文本，和工作台「自动做菜」页签交给智能体的 `plan` 形状相同：`[{"recipe": 菜谱 id, "portions": 0～999, "materials": [每格的材料 id 或 null], "target": "unlock"}]`，`portions` 为 0 表示做到食材用完，`target` 只在先解锁时出现 |
+| `AutoCookNext_MaxStars` | 食材星级范围 | `select` | `"3"` | `1`（仅 1★）、`2`（2★ 及以下）、`3`（不限星级），写入 `max_stars`，只限制清单里指定的食材 |
+| `AutoCookNext_Reserve` | 保留数量 | `input` | `"{}"` | 字段 `reserve`（`input_type: "cooking_reserve"`）：界面上用列表编辑，保存为 JSON 文本 `{"材料 id": 0～999}`，和页签交给智能体的 `reserve` 形状相同；只在清单里指定了这种食材的槽位遵守 |
+| `AutoCookNext_MaxQuality` | 食材品质范围 | `select` | `"blue"` | `white`（仅白色）、`blue`（蓝色及以下）、`purple`（紫色及以下）、`gold`（金色及以下） |
+| `AutoCookNext_MaxBatch` | 每轮自动调至最大数量（5 份） | `switch` | `"Yes"` | `Yes`, `No` |
+| `AutoCookNext_StopWhenFull` | 今日熟练度已满时停止 | `switch` | `"No"` | `Yes`, `No` |
+| `AutoCookNext_MiracleFeastScreenshot` | 奇迹盛宴自动截图 | `switch` | `"No"` | `Yes`（激活 `AutoCookNext_MiracleFeastScreenshotDir`、`AutoCookNext_MiracleFeastScreenshotMaskUid`）, `No` |
+| `AutoCookNext_MiracleFeastScreenshotDir` | 截图保存文件夹 | `input` | `""` | 字段 `directory`（`input_type: "directory"`） |
+| `AutoCookNext_MiracleFeastScreenshotMaskUid` | 遮挡截图中的 UID | `switch` | `"Yes"` | `Yes`, `No` |
 | `ShopBuy_Items` | 购买食材种类 | `checkbox` | `["meat", "egg", "milk"]` | `meat`（肉）、`egg`（蛋）、`milk`（奶） |
 | `ShopBuy_Loops` | 每种食材循环购买次数 | `select` | `"10"` | `5`, `10`, `20`, `30`, `50`, `custom`（激活 `ShopBuy_CustomLoops`） |
 | `ShopBuy_CustomLoops` | 自定义循环次数（1~999） | `input` | `"15"` | 字段 `custom_loops`（`pipeline_type: "int"`，正则 `^[1-9][0-9]{0,2}$`） |

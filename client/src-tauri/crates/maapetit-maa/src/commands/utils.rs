@@ -122,6 +122,8 @@ pub fn handle_task_callback(
         events.emit(CoreEvent::FishingStatsChanged);
         events.emit(CoreEvent::HarvestStatsChanged);
         events.emit(CoreEvent::RedeemCodesChanged);
+        // A scan task may have written the account's cooking record.
+        events.emit(CoreEvent::CuisineRecordChanged);
     }
     if all_done {
         maapetit_telemetry::on_run_finished(instance_id);

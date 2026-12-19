@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "cooking_level": 4,
+  "recipes": {
+    "和煦花果茶": {
+      "state": "unlocked",
+      "proficiency": 4,
+      "source": "manual",
+      "updated_at": "2026-12-18T16:00:00Z"
+    },
+    "菌菇汤": {
+      "state": "unlocked",
+      "proficiency": 2,
+      "source": "manual",
+      "updated_at": "2026-12-18T16:00:00Z"
+    },
+    "时鱼汤": {
+      "state": "unlocked",
+      "proficiency": 1,
+      "source": "manual",
+      "updated_at": "2026-12-18T16:00:00Z"
+    },
+    "竹香苹果冰": {
+      "state": "unlocked",
+      "proficiency": null,
+      "source": "manual",
+      "updated_at": "2026-12-18T16:00:00Z"
+    },
+    "乡蔬小麦面": {
+      "state": "locked",
+      "proficiency": null,
+      "source": "manual",
+      "updated_at": "2026-12-18T16:00:00Z"
+    }
+  },
+  "inventory": {
+    "items": {
+      "41002": [
+        3,
+        0,
+        0
+      ],
+      "41019": [
+        4,
+        1,
+        0
+      ],
+      "41084": [
+        5,
+        2,
+        1
+      ],
+      "50130": [
+        7
+      ],
+      "50131": [
+        5
+      ],
+      "50132": [
+        12
+      ],
+      "30161": [
+        10
+      ],
+      "30169": [
+        8
+      ],
+      "50195": [
+        6
+      ],
+      "30215": [
+        4
+      ],
+      "120027": [
+        11
+      ],
+      "30220": [
+        9
+      ],
+      "120040": [
+        7
+      ],
+      "120138": [
+        5
+      ],
+      "120068": [
+        12
+      ],
+      "120096": [
+        10
+      ],
+      "120208": [
+        8
+      ],
+      "120110": [
+        6
+      ],
+      "43014": [
+        3,
+        2,
+        0
+      ]
+    },
+    "source": "manual",
+    "updated_at": "2026-12-18T16:00:00Z"
+  },
+  "updated_at": "2026-12-18T16:00:00Z"
+}
