@@ -2,8 +2,8 @@ import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/d
 
 export const tooltipSurface = 'z-[9999] rounded-lg border border-border bg-bg-tertiary shadow-lg px-3 py-2 text-xs text-text-primary break-words whitespace-normal animate-in fade-in-0 zoom-in-95';
 
-const clippedSelector = '.truncate, .text-ellipsis, [class*="line-clamp-"], .mp-header-action-label';
-const triggerSelector = `${clippedSelector}, .mp-header-action`;
+const clippedSelector = '.truncate, .text-ellipsis, [class*="line-clamp-"], .mp-action-label';
+const triggerSelector = `${clippedSelector}, .mp-action`;
 
 export function clippedText(el: HTMLElement): string {
   if (el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1) return '';

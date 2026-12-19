@@ -52,7 +52,6 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       disabled={disabled || loading}
       aria-label={ariaLabel}
       aria-busy={loading || undefined}
-      title={tooltip}
       data-mp-tooltip={tooltip}
       className={clsx(
         'mp-action',

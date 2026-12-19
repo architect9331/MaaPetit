@@ -376,7 +376,7 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
                 tabIndex={index === tabStop ? 0 : -1}
                 data-selection-key={item.id}
                 data-mp-tab-id={item.id}
-                title={item.title}
+                data-mp-tooltip={item.title}
                 className={clsx('mp-rail-tab relative z-[1]', selected && 'is-active')}
                 onClick={() => onSelect(item.id)}
                 onKeyDown={(event) => handleTabKeyDown(event, index)}
@@ -400,7 +400,6 @@ function MenuTabRail<T extends string>(props: TabRailProps<T>) {
                 ? `${activeTab.ariaLabel ?? activeTab.title ?? activeTab.id} · ${overflowLabel}`
                 : overflowLabel
             }
-            title={overflowLabel}
             data-mp-tooltip={overflowLabel}
             // Keep the overflow trigger in the tab order even when the active tab is visible;
             // otherwise keyboard users could never reach tabs collapsed into the menu.

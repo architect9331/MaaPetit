@@ -94,7 +94,8 @@ describe('resident assist master switch layout', () => {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const button = html.match(new RegExp(`<button[^>]+aria-label="${escaped}"[^>]*>`))?.[0];
     expect(button).toContain(`aria-label="${label}"`);
-    expect(button).toContain(`title="${label}"`);
+    expect(button).toContain(`data-mp-tooltip="${label}"`);
+    expect(button).not.toContain(' title=');
   });
 
   it('keeps the master switch in the page header without an off-state overlay', () => {

@@ -532,7 +532,7 @@ export function ResidentAssistModal({
                             type="button"
                             aria-pressed={starMuted}
                             aria-label={soundAction}
-                            title={soundAction}
+                            data-mp-tooltip={soundAction}
                             className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-text-secondary hover:bg-bg-hover hover:text-text-primary focus-visible:outline-2 focus-visible:outline-accent"
                             onClick={(event) => {
                               event.stopPropagation();

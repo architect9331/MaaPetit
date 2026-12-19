@@ -278,7 +278,7 @@ describe('MobileSheet modal focus stack, a11y, and gesture safety', () => {
     expect(triggers[1].getAttribute('aria-label')).toContain('(2)');
   });
 
-  it('marks the desktop ScheduleButton label for narrow-window collapse and keeps a native title', async () => {
+  it('keeps the next schedule in the delegated tooltip when the desktop label collapses', async () => {
     await render(
       React.createElement(ScheduleButton, {
         desktopHeaderMode: true,
@@ -294,7 +294,8 @@ describe('MobileSheet modal focus stack, a11y, and gesture safety', () => {
       .elements('button')
       .find((el) => el.getAttribute('data-schedule-trigger') === 'true');
     expect(trigger).toBeDefined();
-    expect(trigger?.getAttribute('title')).toContain('08:30');
+    expect(trigger?.getAttribute('data-mp-tooltip')).toContain('08:30');
+    expect(trigger?.getAttribute('title')).toBeNull();
     const spans = trigger?.elements('span') ?? [];
     const label = spans.find(
       (el) => el.textContent === '08:30' && el.className.includes('mp-action-label'),
