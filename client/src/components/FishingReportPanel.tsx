@@ -448,9 +448,9 @@ export function FishingReportPanel({
       const ra = raritySortRank(getFishRarity(a[0], knownFishRarity[a[0]]));
       const rb = raritySortRank(getFishRarity(b[0], knownFishRarity[b[0]]));
       if (ra !== rb) return ra - rb;
-      return b[1] - a[1] || a[0].localeCompare(b[0], uiLanguage());
+      return b[1] - a[1] || localizedCreatureName(a[0], lang).localeCompare(localizedCreatureName(b[0], lang), lang);
     });
-  }, [daysMap, knownFishRarity]);
+  }, [daysMap, knownFishRarity, lang]);
 
   useEffect(() => {
     if (!loading && fishFilter !== 'all' && !availableSpecies.some(([name]) => name === fishFilter)) {
@@ -491,9 +491,9 @@ export function FishingReportPanel({
       const ra = raritySortRank(getFishRarity(a[0], selectedDayRarityMap[a[0]]));
       const rb = raritySortRank(getFishRarity(b[0], selectedDayRarityMap[b[0]]));
       if (ra !== rb) return ra - rb;
-      return b[1] - a[1] || a[0].localeCompare(b[0], uiLanguage());
+      return b[1] - a[1] || localizedCreatureName(a[0], lang).localeCompare(localizedCreatureName(b[0], lang), lang);
     });
-  }, [selectedDoc?.fish, selectedDayRarityMap]);
+  }, [selectedDoc?.fish, selectedDayRarityMap, lang]);
 
   const filteredSessions = useMemo(() => {
     const raw = [...(selectedDoc?.sessions ?? [])].reverse();
@@ -1600,7 +1600,7 @@ export function FishingReportPanel({
                           const ra = raritySortRank(getFishRarity(a[0], sessionRarityMap[a[0]]));
                           const rb = raritySortRank(getFishRarity(b[0], sessionRarityMap[b[0]]));
                           if (ra !== rb) return ra - rb;
-                          return b[1] - a[1] || a[0].localeCompare(b[0], uiLanguage());
+                          return b[1] - a[1] || fishName(a[0]).localeCompare(fishName(b[0]), lang);
                         });
                       const cph = calcCatchesPerHour(session.catches, session.duration_secs);
                       const sessionProfit = estimateFishingProfit(

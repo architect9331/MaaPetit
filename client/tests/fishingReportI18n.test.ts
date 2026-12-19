@@ -101,6 +101,24 @@ function profitCard(emptyHint?: string) {
   });
 }
 
+describe('live language switch', () => {
+  it('re-sorts the day species chips when the language switches while mounted', async () => {
+    const data = sampleData();
+    // Equal rarity and count, so the tie-break flips with the language:
+    // zh-CN 红纹刺鳅 < 鳕鱼, en-US Cod < Fire Eel.
+    data.stats.days[day]!.fish = { 红纹刺鳅: 2, 鳕鱼: 2 };
+    setLanguage('zh-CN');
+    const container = await mount(panel(data));
+    const chipNames = () =>
+      container.elements('button')
+        .filter((b) => b.className.includes('mp-fish-chip') && b.className.includes('h-9'))
+        .map((b) => b.elements('span').map((s) => s.textContent).find((t) => t) ?? '');
+    expect(chipNames()).toEqual(['红纹刺鳅', '鳕鱼']);
+    await React.act(async () => { setLanguage('en-US'); });
+    expect(chipNames()).toEqual(['Cod', 'Fire Eel']);
+  });
+});
+
 describe.each(['vi-VN', 'en-US'])('fishing report in %s', (language) => {
   it('renders the panel without Chinese, with localized fish names', async () => {
     setLanguage(language);

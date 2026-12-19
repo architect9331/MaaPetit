@@ -107,7 +107,7 @@ export function FishingDynamicIsland({
   onFocusGame,
   onVisualStateChange,
 }: FishingDynamicIslandProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const telemetryRef = useRef<DebugTelemetryState | null>(null);
   const [live, setLive] = useState<IslandLiveActivityView>(() =>
     buildIslandLiveActivity(null, vm, fishingActive, preview),
@@ -150,11 +150,11 @@ export function FishingDynamicIsland({
     setLive((prev) => (isSameIslandLiveActivity(prev, computed) ? prev : computed));
   }, []);
 
-  // `vm` / `fishingActive` / `preview` 变更时刷新派生过程条（已做浅比较去重）
+  // `vm` / `fishingActive` / `preview` / `i18n.language` 变更时刷新派生过程条（已做浅比较去重）
   useEffect(() => {
     const computed = buildIslandLiveActivity(telemetryRef.current, vm, fishingActive, preview);
     setLive((prev) => (isSameIslandLiveActivity(prev, computed) ? prev : computed));
-  }, [vm, fishingActive, preview]);
+  }, [vm, fishingActive, preview, i18n.language]);
 
   // 在 effect 中同步视觉形态到父组件，避免在 setState updater 内同步调用父级 setState
   useEffect(() => {

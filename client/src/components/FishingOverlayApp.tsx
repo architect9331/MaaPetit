@@ -241,7 +241,7 @@ export function FishingOverlayApp() {
 
   const vm = useMemo(
     () => buildFishingOverlayViewModel(stats, new Date(nowTick)),
-    [stats, nowTick],
+    [stats, nowTick, i18n.language],
   );
 
   const isDynamicIsland = config.uiMode === 'dynamic-island';
