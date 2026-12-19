@@ -2,13 +2,12 @@ import { Slider } from '@/components/ui/Slider';
 import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
 import { useModalFocusTrap } from './ui/Modal';
 import { DialogFrame } from './ui/DialogFrame';
-import { Segmented } from './ui/Segmented';
 import { FlowerFormula, FlowerHandbookDetail } from './handbook/FlowerHandbookDetail';
 import { FlowerBreedBoard } from './FlowerBreedBoard';
 import { FlowerPlacementPanel, useFlowerScan } from './FlowerPlacementPanel';
 import { FlowerBreedingChart } from './FlowerBreedingChart';
 import { ColorChip } from './FlowerColorChip';
-import { HandbookBack, HandbookChoice, HandbookLayoutToggle, HandbookProgressPill, HandbookSearch, HandbookSection,
+import { HandbookBack, HandbookFilterRow, HandbookLayoutToggle, HandbookProgressPill, HandbookSearch, HandbookSection,
   WorkbenchNavigationBack, handbookSelected, type HandbookLayout, type ProgressFilter } from './handbook/HandbookUI';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import { flowerIsletName, flowerPinyin, getFlowerDetails, localizeFlowerText } from '@/utils/handbookFlowers';
@@ -621,6 +620,16 @@ function BreedingTreeView({
   );
 }
 
+// Search can select a family outside the visible part of the row.
+function revealFamily(button: HTMLButtonElement | null) {
+  const row = button?.parentElement;
+  if (!button || !row) return;
+  const bounds = row.getBoundingClientRect();
+  const item = button.getBoundingClientRect();
+  if (item.left < bounds.left) row.scrollLeft += item.left - bounds.left;
+  else if (item.right > bounds.right) row.scrollLeft += item.right - bounds.right;
+}
+
 export function FlowerWorkbenchModal({
   open,
   onClose,
@@ -1212,91 +1221,90 @@ export function FlowerWorkbenchModal({
             <div className="space-y-3">
               {/* 统一筛选浮层卡片：工具行 + 花系芯片行 */}
               <div className="mp-surface px-3.5 py-3 flex flex-col gap-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
-                    <HandbookSearch
-                      value={query}
-                      placeholder={t('flowerWorkbench.searchPlaceholder')}
-                      onChange={(value) => {
-                        setQuery(value);
-                        const match = filteredFamilies.find(({ id }) =>
-                          getFamilyColorTiers(id).some(({ color }) =>
-                            matchesHandbookQuery(
-                              value,
-                              getFamilyName(id),
-                              flowerPinyin[id],
-                              getFlowerIconName(id, color),
-                              getFlowerDisplayName(id, color),
-                            ),
+                <HandbookFilterRow className="gap-2">
+                  <HandbookSearch
+                    value={query}
+                    placeholder={t('flowerWorkbench.searchPlaceholder')}
+                    onChange={(value) => {
+                      setQuery(value);
+                      const match = filteredFamilies.find(({ id }) =>
+                        getFamilyColorTiers(id).some(({ color }) =>
+                          matchesHandbookQuery(
+                            value,
+                            getFamilyName(id),
+                            flowerPinyin[id],
+                            getFlowerIconName(id, color),
+                            getFlowerDisplayName(id, color),
                           ),
+                        ),
+                      );
+                      if (match && value.trim()) handleSelectFamily(match.id);
+                    }}
+                  />
+                  <SelectDropdown
+                    className="w-28"
+                    ariaLabel={t('flowerWorkbench.categoryGroupAria')}
+                    value={category}
+                    onChange={(id) => {
+                      const value = FLOWER_CATEGORIES.find((cat) => cat.id === id)?.id;
+                      if (!value) return;
+                      setCategory(value);
+                      const list =
+                        value === 'all'
+                          ? FLOWER_FAMILIES
+                          : FLOWER_FAMILIES.filter((f) => f.category === value);
+                      if (list.length > 0 && !list.some((f) => f.id === selectedFamily)) {
+                        handleSelectFamily(list[0].id);
+                      }
+                    }}
+                    options={FLOWER_CATEGORIES.map((cat) => ({
+                      value: cat.id,
+                      label: getFlowerCategoryLabel(cat.id),
+                    }))}
+                  />
+                  <SelectDropdown
+                    className="w-28"
+                    value={progressFilter}
+                    onChange={(id) => {
+                      if (id === 'all' || id === 'owned' || id === 'missing') setProgressFilter(id);
+                    }}
+                    ariaLabel={t('handbook.progress')}
+                    options={['all', 'missing', 'owned'].map((id) => ({
+                      value: id,
+                      label: t('handbook.progress') + ' · ' + t(`handbook.labels.${id}`),
+                    }))}
+                  />
+                  <button
+                    type="button"
+                    className="mp-btn mp-btn-sm ml-auto"
+                    disabled={!visibleColors.length}
+                    onClick={() => {
+                      setOwned((previous) => {
+                        const next = new Set(previous);
+                        const keys = visibleColors.map(({ color }) =>
+                          flowerKey(selectedFamily, color),
                         );
-                        if (match && value.trim()) handleSelectFamily(match.id);
-                      }}
-                    />
-                    <Segmented
-                      semantic="toggle"
-                      size="sm"
-                      ariaLabel={t('flowerWorkbench.categoryGroupAria')}
-                      value={category}
-                      onChange={(value) => {
-                        setCategory(value);
-                        const list =
-                          value === 'all'
-                            ? FLOWER_FAMILIES
-                            : FLOWER_FAMILIES.filter((f) => f.category === value);
-                        if (list.length > 0 && !list.some((f) => f.id === selectedFamily)) {
-                          handleSelectFamily(list[0].id);
+                        const markAll = keys.some((key) => !previous.has(key));
+                        for (const key of keys) {
+                          if (markAll) next.add(key);
+                          else next.delete(key);
                         }
-                      }}
-                      options={FLOWER_CATEGORIES.map((cat) => ({
-                        value: cat.id,
-                        label: getFlowerCategoryLabel(cat.id),
-                      }))}
-                    />
-                    <HandbookChoice
-                      value={progressFilter}
-                      onChange={setProgressFilter}
-                      label={t('handbook.progress')}
-                      options={(['all', 'missing', 'owned'] as const).map((id) => ({
-                        id,
-                        label: t(`handbook.labels.${id}`),
-                      }))}
-                    />
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      className="mp-btn mp-btn-sm"
-                      disabled={!visibleColors.length}
-                      onClick={() => {
-                        setOwned((previous) => {
-                          const next = new Set(previous);
-                          const keys = visibleColors.map(({ color }) =>
-                            flowerKey(selectedFamily, color),
-                          );
-                          const markAll = keys.some((key) => !previous.has(key));
-                          for (const key of keys) {
-                            if (markAll) next.add(key);
-                            else next.delete(key);
-                          }
-                          return next;
-                        });
-                      }}
-                    >
-                      {t(
-                        visibleColors.every(({ color }) =>
-                          owned.has(flowerKey(selectedFamily, color)),
-                        )
-                          ? 'handbook.unmarkAll'
-                          : 'handbook.markAll',
-                      )}
-                    </button>
-                    <HandbookLayoutToggle value={layout} onChange={setLayout} />
-                  </div>
-                </div>
+                        return next;
+                      });
+                    }}
+                  >
+                    {t(
+                      visibleColors.every(({ color }) =>
+                        owned.has(flowerKey(selectedFamily, color)),
+                      )
+                        ? 'handbook.unmarkAll'
+                        : 'handbook.markAll',
+                    )}
+                  </button>
+                  <HandbookLayoutToggle value={layout} onChange={setLayout} />
+                </HandbookFilterRow>
 
-                {/* 花系胶囊行 */}
-                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-border/60">
+                <HandbookFilterRow className="pt-2 border-t border-border/60">
                   {visibleFamilies.map((fam) => {
                     const active = fam.id === selectedFamily;
                     const tiers = getFamilyColorTiers(fam.id);
@@ -1306,6 +1314,8 @@ export function FlowerWorkbenchModal({
                     return (
                       <button
                         key={fam.id}
+                        aria-pressed={active}
+                        ref={active ? revealFamily : undefined}
                         type="button"
                         onClick={() => handleSelectFamily(fam.id)}
                         className={clsx('mp-dex-chip sm', active && 'active')}
@@ -1323,7 +1333,7 @@ export function FlowerWorkbenchModal({
                       </button>
                     );
                   })}
-                </div>
+                </HandbookFilterRow>
               </div>
 
               {/* 自适应网格 / 容器响应列表 */}

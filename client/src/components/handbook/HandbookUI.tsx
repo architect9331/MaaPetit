@@ -213,6 +213,21 @@ export function HandbookBack({ onBack }: { onBack: () => void }) {
   );
 }
 
+/** Keep filter groups on one line and use the shared mouse-wheel handler. */
+export function HandbookFilterRow({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div
+      data-tab-wheel-scroll="true"
+      className={clsx(
+        'flex min-w-0 items-center gap-1.5 overflow-x-auto overflow-y-hidden overscroll-x-contain whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0',
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
 export function HandbookSearch({
   value,
   onChange,
