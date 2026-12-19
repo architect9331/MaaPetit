@@ -4959,8 +4959,9 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
         patrol = ilf._ContinuousLinePatrol()
         # Line on the left, water on the right: the player is on the bank, so no strafing back.
         self.assertTrue(patrol._bank_slack(rt, frame, bank, None))  # type: ignore[arg-type]
-        # Water beyond the line, an unknown water side, or too far from the line: rejoin as before.
+        # Water beyond the line, an unknown water side, water blocking ahead, or too far from the line: rejoin as before.
         for plan in (replace(bank, water_side=-1), replace(bank, water_side=0),
+                     replace(bank, water_ahead=True),
                      replace(bank, signed_lateral_px=-ilf.BANK_SLACK_MAX_LATERAL_PX - 1)):
             self.assertFalse(patrol._bank_slack(rt, frame, plan, None))  # type: ignore[arg-type]
         with patch.object(ilf, "_measure_bank_motion", return_value=(0.0, 30.0)):
@@ -5008,6 +5009,16 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
         assert still is not None
         self.assertLess(math.hypot(*still), 1.0)
         self.assertIsNone(ilf._measure_bank_motion(np.zeros_like(f1), np.zeros_like(f1)))
+
+    def test_detect_water_ahead_blocks_bank_slack_only_when_river_is_in_front(self) -> None:
+        # Parallel shore on the right (x >= 700 in 1280x720): clear straight ahead.
+        wm = np.zeros((288, 480), dtype=np.uint8)
+        wm[:, int(round(700 * 480 / 1280)) :] = 255
+        self.assertFalse(ilf.detect_water_ahead(wm))
+        # Pond corner curving in front of player (y in 250..410, x >= 580): blocked ahead.
+        wm[int(round(250 * 288 / 720)) : int(round(410 * 288 / 720)), int(round(580 * 480 / 1280)) :] = 255
+        self.assertTrue(ilf.detect_water_ahead(wm))
+        self.assertFalse(ilf.detect_water_ahead(None))
 
     def test_resume_from_shore_skips_tiny_offset_and_return_caps_at_away_distance(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

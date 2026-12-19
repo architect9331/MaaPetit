@@ -223,6 +223,33 @@ def detect_water_side(
     return 0
 
 
+def detect_water_ahead(
+    water_mask: Frame | None,
+    player_xy: tuple[float, float] = (float(PLAYER_TILE_CENTER_XY[0]), float(PLAYER_TILE_CENTER_XY[1])),
+) -> bool:
+    """Return True when pond water blocks the forward walking corridor straight ahead of the player.
+
+    Holding `W` moves straight up on screen `(0, -1)`. Checking a narrow corridor
+    (`d in 45..150 px`, `lat in -22..+22 px` in 1280x720 coordinates) detects an
+    upcoming bank corner or shoreline before the player walks into the air wall,
+    while staying False when walking parallel to a straight shore.
+    """
+    if water_mask is None or water_mask.ndim < 2 or water_mask.size == 0:
+        return False
+    h, w = water_mask.shape[:2]
+    px, py = float(player_xy[0]), float(player_xy[1])
+    for d in (45.0, 80.0, 115.0, 150.0):
+        hits = 0
+        for lat in (-22.0, 0.0, 22.0):
+            ix = max(0, min(w - 1, int(round((px + lat) * w / _FULL_REF_W))))
+            iy = max(0, min(h - 1, int(round((py - d) * h / _FULL_REF_H))))
+            if water_mask[iy, ix] > 0:
+                hits += 1
+        if hits >= 2:
+            return True
+    return False
+
+
 def _sample_frontier_point(
     dist_map: npt.NDArray[np.float32],
     max_d_cells: float,

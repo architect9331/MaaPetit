@@ -180,6 +180,7 @@ from maapetit.agent.navigation.water_edge import (
     WATER_EDGE_MIN_WATER_PX,
     WATER_EDGE_PREVIEW_PX,
     WATER_EDGE_STANDOFF_PX,
+    detect_water_ahead,
     detect_water_side,
     plan_water_edge_contour_2d,
 )
@@ -1500,7 +1501,7 @@ class _ContinuousLinePatrol:
             if abs(lat) <= HEADING_LATERAL_DEADBAND_PX:
                 self._bank_rejoin = False
             return False
-        if plan.water_side * lat >= 0.0 or abs(lat) > BANK_SLACK_MAX_LATERAL_PX:
+        if plan.water_ahead or plan.water_side * lat >= 0.0 or abs(lat) > BANK_SLACK_MAX_LATERAL_PX:
             self._bank_stalls = 0
             return False
         if abs(lat) <= HEADING_LATERAL_DEADBAND_PX:
@@ -1638,8 +1639,8 @@ class _ContinuousLinePatrol:
             return
         if abs(offset) <= SHORE_RETURN_DONE_LINE_DIST_PX:
             return
-        if abs(offset) <= BANK_SLACK_MAX_LATERAL_PX and not self._bank_rejoin:
-            # Walking back across the bank gains nothing; patrol holds this offset until it stalls.
+        if abs(offset) <= BANK_SLACK_MAX_LATERAL_PX and not self._bank_rejoin and not plan.water_ahead:
+            # Walking back across the bank gains nothing; patrol holds this offset until water blocks ahead or it stalls.
             runtime.log(f"停在白线与水面之间（距白线 {abs(offset):.0f}px）继续巡逻。", detail=True)
             return
         # Aim inside the usual return tolerance, accounting for diagonal speed normalization.
@@ -4213,8 +4214,9 @@ def run_inland_lake_fishing(
             player = (float(PLAYER_TILE_CENTER_XY[0]), float(PLAYER_TILE_CENTER_XY[1]))
             heading = (plan.preview_xy[0] - player[0], plan.preview_xy[1] - player[1])
             side = detect_water_side(sr.water_mask, player, heading, standoff_px=WATER_EDGE_STANDOFF_PX)
-            if side:
-                plan = replace(plan, water_side=side)
+            ahead = detect_water_ahead(sr.water_mask, player)
+            if side or ahead:
+                plan = replace(plan, water_side=side, water_ahead=ahead)
         return plan
 
     def _plan_water_edge(img: Frame, seg_res: InlandSegResult | None = None) -> LineContour2DPlan | None:
