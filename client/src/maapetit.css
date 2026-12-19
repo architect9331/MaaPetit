@@ -376,8 +376,12 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   --mp-pane-inset: var(--mp-page-inset);
   margin-top: calc(-1 * var(--mp-pane-inset));
 }
-/* A separate navigation row stays above the panes on narrow screens. */
-.mp-pane-nav + .mp-page-panes {
+/* Separate navigation and search rows must stay outside the pane hit area. */
+.mp-page-split > .mp-page-toolbar {
+  position: relative;
+  z-index: 20;
+}
+:is(.mp-pane-nav, .mp-page-toolbar) + .mp-page-panes {
   --mp-page-inset: 0px;
 }
 .mp-page-panes .mp-pane-scroll {
