@@ -222,7 +222,6 @@ export function ResidentAssistModal({
           tone={assistStatus === 'error' ? 'warning' : assistStatus === 'running' ? 'accent' : 'neutral'}
           tooltip={getExplorationStatusLabel(assistStatus)}
         >
-          <span className="hidden lg:inline">{getExplorationStatusLabel(assistStatus)} </span>
           {selectedCount}/{totalCount}
         </StatusBadge>
       }
