@@ -77,7 +77,6 @@ from maapetit.agent.coastal_vision import (
     aim_and_cast_reticle,
     detect_runtime_reticle,
     RECAST_SEARCH_RADIUS_PX,
-    RouteRecast,
     reacquire_nearby_fish,
     analyze_coastline,
     coastal_scene_motion,
@@ -715,6 +714,35 @@ class _WalkClock:
 
     def advance(self, dt: float) -> None:
         self.elapsed += dt
+
+
+@dataclass(frozen=True, slots=True)
+class _RangeMiss:
+    """Suppress a repeat at the failed patrol position without reserving the whole scan."""
+
+    target: FishShadow
+    start_walk: float
+    started_at: float
+    recast_used: bool
+
+    def expired(self, walk: float, now: float) -> bool:
+        return walk - self.start_walk >= 1.6 or now - self.started_at >= 4.0
+
+    def nearby(self, fish: FishShadow) -> bool:
+        return fish.is_gold == self.target.is_gold and math.hypot(
+            fish.cx - self.target.cx, fish.cy - self.target.cy
+        ) <= 145.0
+
+    def allows(self, fish: FishShadow, walk: float) -> bool:
+        # A camera turn can move a fish far from its old coordinates. Let normal
+        # multi-angle verification handle those candidates, in patrol priority order.
+        if not self.nearby(fish):
+            return True
+        return (
+            not self.recast_used
+            and walk - self.start_walk >= 0.10
+            and self.target.dist_to_player - fish.dist_to_player >= 15.0
+        )
 
 
 _COASTAL_CAST_REEL_POLICY = CastReelPolicy(
@@ -3364,7 +3392,7 @@ class CoastalFishingAction(CustomAction):
         fish_confirm_streak = 0
         fish_miss_grace = 0
         skip_fish_until = 0.0
-        range_retry: RouteRecast | None = None
+        range_miss: _RangeMiss | None = None
         prev_motion_frame = None
         prev_motion_at = 0.0
         place_history: list[tuple[float, ShoreFeatures]] = []
@@ -4177,17 +4205,10 @@ class CoastalFishingAction(CustomAction):
                         for f in fishes
                         if 130.0 <= f.cy <= COASTAL_FISH_MAX_Y and f.dist_to_player <= 515.0
                     ]
-                    if range_retry is not None:
-                        if range_retry.expired(walk_clock.elapsed, now):
-                            runtime.log("沿岸未能靠近原鱼影，结束本次越界追踪。", detail=True)
-                            range_retry = None
-                            skip_fish_until = now + _cancel_fish_cooldown_s("out_of_range")
-                            fish_confirm_streak = 0
-                            fish_miss_grace = 0
-                            castable = []
-                        else:
-                            closer = range_retry.observe(castable, walk_clock.elapsed)
-                            castable = [closer] if closer is not None else []
+                    if range_miss is not None and range_miss.expired(walk_clock.elapsed, now):
+                        range_miss = None
+                    if range_miss is not None:
+                        castable = [f for f in castable if range_miss.allows(f, walk_clock.elapsed)]
                     if castable:
                         _sync_sprint(frame, now, want=False)
                         best_fish = castable[0]
@@ -4279,10 +4300,10 @@ class CoastalFishingAction(CustomAction):
                                     prev_motion_frame = None
                                     continue
                                 patrol_target = best_fish
-                                retrying_range = range_retry is not None
+                                retrying_range = range_miss is not None and range_miss.nearby(best_fish)
                                 if retrying_range:
-                                    runtime.log("沿岸巡逻已靠近原鱼影，复核通过，补抛一次。", detail=True)
-                                    range_retry = None
+                                    runtime.log("越界后附近鱼影已靠近，复核通过，补抛一次。", detail=True)
+                                range_miss = None
                                 best_fish = verified_fish
                                 last_fish_seen_at = task_time.monotonic()
                                 last_no_fish_hint_at = last_fish_seen_at
@@ -4594,9 +4615,11 @@ class CoastalFishingAction(CustomAction):
                                     if verify_yaw:
                                         _nav_ctrl.relative_camera(runtime.controller, -verify_yaw, 0)
                                         runtime.sleep(0.08)
-                                    if cancel_reason_str == "out_of_range" and not recast_used:
-                                        range_retry = RouteRecast(patrol_target, walk_clock.elapsed, task_time.monotonic())
-                                        runtime.log("抛竿越界，继续沿岸巡逻，靠近原鱼影后再试。", detail=True)
+                                    if cancel_reason_str == "out_of_range":
+                                        range_miss = _RangeMiss(
+                                            patrol_target, walk_clock.elapsed, task_time.monotonic(), recast_used,
+                                        )
+                                        runtime.log("抛竿越界，继续沿岸寻鱼，暂缓在原位置重复抛竿。", detail=True)
                                         continue
                                     # Resume scanning quickly after transient reticle loss; walk past
                                     # confirmed static misses or unreachable targets before re-attempting.
@@ -5560,7 +5583,7 @@ class CoastalFishingAction(CustomAction):
                         ),
                         straight_patrol_ticks=straight_patrol_ticks,
                     )
-                _sync_sprint(frame, now, want=want_sprint and range_retry is None)
+                _sync_sprint(frame, now, want=want_sprint and range_miss is None)
                 if debug_hud.is_active():
                     cd_remain = max(0.0, skip_fish_until - now)
                     debug_hud.update_fishing(
