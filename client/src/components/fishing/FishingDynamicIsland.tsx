@@ -773,7 +773,7 @@ export function FishingDynamicIsland({
                     markActivity();
                     onToggleLock();
                   }}
-                  data-mp-tooltip={
+                  data-mp-tooltip="" aria-label={
                     clickThroughLocked
                       ? t('fishingIsland.lockTitleIslandOn')
                       : t('fishingIsland.lockTitleIslandOff')
@@ -803,7 +803,7 @@ export function FishingDynamicIsland({
                       setVisualState('dot');
                       onFocusGame();
                     }}
-                    data-mp-tooltip={t('fishingIsland.collapseNow')}
+                    data-mp-tooltip="" aria-label={t('fishingIsland.collapseNow')}
                     className={clsx(
                       'flex h-6 w-6 items-center justify-center rounded-lg transition-colors',
                       isLight
@@ -824,7 +824,7 @@ export function FishingDynamicIsland({
                     setVisualState(isExpanded ? 'pill' : 'expanded');
                     onFocusGame();
                   }}
-                  data-mp-tooltip={isExpanded ? t('fishingIsland.collapseCapsule') : t('fishingIsland.expandChart')}
+                  data-mp-tooltip="" aria-label={isExpanded ? t('fishingIsland.collapseCapsule') : t('fishingIsland.expandChart')}
                   className={clsx(
                     'flex h-6 w-6 items-center justify-center rounded-lg transition-colors',
                     isLight

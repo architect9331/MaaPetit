@@ -1158,7 +1158,6 @@ export function StarVisitButton({
         else requestOneClickStarVisit(visitCode, targetLabel);
       }}
       data-mp-tooltip={title}
-      title={title}
       aria-label={`${label} ${visitCode}`}
       className="inline-flex items-center gap-1 h-6 px-2 rounded-sm border border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent text-xs font-semibold hover:brightness-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
     >

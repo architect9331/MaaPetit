@@ -449,9 +449,9 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
       {route && !readOnly && <span className="flex items-center gap-1 text-xs text-text-muted">{saved ? <><Check className="h-3 w-3" />{t('routeEditor.saved')}</> : <><Loader2 className="h-3 w-3 animate-spin" />{t('routeEditor.saving')}</>}</span>}
       <span className="ml-auto flex items-center gap-1.5">
         {route && <>
-          <button onClick={undo} disabled={!history.past.length} data-mp-tooltip={t('routeEditor.undo')} className="rounded-lg p-2 hover:bg-bg-hover disabled:opacity-30"><Undo2 className="h-4 w-4" /></button>
-          <button onClick={redo} disabled={!history.future.length} data-mp-tooltip={t('routeEditor.redo')} className="rounded-lg p-2 hover:bg-bg-hover disabled:opacity-30"><Redo2 className="h-4 w-4" /></button>
-          <button onClick={() => void copyRoute()} data-mp-tooltip={t('routeEditor.copyShare')} className="rounded-lg p-2 hover:bg-bg-hover"><Copy className="h-4 w-4" /></button>
+          <button onClick={undo} disabled={!history.past.length} data-mp-tooltip="" aria-label={t('routeEditor.undo')} className="rounded-lg p-2 hover:bg-bg-hover disabled:opacity-30"><Undo2 className="h-4 w-4" /></button>
+          <button onClick={redo} disabled={!history.future.length} data-mp-tooltip="" aria-label={t('routeEditor.redo')} className="rounded-lg p-2 hover:bg-bg-hover disabled:opacity-30"><Redo2 className="h-4 w-4" /></button>
+          <button onClick={() => void copyRoute()} data-mp-tooltip="" aria-label={t('routeEditor.copyShare')} className="rounded-lg p-2 hover:bg-bg-hover"><Copy className="h-4 w-4" /></button>
           {readOnly ? <button onClick={saveAsCopy} className={primaryButton}><Plus className="h-3.5 w-3.5" />{t('routeEditor.saveAsMine')}</button> : <button onClick={() => void addToTasks()} disabled={Boolean(errors.length)} className={secondaryButton}><ListPlus className="h-3.5 w-3.5" />{t('routeEditor.addToTasks')}</button>}
           <button onClick={() => void trial('movement')} disabled={busy} data-mp-tooltip={t('routeEditor.trialWalkTitle')} className={secondaryButton}><Footprints className="h-3.5 w-3.5" />{t('routeEditor.trialWalk')}</button>
           <button onClick={() => void trial('full')} disabled={busy} className={primaryButton}><CirclePlay className="h-3.5 w-3.5" />{t('routeEditor.trialRun')}</button>
@@ -474,8 +474,8 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
               <span className="block truncate text-xs font-medium">{item.title || item.id}</span>
               <span className="block text-caption text-text-muted">{maps.find((value) => value.id === item.map)?.title} · {t('routeEditor.pointCountShort', { count: item.points })}</span>
             </button>
-            <button onClick={() => void revealItemInDir(item.path)} data-mp-tooltip={t('routeEditor.openFolder')} className="hidden p-1.5 text-text-muted hover:text-text-primary group-hover:block [@media(any-hover:none)]:block"><FolderOpen className="h-3.5 w-3.5" /></button>
-            <button onClick={() => setPendingDelete(item)} data-mp-tooltip={t('routeEditor.delete')} className="hidden p-1.5 pr-2 text-text-muted hover:text-error group-hover:block [@media(any-hover:none)]:block"><Trash2 className="h-3.5 w-3.5" /></button>
+            <button onClick={() => void revealItemInDir(item.path)} data-mp-tooltip="" aria-label={t('routeEditor.openFolder')} className="hidden p-1.5 text-text-muted hover:text-text-primary group-hover:block [@media(any-hover:none)]:block"><FolderOpen className="h-3.5 w-3.5" /></button>
+            <button onClick={() => setPendingDelete(item)} data-mp-tooltip="" aria-label={t('routeEditor.delete')} className="hidden p-1.5 pr-2 text-text-muted hover:text-error group-hover:block [@media(any-hover:none)]:block"><Trash2 className="h-3.5 w-3.5" /></button>
           </div>)}
           <button onClick={() => setShowBuiltin(!showBuiltin)} className="mt-2 flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs text-text-secondary hover:bg-bg-hover">
             {t('routeEditor.builtinHeader')}<span className="tabular-nums text-text-muted">{routes.builtin.length}</span>

@@ -113,7 +113,7 @@ export function ColorPickerPopover({
         onClick={() => setOpen((v) => !v)}
         className="w-14 h-14 rounded-lg border-2 border-border overflow-hidden shadow-sm"
         style={{ backgroundColor: color }}
-        data-mp-tooltip={label}
+        data-mp-tooltip="" aria-label={label}
       />
 
       {open && (

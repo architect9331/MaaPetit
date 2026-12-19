@@ -646,7 +646,7 @@ export const MinimapOverlay: React.FC = () => {
           <button
             onClick={toggleViewMode}
             className="p-1 rounded bg-slate-800 hover:bg-slate-700"
-            data-mp-tooltip={viewMode === 'follow' ? t('minimap.viewOverview') : t('minimap.viewFollow')}
+            data-mp-tooltip="" aria-label={viewMode === 'follow' ? t('minimap.viewOverview') : t('minimap.viewFollow')}
           >
             {viewMode === 'follow' ? <Maximize2 className="w-3 h-3" /> : <Compass className="w-3 h-3" />}
           </button>
@@ -688,7 +688,7 @@ export const MinimapOverlay: React.FC = () => {
           <button
             onClick={() => void handleToggleWindowMode()}
             className={`p-1 rounded ${isWindowed ? 'bg-indigo-500 text-white hover:bg-indigo-400' : 'bg-slate-800 hover:bg-slate-700'}`}
-            data-mp-tooltip={isWindowed ? t('minimap.switchToOverlay') : t('minimap.switchToWindowed')}
+            data-mp-tooltip="" aria-label={isWindowed ? t('minimap.switchToOverlay') : t('minimap.switchToWindowed')}
           >
             {isWindowed ? <Layers className="w-3 h-3" /> : <AppWindow className="w-3 h-3" />}
           </button>
@@ -700,7 +700,7 @@ export const MinimapOverlay: React.FC = () => {
                 ? 'bg-emerald-600/90 text-white hover:bg-emerald-500'
                 : 'bg-amber-600/90 text-white hover:bg-amber-500'
             } ${isWindowed ? 'opacity-90 cursor-default' : ''}`}
-            data-mp-tooltip={
+            data-mp-tooltip="" aria-label={
               isWindowed
                 ? t('minimap.captureAlwaysAllowedWindowed')
                 : allowCapture

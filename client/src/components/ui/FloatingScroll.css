@@ -16,6 +16,10 @@
   scrollbar-width: none;
 }
 
+@media not (forced-colors: active) {
+  .mp-scroll-pane[data-floating]::-webkit-scrollbar { display: none; }
+}
+
 .mp-scroll-thumb {
   position: absolute;
   z-index: 2;

@@ -478,7 +478,7 @@ export function FishingOverlayApp() {
             type="button"
             data-no-drag="true"
             onClick={toggleClickThroughLock}
-            data-mp-tooltip={
+            data-mp-tooltip="" aria-label={
               config.clickThroughLocked
                 ? t('fishingOverlay.lockTooltipLocked')
                 : t('fishingOverlay.lockTooltipSmart')
@@ -501,7 +501,7 @@ export function FishingOverlayApp() {
             data-no-drag="true"
             onClick={toggleCollapsed}
             aria-expanded={!config.collapsed}
-            data-mp-tooltip={config.collapsed ? t('fishingOverlay.expandTooltip') : t('fishingOverlay.collapseTooltip')}
+            data-mp-tooltip="" aria-label={config.collapsed ? t('fishingOverlay.expandTooltip') : t('fishingOverlay.collapseTooltip')}
             className="flex h-5 w-5 items-center justify-center rounded text-slate-300/80 hover:bg-white/10 hover:text-white transition-colors"
           >
             <DisclosureChevron expanded={!config.collapsed} />

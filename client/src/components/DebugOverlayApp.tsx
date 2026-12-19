@@ -446,7 +446,7 @@ export function DebugOverlayApp() {
                   e.stopPropagation();
                   setScrollPaused((v) => !v);
                 }}
-                data-mp-tooltip={
+                data-mp-tooltip="" aria-label={
                   scrollPaused
                     ? t('debugOverlay.resumeScroll')
                     : t('debugOverlay.pauseScroll')
@@ -462,7 +462,7 @@ export function DebugOverlayApp() {
               <button
                 type="button"
                 onClick={handleCopySnapshot}
-                data-mp-tooltip={t('debugOverlay.copySnapshot')}
+                data-mp-tooltip="" aria-label={t('debugOverlay.copySnapshot')}
                 className="p-1 rounded text-slate-400 hover:text-slate-100 hover:bg-white/10 transition-colors"
               >
                 {copied ? (
@@ -484,7 +484,7 @@ export function DebugOverlayApp() {
           <button
             type="button"
             onClick={toggleLock}
-            data-mp-tooltip={
+            data-mp-tooltip="" aria-label={
               options.clickThroughLocked
                 ? t('debugOverlay.unlockClickThrough')
                 : t('debugOverlay.lockClickThrough')
@@ -508,7 +508,7 @@ export function DebugOverlayApp() {
               toggleLayer();
             }}
             aria-expanded={!options.collapsed}
-            data-mp-tooltip={options.collapsed ? t('debugOverlay.expand') : t('debugOverlay.collapse')}
+            data-mp-tooltip="" aria-label={options.collapsed ? t('debugOverlay.expand') : t('debugOverlay.collapse')}
             className="p-1 rounded text-slate-300 hover:text-white hover:bg-white/10 transition-colors"
           >
             <DisclosureChevron expanded={!options.collapsed} />
