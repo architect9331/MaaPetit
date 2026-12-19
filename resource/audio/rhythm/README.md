@@ -26,6 +26,25 @@ a clean run with the same alignment, for example with the lab tooling
 Keep the reference convention (video pose onset) unchanged, otherwise the A offset
 calibration needs to be re-derived against a hand-verified chart.
 
+## Song card sound (`song_card.npy`)
+
+The song card ("本场曲目") that shows before each song has a sound of its own: a few
+knocks, then a record spinning up. `SongCardCue` in
+`src/maapetit/agent/rhythm_song_card.py` listens for it to know when to read the card.
+The template is float32 of shape (60, 32): 60 frames of 20 ms (1.2 s, starting 0.1 s
+before the card shows) by 32 log-spaced bands from 200 Hz to 12 kHz. Each value is the
+band's energy in dB, `10 * log10(power + 1e-3)`, of a 2048-sample Hann-windowed spectrum
+at 48 kHz, summed over the band's bins. Matching takes each band's mean out of both the
+template and the live window before correlating them, so only the shape counts, not the
+level or the music underneath.
+
+It is the average of five live cards, aligned on the frame where the card's header first
+shows. Left out one at a time, those cards score 0.90–0.94 against the others' average;
+23 reference recordings score 0.81–0.94, and nothing else scores above 0.46 (threshold
+0.7). If the game changes the card's sound, record a few cards, align them on the header
+frame, average their band energies with the same parameters, and check the scores on
+recordings again.
+
 ## Chart library (`charts.json`)
 
 Pre-encoded hit charts for the 24 song and level combinations: 8 songs, each as `easy`,

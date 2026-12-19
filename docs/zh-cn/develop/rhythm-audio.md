@@ -1,11 +1,12 @@
 # 节奏挑战音频识别
 
-「自动节奏挑战」默认用游戏音频识别主持人的示范动作。开启音频时不跑视觉姿态识别，也不按轮退回视觉谱面：每一轮的按键位置取自对齐到预编码谱库的谱面，方向（A/W/D）从音频里听；对不上谱面的轮次按检出的音符回放。进入挑战时读一次屏幕上的 banner 作为入口；进入后整场不再截屏，LISTEN/PLAY 由 whoosh 提示音、拍子时钟和锁定谱面的网格驱动。关闭「音频识别」开关时，走原有的视觉识别。
+「自动节奏挑战」默认用游戏音频识别主持人的示范动作。开启音频时不跑视觉姿态识别，也不按轮退回视觉谱面：每一轮的按键位置取自对齐到预编码谱库的谱面，方向（A/W/D）从音频里听；对不上谱面的轮次按检出的音符回放。开唱前，常驻辅助在截屏循环里读一次「本场曲目」卡片，这首歌的会话只按卡片点名的谱面对齐。进入挑战时读一次屏幕上的 banner 作为入口；进入后整场不再截屏，LISTEN/PLAY 由 whoosh 提示音、拍子时钟和锁定谱面的网格驱动。关闭「音频识别」开关时，走原有的视觉识别。
 
 ## 适用范围
 
 - 进入星空街市阿莱舞台的「节奏挑战」后，常驻辅助检测到节奏挑战 banner 时启动一场会话。
 - 开启音频识别时，主持人示范音效的模板匹配给出每一轮 LISTEN 听到的音。谱面追踪器把它对齐到谱库里某张谱的某一轮：位置按谱面，方向按每个音位置上的 A/W/D 得分在同键谱型下选出（见下文「谱面锁定」）。
+- 开唱前，屏幕中间会显示「本场曲目」卡片（曲名和难度）。开启音频识别时，常驻辅助看到卡片的标题或听到卡片的音效就读出曲名，这首歌的会话只按它的谱面对齐；没读到卡片时按全部谱面识别（见下文「曲目识别」）。
 - 某一轮对不上谱面时，改按这一轮检出的音符回放，日志写明原因；没有检出音符时这一轮不按，不会切回视觉姿态解析，PLAY 期间会继续补入晚到的音符。音频会话启动失败时，这一场改用视觉识别。
 - PLAY 段只按谱面回放按键，这段音频不参与判定。
 
@@ -19,9 +20,11 @@
 | `src/maapetit/agent/rhythm_audio_runtime.py` | 读取游戏音频、预卷、检测线程、拍子时钟、谱面追踪与 LISTEN/PLAY 相位 |
 | `src/maapetit/agent/rhythm_charts.py` | 预编码谱库：读取 `charts.json`、同键谱型、方向分配（调试 UI 共用） |
 | `src/maapetit/agent/rhythm_chart_tracker.py` | 现场谱面对齐：谱面假设打分、出谱与锁定、各曲速的轮次网格与网格拟合 |
+| `src/maapetit/agent/rhythm_song_card.py` | 曲目识别：「本场曲目」标题的模板匹配、卡片音效 `SongCardCue`、曲名与难度的 OCR 和谱库匹配 |
 | `src/maapetit/agent/rhythm_vision.py` | `run_rhythm_session` 的相位机与按键调度，`RhythmAudioSource` 接口，谱面回放与逐键定向 |
-| `src/maapetit/agent/daily/exploration.py` | 读取 `MaaPetit_Assist_Rhythm_Audio`，按游戏窗口所属进程启动和停止采集，记录降级日志 |
-| `resource/audio/rhythm/` | `a.npy`、`w.npy`、`d.npy`、`whoosh.npy`、`countdown_beep.npy`，以及 24 张预编码谱面 `charts.json` |
+| `src/maapetit/agent/daily/exploration.py` | 读取 `MaaPetit_Assist_Rhythm_Audio`，按游戏窗口所属进程启动和停止采集，在截屏循环里读曲目卡并交给会话，记录降级日志 |
+| `resource/audio/rhythm/` | `a.npy`、`w.npy`、`d.npy`、`whoosh.npy`、`countdown_beep.npy`、曲目卡音效 `song_card.npy`，以及 24 张预编码谱面 `charts.json` |
+| `resource/image/rhythm/song_card_header.png` | 曲目卡标题「本场曲目」的模板 |
 | `tests/rhythm_audio_debug/` | 录屏调试 UI：把预编码谱库对齐到录屏，核对逐轮选键并编辑谱面 |
 | `client/src/components/ResidentAssistModal.tsx` | 「自动节奏挑战」卡片里的「音频识别」开关 |
 
@@ -30,7 +33,7 @@
 ```text
 GameAudioCapture：游戏进程回环（系统不支持时为默认播放设备的系统回环）
   -> 48 kHz 单声道 20 ms 块，保留最近 6 s（采集线程）
-  -> begin_session() 建立读游标，先回放最近 2.6 s（预卷），再跟读新块
+  -> begin_session() 建立读游标，先回放最近 2.6 s（预卷），再跟读新块；带上开唱前读到的曲目卡时，追踪器只对齐卡片点名的谱面
   -> 检测线程：300-6000 Hz 带通 -> A/W/D 与 whoosh 模板 NCC -> 弱音 HPSS 复核
   -> 3-2-1 倒数 beep 给出初始 beat_period 与 beat_zero（拍子时钟）
   -> whoosh 标记 LISTEN 小节起点；每个新的有效 whoosh 以递减权重（0.3 到 0.01）融合进拍长
@@ -114,7 +117,7 @@ uv run --no-project --with numpy==1.26.4 --with scipy==1.13.1 python tests/fixtu
   - 观测以权重 `w` 融入当前拍长：`beat_period += w * (obs - beat_period)`。
   - 权重曲线为 `w = 0.01 + 0.29 * (1 - s^3)`，其中 `s = min(1, 小节数 / 34)`：开局 0.3，第 17 小节约 0.264，第 30 小节约 0.10，第 34 小节（约第 17 轮）降到 0.01，之后保持 0.01。
   - 每个 whoosh 只处理一次。3-2-1 只提供拍数和初始相位。
-- 合成相位从首个 banner 所在小节的 whoosh 自身的时间起算：落在 banner 推算的小节起点前 0.5 s 到后 0.15 s 之间的 whoosh，还没听到所在小节的音也可以用；whoosh 被盖住时见下文「谱面锁定」。会话入口的 banner 帧只用来进入挑战：常驻辅助每 0.1 s 轮询一次，加上截屏和识别，banner 通常比 whoosh 晚 50–150 ms 才被识别，每场都不同。从 banner 帧起算时，这段延迟会加到整场每一次按键上（实机一场约 130 ms），所以它只写进日志。
+- 合成相位从首个 banner 所在小节的 whoosh 自身的时间起算：落在 banner 推算的小节起点前 0.5 s 到后 0.15 s 之间的 whoosh，还没听到所在小节的音也可以用；whoosh 被盖住时见下文「谱面锁定」。会话入口的 banner 帧只用来进入挑战：常驻辅助每 0.1 s 轮询一次，看到 banner 会晚一些，而游戏的声音比对应的画面晚约 0.1 s 才到达回环，所以在音频时钟上，首个 banner 帧与所在小节的起点相差几十毫秒，每场都不同（实机四场为 -57 到 +24 ms）。从 banner 帧起算时，这个偏差会加到整场每一次按键上，所以它只写进日志。
 - 每个有效 whoosh 到达时，把合成相位重锚到它预测的 LISTEN 起点。只有与拍子时钟预测的偏差不超过 `PHASE_ANCHOR_TOL = 0.3 s` 时才接受，用来拒绝 whoosh 形状的误检。漏检段在两个锚点之间按修正后的拍长自由运行。
 - 每个回合的格数由 `beats = round(bar / beat_period)` 决定：4/4 和 4/2 都是 4 拍，16 格；2/4 是 8 格；3/4 是 12 格。4/2 那首只是小节更短，拍子结构不变。
 - 默认 `bar = 2.181 s`；检测器拿到两个 whoosh 后，用间隔中位数反推并更新 bar。
@@ -146,7 +149,22 @@ uv run --no-project --with numpy==1.26.4 --with scipy==1.13.1 python tests/fixtu
 - 出谱时还有证据没完整的轮次是临时谱面：第一个音按下前再向追踪器要一次，届时不再成立就改按检出音符。迟到超过 50 ms 的谱面音跳过，不补按。
 - 收尾：锁定谱面的最后一个 PLAY 小节结束 0.1 s 后，`banner_phase()` 返回 `"END"`，会话结束。
 
-开局的 whoosh 可能被音乐盖住。等不到 banner 所在小节的 whoosh 时，相位钟改从 banner 起步：把首个 banner 帧往前推 `BANNER_LAG_SEC = 0.10 s` 当作这一小节的起点（实机 banner 比 whoosh 晚约 130 ms 才被识别，范围约 50–150 ms）。这样的起点可能偏几十毫秒，所以每个曲速的网格要先按检出音符的十六分相位对齐：取它各 LISTEN 小节里检出音符相对十六分格的圆周平均，至少 6 个音、合成长度不低于 0.5 才算对齐。三十二分音符落在半格，只会削弱一致性，不会带偏方向。对齐之前，这个曲速的轮次不打分，也不参与比较；错误曲速的音符一轮之内就偏离它的十六分格，很少能对齐。追踪器还没有网格时，开局 20 s 内连续几个小节检不出音符也不结束会话：有的歌头几轮每轮只有两个音，可能全被音乐盖住。
+开局的 whoosh 可能被音乐盖住。等不到 banner 所在小节的 whoosh 时，相位钟改从 banner 起步：首个 banner 帧减去 `BANNER_LAG_SEC = -0.02 s`（即往后推 20 ms）当作这一小节的起点（实机四场的首个 banner 帧比小节起点早 57、41 ms，晚 7、24 ms）。旧值 0.10 s 沿用了早先约 130 ms 的 banner 延迟，起点因此早 76–157 ms，超过半个十六分，按音符相位对齐时网格会整体早一个十六分。这样的起点可能偏几十毫秒，所以每个曲速的网格要先按检出音符的十六分相位对齐：取它各 LISTEN 小节里检出音符相对十六分格的圆周平均，至少 6 个音、合成长度不低于 0.75 才算对齐（实机里错误曲速的 6 个音也到过 0.63–0.65）。读到曲目卡时，已知谱面的网格直接按主持人的音定位，见下文「曲目识别」。三十二分音符落在半格，只会削弱一致性，不会带偏方向。对齐之前，这个曲速的轮次不打分，也不参与比较；错误曲速的音符一轮之内就偏离它的十六分格，很少能对齐。追踪器还没有网格时，开局 20 s 内连续几个小节检不出音符也不结束会话：有的歌头几轮每轮只有两个音，可能全被音乐盖住。
+
+## 曲目识别
+
+开唱前半分钟到一分钟，屏幕中间会显示「本场曲目」卡片约 2.7 s，写着曲名和难度（如「困难节奏」），同时响起卡片自己的音效：几下敲击，接着是唱片转起来的声音。每首歌都有这张卡；参考录屏里卡片到第一个 whoosh 隔 28–62 s，随歌而定，同一首歌每次相同。开启音频识别时，常驻辅助每截一帧就检查一次这张卡（`rhythm_song_card.py`），画面和声音任一路触发即读卡：
+
+- 画面：在标题区域（1280×720 下 x 540–740、y 118–170）用 `song_card_header.png` 做模板匹配（`TM_CCOEFF_NORMED`），不低于 `HEADER_THRESHOLD = 0.75` 即卡片在屏上。实机 5 张卡在首帧之后都是 0.98–1.00，其他 5558 帧最高 0.38；每帧中位耗时 0.23 ms。16:10 画面与 banner 一样，按上边缘和中心两种锚定搜索。
+- 声音：`SongCardCue` 逐块听游戏音频。会话之间由常驻辅助调用 `song_card_cue()`，它用自己的读游标，从不等待。每个 20 ms 块取最近 2048 个采样（Hann 窗），算 200 Hz–12 kHz 内 32 个对数间隔频带的能量（dB）；最近 60 帧（1.2 s）与模板 `song_card.npy` 各自减去每个频带的均值后求相关，不低于 `CUE_THRESHOLD = 0.7` 即听到卡片，起伏不到 2 dB 的窗口（近乎静音）不算。实机 5 张卡为 0.90–0.94，23 段参考录音为 0.81–0.94（另一段录音开始时卡片已经出现），其他时间最高 0.46，没有误触发；每块约 0.2 ms。卡片出现约 1.1 s 后听到，之后 `CUE_WINDOW_SEC = 3 s` 内不看模板分数也读卡。
+
+触发后对曲名和难度区域（x 400–880、y 445–520）做 OCR，每 0.3 s 最多一次。曲名与谱库里的曲名做模糊匹配，相似度不低于 0.6、且领先次佳 0.15 才算读出；难度取「简单 / 中等 / 普通 / 困难」，读不出难度时卡片点名这首歌的三张谱。难度行比曲名晚约 0.3 s 出现：只读出曲名的卡在 5 s 内继续重读，读出难度就补上，仍按第一次读到的时间计；读出难度的卡 5 s 内不再重读。一张卡在 `SONG_START_SEC = 75 s` 加这首歌最长谱面的时长、再加 15 s 内有效，这期间开始的会话都用它。
+
+会话开始时把卡片交给 `begin_session(song=...)`，追踪器的 `know()` 只给卡片点名的谱面打分，它们的曲速从一开始就是会话的 bar。卡片读出后的第一场会话，如果从 LISTEN banner 进场、且在卡片后 75 s 内开始，就是这首歌的第一轮，追踪器偏向谱面的第一轮。
+
+从 banner 起步时，已知谱面的网格不等音符的十六分相位一致，直接按主持人的音定位：对每个存活假设取它接下来 4 轮的谱面音，在起点前后 1.5 个十六分内，找让最多检出音（减去各键的 `DELTA`）落在谱面音 ±0.2 个十六分内的偏移，有 2 个音就能定位。它对的是谱面的音型，不是周期性的十六分格，所以不会错开一整个十六分；离起点每远一个十六分扣 0.5 个音，对上的音一样多时取离起点近的。第一轮的音就够定位，第一轮通常就能按谱面回放。
+
+卡片可能读错。锁定谱面之前，已知谱面连续 `KNOWN_MISFIT_ROUNDS = 3` 轮对不上（没听到、多出、一个都没听到、网格定不下来，或者没有明显领先且漏了不止 1 个音）时，追踪器放弃卡片，改按全部谱面识别，日志写明曲名可能读错。之前听过的轮次只有按键证据还在的（最近 7 s）才重新打分。曲名不在谱库里、曲目识别初始化失败、缺少标题模板或识别出错时，日志写明，按全部谱面识别；读不到音效模板时只看画面读卡。
 
 ## 开关与降级
 
@@ -163,6 +181,7 @@ uv run --no-project --with numpy==1.26.4 --with scipy==1.13.1 python tests/fixtu
 1. 采集初始化失败或打不开音频来源：记录日志，本次常驻辅助的节奏挑战都使用视觉识别。
 2. 某一场开始时音频会话启动失败：这一场使用视觉识别，下一场再尝试音频。采集中途中断（例如设备被移除）时，检测线程停止，这一场在静默超时后结束，之后每一场都使用视觉识别，日志写明原因。
 3. 某一轮对不上谱面（或谱库读不到、这首歌不在谱库里）：这一轮按检出音符回放；没有检出音符时这一轮不按，不切回视觉，PLAY 期间继续等待晚到的音符。
+4. 没有可用的曲目卡（错过、读错、不在谱库或识别出错）：按全部谱面识别，见「曲目识别」。
 
 ## 关键参数
 
@@ -187,14 +206,20 @@ uv run --no-project --with numpy==1.26.4 --with scipy==1.13.1 python tests/fixtu
 | `DEFAULT_REPLAY_BIAS` | -0.055 s | `rhythm_vision.py` | 视觉链路按键提前量 |
 | `AUDIO_REPLAY_BIAS` | -0.13 s | `rhythm_vision.py` | 音频链路按键提前量（游戏音频输出延迟加按键输入，实测） |
 | `CHART_LATE_SKIP_SEC` | 0.05 s | `rhythm_vision.py` | 迟到超过这么久的谱面音跳过 |
-| `BANNER_LAG_SEC` | 0.10 s | `rhythm_audio_runtime.py` | whoosh 被盖住时，相位钟从首个 banner 帧往前推这么多起步 |
+| `BANNER_LAG_SEC` | -0.02 s | `rhythm_audio_runtime.py` | 音频时钟上，首个 banner 帧比所在小节起点晚多少（负值为早）；whoosh 被盖住时，相位钟从 banner 帧减去它起步 |
 | `BANNER_WHOOSH_EARLY` / `BANNER_WHOOSH_LATE` | 0.5 / 0.15 s | `rhythm_audio_runtime.py` | 落在 banner 推算的小节起点前后这个范围内的 whoosh 启动相位钟 |
 | `BANNER_START_WAIT_SEC` | 0.6 s | `rhythm_audio_runtime.py` | 等这个 whoosh 的时间，过后从 banner 起步 |
 | `START_SILENCE_GRACE_SEC` | 20 s | `rhythm_audio_runtime.py` | 追踪器还没有网格时，开局这段时间内音符静音不结束会话 |
 | `SONG_END_GRACE_SEC` | 0.1 s | `rhythm_audio_runtime.py` | 锁定谱面的最后一个 PLAY 小节结束后多久收尾 |
 | `DECIDE_LEAD` / `LOCK_LEAD` | 2 / 6 | `rhythm_chart_tracker.py` | 按谱面出谱、锁定谱面所需的领先分数 |
 | `LIBRARY_TEMPO_TOL` | 2.5% | `rhythm_chart_tracker.py` | whoosh 间隔估计吸附到谱库曲速的范围 |
-| `PHASE_FIT_MIN_NOTES` / `PHASE_FIT_MIN_R` | 6 / 0.5 | `rhythm_chart_tracker.py` | 从 banner 起步时，对齐一个曲速的网格所需的检出音符数与相位一致性 |
+| `PHASE_FIT_MIN_NOTES` / `PHASE_FIT_MIN_R` | 6 / 0.75 | `rhythm_chart_tracker.py` | 从 banner 起步时，对齐一个曲速的网格所需的检出音符数与相位一致性 |
+| `CHART_SHIFT_SLOTS` / `CHART_SHIFT_MIN_NOTES` | 1.5 个十六分 / 2 | `rhythm_chart_tracker.py` | 从 banner 起步时，已知谱面网格的搜索范围与定位所需的音数 |
+| `KNOWN_MISFIT_ROUNDS` | 3 | `rhythm_chart_tracker.py` | 已知谱面连续对不上多少轮后改按全部谱面识别 |
+| `HEADER_THRESHOLD` | 0.75 | `rhythm_song_card.py` | 曲目卡标题的模板匹配阈值 |
+| `CUE_THRESHOLD` | 0.7 | `rhythm_song_card.py` | 曲目卡音效的相关阈值 |
+| `CUE_WINDOW_SEC` | 3.0 s | `rhythm_song_card.py` | 听到卡片音效后，这段时间内不看模板分数也读卡 |
+| `SONG_START_SEC` | 75 s | `rhythm_song_card.py` | 卡片后这段时间内从 LISTEN 进场的首场会话，从谱面第一轮开始 |
 
 ## 调试 UI
 
@@ -254,45 +279,48 @@ uv run python -m tests.rhythm_audio_debug --video "path/to/recording.mp4" --char
 ## 测试与验证
 
 ```bash
-uv run --frozen pytest tests/test_rhythm_dsp.py tests/test_rhythm_audio.py tests/test_rhythm_charts.py tests/test_rhythm_chart_tracker.py tests/test_rhythm_audio_runtime.py tests/test_rhythm_vision.py
+uv run --frozen pytest tests/test_rhythm_dsp.py tests/test_rhythm_audio.py tests/test_rhythm_charts.py tests/test_rhythm_chart_tracker.py tests/test_rhythm_audio_runtime.py tests/test_rhythm_vision.py tests/test_rhythm_song_card.py
 ```
 
 - `test_rhythm_dsp.py`：`rhythm_dsp.py` 与 scipy 参考数据逐项比对，包括流式与整段一致、HPSS 中值网络与 `np.median` 一致、各种 WAV 格式。
 - `test_rhythm_audio.py`：模板、HPSS、NCC、整段匹配曲线（`key_curves`）的峰位与复用、流式检测的确定性与重置、回合字符串、曲目切分、3-2-1 拍子时钟与动态格数。
 - `test_rhythm_charts.py`：谱库的曲目与难度、格位与谱型格式、运行时与调试 UI 共用同一模型、同键谱型下的方向分配。
-- `test_rhythm_chart_tracker.py`：在模拟的 LISTEN 小节上验证从开头锁定每张谱、中途进场不出错位谱面、听不到的音照样回放、同曲速的歌分得开、晚到的主持人轮次不挪网格、高置信音推翻谱型、谱库外的歌不出谱、临时谱面、倒数与轮次定下曲速、会话相位漂移不挪格子、拒绝原因，以及从 banner 或 PLAY 进场时按音符对齐网格。
-- `test_rhythm_audio_runtime.py`：在假采集上验证读游标的预卷与跟读、结束会话与采集中断时检测线程退出、丢失音频补静音、3-2-1 时间轴、谱面窗口与最近 whoosh 锚点、谱面窗口吸附到 LISTEN 起点、拍子重锚与 0.3 s 容差、whoosh 加权拍长、无截屏的相位时钟（从 banner 所在小节的 whoosh 或 banner 起步）、谱库曲速吸附、追踪器网格驱动相位与收尾、开局静音宽限。
-- `test_rhythm_vision.py`：视觉解析与调度、音频谱面与晚到音符补入、音频独占模式、异常小节替换、相位时钟中断后退出、标准 bar 按键排程、banner 延迟与每轮日志、谱面回放与临时谱面复核、逐键定向、迟到谱面音跳过、收尾与开局等待、虚拟时钟在小节尾不空转，以及音频不可用时整场改用视觉。
+- `test_rhythm_chart_tracker.py`：在模拟的 LISTEN 小节上验证从开头锁定每张谱、中途进场不出错位谱面、听不到的音照样回放、同曲速的歌分得开、晚到的主持人轮次不挪网格、高置信音推翻谱型、谱库外的歌不出谱、临时谱面、倒数与轮次定下曲速、会话相位漂移不挪格子、拒绝原因、从 banner 或 PLAY 进场时按音符对齐网格、晚定下的曲速跳过证据已丢失的轮次，以及读到曲目卡时：从第一轮跟上已知谱面、只收同一曲速的谱、从 banner 起步时按主持人的音定位网格、读错的卡片让位给全部谱面。
+- `test_rhythm_audio_runtime.py`：在假采集上验证读游标的预卷与跟读、结束会话与采集中断时检测线程退出、丢失音频补静音、3-2-1 时间轴、谱面窗口与最近 whoosh 锚点、谱面窗口吸附到 LISTEN 起点、拍子重锚与 0.3 s 容差、whoosh 加权拍长、无截屏的相位时钟（从 banner 所在小节的 whoosh 或 banner 起步）、谱库曲速吸附、追踪器网格驱动相位与收尾、开局静音宽限，以及曲目卡点名会话的谱面、只有卡片后首场从 LISTEN 开始的会话算第一轮、没有卡片时不限定谱面、会话之间听曲目卡音效。
+- `test_rhythm_vision.py`：视觉解析与调度、音频谱面与晚到音符补入、音频独占模式、异常小节替换、相位时钟中断后退出、标准 bar 按键排程、banner 延迟与每轮日志、谱面回放与临时谱面复核、逐键定向、迟到谱面音跳过、收尾与开局等待、虚拟时钟在小节尾不空转、音频不可用时整场改用视觉，以及曲目卡交给音频源、只读到曲名时按这首歌的谱面对齐、用不上的卡片与被放弃的卡片各写一次日志。
+- `test_rhythm_song_card.py`：曲名与难度的匹配（OCR 错字与标点、读不出难度、读不出曲名）、标题模板分数、每张卡只读一次并保留到这首歌结束、难度晚于曲名出现时补读难度、只有第一场会话拿到开场卡、占位文字重读、看不到卡片时不跑 OCR、听到音效后不看标题也读卡、16:10 画面；`SongCardCue` 在合成音效上：混在音乐里也能听到（误差 ±0.04 s 内）、只有音乐或静音不触发、丢失音频后重新累积、每张卡只触发一次、内置模板可读且坏模板报错。
 
 离线验证使用一局困难曲的实机录屏（13 个回合）：谱面 13/13 回合、47 个音符与手工核对表逐格一致。
 
 预编码谱面取自 8 首曲子各 3 个难度的参考录屏。在这 24 段录屏上，调试 UI 不看文件名也能 24/24 认出谱面，逐轮选出的按键与提取谱面时记录的一致（1153 个音）。另一段包含简单、困难两局的实机录屏，26 轮选键与手工核对表全部一致。
 
-端到端回放：在虚拟时钟上用真实的 `run_rhythm_session` 和音频运行时重放 40 局（16 局实机录屏、24 段参考录屏），每次按键与谱面真值比对，±60 ms 内且方向正确才算命中：2011 个音命中 1912 个（95.1%）。其中 14 局开局的 whoosh 被盖住，从 banner 起步；banner 延迟取 0.13 s 和 0.06 s 时结果一致。未命中的音大多在第一轮，那时谱面还没领先到能出谱。
+端到端回放：在虚拟时钟上用真实的 `run_rhythm_session` 和音频运行时重放 40 局（16 局实机录屏、24 段参考录屏），每次按键与谱面真值比对，±60 ms 内且方向正确才算命中。不读曲目卡时 2011 个音命中 1912 个（95.1%），按读对的曲目卡重放时命中 1987 个（98.8%）。其中 14 局开局的 whoosh 被盖住，从 banner 起步；首个 banner 帧相对小节起点取 -0.06、-0.02、+0.03 s 时，不读卡命中 1907–1912 个，读卡命中 1984–1987 个。不读卡时未命中的音大多在第一轮，那时谱面还没领先到能出谱；读卡后剩下的一部分在三局的开头几轮，每轮只检出 0–1 个音（被音乐盖住），其余不读卡时同样未命中。另用 4 场实机录音和日志里真实的 banner 时间重放：不读卡 224 个音命中 215 个，读到曲目卡时（只读到曲名也一样）全部命中。
 
 ## 限制与排障
 
 - 优先只录游戏进程的声音。系统不支持进程回环（早于 build 20348）或拿不到游戏进程时，改录默认播放设备的全部声音：这时游戏要从默认播放设备输出，其他程序的声音也会录进来。游戏被静音时检不出音符。
 - `AUDIO_REPLAY_BIAS` 是在一台机器上、一局简单歌里实测的。进程回环的时间戳比整机回环晚 9–19 ms，每条流不同，按键输入延迟也随帧率变化，换一台机器可能偏约 ±10 ms。每局用「按键到玩家 PERFECT 音」的往返时间自校准可以消除这部分，目前还没做。
 - A 的 -136.3 ms 是在当前音效和一首困难曲上校准的；游戏更换音效后需要重新生成模板并复核该偏移。
-- 模板来自当前游戏版本。版本更新更换音效后，按 `resource/audio/rhythm/README.md` 的说明重建。
+- 模板来自当前游戏版本。版本更新更换音效后，按 `resource/audio/rhythm/README.md` 的说明重建；曲目卡的音效模板 `song_card.npy` 和标题模板 `song_card_header.png` 也一样，音效模板失效时仍能按标题读卡。
 - 3-2-1 必须落在采集历史（6 s）内；中途进场没有倒数时，谱库里的歌照样按轮次对齐，谱库外的歌退回 `bar / 4` 网格，精度会下降。
 - 谱库只收录现有 8 首歌各 3 个难度。新歌或改谱后要用调试 UI 重新编码 `charts.json`，在那之前这首歌按检出音符回放。
-- 第一轮通常按检出音符回放：谱面要在几轮里领先才出谱，从 banner 起步时还要等网格对齐。
+- 没读到曲目卡时，第一轮通常按检出音符回放：谱面要在几轮里领先才出谱，从 banner 起步时还要等网格对齐。读到曲目卡时第一轮通常就按谱面回放，开头几轮的音全被音乐盖住时仍要等。
+- 曲目卡出现时，常驻辅助要在运行、游戏画面要能截取，才读得到；中途开启常驻辅助或错过卡片时，这首歌按全部谱面识别。
 - 4/2 那首只是小节更短，`beats = round(bar / beat_period)` 会自然得到更少的拍，不需要单独的拍号表。
 - 暂不支持 6/8：它的拍是附点四分，每拍 3 格，需要 `BEAT_SUBDIVISIONS = 3` 和不同的拍相位。
-- 进入挑战仍需要一次视觉 banner；进入后不截屏，LISTEN/PLAY 和结束都由 whoosh、拍子时钟与锁定谱面驱动，结束后主循环继续其他辅助。
+- 进入挑战仍需要一次视觉 banner（曲目卡也在进入前由截屏循环读取）；进入后不截屏，LISTEN/PLAY 和结束都由 whoosh、拍子时钟与锁定谱面驱动，结束后主循环继续其他辅助。
 - 日志出现「音频采集不可用」或「使用视觉识别」时，先看日志里的原因，再检查游戏是否静音、「音频识别」开关是否开启；录的是默认播放设备时，还要检查游戏是否从默认播放设备输出。
 
 ## 源码索引
 
 - `src/maapetit/agent/rhythm_dsp.py`：`BlockCorrelator`、`FirStream`、`Resampler`、`hpss_percussive_range`。
 - `src/maapetit/agent/rhythm_audio.py`：`RhythmAudioDetector`、`analyze`、`key_curves`、`notes_from_curves`、`build_rounds`。
-- `src/maapetit/agent/rhythm_audio_runtime.py`：`RhythmAudioRuntime`（`banner_phase`、`chart_round`、`chart_keys`）。
+- `src/maapetit/agent/rhythm_audio_runtime.py`：`RhythmAudioRuntime`（`banner_phase`、`chart_round`、`chart_keys`、`song_card_cue`）。
 - `src/maapetit/agent/rhythm_charts.py`：`load_library`、`ChartLibrary`、`Chart`、`assign`、`DELTA`。
-- `src/maapetit/agent/rhythm_chart_tracker.py`：`ChartTracker`、`RoundPlan`、`Rejection`。
+- `src/maapetit/agent/rhythm_chart_tracker.py`：`ChartTracker`（`know`）、`RoundPlan`、`Rejection`。
+- `src/maapetit/agent/rhythm_song_card.py`：`SongCardReader`、`SongCardCue`、`SongCard`、`match_card`。
 - `src/maapetit/agent/rhythm_vision.py`：`run_rhythm_session`、`RhythmAudioSource`、`sanitize_bar_duration`、`parse_listen_notes`。
-- `src/maapetit/agent/daily/exploration.py`：`_open_rhythm_audio`、`_feature_enabled("MaaPetit_Assist_Rhythm_Audio", True)`。
+- `src/maapetit/agent/daily/exploration.py`：`_open_rhythm_audio`、`_open_rhythm_song_card`、`_read_rhythm_song_card`、`_feature_enabled("MaaPetit_Assist_Rhythm_Audio", True)`。
 - `tasks/Exploration.json`：`AssistRhythmAudio` 选项与 `rhythm_assist` 设置分组。
 - `tests/rhythm_audio_debug/charts.py`：谱库保存、整段录屏上的谱面识别与对齐、逐轮选键、待核对规则。
 - `tests/rhythm_audio_debug/README.md`：调试 UI 的详细说明。
