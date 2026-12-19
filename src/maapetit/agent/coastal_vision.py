@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from maapetit.agent.protocols import (
         CoastalVisionProtocol,
         FishingVisionProtocol,
+        FoodVisionProtocol,
         ForegroundInputProtocol,
         RuntimeProtocol,
     )
@@ -144,6 +145,8 @@ _COASTAL_CAST_VERIFY_RADIUS = 85.0  # Screen pixels at the normalized 1280x720 r
 _COASTAL_CAST_RECHECK_DRIFT = 40.0
 _COASTAL_CAST_CENTER_MIN_OFFSET = 17.0
 _COASTAL_CAST_CENTER_SECOND_MIN_OFFSET = 18.0
+_FLICK_CAST_CENTER_MIN_OFFSET = 23.0
+_FLICK_CAST_CENTER_SECOND_MIN_OFFSET = 32.0
 _COASTAL_CAST_CENTER_MAX_STEP = 52.0
 _COASTAL_CAST_CENTER_STEP_FRACTION = 0.80
 _COASTAL_CAST_CENTER_SECOND_STEP_FRACTION = 0.70
@@ -151,8 +154,11 @@ _COASTAL_CAST_CENTER_MAX_NUDGES = 2
 _COASTAL_CAST_MOVING_SKIP_MAX_OFFSET = 32.0
 _COASTAL_CAST_CENTER_RECHECK_HEADROOM_S = 0.18
 _CAST_AIM_STEP_SETTLE_S = 0.065
+_CAST_FLICK_STEP_SETTLE_S = 0.050
 _CAST_DIRECT_SETTLE_S = 0.120
+_CAST_FLICK_DIRECT_SETTLE_S = 0.095
 _CAST_DIRECT_SAMPLE_GAP_S = 0.030
+_CAST_FLICK_SAMPLE_GAP_S = 0.015
 _CAST_DIRECT_MAX_TRAVEL_ERROR = 0.25
 _CAST_DIRECT_MAX_SAMPLES = 8
 _CAST_RESPONSE_TIMEOUT_S = 0.45
@@ -5599,7 +5605,7 @@ def _compute_steering_step(
         # around `anchor` (1.35x radius for large fish >= 450 px or red-edge escape) so
         # off-center fish heads / adjacent water pockets lock without stalling until timeout.
         if isinstance(active, _MicroProbing):
-            if (isinstance(servo, _AdaptiveReticleServo) and target.first_live_snap and not target.live_synced
+            if ((isinstance(servo, _AdaptiveReticleServo) or servo.flick) and target.first_live_snap and not target.live_synced
                     and target.first_snap_miss_streak >= 3 and active.step >= 1):
                 # The full unmasked aiming scans never saw the pre-hold target.
                 # Keep the inward correction and one probe, but do not spend the
@@ -5954,12 +5960,16 @@ def _plan_verified_center_nudge(
     tracked: _TrackedFish | None,
     center_nudges_done: int,
     predictive_lead: bool,
+    first_min_offset: float | None = None,
+    second_min_offset: float | None = None,
 ) -> tuple[tuple[float, float] | None, float, bool]:
     """Decide whether a verified solid-ring lock should recenter before release.
 
     Returns ``(nudge_vector_px_or_None, step_fraction, skipped_moving)``.
     """
     edge_dist = math.hypot(edge_x, edge_y)
+    first_min = _COASTAL_CAST_CENTER_MIN_OFFSET if first_min_offset is None else float(first_min_offset)
+    second_min = _COASTAL_CAST_CENTER_SECOND_MIN_OFFSET if second_min_offset is None else float(second_min_offset)
     is_moving = tracked is not None and tracked.moving
     if is_moving:
         assert tracked is not None
@@ -5970,19 +5980,15 @@ def _plan_verified_center_nudge(
             edge_dist <= _COASTAL_CAST_MOVING_SKIP_MAX_OFFSET
             and aim_dist <= _COASTAL_CAST_MOVING_SKIP_MAX_OFFSET + 12.0
         )
-        converging_moving = aim_dist <= _COASTAL_CAST_CENTER_MIN_OFFSET + 8.0
+        converging_moving = aim_dist <= first_min + 8.0
         if center_nudges_done >= 1 or close_moving or converging_moving:
-            return (None, 0.0, edge_dist >= _COASTAL_CAST_CENTER_MIN_OFFSET)
+            return (None, 0.0, edge_dist >= first_min)
         step = min(_COASTAL_CAST_CENTER_STEP_FRACTION, _COASTAL_CAST_CENTER_MAX_STEP / max(1.0, aim_dist))
         return ((aim_x * step, aim_y * step), step, False)
 
     if center_nudges_done >= _COASTAL_CAST_CENTER_MAX_NUDGES:
         return (None, 0.0, False)
-    min_offset = (
-        _COASTAL_CAST_CENTER_MIN_OFFSET
-        if center_nudges_done == 0
-        else _COASTAL_CAST_CENTER_SECOND_MIN_OFFSET
-    )
+    min_offset = first_min if center_nudges_done == 0 else second_min
     if edge_dist < min_offset:
         return (None, 0.0, False)
     base_frac = (
@@ -6019,6 +6025,9 @@ def _confirm_verified_hit(
     reuse_anchor_xy: tuple[int, int] | None = None,
     confirm_unseen_hit: bool = False,
     confirm_fragmented_unseen_hit: bool = False,
+    center_min_offset: float | None = None,
+    center_second_min_offset: float | None = None,
+    center_nudge_settle_s: float = _CAST_AIM_STEP_SETTLE_S,
 ) -> _VerifiedHitOutcome:
     """Recheck a coastal solid-ring lock before release, nudging toward center if off-center."""
     cur_target = _phase_target(phase)
@@ -6223,6 +6232,8 @@ def _confirm_verified_hit(
                     tracked=tracked,
                     center_nudges_done=center_nudges_done,
                     predictive_lead=predictive_lead,
+                    first_min_offset=center_min_offset,
+                    second_min_offset=center_second_min_offset,
                 )
             if skipped_moving:
                 runtime.log(f"复核仍锁定移动鱼（偏离 {edge_dist:.0f}px），跳过收心。", detail=True)
@@ -6239,7 +6250,7 @@ def _confirm_verified_hit(
                     limit_time(aim_deadline - monotonic_fn())
                 chunk_budget = getattr(servo, "chunk_budget", 1.0)
                 chunks_x = chunks_y = chunk_budget
-                settle_s = _CAST_AIM_STEP_SETTLE_S
+                settle_s = center_nudge_settle_s
                 if isinstance(servo, _AdaptiveReticleServo):
                     servo.clear_history()
                     chunks_x = min(chunks_x, 3 if servo.x.ready else 1)
@@ -6288,7 +6299,10 @@ def _confirm_verified_hit(
         runtime.log(
             f"抛竿前复核：白实线附近仍有目标鱼影（偏离 {final_edge_dist:.0f}px），松手抛竿。"
             if final_edge_dist is not None
-            else "抛竿前复核：鱼影未单独检出，但白实线仍锁定，松手抛竿。",
+            else (
+                "抛竿前复核：鱼影未单独检出，但白实线仍锁定"
+                f"（cov={recheck_ret.coverage:.2f}, tr={recheck_ret.transitions}, 复核2次={confirmed_on_fresh_frame2}），松手抛竿。"
+            ),
             detail=True,
         )
         return _ExitHitLocked(ret=recheck_ret, aim_frame=frame, target=confirmed_target)
@@ -6761,6 +6775,7 @@ def aim_and_cast_reticle(
     unhide_upward_on_miss: bool = False,
     confirm_unseen_hit: bool = False,
     initial_frame: Frame | None = None,
+    food_vision: FoodVisionProtocol | None = None,
 ) -> AimResult:
     """Hold Left Mouse Button and closed-loop steer the cast reticle onto a fish until solid HIT.
 
@@ -6839,6 +6854,8 @@ def aim_and_cast_reticle(
     cached_ocean: Frame | None = None
     reveal = _ReticleReveal()
     missing_ret_streak = 0
+    reticle_ever_seen = False
+    stamina_ocr_checked = False
     center_nudges_done = 0
     post_nudge_anchor_xy: tuple[int, int] | None = None
     pre_move_pixels: Frame | None = None
@@ -6935,12 +6952,26 @@ def aim_and_cast_reticle(
                 missing_ret_streak += 1
                 max_missing = 7 if unhide_upward_on_miss else 6
                 _show_missing_reticle(missing_ret_streak, max_missing, now_t - aim_started_at, timeout_s)
-                # Only run OCR for zero-stamina toast when reticle failed to appear
-                # (keeps the active aiming loop running at ~10-12 FPS instead of ~1.8 FPS).
-                if missing_ret_streak == 2:
-                    if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
-                        loop_exit = _ExitStaminaExhausted(frame=frame)
-                        break
+                # Only run OCR for zero-stamina toast when reticle has never appeared yet
+                # (mid-aim missing frames cannot be 0-stamina refusal). When food HUD is visible
+                # and shows remaining stamina, skip the 115ms blocking OCR completely.
+                if not reticle_ever_seen and not stamina_ocr_checked and missing_ret_streak in (2, 3):
+                    run_stamina_ocr = False
+                    if food_vision is not None and bool(getattr(food_vision, "ready", False)):
+                        st_aim = food_vision.inspect(frame)
+                        if st_aim.hunger_zero or st_aim.low_stamina_toast:
+                            run_stamina_ocr = True
+                        elif st_aim.hud_visible:
+                            run_stamina_ocr = False
+                        else:
+                            run_stamina_ocr = missing_ret_streak == (3 if flick_enhanced else 2)
+                    else:
+                        run_stamina_ocr = missing_ret_streak == (3 if flick_enhanced else 2)
+                    if run_stamina_ocr:
+                        stamina_ocr_checked = True
+                        if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame, ignore_case=True) is not None:
+                            loop_exit = _ExitStaminaExhausted(frame=frame)
+                            break
                 if (unhide_upward_on_miss and 2 <= missing_ret_streak < max_missing
                         and reveal.advance(frame, runtime, servo, settler, relative_camera)):
                     cam_motion.mark_move_origin()
@@ -6962,6 +6993,7 @@ def aim_and_cast_reticle(
                 continue
 
             missing_ret_streak = 0
+            reticle_ever_seen = True
             cur_target = _phase_target(phase)
             _show_aim_reticle(ret, cur_target, now_t, aim_started_at, timeout_s)
             evidence.observe_reticle(frame, ret)
@@ -6997,7 +7029,11 @@ def aim_and_cast_reticle(
             if waiting:
                 response.observe(frame)
                 if now_t < response.deadline:
-                    runtime.sleep(0.012 if adaptive is not None else _CAST_DIRECT_SAMPLE_GAP_S)
+                    runtime.sleep(
+                        0.012
+                        if adaptive is not None
+                        else (_CAST_FLICK_SAMPLE_GAP_S if flick_enhanced else _CAST_DIRECT_SAMPLE_GAP_S)
+                    )
                     continue
                 gate, retry_pixels = _evaluate_flick_response_timeout(
                     ret=ret,
@@ -7148,6 +7184,9 @@ def aim_and_cast_reticle(
                     reuse_anchor_xy=reuse_anchor,
                     confirm_unseen_hit=flick_enhanced and confirm_unseen_hit,
                     confirm_fragmented_unseen_hit=flick_enhanced,
+                    center_min_offset=_FLICK_CAST_CENTER_MIN_OFFSET if flick_enhanced else None,
+                    center_second_min_offset=_FLICK_CAST_CENTER_SECOND_MIN_OFFSET if flick_enhanced else None,
+                    center_nudge_settle_s=_CAST_FLICK_STEP_SETTLE_S if flick_enhanced else _CAST_AIM_STEP_SETTLE_S,
                 )
                 if not isinstance(recheck_res, _RecheckContinue):
                     loop_exit = recheck_res
@@ -7388,7 +7427,10 @@ def aim_and_cast_reticle(
                     delay = max(0.115 if multi_chunk else 0.095, delay)
                 runtime.sleep(delay)
             else:
-                runtime.sleep(_CAST_DIRECT_SETTLE_S if settler.active else _CAST_AIM_STEP_SETTLE_S)
+                if flick_enhanced:
+                    runtime.sleep(_CAST_FLICK_DIRECT_SETTLE_S if settler.active else _CAST_FLICK_STEP_SETTLE_S)
+                else:
+                    runtime.sleep(_CAST_DIRECT_SETTLE_S if settler.active else _CAST_AIM_STEP_SETTLE_S)
 
         if loop_exit is None:
             if runtime.stopped:

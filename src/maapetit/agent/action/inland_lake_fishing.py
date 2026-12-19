@@ -213,8 +213,8 @@ FISH_CONFIRM_SETTLE_S: float = 0.12
 FISH_CONFIRM_WALKING_SETTLE_S: float = 0.045
 FISH_CONFIRM_STATIONARY_INTERVAL_S: float = 0.045
 FISH_CONFIRM_STATIONARY_MIN_WAIT_S: float = 0.015
-FLICK_CHAIN_INTERVAL_S = 0.055
-FLICK_CHAIN_MIN_WAIT_S = 0.025
+FLICK_CHAIN_INTERVAL_S = 0.045
+FLICK_CHAIN_MIN_WAIT_S = 0.015
 FISH_CONFIRM_MATCH_PX: float = 95.0
 RIPPLE_CHECK_AFTER_S: float = 1.0  # Start observing the float, not yet protecting the cast.
 RIPPLE_SPLASH_END_S: float = 1.35  # Only the first burst can be the landing splash.
@@ -252,7 +252,7 @@ CAREFUL_PULSE_S: float = 0.22
 # left the last fifth of a 90 deg corner to the walking steer, which turns only a few degrees a step: the
 # character set off diagonally and drifted about one path width to the outside of the bend (issue #619).
 PIVOT_EXIT_DEG: float = 6.0
-PIVOT_SETTLE_S: float = 0.10
+PIVOT_SETTLE_S: float = 0.065
 # The walking steer's gains are camera `dx` per degree of bearing, so on a less sensitive camera it turns less per
 # step: at ~20 px/deg it corrected 1-2 deg a step, and after a corner the character crossed the line and walked on
 # ~70 px past it on the outside of the bend for 2-3 s (issue #619). Turning in place measures the camera (the
@@ -275,7 +275,7 @@ PIVOT_ESCAPE_MAX_BEARING_DEG: float = 35.0
 MISSING_LINE_RESET_STREAK: int = 2
 MISSING_LINE_STABLE_BEARING_DEG: float = 45.0
 MAX_NON_PROGRESS_SEARCH_TICKS: int = 16
-VITALITY_OCR_INTERVAL_S: float = 15.0
+VITALITY_OCR_INTERVAL_S: float = 60.0
 _MISSING_SECTOR_SWEEP_STEPS: tuple[int, ...] = (1, 1, -3, -1, -1, 4, 1, 1, -5, -1)
 # Once the camera is measured, the second step of a turn in place covers most of the bearing left in one move,
 # and measured steps finish it closer to the line ahead: at ~20 px/deg the turn otherwise took 7 steps and ~3 s a
@@ -287,7 +287,7 @@ PIVOT_ONE_SHOT_FRACTION: float = 0.9
 PIVOT_ONE_SHOT_MIN_DEG: float = 15.0
 PIVOT_ONE_SHOT_PIECE_DX: int = 300
 PIVOT_ONE_SHOT_PIECE_GAP_S: float = 0.018
-PIVOT_ONE_SHOT_SETTLE_S: float = 0.15
+PIVOT_ONE_SHOT_SETTLE_S: float = 0.10
 # Confirmed sharp corners (`at_corner`) turn directly through the measured leg turn angle (e.g. ±90°)
 # in one chunked sweep instead of creeping in small 300 px increments.
 CORNER_DIRECT_TURN_FRACTION: float = 0.98
@@ -1013,6 +1013,8 @@ def _return_to_white_line(
     skip_zones: list[SkipZone],
     observation: tuple[Frame, LineContour2DPlan] | None = None,
     initial_frame: Frame | None = None,
+    initial_seg: InlandSegResult | None = None,
+    plan_line_with_seg: Callable[[Frame, InlandSegResult | None], LineContour2DPlan] | None = None,
     done_line_dist_px: float = SHORE_RETURN_DONE_LINE_DIST_PX,
 ) -> None:
     """Step cleanly back toward the white line after leaving it to fish from the shoreline air-wall."""
@@ -1026,7 +1028,11 @@ def _return_to_white_line(
         frame = initial_frame if initial_frame is not None else runtime.capture()
         if frame is None:
             return
-        plan = plan_line_fn(frame)
+        plan = (
+            plan_line_with_seg(frame, initial_seg)
+            if (initial_frame is not None and initial_seg is not None and plan_line_with_seg is not None)
+            else plan_line_fn(frame)
+        )
     else:
         frame, plan = observation
     if plan.found and plan.dist_to_line_px <= float(done_line_dist_px):
@@ -1535,6 +1541,8 @@ class _ContinuousLinePatrol:
         skip_zones: list[SkipZone],
         *,
         initial_frame: Frame | None = None,
+        initial_seg: InlandSegResult | None = None,
+        plan_line_with_seg: Callable[[Frame, InlandSegResult | None], LineContour2DPlan] | None = None,
     ) -> None:
         """Start the next walking leg with a short lateral trim, leaving forward held for patrol."""
         if runtime.stopped or not approach.keys:
@@ -1544,7 +1552,11 @@ class _ContinuousLinePatrol:
         frame = initial_frame if initial_frame is not None else runtime.capture()
         if frame is None:
             return
-        plan = plan_line_fn(frame)
+        plan = (
+            plan_line_with_seg(frame, initial_seg)
+            if (initial_frame is not None and initial_seg is not None and plan_line_with_seg is not None)
+            else plan_line_fn(frame)
+        )
         back_keys = tuple(_OPPOSITE_MOVE_KEY[k] for k in approach.keys if k in _OPPOSITE_MOVE_KEY)
         back_vx, back_vy = _shore_move_dir_unit(back_keys)
         away_px = approach.cum_dx * back_vx + approach.cum_dy * back_vy / _SHORE_FORESHORTENING_Y
@@ -2300,6 +2312,7 @@ def _confirm_inland_fish(
     chain_frame_at: float | None = None,
     frame_at: float | None = None,
     was_walking: bool = True,
+    stopped_at: float | None = None,
 ) -> tuple[FishShadow, Frame] | None:
     """Confirm a candidate fish shadow on a second settled frame without turning the camera."""
     delay = FISH_CONFIRM_SETTLE_S
@@ -2310,7 +2323,14 @@ def _confirm_inland_fish(
         delay = max(FLICK_CHAIN_MIN_WAIT_S, FLICK_CHAIN_INTERVAL_S - elapsed)
     elif frame_at is not None:
         if was_walking:
-            delay = FISH_CONFIRM_WALKING_SETTLE_S
+            if stopped_at is not None:
+                elapsed_stop = max(0.0, task_time.monotonic() - stopped_at)
+                delay = max(
+                    FISH_CONFIRM_STATIONARY_MIN_WAIT_S,
+                    FISH_CONFIRM_WALKING_SETTLE_S - elapsed_stop,
+                )
+            else:
+                delay = FISH_CONFIRM_WALKING_SETTLE_S
         else:
             elapsed = max(0.0, task_time.monotonic() - frame_at)
             delay = max(FISH_CONFIRM_STATIONARY_MIN_WAIT_S, FISH_CONFIRM_STATIONARY_INTERVAL_S - elapsed)
@@ -2951,6 +2971,7 @@ def _fish_confirmed_target(
                         direct_first_move and chained_cast and cast_strategy_key != "adaptive_flick"
                     ),
                     initial_frame=cur_frame,
+                    food_vision=food_vision,
                 )
         # The independent engine has the same dynamic timeout contract as the
         # legacy path; both contribute observations to the shared window.
@@ -3869,9 +3890,11 @@ def _run_confirmed_school_session(
     chained = 0
     cancel_switches = 0
     last_standing_frame: Frame | None = None
+    last_standing_seg: InlandSegResult | None = None
     strict_water_scan = detect_patrol_fish_with_water or detect_fish_with_water
     while chained < MAX_CHAINED_SCHOOL_CATCHES:
         last_standing_frame = None
+        last_standing_seg = None
         outcome = _fish_confirmed_target(
             runtime,
             adapter,
@@ -3986,6 +4009,11 @@ def _run_confirmed_school_session(
                             cur_water_frame = alt_cap if alt_water is not None else None
                             continue
                     last_standing_frame = alt_cap
+                    last_standing_seg = (
+                        alt_seg
+                        if (alt_seg is not None and (bank_side != 0 or alt_seg.white_line_px >= 600))
+                        else None
+                    )
             next_skip_until = task_time.monotonic() + inland_cancel_cooldown_s(outcome.cancel_reason)
             break
         if outcome.status == "miss":
@@ -4018,6 +4046,11 @@ def _run_confirmed_school_session(
         ]
         if not nearby_ready:
             last_standing_frame = after_cap
+            last_standing_seg = (
+                after_seg
+                if (after_seg is not None and (bank_side != 0 or after_seg.white_line_px >= 600))
+                else None
+            )
             break
         chain_confirm_detect = (
             (lambda img: detect_patrol_fish_with_water(img, after_water))
@@ -4035,6 +4068,11 @@ def _run_confirmed_school_session(
             )
         if next_confirmed is None:
             last_standing_frame = after_cap
+            last_standing_seg = (
+                after_seg
+                if (after_seg is not None and (bank_side != 0 or after_seg.white_line_px >= 600))
+                else None
+            )
             break
         cur_target, cur_frame = next_confirmed
         cur_water = after_water
@@ -4056,12 +4094,16 @@ def _run_confirmed_school_session(
                     plan_line_fn=plan_frame,
                     skip_zones=skip_zones,
                     initial_frame=last_standing_frame,
+                    initial_seg=last_standing_seg,
+                    plan_line_with_seg=plan_frame_with_seg,
                     done_line_dist_px=return_done_dist,
                 )
             else:
                 patrol.resume_from_shore(
                     runtime, adapter, approach_res, plan_frame, skip_zones,
                     initial_frame=last_standing_frame,
+                    initial_seg=last_standing_seg,
+                    plan_line_with_seg=plan_frame_with_seg,
                 )
     return ("continue", next_skip_until)
 
@@ -5236,6 +5278,7 @@ def _run_inland_session(
                     video_annotations.publish("path", ())
                     was_walking = patrol.walking
                     patrol.stop_walk(adapter)
+                    stopped_walk_at = task_time.monotonic()
                     patrol.sync_sprint(runtime, adapter, frame, now_t, want=False)
                     # The patrol frame was captured while still moving. Measure the bank
                     # on the settled confirmation frame and share that mask with detection.
@@ -5258,6 +5301,7 @@ def _run_inland_session(
                             skip_zones=skip_zones,
                             frame_at=patrol_frame_at,
                             was_walking=was_walking,
+                            stopped_at=stopped_walk_at,
                         )
                     if runtime.stopped:
                         counters.stop_reason = "手动停止"

@@ -1769,7 +1769,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             cx=380, cy=330, area_px=900, peak_contrast=75, box=(350, 310, 60, 40),
             dist_to_player=275, is_gold=False, source="ai_fish",
         )
-        for flick, scan, delay in ((False, 0.025, 0.030), (False, 0.150, 0.025), (True, 0.025, 0.030), (True, 0.150, 0.025)):
+        for flick, scan, delay in ((False, 0.025, 0.020), (False, 0.150, 0.015), (True, 0.025, 0.020), (True, 0.150, 0.015)):
             runtime = FakeRuntime()
             with (
                 self.subTest(flick=flick, scan=scan),
@@ -5268,7 +5268,10 @@ class KnockGateSetupTests(unittest.TestCase):
             )
 
         # 1. Constants & 2-step fast restore_pitch_quick.
-        self.assertEqual((ilf.VITALITY_OCR_INTERVAL_S, ilf.SHORE_APPROACH_SETTLE_S, ilf.MAX_CHAINED_SCHOOL_CATCHES), (15.0, 0.055, 8))
+        self.assertEqual(
+            (ilf.VITALITY_OCR_INTERVAL_S, ilf.SHORE_APPROACH_SETTLE_S, ilf.MAX_CHAINED_SCHOOL_CATCHES, ilf.PIVOT_SETTLE_S, ilf.PIVOT_ONE_SHOT_SETTLE_S, ilf.FLICK_CHAIN_INTERVAL_S, ilf.FLICK_CHAIN_MIN_WAIT_S),
+            (60.0, 0.055, 8, 0.065, 0.10, 0.045, 0.015),
+        )
         q_moves, q_sleeps = [], []
         ilf._ContinuousLinePatrol(camera_move_fn=lambda _c, dx, dy: q_moves.append((dx, dy)) or True).restore_pitch_quick(_rt(sleep=q_sleeps.append), _PopupAdapterStub())  # type: ignore[arg-type]
         self.assertEqual((q_moves, q_sleeps), ([(0, 270), (0, 270)], [0.015, 0.015, 0.025]))
@@ -5299,13 +5302,15 @@ class KnockGateSetupTests(unittest.TestCase):
             )
         self.assertEqual(wb_sleeps, [ilf.SHORE_APPROACH_SETTLE_S, ilf.SHORE_APPROACH_SETTLE_S])
 
-        rs_caps = [0]
+        rs_caps, rs_seg_used = [0], [0]
         ap_res = ilf._ShoreApproachResult(target, f0, ("left",), 1, 20.0, 0.0, True, water_mask=water)
         ilf._ContinuousLinePatrol().resume_from_shore(
             _rt(lambda: (rs_caps.__setitem__(0, rs_caps[0] + 1), f0)[1]), _PopupAdapterStub(),  # type: ignore[arg-type]
-            ap_res, lambda _f: plan_ok, [], initial_frame=f0,
+            ap_res, lambda _f: self.fail("should reuse initial_seg"), [],
+            initial_frame=f0, initial_seg=seg_ok,
+            plan_line_with_seg=lambda _f, s: (rs_seg_used.__setitem__(0, rs_seg_used[0] + int(s is seg_ok)), plan_ok)[1],
         )
-        self.assertEqual(rs_caps[0], 0)
+        self.assertEqual((rs_caps[0], rs_seg_used[0]), (0, 1))
 
         # 2b. Round 24 F2: _approach_shore_airwall forwards bank_aware=True to land-barrier & readiness checks.
         ba_calls: list[tuple[str, bool]] = []
@@ -5337,12 +5342,13 @@ class KnockGateSetupTests(unittest.TestCase):
             det_s(np.full((720, 1280, 3), 20, dtype=np.uint8))
             self.assertEqual(seg_aim[0], 1)
 
-        # 4. _confirm_inland_fish elapsed-aware stationary vs walking wait.
+        # 4. _confirm_inland_fish elapsed-aware stationary vs walking wait (including stopped_at deduction after sprint exit).
         with patch.object(ilf.task_time, "monotonic", return_value=10.03):
-            sl_stat, sl_walk = [], []
+            sl_stat, sl_walk, sl_walk_deduct = [], [], []
             ilf._confirm_inland_fish(_rt(sleep=sl_stat.append), target, lambda _f: [target], target_quality="all", skip_zones=[], frame_at=10.0, was_walking=False)  # type: ignore[arg-type]
             ilf._confirm_inland_fish(_rt(sleep=sl_walk.append), target, lambda _f: [target], target_quality="all", skip_zones=[], frame_at=10.0, was_walking=True)  # type: ignore[arg-type]
-        self.assertEqual((round(sl_stat[0], 3), round(sl_walk[0], 3)), (0.015, 0.045))
+            ilf._confirm_inland_fish(_rt(sleep=sl_walk_deduct.append), target, lambda _f: [target], target_quality="all", skip_zones=[], frame_at=9.95, was_walking=True, stopped_at=9.99)  # type: ignore[arg-type]
+        self.assertEqual((round(sl_stat[0], 3), round(sl_walk[0], 3), round(sl_walk_deduct[0], 3)), (0.015, 0.045, 0.015))
 
         # 5. Post-ripple >=12.5s away check + frame-bound non-due brief ripple reset + flick 65px bobber guard.
         for mode_p, exp_ret in (("away", True), ("ripple", False), ("gold", False), ("weak", False)):

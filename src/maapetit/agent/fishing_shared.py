@@ -364,7 +364,7 @@ def confirm_cast_entered(
             return CastConfirmStopped()
         if not vision.is_tool_visible(check_frame):
             skip_stamina_ocr = False
-            if food_vision is not None and food_vision.ready:
+            if food_vision is not None and bool(getattr(food_vision, "ready", False)):
                 st = food_vision.inspect(check_frame)
                 stamina_alert = bool(st.hunger_zero) or bool(getattr(st, "low_stamina_toast", False))
                 if not stamina_alert:
