@@ -1,5 +1,5 @@
 type SettingsNavGroup = 'basic' | 'game' | 'connect' | 'system' | 'support';
-export interface TocItem {
+interface TocItem {
   id: string;
   labelKey: string;
   group: SettingsNavGroup;

@@ -831,8 +831,6 @@ export default {
     hotkeyToggleDesc: "키보드 키, 조합 키 및 마우스 측면 버튼 1 / 2 / 가운데 버튼 지원",
     pressEscCancel: "Esc로 취소",
     title: '설정',
-    clearSearch: '검색어 지우기',
-    searchEmpty: '일치하는 설정이 없습니다',
     autoSaveHint: '모든 변경 사항은 자동 저장됩니다',
     appearance: '외관',
     aiAssistant: 'AI 도우미',

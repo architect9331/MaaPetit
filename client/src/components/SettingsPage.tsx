@@ -1,7 +1,6 @@
 import { FloatingScroll } from '@/components/ui/FloatingScroll';
-import { PageFrame, PageHeader, PageHeaderTabs, PageToolbar } from '@/components/ui/PageFrame';
+import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
 import { Button } from '@/components/ui/Button';
-import { SettingsSearch, type SearchTarget, findSetting } from './settings/SettingsSearch';
 import { settingsPages, resolveSettingsTarget } from './settings/navigation';
 import { Fragment, type UIEvent, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -187,19 +186,19 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     return () => animation?.cancel();
   }, [effectiveSection, interfaceMotionEnabled]);
 
-  const [destination, setDestination] = useState<SearchTarget>();
+  const [destination, setDestination] = useState<ReturnType<typeof resolveSettingsTarget>>();
   useEffect(() => {
     if (!destination || destination.section !== effectiveSection) return;
-    const { anchor, label, option } = destination;
-    if (!anchor && !label) return;
+    const { anchor } = destination;
+    if (!anchor) return;
     let card: HTMLElement | null = null;
     let timer: number | undefined;
-    const highlight = label ? ['mp-setting-match'] : ['ring-2', 'ring-accent'];
+    const highlight = ['ring-2', 'ring-accent'];
     const clear = () => card?.classList.remove(...highlight);
     const frame = requestAnimationFrame(() => {
       const pane = scrollContainerRef.current;
       if (!pane) return;
-      card = anchor ? document.getElementById(anchor) : findSetting(pane, label, option);
+      card = document.getElementById(anchor);
       if (!card || !pane.contains(card)) return;
       for (let el: HTMLElement | null = card; el && el !== pane; el = el.parentElement) {
         if (el instanceof HTMLDetailsElement) el.open = true;
@@ -242,13 +241,6 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     setSettingsTargetSection(null);
   }, [projectInterface, settingsTargetSection, setSettingsTargetSection, tocItems]);
 
-  const search = (
-    <SettingsSearch pages={tocItems} onSelect={(target) => {
-      selectSection(target.section);
-      setDestination(target);
-    }} />
-  );
-
   const mobileToolbar = isMobile && (
     <PageHeaderTabs
       overflowLabel={t('common.more')}
@@ -276,7 +268,6 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
             />
           ) : undefined
         }
-        actions={isMobile ? undefined : search}
         context={
           <span className="max-sm:hidden text-xs text-text-muted whitespace-nowrap">
             {effectiveSection === 'about'
@@ -290,14 +281,8 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         }
         navigation={mobileToolbar || undefined}
       />
-      {isMobile && (
-        <PageToolbar className="[&>*]:w-full">
-          {search}
-        </PageToolbar>
-      )}
-
       {/* 主体区域：左侧纯文本目录 + 右侧单分组全宽内容 */}
-      <div className={clsx('mp-page-panes flex-1 min-h-0 flex overflow-hidden relative', !isMobile && 'mp-panes-under-header')}>
+      <div className="mp-page-panes mp-panes-under-header flex-1 min-h-0 flex overflow-hidden relative">
         {/* 桌面端：左侧固定目录索引 */}
         {!isMobile && (
           <FloatingScroll

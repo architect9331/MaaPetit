@@ -18,7 +18,7 @@ function resolveSettingsText(
 
 function TaskOptionCard({ optionKey, instanceId }: { optionKey: string; instanceId?: string }) {
   return (
-    <div data-setting-option={optionKey} className="px-4 py-3 border-t border-border first:border-t-0">
+    <div className="px-4 py-3 border-t border-border first:border-t-0">
       <OptionEditor instanceId={instanceId} optionKey={optionKey} globalScope />
     </div>
   );

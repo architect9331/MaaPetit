@@ -376,12 +376,12 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   --mp-pane-inset: var(--mp-page-inset);
   margin-top: calc(-1 * var(--mp-pane-inset));
 }
-/* Separate navigation and search rows must stay outside the pane hit area. */
+/* Separate navigation rows must stay outside the pane hit area. */
 .mp-page-split > .mp-page-toolbar {
   position: relative;
   z-index: 20;
 }
-:is(.mp-pane-nav, .mp-page-toolbar) + .mp-page-panes {
+.mp-pane-nav + .mp-page-panes {
   --mp-page-inset: 0px;
 }
 .mp-page-panes .mp-pane-scroll {
@@ -1293,10 +1293,6 @@ html.dark .mp-rail-tab:is(.active, .is-active) {
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-.mp-setting-match {
-  background-color: var(--color-bg-hover);
-  border-radius: var(--radius-md);
 }
 .mp-set-row-label {
   font-size: var(--text-reading);

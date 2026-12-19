@@ -831,8 +831,6 @@ export default {
     hotkeyToggleDesc: "支持键盘按键、组合键以及鼠标侧键 1 / 侧键 2 / 中键",
     pressEscCancel: "按 Esc 取消",
     title: '设置',
-    clearSearch: '清空搜索',
-    searchEmpty: '未找到相关设置',
     autoSaveHint: '所有修改自动保存',
     appearance: '外观',
     aiAssistant: 'AI 助手',
