@@ -202,7 +202,7 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
             </div>
           </div>
         </div>
-        <div className={card ? 'flex items-center gap-1' : 'flex items-center gap-1 w-full @[560px]:w-auto'}>
+        <div className={card ? 'flex flex-wrap items-center gap-1' : 'flex flex-wrap items-center gap-1 w-full @[560px]:w-auto'}>
           {(catalog || !card) && <SellerButton key={source} capacity={card ? 0 : capacity} records={records} card={card} source={source}
             renderCode={renderCode} renderPreview={renderPreview} />}
           {actions(item)}

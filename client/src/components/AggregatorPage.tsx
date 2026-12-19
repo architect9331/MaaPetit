@@ -45,7 +45,7 @@ import {
   type ShopFilterGroupKey,
 } from './aggregator/aggregatorShopFilters';
 import { loadShoppingList, MAX_SHOPPING_ITEMS, normalizeShoppingName, saveShoppingList, setShoppingQuantity, type ShoppingItem } from '@/aggregator/shoppingList';
-import { ShoppingList } from './aggregator/ShoppingList';
+import { QuantityControl, ShoppingList } from './aggregator/ShoppingList';
 import { aggregatorLikeKey, loadAggregatorLikes, optimisticAggregatorLikeCount, rollbackAggregatorLikeCount, saveAggregatorLikes, setAggregatorLikeState } from './aggregator/aggregatorLikes';
 import { AggregatorItemSubscriptionsPanel, ItemReminderForm } from './aggregator/AggregatorItemSubscriptionsPanel';
 import {
@@ -483,20 +483,20 @@ export default function AggregatorPage() {
       const name = String(item.item_name ?? '').trim();
       if (name) {
         const quantity = quantities.get(normalizeShoppingName(name)) ?? 0;
+        const product = {
+          itemName: name,
+          catalogCategory: typeof item.catalog_category === 'string' ? item.catalog_category : undefined,
+          catalogQuality: typeof item.catalog_quality === 'string' ? item.catalog_quality : undefined,
+        };
         const add = t('aggregator.addShoppingItem');
-        const label = quantity ? add + ' · ' + t('aggregator.shoppingCount', { count: quantity }) : add;
         actions.push(
-          <Button key="cart" variant="quiet" iconOnly={!quantity && view === 'card'}
-            className={view === 'list' ? 'w-16 justify-start!' : undefined}
-            icon={<ShoppingCart size={16} className={quantity ? 'text-accent' : undefined} />}
-            ariaLabel={label}
-            tooltip={label} onClick={() => changeQuantity({
-              itemName: name,
-              catalogCategory: typeof item.catalog_category === 'string' ? item.catalog_category : undefined,
-              catalogQuality: typeof item.catalog_quality === 'string' ? item.catalog_quality : undefined,
-            }, quantity + 1)}>
-            {quantity > 0 && <span className="block max-w-6 truncate text-accent tabular-nums">{quantity}</span>}
-          </Button>,
+          <div key="cart" className={view === 'list' ? 'flex w-[106px] justify-center' : 'flex'}>
+            {quantity > 0
+              ? <QuantityControl item={{ ...product, quantity }} allowRemoval
+                  onChange={value => changeQuantity(product, value)} />
+              : <Button variant="quiet" iconOnly icon={<ShoppingCart size={16} />}
+                  ariaLabel={add} tooltip={add} onClick={() => changeQuantity(product, 1)} />}
+          </div>,
         );
       }
     }

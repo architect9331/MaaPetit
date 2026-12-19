@@ -6,18 +6,21 @@ import { Button } from '../ui/Button';
 import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
 
-function QuantityControl({ item, onChange }: {
+export function QuantityControl({ item, onChange, allowRemoval = false }: {
+  allowRemoval?: boolean;
   item: ShoppingItem;
   onChange: (quantity: number) => void;
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<string>();
   const label = t('aggregator.quantity') + ' · ' + item.itemName;
-  return <div className="mp-segmented flex items-center shrink-0">
-    <Button size="sm" iconOnly icon={<Minus size={14} />} ariaLabel={'− ' + label}
-      disabled={item.quantity <= 1} onClick={() => onChange(item.quantity - 1)} />
+  const removing = allowRemoval && item.quantity === 1;
+  const minusLabel = removing ? t('aggregator.removeShoppingItem') : '− ' + label;
+  return <div className="mp-segmented shrink-0">
+    <Button size="sm" iconOnly icon={<Minus size={14} />} ariaLabel={minusLabel} tooltip={removing ? minusLabel : undefined}
+      disabled={!allowRemoval && item.quantity <= 1} onClick={() => onChange(item.quantity - 1)} />
     <input aria-label={label} inputMode="numeric" value={draft ?? item.quantity}
-      className="w-12 bg-transparent text-center tabular-nums text-body font-semibold"
+      className="w-10 min-w-0 bg-transparent text-center tabular-nums text-body font-semibold text-accent"
       onFocus={e => e.currentTarget.select()}
       onChange={e => {
         const value = e.target.value;
@@ -26,7 +29,10 @@ function QuantityControl({ item, onChange }: {
         if (Number(value) > 0) onChange(Number(value));
       }}
       onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-      onBlur={() => setDraft(undefined)} />
+      onBlur={() => {
+        if (allowRemoval && draft && Number(draft) === 0) onChange(0);
+        setDraft(undefined);
+      }} />
     <Button size="sm" iconOnly icon={<Plus size={14} />} ariaLabel={'+ ' + label}
       onClick={() => onChange(item.quantity + 1)} />
   </div>;

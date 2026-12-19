@@ -156,6 +156,19 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     expect(html).toContain('<time');
   });
 
+  it('edits the shared shopping quantity instead of the seller stock on each matching row', () => {
+    fixture.channel = 'shop';
+    fixture.shoppingList = [{ itemName: '复古绿色风衣', quantity: 17 }];
+    fixture.response = makeResponse('shop_items', [
+      { id: 'first', item_name: '复古绿色风衣', item_count: 2, price: 100 },
+      { id: 'second', item_name: '复古绿色风衣', item_count: 7, price: 100 },
+      { id: 'other', item_name: '玻璃花瓶', item_count: 3, price: 120 },
+    ]);
+    const html = renderToStaticMarkup(createElement(AggregatorPage));
+    expect(html.match(/value="17"/g)).toHaveLength(2);
+    expect(html).toContain(i18n.t('aggregator.addShoppingItem'));
+  });
+
   it('shows quantities and actions for saved and custom shopping list items', () => {
     fixture.activePanel = 'shoppingList';
     fixture.shoppingList = [
