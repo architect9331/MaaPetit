@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { DisclosureSummary } from '@/components/ui/Disclosure';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -75,6 +76,7 @@ function CopyBlock({
 
 /** Connection details for the user's own AI tool; this app never calls a model. */
 export function AiAssistantSection({ embedded = false }: { embedded?: boolean } = {}) {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const basePath = useAppStore((state) => state.basePath);
   const language = useAppStore((state) => state.language);
@@ -130,7 +132,7 @@ export function AiAssistantSection({ embedded = false }: { embedded?: boolean } 
         </div>
       </div>
 
-      <div className="p-4 border-t border-border space-y-4">
+      <div hidden={!show('aiAssistantSection.title')} className="p-4 border-t border-border space-y-4">
         <CopyBlock
           title="Claude Code"
           text={`claude mcp add maapetit -- "${python}" -m maapetit.mcp${flag}`}
@@ -147,7 +149,7 @@ export function AiAssistantSection({ embedded = false }: { embedded?: boolean } 
   );
   if (embedded)
     return (
-      <details id="card-ai-assistant" className="mp-card">
+      <details open={!show()} id="card-ai-assistant" className="mp-card">
         <DisclosureSummary className="px-4 py-3">{header}</DisclosureSummary>
         {content}
       </details>

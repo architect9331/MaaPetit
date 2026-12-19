@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, RotateCw, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -83,6 +84,7 @@ export function getAddressOptions(info: WebServerInfo | null) {
 }
 
 export function WebServerSection({ compact = false }: { compact?: boolean }) {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const {
     allowLanAccess,
@@ -259,9 +261,9 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
   return (
     <section id="section-webserver" className="@container space-y-5">
       {!compact && <h2 className="text-base font-bold text-text-primary">{t('webserver.title')}</h2>}
-      <div className="mp-card overflow-hidden">
+      <div hidden={!show('webserver.enabled', 'webserver.allowLanAccess', 'webserver.port', 'webserver.address')} className="mp-card overflow-hidden">
         {/* Row 1: Enable server */}
-        <div className="mp-set-row">
+        <div hidden={!show('webserver.enabled')} className="mp-set-row">
           <div className="flex flex-wrap items-center gap-2">
             <div className="mp-set-row-label">
               {t('webserver.enabled')}
@@ -285,7 +287,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
         </div>
 
         {/* Row 2: Allow LAN access */}
-        <div className="mp-set-row">
+        <div hidden={!show('webserver.allowLanAccess')} className="mp-set-row">
           <div className="mp-set-row-label">
             {t('webserver.allowLanAccess')}
             <Tooltip content={t('webserver.allowLanAccessHint')}>
@@ -306,7 +308,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
         </div>
 
         {/* Row 3: Listening port */}
-        <div className="mp-set-row">
+        <div hidden={!show('webserver.port')} className="mp-set-row">
           <div className="flex flex-wrap items-center gap-2">
             <div className="mp-set-row-label">
               {t('webserver.port')}
@@ -342,7 +344,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
             {t('webserver.statusUnavailable')}
           </div>
         ) : listeningAddress && selected && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-bg-tertiary/70 px-4 py-3 dark:bg-bg-tertiary/40">
+          <div hidden={!show('webserver.address')} className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-bg-tertiary/70 px-4 py-3 dark:bg-bg-tertiary/40">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
               <div className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-text-secondary">
                 {t('webserver.address')}
@@ -407,7 +409,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
         )}
       </div>
 
-      {listeningAddress ? (
+      {show('webserver.devices') && (listeningAddress ? (
         <WebDevices
           desktop
           serverInfo={info}
@@ -430,7 +432,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
             )}
           </div>
         </div>
-      )}
+      ))}
 
       <ConfirmDialog
         open={pendingLan !== null}

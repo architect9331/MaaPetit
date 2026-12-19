@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { useAppStore } from '@/stores/appStore';
@@ -6,6 +7,7 @@ import { HelpTip } from '@/components/ui/HelpTip';
 import { isTauri } from '@/utils/paths';
 
 export function BotControlCard() {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const delivery = useAppStore((state) => state.externalNotification.delivery);
   const setExternalNotificationDelivery = useAppStore(
@@ -23,7 +25,7 @@ export function BotControlCard() {
           {isTauri() ? t('notification.botRemoteBindLink') : t('settings.nav.notification')} →
         </button>
       </div>
-      <div className="mp-set-row">
+      <div hidden={!show('notification.botRemoteCardTitle', 'notification.botCommands')} className="mp-set-row">
         <div className="mp-set-row-left">
           <div className="mp-set-row-label">
             <span>{t('notification.botCommands')}</span>
@@ -38,7 +40,7 @@ export function BotControlCard() {
           />
         </div>
       </div>
-      <div className="mp-set-row !pl-8">
+      <div hidden={!show('notification.botRemoteCardTitle', 'notification.botControl')} className="mp-set-row !pl-8">
         <div className="mp-set-row-left">
           <div
             className={clsx(

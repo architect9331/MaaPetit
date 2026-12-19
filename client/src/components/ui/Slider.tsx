@@ -1,6 +1,11 @@
+import type { ComponentPropsWithoutRef } from 'react';
 import clsx from 'clsx';
 
-type SliderProps = ({ id: string; label?: never } | { id?: never; label: string }) & {
+type SliderPointerEvents = Pick<ComponentPropsWithoutRef<'input'>,
+  'onPointerDown' | 'onPointerUp' | 'onLostPointerCapture'
+>;
+
+type SliderProps = SliderPointerEvents & ({ id: string; label?: never } | { id?: never; label: string }) & {
   min: number;
   max: number;
   step: number;
@@ -11,9 +16,12 @@ type SliderProps = ({ id: string; label?: never } | { id?: never; label: string 
   onChange: (value: number) => void;
 };
 
-export function Slider({ id, label, min, max, step, value, percent, disabled, className, onChange }: SliderProps) {
+export function Slider({
+  id, label, min, max, step, value, percent, disabled, className, onChange, ...pointerEvents
+}: SliderProps) {
   return (
     <input
+      {...pointerEvents}
       type="range"
       id={id}
       aria-label={label}

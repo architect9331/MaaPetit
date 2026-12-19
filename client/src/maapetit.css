@@ -1267,6 +1267,14 @@ html.dark .mp-rail-tab:is(.active, .is-active) {
   line-height: 20px;
   color: var(--color-text-primary);
 }
+::highlight(settings-match) {
+  background-color: var(--mp-selected-border);
+  color: var(--color-text-primary);
+}
+.mp-settings .mp-card-title {
+  font-size: var(--text-reading);
+  font-weight: 600;
+}
 .mp-set-row {
   min-height: 48px;
   padding: 10px 16px;
