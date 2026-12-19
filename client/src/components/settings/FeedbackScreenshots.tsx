@@ -226,7 +226,7 @@ export function FeedbackScreenshots({ report, logs, onCopyText, onPacking }: {
                 <Thumbnail shot={item} />
               </button>
               <button type="button" aria-label={t('common.delete') + ' ' + (i + 1)}
-                className="absolute right-1 top-1 rounded-full bg-black/70 p-1 text-white"
+                className="absolute right-1 top-1 rounded-full bg-black/70 p-1 text-white enabled:hover:bg-[var(--color-danger-cta)]"
                 disabled={busy} onClick={() => setShots(shots.filter((_, j) => i !== j))}>
                 <X size={14} />
               </button>

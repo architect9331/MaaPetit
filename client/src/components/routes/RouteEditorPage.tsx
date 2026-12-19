@@ -146,7 +146,7 @@ function PointInspector({ point, index, known, map, readOnly, onChange, onRemove
     <div className="grid grid-cols-2 gap-2">
       <NumberField label="到达范围" value={point.radius} min={0.2} max={10} step={0.1} onChange={(radius) => onChange({ ...point, radius })} />
       <button type="button" role="switch" aria-checked={point.jump} onClick={() => onChange({ ...point, jump: !point.jump })}
-        className="flex items-center justify-between self-end rounded-lg border border-border px-2.5 py-1.5 text-xs">跳跃通过<SwitchTrack checked={point.jump} compact /></button>
+        className="flex items-center justify-between self-end rounded-lg border border-border px-2.5 py-1.5 text-xs enabled:hover:bg-bg-hover">跳跃通过<SwitchTrack checked={point.jump} compact /></button>
       <NumberField label="X" value={point.x} min={0} max={20000} step={0.1} onChange={(x) => onChange({ ...point, x })} />
       <NumberField label="Y" value={point.y} min={0} max={20000} step={0.1} onChange={(y) => onChange({ ...point, y })} />
     </div>
@@ -577,7 +577,7 @@ export function RouteEditorPage({ onClose }: { onClose: () => void }) {
                   setSelected(issue.index);
                   const target = route.points[issue.index];
                   canvas.current?.focus(target.x, target.y);
-                }} className={clsx('flex w-full items-start gap-1.5 rounded-lg px-2 py-1 text-left text-xs leading-5', issue.level === 'error' ? 'bg-error/10 text-error' : 'bg-warning/10 text-warning')}>
+                }} className={clsx('mp-hover-overlay flex w-full items-start gap-1.5 rounded-lg px-2 py-1 text-left text-xs leading-5', issue.level === 'error' ? 'bg-error/10 text-error' : 'bg-warning/10 text-warning')}>
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{issue.text}
                 </button>
               </li>)}

@@ -197,7 +197,9 @@ textarea.mp-input {
 :is(
   .mp-btn:not(.mp-btn-primary, .mp-btn-ghost, .mp-btn-danger, .mp-btn-warn),
   .mp-icon-btn, .mp-select-trigger, .mp-sidebar-toggle, button.mp-btn-selected, .mp-hover-overlay
-):hover:not(:disabled, [aria-disabled="true"]) {
+):hover:not(:disabled, [aria-disabled="true"]),
+button:enabled:hover > .mp-switch-track,
+input:enabled + .mp-switch-track:hover {
   background-image: linear-gradient(var(--color-bg-hover), var(--color-bg-hover));
 }
 .mp-btn:disabled {

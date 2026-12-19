@@ -73,7 +73,7 @@ export function ClawbotLab({ preview, onClose }: {
         <ShieldCheck className="h-4 w-4 text-accent" />
         <strong>微信 ClawBot</strong>
         <span className="text-xs text-accent">仅离线模拟</span>
-        <button type="button" className="ml-auto p-1" aria-label="关闭并清空模拟会话" onClick={onClose}>
+        <button type="button" className="ml-auto rounded-md p-1 hover:bg-bg-hover" aria-label="关闭并清空模拟会话" onClick={onClose}>
           <X className="h-4 w-4" />
         </button>
       </div>

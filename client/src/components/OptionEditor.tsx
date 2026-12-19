@@ -1515,7 +1515,8 @@ export function SwitchGrid({ instanceId, taskId, items, disabled = false }: Swit
         const itemDisabled = disabled || !!item.controllerIncompatible;
         return (
           <div key={item.optionKey} className={clsx('group/option flex items-center gap-1 px-2.5 py-2 text-xs rounded-lg border transition-colors min-w-0',
-            item.isChecked ? 'mp-btn-selected' : 'bg-bg-secondary text-text-secondary border-border hover:bg-bg-hover',
+            item.isChecked ? 'mp-btn-selected' : 'bg-bg-secondary text-text-secondary border-border',
+            !itemDisabled && 'mp-hover-overlay',
             itemDisabled && 'opacity-60')}>
             <Tooltip content={item.controllerIncompatible ? t('optionEditor.incompatibleController') : undefined}>
             <button
