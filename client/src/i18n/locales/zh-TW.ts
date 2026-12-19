@@ -821,6 +821,8 @@ export default {
     hotkeyToggleDesc: "支援鍵盤按鍵、組合鍵以及滑鼠側鍵 1 / 側鍵 2 / 中鍵",
     pressEscCancel: "按 Esc 取消",
     title: '設定',
+    clearSearch: '清空搜尋',
+    searchEmpty: '找不到相關設定',
     autoSaveHint: '所有變更自動儲存',
     appearance: '外觀',
     aiAssistant: 'AI 助手',

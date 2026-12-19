@@ -792,6 +792,8 @@ export default {
     hotkeyToggleDesc: "Hỗ trợ phím bàn phím, tổ hợp phím và nút bên 1 / nút bên 2 / nút giữa chuột",
     pressEscCancel: "Nhấn Esc để hủy",
     title: 'Cài đặt',
+    clearSearch: 'Xóa tìm kiếm',
+    searchEmpty: 'Không tìm thấy cài đặt phù hợp',
     autoSaveHint: 'Mọi thay đổi được lưu tự động',
     appearance: 'Giao diện',
     aiAssistant: 'Trợ lý AI',

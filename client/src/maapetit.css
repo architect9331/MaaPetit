@@ -1081,6 +1081,10 @@ html.dark .mp-rail-tab:is(.active, .is-active) {
   flex-direction: column;
   gap: 2px;
 }
+.mp-setting-match {
+  background-color: var(--color-bg-hover);
+  border-radius: var(--radius-md);
+}
 .mp-set-row-label {
   font-size: var(--text-reading);
   font-weight: 500;

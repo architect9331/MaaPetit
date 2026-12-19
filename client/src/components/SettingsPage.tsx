@@ -1,5 +1,6 @@
 import { FloatingScroll } from '@/components/ui/FloatingScroll';
 import { PageFrame, PageHeader } from '@/components/ui/PageFrame';
+import { SettingsSearch, type SearchTarget, findSetting } from './settings/SettingsSearch';
 import { settingsPages, resolveSettingsTarget } from './settings/navigation';
 import { Fragment, type UIEvent, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -185,22 +186,28 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     return () => animation?.cancel();
   }, [effectiveSection, interfaceMotionEnabled]);
 
-  const [destination, setDestination] = useState<ReturnType<typeof resolveSettingsTarget>>();
+  const [destination, setDestination] = useState<SearchTarget>();
   useEffect(() => {
-    if (!destination?.anchor || destination.section !== effectiveSection) return;
-    const { anchor } = destination;
+    if (!destination || destination.section !== effectiveSection) return;
+    const { anchor, label, option } = destination;
+    if (!anchor && !label) return;
     let card: HTMLElement | null = null;
     let timer: number | undefined;
-    const clear = () => card?.classList.remove('ring-2', 'ring-accent');
+    const highlight = label ? ['mp-setting-match'] : ['ring-2', 'ring-accent'];
+    const clear = () => card?.classList.remove(...highlight);
     const frame = requestAnimationFrame(() => {
-      card = document.getElementById(anchor);
-      if (!card || !scrollContainerRef.current?.contains(card)) return;
-      if (card instanceof HTMLDetailsElement) card.open = true;
+      const pane = scrollContainerRef.current;
+      if (!pane) return;
+      card = anchor ? document.getElementById(anchor) : findSetting(pane, label, option);
+      if (!card || !pane.contains(card)) return;
+      for (let el: HTMLElement | null = card; el && el !== pane; el = el.parentElement) {
+        if (el instanceof HTMLDetailsElement) el.open = true;
+      }
       card.scrollIntoView({
         behavior: interfaceMotionEnabled ? 'smooth' : 'instant',
         block: 'center',
       });
-      card.classList.add('ring-2', 'ring-accent');
+      card.classList.add(...highlight);
       timer = window.setTimeout(clear, 1500);
     });
     return () => {
@@ -270,8 +277,12 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
             </button>
           )}
           <h1 className="mp-page-title">{t('settings.title')}</h1>
+          <SettingsSearch pages={tocItems} onSelect={(target) => {
+            selectSection(target.section);
+            setDestination(target);
+          }} />
         </div>
-        <div className="mp-page-header-right">
+        <div className="mp-page-header-right max-sm:hidden">
           <span className="text-xs text-text-muted whitespace-nowrap">
             {effectiveSection === 'about'
               ? null

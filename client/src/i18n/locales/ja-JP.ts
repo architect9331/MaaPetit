@@ -821,6 +821,8 @@ export default {
     hotkeyToggleDesc: "キーボードキー、組み合わせキー、マウスサイドボタン 1 / 2 / 中央ボタンに対応",
     pressEscCancel: "Esc でキャンセル",
     title: '設定',
+    clearSearch: '検索をクリア',
+    searchEmpty: '該当する設定がありません',
     autoSaveHint: 'すべての変更は自動保存されます',
     appearance: '外観',
     aiAssistant: 'AI アシスタント',

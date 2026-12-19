@@ -821,6 +821,8 @@ export default {
     hotkeyToggleDesc: "Supports keyboard keys, shortcuts, and mouse Side 1 / Side 2 / Middle buttons",
     pressEscCancel: "Press Esc to cancel",
     title: 'Settings',
+    clearSearch: 'Clear search',
+    searchEmpty: 'No matching settings',
     autoSaveHint: 'All changes saved automatically',
     appearance: 'Appearance',
     aiAssistant: 'AI Assistant',
