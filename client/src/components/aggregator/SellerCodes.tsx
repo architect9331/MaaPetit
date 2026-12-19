@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, Ellipsis, Hash } from 'lucide-react';
+import { ChevronDown, ChevronLeft, Ellipsis } from 'lucide-react';
 import type { AggregatorItem } from '@/market/contract';
 import type { AggregatorSource } from '@/types/config';
 import { Button } from '../ui/Button';
@@ -144,7 +144,7 @@ export function SellerButton({ records, itemName, source, capacity, card = false
       {preview.slice(0, capacity).map(code => <span key={code} className="flex">{renderPreview(code)}</span>)}
       {(!inline || !result || result.count > capacity || open) && (
         <Button ref={anchorRef} variant="quiet" iconOnly={inline} ariaLabel={label}
-          icon={inline ? <Ellipsis size={16} /> : capacity ? <Hash size={15} /> : undefined}
+          icon={inline ? <Ellipsis size={16} /> : capacity ? <ChevronLeft size={16} /> : undefined}
           trailing={!capacity && !loading && <ChevronDown size={14} className={open ? 'rotate-180' : undefined} />}
           tooltip={inline ? label : undefined} loading={loading && !open}
           aria-haspopup={showDialog ? 'dialog' : undefined} aria-expanded={showDialog ? open : undefined}
