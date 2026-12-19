@@ -15,6 +15,7 @@ import { SortableContext, rectSortingStrategy } from '@dnd-kit/sortable';
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { getAccentInfoList, type AccentColor, type CustomAccent } from '@/themes';
+import { UiScaleControl } from './UiScaleControl';
 import { SortableAccentTile } from './SortableAccentTile';
 import { isTauri } from '@/utils/windowUtils';
 import { getApiBase } from '@/utils/backendApi';
@@ -91,7 +92,16 @@ export function AppearanceSection({
 
   return (
     <section id="section-appearance" className="space-y-4">
-      <h2 className="text-base font-bold text-text-primary">{t('settings.nav.appearance')}</h2>
+      <h2
+        className={clsx(
+          'text-base font-bold text-text-primary',
+          isTauri() && '[@media(max-height:360px)]:sr-only',
+        )}
+      >
+        {t('settings.nav.appearance')}
+      </h2>
+
+      {isTauri() && <UiScaleControl />}
 
       {/* 语言（3 列网格） */}
       <div className="mp-card">
