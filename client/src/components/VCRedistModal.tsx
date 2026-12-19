@@ -1,3 +1,4 @@
+import { TitleBar } from './TitleBar';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Loader2, CheckCircle, XCircle } from 'lucide-react';
@@ -201,9 +202,10 @@ export function VCRedistModal({ show, onClose }: VCRedistModalProps) {
   return (
     <div
       data-mp-blocking-modal="true"
-      className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-50 flex items-center justify-center bg-bg-panel p-6 sm:p-10"
+      className="mp-startup-screen fixed inset-0 z-50 flex items-center justify-center bg-bg-panel p-6 sm:p-10"
     >
-      <div className="w-full max-w-[480px] flex flex-col gap-4">
+      <TitleBar canClose={canClose} />
+      <div className="w-full max-w-[480px] max-h-full overflow-y-auto flex flex-col gap-4">
         <span className="text-xs font-semibold text-error">{t('vcredist.missingBadge')}</span>
         <h1 className="text-2xl font-semibold leading-8 text-text-primary">
           {t('vcredist.title', '缺少运行库或版本过旧')}

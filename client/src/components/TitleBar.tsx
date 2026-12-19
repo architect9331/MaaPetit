@@ -4,11 +4,11 @@ import { Minus, Square, X, Copy } from 'lucide-react';
 import { flushFileLogs, loggers } from '@/utils/logger';
 import { hasCustomTitleBar } from './TopBarUpdateIndicator';
 
-export function TitleBar() {
-  return hasCustomTitleBar() ? <WindowControls /> : null;
+export function TitleBar({ canClose = true }: { canClose?: boolean }) {
+  return hasCustomTitleBar() ? <WindowControls canClose={canClose} /> : null;
 }
 
-function WindowControls() {
+function WindowControls({ canClose }: { canClose: boolean }) {
   const { t } = useTranslation();
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -94,7 +94,8 @@ function WindowControls() {
       </button>
       <button
         onClick={handleClose}
-        className="h-full flex items-center justify-center text-text-secondary hover:bg-red-500 hover:text-white transition-colors"
+        disabled={!canClose}
+        className="h-full flex items-center justify-center text-text-secondary enabled:hover:bg-red-500 enabled:hover:text-white disabled:opacity-40 transition-colors"
         aria-label={t('windowControls.close')}
       >
         <X className="w-4 h-4" />

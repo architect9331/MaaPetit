@@ -1,3 +1,4 @@
+import { TitleBar } from './TitleBar';
 import { useTranslation } from 'react-i18next';
 import { Download } from 'lucide-react';
 import { exit } from '@tauri-apps/plugin-process';
@@ -84,9 +85,10 @@ export function BadPathModal({ show, type }: BadPathModalProps) {
   return (
     <div
       data-mp-blocking-modal="true"
-      className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-50 flex items-center justify-center bg-bg-primary p-6 sm:p-10"
+      className="mp-startup-screen fixed inset-0 z-50 flex items-center justify-center bg-bg-primary p-6 sm:p-10"
     >
-      <div className="w-full max-w-[480px] flex flex-col gap-4">
+      <TitleBar />
+      <div className="w-full max-w-[480px] max-h-full overflow-y-auto flex flex-col gap-4">
         <span className="text-xs font-semibold text-error">{kickerTitle}</span>
         <h1 className="text-2xl font-semibold leading-8 text-text-primary">{mainTitle}</h1>
         <p className="text-sm leading-[22px] text-text-secondary">{mainDescription}</p>

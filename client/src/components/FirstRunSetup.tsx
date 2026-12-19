@@ -1,3 +1,4 @@
+import { TitleBar } from './TitleBar';
 import { buildInitialPresetSelection, getStarterPresets } from '@/utils/starterPresets';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -352,17 +353,18 @@ export function FirstRunSetup() {
   return (
     <ModalPortal>
       <div
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="first-run-title"
         data-mp-blocking-modal="true"
-        className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-[150] flex items-center justify-center p-3 sm:p-4 lg:p-6"
+        className="mp-startup-screen fixed inset-0 z-[150] flex items-center justify-center p-3 sm:p-4 lg:p-6"
         style={{ backgroundColor: 'var(--color-bg-panel)' }}
       >
+        <TitleBar />
         <div
-          ref={panelRef}
-          tabIndex={-1}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="first-run-title"
-          className="mxu-overlay-surface flex flex-col w-full max-w-[700px] max-h-[calc(100vh-var(--mp-titlebar-height,0px)-24px)] rounded-xl border border-border bg-bg-primary shadow-2xl overflow-hidden outline-none focus:outline-none"
+          className="mxu-overlay-surface flex flex-col w-full max-w-[700px] max-h-full rounded-xl border border-border bg-bg-primary shadow-2xl overflow-hidden outline-none focus:outline-none"
         >
           <div
             data-testid="first-run-scroll-body"
