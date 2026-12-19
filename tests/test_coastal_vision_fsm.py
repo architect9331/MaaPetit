@@ -1366,6 +1366,77 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         )
         self.assertTrue(isinstance(plan_fresh, cv_mod._ReleaseCancelled) and plan_fresh.on_red)
 
+        # 5. Round 24 R1 + F1: duplicate red frames during down & lateral cancel pulls never shortcut on_red=True,
+        # while down pull scales past 240 into chunked moves and accepts fresh red on subsequent frame.
+        down_dup_moves: list[tuple[int, int]] = []
+        plan_down_dup = cv_mod._execute_cancel_pull(
+            cv_mod._ExitNeedCancelPull("duration_reached", abort_triggered=True, target=tk),
+            runtime=SimpleNamespace(stopped=False, controller=object(), capture=lambda: f0, sleep=lambda _s: None, log=lambda *_a, **_kw: None),  # type: ignore[arg-type]
+            servo=sv_hi, evidence=cv_mod._AimEvidence(last_frame=f0, last_ret=red), detect_reticle=lambda *_a: red,
+            move_fn=lambda _c, dx, dy, **_kw: down_dup_moves.append((dx, dy)),
+            ocean_side="right", cancel_direction="down", verify_fish_before_release=True,
+            quality_policy="all", track_coastal_target=True, fast_red_release=False, scaled_cancel_pull=True,
+        )
+        self.assertTrue(isinstance(plan_down_dup, cv_mod._ReleaseCancelled) and not plan_down_dup.on_red and len(down_dup_moves) > 5)
+
+        down_seq, down_ok_moves = iter([f0, f1]), []
+        plan_down_ok = cv_mod._execute_cancel_pull(
+            cv_mod._ExitNeedCancelPull("timeout", abort_triggered=False, target=tk),
+            runtime=SimpleNamespace(stopped=False, controller=object(), capture=lambda: next(down_seq, f1), sleep=lambda _s: None, log=lambda *_a, **_kw: None),  # type: ignore[arg-type]
+            servo=sv_hi, evidence=cv_mod._AimEvidence(last_frame=f0, last_ret=red), detect_reticle=lambda *_a: red,
+            move_fn=lambda _c, dx, dy, **_kw: down_ok_moves.append((dx, dy)),
+            ocean_side="right", cancel_direction="down", verify_fish_before_release=True,
+            quality_policy="all", track_coastal_target=True, fast_red_release=False, scaled_cancel_pull=True,
+        )
+        self.assertTrue(isinstance(plan_down_ok, cv_mod._ReleaseCancelled) and plan_down_ok.on_red and len(down_ok_moves) > 4)
+
+        lat_dup_moves: list[tuple[int, int]] = []
+        plan_lat_dup = cv_mod._execute_cancel_pull(
+            cv_mod._ExitNeedCancelPull("duration_reached", abort_triggered=True, target=tk),
+            runtime=SimpleNamespace(stopped=False, controller=object(), capture=lambda: f0, sleep=lambda _s: None, log=lambda *_a, **_kw: None),  # type: ignore[arg-type]
+            servo=sv_hi, evidence=cv_mod._AimEvidence(last_frame=f0, last_ret=red), detect_reticle=lambda *_a: red,
+            move_fn=lambda _c, dx, dy, **_kw: lat_dup_moves.append((dx, dy)),
+            ocean_side="right", cancel_direction="left", verify_fish_before_release=True,
+            quality_policy="all", track_coastal_target=True, fast_red_release=False, scaled_cancel_pull=True,
+        )
+        self.assertTrue(isinstance(plan_lat_dup, cv_mod._ReleaseCancelled) and not plan_lat_dup.on_red and len(lat_dup_moves) > 0)
+
+        # 6. Round 24 R2: after _confirm_verified_hit returns a recheck red on f2, steering snapshots f2 (not f1)
+        # so a duplicate f2 red on immediate abort/timeout cannot bypass cancel pull as a "fresh" red frame.
+        f3 = np.full((720, 1280, 3), 75, dtype=np.uint8)
+        r2_caps = iter([f1, f2, f2, f2])
+        r2_moves: list[tuple[int, int]] = []
+        r2_rt = SimpleNamespace(
+            stopped=False, controller=object(), capture_vertical_scale=1.0, frame_viewport=None,
+            capture=lambda: next(r2_caps, f3), sleep=lambda _s: None,
+            log=lambda *_a, **_kw: None, find_text=lambda *_a, **_kw: None,
+        )
+        seen_cancel_plans: list[cv_mod._ReleaseCancelled] = []
+        orig_settle_cancel = cv_mod._settle_cancelled_release
+
+        def _spy_settle_cancel(*a, **kw):
+            seen_cancel_plans.append(a[0])
+            return orig_settle_cancel(*a, **kw)
+
+        with (
+            patch("maapetit.agent.navigation.controller.relative_camera", side_effect=lambda _c, dx, dy, **_kw: r2_moves.append((dx, dy)) or True),
+            patch.object(fv_mod, "set_left_hold", return_value=True),
+            patch.object(cv_mod, "_settle_cancelled_release", side_effect=_spy_settle_cancel),
+        ):
+            r2_out = cv_mod.aim_and_cast_reticle(
+                r2_rt, SimpleNamespace(release=lambda: None, check=lambda: None),  # type: ignore[arg-type]
+                SimpleNamespace(detect_cast_reticle=lambda img, *_a, **_kw: hit if img is f1 else (red if img is f2 else miss_far)),  # type: ignore[arg-type]
+                SimpleNamespace(tool_tab_ready=False, rod_action_ready=False, click_ready=False, is_bite_prompt_visible=lambda _f: False),  # type: ignore[arg-type]
+                mode="strict", ocean_side="right", initial_target=target, direct_first_move=True,
+                verify_fish_before_release=True, initial_frame=f0, timeout_s=4.0,
+                fish_detector=lambda _f: [target],
+                abort_check=lambda _f, _r: "duration_reached" if len(r2_moves) >= 1 else None,
+            )
+        self.assertEqual(r2_out.status, "cancelled")
+        self.assertEqual(len(seen_cancel_plans), 1)
+        self.assertFalse(seen_cancel_plans[0].on_red)
+        self.assertGreater(len(r2_moves), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

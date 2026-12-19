@@ -807,6 +807,7 @@ def _approach_shore_airwall(
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
     plan_line_with_seg: Callable[[Frame, InlandSegResult | None], LineContour2DPlan] | None = None,
+    bank_aware: bool = False,
 ) -> _ShoreApproachResult:
     """Walk toward the fish/water until reaching the shoreline edge, avoiding unnecessary air-wall grinding."""
     keys = _choose_shore_approach_keys(target, water_mask=water_mask)
@@ -969,24 +970,34 @@ def _approach_shore_airwall(
         now=task_time.monotonic(),
     )
     matched = match_fish_shadow(fishes, (exp_x, exp_y), max_distance=185.0, is_gold=target.is_gold)
-    if matched is not None and is_fish_separated_by_land_barrier(matched, cur_water_mask):
+    if matched is not None and is_fish_separated_by_land_barrier(
+        matched, cur_water_mask, bank_aware=bank_aware
+    ):
         alt_ready = [
-            f for f in fishes if f is not matched and is_ready_to_cast_inland(f, water_mask=cur_water_mask)
+            f
+            for f in fishes
+            if f is not matched
+            and is_ready_to_cast_inland(f, water_mask=cur_water_mask, bank_aware=bank_aware)
         ]
         if alt_ready:
             matched = alt_ready[0]
         else:
             alt_unblocked = [
-                f for f in fishes if f is not matched and not is_fish_separated_by_land_barrier(f, cur_water_mask)
+                f
+                for f in fishes
+                if f is not matched
+                and not is_fish_separated_by_land_barrier(f, cur_water_mask, bank_aware=bank_aware)
             ]
             if alt_unblocked:
                 matched = alt_unblocked[0]
     if matched is None and fishes:
-        ready = [f for f in fishes if is_ready_to_cast_inland(f, water_mask=cur_water_mask)]
+        ready = [f for f in fishes if is_ready_to_cast_inland(f, water_mask=cur_water_mask, bank_aware=bank_aware)]
         if ready:
             matched = ready[0]
         else:
-            unblocked = [f for f in fishes if not is_fish_separated_by_land_barrier(f, cur_water_mask)]
+            unblocked = [
+                f for f in fishes if not is_fish_separated_by_land_barrier(f, cur_water_mask, bank_aware=bank_aware)
+            ]
             matched = unblocked[0] if unblocked else fishes[0]
     return _ShoreApproachResult(
         matched, prev_frame, keys, moved_pulses, cum_dx, cum_dy, hit_airwall, water_mask=cur_water_mask
@@ -3815,6 +3826,7 @@ def _run_confirmed_school_session(
                     segment_frame=segment_frame,
                     detect_fish_with_water=detect_patrol_fish_with_water,
                     plan_line_with_seg=plan_frame_with_seg,
+                    bank_aware=bank_aware,
                 )
         if runtime.stopped:
             counters.stop_reason = "手动停止"
@@ -4170,8 +4182,6 @@ def _emit_inland_telemetry(
         aim_ticks = int(budget.count("aim_tick"))
         if aim_ticks > 0:
             phase_detail["aim_ticks"] = aim_ticks
-        if phase_detail:
-            extra["phase_detail"] = phase_detail
         phase_parts = [
             f"{label}={val:.1f}s"
             for label, val in (
@@ -4190,6 +4200,8 @@ def _emit_inland_telemetry(
             log_fn = getattr(runtime, "log", None)
             if callable(log_fn):
                 log_fn(f"阶段耗时明细：{'，'.join(phase_parts)}。", detail=True, after_stop=True)
+    else:
+        phase_detail = {}
     if counters.hud_recheck_false_stops > 0:
         extra["hud_recheck_false_stops"] = counters.hud_recheck_false_stops
     if counters.miss_causes:
@@ -4215,30 +4227,39 @@ def _emit_inland_telemetry(
         if plan_ticks > 0:
             extra["water_edge_fallback_ratio"] = round(fallback_ticks / plan_ticks, 3)
             extra["water_edge_fallback_ticks"] = fallback_ticks
-    record_task_metrics(
-        mode="inland_lake",
-        casts=counters.casts,
-        catches=counters.catches,
-        gold_catches=counters.gold_catches,
-        eats=counters.eats,
-        grid_steps=patrol.grid_steps,
-        aim_cancels=counters.aim_cancels,
-        cancel_reasons=dict(counters.cancel_reasons),
-        escaped=counters.escaped,
-        misses=counters.misses,
-        timeouts=counters.misses,
-        target_quality=target_quality,
-        patrol_strategy=patrol_strategy,
-        cast_strategy=cast_strategy_key,
-        knock_sound_gate=knock_sound_requested,
-        route_end_mode=route_end_mode,
-        enable_sprint=enable_sprint,
-        line_model=line_model,
-        seg_backend=seg_backend,
-        stop_reason=t_stop_reason,
-        **counters.eat_metrics.summary(),
-        **extra,
-    )
+    eat_summary = counters.eat_metrics.summary()
+    metrics_payload: dict[str, object] = {
+        k: v
+        for k, v in {
+            "mode": "inland_lake",
+            "casts": counters.casts,
+            "catches": counters.catches,
+            "gold_catches": counters.gold_catches,
+            "eats": counters.eats,
+            "grid_steps": patrol.grid_steps,
+            "aim_cancels": counters.aim_cancels,
+            "cancel_reasons": dict(counters.cancel_reasons),
+            "escaped": counters.escaped,
+            "misses": counters.misses,
+            "timeouts": counters.misses,
+            "target_quality": target_quality,
+            "patrol_strategy": patrol_strategy,
+            "cast_strategy": cast_strategy_key,
+            "knock_sound_gate": knock_sound_requested,
+            "route_end_mode": route_end_mode,
+            "enable_sprint": enable_sprint,
+            "line_model": line_model,
+            "seg_backend": seg_backend,
+            "stop_reason": t_stop_reason,
+            **eat_summary,
+            **extra,
+        }.items()
+        if v is not None
+    }
+    # Reserve top-level key budget (<=32 in telemetry._sanitize_value) for all upstream fields first.
+    if phase_detail and len(metrics_payload) < 32:
+        metrics_payload["phase_detail"] = phase_detail
+    record_task_metrics(**metrics_payload)
 
 
 def _setup_knock_gate(
@@ -5179,18 +5200,21 @@ def _run_inland_session(
                     if closer is not None:
                         castable = [closer]
                     else:
+                        observed_retry_target = retry.target
                         other_ready = [
                             f
                             for f in castable
-                            if is_ready_to_cast_inland(
+                            if f is not observed_retry_target
+                            and is_ready_to_cast_inland(
                                 f, water_mask=water_mask, bank_aware=cast_strategy.key == "adaptive_flick",
                             )
                             and math.hypot(f.cx - prev_retry_target.cx, f.cy - prev_retry_target.cy)
                             > SKIP_ZONE_RADIUS_PX
+                            and math.hypot(f.cx - observed_retry_target.cx, f.cy - observed_retry_target.cy)
+                            > SKIP_ZONE_RADIUS_PX
                         ]
                         if other_ready:
-                            retry.target = prev_retry_target
-                            switching_from_retry_target = prev_retry_target
+                            switching_from_retry_target = observed_retry_target
                             castable = other_ready
                         else:
                             castable = []

@@ -5740,17 +5740,40 @@ def _execute_cancel_pull(
     # Pull both shoreward and back toward the player's feet so curved beaches & wading
     # positions reach dry land reliably within max cast radius.
     if cancel_direction == "down":
-        for cancel_dx, cancel_dy in [(0, 240)] * 5:
+        down_step = (
+            max(240, min(1400, int(round(120.0 * servo.gain_y))))
+            if scaled_cancel_pull
+            else 240
+        )
+        for _ in range(5):
             if runtime.stopped:
                 return _ReleaseStopped(frame=evidence.last_frame)
-            move_fn(runtime.controller, cancel_dx, cancel_dy, humanize=False)
+            pull_ref = (
+                evidence.last_frame[::16, ::16].copy()
+                if (scaled_cancel_pull and evidence.last_frame is not None)
+                else None
+            )
+            chunks = (
+                _split_reticle_move(0, down_step, max_dx_chunk=460, max_dy_chunk=260)
+                if scaled_cancel_pull
+                else [(0, 240)]
+            )
+            for idx, (cdx, cdy) in enumerate(chunks):
+                if idx and scaled_cancel_pull:
+                    runtime.sleep(_CAST_CHUNK_GAP_S)
+                move_fn(runtime.controller, cdx, cdy, humanize=False)
             runtime.sleep(0.07)
             chk = runtime.capture()
+            chk_fresh = (
+                pull_ref is None
+                or chk[::16, ::16].shape != pull_ref.shape
+                or not np.array_equal(chk[::16, ::16], pull_ref)
+            )
             evidence.last_frame = chk
             r_chk = detect_reticle(chk, None)
             evidence.last_ret = r_chk
             accepted, clear_source = _accept_pull_hit(r_chk)
-            if accepted and r_chk is not None:
+            if chk_fresh and accepted and r_chk is not None:
                 evidence.record_hit(chk, r_chk)
                 runtime.log(
                     f"回拉取消途中抛竿落点实线命中鱼影（cov={r_chk.coverage:.2f}, tr={r_chk.transitions}），立即松手抛竿。",
@@ -5762,7 +5785,7 @@ def _execute_cancel_pull(
                     target=target,
                     clear_target_source=clear_source,
                 )
-            if r_chk is not None and r_chk.state == "red":
+            if chk_fresh and r_chk is not None and r_chk.state == "red":
                 evidence.record_red(chk, r_chk)
                 return _ReleaseCancelled(reason=reason, on_red=True, target=target)
         return _ReleaseCancelled(reason=reason, on_red=False, target=target)
@@ -5814,6 +5837,11 @@ def _execute_cancel_pull(
                 drag_dx, drag_dy = land_dir * blind_dx, blind_dy
         else:
             drag_dx, drag_dy = land_dir * 260, 180
+        pull_ref = (
+            evidence.last_frame[::16, ::16].copy()
+            if (scaled_cancel_pull and evidence.last_frame is not None)
+            else None
+        )
         chunks = _split_reticle_move(drag_dx, drag_dy, max_dx_chunk=460, max_dy_chunk=260)
         for idx, (cdx, cdy) in enumerate(chunks):
             if idx and scaled_cancel_pull:
@@ -5821,12 +5849,18 @@ def _execute_cancel_pull(
             move_fn(runtime.controller, cdx, cdy, humanize=False)
         runtime.sleep(0.065)
         chk = runtime.capture()
+        chk_fresh = (
+            pull_ref is None
+            or chk[::16, ::16].shape != pull_ref.shape
+            or not np.array_equal(chk[::16, ::16], pull_ref)
+        )
         evidence.last_frame = chk
         r_chk = detect_reticle(chk, None)
         evidence.last_ret = r_chk
-        r_hint = r_chk
+        if chk_fresh:
+            r_hint = r_chk
         accepted, clear_source = _accept_pull_hit(r_chk)
-        if accepted and r_chk is not None:
+        if chk_fresh and accepted and r_chk is not None:
             evidence.record_hit(chk, r_chk)
             runtime.log(
                 f"回拉取消途中抛竿落点实线命中鱼影（cov={r_chk.coverage:.2f}, tr={r_chk.transitions}），立即松手抛竿。",
@@ -5838,7 +5872,7 @@ def _execute_cancel_pull(
                 target=target,
                 clear_target_source=clear_source,
             )
-        if r_chk is not None and r_chk.state == "red":
+        if chk_fresh and r_chk is not None and r_chk.state == "red":
             evidence.record_red(chk, r_chk)
             return _ReleaseCancelled(reason=reason, on_red=True, target=target)
     return _ReleaseCancelled(reason=reason, on_red=False, target=target)
@@ -7136,6 +7170,8 @@ def aim_and_cast_reticle(
                 if recheck_res.ret is None:
                     continue
                 ret = recheck_res.ret
+                if evidence.last_aim_frame is not None:
+                    frame = evidence.last_aim_frame
 
             elif ret.state == "hit" and hit_allowed:
                 direct_res = _confirm_direct_hit(
