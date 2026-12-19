@@ -45,24 +45,29 @@ function scalarEnergy(
   score: CandidateScore,
   strictNoByproduct: boolean,
   objective: SolveMultiRecipeParams['objective'],
+  maxByproduct: number,
 ): number {
+  const excessByproduct = Math.max(0, score.byproductJudgments - maxByproduct);
   const byproductPenalty = strictNoByproduct ? 25 : 0.5;
+  const excessPenalty = excessByproduct * 25;
   if (objective === 'max_expected') {
     return (
       score.expectedYield * 10
       + score.targetJudgments * 0.01
       - score.byproductJudgments * byproductPenalty
+      - excessPenalty
     );
   }
   return (
     score.targetJudgments
     + score.expectedYield * 0.05
     - score.byproductJudgments * byproductPenalty
+    - excessPenalty
   );
 }
 
 /**
- * 基于切比雪夫距离（八邻域）矩阵目标的确定性模拟退火（Simulated Annealing）深度优化。
+ * 基于 fastEvaluateMultiGrid 目标函数的确定性模拟退火（Simulated Annealing）深度优化。
  *
  * 在给定地形、障碍、花色库存与防串色约束下，通过两格互换、单格增删改色与三格轮换操作，
  * 跳出贪心/局部相邻互换的局部最优，寻找更高的目标判定数或期望产出。
@@ -108,11 +113,11 @@ export function annealFlowerCandidate(
   let spare = params.quantityMode === 'auto_split' ? field.totalUnused : Infinity;
 
   const trialChecks = context.rankCount > 1 ? new Array<number>(context.rankCount) : undefined;
-  let curScore = fastEvaluateMultiGrid(grid, context, trialChecks);
-  if (trialChecks) curScore.checksByRank = trialChecks.slice();
-  let curEnergy = scalarEnergy(curScore, params.strictNoByproduct, params.objective);
+  let bestScore = fastEvaluateMultiGrid(grid, context, trialChecks);
+  if (trialChecks) bestScore.checksByRank = trialChecks.slice();
+  let maxByproduct = bestScore.byproductJudgments;
+  let curEnergy = scalarEnergy(bestScore, params.strictNoByproduct, params.objective, maxByproduct);
 
-  let bestScore = curScore;
   const bestGrid = grid.slice();
   const bestRemaining = remaining.slice();
   let bestSpare = spare;
@@ -128,19 +133,56 @@ export function annealFlowerCandidate(
   const baseTemp = params.objective === 'max_expected' ? 1.8 : 2.2;
   const endTemp = 0.02;
 
+  let temp = baseTemp;
+
+  // 统一评估候选转移：若突破当前最优但被 onImprove 拒绝（如引入受阻/破坏多目标下限），
+  // 则立即回滚转移，防止搜索链陷入不可行势阱反复触发全量 evaluateGarden。
+  const tryAccept = (revert: () => void): void => {
+    const nextScore = fastEvaluateMultiGrid(grid, context, trialChecks);
+    if (nextScore.byproductJudgments > maxByproduct) {
+      revert();
+      return;
+    }
+
+    const nextEnergy = scalarEnergy(nextScore, params.strictNoByproduct, params.objective, maxByproduct);
+    const delta = nextEnergy - curEnergy;
+    if (delta < 0 && rand() >= Math.exp(delta / temp)) {
+      revert();
+      return;
+    }
+
+    if (isBetterScore(nextScore, bestScore, params.strictNoByproduct, params.objective)) {
+      const candidateScore: CandidateScore = trialChecks
+        ? { ...nextScore, checksByRank: trialChecks.slice() }
+        : nextScore;
+      if (!onImprove(grid, candidateScore)) {
+        revert();
+        return;
+      }
+      bestScore = candidateScore;
+      maxByproduct = candidateScore.byproductJudgments;
+      bestGrid.set(grid);
+      for (let c = 0; c < choices; c++) bestRemaining[c] = remaining[c];
+      bestSpare = spare;
+      curEnergy = scalarEnergy(candidateScore, params.strictNoByproduct, params.objective, maxByproduct);
+      return;
+    }
+
+    curEnergy = nextEnergy;
+  };
+
   for (let cycle = 0; cycle < cycles; cycle++) {
     if (cycle > 0) {
       // 第二轮从迄今最优解温和回火，进一步精修
       grid.set(bestGrid);
       for (let c = 0; c < choices; c++) remaining[c] = bestRemaining[c];
       spare = bestSpare;
-      curScore = bestScore;
-      curEnergy = scalarEnergy(curScore, params.strictNoByproduct, params.objective);
+      curEnergy = scalarEnergy(bestScore, params.strictNoByproduct, params.objective, maxByproduct);
     }
 
     const startTemp = cycle === 0 ? baseTemp : baseTemp * 0.45;
     const cooling = Math.pow(endTemp / startTemp, 1 / stepsPerCycle);
-    let temp = startTemp;
+    temp = startTemp;
 
     for (let step = 0; step < stepsPerCycle; step++) {
       temp *= cooling;
@@ -156,27 +198,10 @@ export function annealFlowerCandidate(
         const b = grid[j];
         grid[i] = b;
         grid[j] = a;
-
-        const nextScore = fastEvaluateMultiGrid(grid, context, trialChecks);
-        const nextEnergy = scalarEnergy(nextScore, params.strictNoByproduct, params.objective);
-        const delta = nextEnergy - curEnergy;
-
-        if (delta >= 0 || rand() < Math.exp(delta / temp)) {
-          if (trialChecks) nextScore.checksByRank = trialChecks.slice();
-          curScore = nextScore;
-          curEnergy = nextEnergy;
-          if (isBetterScore(nextScore, bestScore, params.strictNoByproduct, params.objective)) {
-            if (onImprove(grid, nextScore)) {
-              bestScore = nextScore;
-              bestGrid.set(grid);
-              for (let c = 0; c < choices; c++) bestRemaining[c] = remaining[c];
-              bestSpare = spare;
-            }
-          }
-        } else {
+        tryAccept(() => {
           grid[i] = a;
           grid[j] = b;
-        }
+        });
       } else if (moveType < 0.85) {
         // 2. 单格增删/改色：允许利用未用完的库存或腾出空位解除受阻
         const i = free[Math.floor(rand() * free.length)];
@@ -191,29 +216,12 @@ export function annealFlowerCandidate(
         remaining[oldV]++;
         remaining[newV]--;
         spare += spareDelta;
-
-        const nextScore = fastEvaluateMultiGrid(grid, context, trialChecks);
-        const nextEnergy = scalarEnergy(nextScore, params.strictNoByproduct, params.objective);
-        const delta = nextEnergy - curEnergy;
-
-        if (delta >= 0 || rand() < Math.exp(delta / temp)) {
-          if (trialChecks) nextScore.checksByRank = trialChecks.slice();
-          curScore = nextScore;
-          curEnergy = nextEnergy;
-          if (isBetterScore(nextScore, bestScore, params.strictNoByproduct, params.objective)) {
-            if (onImprove(grid, nextScore)) {
-              bestScore = nextScore;
-              bestGrid.set(grid);
-              for (let c = 0; c < choices; c++) bestRemaining[c] = remaining[c];
-              bestSpare = spare;
-            }
-          }
-        } else {
+        tryAccept(() => {
           grid[i] = oldV;
           remaining[newV]++;
           remaining[oldV]--;
           spare -= spareDelta;
-        }
+        });
       } else {
         // 3. 三格轮换：跳出两格互换难以跨越的局部最优
         const i = free[Math.floor(rand() * free.length)];
@@ -228,28 +236,11 @@ export function annealFlowerCandidate(
         grid[i] = c;
         grid[j] = a;
         grid[k] = b;
-
-        const nextScore = fastEvaluateMultiGrid(grid, context, trialChecks);
-        const nextEnergy = scalarEnergy(nextScore, params.strictNoByproduct, params.objective);
-        const delta = nextEnergy - curEnergy;
-
-        if (delta >= 0 || rand() < Math.exp(delta / temp)) {
-          if (trialChecks) nextScore.checksByRank = trialChecks.slice();
-          curScore = nextScore;
-          curEnergy = nextEnergy;
-          if (isBetterScore(nextScore, bestScore, params.strictNoByproduct, params.objective)) {
-            if (onImprove(grid, nextScore)) {
-              bestScore = nextScore;
-              bestGrid.set(grid);
-              for (let col = 0; col < choices; col++) bestRemaining[col] = remaining[col];
-              bestSpare = spare;
-            }
-          }
-        } else {
+        tryAccept(() => {
           grid[i] = a;
           grid[j] = b;
           grid[k] = c;
-        }
+        });
       }
     }
   }
