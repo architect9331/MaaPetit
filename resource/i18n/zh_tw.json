@@ -595,5 +595,7 @@
   "option.MacGacha.input.app.label": "MacGacha 應用程式路徑",
   "option.MacGacha.input.game_id.label": "遊戲 ID（留空自動辨識）",
   "option.MacGacha.input.data_dir.label": "MacGacha 資料目錄（選填）",
-  "option.ShopItemScan_PublishIdentity.input.author_name.placeholder": "最多 15 字"
+  "option.ShopItemScan_PublishIdentity.input.author_name.placeholder": "最多 15 字",
+  "option.ShopBuy_AutoNavigate.label": "自動尋路找格連進店",
+  "option.ShopBuy_AutoNavigate.description": "開啟後若目前不在商店介面，會自動透過地圖信標尋路找到格連並開啟「雜貨小物」頁籤，購完自動退回主畫面。"
 }

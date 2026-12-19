@@ -624,5 +624,7 @@
   "option.CoastalFishing_CastAimAdaptivePredict.label": "移动鱼影提前量",
   "option.CoastalFishing_CastAimAdaptivePredict.description": "选择独立标定瞄准时，按已测鱼影表观速度范围决定是否添加有限的屏幕提前量。提前量随可放行速度上限收紧而缩短；速度超出范围时不提前，但仍会保持实线锁定并等鱼影减速后再复核。关闭仅取消提前量，速度范围检查仍生效；屏幕像素速度不代表实际游速或水深。",
   "option.InlandLakeFishing_CastAimAdaptivePredict.label": "移动鱼影提前量",
-  "option.InlandLakeFishing_CastAimAdaptivePredict.description": "选择独立标定瞄准时，按已测鱼影表观速度范围决定是否添加有限的屏幕提前量。提前量随可放行速度上限收紧而缩短；速度超出范围时不提前，但仍会保持实线锁定并等鱼影减速后再复核。关闭仅取消提前量，速度范围检查仍生效；屏幕像素速度不代表实际游速或水深。"
+  "option.InlandLakeFishing_CastAimAdaptivePredict.description": "选择独立标定瞄准时，按已测鱼影表观速度范围决定是否添加有限的屏幕提前量。提前量随可放行速度上限收紧而缩短；速度超出范围时不提前，但仍会保持实线锁定并等鱼影减速后再复核。关闭仅取消提前量，速度范围检查仍生效；屏幕像素速度不代表实际游速或水深。",
+  "option.ShopBuy_AutoNavigate.label": "自动寻路找格连进店",
+  "option.ShopBuy_AutoNavigate.description": "开启后若当前不在商店界面，自动通过地图信标寻路找格连对话并打开「杂货小物」商店购买，买完自动退出商店返回主界面。"
 }

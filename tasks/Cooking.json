@@ -367,16 +367,27 @@
         {
           "name": "Yes",
           "label": "$option.common.on",
-          "option": ["AutoCook_MiracleFeastScreenshotDir", "AutoCook_MiracleFeastScreenshotMaskUid"],
+          "option": [
+            "AutoCook_MiracleFeastScreenshotDir",
+            "AutoCook_MiracleFeastScreenshotMaskUid"
+          ],
           "pipeline_override": {
-            "MaaPetit_AutoCook": { "custom_action_param": { "auto_miracle_feast_screenshot": true } }
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "auto_miracle_feast_screenshot": true
+              }
+            }
           }
         },
         {
           "name": "No",
           "label": "$option.common.off",
           "pipeline_override": {
-            "MaaPetit_AutoCook": { "custom_action_param": { "auto_miracle_feast_screenshot": false } }
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "auto_miracle_feast_screenshot": false
+              }
+            }
           }
         }
       ]
@@ -395,7 +406,11 @@
         }
       ],
       "pipeline_override": {
-        "MaaPetit_AutoCook": { "custom_action_param": { "miracle_feast_screenshot_dir": "{directory}" } }
+        "MaaPetit_AutoCook": {
+          "custom_action_param": {
+            "miracle_feast_screenshot_dir": "{directory}"
+          }
+        }
       }
     },
     "AutoCook_MiracleFeastScreenshotMaskUid": {
@@ -408,14 +423,22 @@
           "name": "Yes",
           "label": "$option.common.on",
           "pipeline_override": {
-            "MaaPetit_AutoCook": { "custom_action_param": { "miracle_feast_screenshot_mask_uid": true } }
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "miracle_feast_screenshot_mask_uid": true
+              }
+            }
           }
         },
         {
           "name": "No",
           "label": "$option.common.off",
           "pipeline_override": {
-            "MaaPetit_AutoCook": { "custom_action_param": { "miracle_feast_screenshot_mask_uid": false } }
+            "MaaPetit_AutoCook": {
+              "custom_action_param": {
+                "miracle_feast_screenshot_mask_uid": false
+              }
+            }
           }
         }
       ]
@@ -574,6 +597,39 @@
           }
         }
       }
+    },
+    "ShopBuy_AutoNavigate": {
+      "type": "switch",
+      "label": "$option.ShopBuy_AutoNavigate.label",
+      "description": "$option.ShopBuy_AutoNavigate.description",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "Yes",
+          "label": "$option.common.on",
+          "pipeline_override": {
+            "MaaPetit_ShopBulkBuy": {
+              "custom_action_param": {
+                "auto_navigate_shop": true,
+                "shop_npc": "格连",
+                "close_shop_after": true
+              }
+            }
+          }
+        },
+        {
+          "name": "No",
+          "label": "$option.common.off",
+          "pipeline_override": {
+            "MaaPetit_ShopBulkBuy": {
+              "custom_action_param": {
+                "auto_navigate_shop": false,
+                "close_shop_after": false
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "task": [
@@ -581,11 +637,22 @@
       "name": "recipe_explore",
       "label": "$task.recipe_explore.label",
       "description": "$task.recipe_explore.description",
-      "group": ["periodic"],
+      "group": [
+        "periodic"
+      ],
       "default_check": false,
       "entry": "MaaPetit_RecipeExplore",
-      "controller": ["petit_windows"],
-      "option": ["RecipeExplore_Mode", "RecipeExplore_MaxQuality", "RecipeExplore_Reserve", "RecipeExplore_MaxRuns", "RecipeExplore_ConfirmRare", "RecipeExplore_Rescan"]
+      "controller": [
+        "petit_windows"
+      ],
+      "option": [
+        "RecipeExplore_Mode",
+        "RecipeExplore_MaxQuality",
+        "RecipeExplore_Reserve",
+        "RecipeExplore_MaxRuns",
+        "RecipeExplore_ConfirmRare",
+        "RecipeExplore_Rescan"
+      ]
     },
     {
       "name": "auto_cook",
@@ -638,7 +705,8 @@
       },
       "option": [
         "ShopBuy_Items",
-        "ShopBuy_Loops"
+        "ShopBuy_Loops",
+        "ShopBuy_AutoNavigate"
       ]
     }
   ]
