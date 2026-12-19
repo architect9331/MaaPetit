@@ -1,4 +1,13 @@
 {
+  "MaaPetit_RhythmChallenge": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.rhythm_challenge",
+    "custom_action_param": {
+      "rounds": 2,
+      "interval": 60
+    }
+  },
   "MaaPetit_AlbumSync": {
     "recognition": "DirectHit",
     "action": "Custom",

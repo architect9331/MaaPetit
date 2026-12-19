@@ -145,6 +145,12 @@
       "icon": "Compass"
     },
     {
+      "name": "galactic_bazaar",
+      "label": "$group.galactic_bazaar.label",
+      "description": "$group.galactic_bazaar.description",
+      "icon": "Music"
+    },
+    {
       "name": "experimental",
       "label": "$group.experimental.label",
       "icon": "FlaskConical"
@@ -172,6 +178,7 @@
     "tasks/Fishing.json",
     "tasks/GlenSell.json",
     "tasks/ShopItemScan.json",
+    "tasks/RhythmChallenge.json",
     "tasks/Cooking.json",
     "tasks/TreeChopping.json",
     "tasks/CloseGame.json",
