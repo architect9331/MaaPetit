@@ -8,14 +8,14 @@ import type { AggregatorChannel, AggregatorItem } from '../src/market/contract';
 
 const fixture = vi.hoisted(() => ({
   channel: 'shop' as AggregatorChannel,
-  activePanel: 'channel' as 'channel' | 'favorites' | 'subscriptions',
+  activePanel: 'channel' as 'channel' | 'shoppingList' | 'subscriptions',
   view: 'card' as 'card' | 'list',
   isMobile: true,
   isBelowLg: true,
   response: null as unknown,
   owners: {} as Record<string, string>,
   offers: [] as string[],
-  favorites: [] as { itemName: string; catalogCategory?: string; catalogQuality?: string; addedAt: number }[],
+  shoppingList: [] as { itemName: string; catalogCategory?: string; catalogQuality?: string; quantity: number }[],
   now: Date.parse('2026-12-14T14:00:00+08:00'),
 }));
 
@@ -73,11 +73,11 @@ vi.mock('../src/components/aggregator/aggregatorUtils', async importOriginal => 
   };
 });
 
-vi.mock('@/aggregator/aggregatorFavorites', async importOriginal => {
-  const actual = await importOriginal<typeof import('@/aggregator/aggregatorFavorites')>();
+vi.mock('@/aggregator/shoppingList', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/aggregator/shoppingList')>();
   return {
     ...actual,
-    loadAggregatorFavorites: () => fixture.favorites,
+    loadShoppingList: () => fixture.shoppingList,
   };
 });
 
@@ -101,11 +101,11 @@ beforeEach(() => {
   fixture.response = null;
   fixture.owners = {};
   fixture.offers = [];
-  fixture.favorites = [];
+  fixture.shoppingList = [];
 });
 
 describe('Issue #535 narrow-screen aggregator card density and hierarchy', () => {
-  it('uses container-query grid breakpoints, compact shop favorite/owner buttons, and hides empty mobile placeholders', () => {
+  it('uses container-query grid breakpoints, compact shop cart/owner buttons, and hides empty mobile placeholders', () => {
     fixture.channel = 'shop';
     fixture.owners = { 'shop-1': 'tok-shop-1' };
     fixture.response = makeResponse('shop_items', [
@@ -145,31 +145,29 @@ describe('Issue #535 narrow-screen aggregator card density and hierarchy', () =>
     expect(html).toContain('data-item-visual-empty="true"');
     expect(html).toContain('hidden sm:flex shrink-0 w-[72px] h-[72px] rounded-panel');
 
-    // Card structure keeps price badge prominent, author+time aligned, and shop like+favorite+close using compact buttons
+    // Card structure keeps price badge prominent, author+time aligned, and shop like+cart+close using compact buttons
     expect(html).toContain('data-aggregator-card="shop"');
     expect(html).toContain(i18n.t('aggregator.price'));
     expect(html).toContain('1280');
-    expect(html).toContain(i18n.t('aggregator.addFavorite'));
+    expect(html).toContain(i18n.t('aggregator.addShoppingItem'));
     expect(html).toContain(i18n.t('aggregator.closePost'));
     expect(html).toContain('mp-btn mp-btn-sm');
     expect(html).toContain('line-clamp-2 lg:line-clamp-3');
     expect(html).toContain('<time');
   });
 
-  it('applies container-query grid and compact actions to the PR #561 favorites tab', () => {
-    fixture.activePanel = 'favorites';
-    fixture.favorites = [
-      { itemName: '复古绿色风衣', catalogCategory: '服饰', catalogQuality: '稀有', addedAt: fixture.now },
-      { itemName: '纯文字自定义未收录收藏项', addedAt: fixture.now },
+  it('shows quantities and actions for saved and custom shopping list items', () => {
+    fixture.activePanel = 'shoppingList';
+    fixture.shoppingList = [
+      { itemName: '复古绿色风衣', catalogCategory: '服饰', catalogQuality: '稀有', quantity: 3 },
+      { itemName: '纯文字自定义未收录收藏项', quantity: 3 },
     ];
 
     const html = renderToStaticMarkup(createElement(AggregatorPage));
-    expect(html).toContain('data-aggregator-favorite-card="true"');
-    expect(html).toContain('grid-cols-[repeat(auto-fill,minmax(min(285px,100%),1fr))] gap-4');
-    expect(html).not.toContain('grid-cols-1 md:grid-cols-2 xl:grid-cols-3');
-    expect(html).toContain(i18n.t('aggregator.searchFavorite'));
-    expect(html).toContain(i18n.t('aggregator.removeFavorite'));
-    expect(html).toContain('mp-btn mp-btn-sm');
+    expect(html).toContain('value="3"');
+    expect(html).toContain(i18n.t('aggregator.searchShoppingItem'));
+    expect(html).toContain(i18n.t('aggregator.removeShoppingItem'));
+    expect(html).toContain(i18n.t('aggregator.quantity'));
   });
 
   it('keeps multi-button consignment and wanted cards wrapped cleanly with header status badges', () => {

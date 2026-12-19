@@ -11,7 +11,7 @@ import type { ProjectInterface } from '../src/types/interface';
 
 const fixture = vi.hoisted(() => ({
   channel: 'shop' as AggregatorChannel,
-  panel: 'channel' as 'channel' | 'favorites' | 'subscriptions' | 'priceSubscriptions',
+  panel: 'channel' as 'channel' | 'shoppingList' | 'subscriptions' | 'priceSubscriptions',
   view: 'card' as 'card' | 'list',
   isTauri: true,
   response: null as unknown,
@@ -220,8 +220,8 @@ describe('AggregatorPage one-click star visit button and status', () => {
     expect(errorHtml).toContain('星空码拜访失败：目标星球人数已满，不重复请求。');
   });
 
-  it('keeps the visit status and error banners visible across non-channel tabs like favorites', () => {
-    fixture.panel = 'favorites';
+  it('keeps the visit status and error banners visible across non-channel tabs like the shopping list', () => {
+    fixture.panel = 'shoppingList';
 
     useStarVisitStore.setState({
       phase: 'waiting_response',

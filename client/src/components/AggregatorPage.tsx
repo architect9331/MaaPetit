@@ -14,7 +14,7 @@ import { flushSaveConfigAsync, useAppStore } from '@/stores/appStore';
 import { invoke } from '@tauri-apps/api/core';
 import { useWeixinSession } from '@/utils/weixinSession';
 import { isTauri } from '@/utils/paths';
-import { FunnelX, Search, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, Star, Copy, ChevronLeft, ChevronRight, X, HandHeart, EyeOff, Check, ShieldAlert, Flag, Bell, ClipboardList, TrendingUp, Navigation, Loader2, Globe } from 'lucide-react';
+import { FunnelX, RefreshCw, Plus, ExternalLink, LayoutGrid, List, UserRound, Heart, ShoppingCart, Copy, ChevronLeft, ChevronRight, X, HandHeart, EyeOff, Check, ShieldAlert, Flag, Bell, ClipboardList, TrendingUp, Navigation, Loader2, Globe } from 'lucide-react';
 import { useIsMobile, useMediaQuery } from '@/hooks/useIsMobile';
 import { aggregatorFetch, aggregatorMutate, aggregatorWindowKey, getAggregatorClientToken, getAggregatorIdentity, getAggregatorIdentityStore, getAggregatorOwnerTokens, setAggregatorOwnerToken, getHiddenConsignmentIds, setConsignmentHidden, parseCropsData, type CropPrice } from '@/services/aggregatorService';
 import type { AggregatorChannel, AggregatorFetchRequest, AggregatorFetchResponse, AggregatorItem, AggregatorListData, AggregatorMutateRequest, WantedOffersData } from '@/market/contract';
@@ -44,7 +44,8 @@ import {
   type AggregatorShopFilters,
   type ShopFilterGroupKey,
 } from './aggregator/aggregatorShopFilters';
-import { isAggregatorFavorite, loadAggregatorFavorites, MAX_FAVORITES, toggleAggregatorFavorite } from '@/aggregator/aggregatorFavorites';
+import { loadShoppingList, MAX_SHOPPING_ITEMS, normalizeShoppingName, saveShoppingList, setShoppingQuantity, type ShoppingItem } from '@/aggregator/shoppingList';
+import { ShoppingList } from './aggregator/ShoppingList';
 import { aggregatorLikeKey, loadAggregatorLikes, optimisticAggregatorLikeCount, rollbackAggregatorLikeCount, saveAggregatorLikes, setAggregatorLikeState } from './aggregator/aggregatorLikes';
 import { AggregatorItemSubscriptionsPanel, ItemReminderForm } from './aggregator/AggregatorItemSubscriptionsPanel';
 import {
@@ -73,7 +74,7 @@ import {
 import { requestOneClickStarVisit } from '@/services/starVisitCopyConfirm';
 
 type Overlay = { type: 'reminder'; name: string } | { type: 'identity' } | { type: 'my_posts' } | { type: 'publish' } | { type: 'confirm'; item: AggregatorItem; action: AggregatorMutateRequest } | { type: 'help'; item: AggregatorItem } | { type: 'offers'; item: AggregatorItem } | { type: 'matches'; items: AggregatorItem[] } | { type: 'report_risk'; item: AggregatorItem } | null;
-type AggregatorPanel = 'channel' | 'favorites' | 'subscriptions' | 'priceSubscriptions';
+type AggregatorPanel = 'channel' | 'shoppingList' | 'subscriptions' | 'priceSubscriptions';
 const activeStatus = (item: AggregatorItem) => !['closed', 'fulfilled', 'sold_out', 'sold', 'completed'].includes(String(item.status ?? 'active'));
 const EMPTY_OWNERS: Record<string, string> = {};
 
@@ -130,7 +131,7 @@ export default function AggregatorPage() {
   const [overlay, setOverlay] = useState<Overlay>(null), [busyKeys, setBusyKeys] = useState<string[]>([]);
   const addingReminder = overlay?.type === 'reminder';
   const initialPanel = useOptionalShell()?.aggregatorInitialPanel;
-  const [favorites, setFavorites] = useState(loadAggregatorFavorites), [activePanel, setActivePanel] = useState<AggregatorPanel>(isDesktopRuntime && initialPanel ? initialPanel : 'channel');
+  const [shoppingList, setShoppingList] = useState(loadShoppingList), [activePanel, setActivePanel] = useState<AggregatorPanel>(isDesktopRuntime && initialPanel ? initialPanel : 'channel');
   useEffect(() => {
     if (!isDesktopRuntime || (!addingReminder && activePanel !== 'subscriptions' && activePanel !== 'priceSubscriptions')) return;
     let active = true;
@@ -346,20 +347,19 @@ export default function AggregatorPage() {
     return true;
   };
   const copy = async (value: string) => { if (await copyTextToClipboard(value)) toast.success(t('aggregator.copied')); else toast.error(t('aggregator.copyFailed')); };
-  const toggleFavorite = (item: AggregatorItem) => {
-    const itemName = String(item.item_name ?? '').trim();
-    if (!itemName) return;
-    if (!isAggregatorFavorite(favorites, itemName) && favorites.length >= MAX_FAVORITES) {
-      toast.info(t('aggregator.favoriteLimit', { count: MAX_FAVORITES }));
+  const quantities = useMemo(() => new Map(shoppingList.map(item =>
+    [normalizeShoppingName(item.itemName), item.quantity])), [shoppingList]);
+  const totalQuantity = shoppingList.reduce((total, item) => total + item.quantity, 0);
+  const changeQuantity = (product: Omit<ShoppingItem, 'quantity'>, quantity: number) => {
+    if (!quantities.has(normalizeShoppingName(product.itemName)) && shoppingList.length >= MAX_SHOPPING_ITEMS) {
+      toast.info(t('aggregator.shoppingLimit', { count: MAX_SHOPPING_ITEMS }));
       return;
     }
-    setFavorites(current => toggleAggregatorFavorite(current, {
-      itemName,
-      catalogCategory: typeof item.catalog_category === 'string' ? item.catalog_category : undefined,
-      catalogQuality: typeof item.catalog_quality === 'string' ? item.catalog_quality : undefined,
-    }));
+    const next = setShoppingQuantity(shoppingList, product, quantity);
+    setShoppingList(next);
+    saveShoppingList(next);
   };
-  const searchFavoriteInShop = (itemName: string) => {
+  const searchShoppingItem = (itemName: string) => {
     cancelSearchDebounce(); setChannel('shop'); setActivePanel('channel'); setPage(1); setSearch(itemName); setDebounced(itemName); setServerSearchFallback(false); setCrop(''); setFlower(''); setHabitat(false); setShopFilters(EMPTY_SHOP_FILTERS); setShopFilterOpen(false); setLocalOrder('recent');
   };
   const activeSubscriptionCount = subscriptions.filter(item => !item.sentAt).length;
@@ -380,16 +380,16 @@ export default function AggregatorPage() {
         };
       }),
       {
-        id: 'favorites',
-        domId: 'aggregator-tab-favorites',
+        id: 'shoppingList',
+        domId: 'aggregator-tab-shopping-list',
         content: (
           <>
-            <Star className={`w-3.5 h-3.5 shrink-0 ${activePanel === 'favorites' ? 'fill-current text-accent' : ''}`} />
-            <span>{t('aggregator.favorites')}</span>
-            <span className="tabular-nums">{favorites.length}</span>
+            <ShoppingCart className={`w-3.5 h-3.5 shrink-0 ${activePanel === 'shoppingList' ? 'text-accent' : ''}`} />
+            <span>{t('aggregator.shoppingList')}</span>
+            <span className="tabular-nums">{totalQuantity}</span>
           </>
         ),
-        ariaLabel: t('aggregator.favorites'),
+        ariaLabel: t('aggregator.shoppingList'),
         controls: 'aggregator-panel',
       },
       ...(isDesktopRuntime ? [
@@ -421,11 +421,11 @@ export default function AggregatorPage() {
         },
       ] : []),
     ];
-  }, [visibleChannels, t, activePanel, favorites.length, isDesktopRuntime, activeSubscriptionCount, priceSubscriptions.length]);
+  }, [visibleChannels, t, activePanel, totalQuantity, isDesktopRuntime, activeSubscriptionCount, priceSubscriptions.length]);
   const selectedPanelValue = activePanel === 'channel' ? `channel:${channel}` : activePanel;
   const handlePanelChange = (nextValue: string) => {
-    if (nextValue === 'favorites') {
-      setActivePanel('favorites');
+    if (nextValue === 'shoppingList') {
+      setActivePanel('shoppingList');
     } else if (nextValue === 'subscriptions') {
       setActivePanel('subscriptions');
     } else if (nextValue === 'priceSubscriptions') {
@@ -480,21 +480,23 @@ export default function AggregatorPage() {
       );
     }
     if (channel === 'shop') {
-      const name = String(item.item_name ?? '').trim(), isFavorite = isAggregatorFavorite(favorites, name);
+      const name = String(item.item_name ?? '').trim();
       if (name) {
+        const quantity = quantities.get(normalizeShoppingName(name)) ?? 0;
+        const add = t('aggregator.addShoppingItem');
+        const label = quantity ? add + ' · ' + t('aggregator.shoppingCount', { count: quantity }) : add;
         actions.push(
-          <Button key="favorite" variant="quiet" iconOnly
-            icon={<Star className={clsx('size-4', isFavorite && 'fill-current text-accent')} />}
-            ariaLabel={t(isFavorite ? 'aggregator.removeFavorite' : 'aggregator.addFavorite')}
-            tooltip={t(isFavorite ? 'aggregator.removeFavorite' : 'aggregator.addFavorite')}
-            aria-pressed={isFavorite} onClick={() => toggleFavorite(item)} />,
-        );
-      }
-      if (isDesktopRuntime && name) {
-        actions.push(
-          <Button key="subscribe" variant="quiet" iconOnly icon={<Bell size={16} />}
-            onClick={() => setOverlay({ type: 'reminder', name })}
-            ariaLabel={t('aggregator.subscriptions.add')} tooltip={t('aggregator.subscriptions.add')} />,
+          <Button key="cart" variant="quiet" iconOnly={!quantity && view === 'card'}
+            className={view === 'list' ? 'w-16 justify-start!' : undefined}
+            icon={<ShoppingCart size={16} className={quantity ? 'text-accent' : undefined} />}
+            ariaLabel={label}
+            tooltip={label} onClick={() => changeQuantity({
+              itemName: name,
+              catalogCategory: typeof item.catalog_category === 'string' ? item.catalog_category : undefined,
+              catalogQuality: typeof item.catalog_quality === 'string' ? item.catalog_quality : undefined,
+            }, quantity + 1)}>
+            {quantity > 0 && <span className="block max-w-6 truncate text-accent tabular-nums">{quantity}</span>}
+          </Button>,
         );
       }
     }
@@ -849,36 +851,11 @@ export default function AggregatorPage() {
     />
     {visitStatus}
     <div id="aggregator-panel" aria-label={t('aggregator.channelsLabel')} aria-busy={activePanel === 'channel' && feed.loading} className="@container grow shrink-0 px-[var(--mp-page-gutter)] py-3 md:py-4 flex flex-col gap-3">
-      {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'subscriptions' ? <AggregatorItemSubscriptionsPanel subscriptions={subscriptions} onChange={saveSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'favorites' ? (
-        <section aria-labelledby="aggregator-favorites-heading" className="flex-1 flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2"><Star className="w-4 h-4 fill-current text-accent" /><h2 id="aggregator-favorites-heading" className="text-base font-semibold">{t('aggregator.favoritesTitle')}</h2></div>
-            <span className="text-xs text-text-muted tabular-nums">{t('aggregator.favoriteCount', { count: favorites.length })}</span>
-          </div>
-          {favorites.length ? (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(285px,100%),1fr))] gap-4 content-start items-stretch">
-              {favorites.map(favorite => (
-                <article key={favorite.itemName} data-aggregator-favorite-card="true" className="mp-card @container mp-card-panel flex flex-col min-w-0 hover:border-border-strong transition-colors">
-                  <div className="flex-1 min-w-0 p-3 flex flex-col gap-2">
-                    <div className="flex items-start justify-between gap-2 min-w-0">
-                      <div className="flex-1 min-w-0 space-y-1.5">
-                        <h3 className="font-bold text-heading break-words line-clamp-2 lg:line-clamp-3">{favorite.itemName}</h3>
-                        {(favorite.catalogCategory || favorite.catalogQuality) && <div className="flex flex-wrap gap-[5px]">{[favorite.catalogCategory, favorite.catalogQuality].filter(Boolean).map((tag, index) => <span key={index} className="mp-badge mp-badge-neutral">{tag}</span>)}</div>}
-                      </div>
-                      <AggregatorItemVisual icons={resolveAggregatorItemIcons('shop', { item_name: favorite.itemName })} />
-                    </div>
-                    <div className="mt-auto pt-[9px] border-t border-border/60 flex flex-wrap items-center justify-end gap-1.5 min-w-0">
-                      <button type="button" className={`${compactBtn} shrink-0`} aria-label={t('aggregator.searchFavorite')} data-mp-tooltip={t('aggregator.searchFavorite')} onClick={() => searchFavoriteInShop(favorite.itemName)}><Search className="w-3.5 h-3.5" /><span>{t('aggregator.searchFavorite')}</span></button>
-                      <button type="button" className={`${compactBtn} shrink-0`} aria-label={t('aggregator.removeFavorite')} data-mp-tooltip={t('aggregator.removeFavorite')} onClick={() => setFavorites(current => toggleAggregatorFavorite(current, favorite))}><Star className="w-3.5 h-3.5 fill-current text-accent" /><span>{t('aggregator.removeFavorite')}</span></button>
-                    </div>
-                  </div>
-                </article>
-              ))}
-            </div>
-          ) : (
-            <div className="flex-1 min-h-56 rounded-md border border-dashed border-border-strong bg-bg-elevated flex items-center justify-center text-center p-8 text-sm text-text-muted">{t('aggregator.favoriteEmpty')}</div>
-          )}
-        </section>
+      {activePanel === 'priceSubscriptions' ? <AggregatorVegetablePriceSubscriptionsPanel subscriptions={priceSubscriptions} onChange={savePriceSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'subscriptions' ? <AggregatorItemSubscriptionsPanel subscriptions={subscriptions} onChange={saveSubscriptions} notificationConfigured={notificationConfigured !== false} onOpenNotificationSettings={() => { const store = useAppStore.getState(); store.setSettingsTargetSection('notification'); store.setCurrentPage('settings'); }} /> : activePanel === 'shoppingList' ? (
+        <ShoppingList items={shoppingList} nameOf={localName} onQuantity={changeQuantity}
+          onSearch={searchShoppingItem} reminders={new Set(subscriptions.filter(entry => !entry.sentAt)
+            .map(entry => normalizeShoppingName(entry.itemName)))}
+          onReminder={isDesktopRuntime ? name => setOverlay({ type: 'reminder', name }) : undefined} />
       ) : (
       <>
       {isMobile ? (
@@ -1072,7 +1049,7 @@ export default function AggregatorPage() {
     </div>
     <footer className="min-h-12 shrink-0 border-t border-border bg-bg-canvas px-3 py-1.5 md:px-6 flex items-center justify-between gap-2 md:gap-3 text-xs text-text-muted">
       <div className="flex items-center gap-2 min-w-0 truncate">
-        {activePanel === 'priceSubscriptions' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.priceSubscriptions.title')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.priceSubscriptions.count', { count: priceSubscriptions.length })}</span></> : activePanel === 'subscriptions' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.subscriptions.title')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.subscriptions.count', { count: subscriptions.length })}</span></> : activePanel === 'favorites' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.favorites')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.favoriteCount', { count: favorites.length })}</span></> : <>
+        {activePanel === 'priceSubscriptions' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.priceSubscriptions.title')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.priceSubscriptions.count', { count: priceSubscriptions.length })}</span></> : activePanel === 'subscriptions' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.subscriptions.title')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.subscriptions.count', { count: subscriptions.length })}</span></> : activePanel === 'shoppingList' ? <><span className="mp-pill mp-pill-accent">{t('aggregator.shoppingList')}</span><span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.shoppingCount', { count: totalQuantity })}</span></> : <>
         <span className={`mp-pill shrink-0 ${response?.stale ? 'mp-pill-warn' : 'mp-pill-accent'}`} data-mp-tooltip={response?.degradedReason ?? undefined}>{t(`aggregator.sync.${response?.source ?? 'loading'}`)}</span>
         <span className="tabular-nums font-medium text-text-secondary shrink-0">{t('aggregator.total', { count: total })}</span>
         <span aria-hidden="true" className="hidden sm:inline">·</span>

@@ -1,6 +1,6 @@
 import type { AggregatorItem } from '@/market/contract';
 import { isValidStarCode, normalizeStarCode } from '@/market/listingRules';
-import { loadAggregatorFavorites } from '@/aggregator/aggregatorFavorites';
+import { loadShoppingList } from '@/aggregator/shoppingList';
 import { subscriptionSettlement } from './subscriptionSettlement';
 
 export interface AggregatorItemSubscription {
@@ -167,8 +167,8 @@ export function toDateTimeLocalValue(timestamp: number): string {
   return date.toISOString().slice(0, 16);
 }
 
-export function loadSavedAggregatorFavoriteNames(): string[] {
-  return loadAggregatorFavorites().map(({ itemName }) => itemName);
+export function loadShoppingListNames(): string[] {
+  return loadShoppingList().map(({ itemName }) => itemName);
 }
 
 function itemNameTokens(value: string): string[] {

@@ -6,7 +6,7 @@ import {
   dispatchDueAggregatorItemSubscriptions,
   listingMatchesSubscription,
   loadAggregatorItemSubscriptions,
-  loadSavedAggregatorFavoriteNames,
+  loadShoppingListNames,
   MAX_ITEM_SUBSCRIPTIONS,
   MAX_ITEMS_PER_REMINDER,
   MAX_STAR_CODES_PER_ITEM,
@@ -22,7 +22,7 @@ import { getConfiguredExternalNotificationConfigs } from '../src/utils/notificat
 import { defaultExternalNotificationSettings } from '../src/types/config';
 
 const subscriptionsKey = 'maapetit.aggregator.itemSubscriptions';
-const favoritesKey = 'maapetit.aggregator.favorites';
+const shoppingNamesKey = 'maapetit.aggregator.favorites';
 let values: Map<string, string>;
 
 beforeEach(() => {
@@ -78,15 +78,15 @@ describe('aggregator item subscriptions', () => {
     expect(addAggregatorItemSubscription(atLimit, 'new item', 1_900_000_000_000).status).toBe('limit');
   });
 
-  it('reads favorites as item names only and matches names in bundled shop listings', () => {
-    values.set(favoritesKey, JSON.stringify([
+  it('reads only the product names from the shopping list and matches names in bundled shop listings', () => {
+    values.set(shoppingNamesKey, JSON.stringify([
       { itemName: '小麦', authorName: 'ignored', starCode: 'SECRET' },
       { itemName: ' 小麦 ', starCode: 'ALSO_IGNORED' },
       { itemName: '蓝莓' },
       { itemName: 4 },
     ]));
 
-    expect(loadSavedAggregatorFavoriteNames()).toEqual(['小麦', '蓝莓']);
+    expect(loadShoppingListNames()).toEqual(['小麦', '蓝莓']);
     expect(listingMatchesSubscription('小麦', '小麦、水稻')).toBe(true);
     expect(listingMatchesSubscription('小麦、水稻', '小麦、水稻')).toBe(true);
     expect(listingMatchesSubscription('小麦、水稻', '水稻')).toBe(true);
@@ -226,7 +226,7 @@ describe('aggregator item subscriptions', () => {
       setItem: () => { throw new Error('write denied'); },
     });
     expect(loadAggregatorItemSubscriptions()).toEqual([]);
-    expect(loadSavedAggregatorFavoriteNames()).toEqual([]);
+    expect(loadShoppingListNames()).toEqual([]);
     expect(saveAggregatorItemSubscriptions([])).toBe(false);
   });
 });

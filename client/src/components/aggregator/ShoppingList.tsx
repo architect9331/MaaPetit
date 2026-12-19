@@ -1,0 +1,71 @@
+import { useState } from 'react';
+import { Bell, BellRing, Minus, Plus, Search, Trash2 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { normalizeShoppingName, type ShoppingItem } from '@/aggregator/shoppingList';
+import { Button } from '../ui/Button';
+import { AggregatorItemVisual } from './AggregatorItemVisual';
+import { resolveAggregatorItemIcons } from './aggregatorIcons';
+
+function QuantityControl({ item, onChange }: {
+  item: ShoppingItem;
+  onChange: (quantity: number) => void;
+}) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState<string>();
+  const label = t('aggregator.quantity') + ' · ' + item.itemName;
+  return <div className="mp-segmented flex items-center shrink-0">
+    <Button size="sm" iconOnly icon={<Minus size={14} />} ariaLabel={'− ' + label}
+      disabled={item.quantity <= 1} onClick={() => onChange(item.quantity - 1)} />
+    <input aria-label={label} inputMode="numeric" value={draft ?? item.quantity}
+      className="w-12 bg-transparent text-center tabular-nums text-body font-semibold"
+      onFocus={e => e.currentTarget.select()}
+      onChange={e => {
+        const value = e.target.value;
+        if (!/^\d*$/.test(value) || !Number.isSafeInteger(Number(value))) return;
+        setDraft(value);
+        if (Number(value) > 0) onChange(Number(value));
+      }}
+      onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+      onBlur={() => setDraft(undefined)} />
+    <Button size="sm" iconOnly icon={<Plus size={14} />} ariaLabel={'+ ' + label}
+      onClick={() => onChange(item.quantity + 1)} />
+  </div>;
+}
+
+export function ShoppingList({ items, nameOf, onQuantity, onSearch, onReminder, reminders }: {
+  items: ShoppingItem[];
+  nameOf: (name: string) => string;
+  onQuantity: (item: ShoppingItem, quantity: number) => void;
+  onSearch: (name: string) => void;
+  onReminder?: (name: string) => void;
+  reminders: Set<string>;
+}) {
+  const { t } = useTranslation();
+  if (!items.length) return <p className="flex-1 min-h-56 grid place-items-center text-center text-text-secondary">
+    {t('aggregator.shoppingEmpty')}
+  </p>;
+  return <section aria-label={t('aggregator.shoppingList')} className="mp-card divide-y divide-border">
+    {items.map(item => {
+      const name = item.itemName;
+      const hasReminder = reminders.has(normalizeShoppingName(name));
+      return <article key={name} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2">
+        <div className="flex items-center gap-3 min-w-0 flex-[1_1_210px]">
+          <AggregatorItemVisual variant="compact" icons={resolveAggregatorItemIcons('shop', { item_name: name })} />
+          <h3 className="font-semibold break-words min-w-0">{nameOf(name)}</h3>
+          {[item.catalogCategory, item.catalogQuality].map((tag, i) =>
+            tag && <span key={i} className="mp-badge mp-badge-neutral">{tag}</span>)}
+        </div>
+        <div className="flex flex-wrap items-center gap-1 ml-auto">
+          <QuantityControl item={item} onChange={value => onQuantity(item, value)} />
+          <Button iconOnly icon={<Search size={16} />} ariaLabel={t('aggregator.searchShoppingItem')}
+            tooltip={t('aggregator.searchShoppingItem')} onClick={() => onSearch(name)} />
+          {onReminder && <Button iconOnly icon={hasReminder ? <BellRing size={16} className="text-accent" /> : <Bell size={16} />}
+            ariaLabel={t('aggregator.subscriptions.add')} tooltip={t('aggregator.subscriptions.add')}
+            onClick={() => onReminder(name)} />}
+          <Button iconOnly icon={<Trash2 size={16} />} ariaLabel={t('aggregator.removeShoppingItem')}
+            tooltip={t('aggregator.removeShoppingItem')} onClick={() => onQuantity(item, 0)} />
+        </div>
+      </article>;
+    })}
+  </section>;
+}

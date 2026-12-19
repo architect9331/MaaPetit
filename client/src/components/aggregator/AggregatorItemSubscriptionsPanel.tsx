@@ -2,12 +2,12 @@ import { DateTimePicker } from '@/components/ui/DateTimePicker';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
-import { Bell, BellRing, CalendarClock, Settings, Star, Trash2 } from 'lucide-react';
+import { Bell, BellRing, CalendarClock, Settings, ShoppingCart, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   addAggregatorItemSubscription,
   defaultAggregatorReminderTime,
-  loadSavedAggregatorFavoriteNames,
+  loadShoppingListNames,
   MAX_ITEM_SUBSCRIPTIONS,
   removeAggregatorItemSubscription,
   toDateTimeLocalValue,
@@ -31,10 +31,10 @@ export function AggregatorItemSubscriptionsPanel({
   const { t, i18n } = useTranslation();
   const aggregatorSource = useAppStore((state) => state.aggregatorSource ?? 'cn');
   const [itemName, setItemName] = useState('');
-  const [favorites, setFavorites] = useState(loadSavedAggregatorFavoriteNames);
+  const [shoppingNames, setShoppingNames] = useState(loadShoppingListNames);
   const itemNameInputRef = useRef<HTMLInputElement>(null);
 
-  const selectFavorite = (name: string) => {
+  const selectShoppingItem = (name: string) => {
     setItemName(name);
     itemNameInputRef.current?.focus();
   };
@@ -77,7 +77,7 @@ export function AggregatorItemSubscriptionsPanel({
       <ItemReminderForm itemName={itemName} subscriptions={subscriptions} onChange={onChange}
         onAdded={() => {
           setItemName('');
-          setFavorites(loadSavedAggregatorFavoriteNames());
+          setShoppingNames(loadShoppingListNames());
         }}>
         <div className="flex flex-col gap-1.5 min-w-0 text-xs font-medium text-text-secondary">
           <span>{t('aggregator.subscriptions.itemName')}</span>
@@ -87,17 +87,17 @@ export function AggregatorItemSubscriptionsPanel({
         </div>
       </ItemReminderForm>
 
-      <section className="mp-card p-4 space-y-3" aria-labelledby="aggregator-subscription-favorites-heading">
+      <section className="mp-card p-4 space-y-3" aria-labelledby="aggregator-subscription-shopping-list-heading">
         <div className="flex items-center justify-between gap-2">
-          <h3 id="aggregator-subscription-favorites-heading" className="text-sm font-semibold flex items-center gap-1.5"><Star className="w-3.5 h-3.5 text-accent" />{t('aggregator.subscriptions.fromFavorites')}</h3>
-          <button type="button" className={`${buttonClass} mp-btn-xs`} onClick={() => setFavorites(loadSavedAggregatorFavoriteNames())}>{t('aggregator.refresh')}</button>
+          <h3 id="aggregator-subscription-shopping-list-heading" className="text-sm font-semibold flex items-center gap-1.5"><ShoppingCart className="w-3.5 h-3.5 text-accent" />{t('aggregator.subscriptions.fromShoppingList')}</h3>
+          <button type="button" className={`${buttonClass} mp-btn-xs`} onClick={() => setShoppingNames(loadShoppingListNames())}>{t('aggregator.refresh')}</button>
         </div>
-        {favorites.length ? (
+        {shoppingNames.length ? (
           <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
-            {favorites.map((name) => <button key={name} type="button" className="h-7 px-2.5 rounded-full border border-border bg-bg-elevated text-xs text-text-secondary hover:border-accent hover:text-accent" onClick={() => selectFavorite(name)}>{name}</button>)}
+            {shoppingNames.map((name) => <button key={name} type="button" className="h-7 px-2.5 rounded-full border border-border bg-bg-elevated text-xs text-text-secondary hover:border-accent hover:text-accent" onClick={() => selectShoppingItem(name)}>{name}</button>)}
           </div>
         ) : (
-          <p className="text-xs text-text-muted">{t('aggregator.subscriptions.noFavorites')}</p>
+          <p className="text-xs text-text-muted">{t('aggregator.subscriptions.emptyShoppingList')}</p>
         )}
       </section>
 
