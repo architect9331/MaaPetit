@@ -20,6 +20,7 @@ import {
   GitCompareArrows,
   Layers,
   Lock,
+  Route,
   TrendingUp,
   Unlock,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ import { uiLanguage } from '@/i18n';
 
 import type { FishingStatsResponse } from '@/components/FishingReportPanel';
 import { IslandComparisonDrawer } from '@/components/fishing/IslandComparisonDrawer';
+import { IslandStrategyDrawer } from '@/components/fishing/IslandStrategyDrawer';
 import {
   IslandDotOrb,
   IslandLiveActivityBar,
@@ -54,7 +56,7 @@ import type { FishingIslandCollapseMode, FishingIslandTheme } from '@/types/conf
 import { isTauri } from '@/utils/paths';
 
 export type IslandVisualState = 'dot' | 'pill' | 'expanded' | 'toast';
-export type IslandDrawerTab = 'realtime' | 'sessions' | 'versions';
+export type IslandDrawerTab = 'realtime' | 'sessions' | 'versions' | 'strategy';
 
 export interface FishingDynamicIslandProps {
   rootRef: RefObject<HTMLDivElement | null>;
@@ -847,7 +849,7 @@ export function FishingDynamicIsland({
               {/* 抽屉视图切换：实时趋势 | 场次对比 | 版本对比 */}
               <div
                 className={clsx(
-                  'grid grid-cols-3 gap-1 rounded-[12px] border p-0.5',
+                  'grid grid-cols-4 gap-1 rounded-[12px] border p-0.5',
                   isLight
                     ? 'border-slate-300/75 bg-slate-900/[0.04]'
                     : 'border-white/12 bg-white/[0.04]',
@@ -859,6 +861,7 @@ export function FishingDynamicIsland({
                     { key: 'realtime', label: '实时趋势', icon: TrendingUp },
                     { key: 'sessions', label: '场次对比', icon: GitCompareArrows },
                     { key: 'versions', label: '版本对比', icon: Layers },
+                    { key: 'strategy', label: '策略分析', icon: Route },
                   ] as const
                 ).map((tab) => {
                   const Icon = tab.icon;
@@ -907,6 +910,8 @@ export function FishingDynamicIsland({
                     onInteract={markActivity}
                   />
                 </>
+              ) : drawerTab === 'strategy' ? (
+                <IslandStrategyDrawer stats={stats} isLight={isLight} onInteract={markActivity} />
               ) : (
                 <IslandComparisonDrawer
                   stats={stats}

@@ -59,6 +59,22 @@ function composedPreview(
   };
 }
 
+const EN_SAMPLE_FISH_NAMES: readonly [string, string][] = [
+  ['金鳟', 'Golden Rainbow Trout'],
+  ['红鲑', 'Sockeye Salmon'],
+  ['虹鳟', 'Rainbow Trout'],
+];
+
+function localizeEnExample(sample: ReportPreviewExample): ReportPreviewExample {
+  const replace = (text: string) =>
+    EN_SAMPLE_FISH_NAMES.reduce((acc, [zh, en]) => acc.replaceAll(zh, en), text);
+  return {
+    title: sample.title,
+    content: replace(sample.content),
+    ...(sample.markdown !== undefined ? { markdown: replace(sample.markdown) } : {}),
+  };
+}
+
 export function reportPreview(
   language: string | undefined,
   detailLevel: 'compact' | 'detailed',
@@ -68,7 +84,7 @@ export function reportPreview(
   const resolved = uiLanguage(language);
   if (resolved === 'zh-CN' || resolved === 'en-US') {
     const key = `${event}/${resolved}/${detailLevel}/${includeFishingStats ? 'with' : 'without'}` as const;
-    return examples[key];
+    return resolved === 'en-US' ? localizeEnExample(examples[key]) : examples[key];
   }
   return composedPreview(resolved, detailLevel, includeFishingStats, event);
 }

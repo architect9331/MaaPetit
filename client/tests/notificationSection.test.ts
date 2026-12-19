@@ -131,6 +131,7 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   const compactSample = reportPreview(undefined, 'compact', true, 'failure');
   expect(compact).toContain(compactSample.content);
   expect(compact).toContain('Claim Mailbox');
+  expect(compact).toContain('Galactic Bazaar Bridge Auto-Fishing');
   expect(compact).not.toContain('Rainbow Trout');
   expect(compact).not.toContain('<select');
   expect(compact).not.toContain('type="checkbox"');
@@ -140,6 +141,7 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   const detailedSample = reportPreview(undefined, 'detailed', true, 'failure');
   expect(detailed).toContain(detailedSample.title);
   expect(detailed).toContain('Claim Mailbox');
+  expect(detailed).toContain('Galactic Bazaar Bridge Auto-Fishing');
   expect(detailed).toContain('Rainbow Trout');
   expect(detailed).not.toContain('金鳟');
   expect(detailed).not.toContain('未记录');
@@ -284,10 +286,10 @@ it('matches the host language fallback and omits disabled statistics', () => {
   expect(vietnamese.content).not.toMatch(/金鳟|红鲑|虹鳟|Failed jobs|Coastal/);
 
   expect(reportPreview('zh-CN', 'compact', false).content).toBe(
-    '09:00–09:35 · 约 35 分钟\n✗ 失败：#2 领取飞件箱\n✓ 成功 1/2：#1\n\nMaaPetit 敬上',
+    '09:00–09:35 · 约 35 分钟\n✗ 失败：#2 领取飞件箱\n✓ 成功 1/2：#1 星空街市绕桥自动钓鱼\n\nMaaPetit 敬上',
   );
   expect(reportPreview('en-US', 'compact', false).content).toBe(
-    '09:00–09:35 · about 35 min\n✗ Failed: #2 Claim Mailbox\n✓ Succeeded 1/2: #1\n\nRegards, MaaPetit',
+    '09:00–09:35 · about 35 min\n✗ Failed: #2 Claim Mailbox\n✓ Succeeded 1/2: #1 Galactic Bazaar Bridge Auto-Fishing\n\nRegards, MaaPetit',
   );
   expect(reportPreview('system', 'compact', false)).toEqual(
     reportPreview(detectSystemLanguage(), 'compact', false),
@@ -337,13 +339,18 @@ it.each(['system', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN'])(
   },
 );
 
-it.each(['compact', 'detailed'] as const)('keeps named failures in %s reports without leaking QQ markup', detail => {
+it.each(['compact', 'detailed'] as const)('keeps named jobs in %s reports without leaking QQ markup', detail => {
   for (const include of [true, false]) {
     const failure = reportPreview('zh-CN', detail, include);
     const md = reportMarkdownPreview(failure);
     expect(md).toContain('❌');
     expect(md).toContain('：#2 领取飞件箱');
+    expect(md).toContain('：#1 星空街市绕桥自动钓鱼');
     expect(failure.content).toContain('：#2 领取飞件箱');
+    expect(failure.content).toContain('：#1 星空街市绕桥自动钓鱼');
+    const english = reportPreview('en-US', detail, include);
+    expect(english.content).toContain('#1 Galactic Bazaar Bridge Auto-Fishing');
+    expect(reportMarkdownPreview(english)).toContain('#1 Galactic Bazaar Bridge Auto-Fishing');
     expect(failure.content).not.toMatch(/❌|🎣|###|\*\*/);
     expect(md.includes('进食 2 次')).toBe(include);
     expect(failure.content.includes('进食 2 次')).toBe(include);

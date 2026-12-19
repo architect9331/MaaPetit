@@ -87,6 +87,9 @@ class WorkbenchText extends WorkbenchNode {
 }
 
 export class WorkbenchElement extends WorkbenchNode {
+  readonly namespaceURI: string;
+  readonly nodeName: string;
+  readonly tagName: string;
   readonly style: Record<string, unknown> & {
     setProperty: (name: string, value: string) => void;
     removeProperty: (name: string) => void;

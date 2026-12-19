@@ -335,6 +335,13 @@ describe('creature album layout', () => {
     await click(button(i18n.t('handbook.creatureAlbum')));
     expect(dom.document.body.elements('details')).toHaveLength(27);
     expect(dom.document.body.elements('nav')).toHaveLength(0);
+    expect(button(i18n.t('handbook.albumDetailed')).getAttribute('aria-pressed')).toBe('true');
+    const card = (id: string) => dom.document.body.elements('article').find((entry) => entry.getAttribute('data-creature-card') === id)!;
+    expect(text(card('43070'))).toContain(`${i18n.t('handbook.labels.winter')} · ${i18n.t('handbook.labels.day')} · ${i18n.t('handbook.labels.snow')}`);
+    expect(text(card('41009'))).toContain(`${i18n.t('handbook.whereShort.home')} · ${i18n.t('handbook.labels.lowlake')}`);
+    expect(text(card('41104'))).toContain(i18n.t('handbook.labels.gold'));
+    expect(text(card('41104'))).toContain(`${i18n.t('handbook.labels.yearRound')} · ${i18n.t('handbook.labels.allDay')}`);
+    expect(text(card('41104'))).toContain(i18n.t('handbook.coinsAmount', { price: 152 }));
     await click(button(i18n.t('album.star')));
     expect(dom.document.body.elements('details')).toHaveLength(7);
     const first = dom.document.body.elements('details')[0];
@@ -343,6 +350,13 @@ describe('creature album layout', () => {
     await click(mark);
     expect(mark.getAttribute('aria-pressed')).toBe('true');
     expect(text(first)).toContain('1 / 12');
+    expect(text(card('43118'))).not.toContain(i18n.t('handbook.labels.missing'));
+    await click(button(i18n.t('handbook.albumCompact')));
+    expect(text(card('43118'))).not.toContain(i18n.t('handbook.coinsAmount', { price: 59 }));
+    expect(text(first)).toContain('1 / 12');
+    expect(button(/^09拟海螯虾/)).toBeDefined();
+    await click(button(i18n.t('handbook.albumDetailed')));
+    expect(text(card('43118'))).toContain(i18n.t('handbook.coinsAmount', { price: 59 }));
     await click(button(/^09拟海螯虾/));
     expect(button(new RegExp(i18n.t('handbook.planForCreature').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).toBeDefined();
     await escape();
