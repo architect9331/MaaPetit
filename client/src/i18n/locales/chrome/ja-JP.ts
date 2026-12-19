@@ -30,7 +30,7 @@ export default {
     zoomIn: '拡大',
     zoomOut: '縮小',
     fitRoute: 'ルート全体を表示',
-    showChests: '設計図と大喵の宝箱を表示（点の追加中はクリックで吸着）',
+    showChests: '設計図とモモの宝箱を表示（点の追加中はクリックで吸着）',
     builtinReadonly: '内蔵ルートは閲覧のみです。編集するには複製を保存してください。',
     endRecording: '録画を終了',
     autoRecordHint: 'ジャンプ、調べる、攻撃、鈴、能力キーは自動で記録されます',

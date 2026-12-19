@@ -30,7 +30,7 @@ export default {
     zoomIn: '확대',
     zoomOut: '축소',
     fitRoute: '경로 전체 맞추기',
-    showChests: '설계도와 대묘 상자 위치 표시 (점을 추가할 때 누르면 붙습니다)',
+    showChests: '설계도와 모모 상자 위치 표시 (점을 추가할 때 누르면 붙습니다)',
     builtinReadonly: '기본 제공 경로는 보기만 됩니다. 편집하려면 사본을 저장하세요.',
     endRecording: '녹화 중지',
     autoRecordHint: '점프, 상호작용, 공격, 방울, 능력 키는 자동으로 기록됩니다',
