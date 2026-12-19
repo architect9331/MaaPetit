@@ -4,21 +4,24 @@ from __future__ import annotations
 import re
 
 from maapetit.agent.daily.runtime import OCRHit
+from maapetit.agent.zh_text import normalize_zh_ocr
 
 _VISIT_SKIP_ROI = (920, 0, 360, 180)
 _VISIT_REJECTIONS = (
     (re.compile("该星球正在建设中暂时无法拜访"), "星球正在建设中"),
     (re.compile("目标星球主人.{0,40}?正忙没有回应拜访请求"), "目标星球主人正忙，没有回应拜访请求"),
     (re.compile("对方已关闭访问权限"), "对方已关闭访问权限"),
+    (re.compile("联机玩家客户端版本不一致无法进行多人游戏"), "联机玩家客户端版本不一致"),
 )
 
 def visit_status_text(labels: list[tuple[str, OCRHit]]) -> str:
     # Ignore punctuation and OCR line splits in the displayed toast.
-    return "".join(ch for label, _ in labels for ch in label if ch.isalnum())
+    return "".join(ch for label, _ in labels for ch in normalize_zh_ocr(label) if ch.isalnum())
 
 
 def visit_rejection(text: str) -> str | None:
-    return next((reason for pattern, reason in _VISIT_REJECTIONS if pattern.search(text)), None)
+    normalized = normalize_zh_ocr(text)
+    return next((reason for pattern, reason in _VISIT_REJECTIONS if pattern.search(normalized)), None)
 
 
 def has_visit_skip_prompt(labels: list[tuple[str, OCRHit]]) -> bool:
@@ -29,7 +32,7 @@ def has_visit_skip_prompt(labels: list[tuple[str, OCRHit]]) -> bool:
         cx, cy = hit.center
         if not (x <= cx < x + w and y <= cy < y + h):
             continue
-        token = "".join(ch for ch in label.casefold() if ch.isalnum())
+        token = "".join(ch for ch in normalize_zh_ocr(label).casefold() if ch.isalnum())
         if token == "esc跳过":
             return True
         if token == "esc":
@@ -58,4 +61,8 @@ _CODE_REJECTIONS = (
 
 
 def star_visit_rejection(text: str) -> str | None:
-    return visit_rejection(text) or next((reason for pattern, reason in _CODE_REJECTIONS if pattern.search(text)), None)
+    normalized = normalize_zh_ocr(text)
+    return visit_rejection(normalized) or next(
+        (reason for pattern, reason in _CODE_REJECTIONS if pattern.search(normalized)),
+        None,
+    )

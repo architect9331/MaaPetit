@@ -215,7 +215,7 @@ def collect_tar_entries(stage: Path) -> list[Path]:
             rel_parts = (rel_dir / filename).parts if rel_dir != Path(".") else (filename,)
             if rel_parts[0] in ARCHIVE_SKIP_TOP_DIRS:
                 continue
-            if full_file.suffix in release.GENERATED_SUFFIXES:
+            if full_file.suffix.lower() == ".pdb":
                 continue
             if release.is_local_helper(full_file, root=stage_resolved):
                 continue
@@ -261,6 +261,8 @@ def verify_tarball_relocatable(archive_path: Path) -> None:
         for required in (exe, launcher, dest / "interface.json", dest / "maafw/libMaaFramework.so"):
             if not required.exists():
                 raise RuntimeError(f"Tarball missing required entry: {required.name}")
+        if not all(os.access(dest / name, os.X_OK) for name in ("maapetitd", "maapetitd.sh")):
+            raise RuntimeError("Tarball maapetitd missing or not executable")
         if not os.access(exe, os.X_OK):
             raise RuntimeError("Tarball MaaPetit binary is not executable")
         if not os.access(launcher, os.X_OK):
@@ -314,7 +316,9 @@ def package_linux(
     *,
     python_home: Path | None = None,
     output_dir: Path | None = None,
+    signing_key_pem: str | None = None,
 ) -> tuple[Path, Path]:
+    signing_key = signing_key_pem if signing_key_pem is not None else os.environ.get("INTEGRITY_SIGNING_KEY", "")
     if not executable.is_file():
         raise FileNotFoundError(f"Build the Linux desktop client first: {executable}")
     release.verify_source()
@@ -326,14 +330,36 @@ def package_linux(
         binary_dst = stage / "MaaPetit"
         shutil.copy2(executable, binary_dst)
         os.chmod(binary_dst, 0o755)
+        shutil.copy2(executable.with_name("maapetitd"), stage / "maapetitd")
+        os.chmod(stage / "maapetitd", 0o755)
+
+        daemon_launcher = stage / "maapetitd.sh"
+        daemon_launcher.write_text(LAUNCHER_SCRIPT.replace('"$DIR/MaaPetit"', '"$DIR/maapetitd"'), encoding="utf-8", newline="\n")
+        os.chmod(daemon_launcher, 0o755)
 
         launcher_dst = stage / "MaaPetit.sh"
         launcher_dst.write_text(LAUNCHER_SCRIPT, encoding="utf-8", newline="\n")
         os.chmod(launcher_dst, 0o755)
 
         release.collect_dependency_licenses(stage)
+        _build_dir = str(ROOT / "build")
+        if _build_dir not in sys.path:
+            sys.path.insert(0, _build_dir)
+        import integrity_manifest as gim
+        manifest_path, _ = gim.generate_and_sign(
+            stage,
+            platform="linux-x86_64",
+            version=version,
+            client_version=release.expected_client_version(ROOT),
+            signing_key_pem=signing_key,
+        )
 
         entries = collect_tar_entries(stage)
+        stage_resolved = stage.resolve()
+        gim.assert_archive_covers_manifest(
+            manifest_path,
+            (p.relative_to(stage_resolved).as_posix() for p in entries),
+        )
         out = (output_dir or (ROOT / "artifacts")).resolve()
         archive_path = out / f"MaaPetit-v{version}-linux-x86_64.tar.gz"
         write_tar_gz(archive_path, entries, stage)
@@ -367,10 +393,12 @@ def main() -> None:
     if args.command == "prepare":
         prepare_linux_runtime(args.output, python_home=args.python_home, clean=args.clean)
     else:
+        signing_key = os.environ.pop("INTEGRITY_SIGNING_KEY", "")
         package_linux(
             args.executable.resolve(),
             python_home=args.python_home.resolve() if args.python_home else None,
             output_dir=args.output_dir,
+            signing_key_pem=signing_key,
         )
 
 

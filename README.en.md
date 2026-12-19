@@ -12,7 +12,7 @@
 [![Stars](https://img.shields.io/github/stars/architect9331/MaaPetit?color=d6a24a)](https://github.com/architect9331/MaaPetit/stargazers)
 [![Downloads](https://img.shields.io/github/downloads/architect9331/MaaPetit/total?color=4a9f76)](https://github.com/architect9331/MaaPetit/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-237483)](https://github.com/architect9331/MaaPetit/releases)
-[![QQ Group](https://img.shields.io/badge/QQ%20Group-1131051992%20%7C%201139251633%20%7C%201129074063%20%7C%201140330401-4c8bf5)](#community--feedback)
+[![QQ Group](https://img.shields.io/badge/QQ%20Group-1131051992%20%7C%201139251633%20%7C%201129074063%20%7C%201140330401%20%7C%20633120135-4c8bf5)](#community--feedback)
 [![License](https://img.shields.io/badge/license-AGPL--3.0--only-54665e)](LICENSE)
 
 Built on MaaFramework and local vision models for *Petit Planet*: daily reward claims, 3D beacon navigation, multi-scenario auto-fishing, safe auto-cooking, 12 resident exploration helpers, Windows HDR tone-mapped capture, and a six-in-one offline handbook & planning suite covering crops & compost, flower hybridizing, cooking recipes, neighbors, creatures, and Starsea islands.
@@ -26,6 +26,10 @@ Powered by [MaaFramework](https://github.com/MaaXYZ/MaaFramework) & [MXU](https:
 ## Download & Installation
 
 Go to [Releases](https://github.com/architect9331/MaaPetit/releases) and download the **Windows x64 full package** (`MaaPetit-v*-win-x86_64.zip`). Extract the entire archive into a dedicated folder with normal user permissions, then run `MaaPetit.exe`.
+
+Apple Silicon Macs can use the **macOS 14+ package** (`MaaPetit-v*-macos-aarch64.dmg`). Drag the app into Applications, grant permissions and configure the game host (MacGacha by default) as described in the [macOS guide](docs/en-us/manual/macos.md).
+
+For browser-only control, run `maapetitd.exe` in the extracted folder. See [Headless service](docs/en-us/manual/settings.md#headless-service) for pairing, TLS and schedules.
 
 > **Note:** Do **not** extract an incremental `.patch.zip` archive as a fresh install; always download `MaaPetit-v*-win-x86_64.zip` for first-time setup. MaaPetit is 100% free and open-source (`AGPL-3.0-only`) and is never sold via marketplaces or paid activation keys. To switch the desktop UI to English, open **Settings (top-right gear icon) -> Appearance -> Language -> English** (recognition templates currently target the Simplified Chinese in-game UI).
 
@@ -102,11 +106,11 @@ Browse the online docs at [maapetit.com/en/docs/](https://maapetit.com/en/docs/)
 
 ## Contributing
 
-Pull requests, calibrated in-game samples, and bug reports are welcome. See [Build & Packaging](docs/en-us/develop/build.md) for Windows build setup, [Architecture](docs/en-us/develop/architecture.md) for client/agent internals, [Protocol Overview](docs/en-us/protocol/README.md) for `interface.json` and MCP schemas, and [Contributing & PR Guide](docs/en-us/develop/contributing.md) for workflow guidelines.
+Pull requests, calibrated in-game samples, and bug reports are welcome. Before proposing new features, please check the [Permanent Non-Goals Statement](docs/en-us/develop/non-goals.md). See [Build & Packaging](docs/en-us/develop/build.md) for Windows build setup, [Architecture](docs/en-us/develop/architecture.md) for client/agent internals, [Protocol Overview](docs/en-us/protocol/README.md) for `interface.json` and MCP schemas, and [Contributing & PR Guide](docs/en-us/develop/contributing.md) for workflow guidelines.
 
 ## Community & Feedback
 
-- 💬 **User QQ Groups**: **1131051992** (Group 1) / **1139251633** (Group 2) / **1129074063** (Group 3) / **1140330401** (Group 4)  
+- 💬 **User QQ Groups**: **1131051992** (Group 1) / **1139251633** (Group 2) / **1129074063** (Group 3) / **1140330401** (Group 4) / **633120135** (Group 5)  
   For usage questions, feature requests, in-game screenshots, and casual chatting (join any group).
 - 👨‍💻 **Developer QQ Group**: **1136899996**  
   Dedicated to development discussion and code contributions. (For general usage questions, please join the user groups above.)

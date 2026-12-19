@@ -1,16 +1,24 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
-import { Images, Settings, X, type LucideIcon } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Images,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings,
+  type LucideIcon,
+} from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { useAppStore } from '@/stores/appStore';
-import { nextDailyResetCountdown } from '@/stores/accountStateStore';
 import type { PageView } from '@/stores/types';
-import { useIsMobile } from '@/hooks/useIsMobile';
 import { isTauri } from '@/utils/paths';
-import { useModalFocusTrap } from '@/components/ui/Modal';
+import { isWin32Instance } from '@/utils/idleRelease';
+import { useExplorationStore } from '@/services/explorationService';
+import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
+import { Tooltip } from '@/components/ui/Tooltip';
 import { useShell } from './ShellContext';
 
 interface SidebarNavItem {
@@ -29,23 +37,23 @@ const PLANNING_ITEMS: SidebarNavItem[] = [
 ];
 
 const HANDBOOK_ITEMS: SidebarNavItem[] = [
-  { page: 'neighbor', labelKey: 'handbook.neighbors', fallback: '友邻手册', iconSrc: GAME_ICONS.npc },
-  { page: 'creature', labelKey: 'handbook.creatures', fallback: '生物手册', iconSrc: GAME_ICONS.shell },
-  { page: 'starsea', labelKey: 'handbook.starsea', fallback: '星海探索', iconSrc: GAME_ICONS.starsea },
+  { page: 'neighbor', labelKey: 'redesign.nav.neighbor', fallback: '友邻手册', iconSrc: GAME_ICONS.npc },
+  { page: 'creature', labelKey: 'redesign.nav.creature', fallback: '生物手册', iconSrc: GAME_ICONS.shell },
+  { page: 'starsea', labelKey: 'redesign.nav.starsea', fallback: '星海探索', iconSrc: GAME_ICONS.starsea },
 ];
 
 const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
-  { page: 'aggregator', labelKey: 'aggregator.tabTitle', fallback: '聚合站', iconSrc: GAME_ICONS.ticket },
+  { page: 'aggregator', labelKey: 'redesign.nav.marketShort', fallback: '聚合站', iconSrc: GAME_ICONS.ticket },
   {
     page: 'assist',
-    labelKey: 'residentAssist.title',
+    labelKey: 'redesign.nav.assistShort',
     fallback: '常驻辅助',
     iconSrc: GAME_ICONS.plan,
     desktopOnly: true,
   },
   {
     page: 'album',
-    labelKey: 'photoAlbum.navTitle',
+    labelKey: 'redesign.nav.album',
     fallback: '本地相册',
     icon: Images,
     desktopOnly: true,
@@ -53,42 +61,72 @@ const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
   { page: 'statistics', labelKey: 'redesign.nav.statistics', fallback: '统计', iconSrc: GAME_ICONS.cards },
 ];
 
+/**
+ * Icon-rail geometry shared by every rail row: the 56px rail minus `nav.p-3` padding leaves
+ * 32px of usable width. Rows keep one horizontal layout in both states — `.mp-nav-row` owns the
+ * padding/gap interpolation and the row height — so the glyph stays put while the rail's right
+ * edge slides past it and the collapse transition never makes the icons jump.
+ */
+const RAIL_ROW = 'mp-nav-row';
+const RAIL_ICON = 'w-[18px] h-[18px] shrink-0';
+const RAIL_GLYPH = 'w-[17px] h-[17px] shrink-0';
+const RAIL_LABEL = 'mp-nav-fade flex-1 min-w-0 truncate';
+
+/**
+ * 导航分组标题：展开时显示文字，收起为图标栏时退化为一条居中细横线。两层标记同时常驻，
+ * 由 `.mp-nav-fade` / `.mp-nav-fade-collapsed` 交错淡入淡出，切换时不会闪烁或跳高。
+ */
+function NavGroupHeading({ label }: { label: string }) {
+  return (
+    <div className="relative h-5">
+      <div className="mp-nav-fade absolute inset-y-0 left-2 right-0 flex items-center text-[12px] font-semibold text-text-muted tracking-[0.01em]">
+        {label}
+      </div>
+      <div
+        className="mp-nav-fade-collapsed absolute inset-0 flex items-center justify-center"
+        aria-hidden="true"
+      >
+        <span className="mp-nav-group-rule" />
+      </div>
+    </div>
+  );
+}
+
 export function DesktopSidebar() {
   const { t } = useTranslation();
-  const isMobile = useIsMobile();
-  const { navigateRootPage, mobileDrawerOpen, setMobileDrawerOpen } = useShell();
-  const drawerRef = useRef<HTMLElement>(null);
+  const {
+    navigateRootPage,
+    sidebarCollapsed,
+    toggleSidebarCollapsed,
+    connectAnchorRef,
+    connectPopoverOpen,
+    toggleConnectPopover,
+  } = useShell();
+  const asideRef = useRef<HTMLElement>(null);
   const tauriRuntime = isTauri();
-  const [now, setNow] = useState(() => Date.now());
-  const closeDrawer = useCallback(() => setMobileDrawerOpen(false), [setMobileDrawerOpen]);
 
-  const { currentPage, instances } = useAppStore(
+  const {
+    currentPage,
+    instances,
+    activeInstanceId,
+    instanceConnectionStatus,
+    releaseWindowWhenIdle,
+    projectInterface,
+    selectedController,
+  } = useAppStore(
     useShallow((state) => ({
       currentPage: state.currentPage,
       instances: state.instances,
+      activeInstanceId: state.activeInstanceId,
+      instanceConnectionStatus: state.instanceConnectionStatus,
+      releaseWindowWhenIdle: state.releaseWindowWhenIdle,
+      projectInterface: state.projectInterface,
+      selectedController: state.selectedController,
     })),
   );
 
-  useEffect(() => {
-    if (!isMobile && mobileDrawerOpen) {
-      setMobileDrawerOpen(false);
-    }
-  }, [isMobile, mobileDrawerOpen, setMobileDrawerOpen]);
-
-  useEffect(() => {
-    if (!isMobile || !mobileDrawerOpen) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [isMobile, mobileDrawerOpen]);
-
-  useModalFocusTrap({
-    active: isMobile && mobileDrawerOpen,
-    containerRef: drawerRef,
-    onEscape: closeDrawer,
-  });
+  const collapsed = sidebarCollapsed;
+  const assistStatus = useExplorationStore((state) => state.status);
 
   const runningCount = useMemo(
     () => instances.filter((inst) => inst.isRunning).length,
@@ -100,21 +138,61 @@ export function DesktopSidebar() {
     [tauriRuntime],
   );
 
-  const resetCountdown = nextDailyResetCountdown(now);
+  const connectionStatus = activeInstanceId ? instanceConnectionStatus[activeInstanceId] : undefined;
+  // 优先级：已连接 > 连接中 > 空闲 > 未连接。
+  // 常驻辅助用自己的连接，它在运行时游戏窗口其实是连着的，启动时也算连接中；
+  // 开着「空闲时断开游戏窗口」时没连接是正常的，开始任务时会自动连接，显示为空闲。
+  const connectionState: 'connected' | 'connecting' | 'idle' | 'disconnected' =
+    connectionStatus === 'Connected' || assistStatus === 'running'
+      ? 'connected'
+      : connectionStatus === 'Connecting' || assistStatus === 'starting'
+        ? 'connecting'
+        : releaseWindowWhenIdle &&
+            isWin32Instance(
+              projectInterface,
+              activeInstanceId ? selectedController[activeInstanceId] : undefined,
+            )
+          ? 'idle'
+          : 'disconnected';
+  const connectionPill = {
+    connected: {
+      className: 'mp-conn-pill-ok',
+      dotClassName: 'mp-conn-dot-ok',
+      label: t('controller.connected'),
+    },
+    connecting: {
+      className: 'mp-conn-pill-connecting',
+      dotClassName: 'bg-accent animate-pulse',
+      label: t('controller.connecting'),
+    },
+    idle: {
+      className: 'mp-conn-pill-idle',
+      dotClassName: 'bg-text-muted',
+      label: t('controller.idleStandby'),
+    },
+    disconnected: {
+      className: 'mp-conn-pill-warn',
+      dotClassName: 'bg-warning',
+      label: t('controller.disconnected'),
+    },
+  }[connectionState];
 
-  const renderNavItem = (item: SidebarNavItem, mobileRow = false) => {
+  const renderNavItem = (item: SidebarNavItem) => {
     const active = currentPage === item.page;
+    const label = t(item.labelKey, item.fallback);
     return (
       <button
         key={item.page}
         type="button"
         onClick={() => navigateRootPage(item.page)}
         aria-current={active ? 'page' : undefined}
+        data-selection-key={item.page}
+        title={collapsed ? label : undefined}
         className={clsx(
-          'w-full px-2 rounded-[8px] flex items-center gap-2 text-[13px] transition-colors select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
-          mobileRow ? 'h-10' : 'h-8',
+          'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
+          RAIL_ROW,
           active
-            ? 'bg-[var(--mp-selected-bg)] text-accent font-semibold'
+            ? 'text-accent font-semibold'
             : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
         )}
       >
@@ -123,192 +201,200 @@ export function DesktopSidebar() {
             src={item.iconSrc}
             alt=""
             aria-hidden="true"
-            className="w-[18px] h-[18px] shrink-0 object-contain select-none"
+            className={clsx(RAIL_ICON, 'object-contain select-none')}
           />
         ) : item.icon ? (
           <item.icon
-            className={clsx(
-              'w-[17px] h-[17px] shrink-0',
-              active ? 'text-accent' : 'text-text-muted',
-            )}
+            className={clsx(RAIL_GLYPH, active ? 'text-accent' : 'text-text-muted')}
             strokeWidth={1.8}
             aria-hidden="true"
           />
         ) : null}
-        <span className="flex-1 min-w-0 truncate">{t(item.labelKey, item.fallback)}</span>
+        <span className={RAIL_LABEL}>{label}</span>
       </button>
     );
   };
 
-  const navContent = (mobileRow: boolean) => (
-    <nav className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-4">
-      {/* Pinned primary entry: 自动流 */}
-      <div>
-        <button
-          id={mobileRow ? 'mobile-sidebar-autoflow-entry' : 'sidebar-autoflow-entry'}
-          type="button"
-          onClick={() => navigateRootPage('main')}
-          aria-current={currentPage === 'main' ? 'page' : undefined}
-          className={clsx(
-            'w-full px-2 rounded-[8px] flex items-center gap-2 text-[14px] transition-colors text-left focus-visible:outline-2 focus-visible:outline-accent',
-            mobileRow ? 'h-10' : 'h-9',
-            currentPage === 'main'
-              ? 'bg-[var(--mp-selected-bg)] text-accent font-semibold'
-              : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
-          )}
+  const sidebarBody = () => (
+    <>
+      <nav className="relative z-[1] flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-4">
+        {/* Pinned primary entry: 自动流 */}
+        <div>
+          <button
+            id="sidebar-autoflow-entry"
+            type="button"
+            onClick={() => navigateRootPage('main')}
+            aria-current={currentPage === 'main' ? 'page' : undefined}
+            data-selection-key="main"
+            title={collapsed ? t('redesign.nav.instances', '自动流') : undefined}
+            className={clsx(
+              'mp-nav-row mp-nav-row-primary relative w-full rounded-[8px] flex items-center text-[14px] text-left focus-visible:outline-2 focus-visible:outline-accent',
+              currentPage === 'main'
+                ? 'text-accent font-semibold'
+                : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
+            )}
+          >
+            <img
+              src={GAME_ICONS.footprint}
+              alt=""
+              aria-hidden="true"
+              className={clsx(RAIL_ICON, 'object-contain select-none')}
+            />
+            <span className={RAIL_LABEL}>{t('redesign.nav.instances', '自动流')}</span>
+            {runningCount > 0 && (
+              <>
+                {/* 折叠态圆点与展开态徽标同时常驻，交错淡入淡出，收起过程中不会闪空。 */}
+                <span
+                  className="mp-nav-fade-collapsed absolute right-1 top-1 w-1.5 h-1.5 rounded-full bg-accent task-running-indicator"
+                  aria-hidden="true"
+                />
+                <span
+                  className="mp-nav-fade mp-nav-fade-badge shrink-0"
+                  title={t('redesign.nav.running')}
+                  aria-hidden="true"
+                >
+                  <span className="inline-flex items-center gap-1 px-1.5 h-5 rounded-full bg-[var(--mp-accent-soft)] border border-[var(--mp-selected-border)] text-accent text-[12px] font-semibold tabular-nums">
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent task-running-indicator shrink-0" />
+                    <span className="truncate">
+                      {runningCount > 1 ? runningCount : t('redesign.nav.running', '运行中')}
+                    </span>
+                  </span>
+                </span>
+                <span className="sr-only">
+                  {runningCount > 1
+                    ? `${t('redesign.nav.running', '运行中')} ${runningCount}`
+                    : t('redesign.nav.running', '运行中')}
+                </span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {/* Group 1: 规划 */}
+        <div className="space-y-1">
+          <NavGroupHeading label={t('redesign.nav.planning', '规划')} />
+          <div className="space-y-1">{PLANNING_ITEMS.map(renderNavItem)}</div>
+        </div>
+
+        {/* Group 2: 图鉴 */}
+        <div className="space-y-1">
+          <NavGroupHeading label={t('redesign.nav.handbooks', '星布谷图鉴')} />
+          <div className="space-y-1">{HANDBOOK_ITEMS.map(renderNavItem)}</div>
+        </div>
+        {/* Group 3: 社区与工具 */}
+        <div className="space-y-1">
+          <NavGroupHeading label={t('redesign.nav.communityAndTools', '社区与工具')} />
+          <div className="space-y-1">{visibleTools.map(renderNavItem)}</div>
+        </div>
+
+      </nav>
+
+      {/* Keep the footer out of its own stacking context so the selection highlight can sweep
+          over the connection surface; its contents lift themselves above the indicator. */}
+      <div className="shrink-0 px-3 py-1 flex flex-col gap-1">
+        <Tooltip
+          content={connectionPill.label}
+          className={connectPopoverOpen ? 'hidden' : undefined}
         >
-          <img
-            src={GAME_ICONS.footprint}
-            alt=""
-            aria-hidden="true"
-            className="w-[18px] h-[18px] shrink-0 object-contain select-none"
-          />
-          <span className="flex-1 min-w-0 truncate">
-            {t('redesign.nav.instances', '自动流')}
-          </span>
-          {runningCount > 0 && (
-            <span
-              className="inline-flex items-center gap-1 px-1.5 h-5 rounded-full bg-[var(--mp-accent-soft)] border border-[var(--mp-selected-border)] text-accent text-[12px] font-semibold tabular-nums shrink-0"
-              title={t('redesign.nav.running')}
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-accent task-running-indicator" />
-              <span>{runningCount > 1 ? runningCount : t('redesign.nav.running', '运行中')}</span>
+          <button
+            id="connection-panel"
+            ref={connectAnchorRef}
+            type="button"
+            data-connect-trigger="true"
+            onClick={(event) => toggleConnectPopover(event.currentTarget)}
+            aria-expanded={connectPopoverOpen}
+            aria-label={connectionPill.label}
+            className={clsx(
+              'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent font-medium',
+              RAIL_ROW,
+              'mp-nav-conn',
+              connectionPill.className,
+            )}
+          >
+            <span className={clsx(RAIL_ICON, 'relative z-[1] flex items-center justify-center')}>
+              <span className={clsx('w-[7px] h-[7px] rounded-full shrink-0', connectionPill.dotClassName)} />
             </span>
-          )}
-        </button>
-      </div>
-
-      {/* Group 1: 规划 */}
-      <div className="space-y-1">
-        <div className="px-2 h-5 flex items-center text-[12px] font-semibold text-text-muted tracking-[0.01em]">
-          {t('redesign.nav.planning', '规划')}
-        </div>
-        <div className="space-y-1">{PLANNING_ITEMS.map((item) => renderNavItem(item, mobileRow))}</div>
-      </div>
-
-      {/* Group 2: 图鉴 */}
-      <div className="space-y-1">
-        <div className="px-2 h-5 flex items-center text-[12px] font-semibold text-text-muted tracking-[0.01em]">
-          {t('handbook.menu', '图鉴')}
-        </div>
-        <div className="space-y-1">{HANDBOOK_ITEMS.map((item) => renderNavItem(item, mobileRow))}</div>
-      </div>
-
-      {/* Group 3: 社区与工具 */}
-      <div className="space-y-1">
-        <div className="px-2 h-5 flex items-center text-[12px] font-semibold text-text-muted tracking-[0.01em]">
-          {t('redesign.nav.communityAndTools', '社区与工具')}
-        </div>
-        <div className="space-y-1">{visibleTools.map((item) => renderNavItem(item, mobileRow))}</div>
-      </div>
-    </nav>
-  );
-
-  if (isMobile) {
-    if (!mobileDrawerOpen) return null;
-
-    return createPortal(
-      <div className="fixed inset-0 z-[140] flex select-none" data-testid="mobile-nav-drawer">
-        {/* Dimmed backdrop */}
-        <div
-          aria-hidden="true"
-          onClick={() => setMobileDrawerOpen(false)}
-          className="absolute inset-0 bg-black/45 transition-opacity"
-        />
-
-        {/* Slide-out drawer constrained to min(212px, 70vw) so <375px still leaves ample tappable backdrop */}
-        <aside
-          ref={drawerRef}
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('redesign.nav.sidebarLabel', 'Navigation')}
-          className="relative z-10 w-[min(212px,70vw)] max-w-[100vw] h-full bg-bg-chrome border-r border-border-chrome shadow-[var(--mp-shadow-dialog)] flex flex-col min-h-0"
-        >
-          {/* Drawer header */}
-          <div className="h-[52px] shrink-0 px-3 border-b border-border-chrome flex items-center justify-between gap-2">
-            <div className="pl-2 flex items-center gap-2 min-w-0">
-              <img
-                src="/favicon.png"
-                alt=""
-                aria-hidden="true"
-                className="w-[18px] h-[18px] rounded-[4px] shrink-0 object-cover select-none"
-              />
-              <span className="text-[14px] font-semibold text-text-primary truncate">MaaPetit</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setMobileDrawerOpen(false)}
-              aria-label={t('common.close')}
-              title={t('common.close')}
-              className="w-8 h-8 rounded-[8px] inline-flex items-center justify-center text-text-secondary hover:bg-bg-hover hover:text-text-primary transition-colors shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {navContent(true)}
-
-          {/* Drawer footer: Settings + Daily Reset moved out of mobile StatusBar */}
-          <div className="shrink-0 border-t border-border-chrome px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={() => navigateRootPage('settings')}
-              aria-current={currentPage === 'settings' ? 'page' : undefined}
-              className={clsx(
-                'w-full h-10 px-2 rounded-[8px] flex items-center gap-2 text-[13px] transition-colors text-left focus-visible:outline-2 focus-visible:outline-accent',
-                currentPage === 'settings'
-                  ? 'bg-[var(--mp-selected-bg)] text-accent font-semibold'
-                  : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
+            <span className={clsx(RAIL_LABEL, 'relative z-[1]')}>{connectionPill.label}</span>
+            <span className="mp-nav-fade relative z-[1] inline-flex shrink-0 items-center" aria-hidden="true">
+              {connectPopoverOpen ? (
+                <ChevronDown className="w-3.5 h-3.5 opacity-75" />
+              ) : (
+                <ChevronUp className="w-3.5 h-3.5 opacity-75" />
               )}
-            >
-              <Settings
-                className={clsx(
-                  'w-4 h-4 shrink-0',
-                  currentPage === 'settings' ? 'text-accent' : 'text-text-muted',
-                )}
-                strokeWidth={1.75}
-              />
-              <span className="flex-1 min-w-0 truncate">{t('settings.title', '设置')}</span>
-            </button>
-            <div className="px-2 flex items-center justify-between gap-2 text-[12px] text-text-muted tabular-nums">
-              <span className="truncate">{t('redesign.status.dailyReset', { time: resetCountdown })}</span>
-            </div>
-          </div>
-        </aside>
-      </div>,
-      document.body,
-    );
-  }
-
-  return (
-    <aside
-      aria-label={t('redesign.nav.sidebarLabel', 'Navigation')}
-      className="w-[var(--mp-sidebar-width)] shrink-0 bg-bg-chrome border-r border-border-chrome flex flex-col min-h-0 select-none"
-    >
-      {/* Top pinned flow entry + 3 semantic groups (Chapter 8 Option B 180px static sidebar) */}
-      {navContent(false)}
-
-      {/* Bottom 40px flush footer: 设置 (aligned with bottom 40px Logs bar; monochrome gear only) */}
-      <div className="h-10 shrink-0 border-t border-border-chrome px-3 flex items-center">
+            </span>
+          </button>
+        </Tooltip>
         <button
           type="button"
           onClick={() => navigateRootPage('settings')}
           aria-current={currentPage === 'settings' ? 'page' : undefined}
+          data-selection-key="settings"
+          title={collapsed ? t('settings.title', '设置') : undefined}
           className={clsx(
-            'w-full h-8 px-2 rounded-[8px] flex items-center gap-2 text-[13px] transition-colors text-left focus-visible:outline-2 focus-visible:outline-accent',
+            'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
+            RAIL_ROW,
+            'relative z-[1]',
             currentPage === 'settings'
-              ? 'bg-[var(--mp-selected-bg)] text-accent font-semibold'
+              ? 'text-accent font-semibold'
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
           )}
         >
           <Settings
-            className={clsx(
-              'w-4 h-4 shrink-0',
-              currentPage === 'settings' ? 'text-accent' : 'text-text-muted',
-            )}
+            className={clsx(RAIL_GLYPH, currentPage === 'settings' ? 'text-accent' : 'text-text-muted')}
             strokeWidth={1.75}
           />
-          <span className="flex-1 min-w-0 truncate">{t('settings.title', '设置')}</span>
+          <span className={RAIL_LABEL}>{t('settings.title', '设置')}</span>
+        </button>
+      </div>
+    </>
+  );
+
+  return (
+    <aside
+      id="desktop-sidebar"
+      ref={asideRef}
+      data-collapsed={collapsed ? 'true' : 'false'}
+      aria-label={t('redesign.nav.sidebarLabel', 'Navigation')}
+      className={clsx(
+        'mp-nav-rail relative shrink-0 bg-bg-chrome flex flex-col min-h-0 select-none border-r border-border-chrome',
+        sidebarCollapsed
+          ? 'w-[var(--mp-sidebar-collapsed-width)]'
+          : 'w-[var(--mp-sidebar-width)]',
+      )}
+    >
+      <div className="relative flex flex-col min-h-0 flex-1 w-full">
+        <SelectionIndicator
+          containerRef={asideRef}
+          activeKey={currentPage}
+          variant="nav"
+          traverseOrdered
+        />
+        {sidebarBody()}
+      </div>
+
+      <div className="mp-sidebar-toggle-zone">
+        <button
+          type="button"
+          onClick={toggleSidebarCollapsed}
+          aria-label={
+            !collapsed
+              ? t('redesign.nav.collapseSidebar', '收起侧边栏')
+              : t('redesign.nav.expandSidebar', '展开侧边栏')
+          }
+          aria-expanded={!collapsed}
+          aria-controls="desktop-sidebar"
+          title={
+            !collapsed
+              ? t('redesign.nav.collapseSidebar', '收起侧边栏')
+              : t('redesign.nav.expandSidebar', '展开侧边栏')
+          }
+          data-testid="sidebar-collapse-toggle"
+          className="mp-sidebar-toggle"
+        >
+          <span className="inline-grid place-items-center">
+            <PanelLeftClose className="mp-nav-swap w-3.5 h-3.5" aria-hidden="true" />
+            <PanelLeftOpen className="mp-nav-swap-collapsed w-3.5 h-3.5" aria-hidden="true" />
+          </span>
         </button>
       </div>
     </aside>

@@ -14,6 +14,8 @@ import { cookingDetails, cuisineById } from '@/utils/handbookCooking';
 import {
   getApplianceLabel,
   getCategoryLabel,
+  getRecipeBuffLabel,
+  getRecipeName,
   getRecipeTagLabel,
   getSlotLabel,
   type IngredientSlot,
@@ -32,7 +34,7 @@ interface Props {
 const chip = 'inline-flex items-center gap-1 rounded-md bg-bg-tertiary px-2 py-0.5 text-xs text-text-primary';
 
 export function RecipePeekCard({ recipeId, onClose, onOpenWorkbench }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const dialog = useRef<HTMLDivElement>(null);
   const open = Boolean(recipeId);
   useModalFocusTrap({ active: open, containerRef: dialog, onEscape: onClose });
@@ -40,7 +42,10 @@ export function RecipePeekCard({ recipeId, onClose, onOpenWorkbench }: Props) {
 
   const recipe = cuisineById.get(recipeId);
   if (!recipe) return null;
-  const enName = cookingDetails[recipe.id]?.enName;
+  const name = getRecipeName(recipe);
+  // cookingDetails is keyed by the Chinese recipe name; only show the English name as a caption when it adds info.
+  const enName = cookingDetails[recipe.name]?.enName;
+  const caption = (i18n.language || '').toLowerCase().startsWith('zh') && enName && enName !== name ? enName : undefined;
 
   const qualitySuffix = (slot: IngredientSlot) =>
     slot.quality === 'purple'
@@ -63,7 +68,7 @@ export function RecipePeekCard({ recipeId, onClose, onOpenWorkbench }: Props) {
           ref={dialog}
           role="dialog"
           aria-modal="true"
-          aria-label={recipe.name}
+          aria-label={name}
           tabIndex={-1}
           className="w-full max-w-md space-y-3 rounded-2xl border border-border bg-bg-secondary p-4 text-text-primary shadow-2xl"
         >
@@ -71,8 +76,8 @@ export function RecipePeekCard({ recipeId, onClose, onOpenWorkbench }: Props) {
             <div className="flex min-w-0 items-center gap-2">
               <HandbookItemIcon name={recipe.name} size={40} rounded />
               <div className="min-w-0">
-                <p className="truncate font-bold">{recipe.name}</p>
-                {enName && <p className="truncate text-xs text-text-secondary">{enName}</p>}
+                <p className="truncate font-bold">{name}</p>
+                {caption && <p className="truncate text-xs text-text-secondary">{caption}</p>}
               </div>
             </div>
             <button
@@ -113,7 +118,7 @@ export function RecipePeekCard({ recipeId, onClose, onOpenWorkbench }: Props) {
             <div className="space-y-1">
               <p className="text-xs font-semibold text-text-secondary">{t('handbook.recipePeekBuff')}</p>
               <p className="text-sm">
-                {recipe.buffLabel}
+                {getRecipeBuffLabel(recipe)}
                 {recipe.buffChance !== null ? ` · ${recipe.buffChance}%` : ''}
               </p>
             </div>

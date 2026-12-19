@@ -109,9 +109,10 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
     return () => window.clearInterval(timer);
   }, []);
 
-  const dayKey = petitServerDayKey(now);
-  const resetCountdown = nextDailyResetCountdown(now);
-  const market = cropMarketWindowInfo(now);
+  const server = useAppStore((state) => state.gameServer);
+  const dayKey = petitServerDayKey(now, server);
+  const resetCountdown = nextDailyResetCountdown(now, server);
+  const market = cropMarketWindowInfo(now, server);
   const marketNextClock = market.nextLabel.split(' ')[0] || '';
 
   const enabledItems = useMemo(
@@ -130,9 +131,9 @@ export function AccountStatusActions({ compact = false }: AccountStatusActionsPr
     const store = useAppStore.getState();
     const hasAny = explorationFeatures.some(({ key }) => !!store.explorationSettings[key]);
     if (!hasAny) {
-      // 未勾选任何项目时打开二级管理菜单引导勾选
-      setAssistModalOpen(true);
-      return;
+      for (const feature of explorationFeatures) {
+        store.setExplorationFeature(feature.key, feature.defaultValue);
+      }
     }
     setExplorationEnabled(true);
   };

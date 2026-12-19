@@ -9,7 +9,8 @@ resource/
 ├── icon.png                     # Application & tray icon
 ├── i18n/
 │   ├── zh_cn.json               # Simplified/Traditional Chinese UI dictionary
-│   └── en_us.json               # English (and fallback JA/KO) UI dictionary
+│   ├── en_us.json               # English (and fallback JA/KO) UI dictionary
+│   └── vi_vn.json               # Vietnamese UI dictionary (community-maintained)
 ├── image/                       # Cropped 720p UI templates (such as bite_icon.png)
 ├── model/
 │   ├── coastal/
@@ -85,9 +86,9 @@ These carrier nodes return `RunResult(success=True)` if executed directly; their
 
 ## Registered Custom Actions & Recognitions
 
-All Python extensions register through decorators in `agent/registration.py` (`@agent_action` and `@agent_recognition`) when `agent/main.py` imports the 11 modules under `agent/action/` and 1 module under `agent/recognition/`.
+All Python extensions register through decorators in `agent/registration.py` (`@agent_action` and `@agent_recognition`) when `agent/main.py` imports the 12 modules under `agent/action/` and 1 module under `agent/recognition/`.
 
-The codebase registers **17 `maapetit.*` namespaced custom actions**, **4 PascalCase utility/placeholder custom actions** (21 `@agent_action` handlers total), and **1 custom recognition** (`maapetit.ui_template`).
+The codebase registers **18 `maapetit.*` namespaced custom actions**, **4 PascalCase utility/placeholder custom actions** (22 `@agent_action` handlers total), and **1 custom recognition** (`maapetit.ui_template`).
 
 ### Custom Actions (`@agent_action`)
 
@@ -108,6 +109,7 @@ The codebase registers **17 `maapetit.*` namespaced custom actions**, **4 Pascal
 | `maapetit.exploration` | `ExplorationAction` | `agent/action/exploration.py` | Standard | Resident Assist background loop driving all 11 exploration helpers |
 | `maapetit.feature_settings` | `FeatureSettingsAction` | `agent/action/daily_config.py` | Telemetry-silent | No-op carrier action storing `pipeline_override` settings on `MaaPetit_FocusLost`, `MaaPetit_DisplayProfile`, `MaaPetit_MouseMotion`, and `MaaPetit_Assist_*` |
 | `maapetit.daily_module` | `DailyModuleAction` | `agent/action/daily_tasks.py` | Standard | Dispatches single `[daily]` placeholder modules (`crop_market`, `galactic_bazaar`) |
+| `maapetit.shop_item_scan` | `ShopItemScanAction` | `agent/action/shop_item_scan.py` | Standard | Runs the Glenn Shop item-scan key pipeline, including title/item OCR and aggregator publishing |
 | `maapetit.game_key` | `GameKeyAction` | `agent/action/game_key.py` | Telemetry-silent | Resolves and sends configured logical game key actions |
 | `PressConfiguredKeyAction` | `PressConfiguredKeyAction` | `agent/action/game_key.py` | Telemetry-silent | Sends the key configured on `MaaPetit_Key_*` nodes in `game_keys.json` |
 | `LogMessageAction` | `LogMessageAction` | `agent/action/daily_config.py` | Telemetry-silent | Writes `message` to `message_log` via `MaaPetit_Daily_Message` |
@@ -115,7 +117,7 @@ The codebase registers **17 `maapetit.*` namespaced custom actions**, **4 Pascal
 | `InspectUIAction` | `InspectUIAction` | `agent/action/daily_tasks.py` | Telemetry-silent | Captures tagged UI frames and OCR dumps for `inspect_daily_ui` (`developer` group) |
 
 > [!NOTE]
-> `agent/registration.py` also lists `"maapetit.daily_config"` in `_TELEMETRY_SILENT_ACTIONS` alongside `LogMessageAction`, `InspectUIAction`, `PressConfiguredKeyAction`, `maapetit.feature_settings`, and `maapetit.game_key` as a reserved silent name.
+> `agent/registration.py` also lists `"maapetit.daily_config"` in `_TELEMETRY_SILENT_ACTIONS` alongside `LogMessageAction`, `InspectUIAction`, `PressConfiguredKeyAction`, `maapetit.feature_settings`, and `maapetit.game_key` as reserved silent names. `maapetit.shop_item_scan` is a user-facing task and is not telemetry-silent.
 
 ### Custom Recognition (`maapetit.ui_template`)
 
@@ -134,23 +136,24 @@ On match, `analyze()` returns `CustomRecognition.AnalyzeResult(box=[x, y, w, h],
 
 ## ONNX Model Manifest & Lock Verification
 
-`resource/model/` contains six files across three subdirectories:
+`resource/model/` contains seven files across four subdirectories (all six ONNX models use Opset >= 13 and FP16-B weight storage produced by `scripts/optimize_onnx_models.py`, keeping FP32 compute and I/O):
 
 | Path | Size (Bytes) | Runtime Engine | Role |
 | --- | --- | --- | --- |
-| `resource/model/ocr/det.onnx` | `9,893,172` | MaaFramework ONNX Runtime | PP-OCRv6 small text box detection |
-| `resource/model/ocr/rec.onnx` | `21,146,753` | MaaFramework ONNX Runtime | PP-OCRv6 small text line recognition |
+| `resource/model/ocr/det.onnx` | `5,000,578` | MaaFramework ONNX Runtime | PP-OCRv6 small text box detection |
+| `resource/model/ocr/rec.onnx` | `10,627,354` | MaaFramework ONNX Runtime | PP-OCRv6 small text line recognition |
 | `resource/model/ocr/keys.txt` | `93,655` | MaaFramework ONNX Runtime | PP-OCRv6 character vocabulary |
-| `resource/model/fish/fish_det.onnx` | `12,706,983` | `agent/ort_ctypes.py` (`cv2.dnn` fallback) | Fish shadow bounding-box and golden-rim detection |
-| `resource/model/coastal/coastal_seg.onnx` | `7,650,710` | `agent/ort_ctypes.py` (`cv2.dnn` fallback) | Walkable shoreline vs water segmentation for coastal patrol |
-| `resource/model/coastal/reticle_cls.onnx` | `224,536` | `agent/coastal_ai.py` (`ort_ctypes` / `cv2.dnn`) | Cast landing reticle classification |
+| `resource/model/fish/fish_det.onnx` | `6,390,551` | `agent/ort_ctypes.py` (`cv2.dnn` fallback) | Fish shadow bounding-box and golden-rim detection |
+| `resource/model/coastal/coastal_seg.onnx` | `3,869,965` | `agent/ort_ctypes.py` (`cv2.dnn` fallback) | Walkable shoreline vs water segmentation for coastal patrol |
+| `resource/model/coastal/reticle_cls.onnx` | `114,742` | `agent/coastal_ai.py` (`ort_ctypes` / `cv2.dnn`) | Cast landing reticle classification |
+| `resource/model/inland/inland_seg.onnx` | `3,829,480` | `agent/inland_ai.py` (`ort_ctypes` / `cv2.dnn`) | Four-class inland water, white-line route, and tilled-soil segmentation |
 
 ### `build/resource-models.lock.json`
 
-The three PP-OCRv6 small files from `MaaXYZ/MaaCommonAssets` (`OCR/ppocr_v6/small`, revision `dabcd4681ac990dc4361de26416d986abd80e4aa`, MIT / Apache-2.0) are pinned by exact byte size and SHA-256 in `build/resource-models.lock.json`:
+The three PP-OCRv6 small files from `MaaXYZ/MaaCommonAssets` (`OCR/ppocr_v6/small`, revision `dabcd4681ac990dc4361de26416d986abd80e4aa`, MIT / Apache-2.0; both `.onnx` files converted to FP16-B via `scripts/optimize_onnx_models.py`) are pinned by exact byte size and SHA-256 in `build/resource-models.lock.json`:
 
-- `resource/model/ocr/det.onnx`: `66c0f34caaf432553710fd9973a7134d8cf924db7109310c3d2562dcc39b209d`
+- `resource/model/ocr/det.onnx`: `d5608df1f49e7bce2373266127c0171cfb55bcd97d2937ef46db17eeabf5c2f6`
 - `resource/model/ocr/keys.txt`: `769e7fa79bb297b5f18d8dbd149e364a45bc61f2b3f574e5ea836f0b261c23a6`
-- `resource/model/ocr/rec.onnx`: `7dcf6298d77d2a6eb44c1ebeed990826ca895a9c68d955a3eace00763d052949`
+- `resource/model/ocr/rec.onnx`: `3095a0b67a50723faaa977eda5694e1c560fa472d3f4972787dff6943986fdd9`
 
 `python scripts/release.py check` verifies both `st_size` and `sha256` of every entry in `build/resource-models.lock.json` before allowing a build or CI pass. Updating any OCR asset requires updating `build/resource-models.lock.json` and license notices in `THIRD_PARTY_NOTICES.md` in the same commit.

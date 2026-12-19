@@ -1,10 +1,10 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
-import { useAppStore } from '@/stores/appStore';
+import { flushSaveConfigAsync, useAppStore } from '@/stores/appStore';
 import type { DownloadStatus, InstallStatus, UpdateInfo } from '@/stores/types';
 import { normalizeAutoUpdateInterval } from '@/types/config';
-import { isTauri } from '@/utils/paths';
+import { detectPlatform, isTauri } from '@/utils/paths';
 import { loggers } from '@/utils/logger';
 import {
   dailyWindowReserved,
@@ -35,7 +35,7 @@ let lastBackgroundCheck = Number.NEGATIVE_INFINITY;
 let downloadId = 0;
 let autoTaskLaunchPending = false;
 
-export const MANDATORY_AUTO_UPDATE_INTERVAL_MINUTES = 30;
+export const MANDATORY_AUTO_UPDATE_INTERVAL_MINUTES = 6 * 60;
 
 export interface UpdateBlockers {
   /** A queued run is about to start; starting now would race the restart. */
@@ -121,6 +121,7 @@ export async function startUpdateDownload(info: UpdateInfo | null = useAppStore.
   const state = useAppStore.getState();
   if (
     !isTauri()
+    || !platformHasInstallableUpdate()
     || !info?.downloadUrl
     || state.downloadStatus === 'downloading'
     || state.downloadStatus === 'completed'
@@ -167,6 +168,48 @@ export async function startUpdateDownload(info: UpdateInfo | null = useAppStore.
   }
 }
 
+export function clearMacInstallFailure() {
+  const state = useAppStore.getState();
+  if (state.installStatus === 'failed' && detectPlatform(state.backendOS || undefined) === 'macos') {
+    state.setInstallError(null);
+    state.setInstallStatus('idle');
+  }
+}
+
+export async function installMacUpdate() {
+  const state = useAppStore.getState();
+  if (!state.updateInfo?.hasUpdate || state.updateCheckLoading || state.installStatus === 'installing') return;
+  state.setInstallStatus('installing');
+  state.setInstallError(null);
+  state.setDownloadProgress(null);
+  try {
+    await flushSaveConfigAsync();
+    const progress = new Channel<number>();
+    progress.onmessage = value => {
+      if (useAppStore.getState().installStatus === 'installing') {
+        state.setDownloadProgress({ progress: value, downloadedSize: 0, totalSize: 0, speed: 0 });
+      }
+    };
+    await invoke('install_mac_update', {
+      version: state.updateInfo.versionName, progress,
+      customMirrors: state.mirrorChyanSettings.customMirrors,
+      customMirrorsOnly: state.mirrorChyanSettings.customMirrorsOnly,
+    });
+  } catch (error) {
+    state.setDownloadProgress(null);
+    if (error === 'cancelled') {
+      state.setInstallStatus('idle');
+      return;
+    }
+    state.setInstallError(String(error));
+    state.setInstallStatus('failed');
+  }
+}
+
+export function cancelMacUpdate() {
+  return invoke('cancel_mac_update');
+}
+
 export async function checkForSilentUpdate(force = false): Promise<void> {
   const state = useAppStore.getState(), project = state.projectInterface;
   if (
@@ -186,6 +229,7 @@ export async function checkForSilentUpdate(force = false): Promise<void> {
   }
   const channel = state.mirrorChyanSettings.channel;
   lastBackgroundCheck = Date.now();
+  clearMacInstallFailure();
   state.setUpdateCheckLoading(true);
   try {
     const result = await checkAndPrepareDownload({
@@ -207,12 +251,12 @@ export async function checkForSilentUpdate(force = false): Promise<void> {
       return;
     }
     current.setUpdateInfo(result);
-    if (result.hasUpdate && result.downloadUrl) {
+    if (!platformHasInstallableUpdate()) {
+      // Linux / macOS：仅检查并展示上游版本信息，不自动触发后台下载或弹窗安装
+      // （见 updateService.platformHasInstallableUpdate）。
+      loggers.app.info('当前平台仅检查版本不自动安装，已记录上游版本信息');
+    } else if (result.hasUpdate && result.downloadUrl) {
       await startUpdateDownload(result);
-    } else if (!platformHasInstallableUpdate()) {
-      // Linux：查得到的只是「上游有新版本」这件事本身。没有可安装包，就不要走下载/安装链路，
-      // 也不要在界面上暗示可以一键升级（见 updateService.platformHasInstallableUpdate）。
-      loggers.app.info('当前平台没有可安装的更新包，仅记录上游版本信息');
     }
   } catch { /* background failures are visible in settings, never as an unsolicited popup */ }
   finally {
@@ -349,17 +393,20 @@ export async function applyUpdateAndRestart(
   }
 }
 
-/** Focus/visibility respect the configured period; reconnect may retry after one minute. */
+/** All background triggers share the same interval, including network recovery. */
 export function scheduleAutoUpdateChecks(check: () => Promise<void>, minutes: number = MANDATORY_AUTO_UPDATE_INTERVAL_MINUTES,
   target: Window = window, visibility: Document = document, clock = () => Date.now()): () => void {
   let last = Number.NEGATIVE_INFINITY, pending = false, disposed = false;
   const intervalMs = normalizeAutoUpdateInterval(minutes) * 60_000;
+  let timer: number;
   const run = async () => {
-    if (disposed || pending || clock() - last < 60_000) {
+    if (disposed || pending || clock() - last < intervalMs) {
       return;
     }
     pending = true;
     last = clock();
+    target.clearInterval(timer);
+    timer = target.setInterval(run, intervalMs);
     try {
       await check();
     } catch { /* a later wake can retry */ }
@@ -367,26 +414,20 @@ export function scheduleAutoUpdateChecks(check: () => Promise<void>, minutes: nu
       pending = false;
     }
   };
-  const timer = target.setInterval(() => {
-    void run();
-  }, intervalMs);
   const wake = () => {
-    if (visibility.visibilityState !== 'hidden' && clock() - last >= intervalMs) {
+    if (visibility.visibilityState !== 'hidden') {
       void run();
     }
   };
-  const reconnect = () => {
-    void run();
-  };
   target.addEventListener('focus', wake);
-  target.addEventListener('online', reconnect);
+  target.addEventListener('online', run);
   visibility.addEventListener('visibilitychange', wake);
   void run();
   return () => {
     disposed = true;
     target.clearInterval(timer);
     target.removeEventListener('focus', wake);
-    target.removeEventListener('online', reconnect);
+    target.removeEventListener('online', run);
     visibility.removeEventListener('visibilitychange', wake);
   };
 }

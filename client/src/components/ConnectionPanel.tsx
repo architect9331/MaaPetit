@@ -1,3 +1,4 @@
+import { Tooltip } from '@/components/ui/Tooltip';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -20,6 +21,7 @@ import {
   Unplug,
 } from 'lucide-react';
 import clsx from 'clsx';
+import { MacOSPermissionNotice } from './connection/MacOSPermissionNotice';
 import { maaService } from '@/services/maaService';
 import { queueWindowWork } from '@/services/explorationService';
 import { syncDisplayProfile } from '@/services/displayProfileService';
@@ -42,7 +44,6 @@ import {
   isDesktopWindowControllerType,
 } from '@/utils/controller';
 import { getInterfaceLangKey } from '@/i18n';
-import { isTauri } from '@/utils/paths';
 import {
   isResourceDirty,
   releaseResourceSafely,
@@ -1002,7 +1003,6 @@ export function ConnectionPanel({
         requestedPathCount: resourcePaths.length,
         resIds,
         waitForResult: (resId) => waitForResResult(resId),
-        isDesktopRuntime: isTauri(),
         destroyResource: (id) => maaService.destroyResource(id),
       });
 
@@ -1084,17 +1084,11 @@ export function ConnectionPanel({
       return;
     }
 
-    // WebUI 后端不支持释放已加载资源，禁止热切换以免新旧资源包混用
-    if (!isTauri() && (isResourceLoaded || lastLoadedResourceRef.current !== null)) {
-      setResourceError(t('resource.webuiHotSwitchUnsupported'));
-      return;
-    }
-
     // 更新选中状态
     setSelectedResource(instanceId, resource.name);
 
     // 如果之前已加载过资源，需要先销毁再加载
-    if (lastLoadedResourceRef.current !== null) {
+    if (isResourceLoaded || lastLoadedResourceRef.current !== null) {
       await switchResource(resource);
     } else {
       // 首次加载
@@ -1682,6 +1676,7 @@ export function ConnectionPanel({
   };
 
   const deviceList = getDeviceList();
+  const liveWindows = isDesktopWindowController ? deviceList.filter((item) => !item.isHistorical) : [];
 
   // 状态指示器
   const StatusIndicator = () => {
@@ -1839,6 +1834,10 @@ export function ConnectionPanel({
             />
           </div>
         </button>
+      )}
+
+      {controllerType === 'MacOS' && (
+        <MacOSPermissionNotice disabled={isRunning || isConnecting} onReady={handleSearch} />
       )}
 
       {/* 可折叠内容 - 使用 grid 动画实现平滑展开/折叠 */}
@@ -2012,7 +2011,7 @@ export function ConnectionPanel({
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[14px] font-semibold text-text-primary">
-                    {deviceList.some((d) => !d.isHistorical) ? '选择游戏窗口' : '未找到游戏窗口'}
+                    {t('controller.selectGameWindow')}
                   </span>
                   <div className="flex items-center gap-3">
                   {isConnected && !isRunning && (
@@ -2026,69 +2025,62 @@ export function ConnectionPanel({
                       <span>{t('controller.disconnect')}</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={handleSearch}
-                    disabled={isSearching || isConnecting || isRunning}
-                    className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-accent hover:text-accent-hover disabled:opacity-50"
-                  >
-                    {isSearching ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="w-3.5 h-3.5" />
-                    )}
-                    <span>重新扫描</span>
-                  </button>
+                  <Tooltip content={t('controller.rescan')}>
+                    <button
+                      type="button"
+                      onClick={handleSearch}
+                      aria-busy={isSearching}
+                      disabled={isSearching || isConnecting || isRunning}
+                      aria-label={t('controller.rescan')}
+                      className="mp-ghost-icon"
+                    >
+                      {isSearching ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </Tooltip>
                   </div>
                 </div>
 
-                {!isConnected && !isConnecting && connectOnTaskStartOnly && (
-                  <p className="text-[12px] leading-5 text-text-secondary">
-                    {t('controller.idleStandbyHint')}
-                  </p>
-                )}
-
-                {deviceList.some((d) => !d.isHistorical) ? (
+                {liveWindows.length > 0 && (
                   <div className="space-y-2 max-h-56 overflow-y-auto">
-                    {deviceList
-                      .filter((d) => !d.isHistorical)
-                      .map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={item.onClick}
-                          disabled={isConnecting || isRunning}
-                          className={clsx(
-                            'w-full rounded-[10px] border px-3 py-2.5 text-left flex items-center justify-between gap-2 transition-colors disabled:opacity-60',
-                            item.selected
-                              ? 'border-accent bg-[var(--mp-accent-soft)]'
-                              : 'border-border bg-bg-canvas hover:border-border-strong hover:bg-bg-hover/60',
-                          )}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[13.5px] font-semibold text-text-primary truncate">
-                              {item.name}
-                            </div>
-                            <div className="text-[11.5px] text-text-muted truncate mt-0.5 font-mono">
-                              {item.description}
-                            </div>
+                    {liveWindows.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={item.onClick}
+                        disabled={isConnecting || isRunning}
+                        className={clsx(
+                          'w-full rounded-md px-2 py-2 text-left flex items-center justify-between gap-2 transition-colors disabled:opacity-60',
+                          item.selected
+                            ? 'bg-[var(--mp-accent-soft)]'
+                            : 'hover:bg-bg-hover',
+                        )}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div title={item.name} className="text-[13.5px] font-semibold text-text-primary truncate">
+                            {item.name}
                           </div>
-                          {item.selected && <Check className="w-4 h-4 text-accent shrink-0" />}
-                        </button>
-                      ))}
+                          {liveWindows.length > 1 && (
+                            <div className="text-[11.5px] text-text-muted truncate mt-0.5 font-mono">
+                              {item.description} · #{item.id}
+                            </div>
+                          )}
+                        </div>
+                        {item.selected && <Check className="w-4 h-4 text-accent shrink-0" />}
+                      </button>
+                    ))}
                   </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    <div className="rounded-[8px] border border-warning/40 bg-warning/10 px-3 py-2.5 text-xs leading-5 text-warning">
-                      {deviceError || '未检测到匹配的游戏窗口，请检查游戏是否已启动并进入主窗口。'}
-                    </div>
-                    <p className="text-[12px] leading-5 text-text-secondary">
-                      若仅停留在启动器或位于其他虚拟桌面，请切回游戏主画面后点击「重新扫描」，双屏建议设为无边框窗口并以管理员身份运行。
-                    </p>
+                )}
+                {(deviceError || (!isSearching && liveWindows.length === 0)) && (
+                  <div role="status" className="text-xs leading-5 text-warning">
+                    {deviceError || t('controller.noMatchingWindow')}
                   </div>
                 )}
 
-                {allResources.length > 0 && (
+                {(allResources.length > 1 || (allResources.length === 1 && currentResourceName !== allResources[0].name)) && (
                   <div className="pt-3 border-t border-border flex items-center justify-between gap-3">
                     <span className="text-[12.5px] font-medium text-text-secondary shrink-0">
                       {t('resource.title', '资源包')}
@@ -2101,11 +2093,10 @@ export function ConnectionPanel({
                         isLoadingResource ||
                         activeInstance?.isRunning ||
                         resourceDirty ||
-                        (!isTauri() && isResourceLoaded) ||
                         false
                       }
                       title={
-                        resourceDirty || (!isTauri() && isResourceLoaded)
+                        resourceDirty
                           ? t('resource.webuiHotSwitchUnsupported')
                           : undefined
                       }
@@ -2136,12 +2127,12 @@ export function ConnectionPanel({
                     type="button"
                     onClick={() => {
                       const store = useAppStore.getState();
-                      store.setSettingsTargetSection('general');
+                      store.setSettingsTargetSection('game-engine');
                       store.setCurrentPage('settings');
                     }}
                     className="w-full flex items-center justify-between text-[12.5px] font-medium text-accent hover:text-accent-hover transition-colors py-0.5"
                   >
-                    <span>前往设置 › 通用</span>
+                    <span>{t('controller.goToGeneralSettings')}</span>
                     <ChevronRight className="w-4 h-4 shrink-0" />
                   </button>
                 </div>
@@ -2305,7 +2296,7 @@ export function ConnectionPanel({
                   : { isIncompatible: false, reason: '' };
                 const isSelectedIncompatible = selectedResourceCompatibility.isIncompatible;
 
-                const webuiHotSwitchBlocked = resourceDirty || (!isTauri() && isResourceLoaded);
+                const webuiHotSwitchBlocked = resourceDirty;
                 const resourceDisabled = Boolean(
                   isLoadingResource || activeInstance?.isRunning || webuiHotSwitchBlocked,
                 );

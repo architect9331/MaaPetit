@@ -206,7 +206,7 @@ class ImageRecognitionCalibrator:
                 meta = store.load_meta(cid)
                 if pano_bgr is None or not meta:
                     continue
-                pc, h_rect = _build_in_memory_pano_cache(pano_bgr, meta, store.island_dir(cid))
+                pc, h_rect = _build_in_memory_pano_cache(pano_bgr, meta, store.island_dir(cid), runtime)
                 det_p = locate_player_on_pano_detailed(
                     pc,
                     frame,
@@ -324,7 +324,8 @@ class PositioningService:
         eff_root = self.root if self.root is not None else kwargs.pop("root", None)
         eff_cache = cache_root if cache_root is not None else self.cache_root
         if eff_cache is None:
-            base = Path(eff_root) if eff_root is not None else app_root()
+            from maapetit.agent.runtime_paths import data_directory
+            base = Path(eff_root) if eff_root is not None else data_directory(app_root())
             eff_cache = base / "cache" / "islands"
         return query_player_position(
             runtime,
@@ -377,7 +378,8 @@ def query_player_position(
     elif eff_root is not None:
         eff_cache = eff_root / "cache" / "islands"
     else:
-        eff_cache = app_root() / "cache" / "islands"
+        from maapetit.agent.runtime_paths import data_directory
+        eff_cache = data_directory(app_root()) / "cache" / "islands"
 
     eff_island = str(island_id or "").strip()
     if not eff_island and coord_mapper is None and eff_cache.is_dir():

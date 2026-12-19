@@ -4,6 +4,11 @@ on:
   pull_request:
     branches: [main]
     types: [opened, edited, reopened, ready_for_review, synchronize, labeled, unlabeled]
+    paths:
+      - 'client/src/**'
+      - 'client/index.html'
+      - '.github/workflows/pr-frontend-screenshot.yml'
+      - '.github/scripts/pr_frontend_screenshot_check.py'
 
 permissions:
   contents: read

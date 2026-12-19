@@ -293,6 +293,8 @@ export interface SelectOption {
   controller?: string[];
   /** v2.3.0: 指定适用的资源包列表 */
   resource?: string[];
+  /** MXU 扩展：折叠收纳到任务「高级选项」区域（默认折叠，不影响配置键与默认值） */
+  advanced?: boolean;
   cases: CaseItem[];
   default_case?: string;
 }
@@ -306,6 +308,8 @@ export interface CheckboxOption {
   icon?: string;
   controller?: string[];
   resource?: string[];
+  /** MXU 扩展：折叠收纳到任务「高级选项」区域（默认折叠，不影响配置键与默认值） */
+  advanced?: boolean;
   cases: CaseItem[];
   default_case?: string[];
   /** v2.10.1: 最少选择数量，默认 0 */
@@ -322,6 +326,8 @@ export interface SwitchOption {
   icon?: string;
   controller?: string[];
   resource?: string[];
+  /** MXU 扩展：折叠收纳到任务「高级选项」区域（默认折叠，不影响配置键与默认值） */
+  advanced?: boolean;
   cases: [CaseItem, CaseItem];
   default_case?: string;
 }
@@ -336,6 +342,8 @@ export interface InputOption {
   icon?: string;
   controller?: string[];
   resource?: string[];
+  /** MXU 扩展：折叠收纳到任务「高级选项」区域（默认折叠，不影响配置键与默认值） */
+  advanced?: boolean;
   inputs: InputItem[];
   /** MXU 扩展：多字段输入时至少需要填写的字段数量，默认 0 */
   min_filled?: number;
@@ -352,6 +360,8 @@ export interface HotkeyOption {
   icon?: string;
   controller?: string[];
   resource?: string[];
+  /** MXU 扩展：折叠收纳到任务「高级选项」区域（默认折叠，不影响配置键与默认值） */
+  advanced?: boolean;
   /** 热键项，支持单键或组合键捕获 */
   hotkeys: InputItem[];
   pipeline_override?: Record<string, unknown>;
@@ -455,6 +465,11 @@ export interface Instance {
   savedDevice?: SavedDeviceInfo;
   selectedTasks: SelectedTask[];
   isRunning: boolean;
+  /** Runtime only. Never persisted with the task configuration. */
+  activeRunId?: string;
+  activeRunStartedAt?: number;
+  /** 本轮自动流启动时已有的截图尺寸，不随配置保存。 */
+  runFrameSize?: string;
   // 定时执行策略列表
   schedulePolicies?: SchedulePolicy[];
   preActions?: ActionConfig[];

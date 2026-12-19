@@ -1,18 +1,21 @@
+import { useAppStore } from '@/stores/appStore';
 import { useModalFocusTrap } from './ui/Modal';
 import { DialogFrame } from './ui/DialogFrame';
-import { MobileNavTrigger } from './shell/MobileNavTrigger';
 import { CropHandbookDetail } from './handbook/CropHandbookDetail';
-import { HandbookBack, HandbookCard, HandbookChoice, HandbookLayoutToggle, HandbookMark, HandbookProgressPill, HandbookSearch,
-  WorkbenchNavigationBack, handbookControl, handbookGrid, handbookSelected, type HandbookLayout, type ProgressFilter } from './handbook/HandbookUI';
+import { HandbookBack, HandbookChoice, HandbookLayoutToggle, HandbookProgressPill, HandbookSearch,
+  WorkbenchNavigationBack, handbookControl, handbookSelected, type HandbookLayout, type ProgressFilter } from './handbook/HandbookUI';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import { cropDetails } from '@/utils/handbookCrops';
-import { matchesHandbookQuery, matchesProgress, readKnownProgress } from '@/utils/handbook';
+import { uiLanguage } from '@/i18n';
+import { localizedItemName, matchesHandbookQuery, matchesProgress, readKnownProgress } from '@/utils/handbook';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
+import { AlbumControls } from './handbook/AlbumControls';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
+import { TabRail } from './ui/TabRail';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -35,10 +38,16 @@ import {
 } from 'lucide-react';
 import { cropMarketWindowInfo } from '@/stores/accountStateStore';
 import {
+  EXTRA_FERTILIZER_MATERIALS,
+  EXTRA_FERTILIZER_TYPES,
+  resolveExtraCropLocale,
+} from '@/utils/cropPlantingLocales';
+import {
   CROP_CATALOG,
   CROP_MARKET_CONSTANTS,
   FERTILIZER_MATERIALS,
   FERTILIZER_TYPES,
+  MAX_FERTILIZER_INPUT_ITEMS,
   MUTANT_COLOR_TAGS,
   PLANTING_LEVELS,
   RADIANT_PITY_TABLE,
@@ -48,17 +57,15 @@ import {
   getColorTagDisplay,
   getColorTagInfo,
   getFertilizerTiersForLevel,
+  localizeCropPlantName,
   recommendFertilizerCombos,
   type FertilizerId,
   type FertilizerInputItem,
   type MaterialRank,
   type MutantColorTag,
 } from '@/utils/cropPlanting';
-import {
-  getFlowerDisplayName,
-  type FlowerColorId,
-  type FlowerFamilyId,
-} from '@/utils/flowerHybrid';
+import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
+import { getFlowerDisplayName } from '@/utils/flowerLabels';
 
 const CROP_OWNED_KEY = 'maapetit-crop-owned-v1';
 const CROP_META_KEY = 'maapetit-crop-meta-v1';
@@ -107,18 +114,13 @@ function loadCropMeta(): StoredCropMeta {
   return { plantingLevel: 6, pityCount: 0 };
 }
 
-function formatDuration(minutes: number, isZh: boolean): string {
-  if (minutes <= 0) return isZh ? '0 分钟' : '0m';
+function formatDuration(minutes: number, t: (key: string, opts?: Record<string, unknown>) => string): string {
+  if (minutes <= 0) return t('cropWorkbench.durationZero');
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  if (isZh) {
-    if (h > 0 && m > 0) return `${h} 小时 ${m} 分钟`;
-    if (h > 0) return `${h} 小时`;
-    return `${m} 分钟`;
-  }
-  if (h > 0 && m > 0) return `${h}h ${m}m`;
-  if (h > 0) return `${h}h`;
-  return `${m}m`;
+  if (h > 0 && m > 0) return t('cropWorkbench.durationHoursMinutes', { h, m });
+  if (h > 0) return t('cropWorkbench.durationHours', { h });
+  return t('cropWorkbench.durationMinutes', { m });
 }
 
 export function CropWorkbenchModal({
@@ -134,7 +136,32 @@ export function CropWorkbenchModal({
   onJumpToRecipe,
 }: CropWorkbenchModalProps) {
   const { t, i18n } = useTranslation();
-  const isZh = (i18n.language || 'zh-CN').toLowerCase().startsWith('zh');
+  const lang = uiLanguage(i18n.language);
+  const isZh = lang.toLowerCase().startsWith('zh');
+  const extraCropLocale = resolveExtraCropLocale(lang);
+  const itemSeparator = t('residentAssist.itemSeparator');
+  const pickLoc = <T,>(zh: T, en: T, vi: T): T => (lang === 'vi-VN' ? vi : isZh ? zh : en);
+  const fertName = (ft: (typeof FERTILIZER_TYPES)[number]) =>
+    extraCropLocale ? EXTRA_FERTILIZER_TYPES[extraCropLocale][ft.id].name : pickLoc(ft.zhName, ft.enName, ft.viName);
+  const fertCond = (ft: (typeof FERTILIZER_TYPES)[number]) =>
+    extraCropLocale ? EXTRA_FERTILIZER_TYPES[extraCropLocale][ft.id].condSummary : pickLoc(ft.condSummaryZh, ft.condSummaryEn, ft.condSummaryVi);
+  const fertEffect = (ft: (typeof FERTILIZER_TYPES)[number]) =>
+    extraCropLocale ? EXTRA_FERTILIZER_TYPES[extraCropLocale][ft.id].effect : pickLoc(ft.effectZh, ft.effectEn, ft.effectVi);
+  const fertPitfall = (ft: (typeof FERTILIZER_TYPES)[number]) =>
+    extraCropLocale ? EXTRA_FERTILIZER_TYPES[extraCropLocale][ft.id].pitfall : pickLoc(ft.pitfallZh, ft.pitfallEn, ft.pitfallVi);
+  const matName = (mat: (typeof FERTILIZER_MATERIALS)[number]) =>
+    extraCropLocale ? (EXTRA_FERTILIZER_MATERIALS[extraCropLocale][mat.id]?.name ?? mat.enName) : pickLoc(mat.zhName, mat.enName, mat.viName);
+  const matExamples = (mat: (typeof FERTILIZER_MATERIALS)[number]) =>
+    extraCropLocale ? (EXTRA_FERTILIZER_MATERIALS[extraCropLocale][mat.id]?.examples ?? mat.examplesEn) : pickLoc(mat.examplesZh, mat.examplesEn, mat.examplesVi);
+  const comboTitle = (combo: (typeof recommendedCombos)[number]) =>
+    t(`chrome.crop.combo.${combo.titleKey}`);
+  const comboNote = (combo: (typeof recommendedCombos)[number]) =>
+    t(`chrome.crop.combo.${combo.noteKey}`);
+  const cycleTextFor = (crop: { singleDay: boolean; rounds: number }) =>
+    crop.singleDay
+      ? t('cropWorkbench.singleDayCrop')
+      : t('cropWorkbench.multiDayCrop', { rounds: crop.rounds });
+  const cropName = (crop: { seedId: number; name: string }) => localizedItemName(crop.name, cropDetails[crop.seedId]?.enName, lang);
   const isPage = variant === 'page';
 
   const dialog = useRef<HTMLDivElement>(null);
@@ -254,7 +281,8 @@ export function CropWorkbenchModal({
     () => marketCrops.find((c) => c.seedId === marketSeedId) ?? marketCrops[0],
     [marketCrops, marketSeedId],
   );
-  const marketWindow = useMemo(() => cropMarketWindowInfo(now), [now]);
+  const server = useAppStore((state) => state.gameServer);
+  const marketWindow = useMemo(() => cropMarketWindowInfo(now, server), [now, server]);
   const marketPlan = useMemo(
     () =>
       evaluateCropMarketPlan({
@@ -309,12 +337,16 @@ export function CropWorkbenchModal({
 
   const updateBlendMaterial = (materialId: string, rank: MaterialRank, delta: number) => {
     setBlendInputs((prev) => {
+      const currentTotal = prev.reduce((sum, it) => sum + Math.max(0, it.count), 0);
+      const allowedDelta =
+        delta > 0 ? Math.min(delta, Math.max(0, MAX_FERTILIZER_INPUT_ITEMS - currentTotal)) : delta;
+      if (allowedDelta === 0) return prev;
       const idx = prev.findIndex((it) => it.materialId === materialId && it.rank === rank);
       if (idx === -1) {
-        if (delta <= 0) return prev;
-        return [...prev, { materialId, rank, count: delta }];
+        if (allowedDelta <= 0) return prev;
+        return [...prev, { materialId, rank, count: allowedDelta }];
       }
-      const nextCount = Math.max(0, prev[idx].count + delta);
+      const nextCount = Math.max(0, prev[idx].count + allowedDelta);
       if (nextCount === 0) {
         return prev.filter((_, i) => i !== idx);
       }
@@ -354,7 +386,12 @@ export function CropWorkbenchModal({
 
   if (!open) return null;
 
-  const rankLabels = isZh ? ['普通', '良', '特优(紫)', '特等(金)'] : ['Normal', 'Good', 'Purple', 'Gold'];
+  const rankLabels = [
+    t('cropWorkbench.rankNormal'),
+    t('cropWorkbench.rankGood'),
+    t('cropWorkbench.rankPurple'),
+    t('cropWorkbench.rankGold'),
+  ];
 
   const cropTabs = [
     { id: 'handbook', label: t('handbook.crops'), icon: Sprout },
@@ -380,30 +417,21 @@ export function CropWorkbenchModal({
         <>
           <header className="mp-page-header">
             <div className="mp-page-header-left">
-              <MobileNavTrigger />
               {backBanner && <span className="hidden md:inline-flex shrink-0">{backBanner}</span>}
-              <div role="tablist" aria-label={t('cropWorkbench.title')} className="mp-rail min-w-0">
-                <div className="mp-rail-scroll">
-                  {cropTabs.map((item) => {
-                    const active = tab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => {
-                          setDetailSeed(null);
-                          setTab(item.id);
-                        }}
-                        className={clsx('mp-rail-tab', active && 'is-active')}
-                      >
-                        <span>{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <TabRail
+                ariaLabel={t('cropWorkbench.title')}
+                activeId={tab}
+                items={cropTabs.map((item) => ({
+                  id: item.id,
+                  content: item.label,
+                }))}
+                layoutKey={cropTabs.map((item) => item.label).join('|')}
+                onSelect={(id) => {
+                  setDetailSeed(null);
+                  setTab(id);
+                }}
+                className="min-w-0"
+              />
             </div>
             <div className="mp-page-header-right">
               <HandbookProgressPill
@@ -411,6 +439,7 @@ export function CropWorkbenchModal({
                 current={ownedFruits.size}
                 total={totalFruitsCount}
               />
+              <AlbumControls />
             </div>
           </header>
           {backBanner && (
@@ -496,13 +525,13 @@ export function CropWorkbenchModal({
             }} />
         </div> : <>
           {tab === 'handbook' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-3">
+              <div className="rounded-[10px] border border-border bg-bg-elevated px-3.5 py-3 shadow-[var(--mp-card-shadow)] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
                   <HandbookSearch
                     value={query}
                     onChange={setQuery}
-                    placeholder={isZh ? '搜索作物名称或拼音' : t('handbook.search')}
+                    placeholder={t('chrome.crop.searchPlaceholder')}
                   />
                   <HandbookChoice
                     value={progressFilter}
@@ -531,77 +560,208 @@ export function CropWorkbenchModal({
               </div>
 
               {visibleCrops.length ? (
-                <div className={layout === 'grid' ? handbookGrid : 'space-y-2'}>
-                  {visibleCrops.map((crop) => {
-                    const detail = cropDetails[crop.seedId];
-                    const fruitId = detail?.fruits.normal;
-                    const planted = fruitId !== undefined && ownedFruits.has(fruitId);
-                    const name = isZh ? crop.name : detail?.enName || crop.name;
-                    const cycleText = isZh
-                      ? `${crop.stages} 天熟 · ${crop.rounds} 茬`
-                      : crop.singleDay
-                        ? t('cropWorkbench.singleDayCrop')
-                        : t('cropWorkbench.multiDayCrop', { rounds: crop.rounds });
+                layout === 'list' ? (
+                  <div className="@container w-full" data-crop-list-stage="true">
+                    <div className="hidden @[940px]:grid @[940px]:grid-cols-[262px_minmax(0,1fr)_120px_110px_40px] @[1120px]:grid-cols-[292px_minmax(0,1fr)_136px_124px_40px] @[1400px]:grid-cols-[332px_minmax(0,1fr)_150px_140px_44px] items-center gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5 px-3.5 @[1120px]:px-4 @[1400px]:px-5 pt-0.5 pb-1.5 text-[11px] font-semibold text-text-muted">
+                      <span>{t('handbook.crops')}</span>
+                      <span>{t('cropWorkbench.listColCycle')}</span>
+                      <span className="text-right">{t('cropWorkbench.listColBasePrice')}</span>
+                      <span className="text-right">{t('cropWorkbench.listColKingPrice')}</span>
+                      <span className="text-center">{t('handbook.labels.owned')}</span>
+                    </div>
+                    <div className="flex flex-col gap-3.5 @[940px]:gap-2 pt-2 pr-2 @[940px]:pt-0 @[940px]:pr-0">
+                      {visibleCrops.map((crop) => {
+                        const detail = cropDetails[crop.seedId];
+                        const fruitId = detail?.fruits.normal;
+                        const planted = fruitId !== undefined && ownedFruits.has(fruitId);
+                        const name = localizedItemName(crop.name, detail?.enName, lang);
+                        const cycleText = cycleTextFor(crop);
+                        const formsOwned = crop.fruits.filter((f) => ownedFruits.has(f.id)).length;
+                        const checkBtnClass = clsx(
+                          'w-[26px] h-[26px] rounded-full inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer',
+                          planted
+                            ? 'bg-accent text-on-accent shadow-[0_2px_6px_rgba(0,0,0,0.22)]'
+                            : 'bg-bg-elevated border border-border text-text-muted hover:border-accent hover:text-text-primary shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:border-border-strong dark:shadow-[0_2px_6px_rgba(0,0,0,0.35)]',
+                        );
 
-                    if (layout === 'list') {
-                      return (
-                        <HandbookCard
-                          key={crop.seedId}
-                          name={name}
-                          icon={crop.name}
-                          layout="list"
-                          subtitle={`${cycleText} · ${t('handbook.price', { price: crop.basePrice })}`}
-                          onOpen={() => setDetailSeed(crop.seedId)}
-                          mark={
-                            fruitId !== undefined
-                              ? {
-                                  checked: planted,
-                                  label: `${t('handbook.markPlanted')} · ${name}`,
-                                  onToggle: () => toggleOwnedFruit(fruitId),
-                                }
-                              : undefined
-                          }
-                        />
-                      );
-                    }
-
-                    return (
-                      <article key={crop.seedId} className="mp-dex-card">
-                        <div className="mp-dex-card-top !items-center">
-                          <div className="mp-dex-thumb lg">
-                            <HandbookItemIcon name={crop.name} size={52} />
-                          </div>
-                          <div className="mp-dex-card-info">
-                            <button
-                              type="button"
-                              onClick={() => setDetailSeed(crop.seedId)}
-                              className="mp-dex-card-title text-left after:absolute after:inset-0 after:rounded-[8px]"
-                            >
-                              {name}
-                            </button>
-                            <div className="mp-dex-card-meta">
-                              <span>{cycleText}</span>
+                        return (
+                          <article
+                            key={crop.seedId}
+                            data-crop-list-row={crop.seedId}
+                            className="relative min-w-0 rounded-[10px] border border-border bg-bg-elevated shadow-[var(--mp-card-shadow)] hover:border-border-strong transition-colors py-3.5 px-4 @[940px]:py-2.5 @[940px]:px-3.5 @[1120px]:px-4 @[1400px]:px-5 flex flex-col gap-3 @[940px]:grid @[940px]:grid-cols-[262px_minmax(0,1fr)_120px_110px_40px] @[1120px]:grid-cols-[292px_minmax(0,1fr)_136px_124px_40px] @[1400px]:grid-cols-[332px_minmax(0,1fr)_150px_140px_44px] @[940px]:items-center @[940px]:gap-3 @[1120px]:gap-3.5 @[1400px]:gap-5"
+                          >
+                            {fruitId !== undefined && (
+                              <button
+                                type="button"
+                                aria-pressed={planted}
+                                aria-label={`${t('handbook.markPlanted')} · ${name}`}
+                                title={`${t('handbook.markPlanted')} · ${name}`}
+                                onClick={() => toggleOwnedFruit(fruitId)}
+                                className={clsx(checkBtnClass, 'absolute -top-[7px] -right-[7px] z-10 @[940px]:hidden')}
+                              >
+                                <Check size={14} strokeWidth={2.6} />
+                              </button>
+                            )}
+                            <div className="flex items-start gap-4 @[940px]:gap-3 min-w-0">
+                              <div className="w-[72px] h-[72px] rounded-[10px] p-1 @[940px]:w-[50px] @[940px]:h-[50px] @[1120px]:w-[54px] @[1120px]:h-[54px] @[1400px]:w-[58px] @[1400px]:h-[58px] @[940px]:rounded-[9px] @[940px]:p-[3px] shrink-0 bg-bg-panel border border-border/70 inline-flex items-center justify-center overflow-hidden">
+                                <HandbookItemIcon name={crop.name} size={64} className="!w-full !h-full" />
+                              </div>
+                              <div className="flex-1 min-w-0 pt-[1px] flex flex-col gap-[5px]">
+                                <button
+                                  type="button"
+                                  onClick={() => setDetailSeed(crop.seedId)}
+                                  className="text-[16px] @[940px]:text-[15px] font-bold leading-[22px] @[940px]:leading-5 text-text-primary pr-3.5 @[940px]:pr-0 truncate text-left after:absolute after:inset-0 after:rounded-[10px]"
+                                >
+                                  {name}
+                                </button>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className={clsx(
+                                    'inline-flex items-center px-[5px] py-[1.5px] rounded-[4px] text-[11px] leading-[15px] font-semibold',
+                                    crop.singleDay ? 'bg-success/15 text-success' : 'bg-bg-panel text-text-secondary',
+                                  )}>
+                                    {crop.singleDay ? t('cropWorkbench.tag1Day') : t('cropWorkbench.tagMulti')}
+                                  </span>
+                                  <span className="inline-flex items-center px-[5px] py-[1.5px] rounded-[4px] bg-bg-panel text-[11px] leading-[15px] font-medium text-text-secondary tabular-nums">
+                                    {formsOwned}/{crop.fruits.length}
+                                  </span>
+                                </div>
+                              </div>
                             </div>
-                            <div className="mp-dex-card-meta">
-                              <span className="font-semibold text-text-primary">
-                                {crop.basePrice} {isZh ? '碎钱' : ''}
+
+                            <div className="hidden @[940px]:flex items-center flex-wrap gap-1.5 min-w-0">
+                              <span className="inline-flex items-center h-6 px-2 rounded-[4px] border border-border bg-bg-canvas text-[11.5px] font-medium text-text-primary whitespace-nowrap">
+                                {cycleText}
                               </span>
                             </div>
-                          </div>
-                          {fruitId !== undefined && (
-                            <div className="relative z-10 self-start">
-                              <HandbookMark
-                                checked={planted}
-                                label={`${t('handbook.markPlanted')} · ${name}`}
-                                onToggle={() => toggleOwnedFruit(fruitId)}
-                              />
+
+                            <div className="hidden @[940px]:block text-right text-[12.5px] font-semibold text-text-primary tabular-nums whitespace-nowrap">
+                              {t('handbook.coinsAmount', { price: crop.basePrice })}
                             </div>
+
+                            <div className="hidden @[940px]:block text-right text-[12px] font-medium text-text-secondary tabular-nums whitespace-nowrap">
+                              {t('handbook.coinsAmount', { price: crop.kingPrice })}
+                            </div>
+
+                            <div className="hidden @[940px]:flex items-center justify-end relative z-10">
+                              {fruitId !== undefined && (
+                                <button
+                                  type="button"
+                                  aria-pressed={planted}
+                                  aria-label={`${t('handbook.markPlanted')} · ${name}`}
+                                  title={`${t('handbook.markPlanted')} · ${name}`}
+                                  onClick={() => toggleOwnedFruit(fruitId)}
+                                  className={checkBtnClass}
+                                >
+                                  <Check size={14} strokeWidth={2.6} />
+                                </button>
+                              )}
+                            </div>
+
+                            <div
+                              data-crop-l2-footer={crop.seedId}
+                              className="mt-auto pt-[9px] border-t border-border/60 flex @[940px]:hidden items-center justify-between gap-2 text-[11.5px] leading-4 text-text-muted tabular-nums"
+                            >
+                              <span className="truncate">{cycleText}</span>
+                              <span className="inline-flex items-baseline gap-2 shrink-0 whitespace-nowrap">
+                                <span className="inline-flex items-baseline gap-1">
+                                  <span>{t('cropWorkbench.listColBasePrice')}</span>
+                                  <strong className="text-[12.5px] font-semibold text-text-primary">{crop.basePrice}</strong>
+                                </span>
+                                <span className="inline-flex items-baseline gap-1">
+                                  <span>{t('cropWorkbench.listColKingPrice')}</span>
+                                  <strong className="text-[12.5px] font-semibold text-text-primary">{crop.kingPrice}</strong>
+                                </span>
+                              </span>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(285px,1fr))] gap-4 pt-2 pr-2 items-stretch" data-crop-grid="true">
+                    {visibleCrops.map((crop) => {
+                      const detail = cropDetails[crop.seedId];
+                      const fruitId = detail?.fruits.normal;
+                      const planted = fruitId !== undefined && ownedFruits.has(fruitId);
+                      const name = localizedItemName(crop.name, detail?.enName, lang);
+                      const cycleText = cycleTextFor(crop);
+                      const formsOwned = crop.fruits.filter((f) => ownedFruits.has(f.id)).length;
+
+                      return (
+                        <article
+                          key={crop.seedId}
+                          data-crop-card={crop.seedId}
+                          className="relative @container min-w-0 rounded-[10px] border border-border bg-bg-elevated py-3.5 px-[clamp(14px,5cqi,18px)] shadow-[var(--mp-card-shadow)] hover:border-border-strong transition-colors flex flex-col gap-3"
+                        >
+                          {fruitId !== undefined && (
+                            <button
+                              type="button"
+                              aria-pressed={planted}
+                              aria-label={`${t('handbook.markPlanted')} · ${name}`}
+                              title={`${t('handbook.markPlanted')} · ${name}`}
+                              onClick={() => toggleOwnedFruit(fruitId)}
+                              className={clsx(
+                                'absolute -top-[7px] -right-[7px] z-10 w-[26px] h-[26px] rounded-full inline-flex items-center justify-center transition-colors cursor-pointer',
+                                planted
+                                  ? 'bg-accent text-on-accent shadow-[0_2px_6px_rgba(0,0,0,0.22)]'
+                                  : 'bg-bg-elevated border border-border text-text-muted hover:border-accent hover:text-text-primary shadow-[0_1px_3px_rgba(15,23,42,0.08)] dark:border-border-strong dark:shadow-[0_2px_6px_rgba(0,0,0,0.35)]',
+                              )}
+                            >
+                              <Check size={14} strokeWidth={2.6} />
+                            </button>
                           )}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
+
+                          <div className="flex items-start gap-[clamp(16px,5.5cqi,20px)] min-w-0">
+                            <div className="w-[72px] h-[72px] rounded-[10px] p-1 bg-bg-panel border border-border/70 shrink-0 inline-flex items-center justify-center overflow-hidden">
+                              <HandbookItemIcon name={crop.name} size={64} />
+                            </div>
+                            <div className="flex-1 min-w-0 min-h-[72px] pt-[1px] flex flex-col gap-[5px]">
+                              <button
+                                type="button"
+                                onClick={() => setDetailSeed(crop.seedId)}
+                                className="text-[16px] font-bold leading-[22px] text-text-primary pr-3.5 truncate text-left after:absolute after:inset-0 after:rounded-[10px]"
+                              >
+                                {name}
+                              </button>
+                              <div className="flex items-center gap-1 whitespace-nowrap overflow-hidden">
+                                <span
+                                  className={clsx(
+                                    'inline-flex items-center px-[5px] py-[1.5px] rounded-[4px] text-[11px] leading-[15px] font-semibold shrink-0',
+                                    crop.singleDay ? 'bg-success/15 text-success' : 'bg-bg-panel text-text-secondary',
+                                  )}
+                                >
+                                  {crop.singleDay ? t('cropWorkbench.tag1Day') : t('cropWorkbench.tagMulti')}
+                                </span>
+                                <span className="inline-flex items-center px-[5px] py-[1.5px] rounded-[4px] bg-bg-panel text-[11px] leading-[15px] font-medium text-text-secondary shrink-0">
+                                  {cycleText}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1 min-h-[18px]">
+                                <span className="inline-flex items-center px-[5px] py-[1.5px] rounded-[4px] bg-[var(--mp-accent-soft)] text-accent text-[11px] leading-[15px] font-semibold tabular-nums">
+                                  {formsOwned}/{crop.fruits.length}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-auto pt-[9px] border-t border-border/60 flex items-center justify-between gap-2 text-[11.5px] leading-4 text-text-muted tabular-nums whitespace-nowrap">
+                            <span className="inline-flex items-baseline gap-1">
+                              <span>{t('cropWorkbench.listColBasePrice')}</span>
+                              <strong className="text-[12.5px] font-semibold text-text-primary">
+                                {t('handbook.coinsAmount', { price: crop.basePrice })}
+                              </strong>
+                            </span>
+                            <span className="inline-flex items-baseline gap-1">
+                              <span>{t('cropWorkbench.listColKingPrice')}</span>
+                              <strong className="text-[12.5px] font-semibold text-text-primary">{crop.kingPrice}</strong>
+                            </span>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )
               ) : (
                 <p className="text-sm text-text-secondary">{t('handbook.noResults')}</p>
               )}
@@ -622,7 +782,7 @@ export function CropWorkbenchModal({
                   </button>
                   <span className="text-xs text-text-secondary">
                     {t('cropWorkbench.cropSummaryMeta', {
-                      name: selectedCrop.name,
+                      name: cropName(selectedCrop),
                       cycle: selectedCrop.singleDay
                         ? t('cropWorkbench.singleDayCrop')
                         : t('cropWorkbench.multiDayCrop', { rounds: selectedCrop.rounds }),
@@ -652,7 +812,7 @@ export function CropWorkbenchModal({
                         )}
                       >
                         <HandbookItemIcon name={crop.name} size={24} />
-                        <span>{crop.name}</span>
+                        <span>{cropName(crop)}</span>
                         <span
                           className={clsx(
                             'rounded px-1 py-0.5 text-[10px] font-medium',
@@ -729,7 +889,7 @@ export function CropWorkbenchModal({
                   <div className="rounded-2xl border border-border bg-bg-primary p-4 space-y-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-sm font-semibold text-text-primary">
-                        {t('cropWorkbench.radiantVariantsTitle', { name: selectedCrop.name })}
+                        {t('cropWorkbench.radiantVariantsTitle', { name: cropName(selectedCrop) })}
                       </h3>
                       <span className="text-xs text-text-secondary">
                         {t('cropWorkbench.clickVariantHint')}
@@ -755,7 +915,7 @@ export function CropWorkbenchModal({
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="text-sm font-bold text-text-primary">
-                                    {entry.mutant.name}
+                                    {localizedItemName(entry.mutant.name, undefined, lang)}
                                   </span>
                                   {entry.mutant.isMaterial && (
                                     <span className="rounded bg-warning/20 px-1.5 py-0.5 text-[10px] font-bold text-text-primary">
@@ -923,7 +1083,7 @@ export function CropWorkbenchModal({
                       <div className="flex items-center gap-2">
                         <Flower2 className="h-4.5 w-4.5 text-accent" />
                         <h3 className="text-sm font-semibold text-text-primary">
-                          {t('cropWorkbench.inducePlantsTitle', { name: selectedMutant.name })}
+                          {t('cropWorkbench.inducePlantsTitle', { name: localizedItemName(selectedMutant.name, undefined, lang) })}
                         </h3>
                       </div>
 
@@ -974,7 +1134,7 @@ export function CropWorkbenchModal({
                                 <span className="font-semibold text-text-primary">
                                   {t('cropWorkbench.tagTreesLabel')}：
                                 </span>
-                                {info.treesAndBushes.slice(0, 6).join('、')}
+                                {info.treesAndBushes.slice(0, 6).map((item) => localizeCropPlantName(item, lang)).join(itemSeparator)}
                               </p>
                             )}
 
@@ -983,7 +1143,7 @@ export function CropWorkbenchModal({
                                 <span className="font-semibold text-text-primary">
                                   {t('cropWorkbench.tagCropsLabel')}：
                                 </span>
-                                {info.crops.slice(0, 6).join('、')}
+                                {info.crops.slice(0, 6).map((item) => localizeCropPlantName(item, lang)).join(itemSeparator)}
                               </p>
                             )}
 
@@ -1091,9 +1251,9 @@ export function CropWorkbenchModal({
                                   }
                                 >
                                   {isColor
-                                    ? <span className="rounded bg-bg-primary px-1 text-text-primary">{getColorTagDisplay(primaryTag).replace('变异', '')}</span>
+                                    ? <span className="rounded bg-bg-primary px-1 text-[11px] leading-tight text-text-primary">{getColorTagDisplay(primaryTag).replace(/^(?:变异|變異|Mutant\s+|変異|변이\s+|Đột biến\s+)/, '')}</span>
                                     : label === 'A' || label === 'A*'
-                                      ? selectedCrop.name.slice(0, 2)
+                                      ? <span className="max-w-full line-clamp-2 break-words text-[10px] leading-tight" title={cropName(selectedCrop)}>{isZh ? selectedCrop.name.slice(0, 2) : cropName(selectedCrop)}</span>
                                       : label === 'B'
                                         ? t('cropWorkbench.otherCropShort')
                                         : label === '丰硕'
@@ -1177,7 +1337,7 @@ export function CropWorkbenchModal({
                             : 'border-border bg-bg-secondary text-text-secondary hover:text-text-primary',
                         )}
                       >
-                        {isZh ? ft.zhName : ft.enName}
+                        {fertName(ft)}
                       </button>
                     ))}
                   </div>
@@ -1202,7 +1362,7 @@ export function CropWorkbenchModal({
                         label: t('cropWorkbench.tierOption', {
                           bags: tr.bags,
                           score: tr.scoreBar,
-                          time: formatDuration(tr.minutes, isZh),
+                          time: formatDuration(tr.minutes, t),
                         }),
                       }))}
                   />
@@ -1228,7 +1388,7 @@ export function CropWorkbenchModal({
                           {t('cropWorkbench.fermentTimeLabel')}
                         </p>
                         <p className="mt-0.5 text-base font-bold text-text-primary tabular-nums">
-                          {formatDuration(blendEval.fermentMinutes, isZh)}
+                          {formatDuration(blendEval.fermentMinutes, t)}
                         </p>
                       </div>
                       <div className="rounded-xl border border-border/70 bg-bg-secondary/75 px-3 py-2.5">
@@ -1321,8 +1481,8 @@ export function CropWorkbenchModal({
                         const boosted = blendEval.triggeredBonus === ft.id;
                         return (
                           <div key={ft.id} className="flex items-center gap-2.5 text-xs">
-                            <span className="w-24 shrink-0 font-semibold text-text-primary truncate">
-                              {isZh ? ft.zhName : ft.enName}
+                            <span className="w-36 shrink-0 font-semibold text-text-primary truncate">
+                              {fertName(ft)}
                             </span>
                             <div className="h-3.5 flex-1 overflow-hidden rounded-md bg-bg-tertiary">
                               <div
@@ -1346,6 +1506,18 @@ export function CropWorkbenchModal({
                       })}
                     </div>
 
+                    {blendEval.exceedsItemLimit && (
+                      <div className="flex items-start gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-text-primary">
+                        <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-danger" />
+                        <span>
+                          {t('cropWorkbench.inputLimitExceeded', {
+                            count: blendEval.totalItems,
+                            max: MAX_FERTILIZER_INPUT_ITEMS,
+                          })}
+                        </span>
+                      </div>
+                    )}
+
                     {blendEval.nextTier && blendEval.overflowScore > 0 && (
                       <div className="flex items-start gap-2 rounded-xl border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-text-primary">
                         <Info className="h-4 w-4 mt-0.5 shrink-0" />
@@ -1362,18 +1534,35 @@ export function CropWorkbenchModal({
 
                   {/* 自选投料列表 */}
                   <div className="rounded-2xl border border-border bg-bg-primary p-4 space-y-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-sm font-semibold text-text-primary">
                         {t('cropWorkbench.customInputTitle')}
                       </h3>
-                      <button
-                        type="button"
-                        onClick={() => setBlendInputs([])}
-                        className="inline-flex items-center gap-1 rounded-lg border border-border bg-bg-secondary px-2.5 py-1 text-xs text-text-secondary hover:underline"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        {t('cropWorkbench.clearAll')}
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={clsx(
+                            'rounded-lg border px-2 py-1 text-xs font-mono font-semibold tabular-nums',
+                            blendEval.exceedsItemLimit
+                              ? 'border-danger/45 bg-danger/10 text-danger'
+                              : blendEval.totalItems >= MAX_FERTILIZER_INPUT_ITEMS
+                                ? 'border-warning/45 bg-warning/15 text-text-primary'
+                                : 'border-border bg-bg-secondary text-text-secondary',
+                          )}
+                        >
+                          {t('cropWorkbench.inputCountBadge', {
+                            count: blendEval.totalItems,
+                            max: MAX_FERTILIZER_INPUT_ITEMS,
+                          })}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setBlendInputs([])}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border bg-bg-secondary px-2.5 py-1 text-xs text-text-secondary hover:underline"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          {t('cropWorkbench.clearAll')}
+                        </button>
+                      </div>
                     </div>
 
                     <div className="space-y-2">
@@ -1398,7 +1587,7 @@ export function CropWorkbenchModal({
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="text-xs font-semibold text-text-primary">
-                                  {isZh ? mat.zhName : mat.enName}
+                                  {matName(mat)}
                                 </span>
                                 <span className="text-[11px] font-mono text-text-secondary">
                                   N:{mat.nByRank[0]} P:{mat.pByRank[0]} K:{mat.kByRank[0]} ·{' '}
@@ -1406,7 +1595,7 @@ export function CropWorkbenchModal({
                                 </span>
                               </div>
                               <p className="text-[11px] text-text-secondary truncate">
-                                {isZh ? mat.examplesZh : mat.examplesEn}
+                                {matExamples(mat)}
                               </p>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
@@ -1432,8 +1621,16 @@ export function CropWorkbenchModal({
                                     </span>
                                     <button
                                       type="button"
+                                      disabled={blendEval.totalItems >= MAX_FERTILIZER_INPUT_ITEMS}
+                                      title={
+                                        blendEval.totalItems >= MAX_FERTILIZER_INPUT_ITEMS
+                                          ? t('cropWorkbench.inputLimitReached', {
+                                              max: MAX_FERTILIZER_INPUT_ITEMS,
+                                            })
+                                          : undefined
+                                      }
                                       onClick={() => updateBlendMaterial(mat.id, rk, 1)}
-                                      className="rounded p-0.5 text-text-secondary hover:bg-bg-hover"
+                                      className="rounded p-0.5 text-text-secondary hover:bg-bg-hover disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                                     >
                                       <Plus className="h-3 w-3" />
                                     </button>
@@ -1470,10 +1667,10 @@ export function CropWorkbenchModal({
                           <div className="flex items-start justify-between gap-2">
                             <div>
                               <h4 className="text-sm font-bold text-text-primary">
-                                {isZh ? combo.titleZh : combo.titleEn}
+                                {comboTitle(combo)}
                               </h4>
                               <p className="mt-0.5 text-xs text-text-secondary leading-relaxed">
-                                {isZh ? combo.noteZh : combo.noteEn}
+                                {comboNote(combo)}
                               </p>
                             </div>
                             <button
@@ -1492,7 +1689,7 @@ export function CropWorkbenchModal({
                                   key={i}
                                   className="rounded-lg border border-border bg-bg-primary px-2 py-0.5 text-xs font-medium text-text-primary"
                                 >
-                                  {mat ? (isZh ? mat.zhName : mat.enName) : it.materialId} (
+                                  {mat ? matName(mat) : it.materialId} (
                                   {rankLabels[it.rank]}) ×{it.count}
                                 </span>
                               );
@@ -1502,6 +1699,13 @@ export function CropWorkbenchModal({
                             <span>
                               N:{combo.evalResult.totalN} P:{combo.evalResult.totalP} K:
                               {combo.evalResult.totalK}
+                            </span>
+                            <span>·</span>
+                            <span>
+                              {t('cropWorkbench.comboItemsCount', {
+                                count: combo.evalResult.totalItems,
+                                max: MAX_FERTILIZER_INPUT_ITEMS,
+                              })}
                             </span>
                             <span>·</span>
                             <span className="text-text-primary font-semibold">
@@ -1541,15 +1745,15 @@ export function CropWorkbenchModal({
                         className="rounded-xl border border-border/75 bg-bg-secondary/65 p-3 space-y-1 text-xs"
                       >
                         <div className="font-bold text-text-primary">
-                          {isZh ? ft.zhName : ft.enName}
+                          {fertName(ft)}
                         </div>
                         <p className="text-text-secondary">
-                          {isZh ? ft.condSummaryZh : ft.condSummaryEn}
+                          {fertCond(ft)}
                         </p>
-                        <p className="text-text-primary">{isZh ? ft.effectZh : ft.effectEn}</p>
+                        <p className="text-text-primary">{fertEffect(ft)}</p>
                         <p className="text-text-primary flex items-start gap-1">
                           <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-                          <span>{isZh ? ft.pitfallZh : ft.pitfallEn}</span>
+                          <span>{fertPitfall(ft)}</span>
                         </p>
                       </div>
                     ))}
@@ -1605,7 +1809,7 @@ export function CropWorkbenchModal({
                               : 'border-border bg-bg-secondary text-text-primary hover:border-accent/45',
                           )}
                         >
-                          {crop.name}
+                          {cropName(crop)}
                         </button>
                       ))}
                     </div>
@@ -1723,7 +1927,7 @@ export function CropWorkbenchModal({
                   >
                     <Coins className="h-5 w-5 mt-0.5 shrink-0" />
                     <span className="font-medium">
-                      {isZh ? marketPlan.adviceZh : marketPlan.adviceEn}
+                      {marketPlan.adviceLocalized(lang)}
                     </span>
                   </div>
 
@@ -1733,7 +1937,7 @@ export function CropWorkbenchModal({
                         {t('cropWorkbench.totalRevenueLabel')}
                       </p>
                       <p className="mt-1 text-2xl font-bold text-text-primary tabular-nums">
-                        {marketPlan.totalRevenue.toLocaleString()}{' '}
+                        {marketPlan.totalRevenue.toLocaleString(lang)}{' '}
                         <span className="text-xs font-medium text-text-secondary">
                           {t('cropWorkbench.coinUnit')}
                         </span>
@@ -1744,7 +1948,7 @@ export function CropWorkbenchModal({
                         {t('cropWorkbench.friendGainLabel')}
                       </p>
                       <p className="mt-1 text-2xl font-bold text-text-primary tabular-nums">
-                        +{marketPlan.friendExtraGain.toLocaleString()}
+                        +{marketPlan.friendExtraGain.toLocaleString(lang)}
                       </p>
                     </div>
                     <div className="rounded-2xl border border-border bg-bg-primary p-4">
@@ -1773,7 +1977,7 @@ export function CropWorkbenchModal({
                       <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
                       <span>
                         {t('cropWorkbench.nonCurrentLossWarn', {
-                          loss: marketPlan.nonCurrentLoss.toLocaleString(),
+                          loss: marketPlan.nonCurrentLoss.toLocaleString(lang),
                         })}
                       </span>
                     </div>
@@ -1831,7 +2035,7 @@ export function CropWorkbenchModal({
                     {t('cropWorkbench.currentLevelHint', { lv: plantingLevel })}
                   </span>
                 </div>
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3">
                   {PLANTING_LEVELS.map((lv) => {
                     const reached = plantingLevel >= lv.level;
                     const isCurrent = plantingLevel === lv.level;
@@ -1858,11 +2062,10 @@ export function CropWorkbenchModal({
                           </span>
                         </div>
                         <p className="text-[11px] text-text-primary font-medium">
-                          {t('cropWorkbench.reqPrefix')}：
-                          {(isZh ? lv.requirements : lv.enRequirements).join(' + ')}
+                          {t('cropWorkbench.reqPrefix')}: {t(`cropWorkbench.levelRequirements.${lv.level}`)}
                         </p>
                         <p className="text-[11px] text-text-secondary leading-relaxed">
-                          {(isZh ? lv.unlocks : lv.enUnlocks).join(' · ')}
+                          {t(`cropWorkbench.levelUnlocks.${lv.level}`)}
                         </p>
                       </button>
                     );
@@ -1871,19 +2074,19 @@ export function CropWorkbenchModal({
               </div>
 
               {/* 17 种作物 × 9 形态勾选 */}
-              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4">
                 {CROP_CATALOG.map((crop) => {
                   const cnt = crop.fruits.filter((f) => ownedFruits.has(f.id)).length;
                   const allOwned = cnt === crop.fruits.length;
                   return (
                     <div
                       key={crop.seedId}
-                      className="rounded-2xl border border-border bg-bg-primary p-4 space-y-2.5"
+                      className="rounded-[10px] border border-border bg-bg-elevated py-3.5 px-4 shadow-[var(--mp-card-shadow)] space-y-2.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <HandbookItemIcon name={crop.name} size={28} />
-                          <span className="text-sm font-bold text-text-primary">{crop.name}</span>
+                          <span className="text-sm font-bold text-text-primary">{cropName(crop)}</span>
                           <span className="rounded-full bg-bg-tertiary px-2 py-0.5 text-xs font-mono text-text-secondary">
                             {cnt}/{crop.fruits.length}
                           </span>
@@ -1918,7 +2121,7 @@ export function CropWorkbenchModal({
                             >
                               {checked && <Check className="h-3 w-3" />}
                               <HandbookItemIcon name={f.name} size={23} />
-                              <span>{f.name}</span>
+                              <span>{localizedItemName(f.name, undefined, lang)}</span>
                             </button>
                           );
                         })}
@@ -1935,7 +2138,7 @@ export function CropWorkbenchModal({
         <DialogFrame
           open
           onClose={() => setDetailSeed(null)}
-          title={detailCrop.name}
+          title={cropName(detailCrop)}
           width={760}
           closeLabel={t('common.close')}
         >
@@ -1971,7 +2174,7 @@ export function CropWorkbenchModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div ref={dialog} role="dialog" aria-modal="true" aria-label={t('cropWorkbench.title')} tabIndex={-1} className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
+      <div ref={dialog} data-mp-expand="" role="dialog" aria-modal="true" aria-label={t('cropWorkbench.title')} tabIndex={-1} className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
         {workbenchContent}
       </div>
     </div>,

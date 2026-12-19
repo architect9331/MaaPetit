@@ -27,24 +27,18 @@ import numpy as np
 
 from maa.custom_action import CustomAction
 
+from maapetit.agent.client_events import report_tree_count, tree_task
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent import diagnostics
 from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent.fishing_vision import (
+from maapetit.agent.ui_overlays import (
     CENTER_TOAST_ROI,
-    MAX_EAT_ATTEMPTS,
     MULTIPLAYER_VITALITY_EXHAUSTED_KEYWORDS,
-    NO_STAMINA_KEYWORDS,
-    detect_incoming_call_popup,
-    dismiss_fishing_blocking_popup,
-    has_fishing_blocking_popup_cue,
-    is_map_overlay_frame,
+    dismiss_blocking_popup as dismiss_fishing_blocking_popup,
 )
-from maapetit.agent.food_vision import FoodVision, perform_safe_eat
-from maapetit.agent.game_keys import Binding
+from maapetit.agent.stamina import FoodVision, StaminaService
 from maapetit.agent.game_view import display_profile
-from maapetit.agent.navigation.beacon_nav import VK_LSHIFT, _is_sprinting
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.navigation.models import NavigationError
 from maapetit.agent.network_recovery import (
@@ -85,9 +79,12 @@ from maapetit.agent.tree_chopping_vision import (
     rotate_cardinal_dir,
 )
 from maapetit.agent.img_types import Frame
+from .tree_chopping_controls import (
+    ensure_stamina as _ensure_stamina,
+    ensure_walk_mode as _ensure_walk_mode,
+    hold_binding_timed as _hold_binding_timed,
+)
 
-
-_LSHIFT_BINDING = Binding("key", VK_LSHIFT)
 
 DEFAULT_CHOP_HITS: int = 3
 # Tap-to-tap swing spacing. One swing (raise, strike, pull the axe back out of the trunk) takes ~1.4 s, and a tap
@@ -110,12 +107,17 @@ CHOP_HOLD_POLL_S: float = 0.35  # Stamina / empty-tile checks while the button i
 HOLD_EMPTY_PROBE_FROM_S: float = 0.7
 DEFAULT_PICKUP_HOLD_S: float = 1.0
 DEFAULT_WALK_STEP_S: float = 0.22
-DEFAULT_MAX_GRID_STEPS: int = 600
+# Safety stop for a run that walks on without chopping (off the route, or round a loop road): this many steps in a
+# row with no tree coming down. It counts from the last tree, so a long route is never cut short (a fixed 600 steps
+# for the whole run stopped a 12-17 run at its 205th tree). Over 13 logged runs a tree came down every ~3 steps
+# (p99 11); the longest gap, 18 steps, was a U-turn at the end of a leg. 100 steps of walking take ~1 min.
+DEFAULT_MAX_STEPS_WITHOUT_TREE: int = 100
 DEFAULT_MAX_TREES: int = 0  # 0 = unlimited until end of tile route
 # The task's default tile pair (matches the option defaults in `tasks/TreeChopping.json`).
 DEFAULT_ROUTE_TILE_PRESET: str = "square_stone_tan"
-# Route styles: 耕种土路 + 绿茵场 white line (the task default), or the older colored road tiles.
+# Route styles: 耕种土路 + 绿茵场 white line (the task default), low-angle backward white line, or older colored tiles.
 ROUTE_STYLE_LINE: str = "line"
+ROUTE_STYLE_LOW_ANGLE_BACKWARD: str = "low_angle_backward"
 ROUTE_STYLE_TILES: str = "tiles"
 DEFAULT_ROUTE_STYLE: str = ROUTE_STYLE_LINE
 
@@ -146,6 +148,12 @@ class TreeChoppingResult:
     food_eaten: int
     stop_reason: str
 
+    @classmethod
+    def stamina_stop(cls, food: FoodVision, trees: int, steps: int, eaten: int) -> TreeChoppingResult:
+        if food.metrics.blocked:
+            return cls(False, trees, steps, eaten, food.metrics.stop_code)
+        return cls(True, trees, steps, eaten, "no_stamina")
+
 
 def _frame_ground_mad(prev_bgr: Frame | None, curr_bgr: Frame | None) -> float:
     """Measure mean absolute pixel difference in the central ground region to detect movement stall."""
@@ -162,35 +170,6 @@ def _frame_ground_mad(prev_bgr: Frame | None, curr_bgr: Frame | None) -> float:
     pg = cv2.cvtColor(prev_bgr[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
     cg = cv2.cvtColor(curr_bgr[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
     return float(np.mean(cv2.absdiff(pg, cg))) if pg.size > 0 else 0.0
-
-
-def _release_binding(adapter: ForegroundInput, binding: Binding) -> None:
-    """Cleanup-only release of one held key or mouse button.
-
-    Unlike `ForegroundInput._up`, this never runs the stop / foreground check first, so it still lets
-    go of the key after a manual stop or a closed game window, and it never raises over the error that
-    ended the hold.
-    """
-    if binding.kind == "mouse":
-        adapter.release_mouse(binding.code)
-    else:
-        adapter.release_key(binding.code)
-
-
-def _hold_binding_timed(adapter: ForegroundInput, binding_name: str, seconds: float) -> None:
-    """Hold a single logical `GameKeys` key or mouse button for `seconds`, always releasing it."""
-    dur = float(seconds)
-    if dur <= 0.0:
-        return
-    adapter.check()
-    binding = adapter.bindings.get(binding_name)
-    # Mouse-bound actions are held like keys too: `click_mouse` refuses holds over 1 s, and players
-    # may rebind interact / backward onto a mouse button.
-    adapter._down(binding)
-    try:
-        adapter.wait(dur, restore=False)
-    finally:
-        _release_binding(adapter, binding)
 
 
 def _walk_forward_with_trim(
@@ -214,19 +193,11 @@ def _walk_forward_with_trim(
     if dur - lat < LATERAL_TRIM_MIN_S:
         lat = dur
     adapter.check()
-    fwd = adapter.bindings.get("forward")
-    side = adapter.bindings.get(lateral_binding)
-    adapter._down(fwd)
-    try:
-        adapter._down(side)
-        try:
+    with adapter.pressed("forward"):
+        with adapter.pressed(lateral_binding):
             adapter.wait(lat, restore=False)
-        finally:
-            _release_binding(adapter, side)
         if dur - lat > 0.0:
             adapter.wait(dur - lat, restore=False)
-    finally:
-        _release_binding(adapter, fwd)
 
 
 def _tap_primary_action(runtime: Runtime, adapter: ForegroundInput, seconds: float = 0.06) -> bool:
@@ -252,19 +223,6 @@ def _pitch_to_top_down(
             return
         relative_camera(runtime.controller, 0, int(dy_step))
         runtime.sleep(0.03)
-    runtime.sleep(0.08)
-
-
-def _ensure_walk_mode(runtime: Runtime, adapter: ForegroundInput, frame: Frame | None) -> None:
-    """Disable sprint if active so grid-cell micro-steps never overshoot corners."""
-    if frame is None or not _is_sprinting(frame):
-        return
-    adapter.check()
-    adapter._down(_LSHIFT_BINDING)
-    try:
-        adapter.wait(0.04, restore=False)
-    finally:
-        _release_binding(adapter, _LSHIFT_BINDING)
     runtime.sleep(0.08)
 
 
@@ -528,6 +486,11 @@ def _parse_chop_hold_s(value: object) -> float:
     return min(MAX_CHOP_HOLD_S, max(MIN_CHOP_HOLD_S, seconds))
 
 
+def _parse_max_steps_without_tree(params: Mapping[str, Any]) -> int:
+    """Step budget per tree from the action params (no task option sets it), at least 10 steps."""
+    return max(10, int(params.get("max_steps_without_tree", DEFAULT_MAX_STEPS_WITHOUT_TREE)))
+
+
 def chop_plan_zh(chop_hits: int, chop_interval_s: float, chop_hold_s: float) -> str:
     """How each tree is swung at, for the start log line."""
     if chop_hold_s > 0.0:
@@ -535,8 +498,13 @@ def chop_plan_zh(chop_hits: int, chop_interval_s: float, chop_hold_s: float) -> 
     return f"每棵挥斧 {max(1, int(chop_hits))} 次，间隔 {float(chop_interval_s):.1f}s"
 
 
-def chop_done_zh(chop_hits: int, chop_hold_s: float) -> str:
-    return f"长按挥斧 {float(chop_hold_s):.1f}s" if chop_hold_s > 0.0 else f"挥斧 {max(1, int(chop_hits))} 次"
+def pickup_plan_zh(pickup_hold_s: float | None) -> str:
+    return "自动拾取已关闭" if pickup_hold_s is None else f"长按拾取 {pickup_hold_s:.1f}s"
+
+
+def chop_done_zh(chop_hits: int, chop_hold_s: float, pickup_hold_s: float | None) -> str:
+    swing = f"长按挥斧 {chop_hold_s:.1f}s" if chop_hold_s > 0.0 else f"挥斧 {max(1, int(chop_hits))} 次"
+    return swing if pickup_hold_s is None else f"{swing} + 长按拾取"
 
 
 def _has_vitality_exhausted_toast(runtime: Runtime, frame: Frame | None) -> bool:
@@ -559,105 +527,7 @@ def _has_low_stamina_signal(
 ) -> bool:
     if frame is None:
         return False
-    if food_vision.ready or food_vision.toast_ready:
-        st = food_vision.inspect(frame)
-        if st.low_stamina_toast or (st.hud_visible and st.hunger_zero):
-            return True
-    if callable(getattr(runtime, "find_text", None)):
-        if runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame) is not None:
-            return True
-    return False
-
-
-def _stamina_toast_visible(runtime: Runtime, food_vision: FoodVision, frame: Frame | None) -> bool:
-    """Whether the centre "没力气" toast is still on screen (template or OCR), for `perform_safe_eat`."""
-    if frame is None:
-        return False
-    if food_vision.toast_ready and food_vision.inspect(frame).low_stamina_toast:
-        return True
-    if callable(getattr(runtime, "find_text", None)):
-        return runtime.find_text(NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=frame) is not None
-    return False
-
-
-def _make_axe_idle_ready_fn(
-    runtime: Runtime,
-    vision: TreeChoppingVision,
-    dialogue_detector: DialogueDetector | None = None,
-):
-    """Build the single-argument `ready(frame)` callback expected by `perform_safe_eat`.
-
-    The same blocker checks as the fishing pre-eat guard (map overlay, incoming-call / blocking popups,
-    dialogue), without its fishing-rod HUD part, plus the axe HUD check: the bottom-right `Tab` tool badge
-    must be visible (idle, not mid-swing or in a menu).
-    """
-
-    def _ready(frame: Frame | None) -> bool:
-        if frame is None:
-            return False
-        if is_map_overlay_frame(frame):
-            return False
-        if detect_incoming_call_popup(frame) is not None or has_fishing_blocking_popup_cue(frame):
-            return False
-        if dialogue_detector is not None and dialogue_detector.detect(frame) is not None:
-            return False
-        if vision.tool_tab_ready and not vision.is_tool_visible(frame, runtime=runtime):
-            return False
-        return True
-
-    return _ready
-
-
-def _ensure_stamina(
-    runtime: Runtime,
-    adapter: ForegroundInput,
-    vision: TreeChoppingVision,
-    food_vision: FoodVision,
-    frame: Frame | None,
-    *,
-    auto_eat: bool,
-    force_eat: bool = False,
-    dialogue_detector: DialogueDetector | None = None,
-) -> tuple[bool, int, Frame | None]:
-    """Check zero-hunger HUD (or forced low-stamina toast) and safely press `Z` to eat if enabled."""
-    if frame is None:
-        return (True, 0, frame)
-    need_eat = force_eat
-    food_st = food_vision.inspect(frame) if food_vision.ready else None
-    if not need_eat:
-        if food_st is None or not (food_st.hud_visible and food_st.hunger_zero):
-            return (True, 0, frame)
-
-    adapter.release()
-    if not auto_eat:
-        runtime.log("检测到角色没有力气且未开启自动吃食物，自动砍树安全停止。")
-        return (False, 0, frame)
-    if food_st is not None and food_st.hud_visible and not food_st.food_configured:
-        runtime.log("检测到角色没有力气，但快捷栏未配置便携食物，自动砍树安全停止。")
-        return (False, 0, frame)
-
-    ready_fn = _make_axe_idle_ready_fn(runtime, vision, dialogue_detector=dialogue_detector)
-    # A swing can hit "没力气" while the hunger bar is not at 0 yet, with only the OCR toast as evidence.
-    # Then `perform_safe_eat` would read the first idle frame as recovered unless it also waits for the
-    # toast to go, so `Z` actually has to land before chopping resumes.
-    toast_fn = (lambda f: _stamina_toast_visible(runtime, food_vision, f)) if force_eat else None
-    ate_ok, eaten_now, latest = perform_safe_eat(
-        runtime,
-        food_vision,
-        frame,
-        max_attempts=MAX_EAT_ATTEMPTS,
-        stamina_toast_active_fn=toast_fn,
-        idle_hud_ready_fn=ready_fn,
-        pre_eat_ready_fn=ready_fn,
-        pre_eat_settle_s=0.12,
-    )
-    if ate_ok:
-        if eaten_now > 0:
-            runtime.log("检测到体力不足，已自动按 Z 补充食物。", detail=True)
-        return (True, eaten_now, latest)
-
-    runtime.log("连续按 Z 后仍未能恢复体力（便携食物已耗尽或处于冷却），自动砍树安全停止。")
-    return (False, 0, latest)
+    return StaminaService(runtime, food_vision).low_signal(frame)
 
 
 def _nudge_offset_xy(
@@ -819,7 +689,7 @@ def _execute_chop_and_pickup(
     on_pickup_frame: Callable[[Frame], None] | None = None,
     chop_hits: int,
     chop_interval_s: float,
-    pickup_hold_s: float,
+    pickup_hold_s: float | None,
     auto_eat: bool,
     empty_tile_probe: Callable[[Frame], bool] | None = None,
     chop_hold_s: float = 0.0,
@@ -907,9 +777,6 @@ def _execute_chop_and_pickup(
         runtime.sleep(first_wait)
         mid_frame = runtime.capture()
         if _has_low_stamina_signal(runtime, food_vision, mid_frame):
-            if stamina_retries >= MAX_EAT_ATTEMPTS:
-                runtime.log("挥斧时检测到体力耗尽且无法继续恢复，自动砍树安全停止。")
-                return ("no_stamina", eaten_total, tree_dir)
             stamina_retries += 1
             ok_rec, eaten_rec, after_eat = _ensure_stamina(
                 runtime,
@@ -917,6 +784,7 @@ def _execute_chop_and_pickup(
                 vision,
                 food_vision,
                 mid_frame,
+                attempts=stamina_retries - 1,
                 auto_eat=auto_eat,
                 force_eat=True,
                 dialogue_detector=dialogue_detector,
@@ -959,26 +827,29 @@ def _pickup_after_chop(
     runtime: Runtime,
     adapter: ForegroundInput,
     pickup_detector: PickupDetector | None,
-    pickup_hold_s: float,
+    pickup_hold_s: float | None,
     eaten_total: int,
     tree_dir: str,
     *,
     wait_s: float = 0.22,
     on_pickup_frame: Callable[[Frame], None] | None = None,
 ) -> tuple[str, int, str]:
-    """Hold `F` for the fallen tree's logs (twice while a pickup prompt still shows)."""
-    runtime.sleep(wait_s)
+    """A disabled pickup still needs the post-swing vitality check and blind route frame."""
+    if pickup_hold_s is not None:
+        runtime.sleep(wait_s)
     if runtime.stopped:
         return ("stopped", eaten_total, tree_dir)
-    _hold_binding_timed(adapter, "interact", max(0.20, float(pickup_hold_s)))
-    runtime.sleep(0.14)
+    if pickup_hold_s is not None:
+        _hold_binding_timed(adapter, "interact", max(0.20, pickup_hold_s))
+        runtime.sleep(0.14)
 
     post_frame = runtime.capture()
     if _has_vitality_exhausted_toast(runtime, post_frame):
         return ("vitality_exhausted", eaten_total, tree_dir)
 
     if (
-        post_frame is not None
+        pickup_hold_s is not None
+        and post_frame is not None
         and pickup_detector is not None
         and pickup_detector.ready
         and pickup_detector.detect(post_frame, runtime=runtime) is not None
@@ -1020,12 +891,10 @@ def _hold_chop(
     trail: list[str] = []
     while remaining > 1e-6 and not runtime.stopped:
         adapter.check()
-        binding = adapter.bindings.get("primary_action")
         held = 0.0
         low = False
         no_tree = False
-        adapter._down(binding)
-        try:
+        with adapter.pressed("primary_action"):
             while held < remaining - 1e-6 and not runtime.stopped:
                 chunk = min(CHOP_HOLD_POLL_S, remaining - held)
                 adapter.wait(chunk, restore=False)
@@ -1043,17 +912,12 @@ def _hold_chop(
                 if _has_low_stamina_signal(runtime, food_vision, frame):
                     low = True
                     break
-        finally:
-            _release_binding(adapter, binding)
         trail.append(f"{held:.2f}")
         if no_tree:
             runtime.log(f"长按挥斧 {' + '.join(trail)} 秒（没有树，提前结束）。", detail=True)
             return ("no_tree", eaten)
         if not low:
             break
-        if recoveries >= MAX_EAT_ATTEMPTS:
-            runtime.log("挥斧时检测到体力耗尽且无法继续恢复，自动砍树安全停止。")
-            return ("no_stamina", eaten)
         recoveries += 1
         runtime.log(f"长按挥斧到 {held:.1f} 秒时体力不足，先补充体力再继续。", detail=True)
         ok_rec, eaten_rec, after_eat = _ensure_stamina(
@@ -1061,7 +925,8 @@ def _hold_chop(
             adapter,
             vision,
             food_vision,
-            runtime.capture(),
+            frame,
+            attempts=recoveries - 1,
             auto_eat=auto_eat,
             force_eat=True,
             dialogue_detector=dialogue_detector,
@@ -1541,7 +1406,7 @@ def _execute_side_spur_chop_transaction(
     initial_frame: Frame,
     chop_hits: int,
     chop_interval_s: float,
-    pickup_hold_s: float,
+    pickup_hold_s: float | None,
     auto_eat: bool,
     walk_speed_px_s: float = WALK_SPEED_INIT_PX_S,
     chop_hold_s: float = 0.0,
@@ -1685,6 +1550,17 @@ def _log_stopped_summary(runtime: Runtime, trees_chopped: int) -> None:
     runtime.log(f"自动砍树已停止（共完成 {trees_chopped} 处砍树点）。", after_stop=True)
 
 
+def _steps_without_tree_stop(
+    runtime: Runtime, budget: int, trees_chopped: int, grid_steps: int, food_eaten: int
+) -> TreeChoppingResult:
+    """End a run that walked `budget` steps in a row without a tree coming down (`DEFAULT_MAX_STEPS_WITHOUT_TREE`)."""
+    runtime.log(
+        f"连续 {budget} 步没有砍到树，自动砍树停止（共完成 {trees_chopped} 处砍树点）。"
+        "请检查角色是否走偏了路线，或路线是否首尾相连成环。"
+    )
+    return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "steps_without_tree")
+
+
 def run_tree_chopping_loop(
     runtime: Runtime,
     adapter: ForegroundInput,
@@ -1695,17 +1571,25 @@ def run_tree_chopping_loop(
 ) -> TreeChoppingResult:
     """Run one auto tree-chopping route; a manual stop always ends as `stopped`, never as success.
 
-    `route_style`: `"line"` follows the 绿茵场 white line on 耕种土路 (`tree_chopping_line_route`), `"tiles"`
-    the colored road tiles (`tile_preset`).
+    `route_style`: `"line"` follows the 绿茵场 white line on 耕种土路 (`tree_chopping_line_route`; with
+    `line_walk="side"` sideways, every tree on the `tree_side` side: `tree_chopping_side`), `"tiles"` the colored
+    road tiles (`tile_preset`).
 
     Stopping can also surface inside a step as an ordinary-looking outcome (an eat cut short reads as
     "no stamina", a capture as an empty frame), so the final result is re-checked against the stop flag.
     """
     if route_style == ROUTE_STYLE_LINE:
-        from .tree_chopping_line_route import run_line_route
-
         kwargs.pop("tile_preset", None)
-        result = run_line_route(runtime, adapter, vision, **kwargs)
+        line_walk = str(kwargs.pop("line_walk", None) or "forward").strip().lower()
+        tree_side = kwargs.pop("tree_side", "left")
+        if line_walk == "side":
+            from .tree_chopping_side import run_side_route
+
+            result = run_side_route(runtime, adapter, vision, tree_side=tree_side, **kwargs)
+        else:
+            from .tree_chopping_line_route import run_line_route
+
+            result = run_line_route(runtime, adapter, vision, **kwargs)
     else:
         result = _run_tree_chopping_route(runtime, adapter, vision, **kwargs)
     if runtime.stopped:
@@ -1723,12 +1607,12 @@ def _run_tree_chopping_route(
     chop_hits: int = DEFAULT_CHOP_HITS,
     chop_interval_s: float = DEFAULT_CHOP_INTERVAL_S,
     chop_hold_s: float = 0.0,
-    pickup_hold_s: float = DEFAULT_PICKUP_HOLD_S,
+    pickup_hold_s: float | None = DEFAULT_PICKUP_HOLD_S,
     walk_step_s: float = DEFAULT_WALK_STEP_S,
     auto_eat: bool = True,
     align_camera: bool = True,
     max_trees: int = DEFAULT_MAX_TREES,
-    max_grid_steps: int = DEFAULT_MAX_GRID_STEPS,
+    max_steps_without_tree: int = DEFAULT_MAX_STEPS_WITHOUT_TREE,
     food_vision: FoodVision | None = None,
     pickup_detector: PickupDetector | None = None,
     dialogue_detector: DialogueDetector | None = None,
@@ -1737,16 +1621,14 @@ def _run_tree_chopping_route(
     """Road-vertical (`W` = forward) state machine with `A`/`D` side-spur chopping and corner camera sync."""
     preset = resolve_tile_preset(tile_preset)
     f_vision = (
-        FoodVision(
-            horizontal_scale_fn=lambda: getattr(runtime, "capture_horizontal_scale", 1.0)
-        )
+        FoodVision(runtime=runtime)
         if food_vision is None
         else food_vision
     )
     scale_fn = lambda: getattr(runtime, "capture_horizontal_scale", 1.0)  # noqa: E731
-    p_detector = (
-        PickupDetector(horizontal_scale_fn=scale_fn) if pickup_detector is None else pickup_detector
-    )
+    p_detector = pickup_detector
+    if p_detector is None and pickup_hold_s is not None:
+        p_detector = PickupDetector(horizontal_scale_fn=scale_fn)
     d_detector = (
         DialogueDetector(
             horizontal_scale_fn=scale_fn,
@@ -1827,7 +1709,7 @@ def _run_tree_chopping_route(
 
         runtime.log(
             f"自动砍树已启动（地砖方案：{preset.label_zh}，{chop_plan_zh(chop_hits, chop_interval_s, chop_hold_s)}，"
-            f"长按拾取 {float(pickup_hold_s):.1f}s）。"
+            f"{pickup_plan_zh(pickup_hold_s)}）。"
         )
         lighting = None if calibration is None else calibration.lighting
         if lighting is not None:
@@ -1863,7 +1745,8 @@ def _run_tree_chopping_route(
         probe_saw_road = False
         leg_confirmed = False
         ox, oy = PLAYER_TILE_CENTER_XY
-        step_cap = max(1, int(max_grid_steps))
+        step_budget = max(1, int(max_steps_without_tree))
+        last_tree_step = 0  # `grid_steps` when the last tree came down: the step budget counts from there.
         tree_cap = max(0, int(max_trees))
 
         def _finish_tree(outcome: str) -> TreeChoppingResult | None:
@@ -1875,7 +1758,7 @@ def _run_tree_chopping_route(
                 return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "max_trees_reached")
             return None
 
-        while grid_steps < step_cap and not runtime.stopped:
+        while grid_steps - last_tree_step < step_budget and not runtime.stopped:
             t_loop = time.perf_counter()
             # Only a walk step (branch C) re-arms these; every other action breaks the walking chain.
             probe, speed_probe = speed_probe, None
@@ -1929,7 +1812,7 @@ def _run_tree_chopping_route(
             )
             food_eaten += eaten_now
             if not ok_stam:
-                return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "no_stamina")
+                return TreeChoppingResult.stamina_stop(f_vision, trees_chopped, grid_steps, food_eaten)
             if frame is None:
                 continue
 
@@ -2087,12 +1970,13 @@ def _run_tree_chopping_route(
                 )
                 food_eaten += eaten_chop
                 if outcome == "no_stamina":
-                    return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "no_stamina")
+                    return TreeChoppingResult.stamina_stop(f_vision, trees_chopped, grid_steps, food_eaten)
                 if outcome == "axe_lost":
                     return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "axe_equip_failed")
                 if outcome == "stopped":
                     break
                 trees_chopped += 1
+                report_tree_count(trees_chopped)
                 inline_done = True
                 inline_progress = 0.0
                 ahead_target_dy = None
@@ -2106,7 +1990,8 @@ def _run_tree_chopping_route(
                     if live_inline is not None
                     else _ChopMemory(pred_dx=0.0, pred_dy=0.0)
                 )
-                runtime.log(f"已完成第 {trees_chopped} 处砍树点（朝向 {tree_dir} {chop_done_zh(chop_hits, chop_hold_s)} + 长按拾取）。")
+                last_tree_step = grid_steps
+                runtime.log(f"已完成第 {trees_chopped} 处砍树点（朝向 {tree_dir} {chop_done_zh(chop_hits, chop_hold_s, pickup_hold_s)}）。")
                 finished = _finish_tree(outcome)
                 if finished is not None:
                     return finished
@@ -2140,13 +2025,14 @@ def _run_tree_chopping_route(
                 )
                 food_eaten += eaten_spur
                 if outcome == "no_stamina":
-                    return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "no_stamina")
+                    return TreeChoppingResult.stamina_stop(f_vision, trees_chopped, grid_steps, food_eaten)
                 if outcome == "axe_lost":
                     return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "axe_equip_failed")
                 if outcome == "stopped":
                     break
                 if outcome != "no_tree":
                     trees_chopped += 1
+                    report_tree_count(trees_chopped)
                 # Walk back from the task tile onto the road column (the character faces the trunk, so the
                 # first tap turns around first), then remember the spur at its live offset so it is never
                 # chopped again.
@@ -2176,8 +2062,9 @@ def _run_tree_chopping_route(
                 if outcome == "no_tree":
                     runtime.log(f"{side_zh[:2]}这块任务点旁没有树（挥第一斧时角色被带离了主路），已跳过并记住此处。")
                     continue
+                last_tree_step = grid_steps
                 runtime.log(
-                    f"已完成第 {trees_chopped} 处砍树点（{side_zh} 进站{chop_done_zh(chop_hits, chop_hold_s)} + 长按拾取）。"
+                    f"已完成第 {trees_chopped} 处砍树点（{side_zh} 进站{chop_done_zh(chop_hits, chop_hold_s, pickup_hold_s)}）。"
                 )
                 finished = _finish_tree(outcome)
                 if finished is not None:
@@ -2447,10 +2334,9 @@ def _run_tree_chopping_route(
             return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "route_end")
 
         if runtime.stopped:
-            # A manual stop also ends the loop above: report it as stopped, not as the step cap.
+            # A manual stop also ends the loop above: report it as stopped, not as the step budget.
             return TreeChoppingResult(False, trees_chopped, grid_steps, food_eaten, "stopped")
-        runtime.log(f"已达到单趟最大步数保护上限（{step_cap} 步），自动砍树停止（共完成 {trees_chopped} 处砍树点）。")
-        return TreeChoppingResult(True, trees_chopped, grid_steps, food_eaten, "max_steps_reached")
+        return _steps_without_tree_stop(runtime, step_budget, trees_chopped, grid_steps, food_eaten)
     except NavigationError:
         # Key presses and the foreground wait raise once the task is stopped; still tell the player
         # how far the run got. The action wrapper reports the stop itself.
@@ -2466,11 +2352,22 @@ class TreeChoppingAction(CustomAction):
     """CustomAction entry point for top-down tile-guided auto tree chopping."""
 
     def run(self, context, argv) -> bool:
+        with tree_task(getattr(getattr(argv, "task_detail", None), "task_id", None)):
+            return self._run_route(context, argv)
+
+    def _run_route(self, context, argv) -> bool:
         params = parse_custom_param(argv.custom_action_param)
         runtime = Runtime(context)
         version = os.environ.get("PI_MAAPETIT_APP_VERSION", "").strip()[:32] or "未知"
         runtime.log(f"自动砍树（版本 {version}）。")
         route_style = str(params.get("route_style") or DEFAULT_ROUTE_STYLE).strip().lower()
+        from maapetit.agent.telemetry import record_task_metrics
+
+        record_task_metrics(route_style=route_style)
+        if route_style == "orchard_select":
+            from .tree_chopping_orchard import run_orchard
+
+            return run_orchard(runtime, params)
         if route_style == "blind":
             from .tree_chopping_blind import BlindLayout, run_blind_tree_route
 
@@ -2480,8 +2377,63 @@ class TreeChoppingAction(CustomAction):
                 runtime.log(f"盲砍配置错误：{err}")
                 return False
             return run_blind_tree_route(runtime, layout)
+        auto_pickup = params.get("auto_pickup", True)
+        if not isinstance(auto_pickup, bool):
+            runtime.log("请核对自动拾取设置。")
+            return False
+        pickup_hold_s = max(0.20, float(params.get("pickup_hold_s", DEFAULT_PICKUP_HOLD_S))) if auto_pickup else None
+        if route_style == ROUTE_STYLE_LOW_ANGLE_BACKWARD:
+            from .tree_chopping_low_angle import (
+                parse_low_angle_pitch_u,
+                run_low_angle_backward_route,
+            )
+
+            chop_hold_s = _parse_chop_hold_s(params.get("chop_hold_s"))
+            walk_step_s = max(0.08, float(params.get("walk_step_s", DEFAULT_WALK_STEP_S)))
+            auto_eat = bool(params.get("auto_eat", True))
+            max_trees = max(0, int(params.get("max_trees", DEFAULT_MAX_TREES)))
+            max_steps_without_tree = _parse_max_steps_without_tree(params)
+            raw_pitch = params.get("pitch_u")
+            if raw_pitch in (None, ""):
+                raw_pitch = params.get("pitch_up_dy")
+            pitch_u = parse_low_angle_pitch_u(raw_pitch)
+
+            adapter = runtime._foreground_input()
+            vision = TreeChoppingVision(profile=display_profile(context))
+            dialogue_detector = DialogueDetector(
+                vertical_scale_fn=lambda: runtime.capture_vertical_scale,
+                horizontal_scale_fn=lambda: runtime.capture_horizontal_scale,
+            )
+            reconnect_guard = NetworkReconnectGuard.from_context(
+                getattr(runtime, "context", context),
+                params=params,
+            )
+            result = run_low_angle_backward_route(
+                runtime,
+                adapter,
+                vision,
+                pitch_u=pitch_u,
+                chop_hold_s=chop_hold_s,
+                pickup_hold_s=pickup_hold_s,
+                walk_step_s=walk_step_s,
+                auto_eat=auto_eat,
+                max_trees=max_trees,
+                max_steps_without_tree=max_steps_without_tree,
+                dialogue_detector=dialogue_detector,
+                reconnect_guard=reconnect_guard,
+            )
+            record_task_metrics(
+                route_style=route_style,
+                trees_chopped=int(getattr(result, "trees_chopped", 0)),
+                grid_steps=int(getattr(result, "grid_steps", 0)),
+                eats=int(getattr(result, "food_eaten", 0)),
+                align_camera=True,
+                max_trees=max_trees,
+                stop_reason=str(getattr(result, "stop_reason", "")),
+            )
+            return result.succeeded
         if route_style not in (ROUTE_STYLE_LINE, ROUTE_STYLE_TILES):
-            runtime.log(f"未知的路线方案：{route_style}（可选 line / tiles / blind）。")
+            runtime.log(f"未知的路线方案：{route_style}，请在自动砍树中重新选择。")
             return False
         resolved_preset: TilePreset | None = None
         if route_style == ROUTE_STYLE_TILES:
@@ -2503,19 +2455,28 @@ class TreeChoppingAction(CustomAction):
         if route_style == ROUTE_STYLE_LINE:
             from maapetit.agent.tree_chopping_line import parse_sun_hours
 
+            line_walk = "side" if str(params.get("line_walk") or "").strip().lower() == "side" else "forward"
             sunrise, sunset, sun_ok = parse_sun_hours(params.get("sunrise"), params.get("sunset"))
-            if not sun_ok:
+            if not sun_ok and line_walk == "forward":  # The sideways walk reads the light off the line itself.
                 runtime.log(
                     f"游戏日照设置无效（日出 {params.get('sunrise')!s}，日落 {params.get('sunset')!s}；"
                     "日落要晚于日出，白昼和夜晚都至少 6 小时），按游戏默认日出 07:00、日落 16:00 识别。"
                 )
-            line_kwargs = {"sunrise_h": sunrise, "sunset_h": sunset}
-        pickup_hold_s = max(0.20, float(params.get("pickup_hold_s", DEFAULT_PICKUP_HOLD_S)))
+            line_detector = str(params.get("line_detector") or "ai").strip().lower()
+            if line_detector not in ("cv", "ai"):
+                line_detector = "ai"
+            line_kwargs = {
+                "sunrise_h": sunrise,
+                "sunset_h": sunset,
+                "line_detector": line_detector,
+                "line_walk": line_walk,
+                "tree_side": "right" if str(params.get("tree_side") or "").strip().lower() == "right" else "left",
+            }
         walk_step_s = max(0.08, float(params.get("walk_step_s", DEFAULT_WALK_STEP_S)))
         auto_eat = bool(params.get("auto_eat", True))
         align_camera = bool(params.get("align_camera", True))
         max_trees = max(0, int(params.get("max_trees", DEFAULT_MAX_TREES)))
-        max_grid_steps = max(10, int(params.get("max_grid_steps", DEFAULT_MAX_GRID_STEPS)))
+        max_steps_without_tree = _parse_max_steps_without_tree(params)
 
         adapter = runtime._foreground_input()
         vision = TreeChoppingVision(profile=display_profile(context))
@@ -2542,7 +2503,7 @@ class TreeChoppingAction(CustomAction):
             auto_eat=auto_eat,
             align_camera=align_camera,
             max_trees=max_trees,
-            max_grid_steps=max_grid_steps,
+            max_steps_without_tree=max_steps_without_tree,
             dialogue_detector=dialogue_detector,
             reconnect_guard=reconnect_guard,
             **line_kwargs,
@@ -2551,6 +2512,7 @@ class TreeChoppingAction(CustomAction):
 
         record_task_metrics(
             route_style=route_style,
+            line_walk=line_kwargs.get("line_walk"),
             trees_chopped=int(getattr(result, "trees_chopped", 0)),
             grid_steps=int(getattr(result, "grid_steps", 0)),
             eats=int(getattr(result, "food_eaten", 0)),

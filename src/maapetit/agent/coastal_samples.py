@@ -9,6 +9,7 @@ always masked via `diagnostics.diagnostic_image(frame, full_frame=True)` before 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from maapetit.agent.runtime_paths import data_directory
 import ctypes
 import ctypes.wintypes
 from dataclasses import dataclass
@@ -62,7 +63,7 @@ _JPEG_META_PREFIX = b"MPGT1:"
 _MAX_META_BYTES = 2048
 _LOW_CONF_PRIORITY_MAX = 0.45
 
-_QUOTA_FILE = ROOT / "config" / "coastal_sample_quota.json"
+_QUOTA_FILE = data_directory(ROOT) / "config" / "coastal_sample_quota.json"
 _SAMPLE_QUOTA = DailyQuotaStore(max_version_len=32)
 
 _VALID_EVENTS = frozenset(
@@ -732,6 +733,7 @@ def submit_aim_samples(
     catch_badge_bgr: tuple[int, int, int] | list[int] | None = None,
     extra_meta: Mapping[str, Any] | None = None,
     miss_event: str = "reticle_miss",
+    collect_out_of_range: bool = False,
 ) -> None:
     """Submit paired pre-aim & reticle-state samples from an `AimResult` with unified metadata."""
     if aim_res.status in ("stamina", "stopped"):
@@ -815,7 +817,9 @@ def submit_aim_samples(
     elif aim_res.status == "cancelled":
         cancel_reason = str(aim_res.cancel_reason or "timeout")
         cancel_meta = {**meta, "cancel_reason": cancel_reason}
-        if cancel_reason == "on_target_miss":
+        # Coastal range misses can be real fish or detector false positives.
+        # Keep the reason and share the existing miss budget across both outcomes.
+        if cancel_reason == "on_target_miss" or (collect_out_of_range and cancel_reason == "out_of_range"):
             if pre_aim_frame is not None:
                 sampler.submit(
                     pre_aim_frame,

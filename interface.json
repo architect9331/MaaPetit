@@ -2,14 +2,15 @@
   "interface_version": 2,
   "languages": {
     "zh_cn": "resource/i18n/zh_cn.json",
-    "zh_tw": "resource/i18n/zh_cn.json",
+    "zh_tw": "resource/i18n/zh_tw.json",
     "en_us": "resource/i18n/en_us.json",
-    "ja_jp": "resource/i18n/en_us.json",
-    "ko_kr": "resource/i18n/en_us.json"
+    "ja_jp": "resource/i18n/ja_jp.json",
+    "ko_kr": "resource/i18n/ko_kr.json",
+    "vi_vn": "resource/i18n/vi_vn.json"
   },
   "name": "MaaPetit",
   "label": "MaaPetit",
-  "version": "0.2.6-beta.4",
+  "version": "0.3.0-beta.1",
   "welcome": "$interface.welcome",
   "description": "$interface.description",
   "contact": "$interface.contact",
@@ -34,7 +35,8 @@
   "icon": "resource/icon.png",
   "agent_OS": [
     "win",
-    "linux"
+    "linux",
+    "mac"
   ],
   "controller": [
     {
@@ -82,6 +84,21 @@
         "input": "UInput",
         "use_win32_vk_code": true
       }
+    },
+    {
+      "name": "petit_macos",
+      "label": "$controller.petit_macos.label",
+      "description": "$controller.petit_macos.description",
+      "type": "MacOS",
+      "display_short_side": 720,
+      "attach_resource_path": [
+        "./resource/platforms/macos"
+      ],
+      "macos": {
+        "title_regex": "^\\s*(Petit\\s*Planet|星布谷地)\\s*$",
+        "screencap": "ScreenCaptureKit",
+        "input": "GlobalEvent"
+      }
     }
   ],
   "resource": [
@@ -95,7 +112,8 @@
       "controller": [
         "petit_windows",
         "petit_linux_gamescope",
-        "petit_linux_portal"
+        "petit_linux_portal",
+        "petit_macos"
       ]
     }
   ],
@@ -148,9 +166,12 @@
     "options/GameKeys.json",
     "options/Runtime.json",
     "options/Gathering.json",
+    "options/MacOSHost.json",
     "tasks/StartGame.json",
     "tasks/Routine.json",
     "tasks/Fishing.json",
+    "tasks/GlenSell.json",
+    "tasks/ShopItemScan.json",
     "tasks/Cooking.json",
     "tasks/TreeChopping.json",
     "tasks/CloseGame.json",
@@ -159,7 +180,8 @@
     "tasks/Gathering.json",
     "tasks/Navigation.json",
     "tasks/Presets.json",
-    "tasks/AutoRecovery.json"
+    "tasks/AutoRecovery.json",
+    "tasks/CustomMovement.json"
   ],
   "task": []
 }

@@ -4,8 +4,10 @@ import { flushFileLogs, loggers } from '@/utils/logger';
 import {
   collectRuntimeDiagnosticContext,
   toExportClientContext,
+  toWebLogExport,
 } from '@/utils/diagnosticContext';
 import { useAppStore } from '@/stores/appStore';
+import { useIntegrityStore } from '@/stores/integrityStore';
 
 export type ExportStatus = 'idle' | 'exporting' | 'success' | 'error';
 
@@ -16,8 +18,23 @@ export interface ExportLogsState {
   error?: string;
 }
 
+// 两个导出入口复用同一份桌面诊断包。是否打开所在目录由调用方决定。
+export async function exportDiagnosticLogs() {
+  const { projectInterface } = useAppStore.getState();
+  // 先刷盘，保证导出包包含本次会话最新的前端日志。
+  await flushFileLogs(1500);
+  const clientContext = toExportClientContext(await collectRuntimeDiagnosticContext());
+  const { invoke } = await import('@tauri-apps/api/core');
+  const zipPath = await invoke<string>('export_logs', {
+    projectName: projectInterface?.name,
+    projectVersion: projectInterface?.version,
+    clientContext,
+  });
+  void useIntegrityStore.getState().refresh();
+  return zipPath;
+}
+
 export function useExportLogs() {
-  const projectInterface = useAppStore((state) => state.projectInterface);
   const [exportModal, setExportModal] = useState<ExportLogsState>({
     show: false,
     status: 'idle',
@@ -25,22 +42,20 @@ export function useExportLogs() {
 
   const handleExportLogs = useCallback(async () => {
     if (!isTauri()) {
-      loggers.ui.warn('仅 Tauri 环境支持导出日志');
+      const { instanceLogs } = useAppStore.getState();
+      const link = document.createElement('a');
+      link.download = 'MaaPetit-logs.json';
+      const data = JSON.stringify(toWebLogExport(instanceLogs), null, 2);
+      link.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
       return;
     }
 
     setExportModal({ show: true, status: 'exporting' });
     try {
-      // 先刷盘，保证导出包包含本次会话最新的前端日志。
-      await flushFileLogs(1500);
-      const clientContext = toExportClientContext(await collectRuntimeDiagnosticContext());
-      const { invoke } = await import('@tauri-apps/api/core');
-      const zipPath = await invoke<string>('export_logs', {
-        projectName: projectInterface?.name,
-        projectVersion: projectInterface?.version,
-        clientContext,
-      });
-      loggers.ui.info('日志已导出:', zipPath);
+      const zipPath = await exportDiagnosticLogs();
+      loggers.ui.info('日志已导出');
 
       setExportModal({ show: true, status: 'success', zipPath });
 
@@ -48,14 +63,14 @@ export function useExportLogs() {
       const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
       await revealItemInDir(zipPath);
     } catch (err) {
-      loggers.ui.error('导出日志失败:', err);
+      loggers.ui.error('导出日志失败');
       setExportModal({
         show: true,
         status: 'error',
         error: err instanceof Error ? err.message : String(err),
       });
     }
-  }, [projectInterface?.name, projectInterface?.version]);
+  }, []);
 
   const closeExportModal = useCallback(() => {
     setExportModal({ show: false, status: 'idle' });
@@ -66,8 +81,8 @@ export function useExportLogs() {
     try {
       const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
       await revealItemInDir(exportModal.zipPath);
-    } catch (err) {
-      loggers.ui.error('打开导出文件失败:', err);
+    } catch {
+      loggers.ui.error('打开导出文件失败');
     }
   }, [exportModal.zipPath]);
 

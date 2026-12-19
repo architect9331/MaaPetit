@@ -9,6 +9,8 @@ import type { FishingOverlayShowMode } from '@/types/config';
 import type { Instance, ProjectInterface, SelectedTask } from '@/types/interface';
 import { createOverlaySyncQueue, type OverlaySyncQueue } from '@/utils/fishingOverlayProtocol';
 import { isTauri, isWindowsOS } from '@/utils/paths';
+import { toast } from 'sonner';
+import i18n from '@/i18n';
 import { loggers } from '@/utils/logger';
 
 const FISHING_TASK_ENTRIES = new Set([
@@ -89,10 +91,14 @@ export function shouldShowFishingOverlay(
 interface FishingOverlaySyncPayload {
   enabled: boolean;
   visible: boolean;
+  placementMode: string;
   position: string;
   customX: number | null;
   customY: number | null;
+  desktopCustomX: number | null;
+  desktopCustomY: number | null;
   collapsed: boolean;
+  antiCapture: boolean;
   clickThroughLocked: boolean;
   opacity: number;
   headerHeight: number;
@@ -100,6 +106,13 @@ interface FishingOverlaySyncPayload {
   preview: boolean;
   previewResetNonce: number;
   language: string;
+  uiMode: string;
+  islandTheme: string;
+  islandCollapseMode: string;
+  islandAutoCollapseSec: number;
+  islandAutoExpandOnFishing: boolean;
+  islandRareCatchToast: boolean;
+  appTheme: string;
 }
 
 /**
@@ -115,6 +128,7 @@ export function useFishingOverlaySync(ready: boolean) {
     fishingOverlayPreviewResetNonce,
     setFishingOverlay,
     language,
+    theme,
     backendOS,
   } = useAppStore(
     useShallow((state) => ({
@@ -123,6 +137,7 @@ export function useFishingOverlaySync(ready: boolean) {
       fishingOverlayPreviewResetNonce: state.fishingOverlayPreviewResetNonce,
       setFishingOverlay: state.setFishingOverlay,
       language: state.language,
+      theme: state.theme,
       backendOS: state.backendOS,
     })),
   );
@@ -179,20 +194,40 @@ export function useFishingOverlaySync(ready: boolean) {
     let disposed = false;
     const unlisteners: Array<() => void> = [];
 
-    void listen<{ position?: string; customX?: number; customY?: number }>(
-      'fishing-overlay-position-changed',
-      (event) => {
-        if (disposed || !event.payload) return;
-        const { customX, customY } = event.payload;
-        if (typeof customX === 'number' && typeof customY === 'number') {
+    void listen('fishing-overlay-capture-failed', () => {
+      if (disposed) return;
+      const message = i18n.t('settings.fishingOverlayCaptureFailed');
+      loggers.app.warn(message);
+      toast.warning(message, { id: 'fishing-overlay-capture-failed', duration: 10000 });
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisteners.push(fn);
+    });
+
+    void listen<{
+      placementMode?: string;
+      position?: string;
+      customX?: number;
+      customY?: number;
+    }>('fishing-overlay-position-changed', (event) => {
+      if (disposed || !event.payload) return;
+      const { placementMode, customX, customY } = event.payload;
+      if (typeof customX === 'number' && typeof customY === 'number') {
+        if (placementMode === 'desktop') {
+          setFishingOverlay({
+            position: 'custom',
+            desktopCustomX: Math.round(customX),
+            desktopCustomY: Math.round(customY),
+          });
+        } else {
           setFishingOverlay({
             position: 'custom',
             customX: Math.round(customX),
             customY: Math.round(customY),
           });
         }
-      },
-    ).then((fn) => {
+      }
+    }).then((fn) => {
       if (disposed) fn();
       else unlisteners.push(fn);
     });
@@ -235,10 +270,14 @@ export function useFishingOverlaySync(ready: boolean) {
     syncQueueRef.current?.enqueue({
       enabled: fishingOverlay.enabled,
       visible,
+      placementMode: fishingOverlay.placementMode,
       position: fishingOverlay.position,
       customX: fishingOverlay.customX ?? null,
       customY: fishingOverlay.customY ?? null,
+      desktopCustomX: fishingOverlay.desktopCustomX ?? null,
+      desktopCustomY: fishingOverlay.desktopCustomY ?? null,
       collapsed: fishingOverlay.collapsed,
+      antiCapture: fishingOverlay.antiCapture,
       clickThroughLocked: fishingOverlay.clickThroughLocked,
       opacity: fishingOverlay.opacity / 100,
       headerHeight: 36,
@@ -246,6 +285,13 @@ export function useFishingOverlaySync(ready: boolean) {
       preview,
       previewResetNonce: fishingOverlayPreviewResetNonce,
       language,
+      uiMode: fishingOverlay.uiMode,
+      islandTheme: fishingOverlay.islandTheme,
+      islandCollapseMode: fishingOverlay.islandCollapseMode,
+      islandAutoCollapseSec: fishingOverlay.islandAutoCollapseSec,
+      islandAutoExpandOnFishing: fishingOverlay.islandAutoExpandOnFishing,
+      islandRareCatchToast: fishingOverlay.islandRareCatchToast,
+      appTheme: theme,
     });
 
     hasActivatedRef.current = fishingOverlay.enabled;
@@ -256,5 +302,6 @@ export function useFishingOverlaySync(ready: boolean) {
     fishingOverlayPreviewResetNonce,
     fishingActive,
     language,
+    theme,
   ]);
 }

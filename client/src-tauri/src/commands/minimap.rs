@@ -8,7 +8,7 @@ pub use super::minimap_logic::{
     clamp_rect_to_monitors, merge_overrides_json, validate_island_id, MinimapOverridesPatch,
     MinimapSyncedSettings, MonitorRect, WindowRect,
 };
-use super::utils::{get_app_data_dir, write_atomic};
+use maapetit_storage::{get_app_data_dir, write_atomic};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -75,6 +75,8 @@ pub struct MinimapState {
     inner: Mutex<MinimapInner>,
     watcher_started: AtomicBool,
     watcher_rescan: AtomicBool,
+    /// 主窗口真正退出时置位：立刻销毁悬浮窗，并阻止轮询协程把它再次建出来。
+    app_exiting: AtomicBool,
 }
 
 fn lock_inner(state: &MinimapState) -> std::sync::MutexGuard<'_, MinimapInner> {
@@ -174,6 +176,9 @@ fn apply_window_appearance(window: &WebviewWindow, window_mode: &str, edit_mode:
 }
 
 fn ensure_minimap_window(app: &AppHandle, state: &Arc<MinimapState>, geom: Option<WindowRect>) -> Result<WebviewWindow, String> {
+    if state.app_exiting.load(Ordering::SeqCst) {
+        return Err("应用正在退出，不再创建悬浮小地图窗口".into());
+    }
     let monitors = collect_monitors(app);
     let (desired, window_mode, edit_mode, allow_capture) = {
         let g = lock_inner(state);
@@ -195,9 +200,9 @@ fn ensure_minimap_window(app: &AppHandle, state: &Arc<MinimapState>, geom: Optio
     }
 
     let is_windowed = window_mode == "windowed";
+    #[cfg_attr(target_os = "macos", allow(unused_mut))]
     let mut builder = WebviewWindowBuilder::new(app, MINIMAP_WINDOW_LABEL, WebviewUrl::App("index.html?window=minimap".into()))
         .title("MaaPetit Minimap")
-        .transparent(true)
         .decorations(is_windowed)
         .always_on_top(!is_windowed)
         .skip_taskbar(!is_windowed)
@@ -208,6 +213,11 @@ fn ensure_minimap_window(app: &AppHandle, state: &Arc<MinimapState>, geom: Optio
         .content_protected(!is_windowed && !allow_capture)
         .inner_size(clamped.width, clamped.height)
         .position(clamped.x, clamped.y);
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.transparent(true);
+    }
 
     #[cfg(target_os = "windows")]
     {
@@ -229,6 +239,11 @@ fn ensure_minimap_window(app: &AppHandle, state: &Arc<MinimapState>, geom: Optio
         log::error!("{}", msg);
         msg
     })?;
+    // 建窗期间主窗口可能已被销毁：二次检查，避免留下孤儿 WebView 阻止进程退出。
+    if state.app_exiting.load(Ordering::SeqCst) {
+        let _ = win.destroy();
+        return Err("应用正在退出，已撤销新建的悬浮小地图窗口".into());
+    }
     apply_window_appearance(&win, &window_mode, edit_mode, allow_capture);
 
     let app_cb = app.clone();
@@ -257,6 +272,9 @@ fn ensure_minimap_window(app: &AppHandle, state: &Arc<MinimapState>, geom: Optio
 
 /// 启动全局唯一的轻量状态文件轮询协程（~100ms 仅检查 `modified + len`，空闲关闭零读盘）。
 pub fn ensure_watcher_started(app: &AppHandle, state: &Arc<MinimapState>) {
+    if state.app_exiting.load(Ordering::SeqCst) {
+        return;
+    }
     if state.watcher_started.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
         return;
     }
@@ -274,6 +292,9 @@ pub fn ensure_watcher_started(app: &AppHandle, state: &Arc<MinimapState>) {
         };
         loop {
             tokio::time::sleep(Duration::from_millis(100)).await;
+            if st.app_exiting.load(Ordering::SeqCst) {
+                break;
+            }
             let (auto_show, pinned, edit_mode, window_mode, allow_capture) = {
                 let g = lock_inner(&st);
                 (g.auto_show, g.pinned_open, g.edit_mode, g.window_mode.clone(), g.allow_capture)
@@ -384,6 +405,27 @@ pub async fn close_minimap_window(app: AppHandle, state: State<'_, Arc<MinimapSt
     let _ = app.emit_to(MINIMAP_WINDOW_LABEL, "minimap:edit-mode", false);
     log::info!("悬浮小地图已隐藏");
     Ok(())
+}
+
+/// 主窗口真正销毁或应用退出时彻底销毁悬浮窗。
+///
+/// `close_minimap_window` 只隐藏窗口以保留后台状态；这里必须 `destroy()`，否则残留的
+/// WebView 会让进程继续存活、托盘图标无法随主窗口消失，且「显示主窗口」因 main 已销毁而失效。
+/// 「关闭时最小化到托盘」只 hide 主窗口、不触发 `Destroyed`，因此不会走到这里。
+pub fn shutdown(app: &AppHandle) {
+    if let Some(state) = app.try_state::<Arc<MinimapState>>() {
+        state.app_exiting.store(true, Ordering::SeqCst);
+        {
+            let mut g = lock_inner(state.inner());
+            g.pinned_open = false;
+            g.edit_mode = false;
+        }
+    }
+    if let Some(win) = app.get_webview_window(MINIMAP_WINDOW_LABEL) {
+        if let Err(err) = win.destroy() {
+            log::warn!("退出时销毁悬浮小地图失败: {}", err);
+        }
+    }
 }
 
 /// 切换编辑/穿透态（`async fn` 避免首次按全局热键建窗时在 Windows 主线程死锁）。

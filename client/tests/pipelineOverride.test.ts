@@ -72,7 +72,7 @@ describe('auto-recovery movement options', () => {
 
   it('keeps the original route and migrates saved step overrides', () => {
     const defaults = [['backward', '2'], ['right', '0.7'], ['backward', '2.5'], ['right', '2']];
-    expect(parameters({})).toEqual({ custom_movement: true, movements: JSON.stringify(defaults) });
+    expect(parameters({})).toEqual({ use_star_code: false, custom_movement: true, movements: JSON.stringify(defaults) });
     const migrated = sanitizeOptionValues({
       AutoRecovery_Step1: { type: 'select', caseName: 'wait' },
       AutoRecovery_Step1Seconds: { type: 'input', values: { seconds: '0.25' } },
@@ -89,10 +89,10 @@ describe('auto-recovery movement options', () => {
         AutoRecovery_CustomMovement: { type: 'switch', value: false },
         AutoRecovery_Movements: { type: 'input', values: { steps: JSON.stringify(steps) } },
       };
-      expect(parameters(values)).toEqual({ custom_movement: false });
+      expect(parameters(values)).toEqual({ use_star_code: false, custom_movement: false });
       values.AutoRecovery_CustomMovement = { type: 'switch', value: true };
       initializeNestedOptionsForChange('AutoRecovery_CustomMovement', values.AutoRecovery_CustomMovement, project.option, values);
-      expect(parameters(values)).toEqual({ custom_movement: true, movements: JSON.stringify(steps) });
+      expect(parameters(values)).toEqual({ use_star_code: false, custom_movement: true, movements: JSON.stringify(steps) });
       const task = { ...makeTask(values), taskName: 'auto_recovery' };
       expect(validateInstanceInputOptions([task], project, 'petit_windows', 'default')).toEqual([]);
     }
@@ -176,22 +176,74 @@ describe('restoring saved tree routes', () => {
   const tree = JSON.parse(readFileSync(new URL('../../tasks/TreeChopping.json', import.meta.url), 'utf8'));
   const project: ProjectInterface = { ...testInterface, task: tree.task, option: tree.option };
 
-  it.each([undefined, false, true])('keeps the displayed and executed blind auto-eat setting in sync: %s', (saved) => {
+  it('scans with an empty code and validates map selections only on the active route', () => {
+    const values = initializeAllOptionValues(tree.task[0].option, tree.option, {
+      TreeChopping_Route: { type: 'select', caseName: 'orchard_select' },
+      TreeChopping_OrchardHeading: { type: 'select', caseName: 'south' },
+      TreeChopping_AutoPickup: { type: 'switch', value: false },
+      TreeChopping_AutoEat: { type: 'switch', value: false },
+    });
+    const task = { ...makeTask(values), taskName: 'tree_chopping' };
+    const errors = () => validateInstanceInputOptions([task], project, 'petit_windows', 'default');
+    const params = () => JSON.parse(generateTaskPipelineOverride(task, project, 'petit_windows', 'default'))
+      .at(-1).MaaPetit_TreeChopping.custom_action_param;
+    expect(errors()).toEqual([]);
+    expect(params()).toEqual({ route_style: 'orchard_select', orchard_code: '', orchard_heading: 'south', auto_eat: false });
+    const code = '01234abcdef0|125,140;-51,-53|212,110';
+    values.TreeChopping_OrchardCode = { type: 'input', values: { code } };
+    expect(errors()).toEqual([]);
+    expect(params().orchard_code).toBe(code);
+    values.TreeChopping_OrchardCode = { type: 'input', values: { code: 'incomplete' } };
+    expect(errors()).toHaveLength(1);
+    values.TreeChopping_Route = { type: 'select', caseName: 'line' };
+    expect(errors()).toEqual([]);
+    expect(params().orchard_code).toBeUndefined();
+  });
+
+  it.each(['line', 'low_angle_backward', 'blind'])('restores auto pickup on %s', (route) => {
+    for (const saved of [undefined, false, true]) {
+      const values: SelectedTask['optionValues'] = {
+        TreeChopping_Route: { type: 'select', caseName: route },
+      };
+      if (saved !== undefined) values.TreeChopping_AutoPickup = { type: 'switch', value: saved };
+      const options = initializeAllOptionValues(tree.task[0].option, tree.option, values);
+      expect(options.TreeChopping_AutoPickup).toEqual({ type: 'switch', value: saved ?? true });
+      const task = { ...makeTask(options), taskName: 'tree_chopping' };
+      const overrides = JSON.parse(generateTaskPipelineOverride(task, project, 'petit_windows', 'default'));
+      expect(overrides.at(-1).MaaPetit_TreeChopping.custom_action_param).toMatchObject({
+        route_style: route, auto_pickup: saved ?? true, auto_eat: true,
+      });
+      options.TreeChopping_Route = { type: 'select', caseName: 'orchard_select' };
+      const orchard = JSON.parse(generateTaskPipelineOverride(task, project, 'petit_windows', 'default'));
+      expect(orchard.at(-1).MaaPetit_TreeChopping.custom_action_param).not.toHaveProperty('auto_pickup');
+    }
+  });
+
+  it.each([undefined, false, true])('shares TreeChopping_AutoEat on the blind route: %s', (saved) => {
     const values: SelectedTask['optionValues'] = {
       TreeChopping_Route: { type: 'select', caseName: 'blind' },
-      TreeChopping_AutoEat: { type: 'switch', value: false },
     };
-    if (saved !== undefined) values.TreeChopping_BlindAutoEat = { type: 'switch', value: saved };
+    if (saved !== undefined) values.TreeChopping_AutoEat = { type: 'switch', value: saved };
     const optionValues = initializeAllOptionValues(tree.task[0].option, tree.option, values);
-    expect(optionValues.TreeChopping_BlindAutoEat).toEqual({ type: 'switch', value: saved ?? true });
-    expect(optionValues.TreeChopping_AutoEat).toEqual({ type: 'switch', value: false });
+    expect(optionValues.TreeChopping_AutoEat).toEqual({ type: 'switch', value: saved ?? true });
     expect(optionValues.TreeChopping_SunHours).toBeUndefined();
     const task = { id: 'tree', taskName: 'tree_chopping', enabled: true, expanded: false, optionValues };
     const overrides = JSON.parse(generateTaskPipelineOverride(task, project, 'petit_windows', 'default'));
     const params = overrides.at(-1).MaaPetit_TreeChopping.custom_action_param;
     expect(params.route_style).toBe('blind');
-    expect(params.blind_auto_eat).toBe(saved ?? true);
-    expect(params.auto_eat).toBeUndefined();
+    expect(params.auto_eat).toBe(saved ?? true);
+  });
+
+  it('falls back to line when a saved config references removed tiles or legacy options', () => {
+    const sanitized = sanitizeOptionValues({
+      TreeChopping_Route: { type: 'select', caseName: 'tiles' },
+      TreeChopping_LineDetector: { type: 'select', caseName: 'cv' },
+      TreeChopping_BlindAutoEat: { type: 'switch', value: false },
+    }, tree.option);
+    const optionValues = initializeAllOptionValues(tree.task[0].option, tree.option, sanitized);
+    expect(optionValues.TreeChopping_Route).toEqual({ type: 'select', caseName: 'line' });
+    expect(optionValues.TreeChopping_LineDetector).toBeUndefined();
+    expect(optionValues.TreeChopping_BlindAutoEat).toBeUndefined();
   });
 
   it('expands saved child choices and stops at cycles', () => {

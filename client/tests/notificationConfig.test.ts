@@ -43,6 +43,33 @@ describe('external notification config migration and normalization', () => {
     expect(serializeExternalNotificationSettings(migrated).configs[0]).toMatchObject({ url: 'old-key' });
   });
 
+  it('prefers botCommands over legacy qqCommands, separates botControl, and defaults both to disabled', () => {
+    const load = (delivery: Record<string, unknown>) => loadExternalNotificationSettings({
+      externalNotification: { delivery: { enable: true, ...delivery }, configs: [] },
+    } as unknown as AppSettings).delivery;
+    expect(load({}).botCommands).toBe(false);
+    expect(load({}).botControl).toBe(false);
+    expect(load({ qqCommands: true }).botCommands).toBe(true);
+    expect(load({ qqCommands: false }).botCommands).toBe(false);
+    expect(load({ botCommands: true, qqCommands: false }).botCommands).toBe(true);
+    expect(load({ botCommands: false, qqCommands: true }).botCommands).toBe(false);
+    expect(load({ botCommands: true }).botControl).toBe(false);
+    expect(load({ botCommands: true, botControl: true }).botControl).toBe(true);
+
+    const saved = serializeExternalNotificationSettings({
+      delivery: {
+        ...defaultExternalNotificationSettings.delivery,
+        botCommands: false,
+        botControl: true,
+        qqCommands: true,
+      },
+      configs: [],
+    }).delivery;
+    expect(saved.botCommands).toBe(false);
+    expect(saved.botControl).toBe(true);
+    expect('qqCommands' in saved).toBe(false);
+  });
+
   it('defaults to disabled with empty configs when no settings exist', () => {
     const s = loadExternalNotificationSettings({});
     expect(s.configs).toHaveLength(0);
@@ -66,6 +93,29 @@ describe('external notification config migration and normalization', () => {
       } as unknown as ExternalNotificationSettings,
     });
     expect(optedOut.delivery.sendOnRadiantCatch).toBe(false);
+  });
+
+  it.each([undefined, true, false])('round trips radiant preference %s without changing a locked channel', initial => {
+    const locked = [{
+      field: 'headers', reason: 'keyMissing',
+      scope: { kind: 'externalNotification', channelId: 'stable', index: 0 },
+    }] as const;
+    const configs = [{
+      id: 'stable', type: 'customWebhook' as const, url: 'https://example.invalid',
+      headers: 'enc:v2:fixture', body: '{}', enabled: false,
+    }];
+    const delivery = { ...defaultExternalNotificationSettings.delivery };
+    if (initial === undefined) delete delivery.sendOnRadiantCatch;
+    else delivery.sendOnRadiantCatch = initial;
+    const loaded = loadExternalNotificationSettings({ externalNotification: { delivery, configs } }, undefined, locked);
+    expect(loaded.delivery.sendOnRadiantCatch).toBe(initial !== false);
+    for (const value of [initial !== false, initial === false]) {
+      loaded.delivery.sendOnRadiantCatch = value;
+      const saved = serializeExternalNotificationSettings(loaded, locked);
+      const restored = loadExternalNotificationSettings({ externalNotification: saved }, undefined, locked);
+      expect(restored.configs).toEqual(configs);
+      expect(restored.delivery).toEqual({ ...delivery, sendOnRadiantCatch: value });
+    }
   });
 
   it('preserves the order and delivery preferences of remaining channels', () => {

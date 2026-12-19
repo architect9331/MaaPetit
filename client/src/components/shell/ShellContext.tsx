@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -12,6 +13,7 @@ import { useAppStore } from '@/stores/appStore';
 import type { PageView } from '@/stores/types';
 import type { CropWorkbenchTab } from '@/components/CropWorkbenchModal';
 import type { FlowerColorId, FlowerFamilyId } from '@/utils/flowerHybrid';
+import { useMediaQuery } from '@/hooks/useIsMobile';
 
 export interface FlowerJumpTarget {
   family: FlowerFamilyId;
@@ -48,14 +50,9 @@ export interface ShellContextValue {
   connectAnchorRef: RefObject<HTMLButtonElement | null>;
   activeConnectAnchorEl: HTMLElement | null;
 
-  /** Narrow desktop temporary expanded sidebar overlay. */
-  sidebarExpandedOverlay: boolean;
-  setSidebarExpandedOverlay: (open: boolean) => void;
-
-  /** Mobile (<768px) slide-out navigation drawer state. */
-  mobileDrawerOpen: boolean;
-  setMobileDrawerOpen: (open: boolean) => void;
-  toggleMobileDrawer: () => void;
+  /** Navigation rail collapsed state; manual toggles stay until the window crosses the breakpoint. */
+  sidebarCollapsed: boolean;
+  toggleSidebarCollapsed: () => void;
 
   /** Add-task panel open state shared between Toolbar host and main workspace. */
   showAddTaskPanel: boolean;
@@ -97,7 +94,8 @@ export interface ShellContextValue {
   pushBackEntry: (entry: WorkbenchBackEntry) => void;
   popBackEntry: () => void;
   clearBackStack: () => void;
-  navigateRootPage: (page: PageView) => void;
+  aggregatorInitialPanel: 'channel' | SubscriptionPanel;
+  navigateRootPage: (page: PageView, panel?: SubscriptionPanel) => void;
 
   /** Persistent portal slots for unique Toolbar & ConnectionPanel hosts. */
   toolbarSlotEl: HTMLDivElement | null;
@@ -107,6 +105,12 @@ export interface ShellContextValue {
 }
 
 const ShellContext = createContext<ShellContextValue | null>(null);
+
+/**
+ * Breakpoint at which the inline navigation rail automatically collapses. Width only selects
+ * this initial state; it never changes the rail's presentation or the seam toggle's visibility.
+ */
+export const NAV_AUTO_COLLAPSE_QUERY = '(max-width: 1023px)';
 
 export interface ShellProviderProps {
   showAddTaskPanel: boolean;
@@ -127,8 +131,13 @@ export function ShellProvider({
   const [logsOpen, setLogsOpen] = useState(false);
   const [connectPopoverOpen, setConnectPopoverOpen] = useState(false);
   const [activeConnectAnchorEl, setActiveConnectAnchorEl] = useState<HTMLElement | null>(null);
-  const [sidebarExpandedOverlay, setSidebarExpandedOverlay] = useState(false);
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const autoCollapsed = useMediaQuery(NAV_AUTO_COLLAPSE_QUERY);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(autoCollapsed);
+  // Crossing the breakpoint reasserts the width-driven state. Manual toggles on the same side
+  // keep working because this effect does not depend on them.
+  useEffect(() => {
+    setSidebarCollapsed(autoCollapsed);
+  }, [autoCollapsed]);
 
   const [cropInitialTab, setCropInitialTab] = useState<CropWorkbenchTab>('handbook');
   const [cropJumpSeq, setCropJumpSeq] = useState(0);
@@ -166,7 +175,10 @@ export function ShellProvider({
   }, []);
 
   const toggleLogs = useCallback(() => setLogsOpen((prev) => !prev), []);
-  const toggleMobileDrawer = useCallback(() => setMobileDrawerOpen((prev) => !prev), []);
+  const toggleSidebarCollapsed = useCallback(
+    () => setSidebarCollapsed((prev) => !prev),
+    [],
+  );
   const toggleConnectPopover = useCallback((anchor?: HTMLElement | null) => {
     const next = !connectPopoverOpenRef.current;
     connectPopoverOpenRef.current = next;
@@ -207,8 +219,10 @@ export function ShellProvider({
     }
   }, [setCurrentPage]);
 
+  const [aggregatorInitialPanel, setAggregatorInitialPanel] = useState<'channel' | SubscriptionPanel>('channel');
   const navigateRootPage = useCallback(
-    (page: PageView) => {
+    (page: PageView, panel?: SubscriptionPanel) => {
+      setAggregatorInitialPanel(panel ?? 'channel');
       backStackRef.current = [];
       setBackStack([]);
       setFlowerJumpTarget(null);
@@ -216,7 +230,6 @@ export function ShellProvider({
       setNeighborJumpId(null);
       setCreatureJumpId(null);
       setStarseaJumpTarget(null);
-      setMobileDrawerOpen(false);
       setCurrentPage(page);
     },
     [setCurrentPage],
@@ -301,11 +314,8 @@ export function ShellProvider({
       toggleConnectPopover,
       connectAnchorRef,
       activeConnectAnchorEl,
-      sidebarExpandedOverlay,
-      setSidebarExpandedOverlay,
-      mobileDrawerOpen,
-      setMobileDrawerOpen,
-      toggleMobileDrawer,
+      sidebarCollapsed,
+      toggleSidebarCollapsed,
       showAddTaskPanel,
       setShowAddTaskPanel,
       toggleAddTaskPanel,
@@ -336,6 +346,7 @@ export function ShellProvider({
       pushBackEntry,
       popBackEntry,
       clearBackStack,
+      aggregatorInitialPanel,
       navigateRootPage,
       toolbarSlotEl,
       setToolbarSlotEl,
@@ -351,9 +362,8 @@ export function ShellProvider({
       connectPopoverOpen,
       toggleConnectPopover,
       activeConnectAnchorEl,
-      sidebarExpandedOverlay,
-      mobileDrawerOpen,
-      toggleMobileDrawer,
+      sidebarCollapsed,
+      toggleSidebarCollapsed,
       showAddTaskPanel,
       setShowAddTaskPanel,
       toggleAddTaskPanel,
@@ -384,6 +394,7 @@ export function ShellProvider({
       pushBackEntry,
       popBackEntry,
       clearBackStack,
+      aggregatorInitialPanel,
       navigateRootPage,
       toolbarSlotEl,
       connectionSlotEl,
@@ -404,3 +415,5 @@ export function useShell(): ShellContextValue {
 export function useOptionalShell(): ShellContextValue | null {
   return useContext(ShellContext);
 }
+
+type SubscriptionPanel = 'subscriptions' | 'priceSubscriptions';

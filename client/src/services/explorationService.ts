@@ -1,7 +1,12 @@
 import { create } from 'zustand';
 import { toast } from 'sonner';
 import { useAppStore } from '@/stores/appStore';
-import { EXPLORATION_INSTANCE_ID as instanceId, explorationFeatures } from '@/types/exploration';
+import {
+  EXPLORATION_INSTANCE_ID as instanceId,
+  agentExplorationFeatures,
+  canRemindStarOrder,
+  hasAgentExploration,
+} from '@/types/exploration';
 import { normalizeAgentConfigs, type SelectedTask } from '@/types/interface';
 import {
   connectPreferredController,
@@ -11,6 +16,7 @@ import {
 } from '@/utils/controller';
 import { computeResourcePaths } from '@/utils/resourcePath';
 import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
+import { findLockedRunBlocker } from '@/utils/lockedSecrets';
 import { buildPiEnvVars } from '@/utils/piEnv';
 import i18n, { getInterfaceLangKey } from '@/i18n';
 import { isTauri } from '@/utils/paths';
@@ -39,7 +45,7 @@ let queue: Promise<unknown> = Promise.resolve();
 let dailyReservations = 0;
 let created = false;
 let active = false;
-let needsStop = false;
+let pendingRun: string | undefined;
 let appliedSettings = '';
 let resourceKey = '';
 let revision = 0;
@@ -58,13 +64,25 @@ function dailyBusy() {
   return dailyReservations > 0 || useAppStore.getState().instances.some((instance) => instance.isRunning);
 }
 
-async function stop(destroy = false) {
+type CleanupCause = 'failed' | 'completed' | 'explorationRestart';
+
+function cleanupAction(cause?: CleanupCause) {
+  if (cause === 'completed') return 'collect';
+  if (cause === 'explorationRestart') return 'explorationRestart';
+  if (!active) return cause === 'failed' ? 'preparationFailed' : 'preparationCancelled';
+  // While the preference stays enabled, releasing the window is temporary.
+  return useExplorationStore.getState().enabled ? 'explorationRestart' : 'stop';
+}
+
+async function stop(destroy = false, cause?: CleanupCause) {
   if (!created) return;
   // Await the Python action's finally blocks (input release and overlay close)
   // before allowing a daily controller to acquire the window.
-  if (needsStop && !await stopInstanceTasks(instanceId)) throw new Error(i18n.t('residentAssist.error.stopTimeout'));
+  if (pendingRun && !await stopInstanceTasks(instanceId, pendingRun, cleanupAction(cause))) {
+    throw new Error(i18n.t('residentAssist.error.stopTimeout'));
+  }
   active = false;
-  needsStop = false;
+  pendingRun = undefined;
   appliedSettings = '';
   // Controller 仍在连接池中：日常结束后重连不会再次弹出 Portal 授权框。
   if (!destroy) portalConnectArmed = true;
@@ -76,6 +94,10 @@ async function stop(destroy = false) {
 }
 
 class Superseded extends Error {}
+
+function isReminderOnly(settings = useAppStore.getState().explorationSettings) {
+  return settings.AssistStarOrder && !hasAgentExploration(settings);
+}
 
 async function reconcile() {
   const desired = useExplorationStore.getState();
@@ -90,12 +112,26 @@ async function reconcile() {
     useExplorationStore.setState({ status: 'paused' });
     return;
   }
+  const settings = useAppStore.getState().explorationSettings;
+  if (isReminderOnly(settings)) {
+    await stop(true, 'explorationRestart');
+    if (!canRemindStarOrder) {
+      // Keep the Windows preference in the shared config without starting a local task.
+      useExplorationStore.setState({ enabled: false, status: 'off' });
+    } else if (desired.status !== 'running') {
+      useExplorationStore.setState({ status: 'running' });
+    }
+    return;
+  }
   if (dailyBusy()) {
     await stop();
     useExplorationStore.setState({ status: 'paused' });
     return;
   }
   const backend = await maaService.getAllStates();
+  const state = useAppStore.getState();
+  // A settings edit during the query belongs to the next monitor pass.
+  if (state.explorationSettings !== settings) return;
   if (!backend) {
     useExplorationStore.setState({ status: 'waiting', error: '' });
     return;
@@ -105,16 +141,15 @@ async function reconcile() {
     useExplorationStore.setState({ status: 'paused' });
     return;
   }
-  const state = useAppStore.getState();
   const activeInstance = state.instances.find((item) => item.id === state.activeInstanceId);
   const preferredName = state.activeInstanceId
     ? state.selectedController[state.activeInstanceId]
     : undefined;
   // 切换控制器/GameScope 实例/Portal 时必须重连，不能只比较辅助开关。
-  // 防睡眠只作用于任务队列，不能因切换该选项重启常驻辅助。
-  const { TaskKeepAwake: _keepAwake, ...assistOptions } = state.globalOptionValues;
+  // 由宿主管理的选项无需重启常驻辅助。
+  const { TaskKeepAwake: _keepAwake, TaskUidMask: _uidMask, ...assistOptions } = state.globalOptionValues;
   const signature = JSON.stringify([
-    state.explorationSettings,
+    agentExplorationFeatures.map(({ key }) => settings[key]),
     assistOptions,
     preferredName || activeInstance?.controllerName || '',
     activeInstance?.savedDevice ?? null,
@@ -126,7 +161,7 @@ async function reconcile() {
       // The game window can close while the user still wants assistance on
       // the next launch. Keep the preference enabled and wait for reconnection.
       useExplorationStore.setState({ status: 'stopping', error: '' });
-      await stop(true);
+      await stop(true, 'completed');
       useExplorationStore.setState({ status: 'paused' });
       return;
     }
@@ -140,9 +175,10 @@ async function reconcile() {
   const currentRevision = revision;
   const check = () => {
     if (!useExplorationStore.getState().enabled || dailyBusy() || revision !== currentRevision) throw new Superseded();
+    if (isReminderOnly()) throw new Superseded();
   };
   check();
-  if (!Object.values(state.explorationSettings).some(Boolean)) throw new Error(i18n.t('residentAssist.error.noFeatureEnabled'));
+  if (!hasAgentExploration(settings)) throw new Error(i18n.t('residentAssist.error.noFeatureEnabled'));
   const pi = state.projectInterface;
   const controller = resolvePreferredController(
     pi?.controller ?? [],
@@ -182,7 +218,9 @@ async function reconcile() {
     created = true;
   }
   check();
-  const ctrlId = await maaService.connectController(instanceId, connection.config);
+  pendingRun = await maaService.beginManual(instanceId);
+  check();
+  const ctrlId = await maaService.connectController(instanceId, connection.config, pendingRun);
   state.registerCtrlIdName(instanceId, ctrlId, connection.deviceName, connection.targetType);
   if (await waitForCtrlResult(ctrlId) !== 'succeeded') throw new Error(i18n.t('residentAssist.error.connectFailed'));
   await syncDisplayProfile(instanceId);
@@ -190,7 +228,7 @@ async function reconcile() {
   const paths = computeResourcePaths(resource, controller, state.basePath);
   const nextResourceKey = JSON.stringify(paths);
   if (resourceKey !== nextResourceKey) {
-    const ids = await maaService.loadResource(instanceId, paths);
+    const ids = await maaService.loadResource(instanceId, paths, pendingRun);
     const results = await Promise.all(ids.map((id) => waitForResResult(id, 60000)));
     if (!ids.length || results.some((result) => result !== 'succeeded')) throw new Error(i18n.t('residentAssist.error.resourceFailed'));
     resourceKey = nextResourceKey;
@@ -199,22 +237,31 @@ async function reconcile() {
   const assistTaskLabel = i18n.t('residentAssist.taskName');
   const task: SelectedTask = {
     id: instanceId, taskName: 'exploration', enabled: true, expanded: false,
-    optionValues: Object.fromEntries(explorationFeatures.map(({ key }) => [key, { type: 'switch', value: state.explorationSettings[key] }])),
+    optionValues: Object.fromEntries(agentExplorationFeatures.map(({ key }) => [key, { type: 'switch', value: settings[key] }])),
   };
   const runtimeInterface = { ...pi, task: [...pi.task, {
-    name: 'exploration', label: assistTaskLabel, entry: 'MaaPetit_Exploration', option: explorationFeatures.map(({ key }) => key),
+    name: 'exploration', label: assistTaskLabel, entry: 'MaaPetit_Exploration', option: agentExplorationFeatures.map(({ key }) => key),
   }] };
   const envs = buildPiEnvVars({
     projectInterface: pi, controllerName: controller.name, resourceName: resource.name,
     language: state.language, maaVersion: state.maaVersion,
     translations: state.interfaceTranslations[getInterfaceLangKey(state.language)],
   });
+  const lockedBlocker = findLockedRunBlocker(
+    { id: instanceId },
+    [task],
+    [],
+    state.lockedSecrets,
+    runtimeInterface,
+  );
+  if (lockedBlocker) {
+    throw new Error(i18n.t('config.lockedRunBlocked', { label: lockedBlocker.label }));
+  }
   state.registerEntryTaskName('MaaPetit_Exploration', assistTaskLabel);
-  needsStop = true;
   const ids = await maaService.startTasks(instanceId, [{
     entry: 'MaaPetit_Exploration', task_name: 'exploration', selected_task_id: instanceId,
-    pipeline_override: generateTaskPipelineOverride(task, runtimeInterface, controller.name, resource.name, assistOptions),
-  }], normalizeAgentConfigs(pi.agent), state.basePath, state.tcpCompatMode, envs, { name: controller.name, type: controller.type });
+    pipeline_override: generateTaskPipelineOverride(task, runtimeInterface, controller.name, resource.name, state.globalOptionValues),
+  }], normalizeAgentConfigs(pi.agent), state.basePath, state.tcpCompatMode, envs, { name: controller.name, type: controller.type }, undefined, pendingRun);
   ids.forEach((id) => state.registerTaskIdName(id, assistTaskLabel));
   active = true;
   appliedSettings = signature;
@@ -229,13 +276,15 @@ async function reconcileSafely() {
   } catch (error) {
     if (error instanceof Superseded) {
       try {
-        await stop(!useExplorationStore.getState().enabled);
+        const enabled = useExplorationStore.getState().enabled;
+        const reminderOnly = enabled && isReminderOnly();
+        await stop(!enabled || reminderOnly, reminderOnly ? 'explorationRestart' : undefined);
         useExplorationStore.setState({ status: useExplorationStore.getState().enabled ? 'paused' : 'off' });
         return;
       } catch (stopError) { error = stopError; }
     }
     useExplorationStore.setState({ enabled: false });
-    try { await stop(true); } catch (cleanupError) { loggers.task.error('辅助功能停止失败:', cleanupError); }
+    try { await stop(true, 'failed'); } catch (cleanupError) { loggers.task.error('辅助功能停止失败:', cleanupError); }
     const message = String(error instanceof Error ? error.message : error);
     useExplorationStore.setState({ status: 'error', error: message });
     useAppStore.getState().addLog(instanceId, { type: 'error', message });
@@ -261,7 +310,7 @@ export function initializeExploration(enabled: boolean) {
 }
 
 export function explorationOwnsWindow() {
-  return needsStop;
+  return pendingRun !== undefined;
 }
 
 /** 常驻辅助开关是否打开（含 starting / waiting：尚未占用窗口，但轮询随时会拉起任务）。 */

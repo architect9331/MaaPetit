@@ -1,6 +1,6 @@
 # Contributing & PR Guide
 
-Contributions for bug fixes, game patch updates, UI fixes, and bilingual docs are welcome. Focused pull requests tested in-game get reviewed much faster.
+Contributions for bug fixes, game patch updates, UI fixes, and bilingual docs are welcome. Before proposing or implementing new features, check the [Permanent Non-Goals Statement](non-goals.md) to make sure your change does not cross project boundaries. Focused pull requests tested in-game get reviewed much faster.
 
 ## Claim Issues Early to Avoid Duplicate Work
 
@@ -66,5 +66,5 @@ By submitting a pull request, you agree to license your code contributions under
 ## Developer Community
 
 - **Developer & contributor QQ group**: `1136899996` (architecture discussion, vision model coordination, and PR reviews).
-- **Player feedback QQ groups**: Group 1 `1131051992`, Group 2 `1139251633`, Group 3 `1129074063`, Group 4 `1140330401`.
+- **Player feedback QQ groups**: Group 1 `1131051992`, Group 2 `1139251633`, Group 3 `1129074063`, Group 4 `1140330401`, Group 5 `633120135`.
 - **Issue tracker**: [GitHub Issues](https://github.com/architect9331/MaaPetit/issues).

@@ -17,6 +17,7 @@ from typing import Any, Callable, Literal, Sequence
 
 from maa.custom_action import CustomAction
 
+from maapetit.agent import video_annotations
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.catalog import (
     DEFAULT_DIALOGUE_CHOICE_BLACKLIST,
@@ -29,6 +30,7 @@ from maapetit.agent.daily.catalog import (
 from maapetit.agent.navigation.models import GameWindowClosed, NavigationError
 from maapetit.agent.registration import agent_action
 from maapetit.agent.task_control import TaskStopped, task_time
+from maapetit.agent.zh_text import normalize_zh_ocr
 
 
 # 覆盖 `daily/exploration.py:40` 与 `beacon_nav.py:50` 下边界（y=60..520）的 1280×720 右侧选项列 ROI。
@@ -197,7 +199,7 @@ class NpcChatResult:
 
 
 def _compact_text(text: str) -> str:
-    return "".join(str(text or "").split())
+    return "".join(normalize_zh_ocr(str(text or "")).split())
 
 
 def _matches_any(text: str, keywords: Sequence[str]) -> bool:
@@ -551,6 +553,7 @@ def _detector_choice_pills(detector, frame) -> tuple[tuple[int, int, int, int], 
     return ()
 
 
+@video_annotations.show_boxes
 def collect_dialogue_choices(
     runtime,
     detector,

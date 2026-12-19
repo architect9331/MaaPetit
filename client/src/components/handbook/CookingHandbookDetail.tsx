@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import { RotateCcw } from 'lucide-react';
 import {
   formatMaterialCost,
@@ -7,6 +8,7 @@ import {
   getApplianceLabel,
   getCategoryLabel,
   getQualityLabel,
+  getRecipeDetailNote,
   getRecipeMaterialCost,
   getRecipeName,
   getRecipeNote,
@@ -14,10 +16,12 @@ import {
   getStaminaPerCoin,
   type CuisineRecipe,
 } from '@/utils/cuisineRecipes';
+import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale } from '@/utils/cuisineRecipesLocales';
+import { VI_MATERIAL_FALLBACK_NAMES } from '@/utils/cuisineRecipesVi';
 import { getSlotCandidateMaterials, type SlotSelections } from '@/utils/materialPrices';
-import { handbookName } from '@/utils/handbook';
+import { handbookName, handbookRecipeDescription, isVietnameseLanguage, localizedItemName } from '@/utils/handbook';
 import { cookingDetails, cookingItems, relatedRecipes } from '@/utils/handbookCooking';
-import { neighborById } from '@/utils/handbookNeighbors';
+import { neighborById, neighbors } from '@/utils/handbookNeighbors';
 import { CookingSlotPicker } from '../CookingSlotPicker';
 import { HandbookHero, HandbookLink, HandbookSection, handbookControl } from './HandbookUI';
 
@@ -47,7 +51,7 @@ export function CookingHandbookDetail({
   onNeighbor,
 }: Props) {
   const { t, i18n } = useTranslation();
-  const language = i18n.resolvedLanguage ?? i18n.language;
+  const language = uiLanguage(i18n.resolvedLanguage ?? i18n.language);
   const [expanded, setExpanded] = useState<number[]>([]);
   const detail = cookingDetails[recipe.name];
   const similar = useMemo(() => relatedRecipes(recipe), [recipe]);
@@ -63,8 +67,13 @@ export function CookingHandbookDetail({
   const quality = getQualityLabel(recipe.quality);
   const name = getRecipeName(recipe);
   const level = detail?.level ? t('handbook.cookingLevel', { level: detail.level }) : null;
+  // unlockSource is a neighbor's Chinese name; show it in the UI language.
+  const unlockNeighbor = detail?.unlockSource
+    ? neighbors.find((neighbor) => neighbor.names['zh-CN'] === detail.unlockSource)
+    : undefined;
+  const unlockSource = unlockNeighbor ? handbookName(unlockNeighbor.names, language) : detail?.unlockSource;
   const unlock =
-    detail?.unlockSource ||
+    unlockSource ||
     level ||
     (detail?.unlockKind === 'freeCooking' ? t('handbook.freeCooking') : getRecipeNote(recipe)) ||
     t('handbook.recipeSource');
@@ -74,14 +83,18 @@ export function CookingHandbookDetail({
       <HandbookHero
         name={name}
         icon={recipe.name}
-        caption={detail ? [detail.enName, detail.twName].filter(Boolean).join(' · ') : undefined}
+        caption={
+          detail && language.toLowerCase().startsWith('zh')
+            ? [detail.enName, detail.twName].filter(Boolean).join(' · ')
+            : undefined
+        }
       >
         <p className="text-sm font-semibold text-text-primary">
           {category} · {quality}
         </p>
         {detail?.description && (
           <p className="text-sm text-text-secondary">
-            {handbookName(detail.description, language)}
+            {handbookRecipeDescription(recipe.name, detail.description, language)}
           </p>
         )}
         <div className="flex flex-wrap items-center gap-2 text-sm tabular-nums">
@@ -157,7 +170,7 @@ export function CookingHandbookDetail({
 
         {(detail?.notes ?? []).map((note) => (
           <p className="text-xs text-text-secondary" key={note}>
-            {note}
+            {getRecipeDetailNote(note)}
           </p>
         ))}
 
@@ -175,8 +188,19 @@ export function CookingHandbookDetail({
                   return (
                     item && (
                       <HandbookLink key={id} icon={item.name} onClick={() => onIngredient(id)}>
-                        {language.startsWith('zh') ? item.name : item.enName || item.name} ·{' '}
-                        {item.price}
+                        {localizedItemName(
+                          item.name,
+                          isVietnameseLanguage(language)
+                            ? (VI_MATERIAL_FALLBACK_NAMES[item.name] ?? item.enName)
+                            : (() => {
+                                const extra = resolveExtraCookingLocale(language);
+                                return extra
+                                  ? (EXTRA_COOKING_LOCALES[extra].materialFallbacks[item.name] ?? item.enName)
+                                  : item.enName;
+                              })(),
+                          language,
+                        )}{' '}
+                        · {item.price}
                       </HandbookLink>
                     )
                   );

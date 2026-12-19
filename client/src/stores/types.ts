@@ -1,3 +1,4 @@
+import type { ChannelDeliveryResult } from '@/types/notificationDelivery';
 import type {
   ProjectInterface,
   Instance,
@@ -10,6 +11,8 @@ import type {
   WindowSize,
   WindowPosition,
   UpdateChannel,
+  AggregatorSource,
+  GameServer,
   MirrorChyanSettings,
   ProxySettings,
   RecentlyClosedInstance,
@@ -30,6 +33,7 @@ import type {
 } from '@/types/maa';
 import type { AccentColor, CustomAccent } from '@/themes';
 import type { CredentialStatus } from '@/services/credentialService';
+import type { LockedSecretEntry, SecretLockStatus } from '@/utils/lockedSecrets';
 
 /** 单个任务的运行状态 */
 export type TaskRunStatus = 'idle' | 'pending' | 'running' | 'succeeded' | 'failed';
@@ -39,6 +43,18 @@ export type LogType = 'info' | 'success' | 'warning' | 'error' | 'agent' | 'focu
 
 /** 日志条目 */
 export interface LogEntry {
+  /** 异步消息到达时同页签的最后一条日志，仅供本次会话核对反馈范围。 */
+  feedbackOrigin?: { afterId: string; taskId?: number };
+  /** 仅本次会话保留，避免重新启动后把复用的框架编号关联到旧日志。 */
+  taskEvent?: {
+    kind: 'started' | 'succeeded' | 'failed' | 'unassigned';
+    display?: string;
+    phase?: import('@/utils/taskFailureFeedback').FailureFeedback['phase'];
+    sourceInstanceId?: string;
+    taskId?: number;
+    name?: string;
+    error?: string;
+  };
   id: string;
   timestamp: Date;
   type: LogType;
@@ -48,25 +64,24 @@ export interface LogEntry {
 }
 
 export type Theme = 'light' | 'dark' | 'system';
-export type Language = 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR';
-export type PageView =
-  | 'main'
-  | 'settings'
-  | 'statistics'
-  | 'blessing'
-  | 'exploration'
-  | 'resonance'
-  | 'wardrobe'
-  | 'routes'
-  | 'aggregator'
-  | 'crop'
-  | 'flower'
-  | 'cooking'
-  | 'neighbor'
-  | 'creature'
-  | 'starsea'
-  | 'assist'
-  | 'album';
+export type Language = 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'vi-VN';
+/** 当前可用根页面。运行期用于校验「页面记忆」中保存的页面是否仍然存在。 */
+export const PAGE_VIEWS = [
+  'main',
+  'settings',
+  'statistics',
+  'aggregator',
+  'crop',
+  'flower',
+  'cooking',
+  'neighbor',
+  'creature',
+  'starsea',
+  'assist',
+  'album',
+] as const;
+
+export type PageView = (typeof PAGE_VIEWS)[number];
 
 // 定时执行状态信息
 export interface ScheduleExecutionInfo {
@@ -154,23 +169,8 @@ export interface GlobalHotkeyError {
   message: string;
 }
 
-export type DeliveryStatus = 'accepted' | 'failed' | 'partial' | 'unknown' | 'not_attempted';
-export type DeliveryPhase = 'validation' | 'token' | 'connect' | 'send' | 'response' | 'finished';
-export type SegmentState = 'not_started' | 'in_flight' | 'accepted' | 'rejected' | 'unknown';
+export type { ChannelDeliveryResult, DeliveryStatus, DeliveryPhase, SegmentState } from '@/types/notificationDelivery';
 export type DeliverySource = 'run' | 'test' | 'radiant';
-
-export interface ChannelDeliveryResult {
-  id: string;
-  type: string;
-  success: boolean;
-  error: string | null;
-  status: DeliveryStatus;
-  phase: DeliveryPhase | null;
-  acceptedSegments: number;
-  totalSegments: number | null;
-  currentSegment: { index: number | null; state: SegmentState };
-  safeErrorCode: string | null;
-}
 
 export interface DeliveryHistory {
   generation: number;
@@ -184,6 +184,14 @@ export interface AppState {
   configPersistenceReady: boolean;
   setConfigPersistenceReady: (ready: boolean) => void;
 
+  // 多账户/便携目录降级模式：当前账户无法解密的 enc:v2: 敏感项元数据
+  lockedSecrets: LockedSecretEntry[];
+  secretStoreError: string | null;
+  setLockedSecretStatus: (status: SecretLockStatus) => void;
+  /** 保存成功后按上传快照的下标重映射旧版无 id 通知渠道的合成键 */
+  applyLegacyChannelIdRemap: (remap: ReadonlyMap<string, string>) => void;
+  resetLockedConfigSecrets: () => Promise<boolean>;
+
   // 主题和语言
   theme: Theme;
   accentColor: AccentColor;
@@ -192,6 +200,14 @@ export interface AppState {
   backgroundOpacity: number;
   /** 删除等危险操作是否需要二次确认 */
   confirmBeforeDelete: boolean;
+  /** 界面轻动效；系统的减少动态效果设置始终优先 */
+  interfaceMotionEnabled: boolean;
+  setInterfaceMotionEnabled: (enabled: boolean) => void;
+  /** 社区市场（聚合站）数据源 */
+  aggregatorSource: AggregatorSource;
+  setAggregatorSource: (source: AggregatorSource) => void;
+  gameServer: GameServer | undefined;
+  setGameServer: (server: GameServer) => void;
   /** 每个实例最多保留的日志条数（超出自动丢弃最旧的） */
   maxLogsPerInstance: number;
   autoClearLogsOnLaunch: boolean;
@@ -220,6 +236,8 @@ export interface AppState {
   setHelpImproveSoftware: (enabled: boolean) => void;
   setHelpImproveUsageTelemetry: (enabled: boolean) => void;
   setHelpImproveCoastalSamples: (enabled: boolean) => void;
+  /** 一键开启或关闭全部「帮助改进软件」遥测与采样开关 */
+  setAllHelpImprove: (enabled: boolean) => void;
   addCustomAccent: (accent: CustomAccent) => void;
   updateCustomAccent: (id: string, accent: CustomAccent) => void;
   removeCustomAccent: (id: string) => void;
@@ -230,7 +248,7 @@ export interface AppState {
   setCurrentPage: (page: PageView) => void;
 
   /** 进入设置页后需要自动滚动到的分区 id（如 'update'），由 SettingsPage 消费后清空 */
-  settingsTargetSection: string | null;
+  settingsTargetSection: string | { failure: import('@/utils/taskFailureFeedback').FailureFeedback } | null;
   setSettingsTargetSection: (section: string | null) => void;
 
   // 调试选项（不落盘，每次启动默认关闭）
@@ -412,6 +430,7 @@ export interface AppState {
           resourceLoaded: boolean;
           taskerInited: boolean;
           isRunning: boolean;
+          activeRun?: import('@/services/maaService').ActiveRun;
           taskRunState: {
             statuses: Record<string, string>;
             mappings: Record<string, string>;
@@ -508,7 +527,7 @@ export interface AppState {
   explorationEnabled: boolean;
   setExplorationEnabledPreference: (enabled: boolean) => void;
   explorationSettings: import('@/types/exploration').ExplorationSettings;
-  setExplorationFeature: (key: import('@/types/exploration').ExplorationFeature, enabled: boolean) => void;
+  setExplorationFeature: (key: keyof import('@/types/exploration').ExplorationSettings, enabled: boolean) => void;
   setTcpCompatMode: (enabled: boolean) => void;
 
   /** Web 服务器是否启用（默认 true，重启生效） */
@@ -535,6 +554,10 @@ export interface AppState {
   // 没有任务时断开游戏窗口（一直捕获画面会让游戏在显示鼠标的界面掉帧），开始任务时再连接
   releaseWindowWhenIdle: boolean;
   setReleaseWindowWhenIdle: (enabled: boolean) => void;
+
+  // 多账号统计隔离（默认开启；关闭后钓鱼与收获统计统一记录到默认记录，不再识别 UID）
+  multiAccountStats: boolean;
+  setMultiAccountStats: (enabled: boolean) => void;
 
   // Windows HDR 画面兼容设置（自动 / 强制 FP16 / 关闭 + 50-150% 亮度补偿）
   hdrCaptureMode: 'auto' | 'force' | 'off';
@@ -585,7 +608,7 @@ export interface AppState {
   setExternalNotificationDelivery: (patch: Partial<ExternalNotificationDeliverySettings>) => void;
   addExternalNotificationConfig: (config: ExternalNotificationConfig) => void;
   updateExternalNotificationConfig: (id: string, config: ExternalNotificationConfig) => void;
-  removeExternalNotificationConfig: (id: string) => void;
+  removeExternalNotificationConfig: (id: string, index?: number) => void;
   /** 最近一次发送结果（内存态，不落盘） */
   notificationDeliveryHistory: DeliveryHistory;
   beginNotificationDispatch: (ids: string[], source: DeliverySource) => number;
@@ -649,7 +672,6 @@ export interface AppState {
 
   // 定时执行状态
   scheduleExecutions: Record<string, ScheduleExecutionInfo>;
-  setScheduleExecution: (instanceId: string, info: ScheduleExecutionInfo | null) => void;
   clearScheduleExecution: (instanceId: string) => void;
 
   // 日志管理

@@ -12,12 +12,6 @@ import ja from '@/i18n/locales/ja-JP';
 import ko from '@/i18n/locales/ko-KR';
 import { makeWorkbenchDom } from './stubs/workbenchDom';
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (key: string, fallback?: string) => (typeof fallback === 'string' ? fallback : key),
-    i18n: { language: 'zh-CN', resolvedLanguage: 'zh-CN' },
-  }),
-}));
 
 let dom: ReturnType<typeof makeWorkbenchDom>;
 let root: Root;
@@ -27,7 +21,7 @@ beforeEach(async () => {
   vi.stubGlobal('React', React);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('document', dom.document);
-  vi.stubGlobal('window', dom.document.defaultView);
+  vi.stubGlobal('window', Object.assign(dom.document.defaultView, { clearTimeout, setTimeout }));
   vi.stubGlobal('requestAnimationFrame', dom.scheduleFrame);
   vi.stubGlobal('cancelAnimationFrame', dom.cancelFrame);
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '0px' }));
@@ -282,6 +276,30 @@ describe('MobileSheet modal focus stack, a11y, and gesture safety', () => {
     expect(triggers[0].textContent).toContain('08:30');
     expect(triggers[1].getAttribute('aria-label')).toContain('08:30');
     expect(triggers[1].getAttribute('aria-label')).toContain('(2)');
+  });
+
+  it('marks the desktop ScheduleButton label for narrow-window collapse while keeping title and badge', async () => {
+    await render(
+      React.createElement(ScheduleButton, {
+        desktopHeaderMode: true,
+        enabledCount: 2,
+        nextScheduleLabel: '08:30',
+        scheduleExecution: null,
+        showPanel: false,
+        onToggle: vi.fn(),
+      }),
+    );
+
+    const trigger = dom.document.body
+      .elements('button')
+      .find((el) => el.getAttribute('data-schedule-trigger') === 'true');
+    expect(trigger).toBeDefined();
+    expect(trigger?.getAttribute('title')).toContain('08:30');
+    const spans = trigger?.elements('span') ?? [];
+    const label = spans.find((el) => el.textContent === '08:30');
+    expect(label?.className).toContain('mp-header-action-label');
+    expect(label?.className).not.toContain('sm:inline');
+    expect(spans.some((el) => el.textContent === '2')).toBe(true);
   });
 
   it('defines all redesign.mobile keys across all 5 locales', () => {

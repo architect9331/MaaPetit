@@ -52,6 +52,27 @@ def test_visit_and_restore():
     assert "ABCD1234" not in str(rt.log.call_args_list)
 
 
+@pytest.mark.parametrize("stage", ["before_open", "after_paste", "waiting"])
+def test_fishing_deadline_stops_visit_and_restores_clipboard(stage):
+    cb = fake_clipboard()
+    rt = Mock(stopped=False, allow_background=True)
+    rt.capture.side_effect = [screen(), screen(8, True), screen(8, True), screen(8, True)]
+    rt.ocr.return_value = []
+
+    def expired():
+        return {"before_open": True, "after_paste": rt.click.called, "waiting": rt.ocr.called}[stage]
+
+    with patch.object(star, "TextClipboard", return_value=cb):
+        assert not star.visit_by_star_code(rt, "ABCD1234", expired=expired)
+    assert rt.allow_background
+    assert rt.click.call_count == {"before_open": 0, "after_paste": 1, "waiting": 2}[stage]
+    if stage == "before_open":
+        rt.capture.assert_not_called()
+        cb.replace.assert_not_called()
+    else:
+        assert [c.args for c in cb.replace.call_args_list] == [("ABCD1234",), ("previous",)]
+
+
 @pytest.mark.parametrize("code", [None, "", "ABCD", "12345678", "ABC!1234", "ABCDEFGH5"])
 def test_reject_before_input(code):
     rt = Mock(stopped=False)
@@ -137,6 +158,53 @@ def test_main_menu_to_multiplayer_to_use_tab():
     assert rt.click.call_args_list[-1].args == (552, 170)
 
 
+@pytest.mark.parametrize("marker", ["回家", "phone"])
+@pytest.mark.parametrize("width", [1920, 2560])
+def test_visit_from_guest_hud_after_closing_nested_menus(marker, width):
+    viewport = GameViewport((width, 1080), 0, 1080)
+    rt = Mock(stopped=False, frame_viewport=viewport)
+    overlay, phone, guest, loading = (np.zeros_like(screen()) for _ in range(4))
+    blank = screen()
+    rt.capture.side_effect = [overlay, phone, guest, loading, blank]
+
+    def find(pattern, *, frame, roi, anchor="auto", **kwargs):
+        if frame is guest and anchor == "hud" and roi == star._RETURN_HOME_ROI and pattern == marker == "回家":
+            return OCRHit(marker, (855, 60, 32, 18))
+        return None
+
+    def phone_labels(*, frame, **kwargs):
+        hits = [OCRHit("Esc", (20, 5, 38, 20))]
+        if frame is guest:
+            hits.append(OCRHit("267 ms", (30, 65, 45, 15)))
+        return hits
+
+    rt.find_text.side_effect = find
+    rt.ocr.side_effect = phone_labels
+    assert star.open_panel(rt) is blank
+    assert [c.args for c in rt.press_key.call_args_list] == [("menu",), ("menu",)]
+    rt.click.assert_called_once_with(viewport.hud_x(130), 40, hold_alt=True)
+
+
+def test_unknown_screen_limits_escape_and_never_clicks():
+    rt = Mock(stopped=False)
+    rt.capture.return_value = np.zeros_like(screen())
+    rt.find_text.return_value = None
+    rt.ocr.return_value = []
+    assert star.open_panel(rt) is None
+    assert rt.press_key.call_count == 3
+    rt.click.assert_not_called()
+
+
+def test_deadline_during_hud_search_prevents_escape():
+    rt = Mock(stopped=False)
+    rt.capture.return_value = np.zeros_like(screen())
+    rt.find_text.return_value = None
+    rt.ocr.return_value = []
+    assert star.open_panel(rt, expired=lambda: rt.find_text.called) is None
+    rt.press_key.assert_not_called()
+    rt.click.assert_not_called()
+
+
 def test_shared_visit_restores_caller_state_when_stopped():
     rt = Mock(stopped=False, allow_background=True)
     session = Mock()
@@ -166,6 +234,7 @@ def test_star_visit_is_experimental_and_opt_in():
 
 @pytest.mark.parametrize("message", [
     "该星球正在建设中，暂时无法拜访。", "星空码已过期", "对方已关闭访问权限", "星球人数已满",
+    "联机玩家客户端版本不一致，无法进行多人游戏",
     "主人正忙，没有回应拜访请求", "访问请求已被拒绝", "目标星球主人某位好友正忙，没有回应拜访请求。",
 ])
 def test_rejection_after_pending_never_resends(message):
@@ -238,6 +307,7 @@ def test_clipboard_notice_preserves_nontext_and_hides_code(formats, hint):
         assert not star.visit_by_star_code(rt, "ABCD1234")
     message = rt.log.call_args.args[0]
     assert hint in message and "纯文本" in message and "ABCD1234" not in message
+    assert "复制目标星空码" in message and "一键前往" in message
     cb.user.GetClipboardData.assert_not_called()
     cb.replace.assert_not_called()
     rt.click.assert_not_called()
@@ -366,3 +436,102 @@ def test_star_visit_home_adapts_to_ultrawide_viewport():
     assert star._wait_for_arrival(rt)
     assert rt.capture.call_count == 2
     rt.press_key.assert_not_called()
+
+
+def test_macos_visit_restores_private_pasteboard_before_submit():
+    from maapetit.agent.mac.star_clipboard import AppKit, MacTextClipboard
+
+    if AppKit is None or star.TextClipboard is not MacTextClipboard:
+        pytest.skip("requires macOS PyObjC")
+    board = AppKit.NSPasteboard.pasteboardWithUniqueName()
+    try:
+        board.setString_forType_("previous", AppKit.NSPasteboardTypeString)
+        rt = Mock(stopped=False)
+        rt.capture.side_effect = [screen(), screen(8, True), screen(8, True)]
+        observed = []
+
+        def click(*args, **kwargs):
+            observed.append(board.stringForType_(AppKit.NSPasteboardTypeString))
+            return True
+
+        rt.click.side_effect = click
+        with (
+            patch.object(star, "TextClipboard", return_value=MacTextClipboard(board)),
+            patch.object(star, "_wait_for_arrival", return_value=True),
+        ):
+            assert star.visit_by_star_code(rt, "abcd1234")
+        assert observed == ["ABCD1234", "previous"]
+    finally:
+        board.releaseGlobally()
+
+
+def mac_input_runtime():
+    rt = Mock(stopped=False, controller=Mock(spec=star.MacController))
+    rt.find_text.return_value = None
+    return rt
+
+
+@pytest.mark.parametrize("verified", [True, False])
+def test_mac_types_first_and_verifies_before_visit(verified):
+    rt = mac_input_runtime()
+    empty = screen()
+    full = screen(8, True)
+    rt.capture.side_effect = [empty] + [np.roll(screen(i), i % 3, axis=0) for i in range(8)] + [full] * 5 + [empty * 0]
+    cb = fake_clipboard()
+    with (
+        patch.object(star, "TextClipboard", return_value=cb),
+        patch.object(star, "_matches_target", return_value=verified) as verify,
+        patch.object(star, "_wait_for_arrival", return_value=True) as arrival,
+    ):
+        assert star.visit_by_star_code(rt, "abcd1234") is verified
+    assert verify.called
+    cb.replace.assert_not_called()
+    assert [c.args[0] for c in rt.press_key.call_args_list] == [ord(c) for c in "ABCD1234"] + ([] if verified else ["Esc"])
+    assert [c.args for c in rt.click.call_args_list] == [(505, 339)] + ([(640, 487)] if verified else [])
+    assert arrival.call_count == int(verified)
+    assert "ABCD1234" not in str(rt.log.call_args_list)
+
+
+def test_mac_partial_paste_never_appends_and_closes_known_panels():
+    rt = mac_input_runtime()
+    rt.capture.side_effect = [screen(3)] * 10 + [screen() * 0]
+    rt.find_text.return_value = Mock(score=.95)
+    with patch.object(star, "TextClipboard", return_value=fake_clipboard()):
+        assert not star.visit_by_star_code(rt, "abcd1234")
+    assert [c.args for c in rt.click.call_args_list] == [(860, 339)]
+    assert [c.args for c in rt.press_key.call_args_list] == [("Esc",), ("Esc",)]
+
+
+def test_mac_late_paste_or_lost_panel_stops_keyboard():
+    for changed in [screen(8, True), screen() * 0]:
+        rt = mac_input_runtime()
+        rt.capture.side_effect = [screen(), changed]
+        assert not star._type_empty_row(rt, "ABCD1234", ((860, 339), (640, 487)), lambda: False)
+        assert [c.args for c in rt.press_key.call_args_list] == [(ord("A"),)]
+
+
+def test_mac_cancel_during_paste_delay_sends_no_input():
+    rt = mac_input_runtime()
+    rt.capture.return_value = screen(2)
+    rt.sleep.side_effect = TaskStopped("cancel")
+    with patch.object(star, "TextClipboard", return_value=fake_clipboard()), pytest.raises(TaskStopped):
+        star.visit_by_star_code(rt, "abcd1234")
+    rt.press_key.assert_not_called()
+    rt.click.assert_not_called()
+
+
+def test_mac_zero_response_uses_paste_only_after_empty_recheck():
+    rt = mac_input_runtime()
+    rt.capture.side_effect = [screen()] * 11 + [screen(8, True)] * 2
+    with patch.object(star, "TextClipboard", return_value=fake_clipboard()), patch.object(star, "_wait_for_arrival", return_value=True):
+        assert star.visit_by_star_code(rt, "abcd1234")
+    assert [c.args for c in rt.press_key.call_args_list] == [(ord("A"),)]
+    assert [c.args for c in rt.click.call_args_list] == [(505, 339), (860, 339), (640, 487)]
+    rt.sleep.assert_any_call(.55)
+
+
+def test_mac_panel_tolerance_is_bounded():
+    original = ((861, 341), (640, 474))
+    assert star._same_panel(((861, 342), (639, 473)), original)
+    assert not star._same_panel(((861, 342), (640, 480)), original)
+    assert not star._same_panel(None, original)

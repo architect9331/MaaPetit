@@ -186,6 +186,8 @@ def pitch_to_top_down(
     *,
     steps: int = 7,
     dy_step: int = 200,
+    step_delay: float = 0.03,
+    settle_delay: float = 0.08,
     camera_move_fn: Callable[..., object] | None = None,
 ) -> None:
     """Push third-person camera pitch smoothly to the maximum top-down angle."""
@@ -195,13 +197,15 @@ def pitch_to_top_down(
         if runtime.stopped:
             return
         move_fn(runtime.controller, 0, int(dy_step))
-        runtime.sleep(0.03)
-    runtime.sleep(0.08)
+        runtime.sleep(step_delay)
+    runtime.sleep(settle_delay)
 
 
 def ensure_walk_mode(runtime: Runtime, adapter: ForegroundInput, frame: Frame | None) -> None:
     """Disable sprint if active so grid-cell steps never overshoot corners."""
-    if frame is None or not _is_sprinting(frame):
+    if frame is None or not _is_sprinting(
+        frame, horizontal_scale=getattr(runtime, "capture_horizontal_scale", 1.0)
+    ):
         return
     adapter.check()
     adapter._down(_LSHIFT_BINDING)

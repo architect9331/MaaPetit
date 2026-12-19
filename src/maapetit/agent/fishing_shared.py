@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, assert_never
 
-from maapetit.agent import debug_hud, fishing_vision as _fv, food_vision as _food_v
+from maapetit.agent import debug_hud, fishing_vision as _fv
 from maapetit.agent.fishing_vision import (
     BiteHit,
     CENTER_TOAST_ROI,
@@ -19,6 +19,11 @@ from maapetit.agent.fishing_vision import (
     NO_STAMINA_KEYWORDS,
     ReelNetworkStatus,
 )
+from maapetit.agent.stamina import (
+    EatFailure, EatMetrics as FishingEatMetrics, StaminaBlocked, StaminaExhausted,
+    StaminaOutcome as EnsureStaminaOutcome, StaminaReady, StaminaService, StaminaStopped, ToolIdlePolicy,
+)
+from maapetit.agent.stamina.recovery import recover_stamina
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation import controller as _nav_ctrl
 from maapetit.agent.network_recovery import (
@@ -42,6 +47,7 @@ from maapetit.agent.time_budget import timed
 
 if TYPE_CHECKING:
     from maapetit.agent.coastal_vision import CastReticle
+    from maapetit.agent.fishing_audio import KnockGateProtocol
 
 
 @dataclass(frozen=True)
@@ -98,19 +104,31 @@ def pitch_to_top_down(
     runtime.sleep(resolved_settle_s)
 
 
-@dataclass(frozen=True)
-class StaminaReady:
-    frame: Frame
-    eats_added: int = 0
-    released: bool = False
+def fishing_summary_ending(ending: str, reason: str) -> str:
+    if ending == "已停止":
+        return ending
+    if reason in ("快捷栏已无食物", "快捷栏未配置食物"):
+        return "因缺少食物停止"
+    if reason.startswith(("进食", "连续误开食物背包", "退出食物背包", "当前状态无法进食")):
+        return "进食异常安全停止"
+    if reason.startswith("页面被阻挡"):
+        return "界面异常安全停止"
+    return ending
 
 
-@dataclass(frozen=True)
-class StaminaExhausted:
-    frame: Frame
-
-
-EnsureStaminaOutcome = StaminaReady | StaminaExhausted
+def _fishing_policy(
+    vision: FishingVisionProtocol, detector: DialogueDetectorProtocol | None,
+    adapter: ForegroundInputProtocol | None, mode: FishingModeConfig | None, strategy: str,
+) -> ToolIdlePolicy:
+    return ToolIdlePolicy(
+        is_idle=_fv.make_idle_hud_ready_fn(vision),
+        active=lambda img: _fv.is_cast_line_active(vision, img) or (
+            vision.rod_action_ready and vision.is_fishing_rod_active(img)
+        ),
+        dialogue=(lambda img: detector.detect(img) is not None) if detector else None,
+        release_controls=adapter.release if adapter else _noop,
+        label=mode.mode_label if mode else "钓鱼", strategy=strategy,
+    )
 
 
 def _perform_fishing_eat(
@@ -121,18 +139,15 @@ def _perform_fishing_eat(
     dialogue_detector: DialogueDetectorProtocol | None,
     *,
     toast_check: Callable[[Frame], bool] | None = None,
-) -> tuple[bool, int, Frame]:
-    return _food_v.perform_safe_eat(
+    mode: FishingModeConfig | None = None,
+    cast_strategy_key: str = "",
+    adapter: ForegroundInputProtocol | None = None,
+    eat_metrics: FishingEatMetrics | None = None,
+) -> tuple[bool, int, Frame, str]:
+    return recover_stamina(
         runtime, food_vision, frame,
-        max_attempts=MAX_EAT_ATTEMPTS,
-        stamina_toast_active_fn=toast_check,
-        eat_rejected_fn=food_vision.eat_rejected if food_vision.ready else None,
-        idle_hud_ready_fn=_fv.make_idle_hud_ready_fn(fishing_vision),
-        pre_eat_ready_fn=_fv.make_pre_eat_ready_fn(
-            fishing_vision, dialogue_detector=dialogue_detector
-        ),
-        pre_eat_timeout_s=5.2,
-        pre_eat_settle_s=0.35,
+        _fishing_policy(fishing_vision, dialogue_detector, adapter, mode, cast_strategy_key),
+        eat_metrics or FishingEatMetrics(), toast_check,
     )
 
 
@@ -144,42 +159,16 @@ def ensure_stamina(
     *,
     auto_eat: bool,
     mode: FishingModeConfig,
+    cast_strategy_key: str = "",
+    eat_metrics: FishingEatMetrics | None = None,
     fishing_vision: FishingVisionProtocol,
     dialogue_detector: DialogueDetectorProtocol | None = None,
 ) -> EnsureStaminaOutcome:
     """Ensure character is not at 0 hunger, returning a typed stamina outcome."""
-    if not food_vision.ready:
-        return StaminaReady(frame=frame)
-    food_st = food_vision.inspect(frame)
-    if not (food_st.hud_visible and food_st.hunger_zero):
-        return StaminaReady(frame=frame)
-    adapter.release()
-    if not auto_eat:
-        runtime.log(f"检测到饥饿值为 0 且未开启自动吃食物，{mode.mode_label}安全停止。")
-        return StaminaExhausted(frame=frame)
-    if not food_st.food_configured:
-        runtime.log(f"检测到饥饿值为 0，但快捷栏未配置食物，{mode.mode_label}安全停止。")
-        return StaminaExhausted(frame=frame)
-    with timed("eat"):
-        ate_ok, eaten_now, latest = _perform_fishing_eat(
-            runtime, food_vision, frame, fishing_vision, dialogue_detector,
-        )
-    if ate_ok:
-        if eaten_now > 0:
-            runtime.log("检测到饥饿值为 0，已自动按 Z 补充食物。", detail=True)
-        return StaminaReady(frame=latest, eats_added=eaten_now, released=True)
-    if not runtime.stopped:
-        final = food_vision.inspect(latest)
-        if final.hud_visible and not final.food_configured:
-            reason = "快捷栏已无食物"
-        elif (fishing_vision.tool_tab_ready or fishing_vision.rod_action_ready) and not _fv.is_idle_hud(
-            fishing_vision, latest
-        ):
-            reason = "进食时未能等到工具空闲或界面恢复"
-        else:
-            reason = "自动进食未能确认体力恢复，请检查界面遮挡和快捷食物状态"
-        runtime.log(f"{reason}，{mode.mode_label}安全停止。")
-    return StaminaExhausted(frame=latest)
+    service = StaminaService(runtime, food_vision, auto_eat=auto_eat, metrics=eat_metrics)
+    return service.ensure(frame, policy=_fishing_policy(
+        fishing_vision, dialogue_detector, adapter, mode, cast_strategy_key,
+    ))
 
 
 @dataclass(frozen=True)
@@ -192,11 +181,13 @@ class FallbackEatRecovered:
 class FallbackEatUnconfirmed:
     eaten: int
     next_recoveries: int
+    stop_reason: str
 
 
 @dataclass(frozen=True)
 class FallbackEatBlocked:
     next_recoveries: int
+    stop_reason: str
 
 
 @dataclass(frozen=True)
@@ -221,40 +212,28 @@ def try_fallback_eat(
     exhausted_recoveries: int,
     reason: str,
     mode: FishingModeConfig,
+    cast_strategy_key: str = "",
+    eat_metrics: FishingEatMetrics | None = None,
     fishing_vision: FishingVisionProtocol,
     adapter: ForegroundInputProtocol | None = None,
     dialogue_detector: DialogueDetectorProtocol | None = None,
 ) -> FallbackEatOutcome:
-    """Attempt one fallback `[Z]` eat after a stamina toast."""
-    if adapter is not None:
-        adapter.release()
-    if not auto_eat or exhausted_recoveries >= MAX_EAT_ATTEMPTS:
-        runtime.log(f"{reason}，{mode.mode_label}安全停止。")
-        return FallbackEatBlocked(next_recoveries=exhausted_recoveries)
-    st_now = food_vision.inspect(ref_frame) if food_vision.ready else None
-    if st_now is not None and st_now.hud_visible and not st_now.food_configured:
-        runtime.log(f"检测到角色没有力气且快捷栏未配置食物，{mode.mode_label}安全停止。")
-        return FallbackEatBlocked(next_recoveries=exhausted_recoveries)
-    ref_frame = _fv.retract_if_line_still_active(
-        runtime, adapter, fishing_vision, ref_frame, retract_fn=_fv.retract_cast_and_wait,
+    service = StaminaService(runtime, food_vision, auto_eat=auto_eat, metrics=eat_metrics)
+    result = service.fallback_eat(
+        ref_frame, attempts=exhausted_recoveries,
+        policy=_fishing_policy(fishing_vision, dialogue_detector, adapter, mode, cast_strategy_key),
+        prepare=lambda img: _fv.retract_if_line_still_active(
+            runtime, adapter, fishing_vision, img, retract_fn=_fv.retract_cast_and_wait,
+        ),
     )
-    if runtime.stopped:
-        return FallbackEatStopped(next_recoveries=exhausted_recoveries)
-    next_recoveries = exhausted_recoveries + 1
-    toast_chk = (
-        lambda f: runtime.find_text(
-            NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=f, ignore_case=True
-        )
-        is not None
-    )
-    recovered, eaten, _ = _perform_fishing_eat(
-        runtime, food_vision, ref_frame, fishing_vision, dialogue_detector, toast_check=toast_chk,
-    )
-    if runtime.stopped:
-        return FallbackEatStopped(next_recoveries=next_recoveries)
-    if recovered:
-        return FallbackEatRecovered(eaten=int(eaten), next_recoveries=next_recoveries)
-    return FallbackEatUnconfirmed(eaten=int(eaten), next_recoveries=next_recoveries)
+    next_count = exhausted_recoveries + int(auto_eat and exhausted_recoveries < MAX_EAT_ATTEMPTS)
+    if isinstance(result, StaminaStopped):
+        return FallbackEatStopped(next_count)
+    if isinstance(result, StaminaReady):
+        return FallbackEatRecovered(result.eats_added, next_count)
+    if isinstance(result, StaminaBlocked) and result.failure != EatFailure.LIMIT:
+        return FallbackEatUnconfirmed(0, next_count, result.stop_reason)
+    return FallbackEatBlocked(exhausted_recoveries, result.stop_reason)
 
 
 def make_overlay_dismisser(
@@ -366,19 +345,47 @@ def confirm_cast_entered(
     *,
     initial_frame: Frame | None = None,
     timeout_s: float = 2.2,
-    poll_s: float = 0.12,
+    poll_s: float = 0.05,
+    food_vision: FoodVisionProtocol | None = None,
 ) -> CastConfirmOutcome:
     """Confirm that a cast entered the fishing state (bottom-right Tab disappears)."""
-    check_frame = initial_frame if initial_frame is not None else runtime.capture()
     if runtime.stopped:
         return CastConfirmStopped()
     if not vision.tool_tab_ready:
+        check_frame = initial_frame if initial_frame is not None else runtime.capture()
+        if runtime.stopped:
+            return CastConfirmStopped()
         return CastConfirmed(frame=check_frame)
     cast_confirm_deadline = task_time.monotonic() + timeout_s
     while task_time.monotonic() < cast_confirm_deadline and not runtime.stopped:
         runtime.sleep(poll_s)
         check_frame = runtime.capture()
+        if runtime.stopped:
+            return CastConfirmStopped()
         if not vision.is_tool_visible(check_frame):
+            skip_stamina_ocr = False
+            fv_ready = food_vision is not None and bool(getattr(food_vision, "ready", False))
+            fv_toast_ready = food_vision is not None and bool(getattr(food_vision, "toast_ready", False))
+            if fv_ready and fv_toast_ready:
+                assert food_vision is not None
+                st = food_vision.inspect(check_frame)
+                toast_pill_fn = getattr(food_vision, "has_center_toast_pill", None)
+                has_toast_pill = bool(toast_pill_fn(check_frame)) if callable(toast_pill_fn) else False
+                stamina_alert = (
+                    bool(st.hunger_zero)
+                    or bool(getattr(st, "low_stamina_toast", False))
+                    or has_toast_pill
+                )
+                if not stamina_alert and (
+                    st.hud_visible
+                    or (
+                        getattr(vision, "rod_action_ready", False)
+                        and vision.is_fishing_rod_active(check_frame)
+                    )
+                ):
+                    skip_stamina_ocr = True
+            if skip_stamina_ocr:
+                return CastConfirmed(frame=check_frame)
             has_stamina_toast = (
                 runtime.find_text(
                     NO_STAMINA_KEYWORDS, roi=CENTER_TOAST_ROI, frame=check_frame, ignore_case=True
@@ -425,6 +432,14 @@ class BiteEscaped:
 
 
 @dataclass(frozen=True)
+class BiteNoKnock:
+    """No hook-knock sound within the audio gate's silence window: cast missed the bite range."""
+
+    frame: Frame | None
+    silent_seconds: float
+
+
+@dataclass(frozen=True)
 class BiteCancelled:
     frame: Frame
 
@@ -461,6 +476,7 @@ BiteWaitOutcome = (
     | BiteEarlyDialogue
     | BiteTimeout
     | BiteEscaped
+    | BiteNoKnock
     | BiteCancelled
     | BiteStamina
     | BiteDurationReached
@@ -483,8 +499,17 @@ def wait_for_bite(
     network_guard: NetworkReconnectGuard | None = None,
     check_escape: Callable[[Frame, float, float], bool] = _never_escaped,
     reset_escape: Callable[[], None] = _noop,
+    knock_gate: KnockGateProtocol | None = None,
 ) -> BiteWaitOutcome:
-    """Wait for the golden hook bite icon while monitoring popups, network disconnects, and escape."""
+    """Wait for the golden hook bite icon while monitoring popups, network disconnects, and escape.
+
+    `knock_gate` (inland pond only, see `fishing_audio.KnockGate`) adds an early
+    "this cast is dead" outcome: after mouse release, if no hook-knock sound is
+    heard for `knock_gate.silence_seconds`, return `BiteNoKnock` so the caller
+    retracts and re-casts instead of waiting out the full bite timeout.  The
+    gate never triggers a reel and leaves the vision-driven escape check
+    untouched; `check_escape` still wins when both would retract.
+    """
     bite_deadline = task_time.monotonic() + bite_timeout
     bite_start = task_time.monotonic()
     tab_return_streak = occluded_hud_streak = 0
@@ -508,6 +533,8 @@ def wait_for_bite(
             case _ as unreachable:
                 assert_never(unreachable)
 
+    knock_gate_was_available = False
+    knock_gate_warned = False
     while task_time.monotonic() < bite_deadline and not runtime.stopped:
         if duration_expired_fn():
             return BiteStopped() if runtime.stopped else BiteDurationReached(frame=frame)
@@ -624,6 +651,43 @@ def wait_for_bite(
             if duration_expired_fn():
                 return BiteDurationReached(frame=frame)
             return BiteEscaped(frame=frame)
+
+        knock_silent: float | None = None
+        if knock_gate is not None:
+            if knock_gate.available:
+                knock_gate_was_available = True
+                knock_silent = knock_gate.silent_seconds()
+            elif not knock_gate_warned:
+                knock_gate_warned = True
+                runtime.log(
+                    "碰钩声检测在等待中失效（音频采集中断或长时间没有音频信号），"
+                    "本竿回退为纯视觉等待。"
+                    if knock_gate_was_available
+                    else "碰钩声检测当前不可用（音频采集未运行、系统静音或没有音频信号），"
+                    "本竿按纯视觉流程等待。",
+                    detail=True,
+                )
+        if (
+            knock_gate is not None
+            and knock_silent is not None
+            and knock_silent >= knock_gate.silence_seconds
+        ):
+            # Audio gate: this cast landed outside the bite range; retract early.
+            silent = knock_silent
+            if debug_hud.is_active():
+                debug_hud.update_fishing(
+                    phase="knock_timeout",
+                    phase_label="无碰钩声",
+                    detail=f"已 {silent:.1f}s 未听到碰钩声，收竿重抛",
+                    clear_timer=True,
+                    fish_shadow={"state": "retreating", "retreat_reason": "无碰钩声"},
+                    force=True,
+                )
+            if runtime.stopped:
+                return BiteStopped()
+            if duration_expired_fn():
+                return BiteDurationReached(frame=frame)
+            return BiteNoKnock(frame=frame, silent_seconds=silent)
 
         if debug_hud.is_active():
             debug_hud.update_fishing(
@@ -748,7 +812,9 @@ def settle_catch_outcome(
 ) -> SettleCatchOutcome:
     """Settle a completed reel (`new_catch` / `caught` / incomplete) without mutating harvest counters."""
     if reel_outcome == "new_catch":
-        catch_rarity, catch_badge_bgr = _fv.inspect_catch_toast_rarity(toast_frames)
+        catch_rarity, catch_badge_bgr = _fv.inspect_catch_toast_rarity(
+            toast_frames, horizontal_scale=_fv.runtime_horizontal_scale(runtime),
+        )
         catch_info = _fv.finish_catch_dialogue(
             runtime,
             vision,
@@ -777,7 +843,9 @@ def settle_catch_outcome(
         )
 
     if reel_outcome == "caught":
-        catch_rarity, catch_badge_bgr = _fv.inspect_catch_toast_rarity(toast_frames)
+        catch_rarity, catch_badge_bgr = _fv.inspect_catch_toast_rarity(
+            toast_frames, horizontal_scale=_fv.runtime_horizontal_scale(runtime),
+        )
         caught_name, caught_radiant = None, False
         if record_harvest or screenshot_dir is not None or detect_radiant:
             if not toast_frames:
@@ -834,10 +902,11 @@ def finish_cast_and_reel(
     network_guard: NetworkReconnectGuard | None = None,
     check_escape: Callable[[Frame, float, float], bool] = _never_escaped,
     reset_escape: Callable[[], None] = _noop,
+    knock_gate: KnockGateProtocol | None = None,
 ) -> CastReelOutcome:
     """Confirm cast, wait for bite, reel in with red-line guard, and settle catch dialogue/OCR."""
     with timed("cast"):
-        confirm = confirm_cast_entered(runtime, vision)
+        confirm = confirm_cast_entered(runtime, vision, food_vision=food_vision)
     if isinstance(confirm, CastConfirmStopped):
         return CastStopped()
     if isinstance(confirm, CastConfirmStamina):
@@ -860,6 +929,7 @@ def finish_cast_and_reel(
             network_guard=network_guard,
             check_escape=check_escape,
             reset_escape=reset_escape,
+            knock_gate=knock_gate,
         )
     if isinstance(bite_res, BiteStopped):
         return CastStopped()
@@ -873,8 +943,23 @@ def finish_cast_and_reel(
         return CastMiss(cause="bite_cancelled")
     if isinstance(bite_res, BiteDurationReached):
         if not bite_res.cast_cancelled:
-            _fv.retract_cast_and_wait(runtime, adapter, vision)
+            with timed("retract"):
+                _fv.retract_cast_and_wait(runtime, adapter, vision)
         return CastDurationReached()
+    if isinstance(bite_res, BiteNoKnock):
+        runtime.log(
+            f"第 {cast_idx} 竿入水后 {bite_res.silent_seconds:.1f}s 未听到碰钩声，判定未抛到鱼旁，收竿重抛。",
+            detail=True,
+        )
+        idle_frame: Frame | None = None
+        with timed("retract"):
+            retracted_ok = _fv.retract_cast_and_wait(runtime, adapter, vision)
+        if retracted_ok and not runtime.stopped:
+            captured = runtime.capture()
+            if _fv.is_idle_hud(vision, captured):
+                idle_frame = captured
+        return CastMiss(frame=idle_frame, cause="no_knock")
+
     if isinstance(bite_res, (BiteEscaped, BiteTimeout)):
         escaped_retract = isinstance(bite_res, BiteEscaped)
         runtime.log(
@@ -884,7 +969,9 @@ def finish_cast_and_reel(
             detail=True,
         )
         idle_frame: Frame | None = None
-        if _fv.retract_cast_and_wait(runtime, adapter, vision) and not runtime.stopped:
+        with timed("retract"):
+            retracted_ok = _fv.retract_cast_and_wait(runtime, adapter, vision)
+        if retracted_ok and not runtime.stopped:
             captured = runtime.capture()
             if _fv.is_idle_hud(vision, captured):
                 idle_frame = captured
@@ -933,6 +1020,7 @@ def finish_cast_and_reel(
                     on_fatal=_on_fatal,
                     dismiss_overlay_fn=dismiss_overlay,
                 ),
+                horizontal_scale=_fv.runtime_horizontal_scale(runtime),
             )
         reel_outcome = reel_result.outcome
         red_pauses = reel_result.red_events

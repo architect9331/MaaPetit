@@ -3,7 +3,6 @@ import { ArrowLeft, Check, Grid2X2, List, Search, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import { ModalPortal, useModalFocusTrap } from '../ui/Modal';
-import { MobileNavTrigger } from '../shell/MobileNavTrigger';
 import { HandbookItemIcon } from './HandbookItemIcon';
 
 export type HandbookLayout = 'grid' | 'list';
@@ -22,10 +21,11 @@ export function WorkbenchBackPill({
   label: string;
   onClick: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <button type="button" onClick={onClick} className="mp-dex-crumb">
       <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
-      <span>返回 {label}</span>
+      <span>{t('handbook.backTo', { label })}</span>
     </button>
   );
 }
@@ -119,7 +119,6 @@ export function HandbookModal({
       <div className="flex-1 min-h-0 flex flex-col bg-bg-canvas text-text-primary overflow-hidden">
         <header className="mp-page-header">
           <div className="mp-page-header-left">
-            <MobileNavTrigger />
             {backBanner && <span className="hidden md:inline-flex shrink-0">{backBanner}</span>}
             {headerLeft ? (
               headerLeft
@@ -167,6 +166,7 @@ export function HandbookModal({
         <div
           ref={dialog}
           role="dialog"
+          data-mp-expand=""
           aria-modal="true"
           aria-labelledby={titleId}
           tabIndex={-1}
@@ -291,8 +291,10 @@ export function HandbookChoice<T extends string>({
 export function HandbookLayoutToggle({
   value,
   onChange,
+  children,
 }: {
-  value: HandbookLayout;
+  value: HandbookLayout | null;
+  children?: ReactNode;
   onChange: (layout: HandbookLayout) => void;
 }) {
   const { t } = useTranslation();
@@ -315,6 +317,7 @@ export function HandbookLayoutToggle({
           <Icon size={14} />
         </button>
       ))}
+      {children}
     </div>
   );
 }

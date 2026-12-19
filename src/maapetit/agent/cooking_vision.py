@@ -8,7 +8,7 @@ Detects:
 1. Cooking cutscene skip prompt (`[Esc] 跳过 ⏭`) in the top-right corner:
    matches both the opaque `[Esc]` keycap badge and the `⏭` skip icon at
    consistent horizontal alignment, remaining invariant to sky/wall lighting.
-2. Item-obtained result screen (`获得物品` + `点击屏幕继续`):
+2. Item-obtained result screen (Chinese or English):
    matches both the bottom-center `点击屏幕继续` prompt and the top-center
    golden `获得物品` banner (tolerating moving sparkle particles over any
    single character and translucent backdrop brightness shifts).
@@ -26,21 +26,30 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import combinations
 from pathlib import Path
-from typing import overload
+from typing import Literal, overload
 
 import cv2
 import numpy as np
 
-from maapetit.agent.game_view import hud_roi, hud_x, panel_roi, panel_x
-from maapetit.agent.img_types import Frame, MaskBool
+from maapetit.agent import video_annotations
 from maapetit.agent.daily.runtime import RESOURCE
+from maapetit.agent.game_view import (
+    hud_roi,
+    hud_x,
+    panel_roi,
+    panel_x,
+    scale_vertical_roi,
+)
+from maapetit.agent.img_types import Frame, MaskBool
 from maapetit.agent.vision import anisotropic_scale
-
 
 # Normalized 1280x720 ROIs with generous margins around calibrated UI positions.
 SKIP_ROI = (1080, 10, 195, 75)
-REWARD_TITLE_ROI = (545, 130, 195, 85)
+RESULT_TITLE_ROI = (20, 12, 330, 80)
+RESULT_TITLE_CC_THRESHOLD = 0.80
+REWARD_TITLE_ROI = (520, 130, 240, 85)
 REWARD_CONTINUE_ROI = (530, 620, 220, 80)
 
 # Auto-cooking main screen & high-quality warning modal ROIs (1280x720).
@@ -91,6 +100,9 @@ SLOT_RARE_BLOCK_RATIO = 0.20
 SLOT_RARE_CONTAMINATION_MAX = 0.08
 
 COOK_START_CC_THRESHOLD = 0.72
+DISABLED_FORK_WIDTH = 30
+DISABLED_FORK_CC_THRESHOLD = 0.88
+DISABLED_FORK_MAX_ERROR = 0.045
 COOK_START_YELLOW_MIN_RATIO = 0.45
 COOK_START_YELLOW_MIN_SAT = 75
 COOK_START_DIMMED_MIN_SAT = 65
@@ -105,10 +117,9 @@ HQ_STRUCTURAL_CANCEL_CC = 0.65
 # Quantity `+` circular button anchored immediately left of `开始烹饪` (1280x720 normalized).
 # Active state renders a bright cream-white circle (~35x35 in 16:9, ~35x32 in 16:10) with a
 # dark `+` cross at its center; disabled/MAX state drops the circle to dark grey (V~61).
-QUANTITY_PLUS_ROI_LEFT_OFFSET = 96
-QUANTITY_PLUS_ROI_RIGHT_OFFSET = 36
+QUANTITY_PLUS_HUD_X = 986
+QUANTITY_PLUS_ROI_HALF_W = 30
 QUANTITY_PLUS_ROI_HALF_H = 26
-QUANTITY_PLUS_EXPECTED_DX = 66
 QUANTITY_PLUS_EXPECTED_DY = 1
 QUANTITY_PLUS_WHITE_MAX_SAT = 70
 QUANTITY_PLUS_WHITE_MIN_VAL = 180
@@ -123,6 +134,30 @@ QUANTITY_PLUS_PATCH_RADIUS = 12
 QUANTITY_PLUS_DIAG_MIN_VAL = 180.0
 QUANTITY_PLUS_CROSS_MAX_VAL = 175.0
 QUANTITY_PLUS_CONTRAST_MIN = 45.0
+
+# Quantity slider orange circular knob anchored left of the `+` button (1280x720 normalized).
+# Vertical ROI half-height (+/-19 px) strictly stays inside the dark slider capsule below the
+# floating quantity number bubble (~30 px above the knob), while a 23 px vertical morphological
+# opening removes orange track fill bars (~19 px in 16:10, up to ~21 px in 16:9) when
+# quantity > 1 so the circular knob core stays isolated at its exact center.
+QUANTITY_SLIDER_ROI_LEFT_OFFSET = 225
+QUANTITY_SLIDER_ROI_RIGHT_OFFSET = 24
+QUANTITY_SLIDER_ROI_HALF_H = 19
+QUANTITY_SLIDER_END_OFFSET = 32
+QUANTITY_SLIDER_ORANGE_H_MIN = 12
+QUANTITY_SLIDER_ORANGE_H_MAX = 34
+QUANTITY_SLIDER_ORANGE_S_MIN = 100
+QUANTITY_SLIDER_ORANGE_V_MIN = 170
+QUANTITY_SLIDER_OPEN_H = 23
+QUANTITY_SLIDER_MIN_W = 12
+QUANTITY_SLIDER_MAX_W = 44
+QUANTITY_SLIDER_MIN_H = 23
+QUANTITY_SLIDER_MAX_H = 38
+QUANTITY_SLIDER_MIN_AREA = 220
+QUANTITY_SLIDER_MIN_FILL = 0.55
+QUANTITY_SLIDER_MAX_DY = 6
+
+_SLIDER_OPEN_KERNEL = np.ones((QUANTITY_SLIDER_OPEN_H, 1), dtype=np.uint8)
 
 _PLUS_GRID_Y, _PLUS_GRID_X = np.ogrid[
     -QUANTITY_PLUS_PATCH_RADIUS : QUANTITY_PLUS_PATCH_RADIUS + 1,
@@ -141,38 +176,43 @@ _PLUS_DIAG_MASK = (
 )
 
 # Left-arc annulus masks (excluding the top-right swap icon and bottom-right count badge),
-# cached per horizontal squeeze.
-_SLOT_MASK_CACHE: dict[float, tuple[int, MaskBool, MaskBool]] = {}
+# cached per (horizontal_scale, vertical_scale) squeeze.
+_SLOT_MASK_CACHE: dict[tuple[float, float], tuple[int, int, MaskBool, MaskBool]] = {}
 
 
-def _slot_masks(horizontal_scale: float) -> tuple[int, MaskBool, MaskBool]:
-    """Return slot patch half-width plus rim/background masks for the current squeeze.
+def _slot_masks(
+    horizontal_scale: float,
+    vertical_scale: float = 1.0,
+) -> tuple[int, int, MaskBool, MaskBool]:
+    """Return slot patch half-extents plus rim/background masks for the current squeeze.
 
     The ingredient column is edge-anchored, so on ultrawide its circular slots become
-    horizontal ellipses in the normalized frame: x offsets shrink by `horizontal_scale`
-    while y offsets stay at reference scale. The masks are evaluated in reference-pixel
-    space so the original rim/background thresholds remain valid.
+    horizontal ellipses (`horizontal_scale < 1`) and on 16:10 fullscreen they become
+    vertical ellipses (`vertical_scale < 1`) in the normalized 1280x720 frame. The masks
+    are evaluated in reference-pixel space so the original rim/background thresholds
+    remain valid across 16:9, 16:10, and 21:9.
     """
-    scale = min(1.0, max(0.4, float(horizontal_scale)))
-    cached = _SLOT_MASK_CACHE.get(scale)
+    sx = min(1.0, max(0.4, float(horizontal_scale)))
+    sy = min(1.0, max(0.5, float(vertical_scale)))
+    key = (sx, sy)
+    cached = _SLOT_MASK_CACHE.get(key)
     if cached is not None:
         return cached
-    half_width = (
-        SLOT_PATCH_RADIUS if scale >= 0.999 else max(1, int(np.ceil(35.0 * scale)))
-    )
+    half_width = SLOT_PATCH_RADIUS if sx >= 0.999 else max(1, int(np.ceil(35.0 * sx)))
+    half_height = SLOT_PATCH_RADIUS if sy >= 0.999 else max(1, int(np.ceil(35.0 * sy)))
     gy, gx = np.ogrid[
-        -SLOT_PATCH_RADIUS : SLOT_PATCH_RADIUS + 1,
+        -half_height : half_height + 1,
         -half_width : half_width + 1,
     ]
-    ref_x = gx if scale >= 0.999 else gx / scale
-    ref_y = gy
+    ref_x = gx if sx >= 0.999 else gx / sx
+    ref_y = gy if sy >= 0.999 else gy / sy
     dist = np.hypot(ref_x, ref_y)
     ang = np.degrees(np.arctan2(ref_y, ref_x))
     left_arc = (ang >= 100.0) | (ang <= -90.0)
     rim = (dist >= 32.0) & (dist <= 35.0) & left_arc
     bg = (dist >= 24.0) & (dist <= 29.0) & left_arc
-    cached = (half_width, rim, bg)
-    _SLOT_MASK_CACHE[scale] = cached
+    cached = (half_width, half_height, rim, bg)
+    _SLOT_MASK_CACHE[key] = cached
     return cached
 
 
@@ -187,7 +227,7 @@ SKIP_DY_MAX = 5
 
 REWARD_CONTINUE_CC_THRESHOLD = 0.72
 REWARD_TITLE_CC_THRESHOLD = 0.72
-REWARD_TITLE_CHAR_CC_THRESHOLD = 0.80
+REWARD_TITLE_STRIP_CC_THRESHOLD = 0.80
 REWARD_TITLE_GOLD_MIN_RATIO = 0.08
 
 
@@ -215,7 +255,7 @@ class CookStartButton:
     score: float
     yellow_ratio: float
     enabled: bool
-    kind: str = "start"  # "start" | "start_hq" | "insufficient"
+    kind: Literal["start", "start_hq", "insufficient"] = "start"
     dimmed_yellow_ratio: float = 0.0
 
     @property
@@ -233,6 +273,13 @@ class QuantityPlusButton:
     click_point: tuple[int, int]
     box: tuple[int, int, int, int]
     contrast: float
+
+
+@dataclass(frozen=True)
+class QuantitySliderKnob:
+    center: tuple[int, int]
+    box: tuple[int, int, int, int]
+    drag_end: tuple[int, int]
 
 
 @dataclass(frozen=True)
@@ -269,36 +316,61 @@ class _SkipTemplates:
 
 
 @dataclass(frozen=True)
-class _RewardTitleTemplates:
+class _RewardTemplates:
+    continue_gray: Frame
     title_gray: Frame
-    char_slices: tuple[tuple[int, Frame], ...]
+    strips: tuple[tuple[int, Frame], ...]
 
 
 class CookingVision:
-    """Fast (<1ms) background-invariant detector for cooking screens & safety guards."""
+    """Chinese and English cooking detectors with shared ingredient quality guards."""
 
     def __init__(
         self,
-        image_root: Path = RESOURCE / "image" / "exploration",
+        image_root: Path = RESOURCE / "image" / "cooking",
         *,
         horizontal_scale_fn: Callable[[], float] | None = None,
+        vertical_scale_fn: Callable[[], float] | None = None,
     ):
         self._image_root = image_root
         self._horizontal_scale_fn = horizontal_scale_fn
-        self._scaled_cache: dict[tuple[int, float], Frame] = {}
-        self._mask_cache: dict[tuple[int, float], Frame] = {}
-        self._title_cache: dict[float, _RewardTitleTemplates] = {}
-        self._skip_cache: dict[float, _SkipTemplates] = {}
+        self._vertical_scale_fn = vertical_scale_fn
+        self._scaled_cache: dict[tuple[int, float, float], Frame] = {}
+        self._mask_cache: dict[tuple[int, float, float], Frame] = {}
+        self._reward_cache: dict[tuple[float, float], tuple[_RewardTemplates, ...]] = {}
+        self._skip_cache: dict[tuple[float, float], _SkipTemplates] = {}
         self._skip: _SkipTemplates | None = None
-        self._reward_title: _RewardTitleTemplates | None = None
-        self._continue_gray: Frame | None = None
-        self._start_btn_gray: Frame | None = None
-        self._start_btn_hq_gray: Frame | None = None
-        self._insufficient_btn_gray: Frame | None = None
-        self._explore_btn_gray: Frame | None = None
-        self._hq_title_gray: Frame | None = None
-        self._hq_cancel_gray: Frame | None = None
-        self._load_templates()
+        self._load_skip()
+        self._miracle_markers = tuple(
+            marker for name in ("miracle_fork", "miracle_feast_en")
+            if (marker := self._gray(name)) is not None
+        )
+        self._perfect = self._gray("perfect_en")
+        self._rewards = tuple(
+            pair for suffix in ("", "_en")
+            if (pair := self._load_reward(suffix)) is not None
+        )
+        variants: tuple[tuple[Literal["start", "start_hq"], str], ...] = (
+            ("start", "start_btn"), ("start_hq", "start_btn_hq"), ("start", "start_btn_en"),
+        )
+        self._starts = tuple(
+            (kind, template)
+            for kind, name in variants
+            if (template := self._gray(name)) is not None
+        )
+        self._explore = tuple(
+            template for name in ("explore_btn", "explore_btn_en")
+            if (template := self._gray(name)) is not None
+        )
+        self._insufficient = tuple(
+            template for suffix in ("", "_en")
+            if (template := self._gray(f"insufficient_btn{suffix}")) is not None
+        )
+        self._warnings = tuple(
+            (title, cancel) for suffix in ("", "_en")
+            if (title := self._gray(f"hq_title{suffix}")) is not None
+            and (cancel := self._gray(f"hq_cancel{suffix}")) is not None
+        )
 
     def horizontal_scale(self) -> float:
         """Ultrawide horizontal squeeze of the frames this detector is fed."""
@@ -309,6 +381,15 @@ class CookingVision:
         except Exception:
             return 1.0
 
+    def vertical_scale(self) -> float:
+        """16:10 vertical squeeze of the frames this detector is fed."""
+        if self._vertical_scale_fn is None:
+            return 1.0
+        try:
+            return min(1.0, max(0.5, float(self._vertical_scale_fn())))
+        except Exception:
+            return 1.0
+
     @overload
     def _scaled(self, template: Frame) -> Frame: ...
 
@@ -316,16 +397,17 @@ class CookingVision:
     def _scaled(self, template: None) -> None: ...
 
     def _scaled(self, template: Frame | None) -> Frame | None:
-        """Narrow a template by the current horizontal squeeze (cached per scale)."""
+        """Resize a template by the current horizontal/vertical squeeze (cached per scale pair)."""
         if template is None:
             return None
-        scale = self.horizontal_scale()
-        if scale >= 0.999:
+        sx = self.horizontal_scale()
+        sy = self.vertical_scale()
+        if sx >= 0.999 and sy >= 0.999:
             return template
-        key = (id(template), scale)
+        key = (id(template), sx, sy)
         cached = self._scaled_cache.get(key)
         if cached is None:
-            cached = anisotropic_scale(template, scale_x=scale)
+            cached = anisotropic_scale(template, scale_x=sx, scale_y=sy)
             self._scaled_cache[key] = cached
         return cached
 
@@ -336,7 +418,7 @@ class CookingVision:
     def _scaled_mask(self, mask: None) -> None: ...
 
     def _scaled_mask(self, mask: Frame | None) -> Frame | None:
-        """Narrow a binary 0/255 mask in lockstep with its template.
+        """Resize a binary 0/255 mask in lockstep with its template.
 
         `cv2.matchTemplate(..., mask=...)` requires the mask and template to have exactly
         the same size. Nearest-neighbour keeps the mask binary instead of producing the
@@ -344,15 +426,17 @@ class CookingVision:
         """
         if mask is None:
             return None
-        scale = self.horizontal_scale()
-        if scale >= 0.999:
+        sx = self.horizontal_scale()
+        sy = self.vertical_scale()
+        if sx >= 0.999 and sy >= 0.999:
             return mask
-        key = (id(mask), scale)
+        key = (id(mask), sx, sy)
         cached = self._mask_cache.get(key)
         if cached is None:
-            width = max(1, round(mask.shape[1] * scale))
+            width = max(1, round(mask.shape[1] * sx))
+            height = max(1, round(mask.shape[0] * sy))
             cached = np.ascontiguousarray(
-                cv2.resize(mask, (width, mask.shape[0]), interpolation=cv2.INTER_NEAREST)
+                cv2.resize(mask, (width, height), interpolation=cv2.INTER_NEAREST)
             )
             self._mask_cache[key] = cached
         return cached
@@ -362,14 +446,16 @@ class CookingVision:
         return None if scaled is None else scaled.astype(bool)
 
     def _scaled_skip(self) -> _SkipTemplates | None:
-        """Skip templates *and their masks* re-baked for the current horizontal squeeze."""
+        """Skip templates *and their masks* re-baked for the current squeeze."""
         skip = self._skip
         if skip is None:
             return None
-        scale = self.horizontal_scale()
-        if scale >= 0.999:
+        sx = self.horizontal_scale()
+        sy = self.vertical_scale()
+        if sx >= 0.999 and sy >= 0.999:
             return skip
-        cached = self._skip_cache.get(scale)
+        key = (sx, sy)
+        cached = self._skip_cache.get(key)
         if cached is None:
             cached = _SkipTemplates(
                 esc_bgr=self._scaled(skip.esc_bgr),
@@ -379,36 +465,65 @@ class CookingVision:
                 icon_fill_mask=self._scaled_bool_mask(skip.icon_fill_mask),
                 icon_outline_mask=self._scaled_bool_mask(skip.icon_outline_mask),
             )
-            self._skip_cache[scale] = cached
+            self._skip_cache[key] = cached
         return cached
 
-    def _scaled_reward_title(self) -> _RewardTitleTemplates | None:
-        """Reward-title templates re-baked for the current horizontal squeeze."""
-        title = self._reward_title
-        if title is None:
-            return None
-        scale = self.horizontal_scale()
-        if scale >= 0.999:
-            return title
-        cached = self._title_cache.get(scale)
-        if cached is None:
-            cached = _RewardTitleTemplates(
-                title_gray=anisotropic_scale(title.title_gray, scale_x=scale),
-                char_slices=tuple(
-                    (round(offset * scale), anisotropic_scale(slice_gray, scale_x=scale))
-                    for offset, slice_gray in title.char_slices
-                ),
+    def _scaled_rewards(self) -> tuple[_RewardTemplates, ...]:
+        """Scale each localized title, its strips and its matching prompt together."""
+        key = self.horizontal_scale(), self.vertical_scale()
+        if min(key) >= 0.999:
+            return self._rewards
+        if key not in self._reward_cache:
+            self._reward_cache[key] = tuple(
+                _RewardTemplates(
+                    continue_gray=self._scaled(pair.continue_gray),
+                    title_gray=self._scaled(pair.title_gray),
+                    strips=tuple((round(x * key[0]), self._scaled(strip)) for x, strip in pair.strips),
+                )
+                for pair in self._rewards
             )
-            self._title_cache[scale] = cached
-        return cached
+        return self._reward_cache[key]
 
-    def panel_roi(self, roi: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    def _vertical_union_roi(
+        self,
+        roi: tuple[int, int, int, int],
+        *,
+        anchors: tuple[int, ...],
+    ) -> tuple[int, int, int, int]:
+        """Widen a ROI vertically on 16:10 frames to cover its candidate vertical anchors."""
+        sy = self.vertical_scale()
+        if sy >= 0.999:
+            return roi
+        x, y, w, h = roi
+        top = y
+        bottom = y + h
+        for anchor_y in anchors:
+            _, ay, _, ah = scale_vertical_roi(roi, sy, anchor_y=anchor_y, pad_y=2)
+            top = min(top, ay)
+            bottom = max(bottom, ay + ah)
+        top = max(0, min(719, top))
+        bottom = max(top + 1, min(720, bottom))
+        return (x, top, w, bottom - top)
+
+    def panel_roi(
+        self,
+        roi: tuple[int, int, int, int],
+        *,
+        vertical_anchors: tuple[int, ...] = (),
+    ) -> tuple[int, int, int, int]:
         """Map a 1280x720 centred-panel ROI onto the squeezed frame."""
-        return panel_roi(roi, self.horizontal_scale())
+        mapped = panel_roi(roi, self.horizontal_scale())
+        return self._vertical_union_roi(mapped, anchors=vertical_anchors) if vertical_anchors else mapped
 
-    def hud_roi(self, roi: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    def hud_roi(
+        self,
+        roi: tuple[int, int, int, int],
+        *,
+        vertical_anchors: tuple[int, ...] = (),
+    ) -> tuple[int, int, int, int]:
         """Map a 1280x720 edge-anchored HUD ROI onto the squeezed frame."""
-        return hud_roi(roi, self.horizontal_scale())
+        mapped = hud_roi(roi, self.horizontal_scale())
+        return self._vertical_union_roi(mapped, anchors=vertical_anchors) if vertical_anchors else mapped
 
     def _load_image(self, filename: str, flags: int) -> Frame | None:
         path = self._image_root / filename
@@ -417,7 +532,7 @@ class CookingVision:
         raw = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), flags)
         return np.ascontiguousarray(raw) if raw is not None else None
 
-    def _load_templates(self) -> None:
+    def _load_skip(self) -> None:
         esc_raw = self._load_image("cook_skip_esc.png", cv2.IMREAD_UNCHANGED)
         ico_raw = self._load_image("cook_skip_icon.png", cv2.IMREAD_UNCHANGED)
         if (
@@ -448,47 +563,23 @@ class CookingVision:
                 icon_outline_mask=outline_mask,
             )
 
-        title_raw = self._load_image("cook_reward_title.png", cv2.IMREAD_COLOR)
-        if title_raw is not None and title_raw.ndim == 3 and title_raw.shape[1] >= 60:
-            title_gray = np.ascontiguousarray(cv2.cvtColor(title_raw, cv2.COLOR_BGR2GRAY))
-            # Split the 3 clean characters ('得', '物', '品') so a sparkle over any 1 char still matches.
-            w = title_gray.shape[1]
-            c1 = w // 3
-            c2 = (2 * w) // 3
-            char_slices = (
-                (0, np.ascontiguousarray(title_gray[:, 0 : min(w, c1 + 1)])),
-                (max(0, c1 - 1), np.ascontiguousarray(title_gray[:, max(0, c1 - 1) : min(w, c2 + 1)])),
-                (max(0, c2 - 1), np.ascontiguousarray(title_gray[:, max(0, c2 - 1) : w])),
-            )
-            self._reward_title = _RewardTitleTemplates(title_gray=title_gray, char_slices=char_slices)
+    def _gray(self, name: str) -> Frame | None:
+        return self._load_image(f"cook_{name}.png", cv2.IMREAD_GRAYSCALE)
 
-        cont_raw = self._load_image("cook_reward_continue.png", cv2.IMREAD_COLOR)
-        if cont_raw is not None and cont_raw.ndim == 3:
-            self._continue_gray = np.ascontiguousarray(cv2.cvtColor(cont_raw, cv2.COLOR_BGR2GRAY))
-
-        start_raw = self._load_image("cook_start_btn.png", cv2.IMREAD_COLOR)
-        if start_raw is not None and start_raw.ndim == 3:
-            self._start_btn_gray = np.ascontiguousarray(cv2.cvtColor(start_raw, cv2.COLOR_BGR2GRAY))
-
-        start_hq_raw = self._load_image("cook_start_btn_hq.png", cv2.IMREAD_COLOR)
-        if start_hq_raw is not None and start_hq_raw.ndim == 3:
-            self._start_btn_hq_gray = np.ascontiguousarray(cv2.cvtColor(start_hq_raw, cv2.COLOR_BGR2GRAY))
-
-        insufficient_raw = self._load_image("cook_insufficient_btn.png", cv2.IMREAD_COLOR)
-        if insufficient_raw is not None and insufficient_raw.ndim == 3:
-            self._insufficient_btn_gray = np.ascontiguousarray(cv2.cvtColor(insufficient_raw, cv2.COLOR_BGR2GRAY))
-
-        explore_raw = self._load_image("cook_explore_btn.png", cv2.IMREAD_COLOR)
-        if explore_raw is not None and explore_raw.ndim == 3:
-            self._explore_btn_gray = np.ascontiguousarray(cv2.cvtColor(explore_raw, cv2.COLOR_BGR2GRAY))
-
-        hq_title_raw = self._load_image("cook_hq_title.png", cv2.IMREAD_COLOR)
-        if hq_title_raw is not None and hq_title_raw.ndim == 3:
-            self._hq_title_gray = np.ascontiguousarray(cv2.cvtColor(hq_title_raw, cv2.COLOR_BGR2GRAY))
-
-        hq_cancel_raw = self._load_image("cook_hq_cancel.png", cv2.IMREAD_COLOR)
-        if hq_cancel_raw is not None and hq_cancel_raw.ndim == 3:
-            self._hq_cancel_gray = np.ascontiguousarray(cv2.cvtColor(hq_cancel_raw, cv2.COLOR_BGR2GRAY))
+    def _load_reward(self, suffix: str) -> _RewardTemplates | None:
+        """Keep the title and prompt in the same language, even during fades."""
+        title = self._gray(f"reward_title{suffix}")
+        prompt = self._gray(f"reward_continue{suffix}")
+        if title is None or prompt is None or title.shape[1] < 60:
+            return None
+        # Three overlapping strips tolerate a sparkle obscuring one third of either title.
+        width = title.shape[1]
+        a, b = width // 3, 2 * width // 3
+        strips = tuple(
+            (x, np.ascontiguousarray(title[:, x:end]))
+            for x, end in ((0, a + 1), (a - 1, b + 1), (b - 1, width))
+        )
+        return _RewardTemplates(prompt, title, strips)
 
     @property
     def skip_ready(self) -> bool:
@@ -496,23 +587,19 @@ class CookingVision:
 
     @property
     def reward_ready(self) -> bool:
-        return self._reward_title is not None and self._continue_gray is not None
+        return bool(self._rewards)
 
     @property
     def menu_ready(self) -> bool:
-        return self._start_btn_gray is not None
+        return bool(self._starts)
 
     @property
     def explore_ready(self) -> bool:
-        return self._explore_btn_gray is not None
+        return bool(self._explore)
 
     @property
     def auto_cook_ready(self) -> bool:
-        return (
-            self.ready
-            and self._hq_title_gray is not None
-            and self._hq_cancel_gray is not None
-        )
+        return self.ready and bool(self._warnings)
 
     @property
     def ready(self) -> bool:
@@ -544,7 +631,7 @@ class CookingVision:
         if esc_bgr is None or icon_gray is None:
             return None
         scale = self.horizontal_scale()
-        rx, ry, rw, rh = self.hud_roi(SKIP_ROI)
+        rx, ry, rw, rh = self.hud_roi(SKIP_ROI, vertical_anchors=(0,))
         if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
             return None
 
@@ -604,120 +691,95 @@ class CookingVision:
         )
         return float(gold.mean()) >= REWARD_TITLE_GOLD_MIN_RATIO
 
-    def _match_reward_title(
-        self,
-        crop_bgr: Frame,
-        title_tpl: _RewardTitleTemplates,
-    ) -> tuple[float, tuple[int, int, int, int]] | None:
-        crop_gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
-        th, tw = title_tpl.title_gray.shape[:2]
-        full_cc, fx, fy = self._safe_match_max(crop_gray, title_tpl.title_gray)
-        if full_cc >= REWARD_TITLE_CC_THRESHOLD:
-            patch = crop_bgr[fy : fy + th, fx : fx + tw]
-            if self._has_gold_title_ink(patch):
-                return (full_cc, (fx, fy, tw, th))
+    def _match_reward_title(self, crop: Frame, gray: Frame, pair: _RewardTemplates) -> float | None:
+        """Require gold ink and either a full match or two correctly spaced strips."""
+        h, w = pair.title_gray.shape[:2]
+        score, x, y = self._safe_match_max(gray, pair.title_gray)
+        if score >= REWARD_TITLE_CC_THRESHOLD and self._has_gold_title_ink(crop[y : y + h, x : x + w]):
+            return score
 
-        # Sparkle fallback: if a bright sparkle overlaps 1 character of '得物品',
-        # verify at least 2 of the 3 character slices match at their expected horizontal offsets.
-        if len(title_tpl.char_slices) == 3:
-            hits: list[tuple[int, float, int, int]] = []
-            for offset_x, ch_tpl in title_tpl.char_slices:
-                ch_cc, cx, cy = self._safe_match_max(crop_gray, ch_tpl)
-                if ch_cc >= REWARD_TITLE_CHAR_CC_THRESHOLD:
-                    hits.append((offset_x, ch_cc, cx, cy))
-            for i in range(len(hits)):
-                for j in range(i + 1, len(hits)):
-                    off_i, sc_i, xi, yi = hits[i]
-                    off_j, sc_j, xj, yj = hits[j]
-                    expected_dx = off_j - off_i
-                    if abs((xj - xi) - expected_dx) <= 3 and abs(yj - yi) <= 3:
-                        est_x = max(0, min(crop_bgr.shape[1] - tw, xi - off_i))
-                        est_y = max(0, min(crop_bgr.shape[0] - th, (yi + yj) // 2))
-                        patch = crop_bgr[est_y : est_y + th, est_x : est_x + tw]
-                        if self._has_gold_title_ink(patch):
-                            return (min(sc_i, sc_j), (est_x, est_y, tw, th))
+        # Estimate the full title origin from each strip unaffected by sparkles.
+        hits = []
+        for offset, strip in pair.strips:
+            score, x, y = self._safe_match_max(gray, strip)
+            if score >= REWARD_TITLE_STRIP_CC_THRESHOLD:
+                hits.append((score, x - offset, y))
+        for (a, ax, ay), (b, bx, by) in combinations(hits, 2):
+            if abs(ax - bx) > 3 or abs(ay - by) > 3:
+                continue
+            x = max(0, min(crop.shape[1] - w, ax))
+            y = max(0, min(crop.shape[0] - h, (ay + by) // 2))
+            if self._has_gold_title_ink(crop[y : y + h, x : x + w]):
+                return min(a, b)
+        return None
+
+    def detect_result_title(self, frame: Frame) -> Literal["miracle_feast", "perfect"] | None:
+        """The tilted fork precedes both Chinese and English titles."""
+        x, y, w, h = self.hud_roi(RESULT_TITLE_ROI, vertical_anchors=(0,))
+        if frame.ndim != 3 or frame.shape[0] < y + h or frame.shape[1] < x + w:
+            return None
+        gray = cv2.cvtColor(frame[y : y + h, x : x + w], cv2.COLOR_BGR2GRAY)
+        for marker in self._miracle_markers:
+            score, _, _ = self._safe_match_max(gray, self._scaled(marker))
+            if score >= RESULT_TITLE_CC_THRESHOLD:
+                return "miracle_feast"
+        if self._perfect is not None:
+            score, _, _ = self._safe_match_max(gray, self._scaled(self._perfect))
+            if score >= RESULT_TITLE_CC_THRESHOLD:
+                return "perfect"
         return None
 
     def detect_reward_title(self, frame: Frame) -> float | None:
         """Detect the golden `获得物品` banner alone (e.g., while `点击屏幕继续` is fading in)."""
-        title_tpl = self._scaled_reward_title()
-        if title_tpl is None or frame.ndim != 3:
+        x, y, w, h = self.panel_roi(REWARD_TITLE_ROI, vertical_anchors=(0, 360))
+        if frame.ndim != 3 or frame.shape[0] < y + h or frame.shape[1] < x + w:
             return None
-        tx0, ty0, tw, th = self.panel_roi(REWARD_TITLE_ROI)
-        if frame.shape[0] < ty0 + th or frame.shape[1] < tx0 + tw:
-            return None
-        title_match = self._match_reward_title(frame[ty0 : ty0 + th, tx0 : tx0 + tw], title_tpl)
-        return title_match[0] if title_match is not None else None
+        crop = frame[y : y + h, x : x + w]
+        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        for pair in self._scaled_rewards():
+            score = self._match_reward_title(crop, gray, pair)
+            if score is not None:
+                return score
+        return None
 
     def detect_reward(self, frame: Frame) -> CookingHit | None:
-        """Detect `获得物品` + `点击屏幕继续` cooking result screen."""
-        title_tpl = self._scaled_reward_title()
-        continue_gray = self._scaled(self._continue_gray)
-        if title_tpl is None or continue_gray is None or frame.ndim != 3:
+        """Require a matching pair of localized title and continue prompt."""
+        x, y, w, h = self.panel_roi(REWARD_CONTINUE_ROI, vertical_anchors=(360, 720))
+        tx, ty, tw, th = self.panel_roi(REWARD_TITLE_ROI, vertical_anchors=(0, 360))
+        if frame.ndim != 3 or frame.shape[0] < max(y + h, ty + th) or frame.shape[1] < max(x + w, tx + tw):
             return None
-        cx0, cy0, cw, ch = self.panel_roi(REWARD_CONTINUE_ROI)
-        tx0, ty0, tw, th = self.panel_roi(REWARD_TITLE_ROI)
-        if frame.shape[0] < max(cy0 + ch, ty0 + th) or frame.shape[1] < max(cx0 + cw, tx0 + tw):
-            return None
+        prompt = cv2.cvtColor(frame[y : y + h, x : x + w], cv2.COLOR_BGR2GRAY)
+        for pair in self._scaled_rewards():
+            score, dx, dy = self._safe_match_max(prompt, pair.continue_gray)
+            if score < REWARD_CONTINUE_CC_THRESHOLD:
+                continue
+            crop = frame[ty : ty + th, tx : tx + tw]
+            title = self._match_reward_title(crop, cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), pair)
+            if title is not None:
+                ph, pw = pair.continue_gray.shape[:2]
+                return CookingHit("reward", (x + dx + pw // 2, y + dy + ph // 2), title, score)
+        return None
 
-        cont_gray = cv2.cvtColor(frame[cy0 : cy0 + ch, cx0 : cx0 + cw], cv2.COLOR_BGR2GRAY)
-        cont_cc, lx, ly = self._safe_match_max(cont_gray, continue_gray)
-        if cont_cc < REWARD_CONTINUE_CC_THRESHOLD:
-            return None
-
-        title_bgr = frame[ty0 : ty0 + th, tx0 : tx0 + tw]
-        title_match = self._match_reward_title(title_bgr, title_tpl)
-        if title_match is None:
-            return None
-        title_cc, _ = title_match
-
-        tpl_h, tpl_w = continue_gray.shape[:2]
-        abs_cx = cx0 + lx
-        abs_cy = cy0 + ly
-        click_x = abs_cx + tpl_w // 2
-        click_y = abs_cy + tpl_h // 2
-        return CookingHit(
-            kind="reward",
-            click_point=(int(click_x), int(click_y)),
-            primary_score=title_cc,
-            secondary_score=cont_cc,
-        )
-
+    @video_annotations.show_box
     def detect_cook_button(self, frame: Frame) -> CookStartButton | None:
         """Detect bottom-right `开始烹饪` (normal or HQ-tinted) or disabled `食材不足` button."""
-        if (
-            (self._start_btn_gray is None and self._start_btn_hq_gray is None)
-            or frame.ndim != 3
-        ):
+        if not self.menu_ready or frame.ndim != 3:
             return None
         # The bottom-right cook controls keep their distance to the right screen edge;
         # treating them as a centred panel pushes the ROI ~160px left on 21:9.
-        rx, ry, rw, rh = self.hud_roi(COOK_START_BTN_ROI)
+        rx, ry, rw, rh = self.hud_roi(COOK_START_BTN_ROI, vertical_anchors=(720,))
         if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
             return None
 
         crop_bgr = frame[ry : ry + rh, rx : rx + rw]
         crop_gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
 
-        best_cc = -1.0
-        best_loc = (0, 0)
-        best_tpl: Frame | None = None
-        best_kind = "start"
-        for tpl_kind, tpl in (
-            ("start", self._scaled(self._start_btn_gray)),
-            ("start_hq", self._scaled(self._start_btn_hq_gray)),
-        ):
-            if tpl is None:
-                continue
-            cc, lx, ly = self._safe_match_max(crop_gray, tpl)
-            if cc > best_cc:
-                best_cc = cc
-                best_loc = (lx, ly)
-                best_tpl = tpl
-                best_kind = tpl_kind
-
-        if best_tpl is not None and best_cc >= COOK_START_CC_THRESHOLD:
-            lx, ly = best_loc
+        starts = ((kind, self._scaled(raw)) for kind, raw in self._starts)
+        (best_cc, lx, ly), best_kind, best_tpl = max(
+            ((self._safe_match_max(crop_gray, tpl), kind, tpl) for kind, tpl in starts),
+            key=lambda hit: hit[0][0],
+        )
+        if best_cc >= COOK_START_CC_THRESHOLD:
             th, tw = best_tpl.shape[:2]
             patch_bgr = crop_bgr[ly : ly + th, lx : lx + tw]
             hsv = cv2.cvtColor(patch_bgr, cv2.COLOR_BGR2HSV)
@@ -743,26 +805,38 @@ class CookingVision:
                 dimmed_yellow_ratio=dimmed_yellow_ratio,
             )
 
-        insufficient_gray = self._scaled(self._insufficient_btn_gray)
-        if insufficient_gray is not None:
-            ins_cc, lx, ly = self._safe_match_max(crop_gray, insufficient_gray)
-            if ins_cc >= COOK_START_CC_THRESHOLD:
-                th, tw = insufficient_gray.shape[:2]
-                patch_gray = crop_gray[ly : ly + th, lx : lx + tw]
-                if float(patch_gray.std()) >= 10.0:
-                    abs_x = rx + lx
-                    abs_y = ry + ly
-                    return CookStartButton(
-                        click_point=(int(abs_x + tw // 2), int(abs_y + th // 2)),
-                        box=(abs_x, abs_y, tw, th),
-                        score=ins_cc,
-                        yellow_ratio=0.0,
-                        enabled=False,
-                        kind="insufficient",
-                        dimmed_yellow_ratio=0.0,
-                    )
-        return None
+        if not self._insufficient:
+            return None
+        (score, lx, ly), disabled = max(
+            ((self._safe_match_max(crop_gray, tpl), tpl) for tpl in map(self._scaled, self._insufficient)),
+            key=lambda hit: hit[0][0],
+        )
+        th, tw = disabled.shape[:2]
+        if score < COOK_START_CC_THRESHOLD:
+            # Localized labels differ. The fork badge remains in place, but also
+            # appears on enabled buttons, so require its disabled brightness too.
+            fork_width = max(1, round(DISABLED_FORK_WIDTH * self.horizontal_scale()))
+            fork = disabled[:, :fork_width]
+            score, lx, ly = self._safe_match_max(crop_gray[:, : rw - tw + fork_width], fork)
+            if score < DISABLED_FORK_CC_THRESHOLD:
+                return None
+            badge = crop_gray[ly : ly + th, lx : lx + fork_width]
+            error = cv2.matchTemplate(badge, fork, cv2.TM_SQDIFF_NORMED)
+            if error[0, 0] > DISABLED_FORK_MAX_ERROR:
+                return None
+        if float(crop_gray[ly : ly + th, lx : lx + tw].std()) < 10.0:
+            return None
+        x, y = rx + lx, ry + ly
+        return CookStartButton(
+            click_point=(x + tw // 2, y + th // 2),
+            box=(x, y, tw, th),
+            score=score,
+            yellow_ratio=0.0,
+            enabled=False,
+            kind="insufficient",
+        )
 
+    @video_annotations.show_box
     def detect_quantity_plus_button(
         self,
         frame: Frame,
@@ -771,7 +845,7 @@ class CookingVision:
         """Detect the active (clickable) white circular `+` button left of `开始烹饪`.
 
         Returns `None` when the button is dimmed/disabled (already at 5x MAX or max craftable),
-        obscured, or absent. Anchors relative to `cook_btn` so both 16:9 and 16:10 layouts work.
+        obscured, or absent. Use the HUD for x and the detected Cook row for y.
         """
         if frame.ndim != 3:
             return None
@@ -780,10 +854,11 @@ class CookingVision:
             return None
 
         frame_h, frame_w = frame.shape[:2]
-        bx = btn.box[0]
+        # Localized templates crop different amounts of the Cook button.
+        expected_cx = hud_x(QUANTITY_PLUS_HUD_X, self.horizontal_scale())
         bcy = btn.click_point[1]
-        x0 = max(0, bx - QUANTITY_PLUS_ROI_LEFT_OFFSET)
-        x1 = min(frame_w, bx - QUANTITY_PLUS_ROI_RIGHT_OFFSET)
+        x0 = max(0, expected_cx - QUANTITY_PLUS_ROI_HALF_W)
+        x1 = min(frame_w, expected_cx + QUANTITY_PLUS_ROI_HALF_W)
         y0 = max(0, bcy - QUANTITY_PLUS_ROI_HALF_H)
         y1 = min(frame_h, bcy + QUANTITY_PLUS_ROI_HALF_H)
         if x1 - x0 < QUANTITY_PLUS_MIN_W or y1 - y0 < QUANTITY_PLUS_MIN_H:
@@ -799,7 +874,6 @@ class CookingVision:
             return None
 
         rad = QUANTITY_PLUS_PATCH_RADIUS
-        expected_cx = float(bx - QUANTITY_PLUS_EXPECTED_DX)
         expected_cy = float(bcy + QUANTITY_PLUS_EXPECTED_DY)
         best: tuple[float, float, QuantityPlusButton] | None = None
 
@@ -850,24 +924,104 @@ class CookingVision:
 
         return best[2] if best is not None else None
 
+    @video_annotations.show_box
+    def detect_quantity_slider_knob(
+        self,
+        frame: Frame,
+        cook_btn: CookStartButton | None = None,
+        plus_btn: QuantityPlusButton | None = None,
+    ) -> QuantitySliderKnob | None:
+        """Detect the orange circular quantity slider knob left of the active `+` button.
+
+        Returns `None` when `+` is dimmed/absent (already at MAX or max craftable) or no
+        valid circular knob is found on the track. `drag_end` stops safely left of `+`
+        so releasing the drag reaches MAX without leaving the cursor over `+`.
+        """
+        if frame.ndim != 3:
+            return None
+        plus = plus_btn if plus_btn is not None else self.detect_quantity_plus_button(frame, cook_btn)
+        if plus is None:
+            return None
+
+        frame_h, frame_w = frame.shape[:2]
+        scale = self.horizontal_scale()
+        plus_cx, plus_cy = plus.click_point
+        x0 = max(0, plus_cx - int(round(QUANTITY_SLIDER_ROI_LEFT_OFFSET * scale)))
+        x1 = min(frame_w, plus_cx - int(round(QUANTITY_SLIDER_ROI_RIGHT_OFFSET * scale)))
+        y0 = max(0, plus_cy - QUANTITY_SLIDER_ROI_HALF_H)
+        y1 = min(frame_h, plus_cy + QUANTITY_SLIDER_ROI_HALF_H)
+
+        min_w = max(8, int(round(QUANTITY_SLIDER_MIN_W * scale)))
+        max_w = max(min_w + 1, int(round(QUANTITY_SLIDER_MAX_W * scale)))
+        min_area = max(140, int(round(QUANTITY_SLIDER_MIN_AREA * scale)))
+        if x1 - x0 < min_w or y1 - y0 < QUANTITY_SLIDER_MIN_H:
+            return None
+
+        roi_hsv = cv2.cvtColor(frame[y0:y1, x0:x1], cv2.COLOR_BGR2HSV)
+        orange = (
+            (roi_hsv[:, :, 0] >= QUANTITY_SLIDER_ORANGE_H_MIN)
+            & (roi_hsv[:, :, 0] <= QUANTITY_SLIDER_ORANGE_H_MAX)
+            & (roi_hsv[:, :, 1] >= QUANTITY_SLIDER_ORANGE_S_MIN)
+            & (roi_hsv[:, :, 2] >= QUANTITY_SLIDER_ORANGE_V_MIN)
+        ).astype(np.uint8)
+        opened = cv2.morphologyEx(orange, cv2.MORPH_OPEN, _SLIDER_OPEN_KERNEL)
+        num_labels, _, stats, centroids = cv2.connectedComponentsWithStats(opened)
+        if num_labels <= 1:
+            return None
+
+        drag_end_x = max(0, min(frame_w - 1, plus_cx - int(round(QUANTITY_SLIDER_END_OFFSET * scale))))
+        best: tuple[int, float, QuantitySliderKnob] | None = None
+
+        for label_idx in range(1, num_labels):
+            lx = int(stats[label_idx, cv2.CC_STAT_LEFT])
+            ly = int(stats[label_idx, cv2.CC_STAT_TOP])
+            ww = int(stats[label_idx, cv2.CC_STAT_WIDTH])
+            hh = int(stats[label_idx, cv2.CC_STAT_HEIGHT])
+            area = int(stats[label_idx, cv2.CC_STAT_AREA])
+            if (
+                area < min_area
+                or not (min_w <= ww <= max_w)
+                or not (QUANTITY_SLIDER_MIN_H <= hh <= QUANTITY_SLIDER_MAX_H)
+            ):
+                continue
+            fill = area / float(ww * hh)
+            if fill < QUANTITY_SLIDER_MIN_FILL:
+                continue
+
+            abs_cx = int(round(x0 + float(centroids[label_idx, 0])))
+            abs_cy = int(round(y0 + float(centroids[label_idx, 1])))
+            dy = abs(abs_cy - plus_cy)
+            if dy > QUANTITY_SLIDER_MAX_DY:
+                continue
+
+            candidate = QuantitySliderKnob(
+                center=(abs_cx, abs_cy),
+                box=(x0 + lx, y0 + ly, ww, hh),
+                drag_end=(max(abs_cx, drag_end_x), plus_cy),
+            )
+            if best is None or area > best[0] or (area == best[0] and dy < best[1]):
+                best = (area, float(dy), candidate)
+
+        return best[2] if best is not None else None
+
     def detect_explore_button(self, frame: Frame) -> CookingHit | None:
         """Detect bottom-right `? 探索菜肴` button on unmastered recipe exploration screens."""
-        if self._explore_btn_gray is None or frame.ndim != 3:
+        if not self.explore_ready or frame.ndim != 3:
             return None
-        rx, ry, rw, rh = self.hud_roi(COOK_START_BTN_ROI)
+        rx, ry, rw, rh = self.hud_roi(COOK_START_BTN_ROI, vertical_anchors=(720,))
         if frame.shape[0] < ry + rh or frame.shape[1] < rx + rw:
             return None
 
         crop_bgr = frame[ry : ry + rh, rx : rx + rw]
         crop_gray = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2GRAY)
-        explore_gray = self._scaled(self._explore_btn_gray)
-        if explore_gray is None:
-            return None
-        cc, lx, ly = self._safe_match_max(crop_gray, explore_gray)
+        (cc, lx, ly), template = max(
+            ((self._safe_match_max(crop_gray, tpl), tpl) for tpl in map(self._scaled, self._explore)),
+            key=lambda hit: hit[0][0],
+        )
         if cc < COOK_EXPLORE_CC_THRESHOLD:
             return None
 
-        th, tw = explore_gray.shape[:2]
+        th, tw = template.shape[:2]
         patch_bgr = crop_bgr[ly : ly + th, lx : lx + tw]
         hsv = cv2.cvtColor(patch_bgr, cv2.COLOR_BGR2HSV)
         teal = (
@@ -969,14 +1123,15 @@ class CookingVision:
             return SlotSafetyReport(slots=(), allowed=False, blocked_reason="no_slots", max_quality=tier)
 
         f = frame.astype(np.float32)
-        rad = SLOT_PATCH_RADIUS
-        scale = self.horizontal_scale()
-        half_width, rim_mask, bg_mask = _slot_masks(scale)
-        center_x_candidates = tuple(hud_x(x, scale) for x in SLOT_CENTER_X_CANDIDATES)
-        rim_sample_dx = max(1, round(34 * scale))
+        sx = self.horizontal_scale()
+        sy = self.vertical_scale()
+        half_width, half_height, rim_mask, bg_mask = _slot_masks(sx, sy)
+        center_x_candidates = tuple(hud_x(x, sx) for x in SLOT_CENTER_X_CANDIDATES)
+        rim_sample_dx = max(1, round(34 * sx))
+        nms_min_dy = max(1, round(SLOT_NMS_MIN_DY * sy))
         candidates: list[tuple[float, int, int]] = []
         for cy in range(SLOT_SCAN_Y_MIN, SLOT_SCAN_Y_MAX + 1, 2):
-            if cy - rad < 0 or cy + rad >= frame.shape[0]:
+            if cy - half_height < 0 or cy + half_height >= frame.shape[0]:
                 continue
             best_score = 0.0
             best_cx = center_x_candidates[0]
@@ -987,7 +1142,7 @@ class CookingVision:
                 b0, g0, r0 = f[cy, sample_x]
                 if not (b0 > 195.0 and g0 > 215.0 and r0 > 220.0):
                     continue
-                patch = f[cy - rad : cy + rad + 1, cx - half_width : cx + half_width + 1]
+                patch = f[cy - half_height : cy + half_height + 1, cx - half_width : cx + half_width + 1]
                 rim_pts = patch[rim_mask]
                 rim_ok = float(((rim_pts[:, 0] > 200.0) & (rim_pts[:, 1] > 220.0) & (rim_pts[:, 2] > 225.0)).mean())
                 if rim_ok < SLOT_RIM_MIN_RATIO:
@@ -1002,17 +1157,17 @@ class CookingVision:
             if best_score >= SLOT_RIM_MIN_RATIO:
                 candidates.append((best_score, best_cx, cy))
 
-        # Non-maximum suppression vertically (slots are ~93px apart).
+        # Non-maximum suppression vertically (slots are ~93px apart at 16:9, ~84px at 16:10).
         candidates.sort(key=lambda item: item[0], reverse=True)
         picked: list[tuple[int, int]] = []
         for _, cx, cy in candidates:
-            if all(abs(cy - py) >= SLOT_NMS_MIN_DY for _, py in picked):
+            if all(abs(cy - py) >= nms_min_dy for _, py in picked):
                 picked.append((cx, cy))
         picked.sort(key=lambda item: item[1])
 
         inspected: list[IngredientSlotInspection] = []
         for cx, cy in picked:
-            patch = f[cy - rad : cy + rad + 1, cx - half_width : cx + half_width + 1]
+            patch = f[cy - half_height : cy + half_height + 1, cx - half_width : cx + half_width + 1]
             rarity = self._classify_slot_bg_pixels(patch[bg_mask])
             inspected.append(IngredientSlotInspection(rarity=rarity, center=(cx, cy)))
 
@@ -1028,13 +1183,20 @@ class CookingVision:
             return SlotSafetyReport(slots=tuple(inspected), allowed=False, blocked_reason="unknown_slot", max_quality=tier)
         return SlotSafetyReport(slots=tuple(inspected), allowed=True, blocked_reason="", max_quality=tier)
 
-    def _match_hq_modal_structure(self, frame: Frame) -> bool:
-        """Language-independent structural check for the centered high-quality confirm modal."""
-        f = frame.astype(np.float32)
-        px = lambda value: panel_x(value, self.horizontal_scale())  # noqa: E731
+    @staticmethod
+    def _check_hq_modal_bands(
+        f: Frame,
+        px: Callable[[int], int],
+        vertical_scale: float,
+    ) -> bool:
+        def py(value: int) -> int:
+            if vertical_scale >= 0.999:
+                return value
+            return max(0, min(720, round(360 + (value - 360) * vertical_scale)))
+
         # 1. Dark brown-grey header bar on left/right sides away from centered title text.
-        hdr_l = f[138:172, px(245):px(370)]
-        hdr_r = f[138:172, px(910):px(1035)]
+        hdr_l = f[py(138):py(172), px(245):px(370)]
+        hdr_r = f[py(138):py(172), px(910):px(1035)]
         hdr_ref = np.array((61.0, 65.0, 67.0), dtype=np.float32)
         hdr_l_ok = float((np.linalg.norm(hdr_l - hdr_ref, axis=2) <= 28.0).mean())
         hdr_r_ok = float((np.linalg.norm(hdr_r - hdr_ref, axis=2) <= 28.0).mean())
@@ -1042,7 +1204,7 @@ class CookingVision:
             return False
 
         # 2. Opaque cream modal body below the ingredient rows.
-        body = f[430:535, px(260):px(1020)]
+        body = f[py(430):py(535), px(260):px(1020)]
         cream_ref = np.array((212.0, 234.0, 236.0), dtype=np.float32)
         cream_ok = float((np.linalg.norm(body - cream_ref, axis=2) <= 28.0).mean())
         if cream_ok < 0.70:
@@ -1050,11 +1212,26 @@ class CookingVision:
 
         # 3. Dual dark pill buttons at the bottom of the modal (`取消` left, `开始烹饪` right).
         btn_ref = np.array((42.0, 46.0, 53.0), dtype=np.float32)
-        left_btn = f[570:605, px(435):px(620)]
-        right_btn = f[570:605, px(660):px(845)]
+        left_btn = f[py(570):py(605), px(435):px(620)]
+        right_btn = f[py(570):py(605), px(660):px(845)]
         left_ok = float((np.linalg.norm(left_btn - btn_ref, axis=2) <= 30.0).mean())
         right_ok = float((np.linalg.norm(right_btn - btn_ref, axis=2) <= 30.0).mean())
         return left_ok >= 0.55 and right_ok >= 0.55
+
+    def _match_hq_modal_scale(self, frame: Frame) -> float | None:
+        """Return the matched vertical scale for the centered high-quality confirm modal, or None."""
+        f = frame.astype(np.float32)
+        px = lambda value: panel_x(value, self.horizontal_scale())  # noqa: E731
+        sy = self.vertical_scale()
+        if self._check_hq_modal_bands(f, px, sy):
+            return sy
+        if sy < 0.999 and self._check_hq_modal_bands(f, px, 1.0):
+            return 1.0
+        return None
+
+    def _match_hq_modal_structure(self, frame: Frame) -> bool:
+        """Language-independent structural check for the centered high-quality confirm modal."""
+        return self._match_hq_modal_scale(frame) is not None
 
     def detect_high_quality_warning(
         self,
@@ -1066,35 +1243,36 @@ class CookingVision:
         if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
 
-        title_cc = 0.0
+        if not self._warnings:
+            return None
         scale = self.horizontal_scale()
-        hq_title_gray = self._scaled(self._hq_title_gray)
-        if hq_title_gray is not None:
-            tx, ty, tw, th = self.panel_roi(HQ_TITLE_ROI)
-            t_gray = cv2.cvtColor(frame[ty : ty + th, tx : tx + tw], cv2.COLOR_BGR2GRAY)
-            title_cc, _, _ = self._safe_match_max(t_gray, hq_title_gray)
-
-        cancel_cc = 0.0
+        tx, ty, tw, th = self.panel_roi(HQ_TITLE_ROI, vertical_anchors=(360,))
+        cx, cy, cw, ch = self.panel_roi(HQ_CANCEL_ROI, vertical_anchors=(360,))
+        t_gray = cv2.cvtColor(frame[ty : ty + th, tx : tx + tw], cv2.COLOR_BGR2GRAY)
+        c_gray = cv2.cvtColor(frame[cy : cy + ch, cx : cx + cw], cv2.COLOR_BGR2GRAY)
+        # Keep each title paired with its own localized cancel button.
+        title_cc, cancel_template = max(
+            ((self._safe_match_max(t_gray, self._scaled(title))[0], cancel) for title, cancel in self._warnings),
+            key=lambda pair: pair[0],
+        )
+        hq_cancel_gray = self._scaled(cancel_template)
+        cancel_cc, lx, ly = self._safe_match_max(c_gray, hq_cancel_gray)
         cancel_point = HQ_CANCEL_FALLBACK
         confirm_point = HQ_CONFIRM_FALLBACK
-        hq_cancel_gray = self._scaled(self._hq_cancel_gray)
-        if hq_cancel_gray is not None:
-            cx, cy, cw, ch = self.panel_roi(HQ_CANCEL_ROI)
-            c_gray = cv2.cvtColor(frame[cy : cy + ch, cx : cx + cw], cv2.COLOR_BGR2GRAY)
-            cancel_cc, lx, ly = self._safe_match_max(c_gray, hq_cancel_gray)
-            if cancel_cc >= HQ_STRUCTURAL_CANCEL_CC:
-                cth, ctw = hq_cancel_gray.shape[:2]
-                cancel_point = (int(cx + lx + ctw // 2), int(cy + ly + cth // 2))
-                # Both buttons live inside the centred panel: scale the offset and the
-                # clamp bounds with the same horizontal squeeze used for the ROI above.
-                dx = panel_x(HQ_CONFIRM_BUTTON_DX, scale) - panel_x(0, scale)
-                confirm_point = (
-                    int(min(panel_x(840, scale), max(panel_x(665, scale),
-                                                      cancel_point[0] + dx))),
-                    int(cancel_point[1]),
-                )
+        if cancel_cc >= HQ_STRUCTURAL_CANCEL_CC:
+            cth, ctw = hq_cancel_gray.shape[:2]
+            cancel_point = (int(cx + lx + ctw // 2), int(cy + ly + cth // 2))
+            # Both buttons live inside the centred panel: scale the offset and the
+            # clamp bounds with the same horizontal squeeze used for the ROI above.
+            dx = panel_x(HQ_CONFIRM_BUTTON_DX, scale) - panel_x(0, scale)
+            confirm_point = (
+                int(min(panel_x(840, scale), max(panel_x(665, scale),
+                                                  cancel_point[0] + dx))),
+                int(cancel_point[1]),
+            )
 
-        structural = self._match_hq_modal_structure(frame)
+        structural_scale = self._match_hq_modal_scale(frame)
+        structural = structural_scale is not None
         matched = (
             (title_cc >= HQ_TITLE_CC_THRESHOLD and cancel_cc >= HQ_CANCEL_CC_THRESHOLD)
             or (structural and (title_cc >= HQ_STRUCTURAL_TITLE_CC or cancel_cc >= HQ_STRUCTURAL_CANCEL_CC))
@@ -1106,10 +1284,15 @@ class CookingVision:
         # Fallback points are calibrated 1280x720 panel coordinates; detected points are
         # already in the frame. Map only the fallbacks so every consumer gets frame-space
         # coordinates and `Runtime.click` stays correct.
+        fallback_y = (
+            round(360 + (HQ_CANCEL_FALLBACK[1] - 360) * structural_scale)
+            if structural_scale is not None and structural_scale < 0.999
+            else HQ_CANCEL_FALLBACK[1]
+        )
         if cancel_point is HQ_CANCEL_FALLBACK or cancel_point == HQ_CANCEL_FALLBACK:
-            cancel_point = (panel_x(HQ_CANCEL_FALLBACK[0], scale), HQ_CANCEL_FALLBACK[1])
+            cancel_point = (panel_x(HQ_CANCEL_FALLBACK[0], scale), fallback_y)
         if confirm_point is HQ_CONFIRM_FALLBACK or confirm_point == HQ_CONFIRM_FALLBACK:
-            confirm_point = (panel_x(HQ_CONFIRM_FALLBACK[0], scale), HQ_CONFIRM_FALLBACK[1])
+            confirm_point = (panel_x(HQ_CONFIRM_FALLBACK[0], scale), fallback_y)
 
         return HighQualityWarningHit(
             cancel_point=cancel_point,
@@ -1250,6 +1433,7 @@ class CookingSkipController:
             if allow_standalone_reward and self.is_menu_armed(now):
                 rew_hit = self._vision.detect_reward(frame)
                 if rew_hit is not None:
+                    self._reward_fade_since = None
                     return CookingStepDecision(
                         "esc",
                         "reward",
@@ -1257,6 +1441,22 @@ class CookingSkipController:
                         primary_score=rew_hit.primary_score,
                         secondary_score=rew_hit.secondary_score,
                     )
+                title_score = self._vision.detect_reward_title(frame)
+                if title_score is not None:
+                    if self._reward_fade_since is None:
+                        self._reward_fade_since = now
+                    if (now - self._reward_fade_since) < self.reward_fade_hold:
+                        return CookingStepDecision("none", "reward_fade", primary_score=title_score)
+                    return CookingStepDecision(
+                        "esc",
+                        "reward",
+                        cooldown=self.reward_cooldown,
+                        primary_score=title_score,
+                        secondary_score=0.0,
+                    )
+                self._reward_fade_since = None
+            else:
+                self._reward_fade_since = None
             return CookingStepDecision("none", "idle")
 
         if now > self._armed_until:

@@ -31,7 +31,7 @@ MaaPetit runs as a single desktop process (`MaaPetit.exe`, built from the Tauri 
 |  - registration.py (@agent_action / @agent_recognition + FailureEvidence|
 |  - task_control.py (ForegroundSession) & mouse_guard.py (SHM client)    |
 |  - ort_ctypes.py v2 -> maafw/onnxruntime_maa.dll (fish_det, coastal_seg)|
-|  - navigation/ (5 modules), fishing/cooking/daily/resident-assist loops |
+|  - navigation/ (6 modules), fishing/cooking/daily/resident-assist loops |
 +-------------------------------------------------------------------------+
 
 External setup sidecar (src/maapetit/mcp.py):
@@ -47,11 +47,11 @@ The frontend uses React 19, Vite, and Zustand stores, sharing the same bundle be
 - **Theme engine**: supports dark and light modes with 8 accent presets (`quece` default, `petit`, `starlight`, `sakura`, `terracotta`, `violet`, `twilight`, `crimson`) under `client/src/themes/presets/accents/`.
 - **Offline planning workbenches**: pure client-side calculators requiring no game connection:
   - `client/src/utils/cropPlantingData.ts`: 17 crops, 68 radiant crop kings, 153 fruit entries, 6 mutation color tags, 5-tier `RADIANT_PITY_TABLE`, and 12 planting progression levels (`PLANTING_LEVELS`).
-  - `client/src/utils/flowerHybrid.ts`: 4 categories, 14 flower families (7 permanent, 6 starry sea, 1 seasonal) (up to 300 planted slots).
+  - `client/src/utils/flowerHybrid.ts` defines 14 flower families and scores layouts. `flowerSolver.ts` selects layouts in a Web Worker, with a synchronous quick search as a fallback. Simulations allow up to 999 plants per color or in total for automatic splits.
   - `client/src/utils/cuisineRecipes.ts`: all 165 recipes (`simple`: 44, `signature`: 43, `banquet`: 32, `free`: 9, `secret`: 25, `miracle`: 8, `mysterious`: 4) across 4 cookware types and 8 buff categories.
 
   - The creature, neighbor and starsea views (`CreatureWorkbenchModal.tsx`, `NeighborWorkbenchModal.tsx`, `StarseaWorkbenchModal.tsx`) also live in `client/src/components/`.
-- **Mobile layout**: `hooks/useIsMobile.ts` tracks viewport changes below the 768 px breakpoint. See `MobileNavTrigger.tsx` and `MobileSheet.tsx` in `components/shell/` for narrow-screen navigation.
+- **Mobile layout**: `hooks/useIsMobile.ts` tracks viewport changes below the 768 px breakpoint. The navigation column never disappears: crossing the 1023 px breakpoint automatically collapses it to a 56 px icon rail (icons plus hairline group dividers) or expands it again, and the expanded state always reflows the main column inline instead of using an overlay. Manual toggles override the current state until the next breakpoint crossing. Collapsing and expanding share one transition selected by `data-nav-collapsed` on the `mp-nav-shell` wrapper (`.mp-nav-rail` / `.mp-nav-fade` / `.mp-nav-fade-collapsed` in `maapetit.css`): the rail width and the status-bar seam block interpolate at the same speed while expanded labels fade out before the rail markers fade in, and the reverse happens on expansion. The app's interface-motion switch and the system reduced-motion preference turn the whole transition into an instant switch. Narrow-screen sheets keep using `MobileSheet.tsx` in `components/shell/`.
 
 ## Tauri 2 Rust Host (`client/src-tauri/`)
 
@@ -59,6 +59,7 @@ The frontend uses React 19, Vite, and Zustand stores, sharing the same bundle be
 
 - **`crates/maapetit-core/src/commands/`**: Core command handlers covering MaaFramework lifecycle (`maa_core.rs`, `maa_agent.rs`), fishing harvest aggregation (`fishing_stats.rs`), update mirror probing and delta patching (`update.rs`, `update_mirrors.rs`), diagnostic bundles (`task_diagnostics.rs`, `diagnostic_upload.rs`), and telemetry (`telemetry.rs`). Shell-only tray/window/overlay commands live in `src/commands/`.
 - **Host services**: `commands/aggregator.rs` shares a process-local cache between IPC and HTTP. `user_routes.rs` manages route files that the Agent validates again. `debug_overlay.rs` manages the debug HUD and local UDP receiver, while `storage_cleanup.rs` enforces age and size limits on caches and logs.
+- **`crates/maapetit-core/src/single_instance.rs`**: folder-scoped single-instance lock. The scope is a SHA-256 hash over the normalized data directory and current user identity; on Windows a named pipe (`FILE_FLAG_FIRST_PIPE_INSTANCE` + current-user SID DACL + Medium integrity label) serves as both the mutex and the wake channel, so an unelevated double-click wakes and focuses the elevated instance without another UAC prompt; on Unix it combines `flock`, a per-user runtime-directory Unix socket, and a `poll` self-pipe for shutdown. The probe runs before UAC self-elevation and WebView2 detection, and in-app restarts hand the lock over through `--replace-pid` / `MAAPETIT_REPLACE_PID`.
 - **`crates/maapetit-core/src/mouse_guard.rs`**: hosts a low-level Windows mouse hook (`WH_MOUSE_LL`) controlled over named shared memory (`"MPMG"`, magic `0x4D50_4D47`) so background synthetic clicks are never deflected by physical mouse movement.
 - **`src/webview2/`**: detects missing Microsoft Edge WebView2 runtimes on clean Windows installations (`detection.rs`, `dialog.rs`, `install.rs`) and guides bootstrap installation.
 
@@ -78,10 +79,10 @@ Standard 8-bit window capture blows out highlights and shifts UI template colors
 
 `hdrCaptureMode` (`auto` by default, `force`, or `off`) is desktop-only (`isTauri()`); switching between `off` and `auto`/`force` requires reconnecting, whereas `hdrBrightness` (`50%` to `150%`, step `5%`) updates an atomic multiplier live without reconnecting. On the Python side, `coastal_samples.py`, `telemetry.py`, and `fishing_vision.py` recognize `custom+hwnd` controller metadata and exempt Windows Graphics Capture border pixels properly.
 
-### Axum Web Server (`crates/maapetit-core/src/web_server.rs`, `events.rs`)
+### Axum Web Server (`crates/maapetit-web`)
 
-- **Port & binding**: defaults to `DEFAULT_PORT = 12701` (probing `12702..` if busy). Binds `127.0.0.1` by default, or `0.0.0.0` when `allowLanAccess` is enabled; changing port or LAN binding requires restarting the application.
-- **Endpoints**: serves the compiled frontend SPA alongside `/ws` (WebSocket state, log, and frame stream), `/interface`, `/account-state`, `/fishing-stats`, `/logs`, `/heartbeat`, `/maa/state`, `/maa/devices`, `/maa/windows`, and `/maa/instances/:id/*` for instance queue control and live screenshots from phones or LAN browsers.
+- **Port and binding** — The default is `127.0.0.1:12701`. The desktop can try the next port when busy and binds `0.0.0.0` only after the user confirms `allowLanHttp` and restarts. The daemon requires an available port and a separate `--allow-lan` flag for LAN access. Both serve unencrypted HTTP.
+- **Endpoints** under `/api` include `/ws` (WebSocket state, log, and frame stream), `/interface`, `/account-state`, `/fishing-stats`, `/logs`, `/heartbeat`, `/maa/state`, `/maa/devices`, `/maa/windows`, and `/maa/instances/:id/*` for instance queue control and live screenshots from phones or LAN browsers.
 
 ## Python 3.12 Agent Core (`maapetit.agent`)
 
@@ -103,15 +104,25 @@ Rather than shipping a separate `onnxruntime` Python wheel, `ort_ctypes.py` bind
 
 ### Navigation & Vision Subsystems
 
-- **`navigation/` (5 modules)**:
+- **`navigation/` (6 modules)**:
   - `models.py`: shared coordinates, result structs, and `NavigationError` / `GameWindowClosed` exceptions.
   - `controller.py`: keyboard/camera movement primitives integrated with `ForegroundSession`.
   - `beacon_nav.py`: 3D HUD tracking-beacon visual servoing.
   - `map_return.py`: opens the `M` map for multi-ring 2D position matching, computes 360-degree sea bearings to walk back to the coast when starting inland or drifting off course, clears temporary tracking pins, and emits an immediate in-place message if started inside town or beside freshwater.
   - `smooth_turn.py`: S-curve 180-degree camera turnaround servo written in pure Python (`ctypes` / math only, zero `cv2` or `numpy` dependency) for rock/dead-end reversals during coastal patrol.
+  - `water_edge.py`: pond shoreline Pure Pursuit planner. Builds an on-bank walking ribbon offset 50 px from the segmented water mask and runs a quarter-resolution geodesic BFS to emit a bank-hugging `LineContour2DPlan`; locks clockwise or counter-clockwise patrol direction, with the task layer falling back to white-line planning on shoreline gaps.
 - **Fishing, Radiant Catches & Safe Auto-Eat**:
   - `fish_rarity.py` and `fishing_vision.py`: combine `fish_det.onnx` shadow detection with `recognize_catch_info()`, matching dialogue bubbles against `ALL_KNOWN_FISH_NAMES` (the union of `ACTIVE_FISH_NAMES` and `EXTRA_FISH_NAMES`) to record first-time catches and radiant individuals (`fishing_stats.py` + `FishingReportPanel.tsx`).
   - `food_vision.py`: verifies an unobstructed main HUD before pressing `Z` to consume stamina food so popups or transitions do not swallow keystrokes.
+
+### Orchard map and route planner
+
+- `navigation/orchard_view.py` uses `GameViewport` on a normalized 1280×720 capture. Near the edges or with unusually sized labels, it uses `navigation/map_player_locator.py` to confirm the orange arrow for that label. White off-screen arrows only indicate a pan direction. The task layer coordinates map controls and recovery with `navigation/map_return.py`.
+- `Atlas` in `orchard_map.py` hides the UID and nameplates before stitching. Registration excludes fixed controls and mask boundaries. If the first frame fails to match, edge selections narrow the search. Matching views must agree on the measured position. The selection code includes a version digest of both images, crown coordinates and exclusions. Unknown terrain, water and exclusions remain impassable.
+- Manual tree selection and exclusions target irregular, single-level groves. Regular rows keep the existing blind and line-guided routes. The offline picker displays the map, selections and an optional legend from its caller. The caller owns task instructions and result semantics. Some plants do not appear on the map, so candidate counts cannot measure coverage.
+- `Route.approach` in `orchard_navigation.py` plans each leg using measured positions. Filtering the next goals preserves the full set of trunks and their spacing for avoidance and positioning. A return visit generates no facing input and preserves the outstanding targets. The planner has no window or input access and cannot infer elevation or maturity from the map.
+- `OrchardLocator.position` in `navigation/orchard_view.py` holds the reference image, atlas and edge hints for live positioning. Offline selections own the selection code and map data. `orchard.py` handles reference coordinates, registration and motion estimates.
+- `action/tree_chopping_controls.py` shares input release, walking and food checks across routes. Map selection runs inside `continuous_foreground()` so nested input stops on focus loss. The task supplies the verified account and game-day clock to the ledger. Reservations, wood receipts and pickup checks have independent lifetimes.
 
 ### DirectML and Humanized Mouse Motion
 

@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from collections.abc import Generator
 from datetime import datetime
 import json
 import sys
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 
 CLIENT_EVENT_PREFIX = "__MAAPETIT_EVENT_V1__"
+
+RadiantCatchMode = Literal["coastal", "inland_lake"]
+RADIANT_CATCH_MODES: tuple[RadiantCatchMode, ...] = ("coastal", "inland_lake")
 
 
 def _write_event_line(line: str) -> None:
@@ -18,6 +24,34 @@ def _write_event_line(line: str) -> None:
     except (BrokenPipeError, OSError, UnicodeError):
         # The host may be shutting down while a task is finishing.
         pass
+
+
+class FishingCatchWatch:
+    """One alert per five-minute dry spell, independent of patrol stop policy."""
+
+    def __init__(self, task: int | None, started: float) -> None:
+        self._task = task
+        self._since = started
+        self._cycle = 1
+        self._alerted = False
+
+    def patrol(self, now: float) -> None:
+        if not self._alerted and now - self._since >= 300:
+            self._alerted = True
+            self._emit(True)
+
+    def caught(self, now: float) -> None:
+        self._since = now
+        if self._alerted:
+            self._emit(False)
+            self._cycle += 1
+            self._alerted = False
+
+    def _emit(self, active: bool) -> None:
+        if type(self._task) is not int or self._task <= 0:
+            return
+        data = {"task": self._task, "cycle": self._cycle, "active": active}
+        _write_event_line("__MAAPETIT_FISHING_NO_CATCH_V2__" + json.dumps(data))
 
 
 def emit_client_event(kind: str, data: dict[str, Any]) -> None:
@@ -32,15 +66,42 @@ def emit_client_event(kind: str, data: dict[str, Any]) -> None:
     _write_event_line(CLIENT_EVENT_PREFIX + encoded)
 
 
-def emit_radiant_catch(*, fish_name: str | None, cast_index: int | None) -> None:
-    """Notify the client that coastal fishing caught a confirmed radiant fish."""
+def emit_radiant_catch(
+    *,
+    mode: RadiantCatchMode,
+    fish_name: str | None,
+    cast_index: int | None,
+) -> None:
+    """Notify the client that a radiant fish was caught in the given fishing mode."""
+    if mode not in RADIANT_CATCH_MODES:
+        raise ValueError(f"unsupported radiant-catch mode: {mode!r}")
     normalized_name = " ".join(str(fish_name or "").split())[:40] or None
     normalized_cast = max(0, int(cast_index)) if cast_index is not None else None
     emit_client_event(
         "fishing.radiant_catch",
         {
-            "mode": "coastal",
+            "mode": mode,
             "fish_name": normalized_name,
             "cast_index": normalized_cast,
         },
     )
+
+
+_tree_task: ContextVar[int | None] = ContextVar("tree_task", default=None)
+
+
+@contextmanager
+def tree_task(task: int | None) -> Generator[None]:
+    """Scope cumulative route counts to just this native action."""
+    token = _tree_task.set(task if type(task) is int and task > 0 else None)
+    try:
+        yield
+    finally:
+        _tree_task.reset(token)
+
+
+def report_tree_count(count: int, unit: str = "points") -> None:
+    task = _tree_task.get()
+    if task is not None:
+        data = {"task": task, "unit": unit, "count": count}
+        _write_event_line("__MAAPETIT_TREE_COUNT_V1__" + json.dumps(data))

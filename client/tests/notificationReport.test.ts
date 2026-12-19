@@ -3,20 +3,6 @@ import i18n from '@/i18n';
 import { buildNotificationPreview, buildNotificationReport } from '@/utils/notificationReport';
 import { renderPlain, renderQqMarkdown } from '@/utils/notificationRenderers';
 
-vi.mock('@/i18n', async () => {
-  const { createInstance } = await import('i18next');
-  const { default: en } = await import('@/i18n/locales/en-US');
-  const { default: zh } = await import('@/i18n/locales/zh-CN');
-  const instance = createInstance();
-  await instance.init({
-    lng: 'en-US',
-    fallbackLng: 'en-US',
-    resources: { 'en-US': { translation: en }, 'zh-CN': { translation: zh } },
-    interpolation: { escapeValue: false },
-  });
-  return { default: instance };
-});
-
 afterEach(async () => { await i18n.changeLanguage('en-US'); });
 
 describe('plain notification report', () => {
@@ -262,6 +248,10 @@ it('dates progress and stopped titles and keeps completeness warnings out of pro
     expect(md.split('\n')[0]).toBe('**12-12：主账号 · 海岸巡逻钓鱼中**');
     expect(plain.content).not.toContain('无法确认本轮所有任务');
     expect(md).not.toContain('无法确认本轮所有任务');
+    const unavailable = '暂未获取到本次钓鱼统计。';
+    expect(plain.content).toContain(unavailable);
+    expect(md).toContain(unavailable);
+    expect(renderPlain(progress, { detailLevel, includeFishingStats: false }).content).not.toContain(unavailable);
   }
 
   const pondProgress = buildNotificationReport({

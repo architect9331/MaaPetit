@@ -1,4 +1,5 @@
 import type { FishingStatsAccount } from '@/components/FishingReportPanel';
+import i18n from '@/i18n';
 
 function parseUpdatedAt(value?: string | null): number {
   if (!value) return Number.MIN_SAFE_INTEGER;
@@ -18,14 +19,18 @@ export function sortFishingAccounts(accounts: readonly FishingStatsAccount[]): F
   });
 }
 
-/** 解析统计页应当展示的账号键：优先保留用户当前选择，其次选择最近活跃账号。 */
+/** 解析统计页应当展示的账号键：优先保留用户当前选择；关闭多账号统计时默认指向默认记录，否则选择最近活跃账号。 */
 export function resolvePreferredAccountKey(
   accounts: readonly FishingStatsAccount[],
   currentKey: string | null,
   backendSelectedKey?: string | null,
+  multiAccountEnabled = true,
 ): string {
   if (currentKey && accounts.some((acc) => acc.key === currentKey)) {
     return currentKey;
+  }
+  if (!multiAccountEnabled) {
+    return 'default';
   }
   const sorted = sortFishingAccounts(accounts);
   if (sorted.length > 0) {
@@ -44,12 +49,19 @@ export function buildFishingStatsApiPath(
   return `${basePath}?accountKey=${encodeURIComponent(key)}`;
 }
 
+/** 账号显示名：后端为默认账本固定返回中文「默认记录」，按界面语言替换；UID 账号保持原样。 */
+export function localizeFishingAccountLabel(key: string, label: string | null | undefined): string {
+  if (key === 'default') return i18n.t('stats.page.account.default');
+  return label ?? key;
+}
+
 /** 格式化账号下拉选项文案。 */
 export function formatFishingAccountOption(account: FishingStatsAccount): string {
+  const label = localizeFishingAccountLabel(account.key, account.label);
   if (account.days_count > 0) {
-    return `${account.label}（${account.days_count} 天）`;
+    return i18n.t('stats.page.account.option', { label, days: account.days_count });
   }
-  return account.label;
+  return label;
 }
 
 /** 生成按账号区分的导出文件名。 */
@@ -86,7 +98,87 @@ export function resolveClearAccountTarget(
     return null;
   }
   const accounts = data?.accounts ?? [];
-  const label = accounts.find((acc) => acc.key === loadedKey)?.label ?? null;
+  const rawLabel = accounts.find((acc) => acc.key === loadedKey)?.label ?? null;
+  const label = rawLabel === null ? null : localizeFishingAccountLabel(loadedKey, rawLabel);
   const isScoped = accounts.length > 1 || loadedKey !== 'default';
   return { key: loadedKey, label, isScoped };
+}
+
+export interface RemovableUidTarget {
+  key: string;
+  uid: string;
+  label: string;
+}
+
+// 统计页当前展示的账号。它在页面切换后仍需保留，供 Bot 查询等页面外功能使用。
+const SELECTED_FISHING_ACCOUNT_STORAGE_KEY = 'maapetit.selectedFishingAccountKey';
+
+function selectedAccountStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeSelectedFishingAccount(key: string | null | undefined): string | null {
+  const normalized = key?.trim();
+  return normalized && normalized !== 'default' ? normalized : null;
+}
+
+function readSelectedFishingAccount(): string | null {
+  try {
+    const selected = normalizeSelectedFishingAccount(
+      selectedAccountStorage()?.getItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY),
+    );
+    if (!selected) selectedAccountStorage()?.removeItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY);
+    return selected;
+  } catch {
+    return null;
+  }
+}
+
+let selectedFishingAccountKey: string | null = readSelectedFishingAccount();
+
+export function rememberSelectedFishingAccountKey(key: string | null | undefined): void {
+  const normalized = normalizeSelectedFishingAccount(key);
+  selectedFishingAccountKey = normalized;
+  try {
+    const storage = selectedAccountStorage();
+    if (normalized) storage?.setItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY, normalized);
+    else storage?.removeItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY);
+  } catch {
+    // Storage may be unavailable in tests or restricted WebViews; the in-memory value still works.
+  }
+}
+
+export function getSelectedFishingAccountKey(): string | null {
+  return selectedFishingAccountKey;
+}
+
+/**
+ * 解析当前已展示账号是否属于可移除的 UID 记录（`CN:<digits>`）。
+ * 仅当界面选中键与任一已加载响应的 `selected_key` 一致时返回目标，
+ * 避免切换账号尚未返回时误删其他 UID；即使该 UID 当前 0 天记录也允许移除。
+ */
+export function resolveRemovableUidTarget(
+  fishingData: { selected_key?: string | null; accounts?: readonly FishingStatsAccount[] } | null | undefined,
+  harvestData: { selected_key?: string | null; accounts?: readonly FishingStatsAccount[] } | null | undefined,
+  selectedAccountKey: string | null | undefined,
+): RemovableUidTarget | null {
+  const candidate =
+    selectedAccountKey?.trim() ||
+    fishingData?.selected_key?.trim() ||
+    harvestData?.selected_key?.trim();
+  if (!candidate || !candidate.startsWith('CN:')) return null;
+  const uid = candidate.slice(3).trim();
+  if (!uid) return null;
+  const fishMatches = fishingData?.selected_key?.trim() === candidate;
+  const harvestMatches = harvestData?.selected_key?.trim() === candidate;
+  if (!fishMatches && !harvestMatches) return null;
+  const matchedAcc =
+    fishingData?.accounts?.find((acc) => acc.key === candidate) ??
+    harvestData?.accounts?.find((acc) => acc.key === candidate);
+  const label = localizeFishingAccountLabel(candidate, matchedAcc?.label ?? `UID ${uid}`);
+  return { key: candidate, uid, label };
 }

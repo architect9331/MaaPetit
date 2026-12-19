@@ -1,3 +1,4 @@
+import i18n from '@/i18n';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -40,7 +41,7 @@ vi.mock('@/stores/appStore', () => ({
 }));
 vi.mock('@/utils/paths', () => ({
   isTauri: () => fixture.desktop,
-  detectPlatform: () => (fixture.platformCanInstall ? 'windows' : 'linux'),
+  detectPlatform: () => fixture.state.backendOS ?? (fixture.platformCanInstall ? 'windows' : 'linux'),
   isLinuxOS: () => !fixture.platformCanInstall,
   isWindowsOS: () => fixture.platformCanInstall,
   isWaylandSession: () => !fixture.platformCanInstall,
@@ -52,11 +53,6 @@ vi.mock('@/services/explorationService', () => ({
   suspendExplorationForUpdate: fixture.suspend,
   resumeExplorationAfterUpdate: fixture.resume,
 }));
-vi.mock('@/i18n', () => ({
-  default: { t: (key: string) => key },
-  getInterfaceLangKey: () => 'zh-CN',
-}));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('sonner', () => ({ toast: { warning: fixture.warning, error: fixture.error, info: vi.fn() } }));
 vi.mock('@/utils/logger', () => ({
   loggers: { app: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } },
@@ -95,7 +91,7 @@ import {
   hasActionableUpdateAttention,
   scheduleAutoUpdateChecks,
   setAutoTaskLaunchPending,
-  startUpdateDownload,
+  clearMacInstallFailure, installMacUpdate, startUpdateDownload,
   tryAutoInstallUpdate,
   updateStatusTranslationKey,
 } from '../src/services/silentUpdater';
@@ -203,7 +199,7 @@ describe('FQ-89-01 consistent update attention across surfaces', () => {
         githubError: { code: 'rate_limited', message: 'fixture raw rate limit' },
       },
       attention: true,
-      reason: 'mirrorChyan.githubRateLimited',
+      reason: i18n.t('mirrorChyan.githubRateLimited'),
     },
     {
       name: 'invalid GitHub credentials',
@@ -214,7 +210,7 @@ describe('FQ-89-01 consistent update attention across surfaces', () => {
         githubError: { code: 'unauthorized', message: 'fixture raw authentication failure' },
       },
       attention: true,
-      reason: 'mirrorChyan.githubTokenInvalid',
+      reason: i18n.t('mirrorChyan.githubTokenInvalid'),
     },
     {
       name: 'an available update without a download URL and unreachable GitHub fallback',
@@ -225,7 +221,7 @@ describe('FQ-89-01 consistent update attention across surfaces', () => {
         githubError: { code: 'network', message: 'fixture GitHub network failure' },
       },
       attention: true,
-      reason: 'mirrorChyan.noDownloadUrl',
+      reason: i18n.t('mirrorChyan.noDownloadUrl'),
     },
   ];
 
@@ -257,16 +253,16 @@ describe('FQ-89-01 consistent update attention across surfaces', () => {
     if (attention) {
       expect(indicator).toContain('data-update-state="attention"');
       for (const html of [panel, settings]) {
-        expect(html).toContain('silentUpdate.attention');
+        expect(html).toContain(i18n.t('silentUpdate.attention'));
         expect(html).toContain(reason);
-        expect(html).not.toContain('mirrorChyan.upToDate');
+        expect(html).not.toContain(i18n.t('mirrorChyan.upToDate'));
       }
     } else {
       expect(indicator).toBe('');
       expect(panel).toBe('');
-      expect(settings).toContain('silentUpdate.listening');
-      expect(settings).toContain('mirrorChyan.upToDate');
-      expect(settings).not.toContain('silentUpdate.attention');
+      expect(settings).toContain(i18n.t('silentUpdate.listening'));
+      expect(settings).toContain(i18n.t('mirrorChyan.upToDate', { version: info.versionName }));
+      expect(settings).not.toContain(i18n.t('silentUpdate.attention'));
     }
     expect(panel).not.toContain(info.githubError!.message);
     expect(settings).not.toContain(info.githubError!.message);
@@ -626,9 +622,9 @@ describe('persistent installation recovery state', () => {
     for (const html of [alert, panel]) {
       expect(html).toContain(props.error);
       expect(html).toContain(fallbackDir);
-      expect(html).toContain('silentUpdate.openDirectory');
-      expect(html).toContain('silentUpdate.copyPath');
-      expect(html).toContain('silentUpdate.redownload');
+      expect(html).toContain(i18n.t('silentUpdate.openDirectory'));
+      expect(html).toContain(i18n.t('silentUpdate.copyPath'));
+      expect(html).toContain(i18n.t('silentUpdate.redownload'));
     }
   });
 
@@ -640,14 +636,14 @@ describe('persistent installation recovery state', () => {
       onRedownload: vi.fn(),
     }));
 
-    expect(alert).not.toContain('silentUpdate.openDirectory');
-    expect(alert).toContain('silentUpdate.copyPath');
+    expect(alert).not.toContain(i18n.t('silentUpdate.openDirectory'));
+    expect(alert).toContain(i18n.t('silentUpdate.copyPath'));
   });
 
   it.each([
-    [-7, 'mirrorChyan.errors.negative'],
-    [9999, 'mirrorChyan.errors.unknown'],
-  ])('maps update error code %s to a localized reason', (errorCode, expectedKey) => {
+    [-7, 'mirrorChyan.errors.negative', {}],
+    [9999, 'mirrorChyan.errors.unknown', { code: 9999, message: 'fixture detail' }],
+  ])('maps update error code %s to a localized reason', (errorCode, key, params) => {
     fixture.state.updateInfo = {
       hasUpdate: false,
       versionName: '',
@@ -662,7 +658,7 @@ describe('persistent installation recovery state', () => {
       onClose: vi.fn(),
     }));
 
-    expect(panel).toContain(expectedKey);
+    expect(panel).toContain(i18n.t(key, params));
   });
 
   it('shows one download error and keeps the settings shortcut in a non-attention panel', () => {
@@ -676,7 +672,7 @@ describe('persistent installation recovery state', () => {
     }));
 
     expect(panel.split(downloadError)).toHaveLength(2);
-    expect(panel).toContain('silentUpdate.settings');
+    expect(panel).toContain(i18n.t('silentUpdate.settings'));
   });
 
   it('shows the shared install alert from both recovery surfaces', async () => {
@@ -749,9 +745,9 @@ describe('persistent installation recovery state', () => {
     fixture.state.interfaceTranslations = { 'zh-CN': {} };
 
     const settings = renderToStaticMarkup(createElement(UpdateSection));
-    expect(settings).toContain('mirrorChyan.channelStable');
-    expect(settings).toContain('mirrorChyan.channelBeta');
-    expect(settings).not.toContain('aria-label="silentUpdate.autoUpdate"');
+    expect(settings).toContain(i18n.t('mirrorChyan.channelStable'));
+    expect(settings).toContain(i18n.t('mirrorChyan.channelBeta'));
+    expect(settings).not.toContain(`aria-label="${i18n.t('silentUpdate.autoUpdate')}"`);
   });
 });
 
@@ -789,7 +785,7 @@ describe('background scheduler', () => {
     vi.setSystemTime(start + minutes * 60_000 + 60_000);
     target.dispatchEvent(new Event('online'));
     await vi.advanceTimersByTimeAsync(0);
-    expect(check).toHaveBeenCalledTimes(3);
+    expect(check).toHaveBeenCalledTimes(2);
 
     stop();
     vi.setSystemTime(start + minutes * 120_000);
@@ -797,16 +793,16 @@ describe('background scheduler', () => {
     target.dispatchEvent(new Event('online'));
     visibility.dispatchEvent(new Event('visibilitychange'));
     await vi.advanceTimersByTimeAsync(0);
-    expect(check).toHaveBeenCalledTimes(3);
+    expect(check).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps periodic checks active while the app is in the tray', async () => {
+  it('checks at startup and every six hours in the tray despite reconnects', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000_000);
     const target = Object.assign(new EventTarget(), { setInterval, clearInterval }) as unknown as Window;
     const visibility = Object.assign(new EventTarget(), { visibilityState: 'hidden' }) as unknown as Document;
     const check = vi.fn(async () => {});
-    const stop = scheduleAutoUpdateChecks(check, 30, target, visibility);
+    const stop = scheduleAutoUpdateChecks(check, undefined, target, visibility);
 
     await vi.advanceTimersByTimeAsync(0);
     expect(check).toHaveBeenCalledTimes(1);
@@ -814,11 +810,17 @@ describe('background scheduler', () => {
     expect(check).toHaveBeenCalledTimes(1);
 
     await vi.advanceTimersByTimeAsync(30 * 60_000);
+    target.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(330 * 60_000 - 1);
+    expect(check).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(check).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(6 * 60 * 60_000);
+    expect(check).toHaveBeenCalledTimes(3);
     stop();
   });
 
-  it('uses a reconnect cooldown and removes every listener on cleanup', async () => {
+  it('checks on an overdue reconnect and reschedules the next periodic check', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000_000);
     const target = Object.assign(new EventTarget(), { setInterval, clearInterval }) as unknown as Window;
@@ -832,16 +834,48 @@ describe('background scheduler', () => {
     target.dispatchEvent(new Event('online'));
     expect(check).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(60_000);
+    vi.setSystemTime(1_000_000 + 16 * 60_000);
     target.dispatchEvent(new Event('online'));
     await vi.advanceTimersByTimeAsync(0);
     expect(check).toHaveBeenCalledTimes(2);
 
-    await vi.advanceTimersByTimeAsync(14 * 60_000);
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
     expect(check).toHaveBeenCalledTimes(3);
     stop();
     target.dispatchEvent(new Event('focus'));
     await vi.advanceTimersByTimeAsync(30 * 60_000);
     expect(check).toHaveBeenCalledTimes(3);
   });
+});
+
+it('keeps Mac failure actions consistent and prevents concurrent checks and installs', async () => {
+  Object.assign(fixture.state, {
+    backendOS: 'macos', downloadStatus: 'idle', installStatus: 'failed', installError: 'Mac failure',
+    projectInterface: { github: 'https://github.com/example/fixture', version: '0.2.6' },
+    updateInfo: { hasUpdate: true, versionName: 'v0.2.7' },
+    language: 'zh-CN', interfaceTranslations: { 'zh-CN': {} },
+  });
+  fixture.platformCanInstall = false;
+  const settings = renderToStaticMarkup(createElement(UpdateSection));
+  const panel = renderToStaticMarkup(createElement(UpdatePanel, { anchorRef: { current: null }, onClose: vi.fn() }));
+  for (const html of [settings, panel]) {
+    expect(html).toContain('Mac failure');
+    expect(html).not.toContain(i18n.t('silentUpdate.redownload'));
+  }
+  expect(settings).toContain(i18n.t('mirrorChyan.macInstall'));
+  clearMacInstallFailure();
+  expect(fixture.state.installError).toBeNull();
+  expect(fixture.state.installStatus).toBe('idle');
+  fixture.state.updateCheckLoading = true;
+  await installMacUpdate();
+  fixture.state.updateCheckLoading = false;
+  fixture.state.installStatus = 'installing';
+  await installMacUpdate();
+  fixture.state.downloadProgress = { progress: 46 };
+  const downloading = renderToStaticMarkup(createElement(UpdateSection));
+  expect(downloading).toContain('46%');
+  expect(downloading).toContain(i18n.t('common.cancel'));
+  fixture.state.downloadProgress = { progress: 100 };
+  expect(renderToStaticMarkup(createElement(UpdateSection))).not.toContain(i18n.t('common.cancel'));
+  expect(fixture.invoke).not.toHaveBeenCalled();
 });

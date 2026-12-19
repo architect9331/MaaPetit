@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
+from maapetit.agent import video_annotations
 from maapetit.agent.img_types import F32Array, Frame, I16Array, MaskBool
 from maapetit.agent.client_config import node_action_params
 from maapetit.agent.daily.catalog import DEFAULT_DIALOGUE_CHOICE_BLACKLIST
@@ -34,6 +35,7 @@ from maapetit.agent.game_keys import Binding
 from maapetit.agent.game_view import (
     DisplayProfile,
     GameFrameSizeError,
+    panel_roi,
     panel_x,
     require_game_frame,
     scale_bottom_anchored_roi,
@@ -45,6 +47,7 @@ from maapetit.agent.navigation.models import GameWindowClosed
 from maapetit.agent.scheduling import PeriodicSchedule
 from maapetit.agent.task_control import TaskStopped, active_session
 from maapetit.agent.vision import anisotropic_scale
+from maapetit.agent.zh_text import normalize_zh_ocr
 
 if TYPE_CHECKING:
     from maapetit.agent.claim_assist import CollectionAssistVision
@@ -52,7 +55,7 @@ if TYPE_CHECKING:
     from maapetit.agent.cooking_vision import CookingVision
     from maapetit.agent.crafting_vision import CraftingVision
     from maapetit.agent.fishing_vision import FishingVision
-    from maapetit.agent.food_vision import FoodVision
+    from maapetit.agent.stamina import FoodVision
     from maapetit.agent.rhythm_vision import RhythmVision
     from maapetit.agent.tongs_vision import BugNetVision, TongsVision
 
@@ -95,6 +98,8 @@ PICKUP_LABEL_PICK = "拾取"
 PICKUP_LABEL_HARVEST = "采摘"
 PICKUP_LABEL_SNOWBALL = "拾取雪球"
 PICKUP_LABEL_OPEN = "打开"
+
+AUTO_JUMP_PROMPT_MISSING_STREAK_REQUIRED = 2
 DEFAULT_PICKUP_EXACT_LABELS: tuple[str, ...] = (PICKUP_LABEL_PICK,)
 _KEYWORD_SPLIT_RE = re.compile(r"[,，、;；\s]+")
 _PICKUP_SEP_RE = re.compile(r"[\s·•:：]+")
@@ -102,11 +107,11 @@ _CHOICE_NORM_RE = re.compile(r"[\s·•:：，,。.!！?？~～…]+")
 
 
 def _normalize_pickup_text(text: str) -> str:
-    return _PICKUP_SEP_RE.sub("", text or "")
+    return _PICKUP_SEP_RE.sub("", normalize_zh_ocr(text or ""))
 
 
 def _normalize_choice_text(text: str) -> str:
-    return _CHOICE_NORM_RE.sub("", text or "")
+    return _CHOICE_NORM_RE.sub("", normalize_zh_ocr(text or ""))
 
 
 def parse_pickup_keywords(raw: str | Iterable[str] | None) -> tuple[str, ...]:
@@ -517,7 +522,7 @@ class DialogueDetector:
         self._arrow_templates: list[tuple[str, Frame, Frame]] = []
         self._dots_templates: list[tuple[str, Frame, Frame]] = []
         self._interact_f_template: Frame | None = None
-        self._scaled_interact_f: dict[float, Frame] = {}
+        self._scaled_interact_f: dict[tuple[float, float], Frame] = {}
         self._scaled_templates: dict[
             tuple[float, float],
             tuple[
@@ -665,10 +670,14 @@ class DialogueDetector:
         vertical_scale: float = 1.0,
         horizontal_scale: float | None = None,
     ) -> tuple[float, float] | None:
-        quote_tpl, _, _ = self._templates_for_scale(vertical_scale, horizontal_scale=horizontal_scale)
+        h_scale = self._resolve_horizontal_scale(horizontal_scale)
+        quote_tpl, _, _ = self._templates_for_scale(vertical_scale, horizontal_scale=h_scale)
         if quote_tpl is None:
             return None
-        qx, qy, qw, qh = scale_bottom_anchored_roi(QUOTE_ROI, vertical_scale, pad_y=4)
+        qx, qy, qw, qh = panel_roi(
+            scale_bottom_anchored_roi(QUOTE_ROI, vertical_scale, pad_y=4),
+            h_scale,
+        )
         crop = frame[qy : qy + qh, qx : qx + qw]
         _, bgr, alpha = quote_tpl
         sq, cc = self._match_masked(crop, bgr, alpha)
@@ -677,8 +686,16 @@ class DialogueDetector:
         return None
 
     @staticmethod
-    def _has_cream_bubble_body(frame: Frame, *, vertical_scale: float = 1.0) -> bool:
-        x, y, w, h = scale_bottom_anchored_roi(BUBBLE_INTERIOR_ROI, vertical_scale)
+    def _has_cream_bubble_body(
+        frame: Frame,
+        *,
+        vertical_scale: float = 1.0,
+        horizontal_scale: float = 1.0,
+    ) -> bool:
+        x, y, w, h = panel_roi(
+            scale_bottom_anchored_roi(BUBBLE_INTERIOR_ROI, vertical_scale),
+            horizontal_scale,
+        )
         box = frame[y : y + h, x : x + w]
         b = box[:, :, 0].astype(np.int16)
         g = box[:, :, 1].astype(np.int16)
@@ -797,7 +814,11 @@ class DialogueDetector:
         Uses both animation-invariant blob geometry (3 aligned dots inside the
         blank bottom-center strip of the bubble) and the `continue_dots.png` template.
         """
-        bx, by, bw, bh = scale_bottom_anchored_roi((610, 666, 62, 22), vertical_scale, pad_y=3)
+        h_scale = self._resolve_horizontal_scale(horizontal_scale)
+        bx, by, bw, bh = panel_roi(
+            scale_bottom_anchored_roi((610, 666, 62, 22), vertical_scale, pad_y=3),
+            h_scale,
+        )
         crop = frame[by : by + bh, bx : bx + bw]
         b = crop[:, :, 0].astype(np.int16)
         g = crop[:, :, 1].astype(np.int16)
@@ -805,49 +826,66 @@ class DialogueDetector:
         diff = np.maximum(np.maximum(np.abs(b - 212), np.abs(g - 234)), np.abs(r - 236))
         min_dh = max(5, int(round(8 * vertical_scale)))
         max_dh = max(min_dh + 4, int(round(18 * vertical_scale)))
-        min_area = max(24, int(round(50 * vertical_scale)))
+        min_dw = max(4, int(round(8 * h_scale)))
+        max_dw = max(min_dw + 2, int(round(18 * h_scale)))
+        min_area = max(16, int(round(50 * vertical_scale * h_scale)))
         count, _, stats, _ = cv2.connectedComponentsWithStats((diff > 25).astype(np.uint8))
         dots = [
             (stats[i][0], stats[i][1], stats[i][2], stats[i][3])
             for i in range(1, count)
-            if 8 <= stats[i][2] <= 18 and min_dh <= stats[i][3] <= max_dh and stats[i][4] >= min_area
+            if min_dw <= stats[i][2] <= max_dw and min_dh <= stats[i][3] <= max_dh and stats[i][4] >= min_area
         ]
         if len(dots) >= 3:
             ys = [d[1] for d in dots]
             if max(ys) - min(ys) <= 4:
                 return True
 
-        dx, dy, dw, dh = scale_bottom_anchored_roi(DOTS_ROI, vertical_scale, pad_y=4)
+        dx, dy, dw, dh = panel_roi(
+            scale_bottom_anchored_roi(DOTS_ROI, vertical_scale, pad_y=4),
+            h_scale,
+        )
         dots_crop = frame[dy : dy + dh, dx : dx + dw]
-        _, _, dots_templates = self._templates_for_scale(vertical_scale, horizontal_scale=horizontal_scale)
+        _, _, dots_templates = self._templates_for_scale(vertical_scale, horizontal_scale=h_scale)
         for _, bgr, alpha in dots_templates:
             sq, cc = self._match_masked(dots_crop, bgr, alpha)
             if sq >= DOTS_SQ_THRESHOLD and cc >= DOTS_CC_THRESHOLD:
                 return True
         return False
 
-    def _interact_f_for_scale(self, vertical_scale: float) -> Frame | None:
+    def _interact_f_for_scale(
+        self,
+        vertical_scale: float,
+        horizontal_scale: float = 1.0,
+    ) -> Frame | None:
         tpl = self._interact_f_template
         if tpl is None:
             return None
-        if abs(vertical_scale - 1.0) < 1e-6:
+        if abs(vertical_scale - 1.0) < 1e-6 and abs(horizontal_scale - 1.0) < 1e-6:
             return tpl
+        key = (vertical_scale, round(horizontal_scale, 4))
         cache = self._scaled_interact_f
-        cached = cache.get(vertical_scale)
+        cached = cache.get(key)
         if cached is not None:
             return cached
         th, tw = tpl.shape[:2]
         sh = max(2, int(round(th * vertical_scale)))
-        if sh == th:
+        sw = max(2, int(round(tw * horizontal_scale)))
+        if sh == th and sw == tw:
             return tpl
-        interp = cv2.INTER_AREA if sh < th else cv2.INTER_LINEAR
-        scaled = np.ascontiguousarray(cv2.resize(tpl, (tw, sh), interpolation=interp))
+        interp = cv2.INTER_AREA if (sh < th or sw < tw) else cv2.INTER_LINEAR
+        scaled = np.ascontiguousarray(cv2.resize(tpl, (sw, sh), interpolation=interp))
         if len(cache) >= 8:
             cache.clear()
-        cache[vertical_scale] = scaled
+        cache[key] = scaled
         return scaled
 
-    def _has_interact_f_prompt(self, frame: Frame, *, vertical_scale: float = 1.0) -> bool:
+    def _has_interact_f_prompt(
+        self,
+        frame: Frame,
+        *,
+        vertical_scale: float = 1.0,
+        horizontal_scale: float = 1.0,
+    ) -> bool:
         """Return True when the overworld `[F]` interact prompt is already visible on screen.
 
         During the closing transition of a neighbor dialogue, the farewell bubble can linger
@@ -859,11 +897,11 @@ class DialogueDetector:
         raw_tpl = self._interact_f_template
         if raw_tpl is None:
             return False
-        scaled_tpl = self._interact_f_for_scale(vertical_scale)
+        scaled_tpl = self._interact_f_for_scale(vertical_scale, horizontal_scale)
         candidates = [scaled_tpl] if scaled_tpl is not None else []
         if raw_tpl is not scaled_tpl:
             candidates.append(raw_tpl)
-        fx, fy, fw, fh = DIALOGUE_INTERACT_F_ROI
+        fx, fy, fw, fh = panel_roi(DIALOGUE_INTERACT_F_ROI, horizontal_scale)
         crop = frame[fy : fy + fh, fx : fx + fw]
         for tpl in candidates:
             sq, cc, _, _ = PickupDetector._match_bgr(crop, tpl)
@@ -876,24 +914,28 @@ class DialogueDetector:
         frame: Frame | None,
         *,
         vertical_scale: float | None = None,
+        horizontal_scale: float | None = None,
     ) -> bool:
         """Return True when the warm-cream dialogue bubble interior with text ink is visible."""
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return False
         v_scale = self._resolve_vertical_scale(vertical_scale)
-        return self._has_cream_bubble_body(frame, vertical_scale=v_scale)
+        h_scale = self._resolve_horizontal_scale(horizontal_scale)
+        return self._has_cream_bubble_body(frame, vertical_scale=v_scale, horizontal_scale=h_scale)
 
     def has_overworld_interact_f(
         self,
         frame: Frame | None,
         *,
         vertical_scale: float | None = None,
+        horizontal_scale: float | None = None,
     ) -> bool:
         """Return True when an overworld `[F]` interact prompt is visible on screen."""
         if frame is None or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return False
         v_scale = self._resolve_vertical_scale(vertical_scale)
-        return self._has_interact_f_prompt(frame, vertical_scale=v_scale)
+        h_scale = self._resolve_horizontal_scale(horizontal_scale)
+        return self._has_interact_f_prompt(frame, vertical_scale=v_scale, horizontal_scale=h_scale)
 
     def find_choice_pills(
         self,
@@ -921,16 +963,17 @@ class DialogueDetector:
             return None
         v_scale = self._resolve_vertical_scale(vertical_scale)
         h_scale = self._resolve_horizontal_scale(horizontal_scale)
-        if not self._has_cream_bubble_body(frame, vertical_scale=v_scale):
+        if not self._has_cream_bubble_body(frame, vertical_scale=v_scale, horizontal_scale=h_scale):
             return None
         quote_scores = self._match_bubble_quote(frame, vertical_scale=v_scale, horizontal_scale=h_scale)
         if self._quote_template is not None and quote_scores is None:
             return None
-        if self._has_interact_f_prompt(frame, vertical_scale=v_scale):
+        if self._has_interact_f_prompt(frame, vertical_scale=v_scale, horizontal_scale=h_scale):
             return None
         # Return choice pills first so Exploration can click or pause per user setting.
         pills = self._find_choice_pills(frame, vertical_scale=v_scale, horizontal_scale=h_scale)
         if pills:
+            video_annotations.publish_frame_boxes(frame, pills)
             return DialogueHit(
                 "choice",
                 f"choice_{len(pills)}",
@@ -946,7 +989,10 @@ class DialogueDetector:
                 return DialogueHit("waiting", "continue_dots.png", 1.0, 1.0)
             return None
 
-        ax, ay, aw, ah = scale_bottom_anchored_roi(ARROW_ROI, v_scale, pad_y=4)
+        ax, ay, aw, ah = panel_roi(
+            scale_bottom_anchored_roi(ARROW_ROI, v_scale, pad_y=4),
+            h_scale,
+        )
         arrow_crop = frame[ay : ay + ah, ax : ax + aw]
         _, arrow_templates, _ = self._templates_for_scale(v_scale, horizontal_scale=h_scale)
         best_arrow: DialogueHit | None = None
@@ -995,11 +1041,6 @@ class Exploration(Runtime):
     FISHING_COOLDOWN = 0.80
     AUTO_EAT_INTERVAL = 0.60
     AUTO_EAT_COOLDOWN = 4.20
-    AUTO_EAT_REJECTION_CHECK = 0.22
-    AUTO_EAT_VERIFY_DELAY = 0.55
-    AUTO_EAT_RETRY_COOLDOWN = 1.00
-    AUTO_EAT_BACKOFF_STREAK = 4
-    AUTO_EAT_GUARD = 2.40
     AUTO_JUMP_INTERVAL = 0.10
     AUTO_JUMP_COOLDOWN = 0.55
     AUTO_SPRINT_INTERVAL = 0.20
@@ -1074,6 +1115,7 @@ class Exploration(Runtime):
     def _bubble_text_sig(
         frame: Frame,
         vertical_scale: float = 1.0,
+        horizontal_scale: float = 1.0,
     ) -> _BubbleTextSig | None:
         """Compute a fade- and bounce-scale-invariant ink signature inside the dialogue bubble.
 
@@ -1085,7 +1127,10 @@ class Exploration(Runtime):
         """
         if frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
             return None
-        x, y, w, h = scale_bottom_anchored_roi((370, 540, 530, 128), vertical_scale)
+        x, y, w, h = panel_roi(
+            scale_bottom_anchored_roi((370, 540, 530, 128), vertical_scale),
+            horizontal_scale,
+        )
         crop = frame[y : y + h, x : x + w]
         bg = np.median(crop[::4, ::4].reshape(-1, 3), axis=0).astype(np.int16)
         ink = np.max(np.abs(crop.astype(np.int16) - bg), axis=2)
@@ -1403,10 +1448,10 @@ class Exploration(Runtime):
         """确认常驻自动吃食物按 Z 前既未在使用工具（含抛竿），也未打开大地图/来电/菜单等界面。"""
         if tab_visible is False:
             return False
-        from maapetit.agent.fishing_vision import (
-            detect_friend_summary_popup,
+        from maapetit.agent.fishing_vision import is_cast_line_active
+        from maapetit.agent.ui_overlays import (
+            has_blocking_popup_cue,
             detect_incoming_call_popup,
-            is_cast_line_active,
             is_map_overlay_frame,
         )
 
@@ -1419,7 +1464,7 @@ class Exploration(Runtime):
         if (
             is_map_overlay_frame(frame)
             or detect_incoming_call_popup(frame) is not None
-            or detect_friend_summary_popup(frame) is not None
+            or has_blocking_popup_cue(frame)
         ):
             return False
         return not (
@@ -1602,6 +1647,7 @@ class Exploration(Runtime):
             detect_reticle=detect_reticle,
             reel_timeout=45.0,
             allow_background=not adapter.capture_requires_foreground,
+            horizontal_scale=self.capture_horizontal_scale,
         )
 
     def _pickup_filter_config(self) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
@@ -1689,15 +1735,11 @@ class Exploration(Runtime):
                 self.log("缺少咬钩图标模板（resource/image/fishing/bite_icon.png），自动提竿将跳过。")
                 fishing_on = False
         if auto_eat_on:
-            from maapetit.agent.food_vision import FoodBagGuard, FoodVision, dismiss_overeat_confirm, is_food_bag
-            self._food_vision = FoodVision(
-                horizontal_scale_fn=lambda: getattr(self, "capture_horizontal_scale", 1.0)
-            )
+            from maapetit.agent.stamina import FoodVision, StaminaService
+            self._food_vision = FoodVision(runtime=self)
             if not self._food_vision.ready:
                 self.log("缺少食物状态识别模板（resource/image/exploration/food_*.png），自动吃食物将跳过。")
                 auto_eat_on = False
-        else:
-            dismiss_overeat_confirm = None
         if auto_jump_on:
             from maapetit.agent.jump_vision import has_jump_prompt
         else:
@@ -1732,9 +1774,10 @@ class Exploration(Runtime):
             cook_continue_pt = SAFE_CONTINUE_CLICK
             self._cooking_vision = CookingVision(
                 horizontal_scale_fn=lambda: self.capture_horizontal_scale,
+                vertical_scale_fn=lambda: self.capture_vertical_scale,
             )
             if not self._cooking_vision.ready:
-                self.log("缺少辅助做菜识别模板（resource/image/exploration/cook_*.png），辅助做菜将跳过。")
+                self.log("缺少辅助做菜识别模板（resource/image/cooking/cook_*.png），辅助做菜将跳过。")
                 cooking_on = False
             else:
                 cook_ctrl = CookingSkipController(
@@ -1938,6 +1981,8 @@ class Exploration(Runtime):
         harvest_last_passive_sig: _BubbleTextSig | None = None
         eats = 0
         jumps = 0
+        jump_prompt_consumed = False
+        jump_prompt_missing_streak = 0
         sprints = 0
         catches = 0
         bugs = 0
@@ -1952,14 +1997,7 @@ class Exploration(Runtime):
         footprints_claims = 0
         encyclopedia_claims = 0
         assist_started = wall_time.monotonic()
-        eat_stall_streak = 0
-        last_eat_at = 0.0
-        eat_confirmed_at = 0.0
-        eat_pending_verify = False
-        eat_started_from_zero = False
-        eat_retry_armed = False
-        bag_guard = FoodBagGuard() if auto_eat_on else None
-        eat_cooldown_until = 0.0
+        stamina = StaminaService(self, self._food_vision) if auto_eat_on else None
         last_dialogue_seen_at = 0.0
         dialogue_burst_active = False
         dialogue_miss_since: float | None = None
@@ -1984,16 +2022,27 @@ class Exploration(Runtime):
 
         def _loop() -> bool:
             nonlocal advances, choice_blocks, pickups, reels, eats, jumps, sprints, catches, bugs, rhythm_runs, cooking_clicks, crafting_clicks
+            nonlocal jump_prompt_consumed, jump_prompt_missing_streak
             nonlocal rhythm_rounds, rhythm_notes, rhythm_failures, rhythm_bar_sum, rhythm_bar_n
             nonlocal harvest_last_passive_sig
             nonlocal footprints_claims, encyclopedia_claims
-            nonlocal eat_stall_streak, eat_pending_verify, eat_started_from_zero, eat_retry_armed
-            nonlocal last_eat_at, eat_confirmed_at, eat_cooldown_until, last_dialogue_seen_at
+            nonlocal last_dialogue_seen_at
             nonlocal dialogue_burst_active, dialogue_miss_since, dialogue_exit_latched
             nonlocal last_teardrop_sig, last_teardrop_at, typing_acted_sig
             nonlocal last_choice_sig, last_choice_at
             nonlocal bg_key_stall_count, bg_key_last_sig, bg_use_click_fallback
             nonlocal fp_reject_sig, fp_stalled_sig, enc_reject_sig, enc_stalled_sig
+
+            def _reset_jump_prompt_missing_streak() -> None:
+                # Any tick that can't (or didn't) evaluate the jump prompt — unfocused,
+                # minimized, stopped, dialogue-guarded, a skipped/failed capture, or a
+                # blocking feature (rhythm/footprints) that just `continue`d past it — must
+                # zero the missing-prompt streak so two misses separated by an interruption
+                # can't be miscounted as consecutive. The latch itself (jump_prompt_consumed)
+                # is left untouched.
+                nonlocal jump_prompt_missing_streak
+                jump_prompt_missing_streak = 0
+
             while not self.stopped:
                 if not adapter.window_alive():
                     raise GameWindowClosed("连接的游戏窗口已经关闭。")
@@ -2001,6 +2050,7 @@ class Exploration(Runtime):
                     dialogue_burst_active = False
                     dialogue_miss_since = None
                     dialogue_exit_latched = False
+                    _reset_jump_prompt_missing_streak()
                     if cook_ctrl is not None:
                         cook_ctrl.reset()
                     if craft_ctrl is not None:
@@ -2010,6 +2060,11 @@ class Exploration(Runtime):
                     continue
 
                 foreground = adapter.foreground()
+                if not foreground:
+                    # Covers the idle-no-due tick below too: losing focus while nothing is
+                    # due yet would otherwise leave a pre-defocus miss sitting around until
+                    # auto_jump next comes due.
+                    _reset_jump_prompt_missing_streak()
                 can_bg_capture = not adapter.capture_requires_foreground
                 now = wall_time.monotonic()
                 if dialogue_on:
@@ -2086,10 +2141,18 @@ class Exploration(Runtime):
                     now_skip = wall_time.monotonic()
                     for name in due:
                         schedule.checked(name, now_skip, acted=False)
+                    # No frame was captured this tick: clear the missing-prompt streak (not
+                    # the latch) so misses can't be combined across the skipped tick.
+                    _reset_jump_prompt_missing_streak()
                     continue
 
                 frame = self._capture_assist()
                 frame_ts = wall_time.monotonic()
+                if frame is None:
+                    # A failed capture skips auto_jump's prompt evaluation for this tick (if
+                    # it is due at all), so clear the missing-prompt streak here regardless of
+                    # which features happen to be due.
+                    _reset_jump_prompt_missing_streak()
                 dialogue_active_now = False
                 frame_cache = _AssistFrameCache()
 
@@ -2166,6 +2229,9 @@ class Exploration(Runtime):
                             dialogue_burst_active = False
                             dialogue_miss_since = None
                             dialogue_exit_latched = False
+                            # The rhythm session blocked for a while; auto_jump (if due) was
+                            # never evaluated this tick, so misses can't be combined across it.
+                            _reset_jump_prompt_missing_streak()
                             for name in due:
                                 schedule.checked(name, now_r, acted=(name == "rhythm"))
                             continue
@@ -2236,7 +2302,11 @@ class Exploration(Runtime):
                                 # Keep the revealed line's signature across `○ ○ ○` so the 1-frame
                                 # gap between dots vanishing and teardrop appearing does not fire
                                 # a redundant blind typing speedup.
-                                typing_acted_sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
+                                typing_acted_sig = self._bubble_text_sig(
+                                    frame,
+                                    self.capture_vertical_scale,
+                                    horizontal_scale=self.capture_horizontal_scale,
+                                )
                                 last_choice_sig = None
                                 last_choice_at = 0.0
                                 _reset_choice_cache()
@@ -2286,7 +2356,9 @@ class Exploration(Runtime):
                                                 else:
                                                     dialogue_burst_active = False
                                                     last_teardrop_sig = self._bubble_text_sig(
-                                                        frame, self.capture_vertical_scale
+                                                        frame,
+                                                        self.capture_vertical_scale,
+                                                        horizontal_scale=self.capture_horizontal_scale,
                                                     )
                                                     last_teardrop_at = now_d
                                                     if matched_kw and choice_cache.logged_kw != matched_kw:
@@ -2302,7 +2374,11 @@ class Exploration(Runtime):
                                                     action_ts = wall_time.monotonic()
                                                     last_choice_sig = curr_choice_sig
                                                     last_choice_at = action_ts
-                                                    last_teardrop_sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
+                                                    last_teardrop_sig = self._bubble_text_sig(
+                                                        frame,
+                                                        self.capture_vertical_scale,
+                                                        horizontal_scale=self.capture_horizontal_scale,
+                                                    )
                                                     last_teardrop_at = action_ts
                                                     choice_cache.settle_boxes = None
                                                     schedule.cooldowns["dialogue"] = self.CHOICE_COOLDOWN
@@ -2312,13 +2388,21 @@ class Exploration(Runtime):
                                 else:
                                     choice_cache.settle_boxes = None
                                     dialogue_burst_active = False
-                                    last_teardrop_sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
+                                    last_teardrop_sig = self._bubble_text_sig(
+                                        frame,
+                                        self.capture_vertical_scale,
+                                        horizontal_scale=self.capture_horizontal_scale,
+                                    )
                                     last_teardrop_at = now_d
                             elif hit.kind == "teardrop":
                                 _reset_choice_cache()
                                 last_choice_sig = None
                                 last_choice_at = 0.0
-                                sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
+                                sig = self._bubble_text_sig(
+                                    frame,
+                                    self.capture_vertical_scale,
+                                    horizontal_scale=self.capture_horizontal_scale,
+                                )
                                 is_same_teardrop = (
                                     last_teardrop_sig is not None
                                     and (now_d - last_teardrop_at) < self.SAME_TEARDROP_RETRY_GUARD
@@ -2361,7 +2445,11 @@ class Exploration(Runtime):
                                 _reset_choice_cache()
                                 last_choice_sig = None
                                 last_choice_at = 0.0
-                                sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
+                                sig = self._bubble_text_sig(
+                                    frame,
+                                    self.capture_vertical_scale,
+                                    horizontal_scale=self.capture_horizontal_scale,
+                                )
                                 is_closing_same_line = (
                                     last_teardrop_sig is not None
                                     and not self._bubble_text_changed(last_teardrop_sig, sig)
@@ -2424,169 +2512,33 @@ class Exploration(Runtime):
 
                 # Priority: check zero-stamina auto-eat on its own 0.80s cadence OR lazily
                 # right before a stamina tool fires (avoiding 10 Hz redundant checks).
-                now_eat_guard = wall_time.monotonic()
-                frame_cache.begin_eat_check(
-                    self._food_vision is not None
-                    and (
-                        (
-                            eat_pending_verify
-                            and last_eat_at > 0.0
-                            and (now_eat_guard - last_eat_at) < self.AUTO_EAT_GUARD
-                        )
-                        or (
-                            eat_confirmed_at > 0.0
-                            and (now_eat_guard - eat_confirmed_at) < self.AUTO_EAT_GUARD
-                        )
-                    )
-                )
+                frame_cache.begin_eat_check(bool(stamina and stamina.resident.blocked(wall_time.monotonic())))
 
                 def _check_auto_eat(*, force_schedule_mark: bool = False) -> bool:
-                    nonlocal eats, eat_stall_streak, eat_pending_verify, eat_started_from_zero, eat_retry_armed
-                    nonlocal last_eat_at, eat_confirmed_at, eat_cooldown_until, bag_guard
-                    if self._food_vision is None or frame_cache.eat_checked:
+                    nonlocal eats
+                    if stamina is None or frame_cache.eat_checked:
                         return frame_cache.eat_blocks_stamina_tools
                     frame_cache.mark_eat_checked()
-                    eat_acted = False
-                    now_e = wall_time.monotonic()
-                    in_dialogue_guard = dialogue_active_now or (now_e - last_dialogue_seen_at) < 0.60
-                    in_eat_anim = (
-                        (eat_pending_verify and last_eat_at > 0.0 and (now_e - last_eat_at) < self.AUTO_EAT_GUARD)
-                        or (eat_confirmed_at > 0.0 and (now_e - eat_confirmed_at) < self.AUTO_EAT_GUARD)
+                    now = wall_time.monotonic()
+                    if frame is None or not adapter.foreground() or self.stopped:
+                        if force_schedule_mark:
+                            schedule.checked("auto_eat", now, acted=False)
+                        return frame_cache.eat_blocks_stamina_tools
+                    tick = stamina.tick_resident(
+                        frame, now,
+                        is_hud_clear=lambda img: (
+                            not dialogue_active_now and now - last_dialogue_seen_at >= 0.60
+                            and self._is_auto_eat_hud_clear(img, tab_visible=_get_tab_visible())
+                        ),
+                        close_bag=lambda: self._press_escape(adapter, foreground=True),
+                        dialogue_visible=dialogue_active_now,
                     )
-                    if in_eat_anim:
-                        frame_cache.set_eat_blocked(True)
-                    if frame is not None and adapter.foreground() and not self.stopped:
-                        # 仅本轮 Z 后接管背包。跨帧确认，不阻塞常驻其他功能。
-                        if eat_pending_verify and bag_guard is not None:
-                            age = now_e - last_eat_at
-                            visible = (
-                                0 <= age < (5.2 if bag_guard.presses else self.AUTO_EAT_GUARD)
-                                and not self._food_vision.is_hud_visible(frame)
-                                and is_food_bag(frame, self.capture_horizontal_scale)
-                            )
-                            if bag_guard.should_close(visible, now_e):
-                                eat_retry_armed = False
-                                closed = self._press_escape(adapter, foreground=True)
-                                self.log("自动吃食物误开背包，已发送 Esc。" if closed else "食物背包关闭按键发送失败。")
-                            if bag_guard.presses and not visible:
-                                ready = self._food_vision.is_hud_visible(frame) and self._is_auto_eat_hud_clear(
-                                    frame, tab_visible=_get_tab_visible()
-                                )
-                                if ready or age >= 5.2:
-                                    eat_pending_verify = False
-                                    eat_stall_streak += 1
-                                    delay = self.AUTO_EAT_RETRY_COOLDOWN if ready and eat_stall_streak == 1 else self.AUTO_EAT_COOLDOWN
-                                    eat_cooldown_until = now_e + delay
-                                    if not ready:
-                                        self.log("食物背包关闭后未确认快捷栏恢复，停止本轮补按。")
-                            if visible or bag_guard.presses:
-                                schedule.cooldowns["auto_eat"] = bag_guard.POLL_S
-                                schedule.checked("auto_eat", now_e, acted=True)
-                                frame_cache.set_eat_blocked(True)
-                                return True
-                        # The overeat prompt ("现在似乎还不是很饿，需要吃饭吗？" + 继续食用/取消)
-                        # renders as a dialogue choice bubble, so `dialogue_active_now` is True
-                        # while it is open. Check and cancel it BEFORE the `in_dialogue_guard`
-                        # check whenever Auto-Eat itself recently pressed Z.
-                        if (
-                            dismiss_overeat_confirm is not None
-                            and last_eat_at > 0.0
-                            and (now_e - last_eat_at) < 6.0
-                            and not self._food_vision.is_hud_visible(frame)
-                            and dismiss_overeat_confirm(self, frame)
-                        ):
-                            eat_acted = True
-                            eat_pending_verify = False
-                            eat_confirmed_at = wall_time.monotonic()
-                            eat_retry_armed = False
-                            eat_stall_streak = 0
-                            eat_cooldown_until = eat_confirmed_at + self.AUTO_EAT_COOLDOWN
-                            schedule.cooldowns["auto_eat"] = self.AUTO_EAT_COOLDOWN
-                            frame_cache.set_eat_blocked(True)
-                        elif not in_dialogue_guard:
-                            hud_clear = self._is_auto_eat_hud_clear(frame, tab_visible=_get_tab_visible())
-                            food_st = self._food_vision.inspect_resident(frame, hud_clear=hud_clear, now=now_e)
-                            # Only a new rejection shortly after our own Z can bypass the cooldown.
-                            # A lingering toast must not turn a retry into another immediate retry.
-                            if now_e - last_eat_at >= self.AUTO_EAT_GUARD:
-                                eat_retry_armed = False
-                            rejected = (
-                                hud_clear and food_st.hud_visible and food_st.food_configured
-                                and (food_st.should_eat or eat_retry_armed)
-                                and self._food_vision.eat_rejected(frame)
-                            )
-                            fast_retry = rejected and eat_retry_armed and now_e - last_eat_at >= 0.15
-                            if fast_retry:
-                                eat_retry_armed = False
-                                eat_pending_verify = False
-                            elif eat_pending_verify and hud_clear and now_e - last_eat_at >= self.AUTO_EAT_VERIFY_DELAY:
-                                # 等恢复可操作后再验效，工具动作或其他界面遮挡不能证明已经进食。
-                                food_hud_changed = not food_st.hud_visible or not food_st.food_configured
-                                hunger_recovered = eat_started_from_zero and not food_st.hunger_zero
-                                if food_hud_changed or hunger_recovered:
-                                    eat_retry_armed = False
-                                    eat_pending_verify = False
-                                    eat_confirmed_at = last_eat_at
-                                    eat_stall_streak = 0
-                                    eat_cooldown_until = last_eat_at + self.AUTO_EAT_COOLDOWN
-                                    schedule.cooldowns["auto_eat"] = self.AUTO_EAT_COOLDOWN
-                                    in_eat_anim = (now_e - eat_confirmed_at) < self.AUTO_EAT_GUARD
-                                    frame_cache.set_eat_blocked(in_eat_anim)
-                                else:
-                                    eat_pending_verify = False
-                                    eat_stall_streak += 1
-                                    if eat_stall_streak < self.AUTO_EAT_BACKOFF_STREAK:
-                                        retry_cd = self.AUTO_EAT_RETRY_COOLDOWN
-                                    elif eat_stall_streak == self.AUTO_EAT_BACKOFF_STREAK:
-                                        retry_cd = self.AUTO_EAT_COOLDOWN
-                                    else:
-                                        retry_cd = 8.0
-                                    eat_cooldown_until = last_eat_at + retry_cd
-                                    schedule.cooldowns["auto_eat"] = retry_cd
-                                    in_eat_anim = (
-                                        eat_confirmed_at > 0.0
-                                        and (now_e - eat_confirmed_at) < self.AUTO_EAT_GUARD
-                                    )
-                                    frame_cache.set_eat_blocked(in_eat_anim)
-                            if food_st.should_eat or fast_retry:
-                                # 使用工具（浇水/挥网/抛竿/做菜）或打开任意界面（Tab 隐藏/地图/来电）时
-                                # 直接跳过，既不盲按 Z 也不累加 eat_stall_streak 落入长冷却。
-                                if not hud_clear or eat_pending_verify:
-                                    pass
-                                elif fast_retry or now_e >= eat_cooldown_until:
-                                    eat_acted = self._tap_food(self.game_keys.get("food").code)
-                                    if eat_acted:
-                                        eats += 1
-                                        last_eat_at = wall_time.monotonic()
-                                        bag_guard = FoodBagGuard()
-                                        eat_pending_verify = True
-                                        eat_started_from_zero = food_st.hunger_zero
-                                        eat_retry_armed = not rejected
-                                        eat_cooldown_until = last_eat_at + self.AUTO_EAT_RETRY_COOLDOWN
-                                        schedule.cooldowns["auto_eat"] = (
-                                            self.AUTO_EAT_REJECTION_CHECK if eat_retry_armed else self.AUTO_EAT_INTERVAL
-                                        )
-                                        frame_cache.set_eat_blocked(True)
-                                        if fast_retry:
-                                            self.log("自动吃食物：检测到「当前状态无法打开界面」，已补按一次 Z。", detail=True)
-                                        elif eats == 1 or eats % 10 == 0 or food_st.low_stamina_toast:
-                                            trigger_reason = (
-                                                "检测到力气不足提示"
-                                                if food_st.low_stamina_toast and not food_st.hunger_zero
-                                                else "饥饿值为 0"
-                                            )
-                                            self.log(
-                                                f"自动吃食物已触发 {eats} 次（{trigger_reason}，已按 Z）。",
-                                                detail=True,
-                                            )
-                                elif eat_stall_streak < self.AUTO_EAT_BACKOFF_STREAK and in_eat_anim:
-                                    frame_cache.set_eat_blocked(True)
-                            elif hud_clear and not in_eat_anim:
-                                eat_stall_streak = 0
-                                schedule.cooldowns["auto_eat"] = self.AUTO_EAT_COOLDOWN
-                    if force_schedule_mark or eat_acted:
-                        schedule.checked("auto_eat", wall_time.monotonic(), acted=eat_acted)
-                    return frame_cache.eat_blocks_stamina_tools
+                    eats += tick.eaten
+                    frame_cache.set_eat_blocked(tick.blocked)
+                    schedule.cooldowns["auto_eat"] = tick.cooldown
+                    if force_schedule_mark or tick.acted:
+                        schedule.checked("auto_eat", wall_time.monotonic(), acted=tick.acted)
+                    return tick.blocked
 
                 if "auto_eat" in due and self._food_vision is not None:
                     _check_auto_eat(force_schedule_mark=True)
@@ -2624,7 +2576,10 @@ class Exploration(Runtime):
                                         wait_for_catch_dialogue_settle,
                                     )
 
-                                    catch_rarity, _ = inspect_catch_toast_rarity(result.catch_toast_frames)
+                                    catch_rarity, _ = inspect_catch_toast_rarity(
+                                        result.catch_toast_frames,
+                                        horizontal_scale=self.capture_horizontal_scale,
+                                    )
                                     settled_dialogue = result.dialogue_frame
                                     if (
                                         result.outcome == "new_catch"
@@ -2692,7 +2647,11 @@ class Exploration(Runtime):
                             try:
                                 d_hit = self._detector.detect(frame, include_waiting=False)
                                 if d_hit is not None and d_hit.kind == "teardrop":
-                                    d_sig = self._bubble_text_sig(frame, self.capture_vertical_scale)
+                                    d_sig = self._bubble_text_sig(
+                                        frame,
+                                        self.capture_vertical_scale,
+                                        horizontal_scale=self.capture_horizontal_scale,
+                                    )
                                     sig_changed = (
                                         harvest_last_passive_sig is None
                                         or self._bubble_text_changed(harvest_last_passive_sig, d_sig)
@@ -2739,19 +2698,57 @@ class Exploration(Runtime):
                     jump_acted = False
                     now_j = wall_time.monotonic()
                     in_dialogue_guard = dialogue_active_now or (now_j - last_dialogue_seen_at) < 0.55
-                    if not in_dialogue_guard and frame is not None and adapter.foreground() and not self.stopped:
-                        if has_jump_prompt(frame, vertical_scale=self.capture_vertical_scale):
-                            if jump_binding.kind == "mouse":
-                                jump_acted = adapter.click_mouse(jump_binding.code, seconds=0.04)
+                    if frame is None or not adapter.foreground() or self.stopped or in_dialogue_guard:
+                        # No evaluation this tick (unfocused/stopped/dialogue-guarded): clear
+                        # the missing-prompt streak but keep the latch, so resuming can't
+                        # combine misses from before and after the interruption.
+                        _reset_jump_prompt_missing_streak()
+                    else:
+                        prompt_now = has_jump_prompt(
+                            frame,
+                            vertical_scale=self.capture_vertical_scale,
+                            horizontal_scale=self.capture_horizontal_scale,
+                        )
+                        if not prompt_now:
+                            if jump_prompt_consumed:
+                                # Require 2 consecutive misses (not 1) so a single detector
+                                # flicker near the threshold can't silently re-arm the latch
+                                # mid-obstacle. Only counted while a latch is actually armed,
+                                # so this can't grow unbounded while no prompt is on screen.
+                                jump_prompt_missing_streak += 1
+                                if jump_prompt_missing_streak >= AUTO_JUMP_PROMPT_MISSING_STREAK_REQUIRED:
+                                    jump_prompt_consumed = False
+                                    jump_prompt_missing_streak = 0
                             else:
-                                jump_acted = bool(self.controller.post_click_key(jump_binding.code).wait().succeeded)
-                            if jump_acted:
-                                jumps += 1
-                                if jumps == 1 or jumps % 20 == 0:
-                                    self.log(
-                                        f"自动跳跃已触发 {jumps} 次（检测到右侧黄色跳跃提示）。",
-                                        detail=True,
+                                jump_prompt_missing_streak = 0
+                        else:
+                            jump_prompt_missing_streak = 0
+                            if not jump_prompt_consumed:
+                                dialogue_detected = (
+                                    not dialogue_on
+                                    and self._detector.ready
+                                    and self._detector.detect(frame, include_waiting=True) is not None
+                                )
+                                if dialogue_detected:
+                                    last_dialogue_seen_at = wall_time.monotonic()
+                                elif jump_binding.kind == "mouse":
+                                    jump_acted = adapter.click_mouse(jump_binding.code, seconds=0.04)
+                                else:
+                                    jump_acted = bool(
+                                        self.controller.post_click_key(jump_binding.code).wait().succeeded
                                     )
+                                if jump_acted:
+                                    # By design: one press per persistently visible prompt episode.
+                                    # We deliberately don't retry on a timeout (that reintroduces
+                                    # the chat-mashes-space regression) — only 2 consecutive prompt
+                                    # misses re-arm the latch.
+                                    jump_prompt_consumed = True
+                                    jumps += 1
+                                    if jumps == 1 or jumps % 20 == 0:
+                                        self.log(
+                                            f"自动跳跃已触发 {jumps} 次（检测到右侧黄色跳跃提示）。",
+                                            detail=True,
+                                        )
                     schedule.checked("auto_jump", wall_time.monotonic(), acted=jump_acted)
 
                 # Share one half-res yellow candidate scan across both auto_catch and auto_bug.
@@ -3009,6 +3006,9 @@ class Exploration(Runtime):
                         for name in due:
                             if name != "footprints":
                                 schedule.checked(name, now_fp, acted=False)
+                        # The footprints claim run (scrolling/swiping) blocked for a while;
+                        # clear the auto_jump missing-prompt streak like the rhythm path.
+                        _reset_jump_prompt_missing_streak()
                         continue
 
                 if "encyclopedia" in due and self._collection_vision is not None and claim_helpers is not None:

@@ -9,6 +9,7 @@ from typing import Literal, NamedTuple
 import cv2
 import numpy as np
 
+from maapetit.agent.client_events import report_tree_count
 from maapetit.agent.img_types import Frame
 from . import tree_chopping as tc
 
@@ -43,6 +44,7 @@ class BlindLayout:
     pickup_wait_ms: int = 1000
     chop_hold_s: float = 1.5
     auto_eat: bool = True
+    auto_pickup: bool = True
 
     @classmethod
     def parse(cls, params: Mapping[str, object]) -> BlindLayout:
@@ -57,18 +59,28 @@ class BlindLayout:
         side = str(params.get("side", defaults.side))
         if side not in ("left", "right"):
             raise ValueError("首列方向应为 left 或 right")
-        # Legacy line/tile parameters are always present in the shared pipeline node.
-        # Never use them as fallbacks for this route.
+        # Legacy chop-hold/pickup parameters from the white-line route are present in the shared
+        # pipeline node; keep blind_chop_hold_s isolated while sharing the unified auto_eat toggle
+        # (with legacy blind_auto_eat still honored when explicitly supplied).
         try:
             hold = float(str(params.get("blind_chop_hold_s", defaults.chop_hold_s)))
         except ValueError:
             hold = defaults.chop_hold_s
         if not math.isfinite(hold) or hold <= 0:
             hold = defaults.chop_hold_s
-        auto_eat = params.get("blind_auto_eat", defaults.auto_eat)
-        if not isinstance(auto_eat, bool):
-            raise ValueError("blind_auto_eat 必须是布尔值")
+        if "blind_auto_eat" in params:
+            auto_eat = params["blind_auto_eat"]
+            if not isinstance(auto_eat, bool):
+                raise ValueError("blind_auto_eat 必须是布尔值")
+        else:
+            auto_eat = params.get("auto_eat", defaults.auto_eat)
+            if not isinstance(auto_eat, bool):
+                raise ValueError("auto_eat 必须是布尔值")
+        auto_pickup = params.get("auto_pickup", defaults.auto_pickup)
+        if not isinstance(auto_pickup, bool):
+            raise ValueError("auto_pickup 必须是布尔值")
         return cls(
+            auto_pickup=auto_pickup,
             chop_hold_s=min(15.0, max(1.0, hold)), auto_eat=auto_eat,
             face_wait_ms=integer("face_wait_ms", 999, 0),
             turn_wait_ms=integer("turn_wait_ms", 2000, 0),
@@ -142,8 +154,9 @@ def run_blind_tree_route(
 ) -> bool:
     adapter = runtime._foreground_input()
     vision = tc.TreeChoppingVision(profile=runtime.display_profile)
-    food = tc.FoodVision()
-    pickup = tc.PickupDetector()
+    food = tc.FoodVision(runtime=runtime)
+    pickup = tc.PickupDetector() if layout.auto_pickup else None
+    pickup_hold_s = layout.pickup_ms / 1000 if layout.auto_pickup else None
     dialogue = tc.DialogueDetector(vertical_scale_fn=lambda: runtime.capture_vertical_scale)
     total = layout.rows * layout.columns
     done = 0
@@ -151,7 +164,7 @@ def run_blind_tree_route(
         if runtime.stopped or not tc.ensure_axe_equipped(runtime, adapter, vision):
             return False
         tc._ensure_walk_mode(runtime, adapter, runtime.capture())
-        runtime.log(f"盲砍：{layout.columns} 列 × {layout.rows} 行，每棵挥斧 {layout.chop_hold_s:g} 秒。")
+        runtime.log(f"盲砍：{layout.columns} 列 × {layout.rows} 行，每棵挥斧 {layout.chop_hold_s:g} 秒，{tc.pickup_plan_zh(pickup_hold_s)}。")
         previous_pickup: list[Frame] = []
         walk_ms = 0
         for step in layout.route():
@@ -169,8 +182,11 @@ def run_blind_tree_route(
                 runtime.sleep(0.25)
                 continue
             frame = runtime.capture()
-            if frame is None or tc._has_vitality_exhausted_toast(runtime, frame):
-                runtime.log("盲砍停止：画面不可用或联机生机值耗尽。")
+            if frame is not None and tc._has_vitality_exhausted_toast(runtime, frame):
+                runtime.log("盲砍停止：联机生机值耗尽。")
+                return True
+            if frame is None:
+                runtime.log("盲砍停止：画面不可用。")
                 return False
             # Reuse the same frames as the safety checks. Never take a screenshot during a hold.
             column, row = divmod(done, layout.rows)
@@ -183,16 +199,19 @@ def run_blind_tree_route(
                 forced_tree_dir=step.direction, face_seconds=step.ms / 1000, on_pickup_frame=previous_pickup.append,
                 face_wait_s=layout.face_wait_ms / 1000, pickup_wait_s=layout.pickup_wait_ms / 1000,
                 chop_hits=tc.DEFAULT_CHOP_HITS, chop_interval_s=tc.DEFAULT_CHOP_INTERVAL_S,
-                chop_hold_s=layout.chop_hold_s, pickup_hold_s=layout.pickup_ms / 1000, auto_eat=layout.auto_eat,
+                chop_hold_s=layout.chop_hold_s, pickup_hold_s=pickup_hold_s, auto_eat=layout.auto_eat,
             )
+            if not runtime.stopped and outcome in ("no_stamina", "vitality_exhausted"):
+                return not food.metrics.blocked
             if runtime.stopped or outcome != "ok":
                 runtime.log(f"盲砍停止：第 {done + 1} 个点位返回 {outcome}。")
                 return False
             if previous_pickup:
                 shift = _background_shift(frame, previous_pickup[0])
-                runtime.log(f"盲砍测距 列{column + 1} 第{row + 1}棵 面树至拾取 背景 {shift}", detail=True)
+                runtime.log(f"盲砍测距 列{column + 1} 第{row + 1}棵 面树至本棵结束 背景 {shift}", detail=True)
             done += 1
-            runtime.log(f"盲砍：已执行挥斧和拾取 {done}/{total} 个点位。")
+            report_tree_count(done, "actions")
+            runtime.log(f"盲砍：已完成 {done}/{total} 个点位。")
         return not runtime.stopped
     except tc.NavigationError:
         if runtime.stopped:
@@ -200,3 +219,6 @@ def run_blind_tree_route(
         raise
     finally:
         adapter.release()
+        from maapetit.agent.telemetry import record_task_metrics
+
+        record_task_metrics(trees_chopped=done)

@@ -23,6 +23,7 @@ from maapetit.agent.action.tree_chopping import (
     run_tree_chopping_loop,
 )
 from maapetit.agent.game_keys import Binding, GameKeys
+from maapetit.agent.navigation.controller import ForegroundInput
 from maapetit.agent.navigation.models import NavigationError
 from maapetit.agent.task_control import TaskStopped
 from maapetit.agent.tree_chopping_vision import (
@@ -31,7 +32,6 @@ from maapetit.agent.tree_chopping_vision import (
     PLAYER_TILE_CENTER_XY,
     ROD_ACTION_ROI,
     ForwardChopTile,
-    WHEEL_SEARCH_ROI,
     TreeChoppingVision,
     analyze_tile_grid,
     build_tile_preset,
@@ -106,6 +106,8 @@ _LUNGE_DIR = {ord("W"): (0.0, -1.0), ord("S"): (0.0, 1.0), ord("A"): (-1.0, 0.0)
 
 class _VirtualTileWorld:
     """2D continuous top-down world simulator for closed-loop `run_tree_chopping_loop` tests."""
+
+    pressed = ForegroundInput.pressed
 
     def __init__(
         self,
@@ -207,6 +209,7 @@ class _VirtualTileWorld:
         self.camera_moves: list[tuple[int, int]] = []
         self.toasts_queue: list[str] = []
         self._active_key_codes: set[int] = set()
+        self.buttons = self._active_key_codes
         self.controller = self
 
     # --- Runtime & Controller methods ---
@@ -329,8 +332,6 @@ class _VirtualTileWorld:
         dur = float(seconds)
         # Speed: ~2.1 grid tiles per second in calm walking mode -> 0.22s moves ~0.46 tiles.
         speed = self.speed_cells_s
-        rad = math.radians(self.camera_yaw_deg) if self.enable_camera_yaw else 0.0
-        cos_g, sin_g = math.cos(rad), math.sin(rad)
         if self._attack_held_s is not None and 0 in self._active_key_codes:
             prev, self._attack_held_s = self._attack_held_s, self._attack_held_s + dur
             # Swings at `k * SIM_SWING_S` (k >= 1) falling in `[prev, held)`; the one at 0 came with the press.
@@ -582,6 +583,19 @@ def _assert_each_spur_chopped_once_facing_it(
         test.assertEqual(code, ord("D") if tree_side > 0 else ord("A"), f"not facing the trunk: {where}")
         hit.append(best)
     test.assertEqual(len(set(hit)), len(hit), f"duplicate chop: {hit}")
+
+
+def _road_with_a_task_tile_every_third_row(
+    length: int,
+) -> tuple[dict[tuple[int, int], str], dict[tuple[int, int], tuple[int, int]]]:
+    """Straight road `(0, 0)..(0, -length)`, a task tile on every third row (sides taking turns) and its tree."""
+    cells: dict[tuple[int, int], str] = {(0, -y): "path" for y in range(0, length + 1)}
+    spur_to_tree: dict[tuple[int, int], tuple[int, int]] = {}
+    for i, y in enumerate(range(2, length, 3)):
+        side = -1 if i % 2 == 0 else 1
+        spur_to_tree[(side, -y)] = (2 * side, -y)
+    cells.update({spur: "chop" for spur in spur_to_tree})
+    return cells, spur_to_tree
 
 
 @contextlib.contextmanager
@@ -1038,7 +1052,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
                 chop_interval_s=1.0,
                 pickup_hold_s=1.0,
                 walk_step_s=0.22,
-                max_grid_steps=80,
+                max_steps_without_tree=80,
             )
 
         self.assertTrue(res.succeeded)
@@ -1096,7 +1110,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
                 chop_interval_s=1.0,
                 pickup_hold_s=1.0,
                 walk_step_s=0.22,
-                max_grid_steps=90,
+                max_steps_without_tree=90,
             )
 
         self.assertTrue(res.succeeded)
@@ -1165,7 +1179,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
                 chop_interval_s=1.0,
                 pickup_hold_s=1.0,
                 walk_step_s=0.22,
-                max_grid_steps=140,
+                max_steps_without_tree=140,
             )
 
         self.assertTrue(res.succeeded)
@@ -1214,7 +1228,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
                 self.vision,
                 chop_hits=3,
                 walk_step_s=0.22,
-                max_grid_steps=140,
+                max_steps_without_tree=140,
             )
 
         self.assertTrue(res.succeeded)
@@ -1258,7 +1272,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
             patch("maapetit.agent.navigation.controller.relative_camera", side_effect=_rot_cam),
             patch("maapetit.agent.action.tree_chopping.relative_camera", side_effect=_rot_cam),
         ):
-            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=80)
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_steps_without_tree=80)
 
         self.assertTrue(res.succeeded)
         self.assertEqual(res.stop_reason, "route_end")
@@ -1293,7 +1307,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
                 self.vision,
                 chop_hits=3,
                 walk_step_s=0.22,
-                max_grid_steps=140,
+                max_steps_without_tree=140,
             )
 
         self.assertTrue(res.succeeded)
@@ -1328,7 +1342,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
 
         with (
             patch("maapetit.agent.action.tree_chopping.relative_camera", return_value=True),
-            patch("maapetit.agent.action.tree_chopping.perform_safe_eat", side_effect=_fake_safe_eat) as mock_eat,
+            patch("maapetit.agent.stamina.engine.perform_safe_eat", side_effect=_fake_safe_eat) as mock_eat,
         ):
             res = run_tree_chopping_loop(
                 world,
@@ -1337,7 +1351,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
                 chop_hits=3,
                 auto_eat=True,
                 align_camera=False,
-                max_grid_steps=20,
+                max_steps_without_tree=20,
             )
 
         self.assertTrue(res.succeeded)
@@ -1358,7 +1372,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
             chop_hits=3,
             auto_eat=False,
             align_camera=False,
-            max_grid_steps=20,
+            max_steps_without_tree=20,
         )
         self.assertTrue(res_stop.succeeded)
         self.assertEqual(res_stop.stop_reason, "no_stamina")
@@ -1405,7 +1419,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
                 self.vision,
                 chop_hits=3,
                 walk_step_s=0.22,
-                max_grid_steps=160,
+                max_steps_without_tree=160,
             )
 
         self.assertEqual(res.stop_reason, "route_end", world.logs[-6:])
@@ -1450,7 +1464,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
             patch("maapetit.agent.navigation.controller.relative_camera", side_effect=_rot_cam),
             patch("maapetit.agent.action.tree_chopping.relative_camera", side_effect=_rot_cam),
         ):
-            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=160)
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_steps_without_tree=160)
 
         self.assertEqual(res.stop_reason, "route_end", world.logs[-6:])
         self.assertEqual(res.trees_chopped, 3)
@@ -1482,7 +1496,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         )
         swing_records = _install_swing_recorder(world)
         with _patched_camera(world):
-            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=120)
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_steps_without_tree=120)
 
         self.assertTrue(world._slide_done and world._slide_armed is None, "slide never happened")
         self.assertEqual(res.stop_reason, "route_end", world.logs[-6:])
@@ -1522,7 +1536,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         world.capture = _capture  # type: ignore[method-assign]
         with _patched_camera(world), patch.object(tc.time, "perf_counter", lambda: clock[0]):
             res = run_tree_chopping_loop(
-                world, world, self.vision, chop_hits=3, chop_interval_s=1.7, walk_step_s=0.22, max_grid_steps=60
+                world, world, self.vision, chop_hits=3, chop_interval_s=1.7, walk_step_s=0.22, max_steps_without_tree=60
             )
         self.assertEqual(res.trees_chopped, 1, world.logs[-6:])
         self.assertEqual(len(taps), 3, taps)
@@ -1534,7 +1548,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         cells: dict[tuple[int, int], str] = {(0, y): "path" for y in range(0, -9, -1)}
         world = _VirtualTileWorld(cells, start_xy=(0.3, 0.0), axe_equipped=True, enable_camera_yaw=True)
         with _patched_camera(world):
-            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=60)
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_steps_without_tree=60)
         self.assertEqual(res.stop_reason, "route_end", world.logs[-6:])
         self.assertLessEqual(abs(world.wx), 0.15)
         lateral = [dur for code, dur in world.key_holds if code in (ord("A"), ord("D"))]
@@ -1547,7 +1561,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         cells: dict[tuple[int, int], str] = {(0, y): "path" for y in range(0, -6, -1)}
         world = _VirtualTileWorld(cells, start_xy=(0.0, 0.0), axe_equipped=True, enable_camera_yaw=True, axe_blob_flicker=True)
         with _patched_camera(world):
-            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=60)
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_steps_without_tree=60)
         self.assertEqual(res.stop_reason, "route_end", world.logs[-6:])
         self.assertGreaterEqual(world.wy, -5.6)
 
@@ -1582,7 +1596,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         )
         swing_records = _install_swing_recorder(world)
         with _patched_camera(world):
-            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=120)
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_steps_without_tree=120)
 
         self.assertEqual(res.stop_reason, "route_end", world.logs[-6:])
         self.assertEqual(res.trees_chopped, 6, [x for x in world.logs if "砍树点" in x])
@@ -1630,7 +1644,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         )
         swing_records = _install_swing_recorder(world)
         with _patched_camera(world):
-            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=140)
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_steps_without_tree=140)
 
         self.assertEqual(res.stop_reason, "route_end", world.logs[-6:])
         self.assertEqual(res.trees_chopped, 5, world.logs)
@@ -1661,7 +1675,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         )
         swing_records = _install_swing_recorder(world)
         with _patched_camera(world):
-            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=120)
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_steps_without_tree=120)
 
         self.assertEqual(res.stop_reason, "route_end", world.logs[-8:])
         self.assertEqual(res.trees_chopped, 2, world.logs)
@@ -1684,7 +1698,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
             enable_camera_yaw=True,
         )
         with _patched_camera(world):
-            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=120)
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_steps_without_tree=120)
 
         self.assertEqual(res.stop_reason, "route_end", world.logs[-8:])
         self.assertAlmostEqual(world.camera_yaw_deg, 90.0, delta=6.0, msg=world.logs[-8:])
@@ -1714,7 +1728,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
 
         world._move = _tracking_move  # type: ignore[method-assign]
         with _patched_camera(world):
-            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=120)
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_steps_without_tree=120)
 
         self.assertEqual(res.stop_reason, "route_end", world.logs[-8:])
         self.assertAlmostEqual(world.camera_yaw_deg, 90.0, delta=6.0, msg=world.logs[-8:])
@@ -1737,7 +1751,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
             start_view_canopy_cells={(x, -6) for x in range(1, 8)} | {(0, -7), (0, -8), (1, -7)},
         )
         with _patched_camera(world):
-            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=120)
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_steps_without_tree=120)
 
         self.assertEqual(res.stop_reason, "route_end", world.logs[-8:])
         self.assertAlmostEqual(world.camera_yaw_deg, 90.0, delta=6.0, msg=world.logs[-10:])
@@ -1773,7 +1787,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
         world._move = _tracking_move  # type: ignore[method-assign]
         swing_records = _install_swing_recorder(world)
         with _patched_camera(world):
-            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_grid_steps=120)
+            res = run_tree_chopping_loop(world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_steps_without_tree=120)
 
         self.assertEqual(res.stop_reason, "route_end", world.logs[-8:])
         self.assertEqual(res.trees_chopped, 2, world.logs)
@@ -1803,7 +1817,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
             self.vision,
             chop_hits=3,
             align_camera=False,
-            max_grid_steps=30,
+            max_steps_without_tree=30,
         )
         self.assertTrue(res.succeeded)
         self.assertEqual(res.stop_reason, "vitality_exhausted")
@@ -1814,6 +1828,36 @@ class TreeChoppingLoopTests(unittest.TestCase):
         self.assertFalse(tc._has_vitality_exhausted_toast(world, frame))
         world.toasts_queue = ["联机生机值已耗尽"]
         self.assertTrue(tc._has_vitality_exhausted_toast(world, frame))
+
+    def test_step_budget_starts_over_at_every_tree_so_a_long_route_is_walked_to_its_end(self) -> None:
+        # Live 12-17 run: one 600-step budget for the whole run stopped it at its 205th tree, mid-route.
+        cells, spur_to_tree = _road_with_a_task_tile_every_third_row(24)
+        world = _VirtualTileWorld(
+            cells, start_xy=(0.0, 0.0), axe_equipped=True, tree_cells=set(spur_to_tree.values())
+        )
+        with _patched_camera(world):
+            res = run_tree_chopping_loop(
+                world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_steps_without_tree=10
+            )
+        self.assertEqual((res.succeeded, res.stop_reason, res.trees_chopped), (True, "route_end", 8), world.logs[-3:])
+        self.assertGreater(res.grid_steps, 30)  # Three budgets' worth of steps in all.
+
+    def test_task_tiles_without_trees_do_not_start_the_step_budget_over(self) -> None:
+        # Only a tree coming down counts: a loop road walked round again, its trees already down, has to stop.
+        cells, _ = _road_with_a_task_tile_every_third_row(40)
+        world = _VirtualTileWorld(
+            cells, start_xy=(0.0, 0.0), axe_equipped=True, swing_lunge_cells=0.45, trunk_radius_cells=1.4
+        )
+        with _patched_camera(world):
+            res = run_tree_chopping_loop(
+                world, world, self.vision, chop_hits=3, walk_step_s=0.22, max_steps_without_tree=10
+            )
+        self.assertEqual(
+            (res.succeeded, res.stop_reason, res.trees_chopped, res.grid_steps),
+            (False, "steps_without_tree", 0, 10),
+        )
+        self.assertGreaterEqual(sum("没有树" in m for m in world.logs), 2, world.logs)
+        self.assertIn("连续 10 步没有砍到树", world.logs[-1])
 
     def test_ensure_axe_equipped_returns_immediately_when_already_holding_axe(self) -> None:
         world = _VirtualTileWorld({(0, 0): "path"}, axe_equipped=True)
@@ -1827,18 +1871,26 @@ class TreeChoppingLoopTests(unittest.TestCase):
         task_map = {item["name"]: item for item in task_cfg["task"]}
         self.assertIn("tree_chopping", task_map)
         self.assertEqual(task_map["tree_chopping"]["entry"], "MaaPetit_TreeChopping")
-        # White-line routes by default; the tile pickers only show under the older colored-tile case.
+        # White-line routes by default; legacy colored-tile and detector-toggle options have been pruned.
         self.assertIn("TreeChopping_Route", task_map["tree_chopping"]["option"])
-        self.assertNotIn("TreeChopping_PathTile", task_map["tree_chopping"]["option"])
+        for removed in (
+            "TreeChopping_PathTile",
+            "TreeChopping_PathTileCustomHsv",
+            "TreeChopping_ChopTile",
+            "TreeChopping_ChopTileCustomHsv",
+            "TreeChopping_LineDetector",
+            "TreeChopping_BlindAutoEat",
+        ):
+            self.assertNotIn(removed, task_cfg["option"])
         route_opt = task_cfg["option"]["TreeChopping_Route"]
         self.assertEqual(route_opt["default_case"], "line")
         route_cases = {case["name"]: case for case in route_opt["cases"]}
-        self.assertEqual(route_cases["tiles"]["option"], ["TreeChopping_PathTile", "TreeChopping_ChopTile", "TreeChopping_ChopHold", "TreeChopping_AutoEat"])
+        self.assertEqual(set(route_cases.keys()), {"line", "low_angle_backward", "blind", "orchard_select"})
         for name, case in route_cases.items():
             self.assertEqual(
                 case["pipeline_override"]["MaaPetit_TreeChopping"]["custom_action_param"]["route_style"], name
             )
-        self.assertIn("TreeChopping_AutoEat", route_cases["line"]["option"])
+            self.assertIn("TreeChopping_AutoEat", case["option"])
         # One setting: how long the one press of the attack button lasts per tree (it replaced the tap spacing).
         self.assertIn("TreeChopping_ChopHold", route_cases["line"]["option"])
         self.assertNotIn("TreeChopping_ChopInterval", task_map["tree_chopping"]["option"])
@@ -1872,16 +1924,6 @@ class TreeChoppingLoopTests(unittest.TestCase):
             self.assertIn(case["label"][1:], zh_i18n)
             self.assertIn(case["label"][1:], en_i18n)
         self.assertIn("绿茵场", zh_i18n["task.tree_chopping.description"])
-        path_opt = task_cfg["option"]["TreeChopping_PathTile"]
-        self.assertEqual(path_opt["default_case"], "square_stone")
-        # Every built-in tile case shows its build-menu icon and has both labels.
-        for key in ("TreeChopping_PathTile", "TreeChopping_ChopTile"):
-            for case in task_cfg["option"][key]["cases"]:
-                if case["name"] == "custom":
-                    continue
-                self.assertTrue((ROOT / case["icon"]).is_file(), case["icon"])
-                self.assertIn(case["label"][1:], zh_i18n)
-                self.assertIn(case["label"][1:], en_i18n)
 
         captured: dict[str, object] = {}
 
@@ -1907,6 +1949,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
                     "chop_interval_s": "1.25",  # The option substitutes the typed text.
                     "pickup_hold_s": 1.5,
                     "auto_eat": False,
+                    "max_steps_without_tree": 3,  # Raised to the 10-step floor.
                 }
             ),
         )
@@ -1935,6 +1978,7 @@ class TreeChoppingLoopTests(unittest.TestCase):
             self.assertAlmostEqual(tc._parse_chop_interval_s(raw), want, msg=repr(raw))
         self.assertAlmostEqual(float(captured["pickup_hold_s"]), 1.5)
         self.assertIs(captured["auto_eat"], False)
+        self.assertEqual(captured["max_steps_without_tree"], 10)
         self.assertEqual(captured["route_style"], "tiles")
         resolved = captured["tile_preset"]
         self.assertEqual(getattr(resolved, "chop_ranges")[0].h_min, 170)
@@ -1950,6 +1994,22 @@ class TreeChoppingLoopTests(unittest.TestCase):
             self.assertTrue(TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv))
         self.assertEqual(captured["route_style"], "line")
         self.assertIsNone(captured["tile_preset"])
+        self.assertEqual(captured["pickup_hold_s"], 1.0)
+        # The pipeline leaves the step budget per tree to the code's default.
+        self.assertNotIn("max_steps_without_tree", common["MaaPetit_TreeChopping"]["custom_action_param"])
+        self.assertEqual(captured["max_steps_without_tree"], tc.DEFAULT_MAX_STEPS_WITHOUT_TREE)
+
+        for route in ("line", "low_angle_backward", "tiles"):
+            with (
+                self.subTest(route=route),
+                patch.object(tc, "Runtime", return_value=fake_runtime),
+                patch.object(tc, "run_tree_chopping_loop", side_effect=_fake_loop),
+                patch("maapetit.agent.action.tree_chopping_low_angle.run_low_angle_backward_route", side_effect=_fake_loop),
+            ):
+                captured.clear()
+                fake_argv.custom_action_param = json.dumps({"route_style": route, "auto_pickup": False})
+                self.assertTrue(TreeChoppingAction.run.__wrapped__(action, fake_ctx, fake_argv))
+                self.assertIsNone(captured["pickup_hold_s"])
 
 
 
@@ -1970,12 +2030,15 @@ class _FakeBindings:
 class _StopDuringHoldAdapter:
     """Mimics `ForegroundInput`: once stopped, `check()` (and so `_down`/`_up`) raises."""
 
+    pressed = ForegroundInput.pressed
+
     def __init__(self, bindings: _FakeBindings, *, stop_during_wait: bool) -> None:
         self.bindings = bindings
         self.stopped = False
         self.stop_during_wait = stop_during_wait
         self.waits: list[float] = []
         self.held: list[tuple[str, int]] = []
+        self.buttons: set[int] = set()
         self.released: list[tuple[str, int]] = []
 
     def check(self) -> None:
@@ -2071,7 +2134,7 @@ class TreeChoppingSafetyTests(unittest.TestCase):
         self.assertEqual(adapter.waits, [1.5])
         self.assertEqual(adapter.released, [("mouse", 3)])
 
-    def test_manual_stop_is_reported_as_stopped_not_as_the_step_cap(self) -> None:
+    def test_manual_stop_is_reported_as_stopped_not_as_the_step_budget(self) -> None:
         cells = {(0, -y): "path" for y in range(0, 40)}
         world = _VirtualTileWorld(cells, start_xy=(0.0, 0.0), axe_equipped=True)
         real_capture = world.capture
@@ -2085,10 +2148,10 @@ class TreeChoppingSafetyTests(unittest.TestCase):
 
         world.capture = _capture_then_stop
         with patch("maapetit.agent.action.tree_chopping.relative_camera", return_value=True):
-            res = run_tree_chopping_loop(world, world, self.vision, align_camera=False, max_grid_steps=600)
+            res = run_tree_chopping_loop(world, world, self.vision, align_camera=False, max_steps_without_tree=600)
         self.assertFalse(res.succeeded)
         self.assertEqual(res.stop_reason, "stopped")
-        self.assertFalse(any("最大步数" in line for line in world.logs), world.logs[-4:])
+        self.assertFalse(any("没有砍到树" in line for line in world.logs), world.logs[-4:])
         self.assertTrue(any("自动砍树已停止" in line for line in world.logs), world.logs[-4:])
 
     def test_segment_cache_sees_a_change_inside_the_old_sampling_gaps_of_a_reused_buffer(self) -> None:

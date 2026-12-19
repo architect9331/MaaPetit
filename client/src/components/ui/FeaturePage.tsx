@@ -1,6 +1,8 @@
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ArrowLeft } from 'lucide-react';
 import clsx from 'clsx';
+import { SelectionIndicator } from './SelectionIndicator';
 
 type IconType = React.ComponentType<{ className?: string }>;
 
@@ -12,9 +14,10 @@ export function FeaturePage({ icon: Icon, title, onBack, actions, children }: {
   actions?: ReactNode;
   children: ReactNode;
 }) {
+  const { t } = useTranslation();
   return <div className="flex min-h-0 flex-1 flex-col bg-bg-primary text-text-primary">
     <div className="flex items-center gap-3 border-b border-border bg-bg-secondary px-5 py-2.5">
-      <button onClick={onBack} title="返回任务列表" aria-label="返回任务列表" className="rounded-lg p-2 hover:bg-bg-hover"><ArrowLeft className="h-4 w-4" /></button>
+      <button onClick={onBack} title={t('common.backToTasks')} aria-label={t('common.backToTasks')} className="rounded-lg p-2 hover:bg-bg-hover"><ArrowLeft className="h-4 w-4" /></button>
       <Icon className="h-5 w-5 text-accent-secondary" />
       <h1 className="mr-auto text-lg font-semibold">{title}</h1>
       {actions}
@@ -76,9 +79,11 @@ export function Segmented<T extends string>({ value, options, onChange, label, c
   label: string;
   className?: string;
 }) {
-  return <div role="group" aria-label={label} className={clsx('mp-segmented shrink-0', className)}>
-    {options.map(([id, text]) => <button key={id} type="button" onClick={() => onChange(id)} aria-pressed={value === id}
-      className={clsx('mp-seg-item', value === id && 'active')}>{text}</button>)}
+  const containerRef = useRef<HTMLDivElement>(null);
+  return <div ref={containerRef} role="group" aria-label={label} className={clsx('mp-segmented mp-has-selection-indicator shrink-0', className)}>
+    <SelectionIndicator containerRef={containerRef} activeKey={value} variant="segmented" />
+    {options.map(([id, text]) => <button key={id} type="button" data-selection-key={id} onClick={() => onChange(id)} aria-pressed={value === id}
+      className={clsx('mp-seg-item relative z-[1]', value === id && 'active')}>{text}</button>)}
   </div>;
 }
 

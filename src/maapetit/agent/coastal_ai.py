@@ -19,7 +19,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import os
 from pathlib import Path
+import sys
 import threading
 
 import cv2
@@ -28,6 +30,7 @@ import numpy as np
 from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.ort_ctypes import OrtCtypesSession, _dml_enabled, create_ort_session
+from maapetit.agent.model_metrics import ColdOnce, run_with_metrics
 from maapetit.agent.time_budget import timed_fn
 
 
@@ -98,7 +101,50 @@ class PierDetected:
 PierObstacle = PierDetected | PierAbsent
 
 
-_OnnxNet = OrtCtypesSession | cv2.dnn.Net
+class _Cv2ModelNet:
+    """Small adapter that keeps a cv2 net runnable and adds model timing."""
+
+    def __init__(self, model_id: str, net: cv2.dnn.Net) -> None:
+        self.model_id = model_id
+        self._raw_net = net
+        self._cold = ColdOnce()
+        self._lock = threading.Lock()
+
+    def run(self, blob: Frame) -> Frame:
+        cold = self._cold.consume()
+        with self._lock:
+            return run_with_metrics(self.model_id, "cv2", lambda: self._forward(blob), cold=cold)
+
+    def _forward(self, blob: Frame) -> Frame:
+        self._raw_net.setInput(blob)
+        return self._raw_net.forward()
+
+
+def _model_id_from_path(model_path: Path) -> str:
+    path = Path(model_path)
+    try:
+        relative = path.resolve().relative_to((RESOURCE / "model").resolve())
+        value = relative.with_suffix("").as_posix()
+        return value or "unattributed"
+    except (OSError, ValueError):
+        return path.stem or "unattributed"
+
+
+_OnnxNet = OrtCtypesSession | _Cv2ModelNet | cv2.dnn.Net
+
+
+def _cpu_threads_for_model(model_id: str) -> int:
+    """Keep ORT/platform defaults (0) except for the tiny 96x96 CPU classifier."""
+    if model_id != "coastal/reticle_cls" or sys.platform == "darwin" or _dml_enabled():
+        return 0
+    # A full worker pool costs more to coordinate than this small crop needs.
+    # Respect restricted CPU masks and leave small or unknown hosts on auto.
+    affinity = getattr(os, "sched_getaffinity", None)
+    try:
+        available = len(affinity(0)) if affinity is not None else os.cpu_count()
+    except (OSError, NotImplementedError):
+        return 0
+    return 4 if available is not None and available >= 8 else 0
 
 
 def _load_onnx_net(
@@ -115,21 +161,30 @@ def _load_onnx_net(
     raw = model_path.read_bytes()
     if not raw:
         return None
+    model_id = _model_id_from_path(model_path)
     if prefer_ort:
-        ort_sess = create_ort_session(raw, warmup_shape=warmup_shape)
+        ort_sess = create_ort_session(
+            raw, warmup_shape=warmup_shape, model_id=model_id,
+            intra_op_threads=_cpu_threads_for_model(model_id),
+        )
         if ort_sess is not None:
             return ort_sess
     net = cv2.dnn.readNetFromONNX(np.frombuffer(raw, dtype=np.uint8))
     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_OPENCV)
     net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
-    return net
+    return _Cv2ModelNet(model_id, net)
 
 
 def _infer_net(net: _OnnxNet, blob: Frame) -> Frame:
-    if isinstance(net, OrtCtypesSession):
+    if isinstance(net, (OrtCtypesSession, _Cv2ModelNet)):
         return net.run(blob)
-    net.setInput(blob)
-    return net.forward()
+    model_id = str(getattr(net, "model_id", "unattributed") or "unattributed")
+
+    def _raw_forward() -> Frame:
+        net.setInput(blob)
+        return net.forward()
+
+    return run_with_metrics(model_id, "cv2", _raw_forward)
 
 
 def _net_backend_name(net: _OnnxNet | None) -> str:

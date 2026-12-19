@@ -18,6 +18,7 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     "tool_ring": ("Tab", "工具环"),
     "backpack": ("E", "背包"),
     "footprints": ("L", "络米足迹"),
+    "construction": ("K", "星球建设"),
     "star_bay": ("X", "星湾"),
     "camera": ("C", "相机"),
     "map": ("M", "地图"),
@@ -36,6 +37,7 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     "cursor": ("Alt", "显示鼠标"),
     "stow_tool": ("R", "快速收起工具"),
     "slow_walk": ("LCtrl", "慢走"),
+    "toggle_run": ("LShift", "切换跑步"),
     "sprint": ("MouseRight", "冲刺／取消冲刺"),
     # Movement
     "forward": ("W", "移动（上）"),
@@ -98,6 +100,30 @@ MOUSE = {
     "MOUSEX1": 3, "MOUSEX2": 4, "THUMB1": 3, "THUMB2": 4,
     "左键": 0, "右键": 1, "中键": 2, "侧键1": 3, "侧键2": 4,
 }
+
+
+_LABELS = {
+    27: "Esc", 32: "Space", 13: "Enter", 8: "Backspace", 9: "Tab", 16: "Shift", 17: "Ctrl",
+    18: "Alt", 20: "CapsLock", 38: "Up", 40: "Down", 37: "Left", 39: "Right", 160: "LShift",
+    161: "RShift", 162: "LCtrl", 163: "RCtrl", 164: "LAlt", 165: "RAlt",
+}
+_MOUSE_LABELS = ("MouseLeft", "MouseRight", "MouseMiddle", "MouseX1", "MouseX2")
+
+
+def key_label(kind: str, code: int) -> str:
+    """A short ASCII name for a binding, as a user would type it (``parse_key`` reads it back)."""
+    if kind == "mouse":
+        return _MOUSE_LABELS[code] if 0 <= code < len(_MOUSE_LABELS) else f"Mouse{code}"
+    if 48 <= code <= 57 or 65 <= code <= 90:
+        return chr(code)
+    if 112 <= code <= 135:
+        return f"F{code - 111}"
+    if 96 <= code <= 105:
+        return f"Numpad{code - 96}"
+    if code in _LABELS:
+        return _LABELS[code]
+    special = next((name for name, value in SPECIAL.items() if value == code), None)
+    return special.capitalize() if special else f"VK{code}"
 
 
 @dataclass(frozen=True)

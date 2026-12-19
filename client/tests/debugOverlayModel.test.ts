@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import i18n from '@/i18n';
 import {
   defaultDebugOverlaySettings,
   normalizeDebugOverlaySettings,
@@ -16,6 +17,7 @@ import {
 
 describe('debugOverlayModel', () => {
   it('normalizes independent debugOverlay settings with safe bounds', () => {
+    expect(normalizeDebugOverlaySettings({ antiCapture: false }).antiCapture).toBe(false);
     expect(normalizeDebugOverlaySettings(undefined)).toEqual(defaultDebugOverlaySettings);
     expect(
       normalizeDebugOverlaySettings({
@@ -35,6 +37,7 @@ describe('debugOverlayModel', () => {
       customY: undefined,
       collapsed: false,
       clickThroughLocked: true,
+      antiCapture: true,
       opacity: 35,
       showDetailLogs: false,
       maxLogLines: 200,
@@ -64,7 +67,7 @@ describe('debugOverlayModel', () => {
     expect(
       classifyReelLineBadge({ line_state: 'safe_pull', lmb_down: true }),
     ).toEqual({
-      label: '白/黄线安全拉线',
+      label: i18n.t('chrome.debugHud.reelSafePull'),
       tone: 'safe',
       pulse: false,
     });
@@ -72,7 +75,7 @@ describe('debugOverlayModel', () => {
     expect(
       classifyReelLineBadge({ line_state: 'red_danger', lmb_down: false }),
     ).toEqual({
-      label: '红线预警 · 松手泄压',
+      label: i18n.t('chrome.debugHud.reelRedRelease'),
       tone: 'danger',
       pulse: true,
     });

@@ -7,11 +7,13 @@ export function ConfirmDialog({
   title,
   message,
   children,
+  footerStart,
   confirmText,
   secondaryConfirmText,
   cancelText,
   destructive,
   confirmDisabled,
+  confirmOnEnter = true,
   secondaryConfirmDisabled,
   secondaryDestructive,
   onConfirm,
@@ -22,11 +24,14 @@ export function ConfirmDialog({
   title: string;
   message?: string;
   children?: ReactNode;
+  /** 放在按钮同一行左侧的内容，比如「不再提示」复选框 */
+  footerStart?: ReactNode;
   confirmText: string;
   secondaryConfirmText?: string;
   cancelText: string;
   destructive?: boolean;
   confirmDisabled?: boolean;
+  confirmOnEnter?: boolean;
   secondaryConfirmDisabled?: boolean;
   secondaryDestructive?: boolean;
   onConfirm: () => void;
@@ -45,10 +50,14 @@ export function ConfirmDialog({
 
   // ConfirmDialog 特有的 Enter 快捷确认；Escape 和 Tab 循环由通用模态 hook 处理（仅栈顶响应）。
   useEffect(() => {
-    if (!open) return;
+    if (!open || !confirmOnEnter) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Enter' || !isTopModal()) return;
+      if (e.repeat || panelRef.current?.dataset?.mpEntering) {
+        e.preventDefault();
+        return;
+      }
 
       const active = document.activeElement as HTMLElement | null;
       const tag = active?.tagName;
@@ -71,6 +80,7 @@ export function ConfirmDialog({
   }, [
     open,
     isTopModal,
+    confirmOnEnter,
     onConfirm,
     confirmDisabled,
     secondaryConfirmText,
@@ -93,6 +103,7 @@ export function ConfirmDialog({
         <div
           ref={panelRef}
           role="dialog"
+          data-mp-expand=""
           aria-modal="true"
           aria-label={title}
           style={{ '--mp-dialog-width': '400px' } as React.CSSProperties}
@@ -106,7 +117,8 @@ export function ConfirmDialog({
 
           {children && <div className="px-5 py-4 overflow-auto flex-1 min-h-0">{children}</div>}
 
-          <div className="px-5 py-3 flex justify-end gap-2 border-t border-border bg-bg-panel/60 flex-shrink-0">
+          <div className="px-5 py-3 flex items-center justify-end gap-2 border-t border-border bg-bg-panel/60 flex-shrink-0">
+            {footerStart && <div className="mr-auto min-w-0">{footerStart}</div>}
             <button
               type="button"
               onClick={onCancel}

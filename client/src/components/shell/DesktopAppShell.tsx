@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppStore } from '@/stores/appStore';
 import { BackgroundOverlay } from '@/components/BackgroundOverlay';
@@ -9,6 +9,7 @@ import { Toolbar } from '@/components/Toolbar';
 import { ConnectionPanel } from '@/components/ConnectionPanel';
 import { ResidentAssistModal } from '@/components/ResidentAssistModal';
 import { isTauri } from '@/utils/paths';
+import { playInterfaceEntry } from '@/utils/interfaceMotion';
 import { DesktopSidebar } from './DesktopSidebar';
 import { StatusBar } from './StatusBar';
 import { ConnectPopover } from './ConnectPopover';
@@ -72,6 +73,7 @@ export function DesktopAppShell({
 }: DesktopAppShellProps) {
   const { t } = useTranslation();
   const currentPage = useAppStore((s) => s.currentPage);
+  const interfaceMotionEnabled = useAppStore((s) => s.interfaceMotionEnabled);
   const setCurrentPage = useAppStore((s) => s.setCurrentPage);
   const rawDialogueHotkey = useAppStore((s) => s.hotkeys?.toggleDialogue || 'F9');
 
@@ -105,6 +107,7 @@ export function DesktopAppShell({
     backStack,
     popBackEntry,
     clearBackStack,
+    sidebarCollapsed,
   } = useShell();
 
   const dialogueHotkey =
@@ -127,6 +130,15 @@ export function DesktopAppShell({
       album: currentPage === 'album',
     }),
   );
+  const mainRef = useRef<HTMLElement>(null);
+  const previousPageRef = useRef(currentPage);
+
+  useEffect(() => {
+    if (previousPageRef.current === currentPage) return;
+    previousPageRef.current = currentPage;
+    const animation = playInterfaceEntry(mainRef.current, interfaceMotionEnabled);
+    return () => animation?.cancel();
+  }, [currentPage, interfaceMotionEnabled]);
 
   useEffect(() => {
     if (
@@ -217,7 +229,7 @@ export function DesktopAppShell({
     <div
       className={`h-[100dvh] md:h-full w-full flex flex-col overflow-x-auto overflow-y-hidden md:overflow-hidden bg-bg-canvas relative ${backgroundImageDataUrl ? 'has-background-image' : ''}`}
     >
-      <div className="min-w-[375px] md:min-w-0 w-full flex-1 min-h-0 flex flex-col relative">
+      <div className={`${currentPage === 'aggregator' ? 'min-w-0' : 'min-w-[375px] md:min-w-0'} w-full flex-1 min-h-0 flex flex-col relative`}>
         <BackgroundOverlay imageDataUrl={backgroundImageDataUrl} opacity={backgroundOpacity} />
 
         <ConnectionLostOverlay />
@@ -235,7 +247,7 @@ export function DesktopAppShell({
 
       {/*
         Single persistent desktop hosts:
-        - Toolbar keeps taskStartService, scheduleService, global hotkeys and preflight/permission modals alive across ALL pages.
+        - Toolbar keeps taskStartService, global hotkeys and preflight/permission modals alive across ALL pages.
         - ConnectionPanel keeps active-instance auto-reconnect alive even while ConnectPopover is closed.
       */}
       <Toolbar
@@ -254,10 +266,13 @@ export function DesktopAppShell({
       />
 
       <div className="relative z-10 flex-1 min-h-0 w-full overflow-hidden">
-        <div className="h-full min-w-0 flex flex-col min-h-0">
-          <div className="flex-1 min-h-0 flex relative overflow-hidden">
-            <DesktopSidebar />
-            <main className="flex-1 min-w-0 flex flex-col bg-bg-canvas overflow-hidden relative">
+        <div
+          className="mp-nav-shell h-full min-w-0 flex min-h-0"
+          data-nav-collapsed={sidebarCollapsed ? 'true' : 'false'}
+        >
+          <DesktopSidebar />
+          <div className="flex-1 min-w-0 flex flex-col min-h-0">
+            <main ref={mainRef} className="flex-1 min-w-0 flex flex-col bg-bg-canvas overflow-hidden relative">
               {renderMainRoute()}
               <Suspense fallback={currentPage === 'crop' ? loadingFallback : null}>
                 {visitedWorkbenches.crop && (
@@ -402,9 +417,8 @@ export function DesktopAppShell({
                 {visitedWorkbenches.album && <PhotoAlbumPage open={currentPage === 'album'} />}
               </Suspense>
             </main>
+            <StatusBar />
           </div>
-
-          <StatusBar />
         </div>
       </div>
 

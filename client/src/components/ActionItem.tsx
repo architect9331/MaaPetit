@@ -1,5 +1,13 @@
+import { isTauri } from '@/utils/paths';
 import { useState, useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
+import {
+  hasLegacyUnidentifiedLockedPreAction,
+  hasLockedSecrets,
+  isDesktopSealedSecretValue,
+  isPreActionLocked,
+  isSealedSecretValue,
+} from '@/utils/lockedSecrets';
 import { ChevronRight, X, GripVertical } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -63,6 +71,7 @@ export function ActionItem({
     renamePreAction,
     duplicatePreAction,
     reorderPreActions,
+    lockedSecrets,
     confirmBeforeDelete,
     backendOS,
   } = useAppStore(
@@ -72,6 +81,7 @@ export function ActionItem({
       renamePreAction: state.renamePreAction,
       duplicatePreAction: state.duplicatePreAction,
       reorderPreActions: state.reorderPreActions,
+      lockedSecrets: state.lockedSecrets,
       confirmBeforeDelete: state.confirmBeforeDelete,
       backendOS: state.backendOS,
     })),
@@ -168,10 +178,26 @@ export function ActionItem({
         },
         onToggle: () => updateAction({ enabled: !currentAction.enabled }),
         onExpand: () => setExpanded(!expanded),
-        onMoveUp: () => reorderPreActions(instanceId, index, index - 1),
-        onMoveDown: () => reorderPreActions(instanceId, index, index + 1),
-        onMoveToTop: () => reorderPreActions(instanceId, index, 0),
-        onMoveToBottom: () => reorderPreActions(instanceId, index, total - 1),
+        onMoveUp: () => {
+          if (!hasLegacyUnidentifiedLockedPreAction(lockedSecrets, instanceId)) {
+            reorderPreActions(instanceId, index, index - 1);
+          }
+        },
+        onMoveDown: () => {
+          if (!hasLegacyUnidentifiedLockedPreAction(lockedSecrets, instanceId)) {
+            reorderPreActions(instanceId, index, index + 1);
+          }
+        },
+        onMoveToTop: () => {
+          if (!hasLegacyUnidentifiedLockedPreAction(lockedSecrets, instanceId)) {
+            reorderPreActions(instanceId, index, 0);
+          }
+        },
+        onMoveToBottom: () => {
+          if (!hasLegacyUnidentifiedLockedPreAction(lockedSecrets, instanceId)) {
+            reorderPreActions(instanceId, index, total - 1);
+          }
+        },
         onDelete: handleRemove,
       });
 
@@ -192,6 +218,7 @@ export function ActionItem({
       updateAction,
       showMenu,
       handleRemove,
+      lockedSecrets,
     ],
   );
 
@@ -337,6 +364,7 @@ export function ActionItem({
       >
         <div className={clsx('min-h-0', expanded ? 'overflow-visible' : 'overflow-hidden')}>
           <div className="border-t border-border bg-bg-tertiary p-3 space-y-3">
+            {isTauri() && <>
             <FileField
               label={t('action.program')}
               value={currentAction.program}
@@ -344,13 +372,26 @@ export function ActionItem({
               placeholder={t('action.programPlaceholder')}
               disabled={disabled}
             />
-            <TextField
-              label={t('action.args')}
-              value={currentAction.args}
-              onChange={(v) => updateAction({ args: v })}
-              placeholder={t('action.argsPlaceholder')}
-              disabled={disabled}
-            />
+            {(() => {
+              const argsLocked =
+                isPreActionLocked(lockedSecrets, instanceId, currentAction.id) ||
+                isDesktopSealedSecretValue(currentAction.args) ||
+                hasLockedSecrets(lockedSecrets);
+              return (
+                <TextField
+                  label={t('action.args')}
+                  value={isSealedSecretValue(currentAction.args) ? '' : currentAction.args}
+                  onChange={(v) => {
+                    if (!argsLocked) updateAction({ args: v });
+                  }}
+                  placeholder={
+                    argsLocked ? t('config.lockedSecretPlaceholder') : t('action.argsPlaceholder')
+                  }
+                  disabled={disabled || argsLocked}
+                />
+              );
+            })()}
+            </>}
             <SwitchField
               label={t('action.waitForExit')}
               hint={t('action.waitForExitHintPre')}
@@ -365,7 +406,7 @@ export function ActionItem({
               onChange={(v) => updateAction({ skipIfRunning: v })}
               disabled={disabled}
             />
-            {isWindowsBackend && (
+            {isTauri() && isWindowsBackend && (
               <SwitchField
                 label={t('action.useCmd')}
                 hint={t('action.useCmdHint')}

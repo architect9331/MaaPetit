@@ -12,13 +12,14 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass
-from typing import assert_never
+from typing import Any, assert_never
 
+from maapetit.agent.client_events import report_tree_count
 from maapetit.agent.coastal_samples import CoastalSampleCollector
 from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent.fishing_vision import dismiss_fishing_blocking_popup
-from maapetit.agent.food_vision import FoodVision
+from maapetit.agent.ui_overlays import dismiss_blocking_popup as dismiss_fishing_blocking_popup
+from maapetit.agent.stamina import FoodVision
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
 from maapetit.agent.navigation.line_route import (
@@ -37,10 +38,13 @@ from maapetit.agent.network_recovery import (
     NetworkStopped,
 )
 from maapetit.agent.tree_chopping_line import (
+    TASK_MIN_AREA_PX,
     GAME_DEFAULT_SUNRISE_H,
     GAME_DEFAULT_SUNSET_H,
     game_hour_now,
     observe_line_route,
+    set_line_segmenter,
+    set_tile_segmenter,
 )
 from maapetit.agent.tree_chopping_vision import (
     PLAYER_TILE_CENTER_XY,
@@ -107,6 +111,25 @@ def _track_seen_tiles(
     seen[:] = kept
 
 
+def _trusted_tiles(fresh: list[ForwardChopTile], seen: list[_SeenTile]) -> list[ForwardChopTile]:
+    """Whole tiles, and pieces of one (a crown over it) only once seen on at least two frames.
+
+    `_track_seen_tiles` has just re-anchored each track on the tile it matched, so a match is the same position.
+    """
+    out: list[ForwardChopTile] = []
+    for t in fresh:
+        if t.area_px >= TASK_MIN_AREA_PX or any(
+            s.side == t.side
+            and s.misses == 0
+            and s.hits >= SEEN_TILE_MIN_HITS
+            and abs(s.pred_dx - t.dx) < 1.0
+            and abs(s.pred_dy - t.dy) < 1.0
+            for s in seen
+        ):
+            out.append(t)
+    return out
+
+
 def _hidden_ready_tile(seen: list[_SeenTile]) -> ForwardChopTile | None:
     """A tile seen on the way, hidden now, expected on the feet row: chop it where it should be."""
     ox, oy = PLAYER_TILE_CENTER_XY
@@ -132,34 +155,35 @@ def run_line_route(
     chop_hits: int = tc.DEFAULT_CHOP_HITS,
     chop_interval_s: float = tc.DEFAULT_CHOP_INTERVAL_S,
     chop_hold_s: float = 0.0,
-    pickup_hold_s: float = tc.DEFAULT_PICKUP_HOLD_S,
+    pickup_hold_s: float | None = tc.DEFAULT_PICKUP_HOLD_S,
     walk_step_s: float = tc.DEFAULT_WALK_STEP_S,
     auto_eat: bool = True,
     align_camera: bool = True,
     max_trees: int = tc.DEFAULT_MAX_TREES,
-    max_grid_steps: int = tc.DEFAULT_MAX_GRID_STEPS,
+    max_steps_without_tree: int = tc.DEFAULT_MAX_STEPS_WITHOUT_TREE,
     food_vision: FoodVision | None = None,
     pickup_detector: PickupDetector | None = None,
     dialogue_detector: DialogueDetector | None = None,
     reconnect_guard: NetworkReconnectGuard | None = None,
     sunrise_h: float = GAME_DEFAULT_SUNRISE_H,
     sunset_h: float = GAME_DEFAULT_SUNSET_H,
+    line_detector: str = "ai",
+    line_segmenter: Any | None = None,
+    tile_segmenter: Any | None = None,
 ) -> TreeChoppingResult:
     """Follow the white line from the start tile to the road's end, chopping beside every task tile once.
 
     `sunrise_h` / `sunset_h`: the player's in-game daylight setting (气象钟 → 日照, server time).
     """
     f_vision = (
-        FoodVision(
-            horizontal_scale_fn=lambda: getattr(runtime, "capture_horizontal_scale", 1.0)
-        )
+        FoodVision(runtime=runtime)
         if food_vision is None
         else food_vision
     )
     scale_fn = lambda: getattr(runtime, "capture_horizontal_scale", 1.0)  # noqa: E731
-    p_detector = (
-        PickupDetector(horizontal_scale_fn=scale_fn) if pickup_detector is None else pickup_detector
-    )
+    p_detector = pickup_detector
+    if p_detector is None and pickup_hold_s is not None:
+        p_detector = PickupDetector(horizontal_scale_fn=scale_fn)
     d_detector = (
         DialogueDetector(
             horizontal_scale_fn=scale_fn,
@@ -168,8 +192,43 @@ def run_line_route(
     )
     net_guard = NetworkReconnectGuard() if reconnect_guard is None else reconnect_guard
 
+    req_detector = str(line_detector or "ai").strip().lower()
+    if req_detector not in ("cv", "ai"):
+        req_detector = "ai"
+    active_detector = "cv"
+    seg_backend = "cv"
+    ai_seg: Any | None = None
+    ai_tile_seg: Any | None = None
+    if req_detector == "ai":
+        if line_segmenter is not None:
+            ai_seg = line_segmenter
+        else:
+            from maapetit.agent.inland_ai import get_inland_segmenter
+
+            ai_seg = get_inland_segmenter()
+        if ai_seg is not None:
+            active_detector = "ai"
+            seg_backend = str(getattr(ai_seg, "backend", "ai"))
+        else:
+            seg_backend = "ai_fallback_cv"
+            runtime.log("AI 语义分割模型不可用，自动砍树白线识别已自动回退至经典视觉方案。")
+        if tile_segmenter is not None:
+            ai_tile_seg = tile_segmenter
+        else:
+            from maapetit.agent.chop_tile_ai import get_chop_tile_segmenter
+
+            ai_tile_seg = get_chop_tile_segmenter()
+        if ai_tile_seg is None:
+            runtime.log("砍树点 AI 语义分割模型不可用，砍树点识别已自动回退至颜色规则方案。")
+
+    observe_ms_samples: list[float] = []
+
     def _observe(frame: Frame):
-        return observe_line_route(frame)
+        t0 = time.perf_counter()
+        view = observe_line_route(frame)
+        if len(observe_ms_samples) < 256:
+            observe_ms_samples.append((time.perf_counter() - t0) * 1000.0)
+        return view
 
     nav = LineRouteNavigator(
         observe=_observe,
@@ -183,6 +242,8 @@ def run_line_route(
     food_eaten = 0
     sampler = CoastalSampleCollector(mode="tree_chopping", controller=runtime.controller)
 
+    set_line_segmenter(ai_seg)
+    set_tile_segmenter(ai_tile_seg)
     try:
         if not ensure_axe_equipped(runtime, adapter, vision):
             return TreeChoppingResult(False, 0, 0, 0, "axe_equip_failed")
@@ -203,20 +264,38 @@ def run_line_route(
         if not start.ok or start.view is None:
             if start.reason == "empty_frame":
                 runtime.log("未获取到游戏画面，自动砍树停止。")
+            elif start.frame is not None:
+                sampler.submit(
+                    start.frame,
+                    "tree_line_lost",
+                    meta={
+                        "frame_kind": "startup",
+                        "reason": str(start.reason or "no_start_line"),
+                        "line_detector": active_detector,
+                        "seg_backend": seg_backend,
+                    },
+                    priority=True,
+                )
             return TreeChoppingResult(False, 0, 0, 0, start.reason or "no_start_line")
 
         if start.frame is not None:
             sampler.submit(
                 start.frame,
                 "tree_startup",
-                meta={"frame_kind": "startup", "lighting_hint": str(start.view.lighting)},
+                meta={
+                    "frame_kind": "startup",
+                    "lighting_hint": str(start.view.lighting),
+                    "line_detector": active_detector,
+                    "seg_backend": seg_backend,
+                },
             )
 
         lighting_zh = lighting_label_zh(start.view.lighting)
+        detector_zh = f"AI 语义分割({seg_backend})" if active_detector == "ai" else "经典视觉"
         runtime.log(
-            f"自动砍树已启动（白线路线：耕种土路 + 绿茵场白线，{lighting_zh}，"
+            f"自动砍树已启动（白线路线：耕种土路 + 绿茵场白线，{detector_zh}，{lighting_zh}，"
             f"{_light_zh(start.light, sunrise_h, sunset_h, now_hour=game_hour_now())}；"
-            f"{tc.chop_plan_zh(chop_hits, chop_interval_s, chop_hold_s)}，长按拾取 {float(pickup_hold_s):.1f}s）。"
+            f"{tc.chop_plan_zh(chop_hits, chop_interval_s, chop_hold_s)}，{tc.pickup_plan_zh(pickup_hold_s)}）。"
         )
 
         memories: list[tc._ChopMemory] = []
@@ -224,7 +303,8 @@ def run_line_route(
         loop_idx = 0
         tc._reset_trace_sequence()
         tree_cap = max(0, int(max_trees))
-        step_cap = max(1, int(max_grid_steps))
+        step_budget = max(1, int(max_steps_without_tree))
+        last_tree_step = 0  # `nav.grid_steps` when the last tree came down: the step budget counts from there.
 
         def _finish_tree(outcome: str) -> TreeChoppingResult | None:
             if outcome == "vitality_exhausted":
@@ -235,7 +315,7 @@ def run_line_route(
                 return TreeChoppingResult(True, trees_chopped, nav.grid_steps, food_eaten, "max_trees_reached")
             return None
 
-        while nav.grid_steps < step_cap and not runtime.stopped:
+        while nav.grid_steps - last_tree_step < step_budget and not runtime.stopped:
             t_loop = time.perf_counter()
             probe, chain_before, light = nav.consume_step_context()
             frame = runtime.capture()
@@ -272,7 +352,7 @@ def run_line_route(
             )
             food_eaten += eaten_now
             if not ok_stam:
-                return TreeChoppingResult(True, trees_chopped, nav.grid_steps, food_eaten, "no_stamina")
+                return TreeChoppingResult.stamina_stop(f_vision, trees_chopped, nav.grid_steps, food_eaten)
             if frame is None:
                 continue
 
@@ -314,7 +394,13 @@ def run_line_route(
                 sampler.submit(
                     frame,
                     "tree_line_lost",
-                    meta={"frame_kind": "patrol", "grid_steps": nav.grid_steps, "trees_chopped": trees_chopped},
+                    meta={
+                        "frame_kind": "patrol",
+                        "grid_steps": nav.grid_steps,
+                        "trees_chopped": trees_chopped,
+                        "line_detector": active_detector,
+                        "seg_backend": seg_backend,
+                    },
                     priority=True,
                 )
                 runtime.log(
@@ -334,7 +420,9 @@ def run_line_route(
                 continue
 
             # 2. Never-chopped task tile beside the current row: 进站.
-            ready_tile, approach_dy = tc._select_ready_side_tile(fresh_tiles)
+            # A piece of a tile seen once may be a sand-coloured scrap: it only slows the step onto its row.
+            ready_tile, _ = tc._select_ready_side_tile(_trusted_tiles(fresh_tiles, seen_tiles))
+            _, approach_dy = tc._select_ready_side_tile(fresh_tiles)
             for s in seen_tiles:
                 if (
                     s.misses > 0
@@ -374,13 +462,14 @@ def run_line_route(
                 )
                 food_eaten += eaten_spur
                 if outcome == "no_stamina":
-                    return TreeChoppingResult(True, trees_chopped, nav.grid_steps, food_eaten, "no_stamina")
+                    return TreeChoppingResult.stamina_stop(f_vision, trees_chopped, nav.grid_steps, food_eaten)
                 if outcome == "axe_lost":
                     return TreeChoppingResult(False, trees_chopped, nav.grid_steps, food_eaten, "axe_equip_failed")
                 if outcome == "stopped":
                     break
                 if outcome != "no_tree":
                     trees_chopped += 1
+                    report_tree_count(trees_chopped)
                 final_rail, moved_side = tc._recenter_on_rail(
                     runtime,
                     adapter,
@@ -419,8 +508,9 @@ def run_line_route(
                 if outcome == "no_tree":
                     runtime.log(f"{side_zh[:2]}这块任务点旁没有树（挥第一斧时角色被带离了白线），已跳过并记住此处。")
                     continue
+                last_tree_step = nav.grid_steps
                 runtime.log(
-                    f"已完成第 {trees_chopped} 处砍树点（{side_zh} 进站{tc.chop_done_zh(chop_hits, chop_hold_s)} + 长按拾取）。"
+                    f"已完成第 {trees_chopped} 处砍树点（{side_zh} 进站{tc.chop_done_zh(chop_hits, chop_hold_s, pickup_hold_s)}）。"
                 )
                 finished = _finish_tree(outcome)
                 if finished is not None:
@@ -457,12 +547,24 @@ def run_line_route(
 
         if runtime.stopped:
             return TreeChoppingResult(False, trees_chopped, nav.grid_steps, food_eaten, "stopped")
-        runtime.log(f"已达到单趟最大步数保护上限（{step_cap} 步），自动砍树停止（共完成 {trees_chopped} 处砍树点）。")
-        return TreeChoppingResult(True, trees_chopped, nav.grid_steps, food_eaten, "max_steps_reached")
+        return tc._steps_without_tree_stop(runtime, step_budget, trees_chopped, nav.grid_steps, food_eaten)
     except tc.NavigationError:
         if runtime.stopped:
             tc._log_stopped_summary(runtime, trees_chopped)
         raise
     finally:
+        set_line_segmenter(None)
+        set_tile_segmenter(None)
         nav.close()
         adapter.release()
+        from maapetit.agent.telemetry import record_task_metrics
+
+        obs_p50: float | None = None
+        if observe_ms_samples:
+            ordered = sorted(observe_ms_samples)
+            obs_p50 = round(ordered[len(ordered) // 2], 1)
+        record_task_metrics(
+            line_detector=req_detector,
+            seg_backend=seg_backend,
+            observe_ms_p50=obs_p50,
+        )

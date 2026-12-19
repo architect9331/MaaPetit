@@ -1,5 +1,47 @@
 # Auto Tree Chopping
 
+**Auto Pickup** is on by default for the white-line route (including sideways walking), the low-angle backward route and the blind route. Turn it off to skip individual pickups, then use Planet Construction to collect the drops in bulk. Map selection always picks up wood and verifies receipts, so this switch is hidden on that route.
+
+## Interval notifications
+
+Enable external notifications and configure a channel. Turn on interval notifications in the advanced options of each task. The switch is off by default. The default interval is 30 minutes. Enter a whole number from 1 to 9999. Invalid values pause the timer. In notification settings, use **Open task** beside the numbered task to distinguish identical names.
+
+An unchecked task started manually still sends progress updates. Changing queue checkboxes during a run does not interrupt or reset the timer.
+
+White line, low-angle backward white line, blind chopping and map selection all start timing once the task is running and notifications are enabled. Changing the interval, switching tasks or re-enabling notifications restarts the timer. After sleep, at most one overdue update is sent.
+
+Progress shows elapsed time on this timer and the current task total. White-line routes count completed chopping points. Map selection counts trees with confirmed wood collection this run. Blind chopping only counts points where the action sequence ran. Turning off Auto Pickup does not affect point counts. Changing the interval keeps the task total. The count is omitted until available. Waiting counts, so the timer cannot measure productive work or wood collected. Fishing statistics are independent. Progress stops when the task ends. The usual run summary follows the completion settings.
+
+## Map selection (experimental)
+
+Use this route for mature trees at uneven intervals on level ground without guide tiles. The task visits only the trees you select. Existing white-line and blind routes retain their settings.
+
+**Before starting**　Use a foreground Windows game window with the game set to Simplified Chinese. The task accepts 16:9 and 16:10. Only offline tests cover 16:10. Ultrawide play is unavailable. Equip the axe and face due north or south. Check which way W moves you on the map. Put food on the hotbar if you want automatic eating.
+
+1. Under **Auto Tree Chopping → Route Layout**, choose **Map selection (experimental)**. Start with the **selection code blank** to scan only. The task opens the M map, pans and stitches views, and saves candidate trees. Black areas have no reliable map data.
+2. Open `orchard/picker.html` in the configuration directory. Select mature trees on the same level. Add missed crowns and mark banks, houses and cliffs as exclusions. Check tree maturity, elevation and any trees harvested manually today. Try one or two trees first. The map may omit plants such as cacti. Check their locations in the game and skip uncertain spots.
+3. Copy the selection code, paste it into the same task, confirm **Camera direction** and start again. The task orders reachable standing positions and faces each trunk after approaching. Switching away ends the current run. Restart the task after returning to the game so it can locate the player again. Clear the code to rescan, then select again.
+
+Keep the UID in the bottom-right corner visible. The task requires two consecutive matching readings before starting a harvest. It checks the account at each tree and retries on up to two fresh frames if the UID is unreadable. A different account or three unreadable frames pause the task before it reserves any swings for that tree. You can still scan with a blank code. Reservations made without an account in an earlier version prevent repeat swings for the day and carry no wood credit.
+
+### Reading results
+
+- The overlay lists credited trees and those still awaiting verification separately. A tree needs both a credible stamina decrease and a new wood notification to receive credit. A smaller drop than three points with wood received is marked as partial. Old drops and wood picked up after switching trees count only towards the total.
+- If both side views are obstructed, the task checks that the camera has returned and the path is clear before adjusting the stance once. On a return visit without a wood receipt, it may take one short step towards the south side of the trunk if the terrain, spacing and distance allow it. A missed landing or a persistent pickup prompt keeps the check pending across restarts, even after wood has been credited. A checked location may still have drops.
+- The task reserves up to three swings per tree per game day before sending input. Interruptions preserve the reservation. Reuse the selection code to check for pending drops. Previously attempted trees without receipts remain unconfirmed and are skipped for further swings. Three consecutive trees without a confirmed hit pause the task.
+- Refresh the picker after the run. Numbers show credited wood and a question mark indicates missing evidence. In `last_run.json`, match the tree identifiers under `unconfirmed` to their positions and status in `attempts`. Cactus fruits and fibres do not count as wood. Nearby coordinates after a rescan can retain an attempt marker, but wood credits stay with their original map version. Changes in the scan origin, zoom or terrain can shift positions. Manually exclude trees already harvested today after rescanning.
+- The default folder `config/orchard/` holds map images, the picker, a daily record per account and the latest `last_run.json`. The images mask the UID and detected nameplates but may still contain in-game text. Keep them private. If saving fails, check write permissions.
+
+## Low-angle backward white-line route (experimental)
+
+For dense-canopy groves where top-down cameras are easily blocked by tree crowns, choose **Low-Angle Backward White Line (Experimental)** under **Auto Tree Chopping → Route Layout** (uses the exact same Tilled Soil Road + Green Field white line + Raw Dirt Road layout):
+
+- At startup, the task uses the shared cross-device `PitchController` (optical-flow limit detection + dual-limit step normalization) to lock normalized pitch `u` (default `0.55`, invariant to mouse DPI, resolution, Windows mouse acceleration, and in-game sensitivity; set `0` to keep your current manual camera pitch).
+- The character walks backwards (`S`) along the white line toward the bottom edge of the screen so tree canopies stay overhead, while the 5-class view-generalized segmenter (`chop_viewgen_seg.onnx`) decodes only the under-feet ROI for white lines, 90-degree corners, and nearby chop spots.
+- Adjust `pitch_u` (`0–1`, smaller is more top-down) if you want a slightly higher or lower camera angle.
+
+## White-line route
+
 Walks forward along a soil road printed with a white line, chops the trees on both sides one by one and picks up the logs, then stops at the end of the line. The line is read the same way by day and at night, with no color settings. Lay out the road and trees as described below and the task will run cleanly.
 
 > [!IMPORTANT]
@@ -69,6 +111,23 @@ When the road runs to the right of a tree, the shrubs go in the three tiles of t
 - Keep chopping spots off right-angle turns and Z bends; put them on straight stretches.
 - One road only: no forks, and no loop where the ends meet.
 
+## All Trees on One Side: Sideways
+
+When every tree along the route is on the same side of the walking direction, you can set **Walking Mode** to **Sideways**. The camera turns toward the trees and the character strafes along the white line with `D` (trees on the left) or `A` (trees on the right). The crowns of this row are drawn above their trunks, so they never cover this row's chopping spots, even with trees only one tile apart.
+
+> [!IMPORTANT]
+> The two walking modes need different spacing:
+>
+> - Facing forward (`W`): neighboring trees in the same row must be far enough apart that one tree's crown does not cover the next tree's chopping spot.
+> - Sideways (`A` / `D`): trees in the same row may stand close together, but neighboring rows must be far enough apart that the next row's crowns do not cover this row's chopping spots, that is, **at least 5 empty tiles between two rows of trees**.
+
+- The layout is the same as above: a one-tile white-line road, chopping spots flush against it, trees flush against the spots, except that every chopping spot is on the same side of the road. Leave at least one empty tile between two spots on that side.
+- Only right-angle turns are recognized; do not use Z bends. Keep chopping spots away from corners.
+- Start standing on the white line at the route start, with the camera facing forward (the line running up the screen) or already facing the trees (trees at the top of the screen). When it faces forward, the camera turns 90° by itself.
+- The road and the chopping spots are read against the white line and the soil of the same frame, the same way by day, at night and on snow, so the daylight hours are not needed.
+- At a chopping spot the character steps toward it, faces the tree, swings and picks up, then steps back onto the line. A spot already chopped or without a tree also gets one swing, which only costs a few seconds.
+- The task ends at the route's end, or after 32 tiles without any chopping spot. Routes of any length are fine, there is no step limit; only 100 steps in a row without chopping (most likely stuck) stop it early.
+
 ## Common Mistakes
 
 ### Fork
@@ -131,14 +190,15 @@ White furniture such as loungers is mistaken for the white line at night. Keep f
 
 While running, the task switches to the top-down view and walks along the line. At each chopping spot it steps up, chops, picks up the logs, and moves on; chopped spots are never chopped twice. The camera turns with the line at each corner.
 
-The task stops when it reaches the end of the line, when the game reports multiplayer vitality is used up, when stamina runs out and there is no food to eat, or when you click **Stop Tasks** (or press `F11`).
+The task stops when it reaches the end of the line, when the game reports multiplayer vitality is used up, when stamina runs out and there is no food to eat, when it walks 100 steps in a row without chopping a tree (usually because it left the route or the road is a closed loop), or when you click **Stop Tasks** (or press `F11`).
 
 ## Options
 
 | Option | Default | Description |
 | --- | --- | --- |
-| **Route Layout** | `Tilled Soil Road + Green Field Line (Recommended)` | The layout described on this page. The other choice, **Colored Tiles (Old)**, will be removed later. |
-| **In-game Daylight (Sunrise / Sunset)** | `07:00` / `16:00` | The sunrise and sunset set in the game's Weather Clock → Daylight, in server time. Keep the default if you never changed it; see [Setting the Daylight Hours](#setting-the-daylight-hours). |
+| **Route Layout** | `Tilled Soil Road + Green Field Line (Recommended)` | Follows a white line with built-in AI-enhanced segmentation for both the white line and sand chop tiles (automatically falls back to classic vision if a model is unavailable). Use the blind route for regular rows or map selection for level orchards without guide tiles. |
+| **Walking Mode** | `Facing forward, W to walk (default)` | With every tree on one side of the road, choose **Sideways: trees on the left (D)** or **…on the right (A)**; see [All Trees on One Side: Sideways](#all-trees-on-one-side-sideways). |
+| **In-game Daylight (Sunrise / Sunset)** | `07:00` / `16:00` | Used only when facing forward. The sunrise and sunset set in the game's Weather Clock → Daylight, in server time. Keep the default if you never changed it; see [Setting the Daylight Hours](#setting-the-daylight-hours). |
 | **Swing Hold Time (s)** | `3.5` | Seconds the attack button is held at each tree, about one swing per 0.95 s, so 3.5 s gives 4 swings. Raise it if pickup starts before the tree falls; lower it if the axe keeps swinging after the tree is down. Accepts 1 to 15. |
 | **Auto-Eat Food at 0 Stamina** | `On` | Presses `Z` to eat quick-bar food when out of stamina, then finishes the remaining swing time; stops safely when no food is left. |
 
@@ -157,11 +217,14 @@ The white line and the sand tiles change color with the game's light: more orang
 | --- | --- |
 | The log says no white line was found under the character (未在角色脚下找到白线) | Stand on the white line at the start and turn the camera so the line runs up the screen before starting. The line is not recognized when the camera is turned too far. |
 | The task stops halfway | Check whether the line is broken or missing a print there, and whether furniture or decorations block the road. |
+| The log says no tree was chopped in 100 steps in a row (连续 100 步没有砍到树) | The character probably left the route, or the road is a closed loop. Check the line where it stopped, and do not leave a long stretch of road between two trees. |
+| Crowns hide the chopping spots ahead, trees one tile apart are missed | With every tree on one side of the road and at least 5 empty tiles between two rows of trees, set **Walking Mode** to Sideways; see [All Trees on One Side: Sideways](#all-trees-on-one-side-sideways). |
+| Sideways mode says no horizontal road was found under the feet (脚下没认出横着的路) | Stand on the white line at the start, turn the camera so the trees are at the top of the screen (or the line runs up the screen), and check that **Walking Mode** names the side the trees are on. |
 | A tree is not chopped | Check that its chopping spot is flush against the road, is not too close to a corner, and has at least one empty tile between it and the previous spot on the same side. |
 | Logs are not all picked up | Place shrubs or dig a water channel on the three tiles behind the tree, see [Shrubs Behind Trees](#shrubs-behind-trees). |
 | Trees are missed in the evening or at night | Check that **In-game Daylight** matches the Weather Clock setting in the game; see [Setting the Daylight Hours](#setting-the-daylight-hours). |
 | The character leaves before the tree falls, or keeps swinging after it is down | Raise or lower **Swing Hold Time**. |
-| Missed chops, wrong turns and similar problems | Turn on **Developer Mode** under **Settings → Debug** and run again (each step's view is saved), then pack the logs with **Settings → Debug → Export Logs** and send them in. |
+| Missed chops, wrong turns and similar problems | Turn on **Developer Mode** under **Settings → Developer Tools** and run again (each step's view is saved), then pack the logs with **Settings → Data & Privacy → Export Logs** and send them in. |
 
 ## Pre-Flight Checklist
 
