@@ -1,15 +1,9 @@
-"""Chart library for the debug UI: load, edit and save ``charts.json``, align a chart to a
+"""Chart library for the debug UI: edit and save ``charts.json``, align a chart to a
 recording and choose each round's keys.
 
-Chart file (version 1)
-----------------------
-``{"version": 1, "about": ..., "charts": [{"song", "level", "bar", "count_in", "rounds":
-[{"slots": [...], "pattern": "XYXY", "unsure": [...]}]}]}``. A round is a LISTEN bar
-then a PLAY bar of ``bar`` seconds. Slot ``s`` (sixteenths, may be .5) sounds
-``(s + 4) * bar / 16`` after the round's LISTEN whoosh, so slot 0 is the first beat
-after it; the player repeats the bar one bar later. The game reassigns the keys every
-round, so ``pattern`` only says which notes share a key. ``unsure`` lists the slots
-still waiting for a manual check. Unknown fields are kept when saving.
+The chart model, the file format, ``DELTA`` and ``assign`` live in
+``maapetit.agent.rhythm_charts`` (shared with the live session); this module
+re-exports them for the UI and adds saving, alignment and the review list.
 
 Alignment model
 ---------------
@@ -38,7 +32,6 @@ Tunables
 """
 from __future__ import annotations
 
-import itertools
 import json
 import os
 import shutil
@@ -48,132 +41,33 @@ from pathlib import Path
 import numpy as np
 
 from maapetit.agent import rhythm_audio as ra
+# The chart model and the tunables the live session shares, re-exported for the UI modules.
+from maapetit.agent.rhythm_charts import (  # noqa: F401
+    BIN,
+    CLASSES,
+    DELTA,
+    KEY_SCORE_SLOTS,
+    KEYS,
+    LEVEL_BY_NAME,
+    LEVELS,
+    MATCH_TOL,
+    NO_EVIDENCE,
+    SLOT_OFFSET,
+    WEAK_SCORE,
+    Chart,
+    ChartLibrary,
+    ChartNote,
+    ChartRound,
+    assign,
+    canonical,
+    load_library,
+)
 
-KEYS = ra.KEYS
-CLASSES = "XYZ"
-LEVELS = {"easy": "简单", "normal": "中等", "hard": "困难"}
-LEVEL_BY_NAME = {name: level for level, name in LEVELS.items()}
-DELTA = {"A": -0.024, "D": -0.034, "W": -0.050}
-SLOT_OFFSET = 4
-BIN = 0.005
-MATCH_TOL = 0.35
-KEY_SCORE_SLOTS = 0.35
-WEAK_SCORE = 0.40
-NO_EVIDENCE = 0.30
 EXTRA_REVIEW = 0.50
 MARGIN_REVIEW = 0.15
 WHOOSH_ANCHOR = 0.45
 LISTEN_WINDOW = (-0.5, 12.5)  # slots counted as the LISTEN window
 _ID_RADIUS = 8                # bins (+-40 ms) for chart identification
-_CHART_KEYS = ("song", "level", "bar", "count_in", "rounds")
-_ROUND_KEYS = ("slots", "pattern", "unsure")
-
-
-# ------------------------------------------------------------------ chart model
-@dataclass
-class ChartNote:
-    slot: float
-    cls: str
-    unsure: bool = False
-    edited: bool = False
-
-
-@dataclass
-class ChartRound:
-    notes: list[ChartNote] = field(default_factory=list)
-    extra: dict = field(default_factory=dict)
-
-    @property
-    def pattern(self) -> str:
-        return "".join(n.cls for n in self.notes)
-
-    def classes(self) -> list[str]:
-        seen: list[str] = []
-        for n in self.notes:
-            if n.cls not in seen:
-                seen.append(n.cls)
-        return seen
-
-    def sort(self) -> None:
-        self.notes.sort(key=lambda n: n.slot)
-
-
-@dataclass
-class Chart:
-    number: int
-    song: str
-    level: str
-    bar: float
-    count_in: list[float]
-    rounds: list[ChartRound]
-    extra: dict = field(default_factory=dict)
-
-    @property
-    def title(self) -> str:
-        return f"{self.number:02d} {self.song}·{LEVELS.get(self.level, self.level)}"
-
-    @property
-    def note_count(self) -> int:
-        return sum(len(r.notes) for r in self.rounds)
-
-
-@dataclass
-class ChartLibrary:
-    path: Path
-    version: int
-    about: str
-    charts: list[Chart]
-    extra: dict = field(default_factory=dict)
-    dirty: bool = False
-
-    def find(self, song: str, level: str) -> Chart | None:
-        for chart in self.charts:
-            if chart.song == song and chart.level == level:
-                return chart
-        return None
-
-
-def load_library(path: Path | str) -> ChartLibrary:
-    path = Path(path)
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    charts: list[Chart] = []
-    for number, item in enumerate(raw.get("charts", []), 1):
-        rounds: list[ChartRound] = []
-        for r_idx, r in enumerate(item.get("rounds", []), 1):
-            slots = [float(s) for s in r.get("slots", [])]
-            pattern = str(r.get("pattern", ""))
-            if len(pattern) != len(slots):
-                raise ValueError(f"{path.name}: 谱面 {number} 第 {r_idx} 轮有 {len(slots)} 个音，"
-                                 f"pattern 却是 {pattern!r}")
-            unsure = {float(s) for s in r.get("unsure", [])}
-            notes = [ChartNote(s, c, s in unsure) for s, c in zip(slots, pattern)]
-            extra = {k: v for k, v in r.items() if k not in _ROUND_KEYS}
-            rounds.append(ChartRound(notes, extra))
-        charts.append(Chart(
-            number=number,
-            song=str(item["song"]),
-            level=str(item["level"]),
-            bar=float(item["bar"]),
-            count_in=[float(x) for x in item.get("count_in", [])],
-            rounds=rounds,
-            extra={k: v for k, v in item.items() if k not in _CHART_KEYS},
-        ))
-    return ChartLibrary(
-        path=path,
-        version=int(raw.get("version", 1)),
-        about=str(raw.get("about", "")),
-        charts=charts,
-        extra={k: v for k, v in raw.items() if k not in ("version", "about", "charts")},
-    )
-
-
-def canonical(pattern: str) -> str:
-    """Relabel classes in order of first use: ``"YXY"`` -> ``"XYX"``."""
-    mapping: dict[str, str] = {}
-    for c in pattern:
-        if c not in mapping:
-            mapping[c] = CLASSES[len(mapping)] if len(mapping) < len(CLASSES) else c
-    return "".join(mapping[c] for c in pattern)
 
 
 def _num(x: float) -> float | int:
@@ -552,23 +446,6 @@ class RoundCheck:
         return (t_detection - DELTA.get(key, 0.0) - self.listen) / (self.bar / 16.0) - SLOT_OFFSET
 
 
-def assign(scores: list[dict[str, float]], pattern: str,
-           ) -> tuple[dict[str, str], float, dict[str, str]]:
-    """Best one-to-one class -> key map: (map, lead over the runner-up, runner-up)."""
-    classes: list[str] = []
-    for c in pattern:
-        if c not in classes:
-            classes.append(c)
-    if not classes or len(classes) > len(KEYS):
-        return {}, 0.0, {}
-    ranked = []
-    for keys in itertools.permutations(KEYS, len(classes)):
-        mapping = dict(zip(classes, keys))
-        ranked.append((sum(s[mapping[c]] for s, c in zip(scores, pattern)), mapping))
-    ranked.sort(key=lambda item: -item[0])
-    if len(ranked) == 1:
-        return ranked[0][1], ranked[0][0], {}
-    return ranked[0][1], ranked[0][0] - ranked[1][0], ranked[1][1]
 
 
 def check_round(al: Alignment, r: int, notes: list[ra.Note], evidence: Evidence) -> RoundCheck:

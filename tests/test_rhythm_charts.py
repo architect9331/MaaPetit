@@ -1,4 +1,4 @@
-"""Structure of the shipped rhythm chart library (``resource/audio/rhythm/charts.json``)."""
+"""The shipped rhythm chart library (``resource/audio/rhythm/charts.json``) and its model."""
 from __future__ import annotations
 
 import json
@@ -6,6 +6,7 @@ import unittest
 from collections import defaultdict
 from pathlib import Path
 
+from maapetit.agent import rhythm_charts
 from tests.rhythm_audio_debug import charts as chart_io
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,12 +69,54 @@ class ShippedChartsTest(unittest.TestCase):
                     self.assertTrue(set(pattern) <= set("XYZ"))
                     self.assertTrue(set(rnd.get("unsure", [])) <= set(slots))
 
-    def test_debug_ui_reads_it(self) -> None:
-        library = chart_io.load_library(CHARTS)
+    def test_runtime_loads_it_by_default(self) -> None:
+        self.assertEqual(rhythm_charts.DEFAULT_CHARTS.resolve(), CHARTS.resolve())
+        library = rhythm_charts.load_library()
         self.assertEqual(len(library.charts), 24)
         self.assertEqual(library.charts[2].title, "03 星空漫游指北·困难")
         self.assertEqual(sum(len(rnd.notes) for c in library.charts for rnd in c.rounds),
                          sum(len(rnd["slots"]) for c in self.data["charts"] for rnd in c["rounds"]))
+        for chart, raw in zip(library.charts, self.data["charts"]):
+            self.assertEqual([rnd.pattern for rnd in chart.rounds], [r["pattern"] for r in raw["rounds"]])
+            self.assertEqual([rnd.slots for rnd in chart.rounds], [r["slots"] for r in raw["rounds"]])
+
+    def test_debug_ui_shares_the_model(self) -> None:
+        self.assertIs(chart_io.load_library, rhythm_charts.load_library)
+        self.assertIs(chart_io.assign, rhythm_charts.assign)
+        self.assertIs(chart_io.DELTA, rhythm_charts.DELTA)
+
+
+class ChartModelTest(unittest.TestCase):
+    def test_canonical_names_classes_in_order_of_first_use(self) -> None:
+        self.assertEqual(rhythm_charts.canonical("YXY"), "XYX")
+        self.assertEqual(rhythm_charts.canonical("ZZX"), "XXY")
+        self.assertEqual(rhythm_charts.canonical(""), "")
+        for pattern in ("X", "XY", "XYX", "XXYZ", "XYZZY"):
+            self.assertEqual(rhythm_charts.canonical(pattern), canonical(pattern))
+
+    def test_assign_keeps_equal_letters_on_one_key(self) -> None:
+        scores = [{"A": 0.9, "W": 0.1, "D": 0.2}, {"A": 0.1, "W": 0.2, "D": 0.8},
+                  {"A": 0.7, "W": 0.3, "D": 0.1}]
+        mapping, lead, runner = rhythm_charts.assign(scores, "XYX")
+        self.assertEqual(mapping, {"X": "A", "Y": "D"})
+        self.assertAlmostEqual(lead, (0.9 + 0.8 + 0.7) - (0.9 + 0.2 + 0.7))
+        self.assertEqual(runner, {"X": "A", "Y": "W"})
+
+    def test_assign_overrules_a_weak_note_by_the_pattern(self) -> None:
+        # The second note alone looks like W, but it shares a key with a clear A.
+        scores = [{"A": 0.9, "W": 0.1, "D": 0.1}, {"A": 0.40, "W": 0.45, "D": 0.1}]
+        mapping, lead, _ = rhythm_charts.assign(scores, "XX")
+        self.assertEqual(mapping, {"X": "A"})
+        self.assertGreater(lead, 0.0)
+
+    def test_assign_never_shares_a_key_between_letters(self) -> None:
+        scores = [{"A": 0.9, "W": 0.1, "D": 0.1}, {"A": 0.8, "W": 0.3, "D": 0.2}]
+        mapping, _, _ = rhythm_charts.assign(scores, "XY")
+        self.assertEqual(mapping["X"], "A")
+        self.assertEqual(mapping["Y"], "W")
+
+    def test_assign_without_notes(self) -> None:
+        self.assertEqual(rhythm_charts.assign([], ""), ({}, 0.0, {}))
 
 
 if __name__ == "__main__":
