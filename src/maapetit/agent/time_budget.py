@@ -155,6 +155,13 @@ def timed(name: str) -> Generator[None]:
         budget.exit(name)
 
 
+def count_event(name: str, delta: int = 1) -> None:
+    """Increment an event counter on the active time budget, if any."""
+    budget = _BUDGET.get()
+    if budget is not None:
+        budget._counts[name] = budget._counts.get(name, 0) + int(delta)
+
+
 def timed_fn(name: str) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
     """Decorator: attribute a whole function's wall time to ``name`` when a budget is active."""
 
