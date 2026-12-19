@@ -452,6 +452,79 @@ class ReticleServoAndAimFsmTests(unittest.TestCase):
         self.assertAlmostEqual((step.move[0] - stationary[0]) / servo.gain_x, 20, delta=0.5)
         self.assertEqual(step.phase.target.x, 640)
 
+    def test_pond_direct_intercepts_approaching_fish_without_overshooting(self):
+        runtime = SimpleNamespace(log=lambda *a, **kw: None)
+        ring = cv_mod.CastReticle("miss", 600, 340, 0.9, 0.4, 8, 50)
+        water = np.ones((720, 1280), dtype=np.uint8)
+        evidence = cv_mod._AimEvidence(np.zeros((720, 1280, 3), dtype=np.uint8))
+        # The fish swims down by 52 px per observation. The predicted point
+        # can be short of the ring, exactly on it, or just past it.
+        for gap in (60, 52, 51):
+            with self.subTest(gap=gap):
+                tracker = cv_mod.CoastalAdaptiveTracker()
+                tracker.begin_flick(runtime, "pond")
+                servo = cv_mod._ReticleServo(tracker, 1, flick=True)
+                target = None
+                for index in range(3):
+                    y = ring.cy - gap - (2 - index) * 52
+                    fish = cv_mod.FishShadow(600, y, 400, 82, (580, y - 15, 40, 30), 180, lead_water=water)
+                    t = index * 0.25
+                    cv_mod._observe_flick(servo.trial, ring, fish, [fish], t, target, (0, 0), runtime)
+                    target = (cv_mod._TrackedFish.from_live(fish, t) if target is None
+                              else target.updated_from_match(fish, t))
+                step = cv_mod._compute_steering_step(
+                    cv_mod._ApproachTarget(target), ring, servo, predictive_lead=True,
+                    evidence=evidence, runtime=runtime,
+                )
+                if gap == 52:
+                    self.assertIsNone(step.move)
+                else:
+                    self.assertEqual(step.move, (0, round((52 - gap) * 0.55 * servo.gain_y)))
+
+    def test_pond_oblique_approach_preserves_sideways_travel(self):
+        servo = cv_mod._ReticleServo(cv_mod.CoastalAdaptiveTracker(), 1, flick=True)
+        ring = cv_mod.CastReticle("miss", 600, 340, 0.9, 0.4, 8, 50)
+        # From (30, 40) relative to the ring, the fish closes the whole gap
+        # and swims another (-8, 6) perpendicular to that approach.
+        move = servo.plan_approach(ring, 592, 346, 50, feed_forward=(-38, -34))
+        self.assertEqual(move, (round(-8 * servo.gain_x), round(6 * servo.gain_y)))
+
+    def test_pond_blocked_lead_keeps_moving_fish_nudge_limit(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        water = np.ones(frame.shape[:2], dtype=np.uint8)
+        water[:, 655:] = 0
+        ring = cv_mod.CastReticle("hit", 600, 340, 0.9, 0.9, 0, 190)
+        runtime = SimpleNamespace(capture=lambda: frame, controller=object(), stopped=False,
+                                  log=lambda *a, **kw: None, sleep=lambda _: None)
+        tracker = cv_mod.CoastalAdaptiveTracker()
+        tracker.begin_flick(runtime, "pond")
+        servo = cv_mod._ReticleServo(tracker, 1, flick=True)
+        fish = cv_mod.FishShadow(600, 340, 400, 82, (580, 325, 40, 30), 180, lead_water=water)
+        target = cv_mod._TrackedFish.from_live(fish, 0)
+        cv_mod._observe_flick(servo.trial, ring, fish, [fish], 0, None, (0, 0), runtime)
+        second = replace(fish, cx=620)
+        cv_mod._observe_flick(servo.trial, ring, second, [second], 0.25, target, (0, 0), runtime)
+        target = target.updated_from_match(second, 0.25)
+        result = cv_mod._confirm_verified_hit(
+            ret=ring, phase=cv_mod._ApproachTarget(target), now_t=0.4, aim_deadline=4,
+            center_nudges_done=1, quality_policy="all", move_bg=(0, 0), runtime=runtime,
+            servo=servo, evidence=cv_mod._AimEvidence(frame), detect_reticle=lambda *_: ring,
+            scan_fish=lambda *_: [replace(fish, cx=640)], abort_check=None,
+            move_fn=lambda *a, **kw: self.fail("bank rejection must not allow a second correction"),
+            monotonic_fn=lambda: 0.5,
+        )
+        self.assertIsInstance(result, cv_mod._ExitHitLocked)
+        # A dashed ring at the current fish position should wait for a fresh
+        # observation, without sweeping around a supposedly stationary fish.
+        live = replace(fish, cx=640)
+        step = cv_mod._compute_steering_step(
+            cv_mod._ApproachTarget(target.updated_from_match(live, 0.5)),
+            replace(ring, state="miss", cx=640), servo, predictive_lead=True,
+            evidence=cv_mod._AimEvidence(frame), runtime=runtime,
+        )
+        self.assertIsInstance(step.phase, cv_mod._ApproachTarget)
+        self.assertIsNone(step.move)
+
     def test_only_pond_direct_follows_swim_on_verified_hit(self):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
         water = np.ones(frame.shape[:2], dtype=np.uint8)

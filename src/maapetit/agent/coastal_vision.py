@@ -4669,11 +4669,17 @@ class _ReticleServo:
                 delta = 1 if error > 0 else -1
             return max(-cap, min(cap, delta))
 
-        # Brake the position error, but keep up with the fish's own movement.
-        # Applying the near-target brake to both leaves a persistent trailing gap.
+        # Brake the predicted gap along the closing direction. Keep the full
+        # sideways and receding motion so we don't trail a swimming fish.
         fx, fy = feed_forward
-        dy = bounded((ey - fy) * scale_boost + fy, self.gain_y, max_dy)
-        dx = (ex - fx) * scale_boost + fx - self.passive_x(ret, dy)
+        gap_x, gap_y = ex - fx, ey - fy
+        dot = gap_x * fx + gap_y * fy
+        if dot < 0.0:
+            radial = dot / (gap_x * gap_x + gap_y * gap_y)
+            fx -= radial * gap_x
+            fy -= radial * gap_y
+        dy = bounded(ey * scale_boost + (1.0 - scale_boost) * fy, self.gain_y, max_dy)
+        dx = ex * scale_boost + (1.0 - scale_boost) * fx - self.passive_x(ret, dy)
         return bounded(dx, self.gain_x, max_dx), dy
 
     def probe_move(self, ret: CastReticle, phase: _MicroProbing) -> tuple[int, int]:
@@ -5594,7 +5600,7 @@ def _compute_steering_step(
     pond = _pond_intercept(servo, target) if predictive_lead and ret.state == "miss" else None
     following = predictive_lead and target.moving and (ret.state != "red" or dist >= 3.0)
     if pond is not None:
-        following = pond != (0.0, 0.0)
+        following = following or pond != (0.0, 0.0)
     if (
         isinstance(active, _MicroProbing)
         and (following or math.hypot(target.x - active.anchor[0], target.y - active.anchor[1]) > 48.0)
@@ -5681,7 +5687,7 @@ def _compute_steering_step(
         # Independent aim took a safe waypoint around the unreachable centre;
         # this must not be treated as a direct first-hit attempt.
         direct = False
-    if move == (0, 0) and (lead_x or lead_y):
+    if move == (0, 0) and (lead_x or lead_y or (pond is not None and following)):
         # Already at the intercept. Reobserve instead of sending an empty command.
         return _SteeringMove(phase=active, move=None)
     return _SteeringMove(phase=active, move=move, direct=direct)
@@ -5934,7 +5940,9 @@ def _plan_verified_center_nudge(
     Returns ``(nudge_vector_px_or_None, step_fraction, skipped_moving)``.
     """
     edge_dist = math.hypot(edge_x, edge_y)
-    if pond_lead is not None and pond_lead != (0.0, 0.0):
+    # A bank can veto the offset while the tracked fish is still moving.
+    is_moving = tracked is not None and tracked.moving
+    if pond_lead is not None and (is_moving or pond_lead != (0.0, 0.0)):
         # Keep a good lock when the fish is approaching. Correct once when
         # its projected position would leave the near-centre tolerance.
         ax, ay = edge_x + pond_lead[0], edge_y + pond_lead[1]
@@ -5943,7 +5951,6 @@ def _plan_verified_center_nudge(
             return None, 0.0, True
         step = min(_COASTAL_CAST_CENTER_STEP_FRACTION, _COASTAL_CAST_CENTER_MAX_STEP / distance)
         return (ax * step, ay * step), step, False
-    is_moving = pond_lead is None and tracked is not None and tracked.moving
     if is_moving:
         assert tracked is not None
         lead_x, lead_y = tracked.lead_offset(enabled=predictive_lead)
