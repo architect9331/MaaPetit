@@ -312,15 +312,6 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
 .mp-window-controls > button {
   width: var(--mp-header-height);
 }
-/* Full-window setup screens own their caption. Ordinary dialogs still cover it. */
-.mp-startup-screen:has(> .mp-window-controls) {
-  --mp-header-height: 48px;
-  padding-top: var(--mp-header-height);
-}
-.mp-startup-screen > .mp-window-controls {
-  width: 100%;
-  justify-content: flex-end;
-}
 [data-window-platform='linux'] {
   --mp-header-height: max(48px, var(--gtk-controls-height, 0px));
   --mp-caption-space: calc(48px + var(--gtk-controls-right, 0px));
@@ -1926,6 +1917,16 @@ html.dark .mp-welcome-prose a {
   content: none !important;
 }
 } /* end @layer components */
+
+/* Full-window setup screens own their caption. Ordinary dialogs still cover it. */
+.mp-startup-screen:has(> .mp-window-controls) {
+  --mp-header-height: 48px;
+  padding-top: var(--mp-header-height);
+}
+.mp-startup-screen > .mp-window-controls {
+  width: 100%;
+  justify-content: flex-end;
+}
 
 /* 统计页宽屏限宽：只约束统计滚动区内的内容（顶栏与报告类型切换条不在范围内），
    沿用原版分组与排布，把整块内容限制在 1280px 并居中，避免 16:9 宽屏下卡片被无限拉宽。
