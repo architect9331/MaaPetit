@@ -333,18 +333,32 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
 .mp-window-controls > button {
   width: var(--mp-header-height);
 }
+[data-window-platform='linux'] {
+  --mp-header-height: max(48px, var(--gtk-controls-height, 0px));
+  --mp-caption-space: calc(48px + var(--gtk-controls-right, 0px));
+}
+[data-window-platform='linux'] .mp-sidebar-caption {
+  height: max(32px, var(--gtk-left-height, 0px));
+  flex-shrink: 0;
+}
+[data-window-platform='linux'] .mp-shell-banners:not(:empty) {
+  padding-left: var(--gtk-controls-left, 0px);
+}
+[data-window-platform='linux'] #desktop-sidebar {
+  min-width: var(--gtk-controls-left, 0px);
+}
 [data-window-platform='windows'] {
   --mp-header-height: 48px;
   --mp-caption-space: calc(48px + 3 * var(--mp-header-height));
 }
-[data-window-platform='windows'] .mp-page-header {
+:is([data-window-platform='windows'], [data-window-platform='linux']) .mp-page-header {
   padding-right: var(--mp-caption-space) !important;
 }
-[data-window-platform='windows'] .mp-shell-banners:not(:empty) {
+:is([data-window-platform='windows'], [data-window-platform='linux']) .mp-shell-banners:not(:empty) {
   padding-right: var(--mp-caption-space);
   min-height: var(--mp-header-height);
 }
-[data-window-platform='windows'] .mp-shell-banners:not(:empty) ~ * .mp-page-header {
+:is([data-window-platform='windows'], [data-window-platform='linux']) .mp-shell-banners:not(:empty) ~ * .mp-page-header {
   padding-right: 16px !important;
 }
 /* Leave room for all three native macOS controls, including on the icon rail. */

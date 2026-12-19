@@ -137,6 +137,7 @@ debug = "line-tables-only"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gdk = "0.18"
+gtk = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 windows-version = "0.1.7"

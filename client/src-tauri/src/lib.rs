@@ -1,4 +1,6 @@
 mod commands;
+#[cfg(target_os = "linux")]
+mod linux_window;
 #[cfg(windows)]
 mod resize;
 mod tray;
@@ -94,10 +96,9 @@ impl maapetit_maa::EventSink for TauriEventSink {
                 "redeem-codes-changed",
                 self.0.emit("redeem-codes-changed", ()),
             ),
-            maapetit_maa::CoreEvent::IntegrityChanged => (
-                "integrity-changed",
-                self.0.emit("integrity-changed", ()),
-            ),
+            maapetit_maa::CoreEvent::IntegrityChanged => {
+                ("integrity-changed", self.0.emit("integrity-changed", ()))
+            }
             maapetit_maa::CoreEvent::MouseHotkey { action } => (
                 "mxu-mouse-hotkey",
                 self.0.emit("mxu-mouse-hotkey", action.clone()),
@@ -162,13 +163,12 @@ pub fn run() {
     // 在初始化日志、清理 WebView2 缓存及构建 Tauri 前正式抢占同目录单实例锁，
     // 兜底处理冷启动瞬间并发双击导致的竞态。
     let instance_guard = match maapetit_storage::get_app_data_dir() {
-        Ok(data_dir) => match maapetit_core::single_instance::acquire(
-            &data_dir,
-            runtime::is_autostart(),
-        ) {
-            maapetit_core::single_instance::AcquireOutcome::Acquired(guard) => Some(guard),
-            maapetit_core::single_instance::AcquireOutcome::HandedOff => std::process::exit(0),
-        },
+        Ok(data_dir) => {
+            match maapetit_core::single_instance::acquire(&data_dir, runtime::is_autostart()) {
+                maapetit_core::single_instance::AcquireOutcome::Acquired(guard) => Some(guard),
+                maapetit_core::single_instance::AcquireOutcome::HandedOff => std::process::exit(0),
+            }
+        }
         Err(_) => None,
     };
 
@@ -507,7 +507,13 @@ pub fn run() {
                 // 于是 Linux 上窗口会永远停在隐藏状态。这里建窗后直接显示；Windows 仍由前端控制，
                 // 保持原有的防闪烁行为。
                 #[cfg(target_os = "linux")]
-                builder.build()?.show()?;
+                {
+                    let chrome = linux_window::Chrome::default();
+                    let page = chrome.clone();
+                    let window = builder.on_page_load(move |window, _| page.sync(&window)).build()?;
+                    chrome.install(&window)?;
+                    window.show()?;
+                }
                 #[cfg(windows)]
                 resize::paint_exposed_area(&builder.build()?)?;
                 #[cfg(not(any(target_os = "linux", windows)))]
