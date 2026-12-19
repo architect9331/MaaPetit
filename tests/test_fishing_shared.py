@@ -351,6 +351,13 @@ class FishingSharedTests(unittest.TestCase):
             self.assertEqual(
                 fs.confirm_cast_entered(
                     _FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), v_rod,
+                    food_vision=fv_no_toast,
+                ),
+                fs.CastConfirmStamina(frame="tab_off"),
+            )
+            self.assertEqual(
+                fs.confirm_cast_entered(
+                    _FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), v_rod,
                     food_vision=_FakeFoodVision(hunger_zero=True),
                 ),
                 fs.CastConfirmStamina(frame="tab_off"),

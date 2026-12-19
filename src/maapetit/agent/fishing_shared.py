@@ -370,10 +370,11 @@ def confirm_cast_entered(
                 assert food_vision is not None
                 st = food_vision.inspect(check_frame)
                 stamina_alert = bool(st.hunger_zero) or bool(getattr(st, "low_stamina_toast", False))
-                if not stamina_alert:
-                    if st.hud_visible and fv_toast_ready:
-                        skip_stamina_ocr = True
-                    elif getattr(vision, "rod_action_ready", False) and vision.is_fishing_rod_active(check_frame):
+                if not stamina_alert and fv_toast_ready:
+                    if st.hud_visible or (
+                        getattr(vision, "rod_action_ready", False)
+                        and vision.is_fishing_rod_active(check_frame)
+                    ):
                         skip_stamina_ocr = True
             elif getattr(vision, "rod_action_ready", False) and vision.is_fishing_rod_active(check_frame):
                 skip_stamina_ocr = True

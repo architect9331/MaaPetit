@@ -1015,6 +1015,7 @@ def _return_to_white_line(
     initial_frame: Frame | None = None,
     initial_seg: InlandSegResult | None = None,
     plan_line_with_seg: Callable[[Frame, InlandSegResult | None], LineContour2DPlan] | None = None,
+    allow_cv_fallback: bool = True,
     done_line_dist_px: float = SHORE_RETURN_DONE_LINE_DIST_PX,
 ) -> None:
     """Step cleanly back toward the white line after leaving it to fish from the shoreline air-wall."""
@@ -1030,7 +1031,7 @@ def _return_to_white_line(
             return
         if initial_frame is not None and initial_seg is not None and plan_line_with_seg is not None:
             plan = plan_line_with_seg(frame, initial_seg)
-            if not plan.found or plan.at_dead_end:
+            if allow_cv_fallback and (not plan.found or plan.at_dead_end):
                 plan = plan_line_fn(frame)
         else:
             plan = plan_line_fn(frame)
@@ -1555,7 +1556,7 @@ class _ContinuousLinePatrol:
             return
         if initial_frame is not None and initial_seg is not None and plan_line_with_seg is not None:
             plan = plan_line_with_seg(frame, initial_seg)
-            if not plan.found or plan.at_dead_end:
+            if not self.water_edge_mode and (not plan.found or plan.at_dead_end):
                 plan = plan_line_fn(frame)
         else:
             plan = plan_line_fn(frame)
@@ -4098,6 +4099,7 @@ def _run_confirmed_school_session(
                     initial_frame=last_standing_frame,
                     initial_seg=last_standing_seg,
                     plan_line_with_seg=plan_frame_with_seg,
+                    allow_cv_fallback=(bank_side == 0),
                     done_line_dist_px=return_done_dist,
                 )
             else:

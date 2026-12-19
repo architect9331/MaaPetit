@@ -1682,6 +1682,47 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(result.catches, 1)
         self.assertEqual(aimed, [fish, distinct_fish])
 
+    def test_vitality_ocr_timer_resets_only_on_cancel_or_miss_not_normal_catch(self) -> None:
+        from maapetit.agent.fishing_shared import CastMiss
+
+        fish = FishShadow(810, 330, 800, 52, (785, 310, 50, 40), 198)
+        for scenario, aim_fn, reel_fn, exp_reset in (
+            ("caught", lambda *_a, **_kw: AimResult("hit_cast", _a[0].capture(), drop_xy=(810, 330)), lambda *_a, **_kw: CastCaught(name="鲤鱼"), False),
+            ("cancelled", lambda *_a, **_kw: AimResult("cancelled", _a[0].capture(), cancel_reason="on_target_miss"), None, True),
+            ("miss", lambda *_a, **_kw: AimResult("hit_cast", _a[0].capture(), drop_xy=(810, 330)), lambda *_a, **_kw: CastMiss(), True),
+        ):
+            with self.subTest(scenario=scenario):
+                world = _VirtualTileWorld(
+                    {(0, y): "path" for y in range(0, -5, -1)}, start_xy=(0.0, -1.0),
+                    axe_equipped=True, enable_camera_yaw=True, camera_yaw_deg=0.0, route_style="line",
+                )
+                detect_calls = [0]
+                vitality_at_guard: list[float] = []
+                orig_guard = ilf._guard_patrol_frame
+
+                def _spy_guard(*a, **kw):
+                    vitality_at_guard.append(float(kw["popup_state"].next_vitality_check_at))
+                    return orig_guard(*a, **kw)
+
+                def _detect(_f):
+                    detect_calls[0] += 1
+                    if detect_calls[0] <= 2:
+                        return [fish]
+                    return []
+
+                with (
+                    patch.object(ilf, "_guard_patrol_frame", side_effect=_spy_guard),
+                    patch.object(ilf, "_approach_shore_airwall", side_effect=lambda _rt, _ad, t, f, **_kw: ilf._ShoreApproachResult(t, f, (), 0, 0, 0, False)),
+                ):
+                    self._run_world(
+                        world, params={"route_end_mode": "stop", "max_catches": 2, "max_grid_steps": 6},
+                        fish_detector_fn=_detect, aim_side_effect=aim_fn, reel_side_effect=reel_fn,
+                    )
+                # First patrol tick sees 0.0 (initial check); subsequent ticks see >0 unless reset to 0.0 after cancel/miss.
+                post_initial = vitality_at_guard[1:]
+                self.assertTrue(len(post_initial) >= 1)
+                self.assertEqual(any(v == 0.0 for v in post_initial), exp_reset)
+
     def test_cancelled_false_positive_is_skipped_and_walk_continues_to_end(self) -> None:
         cells = {(0, y): "path" for y in range(0, -5, -1)}
         world = _VirtualTileWorld(
@@ -5310,14 +5351,33 @@ class KnockGateSetupTests(unittest.TestCase):
             initial_frame=f0, initial_seg=seg_ok,
             plan_line_with_seg=lambda _f, s: (rs_seg_used.__setitem__(0, rs_seg_used[0] + int(s is seg_ok)), plan_ok)[1],
         )
-        # F1: when unrefined initial_seg yields not-found/dead-end, resume_from_shore falls back to full CV plan_line_fn.
+        # F1 + R2: white-line mode falls back to full CV plan_line_fn on broken initial_seg,
+        # while water_edge mode (allow_cv_fallback=False / water_edge_mode=True) never double-calls _plan_frame.
         plan_broken = LineContour2DPlan(found=False, bearing_deg=0.0, preview_bearing_deg=0.0, dist_to_line_px=999.0, reach_px=0.0, rear_px=0, mask_px=0, at_dead_end=False)
         ilf._ContinuousLinePatrol().resume_from_shore(
             _rt(), _PopupAdapterStub(), ap_res,  # type: ignore[arg-type]
             lambda _f: (rs_fb.__setitem__(0, rs_fb[0] + 1), plan_ok)[1], [],
             initial_frame=f0, initial_seg=seg_ok, plan_line_with_seg=lambda _f, _s: plan_broken,
         )
-        self.assertEqual((rs_caps[0], rs_seg_used[0], rs_fb[0]), (0, 1, 1))
+        we_fb = [0]
+        patrol_we = ilf._ContinuousLinePatrol()
+        patrol_we.water_edge_mode = True
+        with patch.object(ilf, "_return_to_white_line") as ret_mock:
+            patrol_we.resume_from_shore(
+                _rt(), _PopupAdapterStub(), ap_res,  # type: ignore[arg-type]
+                lambda _f: (we_fb.__setitem__(0, we_fb[0] + 1), plan_ok)[1], [],
+                initial_frame=f0, initial_seg=seg_ok, plan_line_with_seg=lambda _f, _s: plan_broken,
+            )
+            self.assertEqual(ret_mock.call_count, 1)
+        f1_ret = np.full((720, 1280, 3), 33, dtype=np.uint8)
+        with patch.object(ilf, "_hold_keys_pulse"):
+            ilf._return_to_white_line(
+                _rt(lambda: f1_ret), _PopupAdapterStub(), ap_res,  # type: ignore[arg-type]
+                plan_line_fn=lambda img: (we_fb.__setitem__(0, we_fb[0] + int(img is f0)), plan_ok)[1],
+                skip_zones=[], initial_frame=f0, initial_seg=seg_ok,
+                plan_line_with_seg=lambda _f, _s: plan_broken, allow_cv_fallback=False,
+            )
+        self.assertEqual((rs_caps[0], rs_seg_used[0], rs_fb[0], we_fb[0]), (0, 1, 1, 0))
 
         # 2b. Round 24 F2: _approach_shore_airwall forwards bank_aware=True to land-barrier & readiness checks.
         ba_calls: list[tuple[str, bool]] = []
