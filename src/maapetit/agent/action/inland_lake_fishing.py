@@ -2210,6 +2210,8 @@ def _confirm_inland_fish(
     target_quality: str,
     skip_zones: list[SkipZone],
     chain_frame_at: float | None = None,
+    segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
+    bank_aware: bool = False,
 ) -> tuple[FishShadow, Frame] | None:
     """Confirm a candidate fish shadow on a second settled frame without turning the camera."""
     delay = FISH_CONFIRM_SETTLE_S
@@ -2224,11 +2226,21 @@ def _confirm_inland_fish(
     frame2 = runtime.capture()
     if frame2 is None:
         return None
+    water_mask: Frame | None = None
+    if segment_frame is not None:
+        seg2 = segment_frame(frame2)
+        water_mask = (
+            seg2.water_mask
+            if seg2 is not None and seg2.water_px >= 2000
+            else None
+        )
     fishes2 = filter_castable_inland_fishes(
         detect_fish(frame2),
         target_quality=target_quality,
         skip_zones=skip_zones,
         now=task_time.monotonic(),
+        water_mask=water_mask,
+        bank_aware=bank_aware,
     )
     matched = match_fish_shadow(
         fishes2,
@@ -2754,11 +2766,26 @@ def _fish_confirmed_target(
         return stop_ctrl.timed_stop() is not None
 
     def _retry_candidates(img: Frame) -> list[FishShadow]:
+        water_mask: Frame | None = None
+        if segment_frame is not None:
+            seg = segment_frame(img)
+            water_mask = (
+                seg.water_mask
+                if seg is not None and seg.water_px >= 2000
+                else None
+            )
+        fishes = (
+            detect_fish_with_water(img, water_mask)
+            if detect_fish_with_water is not None and water_mask is not None
+            else detect_fish(img)
+        )
         return filter_castable_inland_fishes(
-            detect_fish(img),
+            fishes,
             target_quality=target_quality,
             skip_zones=skip_zones,
             now=task_time.monotonic(),
+            water_mask=water_mask,
+            bank_aware=cast_strategy_key == "adaptive_flick",
         )
 
     gold_tag = "金边高品质" if cur_target.is_gold else ""
@@ -3841,6 +3868,8 @@ def _run_confirmed_school_session(
                             detect_fish,
                             target_quality=target_quality,
                             skip_zones=skip_zones,
+                            segment_frame=segment_frame,
+                            bank_aware=bank_aware,
                         )
                         if alt_confirmed is not None:
                             cancel_switches += 1
@@ -3887,6 +3916,8 @@ def _run_confirmed_school_session(
             target_quality=target_quality,
             skip_zones=skip_zones,
             chain_frame_at=chain_frame_at,
+            segment_frame=segment_frame,
+            bank_aware=bank_aware,
         )
         if next_confirmed is None:
             break
@@ -5022,6 +5053,8 @@ def _run_inland_session(
                         detect_confirmed if approach_shore or bank is not None else detect_fish,
                         target_quality=target_quality,
                         skip_zones=skip_zones,
+                        segment_frame=segment_water_only,
+                        bank_aware=cast_strategy.key == "adaptive_flick",
                     )
                     if runtime.stopped:
                         counters.stop_reason = "手动停止"

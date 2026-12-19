@@ -179,6 +179,11 @@ _CAST_LEAD_MAX_PX = 28.0
 # tracking jump, without letting old motion dominate a change of speed.
 _CAST_VELOCITY_HISTORY_MAX = 5
 _CAST_VELOCITY_HISTORY_WINDOW_S = 0.60
+# A sudden change inside the releasable speed range makes the current cast a
+# mixed-speed sample.  Do not compare across long gaps or follow-band readings.
+_CAST_SPEED_SHOCK_MIN_DELTA_PX_S = 30.0
+_CAST_SPEED_SHOCK_RATIO = 0.50
+_CAST_SPEED_SHOCK_MAX_GAP_S = 0.30
 
 
 @dataclass(frozen=True)
@@ -549,6 +554,8 @@ class CoastalAdaptiveTracker:
         self._release_observation_required = False
         self._release_observation_done = False
         self._adaptive_band_prev: SpeedBand = "unknown"
+        self._adaptive_speed_prev: float | None = None
+        self._adaptive_speed_prev_at = 0.0
         self._lead_transition_until = 0.0
 
     def begin_flick(self, runtime: RuntimeProtocol, mode: Literal["coastal", "pond"]) -> None:
@@ -634,6 +641,13 @@ class CoastalAdaptiveTracker:
             viewport is None or viewport.content_size != flick_cache.key[1:]
         ):
             runtime.log("甩狙跳过学习：分辨率改变。", detail=True)
+            return
+        if not self._speed_learning_clean:
+            runtime.log(
+                f"甩狙跳过学习（{self._speed_learning_reason or '鱼影掉头或目标不清晰'}），"
+                "保留当前倍率。",
+                detail=True,
+            )
             return
         success = result.status == "hit_cast"
         reports = self._flick_model.commit(trial, success)
@@ -831,6 +845,8 @@ class CoastalAdaptiveTracker:
         self._release_observation_required = False
         self._release_observation_done = False
         self._adaptive_band_prev = "unknown"
+        self._adaptive_speed_prev = None
+        self._adaptive_speed_prev_at = 0.0
         self._lead_transition_until = 0.0
 
     def begin_cast_learning(self) -> None:
@@ -848,6 +864,8 @@ class CoastalAdaptiveTracker:
         self._release_observation_required = False
         self._release_observation_done = False
         self._adaptive_band_prev = "unknown"
+        self._adaptive_speed_prev = None
+        self._adaptive_speed_prev_at = 0.0
         self._lead_transition_until = 0.0
 
     @property
@@ -918,6 +936,38 @@ class CoastalAdaptiveTracker:
         elif band != "predict":
             self._lead_transition_until = 0.0
         self._adaptive_band_prev = band
+
+    def note_adaptive_speed(self, speed: float, now: float) -> None:
+        """Invalidate a cast when the fish's releasable speed jumps abruptly."""
+        if not math.isfinite(speed) or speed <= 0.0:
+            # Zero/non-finite here means the tracker currently has no usable
+            # velocity estimate, not that the fish truly stopped.  Keep the
+            # previous baseline instead of turning the next frame into a
+            # bogus speed shock.
+            return
+        previous = self._adaptive_speed_prev
+        previous_at = self._adaptive_speed_prev_at
+        self._adaptive_speed_prev = speed
+        self._adaptive_speed_prev_at = now
+        if (
+            not self._speed_learning_clean
+            or previous is None
+            or not math.isfinite(previous)
+            or previous <= 0.0
+        ):
+            return
+        if (
+            now - previous_at > _CAST_SPEED_SHOCK_MAX_GAP_S
+            or previous > self.moving_speed_range.predict_max_speed_px_s + 1e-6
+            or speed > self.moving_speed_range.predict_max_speed_px_s + 1e-6
+        ):
+            return
+        delta = abs(speed - previous)
+        if delta >= max(
+            _CAST_SPEED_SHOCK_MIN_DELTA_PX_S,
+            _CAST_SPEED_SHOCK_RATIO * previous,
+        ):
+            self.mark_cast_dirty("鱼影速度突变")
 
     def adaptive_lead_scale(self, now: float) -> float:
         return 0.5 if now < self._lead_transition_until else 1.0
@@ -4491,6 +4541,9 @@ class _TrackedFish:
             vel_samples=0,
             velocity_history=(),
             velocity_history_times=(),
+            turn_streak=0,
+            turn_reference=None,
+            turn_detected=False,
         )
 
     def shifted(self, dx: float, dy: float) -> _TrackedFish:

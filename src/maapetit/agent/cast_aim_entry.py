@@ -79,6 +79,7 @@ from maapetit.agent.coastal_vision import (
     _CAST_RESPONSE_TIMEOUT_S,
     _CAST_TARGET_HIT_RADIUS,
     _CAST_TARGET_SNAP_RADIUS,
+    _COASTAL_CAST_VERIFY_RADIUS,
     _CastResponse,
     _DirectHitConfirmed,
     _ExitHitLocked,
@@ -735,7 +736,7 @@ def _handle_verified_hit(
     center_nudges_done: int,
     speed_range: MovingSpeedRange,
     adaptive_enabled: bool,
-    adaptive_lead_ready: bool = True,
+    adaptive_lead_ready: bool,
     speed_wait_logged: bool,
     quality_policy: str,
     track_coastal_target: bool,
@@ -763,6 +764,8 @@ def _handle_verified_hit(
     rechecked = False
     if adaptive_enabled and tracked is not None and tracked.turn_detected:
         active_tracker.mark_cast_dirty("鱼影掉头")
+    if adaptive_enabled and has_velocity_estimate:
+        active_tracker.note_adaptive_speed(measured_speed, now_t)
     if (
         adaptive_enabled
         and adaptive_lead_ready
@@ -819,6 +822,10 @@ def _handle_verified_hit(
             and tracked.vel_samples >= 2
             and math.isfinite(math.hypot(tracked.vx, tracked.vy))
         )
+        if adaptive_enabled and still_measurable and tracked is not None:
+            active_tracker.note_adaptive_speed(
+                math.hypot(tracked.vx, tracked.vy), now_t
+            )
         speed_band = (
             (
                 speed_range.adaptive_band(tracked.vx, tracked.vy, lead_enabled=True)
@@ -1011,6 +1018,107 @@ def _handle_verified_hit(
     )
 
 
+def _observe_release_target(
+    runtime: RuntimeProtocol,
+    *,
+    active_tracker: CoastalAdaptiveTracker,
+    scan_fish: Callable[[Frame, tuple[float, float] | None, bool], list[FishShadow]],
+    obs_target: _TrackedFish,
+    track_coastal_target: bool,
+    quality_policy: str,
+    monotonic_fn: Callable[[], float],
+) -> None:
+    """Observe the released target for the full learning-confirmation window.
+
+    A short reacquire used to end this check early.  Learning now requires the
+    whole window and a fresh, nearby detection of the same fish at its end.
+    """
+    obs_phase: _AimPhase = _ApproachTarget(
+        target=replace(obs_target, first_live_snap=False)
+    )
+    obs_ret = CastReticle(
+        state="miss",
+        cx=int(obs_target.x),
+        cy=int(obs_target.y),
+        score=0.0,
+        coverage=0.0,
+        transitions=0,
+        inner_bright=0,
+    )
+    started_at = monotonic_fn()
+    obs_deadline = started_at + _CAST_RELEASE_OBSERVATION_S
+    release_speed = math.hypot(obs_target.vx, obs_target.vy)
+    seen = 0
+    final_confirmed = False
+    last_reason = "释放后目标未确认"
+    while (
+        monotonic_fn() < obs_deadline
+        and not runtime.stopped
+        and active_tracker.cast_learning_clean
+    ):
+        runtime.sleep(_CAST_RELEASE_OBSERVATION_STEP_S)
+        obs_frame = runtime.capture()
+        obs_now = monotonic_fn()
+        obs_fishes = scan_fish(obs_frame, None, False)
+        previous_target = _phase_target(obs_phase)
+        previous_seen = (
+            previous_target.last_seen_at
+            if isinstance(previous_target, _TrackedFish)
+            else 0.0
+        )
+        obs_phase = _refresh_phase_from_scan(
+            obs_phase,
+            obs_ret,
+            obs_fishes,
+            obs_now,
+            track_coastal_target=track_coastal_target,
+            quality_policy=quality_policy,
+            runtime=runtime,
+        )
+        current = _phase_target(obs_phase)
+        fresh = (
+            isinstance(current, _TrackedFish)
+            and current.last_seen_at > previous_seen + 1e-6
+        )
+        if not fresh:
+            final_confirmed = False
+            last_reason = "释放后目标丢失"
+            continue
+        if current.turn_detected:
+            active_tracker.mark_cast_dirty("鱼影掉头")
+            final_confirmed = False
+            last_reason = "鱼影掉头"
+            break
+        elapsed = max(0.0, obs_now - started_at)
+        near_radius = min(
+            _CAST_TARGET_SNAP_RADIUS,
+            _COASTAL_CAST_VERIFY_RADIUS + release_speed * elapsed,
+        )
+        near_target = (
+            current.identity is obs_target.identity
+            and current.is_gold == obs_target.is_gold
+            and math.hypot(current.x - obs_target.x, current.y - obs_target.y)
+            <= near_radius
+        )
+        if near_target:
+            seen += 1
+            final_confirmed = True
+        else:
+            final_confirmed = False
+            last_reason = "释放后目标偏离"
+    if (
+        final_confirmed
+        and seen >= 2
+        and active_tracker.cast_learning_clean
+        and not runtime.stopped
+    ):
+        active_tracker.mark_release_observation_done()
+    elif active_tracker.cast_learning_clean and not runtime.stopped:
+        if final_confirmed:
+            last_reason = "释放后目标确认不足"
+        active_tracker.mark_cast_unknown(last_reason)
+
+
 def _resolve_adaptive_steering_lead(
     phase: _AimPhase,
     *,
@@ -1041,6 +1149,10 @@ def _resolve_adaptive_steering_lead(
     )
     if active_tracker is not None and now_t is not None:
         active_tracker.note_adaptive_band(speed_band, now_t)
+        if adaptive_tracking and tracked is not None:
+            active_tracker.note_adaptive_speed(
+                math.hypot(tracked.vx, tracked.vy), now_t
+            )
     speed_blocked = (
         adaptive_tracking and speed_band in ("follow", "unknown")
     ) or (
@@ -1433,10 +1545,74 @@ def _aim_and_cast_reticle_v2_core(
             ):
                 hit_allowed = False
 
+            # A lead probe steers the reticle away from the fish.  If the fish
+            # slows to the direct tier while that probe is still running, an
+            # immediate release would still use the old probe offset.  Abort and
+            # zero the probe before any release decision, then let this frame
+            # steer back onto the fish with no lead.
+            probe_aborted_before_release = False
+            early_probe_target = _phase_target(phase)
+            early_probe_tracking = (
+                adaptive_enabled
+                and lead_probe_active
+                and isinstance(early_probe_target, _TrackedFish)
+                and early_probe_target.vel_samples >= 2
+                and math.isfinite(
+                    math.hypot(early_probe_target.vx, early_probe_target.vy)
+                )
+            )
+            early_probe_speed = (
+                math.hypot(early_probe_target.vx, early_probe_target.vy)
+                if isinstance(early_probe_target, _TrackedFish)
+                and early_probe_tracking
+                else 0.0
+            )
+            if adaptive_enabled and lead_probe_active:
+                if not early_probe_tracking:
+                    early_probe_changed = True
+                    early_probe_turned = False
+                elif (
+                    isinstance(early_probe_target, _TrackedFish)
+                    and early_probe_target.turn_detected
+                ):
+                    early_probe_changed = True
+                    early_probe_turned = True
+                elif (
+                    isinstance(early_probe_target, _TrackedFish)
+                    and early_probe_speed <= speed_range.direct_max_speed_px_s
+                ):
+                    early_probe_changed = True
+                    early_probe_turned = False
+                else:
+                    early_probe_changed = False
+                    early_probe_turned = False
+                if early_probe_changed:
+                    if early_probe_turned:
+                        active_tracker.mark_cast_dirty("鱼影掉头")
+                    else:
+                        active_tracker.mark_cast_unknown("提前量探测中目标状态改变")
+                    active_tracker.complete_lead_probe(0.0)
+                    lead_probe_active = False
+                    lead_probe_offset = 0.0
+                    lead_probe_last_stable = 0.0
+                    lead_probe_hit_streak = 0
+                    lead_probe_loss_streak = 0
+                    lead_probe_settle = 0
+                    probe_aborted_before_release = True
+                    runtime.log(
+                        "移动抛竿提前量探测：目标状态已改变，先回退提前量，"
+                        "重新对位后再释放。",
+                        detail=True,
+                    )
             if ret.state == "hit":
                 direct_pending = False
             rechecked = False
-            if ret.state == "hit" and hit_allowed and verify_fish_before_release:
+            if (
+                ret.state == "hit"
+                and hit_allowed
+                and verify_fish_before_release
+                and not probe_aborted_before_release
+            ):
                 verified = _handle_verified_hit(
                     runtime=runtime,
                     ret=ret,
@@ -1488,7 +1664,12 @@ def _aim_and_cast_reticle_v2_core(
                 if verified.action == "continue":
                     continue
 
-            elif ret.state == "hit" and hit_allowed and not verify_fish_before_release:
+            elif (
+                ret.state == "hit"
+                and hit_allowed
+                and not verify_fish_before_release
+                and not probe_aborted_before_release
+            ):
                 direct_res = _confirm_direct_hit(
                     frame=frame,
                     ret=ret,
@@ -1765,64 +1946,15 @@ def _aim_and_cast_reticle_v2_core(
             if not isinstance(obs_target, _TrackedFish):
                 active_tracker.mark_cast_unknown("释放后目标不可见")
             else:
-                obs_phase: _AimPhase = _ApproachTarget(
-                    target=replace(obs_target, first_live_snap=False)
+                _observe_release_target(
+                    runtime,
+                    active_tracker=active_tracker,
+                    scan_fish=_scan_fish,
+                    obs_target=obs_target,
+                    track_coastal_target=track_coastal_target,
+                    quality_policy=quality_policy,
+                    monotonic_fn=task_time.monotonic,
                 )
-                obs_ret = CastReticle(
-                    state="miss",
-                    cx=int(obs_target.x),
-                    cy=int(obs_target.y),
-                    score=0.0,
-                    coverage=0.0,
-                    transitions=0,
-                    inner_bright=0,
-                )
-                obs_deadline = (
-                    task_time.monotonic() + _CAST_RELEASE_OBSERVATION_S
-                )
-                seen = 0
-                missed = 0
-                while (
-                    task_time.monotonic() < obs_deadline
-                    and not runtime.stopped
-                    and active_tracker.cast_learning_clean
-                ):
-                    runtime.sleep(_CAST_RELEASE_OBSERVATION_STEP_S)
-                    obs_frame = runtime.capture()
-                    obs_fishes = _scan_fish(obs_frame, None, False)
-                    previous_target = _phase_target(obs_phase)
-                    previous_seen = (
-                        previous_target.last_seen_at
-                        if isinstance(previous_target, _TrackedFish)
-                        else 0.0
-                    )
-                    obs_phase = _refresh_phase_from_scan(
-                        obs_phase,
-                        obs_ret,
-                        obs_fishes,
-                        task_time.monotonic(),
-                        track_coastal_target=track_coastal_target,
-                        quality_policy=quality_policy,
-                        runtime=runtime,
-                    )
-                    current = _phase_target(obs_phase)
-                    if (
-                        isinstance(current, _TrackedFish)
-                        and current.last_seen_at > previous_seen + 1e-6
-                    ):
-                        seen += 1
-                        missed = 0
-                        if current.turn_detected:
-                            active_tracker.mark_cast_dirty("鱼影掉头")
-                            break
-                        if seen >= 2:
-                            active_tracker.mark_release_observation_done()
-                            break
-                    else:
-                        missed += 1
-                        if missed >= 2:
-                            active_tracker.mark_cast_unknown("释放后目标丢失")
-                            break
 
     if isinstance(plan, _ReleaseStamina):
         return AimResult("stamina", plan.frame, None)

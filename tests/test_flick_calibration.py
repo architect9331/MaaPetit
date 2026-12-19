@@ -244,6 +244,15 @@ class CacheTests(unittest.TestCase):
         tracker.begin_flick(self.rt, "pond")
         self.assertEqual(tracker._flick_trial.gain(0), 3.2)
 
+    def test_dirty_flick_cast_does_not_commit_or_save(self) -> None:
+        tracker = cv.CoastalAdaptiveTracker()
+        tracker.begin_flick(self.rt, "pond")
+        tracker.mark_cast_dirty("鱼影掉头")
+        tracker._flick_model.commit = Mock(return_value=[])
+        tracker.finish_flick(self.rt, cv.AimResult("hit_cast", None))
+        tracker._flick_model.commit.assert_not_called()
+        self.assertIsNone(self.cache.load())
+
     def test_candidate_stays_in_memory_until_a_new_success(self):
         model = FlickModel()
         for i in range(80):
