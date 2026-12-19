@@ -44,28 +44,47 @@ class Tree:
         return Point(self.center.x - self.side * self.spacing * .30, self.foot().y)
 
 
-def _letter_mask(frame: Frame) -> Frame:
-    return cv2.inRange(frame, np.full(3, 167, np.uint8), np.full(3, 255, np.uint8))
+def letter_mask(frame: Frame, *, low_light: bool = False) -> Frame:
+    # 低光下限与地图定位器一致，保留暗角里的浅黄文字。
+    minimum = (136, 154, 158) if low_light else (167, 167, 167)
+    return cv2.inRange(frame, np.array(minimum, np.uint8), np.full(3, 255, np.uint8))
 
 
 def bottom_nameplate_hint(frame: Frame, expected: Point) -> bool:
     """头像栏附近的白色字带只用于决定是否试拖，不能用作角色坐标。"""
-    mask = _letter_mask(frame[552:620])
+    mask = letter_mask(frame[552:620])
     grouped = cv2.dilate(mask, np.ones((4, 8), np.uint8))
     boxes = cv2.connectedComponentsWithStats(grouped, connectivity=8)[2][1:]
     return any(45 <= w <= 120 and 9 <= h <= 30 and abs(x + w / 2 - expected.x) < 85
                for x, _, w, h, _ in boxes)
 
 
-def nameplates(frame: Frame) -> list[tuple[int, int, int, int]]:
-    """定位要求唯一的常规名牌，脱敏则遮挡全部疑似文字，包括窄名牌。"""
-    mask = _letter_mask(frame)
+type Nameplate = tuple[int, int, int, int]
+
+
+def _text_bands(mask: Frame) -> list[Nameplate]:
     mask[:72] = mask[560:] = 0
-    mask[:, :85] = mask[:, 1180:] = 0
     mask[480:, :450] = 0
     grouped = cv2.dilate(mask, np.ones((4, 8), np.uint8))
     boxes = cv2.connectedComponentsWithStats(grouped, connectivity=8)[2][1:]
     return [(int(x), int(y), int(w), int(h)) for x, y, w, h, _ in boxes if 12 <= w <= 230 and 6 <= h <= 36]
+
+
+def nameplates(frame: Frame, *, include_edges: bool = False) -> list[Nameplate]:
+    """拼图时忽略侧边控件，定位时保留边缘可能被裁短的另一名玩家。"""
+    mask = letter_mask(frame)
+    if not include_edges:
+        mask[:, :85] = mask[:, 1180:] = 0
+    return _text_bands(mask)
+
+
+def outlined_nameplates(frame: Frame) -> list[Nameplate]:
+    """横向顶帽保留两侧有暗描边的笔画，分离浅色地面和名牌。"""
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    contrast = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, np.ones((1, 15), np.uint8))
+    strokes = letter_mask(frame, low_light=True)
+    strokes[contrast < 55] = 0
+    return _text_bands(strokes)
 
 
 def mask_map_ui(frame: Frame) -> None:
@@ -82,20 +101,47 @@ def registration_mask(gray: Frame) -> Frame:
     return cv2.erode(mask, np.ones((33, 33), np.uint8))
 
 
-def register(base: Frame, current: Frame) -> Frame:
-    sift = cv2.SIFT.create(nfeatures=3500)
-    live = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY)
-    ref = cv2.cvtColor(base, cv2.COLOR_BGR2GRAY)
-    src, u = sift.detectAndCompute(live, registration_mask(live))
-    dst, v = sift.detectAndCompute(ref, registration_mask(ref))
-    if u is None or v is None or min(len(u), len(v)) < 24:
+@dataclass(frozen=True)
+class MapFeatures:
+    points: Frame
+    descriptors: Frame
+
+
+def map_features(frame: Frame) -> MapFeatures | None:
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    keys, desc = cv2.SIFT.create(nfeatures=3500).detectAndCompute(gray, registration_mask(gray))
+    if desc is None or len(desc) < 24:
+        return None
+    return MapFeatures(np.array([k.pt for k in keys], np.float32), desc)
+
+
+def register(base: Frame, current: Frame, *, south_pan: bool = False) -> Frame:
+    return match_features(map_features(base), map_features(current), south_pan=south_pan)
+
+
+def match_features(base: MapFeatures | None, current: MapFeatures | None, *, south_pan: bool = False) -> Frame:
+    if base is None or current is None:
         raise OrchardError("地图参照物不足")
+    u, v = current.descriptors, base.descriptors
     pairs = [a for a, b in cv2.BFMatcher().knnMatch(u, v, k=2) if a.distance < .75 * b.distance]
     if len(pairs) < 24:
         raise OrchardError("地图匹配不稳定")
-    a = np.array([src[m.queryIdx].pt for m in pairs], np.float32)
-    b = np.array([dst[m.trainIdx].pt for m in pairs], np.float32)
-    mat, ok = cv2.findHomography(a, b, cv2.RANSAC, 3.)
+    a = current.points[[m.queryIdx for m in pairs]]
+    b = base.points[[m.trainIdx for m in pairs]]
+    if south_pan:
+        # 只在刚刚发出竖直短拖时排除不可能的横向、反向和超远匹配。
+        dx, dy = (b - a).T
+        valid = (np.abs(dx) <= 40) & (dy >= -9) & (dy <= 252)
+        if valid.sum() < 24:
+            raise OrchardError("南侧拖图与地标运动不一致")
+        a, b = a[valid], b[valid]
+    return landmark_transform(a, b, cv2.RANSAC)
+
+
+def landmark_transform(a: Frame, b: Frame, method: int) -> Frame:
+    if len(a) < 24:
+        raise OrchardError("地图匹配不稳定")
+    mat, ok = cv2.findHomography(a, b, method, 3.)
     if mat is None or ok is None or ok.sum() < 24 or ok.mean() < .21:
         raise OrchardError("地图拖动后无法对齐")
     landmarks = b[ok.ravel() > 0]
