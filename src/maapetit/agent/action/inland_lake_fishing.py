@@ -3685,10 +3685,13 @@ def _run_confirmed_school_session(
         after_seg = segment_frame(after_cap)
         after_water = after_seg.water_mask if (after_seg is not None and after_seg.water_px >= 2000) else None
         at_shore_now = approach_res is not None and approach_res.hit_airwall
+        after_fishes = detect_fish_with_water(after_cap, after_water)
+        if adaptive_tracker is not None and adaptive_tracker.pond_patrol is not None:
+            adaptive_tracker.pond_patrol.observe(after_cap, after_fishes, chain_frame_at)
         nearby_ready = [
             f
             for f in filter_castable_inland_fishes(
-                detect_fish_with_water(after_cap, after_water),
+                after_fishes,
                 target_quality=target_quality,
                 skip_zones=skip_zones,
                 now=task_time.monotonic(),
@@ -4469,6 +4472,31 @@ def _init_water_edge_direction(
         runtime.log("【水岸方向】启动时水域左右侧别暂不明确，将在首次稳定锁定岸线后确定巡岸方向。", detail=True)
 
 
+def _track_pond_scans(
+    tracker: CoastalAdaptiveTracker,
+    detect: FishDetectorFn,
+    patrol: Callable[[Frame, Frame | None], list[FishShadow]],
+) -> tuple[FishDetectorFn, Callable[[Frame, Frame | None], list[FishShadow]]]:
+    """Use the existing patrol, confirmation and shoreline scans without extra captures."""
+    history = tracker.start_pond_patrol()
+
+    def scan(frame: Frame) -> list[FishShadow]:
+        if tracker.has_active_trial:
+            return detect(frame)
+        now = task_time.monotonic()
+        fishes = detect(frame)
+        history.observe(frame, fishes, now)
+        return fishes
+
+    def scan_water(frame: Frame, water: Frame | None) -> list[FishShadow]:
+        now = task_time.monotonic()
+        fishes = patrol(frame, water)
+        history.observe(frame, fishes, now)
+        return fishes
+
+    return scan, scan_water
+
+
 def _run_inland_session(
     runtime: Runtime,
     adapter: ForegroundInput,
@@ -4537,6 +4565,8 @@ def _run_inland_session(
     approach_shore = bank is None and bool(params.get("approach_shore", True))
     target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
     cast_strategy = resolve_coastal_cast_strategy(params.get("cast_strategy"))
+    if cast_strategy.key == "flick_cast":
+        detect_fish, detect_patrol_fish = _track_pond_scans(adaptive_tracker, detect_fish, detect_patrol_fish)
     motion_lead = cast_strategy.key == "adaptive_flick" and params.get("motion_lead") is True
     independent_tracker = (
         CoastalAdaptiveTracker() if cast_strategy.aim_engine == "independent" else None

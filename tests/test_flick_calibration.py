@@ -85,6 +85,33 @@ class PondMotionTests(unittest.TestCase):
         self.observe(0.5, 560, 400)
         self.assertAlmostEqual(math.hypot(*self.observe(1, 620, 440)), 52)
 
+    def test_duration_prior_shortens_a_mature_swim_without_forcing_a_stop(self):
+        self.observe(0, 400)
+        self.observe(0.5, 430)
+        early = self.observe(1, 460)[0]
+        self.observe(1.5, 490)
+        later = self.observe(2, 520)[0]
+        self.assertGreater(later, 0)
+        self.assertLess(later, early)
+        self.assertEqual(self.observe(2.5, 520), (0, 0))
+
+    def test_long_rest_only_increases_lead_after_observed_restart(self):
+        self.observe(0, 500)
+        self.observe(0.5, 500)
+        short = self.observe(1, 520)[0]
+        for i in range(1, 12):
+            self.assertEqual(self.observe(1 + 0.5 * i, 520), (0, 0))
+        self.assertLess(self.observe(7, 500)[0], -short)
+
+    def test_measured_motion_survives_a_run_longer_than_the_duration_model(self):
+        self.observe(0, 100)
+        for i in range(1, 30):
+            lead = self.observe(i / 2, 100 + i * 20)
+        self.assertAlmostEqual(lead[0], 20)
+        for i in range(30, 44):
+            self.assertEqual(self.observe(i / 2, 680), (0, 0))
+        self.assertLess(self.observe(22, 660)[0], -10)
+
 
 class ResponseTests(unittest.TestCase):
     def test_random_devices_height_and_direction(self):

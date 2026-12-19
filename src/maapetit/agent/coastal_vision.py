@@ -31,6 +31,7 @@ from maapetit.agent.adaptive_flick import (
     AdaptiveProfile, AxisResponse, CastMode, SwimTrack, camera_shift, raw_size, safe_lead, scene_sample,
 )
 from maapetit.agent.img_types import Frame, MaskBool
+from maapetit.agent.pond_patrol import PondPatrol
 from maapetit.agent.cast_aim_calibration import (
     CAST_AIM_GAIN_MAX,
     AimGainCache,
@@ -505,6 +506,7 @@ class CoastalAdaptiveTracker:
         self.adaptive_profile: AdaptiveProfile | None = None
         self._flick_cache: AimGainCache | FlickCalibration | None = None
         self._flick_trial: FlickTrial | _IndependentGainTrial | None = None
+        self.pond_patrol: PondPatrol | None = None
         self._aim_log_label = "甩狙"
         self._independent_gain_history = _IndependentGainHistory()
         # Independent cast-aim only: online samples are held in memory until a
@@ -521,6 +523,10 @@ class CoastalAdaptiveTracker:
         self.moving_speed_range = MovingSpeedRange()
         self._speed_store: MovingSpeedStore | None = None
         self._last_release_attempt: tuple[float, float, SpeedBand] | None = None
+
+    def start_pond_patrol(self) -> PondPatrol:
+        self.pond_patrol = PondPatrol(_CAST_MOVING_SPEED)
+        return self.pond_patrol
 
     def begin_flick(self, runtime: RuntimeProtocol, mode: Literal["coastal", "pond"]) -> None:
         """Load once per capture geometry, after the first real screenshot."""
@@ -5662,14 +5668,15 @@ def _compute_steering_step(
         direct_first_move and target.live_synced and isinstance(phase, _ApproachTarget)
         and dist > _CAST_DIRECT_MIN_DISTANCE
     )
-    # Keep the first flick and its crossing test on the same physical target.
-    if pond is not None and not direct:
+    if pond is not None:
         lead_x, lead_y = pond
     else:
         lead_x, lead_y = target.lead_offset(enabled=following and not direct and ret.state == "miss")
     lead_x += adaptive_x
     lead_y += adaptive_y
-    if lead_x or lead_y:
+    if direct and pond is not None and (lead_x or lead_y):
+        runtime.log(f"直推快瞄首推提前量 ({lead_x:.1f},{lead_y:.1f})px。", detail=True)
+    elif lead_x or lead_y:
         runtime.log(
             f"移动鱼纠偏：速度 ({target.vx:.1f},{target.vy:.1f})px/s，提前量 ({lead_x:.1f},{lead_y:.1f})px。",
             detail=True,
@@ -6892,10 +6899,15 @@ def aim_and_cast_reticle(
             # Observe the long move before calibrating or issuing a second input.
             # Re-enter the normal loop to preserve the deadline and stop checks.
             if settler.active and cur_target is not None and recovered is None:
+                # Measure overshoot against the commanded intercept. Keep the
+                # real detection in the tracking and calibration histories.
+                commanded = cur_target
+                if trial is not None and trial.pond_motion is not None:
+                    commanded = replace(cur_target, x=servo.aim_x, y=servo.aim_y)
                 settle_action, settle_sleep = settler.observe(
                     ret=ret,
                     frame=frame,
-                    cur_target=cur_target,
+                    cur_target=commanded,
                     move_bg=move_bg,
                     last_step_bg=cam_motion.last_step,
                     servo=servo,
@@ -7077,6 +7089,16 @@ def aim_and_cast_reticle(
                         ),
                         clamped=servo.is_clamped(ret, bg_shift=move_bg),
                     )
+                    if (trial.pond_motion is not None and active_tracker.pond_patrol is not None
+                            and predictive_lead and cur_target is not None and not cur_target.live_synced
+                            and initial_target is not None and live is not None and live.detection is not None
+                            and live.last_seen_at == now_t and ret.state == "miss"):
+                        detail = active_tracker.pond_patrol.handoff(
+                            trial, frame, all_fishes, initial_target, live.detection, now_t,
+                            _COASTAL_CAST_CENTER_MAX_STEP if live.detection.lead_water is not None else _CAST_LEAD_MAX_PX,
+                        )
+                        lx, ly = _pond_intercept(servo, live) or (0.0, 0.0)
+                        runtime.log(f"鱼塘巡逻预判：{detail}，水域检查后提前量 ({lx:.1f},{ly:.1f})px。", detail=True)
 
                 if (adaptive is not None and adaptive_mode == "pond" and isinstance(phase, (_ApproachTarget, _MicroProbing))
                         and phase.target.live_synced and phase.target.last_seen_at == now_t and local is None):

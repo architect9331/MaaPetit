@@ -290,6 +290,38 @@ class FlickModel:
         return reports
 
 
+# Approximate ranges for ordinary river paths (distance / speed) and pauses.
+# No size classifier: give each profile the same prior, not a fixed cycle.
+_SWIM_SECONDS = ((0.8 / 0.50, 1.0 / 0.33), (0.8 / 0.40, 1.0 / 0.20), (2 / 0.30, 4 / 0.30))
+_REST_SECONDS = ((2.0, 4.0), (3.0, 6.0), (2.0, 3.0))
+POND_MAX_SPEED = 220.0
+POND_MAX_INTERVAL = 0.60
+
+
+def _remaining_fraction(ranges: tuple[XY, ...], elapsed: float, horizon: float) -> float:
+    """Mean fraction of the next interval still in this state, given survival so far.
+
+    Approximate durations as uniform within each range. Elapsed time is only
+    the observed part of a run, so this is a prior, never a forced transition.
+    """
+    mass = travel = 0.0
+    for low, high in ranges:
+        start = max(low, elapsed)
+        if start >= high:
+            continue
+        weight = (high - start) / (high - low)
+        mass += weight
+        # Integrate min(1, (duration - elapsed) / horizon) over surviving durations.
+        end = min(high, max(start, elapsed + horizon))
+        travel += (high - end + (end - start) * ((start + end) / 2 - elapsed) / horizon) / (high - low)
+    if not mass:
+        # A longer uninterrupted swim disproves the assumed single leg.
+        # Trust the measured velocity again. An overdue pause still needs
+        # an observed restart before we can use its direction.
+        return 1.0 if ranges == _SWIM_SECONDS else 0.0
+    return min(1.0, max(0.0, travel / mass))
+
+
 @dataclass
 class PondMotion:
     """One aiming sequence. Track measured fish positions, never the commanded intercept."""
@@ -297,25 +329,47 @@ class PondMotion:
     last: FlickObservation | None = None
     velocity: XY | None = None
     ahead: XY = (0.0, 0.0)
+    swimming_s: float = 0.0
+    resting_s: float = 0.0
+
+    def carry(self, velocity: XY, swimming_s: float, dt: float, max_lead: float) -> None:
+        """A single pre-zoom speed is evidence for this push only, never a new measurement."""
+        fraction = _remaining_fraction(_SWIM_SECONDS, swimming_s + dt, dt)
+        horizon = min(0.5 * dt * fraction, max_lead / math.hypot(*velocity))
+        self.ahead = velocity[0] * horizon, velocity[1] * horizon
 
     def observe(
         self, trial: FlickTrial, obs: FlickObservation | None, shift: XY, *, min_speed: float, max_lead: float,
     ) -> None:
-        prev, old_v = self.last, self.velocity
-        self.last = self.velocity = None
+        prev = self.last
+        self.last = None
         self.ahead = (0.0, 0.0)
-        if obs is None or not obs.association_valid or obs.reticle_state not in ("hit", "miss"):
-            return
-        self.last = obs
-        if prev is None or prev.track_epoch != obs.track_epoch or prev.frame_id + 1 != obs.frame_id:
-            return
-        dt = obs.captured_at - prev.captured_at
-        if not 0.04 <= dt <= 0.60:
-            return
-        x, y = obs.fish_xy
-        x0, y0 = prev.fish_xy[0] + shift[0], prev.fish_xy[1] + shift[1]
+        if obs is not None and obs.association_valid and obs.reticle_state in ("hit", "miss"):
+            self.last = obs
+            if prev is not None and prev.track_epoch == obs.track_epoch and prev.frame_id + 1 == obs.frame_id:
+                origin = prev.fish_xy[0] + shift[0], prev.fish_xy[1] + shift[1]
+                self.advance(trial, origin, obs.fish_xy, obs.captured_at - prev.captured_at,
+                             min_speed=min_speed, max_lead=max_lead)
+                return
+        self.velocity = None
+        self.swimming_s = self.resting_s = 0.0
+
+    def advance(
+        self, trial: FlickTrial, origin: XY, current: XY, dt: float, *,
+        min_speed: float, max_lead: float, patrol_velocity: XY | None = None,
+    ) -> None:
+        """Measure a displacement after projecting the old point into the current camera."""
+        old_v, self.velocity = self.velocity, None
+        self.ahead = (0.0, 0.0)
+        x0, y0 = origin
+        x, y = current
         dx, dy = x - x0, y - y0
-        if not min_speed <= math.hypot(dx, dy) / dt <= 220.0:
+        if not 0.04 <= dt <= POND_MAX_INTERVAL or math.hypot(dx, dy) > POND_MAX_SPEED * dt:
+            self.swimming_s = self.resting_s = 0.0
+            return
+        if math.hypot(dx, dy) < min_speed * dt:
+            self.resting_s += dt
+            self.swimming_s = 0.0
             return
 
         # Invert the same midpoint response used to plan a flick. Express local
@@ -328,17 +382,25 @@ class PondMotion:
         shear = coupling * ((x0 + x) / (2 * trial.frame_w) - 0.5)
         center = ay.predict(0)[0] if use_y else 1.0
         vx = (dx - shear * dy) / dt
-        vy = dy / dt * (center / ay.predict(z)[0] if use_y else 1.0)
+        vertical = center / ay.predict(z)[0] if use_y else 1.0
+        vy = dy / dt * vertical
+        if patrol_velocity is not None:
+            px, py = patrol_velocity
+            old_v = px - shear * py, py * vertical
         self.velocity = (vx, vy)
         # With just one displacement the midpoint minimizes worst-case error
         # between stopping now and swimming for one more observation interval.
         # Then keep only the speed supported by both intervals along the new
         # heading. A reversal cancels lead immediately.
         if old_v is None:
-            fraction = 0.5
+            # Never invent a heading while stopped. Once actual movement is
+            # seen, a long preceding pause makes a restart more plausible.
+            fraction = 1.0 - 0.5 * _remaining_fraction(_REST_SECONDS, self.resting_s, dt)
         else:
             fraction = min(1.0, max(0.0, (old_v[0] * vx + old_v[1] * vy) / (vx * vx + vy * vy)))
-        horizon = dt * fraction
+        self.swimming_s = self.swimming_s + dt if fraction else dt
+        self.resting_s = 0.0
+        horizon = dt * fraction * _remaining_fraction(_SWIM_SECONDS, self.swimming_s, dt)
         ly = vy * horizon
         if use_y:
             ly *= ay.predict(plan_z(y, y + ly, trial.frame_h))[0] / center
