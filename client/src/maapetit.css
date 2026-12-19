@@ -2125,9 +2125,23 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   padding: 0;
   border: 0;
   overflow: visible;
-  border-radius: var(--radius-md);
-  background: var(--color-bg-tertiary);
-  box-shadow: 0 0 0 8px var(--color-bg-tertiary), 0 6px 20px var(--color-border);
+  background: transparent;
+}
+
+/* Lift the surface without moving the native thumb or changing its hit area. */
+.mp-scale-rail[popover]::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -10px -16px;
+  pointer-events: none;
+  border-radius: 999px;
+  background: var(--color-bg-panel);
+  box-shadow: var(--mp-shadow-popover), var(--mp-shadow-dialog);
+}
+
+html.dark .mp-scale-rail[popover]::before {
+  background: color-mix(in srgb, var(--color-bg-tertiary) 92%, var(--color-text-primary));
 }
 
 /* Keep the native range hit area, keyboard controls and forced-colors rendering. */
@@ -2149,6 +2163,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   }
   .mp-slider:enabled:hover { --slider-ring: 2px; }
   .mp-slider:enabled:active { --slider-ring: 4px; }
+  .mp-scale-rail[popover] .mp-slider {
+    --slider-shadow: inset 0 0 0 3px var(--color-cta-text),
+      0 0 0 6px color-mix(in srgb, var(--color-cta-bg) 20%, transparent);
+  }
   .mp-slider:disabled { opacity: 0.55; }
   .mp-slider::-webkit-slider-runnable-track {
     height: 4px;
