@@ -219,7 +219,6 @@ export function HandbookFilterRow({ children, className }: { children: ReactNode
   return (
     <div
       data-tab-wheel-scroll="true"
-      data-wheel-edge="pass"
       className={clsx(
         'flex min-w-0 items-center gap-1.5 overflow-x-auto overflow-y-hidden overscroll-x-contain whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0',
         className,
