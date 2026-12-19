@@ -268,6 +268,45 @@ describe('aggregator vegetable price subscriptions', () => {
     expect(nextWindow.delivered).toHaveLength(1);
     expect(nextWindow.delivered[0].price).toBe(20);
   });
+
+  it('preserves international gameta star codes, supports all 17 crops, and localizes alert bodies', () => {
+    for (const extraCrop of ['大蒜', '火龙果', '百香果', '蓝莓']) {
+      expect(addAggregatorVegetablePriceSubscription([], extraCrop).status).toBe('added');
+    }
+    const now = Date.parse('2026-12-14T13:00:00+08:00');
+    const subscriptions = [
+      { id: 'blueberry', crop: '蓝莓' },
+      { id: 'all', crop: null },
+    ] as const;
+    const items = [
+      { id: 'gm-1', star_code: 'ASIA-XCRREENR', crops_data: '蓝莓:46,番茄:48' },
+      { id: 'gm-2', star_code: ' us-abcd1234 ', crops_data: '番茄:48' },
+      { id: 'gm-3', star_code: 'invalid', crops_data: '番茄:48' },
+      { id: 'gm-4', star_code: '12345678', crops_data: '番茄:48' },
+    ] as const;
+    const alerts = findAggregatorVegetablePriceAlerts(subscriptions, items as never, now);
+    expect(alerts).toHaveLength(2);
+    expect(alerts[0]).toMatchObject({ subscription: { id: 'blueberry' }, price: 46, starCodes: ['ASIA-XCRREENR'] });
+    expect(alerts[1]).toMatchObject({ subscription: { id: 'all' }, price: 48, crops: ['番茄'], starCodes: ['ASIA-XCRREENR', 'US-ABCD1234'] });
+
+    const names: Record<string, string> = { '蓝莓': 'Việt Quất', '番茄': 'Cà Chua' };
+    const text = buildAggregatorVegetablePriceAlertText(alerts, {
+      allCrops: 'Tất cả nông sản',
+      highestPrice: 'Giá cao mới',
+      price: 'Giá',
+      starCodes: 'Mã sao',
+      noStarCodes: 'Chưa có mã sao',
+      currency: 'xu',
+      formatCropName: (crop) => names[crop] ?? crop,
+      listSeparator: ', ',
+    });
+    expect(text).toContain('Việt Quất · Giá cao mới：Giá 46 xu');
+    expect(text).toContain('Tất cả nông sản · Giá cao mới：Cà Chua Giá 48 xu');
+    expect(text).toContain('ASIA-XCRREENR, US-ABCD1234');
+    expect(text).not.toContain('ASIAXCRR');
+    expect(text).not.toContain('蓝莓');
+    expect(text).not.toContain('番茄');
+  });
 });
 
 it('keeps a price high after an uncertain send and restores the previous high after a refusal', async () => {

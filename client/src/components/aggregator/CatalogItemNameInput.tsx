@@ -4,13 +4,15 @@ import { searchShopItemCatalog } from '@/services/aggregatorService';
 import type { ShopItemCatalogEntry } from '@/market/contract';
 import type { AggregatorSource } from '@/types/config';
 import { inputClass } from './AggregatorDialog';
-import { expandLocalizedMarketSearch, marketItemName } from './aggregatorLocale';
+import { expandLocalizedMarketSearch, marketItemName, resolvePrimaryChineseSearch } from './aggregatorLocale';
 import { isGametaSource } from './aggregatorUtils';
 
 /** Single-line item name input with debounced catalog autocomplete scoped to the active source. */
 export function CatalogItemNameInput({
   value,
   onChange,
+  onSelectCanonical,
+  localizeSelection = false,
   disabled = false,
   maxLength = 15,
   placeholder,
@@ -20,6 +22,8 @@ export function CatalogItemNameInput({
 }: {
   value: string;
   onChange: (next: string) => void;
+  onSelectCanonical?: (canonicalName: string, displayName: string) => void;
+  localizeSelection?: boolean;
   disabled?: boolean;
   maxLength?: number;
   placeholder?: string;
@@ -50,10 +54,18 @@ export function CatalogItemNameInput({
     let cancelled = false;
     const timer = setTimeout(async () => {
       try {
-        const query = isGametaSource(source) ? expandLocalizedMarketSearch(trimmed, i18n.language) : trimmed;
+        const query = isGametaSource(source)
+          ? expandLocalizedMarketSearch(trimmed, i18n.language)
+          : localizeSelection
+            ? (resolvePrimaryChineseSearch(trimmed, i18n.language) || trimmed)
+            : trimmed;
         const entries = await searchShopItemCatalog(query, 5, source);
         if (cancelled) return;
-        const filtered = entries.filter(entry => entry.itemName.trim() !== trimmed);
+        const filtered = entries.filter(entry => {
+          const canonical = entry.itemName.trim();
+          const localized = localizeSelection ? marketItemName(canonical, i18n.language).trim() : canonical;
+          return canonical !== trimmed && localized !== trimmed;
+        });
         setSuggestions(filtered);
         setHighlighted(-1);
         setOpen(filtered.length > 0);
@@ -69,7 +81,7 @@ export function CatalogItemNameInput({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [value, disabled, source, i18n.language]);
+  }, [value, disabled, source, i18n.language, localizeSelection]);
 
   useEffect(() => {
     if (!open) return;
@@ -82,9 +94,11 @@ export function CatalogItemNameInput({
     return () => document.removeEventListener('mousedown', handlePointerDown);
   }, [open]);
 
-  const pick = (name: string) => {
-    skipNextQueryRef.current = name.trim();
-    onChange(name);
+  const pick = (entry: ShopItemCatalogEntry) => {
+    const nextValue = localizeSelection ? marketItemName(entry.itemName, i18n.language) : entry.itemName;
+    skipNextQueryRef.current = nextValue.trim();
+    onChange(nextValue);
+    onSelectCanonical?.(entry.itemName, nextValue);
     setSuggestions([]);
     setHighlighted(-1);
     setOpen(false);
@@ -107,7 +121,7 @@ export function CatalogItemNameInput({
       setHighlighted(prev => (prev <= 0 ? suggestions.length - 1 : prev - 1));
     } else if (event.key === 'Enter' && highlighted >= 0) {
       event.preventDefault();
-      pick(suggestions[highlighted].itemName);
+      pick(suggestions[highlighted]);
     }
   };
 
@@ -139,7 +153,7 @@ export function CatalogItemNameInput({
               <button
                 type="button"
                 onMouseDown={e => e.preventDefault()}
-                onClick={() => pick(entry.itemName)}
+                onClick={() => pick(entry)}
                 onMouseEnter={() => setHighlighted(index)}
                 className={`w-full px-3 py-1.5 text-left text-sm transition-colors ${
                   index === highlighted

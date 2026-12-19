@@ -13,7 +13,7 @@ import {
 } from '@/aggregator/aggregatorItemSubscriptions';
 import { buttonClass, Field, inputClass, primaryClass } from './AggregatorDialog';
 import { CatalogItemNameInput } from './CatalogItemNameInput';
-import { marketItemName } from './aggregatorLocale';
+import { marketItemName, resolvePrimaryChineseSearch } from './aggregatorLocale';
 import { useAppStore } from '@/stores/appStore';
 
 export function AggregatorItemSubscriptionsPanel({
@@ -31,19 +31,26 @@ export function AggregatorItemSubscriptionsPanel({
 }) {
   const { t, i18n } = useTranslation();
   const aggregatorSource = useAppStore((state) => state.aggregatorSource ?? 'cn');
-  const [itemName, setItemName] = useState(initialItemName);
+  const [itemName, setItemName] = useState(() => (initialItemName ? marketItemName(initialItemName, i18n.language) : ''));
+  const [selectedCanonical, setSelectedCanonical] = useState<{ display: string; canonical: string } | null>(
+    () => (initialItemName ? { display: marketItemName(initialItemName, i18n.language), canonical: initialItemName } : null),
+  );
   const [remindAt, setRemindAt] = useState(() => toDateTimeLocalValue(defaultAggregatorReminderTime()));
   const [favorites, setFavorites] = useState(loadSavedAggregatorFavoriteNames);
   const itemNameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (initialItemName) setItemName(initialItemName);
-  }, [initialItemName]);
+    if (!initialItemName) return;
+    const display = marketItemName(initialItemName, i18n.language);
+    setItemName(display);
+    setSelectedCanonical({ display, canonical: initialItemName });
+  }, [initialItemName, i18n.language]);
 
   const addItem = (event: FormEvent) => {
     event.preventDefault();
     const timestamp = new Date(remindAt).getTime();
-    if (!itemName.trim()) {
+    const trimmedInput = itemName.trim();
+    if (!trimmedInput) {
       toast.info(t('aggregator.subscriptions.nameRequired'));
       return;
     }
@@ -51,7 +58,12 @@ export function AggregatorItemSubscriptionsPanel({
       toast.info(t('aggregator.subscriptions.timeMustBeFuture'));
       return;
     }
-    const result = addAggregatorItemSubscription(subscriptions, itemName, timestamp);
+    const storedName = (
+      selectedCanonical && selectedCanonical.display.trim() === trimmedInput
+        ? selectedCanonical.canonical
+        : resolvePrimaryChineseSearch(trimmedInput, i18n.language)
+    ) || trimmedInput;
+    const result = addAggregatorItemSubscription(subscriptions, storedName, timestamp);
     if (result.status === 'duplicate') {
       toast.info(t('aggregator.subscriptions.duplicate'));
       return;
@@ -70,12 +82,15 @@ export function AggregatorItemSubscriptionsPanel({
     }
     toast.success(t('aggregator.subscriptions.added'));
     setItemName('');
+    setSelectedCanonical(null);
     setRemindAt(toDateTimeLocalValue(defaultAggregatorReminderTime()));
     setFavorites(loadSavedAggregatorFavoriteNames());
   };
 
   const selectFavorite = (name: string) => {
-    setItemName(name);
+    const display = marketItemName(name, i18n.language);
+    setItemName(display);
+    setSelectedCanonical({ display, canonical: name });
     itemNameInputRef.current?.focus();
   };
 
@@ -118,7 +133,20 @@ export function AggregatorItemSubscriptionsPanel({
         <div className="flex flex-col gap-1.5 min-w-0 text-xs font-medium text-text-secondary">
           <span>{t('aggregator.subscriptions.itemName')}</span>
           <div id="aggregator-subscription-item-name">
-            <CatalogItemNameInput value={itemName} onChange={setItemName} maxLength={64} ariaLabel={t('aggregator.subscriptions.itemName')} placeholder={t('aggregator.subscriptions.itemPlaceholder')} inputRef={itemNameInputRef} source={aggregatorSource} />
+            <CatalogItemNameInput
+              value={itemName}
+              onChange={(next) => {
+                setItemName(next);
+                setSelectedCanonical(prev => (prev && prev.display === next ? prev : null));
+              }}
+              onSelectCanonical={(canonical, display) => setSelectedCanonical({ display, canonical })}
+              localizeSelection
+              maxLength={64}
+              ariaLabel={t('aggregator.subscriptions.itemName')}
+              placeholder={t('aggregator.subscriptions.itemPlaceholder')}
+              inputRef={itemNameInputRef}
+              source={aggregatorSource}
+            />
           </div>
         </div>
         <Field label={t('aggregator.subscriptions.remindAt')}>
