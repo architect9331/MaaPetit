@@ -1,0 +1,386 @@
+"""Offline tests for live chart alignment (``maapetit.agent.rhythm_chart_tracker``)."""
+from __future__ import annotations
+
+import math
+import random
+import unittest
+from dataclasses import dataclass, field
+
+from maapetit.agent import rhythm_charts as rc
+from maapetit.agent.rhythm_chart_tracker import ChartTracker, RoundPlan
+
+LIBRARY = rc.load_library()
+
+
+def chart(number: int) -> rc.Chart:
+    return LIBRARY.charts[number - 1]
+
+
+@dataclass(frozen=True)
+class Det:
+    t: float
+    key: str
+
+
+@dataclass
+class FakeEvidence:
+    """Key scores as the detector pools them: a peak per sound at its detection time."""
+
+    events: dict[str, list[tuple[float, float]]] = field(
+        default_factory=lambda: {k: [] for k in rc.KEYS})
+    final: float = math.inf
+
+    def add(self, key: str, t: float, score: float) -> None:
+        self.events[key].append((t, score))
+
+    def score(self, key: str, t: float, tol: float) -> float:
+        return max((s for u, s in self.events[key] if abs(u - t) <= tol), default=0.0)
+
+    def final_until(self, key: str) -> float:
+        return self.final
+
+
+@dataclass
+class Song:
+    evidence: FakeEvidence
+    detections: list[Det]
+    listens: list[float]
+    truth: list[list[tuple[float, str]]]   # per round: (slot, key)
+
+
+def play(c: rc.Chart, origin: float = 50.0, first: int = 0, rounds: int | None = None, *,
+         seed: int = 1, jitter: float = 0.004, late: dict[int, float] | None = None,
+         quiet: dict[tuple[int, float], float] | None = None) -> Song:
+    """Simulate the LISTEN bars of ``c`` from chart round ``first``, keys drawn per round."""
+    rng = random.Random(seed)
+    ev = FakeEvidence()
+    dets: list[Det] = []
+    listens: list[float] = []
+    truth: list[list[tuple[float, str]]] = []
+    last = len(c.rounds) if rounds is None else min(len(c.rounds), first + rounds)
+    for n, j in enumerate(range(first, last)):
+        listen = origin + 2 * n * c.bar
+        listens.append(listen)
+        rnd = c.rounds[j]
+        mapping = dict(zip(rnd.classes(), rng.sample(rc.KEYS, len(rnd.classes()))))
+        shift = (late or {}).get(n, 0.0)
+        keys = []
+        for note in rnd.notes:
+            k = mapping[note.cls]
+            g = listen + (note.slot + rc.SLOT_OFFSET) * c.bar / 16 + shift
+            t = g + rc.DELTA[k] + rng.uniform(-jitter, jitter)
+            score = (quiet or {}).get((n, note.slot), 0.72)
+            ev.add(k, t, score)
+            for other in rc.KEYS:
+                if other != k:
+                    ev.add(other, g + rc.DELTA[other], 0.22)
+            if score >= 0.55:
+                dets.append(Det(t, k))
+            keys.append((note.slot, k))
+        truth.append(keys)
+    return Song(ev, dets, listens, truth)
+
+
+def run(tracker: ChartTracker, song: Song, phase_error: float = 0.003) -> list[RoundPlan | None]:
+    plans = []
+    for listen in song.listens:
+        plans.append(tracker.evaluate(listen + phase_error, song.evidence, song.detections, song.listens))
+    return plans
+
+
+class TrackerTest(unittest.TestCase):
+    def assert_plan_matches(self, plan: RoundPlan, truth: list[tuple[float, str]], listen: float,
+                            bar: float, tol: float = 0.004) -> None:
+        self.assertEqual([n.slot for n in plan.notes], [s for s, _ in truth])
+        self.assertEqual([n.key for n in plan.notes], [k for _, k in truth])
+        for note in plan.notes:
+            self.assertAlmostEqual(note.t, listen + (note.slot + rc.SLOT_OFFSET) * bar / 16, delta=tol)
+
+    def test_locks_the_chart_from_the_song_start(self) -> None:
+        c = chart(3)
+        song = play(c)
+        tracker = ChartTracker(LIBRARY)
+        tracker.note_countdown(c.bar / 4)
+        plans = run(tracker, song)
+        for n, plan in enumerate(plans):
+            with self.subTest(round=n + 1):
+                self.assertIsNotNone(plan)
+                assert plan is not None
+                self.assertIs(plan.chart, c)
+                self.assertEqual(plan.chart_round, n)
+                self.assert_plan_matches(plan, song.truth[n], song.listens[n], c.bar, tol=0.006)
+        locked = tracker.locked
+        self.assertIsNotNone(locked)
+        assert locked is not None
+        self.assertEqual((locked[0].number, locked[1]), (3, 0))
+        grid = tracker.grid()
+        assert grid is not None
+        self.assertAlmostEqual(grid[0], song.listens[0], delta=0.002)
+        self.assertAlmostEqual(grid[1], c.bar, delta=0.0005)
+        self.assertAlmostEqual(tracker.tempo() or 0.0, c.bar, delta=0.0005)
+        end = tracker.song_end()
+        assert end is not None
+        self.assertAlmostEqual(end, song.listens[0] + 2 * len(c.rounds) * c.bar, delta=0.02)
+
+    def test_every_chart_is_followed_from_its_start(self) -> None:
+        for c in LIBRARY.charts:
+            with self.subTest(chart=c.title):
+                song = play(c, seed=c.number)
+                tracker = ChartTracker(LIBRARY)
+                tracker.note_countdown(c.bar / (8 if c.count_in and c.count_in[-1] > -0.5 else 4))
+                plans = run(tracker, song)
+                missing = [n + 1 for n, p in enumerate(plans) if p is None]
+                self.assertLessEqual(len(missing), 1, missing)
+                for n, plan in enumerate(plans):
+                    if plan is not None:
+                        self.assertEqual([x.slot for x in plan.notes], [s for s, _ in song.truth[n]], n + 1)
+                        self.assertEqual([x.key for x in plan.notes], [k for _, k in song.truth[n]], n + 1)
+                locked = tracker.locked
+                self.assertIsNotNone(locked)
+                assert locked is not None
+                self.assertIs(locked[0], c)
+
+    def test_joining_mid_song_never_plans_wrong_slots(self) -> None:
+        c = chart(21)
+        song = play(c, first=6, seed=4)
+        tracker = ChartTracker(LIBRARY)
+        plans = run(tracker, song)
+        planned = 0
+        for n, plan in enumerate(plans):
+            if plan is not None:
+                planned += 1
+                self.assertEqual([x.slot for x in plan.notes], [s for s, _ in song.truth[n]], n + 1)
+        self.assertGreaterEqual(planned, len(plans) - 3)
+        locked = tracker.locked
+        assert locked is not None
+        self.assertEqual((locked[0].number, locked[1]), (21, 6))
+
+    def test_a_silent_note_is_still_replayed(self) -> None:
+        c = chart(3)
+        quiet_round = 6
+        slot = c.rounds[quiet_round].notes[1].slot
+        song = play(c, quiet={(quiet_round, slot): 0.2})
+        tracker = ChartTracker(LIBRARY)
+        tracker.note_countdown(c.bar / 4)
+        plan = run(tracker, song)[quiet_round]
+        assert plan is not None
+        self.assertIn(slot, [x.slot for x in plan.notes])
+        self.assertFalse(next(x for x in plan.notes if x.slot == slot).heard)
+        self.assertEqual(plan.misses, 1)
+
+    def test_same_tempo_songs_are_told_apart(self) -> None:
+        for number in (19, 20, 21, 22, 23, 24):
+            c = chart(number)
+            with self.subTest(chart=c.title):
+                song = play(c, seed=number + 10)
+                tracker = ChartTracker(LIBRARY)
+                tracker.note_countdown(c.bar / 4)
+                plans = run(tracker, song)
+                for n, plan in enumerate(plans):
+                    if plan is not None:
+                        self.assertEqual([x.slot for x in plan.notes], [s for s, _ in song.truth[n]])
+                locked = tracker.locked
+                assert locked is not None
+                self.assertIs(locked[0], c)
+
+    def test_a_late_host_round_does_not_move_the_grid(self) -> None:
+        c = chart(3)
+        song = play(c, late={7: 0.05})
+        tracker = ChartTracker(LIBRARY)
+        tracker.note_countdown(c.bar / 4)
+        plans = run(tracker, song)
+        plan = plans[7]
+        assert plan is not None
+        self.assertTrue(plan.locked)
+        # Positions stay on the grid; the keys are read from the late sounds.
+        self.assert_plan_matches(plan, song.truth[7], song.listens[7], c.bar, tol=0.006)
+        grid = tracker.grid()
+        assert grid is not None
+        self.assertAlmostEqual(grid[0], song.listens[0], delta=0.002)
+        self.assertAlmostEqual(grid[1], c.bar, delta=0.0005)
+        later = plans[8]
+        assert later is not None
+        self.assert_plan_matches(later, song.truth[8], song.listens[8], c.bar, tol=0.006)
+
+    def test_confident_audio_overrules_the_pattern(self) -> None:
+        c = chart(3)   # round 1 is XYXY
+        song = play(c, rounds=1)
+        tracker = ChartTracker(LIBRARY)
+        tracker.note_countdown(c.bar / 4)
+        plan = tracker.evaluate(song.listens[0], song.evidence, song.detections)
+        assert plan is not None
+        self.assertEqual(plan.pattern, "XYXY")
+        self.assertFalse(plan.conflict)
+        # Make the third note (class X) clearly a third key.
+        keys = [k for _, k in song.truth[0]]
+        third = next(k for k in rc.KEYS if k not in keys[:2])
+        g = song.listens[0] + (plan.notes[2].slot + rc.SLOT_OFFSET) * c.bar / 16
+        song.evidence.add(third, g + rc.DELTA[third], 0.95)
+        tracker.keys(plan, song.evidence)
+        self.assertTrue(plan.conflict)
+        self.assertEqual(plan.notes[2].key, third)
+        self.assertEqual(plan.notes[0].key, keys[0])
+
+    def test_an_unknown_song_gets_no_plan(self) -> None:
+        ev = FakeEvidence()
+        bar = 2.5
+        rng = random.Random(3)
+        listens = []
+        for n in range(6):
+            listen = 10.0 + 2 * n * bar
+            listens.append(listen)
+            for slot in sorted(rng.sample(range(12), 4)):
+                k = rng.choice(rc.KEYS)
+                ev.add(k, listen + (slot + 4) * bar / 16 + rc.DELTA[k], 0.7)
+        tracker = ChartTracker(LIBRARY)
+        plans = [tracker.evaluate(listen, ev) for listen in listens]
+        self.assertTrue(all(p is None for p in plans), [p.label for p in plans if p])
+        self.assertIsNone(tracker.locked)
+
+    def test_plan_is_provisional_until_its_evidence_is_complete(self) -> None:
+        c = chart(3)
+        song = play(c, rounds=1)
+        tracker = ChartTracker(LIBRARY)
+        tracker.note_countdown(c.bar / 4)
+        listen = song.listens[0]
+        song.evidence.final = listen + 0.7 * c.bar
+        early = tracker.evaluate(listen, song.evidence, song.detections)
+        self.assertTrue(early is None or early.provisional)
+        song.evidence.final = math.inf
+        plan = tracker.evaluate(listen, song.evidence, song.detections)
+        assert plan is not None
+        self.assertFalse(plan.provisional)
+        self.assert_plan_matches(plan, song.truth[0], listen, c.bar)
+
+    def test_tempo_is_known_once_one_tempo_is_left(self) -> None:
+        c = chart(12)
+        song = play(c, rounds=4)
+        tracker = ChartTracker(LIBRARY)
+        self.assertIsNone(tracker.tempo())
+        run(tracker, song)
+        self.assertAlmostEqual(tracker.tempo() or 0.0, c.bar, delta=0.001)
+
+    def test_a_countdown_gives_the_tempo_before_the_first_round(self) -> None:
+        tracker = ChartTracker(LIBRARY)
+        tracker.note_countdown(chart(5).bar / 8)   # the slow songs count in on half beats
+        self.assertAlmostEqual(tracker.tempo() or 0.0, chart(5).bar, delta=0.001)
+        tracker.reset()
+        tracker.note_countdown(0.3)                 # fits no tempo
+        self.assertIsNone(tracker.tempo())
+
+    def test_rounds_settle_the_tempo_on_their_own_clock(self) -> None:
+        # No countdown, whooshes masked, and the session never asks: scoring each
+        # tempo's rounds as their evidence completes still leaves one tempo.
+        c = chart(12)
+        song = play(c, rounds=6, seed=5)
+        tracker = ChartTracker(LIBRARY)
+        tracker.begin(song.listens[0])
+        known_at = None
+        t = song.listens[0]
+        while t < song.listens[-1] + 2 * c.bar:
+            song.evidence.final = t
+            tracker.advance(song.evidence)
+            if known_at is None and tracker.tempo() is not None:
+                known_at = t
+            t += 0.1
+        self.assertAlmostEqual(tracker.tempo() or 0.0, c.bar, delta=0.001)
+        assert known_at is not None
+        self.assertLess(known_at, song.listens[3])
+
+    def test_a_drifting_session_clock_does_not_shift_the_columns(self) -> None:
+        # The session's bar is 0.1 s too long and the whooshes are masked: its LISTEN
+        # starts drift 0.2 s a round, but each round stays on the chart's own grid.
+        c = chart(3)
+        song = play(c, rounds=5, seed=6)
+        tracker = ChartTracker(LIBRARY)
+        tracker.note_countdown(c.bar / 4)
+        tracker.begin(song.listens[0])
+        planned = 0
+        for n, listen in enumerate(song.listens):
+            drift = 0.2 * n
+            plan = tracker.evaluate(listen + drift, song.evidence, song.detections)
+            if plan is None:
+                continue
+            planned += 1
+            self.assert_plan_matches(plan, song.truth[n], listen, c.bar, tol=0.006)
+            self.assertAlmostEqual(plan.correction, -drift, delta=0.006)
+        self.assertGreaterEqual(planned, 4)
+
+    def test_a_round_without_a_plan_says_why(self) -> None:
+        tracker = ChartTracker(LIBRARY)
+        self.assertIsNone(tracker.evaluate(10.0, FakeEvidence()))   # nothing heard
+        rejection = tracker.rejection
+        assert rejection is not None
+        self.assertIn(rejection.reason, ("lead", "misses", "unheard"))
+        self.assertTrue(rejection.label)
+        c = chart(3)
+        song = play(c, rounds=2, seed=2)
+        tracker = ChartTracker(LIBRARY)
+        tracker.note_countdown(c.bar / 4)
+        self.assertIsNotNone(run(tracker, song)[-1])
+        self.assertIsNone(tracker.rejection)
+
+    def test_a_banner_start_places_each_grid_from_the_notes(self) -> None:
+        # The whoosh was masked: the first LISTEN start is the banner's, tens of ms off.
+        # No round is scored on it; the notes' sixteenth phases place the grid.
+        for number, error in ((12, 0.045), (8, -0.06)):
+            with self.subTest(chart=number, error=error):
+                c = chart(number)
+                song = play(c, rounds=6, seed=7)
+                tracker = ChartTracker(LIBRARY)
+                start = song.listens[0] + error
+                tracker.begin(start, approximate=True)
+                first_note = min(d.t for d in song.detections)
+                self.assertIsNone(tracker.evaluate(start, song.evidence, [d for d in song.detections if d.t <= first_note]))
+                rejection = tracker.rejection
+                assert rejection is not None
+                self.assertEqual(rejection.reason, "unplaced")
+                t = song.listens[0]
+                while t < song.listens[-1] + 2 * c.bar:
+                    song.evidence.final = t
+                    tracker.advance(song.evidence, (), [d for d in song.detections if d.t <= t])
+                    t += 0.1
+                self.assertAlmostEqual(tracker.tempo() or 0.0, c.bar, delta=0.001)
+                grid = tracker.clock((), song.detections)
+                assert grid is not None
+                self.assertAlmostEqual(grid[0], song.listens[0], delta=0.005)
+                planned = 0
+                for n, listen in enumerate(song.listens):
+                    plan = tracker.evaluate(listen + error, song.evidence, song.detections)
+                    if plan is not None:
+                        planned += 1
+                        self.assert_plan_matches(plan, song.truth[n], listen, c.bar, tol=0.006)
+                self.assertGreaterEqual(planned, 4)
+
+    def test_a_play_banner_start_tracks_from_the_next_round(self) -> None:
+        # The session began 30 ms into a PLAY bar; that round's LISTEN bar was not all
+        # heard, so tracker round 0 is the next one.
+        c = chart(3)
+        song = play(c, rounds=6, seed=8)
+        tracker = ChartTracker(LIBRARY)
+        tracker.begin(song.listens[0] + c.bar + 0.03, play=True, approximate=True)
+        t = song.listens[0]
+        while t < song.listens[-1] + 2 * c.bar:
+            song.evidence.final = t
+            tracker.advance(song.evidence, (), [d for d in song.detections if d.t <= t])
+            t += 0.1
+        planned = 0
+        for n, listen in enumerate(song.listens[1:], start=1):
+            plan = tracker.evaluate(listen + 0.03, song.evidence, song.detections)
+            if plan is None:
+                continue
+            planned += 1
+            self.assertEqual((plan.chart_round, plan.tracker_round), (n, n - 1))
+            self.assert_plan_matches(plan, song.truth[n], listen, c.bar, tol=0.006)
+        self.assertGreaterEqual(planned, 3)
+
+    def test_measured_bars_go_on_library_tempos(self) -> None:
+        tracker = ChartTracker(LIBRARY)
+        self.assertAlmostEqual(tracker.snap_tempo(2.0) or 0.0, chart(13).bar, delta=0.001)
+        self.assertAlmostEqual(tracker.snap_tempo(2.80) or 0.0, 2.8233, delta=0.001)
+        self.assertIsNone(tracker.snap_tempo(2.5))
+        self.assertIsNone(tracker.snap_tempo(None))
+
+
+if __name__ == "__main__":
+    unittest.main()
