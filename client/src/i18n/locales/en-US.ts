@@ -451,7 +451,7 @@ export default {
     "tabTitle": "Community market",
     "channelsLabel": "Market channels",
     "channels": {
-        "shop": "Glen shop",
+        "shop": "Glenn Shop",
         "vegetable_price": "Crop prices",
         "featured_flower": "Featured flowers",
         "consignment": "Consignments",
@@ -665,7 +665,7 @@ export default {
     },
     "mine": "Your post",
     "search": "Search channel",
-    "searchHint": "Search items by name or Pinyin initials, nicknames, or star codes…",
+    "searchHint": "Search items, nicknames or star codes…",
     "pinyinSearchPageHint": "Pinyin filters this page only. Turn pages to keep looking.",
     "pinyinSearchHabitatHint": "Pinyin filters the 50 cached habitat listings.",
     "searchTextFallback": "Search nicknames/star codes on the server",

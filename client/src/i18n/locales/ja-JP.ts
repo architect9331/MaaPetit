@@ -665,7 +665,7 @@ export default {
     },
     "mine": "自分の投稿",
     "search": "チャンネル内検索",
-    "searchHint": "アイテム名・ピンイン頭文字・名前・コードを検索…",
+    "searchHint": "アイテム名・名前・コードを検索…",
     "pinyinSearchPageHint": "ピンイン検索は現在のページのみです。ページを切り替えて検索してください。",
     "pinyinSearchHabitatHint": "キャッシュされた最大50件の小棲地商品をピンイン検索します。",
     "searchTextFallback": "ニックネーム/コードをサーバー検索",

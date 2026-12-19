@@ -35,6 +35,14 @@ afterEach(() => vi.unstubAllGlobals());
 const identity = { starCode: 'AB12CD34', authorName: 'fixture', authorUid: '123456789' };
 const now = Date.parse('2026-12-08T12:00:00+08:00');
 describe('channel and reset view model', () => {
+  it('orders undated Glenn catalog items by planet count or numeric price', () => {
+    const items = [{ id: 1, price: '90', item_count: 40 }, { id: 2, price: 120, item_count: 3 }];
+    expect(sortClientItems(items, 'planetsAsc').map(item => item.id)).toEqual([2, 1]);
+    expect(sortClientItems(items, 'planetsDesc').map(item => item.id)).toEqual([1, 2]);
+    expect(sortClientItems(items, 'priceAsc').map(item => item.id)).toEqual([1, 2]);
+    expect(sortClientItems(items, 'priceDesc').map(item => item.id)).toEqual([2, 1]);
+  });
+
   it('covers five flat channels and authorized original URLs', () => {
     expect(AGGREGATOR_CHANNELS).toHaveLength(5);
     expect(new Set(AGGREGATOR_CHANNELS.map(c => CHANNEL_ENDPOINT_MAP[c])).size).toBe(5);

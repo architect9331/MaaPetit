@@ -665,7 +665,7 @@ export default {
     },
     "mine": "本人發佈",
     "search": "搜尋頻道",
-    "searchHint": "搜尋物品（支援拼音/首字母）、暱稱或星空碼…",
+    "searchHint": "搜尋物品、暱稱或星空碼…",
     "pinyinSearchPageHint": "拼音僅篩選目前頁面，可翻頁繼續查找。",
     "pinyinSearchHabitatHint": "已在最多 50 筆小棲地商品快取中篩選。",
     "searchTextFallback": "改用伺服器搜尋暱稱/星空碼",

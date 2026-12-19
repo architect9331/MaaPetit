@@ -665,7 +665,7 @@ export default {
     },
     "mine": "本人发布",
     "search": "搜索频道",
-    "searchHint": "搜索物品（支持拼音/首字母）、昵称或星空码…",
+    "searchHint": "搜索物品、昵称或星空码…",
     "pinyinSearchPageHint": "拼音仅筛选当前页，可翻页继续查找。",
     "pinyinSearchHabitatHint": "已在最多 50 条小栖地商品缓存中筛选。",
     "searchTextFallback": "改用服务端搜索昵称/星空码",

@@ -264,10 +264,18 @@ export function getItemDisplayPrice(item: AggregatorItem): number | null {
   const price = Number(value);
   return Number.isFinite(price) && price >= 0 ? price : null;
 }
-export type LocalItemOrder = 'recent' | 'oldest' | 'name' | 'likes';
+export type LocalItemOrder = 'planetsAsc' | 'planetsDesc' | 'priceAsc' | 'priceDesc' | 'recent' | 'oldest' | 'name' | 'likes';
 /** Sort the loaded page only; the proxy contract does not expose global sorting. */
 export function sortClientItems(items: AggregatorItem[], order: LocalItemOrder): AggregatorItem[] {
   return [...items].sort((a, b) => {
+    if (order === 'planetsAsc' || order === 'planetsDesc') {
+      const delta = (a.item_count ?? 0) - (b.item_count ?? 0);
+      return order === 'planetsAsc' ? delta : -delta;
+    }
+    if (order === 'priceAsc' || order === 'priceDesc') {
+      const delta = (getItemDisplayPrice(a) ?? 0) - (getItemDisplayPrice(b) ?? 0);
+      return order === 'priceAsc' ? delta : -delta;
+    }
     if (order === 'likes') return getItemLikes(b) - getItemLikes(a);
     if (order === 'name') return String(a.item_name ?? a.flower ?? a.title ?? '').localeCompare(String(b.item_name ?? b.flower ?? b.title ?? ''), uiLanguage());
     const time = (item: AggregatorItem) => { const value = Date.parse(String(item.published_at ?? item.created_at ?? '')); return Number.isFinite(value) ? value : 0; };

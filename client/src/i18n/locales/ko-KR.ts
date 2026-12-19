@@ -665,7 +665,7 @@ export default {
     },
     "mine": "내 게시물",
     "search": "채널 검색",
-    "searchHint": "물품명·병음 첫 글자, 닉네임 또는 코드 검색…",
+    "searchHint": "물품명, 닉네임 또는 코드 검색…",
     "pinyinSearchPageHint": "병음 검색은 현재 페이지에서만 적용됩니다. 다음 페이지도 확인하세요.",
     "pinyinSearchHabitatHint": "캐시된 최대 50개의 서식지 상품에서 병음 검색합니다.",
     "searchTextFallback": "닉네임/코드를 서버에서 검색",
