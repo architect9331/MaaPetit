@@ -914,6 +914,53 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                     stats_tracker=tracker,
                 )
 
+    def test_line_snapped_cast_is_counted_as_after_bite_miss_not_catch(self) -> None:
+        cells = {(0, y): "path" for y in range(0, -5, -1)}
+        world = _VirtualTileWorld(
+            cells,
+            start_xy=(0.0, 0.0),
+            axe_equipped=True,
+            enable_camera_yaw=True,
+            camera_yaw_deg=0.0,
+            route_style="line",
+        )
+        fish_seen = [False]
+        reel_calls: list[dict[str, object]] = []
+
+        def _detect_fish(_frame) -> list[FishShadow]:
+            if not fish_seen[0] and -2.5 <= world.wy <= -0.8:
+                return [FishShadow(
+                    cx=380.0, cy=330.0, area_px=900, peak_contrast=75.0,
+                    box=(350, 310, 60, 40), dist_to_player=275.0,
+                    is_gold=False, source="ai_fish",
+                )]
+            return []
+
+        def _fake_aim(_rt, _ad, _cv, _fv, **kwargs) -> AimResult:
+            return AimResult(
+                "hit_cast", world.capture(),
+                drop_xy=(int(kwargs["initial_target"].cx), int(kwargs["initial_target"].cy)),
+            )
+
+        def _fake_reel(*_args, **kwargs):
+            reel_calls.append(kwargs)
+            fish_seen[0] = True
+            return ilf.CastMiss(after_bite=True, cause="line_snapped")
+
+        result = self._run_world(
+            world,
+            params={"route_end_mode": "stop", "max_grid_steps": 40, "no_catch_stop_minutes": 0},
+            fish_detector_fn=_detect_fish,
+            aim_side_effect=_fake_aim,
+            reel_side_effect=_fake_reel,
+        )
+
+        self.assertTrue(result.succeeded)
+        self.assertEqual(result.catches, 0)
+        self.assertEqual(result.casts, 1)
+        self.assertEqual(len(reel_calls), 1)
+        self.assertTrue(reel_calls[0]["require_catch_evidence"])
+
     def test_follows_l_shaped_white_line_fishes_both_legs_and_stops_at_end(self) -> None:
         cells = {
             **{(0, y): "path" for y in range(0, -6, -1)},

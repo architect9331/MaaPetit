@@ -1241,6 +1241,9 @@ RED_TAP_INTERVAL_S = RED_HOLD_S + RED_RELEASE_S
 # Normal SDR sessions keep 100% pure continuous hold whenever no red line is present.
 HDR_HEARTBEAT_HOLD_S = 0.48
 HDR_HEARTBEAT_RELEASE_S = 0.045
+# A line break and a landed fish both return the idle HUD. Give the catch toast a
+# short grace window because it can appear after the first idle frame.
+CATCH_EVIDENCE_GRACE_S = 2.0
 # Minimum continuous hold before an entry-red flush fires (avoids double-flushing on 1-frame flicker).
 _RED_ENTRY_MIN_HOLD_S = 0.08
 _RED_EVENT_DEBOUNCE_S = 0.35
@@ -1256,7 +1259,7 @@ class BiteHit:
 
 @dataclass(frozen=True)
 class ReelResult:
-    outcome: str  # "caught" | "new_catch" | "timeout" | "focus_lost" | "stopped"
+    outcome: str  # "caught" | "new_catch" | "line_snapped" | "timeout" | "focus_lost" | "stopped"
     red_events: int
     used_background: bool
     dialogue_frame: Frame | None = None
@@ -2484,13 +2487,25 @@ class _ReelToastBuffer:
         self._recent: deque[tuple[float, Frame]] = deque()
         self._last_scan_at = -1e9
         self._last_recent_at = -1e9
+        # Prime from the first reel frame so a toast left by the previous cast is
+        # not accepted as evidence for this cast. A later visible edge is new
+        # evidence; brief scan gaps are tolerated by the existing 4.5s buffer.
+        self._primed = False
+        self._toast_visible = False
 
     @property
     def detected(self) -> bool:
         return bool(self._scored)
 
     def observe(self, img: Frame, ts: float) -> None:
-        if (ts - self._reel_start) < 0.35:
+        elapsed = ts - self._reel_start
+        # Always inspect the first frame to establish whether a previous cast's
+        # toast is already visible, even though evidence collection starts later.
+        if not self._primed:
+            self._primed = True
+            initial_score = score_catch_toast_frame(img)
+            self._toast_visible = initial_score > 0.0 and not is_friend_catch_toast(img)
+        if elapsed < 0.35:
             return
         if (ts - self._last_scan_at) >= 0.14:
             self._last_scan_at = ts
@@ -2498,8 +2513,10 @@ class _ReelToastBuffer:
             while self._scored and self._scored[0][0] < cutoff:
                 self._scored.popleft()
             sc = score_catch_toast_frame(img)
-            if sc > 0.0 and not is_friend_catch_toast(img):
+            visible = sc > 0.0 and not is_friend_catch_toast(img)
+            if visible and not self._toast_visible:
                 self._scored.append((ts, sc, img))
+            self._toast_visible = visible
         if (ts - self._last_recent_at) >= 0.35:
             self._last_recent_at = ts
             cutoff_recent = ts - 3.8
@@ -2551,6 +2568,7 @@ def run_reel_loop(
     heartbeat_release_s: float = HDR_HEARTBEAT_RELEASE_S,
     dismiss_blocking_popup: Callable[[Frame], bool] | None = None,
     check_network_disconnect: Callable[[Frame], ReelNetworkStatus | None] | None = None,
+    require_catch_evidence: bool = False,
 ) -> ReelResult:
     """Shared reeling state machine for all fishing modes and resident assist.
 
@@ -2591,6 +2609,7 @@ def run_reel_loop(
     bg_ignore_segments: list[tuple[int, int, int, int]] = []
     last_bg_sample_at = -1e9
     tab_visible_streak = 0
+    idle_return_at: float | None = None
     red_active = False
     red_clear_streak = 0
     red_events = 0
@@ -2678,6 +2697,50 @@ def run_reel_loop(
             hold_started_at = now_fn()
         return ok
 
+    def _mark_idle_outcome() -> bool:
+        """Classify idle return only after checking positive harvest evidence.
+
+        A broken line also returns the bottom-right HUD to idle.  Therefore idle is
+        only a *state transition*, not proof that a fish was landed.  Pond fishing
+        opts into this fail-closed path and waits briefly for the delayed catch
+        toast before classifying the round as a snapped line.
+        """
+        nonlocal outcome, idle_return_at
+        if not require_catch_evidence or toast_buf.detected:
+            outcome = "caught"
+            return True
+        if idle_return_at is None:
+            idle_return_at = now_fn()
+        if now_fn() - idle_return_at >= CATCH_EVIDENCE_GRACE_S:
+            outcome = "line_snapped"
+            return True
+        return False
+
+    def _wait_for_idle_evidence() -> None:
+        """Wait with LMB released for a delayed toast before declaring a line break."""
+        nonlocal outcome, dialogue_frame
+        if idle_return_at is None:
+            return
+        while not is_stopped():
+            if toast_buf.detected:
+                outcome = "caught"
+                return
+            if now_fn() - idle_return_at >= CATCH_EVIDENCE_GRACE_S:
+                outcome = "line_snapped"
+                return
+            if sleep_fn(0.05) is False:
+                outcome = "stopped"
+                return
+            chk = capture_frame()
+            if chk is None:
+                continue
+            _observe_toast(chk, now_fn())
+            if detect_dialogue is not None and detect_dialogue(chk) is not None:
+                outcome = "new_catch"
+                dialogue_frame = chk
+                return
+        outcome = "stopped"
+
     def _flush_and_rehold(release_s: float) -> bool:
         """Drop LMB for a crisp `release_s`, verify not back in idle/dialogue, then re-hold."""
         nonlocal outcome, dialogue_frame
@@ -2710,7 +2773,9 @@ def run_reel_loop(
                 dialogue_frame = chk
                 return False
             if hud_checkable and (now_fn() - reel_start) >= 0.80 and _is_idle_hud(vision, chk):
-                outcome = "caught"
+                if _mark_idle_outcome():
+                    return False
+                _wait_for_idle_evidence()
                 return False
         if not _can_drive() or not _hold(True):
             outcome = "focus_lost"
@@ -2795,7 +2860,11 @@ def run_reel_loop(
                     tab_visible_streak += 1
                     if tab_visible_streak >= 2:
                         _hold(False)
-                        outcome = "caught"
+                        if _mark_idle_outcome():
+                            break
+                        # Keep sampling while idle so a delayed harvest toast can
+                        # still provide positive evidence. Never press LMB again.
+                        _wait_for_idle_evidence()
                         break
                 else:
                     tab_visible_streak = 0
@@ -2946,7 +3015,17 @@ def run_reel_loop(
                         # -> release and exit immediately instead of looping cast/retract.
                         if detect_reticle is not None and detect_reticle(frame) is not None:
                             _hold(False)
-                            outcome = "caught"
+                            # A reticle here proves that the previous round has
+                            # already ended, but it is not harvest evidence. Keep
+                            # the same toast/dialogue grace as the idle-HUD path;
+                            # otherwise a normal catch in HDR mode can be marked
+                            # as a line break before its delayed toast appears.
+                            if require_catch_evidence:
+                                if _mark_idle_outcome():
+                                    break
+                                _wait_for_idle_evidence()
+                            else:
+                                outcome = "caught"
                             break
                         _emit_reel_hud(
                             "hdr_heartbeat",

@@ -1811,6 +1811,10 @@ def _fish_confirmed_target(
                 network_guard=network_guard,
                 check_escape=check_escape,
                 reset_escape=reset_escape,
+                # Returning to the idle HUD is not proof of a catch: a broken line
+                # produces the same transition. Pond fishing has a reliable positive
+                # harvest toast/dialogue path, so fail closed when it is absent.
+                require_catch_evidence=True,
             )
 
         if isinstance(loop_outcome, CastStopped) or (runtime.stopped and not isinstance(loop_outcome, CastCaught)):

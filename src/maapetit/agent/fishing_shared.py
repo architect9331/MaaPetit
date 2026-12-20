@@ -784,12 +784,18 @@ def settle_catch_outcome(
             stopped=bool(runtime.stopped),
         )
 
-    if incomplete_reel_log_fmt is not None:
+    if reel_outcome == "line_snapped":
+        runtime.log(
+            f"第 {cast_idx} 竿已回到空闲界面，宽限期内未检测到渔获气泡，按断线跑鱼处理。",
+            detail=True,
+        )
+    elif incomplete_reel_log_fmt is not None:
         runtime.log(
             incomplete_reel_log_fmt.format(cast_idx=cast_idx, reel_outcome=reel_outcome),
             detail=True,
         )
-    return CastMiss(stopped=bool(runtime.stopped), after_bite=True, cause="reel_incomplete")
+    cause = "line_snapped" if reel_outcome == "line_snapped" else "reel_incomplete"
+    return CastMiss(stopped=bool(runtime.stopped), after_bite=True, cause=cause)
 
 
 def finish_cast_and_reel(
@@ -812,6 +818,7 @@ def finish_cast_and_reel(
     network_guard: NetworkReconnectGuard | None = None,
     check_escape: Callable[[Frame, float, float], bool] = _never_escaped,
     reset_escape: Callable[[], None] = _noop,
+    require_catch_evidence: bool = False,
 ) -> CastReelOutcome:
     """Confirm cast, wait for bite, reel in with red-line guard, and settle catch dialogue/OCR."""
     with timed("cast"):
@@ -911,6 +918,7 @@ def finish_cast_and_reel(
                     on_fatal=_on_fatal,
                     dismiss_overlay_fn=dismiss_overlay,
                 ),
+                require_catch_evidence=require_catch_evidence,
             )
         reel_outcome = reel_result.outcome
         red_pauses = reel_result.red_events
