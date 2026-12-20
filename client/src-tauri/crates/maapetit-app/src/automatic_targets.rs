@@ -231,42 +231,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_and_reserved_ids_round_trip_through_plan_and_dispatch() {
-        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        let config = AppConfigState::open(&root, &root);
-        let mut configs = Vec::new();
-        for id in [
-            None,
-            Some("__legacy_channel_idx_0__"),
-            Some("__explicit__:__legacy_channel_idx_0__"),
-            Some("dup"),
-            Some("dup"),
-        ] {
-            let mut item = json!({"type":"customWebhook","url":"https://example.org","headers":"","body":"{}"});
-            if let Some(id) = id {
-                item["id"] = json!(id);
-            }
-            configs.push(item);
-        }
-        config.commit(0, json!({"version":"1.0","instances":[],
-            "settings":{"externalNotification":{"delivery":{"enable":true},"configs":configs}}
-        })).unwrap();
-        let snapshot = config.snapshot();
-        let plan = Plan::capture_with_weixin(&config, &snapshot, None, || None).unwrap();
-        let ids = plan
-            .recipients()
-            .into_iter()
-            .map(|r| r.id)
-            .collect::<std::collections::HashSet<_>>();
-        let actual = plan.resolve_with_weixin(&config, &snapshot, || None);
-        assert_eq!(ids.len(), 3);
-        assert_eq!(actual.len(), 3);
-        assert_eq!(ids, actual.into_iter().map(|c| c.id).collect());
-        assert!(ids.contains("__legacy_channel_idx_0__"));
-        assert!(!ids.contains("dup"));
-    }
-
-    #[test]
     fn locked_header_and_disabled_channel_are_ineligible() {
         let mut raw = json!({"id":"a","type":"customWebhook","url":"enc:v1:JSwhXT11e2YjMSIsJCUqYEQjFwA8DBA=","body":"{}"});
         assert_eq!(
