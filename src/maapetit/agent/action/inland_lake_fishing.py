@@ -88,6 +88,7 @@ from maapetit.agent.fishing_shared import (
     finish_cast_and_reel,
     try_fallback_eat,
 )
+from maapetit.agent.fishing_bite import BiteProbe
 from maapetit.agent.fishing_stats import FishingSessionTracker
 from maapetit.agent.fishing_stop import (
     FishingStopController,
@@ -2699,6 +2700,7 @@ def _make_inland_escape_checker(
     detect_fish: FishDetectorFn,
     drop_xy: tuple[int, int] | None,
     *,
+    bite_probe: BiteProbe | None = None,
     segment_frame: Callable[[Frame], InlandSegResult | None] | None = None,
     detect_fish_with_water: Callable[[Frame, Frame | None], list[FishShadow]] | None = None,
     detect_weak_fish: Callable[[Frame, Frame], list[FishShadow]] | None = None,
@@ -3022,6 +3024,8 @@ def _make_inland_escape_checker(
                             and math.hypot(cand[0] - pending_bobber_xy[0], cand[1] - pending_bobber_xy[1]) <= 30.0
                         )
                         if confirmed_static:
+                            if bite_probe is not None:
+                                bite_probe.center = cand
                             anchored_bobber_xy = cand
                             if on_landing is not None and near_drop:
                                 on_landing(frame, cand)
@@ -3282,6 +3286,7 @@ def _fish_confirmed_target(
     predictive_lead: bool,
     motion_lead: bool = False,
     direct_first_move: bool = False,
+    fast_bite: bool = False,
     bite_timeout: float,
     reel_timeout: float,
     auto_eat: bool,
@@ -3498,6 +3503,7 @@ def _fish_confirmed_target(
             skip_zones.append((cur_target.cx, cur_target.cy, task_time.monotonic() + skip_ttl))
             return _FishAttemptOutcome("cancelled", cancel_reason=reason)
 
+        bite_probe = BiteProbe(fast_bite, aim_res.drop_xy)
         loop_outcome: CastReelOutcome
         if aim_res.status == "stamina":
             loop_outcome = CastStamina(frame=aim_res.frame)
@@ -3518,6 +3524,7 @@ def _fish_confirmed_target(
             check_escape, reset_escape = _make_inland_escape_checker(
                 detect_fish,
                 aim_res.drop_xy,
+                bite_probe=bite_probe,
                 segment_frame=segment_frame,
                 detect_fish_with_water=detect_fish_with_water,
                 detect_weak_fish=detect_weak_fish,
@@ -3539,6 +3546,7 @@ def _fish_confirmed_target(
                 detector,
                 food_vision,
                 policy=_INLAND_CAST_REEL_POLICY,
+                bite_probe=bite_probe,
                 bite_timeout=bite_timeout,
                 reel_timeout=reel_timeout,
                 record_harvest=record_harvest,
@@ -4299,6 +4307,7 @@ def _run_confirmed_school_session(
     predictive_lead: bool,
     motion_lead: bool = False,
     direct_first_move: bool = False,
+    fast_bite: bool = False,
     bite_timeout: float,
     reel_timeout: float,
     auto_eat: bool,
@@ -4470,6 +4479,7 @@ def _run_confirmed_school_session(
             verify_fish_before_release=verify_fish_before_release,
             predictive_lead=predictive_lead,
             direct_first_move=direct_first_move,
+            fast_bite=fast_bite,
             bite_timeout=bite_timeout,
             reel_timeout=reel_timeout,
             auto_eat=auto_eat,
@@ -6077,6 +6087,7 @@ def _run_inland_session(
                             predictive_lead=cast_strategy.predictive_lead,
                             motion_lead=motion_lead,
                             direct_first_move=cast_strategy.direct_first_move,
+                            fast_bite=params.get("fast_bite") is True,
                             bite_timeout=bite_timeout,
                             reel_timeout=reel_timeout,
                             auto_eat=auto_eat,
