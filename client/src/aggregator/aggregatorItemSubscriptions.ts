@@ -90,6 +90,7 @@ export async function persistShoppingDispatch(
   requestId: string,
   now: number,
   send: () => Promise<boolean | 'unconfirmed'>,
+  currentBatch: () => boolean = () => true,
 ): Promise<boolean | 'unconfirmed'> {
   if (!settlement.flush()) return false;
   const current = loadAggregatorItemSubscriptions();
@@ -98,11 +99,11 @@ export async function persistShoppingDispatch(
     ? { ...item, sentAt: now, unconfirmed: true as const, pendingRequestId: requestId }
     : item);
   if (marked.filter(item => item.pendingRequestId === requestId).length !== items.length
-      || !saveAggregatorItemSubscriptions(marked)) return false;
+      || !currentBatch() || !saveAggregatorItemSubscriptions(marked)) return false;
 
   let result: boolean | 'unconfirmed';
   try {
-    result = await send();
+    result = currentBatch() ? await send() : false;
   } catch {
     result = 'unconfirmed';
   }

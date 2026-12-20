@@ -95,6 +95,7 @@ export async function persistVegetablePriceDispatch(
   batch: readonly AggregatorVegetablePriceAlert[],
   requestId: string,
   send: () => Promise<boolean | 'unconfirmed'>,
+  currentBatch: () => boolean = () => true,
 ): Promise<boolean> {
   if (!settlement.flush()) return false;
   const current = loadAggregatorVegetablePriceSubscriptions();
@@ -106,11 +107,11 @@ export async function persistVegetablePriceDispatch(
     return alert ? { ...item, lastNotifiedWindow: alert.windowKey,
       lastNotifiedPrice: alert.price, pendingRequestId: requestId } : item;
   });
-  if (!saveAggregatorVegetablePriceSubscriptions(marked)) return false;
+  if (!currentBatch() || !saveAggregatorVegetablePriceSubscriptions(marked)) return false;
 
   let result: boolean | 'unconfirmed';
   try {
-    result = await send();
+    result = currentBatch() ? await send() : false;
   } catch {
     result = 'unconfirmed';
   }
@@ -181,8 +182,10 @@ export function findAggregatorVegetablePriceAlerts(
   subscriptions: readonly AggregatorVegetablePriceSubscription[],
   items: readonly AggregatorItem[],
   now = Date.now(),
+  source = 'cn',
 ): AggregatorVegetablePriceAlert[] {
-  const windowKey = aggregatorWindowKey('vegetable_prices', now);
+  const key = aggregatorWindowKey('vegetable_prices', now);
+  const windowKey = source === 'cn' ? key : `${key}:${source}`;
   const observations = getPriceObservations(items);
   const alerts: AggregatorVegetablePriceAlert[] = [];
   for (const subscription of sanitizeAggregatorVegetablePriceSubscriptions(subscriptions)) {
@@ -248,6 +251,7 @@ export async function dispatchAggregatorVegetablePriceSubscriptions(
   getLatestSubscriptions: () => readonly AggregatorVegetablePriceSubscription[],
   options: {
     isActive?: () => boolean;
+    source?: string;
     onFetchError?: (subscription: AggregatorVegetablePriceSubscription, error: unknown) => void;
     limit?: number;
   } = {},
@@ -266,7 +270,7 @@ export async function dispatchAggregatorVegetablePriceSubscriptions(
         hadFailures = true;
         continue;
       }
-      alerts.push(...findAggregatorVegetablePriceAlerts([subscription], response.items, checkedAt));
+      alerts.push(...findAggregatorVegetablePriceAlerts([subscription], response.items, checkedAt, options.source));
     } catch (error) {
       hadFailures = true;
       options.onFetchError?.(subscription, error);

@@ -1,10 +1,11 @@
+import { captureMarketBatch } from './marketBatch';
 import { useEffect, useRef } from 'react';
 import { beginSubscriptionNotification } from '@/services/subscriptionNotification';
 import type { AggregatorListData } from '@/market/contract';
 import i18n from '@/i18n';
 import { aggregatorFetch, aggregatorWindowKey } from '@/services/aggregatorService';
 import { isTauri } from '@/utils/paths';
-import { useAppStore } from '@/stores/appStore';
+
 
 import {
   buildAggregatorReminderItemText,
@@ -36,12 +37,14 @@ export function useAggregatorItemSubscriptionNotifier(): void {
       if (!subscriptions.some((item) => !item.sentAt && item.remindAt <= Date.now())) return;
 
       running.current = true;
+      const batch = captureMarketBatch('shop_items', Date.now());
+      const currentBatch = () => active && batch.current();
       let notification: Awaited<ReturnType<typeof beginSubscriptionNotification>> = null;
       try {
         notification = await beginSubscriptionNotification('shopping');
-        if (!notification || !active) return;
+        if (!notification || !currentBatch()) return;
         const plan = notification;
-        const source = useAppStore.getState().aggregatorSource;
+        const { source } = batch;
         const external = isGametaSource(source);
         const result = await dispatchDueAggregatorItemSubscriptions(
           subscriptions,
@@ -57,15 +60,15 @@ export function useAggregatorItemSubscriptionNotifier(): void {
               limit: 50,
               ...(external ? { source } : {}),
             });
-            if (response.stale || response.windowKey !== aggregatorWindowKey('shop_items')) {
+            if (!currentBatch() || response.stale || response.windowKey !== aggregatorWindowKey('shop_items')) {
               throw new Error('Shop item data is stale');
             }
             return response.data.items ?? [];
           },
-          (content, items) => active
+          (content, items) => currentBatch()
             ? persistShoppingDispatch(items, plan.requestId, Date.now(), () =>
               plan.submit(i18n.t('aggregator.subscriptions.notificationTitle'), content).then(({ outcome }) =>
-                outcome === 'unconfirmed' ? outcome : outcome === 'accepted'))
+                outcome === 'unconfirmed' ? outcome : outcome === 'accepted'), currentBatch)
             : Promise.resolve(false),
           (itemName, listings) => {
             const isCjkLang = /^(?:zh|ja)/i.test(i18n.language);
@@ -98,6 +101,11 @@ export function useAggregatorItemSubscriptionNotifier(): void {
           loggers.app.warn('聚合站通知计划暂时无法释放:', error);
         } finally {
           running.current = false;
+          batch.release();
+        }
+        if (active && !batch.current()) {
+          retryAt.current = 0;
+          void checkSubscriptions();
         }
       }
     };
