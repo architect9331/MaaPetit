@@ -1,5 +1,7 @@
 //! Opt-in, desktop-only iLink verification. Only confirmed sessions enter the system credential store.
+mod delivery;
 mod vault;
+pub(super) use delivery::deliver;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::{
