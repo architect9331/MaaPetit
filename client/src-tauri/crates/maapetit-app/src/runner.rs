@@ -6,7 +6,7 @@ use super::{
     prepare::Saved,
     schedule, ContinuationPlan, RunPlan,
 };
-use maapetit_config::AppConfigState;
+use maapetit_config::{AppConfigState, Snapshot};
 use maapetit_maa::{self as maa, EventBus, MaaState};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
@@ -61,6 +61,8 @@ fn tree_interval(task: &serde_json::Value) -> Option<Duration> {
     };
     Some(Duration::from_secs(minutes * 60))
 }
+
+type ProgressGuard = Box<dyn Fn(&Snapshot) -> bool + Send + Sync>;
 
 fn current_tree_interval(data: &serde_json::Value, id: &str, key: &str) -> Option<Duration> {
     if data["settings"]["externalNotification"]["delivery"]["enable"] != true {
@@ -127,10 +129,7 @@ impl Runner {
         run: &Run,
         timer: &mut Option<ProgressTimer>,
         group: &maa::TaskGroup,
-    ) -> Option<(
-        Summary,
-        Box<dyn Fn(&maapetit_config::Snapshot) -> bool + Send + Sync>,
-    )> {
+    ) -> Option<(Summary, ProgressGuard)> {
         let previous = timer.take();
         let snapshot = self.config.snapshot();
         let data = &snapshot.value;
