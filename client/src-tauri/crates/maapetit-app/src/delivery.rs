@@ -420,12 +420,29 @@ pub(super) async fn radiant(
     config: &AppConfigState,
     events: &mut tokio::sync::broadcast::Receiver<maapetit_maa::AgentEventPayload>,
 ) {
+    let (tx, rx) = tokio::sync::mpsc::channel(32);
+    tokio::join!(collect_catches(config, events, tx), deliver_catches(config, rx));
+}
+
+struct PendingCatch {
+    plan: Plan,
+    title: String,
+    body: String,
+}
+
+async fn collect_catches(
+    config: &AppConfigState,
+    events: &mut tokio::sync::broadcast::Receiver<maapetit_maa::AgentEventPayload>,
+    queue: tokio::sync::mpsc::Sender<PendingCatch>,
+) -> u64 {
+    use tokio::sync::mpsc::error::TrySendError;
+    let mut dropped = 0;
     use tokio::sync::broadcast::error::RecvError;
     let mut catches = Catches::default();
     loop {
         let event = match events.recv().await {
             Ok(event) => event,
-            Err(RecvError::Closed) => return,
+            Err(RecvError::Closed) => return dropped,
             Err(RecvError::Lagged(count)) => {
                 log::warn!("Missed {count} agent notifications");
                 continue;
@@ -437,24 +454,40 @@ pub(super) async fn radiant(
             continue;
         };
         if let Some(plan) = Plan::capture(config, &snapshot, Some("sendOnRadiantCatch")) {
-            let recipients = plan.recipients();
-            let targets = plan.resolve(config, &config.snapshot(), |_| true);
-            delivery_history::track(
-                config,
-                uuid::Uuid::new_v4(),
-                Source::RadiantCatch,
-                None,
-                recipients.iter().map(|target| target.identity()),
-                async {
-                    // The radiant catch title already includes its own decoration.
-                    let markdown = targets
-                        .iter()
-                        .any(|(target, _)| uses_qq_markdown(target))
-                        .then(|| maapetit_notification::report_markdown(&title, &body));
-                    dispatch(targets, title, body, markdown).await
-                },
-            ).await;
+            match queue.try_send(PendingCatch { plan, title, body }) {
+                Ok(()) => {}
+                Err(TrySendError::Closed(_)) => return dropped,
+                Err(TrySendError::Full(_)) => {
+                    dropped += 1;
+                    log::warn!("Radiant catch queue full, dropped total={dropped}");
+                }
+            }
         }
+    }
+}
+
+async fn deliver_catches(
+    config: &AppConfigState,
+    mut queue: tokio::sync::mpsc::Receiver<PendingCatch>,
+) {
+    while let Some(PendingCatch { plan, title, body }) = queue.recv().await {
+        let recipients = plan.recipients();
+        let targets = plan.resolve(config, &config.snapshot(), |_| true);
+        delivery_history::track(
+            config,
+            uuid::Uuid::new_v4(),
+            Source::RadiantCatch,
+            None,
+            recipients.iter().map(|target| target.identity()),
+            async {
+                // The radiant catch title already includes its own decoration.
+                let markdown = targets
+                    .iter()
+                    .any(|(target, _)| uses_qq_markdown(target))
+                    .then(|| maapetit_notification::report_markdown(&title, &body));
+                dispatch(targets, title, body, markdown).await
+            },
+        ).await;
     }
 }
 
@@ -788,6 +821,24 @@ mod tests {
             rx.try_recv().unwrap(),
             json!({"title":"✨ 焕彩鱼获 ✨","text":"鲤鱼 · 鱼塘自动钓鱼"})
         );
+        assert!(rx.try_recv().is_err());
+
+        // Stall the consumer until after the original channel has been replaced.
+        let (queue, pending) = tokio::sync::mpsc::channel(1);
+        let bus = EventBus::new(8);
+        let mut events = bus.agent_events();
+        let mut second = event.clone();
+        second.event_id = "second".into();
+        for item in [event.clone(), event.clone(), second] {
+            bus.emit(CoreEvent::AgentEvent(item));
+        }
+        drop(bus);
+        assert_eq!(collect_catches(&config, &mut events, queue).await, 1);
+        let snapshot = config.snapshot();
+        let mut next = snapshot.value.as_ref().clone();
+        next["settings"]["externalNotification"]["configs"][0]["id"] = json!("replacement");
+        config.commit(snapshot.revision, next).unwrap();
+        deliver_catches(&config, pending).await;
         assert!(rx.try_recv().is_err());
 
         commit(false);
