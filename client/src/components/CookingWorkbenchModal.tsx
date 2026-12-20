@@ -2,13 +2,13 @@ import { SearchInput } from '@/components/ui/SearchInput';
 import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useModalFocusTrap } from './ui/Modal';
+import { WorkbenchModalShell } from './ui/WorkbenchModalShell';
 import { DialogFrame } from './ui/DialogFrame';
 import { Segmented } from './ui/Segmented';
 import { CookingHandbookDetail } from './handbook/CookingHandbookDetail';
 import { HandbookBack, HandbookFilterRow, HandbookLayoutToggle, HandbookProgressPill, WorkbenchNavigationBack, handbookSelected, type HandbookLayout } from './handbook/HandbookUI';
 import { CookingCatalogGridCard, CookingCatalogList } from './CookingCatalogCards';
 import { cookingItems, cuisineById, recipeUsesItem } from '@/utils/handbookCooking';
-import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { AlbumControls } from './handbook/AlbumControls';
 import clsx from 'clsx';
@@ -899,17 +899,13 @@ export function CookingWorkbenchModal({
     );
   }
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 backdrop-blur-[3px] p-4 sm:p-6"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+  return (
+    <WorkbenchModalShell
+      title={t('cookingWorkbench.title')}
+      onClose={onClose}
+      dialogRef={dialog}
     >
-      <div ref={dialog} data-mp-expand="" role="dialog" aria-modal="true" aria-label={t('cookingWorkbench.title')} tabIndex={-1} className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary shadow-2xl">
-        {workbenchContent}
-      </div>
-    </div>,
-    document.body,
+      {workbenchContent}
+    </WorkbenchModalShell>
   );
 }
