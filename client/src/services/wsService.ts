@@ -1,4 +1,4 @@
-import type { ConfigEvent } from './configService';
+import type { ConfigEvent } from '@/types/configEvent';
 /**
  * WebSocket 服务
  *

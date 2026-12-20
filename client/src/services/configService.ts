@@ -1,3 +1,4 @@
+import type { ConfigEvent } from '@/types/configEvent';
 import type { OpenConfigResponse, SaveConfigResult } from '@/utils/lockedSecrets';
 import { command } from './hostClient';
 import type { MxuConfig } from '@/types/config';
@@ -10,8 +11,7 @@ import { query, commitConfig, importHostConfig } from './hostClient';
 
 const log = loggers.config;
 
-/** Correlate an event with its writer even when another client's event arrives first. */
-export type ConfigEvent = { revision: number; change: string | null };
+export type { ConfigEvent } from '@/types/configEvent';
 let client: string | undefined;
 let sequence = 0;
 
