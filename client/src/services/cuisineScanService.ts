@@ -8,7 +8,8 @@
 import { create } from 'zustand';
 import i18n from '@/i18n';
 import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
-import { isTauri, isWindowsOS } from '@/utils/paths';
+import { parseDishScan, type DishScan } from '@/utils/dishPlan';
+import { getConfigDir, joinPath, isTauri, isWindowsOS } from '@/utils/paths';
 
 const INSTANCE_ID = 'maapetit-cuisine-scan';
 
@@ -23,9 +24,10 @@ function notifyToast(kind: 'success' | 'error', message: string): void {
  * Which workbench run is going: the inventory scan (free cooking list), the recipe scan
  * (烹饪台菜谱) or auto-cooking a workbench plan. Only one runs at a time.
  */
-export type CuisineScanKind = 'inventory' | 'recipes' | 'autoCook';
+export type CuisineScanKind = 'inventory' | 'recipes' | 'autoCook' | 'foodScan' | 'foodSelect';
 
 interface CuisineScanState {
+  food: DishScan | null;
   active: AbortController | null;
   kind: CuisineScanKind | null;
   /** Stop was asked for and the agent is winding down: the stop button takes no more clicks. */
@@ -36,6 +38,7 @@ interface CuisineScanState {
 }
 
 export const useCuisineScan = create<CuisineScanState>(() => ({
+  food: null,
   active: null,
   kind: null,
   stopping: false,
@@ -62,6 +65,20 @@ async function showCurrentAccount(): Promise<void> {
 }
 
 const SCANS: Record<CuisineScanKind, { taskName: string; entry: string; label: string; running: string; done: string }> = {
+  foodScan: {
+    taskName: 'glen_food',
+    entry: 'MaaPetit_GlenFood',
+    label: 'dishShop.scan',
+    running: 'dishShop.scanning',
+    done: 'dishShop.scanned',
+  },
+  foodSelect: {
+    taskName: 'glen_food',
+    entry: 'MaaPetit_GlenFood',
+    label: 'dishShop.select',
+    running: 'dishShop.selecting',
+    done: 'dishShop.selected',
+  },
   inventory: {
     taskName: 'cooking_inventory_scan_next',
     entry: 'MaaPetit_CookingInventoryScanNext',
@@ -92,6 +109,14 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
   useCuisineScan.setState({ active, kind, stopping: false, message: i18n.t(scan.running), messageKind: kind });
   document.addEventListener('mxu-stop-tasks', stopCuisineScan);
   try {
+    if (kind === 'foodScan' || kind === 'foodSelect') {
+      const { CUISINE_RECIPES, getRecipeName } = await import('@/utils/cuisineRecipes');
+      const { EN_RECIPE_NAMES } = await import('@/utils/cuisineRecipesEn');
+      params.names = Object.fromEntries(CUISINE_RECIPES.map(recipe => [
+        recipe.id, [EN_RECIPE_NAMES[recipe.name], getRecipeName(recipe)],
+      ]));
+      if (kind === 'foodScan') useCuisineScan.setState({ food: null });
+    }
     if (kind === 'inventory') {
       // 扫描前把万象收藏的最新收集情况写进料理记录，扫描用它缩小识别候选
       const { syncCollectedIngredients } = await import('./cuisineCollectedSync');
@@ -102,6 +127,17 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
         return;
       }
     }
+    const shop = kind === 'foodScan' || kind === 'foodSelect';
+    if (shop) params.request = crypto.randomUUID();
+    let completed = false;
+    async function progress() {
+      const { readTextFile } = await import('@tauri-apps/plugin-fs');
+      const path = joinPath(await getConfigDir(), 'glen-food-progress.json');
+      const raw = await readTextFile(path).catch(() => '');
+      if (!raw) return;
+      const state = JSON.parse(raw);
+      if (state.request === params.request) return state;
+    }
     const { runWorkbenchTask } = await import('./workbenchTask');
     await runWorkbenchTask({
       instanceId: INSTANCE_ID,
@@ -110,14 +146,32 @@ async function startScan(kind: CuisineScanKind, params: Record<string, unknown> 
       entry: scan.entry,
       params,
       signal: active.signal,
+      pollIntervalMs: 1000,
+      poll: shop ? async () => {
+        if (completed) return;
+        const state = await progress().catch(() => undefined);
+        if (state?.slot && !completed && useCuisineScan.getState().active === active) {
+          const counts = i18n.t('dishShop.progress', { slot: state.slot, checked: state.checked });
+          useCuisineScan.setState({ message: i18n.t(scan.running) + ' ' + counts });
+        }
+      } : undefined,
+      failureDetail: shop ? async () => (await progress())?.error ?? '' : undefined,
       onSuccess: async () => {
-        await showCurrentAccount();
+        completed = true;
+        if (kind === 'foodScan') {
+          const { readTextFile } = await import('@tauri-apps/plugin-fs');
+          const raw = await readTextFile(joinPath(await getConfigDir(), 'glen-food.json'));
+          useCuisineScan.setState({ food: parseDishScan(raw, String(params.scan)) });
+        } else if (kind !== 'foodSelect') {
+          await showCurrentAccount();
+        }
         const message = i18n.t(scan.done);
         useCuisineScan.setState({ message });
         notifyToast('success', message);
       },
       onError: (message, aborted) => {
-        useCuisineScan.setState({ message: aborted ? '' : message });
+        completed = true;
+        useCuisineScan.setState({ message: aborted ? (shop ? i18n.t('dishShop.stopped') : '') : message });
       },
     });
   } catch (error) {
@@ -143,4 +197,12 @@ export function startRecipeScan(): Promise<void> {
 /** 按工作台「自动做菜」页签的方案做菜；参数整份交给智能体，不读自动流里的选项 */
 export function startAutoCook(params: Record<string, unknown>): Promise<void> {
   return startScan('autoCook', params);
+}
+
+export function scanDishes(): Promise<void> {
+  return startScan('foodScan', { scan: crypto.randomUUID() });
+}
+
+export function selectDishes(scan: string, sell: Record<number, number[]>): Promise<void> {
+  return startScan('foodSelect', { scan, sell });
 }
