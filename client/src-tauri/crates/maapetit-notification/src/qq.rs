@@ -4,7 +4,8 @@ use super::submission::{
 use super::{
     report_reqwest_error, DeliveryCode, NotificationOperation, RequestStage, QQ_USER_AGENT,
 };
-use super::qq_receipt::{Evidence, ReceiptDecision};
+use super::qq_receipt::{decision, ReceiptDecision};
+use serde::Deserialize;
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -125,6 +126,82 @@ pub(super) const QQ_SERVICE: QqService<'static> = QqService {
     token_url: QQ_TOKEN_URL,
     api_url: QQ_API_BASE_URL,
 };
+
+// Named fields reject duplicate receipt keys. Missing error codes are equivalent to zero,
+// while an explicitly supplied null or other malformed value leaves delivery unconfirmed.
+#[derive(Deserialize)]
+pub(super) struct QqReceipt {
+    id: Option<serde_json::Value>,
+    timestamp: Option<serde_json::Value>,
+    #[serde(default = "zero_qq_code")]
+    code: serde_json::Value,
+    #[serde(default = "zero_qq_code")]
+    retcode: serde_json::Value,
+    #[serde(default = "zero_qq_code")]
+    errcode: serde_json::Value,
+    #[serde(default = "zero_qq_code")]
+    errno: serde_json::Value,
+}
+
+fn zero_qq_code() -> serde_json::Value {
+    0.into()
+}
+
+impl QqReceipt {
+    pub(super) fn parse(body: &[u8]) -> Option<Self> {
+        std::str::from_utf8(body).ok()
+            .filter(|text| text.trim_start().starts_with('{'))
+            .and_then(|text| serde_json::from_str(text).ok())
+    }
+
+    fn codes(&self) -> [&serde_json::Value; 4] {
+        [&self.code, &self.retcode, &self.errcode, &self.errno]
+    }
+
+    pub(super) fn confirms_acceptance(&self) -> bool {
+        self.has_message_id()
+            && self.timestamp.as_ref().is_some_and(|time| {
+                time.is_i64() || time.as_str().is_some_and(|time| !time.trim().is_empty())
+            })
+            && self
+                .codes()
+                .iter()
+                .all(|code| code.as_i64() == Some(0) || code.as_str() == Some("0"))
+    }
+
+    pub(super) fn has_message_id(&self) -> bool {
+        self.id
+            .as_ref()
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|id| !id.trim().is_empty())
+    }
+
+    pub(super) fn rejection_code(&self) -> Option<i64> {
+        let code = self
+            .codes()
+            .into_iter()
+            .filter_map(parse_qq_receipt_code)
+            .find(|code| *code != 0)?;
+        (!self.has_message_id()
+            && self.codes().into_iter().all(|value| {
+                parse_qq_receipt_code(value).is_some_and(|value| value == 0 || value == code)
+            }))
+        .then_some(code)
+    }
+
+    pub(super) fn rejects_token(&self) -> bool {
+        self.codes().into_iter().any(|code| {
+            matches!(
+                parse_qq_receipt_code(code),
+                Some(401 | 401001 | 11200 | 11201)
+            )
+        })
+    }
+}
+
+fn parse_qq_receipt_code(value: &serde_json::Value) -> Option<i64> {
+    value.as_i64().or_else(|| value.as_str()?.parse().ok())
+}
 
 fn invalidate_qq_token(app_id: &str, token: &str) {
     if let Ok(mut cache) = QQ_TOKEN_CACHE.lock() {
@@ -337,11 +414,11 @@ pub(super) async fn send_qq_bot(
                 );
                 (DeliveryCode::ResponseReadFailed, "无法读取 QQ 响应".into())
             })?;
-        let receipt = Evidence::parse(&body);
-        if receipt.rejects_token() {
+        let receipt = QqReceipt::parse(&body);
+        if receipt.as_ref().is_some_and(QqReceipt::rejects_token) {
             invalidate_qq_token(app_id, &token);
         }
-        let decision = receipt.decision(status);
+        let decision = decision(status, receipt.as_ref());
         if decision != ReceiptDecision::Accepted {
             if status.is_success() || status.is_client_error() {
                 let rejection = match decision {
