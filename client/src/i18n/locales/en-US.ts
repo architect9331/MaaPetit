@@ -652,7 +652,7 @@ export default {
       "statusConnecting": "Connecting to the game window…",
       "statusSubmitting": "Opening Star Code panel and submitting visit…",
       "statusStopping": "Cancelling Star Code visit…",
-      "invalidCode": "This listing does not have a valid 8-character Star Code.",
+      "invalidCode": "This listing does not have a valid Star Code.",
       "unavailableDesktopOnly": "Auto-visit is only available in the desktop app.",
       "unavailablePlatform": "Auto-visit is not supported in this environment (Windows desktop only).",
       "unavailableResources": "Please wait until project resources finish loading.",
@@ -666,11 +666,7 @@ export default {
       "succeeded": "Arrived at {{target}}'s planet. You can now continue in-game.",
       "cancelled": "Star Code visit cancelled.",
       "timeout": "Timed out waiting for visit confirmation. Check in-game prompts; no duplicate request was sent.",
-      "failedFallback": "Star Code visit did not complete. Check in-game prompts and try again.",
-      "copyConfirmTitle": "Overwrite the clipboard?",
-      "copyConfirmMessage": "Visit will copy Star Code {{code}} to the clipboard and replace anything already there, including images and files.",
-      "copyConfirmSkipToday": "Don't ask again today",
-      "copyFailed": "Could not copy the Star Code to the clipboard. The visit will still be attempted."
+      "failedFallback": "Star Code visit did not complete. Check in-game prompts and try again."
     },
     "mine": "Your post",
     "search": "Search channel",

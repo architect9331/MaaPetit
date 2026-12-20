@@ -85,7 +85,7 @@ let cancellation: AbortController | null = null;
 
 /**
  * Match `src/maapetit/agent/star_visit.py::normalize_code` strictly:
- * Keep the server prefix so the game can reject cross-region pastes.
+ * Keep the server prefix for verification against the game panel before typing.
  * Never silently truncate longer strings or accept all-digit UIDs.
  */
 export function normalizeVisitStarCode(value: unknown): string {

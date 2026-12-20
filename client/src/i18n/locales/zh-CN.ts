@@ -652,7 +652,7 @@ export default {
       "statusConnecting": "正在连接游戏窗口…",
       "statusSubmitting": "正在打开星空码面板并发起拜访…",
       "statusStopping": "正在取消星空码拜访…",
-      "invalidCode": "该条目不包含有效的 8 位星空码。",
+      "invalidCode": "该条目不包含有效的星空码。",
       "unavailableDesktopOnly": "自动拜访仅支持在桌面客户端使用。",
       "unavailablePlatform": "当前环境不支持自动拜访（仅支持 Windows 前台客户端）。",
       "unavailableResources": "请先等待项目资源加载完成。",
@@ -666,11 +666,7 @@ export default {
       "succeeded": "已到达 {{target}} 的星球，可直接在游戏中操作。",
       "cancelled": "已取消星空码拜访。",
       "timeout": "等待拜访结果超时，请检查游戏内提示，未重复发起请求。",
-      "failedFallback": "星空码拜访未完成，请检查游戏内提示后重试。",
-      "copyConfirmTitle": "将覆盖剪贴板",
-      "copyConfirmMessage": "「一键前往」会把星空码 {{code}} 复制到剪贴板，剪贴板里原有的内容（包括图片和文件）会被替换。",
-      "copyConfirmSkipToday": "今日内不再提示",
-      "copyFailed": "星空码未能复制到剪贴板，仍会尝试拜访。"
+      "failedFallback": "星空码拜访未完成，请检查游戏内提示后重试。"
     },
     "mine": "本人发布",
     "search": "搜索频道",

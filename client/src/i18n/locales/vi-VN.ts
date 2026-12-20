@@ -655,7 +655,7 @@ export default {
       "statusConnecting": "Đang kết nối cửa sổ game…",
       "statusSubmitting": "Đang mở bảng mã sao và gửi yêu cầu ghé thăm…",
       "statusStopping": "Đang hủy ghé thăm bằng mã sao…",
-      "invalidCode": "Mục này không có mã sao 8 ký tự hợp lệ.",
+      "invalidCode": "Mục này không có mã sao hợp lệ.",
       "unavailableDesktopOnly": "Tự động ghé thăm chỉ hỗ trợ trên ứng dụng máy tính.",
       "unavailablePlatform": "Môi trường hiện tại không hỗ trợ tự động ghé thăm (chỉ hỗ trợ Windows desktop).",
       "unavailableResources": "Vui lòng chờ tài nguyên dự án tải xong.",
@@ -669,11 +669,7 @@ export default {
       "succeeded": "Đã đến hành tinh của {{target}}. Bạn có thể thao tác trực tiếp trong game.",
       "cancelled": "Đã hủy ghé thăm bằng mã sao.",
       "timeout": "Hết thời gian chờ xác nhận ghé thăm. Hãy kiểm tra thông báo trong game; không gửi lại yêu cầu.",
-      "failedFallback": "Ghé thăm bằng mã sao chưa hoàn tất. Hãy kiểm tra thông báo trong game rồi thử lại.",
-      "copyConfirmTitle": "Ghi đè bộ nhớ tạm?",
-      "copyConfirmMessage": "Tính năng «Đến ngay» sẽ sao chép mã sao {{code}} vào bộ nhớ tạm và thay thế toàn bộ nội dung hiện có (bao gồm hình ảnh và tệp).",
-      "copyConfirmSkipToday": "Không hỏi lại trong hôm nay",
-      "copyFailed": "Không thể sao chép mã sao vào bộ nhớ tạm, nhưng vẫn sẽ thử ghé thăm."
+      "failedFallback": "Ghé thăm bằng mã sao chưa hoàn tất. Hãy kiểm tra thông báo trong game rồi thử lại."
     },
     "mine": "Bài đăng của bạn",
     "search": "Tìm trong kênh",
