@@ -1,3 +1,4 @@
+import { scheduleIslandCollapse } from '@/utils/islandIdle';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEventHandler, type RefObject } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Download, Activity, ClipboardCopy, Search, Trash2, ChevronDown, Lock, Unlock } from 'lucide-react';
@@ -132,13 +133,11 @@ export function DebugIsland(p: Props) {
   }, [p.mode, p.rootRef, p.locked]);
 
   useEffect(() => {
-    if (p.mode !== 'auto' || p.locked) return;
-    const timer = setInterval(() => {
-      if (Date.now() - lastActivity.current >= 15000 &&
-          !p.rootRef.current?.matches(':hover, :has([role=listbox]), :has(:focus-visible)')) setDot(true);
-    }, 500);
-    return () => clearInterval(timer);
-  }, [p.mode, p.locked, p.rootRef]);
+    if (p.mode !== 'auto' || p.locked || dot) return;
+    return scheduleIslandCollapse(15000, lastActivity,
+      () => !!p.rootRef.current?.matches(':hover, :has([role=listbox]), :has(:focus-visible)'),
+      () => setDot(true));
+  }, [p.mode, p.locked, p.rootRef, dot]);
 
   useEffect(() => {
     let closed = false;

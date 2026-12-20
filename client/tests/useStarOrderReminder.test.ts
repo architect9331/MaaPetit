@@ -34,7 +34,7 @@ vi.mock('@/stores/appStore', () => ({
 }));
 vi.mock('@/i18n', () => ({ default: { t: (key: string) => key } }));
 
-vi.mock('@/components/app/subscriptionNotifications/subscriptionNotification', () => ({
+vi.mock('@/services/subscriptionNotification', () => ({
   beginSubscriptionNotification: host.begin,
 }));
 vi.mock('@/utils/logger', () => ({ loggers: {} }));

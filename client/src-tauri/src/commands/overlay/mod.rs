@@ -535,17 +535,21 @@ fn resolve_desktop_overlay_anchor(
     window: Option<&WebviewWindow>,
     custom_point: Option<(i32, i32)>,
 ) -> OverlayAnchor {
+    // Custom placement already selects a monitor. Only the foreground window
+    // can obscure the game, so no need to enumerate every top-level window.
+    if let Some((px, py)) = custom_point {
+        return DesktopFree {
+            work_area: work_area_for_point(px, py),
+            game_foreground_rect: win32_overlay::foreground_game_rect(),
+        };
+    }
     let game = probe_game_window();
     let game_foreground_rect = game
         .as_ref()
         .filter(|g| !g.minimized && g.is_foreground)
         .and_then(|g| g.client_rect);
     let game_hwnd = game.as_ref().and_then(|g| (g.hwnd != 0).then_some(g.hwnd));
-    let work_area = if let Some((px, py)) = custom_point {
-        work_area_for_point(px, py)
-    } else {
-        desktop_work_area_preferring_non_game(window, game_hwnd)
-    };
+    let work_area = desktop_work_area_preferring_non_game(window, game_hwnd);
     DesktopFree {
         work_area,
         game_foreground_rect,
@@ -762,21 +766,25 @@ mod win32_overlay {
         if class_len <= 0 {
             return 1;
         }
-        let class_name = String::from_utf16_lossy(&class_buf[..class_len as usize]);
-        if class_name != "UnityWndClass" && class_name != "UnrealWindow" {
+        let class = &class_buf[..class_len as usize];
+        let class_name = if class.iter().copied().eq("UnityWndClass".encode_utf16()) {
+            "UnityWndClass"
+        } else if class.iter().copied().eq("UnrealWindow".encode_utf16()) {
+            "UnrealWindow"
+        } else {
             return 1;
-        }
+        };
         let title_len = GetWindowTextLengthW(hwnd);
         if title_len <= 0 || title_len > 256 {
             return 1;
         }
-        let mut title_buf = vec![0u16; (title_len + 1) as usize];
+        let mut title_buf = [0u16; 257];
         let copied = GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32);
         if copied <= 0 {
             return 1;
         }
         let title = String::from_utf16_lossy(&title_buf[..copied as usize]);
-        if !matches_game_window(&class_name, &title) {
+        if !matches_game_window(class_name, &title) {
             return 1;
         }
 
@@ -825,7 +833,14 @@ mod win32_overlay {
     }
 
     pub(super) fn foreground_game_rect() -> Option<ScreenRect> {
-        probe_game_window()
+        let _dpi = PerMonitorDpiGuard::enter();
+        let mut found: Option<GameWindowAnchor> = None;
+        let foreground = unsafe { GetForegroundWindow() };
+        find_game_window_cb_guarded(
+            foreground,
+            (&mut found as *mut Option<GameWindowAnchor>) as isize,
+        );
+        found
             .filter(|game| !game.minimized && game.is_foreground)
             .and_then(|game| game.client_rect)
     }
@@ -993,12 +1008,48 @@ mod win32_overlay {
         }
     }
 
+    // Keep the event channel alive while the overlay is parked. Never suspend the
+    // WebView: the next scene/config update may be what makes the window visible.
+    fn set_memory_target(window: &WebviewWindow, hidden: bool) {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows::core::Interface;
+
+        if !matches!(
+            window.label(),
+            super::fishing::window::OVERLAY_WINDOW_LABEL | super::debug::OVERLAY_WINDOW_LABEL
+        ) {
+            return;
+        }
+
+        // SAFETY: Tauri runs the callback on the WebView's owning thread. COM
+        // interfaces stay in this callback. Older runtimes may lack revision 19.
+        let _ = window.with_webview(move |webview| unsafe {
+            let Ok(core) = webview.controller().CoreWebView2() else {
+                return;
+            };
+            if let Ok(view) = core.cast::<ICoreWebView2_19>() {
+                let _ = view.SetMemoryUsageTargetLevel(if hidden {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                });
+            }
+        });
+    }
+
     /// 返回 `true` 表示窗口当前已可见，或显示请求已成功提交给事件循环（实际显隐由后续 `is_visible()` 持续校验）。
     pub(super) fn show_no_activate(window: &WebviewWindow) -> bool {
         if window.is_visible().unwrap_or(false) {
             return true;
         }
-        window.show().is_ok()
+        let shown = window.show().is_ok();
+        if shown {
+            set_memory_target(window, false);
+        }
+        shown
     }
 
     /// 返回 `true` 表示窗口当前已隐藏，或隐藏请求已成功提交给事件循环（实际显隐由后续 `is_visible()` 持续校验）。
@@ -1006,7 +1057,11 @@ mod win32_overlay {
         if !window.is_visible().unwrap_or(true) {
             return true;
         }
-        window.hide().is_ok()
+        let hidden = window.hide().is_ok();
+        if hidden {
+            set_memory_target(window, true);
+        }
+        hidden
     }
 
     pub(super) fn window_rect(window: &WebviewWindow) -> Option<ScreenRect> {
@@ -1103,6 +1158,10 @@ mod win32_overlay {
         pub minimized: bool,
         pub is_foreground: bool,
         pub client_rect: Option<ScreenRect>,
+    }
+
+    pub(super) fn foreground_game_rect() -> Option<ScreenRect> {
+        None
     }
 
     pub(super) fn probe_game_window() -> Option<GameWindowAnchor> {

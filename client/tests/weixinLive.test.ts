@@ -12,7 +12,7 @@ await createInstance().use(initReactI18next).init({
   lng: 'zh-CN', resources: { 'zh-CN': { translation: zhCN } },
 });
 
-const history = vi.hoisted(() => ({ enabled: true, pendingTests: new Map<string, number>(), channels: {} as Record<string, unknown> }));
+const history = vi.hoisted(() => ({ enabled: true, manual: new Map<string, unknown>(), latest: null as unknown }));
 vi.mock('@/stores/appStore', () => ({
   useAppStore: (select: (state: unknown) => unknown) => select({ notificationDeliveryHistory: history, externalNotification: { delivery: { enable: history.enabled } } }),
 }));
@@ -23,8 +23,8 @@ vi.mock('@tauri-apps/api/core', async importOriginal => ({
 
 afterEach(() => {
   history.enabled = true;
-  history.channels = {};
-  history.pendingTests.clear();
+  history.latest = null;
+  history.manual.clear();
   vi.resetAllMocks();
   setWeixinSession('');
   vi.unstubAllEnvs();
@@ -163,10 +163,10 @@ it('replaces the delivery handle only after confirmation and resets automatic de
 
 it('restores pending tests and shows only the current binding’s delivery feedback', () => {
   setWeixinSession('current');
-  history.pendingTests.set('current', 1);
+  history.manual.set(JSON.stringify(['clawbotLive', 'current']), { generation: 1, result: null });
   expect(renderPanel()).toContain('正在发送…');
-  history.pendingTests.clear();
-  history.channels.current = { source: 'run', result: { status: 'unknown', totalSegments: null, safeErrorCode: 'weixin_candidate' } };
+  history.manual.clear();
+  history.latest = { source: 'run', results: [{ type: 'clawbotLive', id: 'current', status: 'unknown', totalSegments: null, safeErrorCode: 'weixin_candidate' }] };
   expect(renderPanel()).toMatch(/role="status"[^>]*border-t[^>]*>.*请在手机上确认是否收到任务报告.*<\/div><\/article>$/);
   setWeixinSession('next');
   expect(renderPanel()).not.toContain('请在手机上确认');

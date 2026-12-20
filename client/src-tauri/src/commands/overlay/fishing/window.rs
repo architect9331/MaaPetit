@@ -181,7 +181,8 @@ fn ensure_coordinator_running(app: &AppHandle) {
                 let existing = app_handle.get_webview_window(OVERLAY_WINDOW_LABEL);
                 let window_exists = existing.is_some();
 
-                if guard.should_poll(window_exists, tick) {
+                let reconciled = guard.should_poll(window_exists, tick);
+                if reconciled {
                     let scale = existing
                         .as_ref()
                         .and_then(|w| w.scale_factor().ok())
@@ -218,7 +219,11 @@ fn ensure_coordinator_running(app: &AppHandle) {
                     }
                 }
                 // 每 ~55ms 更新一次智能鼠标穿透状态（仅窗口存活且可见时）
-                let live_window = app_handle.get_webview_window(OVERLAY_WINDOW_LABEL);
+                let live_window = if !reconciled {
+                    existing
+                } else {
+                    app_handle.get_webview_window(OVERLAY_WINDOW_LABEL)
+                };
 
                 let Some(Poll {
                     can_poll_cursor,
@@ -273,7 +278,7 @@ fn ensure_coordinator_running(app: &AppHandle) {
 
                 tick = tick.wrapping_add(1);
 
-                guard.wait(wait_duration);
+                guard.wait(wait_duration, live_window.is_some());
             }
         });
 }

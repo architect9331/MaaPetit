@@ -1244,7 +1244,13 @@ fn dynamic_island_poll_reports_telemetry_and_orb_hit_only_when_visible() {
     state.options.watch_harvest = true;
     state.wakeup_requested = false;
     assert!(!state.should_poll(false, 4));
+    assert!(state.harvest_standby(false));
+    state.emitted_visibility = None;
+    assert!(state.should_poll(true, 4));
+    state.emitted_visibility = Some(false);
+    state.emitted_options_revision = state.options_revision;
     assert!(!state.should_poll(true, 4));
+    assert!(state.harvest_standby(true));
     state.wakeup_requested = true;
     assert!(state.should_poll(false, 4));
     state.wakeup_requested = false;

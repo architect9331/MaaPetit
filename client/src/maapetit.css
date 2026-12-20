@@ -488,6 +488,42 @@ html.dark .mp-btn-warn:hover:not(:disabled) {
   flex-shrink: 0;
   padding: 10px var(--mp-page-gutter, 24px);
 }
+/* 统计页宽屏限宽：统计内容列按 1280px 居中后，这里让页头（日报/总览页签）与
+   报告类型工具条（渔获/赶海/捕虫标签栏及右侧操作）对齐同一内容列。
+   页头与工具条仍保持整行，页头毛玻璃背景不受影响。内缩与统计内容区一致：
+   手机（<768px）12px，md 起 24px（因此 768–1179px 比原页头 gutter 的
+   16/20px 各多 4–8px，是对齐内容列带来的有意变化）；手机布局不变。
+   页头规则必须留在 @layer components 内：平台规则（窗口按钮避让 caption）与
+   顶部横幅规则都是同层 !important，未分层的 !important 反而会被它们盖掉。
+   Windows/Linux 的 caption 留白大于内容列对齐值时，右侧以窗口按钮避让为准，
+   此时页头只保证左侧与内容列对齐。 */
+.mp-stats-layout {
+  --mp-stats-inset: 12px;
+}
+@media (min-width: 768px) {
+  .mp-stats-layout {
+    --mp-stats-inset: 24px;
+  }
+}
+.mp-stats-layout > .mp-page-toolbar {
+  padding-inline: max(var(--mp-stats-inset), calc((100% - 1280px) / 2));
+}
+@media (min-width: 768px) {
+  .mp-stats-layout > .mp-page-header {
+    padding-left: max(var(--mp-stats-inset), calc((100% - 1280px) / 2)) !important;
+    padding-right: max(
+      var(--mp-stats-inset),
+      var(--mp-caption-space, 0px),
+      calc((100% - 1280px) / 2)
+    ) !important;
+  }
+  :is([data-window-platform='windows'], [data-window-platform='linux']) .mp-shell-banners:not(:empty) ~ * .mp-page.mp-stats-layout > .mp-page-header {
+    padding-right: max(
+      var(--mp-stats-inset),
+      calc((100% - 1280px) / 2)
+    ) !important;
+  }
+}
 
 /* Shared action primitive: one quiet base, one accent focus, one compact label rule. */
 .mp-action {
@@ -1950,8 +1986,9 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
   justify-content: flex-end;
 }
 
-/* 统计页宽屏限宽：只约束统计滚动区内的内容（顶栏与报告类型切换条不在范围内），
-   沿用原版分组与排布，把整块内容限制在 1280px 并居中，避免 16:9 宽屏下卡片被无限拉宽。
+/* 统计页宽屏限宽：只约束统计滚动区内的内容，沿用原版分组与排布，
+   把整块内容限制在 1280px 并居中，避免 16:9 宽屏下卡片被无限拉宽。
+   页头与报告类型标签栏通过 `.mp-stats-layout` 对齐到同一内容列（见页头/工具条规则）。
    窄屏/手机内容不足 1280px 时仍占满整行，手机布局不变。
    这里用直接子项选择器而不是新增包装层，省掉整棵 JSX 的重排；也就是说统计滚动区
    的每个直接子项都会受限宽约束，以后若在滚动区里加新的直接子项需要留意这一点。 */

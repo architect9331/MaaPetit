@@ -76,8 +76,8 @@ impl Snapshot {
         self.notification.no_catch(instance, task)
     }
 
-    pub fn tree_interval_revision(&self, instance: &str, task: &str) -> u64 {
-        self.notification.tree_interval(instance, task)
+    pub fn progress_interval_revision(&self, instance: &str, task: &str) -> u64 {
+        self.notification.progress_interval(instance, task)
     }
 
     pub fn notification_channel_revision(&self, key: &str) -> u64 {

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
 import { inspectChannel } from '@/notifications/channel';
-import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/notifications/reportPreview';
+import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/services/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
 import { DeliveryReceipt, NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
 import { QqMarkdownPreview } from '@/components/settings/notification/QqMarkdownPreview';
@@ -16,6 +16,7 @@ const settings = vi.hoisted(() => ({
   body: '{}',
   tasks: false,
   webhook: false,
+  duplicate: false,
   locked: false,
   special: undefined as boolean | undefined,
   markdown: false,
@@ -64,14 +65,14 @@ vi.mock('@/stores/appStore', async () => {
         scope: { kind: 'externalNotification', channelId: 'second', index: 1 },
       }] : [],
       notificationDeliveryHistory: {
-        generation: 0, pendingTests: new Map(), channels: {},
+        generation: 0, manual: new Map(),
         latest: settings.webhook ? { at: 0, source: 'test', results: [] } : null,
       },
       externalNotification: {
         configs: settings.markdown ? [
           { id: 'sample', type: 'qqBot', appId: '', appSecret: '', userOpenid: '', format: 'markdown' },
         ] : settings.webhook ? ['first', 'second'].map((id) => ({
-          id, type: 'customWebhook', enabled: id === 'second',
+          id: settings.duplicate ? 'duplicate' : id, type: 'customWebhook', enabled: id === 'second',
           url: settings.desktop ? `https://user:private@example.org/private/${id}?token=private` : '', headers: '', body: settings.body,
         })) : [],
         delivery: { ...defaultExternalNotificationSettings.delivery, enable: !settings.desktop, sendOnRadiantCatch: settings.special, detailLevel: settings.detailLevel },
@@ -473,4 +474,31 @@ it('matches tree interval input validation without changing legacy fishing optio
   for (const minutes of ['+1', '0001', '', '0', '10000']) {
     expect(taskInterval({ ...toggle, TreeChopping_IntervalMinutes: { type: 'input', values: { minutes } } }, spec)).toBe('invalid');
   }
+});
+
+it('disables duplicate destinations and permits individual removal', () => {
+  settings.duplicate = settings.webhook = true;
+  try {
+    const markup = renderToStaticMarkup(createElement(NotificationSection));
+    const cards = markup.match(/<article.*?<\/article>/gs)!;
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      expect(card).toContain(i18n.t('notification.duplicateId'));
+      expect(card).toContain(i18n.t('common.delete'));
+      expect(card).not.toContain(i18n.t('notification.sendTest'));
+      expect(card).not.toContain('<input');
+    }
+  } finally {
+    settings.duplicate = settings.webhook = false;
+  }
+});
+
+it('renders resolved preview data independently of UI settings', async () => {
+  const { reportPreview } = await import('@/notifications/reportPreview');
+  const example = reportPreview({
+    language: 'ja-JP', date: '02-29', fish: { goldFish: 'gold', purpleFish: 'purple' },
+    t: (key, values) => values ? String(values.goldFish) : key + ' 12-16',
+  }, 'detailed', true, 'progress');
+  expect(example.title).toContain('02-29');
+  expect(example.content).toContain('gold');
 });

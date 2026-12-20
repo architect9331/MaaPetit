@@ -1318,6 +1318,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             return AimResult("hit_cast", world.capture(), drop_xy=(int(kwargs["initial_target"].cx), int(kwargs["initial_target"].cy)))
 
         def _fake_reel(*_args, **_kwargs):
+            self.assertFalse(_kwargs["bite_probe"].fast)  # Existing configs omit fast_bite.
             if "leg1" not in caught_spots and world.wx < 1.0:
                 caught_spots.add("leg1")
                 return CastCaught(name="鲤鱼", rarity="blue")
@@ -2430,13 +2431,20 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             t = kwargs["initial_target"]
             return AimResult("hit_cast", world.capture(), drop_xy=(int(t.cx), int(t.cy)))
 
+        probes = []
+
         def _fake_reel(*_args, **_kwargs):
+            probe = _kwargs["bite_probe"]
+            self.assertTrue(probe.fast)
+            self.assertEqual(probe.center, (int(remaining_school[0].cx), int(remaining_school[0].cy)))
+            probes.append(probe)
             remaining_school.pop(0)
             return CastCaught(name="鲫鱼")
 
         result = self._run_world(
             world,
-            params={"route_end_mode": "stop", "max_catches": 2, "max_grid_steps": 50, "no_catch_stop_minutes": 0},
+            params={"route_end_mode": "stop", "max_catches": 2, "max_grid_steps": 50,
+                    "no_catch_stop_minutes": 0, "fast_bite": True},
             fish_detector_fn=_detect_school,
             aim_side_effect=_fake_aim,
             reel_side_effect=_fake_reel,
@@ -2444,6 +2452,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertTrue(result.succeeded)
         self.assertEqual(result.catches, 2)
         self.assertEqual(len(wy_at_casts), 2)
+        self.assertIsNot(probes[0], probes[1])
         # Both catches happened at the exact same spot via school chaining!
         self.assertAlmostEqual(wy_at_casts[0], wy_at_casts[1], places=3)
 
@@ -3080,16 +3089,20 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             water_px=int(np.count_nonzero(wm)),
         )
         far_fish = [FishShadow(cx=960.0, cy=360.0, area_px=2000, peak_contrast=87.0, box=(920, 340, 80, 40), dist_to_player=360.0, is_gold=False, source="ai_fish")]
+        probe = ilf.BiteProbe(True, (848, 342))
         chk_bob, _ = ilf._make_inland_escape_checker(
             lambda _f: far_fish,
             (848, 342),  # drifted ~100px toward far_fish (within 125px bobber guard radius)
+            bite_probe=probe,
             segment_frame=lambda _f: fake_seg,
             detect_fish_with_water=lambda _f, _w: far_fish,
         )
         # Check 1 records pending bobber (still on drop_xy); Check 2 confirms static bobber -> switches to (748, 332);
         # Checks 2, 3, 4 + recheck frame see far_fish 214px away from real bobber -> triggers escape!
         self.assertFalse(chk_bob(_tick_frame(bobber_frame, 1), 102.7, 100.0))
+        self.assertEqual(probe.center, (848, 342))
         self.assertFalse(chk_bob(_tick_frame(bobber_frame, 2), 103.1, 100.0))
+        self.assertEqual(probe.center, detect_inland_bobber(bobber_frame, wm))
         self.assertFalse(chk_bob(_tick_frame(bobber_frame, 3), 103.5, 100.0))
         self.assertFalse(chk_bob(_tick_frame(bobber_frame, 4), 103.9, 100.0))
         self.assertTrue(chk_bob(_tick_frame(bobber_frame, 5), 103.96, 100.0))

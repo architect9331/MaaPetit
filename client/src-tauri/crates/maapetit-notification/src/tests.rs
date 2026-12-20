@@ -1,4 +1,11 @@
 use super::*;
+use super::qq::{
+    chunk_text, markdown_chunks, qq_payload, send_qq_bot, split_markdown_lines, QqService,
+    QQ_MARKDOWN_LIMIT, QQ_TEXT_CHUNK_LIMIT, QQ_TOKEN_CACHE,
+};
+use super::submission::{before_deadline, Progress};
+use std::sync::atomic::Ordering;
+use super::webhook::{escape_json_string, render_custom_body, parse_custom_headers};
 
 #[test]
 fn markdown_escape_keeps_midline_hashes_and_escapes_block_markers() {
@@ -19,13 +26,23 @@ fn plain_test_notifications_keep_the_source_in_every_locale() {
     for locale in ["zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "vi-VN"] {
         for kind in ["customWebhook", "qqBot"] {
             let mut config = delivery_config(kind);
-            let before = chrono::Local::now().format("%m-%d").to_string();
-            let (title, body) = test_message(&mut config, Some(locale));
-            let after = chrono::Local::now().format("%m-%d").to_string();
-            assert!(title.starts_with(&before) || title.starts_with(&after));
+            let date = chrono::NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
+            let (title, body) = test_message(&mut config, Some(locale), date);
+            assert!(title.starts_with("02-29"));
             assert!(body.contains("MaaPetit"));
             assert!(config.qq_markdown.is_none());
         }
+    }
+}
+
+#[test]
+fn test_title_uses_the_local_calendar_day() {
+    let instant = chrono::DateTime::parse_from_rfc3339("2025-12-31T23:30:00Z").unwrap();
+    for (hours, expected) in [(-8, "12-31"), (8, "01-01")] {
+        let zone = chrono::FixedOffset::east_opt(hours * 3600).unwrap();
+        let date = instant.with_timezone(&zone).date_naive();
+        let (title, _) = test_message(&mut delivery_config("qqBot"), Some("en-US"), date);
+        assert!(title.starts_with(expected));
     }
 }
 
@@ -107,7 +124,7 @@ fn weixin_rejection_and_missing_ack_have_distinct_feedback() {
     ] {
         let mut progress = DeliveryProgress::simulated_response();
         progress.finish(Err((code, "fixture".into())));
-        let result = progress.snapshot(&config, false);
+        let result = progress.snapshot(&config.id, &config.kind, false);
         assert_eq!(result.status, status);
         check_diagnostic(&result);
         if !matches!(code, DeliveryCode::WeixinCandidate) {
@@ -123,7 +140,7 @@ fn expired_weixin_consent_never_reports_a_broken_binding_or_an_in_flight_send() 
     progress.prepare(1, 1, DeliveryPhase::Connect);
     let result = progress.begin_send(Deadline::now() + Duration::from_secs(1), || false);
     progress.finish(result);
-    let receipt = progress.snapshot(&config, false);
+    let receipt = progress.snapshot(&config.id, &config.kind, false);
     assert_eq!(receipt.status, DeliveryStatus::NotAttempted);
     assert_eq!(receipt.current_segment.state, SegmentState::NotStarted);
     assert!(matches!(
@@ -166,14 +183,14 @@ fn delivery_snapshot_keeps_legacy_shape_and_prioritizes_in_flight() {
     progress.accept();
     progress.prepare(2, 2, DeliveryPhase::Token);
     assert_eq!(
-        progress.snapshot(&config, true).status,
+        progress.snapshot(&config.id, &config.kind, true).status,
         DeliveryStatus::Partial
     );
 
     progress
         .begin_send(Deadline::now() + Duration::from_secs(1), || true)
         .unwrap();
-    let result = progress.snapshot(&config, true);
+    let result = progress.snapshot(&config.id, &config.kind, true);
     assert_eq!(result.status, DeliveryStatus::Unknown);
     assert_eq!(result.accepted_segments, 1);
     assert_eq!(result.current_segment.state, SegmentState::Unknown);
@@ -196,7 +213,7 @@ fn delivery_snapshot_keeps_legacy_shape_and_prioritizes_in_flight() {
 
     progress.accept();
     assert_eq!(
-        progress.snapshot(&config, true).status,
+        progress.snapshot(&config.id, &config.kind, true).status,
         DeliveryStatus::Accepted
     );
 }
@@ -393,7 +410,7 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
         let progress = Progress::default();
         run_async(async {
             let result = send_qq_bot(
-                &config,
+                &qq::Qq::from(config.clone()),
                 "test",
                 content,
                 Deadline::now() + Duration::from_secs(3),
@@ -407,7 +424,7 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
         assert!(
             matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
         );
-        let result = progress.lock().unwrap().snapshot(&config, false);
+        let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
         assert_eq!(result.status, expected, "{case}");
         if matches!(case, "friend" | "friend_after_receipt") {
             assert_eq!(result.current_segment.state, SegmentState::Rejected);
@@ -499,7 +516,7 @@ fn qq_revocation_during_token_or_first_reply_stops_the_next_submission() {
         };
         run_async(async {
             let result = send_qq_bot(
-                &config,
+                &qq::Qq::from(config.clone()),
                 "test",
                 &"a".repeat(QQ_TEXT_CHUNK_LIMIT + 1),
                 Deadline::now() + Duration::from_secs(3),
@@ -514,7 +531,7 @@ fn qq_revocation_during_token_or_first_reply_stops_the_next_submission() {
         });
         let listener = server.join().unwrap();
         assert!(matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
-        let result = progress.lock().unwrap().snapshot(&config, false);
+        let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
         assert_eq!(result.status, expected, "{stage}");
         assert_eq!(result.accepted_segments, usize::from(stage == "accepted"));
         assert_eq!(result.current_segment.index, Some(index));
@@ -560,7 +577,7 @@ fn token_deadline_leaves_message_unattempted() {
             api_url: &url,
         };
         let result = send_qq_bot(
-            &config,
+            &qq::Qq::from(config.clone()),
             "test",
             "test",
             Deadline::now() + Duration::from_secs(1),
@@ -571,7 +588,7 @@ fn token_deadline_leaves_message_unattempted() {
         progress.lock().unwrap().finish(result);
     });
     server.join().unwrap();
-    let result = progress.lock().unwrap().snapshot(&config, false);
+    let result = progress.lock().unwrap().snapshot(&config.id, &config.kind, false);
     assert_eq!(result.status, DeliveryStatus::NotAttempted);
     assert!(matches!(result.phase, DeliveryPhase::Token));
     assert!(matches!(
@@ -834,20 +851,16 @@ fn custom_post_keeps_headers_and_expands_json_strings_once() {
     let title = "\"header\" 🦀";
     let content = "line one\nline two\\{time} {title} {content}";
     run_async(async {
-        let progress = Progress::default();
-        send_webhook(
-            &config,
-            title,
-            content,
-            Deadline::now() + Duration::from_secs(15),
-            &progress,
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            progress.lock().unwrap().snapshot(&config, false).status,
-            DeliveryStatus::Accepted
-        );
+        // A new event supplies only its payload. Exercise the public batch
+        // entry point, including target preparation and the v2 receipt.
+        let results = send_external_notifications_v2(vec![config], title.into(), content.into()).await;
+        assert_eq!(results.len(), 1);
+        let receipt = serde_json::to_value(&results[0]).unwrap();
+        assert_eq!(receipt["id"], "mock");
+        assert_eq!(receipt["type"], "customWebhook");
+        assert_eq!(receipt["status"], "accepted");
+        assert_eq!(receipt["acceptedSegments"], 1);
+        assert_eq!(receipt["currentSegment"]["state"], "accepted");
     });
 
     let request = server.join().unwrap();
@@ -1327,7 +1340,7 @@ fn explicit_second_rejection_preserves_first_acceptance_in_diagnostics() {
         DeliveryCode::QqRejected,
         "private-body https://unique.invalid Authorization: Bearer token".into(),
     )));
-    let result = progress.snapshot(&delivery_config("qqBot"), false);
+    let result = progress.snapshot("fixture", "qqBot", false);
     let wire = serde_json::to_value(&result).unwrap();
     assert_eq!(wire["status"], "partial");
     assert_eq!(wire["acceptedSegments"], 1);

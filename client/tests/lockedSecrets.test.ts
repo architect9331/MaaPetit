@@ -289,7 +289,7 @@ describe('lockedSecrets utilities', () => {
     expect(settings.configs).toHaveLength(2);
     expect(settings.configs[0].id).toBe(makeLegacyChannelId(0));
     expect(settings.configs[1].id).not.toBe('');
-    expect(settings.configs[1].id).not.toBe(makeLegacyChannelId(1));
+    expect(settings.configs[1].id).toBe(makeLegacyChannelId(1));
   });
 
   it('keeps raw config indices when invalid channels precede a locked legacy channel', () => {

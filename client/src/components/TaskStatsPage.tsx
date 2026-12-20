@@ -868,7 +868,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
   );
 
   return (
-    <PageFrame scrollKey={`${reportKind}:${activeTab}`}>
+    <PageFrame scrollKey={`${reportKind}:${activeTab}`} className="mp-stats-layout">
       <PageHeader
         title={t('redesign.nav.statistics')}
         leading={

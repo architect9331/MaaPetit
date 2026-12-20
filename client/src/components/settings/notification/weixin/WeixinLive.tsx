@@ -8,6 +8,7 @@ import { ChannelAutomatic } from '../ChannelAutomatic';
 import { invoke } from '@tauri-apps/api/core';
 import { handleWeixinStartError, confirmWeixin, currentWeixin, restoreWeixinSession, saveWeixinAutomatic, unlinkWeixin, useWeixinSession } from '@/utils/weixinSession';
 import { useAppStore } from '@/stores/appStore';
+import { testKey } from '@/utils/notificationDeliveryHistory';
 import { testWeixinNotification } from '@/utils/sendExternalNotification';
 
 
@@ -60,11 +61,16 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
   const [action, setAction] = useState<'view' | 'remove' | 'rebind'>('view');
   const removing = action === 'remove';
   const rebinding = action === 'rebind';
-  const testing = useAppStore(state => state.notificationDeliveryHistory.pendingTests.has(id));
-  const delivery = useAppStore(state => state.notificationDeliveryHistory.channels[id]);
+  const delivery = useAppStore(state => state.notificationDeliveryHistory.manual.get(testKey({ type: 'clawbotLive', id })));
+  const testing = delivery?.result === null;
+  const reportCandidate = useAppStore(state => {
+    const latest = state.notificationDeliveryHistory.latest;
+    return latest?.source === 'run' && latest.results.some(result =>
+      result.type === 'clawbotLive' && result.id === id && result.safeErrorCode === 'weixin_candidate');
+  });
   const result = delivery?.result;
   const feedback = result?.safeErrorCode === 'weixin_candidate'
-    ? t(delivery.source === 'test' ? 'notification.binding.checkTest' : 'notification.binding.checkReport')
+    ? t('notification.binding.checkTest')
     : result?.error ?? (result?.status === 'unknown' ? t('notification.binding.unknown') : '');
   const disabled = testing || busy || rebinding;
   const expanded = !id || editing;
@@ -154,6 +160,11 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
         {(!id || rebinding) && !error && <BindingSteps saving={busy} replaceId={id || undefined}
           onCancel={() => setAction('view')} />}
       </div>}
+      {id && reportCandidate && (
+        <div role="status" className="px-4 py-2 border-t border-border text-xs text-text-secondary">
+          {t('notification.binding.checkReport')}
+        </div>
+      )}
       {id && (testing || feedback || result) && (
         <div role="status" className="px-4 py-2 border-t border-border bg-bg-elevated text-xs text-text-secondary">
           {testing ? t('notification.testSending') : result && (
