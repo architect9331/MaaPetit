@@ -28,6 +28,8 @@ After picking up an old drop, the task rechecks the position and faces the trunk
 
 Keep the UID in the bottom-right corner visible. The task requires two consecutive matching readings before starting a harvest. It checks the account at each tree and retries on up to two fresh frames if the UID is unreadable. A different account or three unreadable frames pause the task before it reserves any swings for that tree. You can still scan with a blank code. Reservations made without an account in an earlier version prevent repeat swings for the day and carry no wood credit.
 
+Scans save all candidate trees from the picker in `orchard/candidates.json`. Navigation and pickup avoid unselected trunks. Only selected trees count toward the task. Older scans can use the matching picker page. Rescan if the candidates are missing or out of date. Mark exclusions around trees missing from the map.
+
 ### Reading results
 
 - The overlay lists credited trees and those still awaiting verification separately. A tree needs both a credible stamina decrease and a new wood notification to receive credit. A smaller drop than three points with wood received is marked as partial. Old drops and wood picked up after switching trees count only towards the total.
