@@ -135,6 +135,36 @@ def test_bad_star_code_message_stops_without_resending():
     rt.sleep.assert_not_called()
 
 
+@pytest.mark.parametrize("width,height,paste,visit_y", [
+    (1280, 720, (860, 339), 487),
+    (1280, 800, (860, 341), 474),
+    (1920, 1200, (860, 341), 474),
+    (2560, 1080, (805, 339), 487),
+    (3440, 1440, (803, 339), 487),
+])
+def test_english_panel_geometry(width, height, paste, visit_y):
+    view = GameViewport((width, height), 0, height)
+    frame = np.zeros_like(screen())
+    # Position a real icon and mark the centres of the three English labels.
+    icon = cv2.resize(star._template("star_code_paste"), None, fx=view.horizontal_scale, fy=view.vertical_scale)
+    h, w = icon.shape
+    left, top = paste[0] - w // 2, paste[1] - h // 2
+    frame[top:top+h, left:left+w] = icon[:, :, None]
+    for x, y, value in ((658, 487, 1), (551, 162, 2), (552, 180, 3)):
+        frame[round(360 + (y - 360) * view.vertical_scale), view.panel_x(x)] = value
+    with patch.object(star, "_read_label", side_effect=lambda crop: {1: "Visit", 2: "Use Star", 3: "Code"}.get(int(crop.max()), "")):
+        detected, visit = star.panel(frame, view)
+        assert detected == pytest.approx(paste, abs=1)
+        assert visit == (640, visit_y)
+        frame[visit_y, :] = 0
+        assert star.panel(frame, view) is None
+
+
+def test_region_allows_spacing_but_preserves_separator():
+    with patch.object(star, "_read_label", return_value=" USA - "):
+        assert star._panel_region(screen(), (860, 339), (640, 487)) == "USA-"
+
+
 def test_main_menu_to_multiplayer_to_use_tab():
     rt = Mock(stopped=False)
     hud = np.zeros((720, 1280, 3), np.uint8)
@@ -257,10 +287,11 @@ def test_star_visit_unknown_prompt_times_out_without_input():
     rt.press_key.assert_not_called()
 
 
-def test_star_visit_home_requires_two_consecutive_frames():
+@pytest.mark.parametrize("label", ["回家", "Return Home", "Go Home"])
+def test_star_visit_home_requires_two_consecutive_frames(label):
     rt = Mock(stopped=False)
     rt.capture.return_value = np.zeros_like(screen())
-    home = [OCRHit("回家", (770, 55, 55, 24))]
+    home = [OCRHit(label, (770, 55, 55, 24))]
     rt.ocr.side_effect = [home, [], home, home]
     assert star._wait_for_arrival(rt)
     assert rt.capture.call_count == 4

@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from maapetit.agent.daily.runtime import Runtime, RESOURCE
-from maapetit.agent.game_view import GameViewport, hud_point
+from maapetit.agent.game_view import GameViewport, REFERENCE_VIEWPORT, hud_point, scale_vertical_roi
 from maapetit.agent.img_types import Frame
 from maapetit.agent.mac.controller import MacController
 from maapetit.agent.ort_ctypes import create_ort_session
@@ -24,11 +24,13 @@ type Point = tuple[int, int]
 _RETURN_HOME_ROI = (740, 43, 155, 57)
 
 
-def _home_roi(rt: Runtime) -> tuple[int, int, int, int]:
+def _viewport(rt: Runtime) -> GameViewport:
     viewport = getattr(rt, "frame_viewport", None)
-    if isinstance(viewport, GameViewport):
-        return viewport.anchor_roi(_RETURN_HOME_ROI)
-    return _RETURN_HOME_ROI
+    return viewport if isinstance(viewport, GameViewport) else REFERENCE_VIEWPORT
+
+
+def _home_roi(rt: Runtime) -> tuple[int, int, int, int]:
+    return _viewport(rt).anchor_roi(_RETURN_HOME_ROI)
 
 
 def normalize_code(value: object) -> str:
@@ -65,25 +67,34 @@ def match(gray: Frame, name: str, roi: tuple[int, int, int, int], *, invert: boo
     return point
 
 
-def _english_use_tab(gray: Frame) -> bool:
-    return (_read_label(gray[151:172, 511:591]).replace(" ", "") == "UseStar"
-            and _read_label(gray[168:192, 515:589]) == "Code")
+def _panel_point(view: GameViewport, x: int, y: int) -> Point:
+    return view.panel_x(x), round(360 + (y - 360) * view.vertical_scale)
 
 
-def panel(frame: Frame) -> tuple[Point, Point] | None:
+def _panel_label(gray: Frame, view: GameViewport, roi: tuple[int, int, int, int]) -> str:
+    x, y, w, h = scale_vertical_roi(view.panel_roi(roi), view.vertical_scale, anchor_y=360)
+    return _read_label(gray[y:y+h, x:x+w]).replace(" ", "").casefold()
+
+
+def _english_use_tab(gray: Frame, view: GameViewport) -> bool:
+    return (_panel_label(gray, view, (511, 151, 80, 21)) == "usestar"
+            and _panel_label(gray, view, (515, 168, 74, 24)) == "code")
+
+
+def panel(frame: Frame, view: GameViewport = REFERENCE_VIEWPORT) -> tuple[Point, Point] | None:
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     paste = match(gray, "star_code_paste", (745, 277, 207, 125))
     if not paste:
         return None
     visit = match(gray, "star_code_visit", (535, 427, 210, 115), invert=True)
-    if visit and abs(visit[0] - 656) < 14 and match(gray, "star_code_use", (424, 115, 227, 126)):
+    if visit and abs(visit[0] - view.panel_x(656)) < 14 and match(gray, "star_code_use", (424, 115, 227, 126)):
         return paste, (640, visit[1])
-    # English uses a two-line tab and a shorter Visit label. Only inspect
-    # these fixed controls after identifying the shared paste icon.
-    if (abs(paste[0] - 860) <= 5 and abs(paste[1] - 339) <= 5
-            and _read_label(gray[467:506, 620:697]) == "Visit"
-            and _english_use_tab(gray)):
-        return paste, (640, 487)
+    # The English panel is centred on both axes, unlike the edge-anchored HUD.
+    px, py = _panel_point(view, 860, 339)
+    if (abs(paste[0] - px) <= 5 and abs(paste[1] - py) <= 5
+            and _panel_label(gray, view, (620, 467, 77, 39)) == "visit"
+            and _english_use_tab(gray, view)):
+        return paste, _panel_point(view, 640, 487)
     return None
 
 
@@ -217,12 +228,12 @@ def open_panel(rt: Runtime, *, expired: Callable[[], bool] = _no_deadline) -> Fr
         if expired() or rt.stopped:
             return None
         frame = rt.capture()
-        if panel(frame):
+        if panel(frame, _viewport(rt)):
             return frame
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         tab = match(gray, "star_code_use", (424, 115, 227, 126), invert=True)
-        if not tab and stage < 3 and _english_use_tab(gray):
-            tab = (552, 170)
+        if not tab and stage < 3 and _english_use_tab(gray, _viewport(rt)):
+            tab = _panel_point(_viewport(rt), 552, 170)
         if tab and stage < 3:
             if expired() or not rt.click(*tab):
                 return None
@@ -281,7 +292,7 @@ def _close_failed_panel(rt: Runtime, expired: Callable[[], bool]) -> None:
         if rt.stopped or expired():
             return
         frame = rt.capture()
-        if panel(frame) is None:
+        if panel(frame, _viewport(rt)) is None:
             entry = rt.find_text(("星空码", "星旅码", "Star Code", "StarCode"), roi=(0, 400, 490, 320), frame=frame, exact=True)
             if entry and entry.score >= .80 and not rt.stopped and not expired():
                 rt.press_key("Esc", post_delay=.45)
@@ -314,7 +325,7 @@ def _clear_row(rt: Runtime, buttons: Controls, expired: Callable[[], bool]) -> l
         if expired() or rt.stopped or not rt.press_key(8, post_delay=.12):
             return None
         current = rt.capture()
-        found = panel(current)
+        found = panel(current, _viewport(rt))
         if found is None or not _same_panel(found, buttons):
             return None
         cells = _cell_ink(current, *found)
@@ -334,7 +345,7 @@ def _type_empty_row(rt: Runtime, code: str, controls: Controls, expired: Callabl
             if rt.stopped or expired():
                 return False
             frame = rt.capture()
-            found = panel(frame)
+            found = panel(frame, _viewport(rt))
             if found is None or not _same_panel(found, controls):
                 rt.log("星空码：输入面板消失或位置变化，停止按键。", kind="failure")
                 return False
@@ -370,7 +381,7 @@ def _keyboard(rt: Runtime, code: str, buttons: Controls, previous: list[Frame],
         if rt.stopped or expired():
             return None
         frame = rt.capture()
-        found = panel(frame)
+        found = panel(frame, _viewport(rt))
         if found is None or not _same_panel(found, buttons):
             rt.log("星空码：未确认原面板，取消拜访。", kind="failure")
             return None
@@ -390,7 +401,7 @@ def _panel_region(frame: Frame, paste: Point, target: Point) -> str:
     x, y = target[0], paste[1]
     scale = (paste[0] - x) / 220
     label = frame[y-18:y+18, x-round(255 * scale):x-round(164 * scale)]
-    return _read_label(cv2.cvtColor(label, cv2.COLOR_BGR2GRAY)).strip().upper()
+    return _read_label(cv2.cvtColor(label, cv2.COLOR_BGR2GRAY)).replace(" ", "").upper()
 
 
 def _submit_visit(rt: Runtime, value: str, *, expired: Callable[[], bool]) -> bool:
@@ -401,7 +412,7 @@ def _submit_visit(rt: Runtime, value: str, *, expired: Callable[[], bool]) -> bo
     frame = open_panel(rt, expired=expired)
     if expired() or rt.stopped:
         return False
-    buttons = panel(frame) if frame is not None else None
+    buttons = panel(frame, _viewport(rt)) if frame is not None else None
     if buttons is None or frame is None:
         rt.log("未找到「使用星空码」，请打开该面板后重试。", kind="failure")
         return False
@@ -432,7 +443,7 @@ def _submit_visit(rt: Runtime, value: str, *, expired: Callable[[], bool]) -> bo
             return False
         # Wine may ignore keyboard input. Only retry if the row stayed empty.
         retry = rt.capture()
-        found = panel(retry)
+        found = panel(retry, _viewport(rt))
         if found is None or not _same_panel(found, buttons) or filled_cells(retry, *found):
             rt.log("星空码：未确认空输入框，取消粘贴和拜访。", kind="failure")
             return False
@@ -450,7 +461,7 @@ def _mac_paste(rt: Runtime, code: str, buttons: Controls, previous: list[Frame],
             if expired() or rt.stopped:
                 return False
             check = rt.capture()
-            found = panel(check)
+            found = panel(check, _viewport(rt))
             if found is None or not _same_panel(found, buttons) or filled_cells(check, *found) != count:
                 rt.log("星空码：粘贴前面板或输入内容发生变化。", kind="failure")
                 return False
@@ -460,7 +471,7 @@ def _mac_paste(rt: Runtime, code: str, buttons: Controls, previous: list[Frame],
                 if expired() or rt.stopped:
                     return False
                 current = rt.capture()
-                controls = panel(current)
+                controls = panel(current, _viewport(rt))
                 if controls and _paste_ready(current, controls, previous, verify=body if attempt >= 3 else ""):
                     break
                 rt.sleep(.16)
@@ -486,7 +497,7 @@ def _mac_paste(rt: Runtime, code: str, buttons: Controls, previous: list[Frame],
     if expired() or rt.stopped:
         return False
     final = rt.capture()
-    latest = panel(final)
+    latest = panel(final, _viewport(rt))
     if (controls is None or latest is None or not _same_panel(latest, controls)
             or (region and _panel_region(final, *latest) != region + separator)
             or not _paste_ready(final, latest, previous, verify=body) or rt.stopped):
@@ -519,7 +530,7 @@ def _wait_for_arrival(rt: Runtime, *, timeout: float = 90.0, expired: Callable[[
         if not pending and re.search(r"(?:访问|拜访)请求已(?:发出|发送)|已发送(?:访问|拜访)请求", text):
             pending = True
             rt.log("星空码拜访：请求已发出，等待对方回应。", kind="waiting_response")
-        if panel(frame) is None:
+        if panel(frame, _viewport(rt)) is None:
             if has_visit_skip_prompt(labels):
                 if not rt.press_key("Esc", post_delay=.65) or rt.stopped:
                     return False
