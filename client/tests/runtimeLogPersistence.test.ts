@@ -71,12 +71,18 @@ it('drops restored HTML in Node and keeps the plain-text message', () => {
 it('purifies backend HTML merged into the live log store', () => {
   const html = '<strong>Focus</strong><img src="x" onerror="alert(1)">';
   const taskEvent = { kind: 'started' as const, taskId: 42 };
+  const entry: LogEntry = {
+    id: rawEntry.id,
+    timestamp: new Date(rawEntry.timestamp),
+    type: 'focus',
+    message: rawEntry.message,
+    html,
+    taskEvent,
+  };
   browser.supported = true;
   sanitize.mockReturnValue('<strong>Focus</strong><img src="x">');
 
-  const merged = persistence.mergeRuntimeLogs(100, {
-    tab: [{ ...rawEntry, html, taskEvent }],
-  });
+  const merged = persistence.mergeRuntimeLogs(100, { tab: [entry] });
 
   expect(merged.tab[0].html).toBe('<strong>Focus</strong><img src="x">');
   expect(merged.tab[0].taskEvent).toEqual(taskEvent);
