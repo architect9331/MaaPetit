@@ -1004,6 +1004,11 @@ class _FakeAudio:
     ) -> tuple[float, list[AudioNote]]:
         return 0.0, []
 
+    stats: dict[str, object] = {}   # what ``diagnostics`` gives
+
+    def diagnostics(self) -> dict[str, object]:
+        return dict(self.stats)
+
 
 def _virtual_sleep(clock: list[float]):
     def sleep(sec: float) -> bool:
@@ -1021,11 +1026,12 @@ def _run_audio_session(
     log_fn: Callable[[str], None] | None = None,
     song: SongCard | None = None,
     initial_ts: float = 100.0,
+    adapter: _FakeAdapter | None = None,
 ) -> tuple[rv.RhythmSessionResult, _FakeController]:
     if controller is None:
         controller = _FakeController(clock)
     res = rv.run_rhythm_session(
-        _FakeAdapter(),
+        adapter if adapter is not None else _FakeAdapter(),
         controller,
         _NoVision(),
         capture_frame=_no_capture,
@@ -1310,6 +1316,9 @@ class TestRhythmSessionAudioOnly(unittest.TestCase):
         self.assertLess(clock[0], 105.0)
         self.assertEqual(controller.events, [])
         self.assertEqual(sum("相位钟出错" in line for line in logs), 1, logs)
+        self.assertTrue(res.report.phase_error)
+        self.assertEqual(res.report.end, "no_phase")
+        self.assertEqual(res.report.failures(res.outcome, res.rounds), ["phase_error", "no_rounds"])
 
     def test_audio_chart_schedules_clicks_with_canonical_bar(self) -> None:
         clock = [100.0]
@@ -1695,6 +1704,34 @@ class TestRhythmSessionAudioFallback(unittest.TestCase):
         self.assertIn("节奏挑战：音频采集暂不可用（device removed），本次使用视觉识别。", logs)
         self.assertTrue(any("视觉识别到 WD" in line for line in logs))
 
+    def test_the_report_says_why_audio_did_not_run(self) -> None:
+        for stats, want in (({"error": "silent"}, "silent"), ({"error": "capture"}, "capture"), ({}, "unavailable")):
+            with self.subTest(want=want):
+                clock = [100.0]
+                audio = _FakeAudio(clock, [], active=False)
+                audio.stats = stats
+                res, _, _ = self._run_vision_round(audio, clock)
+
+                report = res.report
+                self.assertEqual(report.mode, "vision")
+                self.assertEqual(report.audio_fallback, want)
+                self.assertEqual(report.end, "no_banner")
+                self.assertEqual(report.failures(res.outcome, res.rounds), ["audio_fallback"])
+
+    def test_a_vision_session_reports_how_fast_it_sampled(self) -> None:
+        clock = [100.0]
+        res, keys, _ = self._run_vision_round(None, clock)
+
+        report = res.report
+        self.assertEqual(keys, [ord("W"), ord("D")])
+        self.assertEqual((report.mode, report.entry, report.end), ("vision", "LISTEN", "no_banner"))
+        self.assertIsNone(report.audio_fallback)
+        self.assertEqual(len(report.fps), 1)
+        self.assertGreater(report.fps[0], 50.0)    # a frame every 16 ms
+        self.assertEqual(report.presses, 2)
+        self.assertIsNone(report.event(outcome=res.outcome, rounds=res.rounds, notes_played=res.notes_played,
+                                       avg_bar_sec=res.avg_bar_sec, duration_s=4.0))
+
     def test_failed_audio_start_runs_the_session_on_vision(self) -> None:
         clock = [100.0]
 
@@ -1710,6 +1747,138 @@ class TestRhythmSessionAudioFallback(unittest.TestCase):
         self.assertEqual(keys, [ord("W"), ord("D")])
         self.assertEqual(audio.phase_calls, 0)
         self.assertIn("节奏挑战：音频采集启动失败（device lost），本次使用视觉识别。", logs)
+        self.assertEqual(res.report.audio_fallback, "error")
+        self.assertEqual(res.report.mode, "vision")
+
+
+class TestRhythmSessionReport(unittest.TestCase):
+    """An audio session fills its failure report (``rhythm_report``), logging or not."""
+
+    def test_a_chart_session_reports_its_rounds_presses_and_audio(self) -> None:
+        clock = [100.0]
+        audio = _ChartAudio(clock, _ROUND + [(200.0, "END")], [_plan([(0, "A"), (4, "W")])])
+        audio.stats = {"charts": True, "source": "process", "error": None, "feed_ms_p50": 1.5, "lost_blocks": 0}
+        res, _ = _run_audio_session(clock, audio)
+
+        report = res.report
+        self.assertEqual((report.mode, report.entry, report.end), ("audio", "LISTEN", "chart_end"))
+        self.assertTrue(report.charts)
+        self.assertEqual((report.chart_rounds, report.detected_rounds), (1, 0))
+        self.assertEqual((report.lock_round, report.locked_chart), (1, 3))
+        self.assertEqual(report.presses, 2)
+        self.assertEqual(report.audio_stats, {"source": "process", "feed_ms_p50": 1.5, "lost_blocks": 0})
+        self.assertEqual(report.card, "none")
+        self.assertIsNone(report.event(outcome=res.outcome, rounds=res.rounds, notes_played=res.notes_played,
+                                       avg_bar_sec=res.avg_bar_sec, duration_s=4.0))
+
+    def test_a_round_without_a_chart_plan_reports_why(self) -> None:
+        clock = [100.0]
+        audio = _ChartAudio(clock, _ROUND, [None], [AudioNote(100.5, "A", 0.9)])
+        audio.chart_rejection = Rejection("03 星空漫游指北·困难 R05/13", (0.0,), "lead", 1.2, 0, 0)
+        res, _ = _run_audio_session(clock, audio)
+
+        report = res.report
+        self.assertEqual((report.chart_rounds, report.detected_rounds), (0, 1))
+        self.assertEqual(dict(report.rejections), {"lead": 1})
+        self.assertEqual((report.empty_rounds, report.end), (0, "no_phase"))
+
+    def test_a_dropped_plan_reports_a_detected_round(self) -> None:
+        clock = [100.0]
+        audio = _ChartAudio(
+            clock, _ROUND, [_plan([(0, "A"), (4, "W")], provisional=True), None], [AudioNote(100.5, "D", 0.9)]
+        )
+        audio.chart_rejection = Rejection("03 星空漫游指北·困难 R05/13", (0.0, 4.0), "misses", 0.0, 2, 0)
+        res, _ = _run_audio_session(clock, audio)
+
+        report = res.report
+        self.assertEqual(report.dropped_plans, 1)
+        self.assertEqual((report.chart_rounds, report.detected_rounds), (0, 1))
+        self.assertEqual(dict(report.rejections), {"misses": 1})
+        self.assertIn("dropped_plan", report.failures(res.outcome, res.rounds))
+
+    def test_a_round_with_nothing_to_press_is_reported(self) -> None:
+        clock = [100.0]
+        res, _ = _run_audio_session(clock, _FakeAudio(clock, _ROUND))
+        self.assertEqual((res.rounds, res.report.empty_rounds), (1, 1))
+
+    def test_late_chart_notes_are_reported(self) -> None:
+        clock = [100.0]
+        audio = _ChartAudio(clock, _ROUND, [_plan([(0, "A"), (11, "W")], listen=99.0)])
+        res, _ = _run_audio_session(clock, audio)
+        self.assertEqual(res.report.late_skips, 1)
+
+    def test_presses_that_cannot_be_sent_are_reported(self) -> None:
+        class Background(_FakeAdapter):
+            capture_requires_foreground = True
+
+            def foreground(self) -> bool:
+                return False
+
+        clock = [100.0]
+        audio = _ChartAudio(clock, _ROUND, [_plan([(0, "A"), (4, "W")])])
+        res, controller = _run_audio_session(clock, audio, adapter=Background())
+
+        self.assertEqual(controller.events, [])
+        self.assertEqual((res.notes_played, res.report.failed_taps, res.report.presses), (0, 2, 0))
+
+    def test_how_the_clock_started_is_reported(self) -> None:
+        for how, beeps, delay, want in (
+            ("whoosh", None, 0.129, ("whoosh", None, 129)),
+            ("countdown", 2, 0.041, ("countdown", 2, 41)),
+            ("banner", None, None, ("banner", None, None)),
+        ):
+            with self.subTest(how=how):
+                clock = [100.0]
+                audio = _FakeAudio(clock, _ROUND)
+                audio.phase_source = how
+                audio.count_in_beeps = beeps
+                audio.banner_delay = delay
+                res, _ = _run_audio_session(clock, audio)
+                report = res.report
+                self.assertEqual((report.clock_start, report.count_in_beeps, report.banner_delay_ms), want)
+
+    def test_the_song_card_is_reported(self) -> None:
+        level = TestRhythmSessionSongCard.CARD
+        song = SongCard(numbers=(19, 20, 21), song="走一起去派对", level=None, seen_at=70.0,
+                        keep_until=300.0, text="走一起去派对")
+        for card, known, want in (
+            (level, ("chart 21",), "chart"),
+            (song, ("chart 19", "chart 20", "chart 21"), "song"),
+            (level, (), "unknown"),
+            (None, (), "none"),
+        ):
+            with self.subTest(want=want):
+                clock = [100.0]
+                audio = _ChartAudio(clock, _ROUND, [None])
+                audio.known_charts = known
+                res, _ = _run_audio_session(clock, audio, song=card)
+                self.assertEqual((res.report.card, res.report.card_dropped), (want, False))
+
+    def test_dropped_card_charts_are_reported(self) -> None:
+        class DroppingAudio(_ChartAudio):
+            def chart_round(self, start: float, bar: float):
+                self.known_charts = ()   # the tracker gave up on the card's charts
+                return super().chart_round(start, bar)
+
+        clock = [100.0]
+        audio = DroppingAudio(clock, _ROUND, [None])
+        audio.known_charts = ("chart 21",)
+        res, _ = _run_audio_session(clock, audio, song=TestRhythmSessionSongCard.CARD)
+        self.assertEqual((res.report.card, res.report.card_dropped), ("chart", True))
+        event = res.report.event(outcome=res.outcome, rounds=res.rounds, notes_played=res.notes_played,
+                                 avg_bar_sec=res.avg_bar_sec, duration_s=4.0)
+        assert event is not None
+        self.assertEqual(event["card"], "dropped")
+        self.assertIn("card_dropped", event["failures"])
+
+    def test_a_failing_diagnostics_leaves_the_audio_stats_out(self) -> None:
+        class NoStats(_ChartAudio):
+            def diagnostics(self) -> dict[str, object]:
+                raise RuntimeError("gone")
+
+        clock = [100.0]
+        res, _ = _run_audio_session(clock, NoStats(clock, _ROUND + [(200.0, "END")], [_plan([(0, "A")])]))
+        self.assertEqual((res.report.audio_stats, res.report.end), ({}, "chart_end"))
 
 
 class TestAssistRhythmAudioCleanup(unittest.TestCase):

@@ -15,7 +15,6 @@ Design follows MaaNikki's resident exploration architecture:
 """
 from __future__ import annotations
 
-import random
 import time as wall_time
 from typing import TYPE_CHECKING
 
@@ -1140,6 +1139,8 @@ class Exploration(Runtime):
         rhythm_failures = 0
         rhythm_bar_sum = 0.0
         rhythm_bar_n = 0
+        # Failure reports of rhythm sessions sent this run (``rhythm_report.EVENTS_PER_RUN``).
+        rhythm_reports = 0
         # Opened when the loop starts so the finally below always stops it.
         rhythm_audio: RhythmAudioRuntime | None = None
         cooking_clicks = 0
@@ -1173,7 +1174,7 @@ class Exploration(Runtime):
         def _loop() -> bool:
             nonlocal advances, choice_blocks, pickups, reels, eats, jumps, sprints, catches, bugs, rhythm_runs, cooking_clicks, crafting_clicks
             nonlocal jump_prompt_consumed, jump_prompt_missing_streak
-            nonlocal rhythm_rounds, rhythm_notes, rhythm_failures, rhythm_bar_sum, rhythm_bar_n
+            nonlocal rhythm_rounds, rhythm_notes, rhythm_failures, rhythm_bar_sum, rhythm_bar_n, rhythm_reports
             nonlocal harvest_last_passive_sig
             nonlocal footprints_claims, encyclopedia_claims
             nonlocal last_dialogue_seen_at
@@ -1366,26 +1367,29 @@ class Exploration(Runtime):
                                 rhythm_bar_sum += float(result.avg_bar_sec)
                                 rhythm_bar_n += 1
                             try:
+                                from maapetit.agent.rhythm_report import EVENTS_PER_RUN
                                 from maapetit.agent.telemetry import emit_event, get_perf_summary
 
-                                # Downsample completed rhythm sessions (10%) to avoid flooding
-                                # daily quotas; always emit non-completed outcomes for diagnosis.
-                                should_emit_rhythm = (
-                                    str(result.outcome) != "completed" or random.random() < 0.10
-                                )
-                                if should_emit_rhythm:
+                                # Only a session that went wrong reports (``rhythm_report``), and
+                                # only a few per run, so a song that keeps failing leaves the
+                                # day's events to the other tasks.
+                                report = getattr(result, "report", None)
+                                r_payload = None
+                                if report is not None and rhythm_reports < EVENTS_PER_RUN:
+                                    r_payload = report.event(
+                                        outcome=str(result.outcome),
+                                        rounds=int(result.rounds),
+                                        notes_played=int(result.notes_played),
+                                        avg_bar_sec=float(result.avg_bar_sec),
+                                        duration_s=rhythm_dur,
+                                    )
+                                if r_payload is not None:
                                     perf = get_perf_summary()
-                                    r_payload = {
-                                        "outcome": str(result.outcome),
-                                        "rounds": int(result.rounds),
-                                        "notes_played": int(result.notes_played),
-                                        "avg_bar_sec": round(float(result.avg_bar_sec), 3),
-                                        "duration_s": rhythm_dur,
-                                    }
                                     if "capture_ms_p50" in perf:
                                         r_payload["capture_ms_p50"] = perf["capture_ms_p50"]
                                         r_payload["capture_ms_p95"] = perf["capture_ms_p95"]
-                                    emit_event("rhythm_session", r_payload)
+                                    if emit_event("rhythm_session", r_payload):
+                                        rhythm_reports += 1
                             except Exception:
                                 pass
                             bar_note = f"，平均小节 {result.avg_bar_sec:.2f}s" if result.avg_bar_sec > 0 else ""
