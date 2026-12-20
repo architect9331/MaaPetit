@@ -827,30 +827,34 @@ def _pickup_after_chop(
     on_pickup_frame: Callable[[Frame], None] | None = None,
 ) -> tuple[str, int, str]:
     """A disabled pickup still needs the post-swing vitality check and blind route frame."""
-    if pickup_hold_s is not None:
-        runtime.sleep(wait_s)
-    if runtime.stopped:
-        return ("stopped", eaten_total, tree_dir)
-    if pickup_hold_s is not None:
-        _hold_binding_timed(adapter, "interact", max(0.20, pickup_hold_s))
-        runtime.sleep(0.14)
-
-    post_frame = runtime.capture()
-    if _has_vitality_exhausted_toast(runtime, post_frame):
-        return ("vitality_exhausted", eaten_total, tree_dir)
-
-    if (
-        pickup_hold_s is not None
-        and post_frame is not None
-        and pickup_detector is not None
-        and pickup_detector.ready
-        and pickup_detector.detect(post_frame, runtime=runtime) is not None
-    ):
-        _hold_binding_timed(adapter, "interact", 0.50)
-        runtime.sleep(0.12)
+    delay = wait_s if pickup_hold_s is not None else 0.0
+    holds = 0
+    retried = False
+    while True:
+        if delay > 0:
+            runtime.sleep(delay)
+        if runtime.stopped:
+            return ("stopped", eaten_total, tree_dir)
         post_frame = runtime.capture()
         if _has_vitality_exhausted_toast(runtime, post_frame):
             return ("vitality_exhausted", eaten_total, tree_dir)
+        if pickup_hold_s is None or holds == 2 or pickup_detector is None or not pickup_detector.ready:
+            break
+
+        # Interact can target a neighbour. Require a pickup prompt for both holds.
+        hit = pickup_detector.detect(post_frame, runtime=runtime) if post_frame is not None else None
+        if runtime.stopped:
+            return ("stopped", eaten_total, tree_dir)
+        if hit is None:
+            if holds or retried:
+                break
+            # Drops can appear a little after the swing settles.
+            retried = True
+            delay = 0.12
+            continue
+        _hold_binding_timed(adapter, "interact", max(0.20, pickup_hold_s) if not holds else 0.50)
+        delay = 0.14 if not holds else 0.12
+        holds += 1
 
     if on_pickup_frame is not None and post_frame is not None:
         on_pickup_frame(post_frame)

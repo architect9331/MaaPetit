@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -48,6 +48,41 @@ from maapetit.agent.tree_chopping_vision import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _stamp_interact(frame: np.ndarray, *, pickup: bool) -> None:
+    for x, name in ((830, "interact_f"), (875, "pickup_text")):
+        if not pickup and name == "pickup_text":
+            continue
+        path = ROOT / "resource" / "image" / "exploration" / f"{name}.png"
+        tpl = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+        y = 445 - tpl.shape[0] // 2
+        frame[y:y + tpl.shape[0], x:x + tpl.shape[1]] = tpl
+
+
+def test_tree_pickup_requires_current_prompt_before_each_interaction() -> None:
+    neighbour = np.zeros((720, 1280, 3), dtype=np.uint8)
+    _stamp_interact(neighbour, pickup=False)
+    wood = neighbour.copy()
+    _stamp_interact(wood, pickup=True)
+    for frames, expected in (
+        ([neighbour, neighbour], []),
+        ([None, None], []),
+        ([wood, neighbour], [1.0]),
+        ([None, wood, neighbour], [1.0]),
+        ([wood, wood, neighbour], [1.0, 0.5]),
+    ):
+        runtime = Mock(stopped=False)
+        runtime.capture.side_effect = frames
+        runtime.find_text.return_value = None
+        runtime.ocr.return_value = [SimpleNamespace(text="对话", box=(875, 430, 60, 30))]
+        observed = []
+        with patch.object(tc, "_hold_binding_timed") as hold:
+            result = tc._pickup_after_chop(runtime, Mock(), tc.PickupDetector(), 1.0, 2, "east",
+                                           on_pickup_frame=observed.append)
+        assert result == ("ok", 2, "east")
+        assert [call.args[1:] for call in hold.call_args_list] == [("interact", d) for d in expected]
+        assert observed == ([] if frames[-1] is None else [neighbour])
 
 
 def _stamp_axe_hud(frame: np.ndarray) -> None:
@@ -204,6 +239,7 @@ class _VirtualTileWorld:
         self.held: set[int] = set()
         self.logs: list[str] = []
         self.swings = 0
+        self.wood_available = False
         self.interact_holds: list[float] = []
         self.key_holds: list[tuple[int, float]] = []
         self.camera_moves: list[tuple[int, int]] = []
@@ -360,6 +396,7 @@ class _VirtualTileWorld:
             elif code == ord("D"):
                 dxs = eff * speed * self.lateral_gain
             elif code == ord("F"):
+                self.wood_available = False
                 self.interact_holds.append(dur)
                 if self.yaw_kick_after_pickups is not None and len(self.interact_holds) == self.yaw_kick_after_pickups[0]:
                     self.camera_yaw_deg += float(self.yaw_kick_after_pickups[1])
@@ -428,6 +465,7 @@ class _VirtualTileWorld:
         del seconds
         if button == 0:
             self.swings += 1
+            self.wood_available = True
             lunge = _LUNGE_DIR.get(self._facing) if self._facing is not None else None
             if self.swing_lunge_cells > 0.0 and lunge is not None:
                 self._move(lunge[0] * self.swing_lunge_cells, lunge[1] * self.swing_lunge_cells)
@@ -532,6 +570,8 @@ class _VirtualTileWorld:
 
         if self.axe_equipped:
             _stamp_axe_hud(frame)
+        if self.wood_available:
+            _stamp_interact(frame, pickup=True)
         return frame
 
 
