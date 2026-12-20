@@ -86,20 +86,9 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
                 {t(`notification.${status}`)}
               </span>
             </div>
-            <span className="truncate text-xs text-text-muted">
-              {id && t('notification.bound') + ' · '}{t(id ? 'notification.wxDirect' : error ? 'notification.wxPaused' : 'notification.wxBind')}
+            <span className="text-xs text-text-muted">
+              {t(id ? 'notification.wxDirect' : error ? 'notification.wxPaused' : 'notification.wxBind')}
             </span>
-            {id && <span className="text-xs text-text-muted">
-              {t('notification.wxHint')}{' '}
-              <button type="button" className="font-medium text-text-secondary underline underline-offset-2 hover:text-text-primary" onClick={() => {
-                const preview = document.querySelector<HTMLDetailsElement>('#notification-report-preview');
-                if (!preview) return;
-                preview.open = true;
-                preview.scrollIntoView({ block: 'nearest' });
-              }}>
-                {t('notificationReport.previewTitle')}
-              </button>
-            </span>}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -125,6 +114,17 @@ export function WeixinLive({ onClose }: { onClose: () => void }) {
         </div>
       </div>
       {expanded && <div className="space-y-3 border-t border-border bg-bg-canvas p-4 text-sm text-text-primary">
+        {id && <span className="block text-xs text-text-secondary">
+          {t('notification.wxHint')}{' '}
+          <button type="button" className="font-medium text-text-secondary underline underline-offset-2 hover:text-text-primary" onClick={() => {
+            const preview = document.querySelector<HTMLDetailsElement>('#notification-report-preview');
+            if (!preview) return;
+            preview.open = true;
+            preview.scrollIntoView({ block: 'nearest' });
+          }}>
+            {t('notificationReport.previewTitle')}
+          </button>
+        </span>}
         {error && <div className="space-y-2">
           <p role="alert">{t(`notification.binding.${error}`)}</p>
           <button type="button" className={primary} disabled={busy} onClick={() => { setAction('view'); void restoreWeixinSession(); }}>{t('notification.binding.reload')}</button>
