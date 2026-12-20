@@ -283,21 +283,19 @@ class Selection:
         if not isinstance(points, list):
             raise OrchardError("候选树位列表无效，请重新扫描")
         obstacles: list[Point] = []
-        matched: set[Point] = set()
+        selected = set(self.trees)
         for pair in points:
             if (not isinstance(pair, list) or len(pair) != 2
                     or type(pair[0]) is not int or type(pair[1]) is not int
                     or not (0 <= pair[0] < ATLAS_SIZE[1] and 0 <= pair[1] < ATLAS_SIZE[0])):
                 raise OrchardError("候选树位坐标无效，请重新扫描")
             p = Point(pair[0] - OX, pair[1] - OY)
-            # 手动补标允许少量偏差，与每日记录识别同一棵树的范围一致。
-            near = [target for target in self.trees if p.distance(target) < 12]
-            if not near:
-                obstacles.append(p)
-            elif len(near) > 1 or near[0] in matched:
-                raise OrchardError("补标点与候选树位不能一一对应，请复核选树位置")
-            else:
-                matched.add(near[0])
+            if p in selected:
+                continue
+            # 账本会将 12 像素内的点视作同一棵树，不能用这个容差移除真实的树干。
+            if any(p.distance(target) < 12 for target in selected):
+                raise OrchardError("补标点紧邻未选中的候选树，请复核选树位置")
+            obstacles.append(p)
         return obstacles
 
     def load(self, folder: Path) -> tuple[Frame, Frame]:

@@ -134,8 +134,9 @@ def test_broken_or_stale_candidates_stop_planning(tmp_path, data):
         selection.obstacles(tmp_path)
 
 
-def test_manual_tree_between_two_candidates_cannot_open_a_corridor(tmp_path):
-    data = {"version": "0123456789ab", "points": [[OX+610, OY+180], [OX+630, OY+180]]}
+@pytest.mark.parametrize("xs", [(610, 630), (609,), (631,)])
+def test_manual_tree_near_candidates_cannot_open_a_corridor(tmp_path, xs):
+    data = {"version": "0123456789ab", "points": [[OX+x, OY+180] for x in xs]}
     (tmp_path / "candidates.json").write_text(json.dumps(data), encoding="utf8")
     selection = Selection.parse("0123456789ab|620,180|")
     with pytest.raises(OrchardError, match="复核"):
