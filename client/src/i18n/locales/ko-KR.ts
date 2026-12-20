@@ -4205,7 +4205,7 @@ export default {
         emptySessions: '이 모드에서 비교할 수 있는 단일 낚시 기록이 없습니다',
         emptyVersions: '이 모드에서 버전별로 집계할 수 있는 낚시 기록이 없습니다',
         chartTitle: '최근 {{n}}회 효율 비교 (마리/시)',
-        chartHint: '막대를 클릭해 비교 대상 B로 설정',
+        chartHint: '클릭해 비교 대상 B로 설정',
         avgRateBadge: '가중 평균 {{n}}마리/시',
         selectA: '기준 세션 A 선택',
         selectB: '비교 세션 B 선택',

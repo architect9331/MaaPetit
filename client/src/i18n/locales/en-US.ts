@@ -4256,7 +4256,7 @@ export default {
         emptySessions: 'No comparable fishing sessions recorded for this mode yet',
         emptyVersions: 'No fishing sessions available for version comparison in this mode',
         chartTitle: 'Recent {{n}} Sessions Efficiency (fish/h)',
-        chartHint: 'Click a bar to set Session B',
+        chartHint: 'Click to set Session B',
         avgRateBadge: 'Weighted avg {{n}}/h',
         selectA: 'Select baseline session A',
         selectB: 'Select comparison session B',

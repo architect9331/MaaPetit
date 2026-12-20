@@ -4034,7 +4034,7 @@ export default {
         emptySessions: 'Chưa có phiên câu đơn lẻ nào để so sánh ở chế độ này',
         emptyVersions: 'Chưa có dữ liệu phiên câu để thống kê theo phiên bản ở chế độ này',
         chartTitle: 'Hiệu suất {{n}} phiên gần đây (con/giờ)',
-        chartHint: 'Nhấp vào cột để chọn làm phiên B',
+        chartHint: 'Nhấp để chọn làm phiên B',
         avgRateBadge: 'TB gia quyền {{n}}/giờ',
         selectA: 'Chọn phiên chuẩn A',
         selectB: 'Chọn phiên đối chiếu B',
