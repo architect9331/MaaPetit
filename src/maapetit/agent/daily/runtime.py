@@ -178,6 +178,16 @@ class PopupCooldowns:
     retry_after: dict[str, float] = field(default_factory=dict)
 
 
+def _wheel_tick(runtime: Runtime, adapter: Win32ForegroundInput, x: int, y: int, dy: int) -> bool:
+    point = runtime.cursor_position()
+    if runtime.stopped or point is None or max(abs(point[0] - x), abs(point[1] - y)) > 5:
+        return False
+    if not adapter.wheel_tick(dy):
+        return False
+    video_annotations.publish_input(video_annotations.Input.SCROLL, dy, (x, y))
+    return True
+
+
 class Runtime:
     retry_empty_capture = False
     display_profile = DisplayProfile.WINDOWED
@@ -582,7 +592,7 @@ class Runtime:
             return False
         self.sleep(.1)
         for _ in range(steps):
-            if not self.scroll_hovered(x, y, dy=dy):
+            if not _wheel_tick(self, adapter, x, y, dy):
                 return False
             self.sleep(.075)
         return True
@@ -592,13 +602,7 @@ class Runtime:
         from maapetit.agent.navigation.controller import Win32ForegroundInput
 
         adapter = self._foreground_input()
-        point = self.cursor_position()
-        if self.stopped or point is None or max(abs(point[0] - x), abs(point[1] - y)) > 5:
-            return False
-        if not isinstance(adapter, Win32ForegroundInput) or not adapter.wheel_tick(dy):
-            return False
-        video_annotations.publish_input(video_annotations.Input.SCROLL, dy, (x, y))
-        return True
+        return isinstance(adapter, Win32ForegroundInput) and _wheel_tick(self, adapter, x, y, dy)
 
     def scroll(
         self,
