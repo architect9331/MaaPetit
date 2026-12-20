@@ -10,7 +10,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -879,13 +878,6 @@ export function DesktopMainWorkspace() {
         'mp-motion-scope mp-flow-layout',
         !isMobile && !isNarrowSplit && 'mp-flow-split-group',
       )}
-      style={
-        {
-          '--mp-flow-queue-width': `${
-            hasQueue && !isMobile && !isNarrowSplit ? effectiveQueueWidth : 0
-          }px`,
-        } as CSSProperties
-      }
     >
       <PageHeader
         title={t('redesign.nav.instances', '自动流')}

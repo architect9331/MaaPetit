@@ -2005,14 +2005,13 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
   margin-inline: auto;
 }
 
-/* 宽屏下队列栏与内容列作为一个整体居中：整体宽度 = 1280px 内容列 + 队列宽度 + 详情两侧内边距。
-   队列宽度由页面内联的 --mp-flow-queue-width 提供，随队列拖拽同步。
+/* 宽屏下队列栏与内容列作为一个整体居中：内容组上限固定为 1280px 内容列 +
+   320px 默认队列宽度 + 详情两侧内边距（md 20px / lg 32px），不随队列拖拽变化，
+   避免页头标签栏随拖拽或空实例（hasQueue=false）横跳。
    桌面分栏（md 起）下详情内边距为 20px，lg 起为 32px，与详情滚动区 md:px-5 / lg:px-8 一致。 */
 .mp-flow-layout {
   --mp-flow-pane-pad: 20px;
-  --mp-flow-group-width: calc(
-    1280px + var(--mp-flow-queue-width, 0px) + 2 * var(--mp-flow-pane-pad)
-  );
+  --mp-flow-group-width: calc(1280px + 320px + 2 * var(--mp-flow-pane-pad));
 }
 @media (min-width: 1024px) {
   .mp-flow-layout {
@@ -2055,16 +2054,19 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
     ) !important;
   }
 }
-/* 日志抽屉只收内容列，外层背景保持整行；内容列左边缘对齐任务详情内容列。
-   桌面分栏（.mp-flow-split-group）时生效，窄屏/单栏保持整行。空实例（无队列）
-   时该标记同样存在，此时队列宽度为 0，日志仍对齐空实例内容区。 */
+/* 日志抽屉对齐整个内容组：外层背景与滚动条保持全宽，只把头部与正文的内容区
+   用内边距收进内容组——左边缘对齐页头页签（组左 + gutter），右边缘对齐详情
+   内容列（组右 - 详情内边距）；页面不足内容组宽度时回到整行，1280/1600 不退化。
+   不缩放 .mp-flow-logs-body 本身，避免底部色块割裂与滚动条内缩。 */
 .mp-flow-split-group #logs-panel > :is(.mp-flow-logs-head, .mp-flow-logs-body) {
-  --mp-flow-logs-left: calc(
-    max(0px, (100% - var(--mp-flow-group-width)) / 2) + var(--mp-flow-queue-width, 0px) +
-      var(--mp-flow-pane-pad)
+  padding-left: max(
+    var(--mp-page-gutter),
+    calc((100% - var(--mp-flow-group-width)) / 2 + var(--mp-page-gutter))
   );
-  margin-left: var(--mp-flow-logs-left);
-  width: min(1280px, calc(100% - var(--mp-flow-logs-left) - var(--mp-flow-pane-pad)));
+  padding-right: max(
+    16px,
+    calc((100% - var(--mp-flow-group-width)) / 2 + var(--mp-flow-pane-pad))
+  );
 }
 
 /* 相邻按钮合并为一组的容器（小地图开关/编辑/窗口模式等紧凑工具组）：

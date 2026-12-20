@@ -47,9 +47,9 @@ describe('workflow page wide-screen content limit', () => {
   it('keeps the detail column capped and the headers/panes/logs on the shared group', () => {
     expect(workspace).toContain('mp-flow-layout');
     expect(workspace).toContain('mp-flow-split-group');
-    // 队列宽度是 React 状态，必须作为 CSS 变量传入，内容组宽度才能随拖拽同步。
-    expect(workspace).toMatch(/'--mp-flow-queue-width': `\$\{[^}]*effectiveQueueWidth[^}]*\}px`/);
-    expect(workspace.indexOf("'--mp-flow-queue-width'")).toBeGreaterThan(workspace.indexOf('mp-flow-layout'));
+    // 内容组上限固定，队列拖拽只在组内分配空间，不再通过 React 状态改写组宽。
+    expect(workspace).not.toContain('--mp-flow-queue-width');
+    expect(css).not.toContain('--mp-flow-queue-width');
     // 页头不能再带 !pr-4：Tailwind 工具类在 utilities 层，会盖掉组内缩进与窗口按钮避让。
     expect(workspace).not.toContain('!pr-4');
   });
@@ -58,12 +58,17 @@ describe('workflow page wide-screen content limit', () => {
     expect(css).toMatch(
       /\.mp-flow-layout\s*>\s*\.mp-page-panes\s*\{[^}]*width:\s*100%;[^}]*max-width:\s*var\(--mp-flow-group-width\);[^}]*margin-inline:\s*auto;/s,
     );
+    // 组宽固定为 1280px 内容列 + 默认队列 320px + 两侧内边距；不随队列拖拽或空实例变化。
+    expect(css).toMatch(/--mp-flow-group-width:\s*calc\(1280px \+ 320px \+ 2 \* var\(--mp-flow-pane-pad\)\)/);
     expect(css).toMatch(
       /\.mp-page\.mp-page-split\.mp-flow-layout\s*>\s*\.mp-page-header\s*\{[^}]*padding-left:\s*max\([^}]*--mp-flow-group-width[^}]*\)[^;}]*;[^}]*padding-right:\s*max\([^}]*--mp-caption-space[^}]*\)[^;}]*;/s,
     );
+    // 日志只收内边距，背景与滚动条保持全宽：不能再用 margin-left/width 裁剪抽屉本体。
     expect(css).toMatch(
-      /\.mp-flow-split-group #logs-panel\s*>\s*:is\(\.mp-flow-logs-head, \.mp-flow-logs-body\)\s*\{[^}]*margin-left:\s*var\(--mp-flow-logs-left\);[^}]*width:\s*min\(1280px,/s,
+      /\.mp-flow-split-group #logs-panel\s*>\s*:is\(\.mp-flow-logs-head, \.mp-flow-logs-body\)\s*\{[^}]*padding-left:\s*max\([^}]*--mp-flow-group-width[^}]*\)[^}]*padding-right:\s*max\(/s,
     );
+    expect(css).not.toContain('--mp-flow-logs-left');
+    expect(css).not.toMatch(/\.mp-flow-split-group #logs-panel[\s\S]{0,400}?margin-left:/);
     // 窄屏/单栏不套用日志与队列的横向偏移。
     expect(css).not.toContain('.mp-flow-layout #logs-panel');
   });
