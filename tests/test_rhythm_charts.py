@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from collections import defaultdict
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from maapetit.agent import rhythm_charts
@@ -130,6 +131,16 @@ class ShippedChartsTest(unittest.TestCase):
         self.assertEqual(rhythm_charts.opening_banner_beat((-3.0, -2.0, -1.0)), 0.0)
         self.assertEqual(rhythm_charts.opening_banner_beat((-1.0, -0.5, 0.0)), 0.5)
         self.assertEqual(rhythm_charts.opening_banner_beat(()), 0.0)
+
+    def test_the_debug_ui_keeps_unsaved_charts_when_saving_them_fails(self) -> None:
+        from tests.rhythm_audio_debug import app
+
+        ui = SimpleNamespace(library=SimpleNamespace(dirty=True, path=Path("charts.json")))
+        ui._save_charts = lambda: None   # failed: the changes are still unsaved
+        with mock.patch.object(app.messagebox, "askyesnocancel", return_value=True):
+            self.assertFalse(app.DebugApp._confirm_discard(ui))  # type: ignore[arg-type]
+            ui._save_charts = lambda: setattr(ui.library, "dirty", False)
+            self.assertTrue(app.DebugApp._confirm_discard(ui))  # type: ignore[arg-type]
 
     def test_debug_ui_shares_the_model(self) -> None:
         self.assertIs(chart_io.load_library, rhythm_charts.load_library)

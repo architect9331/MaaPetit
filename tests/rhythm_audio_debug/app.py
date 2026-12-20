@@ -420,6 +420,7 @@ class DebugApp(tk.Tk):
             return False
         if answer:
             self._save_charts()
+            return not self.library.dirty   # a failed save keeps them, and the window open
         return True
 
     # --------------------------------------------------------------------- load
