@@ -207,6 +207,9 @@ impl Summary {
     }
 
     pub(super) fn plan(&self, config: &AppConfigState) -> Option<Plan> {
+        if matches!(self.result, Report::Final(Outcome::Skipped)) {
+            return None;
+        }
         self.report.as_ref()?;
         Plan::capture(config, &config.snapshot(), self.preference())
     }
@@ -214,7 +217,10 @@ impl Summary {
     fn preference(&self) -> Option<&'static str> {
         match self.result {
             Report::Progress(_) | Report::TreeChopping => None,
-            Report::Final(outcome) => Some(outcome.preference()),
+            Report::Final(Outcome::Completed) => Some("sendWhenComplete"),
+            Report::Final(Outcome::Stopped) => Some("sendWhenStopped"),
+            Report::Final(Outcome::Failed | Outcome::Rejected) => Some("sendWhenError"),
+            Report::Final(Outcome::Skipped) => None,
         }
     }
 
