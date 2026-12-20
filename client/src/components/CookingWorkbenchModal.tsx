@@ -443,8 +443,8 @@ export function CookingWorkbenchModal({
               }}
             />
           }
-          context={collectionPill}
-          actions={<AlbumControls />}
+          context={tab === 'food' ? null : collectionPill}
+          actions={tab === 'food' ? null : <AlbumControls />}
         />
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border bg-bg-secondary px-6 py-4">

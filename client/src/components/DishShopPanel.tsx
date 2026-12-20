@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CheckCheck, Coins, RotateCcw, ScanLine, Square, Utensils, Zap } from 'lucide-react';
+import { CheckCheck, ChevronRight, Coins, Info, RefreshCw, RotateCcw, ScanLine, Square, Utensils, Zap } from 'lucide-react';
 import { cuisineScanAvailable, scanDishes, selectDishes, stopCuisineScan, useCuisineScan } from '@/services/cuisineScanService';
 import { planDishes, type DishScan, type Policy } from '@/utils/dishPlan';
 import { cuisineById } from '@/utils/handbookCooking';
 import { getRecipeName } from '@/utils/cuisineRecipes';
+import { HandbookItemIcon } from './handbook/HandbookItemIcon';
+import { SwitchTrack } from './ui/SwitchTrack';
 import { Segmented } from './ui/Segmented';
 
 export function DishShopPanel() {
@@ -12,35 +14,42 @@ export function DishShopPanel() {
   const { food, kind, messageKind, message, stopping } = useCuisineScan();
   const available = cuisineScanAvailable();
   const active = kind === 'foodScan' || kind === 'foodSelect';
+  const scan = active ? (
+    <button className="mp-btn mp-btn-sm mp-btn-danger" disabled={stopping} onClick={stopCuisineScan}>
+      <Square size={14} /> {t('cookingWorkbench.inventoryScanStop')}
+    </button>
+  ) : (
+    <button className="mp-btn mp-btn-sm" disabled={!available || !!kind}
+      data-mp-tooltip={t('dishShop.hint')} onClick={() => void scanDishes()}>
+      {food ? <RefreshCw size={15} /> : <ScanLine size={16} />} {t('dishShop.scan')}
+    </button>
+  );
+  const status = !available ? t('cookingWorkbench.inventoryScanDesktopOnly')
+    : messageKind === 'foodSelect' || (messageKind === 'foodScan' && !food) ? message : '';
   return (
     <section className="shrink-0 space-y-4 text-sm text-text-primary">
-      <div className="flex flex-wrap items-center gap-3">
-        {active ? (
-          <button className="mp-btn mp-btn-sm mp-btn-danger" disabled={stopping} onClick={stopCuisineScan}>
-            <Square size={14} /> {t('cookingWorkbench.inventoryScanStop')}
-          </button>
-        ) : (
-          <button className="mp-btn mp-btn-sm" disabled={!available || !!kind} onClick={() => void scanDishes()}>
-            <ScanLine size={16} className="text-accent" /> {t('dishShop.scan')}
-          </button>
-        )}
-        <span className="text-text-secondary" role="status">
-          {!available ? t('cookingWorkbench.inventoryScanDesktopOnly')
-            : messageKind === 'foodScan' || messageKind === 'foodSelect' ? message : ''}
-        </span>
-        {food && <span className="ml-auto text-xs text-text-muted">
-          {new Date(food.time).toLocaleString()}　{t('dishShop.skipped', { count: food.skipped })}
-        </span>}
-      </div>
-      <p className="text-text-secondary">{active ? t('dishShop.stopped') : t('dishShop.hint')}</p>
-      {food && (food.dishes.length
-        ? <Planner key={food.scan} food={food} disabled={!available || !!kind} />
-        : <p>{t('dishShop.empty')}</p>)}
+      {status && <p role="status" className="text-text-secondary">{status}</p>}
+      {food?.dishes.length ? (
+        <Planner key={food.scan} food={food} disabled={!available || !!kind} scan={scan} />
+      ) : <div className="flex flex-col items-center gap-4 py-16 text-center">
+        <ScanLine size={36} className="text-accent" />
+        <p className="max-w-md leading-relaxed text-text-secondary">
+          {food ? t('dishShop.empty') : active ? t('dishShop.stopped') : t('dishShop.hint')}
+        </p>
+        {scan}
+      </div>}
     </section>
   );
 }
 
-function Planner({ food, disabled }: { food: DishScan; disabled: boolean }) {
+function range(low: number, high: number, digits = 0) {
+  const start = low.toFixed(digits);
+  const end = high.toFixed(digits);
+  return start === end ? start : start + ' – ' + end;
+}
+
+function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; scan: React.ReactNode }) {
+  const [expanded, setExpanded] = useState<number | null>(null);
   const { t } = useTranslation();
   const [mode, setMode] = useState<Policy['mode']>('ratio');
   const [values, setValues] = useState({ ratio: '2', reserve: '5000' });
@@ -55,76 +64,130 @@ function Planner({ food, disabled }: { food: DishScan; disabled: boolean }) {
   const plan = useMemo(() => planDishes(food.dishes, { mode, value }, protectedSlots, edits),
     [food, mode, value, protectedSlots, edits]);
   const short = mode === 'reserve' && plan.stamina < value;
+  const rows = useMemo(() => {
+    const stacks = new Map<number, typeof plan.groups>();
+    for (const group of plan.groups) {
+      const slot = group.dish.slot;
+      const levels = stacks.get(slot) ?? [];
+      levels.push(group);
+      stacks.set(slot, levels);
+    }
+    return Array.from(stacks.values(), levels => {
+      const dish = levels[0].dish;
+      const recipe = cuisineById.get(dish.name);
+      return {
+        levels, dish, name: recipe ? getRecipeName(recipe) : dish.name,
+        sell: levels.reduce((n, g) => n + g.sell, 0),
+        coins: levels.reduce((n, g) => n + g.sell * g.price, 0),
+      };
+    }).sort((a, b) => b.dish.prices.length - a.dish.prices.length || a.dish.slot - b.dish.slot);
+  }, [plan, t]);
   return (
     <>
-      <div className="flex flex-wrap items-center gap-3">
-        <Segmented size="sm" value={mode} onChange={setMode} options={[
-          { value: 'ratio', label: t('dishShop.ratio') }, { value: 'reserve', label: t('dishShop.reserve') },
-        ]} />
-        <input className="mp-input w-24 text-right tabular-nums" type="number" min="0"
-          step={mode === 'ratio' ? .1 : 1} aria-label={t('dishShop.' + mode)} value={values[mode]}
-          onChange={event => setValues({ ...values, [mode]: event.target.value })} />
-        <label className="inline-flex items-center gap-2">
-          <input type="checkbox" checked={buff} onChange={e => setBuff(e.target.checked)} />
-          {t('dishShop.buffKeep')}
-        </label>
-        <label className="inline-flex items-center gap-2">
-          <input type="checkbox" checked={perfect} onChange={e => setPerfect(e.target.checked)} />
-          {t('dishShop.perfectKeep')}
-        </label>
-        {edits.size > 0 && <button className="mp-btn mp-btn-sm" onClick={() => setEdits(new Map())}>
-          <RotateCcw size={14} /> {t('dishShop.reset')}
-        </button>}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="inline-flex items-center gap-2">
+          <Segmented size="sm" value={mode} onChange={setMode} options={[
+            { value: 'ratio', label: t('dishShop.ratio') }, { value: 'reserve', label: t('dishShop.reserve') },
+          ]} />
+          <input className="mp-input mp-control-sm w-24 text-right tabular-nums" type="number" min="0"
+            step={mode === 'ratio' ? .1 : 1} aria-label={t('dishShop.' + mode)} value={values[mode]}
+            onChange={event => setValues({ ...values, [mode]: event.target.value })} />
+          <span tabIndex={0} data-mp-tooltip={t(mode === 'ratio' ? 'dishShop.ratioHint' : 'dishShop.reserveHint')}>
+            <Info size={15} className="text-text-muted" />
+          </span>
+        </div>
+        {([['buffKeep', buff, setBuff], ['perfectKeep', perfect, setPerfect]] as const).map(([key, on, change]) =>
+          <button key={key} type="button" role="switch" aria-checked={on}
+            className="inline-flex items-center gap-2" onClick={() => change(!on)}>
+            <SwitchTrack compact checked={on} /> {t('dishShop.' + key)}
+          </button>)}
+        <div className="ml-auto flex items-center gap-3">
+          <span className="text-xs tabular-nums text-text-muted" tabIndex={0}
+            data-mp-tooltip={t('dishShop.skipped', { count: food.skipped })}>
+            {new Date(food.time).toLocaleTimeString()}
+          </span>
+          {scan}
+        </div>
       </div>
-      <p className="text-xs text-text-secondary">{t(mode === 'ratio' ? 'dishShop.ratioHint' : 'dishShop.reserveHint')}</p>
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 tabular-nums">
+      <div className="flex flex-wrap items-center gap-x-7 gap-y-2 tabular-nums">
         {([[Zap, 'stamina', plan.stamina], [Utensils, 'count', plan.count], [Coins, 'coins', plan.coins]] as const)
           .map(([Icon, key, number]) => <div key={key} className="flex items-center gap-2">
-            <Icon size={16} className="text-accent" />
+            <Icon size={17} className={key === 'stamina' ? 'text-success' : key === 'coins' ? 'text-warning' : 'text-accent'} />
             <span className="text-text-secondary">{t('dishShop.' + key)}</span>
             <strong className="text-lg">{valid ? number.toLocaleString() : '—'}</strong>
           </div>)}
         {short && <span role="alert">{t('dishShop.shortage')}</span>}
-        <button className="mp-btn mp-btn-primary ml-auto" disabled={disabled || !valid || !plan.count || short}
-          onClick={() => void selectDishes(food.scan, plan.sell)}>
-          <CheckCheck size={16} /> {t('dishShop.select')}
-        </button>
+        <div className="ml-auto flex items-center gap-2">
+          {edits.size > 0 && <button className="mp-btn mp-btn-sm mp-btn-ghost" onClick={() => setEdits(new Map())}>
+            <RotateCcw size={14} /> {t('dishShop.reset')}
+          </button>}
+          <button className="mp-btn mp-btn-primary" disabled={disabled || !valid || !plan.count || short}
+            onClick={() => void selectDishes(food.scan, plan.sell)}>
+            <CheckCheck size={16} /> {t('dishShop.select')}
+          </button>
+        </div>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full whitespace-nowrap text-right tabular-nums">
-          <thead className="text-xs text-text-muted"><tr>
-            {['name', 'energy', 'price', 'ratio', 'owned', 'sale'].map(key => (
-              <th key={key} className="px-2 py-2 font-medium first:text-left">{t('dishShop.' + key)}</th>
+        <table className="mp-table mp-table-compact whitespace-nowrap tabular-nums">
+          <thead><tr>
+            {['name', 'energy', 'price', 'ratio', 'owned', 'sale', 'coins'].map(key => (
+              <th key={key} className={key === 'name' ? '' : 'r'}>{t('dishShop.' + key)}</th>
             ))}
           </tr></thead>
           <tbody>
-            {plan.groups.map(({ dish, price, indices, key, ratio, sell }) => {
-              const recipe = cuisineById.get(dish.name);
-              const name = recipe ? getRecipeName(recipe) : dish.name;
+            {rows.map(({ levels, dish, name, sell, coins }) => {
+              const open = expanded === dish.slot;
+              const low = levels[0];
+              const high = levels[levels.length - 1];
+              const locked = protectedSlots.has(dish.slot);
+              const toggle = () => setExpanded(open ? null : dish.slot);
               return (
-                <tr key={key} className="border-t border-border/50 hover:bg-accent/5">
-                  <td className="px-2 py-2 text-left font-medium">
-                    {name}
-                    {dish.perfect && <span className="ml-2 text-xs text-accent">{t('dishShop.perfect')}</span>}
-                    {dish.buff && <span className="ml-2 text-xs text-accent">{t('dishShop.buff')}</span>}
-                  </td>
-                  <td className="px-2">{dish.stamina}</td>
-                  <td className="px-2">{price}</td>
-                  <td className="px-2 font-semibold">{ratio.toFixed(3)}</td>
-                  <td className="px-2">{indices.length}</td>
-                  <td className="px-2">
-                    <input type="number" min="0" max={indices.length} step="1" value={sell}
-                      disabled={protectedSlots.has(dish.slot) || disabled}
-                      aria-label={[name, price, t('dishShop.sale')].join(' ')}
-                      className={'mp-input w-16 text-right ' + (edits.has(key) ? 'text-accent' : '')}
-                      onChange={e => {
-                        const next = new Map(edits);
-                        if (e.target.value === '') next.delete(key);
-                        else next.set(key, Number(e.target.value));
-                        setEdits(next);
-                      }} />
-                  </td>
-                </tr>
+                <Fragment key={dish.slot}>
+                  <tr className={open ? 'mp-tr-selected cursor-pointer' : 'cursor-pointer'} onClick={toggle}>
+                    <td>
+                      <button type="button" aria-expanded={open} className="flex items-center gap-2 font-medium">
+                        <ChevronRight size={14} className={'text-text-muted transition-transform ' + (open ? 'rotate-90' : '')} />
+                        <HandbookItemIcon name={dish.name} size={32} className="!bg-transparent !p-0" />
+                        {name}
+                        {dish.perfect && <span className="mp-pill mp-pill-neutral">{t('dishShop.perfect')}</span>}
+                        {dish.buff && <span className="mp-pill mp-accent-tint">{t('dishShop.buff')}</span>}
+                      </button>
+                    </td>
+                    <td className="r">{dish.stamina}</td>
+                    <td className="r">{range(low.price, high.price)}</td>
+                    <td className="r">{range(high.ratio, low.ratio, 2)}</td>
+                    <td className="r">{dish.prices.length}</td>
+                    <td className="r">
+                      <div className="flex items-center justify-end gap-2">
+                        <span className="h-1.5 w-14 overflow-hidden rounded-full bg-bg-tertiary" aria-hidden>
+                          <span className="block h-full rounded-full bg-accent" style={{ width: (100 * sell / dish.prices.length) + '%' }} />
+                        </span>
+                        <span className={'w-6 font-semibold ' + (sell ? 'text-accent' : 'text-text-muted')}>{sell}</span>
+                      </div>
+                    </td>
+                    <td className="r font-semibold">{coins ? coins.toLocaleString() : '—'}</td>
+                  </tr>
+                  {open && levels.map(level => (
+                    <tr key={level.key} className="bg-bg-secondary/50">
+                      <td colSpan={2} />
+                      <td className="r">{level.price}</td>
+                      <td className="r">{level.ratio.toFixed(3)}</td>
+                      <td className="r">{level.indices.length}</td>
+                      <td className="r">
+                        <input type="number" min="0" max={level.indices.length} step="1" value={level.sell}
+                          disabled={locked || disabled} aria-label={[name, level.price, t('dishShop.sale')].join(' ')}
+                          className="mp-input mp-control-sm w-20 text-right"
+                          onChange={e => {
+                            const next = new Map(edits);
+                            if (e.target.value === '') next.delete(level.key);
+                            else next.set(level.key, Number(e.target.value));
+                            setEdits(next);
+                          }} />
+                      </td>
+                      <td className="r">{(level.sell * level.price).toLocaleString()}</td>
+                    </tr>
+                  ))}
+                </Fragment>
               );
             })}
           </tbody>
