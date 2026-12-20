@@ -34,7 +34,7 @@ export function DishShopPanel() {
       ) : <div className="flex flex-col items-center gap-4 py-16 text-center">
         <ScanLine size={36} className="text-accent" />
         <p className="max-w-md leading-relaxed text-text-secondary">
-          {food ? t('dishShop.empty') : active ? t('dishShop.stopped') : t('dishShop.hint')}
+          {food ? t('dishShop.empty') : stopping ? t('dishShop.stopped') : t('dishShop.hint')}
         </p>
         {scan}
       </div>}
@@ -102,8 +102,10 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
             <SwitchTrack compact checked={on} /> {t('dishShop.' + key)}
           </button>)}
         <div className="ml-auto flex items-center gap-3">
-          <span className="text-xs tabular-nums text-text-muted" tabIndex={0}
-            data-mp-tooltip={t('dishShop.skipped', { count: food.skipped })}>
+          {food.skipped > 0 && <span className="text-xs text-text-secondary">
+            {t('dishShop.skipped', { count: food.skipped })}
+          </span>}
+          <span className="text-xs tabular-nums text-text-muted">
             {new Date(food.time).toLocaleTimeString()}
           </span>
           {scan}
@@ -137,8 +139,8 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
           <tbody>
             {rows.map(({ levels, dish, name, sell, coins }) => {
               const open = expanded === dish.slot;
-              const low = levels[0];
-              const high = levels[levels.length - 1];
+              const cheapest = levels[0];
+              const priciest = levels[levels.length - 1];
               const locked = protectedSlots.has(dish.slot);
               const toggle = () => setExpanded(open ? null : dish.slot);
               return (
@@ -154,8 +156,8 @@ function Planner({ food, disabled, scan }: { food: DishScan; disabled: boolean; 
                       </button>
                     </td>
                     <td className="r">{dish.stamina}</td>
-                    <td className="r">{range(low.price, high.price)}</td>
-                    <td className="r">{range(high.ratio, low.ratio, 2)}</td>
+                    <td className="r">{range(cheapest.price, priciest.price)}</td>
+                    <td className="r">{range(priciest.ratio, cheapest.ratio, 2)}</td>
                     <td className="r">{dish.prices.length}</td>
                     <td className="r">
                       <div className="flex items-center justify-end gap-2">
