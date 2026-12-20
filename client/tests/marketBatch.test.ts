@@ -26,13 +26,13 @@ it.each([['shop_items', '06'], ['vegetable_prices', '12'], ['vegetable_prices', 
     const boundary = Date.parse(`2026-12-14T${hour}:00:00+08:00`);
     vi.useFakeTimers();
     vi.setSystemTime(boundary - 1000);
-    const first = captureMarketBatch(endpoint, Date.now());
+    const first = captureMarketBatch(endpoint, boundary - 1000);
     expect(first.current()).toBe(true);
     store.change('gameta_us');
     store.change('cn');
     expect(first.current()).toBe(false);
     first.release();
-    const next = captureMarketBatch(endpoint, Date.now());
+    const next = captureMarketBatch(endpoint, boundary - 1000);
     vi.setSystemTime(boundary + 1000);
     expect(next.current()).toBe(false);
     next.release();
@@ -101,7 +101,7 @@ function market(endpoint: 'shop_items' | 'vegetable_prices') {
     if (command === 'submit_subscription_notification') return submit(payload);
   });
   return {
-    initial, write, submit,
+    initial, write, submit, submittedAt: boundary - 1000,
     replace: (items: unknown[]) => { saved = JSON.stringify(items); },
     read: () => JSON.parse(saved)[0],
     cross: () => vi.setSystemTime(boundary + 1000),
@@ -214,11 +214,12 @@ for (const endpoint of ['shop_items', 'vegetable_prices'] as const) {
     expect(m.read().pendingRequestId).toBe('request-1');
     expect(m.submit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ token: 'token-1' }));
     store.change('gameta_us');
+    if (endpoint === 'shop_items') m.cross();
     receipt.resolve(accepted);
     await flush();
     expect(m.read().pendingRequestId).toBeUndefined();
     if (endpoint === 'shop_items') {
-      expect(m.read().sentAt).toBe(Date.now());
+      expect(m.read().sentAt).toBe(m.submittedAt);
       expect(m.submit).toHaveBeenCalledTimes(1);
     } else {
       expect(m.write.mock.calls[1][0]).toMatchObject({ lastNotifiedPrice: 24, lastNotifiedWindow: aggregatorWindowKey(endpoint) });

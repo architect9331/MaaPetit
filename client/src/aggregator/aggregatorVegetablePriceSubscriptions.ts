@@ -1,6 +1,5 @@
-import type { AggregatorSource } from '@/types/config';
 import { uiLanguage } from '@/i18n';
-import type { AggregatorItem } from '@/market/contract';
+import type { AggregatorFetchRequest, AggregatorItem } from '@/market/contract';
 import { aggregatorWindowKey, CROP_PRICE_RANGES, isValidCropPrice, normalizeAlertStarCode, parseCropsData } from '@/market/listingRules';
 import { subscriptionSettlement } from './subscriptionSettlement';
 
@@ -183,7 +182,7 @@ export function findAggregatorVegetablePriceAlerts(
   subscriptions: readonly AggregatorVegetablePriceSubscription[],
   items: readonly AggregatorItem[],
   now = Date.now(),
-  source: AggregatorSource = 'cn',
+  source: AggregatorFetchRequest['source'] = 'cn',
 ): AggregatorVegetablePriceAlert[] {
   const key = aggregatorWindowKey('vegetable_prices', now);
   // Existing records without a source suffix belong to the default market.
@@ -253,7 +252,7 @@ export async function dispatchAggregatorVegetablePriceSubscriptions(
   getLatestSubscriptions: () => readonly AggregatorVegetablePriceSubscription[],
   options: {
     isActive?: () => boolean;
-    source?: AggregatorSource;
+    source?: AggregatorFetchRequest['source'];
     onFetchError?: (subscription: AggregatorVegetablePriceSubscription, error: unknown) => void;
     limit?: number;
   } = {},
