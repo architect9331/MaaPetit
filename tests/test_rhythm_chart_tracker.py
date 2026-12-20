@@ -614,6 +614,39 @@ class TrackerTest(unittest.TestCase):
         assert locked is not None
         self.assertIs(locked[0], c)
 
+    def test_rounds_a_misread_card_does_not_fit_do_not_lock_it(self) -> None:
+        # Chart 6 named, chart 4 played (same tempo): by round 2 the card's first-round
+        # prior leads chart 6's other rounds by LOCK_LEAD, though its notes do not fit. A
+        # lock then would keep the card for the whole song.
+        c = chart(4)
+        song = play(c, rounds=12, seed=41)
+        tracker = ChartTracker(LIBRARY)
+        tracker.know([6], from_start=True)
+        plans = run(tracker, song)
+        self.assertEqual(tracker.known, ())
+        locked = tracker.locked
+        assert locked is not None
+        self.assertIs(locked[0], c)
+        right = 0
+        for n, plan in enumerate(plans):
+            if plan is not None:
+                self.assertIs(plan.chart, c, n + 1)
+                self.assertEqual([x.slot for x in plan.notes], [s for s, _ in song.truth[n]], n + 1)
+                right += 1
+        self.assertGreaterEqual(right, 9)
+
+    def test_a_round_asked_again_counts_once_against_the_card(self) -> None:
+        c = chart(4)
+        song = play(c, rounds=4, seed=41)
+        tracker = ChartTracker(LIBRARY)
+        tracker.know([6], from_start=True)
+        for _ in range(3):   # the session asks again as the round's evidence completes
+            self.assertIsNone(tracker.evaluate(song.listens[0] + 0.003, song.evidence, song.detections, song.listens))
+        self.assertEqual([x.number for x in tracker.known], [6])
+        for listen in song.listens[1:3]:
+            self.assertIsNone(tracker.evaluate(listen + 0.003, song.evidence, song.detections, song.listens))
+        self.assertEqual(tracker.known, ())
+
     def test_a_tempo_placed_late_skips_rounds_whose_evidence_is_gone(self) -> None:
         # A banner start whose notes reach the tracker only 15.4 s in (bar 1.82 s): the
         # grid is placed then, and rounds whose notes are older than EVIDENCE_KEEP_SEC

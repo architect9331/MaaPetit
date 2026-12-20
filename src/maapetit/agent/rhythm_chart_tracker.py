@@ -264,6 +264,7 @@ class ChartTracker:
         self._scored_on: dict[int, float] = {}   # per tempo: the grid origin rounds were last scored on
         self._known: tuple[int, ...] = ()     # the charts the song card named
         self._known_misfits = 0               # rounds in a row they did not fit
+        self._misfit_round: int | None = None  # the tracker round counted last
         self._heard: dict[int, bool] = {}     # per tracker round of the locked chart: any note heard
         self.rejection: Rejection | None = None   # why the last evaluate gave no plan
 
@@ -329,6 +330,7 @@ class ChartTracker:
             return False
         self._known = indices
         self._known_misfits = 0
+        self._misfit_round = None
         for c in range(len(self.charts)):
             if c not in indices:
                 self._alive[c][:] = False
@@ -455,15 +457,19 @@ class ChartTracker:
         plan = self._plan(best, columns, evidence, detections, whooshes)
         if plan is not None:
             plan.correction = plan.listen - float(listen)
-        self._check_known(plan)
+        self._check_known(plan, float(listen))
         return plan
 
-    def _check_known(self, plan: RoundPlan | None) -> None:
-        """Drop known charts that keep misfitting before one is locked (misread card)."""
+    def _check_known(self, plan: RoundPlan | None, listen: float) -> None:
+        """Drop known charts that keep misfitting before one is locked (misread card).
+
+        A round counts once: ``evaluate`` asked again for the same round (more evidence
+        complete) does not count it twice."""
         if not self._known:
             return
         if plan is not None or self._locked is not None:
             self._known_misfits = 0
+            self._misfit_round = None
             return
         rejection = self.rejection
         misfit = rejection is not None and (
@@ -471,8 +477,14 @@ class ChartTracker:
             # No clear leader, and the best of them misses notes too.
             or (rejection.reason == "lead" and rejection.misses > MAX_MISSES)
         )
-        if misfit:
-            self._known_misfits += 1
+        if not misfit or self._anchor is None:
+            return
+        bar = self._group_bar[self._group_of[self._known[0]]]
+        n = int(round((listen - self._anchor) / (2.0 * bar)))
+        if n == self._misfit_round:
+            return
+        self._misfit_round = n
+        self._known_misfits += 1
         if self._known_misfits >= KNOWN_MISFIT_ROUNDS:
             self._release()
 
@@ -481,6 +493,7 @@ class ChartTracker:
         their key evidence may be gone (``advance`` starts each tempo at its kept rounds)."""
         self._known = ()
         self._known_misfits = 0
+        self._misfit_round = None
         self._locked = None
         self._fit = None
         self._heard = {}
@@ -510,6 +523,7 @@ class ChartTracker:
                     self._alive[c][:] = True
         self._complete.pop(g, None)
         self._known_misfits = 0
+        self._misfit_round = None
         if self._locked is not None and self._group_of[self._locked[0]] == g:
             self._locked = None
             self._heard = {}
@@ -876,7 +890,8 @@ class ChartTracker:
                 if not same:
                     runner = max(runner, float(total[f]))
         lead = best_total - runner
-        self._update_lock(c, first, best_total - others)
+        if self._locked is not None and self._locked != (c, first):
+            self._drop_lock()   # another hypothesis leads now
         cols = [int(round(s * 2)) for s in slots]
         heard = (col.support >= WEAK_SCORE) & col.final
         silent = (col.support < NO_EVIDENCE) & col.final
@@ -900,6 +915,7 @@ class ChartTracker:
             label = f"{chart.title} R{j + 1:02d}/{len(chart.rounds)}"
             self.rejection = Rejection(label, slots, reason, lead, misses, extras)
             return None
+        self._take_lock(c, first, best_total - others)
         self.rejection = None
         s16 = col.bar / 16.0
         notes = [PlanNote(x.slot, x.cls, start + (x.slot + SLOT_OFFSET) * s16) for x in rnd.notes]
@@ -935,14 +951,24 @@ class ChartTracker:
         if pred.any():
             self._heard[col.round] = bool((pred & (col.support >= WEAK_SCORE)).any())
 
-    def _update_lock(self, c: int, first: int, lead: float) -> None:
-        """Keep the lock while its hypothesis stays best; lock a clear new leader."""
-        if self._locked == (c, first):
-            return
-        rounds = sum(1 for m in self._round_scores[c].values() if np.isfinite(m[first]))
-        self._locked = (c, first) if rounds >= LOCK_ROUNDS and lead >= LOCK_LEAD else None
+    def _drop_lock(self) -> None:
+        self._locked = None
         self._fit = None
         self._heard = {}
+
+    def _take_lock(self, c: int, first: int, lead: float) -> None:
+        """Lock a clear leader, only on a round its plan fits (``_plan`` drops the lock
+        when another hypothesis leads): scored in ``LOCK_ROUNDS`` rounds, ``lead`` ahead of
+        every other hypothesis by ``LOCK_LEAD``. A plan rejected for its notes must not
+        lock (a misread card's prior can lead by that much): the lock would keep the card
+        from being dropped (``_check_known``)."""
+        if self._locked is not None:
+            return
+        rounds = sum(1 for m in self._round_scores[c].values() if np.isfinite(m[first]))
+        if rounds >= LOCK_ROUNDS and lead >= LOCK_LEAD:
+            self._locked = (c, first)
+            self._fit = None
+            self._heard = {}
 
     def _match(self, plan: RoundPlan, detections: Sequence[Detection], whooshes: Sequence[float]) -> None:
         """Mark heard notes and keep this round's fit points; refit a locked grid.
