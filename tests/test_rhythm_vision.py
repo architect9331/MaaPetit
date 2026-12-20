@@ -1017,6 +1017,7 @@ def _run_audio_session(
     controller: _FakeController | None = None,
     log_fn: Callable[[str], None] | None = None,
     song: SongCard | None = None,
+    initial_ts: float = 100.0,
 ) -> tuple[rv.RhythmSessionResult, _FakeController]:
     if controller is None:
         controller = _FakeController(clock)
@@ -1030,7 +1031,7 @@ def _run_audio_session(
         now_fn=lambda: clock[0],
         initial_phase="LISTEN",
         initial_frame={"phase": "LISTEN"},
-        initial_ts=100.0,
+        initial_ts=initial_ts,
         audio=audio,
         log_fn=log_fn,
         song=song,
@@ -1155,23 +1156,44 @@ class TestRhythmSessionAudioChart(unittest.TestCase):
         self.assertEqual(audio.begun_at, [100.0])
         self.assertEqual(audio.ended, 1)
 
-    def test_round_notes_supply_the_chart_when_play_starts_without_notes(self) -> None:
-        clock = [100.0]
+    def test_notes_found_after_play_starts_keep_the_round_timing(self) -> None:
+        # Nothing was detected yet when PLAY started, and the banner was seen 130 ms after
+        # the whoosh: the note found later counts from the same LISTEN start and bar
+        # correction as the round's other notes, not from the whoosh plus that correction.
+        clock = [100.13]
 
-        class RoundAudio(_FakeAudio):
+        class LateAudio(_FakeAudio):
             def notes_for_session(self, start: float, bar: float) -> list[AudioNote]:
-                return []
+                return [AudioNote(100.5, "A", 0.90)] if self.clock[0] >= 101.70 else []
 
             def round_notes(
                 self, expected_listen: float, round_index: int, tol: float = 1.5, bar: float | None = None
             ) -> tuple[float, list[AudioNote]]:
                 return 100.0, [AudioNote(100.5, "A", 0.90)]
 
-        res, controller = _run_audio_session(clock, RoundAudio(clock, [(101.60, "LISTEN"), (103.20, "PLAY")]))
+        audio = LateAudio(clock, [(101.60, "LISTEN"), (103.20, "PLAY")])
+        audio.bar_period = 1.6
+        res, controller = _run_audio_session(clock, audio, initial_ts=100.13)
 
         downs = controller.downs()
         self.assertEqual([vk for vk, _ in downs], [ord("A")])
-        self.assertAlmostEqual(downs[0][1], 101.60 + 0.50 + rv.AUDIO_REPLAY_BIAS, delta=0.03)
+        self.assertAlmostEqual(downs[0][1], 100.5 + 1.6 + rv.AUDIO_REPLAY_BIAS, delta=0.01)
+        self.assertEqual(res.notes_played, 1)
+
+    def test_an_audio_note_found_after_its_press_time_is_skipped(self) -> None:
+        # Pressed late, it would land in the window of the next note.
+        clock = [100.0]
+
+        class LateAudio(_FakeAudio):
+            def notes_for_session(self, start: float, bar: float) -> list[AudioNote]:
+                notes = [AudioNote(100.9, "W", 0.90)]
+                if self.clock[0] >= 101.75:   # its press time was 100.0 + 1.6 + bias
+                    notes.insert(0, AudioNote(100.0, "A", 0.90))
+                return notes
+
+        res, controller = _run_audio_session(clock, LateAudio(clock, [(101.60, "LISTEN"), (103.20, "PLAY")]))
+
+        self.assertEqual([vk for vk, _ in controller.downs()], [ord("W")])
         self.assertEqual(res.notes_played, 1)
 
 
@@ -1222,6 +1244,21 @@ class TestRhythmSessionAudioOnly(unittest.TestCase):
         self.assertEqual(res.outcome, "completed")
         # Without a phase the no-banner timeout must end the session, not poll forever.
         self.assertLess(clock[0], 105.0)
+
+    def test_a_failing_phase_clock_ends_the_session_like_no_phase(self) -> None:
+        class BrokenAudio(_FakeAudio):
+            def banner_phase(self, now: float) -> str | None:
+                self.clock[0] += 0.016
+                raise RuntimeError("broken")
+
+        clock = [100.0]
+        logs: list[str] = []
+        res, controller = _run_audio_session(clock, BrokenAudio(clock, []), log_fn=logs.append)
+
+        self.assertEqual(res.outcome, "completed")
+        self.assertLess(clock[0], 105.0)
+        self.assertEqual(controller.events, [])
+        self.assertEqual(sum("相位钟出错" in line for line in logs), 1, logs)
 
     def test_audio_chart_schedules_clicks_with_canonical_bar(self) -> None:
         clock = [100.0]

@@ -188,8 +188,9 @@ RHYTHM_KEY_HOLD_SEC = 0.022
 
 # Never start a blocking screencap within this window before a scheduled PLAY note.
 PLAY_CAPTURE_LOCKOUT_SEC = 0.095
-# A chart note already this late is skipped, not pressed: it belongs to a bar the
-# audio phase clock entered late (tempo not settled yet) and would land on another note.
+# A chart or detected-audio note already this late is skipped, not pressed: it belongs
+# to a bar the audio phase clock entered late (tempo not settled yet), or it resolved, or
+# came back from a dropped plan, after its time, and would land on another note.
 CHART_LATE_SKIP_SEC = 0.05
 # A chart plan not locked yet logs its grid's LISTEN start when it is this far from the
 # one the session gave (the session polls the phase every 20 ms).
@@ -1248,7 +1249,9 @@ def run_rhythm_session(
     def _audio_round_chart(source: RhythmAudioSource, listen_start: float, bar_dur: float) -> list[RhythmNote]:
         """Chart of the LISTEN bar the session saw start at ``listen_start``, from audio.
 
-        Also sets the round state that ``_append_audio_notes`` extends while PLAY runs.
+        Also sets the round state that ``_append_audio_notes`` extends while PLAY runs,
+        before any note is found: notes resolved later then count from the same LISTEN
+        start and take the same bar correction.
         """
         nonlocal round_whoosh, round_bar, round_start, round_bar_correction
         round_whoosh = None
@@ -1257,6 +1260,8 @@ def run_rhythm_session(
         round_bar_correction = 0.0
         try:
             clock_offset = source.clock_offset
+            if clock_offset is None:
+                return []
             canonical_bar = source.bar_period
             if canonical_bar is None or canonical_bar <= 0.0:
                 canonical_bar = bar_dur
@@ -1264,13 +1269,11 @@ def run_rhythm_session(
             # when the phase re-anchors mid-bar; schedule clicks against the canonical
             # whoosh-fitted bar instead.
             round_bar_correction = float(canonical_bar) - bar_dur
-            det_notes = source.notes_for_session(listen_start, bar_dur)
-            if not det_notes or clock_offset is None:
-                return []
             whoosh_t = listen_start - clock_offset
             round_whoosh = whoosh_t
             round_bar = bar_dur
             round_start = listen_start
+            det_notes = source.notes_for_session(listen_start, bar_dur)
             shift = audio_bias - replay_bias
             return [
                 RhythmNote(
@@ -1281,6 +1284,9 @@ def run_rhythm_session(
                 for n in det_notes
             ]
         except Exception:
+            round_whoosh = None
+            round_bar = None
+            round_start = None
             round_bar_correction = 0.0
             return []
 
@@ -1411,13 +1417,23 @@ def run_rhythm_session(
             return bool(adapter.click_window_key(vk, sleep_fn, seconds=RHYTHM_KEY_HOLD_SEC))
         return False
 
+    phase_failed = False
+
     def _observe(at: float) -> tuple[Frame | None, str | None]:
         """Return a frame to classify (vision) or the beat clock's phase (audio).
 
-        Audio mode never captures the screen: the phase comes from the audio clock.
+        Audio mode never captures the screen: the phase comes from the audio clock. A
+        phase clock that fails gives no phase, so the no-banner timeout ends the session.
         """
+        nonlocal phase_failed
         if audio_active and audio is not None:
-            return None, audio.banner_phase(at)
+            try:
+                return None, audio.banner_phase(at)
+            except Exception as exc:
+                if log_fn is not None and not phase_failed:
+                    log_fn(f"节奏挑战：音频相位钟出错（{exc}），按没有相位处理。")
+                phase_failed = True
+                return None, None
         return capture_frame(), None
 
     if not audio_active and phase == "LISTEN" and initial_frame is not None:
@@ -1493,7 +1509,7 @@ def run_rhythm_session(
             note = pending_notes[next_note_idx]
             target_t = t_play + note.offset + replay_bias
             rem = target_t - now_fn()
-            if note.kind == "CHART" and rem < -CHART_LATE_SKIP_SEC:
+            if note.kind in ("CHART", "AUDIO") and rem < -CHART_LATE_SKIP_SEC:
                 next_note_idx += 1
                 continue
             if note.kind == "CHART" and next_note_idx > chart_settled and rem <= PLAY_CAPTURE_LOCKOUT_SEC:
