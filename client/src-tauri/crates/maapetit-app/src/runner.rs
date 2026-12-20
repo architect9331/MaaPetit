@@ -589,17 +589,6 @@ pub async fn unattended(
     startup: Option<Box<str>>,
     on_startup_finished: impl Fn() + Send + 'static,
 ) {
-    unattended_with_clock(config, maa, events, startup, on_startup_finished, chrono::Local::now).await;
-}
-
-async fn unattended_with_clock(
-    config: Arc<AppConfigState>,
-    maa: Arc<MaaState>,
-    events: Arc<EventBus>,
-    startup: Option<Box<str>>,
-    on_startup_finished: impl Fn() + Send + 'static,
-    now: impl Fn() -> chrono::DateTime<chrono::Local>,
-) {
     super::apply_capture_settings(&config);
     #[cfg(windows)]
     maa.watch_uid_mask(&config);
@@ -614,7 +603,7 @@ async fn unattended_with_clock(
     let startup = startup.map(|id| runner.dispatch(id, Trigger::Startup, None));
     // Admission is synchronous. Every claimed slot gets a tracked worker, even
     // when another run owns the controller and the outcome is Skipped.
-    let clock = schedule::run_with_clock(Arc::clone(&config), now, move |trigger| {
+    let clock = schedule::run(Arc::clone(&config), move |trigger| {
         let work = runner.dispatch(trigger.instance, Trigger::Schedule, Some(trigger.policy));
         tokio::spawn(async move {
             if let Err(err) = work.await {
@@ -1064,13 +1053,14 @@ mod tests {
 
     #[tokio::test]
     async fn every_claim_in_a_large_minute_reaches_admission() {
-        use chrono::{Datelike, Local};
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let config = Arc::new(AppConfigState::open(&dir, &dir));
-        let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap().with_timezone(&Local);
+        // This is an admission test. Every local minute must be eligible.
+        let times: Vec<_> = (0..1440)
+            .map(|minute| format!("{:02}:{:02}", minute / 60, minute % 60))
+            .collect();
         let policy = json!({"enabled":true,"name":"batch",
-            "weekdays":[now.weekday().num_days_from_sunday()],
-            "times":[now.format("%H:%M").to_string()]});
+            "weekdays":[0,1,2,3,4,5,6],"times":times});
         let instances: Vec<_> = (0..65)
             .map(|id| json!({"id":id.to_string(),"schedulePolicies":[policy]}))
             .collect();
@@ -1084,7 +1074,7 @@ mod tests {
         let events = Arc::new(EventBus::new(8));
         let active = Run::new("manual", Trigger::Manual).active(None);
         let permit = maa::Reservation::acquire(&maa, "manual", active, &events).unwrap();
-        let clock = unattended_with_clock(config, Arc::clone(&maa), events, None, || {}, || now);
+        let clock = unattended(config, Arc::clone(&maa), events, None, || {});
         tokio::pin!(clock);
         // Poll the first minute once, without racing the next wall-clock tick.
         tokio::select! {

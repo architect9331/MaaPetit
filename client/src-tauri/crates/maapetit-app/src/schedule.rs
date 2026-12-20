@@ -105,18 +105,10 @@ fn due(config: &Value, now: DateTime<Local>) -> Vec<Trigger> {
 }
 
 /// Only the current local minute is eligible. Never catch up stale actions after sleep.
-pub async fn run(config: Arc<AppConfigState>, dispatch: impl FnMut(Trigger)) {
-    run_with_clock(config, Local::now, dispatch).await;
-}
-
-pub(super) async fn run_with_clock(
-    config: Arc<AppConfigState>,
-    clock: impl Fn() -> DateTime<Local>,
-    mut dispatch: impl FnMut(Trigger),
-) {
+pub async fn run(config: Arc<AppConfigState>, mut dispatch: impl FnMut(Trigger)) {
     let mut checked = None;
     loop {
-        let now = clock();
+        let now = Local::now();
         let snapshot = config.snapshot();
         let stamp = (now.timestamp().div_euclid(60), snapshot.revision);
         if checked != Some(stamp) {
