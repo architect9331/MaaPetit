@@ -459,8 +459,8 @@ _AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR = 0x4
 _WAVE_FORMAT_PCM = 1
 _WAVE_FORMAT_IEEE_FLOAT = 3
 _WAVE_FORMAT_EXTENSIBLE = 0xFFFE
-_KSDATAFORMAT_SUBTYPE_PCM = 1
-_KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = 3
+_KSDATAFORMAT_SUBTYPE_PCM = "{00000001-0000-0010-8000-00AA00389B71}"
+_KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = "{00000003-0000-0010-8000-00AA00389B71}"
 
 _VT_BLOB = 65
 _ACTIVATION_TYPE_PROCESS_LOOPBACK = 1
@@ -489,6 +489,10 @@ class GUID(ctypes.Structure):
             tail = parts[3] + parts[4]
             for i in range(8):
                 self.Data4[i] = int(tail[i * 2:i * 2 + 2], 16)
+
+    def __str__(self) -> str:
+        tail = bytes(self.Data4).hex().upper()
+        return f"{{{self.Data1:08X}-{self.Data2:04X}-{self.Data3:04X}-{tail[:4]}-{tail[4:]}}}"
 
 
 class WAVEFORMATEX(ctypes.Structure):
@@ -563,10 +567,15 @@ def _parse_format(fmt_ptr: ctypes.c_void_p) -> MixFormat:
     fmt = ctypes.cast(fmt_ptr, ctypes.POINTER(WAVEFORMATEX)).contents
     is_float = fmt.wFormatTag == _WAVE_FORMAT_IEEE_FLOAT
     if fmt.wFormatTag == _WAVE_FORMAT_EXTENSIBLE:
+        extension = ctypes.sizeof(WAVEFORMATEXTENSIBLE) - ctypes.sizeof(WAVEFORMATEX)
+        if fmt.cbSize < extension:
+            # SubFormat would be read past the end of the format.
+            raise OSError(f"truncated extensible mix format (cbSize {fmt.cbSize} < {extension})")
         ext = ctypes.cast(fmt_ptr, ctypes.POINTER(WAVEFORMATEXTENSIBLE)).contents
-        is_float = ext.SubFormat.Data1 == _KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
-        if not is_float and ext.SubFormat.Data1 != _KSDATAFORMAT_SUBTYPE_PCM:
-            raise OSError(f"unsupported mix subformat {ext.SubFormat.Data1}")
+        subformat = bytes(ext.SubFormat)
+        is_float = subformat == bytes(GUID(_KSDATAFORMAT_SUBTYPE_IEEE_FLOAT))
+        if not is_float and subformat != bytes(GUID(_KSDATAFORMAT_SUBTYPE_PCM)):
+            raise OSError(f"unsupported mix subformat {ext.SubFormat}")
     elif fmt.wFormatTag not in (_WAVE_FORMAT_PCM, _WAVE_FORMAT_IEEE_FLOAT):
         raise OSError(f"unsupported mix format tag {fmt.wFormatTag}")
     if fmt.nSamplesPerSec <= 0 or fmt.nChannels <= 0 or fmt.nBlockAlign <= 0:
@@ -1097,7 +1106,8 @@ class GameAudioCapture:
         `running` turns off, `error` says why, and `start` can be called again. Opening
         normally takes a fraction of a second; if the audio service does not answer, this
         gives up after about ``timeout`` s. Meanwhile ``stopped`` is called every 50 ms, and
-        `start` gives up as soon as it returns true.
+        `start` gives up as soon as it returns true. If it raises (``TaskStopped``, ...),
+        `start` gives up the same way and lets the exception through.
         """
         if self.running:
             return True
@@ -1120,16 +1130,23 @@ class GameAudioCapture:
         self._ready.clear()
         self._thread = threading.Thread(target=self._run, name="game-audio", daemon=True)
         self._thread.start()
-        while not self._ready.wait(_POLL_SEC):
-            if stopped():
-                reason = "stopped while the audio source was opening"
-            elif time.perf_counter() >= deadline:
-                reason = f"opening the audio source took longer than {timeout:g} s"
-            else:
-                continue
+        try:
+            while not self._ready.wait(_POLL_SEC):
+                if stopped():
+                    reason = "stopped while the audio source was opening"
+                elif time.perf_counter() >= deadline:
+                    reason = f"opening the audio source took longer than {timeout:g} s"
+                else:
+                    continue
+                self._stop.set()
+                self._error = reason
+                return False
+        except BaseException:
+            # The opening thread must not go on to capture for a caller that may never
+            # call stop().
             self._stop.set()
-            self._error = reason
-            return False
+            self._error = "stopped while the audio source was opening"
+            raise
         return self._opened
 
     def stop(self) -> None:

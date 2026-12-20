@@ -18,6 +18,7 @@ from maapetit.agent import game_audio as ga
 SR = ga.SAMPLE_RATE
 HOP = ga.BLOCK_SAMPLES
 FLOAT_STEREO = ga.MixFormat(rate=SR, channels=2, bits=32, is_float=True, block_align=8)
+ADPCM = "{00000002-0000-0010-8000-00AA00389B71}"  # KSDATAFORMAT_SUBTYPE_ADPCM
 WINDOWS = sys.platform == "win32"
 
 
@@ -47,7 +48,8 @@ def _timeline(rate: int = SR) -> ga._Timeline:
 
 
 class TestMixFormat(unittest.TestCase):
-    def _ext(self, tag: int, channels: int, rate: int, bits: int, subformat: int) -> ga.WAVEFORMATEXTENSIBLE:
+    def _ext(self, tag: int, channels: int, rate: int, bits: int, subformat: str = "",
+             cb_size: int = 22) -> ga.WAVEFORMATEXTENSIBLE:
         ext = ga.WAVEFORMATEXTENSIBLE()
         ext.Format.wFormatTag = tag
         ext.Format.nChannels = channels
@@ -55,8 +57,9 @@ class TestMixFormat(unittest.TestCase):
         ext.Format.nBlockAlign = channels * bits // 8
         ext.Format.nAvgBytesPerSec = rate * ext.Format.nBlockAlign
         ext.Format.wBitsPerSample = bits
-        ext.Format.cbSize = 22
-        ext.SubFormat.Data1 = subformat
+        ext.Format.cbSize = cb_size
+        if subformat:
+            ext.SubFormat = ga.GUID(subformat)
         return ext
 
     def _parse(self, ext: ga.WAVEFORMATEXTENSIBLE) -> ga.MixFormat:
@@ -71,17 +74,36 @@ class TestMixFormat(unittest.TestCase):
         self.assertEqual((fmt.rate, fmt.channels, fmt.bits, fmt.is_float), (44100, 2, 16, False))
 
     def test_plain_pcm16_mono(self) -> None:
-        fmt = self._parse(self._ext(ga._WAVE_FORMAT_PCM, 1, 44100, 16, 0))
+        fmt = self._parse(self._ext(ga._WAVE_FORMAT_PCM, 1, 44100, 16))
         self.assertEqual((fmt.rate, fmt.channels, fmt.bits, fmt.is_float, fmt.block_align),
                          (44100, 1, 16, False, 2))
 
     def test_unsupported_formats_raise(self) -> None:
         with self.assertRaises(OSError):
-            self._parse(self._ext(ga._WAVE_FORMAT_EXTENSIBLE, 2, 48000, 32, 2))
+            self._parse(self._ext(ga._WAVE_FORMAT_EXTENSIBLE, 2, 48000, 32, ADPCM))
         with self.assertRaises(OSError):
-            self._parse(self._ext(2, 2, 48000, 16, 0))
+            self._parse(self._ext(2, 2, 48000, 16))
         with self.assertRaises(OSError):
-            self._parse(self._ext(ga._WAVE_FORMAT_PCM, 0, 48000, 16, 0))
+            self._parse(self._ext(ga._WAVE_FORMAT_PCM, 0, 48000, 16))
+
+    def test_extensible_needs_the_whole_subformat_guid(self) -> None:
+        # Only the full KSDATAFORMAT_SUBTYPE_* GUIDs count, not their first field alone.
+        for subformat in (ADPCM, "{00000003-0000-0000-0000-000000000000}",
+                          "{00000001-0000-0010-8000-00AA00389B72}"):
+            with self.subTest(subformat=subformat):
+                with self.assertRaises(OSError) as ctx:
+                    self._parse(self._ext(ga._WAVE_FORMAT_EXTENSIBLE, 2, 48000, 32, subformat))
+                self.assertIn(subformat, str(ctx.exception))
+
+    def test_extensible_needs_the_whole_extension(self) -> None:
+        float_ext = ga._KSDATAFORMAT_SUBTYPE_IEEE_FLOAT
+        with self.assertRaises(OSError) as ctx:
+            self._parse(self._ext(ga._WAVE_FORMAT_EXTENSIBLE, 2, 48000, 32, float_ext, cb_size=21))
+        self.assertIn("cbSize 21", str(ctx.exception))
+        longer = self._ext(ga._WAVE_FORMAT_EXTENSIBLE, 2, 48000, 32, float_ext, cb_size=24)
+        self.assertTrue(self._parse(longer).is_float)
+        # Plain PCM and float formats have no extension to check.
+        self.assertEqual(self._parse(self._ext(ga._WAVE_FORMAT_IEEE_FLOAT, 2, 48000, 32, cb_size=0)), FLOAT_STEREO)
 
     def test_every_accepted_sample_type_converts(self) -> None:
         for is_float, bits in ((True, 32), (True, 64), (False, 16), (False, 24), (False, 32)):
@@ -94,8 +116,8 @@ class TestMixFormat(unittest.TestCase):
     def test_other_sample_types_are_refused_at_open(self) -> None:
         # Refused by the parser, so start() reports them instead of the first packet failing.
         for tag, bits, subformat in ((ga._WAVE_FORMAT_EXTENSIBLE, 16, ga._KSDATAFORMAT_SUBTYPE_IEEE_FLOAT),
-                                     (ga._WAVE_FORMAT_IEEE_FLOAT, 24, 0),
-                                     (ga._WAVE_FORMAT_PCM, 8, 0),
+                                     (ga._WAVE_FORMAT_IEEE_FLOAT, 24, ""),
+                                     (ga._WAVE_FORMAT_PCM, 8, ""),
                                      (ga._WAVE_FORMAT_EXTENSIBLE, 20, ga._KSDATAFORMAT_SUBTYPE_PCM)):
             with self.subTest(tag=tag, bits=bits):
                 with self.assertRaises(OSError) as ctx:
@@ -919,6 +941,27 @@ class TestCaptureThread(unittest.TestCase):
         capture.stop()
         self.assertFalse(capture.running)
 
+    def test_a_stop_check_that_raises_gives_up_the_opening(self) -> None:
+        release, stream = threading.Event(), _FakeStream()
+
+        def slow_open():
+            release.wait(10.0)
+            return stream
+
+        def stopped() -> bool:
+            raise InterruptedError("task stopped")
+
+        capture = _FakeCapture(system=slow_open)
+        with self.assertRaises(InterruptedError):
+            capture.start(timeout=10.0, stopped=stopped)
+        self.assertIn("stopped", capture.error or "")
+        self.assertFalse(capture.running)
+        release.set()
+        self.assertTrue(_wait_for(lambda: stream.closed))  # without a call to stop() or start()
+        self.assertEqual(stream.reads, 0)
+        self.assertFalse(capture.running)
+        capture.stop()
+
     def test_start_works_again_after_a_stop_check_that_raised(self) -> None:
         release = threading.Event()
         first, second = _FakeStream(), _FakeStream()
@@ -1005,8 +1048,10 @@ class TestComLayout(unittest.TestCase):
             self.assertEqual(ga._Blob.pBlobData.offset, 8)
 
     def test_guid_bytes(self) -> None:
-        for text in (ga._IID_IUnknown, ga._IID_IAgileObject, ga._IID_IAudioClient):
+        for text in (ga._IID_IUnknown, ga._IID_IAgileObject, ga._IID_IAudioClient,
+                     ga._KSDATAFORMAT_SUBTYPE_PCM, ga._KSDATAFORMAT_SUBTYPE_IEEE_FLOAT):
             self.assertEqual(bytes(ga.GUID(text)), uuid.UUID(text).bytes_le)
+            self.assertEqual(str(ga.GUID(text)), text)
 
     def test_window_process_id_needs_a_window(self) -> None:
         self.assertIsNone(ga.window_process_id(0))
