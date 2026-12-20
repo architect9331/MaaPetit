@@ -321,6 +321,99 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mixed_grants_keep_the_original_recipients_but_only_submit_authorized_targets() {
+        use crate::delivery_history::{notification_delivery_history, track, Source};
+        use axum::{routing::post, Router};
+
+        let root = tempfile::tempdir().unwrap();
+        let config = AppConfigState::open(root.path(), root.path());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let settings = json!({
+            "version":"1.0", "instances":[],
+            "settings":{"externalNotification":{
+                "delivery":{"enable":true},
+                "configs":[
+                    {"id":"private-qq","type":"qqBot","appId":"bot","appSecret":"private-secret","userOpenid":"private-user"},
+                    {"id":"private-max","type":"serverChanMax","sendKey":"scx-310529-Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3"},
+                    {"id":"private-hook","type":"customWebhook","url":url,"body":"{}"}
+                ]
+            }}
+        });
+        let rev = config.commit(0, settings.clone()).unwrap();
+        let mut plan = Plan::capture_with_weixin(&config, &config.snapshot(), None, || {
+            Some("private-wx:1".into())
+        })
+        .unwrap();
+        // A test permit must never authorize automatic delivery. The actual desktop
+        // grant is exercised by the isolated host in tests/desktop.rs.
+        plan.desktop = Some(maapetit_notification::desktop::sample());
+        let recipients = plan.recipients();
+        assert!(recipients
+            .iter()
+            .any(|r| r.identity() == ("private-wx", "clawbotLive")));
+
+        // Restoring the original credentials must not revive an outstanding grant.
+        let mut rotated = settings.clone();
+        let channels = &mut rotated["settings"]["externalNotification"]["configs"];
+        channels[0]["appSecret"] = json!("private-replacement");
+        channels[1]["sendKey"] = json!("scx-314159-Qw8Er7Ty6Ui5Op4As3Df2Gh1");
+        let rev = config.commit(rev, rotated).unwrap();
+        config.commit(rev, settings).unwrap();
+        let targets = plan.resolve_with_weixin(
+            &config,
+            &config.snapshot(),
+            || Some("private-wx:2".into()),
+            |_| true,
+        );
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].0.kind, "customWebhook");
+        assert_eq!(targets[0].0.url.as_deref(), Some(url.as_str()));
+
+        let router = Router::new().route("/", post(|| async { "ok" }));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let request = uuid::Uuid::new_v4();
+        let results = track(
+            &config,
+            request,
+            Source::Shopping,
+            None,
+            recipients.iter().map(Recipient::identity),
+            crate::delivery::dispatch(targets, "private-title".into(), "private-body".into(), None),
+        )
+        .await;
+        server.abort();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].accepted());
+        let history = serde_json::to_value(notification_delivery_history(&config)).unwrap();
+        assert_eq!(history["tests"], json!([]));
+        let entry = &history["automatic"][0];
+        assert_eq!(entry["requestId"], request.to_string());
+        assert_eq!(entry["source"], "shopping");
+        let mut outcomes = entry["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["type"].as_str().unwrap(), c["status"].as_str().unwrap()))
+            .collect::<Vec<_>>();
+        outcomes.sort_unstable();
+        assert_eq!(
+            outcomes,
+            [
+                ("clawbotLive", "not_attempted"),
+                ("customWebhook", "accepted"),
+                ("qqBot", "not_attempted"),
+                ("serverChanMax", "not_attempted"),
+                ("systemNotification", "not_attempted"),
+            ]
+        );
+        let serialized = history.to_string();
+        for sensitive in ["private-", "scx-", "127.0.0.1"] {
+            assert!(!serialized.contains(sensitive));
+        }
+    }
+
+    #[tokio::test]
     async fn queued_targets_keep_only_their_original_grants_at_submission() {
         use axum::{extract::OriginalUri, response::Redirect, routing::post, Router};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -86,4 +86,9 @@ it('revokes a ServerChan Max manual receipt when its SendKey changes', () => {
   expect(afterEdit.manual.has(testKey(scm))).toBe(false);
   const afterRevert = reconcileTests(afterEdit, makeSettings(keyB), makeSettings(keyA));
   expect(afterRevert.manual.has(testKey(scm))).toBe(false);
+  // A late response to A cannot revalidate a reverted draft either.
+  const editedWhileSending = reconcileTests(started, makeSettings(keyA), makeSettings(keyB));
+  const revertedWhileSending = reconcileTests(editedWhileSending, makeSettings(keyB), makeSettings(keyA));
+  const late = finishDelivery(revertedWhileSending, 1, [scm], 'test', 10);
+  expect(late.manual.has(testKey(scm))).toBe(false);
 });
