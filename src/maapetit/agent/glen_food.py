@@ -298,8 +298,8 @@ class Dish:
 
 def badges(frame: Frame, slot: GridSlot) -> tuple[bool, bool]:
     x, y = slot.cx, slot.cy
-    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    buff = cv2.inRange(hsv[y-31:y-10, x-31:x-10], np.array([33, 85, 125], dtype=np.uint8), np.array([85, 255, 255], dtype=np.uint8))
+    hsv = cv2.cvtColor(frame[y-31:y-10, x-31:x-10], cv2.COLOR_BGR2HSV)
+    buff = cv2.inRange(hsv, np.array([33, 85, 125], dtype=np.uint8), np.array([85, 255, 255], dtype=np.uint8))
     perfect = cv2.inRange(frame[y+10:y+30, x-30:x-10], np.array([150, 215, 242], dtype=np.uint8), np.array([230, 255, 255], dtype=np.uint8))
     return cv2.countNonZero(buff) > 80, cv2.countNonZero(perfect) > 58
 
@@ -360,7 +360,11 @@ def inspect(rt: ShopView, index: int, slot: GridSlot, names: dict[str, str],
         label = "".join(h.text for h in hits if h.box[1] < 57)
         name = names.get(normalize(label))
         if not name:
-            return None
+            # Short Chinese titles can merge with the divider in the larger crop.
+            title = rt.ocr(frame=frame[190:247, 590:868].copy(), roi=(0, 0, 278, 57))
+            name = names.get(normalize("".join(hit.text for hit in title)))
+            if not name:
+                return None
         stamina = read_stamina(" ".join(h.text for h in hits))
         count = read_selected_quantity(rt, frame, slot)
         if not count or count > 99 or not stamina:
