@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Literal, Protocol
 from uuid import uuid4
+import time
 
 import cv2
 import numpy as np
@@ -1262,6 +1263,7 @@ class ReelResult:
     dialogue_frame: Frame | None = None
     catch_toast_frames: tuple[Frame, ...] = ()
     toast_detected: bool = False
+    first_hold_at: float | None = None
 
 
 def _lines_compatible(
@@ -1716,7 +1718,9 @@ class FishingVision:
         return best
 
     @timed_fn("recognition")
-    def detect_bite(self, frame: Frame) -> BiteHit | None:
+    def detect_bite(
+        self, frame: Frame, *, search_roi: tuple[int, int, int, int] = BITE_SEARCH_ROI,
+    ) -> BiteHit | None:
         """Multi-scale shape + color match for the golden hook bite icon.
 
         Pre-filters `BITE_SEARCH_ROI` at half resolution for compact warm-gold clusters
@@ -1727,7 +1731,7 @@ class FishingVision:
         if not self._bite_templates:
             return None
         self._sync_horizontal_scale()
-        rx, ry, rw, rh = BITE_SEARCH_ROI
+        rx, ry, rw, rh = search_roi
         crop = frame[ry : ry + rh, rx : rx + rw]
         ch, cw = crop.shape[:2]
         if ch < 16 or cw < 16:
@@ -2720,6 +2724,7 @@ def run_reel_loop(
     try:
         if not _can_drive() or not _hold(True):
             return ReelResult(outcome="focus_lost", red_events=0, used_background=used_background)
+        first_hold_at = time.perf_counter()
 
         while now_fn() < reel_deadline:
             if is_stopped():
@@ -3005,6 +3010,7 @@ def run_reel_loop(
         dialogue_frame=dialogue_frame,
         catch_toast_frames=toast_buf.select(now_fn()) if outcome in ("caught", "new_catch") else (),
         toast_detected=toast_buf.detected,
+        first_hold_at=first_hold_at,
     )
 
 

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, assert_never
 
 from maapetit.agent import debug_hud, fishing_vision as _fv
+from maapetit.agent.fishing_bite import BiteProbe
 from maapetit.agent.fishing_vision import (
     BiteHit,
     CENTER_TOAST_ROI,
@@ -457,6 +458,7 @@ def wait_for_bite(
     *,
     initial_frame: Frame | None,
     bite_timeout: float,
+    bite_probe: BiteProbe | None = None,
     duration_expired_fn: Callable[[], bool] = _never_expired,
     network_guard: NetworkReconnectGuard | None = None,
     check_escape: Callable[[Frame, float, float], bool] = _never_escaped,
@@ -500,7 +502,7 @@ def wait_for_bite(
             if early_net is not None:
                 return early_net
 
-        hit = vision.detect_bite(frame)
+        hit = vision.detect_bite(frame) if bite_probe is None else bite_probe.detect(vision, frame, now_b)
         if hit is not None:
             if debug_hud.is_active():
                 cc_v = float(getattr(hit, "cc_score", 0.0) or 0.0)
@@ -800,6 +802,7 @@ def finish_cast_and_reel(
     food_vision: FoodVisionProtocol,
     *,
     policy: CastReelPolicy,
+    bite_probe: BiteProbe | None = None,
     bite_timeout: float,
     reel_timeout: float,
     record_harvest: bool,
@@ -833,12 +836,15 @@ def finish_cast_and_reel(
             detector,
             food_vision,
             initial_frame=confirm.frame,
+            bite_probe=bite_probe,
             bite_timeout=bite_timeout,
             duration_expired_fn=duration_expired_fn,
             network_guard=network_guard,
             check_escape=check_escape,
             reset_escape=reset_escape,
         )
+    if bite_probe is not None and not isinstance(bite_res, BiteDetected):
+        runtime.log(bite_probe.summary(cast_idx, type(bite_res).__name__), detail=True)
     if isinstance(bite_res, BiteStopped):
         return CastStopped()
     if isinstance(bite_res, BiteNetworkFailed):
@@ -912,6 +918,9 @@ def finish_cast_and_reel(
                     dismiss_overlay_fn=dismiss_overlay,
                 ),
             )
+        # Keep summary formatting and logging out of the hook-to-hold path.
+        if bite_probe is not None:
+            runtime.log(bite_probe.summary(cast_idx, type(bite_res).__name__, reel_result), detail=True)
         reel_outcome = reel_result.outcome
         red_pauses = reel_result.red_events
         if reel_result.dialogue_frame is not None:

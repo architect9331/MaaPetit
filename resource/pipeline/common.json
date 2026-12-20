@@ -315,6 +315,7 @@
     "custom_action_param": {
       "max_catches": 0,
       "bite_timeout": 20.0,
+      "fast_bite": false,
       "reel_timeout": 45.0,
       "auto_eat": true,
       "target_quality": "all",
