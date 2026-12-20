@@ -186,16 +186,21 @@ fn channel(id: &str, raw: &Value, project: Option<&str>) -> Option<NotificationC
         return None;
     }
     let mut opened = maapetit_config::notification(project.unwrap_or_default(), raw).ok()?;
-    if id.starts_with("legacy:") {
-        opened["id"] = Value::String(channel_id(id));
-    }
+    // Open with the original AAD first. The projected ID is only for receipts.
+    opened["id"] = Value::String(channel_id(id));
     let target: NotificationConfig = serde_json::from_value(opened).ok()?;
     target.valid_automatic_destination().then_some(target)
 }
 
 fn channel_id(key: &str) -> String {
     if let Some(id) = key.strip_prefix("id:") {
-        id.to_owned()
+        // Escape both namespaces so an explicit ID cannot impersonate a legacy
+        // slot or another escaped ID. Keep ordinary IDs compatible with old hosts.
+        if id.starts_with("__legacy_channel_idx_") || id.starts_with("__explicit__:") {
+            format!("__explicit__:{id}")
+        } else {
+            id.to_owned()
+        }
     } else {
         format!(
             "__legacy_channel_idx_{}__",

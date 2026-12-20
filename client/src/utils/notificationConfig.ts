@@ -1,13 +1,11 @@
-import { isChannelConfigured } from '@/notifications/channel';
 import type {
   AppSettings,
   ExternalNotificationConfig,
   ExternalNotificationSettings,
 } from '@/types/config';
 import { defaultExternalNotificationSettings } from '@/types/config';
-import { generateId } from '@/stores/helpers';
 import { decryptSecret } from '@/utils/secretCrypto';
-import { isChannelLocked, makeLegacyChannelId, type LockedSecretEntry } from '@/utils/lockedSecrets';
+import { explicitChannelId, makeLegacyChannelId, parseLegacyChannelIndex, storedChannelId, type LockedSecretEntry } from '@/utils/lockedSecrets';
 
 /**
  * 外部通知配置的加载 / 持久化转换。
@@ -78,18 +76,10 @@ export function withFieldDefaults(config: ExternalNotificationConfig): ExternalN
   }
 }
 
-/** Channels eligible for user initiated reminders and other direct notifications. */
-export function getConfiguredExternalNotificationConfigs(
-  settings: ExternalNotificationSettings,
-): ExternalNotificationConfig[] {
-  if (!settings.delivery.enable) return [];
-  return settings.configs.filter(config => config.enabled !== false && isChannelConfigured(config));
-}
-
 function normalizeSettings(
   raw: ExternalNotificationSettings | undefined,
   map: (value: string) => string,
-  lockedSecrets: readonly LockedSecretEntry[] = [],
+  loading = false,
 ): ExternalNotificationSettings {
   if (!raw || typeof raw !== 'object') {
     return {
@@ -110,16 +100,9 @@ function normalizeSettings(
         )
         .map(({ c, rawIndex }) => {
           const hasId = typeof c.id === 'string' && c.id.length > 0;
-          let resolvedId: string;
-          if (hasId) {
-            resolvedId = c.id;
-          } else if (isChannelLocked(lockedSecrets, '', rawIndex)) {
-            // 缺失 id 且处于锁定态的旧渠道分配确定性合成键，既避免删除前序渠道时下标漂移，
-            // 又可在 Rust 保存回填时还原为空串以维持原 AAD（notification::field）。
-            resolvedId = makeLegacyChannelId(rawIndex);
-          } else {
-            resolvedId = generateId();
-          }
+          const resolvedId = hasId
+            ? (loading ? explicitChannelId(c.id) : c.id)
+            : makeLegacyChannelId(rawIndex);
           return mapConfigFields(
             withFieldDefaults({
               ...c,
@@ -153,20 +136,27 @@ function normalizeSettings(
 export function loadExternalNotificationSettings(
   settings: AppSettings,
   projectName?: string,
-  lockedSecrets: readonly LockedSecretEntry[] = [],
+  _lockedSecrets: readonly LockedSecretEntry[] = [],
 ): ExternalNotificationSettings {
   const raw = settings.externalNotification;
   if (raw?.configs !== undefined && !Array.isArray(raw.configs)) {
     console.warn('[notification] externalNotification 配置结构损坏，已关闭外部通知');
     return normalizeSettings(undefined, (v) => v);
   }
-  return normalizeSettings(raw, (v) => decryptField(v, projectName), lockedSecrets);
+  return normalizeSettings(raw, (v) => decryptField(v, projectName), true);
 }
 
 /** 生成内存快照。写文件前由 configService 调用 Rust 加密。 */
 export function serializeExternalNotificationSettings(
   settings: ExternalNotificationSettings,
-  lockedSecrets: readonly LockedSecretEntry[] = [],
+  _lockedSecrets: readonly LockedSecretEntry[] = [],
 ): ExternalNotificationSettings {
-  return normalizeSettings(settings, (v) => v, lockedSecrets);
+  const result = normalizeSettings(settings, (v) => v);
+  result.configs = result.configs.map(config => {
+    const index = parseLegacyChannelIndex(config.id);
+    // The original slot is needed only to recover degraded-view secrets.
+    if (index !== undefined) return { ...config, id: '', legacyChannelIndex: index };
+    return { ...config, id: storedChannelId(config.id) };
+  });
+  return result;
 }

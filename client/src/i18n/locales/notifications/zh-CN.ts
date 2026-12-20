@@ -208,6 +208,7 @@ export default {
     sendWhenComplete: '运行结束且未记录失败时发送',
     sendWhenError: "本轮有任务失败或定时启动失败时发送",
     channelAutomatic: "自动发送",
+    duplicateId: '渠道 ID 重复，已停用。解锁后逐项删除重复渠道并重新添加。',
     lockedChannelSummary: '由其他系统账户加密锁定，已保留原配置',
     channelCustomWebhook: 'Custom Webhook',
     desktop: {

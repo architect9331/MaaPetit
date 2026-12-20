@@ -22,4 +22,4 @@ tokio = { workspace = true, features = ["rt", "time"] }
 urlencoding.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["net", "macros"] }
+tokio = { workspace = true, features = ["net", "macros", "test-util"] }

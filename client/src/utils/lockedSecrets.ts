@@ -125,6 +125,16 @@ export function stripSecretErrorPrefix(message: string): string {
 
 export const LEGACY_CHANNEL_INDEX_PREFIX = '__legacy_channel_idx_';
 
+// Match automatic_targets::channel_id. Only runtime identifiers are escaped.
+const EXPLICIT = '__explicit__:';
+export function explicitChannelId(id: string): string {
+  return id.startsWith(LEGACY_CHANNEL_INDEX_PREFIX) || id.startsWith(EXPLICIT) ? EXPLICIT + id : id;
+}
+
+export function storedChannelId(id: string): string {
+  return id.startsWith(EXPLICIT) ? id.slice(EXPLICIT.length) : id;
+}
+
 export function makeLegacyChannelId(index: number): string {
   return `${LEGACY_CHANNEL_INDEX_PREFIX}${index}__`;
 }
@@ -166,7 +176,7 @@ function matchesExternalNotificationScope(
     return entry.scope.channelId === '' && entry.scope.index === legacyIdx;
   }
   if (channelId) {
-    return entry.scope.channelId === channelId;
+    return entry.scope.channelId === storedChannelId(channelId);
   }
   return index !== undefined && entry.scope.channelId === '' && entry.scope.index === index;
 }
