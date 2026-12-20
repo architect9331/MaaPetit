@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime, timezone
-
 from typing import Any
 
 from maa.custom_action import CustomAction
@@ -11,8 +10,8 @@ from maa.custom_action import CustomAction
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.file_io import read_json, write_json
-from maapetit.agent.glen_food import Dish, Unreadable, filter_food, grid, inspect, normalize, require
-from maapetit.agent.glen_sell_vision import detect_tile_selected, is_glen_sell_screen
+from maapetit.agent.glen_food import Dish, ScanCursor, Unreadable, filter_food, grid, inspect, normalize, picker_open, require, selected
+from maapetit.agent.glen_sell_vision import is_glen_sell_screen
 from maapetit.agent.registration import agent_action
 from maapetit.agent.runtime_paths import data_directory
 from maapetit.paths import app_root
@@ -32,6 +31,11 @@ def selection(dishes: list[Dish], plan: dict[str, list[int]]) -> dict[int, tuple
         targets[dish.slot] = (dish, available.difference(indices))
     require(len(targets) == len(plan), "方案与扫描记录不符")
     return targets
+
+
+def report(params: dict[str, Any], **details: object) -> None:
+    path = data_directory(app_root()) / "config" / "glen-food-progress.json"
+    write_json(path, {"request": params.get("request"), **details})
 
 
 def run_shop(rt: Runtime, params: dict[str, Any]) -> None:
@@ -54,13 +58,14 @@ def run_shop(rt: Runtime, params: dict[str, Any]) -> None:
     filter_food(rt)
     dishes = []
     skipped = 0
-    for index, slot in grid(rt):
+    cursor = None if selecting else ScanCursor()
+    for index, slot in grid(rt, cursor):
         if selecting and index not in targets:
             continue
-        rt.log(f"格连商店 第 {index+1} 格，已核对 {len(dishes)} 格料理", detail=True)
+        report(params, slot=index + 1, checked=len(dishes))
         for attempt in range(2):
             try:
-                dish = inspect(rt, index, slot, names, targets.get(index))
+                dish = inspect(rt, index, slot, names, targets.get(index), cursor)
                 if dish is None:
                     require(not selecting, "料理名称已变化")
                     skipped += 1
@@ -69,7 +74,11 @@ def run_shop(rt: Runtime, params: dict[str, Any]) -> None:
                 break
             except Unreadable as error:
                 frame = rt.capture()
-                if selecting or not is_glen_sell_screen(rt, frame) or detect_tile_selected(frame, slot.cx, slot.cy):
+                if selecting or picker_open(frame) or not is_glen_sell_screen(rt, frame):
+                    raise
+                if cursor:
+                    cursor.clear(rt)
+                if selected(rt.capture(), slot):
                     raise
                 if attempt:
                     skipped += 1
@@ -89,10 +98,13 @@ def run_shop(rt: Runtime, params: dict[str, Any]) -> None:
 class GlenFoodAction(CustomAction):
     def run(self, context, argv):
         runtime = Runtime(context, allow_background=False)
+        params = parse_custom_param(argv.custom_action_param)
         try:
-            run_shop(runtime, parse_custom_param(argv.custom_action_param))
+            run_shop(runtime, params)
             return True
         except (ValueError, OSError) as error:
-            runtime.log(f"料理扫描已中止，{error}。请检查待售列表。", kind="failure")
+            message = f"料理扫描已中止，{error}。请检查待售列表。"
+            runtime.log(message, kind="failure")
+            report(params, error=message)
             return False
 

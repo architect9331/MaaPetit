@@ -582,13 +582,22 @@ class Runtime:
             return False
         self.sleep(.1)
         for _ in range(steps):
-            point = self.cursor_position()
-            if self.stopped or point is None or max(abs(point[0] - x), abs(point[1] - y)) > 5:
+            if not self.scroll_hovered(x, y, dy=dy):
                 return False
-            if not adapter.wheel_tick(dy):
-                return False
-            video_annotations.publish_input(video_annotations.Input.SCROLL, dy, (x, y))
             self.sleep(.075)
+        return True
+
+    def scroll_hovered(self, x: int, y: int, *, dy: int) -> bool:
+        """Send one wheel event without moving or sleeping. Verify focus and pointer first."""
+        from maapetit.agent.navigation.controller import Win32ForegroundInput
+
+        adapter = self._foreground_input()
+        point = self.cursor_position()
+        if self.stopped or point is None or max(abs(point[0] - x), abs(point[1] - y)) > 5:
+            return False
+        if not isinstance(adapter, Win32ForegroundInput) or not adapter.wheel_tick(dy):
+            return False
+        video_annotations.publish_input(video_annotations.Input.SCROLL, dy, (x, y))
         return True
 
     def scroll(

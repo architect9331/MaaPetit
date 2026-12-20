@@ -1,4 +1,4 @@
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
@@ -12,8 +12,8 @@ def test_picker_anchors_partial_last_page_by_quantity():
     last = [Cell(0, 435, 29)]
     with patch("maapetit.agent.glen_food.price_rows", side_effect=[
         [row, row], [row, row], [row, row, last],
-    ]), patch("maapetit.agent.glen_food.wheel"):
-        assert servings(Mock(), Mock(), 29, 897) == [31] * 28 + [29]
+    ]), patch("maapetit.agent.glen_food.picker_open", return_value=True), patch("maapetit.agent.glen_food.wait_frame", return_value=MagicMock()):
+        assert servings(Mock(), MagicMock(), 29, 897) == [31] * 28 + [29]
 
 
 def test_picker_rejects_wrong_sum_and_changed_order():
