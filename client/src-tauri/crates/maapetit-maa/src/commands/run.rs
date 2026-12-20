@@ -847,7 +847,7 @@ impl TaskGroup {
         &self,
         task: Option<i64>,
         entry: &'static str,
-    ) -> impl FnOnce() -> bool + use<> {
+    ) -> impl Fn() -> bool + use<> {
         let stop = self.reservation.stop.clone();
         let tasker = self.jobs.tasker.clone();
         move || {

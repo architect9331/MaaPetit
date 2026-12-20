@@ -72,6 +72,10 @@ At the end of the run, `history::Run::finish` fixes the outcome. `Summary::final
 
 Suppose a progress event captures only QQ and WeChat. While the host reads statistics, the user switches QQ off and on, rebinds WeChat from A to B and adds a webhook. Both original authorizations changed and the webhook was absent at capture. None of these targets qualifies for the old event. The next event captures a fresh plan. Renaming a channel or re-encrypting unchanged values should preserve the revision.
 
+Each automatic target carries a read-only `NotificationGuard`. QQ checks before obtaining a token and again before submitting each segment. WeChat checks the original consent after preparing the request. Cancelling a subscription or toggling a no-catch alert off and on invalidates the corresponding pending messages. Manual tests retain their own eligibility rules.
+
+The host checks task state outside the configuration lock, then marks submission against that same revision. A concurrent save causes another check with a fresh snapshot within the deadline. No lock spans a network request. Configure automatic webhooks with the final URL. The executor disables redirects and implicit retries for those requests.
+
 > [!IMPORTANT]
 > Revalidation can stop a pending request only before it is sent. If a response is lost after dispatch, check the original request and the receiving device before retrying.
 
@@ -94,7 +98,7 @@ Suppose a progress event captures only QQ and WeChat. While the host reads stati
 
 1. Identify the destination and what revokes access. For saved targets, check `notifications/channel.ts`, `NotificationConfig` and `valid_automatic_destination`. Live sessions also require consent checks during request preparation. Keep unknown types out of the webhook branch.
 2. Cover credentials in `maapetit-config/src/config_secrets.rs`, `redact.rs` and `web.rs`. Preserve locked ciphertext. Verify that sharing, backups, web reads, logs and history do not expose secrets. The interface displays configuration state independently of transport details.
-3. Implement formatting, deadlines, segmentation and acceptance checks in `maapetit-notification/src/lib.rs`. Update `ChannelKind`, `HistoryChannel`, error codes and permissions for single-channel tests. A new acceptance path affects shopping and price settlement.
+3. Register the target in `maapetit-notification/src/executor.rs` and share the batch deadline. Use `submission.rs` for per-segment authorization. Keep encoding, segmentation and acceptance checks in the protocol adapter, as in `webhook.rs`, `qq.rs` and `weixin/delivery.rs`. Update `ChannelKind`, `HistoryChannel`, error codes and permissions for single-channel tests. A new acceptance path affects shopping and price settlement.
 4. Check automatic recipients, tests and history in `components/settings/NotificationSection.tsx`. Previews use `notifications/reportExamples.json` and `reportPreview.ts`. Keep reusable formatting and configuration checks independent of views and global state to avoid circular imports between `notifications` and `utils`.
 
 ## Merge risks and regression checks

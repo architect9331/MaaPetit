@@ -72,6 +72,10 @@ Bot 指令 → 回复发起私聊的会话
 
 例如，进度到期时只有 QQ 和微信可用。读取统计期间，用户把 QQ 关闭再开启，将微信从 A 换成 B，并新增 Webhook。两个原目标的授权已变化，新目标没有进入本次计划，本次不会发给这三个目标。下一次事件重新捕获。只改渠道显示名称或等值重加密时应保留原修订号。
 
+自动投递的每个目标都携带只读的 `NotificationGuard`。QQ 在获取令牌前检查资格，拿到令牌后逐段复核。微信在准备请求后再检查原授权是否仍有效。取消订阅、关闭后再开启无渔获提醒，都会使对应的旧请求失效。手动测试保留自己的资格检查。
+
+宿主在配置锁外查询任务状态，随后用同一修订号标记提交。期间有配置写入时，在截止时间内读取新快照重查。锁不跨网络请求。自动 Webhook 请直接填写最终地址，执行器不跟随重定向，也不隐式重试。
+
 > [!IMPORTANT]
 > 发送前复核只能阻止尚未发出的请求。请求已经发出但响应丢失时，先核对原请求和接收端，避免重发。
 
@@ -94,7 +98,7 @@ Bot 指令 → 回复发起私聊的会话
 
 1. 先确定接收方身份和撤销条件。普通配置核对 `notifications/channel.ts`、`NotificationConfig` 与 `valid_automatic_destination`。活动会话还需要在准备请求时验证授权版本。不要让未知类型落入 Webhook 分支。
 2. 凭据字段同时覆盖 `maapetit-config/src/config_secrets.rs`、`redact.rs` 和 `web.rs`。验证锁定时保留原密文，分享、备份、Web 查询、日志和历史不泄露密钥。界面展示配置状态，不依赖协议实现。
-3. 在 `maapetit-notification/src/lib.rs` 处理格式、截止时间、分段和平台受理证据。同步更新 `ChannelKind`、`HistoryChannel`、错误码和单渠道测试权限。新渠道的受理结果会影响购物与菜价的整批判断。
+3. 在 `maapetit-notification/src/executor.rs` 注册目标并共享批次截止时间。通过 `submission.rs` 逐段复核许可，协议模块负责编码、分段和平台受理判断，参见 `webhook.rs`、`qq.rs`、`weixin/delivery.rs`。同步更新 `ChannelKind`、`HistoryChannel`、错误码和单渠道测试权限。新渠道的受理结果会影响购物与菜价的整批判断。
 4. 在 `components/settings/NotificationSection.tsx` 核对自动接收列表、测试和历史。预览使用 `notifications/reportExamples.json` 和 `reportPreview.ts`。将可复用的格式和配置判断放在不依赖界面或全局状态的模块，避免 `notifications` 和 `utils` 互相导入。
 
 ## 冲突与回归验证
