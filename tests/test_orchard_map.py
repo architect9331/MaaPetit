@@ -223,7 +223,9 @@ def test_two_adjacent_arrows_under_one_text_band_do_not_create_a_midpoint(darken
         player(normalized(frame))
 
 
-@pytest.mark.parametrize("offset,left,right", [(32, -90, -90), (45, 0, 180)])
+@pytest.mark.parametrize("offset,left,right", [
+    (32, -90, -90), (20, -90, -90), (45, 0, 180), (42, 0, 180), (32, 0, 180), (24, 0, 180),
+])
 def test_touching_arrows_cannot_authorize_a_midpoint(offset, left, right):
     from tests.test_map_player_locator import _blank_map, _draw_in_view_player
 
@@ -512,12 +514,25 @@ def test_picker_progress_is_optional_and_bad_local_data_is_left_alone(tmp_path):
 
 @pytest.mark.parametrize("x,y", [(835, 99), (863, 107), (1110, 310)])
 def test_white_arrow_is_a_pan_hint_not_a_character_position(x, y):
+    from maapetit.agent.navigation.orchard_view import PlayerNotFound
     from tests.test_map_player_locator import _blank_map, _draw_off_screen_marker
 
     f = _blank_map(1280, 720)
     _draw_off_screen_marker(f, x, y, arrow_offset=(54, 0) if x > 1000 else (0, -30),
                             arrow_angle_deg=0. if x > 1000 else -90., scale=.77)
-    with pytest.raises(OrchardError):
+    with pytest.raises(PlayerNotFound):
+        player(f)
+
+
+@pytest.mark.parametrize("x,dx,angle", [(1100, 54, 0), (145, -54, 180)])
+@pytest.mark.parametrize("scale", [.75, .77, .80])
+def test_horizontal_pointer_fragments_do_not_count_as_another_player(x, dx, angle, scale):
+    from maapetit.agent.navigation.orchard_view import PlayerNotFound
+    from tests.test_map_player_locator import _blank_map, _draw_off_screen_marker
+
+    f = _blank_map(1280, 720)
+    _draw_off_screen_marker(f, x, 345, arrow_offset=(dx, 0), arrow_angle_deg=angle, scale=scale)
+    with pytest.raises(PlayerNotFound):
         player(f)
 
 

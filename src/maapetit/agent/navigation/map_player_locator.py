@@ -735,11 +735,20 @@ def has_multiple_player_arrows(frame: Frame, center: tuple[int, int]) -> bool:
     mask, hsv, lab = _dim_orange_mask(roi)
     if len(_strict_orange_arrows(roi, mask, hsv, lab, scale, min_confidence=.55)) > 1:
         return True
-    # 两个三角在底角或尖端相接时会变成一个连通域。断开窄连接后仍要求两块都像箭头。
-    radius = max(1, round(3 * scale))
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2)
-    cores = cv2.erode(mask, kernel)
-    return len(_strict_orange_arrows(roi, cores, hsv, lab, scale * .7, min_confidence=.55)) > 1
+    # 两支箭头相向或并排重叠时只剩一块。检查字带正下方的大块橙色轮廓，
+    # 同时排除单个三角和接近矩形的屋顶。这里的证据只能否决定位。
+    cx, cy = min(x, dx), min(y, dy)
+    for contour in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        area = cv2.contourArea(contour)
+        if not 680 * scale**2 <= area <= 1550 * scale**2:
+            continue
+        left, top, width, height = cv2.boundingRect(contour)
+        if (abs(left + width / 2 - cx) > 15 * scale or abs(top + height / 2 - cy) > 27 * scale
+                or min(width, height) < 20 * scale or area > .84 * width * height):
+            continue
+        if len(cv2.approxPolyDP(contour, .045 * cv2.arcLength(contour, True), True)) >= 4:
+            return True
+    return False
 
 
 def _strict_orange_arrows(

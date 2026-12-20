@@ -79,7 +79,8 @@ def _check_arrows(frame: Frame, plates: list[Nameplate], label: Point | None) ->
     found = locate_map_player(frame, enable_global_fallback=False, nameplate_candidates=plates, annotate=False)
     verified = None
     offscreen = False
-    for hit in found.all_detections:
+    pointers: list[Nameplate] = []
+    for hit in sorted(found.all_detections, key=lambda h: h.nameplate_bbox[2] if h.nameplate_bbox else 0, reverse=True):
         if hit.nameplate_bbox is None:
             continue
         anchor = _nameplate_position(hit.nameplate_bbox)
@@ -88,12 +89,15 @@ def _check_arrows(frame: Frame, plates: list[Nameplate], label: Point | None) ->
             # 两三个字的名牌不够宽，不能单独定位，但配对白箭头后仍能证明有另一位玩家。
             x, y, w, h = hit.nameplate_bbox
             ax, ay = hit.white_arrow.centroid
-            if w < 1.4 * h or (x <= ax < x + w and y <= ay < y + h):
-                # 箭头本身也可能分割为字带，和真正的名牌反向配对。
+            # 先处理完整字带。水平箭头的上下两半也可能和字带反向配对。
+            if (w < 1.4 * h or (x <= ax < x + w and y <= ay < y + h)
+                    or any(px <= x + w / 2 < px + pw and py <= y + h / 2 < py + ph
+                           for px, py, pw, ph in pointers)):
                 continue
             if offscreen or (label is not None and anchor.distance(label) >= 5):
                 raise OrchardError(_AMBIGUOUS)
             offscreen = True
+            pointers.append(hit.white_arrow.bbox)
             continue
         if hit.state != MapPlayerLocateState.IN_VIEW or arrow is None or not has_orange_center(frame, arrow):
             if label is not None and anchor.distance(label) < 5:
