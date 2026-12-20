@@ -191,3 +191,22 @@ def test_session_stats_reservoir_preserves_global_random_state():
         assert payload is not None and payload["casts"] == 400
     finally:
         random.setstate(saved_state)
+
+
+def test_session_stats_new_catch_not_counted_as_abnormal():
+    session = BiteSessionStats(fast=True)
+    for outcome in ("caught", "new_catch", "stopped", "timeout", "focus_lost"):
+        probe = BiteProbe(True, (500, 400), session=session)
+        probe._local = 1
+        probe._costs.append(0.004)
+        probe._hit_source = "局部"
+        probe._hit_at = 1.000
+        session.record_cast(
+            probe,
+            reel=fv.ReelResult(outcome, 0, True, first_hold_at=1.015),
+            reel_s=2.5,
+        )
+    payload = session.to_telemetry()
+    assert payload is not None
+    assert payload["reel_n"] == 5
+    assert payload["reel_abn"] == 2

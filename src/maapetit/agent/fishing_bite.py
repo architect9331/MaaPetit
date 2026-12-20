@@ -108,7 +108,7 @@ class BiteSessionStats:
             self._costs.add(cost)
         if reel is not None:
             self.reel_n += 1
-            if reel.outcome not in ("caught", "stopped"):
+            if reel.outcome not in ("caught", "new_catch", "stopped"):
                 self.reel_abn += 1
             if probe._hit_at is not None and reel.first_hold_at is not None:
                 self._hold_ms.add((reel.first_hold_at - probe._hit_at) * 1000.0)
