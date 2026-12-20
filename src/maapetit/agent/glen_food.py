@@ -117,24 +117,24 @@ def checked(frame: Frame, cell: Cell) -> bool:
     return int(np.count_nonzero(patch > 247)) > 540
 
 
-def uncheck(rt: Runtime, cells: list[Cell]) -> None:
+def match_checks(rt: Runtime, cells: list[tuple[Cell, bool]]) -> None:
     if not cells:
         return
     for _ in range(3):
         frame = rt.capture()
         require(picker_open(frame), "逐份选择已关闭")
-        pending = [cell for cell in cells if checked(frame, cell)]
+        pending = [cell for cell, wanted in cells if checked(frame, cell) != wanted]
         if not pending:
             return
         for cell in pending:
             # Moving to the next cell before Unity saw the button-up drags the list.
             require(rt.move(cell.x, cell.y - 49), "定位料理失败")
             rt.sleep(.03)
-            require(safe_click(rt, cell.x, cell.y - 49, post_delay=.03), "取消勾选失败")
-        frame = wait_frame(rt, lambda img: not any(checked(img, c) for c in pending), .18)
-        if not any(checked(frame, cell) for cell in cells):
+            require(safe_click(rt, cell.x, cell.y - 49, post_delay=.03), "调整勾选失败")
+        frame = wait_frame(rt, lambda img: all(checked(img, c) == wanted for c, wanted in cells), .18)
+        if all(checked(frame, c) == wanted for c, wanted in cells):
             return
-    raise Unreadable("个别份数未取消勾选")
+    raise Unreadable("个别份数未按方案勾选")
 
 
 def servings(rt: Runtime, frame: Frame, count: int, total: int,
@@ -154,7 +154,7 @@ def servings(rt: Runtime, frame: Frame, count: int, total: int,
                 rt.sleep(.055)
             require(rt.scroll_hovered(641, 329, dy=-360), "逐份列表滚动失败")
         rows = price_rows(rt, frame, cache)
-        remove = []
+        checks = []
         if remaining <= 14:
             rows = rows[-((remaining + 6) // 7):]
         else:
@@ -164,10 +164,10 @@ def servings(rt: Runtime, frame: Frame, count: int, total: int,
                 index = len(prices)
                 if expected is not None:
                     require(index < len(expected) and expected[index] == cell.price, "单价已变化")
-                if keep and index in keep:
-                    remove.append(cell)
+                if keep:
+                    checks.append((cell, index not in keep))
                 prices.append(cell.price)
-        uncheck(rt, remove)
+        match_checks(rt, checks)
         if len(prices) >= count or remaining <= 14:
             break
         if advance:
@@ -176,6 +176,10 @@ def servings(rt: Runtime, frame: Frame, count: int, total: int,
             frame = wait_frame(rt, lambda img: cv2.absdiff(last, img[277:315, 330:377]).mean() > 2, .25)
         else:
             frame = wheel(rt, 641, 329, -3)
+            if count - len(prices) <= 14:
+                # The final wheel event overshoots and springs back before the last tap.
+                rt.sleep(.45)
+                frame = rt.capture()
     require(len(prices) == count and sum(prices) == total, "逐份数量或总价不符")
     return prices
 
@@ -262,10 +266,10 @@ def grid(rt: Runtime, cursor: ScanCursor | None = None) -> Iterator[tuple[int, G
 
 def amount(rt: Runtime, frame: Frame) -> int:
     # Price badge moves with the slider when selecting part of a stack.
-    gold = cv2.inRange(cv2.cvtColor(frame[389:428, 600:865], cv2.COLOR_BGR2HSV),
+    gold = cv2.inRange(cv2.cvtColor(frame[389:444, 600:865], cv2.COLOR_BGR2HSV),
                        np.array([15, 110, 150], dtype=np.uint8), np.array([32, 255, 255], dtype=np.uint8))
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(gold)[2]:
-        if w >= 44 and 22 <= h <= 35:
+        if w >= 44 and 22 <= h <= 39:
             roi = (int(x)+625, int(y)+389, int(w)-24, int(h))
             value, _ = read_number(rt.context, frame, roi=roi, min_score=.8)
             if value:
@@ -366,11 +370,24 @@ def inspect(rt: Runtime, index: int, slot: GridSlot, names: dict[str, str],
             expected = old.prices
         prices = [total]
         if count > 1:
+            # The slider removes earlier entries from the current selection.
+            # Use it only as a starting point. Verify actual checks on every page.
+            reduced_to_one = count - len(keep) + 2 < len(keep)
+            if reduced_to_one:
+                require(rt.swipe(812, 477, 626, 471, duration_ms=140, end_hold_ms=60, post_delay=.1),
+                        "调整数量失败")
+                reduced = rt.capture()
+                require(read_selected_quantity(rt, reduced, slot) == 1, "未能缩减至一份")
             require(safe_click(rt, 829, 531, post_delay=.39 if keep else .32), "打开逐份选择失败")
             popup = wait_frame(rt, lambda img: picker_open(img) and img[220, 315, 1] > 205)
             require(picker_open(popup), "未打开逐份选择")
             confirm = False
             try:
+                if reduced_to_one and count > 14:
+                    # The picker opens at the first checked serving, now the last row.
+                    wheel(rt, 641, 329, 3 * ((count + 13) // 14))
+                    rt.sleep(.46)
+                    popup = rt.capture()
                 prices = servings(rt, popup, count, total, keep, expected, cursor.cache if cursor else None)
                 confirm = bool(keep)
             finally:
@@ -381,7 +398,7 @@ def inspect(rt: Runtime, index: int, slot: GridSlot, names: dict[str, str],
         if target:
             require(read_selected_quantity(rt, frame, slot) == count - len(keep) and
                     amount(rt, frame) == sum(p for i, p in enumerate(prices) if i not in keep),
-                    "勾选数量或售价与方案不符")
+                    f"第 {index + 1} 格勾选数量或售价与方案不符")
             retain = True
         return Dish(index, name, stamina, buff, perfect, prices)
     finally:
