@@ -45,6 +45,15 @@ after that. Once the locked chart's last PLAY bar is
 over, ``banner_phase`` returns ``"END"``. Without the library (or for a song it does
 not know), the session replays the detected notes as before.
 
+Ending
+------
+``banner_phase`` gives no phase, so the session ends on its no-banner timeout, when the
+capture fails or the feed thread ends, after a long stretch with no note heard (counted
+from the phase clock's start before the first note), and, once a chart is locked, after
+``LOCKED_UNHEARD_ROUNDS`` of its rounds in a row with none of their notes heard. A capture
+that recorded no sound before the banner (a muted game) runs the session on vision:
+``begin_session`` gives False.
+
 Tunables
 --------
 - ``PREROLL_SEC = 2.6``: audio replayed into the detector at ``begin_session`` so a
@@ -138,6 +147,16 @@ COUNT_IN_TOL = 0.03
 COUNT_IN_LAG_SEC = 0.014
 # ``banner_phase`` says "END" this long after the locked chart's last PLAY bar.
 SONG_END_GRACE_SEC = 0.1
+# Once a chart is locked, this many of its rounds in a row with none of their notes heard
+# end the session (``ChartTracker.unheard_rounds``): the player left the challenge, or
+# its sound is gone, and the chart must not go on pressing A/W/D.
+LOCKED_UNHEARD_ROUNDS = 2
+# ``begin_session`` gives False (the session runs on vision) when the capture's last
+# ``COUNTDOWN_WINDOW_SEC`` hold at least ``SILENT_CHECK_MIN_SEC`` of audio and none of it
+# reaches ``SILENT_PEAK``: the game is muted (process loopback hands out exact zeros for
+# a silent process) or plays on another device. A song is audible before its banners.
+SILENT_CHECK_MIN_SEC = 2.0
+SILENT_PEAK = 1e-5
 # How long one cursor read waits, so the feed thread notices a stop within 50 ms.
 _READ_TIMEOUT = 0.05
 # Lost audio is replaced by silence up to the detector's longest look back, the HPSS
@@ -205,6 +224,14 @@ def count_in_start(beeps: Sequence[tuple[float, float]], counts: Sequence[float]
             if best is None or rank > best[0]:
                 best = (rank, fitted)
     return (best[1], best[0][0]) if best is not None else None
+
+
+def _silent(blocks: list[AudioBlock]) -> bool:
+    """Whether ``blocks`` hold at least ``SILENT_CHECK_MIN_SEC`` of audio, none of it
+    reaching ``SILENT_PEAK``."""
+    if len(blocks) * HOP < SILENT_CHECK_MIN_SEC * SR:
+        return False
+    return all(float(np.max(np.abs(block.samples))) < SILENT_PEAK for block in blocks)
 
 
 def _join(blocks: list[AudioBlock]) -> tuple[float, Signal]:
@@ -277,11 +304,15 @@ class RhythmAudioRuntime:
         # How long after its bar began that session's first banner shows (the slow songs':
         # half a beat, ``opening_banner_beat``).
         self._opening_lag = 0.0
+        # Why the last ``begin_session`` gave False while the capture runs.
+        self._session_error: str | None = None
 
     # ---------------------------------------------------------------- public
     @property
     def error(self) -> str | None:
-        return self.capture.error
+        """Why the last ``begin_session`` gave False (the game was silent), else why the
+        capture failed; None when nothing went wrong."""
+        return self._session_error or self.capture.error
 
     @property
     def clock_offset(self) -> float | None:
@@ -379,10 +410,19 @@ class RhythmAudioRuntime:
         also start from the song's 3-2-1 count-in (``count_in_start``), and its banner
         frames a bar that began ``opening_banner_beat`` earlier (half a beat for the slow
         songs).
+
+        ``False`` also when the capture recorded no sound before the banner (``_silent``:
+        a muted game); ``error`` then says so, and the session runs on vision.
         """
         if not self.available:
             return False
         self.end_session()
+        self._session_error = None
+        now = time.perf_counter()  # the capture's clock
+        count_blocks = self.capture.blocks_since(now - COUNTDOWN_WINDOW_SEC)
+        if _silent(count_blocks):
+            self._session_error = f"开局前 {COUNTDOWN_WINDOW_SEC:g} 秒没有录到游戏声音，游戏可能被静音"
+            return False
         with self._lock:
             self.detector.reset()
         if self.tracker is not None:
@@ -403,8 +443,6 @@ class RhythmAudioRuntime:
         self._count_in = None
         self._count_in_beeps = None
         self._opening_lag = 0.0
-        now = time.perf_counter()  # the capture's clock
-        count_blocks = self.capture.blocks_since(now - COUNTDOWN_WINDOW_SEC)
         if count_blocks:
             count_t, count_audio = _join(count_blocks)
             found = beat_from_countdown(count_audio, self.detector.template_dir)
@@ -688,11 +726,16 @@ class RhythmAudioRuntime:
         cue-shaped false positive farther away is ignored). Missing whooshes only
         free-run between anchors; only a long gap in detected notes (celebration/lobby)
         ends the session, and not before ``START_SILENCE_GRACE_SEC`` while no chart is
-        locked. Once the chart tracker has placed the grid of the one tempo
-        left (``ChartTracker.clock``), that grid is the phase clock; once a chart is
-        locked, its fitted grid is, quiet notes do not end the session, and "END" follows
-        its last PLAY bar.
+        locked; before the first note, that gap runs from the phase clock's start. Once
+        the chart tracker has placed the grid of the one tempo left
+        (``ChartTracker.clock``), that grid is the phase clock; once a chart is locked, its
+        fitted grid is, quiet notes do not end the session, and "END" follows its last
+        PLAY bar; only ``LOCKED_UNHEARD_ROUNDS`` of its rounds in a row with none of their
+        notes heard end it early. None as soon as the session's audio stops: the capture
+        failed, or the feed thread ended.
         """
+        if self._audio_lost():
+            return None
         hint = self._beat_bar() or (
             float(self.detector.bar) if self.detector.bar else DEFAULT_BAR
         )
@@ -738,17 +781,25 @@ class RhythmAudioRuntime:
         index = int((now - base) // bar)
         phase = "LISTEN" if index % 2 == 0 else "PLAY"
         if locked is not None:
+            if tracker is not None and tracker.unheard_rounds() >= LOCKED_UNHEARD_ROUNDS:
+                return None
             return phase
         if (tracker is not None and self.initial_ts is not None
                 and now - self.initial_ts < START_SILENCE_GRACE_SEC):
             return phase
-
-        last_note = max((note.t for note in self.detector.notes), default=None)
-        if last_note is not None:
-            audio_now = now - offset
-            if audio_now > last_note + PHASE_END_SILENCE_BARS * bar + 0.1:
-                return None
+        # Before the first note, the silence runs from the phase clock's start.
+        heard = max((note.t for note in self.detector.notes), default=self._phase_origin)
+        if heard is not None and now - offset > heard + PHASE_END_SILENCE_BARS * bar + 0.1:
+            return None
         return phase
+
+    def _audio_lost(self) -> bool:
+        """The session's audio stopped: the capture failed, or the feed thread ended (it
+        ends with the capture, and when the detector raises)."""
+        if not self._active:
+            return False
+        thread = self._feed_thread
+        return not self.capture.running or (thread is not None and not thread.is_alive())
 
     def _start_clock(self, now: float, valid: list[float], bar: float) -> bool:
         """Start the phase clock; False while it waits for the first bar's whoosh.
@@ -824,15 +875,15 @@ class RhythmAudioRuntime:
     # --------------------------------------------------------------- feeder
     def _feed_loop(self, reader: AudioReader) -> None:
         try:
-            # Ends when the capture fails too; the session then runs out on its
-            # silence timeout and the next one falls back to vision.
+            # Ends when the capture fails too: ``banner_phase`` then gives no phase, the
+            # session ends on its no-banner timeout, and the next one falls back to vision.
             while not reader.closed and self.capture.running:
                 for block in reader.read(timeout=_READ_TIMEOUT):
                     if reader.closed:
                         return
                     self._feed(block)
         except Exception:
-            # The session falls back to its silence timeout without new notes.
+            # ``banner_phase`` sees the thread gone and gives no phase either.
             _LOG.exception("rhythm audio feed stopped")
         finally:
             reader.close()

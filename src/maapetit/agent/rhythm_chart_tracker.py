@@ -20,7 +20,9 @@ slot set still alive, and when it fits the round (at most one silent predicted n
 one loud unpredicted sixteenth). Once the chart is locked and its grid fitted, silent
 notes no longer reject a round: the host's LISTEN sounds can come late (46-52 ms seen)
 while the replay stays on the grid, so only loud unpredicted sixteenths do. Otherwise
-the round has no plan and the session falls back to the detected notes.
+the round has no plan and the session falls back to the detected notes. The host sounds
+every note of a LISTEN bar, so locked rounds in a row with none of their notes heard
+(``unheard_rounds``) mean the challenge or its sound is gone, and the session ends.
 
 Clock
 -----
@@ -262,6 +264,7 @@ class ChartTracker:
         self._scored_on: dict[int, float] = {}   # per tempo: the grid origin rounds were last scored on
         self._known: tuple[int, ...] = ()     # the charts the song card named
         self._known_misfits = 0               # rounds in a row they did not fit
+        self._heard: dict[int, bool] = {}     # per tracker round of the locked chart: any note heard
         self.rejection: Rejection | None = None   # why the last evaluate gave no plan
 
     def begin(self, listen: float, *, play: bool = False, approximate: bool = False) -> None:
@@ -364,6 +367,20 @@ class ChartTracker:
         best = min(self._group_bar, key=lambda b: abs(bar / b - 1.0))
         return best if abs(bar / best - 1.0) <= LIBRARY_TEMPO_TOL else None
 
+    def unheard_rounds(self) -> int:
+        """How many of the locked chart's rounds in a row, up to the newest ``advance``
+        scored, had none of their notes heard (no key score of ``WEAK_SCORE`` at any of
+        them); 0 while no chart is locked. The host sounds every note of a LISTEN bar, so
+        a run of them means the challenge or its sound is gone."""
+        if self._locked is None:
+            return 0
+        count = 0
+        for n in sorted(self._heard, reverse=True):
+            if self._heard[n]:
+                break
+            count += 1
+        return count
+
     def song_end(self) -> float | None:
         """Audio time the locked chart's last PLAY bar ends, once the grid is fitted."""
         if self._locked is None or self._fit is None:
@@ -451,6 +468,7 @@ class ChartTracker:
         self._known_misfits = 0
         self._locked = None
         self._fit = None
+        self._heard = {}
         self._points = {}
         self._complete = {}
         for c in range(len(self.charts)):
@@ -479,6 +497,7 @@ class ChartTracker:
         self._known_misfits = 0
         if self._locked is not None and self._group_of[self._locked[0]] == g:
             self._locked = None
+            self._heard = {}
 
     def advance(
         self, evidence: Evidence, whooshes: Sequence[float] = (), detections: Sequence[Detection] = ()
@@ -517,6 +536,7 @@ class ChartTracker:
                 for c in members:
                     self._round_scores[c][n] = self._round_score(c, col)
                     self._alive[c] &= np.isfinite(self._totals(c))
+                self._note_heard(g, col)
                 scored = True
             self._complete[g] = max(self._complete.get(g, -1), newest)
         if not scored:
@@ -881,6 +901,19 @@ class ChartTracker:
         self.keys(plan, evidence)
         return plan
 
+    def _note_heard(self, g: int, col: _Columns) -> None:
+        """Keep whether any note the locked chart predicts in ``col``'s round was heard
+        (``unheard_rounds``); rounds of other tempos, or without notes, say nothing."""
+        if self._locked is None or self._group_of[self._locked[0]] != g:
+            return
+        c, first = self._locked
+        j = first + col.round
+        if not 0 <= j < len(self.charts[c].rounds):
+            return
+        pred = self._presence[c][j]
+        if pred.any():
+            self._heard[col.round] = bool((pred & (col.support >= WEAK_SCORE)).any())
+
     def _update_lock(self, c: int, first: int, lead: float) -> None:
         """Keep the lock while its hypothesis stays best; lock a clear new leader."""
         if self._locked == (c, first):
@@ -888,6 +921,7 @@ class ChartTracker:
         rounds = sum(1 for m in self._round_scores[c].values() if np.isfinite(m[first]))
         self._locked = (c, first) if rounds >= LOCK_ROUNDS and lead >= LOCK_LEAD else None
         self._fit = None
+        self._heard = {}
 
     def _match(self, plan: RoundPlan, detections: Sequence[Detection], whooshes: Sequence[float]) -> None:
         """Mark heard notes and keep this round's fit points; refit a locked grid.

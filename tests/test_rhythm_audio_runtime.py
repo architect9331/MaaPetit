@@ -219,6 +219,64 @@ class TestRuntimeSession(unittest.TestCase):
         finally:
             rt.end_session()
 
+    def test_a_silent_capture_runs_the_session_on_vision(self) -> None:
+        # A muted game: the process loopback hands out exact zeros.
+        rt, capture = _started_runtime()
+        now = time.perf_counter()
+        for i in range(150):                       # 3 s before the banner
+            capture.push(now - 3.0 + i * BLOCK_SEC)
+        self.assertFalse(rt.begin_session(5.0))
+        self.assertIn("没有录到游戏声音", rt.error or "")
+        self.assertEqual(capture.readers, [])      # no feed thread
+        self.assertIsNone(rt._feed_thread)
+        self.assertTrue(rt.available)
+        # One block of sound is enough to try the audio.
+        capture.push(now - 0.01, samples=np.full(HOP, 0.001))
+        try:
+            self.assertTrue(rt.begin_session(5.0))
+            self.assertIsNone(rt._session_error)
+        finally:
+            rt.end_session()
+
+    def test_too_little_history_is_not_called_silent(self) -> None:
+        rt, capture = _started_runtime()
+        now = time.perf_counter()
+        for i in range(round(rar.SILENT_CHECK_MIN_SEC / BLOCK_SEC) - 1):
+            capture.push(now - 2.0 + i * BLOCK_SEC)
+        try:
+            self.assertTrue(rt.begin_session(5.0))
+        finally:
+            rt.end_session()
+
+    def test_a_session_whose_capture_stops_gives_no_phase(self) -> None:
+        rt, capture = _started_runtime()
+        try:
+            self.assertTrue(rt.begin_session(10.13))
+            rt.detector.whooshes = [10.0]
+            rt.detector.notes = [Note(10.5, "A", 0.9)]
+            self.assertEqual(rt.banner_phase(10.6), "LISTEN")
+            capture.running = False                # the device was removed mid-song
+            self.assertIsNone(rt.banner_phase(10.7))
+        finally:
+            rt.end_session()
+
+    def test_a_session_whose_feed_thread_died_gives_no_phase(self) -> None:
+        rt, capture = _started_runtime()
+        try:
+            self.assertTrue(rt.begin_session(10.13))
+            rt.detector.whooshes = [10.0]
+            rt.detector.notes = [Note(10.5, "A", 0.9)]
+            self.assertEqual(rt.banner_phase(10.6), "LISTEN")
+            thread = rt._feed_thread
+            assert thread is not None
+            with mock.patch.object(rt.detector, "feed", side_effect=RuntimeError("bad block")), \
+                    self.assertLogs(rar._LOG, "ERROR"):
+                capture.push(time.perf_counter(), samples=np.ones(HOP))
+                self.assertTrue(_wait_for(lambda: not thread.is_alive(), timeout=2.0))
+            self.assertIsNone(rt.banner_phase(10.7))
+        finally:
+            rt.end_session()
+
     def test_countdown_is_searched_on_one_timeline(self) -> None:
         rt, capture = _started_runtime()
         now = time.perf_counter()
@@ -541,6 +599,19 @@ class TestRuntimeRoundNotes(unittest.TestCase):
         self.assertEqual([n.key for n in second], ["D"])
         self.assertAlmostEqual(second[0].t, 14.0, delta=1e-9)
 
+    def test_a_session_with_no_note_heard_ends_after_the_silence(self) -> None:
+        # The banner started the clock, but no note of the host is ever heard (the game's
+        # sound is gone): the silence runs from the phase clock's start.
+        rt = _detection_runtime(bar=2.0)
+        rt.initial_ts = 10.13
+        rt.beat_period = 0.5
+        origin = 10.13 - rar.BANNER_LAG_SEC
+        self.assertEqual(rt.banner_phase(origin + rar.BANNER_START_WAIT_SEC), "LISTEN")
+        self.assertEqual(rt.phase_source, "banner")
+        silence = rar.PHASE_END_SILENCE_BARS * 2.0 + 0.1
+        self.assertIsNotNone(rt.banner_phase(origin + silence - 0.05))
+        self.assertIsNone(rt.banner_phase(origin + silence + 0.05))
+
     def test_banner_phase_survives_missed_whooshes(self) -> None:
         rt = _detection_runtime(bar=2.0)
         rt.initial_ts = 10.0
@@ -607,6 +678,21 @@ class TestRuntimeCharts(unittest.TestCase):
             self.assertEqual(rt.banner_phase(end - 0.05), "PLAY")
             self.assertEqual(rt.banner_phase(end + rar.SONG_END_GRACE_SEC + 0.01), "END")
         self.assertEqual(rt._phase_origin, anchor)
+
+    def test_locked_rounds_with_nothing_heard_end_the_session(self) -> None:
+        # The player left the challenge mid-song: the locked chart must not go on pressing.
+        rt = rar.RhythmAudioRuntime(bar=2.181)
+        assert rt.tracker is not None
+        self._first_round(rt)
+        anchor, bar = 10.004, 2.1818
+        end = anchor + 2 * 13 * bar
+        unheard = mock.Mock(return_value=rar.LOCKED_UNHEARD_ROUNDS - 1)
+        with mock.patch.object(rt.tracker, "grid", return_value=(anchor, bar)), \
+                mock.patch.object(rt.tracker, "song_end", return_value=end), \
+                mock.patch.object(rt.tracker, "unheard_rounds", unheard):
+            self.assertEqual(rt.banner_phase(anchor + 8 * bar + 0.05), "LISTEN")
+            unheard.return_value = rar.LOCKED_UNHEARD_ROUNDS
+            self.assertIsNone(rt.banner_phase(anchor + 9 * bar + 0.05))
 
     def test_chart_round_asks_the_tracker_at_the_phase_clock_listen_start(self) -> None:
         rt = rar.RhythmAudioRuntime(bar=2.0)

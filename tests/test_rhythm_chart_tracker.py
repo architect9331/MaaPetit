@@ -565,6 +565,34 @@ class TrackerTest(unittest.TestCase):
         self.assertEqual(scored, list(range(3, len(song.listens))))
         self.assertAlmostEqual(tracker.tempo() or 0.0, c.bar, delta=0.001)
 
+    def test_locked_rounds_with_no_note_heard_are_counted(self) -> None:
+        # The player left after six rounds: the host's next LISTEN bars are silent.
+        c = chart(3)
+        played = 6
+        song = play(c, rounds=played)
+        tracker = ChartTracker(LIBRARY)
+        tracker.note_countdown(c.bar / 4)
+        tracker.begin(song.listens[0])
+        self.assertEqual(tracker.unheard_rounds(), 0)
+        unheard = []
+        for n in range(played + 3):
+            listen = song.listens[0] + 2 * n * c.bar
+            song.evidence.final = listen + 2 * c.bar    # round n's LISTEN bar is complete
+            tracker.advance(song.evidence, song.listens, song.detections)
+            if n < played:
+                tracker.evaluate(listen, song.evidence, song.detections, song.listens)
+            unheard.append(tracker.unheard_rounds())
+        locked = tracker.locked
+        assert locked is not None
+        self.assertIs(locked[0], c)
+        self.assertEqual(unheard[:played], [0] * played)
+        self.assertEqual(unheard[played:], [1, 2, 3])
+        # A round heard again resets the run; a new session forgets it.
+        tracker._heard[played + 3] = True
+        self.assertEqual(tracker.unheard_rounds(), 0)
+        tracker.reset()
+        self.assertEqual(tracker.unheard_rounds(), 0)
+
     def test_measured_bars_go_on_library_tempos(self) -> None:
         tracker = ChartTracker(LIBRARY)
         self.assertAlmostEqual(tracker.snap_tempo(2.0) or 0.0, chart(13).bar, delta=0.001)
