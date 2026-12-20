@@ -32,6 +32,9 @@ export function useDesktopNotification(desktop: boolean, locale?: string) {
       setState([active, status]);
       // Windows may decline an enable request without attempting to save. Disabling must be confirmed.
       if (enabled !== undefined) setSaveFailed(!enabled && active);
+      if (typeof action === 'boolean') {
+        setEditor(current => current === 'initial' ? 'collapsed' : current);
+      }
       if (action === 'remove' && !active) {
         setEditor('initial');
         setReceipt(undefined);

@@ -64,7 +64,11 @@ export function DesktopNotificationCard({
         <p className="leading-5">{t('notification.desktop.hint')}</p>
         {receipt && <div role="status">{t('notification.desktop.test')} · <DeliveryReceipt result={receipt} /></div>}
       </div>}
-      {saveFailed && <p role="alert" className="px-4 pb-3 text-xs text-error">{t('notification.desktop.saveFailed')}</p>}
+      {saveFailed && (
+        <p role="alert" className={expanded ? 'border-t border-border px-4 py-2 text-xs text-error' : 'px-4 pb-3 text-xs text-error'}>
+          {t('notification.desktop.saveFailed')}
+        </p>
+      )}
     </div>
   );
 }

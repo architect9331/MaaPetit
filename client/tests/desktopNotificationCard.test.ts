@@ -102,3 +102,27 @@ it('reports a failed enable write and clears it when the host confirms the retry
   expect(body.textContent).toContain(i18n.t('notification.desktop.pending'));
   expect(body.textContent).not.toContain(i18n.t('notification.desktop.saveFailed'));
 });
+
+it('keeps an initially enabled collapsed card visible after turning off automatic delivery', async () => {
+  const { useDesktopNotification } = await import('@/components/settings/notification/useDesktopNotification');
+  const { document } = makeWorkbenchDom();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('document', document);
+  vi.stubGlobal('window', document.defaultView);
+  const { createRoot } = await import('react-dom/client');
+  function Harness() {
+    const local = useDesktopNotification(true);
+    return local.visible ? local.panel : createElement('button', { onClick: local.add }, 'Add');
+  }
+  vi.mocked(invoke).mockResolvedValueOnce([true, 'ready', null]);
+  root = createRoot(document.body.appendChild(document.createElement('div')) as unknown as HTMLElement);
+  await act(async () => root!.render(createElement(Harness)));
+  const toggle = document.body.elements('button').find(button => button.getAttribute('role') === 'switch')!;
+  expect(toggle.getAttribute('aria-checked')).toBe('true');
+  vi.mocked(invoke).mockResolvedValueOnce([false, 'ready', null]);
+  await act(async () => toggle.click());
+  expect(document.body.textContent).toContain(i18n.t('notification.desktop.name'));
+  expect(document.body.textContent).not.toBe('Add');
+  const nextToggle = document.body.elements('button').find(button => button.getAttribute('role') === 'switch')!;
+  expect(nextToggle.getAttribute('aria-checked')).toBe('false');
+});
