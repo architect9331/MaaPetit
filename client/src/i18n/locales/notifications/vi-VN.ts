@@ -211,7 +211,7 @@ export default {
     qqBindButton: 'Liên kết bằng mã QR',
     qqFormat: 'Định dạng tin nhắn',
     qqPlain: 'Văn bản thuần',
-    qqExperiment: 'Markdown thử nghiệm · Khả năng gửi chủ động và hiển thị trên điện thoại/máy tính chưa được xác minh đầy đủ. Xem trước bên dưới; gửi thử sẽ dùng mẫu cố định.',
+    qqMarkdownHint: 'Markdown · Khả năng gửi chủ động và hiển thị trên điện thoại/máy tính chưa được xác minh đầy đủ. Xem trước bên dưới; gửi thử sẽ dùng mẫu cố định.',
     qqPartial: 'Một số phiên thiếu bản ghi. Tổng số ghi nhận không đại diện cho mức tối thiểu của lượt chạy này.',
     qqFishing: 'Tổng kết câu cá',
     qqDuration: 'Thời gian câu {{value}}',

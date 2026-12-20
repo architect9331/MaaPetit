@@ -1,4 +1,5 @@
 import { useSettingMatch } from '@/components/settings/settingFilter';
+import { SelectDropdown } from '../ui/SelectDropdown';
 import { SegmentedButton } from '../ui/Segmented';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { NotificationPreview } from './notification/NotificationPreview';
@@ -281,7 +282,11 @@ export function NotificationSection() {
   const weixin = useWeixinPanel(preview);
   const [previewFormat, setPreviewFormat] = useState<'plain' | 'markdown' | 'json'>('plain');
   const [previewKind, setPreviewKind] = useState<'end' | 'interval' | 'tree'>('end');
-  const [addingChannel, setAddingChannel] = useState(false);
+  const destinations = [
+    ...(desktop && weixin.add ? [weixin.add] : []),
+    { value: 'customWebhook', label: t('notification.channelCustomWebhook'), disabled: hasLocked, run: handleAdd },
+    { value: 'qqBot', label: t('notification.channelQqBot'), disabled: hasLocked, run: handleAddQq },
+  ];
   const samples = [
     { kind: 'interval', example: progressPreview, label: t('notificationReport.intervalPreview') },
     { kind: 'tree', example: reportPreview(language, detailLevel, includeFishingStats, 'tree'), label: t('notificationReport.treePreview') },
@@ -508,37 +513,20 @@ export function NotificationSection() {
         <h3 className="text-sm font-bold text-text-primary">
           {t('notification.channelsTitle', { count: configs.length + Number(desktop && weixin.bound) })}
         </h3>
-        <button type="button" className="mp-btn mp-btn-sm" aria-expanded={addingChannel}
-          onClick={() => setAddingChannel(!addingChannel)}>
-          <Plus className="size-4" />
-          {t('notification.addDestination')}
-        </button>
+        <SelectDropdown
+          value=""
+          align="end"
+          minMenuWidth={220}
+          triggerLeading={<Plus className="size-4" />}
+          ariaLabel={t('notification.addDestination')}
+          placeholder={t('notification.addDestination')}
+          options={destinations}
+          onChange={value => destinations.find(option => option.value === value)?.run()}
+        />
       </div>
-      <div hidden={!addingChannel || !show('notification.addDestination')} className="space-y-2 text-xs text-text-secondary">
-        {desktop && <p className="text-xs text-text-secondary">{t('notification.compatibility')}</p>}
-        {!delivery.enable && !hasLocked && <p className="text-warning">{t('notification.addWarning')}</p>}
-        <div className="flex flex-wrap items-center gap-2">
-          {desktop && weixin.trigger}
-          <button
-            type="button"
-            onClick={() => { handleAdd(); setAddingChannel(false); }}
-            disabled={hasLocked}
-            className="mp-btn mp-btn-sm disabled:opacity-50"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{t('notification.addChannel', { name: t('notification.channelCustomWebhook') })}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => { handleAddQq(); setAddingChannel(false); }}
-            disabled={hasLocked}
-            className="mp-btn mp-btn-sm disabled:opacity-50"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{t('notification.addChannel', { name: t('notification.channelQqBot') })}</span>
-          </button>
-        </div>
-      </div>
+      {show('notification.addDestination') && !delivery.enable && !hasLocked && (
+        <p className="text-xs text-warning">{t('notification.addWarning')}</p>
+      )}
 
       {show('notification.addDestination') && desktop && weixin.panel}
 
@@ -709,12 +697,12 @@ export function NotificationSection() {
                             className={clsx('mp-btn mp-btn-sm', (config.format ?? 'plain') === format && 'mp-btn-selected')}
                             onClick={() => updateExternalNotificationConfig(config.id, { ...config, format })}
                           >
-                            {format === 'plain' ? t('notification.qqPlain') : 'Markdown (β)'}
+                            {format === 'plain' ? t('notification.qqPlain') : 'Markdown'}
                           </button>
                         ))}
                       </div>
                       {config.format === 'markdown' && (
-                        <p className="text-xs leading-5 text-text-secondary">{t('notification.qqExperiment')}</p>
+                        <p className="text-xs leading-5 text-text-secondary">{t('notification.qqMarkdownHint')}</p>
                       )}
                       {!bindState && (
                         <>

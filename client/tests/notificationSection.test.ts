@@ -1,3 +1,4 @@
+import { useWeixinPanel } from '@/components/settings/notification/weixin/useWeixinPanel';
 import i18n, { detectSystemLanguage } from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -178,8 +179,9 @@ it('marks the chosen QQ format and shows its experimental preview', () => {
   settings.markdown = true;
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
-    expect(markup).toMatch(/aria-pressed="true"[^>]*>Markdown [(]β[)]/);
-    expect(markup).toContain(i18n.t('notification.qqExperiment'));
+    expect(markup).toMatch(/aria-pressed="true"[^>]*>Markdown</);
+    expect(markup).not.toContain('Markdown (β)');
+    expect(markup).toContain(i18n.t('notification.qqMarkdownHint'));
     expect(markup).toContain('QQ Markdown');
     expect(markup).toContain('Webhook JSON');
     expect(markup.match(/<pre /g)).toHaveLength(3);
@@ -193,8 +195,13 @@ it('exposes the offline lab only in explicit validation builds', () => {
     for (const flag of [undefined, '0', '1']) {
       vi.stubEnv('VITE_CLAWBOT_LAB', flag);
       const markup = renderToStaticMarkup(createElement(NotificationSection));
-      expect(markup.includes(i18n.t('notification.addChannel', { name: i18n.t('notification.wxName') }))).toBe(flag !== '1');
-      expect(markup.includes(i18n.t('chrome.clawbot.offlineTrigger'))).toBe(flag === '1');
+      expect(markup).toContain(`aria-label="${i18n.t('notification.addDestination')}"`);
+      expect(markup).not.toContain(i18n.t('notification.addChannel', { name: i18n.t('notification.channelQqBot') }));
+      function OptionLabel() {
+        return useWeixinPanel({ title: '', content: '' }).add?.label;
+      }
+      const label = renderToStaticMarkup(createElement(OptionLabel));
+      expect(label).toBe(i18n.t(flag === '1' ? 'chrome.clawbot.offlineTrigger' : 'notification.wxName'));
       expect(markup).not.toContain(i18n.t('chrome.clawbot.testSend'));
     }
   } finally {
@@ -212,7 +219,7 @@ it.each([undefined, true, false])('shows the legacy special catch preference %s 
     expect(toggle).not.toContain('disabled');
     expect(markup).toContain(i18n.t('notification.noTasks'));
     expect(markup).toContain(i18n.t('notification.addWarning'));
-    expect(markup).toContain(i18n.t('notification.compatibility'));
+    expect(markup).not.toContain(i18n.t('notification.compatibility'));
   } finally {
     settings.special = undefined;
   }

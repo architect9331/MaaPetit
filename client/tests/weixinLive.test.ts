@@ -82,7 +82,7 @@ it('keeps one channel switch before manual testing and collapses binding details
   vi.stubEnv('VITE_CLAWBOT_LAB', '0');
   setWeixinSession('fixture');
   const manual = renderPanel();
-  expect(manual).toContain('微信单聊 · 本机直连');
+  expect(manual).toContain('将任务通知发送到已绑定的微信单聊。');
   expect(manual.match(/role="switch"/g)).toHaveLength(1);
   expect(manual).toContain('自动发送');
   expect(manual).toMatch(/aria-checked="false".*发送测试.*展开编辑/);
@@ -204,8 +204,8 @@ it('publishes the confirmed replacement even if the old delivery is revoked duri
   finish();
   expect(await saving).toBe(true);
   expect(currentWeixin()?.id).toBe('new');
-  expect(renderPanel()).toContain('预览任务报告');
-  expect(renderPanel()).toContain('启用后向已绑定的微信发送任务报告');
+  expect(renderPanel()).not.toContain('预览任务报告');
+  expect(renderPanel()).not.toContain('启用后向已绑定的微信发送任务报告');
 });
 
 it('keeps the previous session only when confirmation expired before writing', async () => {
