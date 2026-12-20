@@ -120,6 +120,7 @@ export interface CellEvalResult {
 }
 
 export interface GardenEvaluationOptions {
+  trialRoute?: string;
   obstacles?: ReadonlyArray<boolean>;
   boundaryMode?: BoundaryMode;
   targetFamily?: FlowerFamilyId;
@@ -139,6 +140,7 @@ export interface GardenEvaluation {
   activeSpawnSlots: number;
   boundingBoxRows: number;
   boundingBoxCols: number;
+  spawnCompetition: number[];
   perCell: CellEvalResult[];
   outcomeCounts: Array<{
     family: FlowerFamilyId;
@@ -471,6 +473,33 @@ export const FLOWER_RECIPES: readonly FlowerRecipe[] = RAW_RECIPES.map(
   }),
 );
 
+// Experimental recipes are excluded from the default catalog and automatic placement.
+const alternatives: typeof RAW_RECIPES = [
+  ['bellflower', 'rose_pink', 'rose_pink', 'starlace'],
+  ['winter_adonis', 'white', 'cream', 'frostwhite'],
+  ['dahlia', 'yellow', 'orange', 'blush'],
+  ['portulaca', 'white', 'fuchsia', 'pink_sunset'],
+  ['portulaca', 'white', 'fuchsia', 'sunset'],
+  ['canna', 'yellow', 'yellow', 'jade_gold'],
+  ['canna', 'yellow', 'yellow', 'champagne'],
+  ['violet', 'purple', 'pink', 'black_velvet'],
+];
+
+export const TRIAL_RECIPES: readonly FlowerRecipe[] = alternatives.map(([family, parentA, parentB, result]) => ({
+  family, parentA, parentB, result, id: `${family}:${parentA}+${parentB}->${result}`,
+}));
+const trials = new Map(TRIAL_RECIPES.map(r => [r.id, r]));
+export function trialRecipe(id?: string) {
+  return id ? trials.get(id) : undefined;
+}
+
+export function flowerRoutes(family: FlowerFamilyId, selectedId?: string) {
+  const recipes = getFamilyRecipes(family);
+  const trial = trialRecipe(selectedId);
+  return trial?.family === family ? recipes.map(r => r.result === trial.result ? trial : r)
+    : [...recipes, ...TRIAL_RECIPES.filter(r => r.family === family)];
+}
+
 export function flowerKey(family: FlowerFamilyId, color: FlowerColorId): string {
   return `${family}:${color}`;
 }
@@ -573,8 +602,13 @@ export function buildBreedingTree(
 function findMatchingRecipes(
   a: FlowerPlantCell,
   b: FlowerPlantCell,
+  trialRoute?: string,
 ): FlowerRecipe[] {
   if (a.family !== b.family) return [];
+  // A disputed alternative replaces the product of that pair for this simulation only.
+  const trial = trialRecipe(trialRoute);
+  if (trial?.family === a.family && ((a.color === trial.parentA && b.color === trial.parentB) ||
+    (a.color === trial.parentB && b.color === trial.parentA))) return [trial];
   return FLOWER_RECIPES.filter(
     (r) =>
       r.family === a.family &&
@@ -657,6 +691,7 @@ export function evaluateGarden(
         : null;
   const hasTarget = options.targetFamily !== undefined && targetColorSet !== null;
 
+  const spawnCompetition = new Array<number>(total).fill(0);
   const perCell: CellEvalResult[] = new Array(total);
   let totalJudgments = 0;
   let targetJudgments = 0;
@@ -752,7 +787,7 @@ export function evaluateGarden(
       if (obstacles?.[nIdx]) continue;
       const neighbor = cells[nIdx];
       if (!neighbor) continue;
-      const matches = findMatchingRecipes(plant, neighbor);
+      const matches = findMatchingRecipes(plant, neighbor, options.trialRoute);
       if (matches.length === 0) continue;
       count++;
       totalJudgments++;
@@ -787,6 +822,7 @@ export function evaluateGarden(
 
     if (count > 0) {
       for (const [er, ec] of openNeighborCoords) {
+        if (er >= 0 && ec >= 0 && er < rows && ec < cols) spawnCompetition[er * cols + ec] += count;
         activeSpawnKeys.add(`${er},${ec}`);
       }
     }
@@ -818,6 +854,7 @@ export function evaluateGarden(
     activeSpawnSlots: activeSpawnKeys.size,
     boundingBoxRows: maxR >= minR ? maxR - minR + 1 : 0,
     boundingBoxCols: maxC >= minC ? maxC - minC + 1 : 0,
+    spawnCompetition,
     perCell,
     outcomeCounts,
   };
@@ -909,7 +946,7 @@ export function estimateYieldDistribution(
         if (obstacles?.[nIdx]) continue;
         const neighbor = cells[nIdx];
         if (!neighbor) continue;
-        const matches = findMatchingRecipes(plant, neighbor);
+        const matches = findMatchingRecipes(plant, neighbor, options.trialRoute);
         for (const m of matches) {
           const isT =
             !hasTarget ||
@@ -2338,7 +2375,7 @@ export function canToggleMultiRecipe(
 }
 
 /** 检查多配方混种组合中，已选亲本两两组合是否会触发目标集合之外的串色副产物 */
-export function getMultiRecipeByproductColors(recipes: ReadonlyArray<FlowerRecipe>): FlowerColorId[] {
+export function getMultiRecipeByproductColors(recipes: ReadonlyArray<FlowerRecipe>, trialRoute?: string): FlowerColorId[] {
   if (recipes.length === 0) return [];
   const family = recipes[0].family;
   const targetSet = new Set<FlowerColorId>(recipes.map((r) => r.result));
@@ -2349,11 +2386,17 @@ export function getMultiRecipeByproductColors(recipes: ReadonlyArray<FlowerRecip
   }
   const parents = Array.from(parentSet);
   const byproducts = new Set<FlowerColorId>();
+  const candidate = trialRecipe(trialRoute);
+  const possible = candidate?.family === family
+    ? [...FLOWER_RECIPES.filter(r => !(r.family === family &&
+      ((r.parentA === candidate.parentA && r.parentB === candidate.parentB) ||
+       (r.parentA === candidate.parentB && r.parentB === candidate.parentA)))), candidate]
+    : FLOWER_RECIPES;
   for (let i = 0; i < parents.length; i++) {
     for (let j = i; j < parents.length; j++) {
       const c1 = parents[i];
       const c2 = parents[j];
-      for (const r of FLOWER_RECIPES) {
+      for (const r of possible) {
         if (
           r.family === family &&
           ((r.parentA === c1 && r.parentB === c2) || (r.parentA === c2 && r.parentB === c1)) &&
@@ -2391,13 +2434,16 @@ export function createFastMultiEvalContext(
   targetColorSet: ReadonlySet<FlowerColorId>,
   effectiveRate: number,
   targetRanks: SolveMultiRecipeParams['targetRanks'],
+  trialRoute?: string,
 ): FastMultiEvalContext {
   const numColors = parentColors.length;
   const stride = numColors + 1;
   const pairRel = new Int8Array(stride * stride);
   const pairRanks = new Uint8Array(pairRel.length);
   const levels = [...new Set([...targetColorSet].map(c => targetRanks?.[c] ?? 0))].sort((a, b) => a - b);
+  const trial = trialRecipe(trialRoute);
   const famRecipes = getFamilyRecipes(family);
+  if (trial?.family === family) famRecipes.unshift(trial);
   for (let i = 0; i < numColors; i++) {
     for (let j = i; j < numColors; j++) {
       const c1 = parentColors[i];
@@ -3656,12 +3702,14 @@ export function generateOptimalLayout(
 
 /** 找出当前已解锁花色中「可直接一步杂交出、但尚未解锁」的新花配方 */
 export function getNextUnlockableRecipes(ownedKeys: ReadonlySet<string>): FlowerRecipe[] {
-  return FLOWER_RECIPES.filter(
-    (r) =>
-      ownedKeys.has(flowerKey(r.family, r.parentA)) &&
-      ownedKeys.has(flowerKey(r.family, r.parentB)) &&
-      !ownedKeys.has(flowerKey(r.family, r.result)),
-  );
+  const seen = new Set<string>();
+  return [...FLOWER_RECIPES, ...TRIAL_RECIPES].filter(r => {
+    const key = flowerKey(r.family, r.result);
+    if (seen.has(key) || ownedKeys.has(key) || !ownedKeys.has(flowerKey(r.family, r.parentA)) ||
+      !ownedKeys.has(flowerKey(r.family, r.parentB))) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** 返回全部花系的默认基础色（商店/野外可直接获得的初代花） */

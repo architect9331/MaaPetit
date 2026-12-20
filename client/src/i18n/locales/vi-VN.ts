@@ -2831,6 +2831,12 @@ export default {
 
   // Flower Hybridization Workbench
   flowerWorkbench: {
+    scanSummary: '{{count}} màu · {{unknown}} thẻ chưa đọc (quét lại)',
+    resumeLayout: 'Tiếp tục',
+    restartLayout: 'Làm lại',
+    resumeWarning: 'Đã kiểm tra tài khoản, vị trí, góc nhìn và hoa đã đặt?',
+    restartWarning: 'Đã dọn sạch khu vực để bắt đầu lại?',
+    trialOnly: 'Đề xuất · chỉ ước tính',
     placement: {
       title: 'Tự động xếp hoa',
       help: 'Hướng dẫn xếp hoa tự động',
