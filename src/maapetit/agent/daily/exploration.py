@@ -3167,8 +3167,6 @@ class Exploration(Runtime):
         except GameWindowClosed:
             self.log("游戏窗口已关闭，自动对话已暂停等待重连。")
             return True
-        except TaskStopped:
-            return True
         finally:
             harvest_coord.finish_all()
             try:
