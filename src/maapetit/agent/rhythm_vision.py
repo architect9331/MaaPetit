@@ -36,6 +36,7 @@ Tunables (module constants)
 """
 from __future__ import annotations
 
+import bisect
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -58,7 +59,7 @@ if TYPE_CHECKING:
     from maapetit.agent.navigation.controller import ForegroundInput
     from maapetit.agent.rhythm_audio import Note as AudioNote
     from maapetit.agent.rhythm_chart_tracker import Rejection, RoundPlan
-    from maapetit.agent.rhythm_charts import Chart
+    from maapetit.agent.rhythm_charts import Chart, ChartLibrary
     from maapetit.agent.rhythm_song_card import SongCard
 
 
@@ -187,6 +188,31 @@ DEFAULT_REPLAY_BIAS = -0.055
 # the host's sound and from the lit key against the host's move start. So lead by that
 # output latency plus the key input.
 AUDIO_REPLAY_BIAS = -0.13
+
+# Vision chart alignment (``_VisionChart``). A parsed onset comes this long after its note's
+# time on the session's banner grid (the LISTEN and PLAY banners' first frames as the
+# session sees them): the pose classifier's lag, by key; a same-key W repeat is seen later.
+# Medians of 831 notes of 16 recorded sessions (30, 60 and 120 FPS), within ~20 ms.
+VISION_ONSET_LAG: dict[str, dict[str, float]] = {
+    "POSE": {"A": 0.035, "D": 0.019, "W": 0.022},
+    "RETRIG": {"A": 0.033, "D": 0.026, "W": 0.050},
+}
+# A chart note is pressed one bar after its grid time plus this, then ``replay_bias``: where
+# a note seen with the mean lag of those notes is pressed (``t_play + offset + bias``), the
+# same for every key.
+VISION_GRID_LAG = 0.027
+# A parsed note as key evidence: heard, loud enough that a parsed note where a chart round
+# has none counts against it, and not confident (``CONFIDENT_SCORE``), so the round's
+# same-key pattern picks the keys and outvotes a misread one.
+VISION_NOTE_SCORE = 0.52
+# Neither heard nor silent (``WEAK_SCORE`` / ``NO_EVIDENCE``): where no frame was parsed, as
+# before the late first banner of a session.
+VISION_UNSEEN_SCORE = 0.35
+# A parsed note this close to a time scores it (onsets scatter ~20 ms about the grid).
+VISION_SCORE_TOL = 0.05
+# A plan none of whose notes matched a pose, in a round that parsed this many, is not used:
+# the screen shows every pose, so the round lies off the plan's grid.
+VISION_UNMATCHED_MIN = 2
 
 # Fast key hold duration for rhythm taps (~1.3 frames at 60 FPS, 3x faster than 65ms click_key).
 RHYTHM_KEY_HOLD_SEC = 0.022
@@ -657,6 +683,14 @@ def sanitize_bar_duration(
     return bar_dur, False
 
 
+def listen_parse_window(t_listen: float, t_play: float) -> tuple[float, float]:
+    """The span of a LISTEN bar whose host samples ``parse_listen_notes`` reads: from just
+    after ``t_listen`` (skipping the banner's frame-0 jitter, ~0.10 s; a pose carried over
+    shows in the first sample) to just before ``t_play``."""
+    bar_dur = max(0.8, float(t_play - t_listen))
+    return t_listen + min(0.11, bar_dur * 0.050), t_play - min(0.05, bar_dur * 0.025)
+
+
 def parse_listen_notes(
     samples: list[HostSample],
     t_listen: float,
@@ -669,9 +703,7 @@ def parse_listen_notes(
     retriggers such as `W-W-W`, `A-A-D`, and `W-D-W-D-W`).
     """
     bar_dur = max(0.8, float(t_play - t_listen))
-    # Skip initial frame-0 banner jitter (~0.10s) while detecting carryover poses via `window[0]`.
-    start_skip = min(0.11, bar_dur * 0.050)
-    end_margin = min(0.05, bar_dur * 0.025)
+    start, end = listen_parse_window(t_listen, t_play)
     # Allow fast 16th-note / triplet / 8th-note switches & repeats (~140ms @ 110 BPM, ~92ms @ 170 BPM).
     min_pose_gap = max(0.085, min(0.140, bar_dur * 0.065))
     min_retrig_gap = max(0.100, min(0.155, bar_dur * 0.070))
@@ -682,11 +714,11 @@ def parse_listen_notes(
 
     tail_samples = [
         s for s in samples
-        if (t_listen + start_skip) <= s.t <= t_play
+        if start <= s.t <= t_play
     ]
     window = [
         s for s in tail_samples
-        if s.t <= (t_play - end_margin)
+        if s.t <= end
     ]
     if len(window) < 2:
         return []
@@ -1048,8 +1080,9 @@ def _precision_wait(
             pass
 
 
-def _rejection_text(rejection: Rejection | None) -> str:
-    """Why a round has no chart plan, for the session log."""
+def _rejection_text(rejection: Rejection | None, sense: str = "听到") -> str:
+    """Why a round has no chart plan, for the session log; ``sense``: how its notes are
+    found ("听到", "看到")."""
     if rejection is None or rejection.reason == "none":
         return "没有对得上的谱面轮次"
     if rejection.reason == "unplaced":
@@ -1057,10 +1090,12 @@ def _rejection_text(rejection: Rejection | None) -> str:
     if rejection.reason == "lead":
         return f"{rejection.label} 领先 {rejection.lead:.1f} 不够"
     if rejection.reason == "misses":
-        return f"{rejection.label} 有 {rejection.misses} 个音符没听到"
+        return f"{rejection.label} 有 {rejection.misses} 个音符没{sense}"
     if rejection.reason == "extras":
         return f"{rejection.label} 之外多出 {rejection.extras} 个音"
-    return f"{rejection.label} 的音符一个都没听到"
+    if rejection.reason == "unmatched":
+        return f"{rejection.label} 的音符一个都没对上{sense}的 {rejection.extras} 个动作"
+    return f"{rejection.label} 的音符一个都没{sense}"
 
 
 def _chart_round_text(plan: RoundPlan) -> str:
@@ -1091,6 +1126,10 @@ NO_BANNER_EXIT_SEC = 4.2
 # Minimum elapsed time inside a bar before allowing a phase transition (shortest possible
 # 4-beat bar at 170 BPM is 1.41s, so 0.85s safely prevents bounce/fade glitches).
 MIN_BAR_SWITCH_SEC = 0.85
+# A switch less than this after the guard ran out may have waited for it (an entry frame
+# late in the LISTEN bar): its banner came earlier, so its time does not place the chart
+# grid (``_VisionChart``).
+BANNER_TIMED_SLACK_SEC = 0.1
 # Cap LISTEN capture only if a machine returns frames faster than ~65 FPS (<15ms).
 LISTEN_MIN_STEP_SEC = 0.015
 PLAY_IDLE_STEP_SEC = 0.025
@@ -1520,14 +1559,208 @@ class _VisionRounds:
             )
         )
 
-    def notes(self, t_listen: float, t_play: float, bar_dur: float, first: bool) -> tuple[list[RhythmNote], float]:
-        """The notes of the LISTEN bar from ``t_listen`` to ``t_play``, and its bar: the
-        first round of a session entered on LISTEN (``first``) can be calibrated for a slow
-        song's late first banner (``_calibrate_initial_listen_notes``)."""
-        notes = parse_listen_notes(self.samples, t_listen, t_play)
+    def notes(
+        self, t_listen: float, t_play: float, bar_dur: float, first: bool,
+    ) -> tuple[list[RhythmNote], float, list[RhythmNote]]:
+        """The notes to replay of the LISTEN bar from ``t_listen`` to ``t_play``, its bar,
+        and the notes as parsed: the first round of a session entered on LISTEN
+        (``first``) can be calibrated for a slow song's late first banner
+        (``_calibrate_initial_listen_notes``)."""
+        parsed = parse_listen_notes(self.samples, t_listen, t_play)
         if not first:
-            return notes, bar_dur
-        return _calibrate_initial_listen_notes(notes, bar_dur)
+            return parsed, bar_dur, parsed
+        notes, cal_bar = _calibrate_initial_listen_notes(parsed, bar_dur)
+        return notes, cal_bar, parsed
+
+
+@dataclass(frozen=True)
+class VisionDetection:
+    """A parsed LISTEN onset moved back onto the banner grid by its pose's lag
+    (``VISION_ONSET_LAG``): a detection of the chart tracker (zero ``delta``)."""
+
+    t: float
+    key: str
+
+
+class VisionEvidence:
+    """The parsed LISTEN notes of a session as the chart tracker's key evidence.
+
+    A time scores ``VISION_NOTE_SCORE`` for a key with a parsed note of that key within
+    ``VISION_SCORE_TOL`` of it (or the tracker's tolerance, if wider), else 0 inside the
+    parsed spans and ``VISION_UNSEEN_SCORE`` outside them (no evidence either way). A
+    round's evidence is complete once parsed (``final_until``).
+    """
+
+    def __init__(self) -> None:
+        self.detections: list[VisionDetection] = []
+        self._times: dict[str, list[float]] = {k: [] for k in VK_MAP}
+        self._seen: list[tuple[float, float]] = []
+        self._until = -math.inf
+
+    def add_round(self, detections: list[VisionDetection], seen: tuple[float, float], until: float) -> None:
+        """Add a parsed LISTEN bar: its detections, the span of grid times whose notes it
+        would show (``seen``), and the time up to which the evidence is complete."""
+        for d in detections:
+            if d.key in self._times:
+                bisect.insort(self._times[d.key], d.t)
+        self.detections = sorted([*self.detections, *detections], key=lambda d: d.t)
+        if seen[1] > seen[0]:
+            self._seen.append(seen)
+        self._until = max(self._until, until)
+
+    def score(self, key: str, t: float, tol: float) -> float:
+        times = self._times.get(key, [])
+        tol = max(tol, VISION_SCORE_TOL)
+        i = bisect.bisect_left(times, t - tol)
+        if i < len(times) and times[i] <= t + tol:
+            return VISION_NOTE_SCORE
+        if any(lo <= t <= hi for lo, hi in self._seen):
+            return 0.0
+        return VISION_UNSEEN_SCORE
+
+    def final_until(self, key: str) -> float:
+        return self._until
+
+
+class _VisionChart:
+    """The pre-encoded charts on the vision side of one session (``ChartTracker``).
+
+    The tracker takes the parsed LISTEN onsets moved onto the banner grid
+    (``VisionDetection``, ``VisionEvidence``) and, as its whooshes, the first frames of the
+    banners the session timed itself. It starts on the first of them: the PLAY banner of
+    the round the session entered on LISTEN (the resident loop's 0.1 s poll frames that
+    LISTEN banner late, a slow song's first one half a beat late as well), or the next
+    LISTEN banner. The song card's charts are applied then (``know``); its first round is
+    favoured when the tracker starts on the round the session entered on, right after the
+    card. A round whose chart round fits is pressed on the chart's grid, one bar after
+    each note's grid time plus ``VISION_GRID_LAG``, with the keys its parsed notes give
+    under the round's same-key pattern; otherwise its parsed notes are pressed, also when
+    the round parsed ``VISION_UNMATCHED_MIN`` or more poses and the plan matched none of
+    them (``unmatched``).
+    """
+
+    def __init__(
+        self,
+        charts: ChartLibrary,
+        *,
+        song: SongCard | None,
+        entry_ts: float,
+        initial_phase: str,
+        log_fn: Callable[[str], None] | None,
+        report: RhythmSessionReport,
+    ) -> None:
+        from maapetit.agent.rhythm_chart_tracker import ChartTracker
+
+        self.tracker = ChartTracker(charts, delta=dict.fromkeys(VK_MAP, 0.0), whoosh_bars=1, fit_notes=False)
+        self.evidence = VisionEvidence()
+        self.banners: list[float] = []
+        self.song = song
+        self.entry_ts = entry_ts
+        self.initial_phase = initial_phase
+        self.log_fn = log_fn
+        self.report = report
+        self.started = False
+        self.song_charts_trusted = False
+        self.plan: RoundPlan | None = None
+        self.rejection: Rejection | None = None
+        report.charts = True
+
+    def banner(self, t: float, phase: str, round_index: int) -> None:
+        """The session saw a banner first at ``t`` (its own capture: not the resident
+        loop's entry frame, not a guessed or a delayed switch); ``round_index``: the
+        session's round (0-based) it belongs to."""
+        if not self.started:
+            self._start(t, phase, round_index)
+        self.banners.append(float(t))
+
+    def _start(self, t: float, phase: str, round_index: int) -> None:
+        self.started = True
+        song = self.song
+        if song is not None:
+            from maapetit.agent.rhythm_song_card import SONG_START_SEC
+
+            from_start = (
+                song.opening and round_index == 0 and self.initial_phase == "LISTEN"
+                and 0.0 <= self.entry_ts - song.seen_at <= SONG_START_SEC
+            )
+            self.song_charts_trusted = self.tracker.know(song.numbers, from_start=from_start)
+            if self.song_charts_trusted:
+                self.report.card = "chart" if len(song.numbers) == 1 else "song"
+            else:
+                self.report.card = "unknown"
+            if self.log_fn is not None:
+                if self.song_charts_trusted:
+                    which = "这张谱面" if len(song.numbers) == 1 else "这首歌的谱面"
+                    self.log_fn(f"节奏挑战：本场曲目「{song.label}」，只按{which}对齐。")
+                else:
+                    self.log_fn(f"节奏挑战：本场曲目「{song.label}」不在谱面库里，按全部谱面识别。")
+        if phase == "PLAY":
+            self.tracker.begin(t, play=True, listened=True)
+        else:
+            self.tracker.begin(t)
+
+    def plan_round(
+        self, round_no: int, t_listen: float, t_play: float, bar_dur: float, parsed: list[RhythmNote],
+    ) -> list[RhythmNote] | None:
+        """Round ``round_no`` (1-based) parsed ``parsed`` from its LISTEN bar (``t_listen``
+        to ``t_play``): its chart notes as replay offsets from ``t_play``, or None when no
+        chart round fits it (the parsed notes are pressed). Reported either way."""
+        self.plan = None
+        self.rejection = None
+        if not self.started:
+            return None
+        detections = []
+        for n in parsed:
+            lag = VISION_ONSET_LAG.get(n.kind, VISION_ONSET_LAG["POSE"]).get(n.key)
+            if lag is not None:
+                detections.append(VisionDetection(t_listen + n.offset - lag, n.key))
+        start, end = listen_parse_window(t_listen, t_play)
+        longest = max(max(lags.values()) for lags in VISION_ONSET_LAG.values())
+        self.evidence.add_round(detections, (start, end - longest), t_play + 0.5 * bar_dur)
+        try:
+            plan = self.tracker.evaluate(t_listen, self.evidence, self.evidence.detections, self.banners)
+        except Exception as exc:
+            plan = None
+            if self.log_fn is not None:
+                self.log_fn(f"节奏挑战：谱面对齐出错（{exc}），这一轮按视觉识别的音符。")
+        self._check_card()
+        if plan is not None and len(detections) >= VISION_UNMATCHED_MIN and not any(n.heard for n in plan.notes):
+            # The screen showed the host's poses, and not one is a note of the plan: the
+            # round lies off the grid the plan used (the game stalled, moving the banners
+            # with it, and a locked fit keeps the old grid). Its poses are pressed.
+            from maapetit.agent.rhythm_chart_tracker import Rejection
+
+            slots = tuple(n.slot for n in plan.notes)
+            self.rejection = Rejection(plan.label, slots, "unmatched", plan.lead, 0, len(detections))
+            plan = None
+        elif plan is None:
+            self.rejection = self.tracker.rejection
+        if plan is None:
+            self.report.note_detected(self.rejection)
+            return None
+        self.plan = plan
+        self.report.note_plan(round_no, plan)
+        return [
+            RhythmNote(offset=n.t + plan.bar + VISION_GRID_LAG - t_play, key=n.key, kind="CHART")
+            for n in plan.notes
+            if n.key in VK_MAP
+        ]
+
+    def _check_card(self) -> None:
+        """The tracker dropped the song card's charts (they kept misfitting): say so once."""
+        if self.song_charts_trusted and not self.tracker.known:
+            self.song_charts_trusted = False
+            self.report.card_dropped = True
+            if self.log_fn is not None:
+                self.log_fn("节奏挑战：本场曲目的谱面连续几轮对不上（曲名可能读错），改按全部谱面识别。")
+
+    def round_text(self) -> str:
+        """The round's chart plan, or why it had none, for the round's log line."""
+        if self.plan is not None:
+            return f"；{_chart_round_text(self.plan)}"
+        if not self.started:
+            return ""
+        return f"；未用谱面：{_rejection_text(self.rejection, sense='看到')}"
 
 
 def run_rhythm_session(
@@ -1547,14 +1780,16 @@ def run_rhythm_session(
     audio_bias: float = AUDIO_REPLAY_BIAS,
     log_fn: Callable[[str], None] | None = None,
     song: SongCard | None = None,
+    charts: ChartLibrary | None = None,
 ) -> RhythmSessionResult:
     """Run one complete rhythm-challenge session until the song ends or user stops.
 
     With ``audio``, the session runs on audio alone (``_AudioRounds``): ``audio.banner_phase``
     replaces the banner screenshots and the pre-encoded chart or the detected demo sounds
     replace the host-pose chart. If the audio session cannot start, ``vision`` and
-    ``capture_frame`` run it instead (``_VisionRounds``). ``song`` is the song card the
-    resident loop read before the song (audio mode aligns to it).
+    ``capture_frame`` run it instead (``_VisionRounds``), aligned to ``charts`` when given
+    (``_VisionChart``). ``song`` is the song card the resident loop read before the song;
+    both modes align to its charts.
 
     Session times (``now_fn``, ``initial_ts``) are on ``time.perf_counter()``, the clock of
     the game audio blocks; any other ``now_fn`` is a simulated clock and is never spun on.
@@ -1581,6 +1816,14 @@ def run_rhythm_session(
             audio_rounds = candidate
             report.mode = "audio"
     vision_rounds = _VisionRounds(vision)
+    vision_chart: _VisionChart | None = None
+    if audio_rounds is None and charts is not None:
+        vision_chart = _VisionChart(
+            charts, song=song, entry_ts=now, initial_phase=initial_phase, log_fn=log_fn, report=report,
+        )
+    # Vision: ``t_listen`` is a LISTEN banner the session saw first itself (not the
+    # resident loop's entry frame), for the chart's grid.
+    listen_timed = False
 
     pending_notes: list[RhythmNote] = []
     next_note_idx = 0
@@ -1777,12 +2020,15 @@ def run_rhythm_session(
                             audio_rounds.next_round()
                         phase = "LISTEN"
                         t_listen = ts
+                        listen_timed = True
                         phase_entered_at = ts
                         vision_rounds.clear()
                         pending_notes = []
                         next_note_idx = 0
                     elif fast_phase == "PLAY":
                         prev_phase = phase
+                        # A switch the guard held back shows a banner that came earlier.
+                        play_timed = ts - phase_entered_at >= MIN_BAR_SWITCH_SEC + BANNER_TIMED_SLACK_SEC
                         phase = "PLAY"
                         t_play = ts
                         phase_entered_at = ts
@@ -1801,13 +2047,23 @@ def run_rhythm_session(
                             sample_count = len(vision_rounds.samples)
                             eff_fps = (sample_count / raw_bar_dur) if raw_bar_dur > 0.1 else 0.0
                             cal_delta = 0.0
+                            chart_settled = -1
                             if audio_rounds is not None:
-                                chart_settled = -1
                                 pending_notes = audio_rounds.plan_round(rounds, t_listen, t_play, bar_dur)
+                                seen_notes = pending_notes
                             else:
-                                pending_notes, cal_bar_dur = vision_rounds.notes(
+                                pending_notes, cal_bar_dur, parsed = vision_rounds.notes(
                                     t_listen, t_play, bar_dur, rounds == 0 and initial_phase == "LISTEN"
                                 )
+                                seen_notes = pending_notes
+                                if vision_chart is not None:
+                                    if listen_timed and not corrected:
+                                        vision_chart.banner(t_listen, "LISTEN", rounds)
+                                    if play_timed:
+                                        vision_chart.banner(t_play, "PLAY", rounds)
+                                    chart_notes = vision_chart.plan_round(rounds + 1, t_listen, t_play, bar_dur, parsed)
+                                    if chart_notes is not None:
+                                        pending_notes = chart_notes
                                 if raw_bar_dur > 0.1:
                                     report.fps.append(eff_fps)
                                 if cal_bar_dur > bar_dur:
@@ -1822,10 +2078,10 @@ def run_rhythm_session(
                             rounds += 1
                             round_open = True
                             if log_fn is not None:
-                                seq = "".join(n.key for n in pending_notes) or "(无)"
+                                seq = "".join(n.key for n in seen_notes) or "(无)"
                                 offs = ",".join(
                                     f"{n.key}@{n.offset:.2f}{'r' if n.kind == 'RETRIG' else ''}"
-                                    for n in pending_notes
+                                    for n in seen_notes
                                 )
                                 detail_suffix = f" [{offs}]" if offs else ""
                                 if audio_rounds is not None:
@@ -1834,9 +2090,11 @@ def run_rhythm_session(
                                         audio_rounds.log_detected(rounds, seq, bar_dur, detail_suffix)
                                 else:
                                     cal_suffix = f"，首轮校准+{cal_delta * 1000:.0f}ms" if cal_delta > 0.0 else ""
+                                    chart_text = vision_chart.round_text() if vision_chart is not None else ""
                                     log_fn(
                                         f"节奏挑战第 {rounds} 轮：视觉识别到 {seq}"
-                                        f"（小节 {bar_dur:.2f}s，{eff_fps:.0f}fps{cal_suffix}{detail_suffix}）。"
+                                        f"（小节 {bar_dur:.2f}s，{eff_fps:.0f}fps{cal_suffix}{detail_suffix}）"
+                                        f"{chart_text}。"
                                     )
                         else:
                             pending_notes = []

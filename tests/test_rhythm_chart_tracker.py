@@ -846,6 +846,51 @@ class TrackerTest(unittest.TestCase):
         self.assertIsNone(tracker.snap_tempo(2.5))
         self.assertIsNone(tracker.snap_tempo(None))
 
+    def test_a_play_start_after_its_listen_bar_was_seen_keeps_that_round(self) -> None:
+        # Vision: the first LISTEN banner was framed late, its PLAY banner on time. Tracker
+        # round 0 is that round, starting one bar (of each tempo) before the PLAY start, and
+        # the card's first-round prior stays on it.
+        c = chart(18)
+        song = play(c, rounds=4, seed=118)
+        tracker = ChartTracker(LIBRARY)
+        self.assertTrue(tracker.know([18], from_start=True))
+        tracker.begin(song.listens[0] + c.bar, play=True, listened=True)
+        for n, listen in enumerate(song.listens):
+            with self.subTest(round=n + 1):
+                # The session's LISTEN start of the first round is the late banner.
+                plan = tracker.evaluate(listen + (0.4 if n == 0 else 0.003), song.evidence, song.detections, ())
+                assert plan is not None
+                self.assertEqual((plan.chart.number, plan.chart_round, plan.tracker_round), (18, n, n))
+                self.assert_plan_matches(plan, song.truth[n], listen, c.bar)
+
+    def test_banners_every_bar_fit_the_locked_grid_without_the_notes(self) -> None:
+        # Vision's tracker: whooshes at every LISTEN and PLAY start, and notes that come
+        # 12 ms late on the grid all song. Fitted to the banners alone, the grid stays on
+        # them; with the notes it would move toward them.
+        c = chart(3)
+        song = play(c, seed=103, late=dict.fromkeys(range(len(c.rounds)), 0.012))
+        banners = sorted([*song.listens, *(t + c.bar for t in song.listens)])
+        anchors = {}
+        for fit_notes in (False, True):
+            tracker = ChartTracker(LIBRARY, whoosh_bars=1, fit_notes=fit_notes)
+            tracker.begin(song.listens[0])
+            for listen in song.listens:
+                seen = [b for b in banners if b <= listen + c.bar + 0.001]   # up to this PLAY start
+                tracker.evaluate(listen + 0.003, song.evidence, song.detections, seen)
+            locked = tracker.locked
+            grid = tracker.grid()
+            assert locked is not None and grid is not None
+            self.assertIs(locked[0], c)
+            anchors[fit_notes] = grid[0]
+            if not fit_notes:
+                self.assertAlmostEqual(grid[1], c.bar, delta=0.0001)
+        self.assertAlmostEqual(anchors[False], song.listens[0], delta=0.001)
+        self.assertGreater(anchors[True] - song.listens[0], 0.004)
+
+    def test_whooshes_are_one_or_two_bars_apart(self) -> None:
+        with self.assertRaises(ValueError):
+            ChartTracker(LIBRARY, whoosh_bars=3)
+
 
 if __name__ == "__main__":
     unittest.main()
