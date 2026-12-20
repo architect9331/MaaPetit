@@ -3255,7 +3255,10 @@ class Exploration(Runtime):
             return True
         finally:
             if rhythm_audio is not None:
-                rhythm_audio.stop()
+                try:
+                    rhythm_audio.stop()
+                except Exception:
+                    pass   # the keys below are released all the same
             harvest_coord.finish_all()
             try:
                 from maapetit.agent.telemetry import emit_event, record_task_metrics

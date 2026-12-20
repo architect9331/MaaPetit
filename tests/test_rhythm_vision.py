@@ -17,8 +17,10 @@ from maapetit.agent import rhythm_charts as rc
 from maapetit.agent import rhythm_vision as rv
 from maapetit.agent.rhythm_chart_tracker import PlanNote, Rejection, RoundPlan
 from maapetit.agent.game_view import DisplayProfile, require_game_frame
+from maapetit.agent.navigation.models import GameWindowClosed
 from maapetit.agent.rhythm_audio import Note as AudioNote
 from maapetit.agent.rhythm_song_card import SongCard
+from maapetit.agent.task_control import TaskStopped
 
 
 def _make_samples(
@@ -1237,6 +1239,26 @@ class TestRhythmSessionAudioOnly(unittest.TestCase):
         self.assertEqual(res.notes_played, 0)
         self.assertEqual(controller.events, [])
 
+    def test_the_audio_session_ends_when_the_session_raises(self) -> None:
+        # The resident loop's pause raises once the game window is gone, and on a stop:
+        # the audio session ends all the same, and the error goes on to the caller.
+        for error in (GameWindowClosed("game window closed"), TaskStopped("stopped")):
+            with self.subTest(error=type(error).__name__):
+                clock = [100.0]
+                audio = _FakeAudio(clock, [(101.60, "LISTEN"), (103.20, "PLAY")])
+
+                def pause(sec: float, error: Exception = error) -> bool:
+                    raise error
+
+                with self.assertRaises(type(error)):
+                    rv.run_rhythm_session(
+                        _FakeAdapter(), _FakeController(clock), _NoVision(),
+                        capture_frame=_no_capture, sleep_fn=pause, is_stopped=lambda: False,
+                        now_fn=lambda: clock[0], initial_phase="LISTEN", initial_ts=100.0, audio=audio,
+                    )
+                self.assertEqual(audio.begun_at, [100.0])
+                self.assertEqual(audio.ended, 1)
+
     def test_audio_mode_ends_when_the_phase_clock_stops(self) -> None:
         clock = [100.0]
         res, _ = _run_audio_session(clock, _FakeAudio(clock, []))
@@ -1641,6 +1663,41 @@ class TestRhythmSessionAudioFallback(unittest.TestCase):
         self.assertEqual(keys, [ord("W"), ord("D")])
         self.assertEqual(audio.phase_calls, 0)
         self.assertIn("节奏挑战：音频采集启动失败（device lost），本次使用视觉识别。", logs)
+
+
+class TestAssistRhythmAudioCleanup(unittest.TestCase):
+    def test_the_assist_releases_the_keys_when_stopping_the_audio_fails(self) -> None:
+        from maapetit.agent.daily import exploration as exp_mod
+        from maapetit.agent.game_keys import GameKeys
+
+        clock = mock.Mock()
+        clock.monotonic.return_value = 10.0
+        with patch.object(exp_mod.Runtime, "__init__", return_value=None):
+            exp = exp_mod.Exploration(None)
+        exp.context = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
+        exp.controller = mock.Mock()
+        exp.game_keys = GameKeys()
+        exp.frame_viewport = None
+        exp._feature_enabled = lambda name, _default: name in (
+            "MaaPetit_Assist_Rhythm", "MaaPetit_Assist_Rhythm_Audio")
+        released: list[bool] = []
+        exp._foreground_input = lambda: SimpleNamespace(
+            capture_requires_foreground=False, window_alive=lambda: True, minimized=lambda: False,
+            foreground=lambda: True, release=lambda: released.append(True),
+        )
+        exp._choice_mode = lambda: "first"
+        exp._choice_blacklist_config = lambda: (True, (), ())
+        exp.log = mock.Mock()
+        exp._capture_assist = mock.Mock(return_value=None)
+        exp._assist_pause = lambda _seconds: False
+        exp._open_rhythm_song_card = lambda: None
+        audio = mock.Mock()
+        audio.stop.side_effect = RuntimeError("capture gone")
+        exp._open_rhythm_audio = lambda: audio
+        with patch.object(exp_mod, "active_session", return_value=None), patch.object(exp_mod, "wall_time", clock):
+            self.assertTrue(exp.run_assist())
+        audio.stop.assert_called_once_with()
+        self.assertEqual(released, [True])
 
 
 if __name__ == "__main__":
