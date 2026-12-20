@@ -460,7 +460,7 @@ impl AppConfigState {
             let visible: Vec<_> = channels
                 .iter()
                 .map(|v| {
-                    if crate::future_channels::opaque(v) {
+                    if crate::future_channels::opaque(v) || crate::future_channels::runtime_only(v) {
                         Null
                     } else {
                         select(v, &["id", "type", "enabled", "format"])

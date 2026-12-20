@@ -46,6 +46,7 @@ impl ProjectKey {
         pi: Option<&Value>,
         config: &mut Value,
     ) -> Result<(), String> {
+        crate::future_channels::discard_runtime(config);
         let result = self
             .seal(project, pi, config, config.clone(), MigrateStored, None)
             .map_err(|err| err.to_string())?;

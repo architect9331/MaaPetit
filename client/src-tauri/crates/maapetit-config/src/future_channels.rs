@@ -4,19 +4,35 @@ use serde_json::Value;
 const PATH: &str = "/settings/externalNotification";
 const UNSAFE: &str = "存在当前版本无法安全写回的通知渠道，请使用新版客户端";
 
+pub(crate) fn runtime_only(channel: &Value) -> bool {
+    matches!(
+        channel["type"].as_str(),
+        Some("systemNotification" | "clawbotLive" | "clawbotOffline")
+    )
+}
+
 pub(crate) fn opaque(channel: &Value) -> bool {
-    matches!(channel["type"].as_str(), Some(kind) if !matches!(kind, "" | "legacyWebhook" | "customWebhook" | "qqBot" | "serverChanMax"))
+    !runtime_only(channel)
+        && matches!(channel["type"].as_str(), Some(kind) if !matches!(kind, "" | "legacyWebhook" | "customWebhook" | "qqBot" | "serverChanMax"))
 }
 
 // Null placeholders keep the original indices of legacy channels without
 // exposing future schemas to clients or to the current credential codec.
 pub(crate) fn mask(config: &mut Value) {
+    clear_slots(config, |channel| runtime_only(channel) || opaque(channel));
+}
+
+pub(crate) fn discard_runtime(config: &mut Value) {
+    clear_slots(config, runtime_only);
+}
+
+fn clear_slots(config: &mut Value, hidden: impl Fn(&Value) -> bool) {
     if let Some(items) = config
         .pointer_mut("/settings/externalNotification/configs")
         .and_then(Value::as_array_mut)
     {
         for channel in items {
-            if opaque(channel) {
+            if hidden(channel) {
                 *channel = Value::Null;
             }
         }
@@ -24,6 +40,8 @@ pub(crate) fn mask(config: &mut Value) {
 }
 
 pub(crate) fn preserve(saved: &Value, next: &mut Value) -> Result<(), CommitError> {
+    // Never let a persisted runtime target claim a permit or a future slot.
+    discard_runtime(next);
     let previous = &saved["settings"]["externalNotification"];
     let old = previous["configs"]
         .as_array()
@@ -62,7 +80,11 @@ pub(crate) fn preserve(saved: &Value, next: &mut Value) -> Result<(), CommitErro
         }
         channels.insert(index.min(channels.len()), item.clone());
     }
-    if old.iter().all(opaque) && channels.iter().all(opaque) {
+    if old
+        .iter()
+        .all(|item| item.is_null() || opaque(item) || runtime_only(item))
+        && channels.iter().all(opaque)
+    {
         if let Some(delivery) = previous.get("delivery") {
             notification["delivery"] = delivery.clone();
         } else if let Some(fields) = notification.as_object_mut() {
@@ -76,6 +98,28 @@ pub(crate) fn preserve(saved: &Value, next: &mut Value) -> Result<(), CommitErro
 mod tests {
     use crate::AppConfigState;
     use serde_json::json;
+
+    #[test]
+    fn runtime_targets_never_block_an_unrelated_edit_or_restore_a_grant() {
+        for kind in ["systemNotification", "clawbotLive", "clawbotOffline"] {
+            let forged = json!({"type":kind,"id":"desktop","desktop":"Test"});
+            assert!(!super::opaque(&forged));
+            assert!(crate::notification("", &forged).is_err());
+            let saved =
+                json!({"version":"1.0","settings":{"externalNotification":{"configs":[forged]}}});
+            let mut next = saved.clone();
+            super::preserve(&saved, &mut next).unwrap();
+            assert_eq!(
+                next["settings"]["externalNotification"]["configs"],
+                json!([null])
+            );
+            super::preserve(
+                &saved,
+                &mut json!({"version":"1.0","settings":{"theme":"dark"}}),
+            )
+            .unwrap();
+        }
+    }
 
     #[test]
     fn older_host_round_trips_hidden_slots_without_opening_future_secrets() {

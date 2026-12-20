@@ -1914,7 +1914,7 @@ fn open_field(project: &str, text: &str, context: &str) -> Result<String, String
 
 /// Decrypt only the channel selected for delivery.
 pub fn notification(project: &str, channel: &Value) -> Result<Value, String> {
-    if crate::future_channels::opaque(channel) {
+    if crate::future_channels::opaque(channel) || crate::future_channels::runtime_only(channel) {
         return Err(INVALID.into());
     }
     let mut copy = serde_json::json!({"externalNotification":{"configs":[channel]}});
