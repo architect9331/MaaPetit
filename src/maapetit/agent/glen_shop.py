@@ -1,10 +1,15 @@
 """Shared foreground actions on the Glenn shop sell screen."""
+
 from __future__ import annotations
 
 from typing import Any
 
 from maapetit.agent.game_view import DisplayProfile
-from maapetit.agent.glen_sell_vision import FORBIDDEN_SELL_BUTTON_ROI, GridSlot, detect_tile_selected
+from maapetit.agent.glen_sell_vision import (
+    FORBIDDEN_SELL_BUTTON_ROI,
+    GridSlot,
+    detect_tile_selected,
+)
 
 MAX_DESELECT_RETRIES = 3
 

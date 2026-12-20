@@ -1,4 +1,5 @@
 """Map the independently anchored panels in Glenn's shop to reference pixels."""
+
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
@@ -38,7 +39,7 @@ class ShopView:
         top = (height - 720) // 2
         if self.panel == "picker":
             left = (width - 1280) // 2
-            return frame[top:top+720, left:left+1280].copy()
+            return frame[top : top + 720, left : left + 1280].copy()
         if self.panel == "filter":
             return frame[-720:, -1280:].copy()
         # Keep all inventory rows on taller screens. The item details are
@@ -47,7 +48,7 @@ class ShopView:
         shop[:70, :250] = frame[:70, :250]
         shop[630:720, :250] = frame[-90:, :250]
         shop[600:720, 600:870] = frame[-120:, -680:-410]
-        shop[100:600, 500:880] = frame[100+top:600+top, -780:-400]
+        shop[100:600, 500:880] = frame[100 + top : 600 + top, -780:-400]
         return shop
 
     def point(self, x: int, y: int) -> tuple[int, int]:
@@ -55,8 +56,10 @@ class ShopView:
         ay = 720 if self.panel == "filter" else 360
         if self.panel == "shop" and 880 <= x <= 1195:
             ay = 0
-        return (round(ax + (x - ax) * self.runtime.capture_horizontal_scale),
-                round(ay + (y - ay) * self.runtime.capture_vertical_scale))
+        return (
+            round(ax + (x - ax) * self.runtime.capture_horizontal_scale),
+            round(ay + (y - ay) * self.runtime.capture_vertical_scale),
+        )
 
     def click(self, x: int, y: int, *, post_delay: float):
         return self.runtime.click(*self.point(x, y), post_delay=post_delay)
@@ -66,4 +69,3 @@ class ShopView:
 
     def ocr(self, *, roi: Sequence[int], frame: Frame | None = None):
         return self.runtime.ocr(frame=self.capture() if frame is None else frame, roi=roi, anchor="natural")
-

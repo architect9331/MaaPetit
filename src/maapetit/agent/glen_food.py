@@ -1,18 +1,23 @@
 """Read individual servings in the shop's seven-column dish picker."""
+
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from time import monotonic
-from dataclasses import dataclass, field
 import re
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from time import monotonic
 
 import cv2
 import numpy as np
 
 from maapetit.agent.glen_food_view import ShopView
 from maapetit.agent.glen_sell_vision import (
-    GridSlot, detect_grid_slots, is_glen_sell_screen,
-    read_number, read_selected_quantity, slot_visual_signature,
+    GridSlot,
+    detect_grid_slots,
+    is_glen_sell_screen,
+    read_number,
+    read_selected_quantity,
+    slot_visual_signature,
 )
 from maapetit.agent.glen_shop import safe_click
 from maapetit.agent.img_types import Frame
@@ -27,7 +32,7 @@ def require(condition: object, message: str) -> None:
         raise Unreadable(message)
 
 
-def wait_frame(rt: ShopView, ready: Callable[[Frame], bool], timeout: float = .7) -> Frame:
+def wait_frame(rt: ShopView, ready: Callable[[Frame], bool], timeout: float = 0.7) -> Frame:
     deadline = monotonic() + timeout
     frame = rt.capture()
     while monotonic() < deadline:
@@ -44,8 +49,8 @@ def wheel(rt: ShopView, x: int, y: int, ticks: int) -> Frame:
 
 def picker_open(frame: Frame) -> bool:
     # Both dark footer buttons and the light sheet. Never click a stale Confirm.
-    return all(float(frame[y:y+6, x:x+6].mean()) < 105 for x, y in ((486, 550), (837, 550))) and all(
-        float(frame[y:y+6, x:x+6].mean()) > 185 for x, y in ((303, 215), (962, 448), (635, 508))
+    return all(float(frame[y : y + 6, x : x + 6].mean()) < 105 for x, y in ((486, 550), (837, 550))) and all(
+        float(frame[y : y + 6, x : x + 6].mean()) > 185 for x, y in ((303, 215), (962, 448), (635, 508))
     )
 
 
@@ -59,6 +64,7 @@ class Cell:
 @dataclass
 class PriceCache:
     """One run, one font and scale. Only remember confident reads of tight digit crops."""
+
     samples: dict[int, list[tuple[Frame, int]]] = field(default_factory=dict)
 
     def read(self, rt: ShopView, patch: Frame) -> int:
@@ -66,17 +72,17 @@ class PriceCache:
         ink = cv2.subtract(np.full(patch.shape[:2], 195, np.uint8), patch[:, :, 2])
         x, y, w, h = cv2.boundingRect((ink > 50).astype(np.uint8))
         require(w > 0 and h >= 8, "单价截断")
-        glyph = cv2.resize(ink[y:y+h, x:x+w], (36, 20), interpolation=cv2.INTER_AREA)
+        glyph = cv2.resize(ink[y : y + h, x : x + w], (36, 20), interpolation=cv2.INTER_AREA)
         bucket = self.samples.setdefault(round(w / 11), [])
         for known, price in bucket:
             if cv2.norm(glyph, known, cv2.NORM_L1) < 8 * glyph.size:
                 return price
-        value, score = read_number(rt.context, np.ascontiguousarray(patch), min_score=.82)
+        value, score = read_number(rt.context, np.ascontiguousarray(patch), min_score=0.82)
         if not value:
-            value, score = read_number(rt.context, cv2.resize(patch, None, fx=3, fy=3), min_score=.65)
+            value, score = read_number(rt.context, cv2.resize(patch, None, fx=3, fy=3), min_score=0.65)
         if not value:
             raise Unreadable("单价识别失败")
-        if score >= .98:
+        if score >= 0.98:
             bucket.append((glyph, value))
         return value
 
@@ -88,24 +94,28 @@ def price_rows(rt: ShopView, frame: Frame, cache: PriceCache) -> list[list[Cell]
     coins = sorted(
         (int(y + h // 2), int(x + w))
         for x, y, w, h, area in cv2.connectedComponentsWithStats(gold)[2]
-        if 313 < x < 944 and 264 <= y <= 442 and 14 <= w <= 21 and 14 <= h <= 21 and area >= 115
+        if 313 < x < 944
+        and 264 <= y <= 442
+        and 14 <= w <= 21
+        and 14 <= h <= 21
+        and area >= 115
         and abs((x + w - 361 + 46) % 91.5 - 46) < 14
     )
     rows: list[list[Cell]] = []
     for y, right in coins:
         # The coin and the number are centered together, so the offset depends on digit count.
-        dark = frame[y-8:y+9, right+1:right+49, 2] < 155
+        dark = frame[y - 8 : y + 9, right + 1 : right + 49, 2] < 155
         cols = np.flatnonzero(dark.any(axis=0))
         if len(cols) < 3 or cols[0] > 6:
             continue
         width = int(cols[-1]) + 5
-        price = cache.read(rt, frame[y-11:y+11, right+1:right+width+1])
+        price = cache.read(rt, frame[y - 11 : y + 11, right + 1 : right + width + 1])
         if not rows or y - rows[-1][0].y > 6:
             rows.append([])
         rows[-1].append(Cell(right - 10 + width // 2, y, price))
     for row in rows:
         row.sort(key=lambda cell: cell.x)
-        require(len(row) <= 7 and all(abs(c.x - (365 + i*91.5)) < 12 for i, c in enumerate(row)), "逐份价格缺列")
+        require(len(row) <= 7 and all(abs(c.x - (365 + i * 91.5)) < 12 for i, c in enumerate(row)), "逐份价格缺列")
     require(rows, "未找到单价")
     return rows
 
@@ -113,7 +123,7 @@ def price_rows(rt: ShopView, frame: Frame, cache: PriceCache) -> list[list[Cell]
 def checked(frame: Frame, cell: Cell) -> bool:
     # A selected serving has a bright circular border, outside the icon.
     x, y = cell.x, cell.y - 49
-    patch = frame[y-37:y+38, x-37:x+38, 1]
+    patch = frame[y - 37 : y + 38, x - 37 : x + 38, 1]
     return int(np.count_nonzero(patch > 247)) > 540
 
 
@@ -129,16 +139,23 @@ def match_checks(rt: ShopView, cells: list[tuple[Cell, bool]]) -> None:
         for cell in pending:
             # Moving to the next cell before Unity saw the button-up drags the list.
             require(rt.move(cell.x, cell.y - 49), "定位料理失败")
-            rt.sleep(.03)
-            require(safe_click(rt, cell.x, cell.y - 49, post_delay=.03), "调整勾选失败")
-        frame = wait_frame(rt, lambda img: all(checked(img, c) == wanted for c, wanted in cells), .18)
+            rt.sleep(0.03)
+            require(safe_click(rt, cell.x, cell.y - 49, post_delay=0.03), "调整勾选失败")
+        frame = wait_frame(rt, lambda img: all(checked(img, c) == wanted for c, wanted in cells), 0.18)
         if all(checked(frame, c) == wanted for c, wanted in cells):
             return
     raise Unreadable("个别份数未按方案勾选")
 
 
-def servings(rt: ShopView, frame: Frame, count: int, total: int,
-             keep: set[int] | None = None, expected: list[int] | None = None, cache: PriceCache | None = None) -> list[int]:
+def servings(
+    rt: ShopView,
+    frame: Frame,
+    count: int,
+    total: int,
+    keep: set[int] | None = None,
+    expected: list[int] | None = None,
+    cache: PriceCache | None = None,
+) -> list[int]:
     cache = cache or PriceCache()
     prices: list[int] = []
     # Three wheel ticks advance almost exactly two rows. At the lower stop the
@@ -151,12 +168,12 @@ def servings(rt: ShopView, frame: Frame, count: int, total: int,
             require(picker_open(frame), "逐份选择已关闭")
             if not prices:
                 require(rt.move(641, 329), "无法定位逐份列表")
-                rt.sleep(.055)
+                rt.sleep(0.055)
             require(rt.runtime.scroll_hovered(*rt.point(641, 329), dy=-360), "逐份列表滚动失败")
         rows = price_rows(rt, frame, cache)
         checks = []
         if remaining <= 14:
-            rows = rows[-((remaining + 6) // 7):]
+            rows = rows[-((remaining + 6) // 7) :]
         else:
             require(len(rows) == 2 and all(len(row) == 7 for row in rows), "逐份列表页不完整")
         for row in rows:
@@ -173,12 +190,12 @@ def servings(rt: ShopView, frame: Frame, count: int, total: int,
         if advance:
             # Even two identical pages shift the coin rows by 2–3 pixels.
             last = frame[277:315, 330:377]
-            frame = wait_frame(rt, lambda img: cv2.absdiff(last, img[277:315, 330:377]).mean() > 2, .25)
+            frame = wait_frame(rt, lambda img: cv2.absdiff(last, img[277:315, 330:377]).mean() > 2, 0.25)
         else:
             frame = wheel(rt, 641, 329, -3)
             if count - len(prices) <= 14:
                 # The final wheel event overshoots and springs back before the last tap.
-                rt.sleep(.45)
+                rt.sleep(0.45)
                 frame = rt.capture()
     require(len(prices) == count and sum(prices) == total, "逐份数量或总价不符")
     return prices
@@ -199,25 +216,27 @@ def filter_food(rt: ShopView) -> None:
     frame = rt.capture()
     require(is_glen_sell_screen(rt, frame), "请在格连商店出售界面开始")
     empty = "".join(h.text for h in rt.ocr(frame=frame, roi=(635, 600, 220, 100)))
-    require(re.search("选择出售物品|選擇出售物品|selectitems", normalize(empty)) and not re.search(r"\d", empty),
-            "请先清空待售列表")
-    require(safe_click(rt, 1220, 215, post_delay=.15), "切换消耗品失败")
+    require(
+        re.search("选择出售物品|選擇出售物品|selectitems", normalize(empty)) and not re.search(r"\d", empty),
+        "请先清空待售列表",
+    )
+    require(safe_click(rt, 1220, 215, post_delay=0.15), "切换消耗品失败")
     rt.panel = "filter"
-    require(safe_click(rt, 948, 680, post_delay=.15), "打开筛选失败")
+    require(safe_click(rt, 948, 680, post_delay=0.15), "打开筛选失败")
     wheel(rt, 945, 520, -5)
-    rt.sleep(.38)
+    rt.sleep(0.38)
     frame = rt.capture()
     hits = rt.ocr(frame=frame, roi=(840, 350, 214, 308))
     food = next((h for h in hits if normalize(h.text) in {"food", "食物", "食品", "料理", "美食"}), None)
     require(food is not None and 530 <= food.box[1] <= 560, "未找到食物筛选")
     if food:
-        require(safe_click(rt, 948, food.box[1] + food.box[3] // 2, post_delay=.2), "筛选失败")
+        require(safe_click(rt, 948, food.box[1] + food.box[3] // 2, post_delay=0.2), "筛选失败")
     rt.panel = "shop"
     # Choosing the active filter again preserves the previous scroll offset.
-    rt.sleep(.25)
+    rt.sleep(0.25)
     for _ in range(20):
         wheel(rt, 1035, 350, 10)
-        rt.sleep(.35)
+        rt.sleep(0.35)
         frame = rt.capture()
         rows = grid_rows(frame)
         if not rows or 91 <= rows[0][0].cy <= 106:
@@ -229,7 +248,11 @@ def grid_rows(frame: Frame) -> list[list[GridSlot]]:
     rows: dict[int, list[GridSlot]] = {}
     for s in detect_grid_slots(frame):
         rows.setdefault(s.row, []).append(s)
-    return [row for row in rows.values() if min(s.cy for s in row) >= 78 and max(s.cy for s in row) <= frame.shape[0] - 110]
+    return [
+        row
+        for row in rows.values()
+        if min(s.cy for s in row) >= 78 and max(s.cy for s in row) <= frame.shape[0] - 110
+    ]
 
 
 def overlap(before: Frame, after: Frame, rows: list[list[GridSlot]], new: list[list[GridSlot]]) -> int:
@@ -241,7 +264,9 @@ def overlap(before: Frame, after: Frame, rows: list[list[GridSlot]], new: list[l
             if len(left) != len(right):
                 break
             for a, b in zip(left, right):
-                errors.append(float(np.abs(slot_visual_signature(before, a) - slot_visual_signature(after, b)).mean()))
+                errors.append(
+                    float(np.abs(slot_visual_signature(before, a) - slot_visual_signature(after, b)).mean())
+                )
         else:
             candidates.append((float(np.mean(errors)), n))
     require(candidates and min(candidates)[0] < 30, "背包翻页未能对齐")
@@ -263,7 +288,7 @@ def grid(rt: ShopView, cursor: ScanCursor | None = None) -> Iterator[tuple[int, 
             return
         before = rt.capture()
         wheel(rt, 1035, 350, -5)
-        rt.sleep(.36)
+        rt.sleep(0.36)
         frame = rt.capture()
         new = grid_rows(frame)
         skip = overlap(before, frame, rows, new)
@@ -275,12 +300,15 @@ def grid(rt: ShopView, cursor: ScanCursor | None = None) -> Iterator[tuple[int, 
 
 def amount(rt: ShopView, frame: Frame) -> int:
     # Price badge moves with the slider when selecting part of a stack.
-    gold = cv2.inRange(cv2.cvtColor(frame[389:444, 600:865], cv2.COLOR_BGR2HSV),
-                       np.array([15, 110, 150], dtype=np.uint8), np.array([32, 255, 255], dtype=np.uint8))
+    gold = cv2.inRange(
+        cv2.cvtColor(frame[389:444, 600:865], cv2.COLOR_BGR2HSV),
+        np.array([15, 110, 150], dtype=np.uint8),
+        np.array([32, 255, 255], dtype=np.uint8),
+    )
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(gold)[2]:
         if w >= 44 and 22 <= h <= 39:
-            roi = (int(x)+625, int(y)+389, int(w)-24, int(h))
-            value, _ = read_number(rt.context, frame, roi=roi, min_score=.8)
+            roi = (int(x) + 625, int(y) + 389, int(w) - 24, int(h))
+            value, _ = read_number(rt.context, frame, roi=roi, min_score=0.8)
             if value:
                 return value
     raise Unreadable("未读到售价")
@@ -298,9 +326,13 @@ class Dish:
 
 def badges(frame: Frame, slot: GridSlot) -> tuple[bool, bool]:
     x, y = slot.cx, slot.cy
-    hsv = cv2.cvtColor(frame[y-31:y-10, x-31:x-10], cv2.COLOR_BGR2HSV)
+    hsv = cv2.cvtColor(frame[y - 31 : y - 10, x - 31 : x - 10], cv2.COLOR_BGR2HSV)
     buff = cv2.inRange(hsv, np.array([33, 85, 125], dtype=np.uint8), np.array([85, 255, 255], dtype=np.uint8))
-    perfect = cv2.inRange(frame[y+10:y+30, x-30:x-10], np.array([150, 215, 242], dtype=np.uint8), np.array([230, 255, 255], dtype=np.uint8))
+    perfect = cv2.inRange(
+        frame[y + 10 : y + 30, x - 30 : x - 10],
+        np.array([150, 215, 242], dtype=np.uint8),
+        np.array([230, 255, 255], dtype=np.uint8),
+    )
     return cv2.countNonZero(buff) > 80, cv2.countNonZero(perfect) > 58
 
 
@@ -308,7 +340,7 @@ def selected(frame: Frame, slot: GridSlot) -> bool:
     # Orange fruit on a dark plate can satisfy the fish detector. Check the
     # actual cancel badge above the icon, including its width.
     x, y = slot.cx, slot.cy
-    b, g, r = cv2.split(frame[y-35:y-9, x-2:x+33])
+    b, g, r = cv2.split(frame[y - 35 : y - 9, x - 2 : x + 33])
     orange = (r > 195) & (g < 157) & (b < 109)
     return bool(orange.sum() > 120 and orange.sum(axis=0).astype(bool).sum() >= 14)
 
@@ -318,7 +350,7 @@ def clear_slot(rt: ShopView, slot: GridSlot) -> None:
         return
     for _ in range(2):
         require(safe_click(rt, *slot.cancel_btn_xy, post_delay=0), "取消勾选失败")
-        frame = wait_frame(rt, lambda img: not selected(img, slot), .32)
+        frame = wait_frame(rt, lambda img: not selected(img, slot), 0.32)
         if not selected(frame, slot):
             return
     raise Unreadable("无法确认已取消勾选")
@@ -337,17 +369,28 @@ class ScanCursor:
             self.previous = None
 
 
-def pick_servings(rt: ShopView, slot: GridSlot, count: int, total: int, keep: set[int],
-                  expected: list[int] | None, cache: PriceCache | None) -> list[int]:
+def pick_servings(
+    rt: ShopView,
+    slot: GridSlot,
+    count: int,
+    total: int,
+    keep: set[int],
+    expected: list[int] | None,
+    cache: PriceCache | None,
+) -> list[int]:
     # The slider removes earlier entries from the current selection.
     # Use it only as a starting point. Verify actual checks on every page.
     reduced_to_one = count - len(keep) + 2 < len(keep)
     if reduced_to_one:
-        require(rt.runtime.swipe(*rt.point(812, 477), *rt.point(626, 471), duration_ms=140, end_hold_ms=60, post_delay=.1),
-                "调整数量失败")
+        require(
+            rt.runtime.swipe(
+                *rt.point(812, 477), *rt.point(626, 471), duration_ms=140, end_hold_ms=60, post_delay=0.1
+            ),
+            "调整数量失败",
+        )
         reduced = rt.capture()
         require(read_selected_quantity(rt, reduced, slot) == 1, "未能缩减至一份")
-    require(safe_click(rt, 829, 531, post_delay=.39 if keep else .32), "打开逐份选择失败")
+    require(safe_click(rt, 829, 531, post_delay=0.39 if keep else 0.32), "打开逐份选择失败")
     rt.panel = "picker"
     popup = wait_frame(rt, lambda img: picker_open(img) and img[220, 315, 1] > 205)
     require(picker_open(popup), "未打开逐份选择")
@@ -356,28 +399,34 @@ def pick_servings(rt: ShopView, slot: GridSlot, count: int, total: int, keep: se
         if reduced_to_one and count > 14:
             # The picker opens at the first checked serving, now the last row.
             wheel(rt, 641, 329, 3 * ((count + 13) // 14))
-            rt.sleep(.46)
+            rt.sleep(0.46)
             popup = rt.capture()
         prices = servings(rt, popup, count, total, keep, expected, cache)
         confirm = bool(keep)
     finally:
         if not rt.stopped:
             if picker_open(rt.capture()):
-                require(safe_click(rt, 753 if confirm else 521, 544, post_delay=.21), "关闭逐份选择失败")
+                require(safe_click(rt, 753 if confirm else 521, 544, post_delay=0.21), "关闭逐份选择失败")
             frame = wait_frame(rt, lambda img: not picker_open(img))
             require(not picker_open(frame), "逐份选择未关闭")
             rt.panel = "shop"
     return prices
 
 
-def inspect(rt: ShopView, index: int, slot: GridSlot, names: dict[str, str],
-            target: tuple[Dish, set[int]] | None = None, cursor: ScanCursor | None = None) -> Dish | None:
+def inspect(
+    rt: ShopView,
+    index: int,
+    slot: GridSlot,
+    names: dict[str, str],
+    target: tuple[Dish, set[int]] | None = None,
+    cursor: ScanCursor | None = None,
+) -> Dish | None:
     before = rt.capture()
     require(not selected(before, slot), "发现已勾选物品")
     buff, perfect = badges(before, slot)
     for _ in range(2):
         require(safe_click(rt, slot.cx, slot.cy, post_delay=0), "选中失败")
-        frame = wait_frame(rt, lambda img: selected(img, slot), .32)
+        frame = wait_frame(rt, lambda img: selected(img, slot), 0.32)
         if selected(frame, slot):
             break
     else:
@@ -389,7 +438,9 @@ def inspect(rt: ShopView, index: int, slot: GridSlot, names: dict[str, str],
         if cursor:
             cursor.clear(rt)
             cursor.previous = slot
-        hits = sorted(rt.ocr(frame=frame[187:327, 550:872].copy(), roi=(0, 0, 322, 140)), key=lambda hit: hit.box[1])
+        hits = sorted(
+            rt.ocr(frame=frame[187:327, 550:872].copy(), roi=(0, 0, 322, 140)), key=lambda hit: hit.box[1]
+        )
         label = "".join(h.text for h in hits if h.box[1] < 57)
         name = names.get(normalize(label))
         if not name:
@@ -407,9 +458,11 @@ def inspect(rt: ShopView, index: int, slot: GridSlot, names: dict[str, str],
         expected = None
         if target:
             old, keep = target
-            require((name, stamina, buff, perfect, count, total) ==
-                    (old.name, old.stamina, old.buff, old.perfect, len(old.prices), sum(old.prices)),
-                    "库存属性或价格已变化")
+            require(
+                (name, stamina, buff, perfect, count, total)
+                == (old.name, old.stamina, old.buff, old.perfect, len(old.prices), sum(old.prices)),
+                "库存属性或价格已变化",
+            )
             expected = old.prices
         prices = [total]
         if count > 1:
@@ -417,9 +470,11 @@ def inspect(rt: ShopView, index: int, slot: GridSlot, names: dict[str, str],
             if target:
                 frame = rt.capture()
         if target:
-            require(read_selected_quantity(rt, frame, slot) == count - len(keep) and
-                    amount(rt, frame) == sum(p for i, p in enumerate(prices) if i not in keep),
-                    f"第 {index + 1} 格勾选数量或售价与方案不符")
+            require(
+                read_selected_quantity(rt, frame, slot) == count - len(keep)
+                and amount(rt, frame) == sum(p for i, p in enumerate(prices) if i not in keep),
+                f"第 {index + 1} 格勾选数量或售价与方案不符",
+            )
             retain = True
         return Dish(index, name, stamina, buff, perfect, prices)
     finally:
@@ -427,4 +482,3 @@ def inspect(rt: ShopView, index: int, slot: GridSlot, names: dict[str, str],
             current = wait_frame(rt, lambda img: not picker_open(img) and selected(img, slot))
             require(not picker_open(current) and selected(current, slot), "请检查待售列表")
             clear_slot(rt, slot)
-

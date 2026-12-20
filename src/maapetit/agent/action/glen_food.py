@@ -1,4 +1,5 @@
 """Workbench-only shop scans and verified preselection. Never submit a sale."""
+
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -10,7 +11,18 @@ from maa.custom_action import CustomAction
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.file_io import read_json, write_json
-from maapetit.agent.glen_food import Dish, ScanCursor, Unreadable, filter_food, grid, inspect, normalize, picker_open, require, selected
+from maapetit.agent.glen_food import (
+    Dish,
+    ScanCursor,
+    Unreadable,
+    filter_food,
+    grid,
+    inspect,
+    normalize,
+    picker_open,
+    require,
+    selected,
+)
 from maapetit.agent.glen_food_view import ShopView
 from maapetit.agent.glen_sell_vision import is_glen_sell_screen
 from maapetit.agent.registration import agent_action
@@ -27,8 +39,13 @@ def selection(dishes: list[Dish], plan: dict[str, list[int]]) -> dict[int, tuple
             continue
         indices = plan[str(dish.slot)]
         available = set(range(len(dish.prices)))
-        require(isinstance(indices, list) and indices and all(type(i) is int and i in available for i in indices)
-                and len(set(indices)) == len(indices), "逐份选择无效")
+        require(
+            isinstance(indices, list)
+            and indices
+            and all(type(i) is int and i in available for i in indices)
+            and len(set(indices)) == len(indices),
+            "逐份选择无效",
+        )
         targets[dish.slot] = (dish, available.difference(indices))
     require(len(targets) == len(plan), "方案与扫描记录不符")
     return targets
@@ -47,8 +64,12 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
     require(isinstance(token, str) and token, "缺少扫描编号")
     aliases = params.get("names", {})
     recipes = read_json(root / "resource/data/cuisine_recipes.json", [])
-    names = {normalize(label): item["id"] for item in recipes
-             for label in [item["name"], *aliases.get(item["id"], [])] if isinstance(label, str) and label}
+    names = {
+        normalize(label): item["id"]
+        for item in recipes
+        for label in [item["name"], *aliases.get(item["id"], [])]
+        if isinstance(label, str) and label
+    }
     require(names, "未加载菜谱")
     targets = {}
     selecting = "sell" in params
@@ -84,15 +105,17 @@ def run_shop(runtime: Runtime, params: dict[str, Any]) -> None:
                     raise
                 if attempt:
                     skipped += 1
-                    runtime.log(f"第 {index+1} 格未计入，{error}")
+                    runtime.log(f"第 {index + 1} 格未计入，{error}")
         if selecting and len(dishes) == len(targets):
             break
     if selecting:
         require(len(dishes) == len(targets), "未找到全部待售料理")
         runtime.log(f"已勾选 {len(dishes)} 格料理，请在游戏中核对后自行出售")
     else:
-        write_json(path, {"scan": token, "time": datetime.now(timezone.utc).isoformat(),
-                          "dishes": dishes, "skipped": skipped})
+        write_json(
+            path,
+            {"scan": token, "time": datetime.now(timezone.utc).isoformat(), "dishes": dishes, "skipped": skipped},
+        )
         runtime.log(f"已核对 {len(dishes)} 格料理，跳过 {skipped} 格")
 
 
@@ -109,4 +132,3 @@ class GlenFoodAction(CustomAction):
             runtime.log(message, kind="failure")
             report(params, error=message)
             return False
-
