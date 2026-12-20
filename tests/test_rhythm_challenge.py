@@ -59,7 +59,7 @@ def test_sign_scan_tries_three_pitches_before_turning(monkeypatch, hit):
         runner.hold_key.assert_not_called()
     else:
         turn.assert_not_called()
-        runner.hold_key.assert_called_once_with("forward", 0.5)
+        runner.hold_key.assert_called_once_with("forward", 1.0)
 
 
 def test_host_prompt_does_not_trigger_signup_interaction():

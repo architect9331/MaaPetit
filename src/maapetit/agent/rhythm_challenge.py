@@ -253,7 +253,7 @@ class RhythmChallenge(Runtime):
             if offset is not None:
                 self._trace(f"识别到展牌 俯仰={angle:.2f} 偏移={offset:.3f} 匹配度={score:.3f}", frame)
                 if abs(offset) <= 0.05:
-                    self.hold_key("forward", 0.5)
+                    self.hold_key("forward", 1.0)
                 else:
                     relative_camera(self.controller, round(max(-300, min(300, offset * 1200))), 0)
                 return
