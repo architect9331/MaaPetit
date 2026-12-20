@@ -355,6 +355,7 @@ export default {
   },
   aggregator: {
     retrySync: "Thử đồng bộ lại",
+    moreSellerCodes: "Tải thêm mã sao",
     viewSellers: "Xem mã sao",
     publishExternalHint: "Mở trang gameta.gg trên trình duyệt để đăng bài",
     moreTabs: "Mục khác",

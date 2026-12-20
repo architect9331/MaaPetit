@@ -277,7 +277,7 @@ export type LocalItemOrder = 'nameDesc' | 'likesAsc' | 'planetsAsc' | 'planetsDe
 export function sortClientItems(items: AggregatorItem[], order: LocalItemOrder): AggregatorItem[] {
   return [...items].sort((a, b) => {
     if (order === 'planetsAsc' || order === 'planetsDesc') {
-      const delta = (a.item_count ?? 0) - (b.item_count ?? 0);
+      const delta = (a.seller_count ?? a.item_count ?? 0) - (b.seller_count ?? b.item_count ?? 0);
       return order === 'planetsAsc' ? delta : -delta;
     }
     if (order === 'priceAsc' || order === 'priceDesc') {
@@ -427,6 +427,23 @@ export function filterClientItems(
   return list;
 }
 
+// The attribute scan returns listings. Group after matching but before local pagination.
+// Only the grouped API knows how many sellers exist outside this bounded sample.
+function groupShopSample(items: AggregatorItem[]): AggregatorItem[] {
+  const groups = new Map<string, AggregatorItem[]>();
+  for (const item of items) {
+    const name = item.item_name?.trim();
+    if (!name) continue;
+    const rows = groups.get(name);
+    if (rows) rows.push(item);
+    else groups.set(name, [item]);
+  }
+  return Array.from(groups, ([name, codes]) => {
+    const { catalog_price, catalog_category, catalog_subcategory, catalog_quality } = codes[0];
+    return { id: `product:${name}`, item_name: name, codes, catalog_price, catalog_category, catalog_subcategory, catalog_quality };
+  });
+}
+
 /**
  * Derive visible items, grouped listings, and consistent pagination metadata.
  * When `localSearchPaginated` is enabled (for endpoints without upstream search),
@@ -442,12 +459,16 @@ export function buildAggregatorPageView(
     page: number;
     limit: number;
     localSearchPaginated: boolean;
+    groupShopSample?: boolean;
     now: number;
     language?: string;
   },
 ): AggregatorPageView {
   const safeLimit = Math.max(1, Math.trunc(options.limit) || 24);
-  const rawItems = response?.data.items ?? [];
+  const data = response?.data;
+  const rawItems = data?.grouped && channel === 'shop'
+    ? data.items.map(item => ({ ...item, id: `product:${item.item_name}` }))
+    : data?.items ?? [];
   const baseItems = filterClientItems(channel, rawItems, {
     search: options.search,
     now: options.now,
@@ -459,6 +480,7 @@ export function buildAggregatorPageView(
   const orderedItems = channel === 'vegetable_price'
     ? filteredItems
     : sortClientItems(filteredItems, options.localOrder);
+  const products = options.groupShopSample && !data?.grouped ? groupShopSample(orderedItems) : orderedItems;
   const seenListingKeys = new Map<string, number>();
   const uniqueListingKey = (raw: string) => {
     const count = seenListingKeys.get(raw) ?? 0;
@@ -472,7 +494,7 @@ export function buildAggregatorPageView(
       records: player.items,
       crops: player.crops as CropPrice[] | null,
     }))
-    : orderedItems.map((item) => ({
+    : products.map((item) => ({
       key: uniqueListingKey(String(item.id)),
       item,
       records: [item],
@@ -488,7 +510,7 @@ export function buildAggregatorPageView(
       baseItems,
       items: listings.flatMap((entry) => entry.records),
       listings,
-      total: orderedItems.length,
+      total: products.length,
       totalPages,
       page,
     };

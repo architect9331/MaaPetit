@@ -43,7 +43,7 @@ vi.mock('../src/services/aggregatorService', async importOriginal => {
   const actual = await importOriginal<typeof import('../src/services/aggregatorService')>();
   return { ...actual, aggregatorFetch: network.fetch, aggregatorCacheStatus: network.status, aggregatorClearCache: network.clear, clearAggregatorOwnerTokens: network.owners, aggregatorWindowJitter: () => 3000 };
 });
-import { LOCAL_SEARCH_PAGE_LIMIT, useAggregatorFeed } from '../src/components/aggregator/useAggregatorFeed';
+import { LOCAL_SEARCH_PAGE_LIMIT, fetchAggregatedPages, useAggregatorFeed } from '../src/components/aggregator/useAggregatorFeed';
 import { aggregatorWindowKey } from '../src/services/aggregatorService';
 afterEach(() => { harness.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
@@ -334,4 +334,18 @@ describe('#261 cross-page aggregation for local-search channels', () => {
     expect(feed.response?.data.items.map(i => i.id)).toEqual(['s-1', 's-2', 's-3']);
     expect(feed.response?.data.pagination.upstreamTotal).toBe(1000);
   });
+});
+
+it('keeps distinct products without record IDs across overlapping shop pages', async () => {
+  network.fetch.mockImplementation(async ({ page }) => ({
+    endpoint: 'shop_items', windowKey: aggregatorWindowKey('shop_items'),
+    data: {
+      grouped: true, pagination: { page, total: 3, totalPages: 2, limit: 2 },
+      items: (page === 1 ? ['灯', '椅'] : ['椅', '桌']).map(item_name => ({ item_name, codes: [] })),
+    },
+  }));
+  const result = await fetchAggregatedPages({
+    endpoint: 'shop_items', shop: { kind: 'products' },
+  }, false, () => false, 2, false);
+  expect(result?.data.items.map(i => i.item_name)).toEqual(['灯', '椅', '桌']);
 });

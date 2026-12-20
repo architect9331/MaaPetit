@@ -5,9 +5,11 @@ import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
 import { getItemDisplayPrice, type AggregatorViewMode } from './aggregatorUtils';
 import { CodeRows, SellerButton, useSellerCapacity, type CodeRenderer } from './SellerCodes';
+import { ProductSellers, type SellerRenderer } from './ProductSellers';
 import type { ReactNode } from 'react';
 
-export function GlennShop({ items, source, view, nameOf, actions, renderCode, renderPreview }: {
+export function GlennShop({ items, source, view, nameOf, actions, renderCode, renderPreview, renderSeller }: {
+  renderSeller: SellerRenderer;
   renderPreview: CodeRenderer;
   items: AggregatorItem[];
   source: AggregatorSource;
@@ -33,7 +35,7 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
     : 'mp-card divide-y divide-border shrink-0 @container'}>
     {Array.from(groups, ([key, records]) => {
       const item = records[0];
-      const catalog = Boolean(item.gameta_catalog_item);
+      const catalog = Boolean(item.gameta_catalog_item || item.codes);
       const price = getItemDisplayPrice(item);
       return <article key={key} data-aggregator-card={card ? 'shop' : undefined}
         data-aggregator-list-row={!card ? 'shop' : undefined}
@@ -42,18 +44,20 @@ export function GlennShop({ items, source, view, nameOf, actions, renderCode, re
           : 'flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5'}>
         <div className="flex flex-1 items-center gap-3 min-w-0">
           <AggregatorItemVisual language={i18n.language} variant={card ? 'list' : 'compact'} icons={resolveAggregatorItemIcons('shop', item)} />
-          <div className={card ? 'min-w-0 space-y-1' : 'flex-1 min-w-0 @[560px]:flex items-center gap-4'}>
+          <div className={card ? 'flex-1 min-w-0 space-y-1' : 'flex-1 min-w-0 @[560px]:flex items-center gap-4'}>
             <h3 className="font-semibold flex-1 min-w-0 truncate" data-mp-tooltip={nameOf(item)}>{nameOf(item)}</h3>
             <div className="flex flex-wrap items-baseline gap-x-3 text-body text-text-secondary tabular-nums">
               {price !== null && <span><strong className="text-accent">{price}</strong> {t('aggregator.currency')}</span>}
-              {catalog && <span>{t('aggregator.planetCount', { count: item.item_count ?? 0 })}</span>}
+              {catalog && (item.seller_count != null || item.item_count != null) && <span>{t('aggregator.planetCount', { count: item.seller_count ?? item.item_count ?? 0 })}</span>}
             </div>
           </div>
+          {card && item.codes && actions(item)}
         </div>
         <div className={card ? 'flex flex-wrap items-center gap-1' : 'flex flex-wrap items-center gap-1 w-full @[560px]:w-auto'}>
-          {(catalog || !card) && <SellerButton key={source} capacity={capacity} records={records} card={card} source={source}
+          {item.codes ? <ProductSellers item={item} card={card} capacity={capacity} renderSeller={renderSeller}
+            renderCode={renderCode} renderPreview={renderPreview} /> : (catalog || !card) && <SellerButton key={source} capacity={capacity} records={records} card={card} source={source}
             renderCode={renderCode} renderPreview={renderPreview} />}
-          {actions(item)}
+          {(!card || !item.codes) && actions(item)}
         </div>
         {card && !catalog && <div className="w-full"><CodeRows items={records} renderCode={renderCode} /></div>}
       </article>;

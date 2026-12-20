@@ -352,6 +352,7 @@ export default {
   },
   aggregator: {
     retrySync: "重試同步",
+    moreSellerCodes: "載入更多星空碼",
     viewSellers: "查看星空碼",
     publishExternalHint: "將在瀏覽器中開啟 gameta.gg 發佈頁面",
     moreTabs: "更多頻道",

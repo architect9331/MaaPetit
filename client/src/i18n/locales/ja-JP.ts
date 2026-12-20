@@ -352,6 +352,7 @@ export default {
   },
   aggregator: {
     retrySync: "同期を再試行",
+    moreSellerCodes: "スターコードをさらに表示",
     viewSellers: "スターコードを見る",
     publishExternalHint: "ブラウザで gameta.gg の投稿ページを開きます",
     moreTabs: "その他のタブ",

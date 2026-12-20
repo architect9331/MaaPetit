@@ -352,6 +352,7 @@ export default {
   },
   aggregator: {
     retrySync: "동기화 재시도",
+    moreSellerCodes: "스타 코드 더 보기",
     viewSellers: "스타 코드 보기",
     publishExternalHint: "브라우저에서 gameta.gg 게시 페이지를 엽니다",
     moreTabs: "더 보기",

@@ -63,7 +63,7 @@ export async function fetchAggregatedPages(
   const items: AggregatorItem[] = [];
   const appendUnique = (batch: AggregatorItem[]) => {
     for (const item of batch) {
-      const key = String(item.id);
+      const key = first.data.grouped ? String(item.item_name) : String(item.id);
       if (seen.has(key)) continue;
       seen.add(key);
       items.push(item);

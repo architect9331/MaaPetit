@@ -31,6 +31,9 @@ export interface AggregatorPagination { page: number; limit: number; total: numb
 /** Unknown upstream columns remain optional; UI should use guarded fallbacks. */
 export interface AggregatorItem {
   id: string | number; star_code?: string; author_name?: string; author_uid?: string;
+  /** CN product rows carry listing IDs only inside the embedded seller preview. */
+  codes?: AggregatorItem[];
+  seller_count?: number;
   item_name?: string; item_count?: number; price?: number | string | null; notes?: string | null;
   catalog_price?: number | string | null; catalog_category?: string | null;
   catalog_subcategory?: string | null; catalog_item_type?: string | null;
@@ -41,7 +44,15 @@ export interface AggregatorItem {
   flower?: string; created_at?: string; published_at?: string;
   [key: string]: unknown;
 }
+export interface ShopSellerPage {
+  item_name: string;
+  codes: AggregatorItem[];
+  offset: number;
+  total: number;
+}
 export interface AggregatorListData<T = AggregatorItem> {
+  grouped?: boolean;
+  recordCount?: number;
   items: T[]; pagination: AggregatorPagination; nextCursor?: string | null; hasMore?: boolean;
 }
 export interface VegetablePresetData { crops: string[]; locked: boolean }

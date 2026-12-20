@@ -352,6 +352,7 @@ export default {
   },
   aggregator: {
     retrySync: "Retry sync",
+    moreSellerCodes: "Load more Star Codes",
     viewSellers: "Star Codes",
     publishExternalHint: "Opens gameta.gg in your browser to post",
     moreTabs: "More tabs",
