@@ -22,7 +22,7 @@ mod webhook;
 pub use qq::{
     qq_bot_access_token, qq_bot_invalidate_token, qq_bot_markdown_chunks, qq_bot_text_chunks,
 };
-use qq::QqReceipt;
+mod qq_receipt;
 use executor::deliver_batch;
 use submission::{Deadline, DeliveryProgress};
 

@@ -3,6 +3,7 @@
 //! Token caching and response validation intentionally reuse the same pieces as
 //! automatic QQ notifications (`QqReceipt` and the shared access-token cache).
 
+use super::qq_receipt::{classify_response, ReceiptDecision};
 use std::time::Duration;
 
 const QQ_API_BASE: &str = "https://api.sgroup.qq.com";
@@ -52,59 +53,6 @@ impl QqSendFailure {
             Self::Unknown { reason, .. } => format!("QQ 发送结果未确认：{reason}"),
         }
     }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum ReceiptDecision {
-    Accepted,
-    Auth(Option<i64>),
-    Rejected(Option<i64>),
-    Unknown(&'static str),
-}
-
-fn classify_response(status: reqwest::StatusCode, body: &[u8]) -> ReceiptDecision {
-    let receipt = std::str::from_utf8(body)
-        .ok()
-        .filter(|text| text.trim_start().starts_with('{'))
-        .and_then(|text| serde_json::from_str::<crate::QqReceipt>(text).ok());
-    let code = receipt.as_ref().and_then(crate::QqReceipt::rejection_code);
-    let has_message_id = receipt
-        .as_ref()
-        .is_some_and(crate::QqReceipt::has_message_id);
-    let rejects_token = receipt
-        .as_ref()
-        .is_some_and(crate::QqReceipt::rejects_token);
-    if has_message_id {
-        if status.is_success()
-            && receipt
-                .as_ref()
-                .is_some_and(crate::QqReceipt::confirms_acceptance)
-        {
-            return ReceiptDecision::Accepted;
-        }
-        // An id means the request may have been accepted. Never refresh the
-        // token or send a fallback after an ambiguous receipt with an id.
-        return ReceiptDecision::Unknown("回执未确认受理");
-    }
-    if rejects_token || status == reqwest::StatusCode::UNAUTHORIZED {
-        return ReceiptDecision::Auth(code);
-    }
-    if status.is_success() {
-        if receipt.is_some() && code.is_some() {
-            return ReceiptDecision::Rejected(code);
-        }
-        return ReceiptDecision::Unknown("回执未确认受理");
-    }
-    if status.is_client_error() {
-        if matches!(
-            status,
-            reqwest::StatusCode::REQUEST_TIMEOUT | reqwest::StatusCode::TOO_MANY_REQUESTS
-        ) {
-            return ReceiptDecision::Unknown("服务端返回错误");
-        }
-        return ReceiptDecision::Rejected(code);
-    }
-    ReceiptDecision::Unknown("服务端返回错误")
 }
 
 /// Shared access-token cache lookup (may return a still-valid cached token).
@@ -323,6 +271,20 @@ mod tests {
             classify_response(status(403), br#"{"code":11200}"#),
             ReceiptDecision::Auth(Some(11200))
         );
+    }
+
+    #[test]
+    fn ambiguous_auth_never_authorizes_a_second_send() {
+        for (http, body) in [
+            (200, r#"{"code":401,"retcode":12}"#),
+            (408, r#"{"code":401}"#),
+            (429, r#"{"code":11200}"#),
+            (503, r#"{"code":401}"#),
+            (200, r#"{"id":"m","code":11201}"#),
+            (200, r#"{"code":401,"code":0}"#),
+        ] {
+            assert!(matches!(classify_response(status(http), body.as_bytes()), ReceiptDecision::Unknown(_)));
+        }
     }
 
     #[test]
