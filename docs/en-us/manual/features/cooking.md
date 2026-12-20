@@ -138,3 +138,15 @@ When the plan starts, the task first finds the dish in the recipe list:
 - It is not in the recipe list (its cooking level is not reached, or the secret recipe is not obtained yet): it is skipped and nothing is spent.
 
 In these cases the dish is skipped, the tray is emptied first, and the summary says why: a slot has no usable ingredient within the ranges; the ingredients it could put together might also make another dish; the dish has four slots (Free cooking takes at most three, so unlock it yourself with the explore button in the recipe list); the game says an ingredient cannot go into that tool. Once Start Cooking has been clicked without a confirmed unlock, the dish is not cooked a second time.
+
+## Deciding what to keep after cooking
+
+On Windows, open **Cooking → Dish sales**. Use a 16:9 game window and open the sell screen at Glenn’s Goods with nothing selected. Click **Scan dishes** and keep the game in front. The scan filters to Food and temporarily selects items to read details. It clears these selections before scrolling to the next page.
+
+Each row represents one price within one stack. Non-dishes and unverified stacks are skipped. For example, if two servings each restore 70 Strength and sell for 31 and 53 coins, a threshold of 2 keeps the cheaper serving.
+
+- **Strength / coin** keeps servings at or above the threshold, using the unrounded ratio.
+- **Reserve** counts protected and manually retained servings first, then keeps the highest ratios until the target is met. Whole servings can put you over the target.
+- Protect buffs or perfect dishes, or edit sale quantities per price. Edits override the policy until reset.
+
+**Select for sale** rechecks the target stacks and selects individual servings. Review the selection and confirm the sale yourself. The tool never sells or eats anything. Check for remaining selections after a stop or error. Rescan after changing accounts, inventory or sort order.
