@@ -2029,7 +2029,9 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
    窗口按钮避让留白取较大值，窄窗口下按钮不会盖住页头操作。
    这条必须写在 @layer components 里：平台规则与横幅规则是同层的 !important，
    而未分层的 !important 优先级低于任何分层的 !important（CSS 级联层反向排序），
-   放在层外会被它们盖掉，Tauri 下页头右侧就会掉回屏幕边缘。 */
+   放在层外会被它们盖掉，Tauri 下页头右侧就会掉回屏幕边缘。
+   Windows/Linux 的 caption 留白大于内容组对齐值时，右侧以窗口按钮避让为准，
+   此时页头只保证左侧与内容组对齐。 */
 @layer components {
   @media (min-width: 768px) {
     .mp-page.mp-page-split.mp-flow-layout > .mp-page-header {
@@ -2054,7 +2056,8 @@ body:has(.mp-startup-screen) .mp-window-controls:not(.mp-startup-screen > *) {
   }
 }
 /* 日志抽屉只收内容列，外层背景保持整行；内容列左边缘对齐任务详情内容列。
-   仅当队列与详情真正并排时生效（.mp-flow-split-group），窄屏/单栏保持整行。 */
+   桌面分栏（.mp-flow-split-group）时生效，窄屏/单栏保持整行。空实例（无队列）
+   时该标记同样存在，此时队列宽度为 0，日志仍对齐空实例内容区。 */
 .mp-flow-split-group #logs-panel > :is(.mp-flow-logs-head, .mp-flow-logs-body) {
   --mp-flow-logs-left: calc(
     max(0px, (100% - var(--mp-flow-group-width)) / 2) + var(--mp-flow-queue-width, 0px) +
