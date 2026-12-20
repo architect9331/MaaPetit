@@ -94,8 +94,9 @@ export async function persistShoppingDispatch(
 ): Promise<boolean | 'unconfirmed'> {
   if (!settlement.flush()) return false;
   const current = loadAggregatorItemSubscriptions();
-  const eligible = new Map(items.map(item => [item.id, item.remindAt]));
-  const marked = current.map(item => !item.sentAt && eligible.get(item.id) === item.remindAt
+  const eligible = new Map(items.map(item => [item.id, item]));
+  const marked = current.map(item => !item.sentAt && eligible.get(item.id)?.remindAt === item.remindAt
+    && eligible.get(item.id)?.itemName === item.itemName
     ? { ...item, sentAt: now, unconfirmed: true as const, pendingRequestId: requestId }
     : item);
   if (marked.filter(item => item.pendingRequestId === requestId).length !== items.length

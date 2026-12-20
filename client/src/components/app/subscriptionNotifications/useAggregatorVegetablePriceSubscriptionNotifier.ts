@@ -46,8 +46,8 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
       if (!subscriptions.length) return;
 
       running.current = true;
-      const batch = captureMarketBatch('vegetable_prices', checkedAt);
-      const currentBatch = () => active && batch.current();
+      const market = captureMarketBatch('vegetable_prices', checkedAt);
+      const currentBatch = () => active && market.current();
       let notification: Awaited<ReturnType<typeof beginSubscriptionNotification>> = null;
       let checked = false;
       try {
@@ -112,10 +112,10 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
           loggers.app.warn('聚合站通知计划暂时无法释放:', error);
         } finally {
           running.current = false;
-          batch.release();
+          market.release();
         }
         if (currentBatch() && checked) lastCheckAt.current = Date.now();
-        if (active && !batch.current()) {
+        if (active && !market.current()) {
           retryAt.current = 0;
           lastCheckAt.current = 0;
           void checkSubscriptions();

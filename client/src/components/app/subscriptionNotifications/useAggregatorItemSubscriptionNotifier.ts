@@ -6,7 +6,6 @@ import i18n from '@/i18n';
 import { aggregatorFetch, aggregatorWindowKey } from '@/services/aggregatorService';
 import { isTauri } from '@/utils/paths';
 
-
 import {
   buildAggregatorReminderItemText,
   dispatchDueAggregatorItemSubscriptions,
@@ -50,6 +49,7 @@ export function useAggregatorItemSubscriptionNotifier(): void {
           subscriptions,
           Date.now(),
           async (itemName) => {
+            if (!currentBatch()) return [];
             const search = external
               ? expandLocalizedMarketSearch(itemName, i18n.language)
               : (resolvePrimaryChineseSearch(itemName, i18n.language) || itemName);
@@ -84,7 +84,8 @@ export function useAggregatorItemSubscriptionNotifier(): void {
           (items) => {
             const current = loadAggregatorItemSubscriptions();
             return items.filter((snapshot) => current.some((item) =>
-              item.id === snapshot.id && item.remindAt === snapshot.remindAt && !item.sentAt
+              item.id === snapshot.id && item.itemName === snapshot.itemName
+                && item.remindAt === snapshot.remindAt && !item.sentAt
                 && item.remindAt <= Date.now(),
             ));
           },
