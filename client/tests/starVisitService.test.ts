@@ -246,6 +246,12 @@ describe('starVisitService helpers', () => {
     expect(normalizeVisitStarCode('AB12CD3')).toBe('');
     expect(normalizeVisitStarCode('AB12-D34')).toBe('');
     expect(normalizeVisitStarCode(null)).toBe('');
+    for (const region of ['ASIA', 'USA', 'EUR', 'THM']) {
+      expect(normalizeVisitStarCode(` ${region}-ab12CD34 `)).toBe(`${region}-AB12CD34`);
+    }
+    for (const bad of ['EU-AB12CD34', 'ASIA-12345678', 'USA-AB12CD345', 'ASIA--AB12CD34']) {
+      expect(normalizeVisitStarCode(bad)).toBe('');
+    }
   });
 
   it('reports exact availability reasons for runtime, platform, resources, and busy states', () => {
@@ -304,7 +310,7 @@ describe('starVisitService helpers', () => {
 });
 
 describe('startOneClickStarVisit orchestration', () => {
-  it('runs a one-shot MaaPetit_StarVisit task with redacted star code without modifying saved user tasks', async () => {
+  it.each(['AB12CD34', 'ASIA-AB12CD34'])('submits and redacts %s without modifying saved tasks', async (code) => {
     let observedWaitingPhase = '';
     mocks.waitTaskBehavior = async (taskId) => {
       mocks.callbackListener?.(
@@ -316,7 +322,7 @@ describe('startOneClickStarVisit orchestration', () => {
       return 'succeeded';
     };
 
-    const ok = await startOneClickStarVisit('ab12cd34', '星谷旅人');
+    const ok = await startOneClickStarVisit(code.toLowerCase(), '星谷旅人');
     expect(ok).toBe(true);
     expect(observedWaitingPhase).toBe('waiting_response');
     expect(starVisitBusy()).toBe(false);
@@ -328,11 +334,11 @@ describe('startOneClickStarVisit orchestration', () => {
     expect(instId).toBe(STAR_VISIT_INSTANCE_ID);
     expect(tasks[0].entry).toBe(STAR_VISIT_ENTRY);
     expect(tasks[0].task_name).toBe(STAR_VISIT_TASK_NAME);
-    expect(tasks[0].pipeline_override).toContain('"star_code":"AB12CD34"');
+    expect(tasks[0].pipeline_override).toContain(`"star_code":"${code}"`);
     expect(mocks.maa.connectController.mock.calls[0][2]).toBe('visit-run');
     expect(mocks.maa.loadResource.mock.calls[0][2]).toBe('visit-run');
     expect(mocks.maa.startTasks.mock.calls[0][8]).toBe('visit-run');
-    expect(redactSecrets).toEqual(['AB12CD34']);
+    expect(redactSecrets).toEqual([code]);
 
     // Cleanup ran in full
     expect(mocks.unlistenCallback).toHaveBeenCalledTimes(1);

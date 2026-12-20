@@ -58,12 +58,12 @@ describe('one-click visit clipboard confirmation', () => {
     expect(mocks.start).not.toHaveBeenCalled();
   });
 
-  it('copies the code before starting the visit once confirmed', async () => {
-    requestOneClickStarVisit('AB12CD34', '花房主理人');
+  it.each(['AB12CD34', 'EUR-AB12CD34'])('copies %s before starting the confirmed visit', async (code) => {
+    requestOneClickStarVisit(code, '花房主理人');
     confirmStarVisitCopy(false);
     await flush();
-    expect(mocks.copy).toHaveBeenCalledWith('AB12CD34');
-    expect(mocks.start).toHaveBeenCalledWith('AB12CD34', '花房主理人');
+    expect(mocks.copy).toHaveBeenCalledWith(code);
+    expect(mocks.start).toHaveBeenCalledWith(code, '花房主理人');
     expect(mocks.copy.mock.invocationCallOrder[0]).toBeLessThan(mocks.start.mock.invocationCallOrder[0]);
     expect(values.has(STAR_VISIT_COPY_SKIP_KEY)).toBe(false);
   });

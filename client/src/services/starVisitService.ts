@@ -85,13 +85,14 @@ let cancellation: AbortController | null = null;
 
 /**
  * Match `src/maapetit/agent/star_visit.py::normalize_code` strictly:
- * NFKC-normalize, trim, require exact 8 ASCII alphanumeric chars with at least one letter.
+ * Keep the server prefix so the game can reject cross-region pastes.
  * Never silently truncate longer strings or accept all-digit UIDs.
  */
 export function normalizeVisitStarCode(value: unknown): string {
   if (typeof value !== 'string') return '';
   const trimmed = value.normalize('NFKC').trim();
-  if (!/^[A-Za-z0-9]{8}$/.test(trimmed) || /^\d+$/.test(trimmed)) return '';
+  const match = /^(?:(?:ASIA|USA|EUR|THM)-)?([A-Z0-9]{8})$/i.exec(trimmed);
+  if (!match || !/[a-z]/i.test(match[1])) return '';
   return trimmed.toUpperCase();
 }
 
