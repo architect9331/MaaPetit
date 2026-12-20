@@ -196,7 +196,7 @@ Python Agent 运行在独立子进程 `./python/python.exe -u -m maapetit.agent 
 
 ### DirectML 与拟人鼠标
 
-- **DirectML**：推理默认使用 CPU。启用 `MaaPetit_DirectMLAcceleration` 后，`ort_ctypes.py` 依次尝试 DirectML 设备；设备不可用或首次推理失败时回退到 CPU 会话。
+- **DirectML**：视觉推理默认使用 CPU，启动环境变量 `MAAPETIT_ORT_DML` 优先于开关。Windows 下开启后，可在「游戏画面与引擎」选择推理设备，下次启动任务生效。自动选择优先尝试 `MAAPETIT_DML_DEVICE`，再按 DXGI 顺序探测。手动选择按设备标识重新匹配，不使用环境变量中的编号；设备无法唯一匹配或初始化失败时直接回退 CPU，不尝试其他 GPU。设备更换或标识变化后请刷新并重新选择。推理日志按模型记录实际后端、显卡编号、名称和回退原因。此设置不改变游戏、界面或 HDR 采集使用的显卡。
 - **拟人鼠标**：`options/Runtime.json` 的 `MouseMotionSpeed` 通过 `MaaPetit_MouseMotion` 控制 `navigation/controller.py` 的分步移动。默认 `instant` 不拆分位移；`brisk`、`natural`、`relaxed` 调整步数和间隔。逐帧纠偏的闭环可调用 `relative_camera(..., humanize=False)`，避免叠加延迟。
 
 ### 类型化状态机、网络恢复与配额

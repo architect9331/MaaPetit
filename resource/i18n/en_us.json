@@ -176,6 +176,8 @@
   "option.MouseMotionSpeed.case.Brisk": "Brisk",
   "option.MouseMotionSpeed.case.Natural": "Natural",
   "option.MouseMotionSpeed.case.Relaxed": "Relaxed",
+  "option.DirectMLDevice.label": "Inference device",
+  "option.DirectMLDevice.description": "Applies on the next task start. Auto tries MAAPETIT_DML_DEVICE first. If the selected GPU is unavailable, inference falls back to CPU, not another GPU. See the inference log for the actual device.",
   "option.DirectMLAcceleration.label": "DirectML GPU Inference",
   "option.DirectMLAcceleration.description": "Off by default. Attempts to accelerate vision model inference on supported Windows GPUs, with CPU fallback. Restart the task after changing this option. The MAAPETIT_ORT_DML environment variable takes precedence when set.",
   "option.NetworkReconnect.label": "Auto-Reconnect on Network Disconnect",

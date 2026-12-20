@@ -170,6 +170,8 @@
   "option.MouseMotionSpeed.case.Brisk": "Nhanh nhẹn",
   "option.MouseMotionSpeed.case.Natural": "Tự nhiên",
   "option.MouseMotionSpeed.case.Relaxed": "Thong thả",
+  "option.DirectMLDevice.label": "Thiết bị suy luận",
+  "option.DirectMLDevice.description": "Áp dụng từ lần bắt đầu tác vụ tiếp theo. Chế độ tự động ưu tiên MAAPETIT_DML_DEVICE. Nếu GPU đã chọn không khả dụng, hệ thống sẽ dùng CPU thay vì GPU khác. Xem nhật ký suy luận để biết thiết bị thực tế.",
   "option.DirectMLAcceleration.label": "Suy luận GPU DirectML",
   "option.DirectMLAcceleration.description": "Mặc định tắt. Thử tăng tốc suy luận mô hình thị giác trên GPU Windows được hỗ trợ, tự quay về CPU nếu không được. Khởi động lại tác vụ sau khi đổi tùy chọn này. Biến môi trường MAAPETIT_ORT_DML được ưu tiên khi đã đặt.",
   "option.NetworkReconnect.label": "Tự động kết nối lại khi mất mạng",

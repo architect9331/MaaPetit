@@ -1354,6 +1354,12 @@ export default {
     clear: 'クリアしてやり直す',
   },
   optionEditor: {
+    directmlSaved: '保存済みの GPU',
+    directmlFailed: 'GPU 一覧を取得できません。更新してもう一度お試しください。',
+    directmlAuto: '自動選択',
+    directmlMissing: '指定した GPU が使用できないため CPU に切り替えます',
+    directmlEmpty: 'ハードウェア GPU が見つかりません',
+    directmlUnverified: 'デバイスを識別できないため自動選択のみ',
     flickResetShort: 'リセット',
     resetAdaptiveFlick: 'フリック投げ2.0の補正をリセット',
     adaptiveFlickResetConfirm: '「{{mode}}」の全解像度のフリック投げ2.0の補正を消去しますか？従来の補正は保持されます。',

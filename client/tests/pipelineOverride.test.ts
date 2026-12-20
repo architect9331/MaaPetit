@@ -61,6 +61,26 @@ function makeTask(optionValues: SelectedTask['optionValues']): SelectedTask {
   };
 }
 
+describe('DirectML global device selection', () => {
+  const fragment = JSON.parse(readFileSync(new URL('../../options/Runtime.json', import.meta.url), 'utf8'));
+  const project = { ...testInterface, ...fragment };
+  function params(enabled: boolean, device?: string) {
+    const values = initializeAllOptionValues(project.global_option, project.option, {
+      DirectMLAcceleration: { type: 'switch', value: enabled },
+      ...(device && { DirectMLDevice: { type: 'input', values: { device } } }),
+    });
+    const overrides = JSON.parse(generateTaskPipelineOverride(makeTask({}), project, 'petit_windows', 'default', values));
+    return overrides.filter((node: Record<string, unknown>) => node.MaaPetit_DirectMLAcceleration)
+      .at(-1).MaaPetit_DirectMLAcceleration.custom_action_param;
+  }
+
+  it('defaults legacy configs to auto and only forwards the saved identity while enabled', () => {
+    expect(params(true)).toEqual({ enabled: true, device: 'auto' });
+    expect(params(true, 'a'.repeat(64))).toEqual({ enabled: true, device: 'a'.repeat(64) });
+    expect(params(false, 'a'.repeat(64))).toEqual({ enabled: false });
+  });
+});
+
 describe('auto-recovery movement options', () => {
   const fragment = JSON.parse(readFileSync(new URL('../../tasks/AutoRecovery.json', import.meta.url), 'utf8'));
   const project = { ...testInterface, ...fragment };

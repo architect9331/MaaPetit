@@ -56,6 +56,7 @@ import { SwitchButton, TextInput, FileInput, TimeInput, HotkeyInput } from './Fo
 import { FlickResetButton } from './FlickResetButton';
 import { CastAimResetButton } from './CastAimResetButton';
 import { GameKeyInput } from './GameKeyInput';
+import { DirectMLDevicePicker } from './DirectMLDevicePicker';
 import { MovementStepsEditor } from './MovementStepsEditor';
 import { cookingOptionKind, cookingOptionParams } from '@/utils/cookingPlanOption';
 import {
@@ -970,6 +971,18 @@ export function OptionEditor({
               : input;
           const isHotkey = optionDef.type === 'hotkey';
           const cookingKind = inline ? cookingOptionKind(input) : null;
+          if (globalScope && inline && optionKey === 'DirectMLDevice' && input.name === 'device') {
+            return (
+              <DirectMLDevicePicker
+                key={input.name}
+                label={labelContent}
+                ariaLabel={optionLabel}
+                value={inputValue}
+                disabled={fieldDisabled}
+                onChange={device => commitOptionValue({ type: 'input', values: { device } })}
+              />
+            );
+          }
           if (cookingKind) {
             const task = instance?.selectedTasks.find((item) => item.id === taskId);
             const node = Object.keys(optionDef.pipeline_override ?? {})[0];

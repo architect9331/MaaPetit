@@ -134,6 +134,11 @@ pub fn restart_as_admin(app_handle: tauri::AppHandle) -> Result<(), String> {
     }
 }
 
+#[tauri::command]
+pub async fn directml_adapters() -> Result<Vec<runtime::directml::DirectmlAdapter>, String> {
+    runtime::directml::directml_adapters().await
+}
+
 /// 获取系统信息（携带 Tauri 桌面壳版本号）
 #[tauri::command]
 pub fn get_system_info() -> SystemInfo {

@@ -176,6 +176,8 @@
   "option.MouseMotionSpeed.case.Brisk": "輕快",
   "option.MouseMotionSpeed.case.Natural": "自然",
   "option.MouseMotionSpeed.case.Relaxed": "舒緩",
+  "option.DirectMLDevice.label": "推理裝置",
+  "option.DirectMLDevice.description": "下次啟動任務時生效。自動選擇會優先嘗試 MAAPETIT_DML_DEVICE 指定的裝置。手動指定的顯示卡無法使用時會回退至 CPU，不嘗試其他顯示卡。實際裝置請見推理日誌。",
   "option.DirectMLAcceleration.label": "DirectML 顯示卡推論加速",
   "option.DirectMLAcceleration.description": "預設關閉。開啟後，支援的 Windows 顯示卡會嘗試加速視覺模型推論，不可用時自動回退 CPU。變更後請重新啟動任務；若設定了環境變數 MAAPETIT_ORT_DML，則以環境變數為準。",
   "option.NetworkReconnect.label": "網路波動斷線自動重連",

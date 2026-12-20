@@ -176,6 +176,8 @@
   "option.MouseMotionSpeed.case.Brisk": "轻快",
   "option.MouseMotionSpeed.case.Natural": "自然",
   "option.MouseMotionSpeed.case.Relaxed": "舒缓",
+  "option.DirectMLDevice.label": "推理设备",
+  "option.DirectMLDevice.description": "下次启动任务时生效。自动选择会优先尝试 MAAPETIT_DML_DEVICE 指定的设备。手动指定的显卡不可用时回退 CPU，不尝试其他显卡。实际设备见推理日志。",
   "option.DirectMLAcceleration.label": "DirectML 显卡推理加速",
   "option.DirectMLAcceleration.description": "默认关闭。开启后，支持的 Windows 显卡会尝试加速视觉模型推理，不可用时自动回退 CPU。更改后请重新启动任务；如果设置了启动环境变量 MAAPETIT_ORT_DML，则以环境变量为准。",
   "option.NetworkReconnect.label": "网络波动断线自动重连",

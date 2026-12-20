@@ -1346,6 +1346,12 @@ export default {
     clear: '清空後重新新增',
   },
   optionEditor: {
+    directmlSaved: '已儲存的顯示卡',
+    directmlFailed: '無法取得顯示卡清單，請重新整理再試',
+    directmlAuto: '自動選擇',
+    directmlMissing: '指定裝置無法使用，將回退至 CPU',
+    directmlEmpty: '未偵測到硬體顯示卡',
+    directmlUnverified: '無法確認裝置身分，僅支援自動選擇',
     flickResetShort: '重設甩狙學習倍率',
     resetAdaptiveFlick: '重設甩狙2.0倍率',
     adaptiveFlickResetConfirm: '清除「{{mode}}」所有解析度的甩狙2.0校準？原甩狙的倍率會保留。',

@@ -1360,6 +1360,12 @@ export default {
     clear: 'Xóa và thêm lại',
   },
   optionEditor: {
+    directmlSaved: 'GPU đã lưu',
+    directmlFailed: 'Không thể tải danh sách GPU. Hãy làm mới để thử lại.',
+    directmlAuto: 'Tự động chọn',
+    directmlMissing: 'GPU đã chọn không khả dụng, sẽ dùng CPU',
+    directmlEmpty: 'Không tìm thấy GPU phần cứng',
+    directmlUnverified: 'Không thể xác minh thiết bị. Chỉ hỗ trợ chọn tự động.',
     flickResetShort: 'Đặt lại',
     resetAdaptiveFlick: 'Đặt lại quăng vẩy 2.0',
     adaptiveFlickResetConfirm: 'Xóa hiệu chỉnh quăng vẩy 2.0 của {{mode}} ở mọi độ phân giải? Hiệu chỉnh quăng vẩy gốc được giữ nguyên.',

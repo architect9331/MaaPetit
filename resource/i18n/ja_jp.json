@@ -165,6 +165,8 @@
   "option.MouseMotionSpeed.case.Brisk": "軽快",
   "option.MouseMotionSpeed.case.Natural": "自然",
   "option.MouseMotionSpeed.case.Relaxed": "ゆったり",
+  "option.DirectMLDevice.label": "推論デバイス",
+  "option.DirectMLDevice.description": "次のタスク開始時に適用されます。自動選択では MAAPETIT_DML_DEVICE を優先します。指定した GPU が使えない場合は他の GPU ではなく CPU に切り替えます。実際のデバイスは推論ログで確認できます。",
   "option.DirectMLAcceleration.label": "DirectML GPU 推論アクセラレーション",
   "option.DirectMLAcceleration.description": "標準オフ。対応 Windows GPU で視覚モデルの推論を高速化し、非対応時は CPU へフォールバックします。変更後はタスクを再起動してください（環境変数 MAAPETIT_ORT_DML が優先されます）。",
   "option.NetworkReconnect.label": "通信切断時の自動再接続",

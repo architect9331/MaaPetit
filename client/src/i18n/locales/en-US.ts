@@ -1358,6 +1358,12 @@ export default {
     clear: 'Clear and start over',
   },
   optionEditor: {
+    directmlSaved: 'Saved GPU',
+    directmlFailed: 'Could not load GPUs. Refresh to try again.',
+    directmlAuto: 'Automatic',
+    directmlMissing: 'Selected GPU unavailable — CPU fallback',
+    directmlEmpty: 'No hardware GPUs detected',
+    directmlUnverified: 'Cannot verify device identity. Automatic selection only.',
     flickResetShort: 'Reset',
     resetAdaptiveFlick: 'Reset Flick Cast 2.0',
     adaptiveFlickResetConfirm: 'Clear Flick Cast 2.0 calibration for {{mode}} at all resolutions? Original Flick Cast calibration will be kept.',

@@ -423,6 +423,36 @@ mod tests {
     }
 
     #[test]
+    fn directml_device_merges_with_the_switch_only_while_enabled() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let store = maapetit_config::AppConfigState::open(
+            &root,
+            &std::env::temp_dir().join("maapetit-empty-fixture"),
+        );
+        let pi = store.project().unwrap();
+        let compile = |global: Value| {
+            let options = Options {
+                project: pi,
+                controller: &pi.controllers[0],
+                resource: &pi.resources[0],
+                global: &global,
+            };
+            let instance = json!({"tasks":[{"id":"fish","enabled":true,"taskName":"fishing_coastal"}]});
+            let queue = options.compile(&instance, None).unwrap();
+            let task = queue.all_tasks().next().unwrap();
+            let overrides: Vec<Value> = serde_json::from_str(&task.pipeline_override).unwrap();
+            overrides.iter().rev().find_map(|node| node.get("MaaPetit_DirectMLAcceleration"))
+                .unwrap()["custom_action_param"].clone()
+        };
+        let mut global = json!({"DirectMLAcceleration":{"type":"switch","value":true}});
+        assert_eq!(compile(global.clone()), json!({"enabled":true,"device":"auto"}));
+        global["DirectMLDevice"] = json!({"type":"input","values":{"device":"gpu-id"}});
+        assert_eq!(compile(global.clone()), json!({"enabled":true,"device":"gpu-id"}));
+        global["DirectMLAcceleration"]["value"] = json!(false);
+        assert_eq!(compile(global), json!({"enabled":false}));
+    }
+
+    #[test]
     fn real_project_defaults_compile_with_imported_global_options() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
         let store = maapetit_config::AppConfigState::open(

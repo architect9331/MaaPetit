@@ -51,7 +51,7 @@
 
 ### 项目与媒体
 
-- IPC　`read_local_file`、`read_local_file_base64`、`get_exe_dir`、`get_data_dir`、`get_cwd`、`get_arch`、`get_os`、`get_system_info`
+- IPC　`read_local_file`、`read_local_file_base64`、`get_exe_dir`、`get_data_dir`、`get_cwd`、`get_arch`、`get_os`、`get_system_info`、`directml_adapters`
 - HTTP　`GET /interface`、`GET /assets/project`
 
 ### 配置与迁移
@@ -77,7 +77,7 @@
 ### 设备与运行环境
 
 - IPC　`maa_init`、`maa_set_resource_dir`、`maa_get_version`、`maa_check_version`、`maa_find_adb_devices`、`maa_find_win32_windows`、`maa_diagnose_win32_windows`、`maa_find_wlroots_sockets`、`maa_find_gamescope_instances`、`is_elevated`、`is_workstation_locked`、`retry_load_maa_library`、`check_vcredist_missing`、`get_maa_library_failure`
-- HTTP　`GET /maa/initialized`、`GET /maa/devices`、`GET /maa/windows`、`GET /maa/wlroots-sockets`、`GET /maa/gamescope-instances`、`GET /system/locked`、`GET /system/is-elevated`
+- HTTP　`GET /maa/initialized`、`GET /maa/devices`、`GET /maa/windows`、`GET /maa/wlroots-sockets`、`GET /maa/gamescope-instances`、`GET /system/directml-adapters`、`GET /system/locked`、`GET /system/is-elevated`
 
 ### 实例与资源
 
