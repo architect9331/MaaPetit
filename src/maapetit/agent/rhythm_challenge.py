@@ -237,7 +237,8 @@ class RhythmChallenge(Runtime):
             self._pitch_generation = generation
             self._sign_angle = 0
 
-        angles = (0.67, 0.50, 0.32)
+        # Pitch 0.67 matched at both distances, 0.76 on stage and 0.50 beside the sign.
+        angles = (0.67, 0.76, 0.50)
         for _ in angles:
             angle = angles[self._sign_angle]
             move = self._sign_pitch.set_pitch(angle, reanchor=False)
