@@ -111,7 +111,7 @@ const SECRET_PATTERNS = [
   /\b((?:password|passwd|pwd|secret|token|send[_-]?key|api[_-]?key|access[_-]?key|authorization|auth|cookie|session(?:[_-]?(?:id|token))?|credential|sign(?:ature)?|sig)s?\s*[:=：]\s*)(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;，；]+)/gi,
   /\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{8,}/gi,
   /\b(?:account|user[_-]?name|uid|open[_-]?id|app[_-]?id)\s*[:=：]\s*(?:"[^"]*"|'[^']*'|[^\s,;，；]+)/gi,
-  /\bscx-\d+-[A-Za-z0-9]+\b/gi,
+  /\b(?:scx-\d+-[A-Za-z0-9]+|\d+\.max\.ft07\.com)\b/gi,
   /(?=[A-Za-z0-9_-]{32,}\b)(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+/g,
 ];
 

@@ -86,7 +86,7 @@ Bot 指令 → 回复发起私聊的会话
 - **渔获特殊通知。** `src/maapetit/agent/client_events.py` 发送事件。`delivery.rs` 的 `Catches` 按实例 ID 和事件 ID 保存最近 128 个组合。同名鱼可以来自不同收竿，鱼名不能作为去重键。特殊通知、间隔计时和本地动效彼此独立。 `components/RadiantCatchAurora.tsx` 读取 `delivery.radiantWhale` 选择本地样式。自动投递读取 `delivery.sendOnRadiantCatch`，不能用动效是否播放来判断送达。
 - **连续无渔获。** `no_catch.rs` 的 `Episodes` 按原生任务和周期去重。确认收鱼后才开始新周期。外发前再次检查实例、任务选项和当前状态，停止条件优先。
 - **购物和菜价。** `components/app/subscriptionNotifications/` 在查询前申请一次性计划。星订单也通过 `services/subscriptionNotification.ts` 申请和提交计划。`notifications/receipts.ts` 按渠道 ID 和类型匹配回执。任一渠道受理时整批为 `accepted`。否则只要有 `partial` 或 `unknown` 就返回 `unconfirmed`，防止同一提醒被自动重发。其余情况返回 `notAccepted`，由相应订阅逻辑决定后续检查。
-- **Server酱 Max。** `maapetit-notification/src/serverchan_max.rs` 只在 HTTP 200 且返回不含重复键的 JSON 对象、包含非空 `pushid` 与 `message_id` 时确认受理。400/401/403 明确拒绝，429 按 `Retry-After` 提示等待且不重试；HTTP 5xx 不读取响应体、不自动重试，直接记为 `unknown`（`server_chan_max_unavailable`）。进入 Send 阶段后的网络失败或超时，以及 2xx 响应体读取失败或超时均不自动重发，避免无幂等键的 `/v1/send` 重复推送。
+- **Server酱 Max。** `maapetit-notification/src/serverchan_max.rs` 按 UTF-8 预算拆分正文，每段提交前复核授权。每段须有 HTTP 200 和相同的十进制字符串 `pushid`、`message_id` 才能继续。后续拒绝或撤权保留先前受理的段数。丢失响应时保留未知状态，具体规则见[投递 IPC](notification-delivery-ipc.md)。
 - **星订单。** `client/src-tauri/src/commands/overlay/star_order/mod.rs` 记录已处理的小时，跨整点后只在首分钟发出 `star-order-hour`。`utils/useStarOrderReminder.ts` 在申请计划前后检查时间与开关。超过窗口不补发。该事件复用订阅投递接口，无需读取游戏画面。
 
 ## 新增事件或渠道

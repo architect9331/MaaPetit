@@ -91,7 +91,7 @@ const AUTHORIZATION_SCHEME_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi;
 const DIGEST_AUTH_PATTERN = /\b(Digest)\s+(?=[A-Za-z_-]+\s*=)[^\r\n]+/gi;
 const URL_CREDENTIALS_PATTERN = /((?:https?|socks5h?):\/\/)[^\s/@:]+:[^\s/@]*@/gi;
 const KNOWN_TOKEN_PATTERN =
-  /\b(?:ghp_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|gho_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{16,}|scx-\d+-[A-Za-z0-9]+)\b/gi;
+  /\b(?:ghp_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|gho_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]{16,}|scx-\d+-[A-Za-z0-9]+|\d+\.max\.ft07\.com)\b/gi;
 const KEY_VALUE_SECRET_PATTERN =
   /\b((?:password|passwd|pwd|secret|token|send[_-]?key|api[_-]?key|access[_-]?key|authorization|cookie|credential|cdk|github[_-]?pat)\b"?)(\s*[:=：]\s*)(?!(?:Bearer|Basic|Digest)\b)("[^"]*"|'[^']*'|[^\s,;，；}]+)/gi;
 

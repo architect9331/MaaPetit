@@ -12,7 +12,7 @@ On desktop, open **Settings → Notifications & Connections → Notifications**.
 | --- | --- |
 | QQ Bot | Scan with the receiving QQ account and add the bot as a friend. Use a dedicated bot to avoid disconnecting another app. Markdown tests use a fixed sample. Try plain text first. |
 | WeChat ClawBot | Consent to verification, scan and send the code to the bot within five minutes. Keep the panel open until confirmed. Scanning may affect existing connections. Link again if authorization expires. |
-| ServerChan Max | Copy the SendKey from the ServerChan Max console (format `scx-<uid>-<24 letters or digits>`). The dedicated endpoint is derived from the UID. The SendKey is encrypted at rest; the UI shows only the UID and the last four characters, and logs never include the SendKey. If a test reports an invalid or disabled SendKey, check the console key. For rate-limit errors, wait for `Retry-After` before trying again. |
+| ServerChan Max | Copy the SendKey from the console. The collapsed card shows the configuration status. Long reports can arrive in several messages. If rate limited, wait as directed. For partial or unknown results, check the console before resending to avoid duplicates. |
 | Custom Webhook | Enter a URL accepting JSON POST requests. Put each header on its own line as `Name: Value`. For a receiver expecting a text field, try `{"text":"{title} {content} {time}"}`. Keep placeholders inside JSON string values. Omitting `{content}` drops the message body. Upgrades remove legacy GET URLs. |
 | Windows desktop | Enable on this PC and send a fixed test. Task details may appear on the lock screen. See System notifications below. |
 
