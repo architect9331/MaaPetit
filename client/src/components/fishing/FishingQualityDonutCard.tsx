@@ -112,10 +112,10 @@ export function FishingQualityDonutCard({
       </div>
 
       <div className="p-4 flex-1 flex flex-col justify-between gap-4">
-        <div className="flex flex-col sm:flex-row items-center gap-5">
+        <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-center xl:flex-1 xl:min-h-0 xl:items-stretch">
           {/* Interactive SVG Donut */}
           <div
-            className="relative flex h-[148px] w-[148px] shrink-0 items-center justify-center"
+            className="relative flex h-[148px] w-[148px] shrink-0 items-center justify-center xl:h-auto xl:w-[46%] xl:max-h-[224px] xl:max-w-[224px] xl:aspect-square xl:self-center"
             onMouseLeave={() => setHoveredId(null)}
           >
             <svg viewBox="0 0 144 144" className="h-full w-full -rotate-90 overflow-visible">
@@ -184,7 +184,7 @@ export function FishingQualityDonutCard({
           </div>
 
           {/* Interactive Legend Rows */}
-          <div className="flex-1 w-full min-w-0 space-y-2.5">
+          <div className="flex min-w-0 w-full flex-1 flex-col gap-2.5 xl:h-full xl:justify-center xl:gap-3">
             {segments.map((seg) => {
               const isHovered = hoveredId === seg.id;
               const stars = starCountForSegment(seg.id);
@@ -195,6 +195,7 @@ export function FishingQualityDonutCard({
                   onMouseLeave={() => setHoveredId(null)}
                   className={clsx(
                     'rounded-xl border px-3 py-2 transition-[border-color,background-color] duration-150 cursor-default',
+                    'xl:flex xl:flex-1 xl:flex-col xl:justify-center xl:max-h-[84px]',
                     isHovered
                       ? 'border-accent/45 bg-[var(--mp-accent-soft)]'
                       : 'border-border bg-bg-canvas/75 hover:border-border-strong',
