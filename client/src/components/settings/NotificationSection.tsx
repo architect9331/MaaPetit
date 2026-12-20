@@ -17,15 +17,14 @@ import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { generateId } from '@/stores/helpers';
 import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
-import { duplicateChannelIds } from '@/utils/notificationConfig';
-import { inspectChannel } from '@/notifications/channel';
+import { duplicateChannelIds, inspectChannel } from '@/notifications/channel';
 import { FishingNotifications, SubscriptionLinks } from './notification/FishingNotifications';
 import { QqMarkdownPreview } from './notification/QqMarkdownPreview';
 import { ChannelAutomatic } from './notification/ChannelAutomatic';
 import { useWeixinPanel } from './notification/weixin/useWeixinPanel';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
-import { reportMarkdownPreview, reportPreview } from '@/notifications/reportPreview';
+import { reportMarkdownPreview, reportPreview } from '@/services/reportPreview';
 
 import { DeliveryReceipt, LatestDelivery, NotificationHistory } from './notification/DeliveryReceipt';
 import { Segmented } from '../ui/Segmented';

@@ -1,4 +1,4 @@
-import type { ChannelDeliveryResult } from '@/types/notificationDelivery';
+import type { ChannelDeliveryResult } from '@/notifications/delivery';
 import type {
   ProjectInterface,
   Instance,
@@ -169,7 +169,7 @@ export interface GlobalHotkeyError {
   message: string;
 }
 
-export type { ChannelDeliveryResult, DeliveryStatus, DeliveryPhase, SegmentState } from '@/types/notificationDelivery';
+export type { ChannelDeliveryResult, DeliveryStatus, DeliveryPhase, SegmentState } from '@/notifications/delivery';
 export type DeliverySource = 'run' | 'test' | 'radiant';
 
 export interface DeliveryHistory {

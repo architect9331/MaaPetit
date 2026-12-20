@@ -79,7 +79,7 @@ Bot 指令 → 回复发起私聊的会话
 
 - **渔获特殊通知。** `src/maapetit/agent/client_events.py` 发送事件。`delivery.rs` 的 `Catches` 按实例 ID 和事件 ID 保存最近 128 个组合。同名鱼可以来自不同收竿，鱼名不能作为去重键。特殊通知、间隔计时和本地动效彼此独立。 `components/RadiantCatchAurora.tsx` 读取 `delivery.radiantWhale` 选择本地样式。自动投递读取 `delivery.sendOnRadiantCatch`，不能用动效是否播放来判断送达。
 - **连续无渔获。** `no_catch.rs` 的 `Episodes` 按原生任务和周期去重。确认收鱼后才开始新周期。外发前再次检查实例、任务选项和当前状态，停止条件优先。
-- **购物和菜价。** `components/app/subscriptionNotifications/` 在查询前申请一次性计划。`subscriptionNotification.ts` 按渠道 ID 和类型匹配回执。任一渠道受理时整批为 `accepted`。否则只要有 `partial` 或 `unknown` 就返回 `unconfirmed`，防止同一提醒被自动重发。其余情况返回 `notAccepted`，由相应订阅逻辑决定后续检查。
+- **购物和菜价。** `components/app/subscriptionNotifications/` 在查询前申请一次性计划。星订单也通过 `services/subscriptionNotification.ts` 申请和提交计划。`notifications/receipts.ts` 按渠道 ID 和类型匹配回执。任一渠道受理时整批为 `accepted`。否则只要有 `partial` 或 `unknown` 就返回 `unconfirmed`，防止同一提醒被自动重发。其余情况返回 `notAccepted`，由相应订阅逻辑决定后续检查。
 - **星订单。** `client/src-tauri/src/commands/overlay/star_order/mod.rs` 记录已处理的小时，跨整点后只在首分钟发出 `star-order-hour`。`utils/useStarOrderReminder.ts` 在申请计划前后检查时间与开关。超过窗口不补发。该事件复用订阅投递接口，无需读取游戏画面。
 
 ## 新增事件或渠道
@@ -88,7 +88,7 @@ Bot 指令 → 回复发起私聊的会话
 
 1. 先定义哪一处能确认事件发生、用什么标识识别同一次执行，以及停止、重启和迟到事件如何处理。已有宿主状态足够时直接使用。需要 Agent 数据时验证来源与归属，避免解析日志计数。
 2. 每项偏好只设一个修改入口。任务周期放在任务选项中。全局偏好同时检查 `notification_revisions.rs` 中的 `SWITCHES` 和 `preference`。当前函数对未识别的偏好缺省返回真，新增默认关闭的选项需要明确处理。
-3. 复用 `Plan`、`track` 和 `dispatch`。把事件去重、异步等待及取消检查留在产生事件的模块。更新 `delivery_history.rs` 的 `Source`、`types/notificationDelivery.ts` 的 `HistorySource`、本地化文本和报告样例。
+3. 复用 `Plan`、`track` 和 `dispatch`。把事件去重、异步等待及取消检查留在产生事件的模块。更新 `delivery_history.rs` 的 `Source`、`notifications/delivery.ts` 的 `HistorySource`、本地化文本和报告样例。
 
 ### 新增渠道
 

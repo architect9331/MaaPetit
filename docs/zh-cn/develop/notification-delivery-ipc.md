@@ -102,7 +102,7 @@ QQ 受理要求 HTTP 2xx 和有效的 UTF-8 JSON 对象。`id` 必须是非空�
 | 当前客户端显示的信息少于预期 | `useNotificationHistory.ts` 在页面可见时每 15 秒刷新。主机缺少命令或返回 404 时才回退到 `LatestDelivery`，旧视图不含宿主自动报告。401 或 403 时检查授权 |
 | 提示已受理，设备未显示 | 核对渠道、分段计数和接收端。微信若返回候选成功，仍按待确认处理 |
 
-实现见 `maapetit-notification/src/lib.rs` 和 `maapetit-app/src/delivery_history.rs`。前端类型见 `client/src/types/notificationDelivery.ts`。
+实现见 `maapetit-notification/src/lib.rs` 和 `maapetit-app/src/delivery_history.rs`。前端类型见 `client/src/notifications/delivery.ts`。
 
 ## 投递证据和诊断
 

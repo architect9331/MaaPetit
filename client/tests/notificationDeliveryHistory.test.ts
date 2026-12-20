@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChannelDeliveryResult, DeliveryHistory } from '@/stores/types';
-import { beginDelivery, finishDelivery, normalizeDeliveryResult, testKey } from '@/utils/notificationDeliveryHistory';
+import { normalizeDeliveryResult } from '@/notifications/receipts';
+import { beginDelivery, finishDelivery, testKey } from '@/utils/notificationDeliveryHistory';
 
 const initial: DeliveryHistory = { generation: 0, manual: new Map(), latest: null };
 

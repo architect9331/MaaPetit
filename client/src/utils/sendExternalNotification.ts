@@ -4,12 +4,14 @@ import { invoke } from '@tauri-apps/api/core';
 import { useAppStore } from '@/stores/appStore';
 import type { ChannelDeliveryResult, DeliverySource } from '@/stores/types';
 import type { ExternalNotificationConfig, ExternalNotificationDeliverySettings } from '@/types/config';
-import { duplicateChannelIds, withFieldDefaults } from '@/utils/notificationConfig';
+import { duplicateChannelIds } from '@/notifications/channel';
+import { withFieldDefaults } from '@/utils/notificationConfig';
 import type { NotificationReport } from '@/utils/notificationReport';
 import { escapeQqLine, renderQqMarkdown } from '@/utils/notificationRenderers';
 import { notificationSecrets, sanitizeNotificationText } from '@/utils/notificationText';
 import { loggers } from '@/utils/logger';
-import { normalizeDeliveryResult, testKey, type LegacyChannelResult } from '@/utils/notificationDeliveryHistory';
+import { normalizeDeliveryResult, type LegacyChannelResult } from '@/notifications/receipts';
+import { testKey } from '@/utils/notificationDeliveryHistory';
 import { isChannelLocked } from '@/utils/lockedSecrets';
 
 async function deliver(

@@ -2,11 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { defaultExternalNotificationSettings, type AppSettings, type ExternalNotificationSettings } from '@/types/config';
 import { encryptSecret } from '@/utils/secretCrypto';
 import { sanitizeCredentialBackup } from '@/services/configService';
-import {
-  getConfiguredExternalNotificationConfigs,
-  loadExternalNotificationSettings,
-  serializeExternalNotificationSettings,
-} from '@/utils/notificationConfig';
+import { getConfiguredExternalNotificationConfigs } from '@/notifications/channel';
+import { loadExternalNotificationSettings, serializeExternalNotificationSettings } from '@/utils/notificationConfig';
 
 describe('external notification config migration and normalization', () => {
   it('drops the old GET setting even when the channel list is malformed', () => {

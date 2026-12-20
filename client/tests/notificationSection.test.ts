@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
 import { inspectChannel } from '@/notifications/channel';
-import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/notifications/reportPreview';
+import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/services/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
 import { DeliveryReceipt, NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
 import { QqMarkdownPreview } from '@/components/settings/notification/QqMarkdownPreview';
@@ -484,4 +484,14 @@ it('disables duplicate destinations and permits individual removal', () => {
   } finally {
     settings.duplicate = settings.webhook = false;
   }
+});
+
+it('renders resolved preview data independently of UI settings', async () => {
+  const { reportPreview } = await import('@/notifications/reportPreview');
+  const example = reportPreview({
+    language: 'ja-JP', date: '02-29', fish: { goldFish: 'gold', purpleFish: 'purple' },
+    t: (key, values) => values ? String(values.goldFish) : key + ' 12-16',
+  }, 'detailed', true, 'progress');
+  expect(example.title).toContain('02-29');
+  expect(example.content).toContain('gold');
 });

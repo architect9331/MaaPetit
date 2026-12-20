@@ -65,25 +65,3 @@ export function reconcileTests(history: DeliveryHistory, before: Settings, after
   }
   return manual.size === history.manual.size ? history : { ...history, manual };
 }
-
-export type LegacyChannelResult = Pick<ChannelDeliveryResult, 'id' | 'type' | 'success'> & { error?: string | null };
-
-export function normalizeDeliveryResult(result: ChannelDeliveryResult | LegacyChannelResult): ChannelDeliveryResult {
-  if ('status' in result) {
-    // The v2 status wins over an inconsistent legacy flag. Never forward
-    // untrusted host error strings into a card or local history.
-    const normalized = { ...result, success: result.status === 'accepted' };
-    if ('error' in normalized) normalized.error = null;
-    return normalized;
-  }
-  return {
-    ...result,
-    error: null,
-    status: result.success ? 'accepted' : 'unknown',
-    phase: result.success ? 'finished' : null,
-    acceptedSegments: 0,
-    totalSegments: null,
-    currentSegment: { index: null, state: result.success ? 'accepted' : 'unknown' },
-    safeErrorCode: null,
-  };
-}

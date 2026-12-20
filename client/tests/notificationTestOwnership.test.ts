@@ -8,7 +8,8 @@ vi.mock('@/services/hostClient', async original => ({
 }));
 import { useAppStore } from '@/stores/appStore';
 import { setWeixinSession } from '@/utils/weixinSession';
-import { normalizeDeliveryResult, testKey } from '@/utils/notificationDeliveryHistory';
+import { normalizeDeliveryResult } from '@/notifications/receipts';
+import { testKey } from '@/utils/notificationDeliveryHistory';
 
 const hook = { type: 'customWebhook', id: 'hook', url: 'https://example.org', headers: 'X-Key: private', body: '{}' } as const;
 const qq = { type: 'qqBot', id: 'qq', appId: 'app', userOpenid: 'recipient', appSecret: 'private' } as const;
