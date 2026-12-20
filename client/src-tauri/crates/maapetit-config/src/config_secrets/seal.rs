@@ -12,6 +12,20 @@ use serde_json::{Map, Value, Value::String as JsonString};
 use std::{collections::HashSet, sync::OnceLock};
 use Change::{Desktop, Replace, ResetLocked};
 
+fn has_known_ciphertext(config: &Value) -> bool {
+    use crate::future_channels::{mask, opaque};
+    if config["settings"]["externalNotification"]["configs"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(opaque))
+    {
+        let mut known = config.clone();
+        mask(&mut known);
+        json_contains_sealed_prefix(&known)
+    } else {
+        json_contains_sealed_prefix(config)
+    }
+}
+
 pub(crate) enum Change {
     Replace(Value),
     Desktop { config: Value, degraded: bool },
@@ -46,7 +60,7 @@ impl ProjectKey {
         baseline: &Value,
         change: Change,
     ) -> Result<Prepared, CommitError> {
-        let (config, desktop) = match change {
+        let (mut config, desktop) = match change {
             Replace(value) => (value, None),
             Desktop { config, degraded } => (config, Some(degraded)),
             ResetLocked => {
@@ -65,6 +79,7 @@ impl ProjectKey {
                 });
             }
         };
+        crate::future_channels::preserve(baseline, &mut config)?;
         let result = self.seal(project, pi, baseline, config, Seal, desktop)?;
         Ok(Prepared {
             config: result.config,
@@ -109,7 +124,7 @@ impl ProjectKey {
             );
             protect_inputs(&mut cipher, pi, &mut outcome.config)?;
         }
-        if outcome.status.locked_secrets.is_empty() && json_contains_sealed_prefix(&outcome.config)
+        if outcome.status.locked_secrets.is_empty() && has_known_ciphertext(&outcome.config)
         {
             let key = store().get(&account)?.ok_or(Invalid(INVALID))?;
             if self.0.get_or_init(|| key.clone()) != &key {

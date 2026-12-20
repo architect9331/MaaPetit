@@ -459,7 +459,13 @@ impl AppConfigState {
         if let Some(channels) = notify["configs"].as_array() {
             let visible: Vec<_> = channels
                 .iter()
-                .map(|v| select(v, &["id", "type", "enabled", "format"]))
+                .map(|v| {
+                    if crate::future_channels::opaque(v) {
+                        Null
+                    } else {
+                        select(v, &["id", "type", "enabled", "format"])
+                    }
+                })
                 .collect();
             view["settings"]["externalNotification"] =
                 json!({"delivery":delivery_view(&notify["delivery"]),"configs":visible});

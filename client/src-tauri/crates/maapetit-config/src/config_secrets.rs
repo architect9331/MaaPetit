@@ -456,6 +456,9 @@ impl<'a> ConfigCipher<'a> {
                     .and_then(Value::as_array_mut)
                 {
                     for (idx, channel) in channels.iter_mut().enumerate() {
+                        if crate::future_channels::opaque(channel) {
+                            continue;
+                        }
                         let id = channel["id"].as_str().unwrap_or_default().to_owned();
                         for field in EXTERNAL_NOTIFICATION_SECRET_FIELDS {
                             let field_path =
@@ -734,6 +737,9 @@ fn scan_locked_snapshot_with_slot(
         .and_then(Value::as_array)
     {
         for (idx, channel) in channels.iter().enumerate() {
+            if crate::future_channels::opaque(channel) {
+                continue;
+            }
             let channel_id = channel["id"].as_str().unwrap_or_default().to_string();
             let empty_id_index = channel_id.is_empty().then_some(idx);
             for field in EXTERNAL_NOTIFICATION_SECRET_FIELDS {
@@ -949,6 +955,9 @@ fn mask_locked_fields_for_open(config: &mut Value, snap: &LockedSnapshot) -> Has
         .and_then(Value::as_array_mut)
     {
         for (idx, channel) in channels.iter_mut().enumerate() {
+            if crate::future_channels::opaque(channel) {
+                continue;
+            }
             let channel_id = channel["id"].as_str().unwrap_or_default().to_string();
             let empty_id_index = channel_id.is_empty().then_some(idx);
             for field in EXTERNAL_NOTIFICATION_SECRET_FIELDS {
@@ -1156,6 +1165,7 @@ fn open_lenient_with_store(
     mut config: Value,
 ) -> OpenConfigResponse {
     remove_legacy_webhooks(&mut config);
+    crate::future_channels::mask(&mut config);
     let (snap, loaded_slot) = scan_locked_snapshot_with_slot(store, project, &config);
     let skip_paths = mask_locked_fields_for_open(&mut config, &snap);
     let mut opener =
@@ -1223,6 +1233,9 @@ fn apply_reset_locked_with_snapshot(
         .and_then(Value::as_array_mut)
     {
         for (idx, channel) in channels.iter_mut().enumerate() {
+            if crate::future_channels::opaque(channel) {
+                continue;
+            }
             let channel_id = channel["id"].as_str().unwrap_or_default().to_string();
             let empty_id_index = channel_id.is_empty().then_some(idx);
             let mut cleared_critical = false;
@@ -1416,6 +1429,9 @@ fn seal_preserving_locked_with_store_and_view(
         .and_then(Value::as_array_mut)
     {
         for (index, channel) in channels.iter_mut().enumerate() {
+            if crate::future_channels::opaque(channel) {
+                continue;
+            }
             let slot = channel
                 .as_object_mut()
                 .and_then(|c| c.remove("legacyChannelIndex"));
@@ -1494,6 +1510,9 @@ fn seal_preserving_locked_with_store_and_view(
         .and_then(Value::as_array_mut)
     {
         for (idx, channel) in channels.iter_mut().enumerate() {
+            if crate::future_channels::opaque(channel) {
+                continue;
+            }
             let raw_channel_id = channel["id"].as_str().unwrap_or_default().to_string();
             let (channel_id, empty_id_index) = if let Some(orig_idx) =
                 legacy_slots.get(&idx).copied().or_else(|| {
@@ -1895,6 +1914,9 @@ fn open_field(project: &str, text: &str, context: &str) -> Result<String, String
 
 /// Decrypt only the channel selected for delivery.
 pub fn notification(project: &str, channel: &Value) -> Result<Value, String> {
+    if crate::future_channels::opaque(channel) {
+        return Err(INVALID.into());
+    }
     let mut copy = serde_json::json!({"externalNotification":{"configs":[channel]}});
     transform(project, &mut copy, Open)?;
     Ok(copy["externalNotification"]["configs"][0].take())

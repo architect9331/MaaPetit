@@ -1,0 +1,147 @@
+use crate::CommitError::{self, Invalid};
+use serde_json::Value;
+
+const PATH: &str = "/settings/externalNotification";
+const UNSAFE: &str = "存在当前版本无法安全写回的通知渠道，请使用新版客户端";
+
+pub(crate) fn opaque(channel: &Value) -> bool {
+    matches!(channel["type"].as_str(), Some(kind) if !matches!(kind, "" | "legacyWebhook" | "customWebhook" | "qqBot" | "serverChanMax"))
+}
+
+// Null placeholders keep the original indices of legacy channels without
+// exposing future schemas to clients or to the current credential codec.
+pub(crate) fn mask(config: &mut Value) {
+    if let Some(items) = config
+        .pointer_mut("/settings/externalNotification/configs")
+        .and_then(Value::as_array_mut)
+    {
+        for channel in items {
+            if opaque(channel) {
+                *channel = Value::Null;
+            }
+        }
+    }
+}
+
+pub(crate) fn preserve(saved: &Value, next: &mut Value) -> Result<(), CommitError> {
+    let previous = &saved["settings"]["externalNotification"];
+    let old = previous["configs"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if !old.iter().any(opaque) {
+        if next["settings"]["externalNotification"]["configs"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(opaque))
+        {
+            return Err(Invalid(UNSAFE));
+        }
+        return Ok(());
+    }
+    if saved["version"] != next["version"] {
+        return Err(Invalid(UNSAFE));
+    }
+    let notification = next.pointer_mut(PATH).ok_or(Invalid(UNSAFE))?;
+    let channels = notification
+        .get_mut("configs")
+        .and_then(Value::as_array_mut)
+        .ok_or(Invalid(UNSAFE))?;
+    if channels == old {
+        return Ok(());
+    }
+    if channels.iter().any(opaque) {
+        return Err(Invalid(UNSAFE));
+    }
+    channels.retain(|item| !item.is_null() && item["type"] != "legacyWebhook");
+    for (index, item) in old.iter().enumerate().filter(|(_, item)| opaque(item)) {
+        let id = item["id"].as_str().filter(|id| !id.is_empty());
+        if id.is_some_and(|id| channels.iter().any(|other| other["id"] == id))
+            || (id.is_none() && index > channels.len())
+        {
+            return Err(Invalid(UNSAFE));
+        }
+        channels.insert(index.min(channels.len()), item.clone());
+    }
+    if old.iter().all(opaque) && channels.iter().all(opaque) {
+        if let Some(delivery) = previous.get("delivery") {
+            notification["delivery"] = delivery.clone();
+        } else if let Some(fields) = notification.as_object_mut() {
+            fields.remove("delivery");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::AppConfigState;
+    use serde_json::json;
+
+    #[test]
+    fn older_host_round_trips_hidden_slots_without_opening_future_secrets() {
+        for mixed in [false, true] {
+            let root =
+                std::env::temp_dir().join(format!("mp-future-{}-{mixed}", std::process::id()));
+            std::fs::create_dir_all(root.join("config")).unwrap();
+            let hidden = json!({"type":"future","id":"private","enabled":true,"url":"enc:v2:unreadable","opaque":"secret"});
+            let mut channels = vec![hidden.clone()];
+            if mixed {
+                channels.insert(
+                    0,
+                    json!({"type":"customWebhook","id":"one","enabled":false}),
+                );
+            }
+            let stored = json!({"version":"1.0","instances":[],"settings":{"externalNotification":{"delivery":{"enable":true},"configs":channels}}});
+            std::fs::write(root.join("config/mxu.json"), stored.to_string()).unwrap();
+            let state = AppConfigState::acquire(&root, &root).unwrap();
+            assert!(!state.web_config().to_string().contains("private"));
+            let mut form = state.desktop_config().unwrap()["config"].take();
+            assert!(!form.to_string().contains("private"));
+            let notify = &mut form["settings"]["externalNotification"];
+            notify["configs"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|v| !v.is_null());
+            if !mixed {
+                notify["delivery"]["enable"] = json!(false);
+            }
+            form["settings"]["theme"] = json!("dark");
+            let revision = state.snapshot().revision;
+            state.save_desktop(revision, form.clone(), false).unwrap();
+            assert!(state.save_desktop(revision, form.clone(), false).is_err());
+            drop(state);
+            let state = AppConfigState::acquire(&root, &root).unwrap();
+            assert_eq!(
+                state.snapshot().value["settings"]["externalNotification"],
+                stored["settings"]["externalNotification"]
+            );
+            assert!(crate::notification("", &hidden).is_err());
+            let mut web = state.web_config();
+            web["config"]["settings"]["externalNotification"]["configs"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|item| !item.is_null());
+            state
+                .apply_web(serde_json::from_value(web).unwrap())
+                .unwrap();
+            assert_eq!(
+                state.snapshot().value["settings"]["externalNotification"]["configs"],
+                stored["settings"]["externalNotification"]["configs"]
+            );
+            let mut forged = form.clone();
+            forged["settings"]["externalNotification"]["configs"] =
+                json!([{"type":"customWebhook","id":"private"}]);
+            assert!(state.commit(state.snapshot().revision, forged).is_err());
+            form["settings"]["externalNotification"]["configs"] = json!([]);
+            state
+                .save_desktop(state.snapshot().revision, form, false)
+                .unwrap();
+            assert_eq!(
+                state.snapshot().value["settings"]["externalNotification"]["configs"],
+                json!([hidden])
+            );
+            drop(state);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+}
