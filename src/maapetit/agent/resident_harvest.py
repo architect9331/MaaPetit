@@ -27,6 +27,9 @@ from maapetit.agent.img_types import Frame
 from maapetit.agent.task_control import TaskStopped
 
 
+_Tracker = FishingSessionTracker | HarvestSessionTracker
+
+
 class _ResidentHarvestRuntime(Protocol):
     @property
     def capture_vertical_scale(self) -> float: ...
@@ -72,7 +75,7 @@ class ResidentHarvestCoordinator:
         self._retry_at = 0.0
         self._pending_upgrades: deque[CreatureCatchObservation] = deque(maxlen=32)
         self._upgrade_retry_at = 0.0
-        self._pending_closes: deque[tuple[Any, dict[str, Any]]] = deque(maxlen=16)
+        self._pending_closes: deque[tuple[_Tracker, dict[str, Any]]] = deque(maxlen=16)
         self._close_retry_at = 0.0
 
     def _current_harvest(self, scene: str) -> HarvestSessionTracker | None:
@@ -173,6 +176,7 @@ class ResidentHarvestCoordinator:
             if multi_enabled and detected_key is not None and current_key == "default":
                 if self.fishing_tracker.bind_account_key(detected_key):
                     current_key = detected_key
+                    self._rebind_recent(self.fishing_tracker)
             switched_to_default = (not multi_enabled) and current_key != "default"
             account_changed = switched_to_default or (
                 multi_enabled and current_key != eff_key
@@ -195,16 +199,10 @@ class ResidentHarvestCoordinator:
                     stop_reason = "关闭多账号统计"
                 else:
                     stop_reason = "识别到账号" if current_key == "default" else "切换账号"
-                self._finish_or_queue(self.fishing_tracker, {
-                    "status": "completed", "stop_reason": stop_reason,
-                    "casts": prev_casts, "timeouts": self.fishing_timeouts,
-                    "meta": {"background_reels": prev_bg_reels},
-                })
+                self._retire(self.fishing_tracker, stop_reason, casts=prev_casts, background=prev_bg_reels)
                 if account_changed and current_key != "default" and multi_enabled:
                     self._log("检测到游戏账号切换，已自动拆分常驻渔获统计场次。")
-                self.fishing_tracker = None
                 self.session_reels = 1 if include_current_reel_in_next else 0
-                self.fishing_timeouts = 0
                 self.bg_reels = (
                     1 if (include_current_reel_in_next and current_used_background) else 0
                 )
@@ -238,6 +236,7 @@ class ResidentHarvestCoordinator:
             if multi_enabled and detected_key is not None and current_key == "default":
                 if tracker.bind_account_key(detected_key):
                     current_key = detected_key
+                    self._rebind_recent(tracker)
             switched_to_default = (not multi_enabled) and current_key != "default"
             account_changed = switched_to_default or (
                 multi_enabled and current_key != eff_key
@@ -250,7 +249,7 @@ class ResidentHarvestCoordinator:
                     stop_reason = "关闭多账号统计"
                 else:
                     stop_reason = "识别到账号" if current_key == "default" else "切换账号"
-                self._finish_or_queue(tracker, {"status": "completed", "stop_reason": stop_reason})
+                self._retire(tracker, stop_reason)
                 tracker = None
         if tracker is None:
             tracker = HarvestSessionTracker(
@@ -331,30 +330,66 @@ class ResidentHarvestCoordinator:
             self.fishing_timeouts += 1
         self._flush_fishing_progress(force=True)
 
-    def _queue_close(self, tracker: Any, kwargs: dict[str, Any]) -> None:
+    def _rebind_recent(self, tracker: _Tracker) -> None:
+        # An initial failed default write can bind directly, without a disk migration.
+        if self.watcher is not None:
+            self.watcher.bind_session_account(tracker.session_id, tracker.account_key)
+        for obs in self._pending_upgrades:
+            if obs.origin is not None and obs.origin.session_id == tracker.session_id:
+                obs.origin.account_key = tracker.account_key
+
+    def _queue_close(self, tracker: _Tracker, kwargs: dict[str, Any]) -> None:
         if len(self._pending_closes) == self._pending_closes.maxlen:
             self._log("常驻收获统计结算队列已满，最早的场次未能关闭。")
-            self._pending_closes.popleft()
         self._pending_closes.append((tracker, kwargs))
 
     def _retry_close(self, now: float) -> None:
         tracker, kwargs = self._pending_closes.popleft()
-        try:
-            if not tracker.finish(**kwargs):
-                self._pending_closes.append((tracker, kwargs))
-                self._close_retry_at = now + 1.0
-        except (OSError, ValueError, TypeError, AttributeError):
-            self._pending_closes.append((tracker, kwargs))
+        if not self._finish_or_queue(tracker, kwargs):
             self._close_retry_at = now + 1.0
 
-    def _finish_or_queue(self, tracker: Any, kwargs: dict[str, Any]) -> bool:
+    def _finish_or_queue(self, tracker: _Tracker, kwargs: dict[str, Any]) -> bool:
+        """Return False only when there is still work queued for this session."""
+        if tracker._finished:
+            return True
         try:
-            ok = tracker.finish(**kwargs)
-        except (OSError, ValueError, TypeError, AttributeError):
-            ok = False
-        if not ok:
-            self._queue_close(tracker, kwargs)
-        return bool(ok)
+            if tracker.finish(**kwargs):
+                return True
+        except OSError:
+            pass
+        except (ValueError, TypeError, AttributeError):
+            self._log("常驻收获统计结算失败，场次数据格式无效。")
+            return True
+        # finish() also returns False for empty sessions. Inspect the tracker
+        # after applying final counters: an uncaught reel is still real progress.
+        if not (
+            tracker.catches or tracker.committed
+            or (isinstance(tracker, FishingSessionTracker) and tracker.casts)
+        ):
+            return True
+        self._queue_close(tracker, kwargs)
+        return False
+
+    def _retire(
+        self, tracker: _Tracker, reason: str = "", *,
+        casts: int | None = None, background: int | None = None,
+    ) -> None:
+        # The retry queue becomes the sole owner of a failed close. A later
+        # catch must never reuse a retired tracker or its fishing counters.
+        kwargs: dict[str, Any] = {"status": "completed", "stop_reason": reason}
+        if isinstance(tracker, FishingSessionTracker):
+            kwargs.update(
+                casts=self.session_reels if casts is None else casts,
+                timeouts=self.fishing_timeouts,
+                meta={"background_reels": self.bg_reels if background is None else background},
+            )
+            self.fishing_tracker = None
+            self.session_reels = self.bg_reels = self.fishing_timeouts = 0
+        elif tracker is self.shore_tracker:
+            self.shore_tracker = None
+        else:
+            self.insect_tracker = None
+        self._finish_or_queue(tracker, kwargs)
 
     def _retry_upgrade(self, now: float) -> None:
         # One observation per tick. A missing/cleared target is terminal, while
@@ -372,10 +407,13 @@ class ResidentHarvestCoordinator:
                 # The dialogue itself can be the first observation past reset.
                 # Finish the original slice without opening a new one.
                 reason = "跨日切换" if tracker.day_key != server_day_key() else "切换账号"
-                if not tracker.finish(stop_reason=reason):
-                    self._pending_upgrades.append(obs)
-                    self._upgrade_retry_at = now + 1.0
-                    return
+                self._retire(tracker, reason)
+            # A queued close will replace the entire ledger entry. Do not patch
+            # a running/interrupted row or discard the observation as missing.
+            if any(pending.session_id == origin.session_id for pending, _ in self._pending_closes):
+                self._pending_upgrades.append(obs)
+                self._upgrade_retry_at = now + 1.0
+                return
             amend_closed_catch(
                 root=self._root, kind=obs.kind, account_key=origin.account_key,
                 day_key=origin.day_key, session_id=origin.session_id, name=obs.name,
@@ -511,35 +549,25 @@ class ResidentHarvestCoordinator:
 
     def finish_all(self) -> None:
         try:
-            while self._pending_closes:
-                self._retry_close(time.monotonic())
-                if self._pending_closes:
-                    break
+            # Snapshot each queue length: requeued failures wait for another
+            # opportunity and cannot starve later work or spin during shutdown.
+            now = time.monotonic()
+            for _ in range(len(self._pending_closes)):
+                self._retry_close(now)
             for tracker in (self.fishing_tracker, self.shore_tracker, self.insect_tracker):
                 if tracker is None:
                     continue
                 try:
-                    if isinstance(tracker, FishingSessionTracker):
-                        ok = self._finish_or_queue(tracker, {
-                            "status": "completed",
-                            "casts": self.session_reels,
-                            "timeouts": self.fishing_timeouts,
-                            "meta": {"background_reels": self.bg_reels},
-                        })
-                    else:
-                        ok = self._finish_or_queue(tracker, {"status": "completed"})
+                    self._retire(tracker)
                 except TaskStopped:
                     raise
                 except Exception:
-                    ok = False
-                has_progress = tracker.catches or (isinstance(tracker, FishingSessionTracker) and tracker.casts)
-                if not ok and (has_progress or tracker.committed) and (
-                    not tracker.committed or tracker.committed["status"] == "running"
-                ):
                     self._log("常驻收获统计未能完成最终写入，请核对统计账本。")
+            for _ in range(len(self._pending_upgrades)):
+                self._retry_upgrade(now)
+            if self._pending_closes:
+                self._log(f"常驻收获统计仍有 {len(self._pending_closes)} 个场次未能完成最终写入。")
             if self._pending_upgrades:
-                self._retry_upgrade(time.monotonic())
-                if self._pending_upgrades:
-                    self._log("常驻收获统计仍有未写入的历史补录。")
+                self._log(f"常驻收获统计仍有 {len(self._pending_upgrades)} 条未写入的历史补录。")
         finally:
             self.activity("idle")
