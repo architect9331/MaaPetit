@@ -89,6 +89,16 @@ it('purifies backend HTML merged into the live log store', () => {
   expect(sanitize).toHaveBeenCalledExactlyOnceWith(html, { ADD_ATTR: ['target', 'rel', 'style'] });
 });
 
+it('skips redundant HTML purification on debounced persistence flushes', () => {
+  browser.supported = true;
+  const entry: LogEntry = { ...log, html: '<strong>Focus</strong>' };
+
+  persistence.persistRuntimeLogs({ tab: [entry] }, 100);
+  persistence.flushPersistedRuntimeLogs();
+
+  expect(sanitize).not.toHaveBeenCalled();
+});
+
 it('keeps valid entries alongside malformed entries and buckets', () => {
   seed({
     tab: [
