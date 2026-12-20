@@ -423,38 +423,6 @@ def estimate_tile_shift(
     return _ret(True, float(best[0]), float(best[1]), float(min(1.0, best[2])), f"ok:{best[3]}")
 
 
-def estimate_tile_rigid_transform(
-    prev_img: Frame,
-    curr_img: Frame,
-    *,
-    expected_sign: tuple[int, int] | None = None,
-    min_step_px: float = 16.0,
-    max_step_px: float = 420.0,
-    max_cross_px: float = 120.0,
-    max_angle_deg: float = 8.5,
-    inner_margin_ratio: float = 0.14,
-    zero_ncc_dup_thresh: float = 0.94,
-    min_overlap_ncc: float = 0.38,
-    return_reason: bool = False,
-):
-    """估算 `prev_img -> curr_img` 的纯 3-DOF 刚性变换（委托 `_panorama_rigid.estimate_tile_rigid_transform`）。"""
-    from ._panorama_rigid import estimate_tile_rigid_transform as _impl
-
-    return _impl(
-        prev_img,
-        curr_img,
-        expected_sign=expected_sign,
-        min_step_px=min_step_px,
-        max_step_px=max_step_px,
-        max_cross_px=max_cross_px,
-        max_angle_deg=max_angle_deg,
-        inner_margin_ratio=inner_margin_ratio,
-        zero_ncc_dup_thresh=zero_ncc_dup_thresh,
-        min_overlap_ncc=min_overlap_ncc,
-        return_reason=return_reason,
-    )
-
-
 def estimate_bg_shift_robust(
     ref_img: Frame,
     curr_img: Frame,
@@ -653,7 +621,6 @@ __all__ = [
     "_to_gray",
     "detect_pano_coast_bounds",
     "estimate_bg_shift_robust",
-    "estimate_tile_rigid_transform",
     "estimate_tile_shift",
     "estimate_vignette_ratio",
 ]

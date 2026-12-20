@@ -9,6 +9,7 @@
 - Read-only pictures are loaded once per process and shared; what changes is built per callback.
 """
 
+import contextlib
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,7 +22,9 @@ from maapetit.agent.next.l1 import runtime_adapter
 from maapetit.agent.next.l1.runtime_adapter import RuntimeOps
 from maapetit.agent.next.l2 import CatalogCard, CatalogPage, CookingCatalogVision, CookingInventoryVision, DetectionFailed
 from maapetit.agent.next.l2 import cooking_resources
-from maapetit.agent.next.wiring import cooking_inventory_scan, cooking_recipe_scan
+from maapetit.agent.next.l3.checkpoint import Requirement, checkpoint
+from maapetit.agent.next.l3.cooking_stove import PREPARE_REQUIRES
+from maapetit.agent.next.wiring import cooking_auto_cook, cooking_inventory_scan, cooking_recipe_scan
 from maapetit.agent.task_control import TaskStopped
 
 FRAME = np.zeros((720, 1280, 3), np.uint8)
@@ -105,6 +108,7 @@ class AssemblyTest(unittest.TestCase):
     ENTRIES = {
         "inventory scan": cooking_inventory_scan.assemble,
         "recipe scan": cooking_recipe_scan.assemble,
+        "auto cook": cooking_auto_cook.assemble,
     }
 
     def test_each_callback_builds_one_adapter_and_uses_nothing_while_assembling(self):
@@ -125,6 +129,48 @@ class AssemblyTest(unittest.TestCase):
         with patch.object(runtime_adapter, "runtime_ops", side_effect=lambda context: RecordingOps()):
             first, second = cooking_recipe_scan.assemble(object()), cooking_recipe_scan.assemble(object())
         self.assertIsNot(_adapters(first)[0], _adapters(second)[0])
+
+
+class KitchenOnDemandTest(unittest.TestCase):
+    """Auto cook builds what it uses: the selected dish only the cooking screen; the recipe list,
+    the slot picker and free cooking when a plan first asks, once, over one stove vision."""
+
+    def test_the_selected_dish_builds_neither_the_recipe_list_nor_the_slot_picker(self):
+        from contextlib import contextmanager
+
+        from maapetit.agent.next.l2 import CookingStoveVision
+        from maapetit.agent.next.l3 import CookRun
+        from maapetit.agent.next.l4.cooking_auto_cook import auto_cook_task
+        from maapetit.agent.next.wiring import cooking
+
+        @contextmanager
+        def overlay():
+            yield lambda *args, **kwargs: None
+
+        ops = SimpleNamespace(stopped=False, overlay=overlay, log=lambda text: None)
+        heavy = ("DishAtlas", "ingredient_pictures", "IngredientPicker", "CookingCatalogVision",
+                 "CookingInventoryVision", "FreeCookingVision")
+        with contextlib.ExitStack() as stack:
+            built = {name: stack.enter_context(patch.object(cooking, name)) for name in heavy}
+            stoves = stack.enter_context(patch.object(cooking, "CookingStoveVision", wraps=CookingStoveVision))
+            stack.enter_context(patch("maapetit.agent.next.l4.cooking_auto_cook.run_single",
+                                      return_value=CookRun(rounds=2, stop_reason="ingredients_exhausted")))
+            stack.enter_context(patch("maapetit.agent.telemetry.record_task_metrics"))
+            kitchen = cooking.kitchen(ops)  # type: ignore[arg-type]
+            self.assertTrue(auto_cook_task(kitchen, {}))
+            self.assertEqual({name: mock.call_count + mock.load.call_count for name, mock in built.items()},
+                             dict.fromkeys(heavy, 0))
+            # A plan builds them when first asked, once, and every part shares the one stove vision.
+            for _ in range(2):
+                self.assertIsNotNone(kitchen.catalog)
+                self.assertIsNotNone(kitchen.free)
+                self.assertIsNotNone(kitchen.stove.slots)
+            self.assertEqual((built["DishAtlas"].load.call_count, built["CookingInventoryVision"].call_count,
+                              built["IngredientPicker"].call_count, built["FreeCookingVision"].call_count), (1, 1, 1, 1))
+            # The ingredient pictures come from the shared loader: the inventory and the picker ask it.
+            self.assertEqual(built["ingredient_pictures"].call_count, 2)
+            self.assertEqual(stoves.call_count, 1)
+            self.assertIs(built["FreeCookingVision"].call_args.args[2], kitchen.stove._stove)
 
 
 class CommandTest(unittest.TestCase):
@@ -446,6 +492,30 @@ class SharedResourceTest(unittest.TestCase):
                 array[0] = 0
         with self.assertRaises(TypeError):
             dishes["新菜"] = pictures.icons[0]  # type: ignore[index]
+
+
+class CheckpointTest(unittest.TestCase):
+    REQUIRES = (Requirement("a", "甲", "no_a"), Requirement("b", "乙", "no_b"), Requirement("c", "丙", "no_c"))
+
+    def test_evidence_is_asked_in_order_and_only_until_one_fails(self):
+        asked = []
+
+        def fact(name, value):
+            return lambda: asked.append(name) or value
+
+        verdict = checkpoint(self.REQUIRES, {"a": fact("a", True), "b": fact("b", False), "c": fact("c", True)})
+        self.assertEqual((verdict.go, verdict.failed.reason if verdict.failed else None), (False, "no_b"))
+        self.assertEqual(asked, ["a", "b"])  # the third check could not change the decision
+        self.assertTrue(checkpoint(self.REQUIRES, {k: (lambda: True) for k in "abc"}).go)
+
+    def test_not_enough_evidence_is_neither_go_nor_a_failure_reason_to_act_on(self):
+        verdict = checkpoint(self.REQUIRES, {"a": lambda: None, "b": lambda: True, "c": lambda: True})
+        self.assertFalse(verdict.go)
+        self.assertTrue(verdict.unsure)
+
+    def test_the_stove_declares_what_a_round_needs(self):
+        self.assertEqual([r.reason for r in PREPARE_REQUIRES],
+                         ["hq_warning_modal", "cooking_ui_closed", "ingredients_exhausted", "daily_proficiency_full"])
 
 
 if __name__ == "__main__":
