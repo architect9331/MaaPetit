@@ -1,8 +1,7 @@
 """Exercise AppKit on a private pasteboard, never the user's general clipboard."""
 import unittest
 
-from maapetit.agent.mac.star_clipboard import AppKit, MacTextClipboard
-from maapetit.agent.star_clipboard import ClipboardNotice
+from maapetit.agent.mac.star_clipboard import AppKit, ClipboardNotice, MacTextClipboard
 
 
 @unittest.skipIf(AppKit is None, "requires macOS PyObjC")

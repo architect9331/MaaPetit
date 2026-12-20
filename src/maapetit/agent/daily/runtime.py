@@ -24,7 +24,7 @@ from maapetit.agent.game_view import (
 )
 from maapetit.agent.message_log import write_message
 from maapetit.agent.model_metrics import run_with_metrics
-from maapetit.agent.navigation.controller import ForegroundInput, adapt_controller, create_foreground_input, scroll_controller, swipe_controller
+from maapetit.agent.navigation.controller import ForegroundInput, Win32ForegroundInput, adapt_controller, create_foreground_input, scroll_controller, swipe_controller
 from maapetit.agent.task_control import active_session, task_time
 from maapetit.agent.telemetry import record_perf_sample
 from maapetit.agent.zh_text import normalize_zh_ocr, zh_text_matches
@@ -645,6 +645,11 @@ class Runtime:
             return self._foreground_input().click_window_key(code, seconds=_FOOD_TAP_S)
         # 两次异步提交之间的延时不等于实际按键时长。让控制器在同一操作内完成短按。
         return bool(self.controller.post_click_key(code).wait().succeeded)
+
+    def input_character(self, char: str) -> bool:
+        self._foreground_guard(require_foreground=True)
+        adapter = self._foreground_input()
+        return isinstance(adapter, Win32ForegroundInput) and adapter.input_character(char)
 
     def press_key(
         self,
