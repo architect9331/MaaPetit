@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import cv2
+import numpy as np
 
 from maapetit.agent.game_view import REFERENCE_SIZE, GameViewport, scale_vertical_roi
 from maapetit.agent.img_types import Frame
@@ -12,6 +13,18 @@ from maapetit.agent.orchard import OrchardError, Point, nameplates, project, reg
 from maapetit.agent.orchard_map import OX, OY, local_canopy_fit
 
 from .map_player_locator import MapPlayerLocateState, locate_map_player
+
+
+def map_notice_visible(frame: Frame) -> bool:
+    """地图右上通知会遮住名牌。只认固定位置的浅色横幅，排除小字带和整片亮地面。"""
+    region = frame[108:280, 840:1172]
+    light = cv2.inRange(region, np.array((185, 190, 190), np.uint8), np.full(3, 255, np.uint8))
+    _, _, boxes, _ = cv2.connectedComponentsWithStats(light)
+    return any(
+        12 <= x <= 78 and 12 <= y <= 68 and x + w >= 308
+        and 48 <= h <= 122 and area >= 8000
+        for x, y, w, h, area in boxes[1:]
+    )
 
 
 def map_point(view: GameViewport, x: int, y: int) -> tuple[int, int]:

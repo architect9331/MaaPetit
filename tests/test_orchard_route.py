@@ -385,6 +385,29 @@ def test_hidden_step_does_not_cause_repeated_detours_or_change_the_source_map():
     assert grid.all() and route.remaining == {tree.name: tree.center}
 
 
+@pytest.mark.parametrize(("landings", "blocked"), [
+    ([(653, 244), (658, 249), (652, 244)], False),
+    ([(653, 244), (658, 249), (652, 244), (659, 250), (653, 244)], True),
+    ([(653, 244), (657, 249), (657, 248), (652, 244), (659, 250), (657, 249), (652, 244)], True),
+])
+def test_step_detour_may_backtrack_once_but_not_repeat_the_route(landings, blocked):
+    tree = Tree("step", Point(645, 245), -1, 40.)
+    grid, floor = landscape([tree.center])
+    route = Route([tree], set(), heading=1, interval=160, grid=grid, floor=floor)
+    # 绕行后在两三个落点间折返。单步仍有位移。
+    approach = [(662.3, 260), (662.3, 259), (662.3, 260), (662.3, 258), (662.3, 252)]
+    actual = iter(Point(x, y) for x, y in approach + landings)
+    move = MagicMock(side_effect=lambda steps, goal: next(actual, goal))
+    if not blocked:
+        assert route.approach(Point(664, 257), move).facing
+        return
+    with pytest.raises(OrchardError, match="重复经过"):
+        route.approach(Point(664, 257), move)
+    assert move.call_count == len(approach) + len(landings)
+    assert route.remaining == {tree.name: tree.center}
+    assert route.last is None
+
+
 def test_selection_preserves_spacing_after_subset_and_return():
     first = Tree("A", Point(640, 210), 1, 50.)
     second = Tree("B", Point(640, 246), 1, 32.)
