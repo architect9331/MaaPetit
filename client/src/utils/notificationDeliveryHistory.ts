@@ -69,7 +69,13 @@ export function reconcileTests(history: DeliveryHistory, before: Settings, after
 export type LegacyChannelResult = Pick<ChannelDeliveryResult, 'id' | 'type' | 'success'> & { error?: string | null };
 
 export function normalizeDeliveryResult(result: ChannelDeliveryResult | LegacyChannelResult): ChannelDeliveryResult {
-  if ('status' in result) return result;
+  if ('status' in result) {
+    // The v2 status wins over an inconsistent legacy flag. Never forward
+    // untrusted host error strings into a card or local history.
+    const normalized = { ...result, success: result.status === 'accepted' };
+    if ('error' in normalized) normalized.error = null;
+    return normalized;
+  }
   return {
     ...result,
     error: null,
