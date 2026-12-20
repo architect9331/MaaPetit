@@ -35,7 +35,7 @@ import {
   loadWebUILayout,
 } from '@/services/appearanceStorage';
 import { isTauri } from '@/utils/paths';
-import { generateId, initializeAllOptionValues } from '../helpers';
+import { createDefaultOptionValue, generateId, initializeAllOptionValues } from '../helpers';
 import { resolveLogRetentionPolicy } from '@/utils/storagePolicy';
 import type { AppState, ImportConfigOptions } from '../types';
 import type { AppStore } from './storeTypes';
@@ -51,6 +51,15 @@ import {
   normalizeWindowPinSettings,
 } from './overlayAndWindowSlice';
 import { syncPresetInstanceNames } from './interfaceI18n';
+
+// 内置任务使用独立选项表。缺失的开关须与预检和执行时采用的默认值一致。
+function restoreMxuSwitches(taskName: string, saved: Record<string, OptionValue>) {
+  const values = { ...saved };
+  for (const [key, def] of Object.entries(MXU_SPECIAL_TASKS[taskName]?.optionDefs ?? {})) {
+    if (def.type === 'switch') values[key] ??= createDefaultOptionValue(def);
+  }
+  return values;
+}
 
 /** Fishing options moved from the removed task to global options; an earlier choice carries over. */
 function legacyFishingOptions(instances: { tasks: { taskName: string; optionValues?: Record<string, OptionValue> }[] }[]) {
@@ -169,8 +178,6 @@ export function prepareConfigImport(
     const savedTasks: SelectedTask[] = normalizedTasks
       .filter((t) => validTaskNames.has(t.taskName))
       .map((t) => {
-        // MXU 特殊任务使用独立的选项系统，直接保留其
-        // optionValues
         if (isMxuSpecialTask(t.taskName)) {
           return {
             id: t.id,
@@ -178,7 +185,7 @@ export function prepareConfigImport(
             customName: t.customName,
             enabled: t.enabled,
             enabledByController: t.enabledByController,
-            optionValues: t.optionValues,
+            optionValues: restoreMxuSwitches(t.taskName, t.optionValues),
             expanded: prevExpandedByTask.get(t.id) ?? t.expanded ?? false,
             collapsedOptions: prevCollapsedByTask.get(t.id) ?? t.collapsedOptions,
             ...(preserveLocal && prevRunOnceByTask.get(t.id) ? { runOnce: true } : {}),
@@ -482,7 +489,7 @@ export function prepareConfigImport(
       tasks: rc.tasks.map((t) => {
         const taskName = normalizeLegacyTaskName(t.taskName);
         return isMxuSpecialTask(taskName)
-          ? { ...t, taskName }
+          ? { ...t, taskName, optionValues: restoreMxuSwitches(taskName, t.optionValues) }
           : {
               ...t,
               taskName,

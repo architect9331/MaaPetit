@@ -97,6 +97,7 @@ import {
 } from '@/stores/appStore';
 import { pinnedOpacity, type MxuConfig } from '@/types/config';
 import type { ProjectInterface } from '@/types/interface';
+import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
 
 const initialState = useAppStore.getState();
 
@@ -231,6 +232,47 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     } else {
       delete (globalThis as Record<string, unknown>).localStorage;
     }
+  });
+
+  it.each([undefined, false, true])('loads built-in switches as the queue resolves them (saved=%s)', (saved) => {
+    const config = makeConfig();
+    const key = '__MXU_KILLPROC_SELF_OPTION__';
+    const task = config.instances[0].tasks[0];
+    task.taskName = '__MXU_KILLPROC__';
+    task.optionValues = {
+      __MXU_KILLPROC_NAME_OPTION__: { type: 'input', values: { process_name: 'example.exe' } },
+    };
+    if (saved !== undefined) task.optionValues[key] = { type: 'switch', value: saved };
+    const original = structuredClone(task.optionValues);
+    config.recentlyClosed = [{ ...config.instances[0], id: 'closed', closedAt: 1 }];
+
+    const store = useAppStore.getState();
+    store.importConfig(config);
+    const loaded = useAppStore.getState().instances[0].selectedTasks[0];
+    const [override] = JSON.parse(generateTaskPipelineOverride(loaded, TEST_INTERFACE));
+    const params = override.MXU_KILLPROC.custom_action_param;
+    expect(params).toEqual(saved === false ? { kill_self: false, process_name: 'example.exe' } : { kill_self: true });
+    expect(loaded.optionValues).toEqual({ ...original, [key]: { type: 'switch', value: params.kill_self } });
+    expect(useAppStore.getState().recentlyClosed[0].tasks[0].optionValues).toEqual(loaded.optionValues);
+    expect(task.optionValues).toEqual(original);
+  });
+
+  it('fills missing launch switches without replacing saved values or unrelated fields', () => {
+    useAppStore.getState().importConfig(makeConfig());
+    const config = makeConfig();
+    const task = config.instances[0].tasks[0];
+    task.taskName = '__MXU_LAUNCH__';
+    task.optionValues = {
+      __MXU_LAUNCH_OPTION__: { type: 'input', values: { program: 'demo.exe', args: '--sample' } },
+      __MXU_LAUNCH_WAIT_OPTION__: { type: 'switch', value: true },
+    };
+    const expected = {
+      ...task.optionValues,
+      __MXU_LAUNCH_SKIP_OPTION__: { type: 'switch', value: false },
+      __MXU_LAUNCH_CMD_OPTION__: { type: 'switch', value: false },
+    };
+    useAppStore.getState().importConfig(config, { preserveLocalState: true });
+    expect(useAppStore.getState().instances[0].selectedTasks[0].optionValues).toEqual(expected);
   });
 
   it.each([true, false])('preserves a desktop-only Star Orders setup on Web saves (muted=%s)', async (muted) => {
