@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 import re
 import time as _wall_time
-from typing import TYPE_CHECKING, Callable, Generator, Iterable, Iterator, Sequence
+from typing import TYPE_CHECKING, Callable, Generator, Iterable, Iterator, Literal, Sequence
 
 import cv2
 
@@ -247,7 +247,10 @@ class Runtime:
             self._sync_session_background()
             task_time.sleep(seconds)
 
-    def log(self, text: str, *, detail: bool = False, after_stop: bool = False) -> None:
+    def log(
+        self, text: str, *, detail: bool = False, after_stop: bool = False,
+        kind: Literal["progress", "waiting_response", "success", "failure"] | None = None,
+    ) -> None:
         stopped = self.stopped
         display = None if detail or (stopped and not after_stop) else text
         saved = write_message(text, display)
@@ -256,9 +259,11 @@ class Runtime:
             if display:
                 print(display, flush=True)
         elif display or not saved:
+            content = display if saved else text
+            focus = {"content": content, "kind": kind} if kind else content
             self.context.run_task(
                 "MaaPetit_Daily_Message",
-                {"MaaPetit_Daily_Message": {"focus": {"Node.Action.Starting": display if saved else text}}},
+                {"MaaPetit_Daily_Message": {"focus": {"Node.Action.Starting": focus}}},
             )
 
     def capture(self, *, stop_on_bad_frame: bool = True) -> Frame:

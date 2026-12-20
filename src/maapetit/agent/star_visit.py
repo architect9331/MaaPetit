@@ -320,13 +320,13 @@ def _clear_row(rt: Runtime, buttons: Controls, expired: Callable[[], bool]) -> l
         cells = _cell_ink(current, *found)
         if not any(_filled(tile) for tile in cells):
             return cells
-    rt.log("星空码：未能清空旧输入，已取消拜访。")
+    rt.log("星空码：未能清空旧输入，已取消拜访。", kind="failure")
     return None
 
 
 def _type_empty_row(rt: Runtime, code: str, controls: Controls, expired: Callable[[], bool]) -> bool:
     """Focus the first slot and confirm each prefix before sending another key."""
-    rt.log("星空码：逐位输入。")
+    rt.log("星空码：逐位输入。", kind="progress")
     if not _focus_row(rt, controls, expired):
         return False
     for index, char in enumerate(code):
@@ -336,17 +336,17 @@ def _type_empty_row(rt: Runtime, code: str, controls: Controls, expired: Callabl
             frame = rt.capture()
             found = panel(frame)
             if found is None or not _same_panel(found, controls):
-                rt.log("星空码：输入面板消失或位置变化，停止按键。")
+                rt.log("星空码：输入面板消失或位置变化，停止按键。", kind="failure")
                 return False
             occupied = [_filled(tile) for tile in _cell_ink(frame, *found)]
             if occupied == [True] * index + [False] * (8 - index):
                 break
             if any(occupied[index:]):
-                rt.log("星空码：出现预期外的已填格，停止按键。")
+                rt.log("星空码：出现预期外的已填格，停止按键。", kind="failure")
                 return False
             rt.sleep(.1)
         else:
-            rt.log(f"星空码：键盘已发送 {index} 位，画面识别到 {sum(occupied)} 格。")
+            rt.log(f"星空码：键盘已发送 {index} 位，画面识别到 {sum(occupied)} 格。", kind="progress")
             return False
         if rt.stopped or expired():
             return False
@@ -372,15 +372,15 @@ def _keyboard(rt: Runtime, code: str, buttons: Controls, previous: list[Frame],
         frame = rt.capture()
         found = panel(frame)
         if found is None or not _same_panel(found, buttons):
-            rt.log("星空码：未确认原面板，取消拜访。")
+            rt.log("星空码：未确认原面板，取消拜访。", kind="failure")
             return None
         count = filled_cells(frame, *found)
         if sent and count == 8 and _paste_ready(frame, found, previous):
             if _matches_target(_cell_ink(frame, *found), code) and (not prefix or _panel_region(frame, *found) == prefix):
-                rt.log("星空码：键盘输入已核对，准备拜访。")
+                rt.log("星空码：键盘输入已核对，准备拜访。", kind="progress")
                 return found
         rt.sleep(.15)
-    rt.log(f"星空码：键盘输入未通过核对，已填 {count}/8 格。")
+    rt.log(f"星空码：键盘输入未通过核对，已填 {count}/8 格。", kind="failure")
     return None
 
 
@@ -396,20 +396,20 @@ def _panel_region(frame: Frame, paste: Point, target: Point) -> str:
 def _submit_visit(rt: Runtime, value: str, *, expired: Callable[[], bool]) -> bool:
     code = normalize_code(value)
     if not code:
-        rt.log("请填写有效的星空码，国际服请保留区服前缀。")
+        rt.log("请填写有效的星空码，国际服请保留区服前缀。", kind="failure")
         return False
     frame = open_panel(rt, expired=expired)
     if expired() or rt.stopped:
         return False
     buttons = panel(frame) if frame is not None else None
     if buttons is None or frame is None:
-        rt.log("未找到「使用星空码」，请打开该面板后重试。")
+        rt.log("未找到「使用星空码」，请打开该面板后重试。", kind="failure")
         return False
     paste, target = buttons
     region, separator, body = code.rpartition("-")
     prefix = region + separator
     if prefix and _panel_region(frame, *buttons) != prefix:
-        rt.log("无法确认星空码与游戏区服一致，已取消拜访。")
+        rt.log("无法确认星空码与游戏区服一致，已取消拜访。", kind="failure")
         return False
     previous = _cell_ink(frame, paste, target)
     native_mac = isinstance(rt.controller, MacController)
@@ -434,7 +434,7 @@ def _submit_visit(rt: Runtime, value: str, *, expired: Callable[[], bool]) -> bo
         retry = rt.capture()
         found = panel(retry)
         if found is None or not _same_panel(found, buttons) or filled_cells(retry, *found):
-            rt.log("星空码：未确认空输入框，取消粘贴和拜访。")
+            rt.log("星空码：未确认空输入框，取消粘贴和拜访。", kind="failure")
             return False
     return _mac_paste(rt, code, buttons, previous, expired)
 
@@ -442,7 +442,7 @@ def _submit_visit(rt: Runtime, value: str, *, expired: Callable[[], bool]) -> bo
 def _mac_paste(rt: Runtime, code: str, buttons: Controls, previous: list[Frame], expired: Callable[[], bool]) -> bool:
     region, separator, body = code.rpartition("-")
     count = sum(_filled(tile) for tile in previous)
-    rt.log("星空码：尝试游戏内粘贴。")
+    rt.log("星空码：尝试游戏内粘贴。", kind="progress")
     try:
         clipboard = MacTextClipboard()
         with clipboard.borrow(code):
@@ -452,7 +452,7 @@ def _mac_paste(rt: Runtime, code: str, buttons: Controls, previous: list[Frame],
             check = rt.capture()
             found = panel(check)
             if found is None or not _same_panel(found, buttons) or filled_cells(check, *found) != count:
-                rt.log("星空码：粘贴前面板或输入内容发生变化。")
+                rt.log("星空码：粘贴前面板或输入内容发生变化。", kind="failure")
                 return False
             if expired() or rt.stopped or not rt.click(*found[0], post_delay=.32):
                 return False
@@ -466,22 +466,22 @@ def _mac_paste(rt: Runtime, code: str, buttons: Controls, previous: list[Frame],
                 rt.sleep(.16)
             else:
                 if controls is None:
-                    rt.log("星空码：粘贴后未识别到面板。")
+                    rt.log("星空码：粘贴后未识别到面板。", kind="failure")
                 else:
-                    rt.log(f"星空码：粘贴后已填 {filled_cells(current, *controls)}/8 格，未确认可拜访。")
+                    rt.log(f"星空码：粘贴后已填 {filled_cells(current, *controls)}/8 格，未确认可拜访。", kind="failure")
                 return False
             with clipboard.opened():
                 # Ownership controls restoration, not whether the game pasted the
                 # requested text. A format change can bump the sequence by itself.
                 same_text = clipboard.snapshot(expected=code) == code
             if not same_text:
-                rt.log("粘贴期间剪贴板文本已改变，已取消拜访。")
+                rt.log("粘贴期间剪贴板文本已改变，已取消拜访。", kind="failure")
                 return False
     except ClipboardNotice as notice:
-        rt.log(f"星空码拜访：{notice}")
+        rt.log(f"星空码拜访：{notice}", kind="failure")
         return False
     except OSError:
-        rt.log("星空码拜访：无法安全读写或恢复剪贴板，请检查剪贴板后重试。")
+        rt.log("星空码拜访：无法安全读写或恢复剪贴板，请检查剪贴板后重试。", kind="failure")
         return False
     if expired() or rt.stopped:
         return False
@@ -490,7 +490,7 @@ def _mac_paste(rt: Runtime, code: str, buttons: Controls, previous: list[Frame],
     if (controls is None or latest is None or not _same_panel(latest, controls)
             or (region and _panel_region(final, *latest) != region + separator)
             or not _paste_ready(final, latest, previous, verify=body) or rt.stopped):
-        rt.log("拜访面板已变化，未发起拜访。")
+        rt.log("拜访面板已变化，未发起拜访。", kind="failure")
         return False
     if expired() or rt.stopped or not rt.click(*latest[1], post_delay=0.0):
         return False
@@ -514,16 +514,16 @@ def _wait_for_arrival(rt: Runtime, *, timeout: float = 90.0, expired: Callable[[
         text = visit_status_text(labels)
         reason = star_visit_rejection(text)
         if reason:
-            rt.log(f"星空码拜访失败：{reason}，不重复请求。")
+            rt.log(f"星空码拜访失败：{reason}，不重复请求。", kind="failure")
             return False
         if not pending and re.search(r"(?:访问|拜访)请求已(?:发出|发送)|已发送(?:访问|拜访)请求", text):
             pending = True
-            rt.log("星空码拜访：请求已发出，等待对方回应。")
+            rt.log("星空码拜访：请求已发出，等待对方回应。", kind="waiting_response")
         if panel(frame) is None:
             if has_visit_skip_prompt(labels):
                 if not rt.press_key("Esc", post_delay=.65) or rt.stopped:
                     return False
-                rt.log("星空码拜访：已识别到达动画并跳过。")
+                rt.log("星空码拜访：已识别到达动画并跳过。", kind="success")
                 return True
             # Some visits may go straight to the destination without a visible cutscene.
             hx, hy, hw, hh = _home_roi(rt)
@@ -531,13 +531,13 @@ def _wait_for_arrival(rt: Runtime, *, timeout: float = 90.0, expired: Callable[[
                        for label, hit in labels)
             home_frames = home_frames + 1 if home else 0
             if home_frames >= 2:
-                rt.log("星空码拜访：已连续识别到回家入口。")
+                rt.log("星空码拜访：已连续识别到回家入口。", kind="success")
                 return True
         else:
             home_frames = 0
         remaining = deadline - task_time.monotonic()
         if remaining <= 0:
-            rt.log("星空码拜访：等待结果超时，未确认到达。请检查游戏提示，不重复请求。")
+            rt.log("星空码拜访：等待结果超时，未确认到达。请检查游戏提示，不重复请求。", kind="failure")
             return False
         rt.sleep(min(.30, remaining))
     return False
