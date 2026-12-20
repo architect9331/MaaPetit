@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { FishingStatsResponse } from '@/utils/fishingStats';
+import { calculateCatchRatePct, type FishingStatsResponse } from '@/utils/fishingStats';
 import {
   buildSessionPairComparison,
   buildVersionComparison,
@@ -231,5 +231,20 @@ describe('fishingComparison & single-session overlay scope', () => {
     // 85 vs legacy 90 (45 in 0.5h) -> -5.6%
     expect(versions[1].deltaCphPctVsPrev).toBeCloseTo(-5.6, 1);
     expect(versions[2].deltaCphPctVsPrev).toBeNull();
+  });
+});
+
+describe('calculateCatchRatePct', () => {
+  it('caps fish totals that exceed tracked casts at 100 percent', () => {
+    expect(calculateCatchRatePct(838, 772)).toBe(100);
+  });
+
+  it('preserves ordinary rates and requested precision', () => {
+    expect(calculateCatchRatePct(1, 4)).toBe(25);
+    expect(calculateCatchRatePct(1, 3, 1)).toBe(33.3);
+  });
+
+  it('returns zero when there are no tracked casts', () => {
+    expect(calculateCatchRatePct(5, 0)).toBe(0);
   });
 });
