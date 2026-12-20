@@ -218,7 +218,7 @@ whoosh 或倒数给出的起点精确到几毫秒，但 banner 看得晚时，�
 
 只有出了问题的一场才上报。`run_rhythm_session` 运行时填写 `RhythmSessionReport`（`src/maapetit/agent/rhythm_report.py`），随结果返回；一场结束后，常驻辅助用 `report.event(...)` 生成匿名事件 `rhythm_session`，`failures` 为空（这一场打得顺利）时不生成。事件经 `telemetry.emit_event` 发送，与其他匿名统计一样只在正式发行构建、用户打开「匿名功能与性能统计」时发出，占用同一份每日配额；每次运行常驻辅助最多发 `EVENTS_PER_RUN = 5` 条，一首歌反复出错也不会挤占其他任务的配额。
 
-事件只有类别、计数和时长，不含音频、截图、OCR 文本、曲名、任何一轮的按键方向，也不含玩家或账号信息：
+事件只有类别、计数和时长，不含音频、截图、OCR 文本、任何一轮的按键方向，也不含玩家或账号信息。锁定的谱面按谱库编号上报（`locked_chart`，即 `charts.json` 里某首歌的某个难度）：失败集中在同一个编号上时，就能找出编错的谱面；平均小节本身也大致对应是哪首歌。各项内容：
 
 - 概况：由音频还是视觉运行（`mode`）、从 LISTEN 还是 PLAY 进场、开着音频识别却用了视觉的原因（`audio_fallback`：`silent` 游戏静音、`capture` 采集没在运行、`error` 启动出错、`unavailable`）、怎么结束（`end`：`chart_end` 锁定谱面结束、`no_phase` 无相位超时、`no_banner` 无横幅超时、`stopped`、`window_lost`），以及轮数、按键数、平均小节、时长和截屏耗时（p50、p95）。
 - 曲目卡读到了什么（`chart` 曲名和难度、`song` 只有曲名、`unknown` 不在谱库、`none` 没读到、`dropped` 被放弃）。
