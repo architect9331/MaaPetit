@@ -621,6 +621,12 @@ pub async fn unlink() -> Result<()> {
     .await
 }
 
+pub(super) const TOO_LONG: &str = "超过微信通知单条限制，请使用简洁通知";
+
+pub(super) fn too_long(mut text: impl Iterator<Item = char>) -> bool {
+    text.nth(WEIXIN_REPLY_LIMIT).is_some()
+}
+
 pub(super) async fn prepare(
     id: String,
     text: String,
@@ -648,8 +654,8 @@ impl vault::Binding {
         if !manual && !self.automatic {
             return Err("微信渠道已关闭");
         }
-        if text.chars().count() > 1800 {
-            return Err("超过微信通知单条限制，请使用简洁通知");
+        if too_long(text.chars()) {
+            return Err(TOO_LONG);
         }
         Ok(request("sendmessage", false)?
             .bearer_auth(&self.token)
@@ -700,16 +706,6 @@ fn classify(reply: Result<Value>) -> SendOutcome {
             }
         }
     }
-    let integer = |key: &str| {
-        value
-            .get(key)
-            .and_then(|field| field.as_i64().or_else(|| field.as_str()?.parse().ok()))
-    };
-    log::warn!(
-        "weixin sendmessage unknown response: ret={:?} errcode={:?}",
-        integer("ret"),
-        integer("errcode")
-    );
     SendOutcome::Unknown("微信响应缺少有效的投递状态。".into())
 }
 

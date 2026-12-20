@@ -1015,6 +1015,7 @@ enum DeliveryCode {
     QqRejected,
     QqResponseUnconfirmed,
     WeixinCandidate,
+    WeixinTooLong,
     WeixinRevoked,
     WeixinChanged,
     WeixinRejected,
@@ -1049,6 +1050,11 @@ pub struct DeliveryEvidence {
 }
 
 impl DeliveryEvidence {
+    /// Only bounded enums and counts may enter diagnostics, never the legacy fields.
+    pub fn diagnostic(&self) -> String {
+        serde_json::to_string(self).expect("typed delivery evidence is serializable")
+    }
+
     pub fn interrupted() -> Self {
         Self {
             status: DeliveryStatus::Unknown,
@@ -1430,17 +1436,6 @@ async fn send_qq_bot(
             invalidate_qq_token(app_id, &token);
         }
         if !status.is_success() || !receipt.as_ref().is_some_and(QqReceipt::confirms_acceptance) {
-            let qq_code = receipt.as_ref().and_then(|receipt| {
-                receipt
-                    .codes()
-                    .into_iter()
-                    .filter_map(parse_qq_receipt_code)
-                    .find(|code| *code != 0)
-            });
-            log::warn!(
-                "QQ 投递未确认 http_status={} qq_code={qq_code:?}",
-                status.as_u16()
-            );
             if status.is_success() || status.is_client_error() {
                 let rejection = match receipt.as_ref().and_then(QqReceipt::rejection_code) {
                     Some(40054004) => Some("QQ 拒收通知，请先在 QQ 中添加机器人为好友。"),
@@ -1538,17 +1533,16 @@ async fn send_one(
 
     let started = Deadline::now();
     let result = if has_sealed_field {
-        log::warn!(
-            "notification_blocked_sealed_secret channel_id={} kind={}",
-            config.id,
-            config.kind
-        );
         Err((
             DeliveryCode::InvalidConfig,
             "通知渠道包含尚未解密的锁定密文，无法在当前账户发送".into(),
         ))
     } else if started >= deadline {
         Err((DeliveryCode::Deadline, "通知发送总超时".into()))
+    } else if config.kind == "clawbotLive"
+        && weixin::too_long(title.chars().chain(['\n']).chain(content.chars()))
+    {
+        Err((DeliveryCode::WeixinTooLong, weixin::TOO_LONG.into()))
     } else {
         match config.kind.as_str() {
             "clawbotLive" => {
@@ -1622,8 +1616,8 @@ async fn deliver_batch(
     entries.into_iter().enumerate().map(|(index, (config, progress))| {
         let progress = progress.lock().unwrap_or_else(|error| error.into_inner());
         let result = progress.snapshot(&config, timed_out);
-        log::debug!("notification_delivery channel_index={} phase={:?} elapsed_ms={} accepted_segments={} total_segments={:?} safe_error_code={:?}",
-            index, result.phase, started.elapsed().as_millis(), result.accepted_segments, result.total_segments, result.safe_error_code);
+        log::debug!("notification_transport channel_index={} elapsed_ms={} evidence={}",
+            index, started.elapsed().as_millis(), result.evidence().2.diagnostic());
         result
     }).collect()
 }

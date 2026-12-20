@@ -745,6 +745,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
           )}
           <div className="w-full min-w-0 sm:w-auto sm:min-w-[140px] sm:flex-1">
             <TabRail<StatsReportKind>
+              className="mp-rail-sm"
               overflowMode="menu"
               overflowLabel={t('stats.page.reportKinds.label')}
               ariaLabel={t('stats.page.reportKinds.label')}
@@ -850,6 +851,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
             )}
             <Button
               variant="quiet"
+              size="sm"
               iconOnly
               icon={<RefreshCw className={clsx('h-3.5 w-3.5', loading && 'animate-spin')} />}
               ariaLabel={t('stats.page.header.refresh')}
@@ -857,7 +859,7 @@ export function TaskStatsPage({ onClose }: { onClose: () => void }) {
               disabled={loading}
               onClick={() => void loadStats()}
             />
-            <ActionMenu label={t('common.more', '更多')} items={headerMenuItems} />
+            <ActionMenu label={t('common.more', '更多')} size="sm" items={headerMenuItems} />
           </div>
         </div>
       </PageToolbar>

@@ -63,6 +63,7 @@ export function OverlaySection() {
                 </div>
                 <div className="mp-set-row-right">
                   <SwitchButton
+                    ariaLabel={t('settings.fishingOverlay')}
                     value={fishingOverlay.enabled}
                     onChange={(v) => setFishingOverlay({ enabled: v })}
                   />
@@ -625,6 +626,7 @@ export function OverlaySection() {
             </div>
             <div className="mp-set-row-right">
               <SwitchButton
+                ariaLabel={t('minimap.autoShowLabel')}
                 value={Boolean(minimapSettings.autoShow)}
                 onChange={(v) => updateMinimapSettings({ autoShow: v })}
               />

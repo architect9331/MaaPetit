@@ -6,7 +6,7 @@ import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
 import { inspectChannel } from '@/notifications/channel';
 import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/notifications/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
-import { NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
+import { DeliveryReceipt, NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
 import { QqMarkdownPreview } from '@/components/settings/notification/QqMarkdownPreview';
 import { defaultExternalNotificationSettings } from '@/types/config';
 
@@ -385,6 +385,33 @@ it('formats QQ Markdown previews with host layouts and line-start escaping', () 
   expect(rendered).toContain('<strong');
   expect(rendered).not.toContain('###');
   expect(rendered).not.toContain('**');
+});
+
+it.each([
+  ['unknown', 'weixin_candidate', 'unknown', 'confirmOnPhone'],
+  ['failed', 'weixin_too_long', 'not_started', 'weixinTooLong'],
+  ['failed', 'weixin_rejected', 'rejected', 'segmentRejected'],
+  ['partial', 'qq_rejected', 'rejected', 'segmentRejected'],
+  ['unknown', 'response_read_failed', 'unknown', 'segmentUnknown'],
+] as const)('shares %s / %s evidence across cards and host history', (status, safeErrorCode, state, hint) => {
+  const multi = safeErrorCode === 'qq_rejected' || safeErrorCode === 'response_read_failed';
+  const index = multi ? 2 : 1;
+  const channel = {
+    type: multi ? 'qqBot' as const : 'clawbotLive' as const, id: 'masked',
+    status, phase: state === 'not_started' ? 'validation' as const : 'response' as const,
+    currentSegment: { index, state }, acceptedSegments: index - 1, totalSegments: index,
+    safeErrorCode, error: 'https://private.invalid/secret',
+  };
+  const card = renderToStaticMarkup(createElement(DeliveryReceipt, { result: channel }));
+  const history = renderToStaticMarkup(createElement(NotificationHistory, { snapshot: {
+    automatic: [{ requestId: 'fixture', source: 'completed', startedAt: 1, runId: null, finishedAt: 2, channels: [channel] }],
+    tests: [],
+  } }));
+  for (const html of [card, history]) {
+    expect(html).toContain(i18n.t('notification.' + hint, { index }));
+    expect(html).toContain(i18n.t('notification.deliveryStatus.' + status));
+    expect(html).not.toContain('private.invalid');
+  }
 });
 
 it('renders the current history, including empty, pending and omitted states', () => {

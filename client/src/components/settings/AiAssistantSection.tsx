@@ -128,7 +128,7 @@ export function AiAssistantSection({ embedded = false }: { embedded?: boolean } 
           </div>
         </div>
         <div className="mp-set-row-right">
-          <SwitchButton value={allowWrite} onChange={setAllowWrite} />
+          <SwitchButton ariaLabel={t('aiAssistantSection.allowWrite')} value={allowWrite} onChange={setAllowWrite} />
         </div>
       </div>
 

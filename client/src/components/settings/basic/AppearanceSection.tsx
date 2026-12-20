@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { WallpaperPad } from './WallpaperPad';
 import { Check } from 'lucide-react';
 import { InteractionCard } from './InteractionCard';
-import { useMemo, useCallback } from 'react';
+import { useMemo, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   DndContext,
@@ -96,6 +96,7 @@ export function AppearanceSection({
     { value: 'vi-VN', label: 'Tiếng Việt' },
   ] as const;
 
+  const importSequence = useRef(0);
   const chooseBackground = async () => {
     if (!isTauri()) {
       const picker = document.createElement('input');
@@ -104,14 +105,17 @@ export function AppearanceSection({
       picker.onchange = async () => {
         const file = picker.files?.[0];
         if (!file) return;
+        const sequence = ++importSequence.current;
         try {
           const response = await fetch(`${getApiBase()}/background-image`, {
             method: 'POST',
             body: file,
           });
           if (!response.ok) throw new Error(String(response.status));
-          setBackgroundImage(await response.json());
+          const name = await response.json();
+          if (sequence === importSequence.current) setBackgroundImage(name);
         } catch (error) {
+          if (sequence !== importSequence.current) return;
           window.alert(t('settings.backgroundImage') + ' · ' + String(error));
         }
       };
@@ -126,8 +130,10 @@ export function AppearanceSection({
       });
       const path = Array.isArray(file) ? file[0] : file;
       if (path) {
+        const sequence = ++importSequence.current;
         const { invoke } = await import('@tauri-apps/api/core');
-        setBackgroundImage(await invoke<string>('import_background', { path }));
+        const name = await invoke<string>('import_background', { path });
+        if (sequence === importSequence.current) setBackgroundImage(name);
       }
     } catch (err) {
       console.error('Failed to select background image:', err);
@@ -243,7 +249,10 @@ export function AppearanceSection({
         accents={accentColors}
         hasImage={!!backgroundImage}
         onChoose={chooseBackground}
-        onRemove={() => setBackgroundImage(undefined)}
+        onRemove={() => {
+          importSequence.current++;
+          setBackgroundImage(undefined);
+        }}
       />}
       <InteractionCard />
     </section>

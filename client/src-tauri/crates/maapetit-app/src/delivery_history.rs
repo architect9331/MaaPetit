@@ -147,14 +147,18 @@ impl History {
                 channel.evidence = Some(evidence);
             }
         }
-        for channel in &mut entry.channels {
-            channel.evidence.get_or_insert_with(|| {
+        for (index, channel) in entry.channels.iter_mut().enumerate() {
+            let evidence = channel.evidence.get_or_insert_with(|| {
                 if results.is_some() {
                     DeliveryEvidence::not_attempted()
                 } else {
                     DeliveryEvidence::interrupted()
                 }
             });
+            log::info!(
+                "notification_delivery request_id={} channel_index={} kind={:?} evidence={}",
+                entry.request_id, index, channel.kind, evidence.diagnostic()
+            );
         }
         entry.finished_at = Some(now);
     }

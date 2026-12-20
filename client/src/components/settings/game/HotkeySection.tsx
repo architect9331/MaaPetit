@@ -228,6 +228,7 @@ export function HotkeySection({ embedded = false }: { embedded?: boolean } = {})
             </div>
             <div className="mp-set-row-right">
               <SwitchButton
+                ariaLabel={t('settings.hotkeysGlobal')}
                 value={hotkeys.globalEnabled ?? false}
                 onChange={(v) => setHotkeys({ ...hotkeys, globalEnabled: v })}
               />

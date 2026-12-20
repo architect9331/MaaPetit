@@ -1419,6 +1419,7 @@ export function TaskItem({
           ) : (
             <TriStateCheckbox
               state={checkboxState}
+              ariaLabel={displayName}
               onToggleOnce={() => setTaskRunOnce(instanceId, task.id, !task.runOnce)}
               title={checkboxState === 'once' ? `${displayName} · ${t('taskItem.runOnceHint')}` : displayName}
               disabled={isInstanceRunning || isIncompatible}
@@ -1777,6 +1778,7 @@ export function TaskItem({
         >
           <TriStateCheckbox
             state={checkboxState}
+            ariaLabel={displayName}
             onToggleOnce={() => setTaskRunOnce(instanceId, task.id, !task.runOnce)}
             title={checkboxState === 'once' ? `${displayName} · ${t('taskItem.runOnceHint')}` : displayName}
             disabled={isInstanceRunning || isIncompatible}

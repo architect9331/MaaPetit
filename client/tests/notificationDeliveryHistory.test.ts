@@ -54,3 +54,11 @@ describe('delivery history', () => {
     expect(normalizeDeliveryResult(partial)).toEqual(partial);
   });
 });
+
+it('normalizes v2 flags from evidence and removes free-form text', () => {
+  for (const status of ['accepted', 'failed', 'unknown', 'partial', 'not_attempted'] as const) {
+    const result = normalizeDeliveryResult({ ...accepted('id'), status, success: status !== 'accepted', error: 'private' });
+    expect(result.success).toBe(status === 'accepted');
+    expect(result.error).toBeNull();
+  }
+});

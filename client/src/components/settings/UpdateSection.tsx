@@ -1153,6 +1153,7 @@ export function UpdateSection() {
                   </div>
                   <div className="mp-set-row-right">
                     <SwitchButton
+                      ariaLabel={t('extraSettings.customMirrorsOnly')}
                       value={!!mirrorChyanSettings.customMirrorsOnly}
                       onChange={(v) => setMirrorChyanCustomMirrorsOnly(v)}
                     />

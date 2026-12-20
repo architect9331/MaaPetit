@@ -364,6 +364,7 @@ export function DataPrivacySection() {
           </div>
           <div className="mp-set-row-right">
             <SwitchButton
+              ariaLabel={t('settings.autoClearLogsOnLaunch')}
               value={autoClearLogsOnLaunch}
               onChange={(v) => setAutoClearLogsOnLaunch(v)}
             />
@@ -413,6 +414,7 @@ export function DataPrivacySection() {
           </div>
           <div className="mp-set-row-right">
             <SwitchButton
+              ariaLabel={t('settings.helpImproveDiagnostics')}
               value={telemetryBlocked ? false : helpImproveSoftware}
               disabled={telemetryBlocked}
               onChange={(v) => setHelpImproveSoftware(v)}
@@ -431,6 +433,7 @@ export function DataPrivacySection() {
           </div>
           <div className="mp-set-row-right">
             <SwitchButton
+              ariaLabel={t('settings.helpImproveUsageTelemetry')}
               value={telemetryBlocked ? false : helpImproveUsageTelemetry}
               disabled={telemetryBlocked}
               onChange={(v) => setHelpImproveUsageTelemetry(v)}
@@ -449,6 +452,7 @@ export function DataPrivacySection() {
           </div>
           <div className="mp-set-row-right">
             <SwitchButton
+              ariaLabel={t('settings.helpImproveCoastalSamples')}
               value={telemetryBlocked ? false : helpImproveCoastalSamples}
               disabled={telemetryBlocked}
               onChange={(v) => setHelpImproveCoastalSamples(v)}

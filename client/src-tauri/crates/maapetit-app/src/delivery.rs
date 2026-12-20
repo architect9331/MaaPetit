@@ -348,12 +348,6 @@ pub(super) async fn dispatch(
         .await
         .into_iter()
         .map(|receipt| {
-            if !receipt.accepted() {
-                log::warn!(
-                    "Automatic notification delivery failed for {}",
-                    receipt.kind()
-                );
-            }
             if receipt.kind() == "clawbotLive" {
                 receipt.with_recipient_id(receipt_weixin_id)
             } else {

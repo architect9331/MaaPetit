@@ -101,6 +101,7 @@ fn delivery_config(kind: &str) -> NotificationConfig {
 fn weixin_rejection_and_missing_ack_have_distinct_feedback() {
     let config = delivery_config("clawbotLive");
     for (code, status) in [
+        (DeliveryCode::WeixinCandidate, DeliveryStatus::Unknown),
         (DeliveryCode::WeixinRejected, DeliveryStatus::Failed),
         (DeliveryCode::WeixinUnconfirmed, DeliveryStatus::Unknown),
     ] {
@@ -108,7 +109,10 @@ fn weixin_rejection_and_missing_ack_have_distinct_feedback() {
         progress.finish(Err((code, "fixture".into())));
         let result = progress.snapshot(&config, false);
         assert_eq!(result.status, status);
-        assert!(result.legacy.error.unwrap().contains("fixture"));
+        check_diagnostic(&result);
+        if !matches!(code, DeliveryCode::WeixinCandidate) {
+            assert!(result.legacy.error.unwrap().contains("fixture"));
+        }
     }
 }
 
@@ -188,6 +192,7 @@ fn delivery_snapshot_keeps_legacy_shape_and_prioritizes_in_flight() {
         serde_json::json!({ "index": 2, "state": "unknown" })
     );
     assert_eq!(wire["safeErrorCode"], "deadline");
+    check_diagnostic(&result);
 
     progress.accept();
     assert_eq!(
@@ -1279,4 +1284,53 @@ fn tls_failure_is_not_misreported_as_certificate_error() {
     assert!(!line.contains("TLS"));
     assert!(!line.contains("https://"));
     eprintln!("TLS diagnostic (sanitized): {line}");
+}
+
+#[test]
+fn weixin_length_uses_unicode_scalars_including_title_and_separator() {
+    assert!(!weixin::too_long("🐟".repeat(1800).chars()));
+    let mut config = delivery_config("clawbotLive");
+    config.id = "private-binding".into();
+    let receipts = run_async(send_external_notifications_v2(
+        vec![config], "题".into(), "🐟".repeat(1799),
+    ));
+    let wire = serde_json::to_value(&receipts[0]).unwrap();
+    assert_eq!(wire["status"], "failed");
+    assert_eq!(wire["phase"], "validation");
+    assert_eq!(wire["currentSegment"]["state"], "not_started");
+    assert_eq!(wire["safeErrorCode"], "weixin_too_long");
+    check_diagnostic(&receipts[0]);
+    assert_eq!(wire["success"], false);
+}
+
+fn check_diagnostic(result: &ChannelDeliveryResult) {
+    let line = result.evidence().2.diagnostic();
+    let safe: serde_json::Value = serde_json::from_str(&line).unwrap();
+    let wire = serde_json::to_value(result).unwrap();
+    assert_eq!(wire["success"], wire["status"] == "accepted");
+    assert_eq!(safe.as_object().unwrap().len(), 6);
+    for key in ["status", "phase", "acceptedSegments", "totalSegments", "currentSegment", "safeErrorCode"] {
+        assert_eq!(safe[key], wire[key]);
+    }
+    for forbidden in ["private-binding", "fixture", "private-body", "unique.invalid", "Authorization", "Bearer"] {
+        assert!(!line.contains(forbidden));
+    }
+}
+
+#[test]
+fn explicit_second_rejection_preserves_first_acceptance_in_diagnostics() {
+    let mut progress = DeliveryProgress::default();
+    progress.prepare(1, 2, DeliveryPhase::Response);
+    progress.accept();
+    progress.prepare(2, 2, DeliveryPhase::Response);
+    progress.finish(Err((
+        DeliveryCode::QqRejected,
+        "private-body https://unique.invalid Authorization: Bearer token".into(),
+    )));
+    let result = progress.snapshot(&delivery_config("qqBot"), false);
+    let wire = serde_json::to_value(&result).unwrap();
+    assert_eq!(wire["status"], "partial");
+    assert_eq!(wire["acceptedSegments"], 1);
+    assert_eq!(wire["currentSegment"]["state"], "rejected");
+    check_diagnostic(&result);
 }

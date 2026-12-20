@@ -66,7 +66,7 @@ export function SwitchField({ label, hint, value, onChange, disabled }: SwitchFi
     <div className="space-y-1">
       <div className="flex items-center justify-between">
         <label className="text-xs text-text-secondary">{label}</label>
-        <SwitchButton value={value} onChange={onChange} disabled={disabled} />
+        <SwitchButton ariaLabel={label} value={value} onChange={onChange} disabled={disabled} />
       </div>
       {hint && <p className="text-xs text-text-muted">{hint}</p>}
     </div>

@@ -34,6 +34,7 @@ export interface ActionMenuProps {
   /** Show label text next to the icon, e.g. a current identity or source. */
   showLabel?: boolean;
   variant?: ButtonVariant;
+  size?: 'sm' | 'md';
   collapseLabel?: boolean;
   align?: 'start' | 'end';
   className?: string;
@@ -47,6 +48,7 @@ export function ActionMenu({
   icon,
   showLabel = false,
   variant = 'quiet',
+  size = 'md',
   collapseLabel = false,
   align = 'end',
   className,
@@ -75,6 +77,7 @@ export function ActionMenu({
       <Button
         ref={triggerRef}
         variant={variant}
+        size={size}
         icon={icon ?? <MoreHorizontal className="size-4" />}
         iconOnly={!showLabel}
         collapseLabel={collapseLabel}

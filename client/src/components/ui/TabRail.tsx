@@ -667,10 +667,11 @@ function ScrollTabRail<T extends string>({
         if (event.deltaX !== 0) stopScrollAnimation();
         return;
       }
+      // Keep vertical wheel input on the overflowing rail even at either edge.
+      event.preventDefault();
       const baseTarget = scrollTargetRef.current ?? el.scrollLeft;
       const nextTarget = resolveTabRailWheelTarget(baseTarget, delta, maxScroll);
       if (nextTarget === null) return;
-      event.preventDefault();
       animateScrollTo(nextTarget);
     };
 

@@ -33,7 +33,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     collapseLabel = false,
     loading = false,
     tooltip,
-    ariaLabel,
+    ariaLabel = iconOnly ? tooltip : undefined,
     trailing,
     className,
     children,
@@ -63,7 +63,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     >
       {renderedIcon}
       {!iconOnly && children !== undefined && (
-        <span className={clsx('mp-action-label', collapseLabel && 'mp-action-label-collapse')}>
+        <span className={clsx('mp-action-label', Boolean(icon) && collapseLabel && 'mp-action-label-collapse')}>
           {children}
         </span>
       )}

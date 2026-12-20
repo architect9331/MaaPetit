@@ -31,6 +31,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useShallow } from 'zustand/react/shallow';
+import { useDropdownPosition } from '@/components/ui/SelectDropdown';
+import { useMenuNavigation } from '@/components/ui/useMenuNavigation';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { useAppStore } from '@/stores/appStore';
 import {
@@ -171,7 +173,7 @@ export function FlowQuickPickMenu({
             onMouseDown={(e) => {
               if (e.button === 1 && canClose) e.preventDefault();
             }}
-            onContextMenu={onContextMenu ? (e) => onContextMenu(e, inst.id) : undefined}
+            onContextMenu={!isClosing && onContextMenu ? (e) => onContextMenu(e, inst.id) : undefined}
             onAuxClick={(e) => {
               if (e.button !== 1 || !canClose) return;
               e.preventDefault();
@@ -189,6 +191,7 @@ export function FlowQuickPickMenu({
             <button
               type="button"
               role="menuitem"
+              disabled={isClosing}
               onClick={() => onSelect(inst.id)}
               className="flex-1 min-w-0 h-full px-1.5 text-left text-reading flex items-center gap-2 rounded-xs"
             >
@@ -201,6 +204,7 @@ export function FlowQuickPickMenu({
             {canClose && (
               <button
                 type="button"
+                role="menuitem"
                 data-testid={`quick-pick-close-${inst.id}`}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -324,9 +328,7 @@ export function DesktopMainWorkspace() {
 
   const [railOverflow, setRailOverflow] = useState(false);
   const [addFlowOpen, setAddFlowOpen] = useState(false);
-  const [addFlowPos, setAddFlowPos] = useState({ top: 56, left: 200 });
   const [quickPickOpen, setQuickPickOpen] = useState(false);
-  const [quickPickPos, setQuickPickPos] = useState({ top: 56, left: 200 });
   const [flowRevealToken, setFlowRevealToken] = useState(0);
   const [showRecentlyClosed, setShowRecentlyClosed] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -450,39 +452,28 @@ export function DesktopMainWorkspace() {
     }
   }, [railOverflow, quickPickOpen]);
 
-  // Close popovers on outside click / Escape
-  useEffect(() => {
-    if (!addFlowOpen && !quickPickOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        addFlowOpen &&
-        !addFlowMenuRef.current?.contains(target) &&
-        !addFlowBtnRef.current?.contains(target)
-      ) {
-        setAddFlowOpen(false);
-      }
-      if (
-        quickPickOpen &&
-        !quickPickMenuRef.current?.contains(target) &&
-        !quickPickBtnRef.current?.contains(target)
-      ) {
-        setQuickPickOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setAddFlowOpen(false);
-        setQuickPickOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [addFlowOpen, quickPickOpen]);
+  const closeAddFlow = useCallback(() => setAddFlowOpen(false), []);
+  const closeQuickPick = useCallback(() => setQuickPickOpen(false), []);
+  const { position: addFlowPos } = useDropdownPosition({
+    open: addFlowOpen && !isMobile,
+    triggerRef: addFlowBtnRef,
+    menuRef: addFlowMenuRef,
+    onClose: closeAddFlow,
+    minWidth: 280,
+    maxMenuHeight: Infinity,
+    align: 'start',
+  });
+  const { position: quickPickPos } = useDropdownPosition({
+    open: quickPickOpen && !isMobile,
+    triggerRef: quickPickBtnRef,
+    menuRef: quickPickMenuRef,
+    onClose: closeQuickPick,
+    minWidth: 240,
+    maxMenuHeight: 300,
+    align: 'start',
+  });
+  const navigateAddFlow = useMenuNavigation(!!addFlowPos, addFlowMenuRef, addFlowBtnRef, closeAddFlow);
+  const navigateQuickPick = useMenuNavigation(!!quickPickPos, quickPickMenuRef, quickPickBtnRef, closeQuickPick);
 
   // Clamp only the displayed height. Enlarging the window restores the user's preference.
   const [viewportHeight, setViewportHeight] = useState(() =>
@@ -508,13 +499,6 @@ export function DesktopMainWorkspace() {
       setAddFlowOpen(false);
       return;
     }
-    const rect = addFlowBtnRef.current?.getBoundingClientRect();
-    if (rect) {
-      setAddFlowPos({
-        top: Math.round(rect.bottom + 6),
-        left: Math.min(Math.round(rect.left), Math.max(12, window.innerWidth - 292)),
-      });
-    }
     setQuickPickOpen(false);
     setAddFlowOpen(true);
   };
@@ -523,13 +507,6 @@ export function DesktopMainWorkspace() {
     if (quickPickOpen) {
       setQuickPickOpen(false);
       return;
-    }
-    const rect = quickPickBtnRef.current?.getBoundingClientRect();
-    if (rect) {
-      setQuickPickPos({
-        top: Math.round(rect.bottom + 6),
-        left: Math.min(Math.round(rect.left), Math.max(12, window.innerWidth - 252)),
-      });
     }
     setAddFlowOpen(false);
     setQuickPickOpen(true);
@@ -1008,6 +985,7 @@ export function DesktopMainWorkspace() {
                         ref={quickPickBtnRef}
                         type="button"
                         onClick={handleOpenQuickPick}
+                        aria-haspopup="menu"
                         aria-expanded={quickPickOpen}
                         aria-label={t('redesign.nav.instances', '切换自动流')}
                         data-mp-tooltip={t('redesign.nav.instances', '切换自动流')}
@@ -1026,6 +1004,7 @@ export function DesktopMainWorkspace() {
                 icon={<Plus className="size-4" />}
                 ariaLabel={t('redesign.nav.newInstance')}
                 tooltip={t('redesign.nav.newInstance')}
+                aria-haspopup="menu"
                 aria-expanded={addFlowOpen}
                 onClick={handleOpenAddFlowMenu}
               />
@@ -1226,13 +1205,20 @@ export function DesktopMainWorkspace() {
 
       {/* Single-level + 新建自动流 dropdown (Chapter 8 m1-14: blank + presets + clipboard/TXT import) */}
       {!isMobile &&
-        addFlowOpen &&
+        addFlowOpen && addFlowPos &&
         createPortal(
           <div
             ref={addFlowMenuRef}
             role="menu"
-            style={{ top: addFlowPos.top, left: addFlowPos.left }}
-            className="fixed z-[160] w-[280px] max-h-[75vh] overflow-y-auto rounded-md border border-border-strong bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]"
+            onKeyDown={navigateAddFlow}
+            style={{
+              top: addFlowPos.top,
+              bottom: addFlowPos.bottom,
+              left: addFlowPos.left,
+              width: addFlowPos.width,
+              maxHeight: `min(75vh, ${addFlowPos.maxHeight}px)`,
+            }}
+            className="fixed z-[160] overflow-y-auto rounded-md border border-border-strong bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]"
           >
             <button
               type="button"
@@ -1316,13 +1302,20 @@ export function DesktopMainWorkspace() {
 
       {/* Overflow quick-pick dropdown */}
       {!isMobile &&
-        quickPickOpen &&
+        quickPickOpen && quickPickPos &&
         createPortal(
           <div
             ref={quickPickMenuRef}
             role="menu"
-            style={{ top: quickPickPos.top, left: quickPickPos.left }}
-            className="fixed z-[160] w-[240px] max-h-[300px] overflow-y-auto rounded-md border border-border bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]"
+            onKeyDown={navigateQuickPick}
+            style={{
+              top: quickPickPos.top,
+              bottom: quickPickPos.bottom,
+              left: quickPickPos.left,
+              width: quickPickPos.width,
+              maxHeight: quickPickPos.maxHeight,
+            }}
+            className="fixed z-[160] overflow-y-auto rounded-md border border-border bg-bg-elevated p-1 shadow-[var(--mp-shadow-popover)]"
           >
             <FlowQuickPickMenu
               instances={instances}
