@@ -37,6 +37,31 @@ def _base_config(tasks: list[dict] | None = None) -> dict:
 
 
 class McpSchemaAndDispatchTests(unittest.TestCase):
+    def test_setup_status_ids_distinguish_pages_with_the_same_name(self):
+        config = _base_config()
+        config["instances"] = [
+            {"id": key, "name": name, "tasks": [
+                {"id": f"{key}-mail", "taskName": "claim_mail", "enabled": True, "optionValues": {}},
+            ]}
+            for key, name in (("a", "日常"), ("b", "日常"), ("c", "a"))
+        ]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.multiple(
+            mcp_server, CONFIG=Path(tmp) / "config.json", BACKUPS=Path(tmp) / "backups",
+            ALLOW_WRITE=True, running=lambda: False,
+        ):
+            mcp_server.CONFIG.write_text(json.dumps(config), encoding="utf-8")
+            pages = mcp_server.get_setup_status({})["pages"]
+            self.assertEqual([page["id"] for page in pages], ["a", "b", "c"])
+            for ambiguous in ("日常", "a"):  # duplicate name, then one page's ID and another's name
+                with self.subTest(page=ambiguous), self.assertRaisesRegex(mcp_server.ToolError, "get_setup_status"):
+                    mcp_server.set_task_enabled({"page": ambiguous, "task": "claim_mail", "enabled": False})
+            self.assertEqual(mcp_server.load_config(), config)
+            self.assertFalse(mcp_server.BACKUPS.exists())
+
+            mcp_server.set_task_enabled({"page": pages[1]["id"], "task": "claim_mail", "enabled": False})
+            config["instances"][1]["tasks"][0]["enabled"] = False
+            self.assertEqual(mcp_server.load_config(), config)
+
     def test_tools_list_exposes_expected_read_and_write_tools_with_strict_schemas(self):
         with mock.patch.object(mcp_server, "ALLOW_WRITE", False):
             ro_tools = mcp_server.handle({"method": "tools/list"})["tools"]

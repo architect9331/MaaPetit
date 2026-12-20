@@ -29,7 +29,7 @@ def get_setup_status(_):
     }
     if config:
         status["first_run_notice_confirmed"] = bool(config.get("settings", {}).get("setupVersion"))
-        status["pages"] = [{"name": page.get("name"), "tasks": [
+        status["pages"] = [{"id": page.get("id"), "name": page.get("name"), "tasks": [
             {"task": canonical_task_name(task.get("taskName")), "enabled": task.get("enabled", False)}
             for task in page.get("tasks", [])
             if (defn := definitions.get(canonical_task_name(task.get("taskName")))) is None or visible(defn)

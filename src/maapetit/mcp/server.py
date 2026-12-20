@@ -18,7 +18,7 @@ from .mutations import (
 )
 
 
-PAGE = {"type": "string", "description": "配置页名称，来自 get_setup_status"}
+PAGE = {"type": "string", "description": "来自 get_setup_status 的配置页名称或 ID。同名时请使用唯一的配置页 ID。"}
 TASK = {"type": "string", "description": "任务名，来自 list_tasks"}
 READ_TOOLS = {
     "get_setup_status": (get_setup_status, "首先调用。返回版本、软件是否运行、能否写入、现有配置页和任务，以及开始前要向用户确认的事项。", {}, []),

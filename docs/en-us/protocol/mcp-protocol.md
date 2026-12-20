@@ -44,7 +44,7 @@ Call first before inspecting or modifying tasks.
   - `write_enabled` (`boolean`): whether `--allow-write` was passed on startup.
   - `can_write` (`boolean`): `write_enabled and not app_running and config_exists`.
   - `first_run_notice_confirmed` (`boolean`): `bool(config["settings"]["setupVersion"])`.
-  - `pages` (`array`): `[{"name": "<instance name>", "tasks": [{"task": "<taskName>", "enabled": true|false}]}]`.
+  - `pages` (`array`) lists each page in configuration order as `{"id": "<instance ID>", "name": "<instance name>", "tasks": [{"task": "<taskName>", "enabled": true|false}]}`. When pages share a name, confirm the intended page and pass its `id` as `page`. Tools reject reads and writes if a value matches more than one page by name or ID.
   - `requirements` (`string[]`): four pre-flight checks to confirm with the user (`16:9` windowed display, matching Administrator elevation, game keybinds in settings, and unlocked in-game menus).
 
 #### 2. `list_tasks`

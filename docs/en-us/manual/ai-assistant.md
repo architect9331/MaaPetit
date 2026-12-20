@@ -62,7 +62,7 @@ When `--allow-write` is enabled, three local safeguards protect `config/mxu-MaaP
 
 | Tool | Mode | Purpose |
 | --- | --- | --- |
-| `get_setup_status` | Read-only | Call first; returns app version, whether `MaaPetit.exe` is running, write availability, existing tabs/tasks, and pre-flight user checks |
+| `get_setup_status` | Read-only | Call first to check the app version, running status, write availability, tabs, tasks and setup requirements. For tabs with the same name, confirm the target and pass its `id` as `page` |
 | `list_tasks` | Read-only | Lists all user-facing tasks (excluding hidden developer tasks) with descriptions, groups, default states, and option keys |
 | `list_presets` | Read-only | Lists all user-facing task presets with localized titles, descriptions, and task summaries (secret fields automatically redacted) |
 | `get_task_options` | Read-only | Returns option types, allowed cases, and defaults for a task, plus current saved values when `page` is supplied |

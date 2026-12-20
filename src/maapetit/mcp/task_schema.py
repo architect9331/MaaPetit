@@ -474,7 +474,9 @@ def page_of(config, page):
         raise ToolError("还没有配置文件。请先打开一次 MaaPetit，完成首次设置后关闭，再继续。")
     instances = config.get("instances", [])
     matches = [item for item in instances if item.get("name") == page or item.get("id") == page]
-    if len(matches) != 1:
+    if len(matches) > 1:
+        raise ToolError(f"「{page}」匹配多个配置页。请查看 get_setup_status，使用能唯一定位目标的配置页 ID 或名称。")
+    if not matches:
         raise ToolError(f"找不到配置页「{page}」。现有配置页：{[item.get('name') for item in instances]}")
     return matches[0]
 

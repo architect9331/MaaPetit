@@ -81,7 +81,7 @@
   - `write_enabled`（`bool`）：本次 MCP 进程是否带 `--allow-write` 启动。
   - `can_write`（`bool`）：当且仅当 `write_enabled && !app_running && config_exists` 时为 `true`。
   - `first_run_notice_confirmed`（`bool`）：配置中 `settings.setupVersion` 是否非空（使用须知仅能由用户在软件界面亲自确认）。
-  - `pages`（`array`）：`config.instances` 中的配置页列表，每项含 `name` 与 `tasks: [{"task": "<taskName>", "enabled": <bool>}]`。
+  - `pages`（`array`）按配置顺序列出各页的 `id`、`name` 和 `tasks: [{"task": "<taskName>", "enabled": <bool>}]`。配置页同名时，确认目标后将对应的 `id` 传给 `page`。如果同一个值匹配多个页面的名称或 ID，工具会拒绝读写。
   - `requirements`（`string[]`）：4 条需提醒用户人工确认的前置条件（画面比例、管理员权限一致性、游戏键位与游戏内功能解锁状态）。
 
 ### 2. `list_tasks`（只读）
