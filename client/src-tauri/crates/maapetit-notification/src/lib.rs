@@ -881,7 +881,8 @@ pub async fn test_external_notification_v2(
         return offline_clawbot_test(&config);
     }
     let mut config = config;
-    let (title, content) = test_message(&mut config, locale.as_deref());
+    let (title, content) =
+        test_message(&mut config, locale.as_deref(), chrono::Local::now().date_naive());
     deliver_test(config, title, content).await
 }
 
@@ -904,7 +905,11 @@ fn offline_clawbot_test(config: &NotificationConfig) -> ChannelDeliveryResult {
     progress.snapshot(&config.id, &config.kind, false)
 }
 
-fn test_message(config: &mut NotificationConfig, locale: Option<&str>) -> (String, String) {
+fn test_message(
+    config: &mut NotificationConfig,
+    locale: Option<&str>,
+    date: chrono::NaiveDate,
+) -> (String, String) {
     let (title, content) = match locale {
         Some("en-US") => (
             "Test notification",
@@ -929,7 +934,7 @@ fn test_message(config: &mut NotificationConfig, locale: Option<&str>) -> (Strin
         Some("en-US" | "ko-KR" | "vi-VN") => ": ",
         _ => "：",
     };
-    let title = format!("{}{separator}{title}", chrono::Local::now().format("%m-%d"));
+    let title = format!("{}{separator}{title}", date.format("%m-%d"));
     let sign_off = match locale {
         Some("en-US") => "Regards, MaaPetit",
         Some("ja-JP") => "MaaPetit より",
