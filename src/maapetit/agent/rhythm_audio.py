@@ -191,31 +191,6 @@ def resample_48k_to_22k(x: Signal) -> Signal:
     return _resampler(RESAMPLE_UP, RESAMPLE_DOWN)(np.asarray(x, dtype=np.float64))
 
 
-def hpss_percussive_chunked(
-    x: Signal,
-    sr: int = SR_HPSS,
-    chunk_sec: float = 30.0,
-    overlap_sec: float = 1.0,
-) -> Signal:
-    """Process long signals in chunks; each chunk sees ``overlap_sec`` of lead-in."""
-    x = np.asarray(x, dtype=np.float64)
-    chunk = int(chunk_sec * sr)
-    overlap = int(overlap_sec * sr)
-    if len(x) <= chunk:
-        return hpss_percussive(x)
-    out = np.zeros_like(x)
-    start = 0
-    while start < len(x):
-        end = min(len(x), start + chunk)
-        seg = x[max(0, start - overlap):end]
-        perc = hpss_percussive(seg)
-        # keep only the non-overlapped tail
-        off = start - max(0, start - overlap)
-        out[start:end] = perc[off:off + (end - start)]
-        start = end
-    return out
-
-
 def _newest_root_energy(w: Signal, length: int) -> Signal:
     """Root energy of ``w`` under each of the ``HOP`` newest windows of ``length`` samples.
 
@@ -598,7 +573,7 @@ def key_curves(
     mono22 = resample_48k_to_22k(audio48)
     ir22 = _bandpass(SR_HPSS)
     raw22 = fir_filter(mono22, ir22)
-    perc22 = fir_filter(hpss_percussive_chunked(mono22), ir22)
+    perc22 = fir_filter(hpss_percussive(mono22), ir22)
     curves: dict[str, Signal] = {}
     for k in KEYS:
         t = _load_template(Path(template_dir) / f"{k.lower()}.npy", TEMPLATE_LEN)
