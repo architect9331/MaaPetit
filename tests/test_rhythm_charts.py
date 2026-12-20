@@ -84,6 +84,34 @@ class ShippedChartsTest(unittest.TestCase):
             self.assertEqual([rnd.pattern for rnd in chart.rounds], [r["pattern"] for r in raw["rounds"]])
             self.assertEqual([rnd.slots for rnd in chart.rounds], [r["slots"] for r in raw["rounds"]])
 
+    def test_a_library_outside_the_model_is_refused(self) -> None:
+        good = {"song": "s", "level": "easy", "bar": 2.0, "rounds": [{"slots": [0, 2.5], "pattern": "XY"}]}
+
+        def rounds(slots: list[float], pattern: str) -> dict:
+            return {"charts": [dict(good, rounds=[{"slots": slots, "pattern": pattern}])]}
+
+        cases = {
+            "no chart": {"charts": []},
+            "no round": {"charts": [dict(good, rounds=[])]},
+            "zero bar": {"charts": [dict(good, bar=0)]},
+            "nan bar": {"charts": [dict(good, bar=float("nan"))]},
+            "no note": rounds([], ""),
+            "slot past the bar": rounds([0, rhythm_charts.SLOTS], "XY"),
+            "negative slot": rounds([-0.5, 1], "XY"),
+            "slot off the grid": rounds([0, 2.25], "XY"),
+            "pattern length": rounds([0, 2], "X"),
+            "four classes": rounds([0, 1, 2, 3], "XYZW"),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "charts.json"
+            path.write_text(json.dumps({"version": 1, "charts": [good]}), encoding="utf-8")
+            self.assertEqual(rhythm_charts.load_library(path).charts[0].rounds[0].slots, [0.0, 2.5])
+            for name, data in cases.items():
+                with self.subTest(name):
+                    path.write_text(json.dumps(data), encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        rhythm_charts.load_library(path)
+
     def test_each_song_counts_in_on_its_beats(self) -> None:
         songs: dict[str, list[rhythm_charts.Chart]] = defaultdict(list)
         for chart in rhythm_charts.load_library().charts:

@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -52,6 +53,8 @@ LEVEL_BY_NAME = {name: level for level, name in LEVELS.items()}
 DELTA = {"A": -0.024, "D": -0.034, "W": -0.050}
 # Slot 0 is the first beat (four sixteenths) after the LISTEN whoosh.
 SLOT_OFFSET = 4
+# A round's notes sit on slots 0 to SLOTS - 0.5, in half sixteenths: the rest of its bar.
+SLOTS = 12
 # Key scores are max-pooled into bins of this many seconds.
 BIN = EVIDENCE_BIN
 # A detection this many sixteenths from a chart note matches it.
@@ -156,18 +159,37 @@ def opening_banner_beat(counts: Sequence[float]) -> float:
 
 
 def load_library(path: Path | str = DEFAULT_CHARTS) -> ChartLibrary:
-    """Read a chart library; ``ValueError`` if a round's pattern does not fit its slots."""
+    """Read a chart library.
+
+    ``ValueError`` when the file has no chart, a chart no round or no positive ``bar``, or
+    a round no note, a slot off the half-sixteenth grid or outside ``[0, SLOTS)``, a
+    pattern that does not fit its slots, or more than three classes (there are three
+    keys)."""
     path = Path(path)
     raw = json.loads(path.read_text(encoding="utf-8"))
     charts: list[Chart] = []
-    for number, item in enumerate(raw.get("charts", []), 1):
+    if not raw.get("charts"):
+        raise ValueError(f"{path.name}: 没有谱面")
+    for number, item in enumerate(raw["charts"], 1):
+        bar = float(item["bar"])
+        if not (math.isfinite(bar) and bar > 0.0):
+            raise ValueError(f"{path.name}: 谱面 {number} 的 bar 是 {bar}，应为正数")
+        if not item.get("rounds"):
+            raise ValueError(f"{path.name}: 谱面 {number} 没有回合")
         rounds: list[ChartRound] = []
-        for r_idx, r in enumerate(item.get("rounds", []), 1):
+        for r_idx, r in enumerate(item["rounds"], 1):
             slots = [float(s) for s in r.get("slots", [])]
             pattern = str(r.get("pattern", ""))
+            where = f"{path.name}: 谱面 {number} 第 {r_idx} 轮"
+            if not slots:
+                raise ValueError(f"{where}没有音")
+            off = [s for s in slots if not (0.0 <= s < SLOTS and (2.0 * s).is_integer())]
+            if off:
+                raise ValueError(f"{where}的格位 {off} 不在 0 到 {SLOTS - 0.5:g} 的半个十六分格上")
             if len(pattern) != len(slots):
-                raise ValueError(f"{path.name}: 谱面 {number} 第 {r_idx} 轮有 {len(slots)} 个音，"
-                                 f"pattern 却是 {pattern!r}")
+                raise ValueError(f"{where}有 {len(slots)} 个音，pattern 却是 {pattern!r}")
+            if len(set(pattern)) > len(CLASSES):
+                raise ValueError(f"{where}的 pattern {pattern!r} 超过 {len(CLASSES)} 个键")
             unsure = {float(s) for s in r.get("unsure", [])}
             notes = [ChartNote(s, c, s in unsure) for s, c in zip(slots, pattern)]
             extra = {k: v for k, v in r.items() if k not in _ROUND_KEYS}
@@ -176,7 +198,7 @@ def load_library(path: Path | str = DEFAULT_CHARTS) -> ChartLibrary:
             number=number,
             song=str(item["song"]),
             level=str(item["level"]),
-            bar=float(item["bar"]),
+            bar=bar,
             count_in=[float(x) for x in item.get("count_in", [])],
             rounds=rounds,
             extra={k: v for k, v in item.items() if k not in _CHART_KEYS},

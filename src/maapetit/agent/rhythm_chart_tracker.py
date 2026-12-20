@@ -90,6 +90,7 @@ from maapetit.agent.rhythm_charts import (
     MATCH_TOL,
     NO_EVIDENCE,
     SLOT_OFFSET,
+    SLOTS,
     WEAK_SCORE,
     Chart,
     ChartLibrary,
@@ -99,7 +100,7 @@ from maapetit.agent.rhythm_charts import (
 type FloatArray = NDArray[np.float64]
 type BoolArray = NDArray[np.bool_]
 
-COLUMNS = 24                 # half sixteenths 0, 0.5, ..., 11.5
+COLUMNS = 2 * SLOTS          # half sixteenths 0, 0.5, ..., 11.5
 EXTRA_SCORE = 0.50           # an unpredicted sixteenth this loud contradicts a round
 CONFIDENT_SCORE = 0.55       # a note this loud, leading its second key by
 CONFIDENT_MARGIN = 0.15      # this much, overrules the same-key pattern
