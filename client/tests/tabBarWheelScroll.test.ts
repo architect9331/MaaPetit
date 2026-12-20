@@ -116,6 +116,25 @@ describe('tabBarWheelScroll', () => {
     expect(computeTabRailWheelScrollDelta(0, 0, 0)).toBe(0);
   });
 
+  it('leaves wheel handling inside a TabRail to the component', () => {
+    const rail = createEl({ attrs: { 'data-mp-tab-rail': '' } });
+    const scroller = createEl({
+      classes: ['mp-rail-scroll'],
+      attrs: { role: 'tablist' },
+      parent: rail,
+      scrollWidth: 600,
+      clientWidth: 300,
+      scrollLeft: 0,
+    });
+    const tab = createEl({ classes: ['mp-rail-tab'], parent: scroller });
+    const event = createWheelEvent(tab as unknown as EventTarget, { deltaY: 100 });
+
+    expect(resolveTabBarScrollContainer(tab as unknown as EventTarget)).toBeNull();
+    expect(handleTabBarWheelEvent(event)).toBe(false);
+    expect(event.defaultPrevented).toBe(false);
+    expect(scroller.scrollLeft).toBe(0);
+  });
+
   it('scrolls overflowing .mp-rail-scroll containers horizontally from child tabs or outer .mp-rail wrapper', () => {
     const rail = createEl({ classes: ['mp-rail'], attrs: { role: 'tablist' } });
     const scroller = createEl({
@@ -155,6 +174,20 @@ describe('tabBarWheelScroll', () => {
       expect(handleTabBarWheelEvent(ev)).toBe(true);
       expect(ev.defaultPrevented).toBe(true);
       expect(container.scrollLeft).toBe(80);
+    }
+  });
+
+  it('keeps vertical wheel input on overflowing inline filters at both edges', () => {
+    const row = createEl({
+      attrs: { 'data-tab-wheel-scroll': 'true' },
+      scrollWidth: 400,
+      clientWidth: 300,
+    });
+    for (const [deltaY, expectedLeft] of [[-120, 0], [120, 100], [120, 100]] as const) {
+      const event = createWheelEvent(row as unknown as EventTarget, { deltaY });
+      expect(handleTabBarWheelEvent(event)).toBe(true);
+      expect(event.defaultPrevented).toBe(true);
+      expect(row.scrollLeft).toBe(expectedLeft);
     }
   });
 

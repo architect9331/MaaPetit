@@ -1,6 +1,8 @@
 import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
 import { Clock } from 'lucide-react';
 import clsx from 'clsx';
+import { Button } from '@/components/ui/Button';
 import type { ScheduleExecutionInfo } from '@/stores/types';
 
 interface ScheduleButtonProps {
@@ -27,13 +29,13 @@ export function ScheduleButton({
   // 格式化开始时间
   const formatStartTime = (timestamp: number) => {
     const date = new Date(timestamp);
-    return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleTimeString(uiLanguage(), { hour: '2-digit', minute: '2-digit' });
   };
 
   const titleText = scheduleExecution
     ? t('schedule.executingPolicy', { name: scheduleExecution.policyName })
     : nextScheduleLabel
-      ? `${t('schedule.title')} · ${nextScheduleLabel}`
+      ? `${t('schedule.title')} · ${nextScheduleLabel} (${t('schedule.timeZoneHint')})`
       : t('schedule.title');
 
   const compactAriaLabel = [
@@ -45,59 +47,47 @@ export function ScheduleButton({
 
   return (
     <div className="relative">
-      <button
-        type="button"
+      <Button
+        variant="quiet"
         data-schedule-trigger="true"
-        onClick={onToggle}
+        icon={
+          <Clock
+            className={clsx('w-3.5 h-3.5 shrink-0', scheduleExecution && 'animate-pulse')}
+          />
+        }
+        iconOnly={desktopHeaderMode && compactIconOnly}
+        collapseLabel={desktopHeaderMode && !compactIconOnly}
+        ariaLabel={compactIconOnly ? compactAriaLabel : undefined}
         aria-expanded={showPanel}
-        aria-label={compactIconOnly ? compactAriaLabel : undefined}
+        tooltip={titleText}
+        onClick={onToggle}
         className={clsx(
           desktopHeaderMode
-            ? compactIconOnly
-              ? clsx(
-                  'mp-icon-btn relative',
-                  scheduleExecution && '!bg-success !text-white !border-transparent',
-                  !scheduleExecution &&
-                    showPanel &&
-                    '!border-accent !bg-[var(--mp-accent-soft)] !text-accent',
-                )
-              : clsx(
-                  'mp-btn mp-btn-sm mp-header-action relative',
-                  scheduleExecution && '!bg-success !text-white !border-transparent',
-                  !scheduleExecution &&
-                    showPanel &&
-                    '!border-accent !bg-[var(--mp-accent-soft)] !text-accent',
-                )
+            ? clsx(
+                scheduleExecution && '!bg-success !text-on-success',
+                !scheduleExecution &&
+                  showPanel &&
+                  '!bg-[var(--mp-accent-soft)] !text-accent',
+              )
             : clsx(
-                'flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm transition-colors relative',
                 scheduleExecution
-                  ? 'bg-success text-white'
-                  : showPanel
-                    ? 'bg-accent text-on-accent'
-                    : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                  ? '!bg-success !text-on-success'
+                  : showPanel && '!bg-accent !text-on-accent',
               ),
         )}
-        title={titleText}
-      >
-        <Clock className={clsx('w-3.5 h-3.5 shrink-0', scheduleExecution && 'animate-pulse')} />
-        {!compactIconOnly &&
-          (desktopHeaderMode ? (
-            <span className="tabular-nums mp-header-action-label">
-              {nextScheduleLabel || t('schedule.button')}
+        trailing={
+          enabledCount > 0 && !showPanel && !scheduleExecution ? (
+            <span
+              aria-hidden={compactIconOnly ? true : undefined}
+              className="absolute -top-1.5 -right-1.5 min-w-[16px] h-[16px] px-1 flex items-center justify-center bg-cta-bg text-cta-text text-micro font-semibold rounded-full tabular-nums"
+            >
+              {enabledCount}
             </span>
-          ) : (
-            <span className="hidden sm:inline">{t('schedule.button')}</span>
-          ))}
-        {/* 启用数量徽章 */}
-        {enabledCount > 0 && !showPanel && !scheduleExecution && (
-          <span
-            aria-hidden={compactIconOnly ? true : undefined}
-            className="absolute -top-1.5 -right-1.5 min-w-[16px] h-[16px] px-1 flex items-center justify-center bg-accent text-on-accent text-[10px] font-semibold rounded-full tabular-nums"
-          >
-            {enabledCount}
-          </span>
-        )}
-      </button>
+          ) : undefined
+        }
+      >
+        <span className="tabular-nums">{nextScheduleLabel || t('schedule.button')}</span>
+      </Button>
 
       {/* 定时执行状态气泡（移动端紧凑图标模式不显示悬浮气泡，避免窄屏裁切） */}
       {!compactIconOnly && scheduleExecution && !showPanel && (
@@ -106,7 +96,7 @@ export function ScheduleButton({
             'absolute left-1/2 -translate-x-1/2 z-30',
             desktopHeaderMode ? 'top-full mt-2' : 'bottom-full mb-2',
             'px-3 py-2 rounded-lg shadow-lg',
-            'bg-success text-white text-xs whitespace-nowrap',
+            'bg-success text-on-success text-xs whitespace-nowrap',
             'animate-fade-in',
           )}
         >

@@ -97,6 +97,25 @@ class FriendshipPopupTests(unittest.TestCase):
                 self.assertFalse(_has_friendship_completion_cue(frame))
                 self.assertTrue(guard.ready(frame))
 
+    def test_side_bank_short_of_center_does_not_block_eating(self):
+        guard = RecoveryGuard(FakeRuntime(), FakeFoodVision(), ToolIdlePolicy(is_idle=lambda _: True))
+        frame = np.full((720, 1280, 3), (75, 116, 45), dtype=np.uint8)
+        bank = np.array([[530, 154], [622, 154], [590, 198], [530, 187]])
+        cv2.fillConvexPoly(frame, bank, (78, 173, 228))
+        for view in (frame, cv2.flip(frame, 1)):
+            self.assertFalse(_has_friendship_completion_cue(view))
+            self.assertTrue(guard.ready(view))
+
+    def test_clipped_banks_at_star_band_corners_do_not_block_eating(self):
+        guard = RecoveryGuard(FakeRuntime(), FakeFoodVision(), ToolIdlePolicy(is_idle=lambda _: True))
+        for top in (120, 203):
+            with self.subTest(top=top):
+                frame = np.full((720, 1280, 3), (75, 116, 45), dtype=np.uint8)
+                # Sloping banks clipped at the upper/lower left of the star search area.
+                bank = np.array([[530, top], [560, top], [626, top + 52], [530, top + 52]])
+                cv2.fillConvexPoly(frame, bank, (78, 173, 228))
+                self.assertTrue(guard.ready(frame))
+
     def test_dense_patch_does_not_hide_a_separate_friendship_cue(self):
         frame = np.roll(_overlay(), 18, axis=0)  # Leave a gap between the stars and the patch.
         frame[120:160, 670:742] = (78, 173, 228)

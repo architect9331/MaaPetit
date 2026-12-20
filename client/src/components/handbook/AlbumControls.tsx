@@ -16,15 +16,23 @@ import {
   cancelPendingAlbumOverwrite,
   confirmPendingAlbumOverwrite,
   retryAlbum,
+  setAlbumOverwrite,
   startAlbum,
   stopAlbum,
   toggleAlbumSection,
   toggleCreatureTab,
   useAlbum,
 } from '@/services/albumService';
-import { ALBUM_SECTIONS, CREATURE_TABS, readCreatureCounts, type AlbumSectionKey } from '@/utils/albumProgress';
+import {
+  ALBUM_SECTIONS,
+  CREATURE_TABS,
+  readCreatureCounts,
+  resolveAlbumItemId,
+  type AlbumSectionKey,
+} from '@/utils/albumProgress';
 import { clearCorrections, correctionCount } from '@/utils/albumCorrections';
 import { DialogFrame } from '../ui/DialogFrame';
+import { Button } from '../ui/Button';
 
 export function AlbumControls() {
   const { t } = useTranslation();
@@ -32,8 +40,21 @@ export function AlbumControls() {
   const [memoryError, setMemoryError] = useState(false);
   const saved = open ? correctionCount() : 0;
   const overwriteConfirmRef = useRef<HTMLDivElement>(null);
-  const { busy, stopping, speed, overwrite, sections, creatureTabs, skipUnchanged,
-    lines, lastPlan, pendingPlan, review } = useAlbum();
+  const {
+    busy,
+    retrying,
+    stopping,
+    speed,
+    overwrite,
+    sections,
+    creatureTabs,
+    skipUnchanged,
+    lines,
+    lastPlan,
+    pendingPlan,
+    review,
+    saving,
+  } = useAlbum();
   const counts = open && sections.includes('creature') ? readCreatureCounts() : null;
   const choices = [t('album.safe'), t('album.normal'), t('album.fast'), t('album.turbo')];
   const sectionLabels: Record<AlbumSectionKey, string> = {
@@ -43,40 +64,53 @@ export function AlbumControls() {
   };
 
   useEffect(() => {
+    if (!open) setMemoryError(false);
+  }, [open]);
+
+  useEffect(() => {
     if (open && pendingPlan) {
       overwriteConfirmRef.current?.scrollIntoView?.({ block: 'nearest' });
     }
   }, [open, pendingPlan]);
 
+  const summaryPlan = pendingPlan ?? lastPlan;
+  const allUnmatched = summaryPlan ? summaryPlan.summaries.flatMap((s) => s.unmatched) : [];
+  const missingCount = summaryPlan ? summaryPlan.totalMissing : 0;
+  const summaryIsWarning = Boolean(
+    pendingPlan || (summaryPlan && summaryPlan.totalMatched === 0 && missingCount > 0),
+  );
+  const controlsLocked = busy || saving || !!pendingPlan;
+
   const triggerLabel = busy
-    ? t('album.running')
+    ? retrying
+      ? t('album.retrying')
+      : t('album.running')
     : pendingPlan
       ? t('album.pendingTrigger')
       : t('album.trigger');
 
   return (
     <>
-      <button
-        type="button"
+      <Button
+        variant={pendingPlan ? 'warning' : 'quiet'}
         data-testid="album-sync-trigger"
-        className={clsx(
-          'mp-btn mp-btn-sm shrink-0 whitespace-nowrap',
-          busy && 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent',
-          !busy && pendingPlan && 'border-warning/60 bg-warning/10 text-warning font-semibold',
-        )}
-        title={t('album.tip')}
-        aria-label={triggerLabel}
+        className={clsx(busy && '!text-accent')}
+        tooltip={t('album.tip')}
+        ariaLabel={triggerLabel}
+        icon={
+          busy ? (
+            <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+          ) : pendingPlan ? (
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <ScanLine className="w-3.5 h-3.5 shrink-0 text-accent" />
+          )
+        }
+        collapseLabel
         onClick={() => setOpen(true)}
       >
-        {busy ? (
-          <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
-        ) : pendingPlan ? (
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-warning" />
-        ) : (
-          <ScanLine className="w-3.5 h-3.5 shrink-0 text-accent" />
-        )}
-        <span className="hidden sm:inline">{triggerLabel}</span>
-      </button>
+        {triggerLabel}
+      </Button>
 
       <DialogFrame
         open={open}
@@ -91,15 +125,15 @@ export function AlbumControls() {
             <button
               type="button"
               className="mp-btn mp-btn-sm"
-              disabled={busy}
-              title={t('album.retryTip')}
+              disabled={controlsLocked}
+              data-mp-tooltip={t('album.retryTip')}
               onClick={() => void retryAlbum()}
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>{t('album.retry')}</span>
             </button>
             <div className="flex items-center gap-2 ml-auto">
-              {busy ? (
+              {busy && !retrying ? (
                 <button
                   type="button"
                   className="mp-btn mp-btn-sm border-error/40 text-error hover:bg-error/10"
@@ -109,12 +143,17 @@ export function AlbumControls() {
                   <Square className="w-3.5 h-3.5" />
                   <span>{stopping ? t('album.stopping') : t('album.stop')}</span>
                 </button>
+              ) : retrying ? (
+                <button type="button" className="mp-btn mp-btn-sm" disabled>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  <span>{t('album.retrying')}</span>
+                </button>
               ) : (
                 <button
                   type="button"
                   data-testid="album-sync-start"
                   className="mp-btn mp-btn-sm mp-btn-primary"
-                  disabled={!sections.length}
+                  disabled={!sections.length || !!pendingPlan || saving}
                   onClick={() => void startAlbum()}
                 >
                   <Play className="w-3.5 h-3.5" />
@@ -140,12 +179,13 @@ export function AlbumControls() {
                     key={key}
                     type="button"
                     aria-pressed={selected}
-                    disabled={busy || onlyOne}
+                    disabled={controlsLocked || onlyOne}
+                    data-mp-tooltip={onlyOne ? t('album.keepOneSection') : undefined}
                     onClick={() => toggleAlbumSection(key)}
                     className={clsx(
                       'mp-btn mp-btn-sm transition-colors',
                       selected
-                        ? 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                        ? 'mp-btn-selected'
                         : 'text-text-secondary',
                     )}
                   >
@@ -155,15 +195,14 @@ export function AlbumControls() {
               })}
             </div>
             {counts && (
-              <div className="rounded-[8px] border border-border bg-bg-canvas p-3 space-y-2">
+              <div className="rounded-md border border-border bg-bg-canvas p-3 space-y-2">
                 <div className="flex flex-wrap gap-x-4 gap-y-2">
                   {CREATURE_TABS.map((tab) => (
                     <label key={tab} className="flex items-center gap-1.5 select-none">
                       <input
                         type="checkbox"
-                        className="accent-accent"
                         checked={creatureTabs.includes(tab)}
-                        disabled={busy || (creatureTabs.includes(tab) && creatureTabs.length === 1)}
+                        disabled={controlsLocked || (creatureTabs.includes(tab) && creatureTabs.length === 1)}
                         onChange={() => toggleCreatureTab(tab)}
                       />
                       {t(`album.${tab}`)}
@@ -176,9 +215,8 @@ export function AlbumControls() {
                 <label className="flex items-center gap-1.5 select-none">
                   <input
                     type="checkbox"
-                    className="accent-accent"
                     checked={!overwrite && skipUnchanged}
-                    disabled={busy || overwrite}
+                    disabled={controlsLocked || overwrite}
                     onChange={(event) => useAlbum.setState({ skipUnchanged: event.target.checked })}
                   />
                   {t('album.skipUnchanged')}
@@ -204,7 +242,7 @@ export function AlbumControls() {
                   className={clsx(
                     'mp-btn mp-btn-sm justify-center',
                     speed === index
-                      ? 'border-[var(--mp-selected-border)] bg-[var(--mp-accent-soft)] text-accent font-semibold'
+                      ? 'mp-btn-selected'
                       : 'text-text-secondary',
                   )}
                 >
@@ -214,14 +252,14 @@ export function AlbumControls() {
             </div>
           </div>
 
-          <div className="rounded-[8px] border border-border bg-bg-canvas p-3 space-y-1.5">
+          <div className="rounded-md border border-border bg-bg-canvas p-3 space-y-1.5">
             <label className="flex items-start gap-2 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={overwrite}
-                disabled={busy}
-                onChange={(event) => useAlbum.setState({ overwrite: event.target.checked, review: null })}
-                className="mt-0.5 accent-accent"
+                disabled={controlsLocked}
+                onChange={(event) => setAlbumOverwrite(event.target.checked)}
+                className="mt-0.5"
               />
               <span className="font-medium text-text-primary">{t('album.replace')}</span>
             </label>
@@ -231,7 +269,7 @@ export function AlbumControls() {
           {saved > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-text-secondary">
               <span>{t('album.memoryCount', { count: saved })}</span>
-              <button type="button" className="mp-btn mp-btn-sm" disabled={busy || !!pendingPlan}
+              <button type="button" className="mp-btn mp-btn-sm" disabled={controlsLocked}
                 onClick={() => {
                   try {
                     clearCorrections();
@@ -254,7 +292,7 @@ export function AlbumControls() {
               ref={overwriteConfirmRef}
               role="alert"
               data-testid="album-overwrite-confirm"
-              className="rounded-[8px] border border-warning/50 bg-warning/10 p-3 space-y-2.5"
+              className="rounded-md border border-warning/50 bg-warning/10 p-3 space-y-2.5"
             >
               <div className="flex items-start gap-2 text-warning font-semibold">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -264,6 +302,7 @@ export function AlbumControls() {
                 <button
                   type="button"
                   className="mp-btn mp-btn-sm"
+                  disabled={saving}
                   onClick={cancelPendingAlbumOverwrite}
                 >
                   {t('common.cancel')}
@@ -271,8 +310,9 @@ export function AlbumControls() {
                 <button
                   type="button"
                   data-testid="album-overwrite-confirm-btn"
-                  className="mp-btn mp-btn-sm border-amber-600/40 bg-amber-600 text-white font-semibold hover:bg-amber-700 dark:border-amber-400/50 dark:bg-amber-400 dark:text-slate-950 dark:hover:bg-amber-300"
-                  onClick={confirmPendingAlbumOverwrite}
+                  className="mp-btn mp-btn-sm mp-btn-warn font-semibold"
+                  disabled={saving}
+                  onClick={() => void confirmPendingAlbumOverwrite()}
                 >
                   {t('album.confirmOverwrite')}
                 </button>
@@ -280,14 +320,21 @@ export function AlbumControls() {
             </div>
           )}
 
-          {lastPlan && lastPlan.summaries.length > 0 && (
-            <div className="rounded-[8px] border border-border bg-bg-canvas p-3 space-y-2">
+          {summaryPlan && summaryPlan.summaries.length > 0 && (
+            <div
+              data-testid="album-sync-summary"
+              className="rounded-md border border-border bg-bg-canvas p-3 space-y-2"
+            >
               <div className="flex items-center gap-1.5 font-medium text-text-primary">
-                <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" />
-                <span>{t('album.summaryTitle')}</span>
+                {summaryIsWarning ? (
+                  <AlertTriangle className="w-3.5 h-3.5 text-warning shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" />
+                )}
+                <span>{pendingPlan ? t('album.pendingSummaryTitle') : t('album.summaryTitle')}</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {lastPlan.summaries.map((item) => (
+                {summaryPlan.summaries.map((item) => (
                   <span
                     key={item.tab}
                     className={clsx(
@@ -299,17 +346,21 @@ export function AlbumControls() {
                   </span>
                 ))}
               </div>
-              {lastPlan.totalUnmatched > 0 && (
+              {missingCount > 0 && (
                 <div className="text-text-muted space-y-1 pt-1 border-t border-dashed border-border">
                   <div className="font-medium text-warning">
-                    {t('album.unmatchedHint', { count: lastPlan.totalUnmatched })}
+                    {allUnmatched.length > 0
+                      ? t('album.unmatchedHint', { count: missingCount })
+                      : t('album.blankUnmatchedHint', { count: missingCount })}
                   </div>
-                  <p className="break-words leading-relaxed">
-                    {lastPlan.summaries
-                      .flatMap((s) => s.unmatched)
-                      .slice(0, 20)
-                      .join('、')}
-                  </p>
+                  {allUnmatched.length > 0 && (
+                    <p className="break-words leading-relaxed">
+                      {allUnmatched.slice(0, 20).join('、')}
+                      {allUnmatched.length > 20
+                        ? ` ……（${t('album.unmatchedMore', { count: allUnmatched.length - 20 })}）`
+                        : ''}
+                    </p>
+                  )}
                 </div>
               )}
             </div>
@@ -317,10 +368,10 @@ export function AlbumControls() {
 
           <div className="space-y-1.5">
             <div className="font-medium text-text-secondary">{t('album.logs')}</div>
-            <pre
-              className="max-h-32 overflow-auto rounded-[8px] border border-border bg-bg-canvas p-2.5 font-mono text-[11px] leading-5 text-text-secondary whitespace-pre-wrap break-words"
-              aria-live="polite"
-            >
+            <span className="sr-only" aria-live="polite">
+              {lines[lines.length - 1] ?? ''}
+            </span>
+            <pre className="max-h-32 overflow-auto rounded-md border border-border bg-bg-canvas p-2.5 font-mono text-caption leading-5 text-text-secondary whitespace-pre-wrap break-words">
               {lines.length ? [...lines].reverse().join('\n') : t('album.idle')}
             </pre>
           </div>
@@ -332,6 +383,7 @@ export function AlbumControls() {
 
 function AlbumReviewPanel({ review }: { review: AlbumReview }) {
   const { t } = useTranslation();
+  const saving = useAlbum((state) => state.saving);
   const [remember, setRemember] = useState(false);
   const [choices, setChoices] = useState(new Map<number, string>());
   const panel = useRef<HTMLDivElement>(null);
@@ -342,14 +394,14 @@ function AlbumReviewPanel({ review }: { review: AlbumReview }) {
   }, [review]);
 
   return (
-    <div ref={panel} className="rounded-[8px] border border-warning/50 bg-bg-canvas p-3 space-y-2">
+    <div ref={panel} className="rounded-md border border-warning/50 bg-bg-canvas p-3 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-semibold">{t('album.reviewTitle', { count: review.rows.length })}</span>
         <button
           type="button"
           className="mp-btn mp-btn-sm mp-btn-primary"
-          disabled={!choices.size}
-          onClick={() => applyAlbumChoices(review, choices, remember)}
+          disabled={!choices.size || saving}
+          onClick={() => void applyAlbumChoices(review, choices, remember)}
         >
           {t('album.reviewApply', { count: choices.size })}
         </button>
@@ -357,7 +409,7 @@ function AlbumReviewPanel({ review }: { review: AlbumReview }) {
       <p className="text-text-muted leading-relaxed">{t(review.report.status === 'failed' ? 'album.reviewFailedHint' : 'album.reviewHint')}</p>
       {!review.overwrite && review.report.status === 'succeeded' && (
         <label className="flex items-start gap-2 cursor-pointer select-none">
-          <input type="checkbox" className="mt-0.5 accent-accent" checked={remember}
+          <input type="checkbox" className="mt-0.5" checked={remember}
             onChange={(event) => setRemember(event.target.checked)} />
           {t('album.rememberChoices')}
         </label>
@@ -369,12 +421,17 @@ function AlbumReviewPanel({ review }: { review: AlbumReview }) {
             <div className="flex flex-wrap gap-2">
               {candidates.map((name) => {
                 const selected = choices.get(i) === name;
-                const taken = [...choices].some(([j, value]) => j !== i && review.rows[j]?.tab === tab && value === name);
+                const nameKey = resolveAlbumItemId(tab, name) ?? name;
+                const taken = [...choices].some(
+                  ([j, value]) =>
+                    j !== i &&
+                    review.rows[j]?.tab === tab &&
+                    (resolveAlbumItemId(tab, value) ?? value) === nameKey,
+                );
                 return (
                   <label key={name} className={clsx('mp-btn mp-btn-sm', taken ? 'opacity-50' : 'cursor-pointer')}>
                     <input
                       type="checkbox"
-                      className="accent-accent"
                       checked={selected}
                       disabled={taken}
                       onChange={() => {

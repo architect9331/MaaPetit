@@ -15,25 +15,16 @@ const workspace = readFileSync(
   new URL('../src/components/shell/DesktopMainWorkspace.tsx', import.meta.url),
   'utf8',
 );
+const tabRail = readFileSync(
+  new URL('../src/components/ui/TabRail.tsx', import.meta.url),
+  'utf8',
+);
 
 describe('closable desktop flow tab layout and scoping contract', () => {
   it('locks the approved timing constants (350ms hover / 300ms active guard / 200ms hover arm)', () => {
     expect(FLOW_TAB_HOVER_REVEAL_MS).toBe(350);
     expect(FLOW_TAB_ACTIVE_ARM_DELAY_MS).toBe(300);
     expect(FLOW_TAB_HOVER_ARM_DELAY_MS).toBe(200);
-  });
-
-  it('scopes tighter rail gap, optical label alignment, and theme-aware inactive hover background to the desktop flow rail', () => {
-    expect(css).toMatch(/\.mp-rail-scroll\.mp-flow-rail-scroll\s*\{[^}]*gap:\s*2px;/s);
-    expect(css).toMatch(/\.mp-flow-rail-scroll\s*\{[^}]*--mp-flow-tab-hover:\s*color-mix\(/s);
-    expect(css).toMatch(/html\.dark\s+\.mp-flow-rail-scroll\s*\{[^}]*--mp-flow-tab-hover:\s*color-mix\(/s);
-    expect(css).toMatch(/\.mp-flow-rail-scroll\s*>\s*\.mp-rail-tab\s*\{[^}]*line-height:\s*20px;/s);
-    expect(css).toMatch(
-      /\.mp-flow-rail-scroll\s*>\s*\.mp-rail-tab\s*>\s*\.truncate\s*\{[^}]*padding-bottom:\s*1px;/s,
-    );
-    expect(css).toMatch(
-      /\.mp-flow-rail-scroll\s*>\s*\.mp-rail-tab:not\(\.active\):not\(\.is-active\):hover\s*\{[^}]*background:\s*var\(--mp-flow-tab-hover\);/s,
-    );
   });
 
   it('keeps closable tab width stable at 18px inline padding and shifts label -6px when close is visible', () => {
@@ -60,16 +51,19 @@ describe('closable desktop flow tab layout and scoping contract', () => {
     expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
   });
 
-  it('wires scoped rail class, canCloseFlowTab, closing-tab interaction guards, mobile reset, and 14px close icon in DesktopMainWorkspace', () => {
-    expect(workspace).toContain('className="relative mp-rail-scroll mp-flow-rail-scroll mp-has-selection-indicator"');
+  it('wires the editable TabRail, canCloseFlowTab, closing-tab guards, mobile reset, and 14px close icon', () => {
+    expect(workspace).toContain('mode="editable"');
+    expect(workspace).not.toContain('mp-workflow-tabs');
     expect(workspace).toContain('if (isMobile) return new Set<string>();');
     expect(workspace).toContain('const isClosing = closingTabSet.has(inst.id);');
     expect(workspace).toContain('const canClose = canCloseFlowTab({');
-    expect(workspace).toContain('if (isClosing || isEditing) return;');
-    expect(workspace).toContain("!isEditing && (canClose || isClosing) && 'mp-rail-tab-closable'");
-    expect(workspace).toContain("isCloseVisible && 'is-close-visible'");
-    expect(workspace).toContain("isCloseArmed && 'is-close-armed'");
-    expect(workspace).toContain('<X className="w-3.5 h-3.5" strokeWidth={2} />');
+    expect(workspace).not.toContain("addEventListener('wheel'");
+    expect(tabRail).toContain('className="relative mp-rail-scroll mp-has-selection-indicator"');
+    expect(tabRail).toContain("'relative z-[1] group mp-rail-tab max-w-[168px]'");
+    expect(tabRail).toContain("hasCloseLayout && 'mp-rail-tab-closable'");
+    expect(tabRail).toContain("close?.isCloseVisible && 'is-close-visible'");
+    expect(tabRail).toContain("close?.isCloseArmed && 'is-close-armed'");
+    expect(tabRail).toContain('<X className="w-3.5 h-3.5" strokeWidth={2} />');
   });
 });
 

@@ -11,7 +11,7 @@ use tokio::sync::oneshot::Sender;
 use tokio_util::task::TaskTracker;
 
 use crate::StopSignal;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -175,6 +175,12 @@ impl TaskRunState {
         }
         self.overall_status = Some("Running".into());
     }
+
+    pub(super) fn mark_submission_failed(&mut self, selected: Option<&str>) {
+        if let Some(key) = selected {
+            self.statuses.insert(key.into(), "failed".into());
+        }
+    }
 }
 
 /// Host dispatch source, persisted with the same spelling as the live state.
@@ -247,6 +253,8 @@ pub struct InstanceRuntime {
     pub controller: Option<ManagedController>,
     /// 当前控制器的配置（用于 ControllerPool 引用管理）
     pub controller_config: Option<ControllerConfig>,
+    /// Actual native window capture target, never inferred from the preferred method.
+    pub(super) isolated_window: Option<u64>,
     pub tasker: Option<BoundTasker>,
     pub(super) agents: Vec<Agent>,
     /// 启动批次代数（用于识别 Agent 启动期间穿插的 stop/重启请求）
@@ -257,6 +265,16 @@ pub struct InstanceRuntime {
     pub(super) stop: StopSignal,
     /// 任务运行状态（后端管理，单一真相来源）
     pub task_run_state: TaskRunState,
+    /// 当前分段之后仍待执行的分段数（为 0 时最后一个任务结束才触发整轮完成事件）
+    pub(super) remaining_segments: usize,
+    /// 仅属于当前分段 Tasker 的原生任务 ID（供 TaskGroup 查询状态，避免跨分段查旧 ID）
+    pub(super) segment_task_ids: Vec<i64>,
+    /// 已加载资源包中绑定宿主机特权动作的节点名集合（规范化小写）
+    pub(super) resource_privileged_nodes: HashSet<String>,
+    /// 当前运行期（含桌面端提交）涉及宿主机特权动作的任务 ID 集合
+    pub(super) privileged_task_ids: HashSet<i64>,
+    /// 当前运行期（含桌面端提交）绑定宿主机特权动作的节点名集合（规范化小写）
+    pub(super) runtime_privileged_nodes: HashSet<String>,
 }
 
 impl InstanceRuntime {
@@ -291,6 +309,37 @@ impl InstanceRuntime {
         }
         self.connection = None;
         Ok(())
+    }
+
+    pub(super) fn known_privileged_nodes(&self) -> HashSet<String> {
+        let mut nodes = self.resource_privileged_nodes.clone();
+        nodes.extend(self.runtime_privileged_nodes.iter().cloned());
+        nodes
+    }
+
+    pub(super) fn record_submitted_task(
+        &mut self,
+        task_id: i64,
+        entry: &str,
+        pipeline_override: &str,
+    ) {
+        let known = self.known_privileged_nodes();
+        let (is_priv, priv_nodes) =
+            crate::pipeline_guard::inspect_submitted_task(entry, pipeline_override, &known);
+        if is_priv {
+            self.privileged_task_ids.insert(task_id);
+        }
+        self.runtime_privileged_nodes.extend(priv_nodes);
+    }
+
+    pub(super) fn record_submitted_override(&mut self, task_id: i64, pipeline_override: &str) {
+        let known = self.known_privileged_nodes();
+        let (is_priv, priv_nodes) =
+            crate::pipeline_guard::inspect_submitted_override(pipeline_override, &known);
+        if is_priv {
+            self.privileged_task_ids.insert(task_id);
+        }
+        self.runtime_privileged_nodes.extend(priv_nodes);
     }
 }
 
@@ -363,13 +412,15 @@ impl LogBuffer {
 pub struct MaaState {
     /// All accepted runs, including reporting after the requesting client disconnects.
     pub runs: TaskTracker,
+    #[cfg(windows)]
+    pub(super) uid_mask: std::sync::OnceLock<std::sync::mpsc::SyncSender<()>>,
     pub library: Library,
     pub resource_dir: Mutex<Option<PathBuf>>,
     pub(crate) instances: Mutex<HashMap<String, InstanceRuntime>>,
     /// 协调更新安装/重启与任务启动，避免在任务运行或启动窗口期触发自动重启
     pub(super) installing: Mutex<bool>,
     /// Controller 连接池：相同配置的 Controller 复用同一个 MaaControllerHandle
-    pub controller_pool: Mutex<HashMap<ControllerConfig, ManagedController>>,
+    pub controller_pool: Mutex<HashMap<ControllerConfig, (ManagedController, Option<u64>)>>,
     pub(super) devices: Devices,
     /// Portal ScreenCast 会话的 restore token（仅存内存，不落盘）
     pub portal_restore_token: Mutex<Option<String>>,
@@ -380,6 +431,30 @@ pub struct MaaState {
 }
 
 impl MaaState {
+    /// Per-client, per-instance scope for optional local geometry annotations.
+    pub fn video_channel(id: &str) -> String {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut key = DefaultHasher::new();
+        id.hash(&mut key);
+        format!("MaaPetitVideo-{}-{:016x}", std::process::id(), key.finish())
+    }
+
+    /// Sample the controller cache without a new capture or a lock over native work.
+    pub fn debug_video_frame(&self, id: &str) -> Option<(i32, i32, usize, Vec<u8>)> {
+        let (controller, index) = {
+            let instances = self.instances.try_lock().ok()?;
+            let instance = instances.get(id)?;
+            (instance.controller.clone()?, instance.task_run_state.current_task_index)
+        };
+        let frame = controller.cached_image().ok()?;
+        let (w, h) = (frame.width(), frame.height());
+        if !(1..=8192).contains(&w) || !(1..=8192).contains(&h) || frame.channels() != 3 {
+            return None;
+        }
+        let bytes = frame.raw_data()?;
+        (bytes.len() == (w * h * 3) as usize).then(|| (w, h, index, bytes.to_vec()))
+    }
+
     /// 清理所有实例的 agent 子进程
     pub fn cleanup_all_agent_children(&self) {
         let agents: Vec<_> = {
@@ -440,10 +515,18 @@ pub struct TaskStart {
     pub pi_envs: Option<HashMap<String, String>>,
     pub reset_state: bool,
     pub controller_info: Option<ControllerInfo>,
+    /// 本分段之后尚未提交的分段数量（用于抑制中间分段提前触发 tasks-completed）。
+    pub remaining_segments: usize,
+    /// 首批提交时为后续分段预置 `"pending"` 状态的选中任务 ID 列表。
+    pub extra_pending_selected_ids: Vec<String>,
+    /// 多分段运行时首段传给遥测的完整任务名列表。
+    pub all_task_names: Option<Vec<String>>,
 }
 
 /// A single handoff from a prepared client to the host-owned run.
 pub struct Prepared {
     pub request: TaskStart,
     pub reply: Sender<Result<Vec<i64>, String>>,
+    /// Host-private continuation payload (multi-segment launch & reconnect plan).
+    pub extra: Option<Box<dyn std::any::Any + Send>>,
 }

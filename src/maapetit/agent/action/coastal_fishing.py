@@ -34,7 +34,7 @@ import math
 import os
 from pathlib import Path
 import time as wall_time
-from typing import TypedDict, assert_never
+from typing import Any, TypedDict, assert_never
 
 import cv2
 import numpy as np
@@ -96,8 +96,8 @@ from maapetit.agent.coastal_vision import (
 )
 from maapetit.agent.daily.exploration import DialogueDetector
 from maapetit.agent.daily.runtime import Runtime
-from maapetit.agent import debug_hud
-from maapetit.agent.game_view import DisplayProfile
+from maapetit.agent import debug_hud, video_annotations
+from maapetit.agent.game_view import DisplayProfile, horizontal_scale_of
 from maapetit.agent.network_recovery import (
     NetworkFatal,
     NetworkOk,
@@ -168,6 +168,11 @@ from maapetit.agent.protocols import (
 from maapetit.agent.registration import agent_action
 from maapetit.agent.task_control import active_clock, task_time
 from maapetit.agent.time_budget import TimeBudget, start_budget, stop_budget, timed, timed_fn
+
+
+def _hs_kwargs(hs: float) -> dict[str, Any]:
+    """Only forward the ultrawide kwarg when it applies (keeps 16:9 call signatures intact)."""
+    return {"horizontal_scale": hs} if hs < 0.999 else {}
 
 
 def _cancel_fish_cooldown_s(cancel_reason: str | None) -> float:
@@ -743,6 +748,68 @@ class _CastTargetLost:
 _COASTAL_MODE_CONFIG = FishingModeConfig(mode_label="海岸巡逻钓鱼")
 
 
+def _build_coastal_tracker_meta(
+    *,
+    target_quality: str,
+    cast_strategy_key: str,
+    maa_task_id: int | None,
+    motion_lead: bool,
+    adaptive_predict: bool,
+) -> dict[str, object]:
+    meta: dict[str, object] = {
+        "target_quality": target_quality,
+        "cast_strategy": cast_strategy_key,
+        "maa_task_id": maa_task_id,
+    }
+    if cast_strategy_key == "adaptive_flick":
+        meta["motion_lead"] = motion_lead
+    elif cast_strategy_key == "independent_reticle":
+        meta["cast_aim_adaptive_predict"] = adaptive_predict
+    return meta
+
+
+def _build_coastal_telemetry_extra(
+    *,
+    budget: TimeBudget | None,
+    aim_s: float,
+    cast_strategy_key: str,
+    motion_lead: bool,
+    cast_aim_adaptive_predict: bool,
+    cast_aim_status: Mapping[str, object] | None,
+) -> dict[str, object]:
+    extra: dict[str, object] = {}
+    aim_rounded = round(aim_s, 1)
+    if aim_rounded > 0.0:
+        extra["aim_s"] = aim_rounded
+    if budget is not None:
+        bite_s = round(budget.get("bite_wait") + budget.get("settle"), 1)
+        reel_s = round(budget.get("reel"), 1)
+        eat_s = round(budget.get("eat"), 1)
+        verify_s = round(budget.get("verify"), 1)
+        pier_s = round(budget.get("pier"), 1)
+        if bite_s > 0.0:
+            extra["bite_s"] = bite_s
+        if reel_s > 0.0:
+            extra["reel_s"] = reel_s
+        if eat_s > 0.0:
+            extra["eat_s"] = eat_s
+        if verify_s > 0.0:
+            extra["verify_s"] = verify_s
+        if pier_s > 0.0:
+            extra["pier_s"] = pier_s
+    if cast_strategy_key == "adaptive_flick":
+        extra["motion_lead"] = motion_lead
+    elif cast_strategy_key == "independent_reticle":
+        extra["cast_aim_adaptive_predict"] = cast_aim_adaptive_predict
+        if cast_aim_status:
+            src = cast_aim_status.get("source")
+            if isinstance(src, str) and src:
+                extra["cast_aim_source"] = src
+            raw_cal_s = cast_aim_status.get("cal_s")
+            if isinstance(raw_cal_s, (int, float)) and float(raw_cal_s) > 0.0:
+                extra["cast_aim_cal_s"] = round(float(raw_cal_s), 1)
+    return extra
+
 
 @agent_action("maapetit.coastal_fishing")
 class CoastalFishingAction(CustomAction):
@@ -797,7 +864,9 @@ class CoastalFishingAction(CustomAction):
         # 1. Confirm after walking momentum settles.
         runtime.sleep(0.15)
         frame1 = runtime.capture()
-        raw_f1 = detect_fish_shadows(frame1, max_y=COASTAL_FISH_MAX_Y, tracker=tracker)
+        raw_f1 = detect_fish_shadows(
+            frame1, max_y=COASTAL_FISH_MAX_Y, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+        )
         f1 = select_fish_shadows(
             [
                 f
@@ -821,7 +890,9 @@ class CoastalFishingAction(CustomAction):
             if runtime.stopped:
                 return (None, yaw_dx)
             frame2 = runtime.capture()
-            raw_f2 = detect_fish_shadows(frame2, max_y=COASTAL_FISH_MAX_Y, tracker=tracker)
+            raw_f2 = detect_fish_shadows(
+                frame2, max_y=COASTAL_FISH_MAX_Y, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+            )
             f2 = select_fish_shadows(
                 [
                     f
@@ -873,6 +944,7 @@ class CoastalFishingAction(CustomAction):
             nonlocal no_nearby_fish_streak, last_escape_check_at
             if drop_xy is None:
                 return False
+            video_annotations.publish_focus(video_annotations.Focus.FLOAT, drop_xy)
             if last_escape_check_at is None:
                 last_escape_check_at = bite_start
             # Real bites on hooked fish arrive in ~4.5-7.5s. If >= 7.5s pass and no fish shadow
@@ -881,8 +953,11 @@ class CoastalFishingAction(CustomAction):
                 return False
             last_escape_check_at = now_b
             dx0, dy0 = drop_xy
-            ocean_b = segment_open_ocean(frame, tracker=tracker)
-            detected_b = detect_fish_shadows(frame, ocean_mask=ocean_b, max_y=COASTAL_FISH_MAX_Y, tracker=tracker)
+            ocean_b = segment_open_ocean(frame, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
+            detected_b = detect_fish_shadows(
+                frame, ocean_mask=ocean_b, max_y=COASTAL_FISH_MAX_Y, tracker=tracker,
+                **_hs_kwargs(horizontal_scale_of(runtime)),
+            )
             nearby = [f for f in detected_b if ((f.cx - dx0) ** 2 + (f.cy - dy0) ** 2) ** 0.5 <= 185.0]
             if not nearby:
                 no_nearby_fish_streak += 1
@@ -915,7 +990,7 @@ class CoastalFishingAction(CustomAction):
             and outcome.is_radiant
             and not outcome.stopped
         ):
-            emit_radiant_catch(fish_name=outcome.name, cast_index=cast_idx)
+            emit_radiant_catch(mode="coastal", fish_name=outcome.name, cast_index=cast_idx)
         return outcome
 
     @staticmethod
@@ -992,7 +1067,9 @@ class CoastalFishingAction(CustomAction):
                 cur_f = runtime.capture()
                 oc = None
                 if stop_on_ocean or stop_on_front_ocean or stop_on_shore_lane or stop_on_pier:
-                    oc, pier_m = segment_coastal_scene(cur_f, tracker=tracker)
+                    oc, pier_m = segment_coastal_scene(
+                        cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+                    )
                     oh, ow = oc.shape[:2]
                     front_corridor = oc[: int(oh * 0.58), int(ow * 0.25) : int(ow * 0.75)]
                     if stop_on_pier and pier_m is not None:
@@ -1004,7 +1081,9 @@ class CoastalFishingAction(CustomAction):
                     if stop_on_front_ocean and _ahead_corridor_water_ratio(oc) >= 0.22:
                         return "ocean"
                     if stop_on_shore_lane and ocean_side in ("left", "right"):
-                        steer_oc = extend_ocean_with_surf(cur_f, oc, pier_mask=pier_m)
+                        steer_oc = extend_ocean_with_surf(
+                            cur_f, oc, pier_mask=pier_m, **_hs_kwargs(horizontal_scale_of(runtime)),
+                        )
                         coast_g = analyze_coastline(
                             cur_f,
                             ocean_side,
@@ -1032,10 +1111,13 @@ class CoastalFishingAction(CustomAction):
                             return "ocean"
                 if stop_if_ocean_lost:
                     if oc is None:
-                        oc = segment_open_ocean(cur_f, tracker=tracker)
+                        oc = segment_open_ocean(cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
                     if float(np.mean(oc > 0)) < min_ocean_ratio:
                         return "ocean_lost"
-                mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc)
+                mot = coastal_scene_motion(
+                    prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc,
+                    **_hs_kwargs(horizontal_scale_of(runtime)),
+                )
                 prev_f = cur_f
                 # Ignore the initial ~0.25s character turn-around animation (especially when
                 # pressing backward/strafe) so smooth beaches never abort retreats prematurely.
@@ -1081,11 +1163,11 @@ class CoastalFishingAction(CustomAction):
         def _seg(frame: Frame) -> tuple[Frame, Frame | None]:
             if segment_fn is not None:
                 return segment_fn(frame)
-            return segment_coastal_scene(frame, tracker=tracker)
+            return segment_coastal_scene(frame, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
 
         def _eff_ocean(frame: Frame, oc: Frame, pr: Frame | None) -> Frame:
             if frame.ndim == 3 and oc.shape == frame.shape[:2]:
-                return extend_ocean_with_surf(frame, oc, pier_mask=pr)
+                return extend_ocean_with_surf(frame, oc, pier_mask=pr, **_hs_kwargs(horizontal_scale_of(runtime)))
             return oc
 
         def _align_side_on_ocean(frame: Frame, ocean_mask: Frame) -> tuple[str, Frame]:
@@ -1276,7 +1358,7 @@ class CoastalFishingAction(CustomAction):
                 _nav_ctrl.relative_camera(runtime.controller, -scan_sign * 240, 0)
                 runtime.sleep(0.08)
             chk_f = runtime.capture()
-            chk_oc, _ = segment_coastal_scene(chk_f, tracker=tracker)
+            chk_oc, _ = segment_coastal_scene(chk_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
             return detect_ocean_side(chk_f, ocean_mask=chk_oc) or last_ocean_side
 
         # 1. Clean in-place 360-degree top-down camera scan first (with peak-sliver + surf lock).
@@ -1314,7 +1396,9 @@ class CoastalFishingAction(CustomAction):
                 runtime,
                 adapter,
                 player_name=self._cached_player_name,
-                segment_fn=lambda f: segment_coastal_scene(f, tracker=tracker)[0],
+                segment_fn=lambda f: segment_coastal_scene(
+                    f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+                )[0],
                 label="海岸巡逻自动钓鱼",
                 **_tracker_px_per_deg_kwargs(tracker),
             )
@@ -1339,7 +1423,9 @@ class CoastalFishingAction(CustomAction):
                 _nav_ctrl.relative_camera(runtime.controller, scan_sign * 240, 0)
                 runtime.sleep(0.08)
                 f_turn = runtime.capture()
-                oc_turn, _ = segment_coastal_scene(f_turn, tracker=tracker)
+                oc_turn, _ = segment_coastal_scene(
+                    f_turn, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+                )
                 if float(np.mean(oc_turn > 0)) >= 0.05:
                     pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=6, dy_step=220)
                     return (_align_side_on_ocean(f_turn, oc_turn), True)
@@ -1357,7 +1443,9 @@ class CoastalFishingAction(CustomAction):
                 return (None, False)
             if walk_res == "ocean":
                 f_hit = runtime.capture()
-                oc_hit, _ = segment_coastal_scene(f_hit, tracker=tracker)
+                oc_hit, _ = segment_coastal_scene(
+                    f_hit, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+                )
                 pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=6, dy_step=220)
                 return (_align_side_on_ocean(f_hit, oc_hit), True)
             if walk_res == "stalled":
@@ -1386,7 +1474,9 @@ class CoastalFishingAction(CustomAction):
                     return (None, False)
                 if strafe_res == "ocean":
                     f_hit = runtime.capture()
-                    oc_hit, _ = segment_coastal_scene(f_hit, tracker=tracker)
+                    oc_hit, _ = segment_coastal_scene(
+                        f_hit, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+                    )
                     pitch_to_top_down(runtime, adapter, _COASTAL_MODE_CONFIG, steps=6, dy_step=220)
                     return (_align_side_on_ocean(f_hit, oc_hit), True)
 
@@ -1506,8 +1596,12 @@ class CoastalFishingAction(CustomAction):
                 if servo.progress_yaw_dx >= min(cfg.converge_start_dx, cfg.min_turn_dx):
                     cur_f = runtime.capture()
                     if cur_f.ndim == 3 and cur_f.size > 0:
-                        raw_oc, pier_m = segment_coastal_scene(cur_f, tracker=tracker)
-                        oc = extend_ocean_with_surf(cur_f, raw_oc, pier_mask=pier_m)
+                        raw_oc, pier_m = segment_coastal_scene(
+                            cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+                        )
+                        oc = extend_ocean_with_surf(
+                            cur_f, raw_oc, pier_mask=pier_m, **_hs_kwargs(horizontal_scale_of(runtime)),
+                        )
                         oc_px = int(np.count_nonzero(oc))
                         ahead_w = _ahead_corridor_water_ratio(oc)
                         if oc_px >= cfg.min_ocean_px:
@@ -1572,8 +1666,12 @@ class CoastalFishingAction(CustomAction):
                 chk_f = runtime.capture()
                 if chk_f.ndim != 3 or chk_f.size == 0:
                     break
-                chk_raw, chk_pier = segment_coastal_scene(chk_f, tracker=tracker)
-                chk_oc = extend_ocean_with_surf(chk_f, chk_raw, pier_mask=chk_pier)
+                chk_raw, chk_pier = segment_coastal_scene(
+                    chk_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+                )
+                chk_oc = extend_ocean_with_surf(
+                    chk_f, chk_raw, pier_mask=chk_pier, **_hs_kwargs(horizontal_scale_of(runtime)),
+                )
                 post_ocean_px = int(np.count_nonzero(chk_oc))
                 post_ocean_ratio = float(post_ocean_px) / float(max(1, chk_oc.size))
                 post_ahead_water = _ahead_corridor_water_ratio(chk_oc)
@@ -1822,12 +1920,16 @@ class CoastalFishingAction(CustomAction):
                     break
 
                 cur_f = runtime.capture()
-                oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
+                oc_c, pr_c = segment_coastal_scene(
+                    cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+                )
                 p_st = analyze_pier_obstacle(pr_c)
                 # Use surf-extended ocean for shoreline-lane reacquisition once the pier has
                 # scrolled off screen so wide daytime surf foam never delays return exit.
                 coast_oc = (
-                    extend_ocean_with_surf(cur_f, oc_c, pier_mask=pr_c)
+                    extend_ocean_with_surf(
+                        cur_f, oc_c, pier_mask=pr_c, **_hs_kwargs(horizontal_scale_of(runtime)),
+                    )
                     if p_st.total_px < 3500
                     else oc_c
                 )
@@ -1837,7 +1939,10 @@ class CoastalFishingAction(CustomAction):
                     desired_offset_px=desired_offset_px,
                     ocean_mask=coast_oc,
                 )
-                mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
+                mot = coastal_scene_motion(
+                    prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c,
+                    **_hs_kwargs(horizontal_scale_of(runtime)),
+                )
                 last_mot = mot
                 prev_f = cur_f
 
@@ -1862,6 +1967,7 @@ class CoastalFishingAction(CustomAction):
                     hint_xy=(last_pose.x, last_pose.y),
                     ocean_side=ocean_side,
                     vo_anchor=vo_anchor,
+                    **_hs_kwargs(horizontal_scale_of(runtime)),
                 )
                 if pose is not None and pose.keyframe == "live_vo":
                     vo_step_px = math.hypot(pose.x - last_pose.x, pose.y - last_pose.y)
@@ -2112,10 +2218,14 @@ class CoastalFishingAction(CustomAction):
         if reacquired:
             return "ok"
         final_f = runtime.capture()
-        final_oc, final_pr = segment_coastal_scene(final_f, tracker=tracker)
+        final_oc, final_pr = segment_coastal_scene(
+            final_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+        )
         final_p = analyze_pier_obstacle(final_pr)
         final_coast_oc = (
-            extend_ocean_with_surf(final_f, final_oc, pier_mask=final_pr)
+            extend_ocean_with_surf(
+                final_f, final_oc, pier_mask=final_pr, **_hs_kwargs(horizontal_scale_of(runtime)),
+            )
             if final_p.total_px < 3500
             else final_oc
         )
@@ -2179,6 +2289,7 @@ class CoastalFishingAction(CustomAction):
                 ocean_mask=ocean_mask,
                 ocean_side=ocean_side,
                 min_inliers=12,
+                **_hs_kwargs(horizontal_scale_of(runtime)),
             )
             if pose is not None and pose.inliers < 12:
                 return (None, None)
@@ -2208,7 +2319,9 @@ class CoastalFishingAction(CustomAction):
                 # Refresh live feet-on-pier state after 3-DOF motion so Step 0 never backs up on stale data.
                 fresh_f = runtime.capture()
                 if fresh_f.size > 0:
-                    _, fresh_pr = segment_coastal_scene(fresh_f, tracker=tracker)
+                    _, fresh_pr = segment_coastal_scene(
+                        fresh_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+                    )
                     fresh_p = analyze_pier_obstacle(fresh_pr)
                     near_feet_px = fresh_p.near_feet_px if isinstance(fresh_p, PierDetected) else 0
 
@@ -2238,11 +2351,16 @@ class CoastalFishingAction(CustomAction):
                     if runtime.stopped:
                         break
                     cur_b = runtime.capture()
-                    oc_b, pr_b = segment_coastal_scene(cur_b, tracker=tracker)
+                    oc_b, pr_b = segment_coastal_scene(
+                        cur_b, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+                    )
                     p_b = analyze_pier_obstacle(pr_b)
                     if not isinstance(p_b, PierDetected) or p_b.near_feet_px < 4000:
                         break
-                    if coastal_scene_motion(prev_b, cur_b, ocean_side=ocean_side, ocean_mask=oc_b) < 1.1:
+                    if coastal_scene_motion(
+                        prev_b, cur_b, ocean_side=ocean_side, ocean_mask=oc_b,
+                        **_hs_kwargs(horizontal_scale_of(runtime)),
+                    ) < 1.1:
                         back_stalls += 1
                         if back_stalls >= 3:
                             break
@@ -2294,9 +2412,14 @@ class CoastalFishingAction(CustomAction):
                 if fwd_b in held_set:
                     forward_s += dt
 
-                oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
+                oc_c, pr_c = segment_coastal_scene(
+                    cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+                )
                 p_st = analyze_pier_obstacle(pr_c)
-                mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
+                mot = coastal_scene_motion(
+                    prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c,
+                    **_hs_kwargs(horizontal_scale_of(runtime)),
+                )
                 prev_f = cur_f
                 if inland_b in held_set and mot >= 1.3:
                     # Diagonal (`forward + inland`) moves ~0.7x sideways per second compared to pure strafe.
@@ -2451,10 +2574,14 @@ class CoastalFishingAction(CustomAction):
             while not runtime.stopped:
                 cur_f = runtime.capture()
                 now_t = task_time.monotonic()
-                oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
+                oc_c, pr_c = segment_coastal_scene(
+                    cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+                )
                 p_st = analyze_pier_obstacle(pr_c)
                 coast_oc = (
-                    extend_ocean_with_surf(cur_f, oc_c, pier_mask=pr_c)
+                    extend_ocean_with_surf(
+                        cur_f, oc_c, pier_mask=pr_c, **_hs_kwargs(horizontal_scale_of(runtime)),
+                    )
                     if p_st.total_px < 3500
                     else oc_c
                 )
@@ -2464,7 +2591,10 @@ class CoastalFishingAction(CustomAction):
                     desired_offset_px=desired_offset_px,
                     ocean_mask=coast_oc,
                 )
-                mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
+                mot = coastal_scene_motion(
+                    prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c,
+                    **_hs_kwargs(horizontal_scale_of(runtime)),
+                )
                 prev_f = cur_f
 
                 pier_in_side_front = _is_pier_in_side_front(p_st, player_feet_y=player_feet_y)
@@ -2502,7 +2632,9 @@ class CoastalFishingAction(CustomAction):
             return False
 
         final_f = runtime.capture()
-        final_oc, _ = segment_coastal_scene(final_f, tracker=tracker)
+        final_oc, _ = segment_coastal_scene(
+            final_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)),
+        )
         final_coast = analyze_coastline(
             final_f,
             ocean_side,
@@ -2659,8 +2791,8 @@ class CoastalFishingAction(CustomAction):
             runtime.sleep(0.085)
             if step >= min_steps:
                 frame = runtime.capture()
-                ocean = segment_open_ocean(frame, tracker=tracker)
-                steer_ocean = extend_ocean_with_surf(frame, ocean)
+                ocean = segment_open_ocean(frame, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
+                steer_ocean = extend_ocean_with_surf(frame, ocean, **_hs_kwargs(horizontal_scale_of(runtime)))
                 coast = analyze_coastline(
                     frame,
                     new_side,
@@ -2686,8 +2818,8 @@ class CoastalFishingAction(CustomAction):
                         if runtime.stopped:
                             return new_side
                         frame2 = runtime.capture()
-                        ocean2 = segment_open_ocean(frame2, tracker=tracker)
-                        steer_ocean2 = extend_ocean_with_surf(frame2, ocean2)
+                        ocean2 = segment_open_ocean(frame2, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
+                        steer_ocean2 = extend_ocean_with_surf(frame2, ocean2, **_hs_kwargs(horizontal_scale_of(runtime)))
                         coast2 = analyze_coastline(
                             frame2,
                             new_side,
@@ -2765,15 +2897,19 @@ class CoastalFishingAction(CustomAction):
                 if runtime.stopped:
                     return
                 cur_f = runtime.capture()
-                oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker)
-                steer_oc = extend_ocean_with_surf(cur_f, oc_c, pier_mask=pr_c)
+                oc_c, pr_c = segment_coastal_scene(cur_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
+                steer_oc = extend_ocean_with_surf(
+                    cur_f, oc_c, pier_mask=pr_c, **_hs_kwargs(horizontal_scale_of(runtime))
+                )
                 coast_c = analyze_coastline(
                     cur_f,
                     ocean_side,
                     desired_offset_px=desired_offset_px,
                     ocean_mask=steer_oc,
                 )
-                mot = coastal_scene_motion(prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c)
+                mot = coastal_scene_motion(
+                    prev_f, cur_f, ocean_side=ocean_side, ocean_mask=oc_c, **_hs_kwargs(horizontal_scale_of(runtime))
+                )
                 prev_f = cur_f
 
                 if _pier_return_shoreline_reacquired(
@@ -2994,8 +3130,12 @@ class CoastalFishingAction(CustomAction):
                 if not need_seaward_return:
                     chk_f = runtime.capture()
                     if chk_f.ndim == 3 and chk_f.size > 0:
-                        oc_chk, pr_chk = segment_coastal_scene(chk_f, tracker=tracker)
-                        steer_chk = extend_ocean_with_surf(chk_f, oc_chk, pier_mask=pr_chk)
+                        oc_chk, pr_chk = segment_coastal_scene(
+                            chk_f, tracker=tracker, **_hs_kwargs(horizontal_scale_of(runtime))
+                        )
+                        steer_chk = extend_ocean_with_surf(
+                            chk_f, oc_chk, pier_mask=pr_chk, **_hs_kwargs(horizontal_scale_of(runtime))
+                        )
                         coast_chk = analyze_coastline(
                             chk_f,
                             ocean_side,
@@ -3149,6 +3289,12 @@ class CoastalFishingAction(CustomAction):
             warn_if_invalid_scheduled_footprints_time(runtime, footprints_state)
         target_quality = normalize_fish_target_quality(params.get("target_quality", "all"))
         cast_strategy = resolve_coastal_cast_strategy(params.get("cast_strategy"))
+        motion_lead = cast_strategy.key == "adaptive_flick" and params.get("motion_lead") is True
+        independent_tracker = (
+            CoastalAdaptiveTracker() if cast_strategy.aim_engine == "independent" else None
+        )
+        adaptive_predict = bool(params.get("cast_aim_adaptive_predict", False))
+        cast_aim_status: dict[str, object] = {}
         desired_offset_px = max(-40.0, min(260.0, float(params.get("coast_offset_px", 45.0))))
         auto_recover = not patrol_only and params.get("auto_recover") is True
         try:
@@ -3240,6 +3386,7 @@ class CoastalFishingAction(CustomAction):
         misses = 0
         hooked_lost = 0
         empty_casts = 0
+        aim_s = 0.0
         frames_seen = 0
         last_catch_at: float | None = None
         post_catch_wait_total = 0.0
@@ -3261,11 +3408,13 @@ class CoastalFishingAction(CustomAction):
             else FishingSessionTracker(
                 "coastal",
                 record_harvest=record_harvest,
-                meta={
-                    "target_quality": target_quality,
-                    "cast_strategy": cast_strategy.key,
-                    "maa_task_id": getattr(getattr(argv, "task_detail", None), "task_id", None),
-                },
+                meta=_build_coastal_tracker_meta(
+                    target_quality=target_quality,
+                    cast_strategy_key=cast_strategy.key,
+                    maa_task_id=getattr(getattr(argv, "task_detail", None), "task_id", None),
+                    motion_lead=motion_lead,
+                    adaptive_predict=adaptive_predict,
+                ),
                 clock=active_clock(),
             )
         )
@@ -3334,7 +3483,9 @@ class CoastalFishingAction(CustomAction):
                     pass
 
         def retry_candidates(frame: Frame) -> Iterator[FishShadow]:
-            fishes = detect_fish_shadows(frame, max_y=COASTAL_FISH_MAX_Y, tracker=adaptive_tracker)
+            fishes = detect_fish_shadows(
+                frame, max_y=COASTAL_FISH_MAX_Y, tracker=adaptive_tracker, **_hs_kwargs(horizontal_scale_of(runtime))
+            )
             return (fish for fish in fishes if self._is_reachable_fish(fish))
 
         def _stop_walking() -> None:
@@ -3450,7 +3601,7 @@ class CoastalFishingAction(CustomAction):
 
         def _find_coast(frame: Frame, *, after_pier: bool = False) -> tuple[str | None, Frame]:
             stop_pending = stop_ctrl.is_duration_reached if after_pier else _timed_stop_pending
-            ocean = segment_open_ocean(frame, tracker=adaptive_tracker)
+            ocean = segment_open_ocean(frame, tracker=adaptive_tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
             side = detect_ocean_side(frame, ocean_mask=ocean)
             if after_pier and side is not None and not runtime.stopped and not stop_pending():
                 # The last sidestep can leave the shore visible for one frame only.
@@ -3459,12 +3610,12 @@ class CoastalFishingAction(CustomAction):
                 if runtime.stopped or stop_pending():
                     return None, frame
                 frame = runtime.capture()
-                side = detect_ocean_side(frame, ocean_mask=segment_open_ocean(frame, tracker=adaptive_tracker))
+                side = detect_ocean_side(frame, ocean_mask=segment_open_ocean(frame, tracker=adaptive_tracker, **_hs_kwargs(horizontal_scale_of(runtime))))
             if side is not None:
                 return side, frame
 
             def _segment(f: Frame) -> tuple[Frame, Frame | None]:
-                return segment_open_ocean(f, tracker=adaptive_tracker), None
+                return segment_open_ocean(f, tracker=adaptive_tracker, **_hs_kwargs(horizontal_scale_of(runtime))), None
 
             for raised in (False, True):
                 if runtime.stopped or stop_pending():
@@ -3482,7 +3633,7 @@ class CoastalFishingAction(CustomAction):
                     runtime,
                     adapter,
                     player_name=self._cached_player_name,
-                    segment_fn=lambda f: segment_coastal_scene(f, tracker=adaptive_tracker)[0],
+                    segment_fn=lambda f: segment_coastal_scene(f, tracker=adaptive_tracker, **_hs_kwargs(horizontal_scale_of(runtime)))[0],
                     label="海岸巡逻自动钓鱼",
                     **_tracker_px_per_deg_kwargs(adaptive_tracker),
                 )
@@ -3662,6 +3813,19 @@ class CoastalFishingAction(CustomAction):
             ocean_side: str = detected_side
             ever_saw_coast = True
             sampler.submit(matched_startup_frame, "startup_ocean", meta={"frame_kind": "startup", "ocean_side": ocean_side})
+            if independent_tracker is not None and not patrol_only:
+                from maapetit.agent.action.cast_aim_mapping import ensure_cast_aim_ready
+
+                ensure_cast_aim_ready(
+                    runtime,
+                    adapter,
+                    fishing_vision,
+                    coastal_vision,
+                    mode="coastal",
+                    tracker=independent_tracker,
+                    auto_calibrate=bool(params.get("cast_aim_auto_calibrate", True)),
+                    status_out=cast_aim_status,
+                )
             side_cn = "左侧" if ocean_side == "left" else "右侧"
             runtime.log(f"已锁定最俯视视角，检测到海面位于画面{side_cn}，开始沿海岸线巡逻。", detail=True)
             last_loop_at = task_time.monotonic()
@@ -4062,7 +4226,7 @@ class CoastalFishingAction(CustomAction):
                     _nav_ctrl.relative_camera(runtime.controller, 0, 120)
                     last_pitch_keep_at = now
 
-                ocean, pier_mask = segment_coastal_scene(frame, tracker=adaptive_tracker)
+                ocean, pier_mask = segment_coastal_scene(frame, tracker=adaptive_tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
                 if adaptive_tracker.last_ocean_mode == "ema_tracked" and adaptive_tracker.fallback_streak == 1:
                     runtime.log(
                         f"当前海面处于光照过渡带，已切换跨帧 EMA 连续追踪（V≈{adaptive_tracker.ema_v:.0f}）。",
@@ -4083,6 +4247,7 @@ class CoastalFishingAction(CustomAction):
                             max_y=COASTAL_FISH_MAX_Y,
                             tracker=adaptive_tracker,
                             pier_mask=pier_mask,
+                            **_hs_kwargs(horizontal_scale_of(runtime)),
                         )
                         if now >= skip_fish_until
                         else []
@@ -4104,7 +4269,9 @@ class CoastalFishingAction(CustomAction):
                         else:
                             closer = range_retry.observe(castable, walk_clock.elapsed)
                             castable = [closer] if closer is not None else []
+                    video_annotations.publish_fish(raw_fishes, castable[0] if castable else None, eligible=castable)
                     if castable:
+                        video_annotations.publish("path", ())
                         _sync_sprint(frame, now, want=False)
                         best_fish = castable[0]
                         debug_hud.update_fishing(
@@ -4257,25 +4424,54 @@ class CoastalFishingAction(CustomAction):
                                         )
                                         post_catch_wait_count += 1
                                         last_catch_at = None
-                                    if cast_strategy.direct_first_move:
+                                    if cast_strategy.key == "flick_cast":
                                         adaptive_tracker.begin_flick(runtime, "coastal")
                                     with timed("cast"):
-                                        aim_res = aim_and_cast_reticle(
-                                            runtime,
-                                            adapter,
-                                            coastal_vision,
-                                            fishing_vision,
-                                            mode="strict",
-                                            initial_target=best_fish,
-                                            ocean_side=ocean_side,
-                                            target_quality=target_quality,
-                                            tracker=adaptive_tracker,
-                                            abort_check=lambda _frame, _ret: stop_ctrl.timed_stop(),
-                                            verify_fish_before_release=cast_strategy.verify_fish_before_release,
-                                            predictive_lead=cast_strategy.predictive_lead,
-                                            direct_first_move=cast_strategy.direct_first_move,
-                                        )
-                                    if cast_strategy.direct_first_move:
+                                        _aim_t0 = task_time.monotonic()
+                                        try:
+                                            if cast_strategy.aim_engine == "independent":
+                                                from maapetit.agent.cast_aim_entry import aim_and_cast_reticle_v2
+
+                                                aim_res = aim_and_cast_reticle_v2(
+                                                    runtime,
+                                                    adapter,
+                                                    coastal_vision,
+                                                    fishing_vision,
+                                                    mode="strict",
+                                                    initial_target=best_fish,
+                                                    ocean_side=ocean_side,
+                                                    target_quality=target_quality,
+                                                    abort_check=lambda _frame, _ret: stop_ctrl.timed_stop(),
+                                                    verify_fish_before_release=cast_strategy.verify_fish_before_release,
+                                                    predictive_lead=cast_strategy.predictive_lead,
+                                                    direct_first_move=cast_strategy.direct_first_move,
+                                                    calibration_mode="coastal",
+                                                    session_tracker=independent_tracker,
+                                                    adaptive_predict=adaptive_predict,
+                                                    horizontal_scale=horizontal_scale_of(runtime),
+                                                )
+                                            else:
+                                                aim_res = aim_and_cast_reticle(
+                                                    runtime,
+                                                    adapter,
+                                                    coastal_vision,
+                                                    fishing_vision,
+                                                    mode="strict",
+                                                    initial_target=best_fish,
+                                                    ocean_side=ocean_side,
+                                                    target_quality=target_quality,
+                                                    tracker=adaptive_tracker,
+                                                    abort_check=lambda _frame, _ret: stop_ctrl.timed_stop(),
+                                                    verify_fish_before_release=cast_strategy.verify_fish_before_release,
+                                                    predictive_lead=cast_strategy.predictive_lead,
+                                                    motion_lead=motion_lead,
+                                                    adaptive_mode="coastal" if cast_strategy.key == "adaptive_flick" else None,
+                                                    direct_first_move=cast_strategy.direct_first_move,
+                                                    **_hs_kwargs(horizontal_scale_of(runtime)),
+                                                )
+                                        finally:
+                                            aim_s += max(0.0, task_time.monotonic() - _aim_t0)
+                                    if cast_strategy.key == "flick_cast":
                                         adaptive_tracker.finish_flick(runtime, aim_res)
                                     if aim_res.status == "stopped" or runtime.stopped:
                                         return False
@@ -4345,6 +4541,26 @@ class CoastalFishingAction(CustomAction):
                                     else:
                                         if not isinstance(loop_outcome, _AimCancelled):
                                             casts += 1
+                                        # Close the moving-speed learning loop.
+                                        # Coastal CastEscaped only proves that no fish
+                                        # was detected outside the bobber radius; it is
+                                        # not positive proof that a tracked fish moved
+                                        # away.  Only real catches train here; confirmed
+                                        # detected escapes train in inland_lake_fishing.
+                                        if independent_tracker is not None:
+                                            if isinstance(loop_outcome, CastCaught):
+                                                promoted = independent_tracker.confirm_cast_caught()
+                                                if promoted is not None:
+                                                    runtime.log(
+                                                        "移动抛竿速度档自学习：实际钓获，"
+                                                        "直接档≤"
+                                                        f"{independent_tracker.moving_speed_range.direct_max_speed_px_s:.0f}px/s，"
+                                                        "预判档≤"
+                                                        f"{independent_tracker.moving_speed_range.predict_max_speed_px_s:.0f}px/s。",
+                                                        detail=True,
+                                                    )
+                                            else:
+                                                independent_tracker.clear_release_attempt()
                                         if isinstance(loop_outcome, CastStopped) or (runtime.stopped and not isinstance(loop_outcome, CastCaught)):
                                             return False
                                         aim_extra_meta = {
@@ -4577,7 +4793,7 @@ class CoastalFishingAction(CustomAction):
                 # Extend deep-ocean mask across attached bright cool-white surf foam for steering
                 # only (fish detection still uses the strict deep-water `ocean` mask) so wide sunlit
                 # surf bands never steer the player into the invisible water collider.
-                steer_ocean = extend_ocean_with_surf(frame, ocean, pier_mask=pier_mask)
+                steer_ocean = extend_ocean_with_surf(frame, ocean, pier_mask=pier_mask, **_hs_kwargs(horizontal_scale_of(runtime)))
                 coast = analyze_coastline(
                     frame,
                     ocean_side,
@@ -4862,7 +5078,7 @@ class CoastalFishingAction(CustomAction):
                                 runtime.sleep(0.12)
                                 if runtime.stopped:
                                     break
-                                _, pr_b = segment_coastal_scene(runtime.capture(), tracker=adaptive_tracker)
+                                _, pr_b = segment_coastal_scene(runtime.capture(), tracker=adaptive_tracker, **_hs_kwargs(horizontal_scale_of(runtime)))
                                 if (
                                     pr_b is None
                                     or pr_b.shape[0] < 460
@@ -5464,7 +5680,7 @@ class CoastalFishingAction(CustomAction):
                     stall_ticks = 0
                 else:
                     if not place_history or walk_clock.elapsed - last_place_sample_walk >= 0.65:
-                        curr_feat = extract_shore_features(frame, ocean_mask=steer_ocean)
+                        curr_feat = extract_shore_features(frame, ocean_mask=steer_ocean, **_hs_kwargs(horizontal_scale_of(runtime)))
                         stagnant_match: tuple[float, int, float, float] | None = None
                         for old_wt, old_feat in place_history:
                             dt_w = walk_clock.elapsed - old_wt
@@ -5502,6 +5718,7 @@ class CoastalFishingAction(CustomAction):
                                 frame,
                                 ocean_side=ocean_side,
                                 ocean_mask=ocean,
+                                **_hs_kwargs(horizontal_scale_of(runtime)),
                             )
                             prev_motion_frame = frame
                             prev_motion_at = now
@@ -5728,6 +5945,7 @@ class CoastalFishingAction(CustomAction):
                     eats=eats,
                     turnarounds=turnarounds,
                     pier_bypasses=pier_bypasses,
+                    pier_bypass_mode=pier_bypass_mode,
                     target_quality=target_quality,
                     cast_strategy=cast_strategy.key,
                     always_sprint=always_sprint,
@@ -5738,7 +5956,17 @@ class CoastalFishingAction(CustomAction):
                     cancel_reasons=dict(cancel_reasons),
                     escaped=escaped,
                     misses=misses,
+                    hooked_lost=hooked_lost,
+                    empty_casts=empty_casts,
                     stop_reason=t_stop_reason,
+                    **_build_coastal_telemetry_extra(
+                        budget=budget,
+                        aim_s=aim_s,
+                        cast_strategy_key=cast_strategy.key,
+                        motion_lead=motion_lead,
+                        cast_aim_adaptive_predict=adaptive_predict,
+                        cast_aim_status=cast_aim_status,
+                    ),
                     **eat_metrics.summary(),
                 )
             adapter.release()

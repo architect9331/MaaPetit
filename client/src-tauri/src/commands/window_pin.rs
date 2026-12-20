@@ -90,7 +90,7 @@ pub struct WindowPinOptions {
     #[serde(default = "default_opacity")]
     pub opacity: f64,
     /// 置顶时是否整窗点击穿透（前端持久化的用户偏好；按住 Alt 临时恢复交互）
-    #[serde(default = "default_click_through")]
+    #[serde(default)]
     pub click_through: bool,
 }
 
@@ -98,16 +98,12 @@ fn default_opacity() -> f64 {
     MAX_OPACITY
 }
 
-fn default_click_through() -> bool {
-    true
-}
-
 impl Default for WindowPinOptions {
     fn default() -> Self {
         Self {
             enabled: false,
             opacity: MAX_OPACITY,
-            click_through: true,
+            click_through: false,
         }
     }
 }
@@ -138,13 +134,19 @@ fn state_lock() -> &'static Mutex<PinState> {
     PIN_STATE.get_or_init(|| Mutex::new(PinState::default()))
 }
 
+fn lock_pin_state() -> std::sync::MutexGuard<'static, PinState> {
+    state_lock().lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[cfg(target_os = "windows")]
 mod win32_pin {
     use std::ffi::c_void;
     use std::sync::Mutex;
     use tauri::WebviewWindow;
 
-    use super::{alpha_byte, desired_ex_bits, EX_STYLE_MASK, GWL_EXSTYLE, LWA_ALPHA, WS_EX_LAYERED};
+    use super::{
+        alpha_byte, desired_ex_bits, EX_STYLE_MASK, GWL_EXSTYLE, LWA_ALPHA, WS_EX_LAYERED,
+    };
 
     const WDA_NONE: u32 = 0x0000_0000;
     const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
@@ -177,8 +179,12 @@ mod win32_pin {
 
     #[link(name = "user32")]
     extern "system" {
-        fn SetLayeredWindowAttributes(hwnd: *mut c_void, cr_key: u32, b_alpha: u8, dw_flags: u32)
-            -> i32;
+        fn SetLayeredWindowAttributes(
+            hwnd: *mut c_void,
+            cr_key: u32,
+            b_alpha: u8,
+            dw_flags: u32,
+        ) -> i32;
         fn SetWindowDisplayAffinity(hwnd: *mut c_void, dw_affinity: u32) -> i32;
         fn GetAsyncKeyState(v_key: i32) -> i16;
         fn IsIconic(hwnd: *mut c_void) -> i32;
@@ -228,6 +234,18 @@ mod win32_pin {
     /// 用 `Mutex` 而不是 `thread_local`：同步命令与跟踪线程都会写，必须共享同一份。
     static LAST_APPLIED: Mutex<Option<(bool, u8)>> = Mutex::new(None);
 
+    fn lock_last_applied() -> std::sync::MutexGuard<'static, Option<(bool, u8)>> {
+        LAST_APPLIED.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn last_applied_matches(target: (bool, u8)) -> bool {
+        *lock_last_applied() == Some(target)
+    }
+
+    fn set_last_applied(value: Option<(bool, u8)>) {
+        *lock_last_applied() = value;
+    }
+
     /// 一次性同步「点击穿透 + 整窗 alpha」。
     ///
     /// 必须自己写 `GWL_EXSTYLE`，不能用 Tauri 的 `set_ignore_cursor_events`：
@@ -246,17 +264,20 @@ mod win32_pin {
         // 这样还原或重新 show 之后的第一轮一定会重设 alpha，不会因为缓存命中而漏掉。
         let inactive = unsafe { IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 };
         if inactive {
-            *LAST_APPLIED.lock().unwrap() = None;
+            set_last_applied(None);
             return;
         }
 
         let want = desired_ex_bits(click_through, alpha);
         let alpha_b = alpha_byte(alpha);
-        let mut applied = LAST_APPLIED.lock().unwrap();
-        unsafe {
-            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let drifted = (style & EX_STYLE_MASK) != want;
-            if drifted {
+        let desired = (want & WS_EX_LAYERED != 0).then_some((click_through, alpha_b));
+
+        // 严禁在持有 LAST_APPLIED 锁期间调用同步 Win32 窗口 API（如 SetWindowPos）：
+        // 后台跟踪线程持锁等待 UI 线程处理消息，而 UI 线程在 sync_window_pin/reset 等待同一把锁会形成 AB-BA 死锁。
+        let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+        let drifted = (style & EX_STYLE_MASK) != want;
+        if drifted {
+            unsafe {
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (style & !EX_STYLE_MASK) | want);
                 // 新加的 WS_EX_LAYERED 必须刷新一次窗口框架才会参与合成，否则 alpha 不生效。
                 SetWindowPos(
@@ -269,15 +290,18 @@ mod win32_pin {
                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
-            if want & WS_EX_LAYERED != 0 {
-                // 样式位漂移会清掉 alpha，必须补；目标值变了也要重设。其余情况跳过。
-                if drifted || *applied != Some((click_through, alpha_b)) {
+        }
+
+        if let Some(target) = desired {
+            // 样式位漂移会清掉 alpha，必须补；目标值变了也要重设。其余情况跳过。
+            if drifted || !last_applied_matches(target) {
+                unsafe {
                     SetLayeredWindowAttributes(hwnd, 0, alpha_b, LWA_ALPHA);
-                    *applied = Some((click_through, alpha_b));
                 }
-            } else {
-                *applied = None;
+                set_last_applied(Some(target));
             }
+        } else {
+            set_last_applied(None);
         }
     }
 
@@ -289,7 +313,11 @@ mod win32_pin {
         let Some(hwnd) = hwnd_of(window) else {
             return;
         };
-        let insert_after = if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        let insert_after = if topmost {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
         unsafe {
             SetWindowPos(
                 hwnd,
@@ -306,6 +334,30 @@ mod win32_pin {
     pub fn is_alt_pressed() -> bool {
         unsafe { (GetAsyncKeyState(VK_MENU) as u16 & 0x8000) != 0 }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn last_applied_helpers_recover_from_poison_and_release_lock_immediately() {
+            set_last_applied(Some((true, 200)));
+            assert!(last_applied_matches((true, 200)));
+            assert!(!last_applied_matches((false, 200)));
+
+            assert!(std::panic::catch_unwind(|| {
+                let _guard = LAST_APPLIED.lock().unwrap_or_else(|e| e.into_inner());
+                panic!("simulate poisoned LAST_APPLIED");
+            })
+            .is_err());
+            assert!(LAST_APPLIED.lock().is_err());
+
+            set_last_applied(Some((false, 180)));
+            assert!(last_applied_matches((false, 180)));
+            set_last_applied(None);
+            assert!(!last_applied_matches((false, 180)));
+        }
+    }
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -319,7 +371,11 @@ mod win32_pin {
 
     pub fn set_topmost(window: &WebviewWindow, topmost: bool) {
         if let Err(error) = window.set_always_on_top(topmost) {
-            log::warn!("window_pin: set_always_on_top({}) failed: {}", topmost, error);
+            log::warn!(
+                "window_pin: set_always_on_top({}) failed: {}",
+                topmost,
+                error
+            );
         }
     }
 
@@ -336,7 +392,11 @@ fn apply_window_state(window: &WebviewWindow, options: WindowPinOptions, enabled
         win32_pin::set_capture_excluded(window, options.enabled);
     }
 
-    let alpha = if options.enabled { options.opacity } else { MAX_OPACITY };
+    let alpha = if options.enabled {
+        options.opacity
+    } else {
+        MAX_OPACITY
+    };
     // 同步时也要看 Alt：用户正按着 Alt 拖透明度滑块时，跟踪线程认为窗口此刻应当可交互，
     // 如果这里不看 Alt 就会把窗口重新锁回穿透，表现为「调完透明度 Alt 失灵、要重按一次」。
     let click_through = options.enabled
@@ -374,7 +434,7 @@ fn finish_tracker_locked(st: &mut PinState, thread_flag: &Arc<AtomicBool>) -> bo
 
 fn ensure_tracker_running(app: &AppHandle) {
     let stop_flag = {
-        let mut st = state_lock().lock().unwrap();
+        let mut st = lock_pin_state();
         // 只要置顶就持续跑：除了处理 Alt，它还负责把被外部覆盖掉的样式位补回来
         // （窗口 show/hide、最小化还原等 tao 操作都会整样式重写 `GWL_EXSTYLE`）。
         if !st.options.enabled {
@@ -405,8 +465,12 @@ fn ensure_tracker_running(app: &AppHandle) {
                 };
 
                 let (enabled, click_through, opacity) = {
-                    let st = state_lock().lock().unwrap();
-                    (st.options.enabled, st.options.click_through, st.options.opacity)
+                    let st = lock_pin_state();
+                    (
+                        st.options.enabled,
+                        st.options.click_through,
+                        st.options.opacity,
+                    )
                 };
                 if !enabled {
                     break;
@@ -414,9 +478,8 @@ fn ensure_tracker_running(app: &AppHandle) {
 
                 // 按住 Alt 时临时恢复交互，让用户能把窗口拖开、调透明度或取消置顶；
                 // 松手后立刻回到穿透状态，保证点击始终落在下面的游戏上。
-                let ignore = click_through
-                    && CLICK_THROUGH_SUPPORTED
-                    && !win32_pin::is_alt_pressed();
+                let ignore =
+                    click_through && CLICK_THROUGH_SUPPORTED && !win32_pin::is_alt_pressed();
 
                 // 幂等：样式位没漂移时只做一次廉价的 alpha 重设，不写样式、不刷框架，
                 // 因此不会产生闪烁；一旦被外部覆盖，这里会立刻把两位补回去。
@@ -434,7 +497,7 @@ fn ensure_tracker_running(app: &AppHandle) {
             // 退出时清理自身标志；若已被新线程接管或配置已重新启用置顶，则跳过兜底清理，
             // 避免快速「取消置顶 → 再置顶」时旧线程把刚恢复的置顶位与样式冲掉。
             let superseded = {
-                let mut st = state_lock().lock().unwrap();
+                let mut st = lock_pin_state();
                 finish_tracker_locked(&mut st, &thread_flag)
             };
 
@@ -458,7 +521,7 @@ pub fn sync_window_pin(app: AppHandle, options: WindowPinOptions) -> Result<(), 
     // 启用时的线程拉起与复用统一交给 ensure_tracker_running。
     // 顺便取出上一次的 `enabled`，用来跳过与置顶无关的重复 Win32 调用。
     let enabled_changed = {
-        let mut st = state_lock().lock().unwrap();
+        let mut st = lock_pin_state();
         let changed = st.options.enabled != options.enabled;
         st.options = options;
         if !options.enabled {
@@ -479,7 +542,7 @@ pub fn sync_window_pin(app: AppHandle, options: WindowPinOptions) -> Result<(), 
 /// 主窗口销毁/应用退出时复位窗口样式，避免残留置顶或半透明状态。
 pub fn reset(app: &AppHandle) {
     {
-        let mut st = state_lock().lock().unwrap();
+        let mut st = lock_pin_state();
         stop_tracker_locked(&mut st);
         st.options = WindowPinOptions::default();
     }
@@ -527,12 +590,11 @@ mod tests {
 
     #[test]
     fn default_state_is_unpinned_and_opaque() {
-        // 置顶与透明度都不持久化，任何一次冷启动都必须回到这个状态。
+        // 冷启动时未置顶，即使有保存的不透明度偏好，窗口也应完全不透明。
         let default = WindowPinOptions::default();
         assert!(!default.enabled);
         assert!((default.opacity - MAX_OPACITY).abs() < f64::EPSILON);
-        // 穿透是持久化的用户偏好，默认开启（置顶后才真正生效）。
-        assert!(default.click_through);
+        assert!(!default.click_through);
     }
 
     #[test]

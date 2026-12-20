@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { animateDialog } from '../../utils/dialogMotion';
 import { createPortal } from 'react-dom';
 
 const FOCUSABLE_SELECTOR = [
@@ -20,7 +21,10 @@ interface ModalFocusTrapOptions {
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
     (element) =>
-      element.getAttribute('aria-hidden') !== 'true' && element.getClientRects().length > 0,
+      element.tabIndex >= 0 &&
+      !element.matches(':disabled') &&
+      !element.closest('[inert], [aria-hidden="true"]') &&
+      element.getClientRects().length > 0,
   );
 }
 
@@ -41,6 +45,11 @@ export function useModalFocusTrap({
   const onEscapeRef = useRef(onEscape);
   const tokenRef = useRef<symbol>(Symbol('modal-trap'));
 
+  useLayoutEffect(() => {
+    const panel = containerRef.current;
+    if (active && panel?.dataset?.mpExpand !== undefined) return animateDialog(panel);
+  }, [active, containerRef]);
+
   useEffect(() => {
     onEscapeRef.current = onEscape;
   }, [onEscape]);
@@ -58,7 +67,7 @@ export function useModalFocusTrap({
     initialFocus?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!isTopTrap(token)) return;
+      if (!isTopTrap(token) || event.isComposing || event.keyCode === 229) return;
 
       if (event.key === 'Escape') {
         if (event.defaultPrevented) return;
@@ -68,7 +77,7 @@ export function useModalFocusTrap({
         return;
       }
 
-      if (event.key !== 'Tab') return;
+      if (event.key !== 'Tab' || event.defaultPrevented) return;
 
       const currentContainer = containerRef.current;
       if (!currentContainer) return;

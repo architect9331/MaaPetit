@@ -1,24 +1,26 @@
+import { DisclosureChevron } from '@/components/ui/Disclosure';
+import { resolveIslandPanels, type HarvestActivity } from '@/utils/harvestIsland';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { ChevronDown, ChevronUp, Fish, GripHorizontal, Lock, Sparkles, Unlock } from 'lucide-react';
+import { Fish, GripHorizontal, Lock, Sparkles, Unlock } from 'lucide-react';
 
 import type { FishingStatsResponse } from '@/components/FishingReportPanel';
+import { resolveLanguagePreference, uiLanguage, type LanguagePreference } from '@/i18n';
 import {
   FishingDynamicIsland,
   type IslandDrawerTab,
   type IslandVisualState,
 } from '@/components/fishing/FishingDynamicIsland';
-import { resolveLanguagePreference, type LanguagePreference } from '@/i18n';
 import { useOverlayWindowSync } from '@/hooks/useOverlayWindowSync';
 import type {
   FishingIslandCollapseMode,
   FishingIslandTheme,
   FishingOverlayUiMode,
 } from '@/types/config';
-import { resolvePreferredAccountKey } from '@/utils/fishingAccounts';
+import { createFishingOverlayLoader } from '@/utils/fishingOverlayLoader';
 import { localizedCreatureName } from '@/utils/handbookCreatures';
 import {
   applyIncomingOverlayConfig,
@@ -43,6 +45,7 @@ interface OverlayBackendConfig {
   opacity: number;
   headerHeight?: number;
   fishingActive: boolean;
+  harvest?: HarvestActivity | null;
   preview?: boolean;
   language?: string | null;
   uiMode?: FishingOverlayUiMode;
@@ -67,7 +70,7 @@ const DEFAULT_CONFIG: OverlayBackendConfig = {
   preview: false,
   uiMode: 'dynamic-island',
   islandTheme: 'dark',
-  islandCollapseMode: 'never',
+  islandCollapseMode: 'pinned-header',
   islandAutoCollapseSec: 15,
   islandAutoExpandOnFishing: false,
   islandRareCatchToast: true,
@@ -75,7 +78,7 @@ const DEFAULT_CONFIG: OverlayBackendConfig = {
 };
 
 function formatNumber(n: number): string {
-  return n.toLocaleString('zh-CN');
+  return n.toLocaleString(uiLanguage());
 }
 
 function formatOneDecimal(n: number): string {
@@ -105,7 +108,7 @@ function SpeciesRow({ item }: { item: OverlaySpeciesItem }) {
         ? t('fishingOverlay.tierPurpleShort')
         : t('fishingOverlay.tierNormalShort');
 
-  const displayName = localizedCreatureName(item.name, i18n.language || 'zh-CN');
+  const displayName = localizedCreatureName(item.name, uiLanguage(i18n.language));
 
   return (
     <div className="flex items-center justify-between gap-2 py-[2px] text-[11px] leading-tight">
@@ -132,7 +135,7 @@ function SpeciesRow({ item }: { item: OverlaySpeciesItem }) {
 
 export function FishingOverlayApp() {
   const { t, i18n } = useTranslation();
-  const [config, setConfig] = useState<OverlayBackendConfig>(DEFAULT_CONFIG);
+  const [windowConfig, setConfig] = useState<OverlayBackendConfig>(DEFAULT_CONFIG);
   const [stats, setStats] = useState<FishingStatsResponse | null>(null);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [islandVisualState, setIslandVisualState] = useState<IslandVisualState>('pill');
@@ -142,6 +145,7 @@ export function FishingOverlayApp() {
   const headerRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const visibleRef = useRef(false);
+  const { harvest, fishing: config } = resolveIslandPanels(windowConfig);
   visibleRef.current = config.visible;
 
   useEffect(() => {
@@ -152,30 +156,14 @@ export function FishingOverlayApp() {
     }
   }, [config.language, i18n]);
   const lastConfigSeqRef = useRef(-1);
-  const statsReqSeqRef = useRef(0);
-
-  const loadStats = useCallback(async () => {
-    if (!isTauri() || !visibleRef.current) return;
-    const reqSeq = ++statsReqSeqRef.current;
-    try {
-      let res = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey: null });
-      if (reqSeq !== statsReqSeqRef.current || !visibleRef.current) return;
-      const preferredKey = resolvePreferredAccountKey(
-        res.accounts ?? [],
-        null,
-        res.selected_key,
-        res.multi_account_enabled !== false,
-      );
-      if (preferredKey !== res.selected_key) {
-        res = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey: preferredKey });
-        if (reqSeq !== statsReqSeqRef.current || !visibleRef.current) return;
-      }
-      setStats(res);
+  const statsLoader = useMemo(() => createFishingOverlayLoader(
+    (accountKey) => invoke<FishingStatsResponse>('get_fishing_stats', { accountKey }),
+    (response) => {
+      if (!visibleRef.current) return;
+      setStats(response);
       setNowTick(Date.now());
-    } catch {
-      // 悬浮窗读取失败时静默保持上一帧数据
-    }
-  }, []);
+    },
+  ), []);
 
   // 先注册配置事件监听，再拉取初始配置快照；通过单调 configSeq 防止旧快照覆盖新事件
   useEffect(() => {
@@ -217,7 +205,7 @@ export function FishingOverlayApp() {
 
     void listen('fishing-stats-changed', () => {
       if (!disposed && visibleRef.current) {
-        void loadStats();
+        void statsLoader.refresh();
       }
     }).then((fn) => {
       if (disposed) fn();
@@ -228,25 +216,25 @@ export function FishingOverlayApp() {
       disposed = true;
       unlisteners.forEach((fn) => fn());
     };
-  }, [loadStats]);
+  }, [statsLoader]);
 
-  // 挂机期间 2 秒轮询，空闲时 5 秒轮询；窗口隐藏时暂停轮询并使在途请求失效，重新显示时统一触发刷新
   useEffect(() => {
-    if (!config.visible) {
-      statsReqSeqRef.current += 1;
-      return;
-    }
-    void loadStats();
+    if (!isTauri() || !config.visible) return;
+    void statsLoader.refresh();
+    return statsLoader.invalidate;
+  }, [config.visible, statsLoader]);
+
+  // 切换挂机状态只调整轮询间隔，避免与任务结束时的统计变更通知重复刷新。
+  useEffect(() => {
+    if (!isTauri() || !config.visible) return;
     const intervalMs = config.fishingActive ? 2000 : 5000;
-    const timer = window.setInterval(() => {
-      void loadStats();
-    }, intervalMs);
+    const timer = window.setInterval(statsLoader.poll, intervalMs);
     return () => window.clearInterval(timer);
-  }, [config.visible, config.fishingActive, loadStats]);
+  }, [config.visible, config.fishingActive, statsLoader]);
 
   const vm = useMemo(
     () => buildFishingOverlayViewModel(stats, new Date(nowTick)),
-    [stats, nowTick],
+    [stats, nowTick, i18n.language],
   );
   const islandVm = useMemo(
     () => buildFishingOverlayViewModelForScope(stats, islandScope, new Date(nowTick)),
@@ -263,7 +251,7 @@ export function FishingOverlayApp() {
     layoutEvent: 'fishing-overlay-layout',
     fallbackHeaderHeight: isDynamicIsland ? 106 : 36,
     layoutKey: isDynamicIsland
-      ? `island:${islandVisualState}:${islandScope}:${islandDrawerTab}:${islandVm.speciesCount}:${islandVm.hourlySlots.length}`
+      ? `island:${harvest?.scene ?? 'fish'}:${harvest?.caught ? harvest.top.length : -1}:${islandVisualState}:${islandScope}:${islandDrawerTab}:${islandVm.speciesCount}:${islandVm.hourlySlots.length}`
       : `classic:${config.collapsed ? 'c' : 'e'}:${vm.speciesCount}:${vm.hourlySlots.length}`,
   });
 
@@ -381,6 +369,8 @@ export function FishingOverlayApp() {
   if (isDynamicIsland) {
     return (
       <FishingDynamicIsland
+        key={harvest?.scene ?? 'fish'}
+        harvest={harvest}
         rootRef={rootRef}
         headerRef={headerRef}
         fitTransformStyle={fitTransformStyle}
@@ -388,8 +378,8 @@ export function FishingOverlayApp() {
         stats={stats}
         dataScope={islandScope}
         onDataScopeChange={setIslandScope}
-        visible={config.visible}
-        hasStats={stats !== null}
+        visible={windowConfig.visible}
+        hasStats={!harvest && stats !== null}
         position={config.position}
         opacity={config.opacity}
         fishingActive={config.fishingActive}
@@ -397,7 +387,7 @@ export function FishingOverlayApp() {
         clickThroughLocked={config.clickThroughLocked}
         islandTheme={config.islandTheme ?? 'dark'}
         appTheme={config.appTheme}
-        collapseMode={config.islandCollapseMode ?? 'never'}
+        collapseMode={config.islandCollapseMode ?? 'pinned-header'}
         autoCollapseSec={config.islandAutoCollapseSec ?? 15}
         autoExpandOnFishing={config.islandAutoExpandOnFishing === true}
         rareCatchToast={config.islandRareCatchToast !== false}
@@ -424,7 +414,7 @@ export function FishingOverlayApp() {
       <div
         ref={headerRef}
         onPointerDown={handleHeaderPointerDown}
-        title={t('fishingOverlay.headerHint')}
+        data-mp-tooltip={t('fishingOverlay.headerHint')}
         className="flex items-center justify-between gap-2 px-3 py-2 cursor-grab active:cursor-grabbing border-b border-white/10"
       >
         <div className="flex items-center gap-2 min-w-0">
@@ -477,7 +467,7 @@ export function FishingOverlayApp() {
             type="button"
             data-no-drag="true"
             onClick={toggleClickThroughLock}
-            title={
+            data-mp-tooltip="" aria-label={
               config.clickThroughLocked
                 ? t('fishingOverlay.lockTooltipLocked')
                 : t('fishingOverlay.lockTooltipSmart')
@@ -499,14 +489,11 @@ export function FishingOverlayApp() {
             type="button"
             data-no-drag="true"
             onClick={toggleCollapsed}
-            title={config.collapsed ? t('fishingOverlay.expandTooltip') : t('fishingOverlay.collapseTooltip')}
+            aria-expanded={!config.collapsed}
+            data-mp-tooltip="" aria-label={config.collapsed ? t('fishingOverlay.expandTooltip') : t('fishingOverlay.collapseTooltip')}
             className="flex h-5 w-5 items-center justify-center rounded text-slate-300/80 hover:bg-white/10 hover:text-white transition-colors"
           >
-            {config.collapsed ? (
-              <ChevronDown className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronUp className="h-3.5 w-3.5" />
-            )}
+            <DisclosureChevron expanded={!config.collapsed} />
           </button>
 
           <GripHorizontal className="h-3.5 w-3.5 text-slate-400/70" />
@@ -766,7 +753,7 @@ export function FishingOverlayApp() {
                         : 'text-slate-100'
                   }`}
                 >
-                  {localizedCreatureName(vm.lastCatch.name, i18n.language || 'zh-CN')}
+                  {localizedCreatureName(vm.lastCatch.name, uiLanguage(i18n.language))}
                 </span>
                 {vm.lastCatch.radiant && (
                   <span className="rounded bg-fuchsia-500/25 px-1 py-0.5 text-[9px] font-semibold text-fuchsia-200 shrink-0">

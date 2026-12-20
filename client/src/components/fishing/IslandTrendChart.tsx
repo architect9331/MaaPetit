@@ -1,6 +1,7 @@
 import { memo, useId, useMemo, useState } from 'react';
 import { Fish, TrendingUp } from 'lucide-react';
 import clsx from 'clsx';
+import { useTranslation } from 'react-i18next';
 
 import type { OverlayHourSlot } from '@/utils/fishingOverlayStats';
 
@@ -43,6 +44,7 @@ export const IslandTrendChart = memo(function IslandTrendChart({
   isLight,
   onInteract,
 }: IslandTrendChartProps) {
+  const { t } = useTranslation();
   const gradientId = useId();
   const [visible, setVisible] = useState<ChartSeriesVisibility>({
     actual: true,
@@ -125,7 +127,7 @@ export const IslandTrendChart = memo(function IslandTrendChart({
   return (
     <div
       className={clsx(
-        'rounded-[15px] border px-2.5 pt-2 pb-1.5',
+        'rounded-xl border px-2.5 pt-2 pb-1.5',
         isLight
           ? 'border-slate-400/25 bg-white/55'
           : 'border-white/12 bg-white/[0.055]',
@@ -134,20 +136,20 @@ export const IslandTrendChart = memo(function IslandTrendChart({
       <div className="mb-1 flex items-center justify-between gap-2">
         <div
           className={clsx(
-            'inline-flex items-center gap-1 text-[10.5px] font-semibold',
+            'inline-flex items-center gap-1 text-caption font-semibold',
             isLight ? 'text-slate-700' : 'text-slate-200/90',
           )}
         >
           <TrendingUp className="h-3 w-3 text-sky-400" />
-          <span>时段实时走势</span>
+          <span>{t('fishingIsland.trendTitle')}</span>
         </div>
         <div className="flex items-center gap-1">
           {(
             [
-              { key: 'actual', label: '实际效率', color: '#34d399' },
-              { key: 'est', label: '预估效率', color: '#38bdf8' },
-              { key: 'catches', label: '钓鱼数', color: '#fbbf24' },
-              { key: 'fails', label: '失败数', color: '#fb7185' },
+              { key: 'actual', label: t('fishingIsland.seriesActual'), color: '#34d399' },
+              { key: 'est', label: t('fishingIsland.seriesEst'), color: '#38bdf8' },
+              { key: 'catches', label: t('fishingIsland.seriesCatches'), color: '#fbbf24' },
+              { key: 'fails', label: t('fishingIsland.seriesFails'), color: '#fb7185' },
             ] as const
           ).map((item) => (
             <button
@@ -159,7 +161,7 @@ export const IslandTrendChart = memo(function IslandTrendChart({
                 toggleSeries(item.key);
               }}
               className={clsx(
-                'inline-flex items-center gap-1 rounded-full border px-1.5 py-[1px] text-[9.5px] font-semibold transition-opacity',
+                'inline-flex items-center gap-1 rounded-full border px-1.5 py-[1px] text-micro font-semibold transition-opacity',
                 isLight
                   ? 'border-slate-300/70 text-slate-700 hover:bg-white/70'
                   : 'border-white/12 text-slate-200 hover:bg-white/10',
@@ -179,12 +181,12 @@ export const IslandTrendChart = memo(function IslandTrendChart({
       {points.length === 0 ? (
         <div
           className={clsx(
-            'flex h-[96px] flex-col items-center justify-center gap-1 text-[11px]',
+            'flex h-[96px] flex-col items-center justify-center gap-1 text-caption',
             isLight ? 'text-slate-500' : 'text-slate-400',
           )}
         >
           <Fish className="h-4 w-4 opacity-50" />
-          <span>开始挂机钓鱼后，自动绘制逐小时效率与渔获走势曲线</span>
+          <span>{t('fishingIsland.trendEmpty')}</span>
         </div>
       ) : (
         <div
@@ -195,7 +197,7 @@ export const IslandTrendChart = memo(function IslandTrendChart({
             viewBox={`0 0 ${W} ${H}`}
             className="h-full w-full overflow-visible"
             role="img"
-            aria-label="钓鱼实时折线图"
+            aria-label={t('fishingIsland.chartAria')}
           >
             <defs>
               <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -206,10 +208,10 @@ export const IslandTrendChart = memo(function IslandTrendChart({
 
             {/* 双轴单位微标 */}
             <text x={padL - 5} y={9} textAnchor="end" fill={labelFill} fontSize="8">
-              条/时
+              {t('fishingIsland.perHourAxis')}
             </text>
             <text x={W - padR + 5} y={9} textAnchor="start" fill={labelFill} fontSize="8">
-              条/次
+              {t('fishingIsland.perCastAxis')}
             </text>
 
             {[0, 0.5, 1].map((ratio) => {
@@ -357,7 +359,7 @@ export const IslandTrendChart = memo(function IslandTrendChart({
                     fontSize="8.5"
                     className="tabular-nums"
                   >
-                    {pt.hourKey}时
+                    {t('fishingIsland.hourSuffix', { hour: pt.hourKey })}
                   </text>
                   <rect
                     x={clippedLeft}
@@ -379,18 +381,18 @@ export const IslandTrendChart = memo(function IslandTrendChart({
           {hovered && (
             <div
               className={clsx(
-                'pointer-events-none absolute top-1 z-10 rounded-[10px] border border-white/15 bg-slate-950/92 px-2 py-1 text-[9.5px] leading-[1.45] text-slate-100 tabular-nums',
+                'pointer-events-none absolute top-1 z-10 rounded-panel border border-white/15 bg-slate-950/92 px-2 py-1 text-micro leading-[1.45] text-slate-100 tabular-nums',
                 tooltipOnLeft ? 'left-1' : 'right-1',
               )}
             >
               <div className="font-bold text-slate-200">{hovered.rangeLabel}</div>
               <div>
-                <span className="text-emerald-300">● 实际</span> {formatOneDecimal(hovered.cph)}/时 ·{' '}
-                <span className="text-sky-300">预估</span> {formatOneDecimal(hovered.estimatedCph)}/时
+                <span className="text-emerald-300">● {t('fishingIsland.actual')}</span> {formatOneDecimal(hovered.cph)}{t('fishingIsland.perHour')} ·{' '}
+                <span className="text-sky-300">{t('fishingIsland.estimated')}</span> {formatOneDecimal(hovered.estimatedCph)}{t('fishingIsland.perHour')}
               </div>
               <div>
-                <span className="text-amber-300">● 钓鱼</span> {hovered.catches}条 ·{' '}
-                <span className="text-rose-300">失败</span> {hovered.failures}次
+                <span className="text-amber-300">● {t('fishingIsland.seriesCatches')}</span> {t('fishingIsland.catchesShort', { n: hovered.catches })} ·{' '}
+                <span className="text-rose-300">{t('fishingIsland.seriesFails')}</span> {t('fishingIsland.failsShort', { n: hovered.failures })}
               </div>
             </div>
           )}

@@ -112,7 +112,7 @@ pub struct CacheCleanupResult {
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageUsageReport {
-    /// `debug/` + `logs/` + `debug_exports/` 总占用
+    /// 包括调试事件存档和导出包的日志总占用
     pub logs_bytes: u64,
     /// `debug/vision/` 占用
     pub vision_bytes: u64,
@@ -1309,6 +1309,7 @@ pub fn compute_storage_usage(
     let vision_bytes = dir_size_bytes(&debug_dir.join("vision"));
     let on_error_bytes = dir_size_bytes(&debug_dir.join("on_error"));
     let logs_bytes = dir_size_bytes(&debug_dir)
+        .saturating_add(dir_size_bytes(&data_dir.join("debug-island-errors")))
         .saturating_add(dir_size_bytes(&logs_dir))
         .saturating_add(dir_size_bytes(&exports_dir));
 

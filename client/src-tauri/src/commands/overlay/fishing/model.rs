@@ -100,6 +100,7 @@ struct OverlayState {
     cursor_sync_dirty: bool,
     create_failure_count: u32,
     create_retry_after: Option<Instant>,
+    capture_retry_after: Option<Instant>,
     preview_custom_pos: Option<(f64, f64)>,
     /// 灵动岛自由拖动/自定义位置确立时的物理像素基准宽度，用于在胶囊/圆点/展开态宽度变化时保持水平中心不变（不原地改写 `options.custom_x`）
     custom_anchor_width_px: Option<f64>,
@@ -143,6 +144,7 @@ impl Default for OverlayState {
             cursor_sync_dirty: false,
             create_failure_count: 0,
             create_retry_after: None,
+            capture_retry_after: None,
             preview_custom_pos: None,
             custom_anchor_width_px: None,
             preview_anchor_width_px: None,
@@ -489,6 +491,16 @@ impl OverlayState {
     }
 
     fn should_poll(&self, window_exists: bool, tick: u32) -> bool {
+        // 保留收获事件监听，待机时跳过窗口探测。唤醒、隐藏和销毁仍须完成。
+        if self.options.watch_harvest
+            && !self.options.visible
+            && (!window_exists || self.window_is_hidden)
+            && !self.wakeup_requested
+            && !self.shutdown
+            && self.destroying_since.is_none()
+        {
+            return false;
+        }
         // 隐藏/未建窗时本就按 220ms 休眠，每轮直接探测游戏窗口，避免 220ms*4=880ms 双重降频
         self.wakeup_requested
             || self.shutdown
@@ -527,7 +539,9 @@ impl OverlayState {
         };
 
         let is_dynamic_island = self.options.ui_mode == "dynamic-island";
-        let island_telemetry_active = visible_now && is_dynamic_island;
+        // Resident catches must be able to wake a hidden island without creating a WebView.
+        let island_telemetry_active = is_dynamic_island
+            && (visible_now || (self.options.enabled && self.options.watch_harvest));
         let island_orb_hit = if is_dynamic_island
             && self.geometry.has_measured_size
             && self.geometry.resolved.css_width <= 170.0
@@ -818,6 +832,9 @@ impl OverlayState {
         }
 
         let placement_changed = self.options.placement_mode != options.placement_mode;
+        if !options.anti_capture || !options.enabled {
+            self.capture_retry_after = None;
+        }
         let lifecycle_changed = self.options.enabled != options.enabled
             || self.options.visible != options.visible
             || self.options.preview != options.preview
@@ -931,7 +948,7 @@ impl OverlayState {
             self.window_is_hidden
         };
 
-        if !self.options.visible {
+        if !self.options.visible || self.capture_retry_after.is_some_and(|until| now < until) {
             self.drag_session = None;
             self.hidden_by_game_state = false;
             if window_exists {
@@ -1044,7 +1061,8 @@ impl OverlayState {
             return Create;
         }
 
-        let need_show = currently_hidden || self.hidden_by_game_state;
+        let need_show =
+            currently_hidden || self.hidden_by_game_state || self.capture_retry_after.is_some();
         let geometry_revision = self.geometry_revision;
         let reposition_revision = self.reposition_revision;
         let pending_resize = self.applied_geometry_revision < geometry_revision;
@@ -1116,6 +1134,7 @@ impl OverlayState {
             return None;
         }
         self.window_is_hidden = false;
+        self.capture_retry_after = None;
         self.hidden_by_game_state = false;
         self.applied_geometry_revision = self.applied_geometry_revision.max(geometry_revision);
         self.applied_reposition_revision =
@@ -1166,6 +1185,9 @@ impl OverlayState {
         }
         if !self.options.enabled {
             return !window_exists;
+        }
+        if self.options.watch_harvest && self.options.ui_mode == "dynamic-island" {
+            return false;
         }
         if !self.options.visible {
             return !window_exists || (self.window_is_hidden && !self.needs_config_emit(false));
@@ -1285,6 +1307,31 @@ pub(super) enum Effect {
 }
 
 impl Plan<'_> {
+    // Reuse the ordinary hide acknowledgement so telemetry and hit testing stop too.
+    // Only notify once per outage, even if Windows rejects every retry.
+    pub(super) fn capture_failed(&mut self, now: Instant) -> bool {
+        let ShowAndUpdate {
+            generation,
+            anti_capture: true,
+            ..
+        } = self.action
+        else {
+            return false;
+        };
+        let mut state = self.state.lock().unwrap();
+        if !state.is_current(generation) {
+            return false;
+        }
+        let first = state.capture_retry_after.is_none();
+        state.capture_retry_after = Some(now + Duration::from_secs(30));
+        state.drag_session = None;
+        self.action = Hide {
+            generation,
+            due_to_game_state: false,
+        };
+        first
+    }
+
     pub(super) fn effect(&self) -> Effect {
         use Effect::{
             Create as CreateWindow, Destroy as DestroyWindow, Hide as HideWindow, Idle, Place,

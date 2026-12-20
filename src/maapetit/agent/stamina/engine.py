@@ -12,7 +12,7 @@ from maapetit.agent.task_control import task_time
 
 from .models import EatDiagnostics, EatFailure, FoodBagGuard, FoodBagBackoff, PreEatTimeout
 from .vision import (
-    FoodStatus, _FoodRuntime, OCRHitLike, is_food_bag, _matches_any_keyword,
+    FoodStatus, FoodVision, _FoodRuntime, OCRHitLike, is_food_bag, _matches_any_keyword,
     is_overeat_confirm_texts, is_miracle_food_confirm_texts, VK_ESCAPE,
     EAT_POLL_INTERVAL_S, EAT_SETTLE_TIMEOUT_S, OVEREAT_TOAST_COOLDOWN_S,
     OVEREAT_CHOICE_ROI, OVEREAT_BUBBLE_ROI, OVEREAT_CHOICE_SETTLED_MAX_CX,
@@ -542,7 +542,11 @@ class _SafeEatSession:
             if ready and not missing_slot:
                 # 松键或等上一口动画结束时，体力可能已经恢复。力气不足提示可在非零时
                 # 触发，不能仅因数值非零跳过该分支。先看恢复，再判断最后一份是否用完。
-                st_pre = self.food_vision.inspect(self.latest)
+                if (strict and not self.sent and self.ref_st.hunger_zero and not self.saw_animation
+                        and isinstance(self.food_vision, FoodVision)):
+                    st_pre = self.food_vision.recheck_zero(self.latest)
+                else:
+                    st_pre = self.food_vision.inspect(self.latest)
                 if (
                     (not self.bag_backoff.openings or previous is not None or self.pre_eat_settle_s <= 0.0)
                     and (

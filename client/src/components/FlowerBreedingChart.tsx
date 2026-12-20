@@ -346,7 +346,7 @@ export function FlowerBreedingChart({
   return (
     <div className={clsx('relative w-full space-y-2', className)}>
       <div
-        className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-text-secondary"
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-text-secondary"
         aria-label={t('flowerWorkbench.breedingChartRarityLegend')}
       >
         {QUALITY_ORDER.map((q) => (
@@ -412,14 +412,14 @@ export function FlowerBreedingChart({
                   className={clsx(
                     'transition-colors',
                     isStub && !active && 'border-dashed opacity-80',
-                    active && 'border-accent bg-accent/15 ring-2 ring-accent/60',
-                    isProduct && !active && 'hover:border-accent/55 hover:bg-accent/10',
+                    active && 'border-transparent! bg-[var(--mp-selected-bg)]!',
+                    isProduct && !active && 'hover:border-border-strong hover:bg-bg-hover',
                   )}
                 />
                 {isProduct && active && !(isMultiRecipe && canToggle) && (
                   <span
                     aria-hidden="true"
-                    className="absolute -right-1.5 -top-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-accent text-white shadow-xs"
+                    className="absolute -right-1.5 -top-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full mp-checkbox-checked shadow-xs"
                   >
                     <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
                   </span>
@@ -453,7 +453,7 @@ export function FlowerBreedingChart({
                     active && isMultiRecipe ? (
                       <button
                         type="button"
-                        title={t('flowerWorkbench.multiRecipeRemoveTitle')}
+                        data-mp-tooltip={t('flowerWorkbench.multiRecipeRemoveTitle')}
                         aria-label={t('flowerWorkbench.multiRecipeRemoveTitle')}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -468,7 +468,7 @@ export function FlowerBreedingChart({
                     ) : !active ? (
                       <button
                         type="button"
-                        title={t('flowerWorkbench.multiRecipeAddTitle')}
+                        data-mp-tooltip={t('flowerWorkbench.multiRecipeAddTitle')}
                         aria-label={t('flowerWorkbench.multiRecipeAddTitle')}
                         onClick={(e) => {
                           e.stopPropagation();

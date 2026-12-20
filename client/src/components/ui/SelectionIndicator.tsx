@@ -64,25 +64,21 @@ export function SelectionIndicator({
       );
 
     const measure = (element: Element, containerRect: DOMRect): SelectionIndicatorPose => {
+      // DOMRects are viewport pixels, but offsets and transforms use local CSS pixels.
       const rect = element.getBoundingClientRect();
+      const zoom = container.currentCSSZoom || 1;
       return {
-        x: rect.left - containerRect.left + container.scrollLeft,
-        y: rect.top - containerRect.top + container.scrollTop,
-        width: rect.width,
-        height: rect.height,
+        x: (rect.left - containerRect.left) / zoom + container.scrollLeft,
+        y: (rect.top - containerRect.top) / zoom + container.scrollTop,
+        width: rect.width / zoom,
+        height: rect.height / zoom,
       };
     };
 
     const getCurrentPose = (containerRect: DOMRect): SelectionIndicatorPose | null => {
       if (indicator.style.opacity === '0') return null;
-      const rect = indicator.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return null;
-      return {
-        x: rect.left - containerRect.left + container.scrollLeft,
-        y: rect.top - containerRect.top + container.scrollTop,
-        width: rect.width,
-        height: rect.height,
-      };
+      const pose = measure(indicator, containerRect);
+      return pose.width > 0 && pose.height > 0 ? pose : null;
     };
 
     const applyPose = (pose: SelectionIndicatorPose) => {
@@ -198,7 +194,7 @@ export function SelectionIndicator({
         );
         currentAnimation = playSelectionTraversal(indicator, poses, true);
       } else {
-        currentAnimation = playSelectionIndicator(indicator, currentPose, next, true);
+        currentAnimation = playSelectionIndicator(indicator, currentPose, next, true, variant === 'segmented');
       }
       if (currentAnimation) {
         const animation = currentAnimation;
@@ -239,7 +235,7 @@ export function SelectionIndicator({
       reducedMotion?.removeEventListener?.('change', scheduleUpdate);
       if (updateRef.current === update) updateRef.current = null;
     };
-  }, [containerRef]);
+  }, [containerRef, variant]);
 
   useEffect(() => {
     activeKeyRef.current = activeKey;

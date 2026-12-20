@@ -29,6 +29,7 @@ const DISPLAY: &[&str] = &[
     "theme",
     "accentColor",
     "backgroundOpacity",
+    "backgroundBlur",
     "showOptionPreview",
 ];
 const SETTINGS: &[&str] = &[
@@ -350,11 +351,21 @@ const DELIVERY: &[&str] = &[
     "sendWhenError",
     "sendWhenStopped",
     "sendOnRadiantCatch",
+    "radiantWhale",
     "detailLevel",
     "includeFishingStats",
     "botCommands",
     "botControl",
 ];
+
+fn canonical_task_name(v: &Value) -> Option<&str> {
+    match v.as_str() {
+        Some("__MXU_PRETASK__start_game" | "__MXU_PRETASK__start_game_macos") => {
+            Some("start_game")
+        }
+        other => other,
+    }
+}
 
 impl AppConfigState {
     /// Project a versioned browser view, excluding credentials even after failed migration.
@@ -394,6 +405,9 @@ impl AppConfigState {
         let mut view = select(data, ROOT);
         view["version"] = data["version"].clone();
         view["settings"] = select(&data["settings"], SETTINGS);
+        if let Some(server) = data["settings"].get("gameServer").and_then(Value::as_str) {
+            view["settings"]["gameServer"] = json!(server);
+        }
         replace(&mut view["settings"], &data["settings"], DISPLAY);
         let notify = &data["settings"]["externalNotification"];
         if let Some(channels) = notify["configs"].as_array() {
@@ -481,6 +495,15 @@ impl AppConfigState {
         let mut config = (*snapshot.value).clone();
         replace(&mut config, incoming, ROOT);
         replace(&mut config["settings"], &incoming["settings"], SETTINGS);
+        // Older clients omit the clock setting. Keep the host's selection in that case.
+        if let Some(server) = incoming["settings"].get("gameServer") {
+            match server.as_str() {
+                Some("cn" | "asia" | "us" | "eu" | "cht") => {
+                    config["settings"]["gameServer"] = server.clone();
+                }
+                _ => return Err(Invalid("未知游戏区服")),
+            }
+        }
         let notify = &incoming["settings"]["externalNotification"];
         if notify.is_object() {
             config["settings"]["externalNotification"] =
@@ -563,11 +586,19 @@ impl AppConfigState {
                 if !task["enabled"].is_boolean() {
                     return Err(Invalid("任务启用状态无效"));
                 }
-                if saved["id"].is_null() || saved["taskName"] != task["taskName"] {
+                if saved["id"].is_null()
+                    || canonical_task_name(&saved["taskName"])
+                        != canonical_task_name(&task["taskName"])
+                {
                     let name = task["taskName"].as_str().ok_or(Invalid("缺少任务名称"))?;
-                    let (scope, entry) = name
-                        .strip_prefix("__MXU_PRETASK__")
-                        .map_or(("task", name), |n| ("pretask", n));
+                    let (scope, entry) = match name {
+                        "__MXU_PRETASK__start_game" | "__MXU_PRETASK__start_game_macos" => {
+                            ("task", "start_game")
+                        }
+                        _ => name
+                            .strip_prefix("__MXU_PRETASK__")
+                            .map_or(("task", name), |n| ("pretask", n)),
+                    };
                     let declared = self
                         .interface()
                         .and_then(|p| p[scope].as_array())
@@ -852,6 +883,7 @@ mod tests {
             Err(Invalid(_))
         ));
         let mut config = config;
+        config["settings"]["gameServer"] = json!("us");
         config["instances"][0]
             .as_object_mut()
             .unwrap()
@@ -862,6 +894,7 @@ mod tests {
             Err(Conflict { .. })
         ));
         let mut read = store.web_config()["config"].take();
+        assert_eq!(read["settings"]["gameServer"], "us");
         assert_eq!(
             read["instances"][0]["tasks"][0]["optionValues"]["mode"]["value"],
             true
@@ -872,8 +905,10 @@ mod tests {
         );
         assert!(store.snapshot().value["instances"][0]["preActions"].is_null());
         assert!(store.snapshot().value["settings"]["devMode"].is_null());
+        read["settings"].as_object_mut().unwrap().remove("gameServer");
         read["instances"].as_array_mut().unwrap().reverse();
         store.apply_web(change(1, read)).unwrap();
+        assert_eq!(store.snapshot().value["settings"]["gameServer"], "us");
         assert_eq!(store.snapshot().value["instances"][0]["id"], "b");
         remove_dir_all(dir).unwrap();
     }
@@ -958,5 +993,72 @@ mod tests {
             .contains("private"));
         assert!(store.export_config(Some("../config/mxu.json")).is_err());
         remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn web_save_preserves_local_start_game_path_when_migrating_legacy_pretask_name() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let data = temp_dir().join(format!(
+            "maapetit-start-game-web-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&root, &data);
+        store
+            .save_config(
+                0,
+                json!({
+                    "version": "1.0",
+                    "settings": {},
+                    "instances": [{
+                        "id": "a",
+                        "tasks": [{
+                            "id": "sg1",
+                            "taskName": "__MXU_PRETASK__start_game",
+                            "enabled": true,
+                            "optionValues": {
+                                "StartGameProgram": {"type": "input", "values": {"path": "D:/HYP/launcher.exe"}},
+                                "StartGameTimeout": {"type": "input", "values": {"seconds": "900"}}
+                            }
+                        }]
+                    }]
+                }),
+            )
+            .unwrap();
+        store
+            .apply_web(
+                from_value(json!({
+                    "revision": 1,
+                    "config": {
+                        "settings": {},
+                        "instances": [{
+                            "id": "a",
+                            "tasks": [{
+                                "id": "sg1",
+                                "taskName": "start_game",
+                                "enabled": true,
+                                "optionValues": {
+                                    "StartGameProgram": {"type": "input", "values": {}},
+                                    "StartGameTimeout": {"type": "input", "values": {"seconds": "300"}}
+                                }
+                            }]
+                        }]
+                    }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        let saved = store.snapshot();
+        let task = &saved.value["instances"][0]["tasks"][0];
+        assert_eq!(task["taskName"], "start_game");
+        assert_eq!(
+            task["optionValues"]["StartGameProgram"]["values"]["path"],
+            "D:/HYP/launcher.exe"
+        );
+        assert_eq!(
+            task["optionValues"]["StartGameTimeout"]["values"]["seconds"],
+            "300"
+        );
+        remove_dir_all(data).unwrap();
     }
 }

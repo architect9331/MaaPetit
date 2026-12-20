@@ -49,6 +49,7 @@ import {
 } from '@/types/pretasks';
 import type { TaskConfig, ControllerConfig } from '@/types/maa';
 import { useIsMobile } from '@/hooks/useIsMobile';
+import { Button } from '@/components/ui/Button';
 import { normalizeAgentConfigs } from '@/types/interface';
 import {
   buildDesktopWindowControllerConfig,
@@ -84,6 +85,10 @@ import {
 import { reserveDailyWindow } from '@/services/explorationService';
 import { starVisitBusy, stopStarVisit, useStarVisitStore } from '@/services/starVisitService';
 import { isTaskSelectedForRun, filterTasksForRun } from '@/utils/taskRunFilter';
+import {
+  buildStartGameLaunchCommand,
+  isStartGameTaskName,
+} from '@/utils/startGameTask';
 import { isTaskAvailable } from '@/utils/developerTasks';
 import { isTauri } from '@/utils/paths';
 import { onStateChanged } from '@/services/wsService';
@@ -571,7 +576,7 @@ export function Toolbar({
           (controller.type === 'Linux' && controller.linux?.pipewire_source === 'Gamescope')) &&
         compatibleTasks.every(task =>
           !getMxuSpecialTask(task.taskName) &&
-          (!isPretaskName(task.taskName) || task.taskName === '__MXU_PRETASK__start_game'),
+          (!isPretaskName(task.taskName) || isStartGameTaskName(task.taskName)),
         );
 
       // 只有依赖 Windows 交互式桌面的实际控制器才受锁屏限制。
@@ -677,6 +682,67 @@ export function Toolbar({
               message: t('action.pretaskFailed', { error: String(err) }),
             });
             if (requiredPretask) throw err;
+          }
+        }
+
+        // 若首个普通任务为「启动游戏」，在连接控制器前先拉起游戏并进入主界面；
+        // 排在队列中段的「启动游戏」由宿主在对应分段切换时执行拉起与重连。
+        const leadingNormalTask = compatibleTasks.find((task) => !isPretaskName(task.taskName));
+        if (leadingNormalTask && isStartGameTaskName(leadingNormalTask.taskName)) {
+          const launchTaskDef = projectInterface?.task.find(
+            (item) => item.name === leadingNormalTask.taskName,
+          );
+          const displayName =
+            leadingNormalTask.customName ||
+            (launchTaskDef?.label ? resolveI18nText(launchTaskDef.label, translations) : '') ||
+            leadingNormalTask.taskName;
+          const { program, args } = buildStartGameLaunchCommand(
+            leadingNormalTask,
+            projectInterface,
+          );
+          try {
+            log.info(`实例 ${targetInstance.name}: 执行启动游戏引导:`, program, args);
+            addLog(targetId, {
+              type: 'info',
+              message: t('action.pretaskStarting', { name: displayName }),
+            });
+            if (!isTauri()) {
+              await flushSaveConfigAsync();
+            }
+            throwIfPreActionStopped(targetId);
+            const exitCode = await maaService.runPretask(
+              targetId,
+              runId,
+              program,
+              args,
+              basePath,
+              true,
+              leadingNormalTask.id,
+            );
+            throwIfPreActionStopped(targetId);
+            if (exitCode !== 0) {
+              log.warn(`实例 ${targetInstance.name}: 启动游戏退出码非零:`, exitCode);
+              addLog(targetId, {
+                type: 'warning',
+                message: t('action.pretaskExitCode', { code: exitCode }),
+              });
+              throw new Error(`${displayName}: ${t('action.pretaskExitCode', { code: exitCode })}`);
+            }
+            addLog(targetId, {
+              type: 'success',
+              message: t('action.pretaskCompleted', { name: displayName }),
+            });
+            needsReconnect = true;
+          } catch (err) {
+            if ((err instanceof Error ? err.message : String(err)) === PRE_ACTION_CANCELLED_ERROR) {
+              throw err;
+            }
+            log.error(`实例 ${targetInstance.name}: 启动游戏失败:`, err);
+            addLog(targetId, {
+              type: 'error',
+              message: t('action.pretaskFailed', { error: String(err) }),
+            });
+            throw err;
           }
         }
 
@@ -1341,8 +1407,16 @@ export function Toolbar({
         }
         const runnableTasks: RunnableTask[] = [];
         const orderedTasks = [
-          ...compatibleTasks.filter((task) => getPretaskItem(projectInterface, task.taskName)?.entry),
-          ...compatibleTasks.filter((task) => !getPretaskItem(projectInterface, task.taskName)?.entry),
+          ...compatibleTasks.filter(
+            (task) =>
+              !isStartGameTaskName(task.taskName) &&
+              getPretaskItem(projectInterface, task.taskName)?.entry,
+          ),
+          ...compatibleTasks.filter(
+            (task) =>
+              isStartGameTaskName(task.taskName) ||
+              !getPretaskItem(projectInterface, task.taskName)?.entry,
+          ),
         ];
         for (const selectedTask of orderedTasks) {
           const pretask = getPretaskItem(projectInterface, selectedTask.taskName);
@@ -1375,7 +1449,10 @@ export function Toolbar({
         // 会读取更新后的设置，Agent 侧只读取不再反复回写配置。
         let runFrameSize: string | undefined;
         await syncDisplayProfile(targetId, (size) => { runFrameSize = size; });
-        if (useSavedPlan) await flushSaveConfigAsync();
+        const hasMidQueueStartGame = runnableTasks
+          .slice(1)
+          .some((item) => isStartGameTaskName(item.taskName));
+        if (useSavedPlan || hasMidQueueStartGame) await flushSaveConfigAsync();
 
         const taskNames = new Map<string, string>();
         const taskConfigs: TaskConfig[] = runnableTasks.map(
@@ -1885,8 +1962,8 @@ export function Toolbar({
     return t('taskList.startTasks');
   };
 
-  // 获取按钮的 title 提示
-  const getButtonTitle = () => {
+  // Only explain errors here. Collapsed labels are handled by the shared tooltip.
+  const getButtonHint = () => {
     if (autoConnectError) {
       return autoConnectError;
     }
@@ -1917,60 +1994,35 @@ export function Toolbar({
         : t('taskList.startTasks');
 
   const startStopButton = (
-    <button
-      type="button"
+    <Button
+      variant={isStopping ? 'warning' : isStartStopRunning ? 'danger' : 'primary'}
+      icon={
+        isStopping || isStarting ? (
+          <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+        ) : isStartStopRunning ? (
+          <StopCircle className="w-3.5 h-3.5 shrink-0" />
+        ) : (
+          <Play className="w-3.5 h-3.5 shrink-0" />
+        )
+      }
+      collapseLabel={desktopHeaderMode}
       data-role="start-stop-button"
       onClick={() => void handleStartStop()}
       disabled={isDisabled || isStopping || (isStarting && !isStartStopRunning)}
-      className={clsx(
-        desktopHeaderMode
-          ? clsx(
-              'mp-btn mp-btn-sm whitespace-nowrap shrink-0',
-              !isMobile && 'mp-header-action',
-              isMobile && 'max-w-[116px] overflow-hidden',
-            )
-          : 'flex items-center gap-1.5 px-3.5 h-9 rounded-[8px] text-sm font-semibold whitespace-nowrap shrink-0 transition-all',
-        isStopping
-          ? '!bg-warning !text-white !border-transparent'
-          : isStartStopRunning
-            ? 'mp-btn-danger'
-            : isStarting
-              ? '!bg-success !text-white !border-transparent'
-              : isDisabled
-                ? desktopHeaderMode
-                  ? 'opacity-50 cursor-not-allowed'
-                  : 'bg-bg-active text-text-tertiary cursor-not-allowed'
-                : 'mp-btn-primary',
-      )}
-      title={getButtonTitle() ?? startStopLabel}
+      tooltip={getButtonHint() ?? startStopLabel}
     >
-      {isStopping ? (
-        <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-      ) : isStartStopRunning ? (
-        <StopCircle className="w-3.5 h-3.5 shrink-0" />
-      ) : isStarting ? (
-        <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-      ) : (
-        <Play className="w-3.5 h-3.5 shrink-0" />
-      )}
-      <span
-        className={clsx(
-          desktopHeaderMode && !isMobile && 'mp-header-action-label',
-          desktopHeaderMode && isMobile && 'truncate min-w-0',
-        )}
-      >
-        {startStopLabel}
-      </span>
-    </button>
+      {startStopLabel}
+    </Button>
   );
 
   const barContent = desktopHeaderMode ? (
     <div className={clsx('inline-flex items-center gap-1.5 md:gap-2 shrink-0', className)}>
-      <MinimapToolbarButtons desktopHeaderMode />
+      {isMobile && <MinimapToolbarButtons placement="header" />}
       {!isMobile ? (
         <div ref={scheduleAnchorRef} className="relative">
           <ScheduleButton
             desktopHeaderMode
+            compactIconOnly={!nextScheduleLabel || !!(instance && scheduleExecutions[instance.id])}
             nextScheduleLabel={nextScheduleLabel}
             enabledCount={enabledPolicies.length}
             scheduleExecution={instance ? scheduleExecutions[instance.id] : null}
@@ -2027,7 +2079,7 @@ export function Toolbar({
               ? 'text-text-muted cursor-not-allowed'
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
           )}
-          title={allEnabled ? t('taskList.deselectAll') : t('taskList.selectAll')}
+          data-mp-tooltip={allEnabled ? t('taskList.deselectAll') : t('taskList.selectAll')}
         >
           {allEnabled ? <CheckSquare className="w-4 h-4 shrink-0" /> : <Square className="w-4 h-4 shrink-0" />}
           <span className="hidden @[360px]:inline">
@@ -2046,7 +2098,7 @@ export function Toolbar({
                 ? 'text-text-muted cursor-not-allowed'
                 : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
             )}
-            title={anyExpanded ? t('taskList.collapseAll') : t('taskList.expandAll')}
+            data-mp-tooltip={anyExpanded ? t('taskList.collapseAll') : t('taskList.expandAll')}
           >
             {anyExpanded ? (
               <ChevronsDownUp className="w-4 h-4 shrink-0" />
@@ -2066,10 +2118,10 @@ export function Toolbar({
           className={clsx(
             'flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-sm whitespace-nowrap shrink-0 transition-colors',
             showAddPanel
-              ? 'bg-accent/10 text-accent'
+              ? 'mp-btn-selected'
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
           )}
-          title={t('taskList.addTask')}
+          data-mp-tooltip={t('taskList.addTask')}
         >
           <Plus className="w-4 h-4 shrink-0" />
           <span className="hidden @[360px]:inline">{t('taskList.addTask')}</span>

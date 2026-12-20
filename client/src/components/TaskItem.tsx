@@ -1,5 +1,8 @@
+import { FloatingScroll } from '@/components/ui/FloatingScroll';
+import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { useAccountStateStore, periodCompleted, periodTaskLabel, crownTargetStars, crownProgress } from '@/stores/accountStateStore';
 import { useRedeemCodesStore } from '@/stores/redeemCodesStore';
+import { maskUidInText } from '@/utils/uid';
 import { FailureFeedbackButton } from './FailureFeedbackButton';
 import { RedeemCodesPanel } from './RedeemCodesPanel';
 import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
@@ -8,8 +11,6 @@ import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import {
   GripVertical,
-  ChevronRight,
-  ChevronDown,
   X,
   Loader2,
   FileText,
@@ -18,7 +19,6 @@ import {
   Play,
   ChevronsDown,
   CircleDot,
-  Check,
   Gift,
   CalendarCheck,
   Compass,
@@ -75,6 +75,7 @@ import type { MenuItem } from './ContextMenu';
 import type { SelectedTask, CaseItem } from '@/types/interface';
 import { isMxuSpecialTask, getMxuSpecialTask, findMxuOptionByKey } from '@/types/specialTasks';
 import { isPretaskName, getPretaskItem, buildPretaskDef } from '@/types/pretasks';
+import { isStartGameTaskName } from '@/utils/startGameTask';
 import { getInterfaceLangKey } from '@/i18n';
 import { stripInlineRichText } from '@/utils/richText';
 import { getTaskDocsPath, openDocsPage } from '@/utils/docsLinks';
@@ -82,6 +83,24 @@ import clsx from 'clsx';
 import { loggers } from '@/utils/logger';
 import { isPasswordInput } from '@/utils/passwordOptionValues';
 import { isSealedSecretValue } from '@/utils/lockedSecrets';
+
+/**
+ * 运行中只有「未参与本轮（idle）」或「已入当前分段原生队列（存在 maaTaskId）且非 start_game」的 pending 任务可热编辑。
+ * 后续分段尚未提交到 MAA（ContinuationPlan 已在宿主冻结）以及 start_game 在运行中均应只读。
+ */
+export function canEditTaskOptions(params: {
+  isInstanceRunning: boolean;
+  taskRunStatus: TaskRunStatus;
+  taskName: string;
+  hasNativeTaskId: boolean;
+}): boolean {
+  const { isInstanceRunning, taskRunStatus, taskName, hasNativeTaskId } = params;
+  if (!isInstanceRunning || taskRunStatus === 'idle') return true;
+  if (taskRunStatus === 'pending') {
+    return hasNativeTaskId && !isStartGameTaskName(taskName);
+  }
+  return false;
+}
 
 /** Artideck circular medallion / system icon badge for desktop queue rows, add-task catalog, and detail header */
 export function TaskMedallion({
@@ -95,12 +114,12 @@ export function TaskMedallion({
 }) {
   const lower = taskName.toLowerCase();
   const iconPx = size === 'lg' ? 24 : 18;
-  const lucideCls = size === 'lg' ? 'w-5 h-5' : 'w-4 h-4';
+  const lucideCls = size === 'lg' ? 'size-6' : 'size-[18px]';
   const isLg = size === 'lg';
 
   if (lower.includes('close_game') || lower.includes('shutdown') || lower.includes('__mxu_power__')) {
     return (
-      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+      <span className={clsx('mp-medallion text-text-secondary', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
         <Power className={lucideCls} />
       </span>
     );
@@ -108,7 +127,7 @@ export function TaskMedallion({
 
   if (lower.includes('killproc')) {
     return (
-      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+      <span className={clsx('mp-medallion text-text-secondary', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
         <XCircle className={lucideCls} />
       </span>
     );
@@ -116,7 +135,7 @@ export function TaskMedallion({
 
   if (lower.includes('__mxu_sleep__')) {
     return (
-      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+      <span className={clsx('mp-medallion text-text-secondary', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
         <Timer className={lucideCls} />
       </span>
     );
@@ -124,7 +143,7 @@ export function TaskMedallion({
 
   if (lower.includes('__mxu_waituntil__')) {
     return (
-      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+      <span className={clsx('mp-medallion text-text-secondary', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
         <Clock className={lucideCls} />
       </span>
     );
@@ -132,7 +151,7 @@ export function TaskMedallion({
 
   if (lower.includes('__mxu_notify__')) {
     return (
-      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+      <span className={clsx('mp-medallion text-text-secondary', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
         <MessageSquare className={lucideCls} />
       </span>
     );
@@ -140,15 +159,20 @@ export function TaskMedallion({
 
   if (lower.includes('__mxu_webhook__')) {
     return (
-      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+      <span className={clsx('mp-medallion text-text-secondary', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
         <Bell className={lucideCls} />
       </span>
     );
   }
 
-  if (lower.includes('__pre_action__') || lower.includes('launch') || lower.includes('__mxu_')) {
+  if (
+    lower.includes('__pre_action__') ||
+    lower.includes('launch') ||
+    lower.includes('start_game') ||
+    lower.includes('__mxu_')
+  ) {
     return (
-      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+      <span className={clsx('mp-medallion text-text-secondary', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
         <Play className={lucideCls} />
       </span>
     );
@@ -156,7 +180,7 @@ export function TaskMedallion({
 
   if (lower.includes('inspect') || lower.includes('test') || lower.includes('dev')) {
     return (
-      <span className={clsx('mp-sys-badge', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
+      <span className={clsx('mp-medallion text-text-secondary', isLg && 'mp-medallion-lg', dimmed && 'opacity-55')}>
         <Wrench className={lucideCls} />
       </span>
     );
@@ -263,7 +287,7 @@ function OptionPreviewTag({
         'inline-flex min-w-0 max-w-full shrink-0 items-center gap-1 px-1.5 py-0.5 text-xs rounded-lg',
         'text-text-tertiary',
       )}
-      title={`${plainLabel}: ${plainValue}`}
+      data-mp-tooltip={`${plainLabel}: ${plainValue}`}
     >
       {type === 'switch' ? (
         // Switch 类型：显示选项名 + 状态圆点
@@ -324,14 +348,14 @@ function DescriptionContent({
     <div className="space-y-1">
       {/* 来源提示 */}
       {loaded && type !== 'text' && (
-        <div className="flex items-center gap-1 text-[10px] text-text-muted">
+        <div className="flex items-center gap-1 text-micro text-text-muted">
           {type === 'file' ? <FileText className="w-3 h-3" /> : <Link className="w-3 h-3" />}
           <span>{t(type === 'file' ? 'taskItem.loadedFromFile' : 'taskItem.loadedFromUrl')}</span>
         </div>
       )}
       {/* 加载错误提示 */}
       {error && type !== 'text' && (
-        <div className="flex items-center gap-1 text-[10px] text-warning">
+        <div className="flex items-center gap-1 text-micro text-warning">
           <AlertCircle className="w-3 h-3" />
           <span>
             {t('taskItem.loadDescriptionFailed')}: {error}
@@ -341,7 +365,7 @@ function DescriptionContent({
       {/* 内容 */}
       {html && (
         <div
-          className="text-xs leading-relaxed break-words text-text-secondary [&_p]:my-0.5 [&_a]:text-accent [&_a]:hover:underline [&_img]:max-w-full"
+          className="break-words text-text-secondary [&_p]:my-0.5 [&_a]:text-accent [&_a]:hover:underline [&_img]:max-w-full"
           dangerouslySetInnerHTML={{ __html: html }}
         />
       )}
@@ -558,7 +582,7 @@ function OptionListRenderer({
     });
 
   return (
-    <div className="divide-y divide-border [&>*]:py-3 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
+    <div className="max-md:divide-y max-md:divide-border [&>*]:py-3 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
       {renderGroupList(primaryGroups, 'primary')}
       {advancedKeys.length > 0 && (
         <div className="pt-3">
@@ -566,28 +590,21 @@ function OptionListRenderer({
             type="button"
             onClick={() => setAdvancedExpanded((prev) => !prev)}
             aria-expanded={advancedExpanded}
-            className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-border/80 bg-bg-secondary/50 hover:bg-bg-hover/70 text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
+            className="w-full flex items-center justify-between gap-2 py-1.5 text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
           >
-            <span className="flex items-center gap-1.5 text-[12px] font-medium">
+            <span className="flex items-center gap-1.5 text-body font-medium">
               <SlidersHorizontal className="w-3.5 h-3.5 text-text-muted" />
               <span>{t('optionEditor.advancedOptions')}</span>
-              <span className="text-[11px] font-normal text-text-muted">
-                ({advancedKeys.length})
-              </span>
               {advancedModifiedCount > 0 && (
-                <span className="ml-1 px-1.5 py-0.5 rounded-full text-[11px] font-medium bg-accent/15 text-accent">
+                <span className="ml-1 text-caption font-medium text-accent">
                   {t('optionEditor.advancedModifiedCount', { count: advancedModifiedCount })}
                 </span>
               )}
             </span>
-            {advancedExpanded ? (
-              <ChevronDown className="w-4 h-4 text-text-muted shrink-0" />
-            ) : (
-              <ChevronRight className="w-4 h-4 text-text-muted shrink-0" />
-            )}
+            <DisclosureChevron expanded={advancedExpanded} />
           </button>
           {advancedExpanded && (
-            <div className="mt-3 pl-2.5 border-l-2 border-border/70 divide-y divide-border [&>*]:py-3 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
+            <div className="mt-3 max-md:divide-y max-md:divide-border [&>*]:py-3 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
               {renderGroupList(advancedGroups, 'advanced')}
             </div>
           )}
@@ -641,7 +658,7 @@ export function TaskItem({
     const accName =
       !selectedAcc || selectedAcc.key === 'default'
         ? t('redeemCodes.defaultAccount')
-        : selectedAcc.label;
+        : maskUidInText(selectedAcc.label);
     const done = redeemSummary.redeemed + redeemSummary.invalid;
     const tooltip = t('redeemCodes.taskBadgeTooltip', {
       account: accName,
@@ -685,6 +702,7 @@ export function TaskItem({
     instanceTaskRunStatus,
     instances,
     findMaaTaskIdBySelectedTaskId,
+    hasNativeTaskId,
     basePath,
     interfaceTranslations,
     animatingTaskIds,
@@ -711,6 +729,7 @@ export function TaskItem({
       instanceTaskRunStatus: state.instanceTaskRunStatus,
       instances: state.instances,
       findMaaTaskIdBySelectedTaskId: state.findMaaTaskIdBySelectedTaskId,
+      hasNativeTaskId: Object.values(state.maaTaskIdMapping[instanceId] ?? {}).includes(task.id),
       basePath: state.basePath,
       interfaceTranslations: state.interfaceTranslations,
       animatingTaskIds: state.animatingTaskIds,
@@ -814,9 +833,13 @@ export function TaskItem({
   // 紧凑模式：实例运行时，未参与运行的任务显示为紧凑样式
   const isCompact = isInstanceRunning && !task.enabled && !task.runOnce && taskRunStatus === 'idle';
 
-  // 判断是否可以编辑选项：实例未运行时始终可以编辑，运行中只有 pending 或 idle 状态的任务可以编辑
-  const canEditOptions =
-    !isInstanceRunning || taskRunStatus === 'idle' || taskRunStatus === 'pending';
+  // 判断是否可以编辑选项：运行中仅 idle 或已提交到当前原生分段且非 start_game 的 pending 任务可编辑
+  const canEditOptions = canEditTaskOptions({
+    isInstanceRunning,
+    taskRunStatus,
+    taskName: task.taskName,
+    hasNativeTaskId,
+  });
 
   // 判断是否可以调整顺序/删除（实例运行时禁用）
   const canReorder = !isInstanceRunning;
@@ -847,8 +870,8 @@ export function TaskItem({
     // 更新 ref
     prevOptionValuesRef.current = currentOptionValues;
 
-    // 只有 pending 状态的任务才需要调用 overridePipeline
-    if (taskRunStatus !== 'pending') {
+    // 只有 pending 且非 start_game 的任务才需要调用 overridePipeline
+    if (taskRunStatus !== 'pending' || isStartGameTaskName(task.taskName)) {
       return;
     }
 
@@ -911,7 +934,7 @@ export function TaskItem({
     translations,
   );
 
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const { attributes, listeners, setActivatorNodeRef, setNodeRef, transform, transition, isDragging } = useSortable({
     id: task.id,
     disabled: !canReorder,
   });
@@ -978,11 +1001,8 @@ export function TaskItem({
       value: string;
       type: 'select' | 'checkbox' | 'switch' | 'input';
     }[] = [];
-    const maxPreviews = 3;
 
     for (const optionKey of taskDef.option || []) {
-      if (previews.length >= maxPreviews) break;
-
       // 优先从 projectInterface 查找，MXU 特殊任务从注册表查找
       const isMxuOption = optionKey.startsWith('__MXU_');
       const optionDef = isMxuOption
@@ -1290,9 +1310,10 @@ export function TaskItem({
           >
             <input
               type="checkbox"
+              aria-label={displayName}
               checked={false}
               disabled
-              className="w-3.5 h-3.5 rounded border-border-strong accent-accent cursor-not-allowed"
+              className="w-3.5 h-3.5 rounded border-border-strong cursor-not-allowed"
             />
           </label>
 
@@ -1304,6 +1325,7 @@ export function TaskItem({
                 e.stopPropagation();
                 onSelect?.();
               }}
+              aria-pressed={isSelected}
               className="flex-1 min-w-0 text-left text-xs text-text-muted/80 hover:text-text-primary truncate"
             >
               {displayName}
@@ -1311,7 +1333,7 @@ export function TaskItem({
           ) : (
             <span className="text-xs text-text-muted/70 truncate">{displayName}</span>
           )}
-          {periodLabel && <span className="ml-auto text-[11px] text-text-muted shrink-0">{periodLabel}</span>}
+          {periodLabel && <span className="ml-auto text-caption text-text-muted shrink-0">{periodLabel}</span>}
         </div>
 
         {/* 右键菜单 */}
@@ -1339,12 +1361,12 @@ export function TaskItem({
       <div
         ref={setRefs}
         style={style}
-        {...(canReorder && !isEditing ? attributes : {})}
-        {...(canReorder && !isEditing ? listeners : {})}
+        onMouseDown={canReorder && !isEditing ? (event) => listeners?.onMouseDown?.(event) : undefined}
+        onTouchStart={canReorder && !isEditing ? (event) => listeners?.onTouchStart?.(event) : undefined}
         onClick={() => onSelect?.()}
         onContextMenu={handleContextMenu}
         className={clsx(
-          'group relative min-h-[56px] px-2.5 py-2 rounded-[8px] flex items-center gap-2.5 transition-colors select-none mp-touch-no-callout',
+          'group relative min-h-[56px] px-2.5 py-2 rounded-md flex items-center gap-2.5 transition-colors select-none mp-touch-no-callout',
           canReorder && !isEditing ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
           isSelected ? 'mp-row-selected' : 'hover:bg-bg-hover',
           isDragging && 'shadow-lg ring-2 ring-accent/60 bg-bg-elevated z-10',
@@ -1352,6 +1374,22 @@ export function TaskItem({
           isAnimating && 'animate-task-slide-in',
         )}
       >
+        {canReorder && !isEditing && (
+          <button
+            type="button"
+            ref={setActivatorNodeRef}
+            {...attributes}
+            onKeyDown={(event) => listeners?.onKeyDown?.(event)}
+            onClick={(event) => event.stopPropagation()}
+            aria-label={`${t('taskList.dragToReorder')} · ${displayName}`}
+            className="shrink-0 cursor-grab text-text-muted opacity-25 group-hover:opacity-100 focus-visible:opacity-100 hover:text-accent"
+          >
+            <GripVertical className="size-4" />
+          </button>
+        )}
+        <span role="status" className="sr-only">
+          {taskRunStatus !== 'idle' && `${displayName} · ${t(`taskItem.status.${taskRunStatus}`)}`}
+        </span>
         <div
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
@@ -1361,7 +1399,7 @@ export function TaskItem({
             'flex items-center relative shrink-0',
             (isInstanceRunning || isIncompatible) && 'opacity-55',
           )}
-          title={
+          data-mp-tooltip={
             isIncompatible
               ? incompatibleReason
               : checkboxState === 'once'
@@ -1373,13 +1411,12 @@ export function TaskItem({
             <span className="w-4 h-4 inline-flex items-center justify-center">
               <span className="w-2.5 h-2.5 rounded-full bg-accent task-running-indicator" />
             </span>
-          ) : taskRunStatus === 'succeeded' ? (
-            <span className="w-4 h-4 rounded-full bg-success/15 text-success inline-flex items-center justify-center">
-              <Check className="w-3 h-3 stroke-[2.5]" />
-            </span>
           ) : (
             <TriStateCheckbox
               state={checkboxState}
+              ariaLabel={displayName}
+              onToggleOnce={() => setTaskRunOnce(instanceId, task.id, !task.runOnce)}
+              title={checkboxState === 'once' ? `${displayName} · ${t('taskItem.runOnceHint')}` : displayName}
               disabled={isInstanceRunning || isIncompatible}
               onClick={handleCheckboxClick}
               onContextMenu={handleCheckboxContextMenu}
@@ -1392,7 +1429,7 @@ export function TaskItem({
 
         <TaskMedallion taskName={task.taskName} size="sm" dimmed={isDimmed} />
 
-        <div className={clsx('flex-1 min-w-0 flex flex-col justify-center', isDimmed && 'opacity-65')}>
+        <div className={clsx('flex-1 min-w-0 flex flex-col justify-center', isDimmed && 'opacity-[var(--mp-dimmed-task-opacity,0.65)]')}>
           {isEditing ? (
             <div onClick={(e) => e.stopPropagation()}>
               <InlineNameEditor
@@ -1408,10 +1445,12 @@ export function TaskItem({
               <div className="flex items-center gap-1.5 min-w-0">
                 <button
                   type="button"
+                  data-task-select={task.id}
                   onClick={handleNameClick}
-                  title={isIncompatible ? incompatibleReason : displayName}
+                  aria-pressed={desktopMode ? isSelected : Boolean(task.enabled)}
+                  data-mp-tooltip={isIncompatible ? incompatibleReason : displayName}
                   className={clsx(
-                    'min-w-0 text-left text-[14px] leading-5 truncate rounded focus-visible:outline-2 focus-visible:outline-accent',
+                    'min-w-0 text-left text-reading leading-5 truncate rounded focus-visible:outline-2 focus-visible:outline-accent',
                     isSelected ? 'font-semibold text-text-primary' : 'font-medium',
                     completedPeriod || isIncompatible
                       ? 'text-text-muted'
@@ -1426,8 +1465,8 @@ export function TaskItem({
                 </button>
                 {periodLabel && (
                   <span
-                    className="shrink-0 text-[11px] text-text-muted rounded-md bg-bg-panel px-1.5 py-0.5"
-                    title={
+                    className="shrink-0 text-caption text-text-muted rounded-md bg-bg-panel px-1.5 py-0.5"
+                    data-mp-tooltip={
                       accountError
                         ? t('taskItem.accountStateFailed', { error: accountError })
                         : completedPeriod
@@ -1441,27 +1480,27 @@ export function TaskItem({
                 {redeemBadge && (
                   <span
                     className={clsx(
-                      'shrink-0 text-[11px] rounded-md px-1.5 py-0.5 tabular-nums',
+                      'shrink-0 text-caption rounded-md px-1.5 py-0.5 tabular-nums',
                       redeemBadge.pending
                         ? 'bg-accent/15 text-accent font-medium'
                         : 'bg-bg-panel text-text-muted',
                     )}
-                    title={redeemBadge.tooltip}
+                    data-mp-tooltip={redeemBadge.tooltip}
                   >
                     {redeemBadge.label}
                   </span>
                 )}
               </div>
               {isIncompatible ? (
-                <span className="inline-flex items-center gap-1 text-[12px] text-warning truncate mt-0.5">
+                <span className="inline-flex items-center gap-1 text-body text-warning truncate mt-0.5">
                   <AlertCircle className="w-3 h-3 shrink-0" />
                   <span className="truncate">{incompatibleReason}</span>
                 </span>
               ) : (
                 showOptionPreview &&
                 desktopSummary && (
-                  <p className="text-[12px] leading-4 text-text-muted truncate mt-0.5">
-                    {desktopSummary}
+                  <p className="text-body leading-4 text-text-muted truncate mt-0.5">
+                    {desktopSummary}{optionPreviews.length > 3 && ` +${optionPreviews.length - 3}`}
                   </p>
                 )
               )}
@@ -1479,7 +1518,7 @@ export function TaskItem({
             {taskRunStatus !== 'idle' ? (
               <span
                 className={clsx(
-                  'text-[12px] font-medium whitespace-nowrap',
+                  'text-body font-medium whitespace-nowrap',
                   !isMobile && 'group-hover:hidden',
                   taskRunStatus === 'running'
                     ? 'text-accent font-semibold'
@@ -1493,14 +1532,9 @@ export function TaskItem({
                 {t(`taskItem.status.${taskRunStatus}`)}
               </span>
             ) : (
-              !task.enabled &&
+              isMobile && !task.enabled &&
               !task.runOnce && (
-                <span
-                  className={clsx(
-                    'text-[12px] text-text-muted/80 whitespace-nowrap',
-                    !isMobile && 'group-hover:hidden',
-                  )}
-                >
+                <span className="text-body text-text-muted/80 whitespace-nowrap">
                   {t('redesign.mobile.disabled', '未启用')}
                 </span>
               )
@@ -1509,17 +1543,17 @@ export function TaskItem({
               <button
                 type="button"
                 aria-label={t('redesign.mobile.taskActions', '任务操作')}
-                title={t('redesign.mobile.taskActions', '任务操作')}
+                data-mp-tooltip={t('redesign.mobile.taskActions', '任务操作')}
                 onClick={(e) => {
                   e.stopPropagation();
                   setMobileActionOpen(true);
                 }}
-                className="w-7 h-7 rounded-[6px] border border-border bg-bg-panel/70 text-text-secondary hover:bg-bg-hover hover:text-text-primary inline-flex items-center justify-center shrink-0 transition-colors"
+                className="w-7 h-7 rounded-sm border border-border bg-bg-panel/70 text-text-secondary hover:bg-bg-hover hover:text-text-primary inline-flex items-center justify-center shrink-0 transition-colors"
               >
                 <MoreHorizontal className="w-4 h-4" />
               </button>
             ) : (
-              <div className="hidden group-hover:flex items-center gap-0.5">
+              <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5">
                 {([[Play, t('contextMenu.runSingleTask'), handleRunSingle], [ChevronsDown, t('contextMenu.runFromHere'), handleRunFromHere]] as const).map(([Icon, label, run]) => (
                   <Tooltip key={label} content={label}>
                     <button
@@ -1530,7 +1564,7 @@ export function TaskItem({
                         event.stopPropagation();
                         void run();
                       }}
-                      className="rounded-md p-1 text-text-muted transition-colors hover:bg-accent/10 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
+                      className="rounded-md p-1 text-text-muted transition-colors hover:bg-bg-hover hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <Icon className="h-3.5 w-3.5" />
                     </button>
@@ -1548,7 +1582,7 @@ export function TaskItem({
                       setShowDeleteConfirm(true);
                     }}
                     className="p-1 rounded-md text-text-muted hover:bg-error/10 hover:text-error transition-colors"
-                    title={t('taskItem.remove')}
+                    data-mp-tooltip="" aria-label={t('taskItem.remove')}
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1580,7 +1614,7 @@ export function TaskItem({
                   setMobileActionOpen(false);
                   void handleRunSingle();
                 }}
-                className="w-full h-11 px-4 flex items-center gap-3 text-[13px] font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed text-left"
+                className="w-full h-11 px-4 flex items-center gap-3 text-reading font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed text-left"
               >
                 <Play className="w-4 h-4 text-accent shrink-0" />
                 <span>{t('contextMenu.runSingleTask')}</span>
@@ -1592,7 +1626,7 @@ export function TaskItem({
                   setMobileActionOpen(false);
                   void handleRunFromHere();
                 }}
-                className="w-full h-11 px-4 flex items-center gap-3 text-[13px] font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed text-left"
+                className="w-full h-11 px-4 flex items-center gap-3 text-reading font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed text-left"
               >
                 <ChevronsDown className="w-4 h-4 text-accent shrink-0" />
                 <span>{t('contextMenu.runFromHere')}</span>
@@ -1603,7 +1637,7 @@ export function TaskItem({
                   setMobileActionOpen(false);
                   onSelect?.();
                 }}
-                className="w-full h-11 px-4 flex items-center gap-3 text-[13px] font-medium text-text-primary hover:bg-bg-hover text-left"
+                className="w-full h-11 px-4 flex items-center gap-3 text-reading font-medium text-text-primary hover:bg-bg-hover text-left"
               >
                 <SlidersHorizontal className="w-4 h-4 text-text-secondary shrink-0" />
                 <span>{t('taskItem.options', '查看与编辑参数')}</span>
@@ -1615,7 +1649,7 @@ export function TaskItem({
                   setMobileActionOpen(false);
                   duplicateTask(instanceId, task.id);
                 }}
-                className="w-full h-11 px-4 flex items-center gap-3 text-[13px] font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed text-left"
+                className="w-full h-11 px-4 flex items-center gap-3 text-reading font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed text-left"
               >
                 <Copy className="w-4 h-4 text-text-secondary shrink-0" />
                 <span>{t('contextMenu.duplicateTask')}</span>
@@ -1628,7 +1662,7 @@ export function TaskItem({
                   setEditName(task.customName || '');
                   setIsEditing(true);
                 }}
-                className="w-full h-11 px-4 flex items-center gap-3 text-[13px] font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed text-left"
+                className="w-full h-11 px-4 flex items-center gap-3 text-reading font-medium text-text-primary hover:bg-bg-hover disabled:opacity-45 disabled:cursor-not-allowed text-left"
               >
                 <Pencil className="w-4 h-4 text-text-secondary shrink-0" />
                 <span>{t('contextMenu.renameTask')}</span>
@@ -1644,7 +1678,7 @@ export function TaskItem({
                     }
                     setShowDeleteConfirm(true);
                   }}
-                  className="w-full h-11 px-4 flex items-center gap-3 text-[13px] font-medium text-error hover:bg-error/10 text-left"
+                  className="w-full h-11 px-4 flex items-center gap-3 text-reading font-medium text-error hover:bg-error/10 text-left"
                 >
                   <Trash2 className="w-4 h-4 shrink-0" />
                   <span>{t('contextMenu.deleteTask')}</span>
@@ -1700,7 +1734,7 @@ export function TaskItem({
             'absolute left-0 top-0 bottom-0 w-1.5 transition-colors',
             getStatusIndicatorClass(),
           )}
-          title={t(`taskItem.status.${taskRunStatus}`)}
+          data-mp-tooltip={t(`taskItem.status.${taskRunStatus}`)}
         />
       )}
 
@@ -1708,7 +1742,9 @@ export function TaskItem({
       <div className="flex items-center gap-2 p-3">
         {/* 拖拽手柄 */}
         <div
-          {...attributes}
+          ref={setActivatorNodeRef}
+          {...(canReorder ? attributes : {})}
+          aria-label={`${t('taskList.dragToReorder')} · ${displayName}`}
           {...(canReorder ? listeners : {})}
           className={clsx(
             'p-1 rounded-lg',
@@ -1727,7 +1763,7 @@ export function TaskItem({
             'flex items-center relative',
             isInstanceRunning || isIncompatible ? 'opacity-50' : '',
           )}
-          title={
+          data-mp-tooltip={
             isIncompatible
               ? incompatibleReason
               : checkboxState === 'once'
@@ -1737,6 +1773,9 @@ export function TaskItem({
         >
           <TriStateCheckbox
             state={checkboxState}
+            ariaLabel={displayName}
+            onToggleOnce={() => setTaskRunOnce(instanceId, task.id, !task.runOnce)}
+            title={checkboxState === 'once' ? `${displayName} · ${t('taskItem.runOnceHint')}` : displayName}
             disabled={isInstanceRunning || isIncompatible}
             onClick={handleCheckboxClick}
             onContextMenu={handleCheckboxContextMenu}
@@ -1767,8 +1806,10 @@ export function TaskItem({
               <div className="flex items-center gap-1.5 min-w-0">
                 <button
                   type="button"
+                  data-task-select={task.id}
                   onClick={handleNameClick}
-                  title={isIncompatible ? incompatibleReason : displayName}
+                  aria-pressed={desktopMode ? isSelected : Boolean(task.enabled)}
+                  data-mp-tooltip={isIncompatible ? incompatibleReason : displayName}
                   className={clsx(
                     'min-w-0 text-left text-sm font-medium truncate rounded focus-visible:outline-2 focus-visible:outline-accent',
                     completedPeriod || isIncompatible
@@ -1784,8 +1825,8 @@ export function TaskItem({
                 </button>
                 {periodLabel && (
                   <span
-                    className="shrink-0 text-[11px] text-text-muted rounded-md bg-bg-panel px-1.5 py-0.5"
-                    title={
+                    className="shrink-0 text-caption text-text-muted rounded-md bg-bg-panel px-1.5 py-0.5"
+                    data-mp-tooltip={
                       accountError
                         ? t('taskItem.accountStateFailed', { error: accountError })
                         : completedPeriod
@@ -1799,12 +1840,12 @@ export function TaskItem({
                 {redeemBadge && (
                   <span
                     className={clsx(
-                      'shrink-0 text-[11px] rounded-md px-1.5 py-0.5 tabular-nums',
+                      'shrink-0 text-caption rounded-md px-1.5 py-0.5 tabular-nums',
                       redeemBadge.pending
                         ? 'bg-accent/15 text-accent font-medium'
                         : 'bg-bg-panel text-text-muted',
                     )}
-                    title={redeemBadge.tooltip}
+                    data-mp-tooltip={redeemBadge.tooltip}
                   >
                     {redeemBadge.label}
                   </span>
@@ -1827,6 +1868,7 @@ export function TaskItem({
                           : `${stripInlineRichText(p.label)}: ${stripInlineRichText(p.value)}`,
                       )
                       .join(' · ')}
+                    {optionPreviews.length > 2 && ` +${optionPreviews.length - 2}`}
                   </p>
                 )
               )}
@@ -1834,7 +1876,8 @@ export function TaskItem({
           ) : (
             <>
               {/* 任务名称：桌面端单击聚焦右侧详情，移动端单击切换选中 */}
-              <div
+              <button
+                type="button"
                 className={clsx(
                   'flex items-center gap-1 min-w-0 overflow-hidden',
                   canExpand && !desktopMode && 'max-w-[45%] shrink-0',
@@ -1842,8 +1885,10 @@ export function TaskItem({
                     ? 'cursor-not-allowed'
                     : 'cursor-pointer',
                 )}
+                data-task-select={task.id}
                 onClick={handleNameClick}
-                title={
+                aria-pressed={desktopMode ? isSelected : Boolean(task.enabled)}
+                data-mp-tooltip={
                   isIncompatible
                     ? incompatibleReason
                     : desktopMode
@@ -1864,20 +1909,20 @@ export function TaskItem({
                   {displayName}
                 </span>
                 {periodLabel && (
-                  <span className="shrink-0 text-[11px] text-text-muted rounded-lg bg-bg-tertiary px-1.5 py-0.5"
-                    title={accountError ? t('taskItem.accountStateFailed', { error: accountError }) : completedPeriod ? t('taskItem.accountSkipHint') : t('taskItem.accountRecheckHint')}>
+                  <span className="shrink-0 text-caption text-text-muted rounded-lg bg-bg-tertiary px-1.5 py-0.5"
+                    data-mp-tooltip={accountError ? t('taskItem.accountStateFailed', { error: accountError }) : completedPeriod ? t('taskItem.accountSkipHint') : t('taskItem.accountRecheckHint')}>
                     {accountError ? t('taskItem.accountStateFailedShort') : periodLabel}
                   </span>
                 )}
                 {redeemBadge && (
                   <span
                     className={clsx(
-                      'shrink-0 text-[11px] rounded-lg px-1.5 py-0.5 tabular-nums',
+                      'shrink-0 text-caption rounded-lg px-1.5 py-0.5 tabular-nums',
                       redeemBadge.pending
                         ? 'bg-accent/15 text-accent font-medium'
                         : 'bg-bg-tertiary text-text-muted',
                     )}
-                    title={redeemBadge.tooltip}
+                    data-mp-tooltip={redeemBadge.tooltip}
                   >
                     {redeemBadge.label}
                   </span>
@@ -1887,7 +1932,7 @@ export function TaskItem({
                     ({originalLabel})
                   </span>
                 )}
-              </div>
+              </button>
 
               {/* 不带选项的任务：直接显示不兼容警告 */}
               {!canExpand && isIncompatible && (
@@ -1904,6 +1949,15 @@ export function TaskItem({
               {/* 展开/折叠点击区域（桌面端仅做摘要展示与选中引导，不展开行内手风琴） */}
               {canExpand && (
                 <div
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={task.expanded}
+                  aria-label={t(task.expanded ? 'taskItem.collapse' : 'taskItem.expand')}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget || !['Enter', ' '].includes(event.key)) return;
+                    event.preventDefault();
+                    event.currentTarget.click();
+                  }}
                   onClick={(e) => {
                     if (desktopMode) {
                       e.stopPropagation();
@@ -1913,7 +1967,7 @@ export function TaskItem({
                     }
                   }}
                   className="flex-1 min-w-0 flex items-center self-stretch min-h-[28px] cursor-pointer"
-                  title={
+                  data-mp-tooltip={
                     desktopMode
                       ? undefined
                       : task.expanded
@@ -1948,12 +2002,7 @@ export function TaskItem({
                   {/* 展开/折叠箭头 */}
                   {!desktopMode && (
                     <div className="flex shrink-0 items-center justify-end pl-2 ml-auto">
-                      <ChevronRight
-                        className={clsx(
-                          'w-4 h-4 text-text-secondary transition-transform duration-150 ease-out',
-                          task.expanded && 'rotate-90',
-                        )}
-                      />
+                      <DisclosureChevron expanded={!!task.expanded} />
                     </div>
                   )}
                 </div>
@@ -1969,7 +2018,7 @@ export function TaskItem({
               <Tooltip key={label} content={label}>
                 <button type="button" aria-label={label} disabled={isInstanceRunning || isIncompatible}
                   onClick={(event) => { event.stopPropagation(); void run(); }}
-                  className="rounded-lg p-1 text-text-muted transition-colors hover:bg-accent/10 hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-text-muted">
+                  className="rounded-lg p-1 text-text-muted transition-colors hover:bg-bg-hover hover:text-accent disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-text-muted">
                   <Icon className="h-4 w-4" />
                 </button>
               </Tooltip>)}
@@ -1988,10 +2037,10 @@ export function TaskItem({
               setShowDeleteConfirm(true);
             }}
             className={clsx(
-              'p-1 rounded-lg opacity-0 group-hover:opacity-100 transition-all',
+              'p-1 rounded-lg opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all',
               'text-text-muted hover:bg-error/10 hover:text-error',
             )}
-            title={t('taskItem.remove')}
+            data-mp-tooltip="" aria-label={t('taskItem.remove')}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -2002,12 +2051,13 @@ export function TaskItem({
       {canExpand && !desktopMode && (
         <div
           className="grid transition-[grid-template-rows] duration-150 ease-out"
+          inert={!task.expanded}
           style={{ gridTemplateRows: task.expanded ? '1fr' : '0fr' }}
         >
           <div className={clsx('min-h-0', task.expanded ? 'overflow-visible' : 'overflow-hidden')}>
             <div className="border-t border-border bg-bg-primary px-4 py-3 rounded-b-xl">
               {hasDescription && (
-                <div className={clsx((hasOptions || isIncompatible) && 'mb-3')}>
+                <div className={clsx('text-xs leading-relaxed', (hasOptions || isIncompatible) && 'mb-3')}>
                   <DescriptionContent
                     html={resolvedDescription.html}
                     loading={resolvedDescription.loading}
@@ -2103,6 +2153,7 @@ export function TaskDetailPanel({
     language,
     instanceTaskRunStatus,
     instances,
+    hasNativeTaskId,
     basePath,
     interfaceTranslations,
     globalOptionValues,
@@ -2116,6 +2167,9 @@ export function TaskDetailPanel({
       language: state.language,
       instanceTaskRunStatus: state.instanceTaskRunStatus,
       instances: state.instances,
+      hasNativeTaskId: task
+        ? Object.values(state.maaTaskIdMapping[instanceId] ?? {}).includes(task.id)
+        : false,
       basePath: state.basePath,
       interfaceTranslations: state.interfaceTranslations,
       globalOptionValues: state.globalOptionValues,
@@ -2202,10 +2256,15 @@ export function TaskDetailPanel({
     : resolveI18nText(taskDef?.label, langKey) || task.taskName;
   const displayName = task.customName || originalLabel;
   const taskDocsPath = getTaskDocsPath(task.taskName);
+  const disclosureLabel = descOpen ? t('taskItem.collapseDescription') : t('taskItem.expandDescription');
   const hasOptions = Boolean(taskDef?.option && taskDef.option.length > 0);
   const hasDescription = Boolean(rawDescription);
-  const canEditOptions =
-    !isInstanceRunning || taskRunStatus === 'idle' || taskRunStatus === 'pending';
+  const canEditOptions = canEditTaskOptions({
+    isInstanceRunning,
+    taskRunStatus,
+    taskName: task.taskName,
+    hasNativeTaskId,
+  });
   const elapsedLabel = `${String(Math.floor(runElapsedSec / 60)).padStart(2, '0')}:${String(runElapsedSec % 60).padStart(2, '0')}`;
   const isDetailRunBlocked =
     isInstanceRunning ||
@@ -2213,15 +2272,15 @@ export function TaskDetailPanel({
     instances.some((i) => i.id !== instanceId && i.isRunning);
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto px-3 py-4 md:px-5 md:py-5 lg:px-8 lg:py-6 @container">
+    <FloatingScroll className="mp-pane-scroll px-3 py-4 md:px-5 md:py-5 lg:px-8 lg:py-6 @container">
       <div className="w-full flex flex-col gap-4 md:gap-5">
         {isMobile && (
-          <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5 p-1.5 rounded-[10px] border border-border bg-bg-panel/70">
+          <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5 p-1.5 rounded-panel border border-border bg-bg-panel/70">
             <button
               type="button"
               disabled={isDetailRunBlocked}
               onClick={() => instance && void taskStartService.start(instance, { singleTaskId: task.id })}
-              className="h-8 px-2.5 rounded-[6px] border border-border-strong bg-bg-elevated text-xs font-semibold text-text-primary inline-flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed hover:bg-bg-hover transition-colors"
+              className="h-8 px-2.5 rounded-sm border border-border-strong bg-bg-elevated text-xs font-semibold text-text-primary inline-flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed hover:bg-bg-hover transition-colors"
             >
               <Play className="w-3.5 h-3.5 text-accent shrink-0" />
               <span className="truncate">{t('contextMenu.runSingleTask')}</span>
@@ -2230,7 +2289,7 @@ export function TaskDetailPanel({
               type="button"
               disabled={isDetailRunBlocked}
               onClick={() => instance && void taskStartService.start(instance, { startFromTaskId: task.id })}
-              className="h-8 px-2.5 rounded-[6px] border border-border-strong bg-bg-elevated text-xs font-semibold text-text-primary inline-flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed hover:bg-bg-hover transition-colors"
+              className="h-8 px-2.5 rounded-sm border border-border-strong bg-bg-elevated text-xs font-semibold text-text-primary inline-flex items-center justify-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed hover:bg-bg-hover transition-colors"
             >
               <ChevronsDown className="w-3.5 h-3.5 text-accent shrink-0" />
               <span className="truncate">{t('contextMenu.runFromHere')}</span>
@@ -2246,8 +2305,8 @@ export function TaskDetailPanel({
                 setShowDeleteConfirm(true);
               }}
               aria-label={t('taskItem.remove')}
-              title={t('taskItem.remove')}
-              className="w-8 h-8 rounded-[6px] border border-error/30 bg-bg-elevated text-error inline-flex items-center justify-center disabled:opacity-45 disabled:cursor-not-allowed hover:bg-error/10 transition-colors"
+              data-mp-tooltip={t('taskItem.remove')}
+              className="w-8 h-8 rounded-sm border border-error/30 bg-bg-elevated text-error inline-flex items-center justify-center disabled:opacity-45 disabled:cursor-not-allowed hover:bg-error/10 transition-colors"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -2255,11 +2314,11 @@ export function TaskDetailPanel({
         )}
         {/* Artideck 02a / 02b flat task header with 42px medallion + collapsible description */}
         <div className="flex items-start justify-between gap-4">
-          <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex items-start gap-3.5 min-w-0 flex-1">
             <TaskMedallion taskName={task.taskName} size="lg" />
             <div className="min-w-0">
               <div className={clsx('flex items-center gap-2 min-w-0', taskRunStatus === 'failed' && 'flex-wrap')}>
-                <h2 className="text-[18px] font-semibold leading-6 tracking-[-0.01em] text-text-primary truncate">
+                <h2 className="text-title font-semibold leading-6 tracking-[-0.01em] text-text-primary truncate">
                   {displayName}
                 </h2>
                 {taskRunStatus !== 'idle' && (
@@ -2285,29 +2344,42 @@ export function TaskDetailPanel({
                   />
                 )}
               </div>
-              <p className="text-[13px] text-text-secondary truncate mt-0.5 max-w-[64ch]">
-                {!canEditOptions
-                  ? t('taskItem.readonlyWhileRunning')
-                  : plainDescription ||
-                    (task.customName
-                      ? originalLabel
-                      : hasOptions
-                        ? t('taskItem.options', '任务参数')
-                        : t('redesign.task.noOptions'))}
-              </p>
+              {(!canEditOptions || !descOpen) && (
+                <p className="text-reading text-text-secondary truncate mt-0.5 max-w-[64ch]">
+                  {!canEditOptions
+                    ? t('taskItem.readonlyWhileRunning')
+                    : plainDescription ||
+                      (task.customName
+                        ? originalLabel
+                        : hasOptions
+                          ? t('taskItem.options', '任务参数')
+                          : t('redesign.task.noOptions'))}
+                </p>
+              )}
+              {hasDescription && descOpen && (
+                <div className="mt-0.5 text-reading">
+                  <DescriptionContent
+                    html={resolvedDescription.html}
+                    loading={resolvedDescription.loading}
+                    type={resolvedDescription.type}
+                    loaded={resolvedDescription.loaded}
+                    error={resolvedDescription.error}
+                  />
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="shrink-0 flex items-center gap-1">
+          <div className="shrink-0 flex h-[var(--mp-medallion-lg-size)] items-center gap-1">
             <button
               type="button"
               data-testid="task-detail-docs-link"
               onClick={() => void openDocsPage(taskDocsPath, language)}
-              title={t('docs.openTutorialHint', '在文档中心查看对应教程')}
-              className="inline-flex items-center gap-1 text-[13px] font-medium text-text-secondary hover:text-text-primary px-2 py-1 rounded-[6px] hover:bg-bg-hover transition-colors"
+              data-mp-tooltip={t('docs.openTutorialHint', '在文档中心查看对应教程')}
+              className="inline-flex items-center gap-1 text-reading font-medium text-text-secondary hover:text-text-primary h-8 px-2 rounded-sm hover:bg-bg-hover transition-colors"
             >
               <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>{t('docs.tutorial', '教程文档')}</span>
+              <span>{t('docs.tutorial', '教程')}</span>
               <ExternalLink className="w-3 h-3 opacity-70 shrink-0" aria-hidden="true" />
             </button>
             {hasDescription && (
@@ -2315,39 +2387,22 @@ export function TaskDetailPanel({
                 type="button"
                 onClick={() => setDescOpen((prev) => !prev)}
                 aria-expanded={descOpen}
-                className="inline-flex items-center gap-1 text-[13px] font-medium text-text-secondary hover:text-text-primary px-2 py-1 rounded-[6px] hover:bg-bg-hover transition-colors"
+                aria-label={disclosureLabel}
+                data-mp-tooltip={disclosureLabel}
+                className="mp-ghost-icon"
               >
-                <span>{t('taskItem.usageGuide', '使用说明')}</span>
-                <ChevronDown
-                  className={clsx(
-                    'w-3.5 h-3.5 transition-transform duration-150',
-                    descOpen && 'rotate-180',
-                  )}
-                />
+                <DisclosureChevron expanded={descOpen} />
               </button>
             )}
           </div>
         </div>
 
-        {/* Collapsible description disclosure */}
-        {hasDescription && descOpen && (
-          <div className="rounded-[10px] border border-border bg-bg-panel/70 px-4 py-3">
-            <DescriptionContent
-              html={resolvedDescription.html}
-              loading={resolvedDescription.loading}
-              type={resolvedDescription.type}
-              loaded={resolvedDescription.loaded}
-              error={resolvedDescription.error}
-            />
-          </div>
-        )}
-
         {/* Artideck 02b live running telemetry strip between hairlines (Mobile deduplicates progress/elapsed already in subbar) */}
         {isInstanceRunning && runProgress && (
           isMobile ? (
             <div className="py-2.5 border-y border-border min-w-0">
-              <div className="text-[12px] text-text-muted">{t('taskItem.currentStep')}</div>
-              <div className="text-[14px] font-semibold text-text-primary truncate mt-1">
+              <div className="text-body text-text-muted">{t('taskItem.currentStep')}</div>
+              <div role="status" className="text-reading font-semibold text-text-primary truncate mt-1">
                 {latestLogMessage ||
                   (taskRunStatus !== 'idle' ? t(`taskItem.status.${taskRunStatus}`) : displayName)}
               </div>
@@ -2355,21 +2410,21 @@ export function TaskDetailPanel({
           ) : (
             <div className="grid grid-cols-2 @[440px]:grid-cols-3 gap-4 py-3.5 border-y border-border">
               <div className="min-w-0">
-                <div className="text-[12px] text-text-muted">{t('taskItem.currentStep')}</div>
-                <div className="text-[14px] font-semibold text-text-primary truncate mt-1">
+                <div className="text-body text-text-muted">{t('taskItem.currentStep')}</div>
+                <div role="status" className="text-reading font-semibold text-text-primary truncate mt-1">
                   {latestLogMessage ||
                     (taskRunStatus !== 'idle' ? t(`taskItem.status.${taskRunStatus}`) : displayName)}
                 </div>
               </div>
               <div className="min-w-0">
-                <div className="text-[12px] text-text-muted">{t('taskItem.queueProgress')}</div>
-                <div className="text-[15px] font-semibold text-text-primary tabular-nums mt-1">
+                <div className="text-body text-text-muted">{t('taskItem.queueProgress')}</div>
+                <div className="text-heading font-semibold text-text-primary tabular-nums mt-1">
                   {t('taskItem.queueProgressValue', { current: runProgress.currentIndex, total: runProgress.total })}
                 </div>
               </div>
               <div className="min-w-0">
-                <div className="text-[12px] text-text-muted">{t('taskItem.elapsedDuration')}</div>
-                <div className="text-[15px] font-semibold font-mono text-text-primary tabular-nums mt-1">
+                <div className="text-body text-text-muted">{t('taskItem.elapsedDuration')}</div>
+                <div className="text-heading font-semibold font-mono text-text-primary tabular-nums mt-1">
                   {elapsedLabel}
                 </div>
               </div>
@@ -2378,7 +2433,7 @@ export function TaskDetailPanel({
         )}
 
         {isIncompatible && (
-          <div className="flex items-center gap-2 px-3 py-2 rounded-[8px] bg-warning/10 border border-warning/30 text-warning text-xs">
+          <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-warning/10 border border-warning/30 text-warning text-xs">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{incompatibleReasons.join(', ')}</span>
           </div>
@@ -2404,8 +2459,8 @@ export function TaskDetailPanel({
           </div>
         ) : (
           !hasDescription && (
-            <div className="rounded-[8px] border border-border bg-bg-elevated px-4 py-5 text-center space-y-1">
-              <p className="text-[13px] font-semibold text-text-primary">
+            <div className="rounded-md border border-border bg-bg-elevated px-4 py-5 text-center space-y-1">
+              <p className="text-reading font-semibold text-text-primary">
                 {t('taskItem.noExtraParams', { name: displayName })}
               </p>
               <p className="text-xs text-text-muted">{t('redesign.task.noOptions')}</p>
@@ -2437,6 +2492,6 @@ export function TaskDetailPanel({
           removeTaskFromInstance(instanceId, task.id);
         }}
       />
-    </div>
+    </FloatingScroll>
   );
 }

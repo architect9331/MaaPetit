@@ -100,7 +100,9 @@ pub async fn get_account_state() -> Result<Value, String> {
 
 #[tauri::command]
 pub async fn read_album_sync(session: String) -> Result<Option<Value>, String> {
-    maapetit_account::read_album_sync(session).await
+    maapetit_account::read_album_sync(session)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -135,6 +137,27 @@ pub async fn set_redeem_code_status(
 }
 
 #[tauri::command]
+pub async fn get_cuisine_record(account_key: Option<String>) -> Result<Value, String> {
+    maapetit_account::get_cuisine_record(account_key).await
+}
+
+#[tauri::command]
+pub async fn update_cuisine_record(
+    events: State<'_, Arc<EventBus>>,
+    account_key: Option<String>,
+    patch: Value,
+) -> Result<Value, String> {
+    maapetit_account::update_cuisine_record(
+        || {
+            events.emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
+        },
+        account_key,
+        patch,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, String> {
     maapetit_account::get_fishing_stats(account_key).await
 }
@@ -151,6 +174,15 @@ pub fn reset_flick_calibration(
     confirmed: bool,
 ) -> Result<usize, String> {
     maapetit_maa::reset_flick_calibration(&state, &mode, confirmed)
+}
+
+#[tauri::command]
+pub fn reset_cast_aim_calibration(
+    state: State<'_, Arc<MaaState>>,
+    mode: String,
+    confirmed: bool,
+) -> Result<usize, String> {
+    maapetit_maa::reset_cast_aim_calibration(&state, &mode, confirmed)
 }
 
 #[tauri::command]
@@ -655,6 +687,9 @@ pub async fn maa_start_tasks(
             pi_envs,
             reset_state: reset_state.unwrap_or(true),
             controller_info,
+            remaining_segments: 0,
+            extra_pending_selected_ids: Vec::new(),
+            all_task_names: None,
         },
         saved_revision,
     )?;
@@ -704,7 +739,9 @@ pub fn clear_log_files(
     exclude_file_name: Option<String>,
     confirmed: bool,
 ) -> Result<u64, String> {
-    runtime::clear_log_files(&state, exclude_file_name, confirmed)
+    let deleted = runtime::clear_log_files(&state, exclude_file_name, confirmed)?;
+    crate::debug_trace::clear();
+    Ok(deleted + crate::debug_incidents::clear()?)
 }
 
 #[tauri::command]
@@ -738,7 +775,10 @@ pub async fn export_logs(
     project_version: Option<String>,
     client_context: Option<ExportClientContext>,
 ) -> Result<String, String> {
-    runtime::export_logs(project_name, project_version, client_context).await
+    let diagnostics = tauri::async_runtime::spawn_blocking(crate::debug_export::diagnostics)
+        .await
+        .unwrap_or_default();
+    runtime::export_logs(project_name, project_version, client_context, diagnostics).await
 }
 
 #[tauri::command]

@@ -6,7 +6,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { RecentlyClosedInstance } from '@/types/config';
 import type { ProjectInterface } from '@/types/interface';
 import clsx from 'clsx';
-import { getInterfaceLangKey } from '@/i18n';
+import { getInterfaceLangKey, uiLanguage } from '@/i18n';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ModalPortal } from './ui/Modal';
 import { computeAnchoredPopoverStyle } from './shell/popoverPosition';
@@ -43,7 +43,7 @@ function formatRelativeTime(timestamp: number, t: (key: string) => string): stri
 // 格式化完整时间
 function formatFullTime(timestamp: number): string {
   const date = new Date(timestamp);
-  return date.toLocaleString();
+  return date.toLocaleString(uiLanguage());
 }
 
 // 获取控制器显示名称（优先 label，回退到 name）
@@ -220,7 +220,6 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
                   <div className="flex items-center gap-2">
                     <div
                       className="flex-1 text-sm font-medium text-text-primary truncate"
-                      title={item.name}
                     >
                       {item.name}
                     </div>
@@ -237,15 +236,15 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
                           e.stopPropagation();
                           handleReopen(item.id);
                         }}
-                        className="p-1 rounded-lg hover:bg-accent/10 text-accent transition-colors"
-                        title={t('recentlyClosed.reopen')}
+                        className="p-1 rounded-lg hover:bg-bg-hover text-accent transition-colors"
+                        data-mp-tooltip="" aria-label={t('recentlyClosed.reopen')}
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                       </button>
                       <button
                         onClick={(e) => handleRemove(e, item.id)}
                         className="p-1 rounded-lg hover:bg-error/10 text-text-muted hover:text-error transition-colors"
-                        title={t('recentlyClosed.remove')}
+                        data-mp-tooltip="" aria-label={t('recentlyClosed.remove')}
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -257,7 +256,7 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
                     {item.controllerName && (
                       <span
                         className="flex items-center gap-1 shrink-0"
-                        title={t('controller.title')}
+                        data-mp-tooltip={t('controller.title')}
                       >
                         <Gamepad2 className="w-3 h-3" />
                         <span className="max-w-[80px] truncate">
@@ -276,7 +275,7 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
                     {item.resourceName && (
                       <span
                         className="flex items-center gap-1 shrink-0"
-                        title={t('resource.title')}
+                        data-mp-tooltip={t('resource.title')}
                       >
                         <Package className="w-3 h-3" />
                         <span className="max-w-[80px] truncate">
@@ -295,7 +294,7 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
                     {item.tasks.length > 0 && (
                       <span
                         className="flex items-center gap-1 truncate"
-                        title={formatTasksSummary(
+                        data-mp-tooltip={formatTasksSummary(
                           item,
                           t,
                           projectInterface,
@@ -346,8 +345,8 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
               <button
                 type="button"
                 onClick={handleClearAll}
-                className="w-7 h-7 rounded-[6px] inline-flex items-center justify-center hover:bg-bg-hover transition-colors text-text-muted hover:text-error"
-                title={t('recentlyClosed.clearAll')}
+                className="w-7 h-7 rounded-sm inline-flex items-center justify-center hover:bg-bg-hover transition-colors text-text-muted hover:text-error"
+                data-mp-tooltip={t('recentlyClosed.clearAll')}
                 aria-label={t('recentlyClosed.clearAll')}
               >
                 <Trash2 className="w-4 h-4" />
@@ -383,12 +382,14 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
                   <button
                     onClick={handleClearAll}
                     className="p-1 rounded-lg hover:bg-bg-hover transition-colors text-text-muted hover:text-error"
-                    title={t('recentlyClosed.clearAll')}
+                    data-mp-tooltip="" aria-label={t('recentlyClosed.clearAll')}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
                 )}
                 <button
+                  type="button"
+                  aria-label={t('common.close')}
                   onClick={onClose}
                   className="p-1 rounded-lg hover:bg-bg-hover transition-colors"
                 >

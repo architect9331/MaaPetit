@@ -56,6 +56,8 @@ MaaPetit 的流水线文件与推理模型存放在 `resource/` 目录下。与�
 | `maapetit.coastal_fishing` | `agent/action/coastal_fishing.py:302` | `False` | `MaaPetit_CoastalFishing`, `MaaPetit_CoastalPatrolTest` | 海岸巡逻钓鱼：水岸分割沿线奔跑、礁石尽头平滑掉头、`M` 图内陆定位返海与品质筛选（支持 `patrol_only: true` 纯巡逻测试） |
 | `maapetit.bazaar_bridge_fishing` | `agent/action/bazaar_bridge_fishing.py:120` | `False` | `MaaPetit_BazaarBridgeFishing` | 星空街市 H 形双桥面巡回寻鱼、多人抢鱼回避与连续垂钓 |
 | `maapetit.auto_cook` | `agent/action/cooking.py` | `False` | `MaaPetit_AutoCook` | 灶台连续烹饪，内置槽位双帧品质范围校验（蓝色/紫色/金色及以下）与高品质食材确认弹窗自动取消/确认 |
+| `maapetit.next.cooking_inventory_scan` | `agent/next/wiring/cooking_inventory_scan.py` | `False` | `MaaPetit_CookingInventoryScanNext` | 重构版实验任务：切换到自由烹饪的「全部」，逐屏读取食材种类、星级和数量，写入账号料理记录；不选料、不做菜 |
+| `maapetit.next.cooking_recipe_scan` | `agent/next/wiring/cooking_recipe_scan.py` | `False` | `MaaPetit_CookingRecipeScanNext` | 重构版实验任务：依次打开菜谱列表四个分类，按卡片图案认菜（先点开一张核对），读取熟练度，写入账号料理记录；不做菜 |
 | `maapetit.exploration` | `agent/action/exploration.py:9` | `False` | `MaaPetit_Exploration` | 手操探索期间的常驻后台轮询入口，按开关调度 11 项轻量辅助 |
 | `maapetit.feature_settings` | `agent/action/daily_config.py:19` | `False` | `MaaPetit_FocusLost`, `MaaPetit_Assist_*` | 静态遥测豁免的配置载体动作，供运行时查询 `pipeline_override` 参数 |
 | `maapetit.daily_module` | `agent/action/daily_tasks.py:116` | `False` | `MaaPetit_CropMarket`, `MaaPetit_GalacticBazaar` | 单独运行 `MODULE_REGISTRY` 中的指定开发中日常子模块 |

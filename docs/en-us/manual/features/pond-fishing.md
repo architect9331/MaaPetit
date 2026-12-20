@@ -1,9 +1,19 @@
 # Pond Auto-Fishing
 
+## Inner Bank of Segmented Ponds
+
+When narrow paths separate ponds around a central island, set **Route Strategy** to **Inner Bank of Segmented Ponds**. Stand on the island near the water and face along the bank. Water on the left starts a clockwise lap, water on the right starts a counterclockwise lap. No painted line is needed.
+
+The character passes the entrances to side paths and takes short steps back to the island after a wrong turn. Keep the inner bank clear and both nearby pools visible. Patrol stops if it loses the bank for too long or four attempts to return fail. Selecting **Stop cleanly at the end of the line** switches the patrol to the white line.
+
+## White-Line Route
+
 Patrols automatically along a white-line soil road around home ponds or inland lakes while running a lightweight local AI model to segment pond water and detect fish shadows. Whenever a reachable shadow appears, the character steps to the shoreline air-wall, aims with closed-loop reticle lock, casts and reels in, then returns to the white line to keep patrolling. It runs reliably across day, dusk, and night as long as the white-line track is laid along the bank and kept clear of obstructions.
 
 > [!IMPORTANT]
 > Lay a **one-tile-wide, unbroken white-line road** (Tilled Soil Road + "Green Field" print) right against the pond bank. Because the game's terrain (pond) grid and road grid are naturally offset by **0.5 tiles**, paving right next to the bank leaves a **0.5-tile** grass strip (there is no integer 1-tile or 2-tile spacing). Keep **nothing obstructing the track beside the pond**. You can connect the ends into a **closed loop** for endless AFK patrol, or lay an **open shore line** that automatically turns 180° back and forth at each end.
+
+The Route Strategy option in the task settings defaults to Official white-line route, which follows the white-line road above. Switching to Water-edge route (white-line fallback) makes the character hug the detected pond shoreline, step sideways toward the water (A when the bank is on the left, D when on the right) after selecting a fish, and fall back to the white line when the bank cannot be locked; casting, reeling and stats behave the same in both modes, and keeping the white-line road is still recommended as a fallback.
 
 ## Legend
 
@@ -59,7 +69,7 @@ To adapt this layout for smooth automated runs, make one quick adjustment:
 - **Shoreline Air-Wall Approach**: steps toward the water until touching the bank air-wall before casting so distant shadows stay in range, then returns to the white line after reeling in.
 - **1-Tile Sunken Ponds (A)**: supported out of the box. When casting upward over a sunken pond's edge where the bank grass occludes the reticle, the task sweeps upward automatically until the landing circle is exposed.
 - **Grass Land-Bridge Separation (B)**: verifies that the water path from the bank to the fish shadow is continuous, preventing casts across land dividers between separate ponds.
-- **Real Bobber Escape & Recast (C)**: if a fish swims away right as the cast lands, the task tracks the real floating bobber in water, reels in within a few seconds, and recasts once in place—while preserving a generous bite window when a school of small fish gathers around the bobber. Once ripples appear around the bobber, the task ignores apparent fish departures for this cast and waits for a bite or the configured timeout. Both Center Recheck and Flick Cast adapt the aim deadline for ordinary targets to recent successful aims in this session, reverting to the default after a timeout, filter duplicate frames and recheck for a bite or faint nearby shadow before an early retraction, check for pale blue arcs between fish detections, and ignore bobber candidates too far from the landing point. Only the initial landing splash is filtered; a new ring after a clear sample protects the cast immediately, and if rings overlap, a fish close to the bobber also triggers protection. Bite icon detection starts immediately.
+- **Real Bobber Escape & Recast (C)**: if a fish swims away right as the cast lands, the task tracks the real floating bobber in water, reels in within a few seconds, and recasts once in place—while preserving a generous bite window when a school of small fish gathers around the bobber. Once ripples appear around the bobber, the task ignores apparent fish departures for this cast and waits for a bite or the configured timeout. All three casting strategies adapt the aim deadline for ordinary targets to recent successful aims in this session, reverting to the default after a timeout, filter duplicate frames and recheck for a bite or faint nearby shadow before an early retraction, check for pale blue arcs between fish detections, and ignore bobber candidates too far from the landing point. Only the initial landing splash is filtered; a new ring after a clear sample protects the cast immediately, and if rings overlap, a fish close to the bobber also triggers protection. Bite icon detection starts immediately.
 
 ## Turns, Closed Loops & Turnaround Lines
 
@@ -145,18 +155,29 @@ The task stops when reaching the target catch count or custom stop limit, when t
 | --- | --- | --- |
 | **Target Catch Count** | `Unlimited patrol (Recommended)` | Patrols continuously until the backpack is full, food runs out, or another stop condition triggers; can also be set to 20, 50, or 100 fish. |
 | **Custom Stop Condition** | `Off` | When enabled, lets you specify a custom target catch count and/or max duration (minutes); whichever is reached first stops cleanly. |
-| **Interval notifications** | `Off` | When enabled, lets you configure an interval (default `30` minutes) to send periodic pond fishing progress updates through your configured external notification channels only while Pond Auto-Fishing is running; stops automatically when the task ends, fails, or is stopped manually. |
+| **[Interval notifications](../notifications.md)** | `Off` | When enabled, lets you configure an interval (default `30` minutes) to send periodic pond fishing progress updates through your configured external notification channels only while Pond Auto-Fishing is running; stops automatically when the task ends, fails, or is stopped manually. |
 | **Stop When No Fish Are Caught** | `5 minutes` | Stops automatically if no fish is caught for the given number of minutes; set `0` to disable. |
 | **Fish Shadow Priority** | `All fish shadows (Default)` | Choose between catching all fish, prioritizing golden-rim shadows, or catching golden-rim shadows only. |
-| **Cast Strategy** | `Center Recheck` | Defaults to Center Recheck for steady smaller steps; can be switched to Flick Cast to move quickly toward a confirmed distant fish and wait for the reticle to settle before correcting. Both strategies verify the landing point before release. |
+| **Route Strategy** | `White-Line Route` | Choose how patrol follows the route: **White-Line Route** (default) walks along the painted Tilled-Soil-Road white line with diagonal corridor alignment, direct right-angle turns, outside-corner fish rescue, and forward shoreline rejoin; **White-Line Route (Legacy)** keeps the previous classic pure-pursuit line following as a fallback; **Water-Edge Route (White-Line Fallback)** follows the detected pond shoreline offset about 50 px onto the bank, steps sideways toward the water before casting, and falls back to the white line when the bank cannot be locked; **Inner Bank (Segmented Ponds)** loops around a central island surrounded by separate ponds without a painted line (wide paths or steep banks that hide the water can make the next stretch of shoreline hard to detect). |
+| **Cast Strategy** | `Predictive Fast Aim` | Defaults to Predictive Fast Aim (extends Direct Fast Aim with settled pre-hold velocity tracking, learned device timing, dual-bank cast reach, school-occlusion handling, and 40 px release tolerance); can be switched to Direct Fast Aim to compare or fall back to the baseline behavior, or to Center Recheck, Flick Cast 2.0, or Independent Calibrated Aim. All five strategies verify and refine the landing point before release. |
 | **White-Line Patrol Model** | `4-Class Multi-Lighting v7 (Default, 480×288)` | Choose the local AI model for white-line and water segmentation: defaults to the 4-class multi-lighting v7 model (enhanced for winter snow, warm sunset, pale sandy soil, night corners, and false-positive rejection), or switch back to 4-class v6 (`480×288`) or lightweight 3-class classic v4 (`320×192` with classic white-line fusion) for lower CPU overhead or patrol comparison. |
 | **Route Dead-End Behavior** | `Turn 180° and patrol back and forth (Recommended)` | Controls what happens at the end of an open line (180° turnaround or stop cleanly). Closed loops naturally follow corners forever and ignore this setting. |
 | **Auto-Sprint on Patrol** | `On` | When enabled, automatically presses `Shift` to sprint on straight white-line stretches and slows down for corners, dead ends, or fish shadows; turn off to walk normally throughout the patrol. |
 | **In-game Daylight (Sunrise / Sunset)** | `07:00` / `16:00` | Enter the sunrise/sunset from Weather Clock → Daylight (server time UTC+8). Keep default if unchanged; see [Setting the Daylight Hours](#setting-the-daylight-hours). |
 | **Auto-Eat Food at 0 Stamina** | `On (Recommended)` | Presses `Z` to eat quick-bar food at 0 stamina; stops safely when no food remains. |
 | **Log Caught Fish Names** | `On (Recommended)` | Recognizes caught species names and rarity and writes them to the dedicated Pond Fishing report. |
-| **Auto-save Radiant Catch Screenshots** | `Off` | Saves one PNG per detected Radiant catch (independent of species-name logging), with a customizable folder and bottom-right UID masking (on by default). |
+| **Auto-save Radiant Catch Screenshots** | `Off` | Saves one PNG per detected Radiant catch (independent of species-name logging), with a customizable folder and bottom-right UID masking (on by default). You can also enable **Settings → Notifications → Fishing → Special catch alerts** to push an instant Radiant catch alert; see the [Fishing guide](fishing.md#radiant-catches--fishing-report). |
 | **Auto-Claim Loomi Footprints** | `Off` | Periodically claims ready Loomi Footprints rewards during the run. |
+| **Hook-Knock Sound Detection (Re-cast When No Knock Before Timeout)** | `Off` | Windows only: listens for the fish's hook-knock sound. Prefers capturing only the game process audio (Windows 10 build 20348+ / Windows 11), and falls back to system loopback when that is unavailable; in system-loopback mode, music, video or voice chat on the default playback device may interfere. After mouse release it waits 0.9s for the bobber to land, then if no knock is heard for the configured wait time (8 seconds by default; 4–20 seconds via "Knock-Sound Wait Time" below the switch) the cast is treated as out of bite range and is retracted and re-cast immediately instead of waiting for the bite timeout; reeling is still driven by the visual bite-icon detector. Falls back to vision-only detection when the audio capture is unavailable. |
+| **Knock-Sound Wait Time** | `8 seconds` | Only used while Hook-Knock Sound Detection is on. Enter 4–20 seconds. After mouse release and the 0.9s landing window, the cast is retracted and re-cast if no knock is heard for this many seconds; a knock resets the timer. |
+
+### How Hook-Knock Sound Detection Works
+
+- Before biting, a fish bumps the hook 1–3 times, and every bump makes a short "knock" sound. The sound detector only decides whether this cast landed near a fish; it never drives reeling. Reeling is still controlled by the bite icon and the existing vision logic.
+- The timer starts at **mouse release** with a 0.9s landing window to skip the splash sound: if no knock is heard for the configured wait time (8 seconds by default, 4–20 seconds adjustable), the cast is retracted and re-cast immediately; a knock resets the timer and the normal bite wait continues.
+- This feature is available only for Pond Auto-Fishing and only on Windows; other platforms or runs with the option off are unaffected.
+- The capture prefers only the game process's own audio (Windows 10 build 20348+ / Windows 11), so music, video or voice chat from other programs is not recorded and cannot disturb knock detection. When process loopback is unavailable it falls back to system loopback (everything on the default playback device); music, video or voice chat playing there may then interfere, and the log says which source was used.
+- When audio capture is unavailable (not Windows, no output device, or capture fails), a log message explains the fallback to vision-only detection and normal fishing continues.
 
 ### Setting the Daylight Hours
 
@@ -175,7 +196,7 @@ Pond Auto-Fishing relies primarily on local AI semantic segmentation for water a
 | Sees fish shadows but does not cast or falls short | Make sure the white line is paved right against the pond edge (the natural 0.5-tile offset, without stepping back extra tiles) and loop around wide ponds. |
 | Issues near bridges or grass dividers | Do not run the white line over wooden bridges; grass land bridges between adjacent ponds are separated automatically. |
 | Occasional white-line loss at dusk or night | Verify **In-game Daylight** matches your Weather Clock setting and remove bright white furniture beside the track. |
-| Missed fish, bank snags, or wrong turns | Enable **Developer Mode** under **Settings → Debug**, reproduce once, and send the bundle from **Settings → Debug → Export Logs**. |
+| Missed fish, bank snags, or wrong turns | Enable **Developer Mode** under **Settings → Developer Tools**, reproduce once, and send the bundle from **Settings → Data & Privacy → Export Logs**. |
 
 ## Pre-Flight Checklist
 

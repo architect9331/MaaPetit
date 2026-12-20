@@ -1,4 +1,11 @@
 mod commands;
+mod debug_export;
+mod debug_trace;
+mod debug_incidents;
+#[cfg(target_os = "linux")]
+mod linux_window;
+#[cfg(windows)]
+mod resize;
 mod tray;
 
 use maapetit_config::AppConfigState;
@@ -6,6 +13,11 @@ use maapetit_core as runtime;
 pub use maapetit_core::{init_cli, is_elevated, maybe_run_maintenance_cli};
 use maapetit_maa::MaaState;
 use std::sync::Arc;
+#[cfg(target_os = "macos")]
+use tauri::{
+    window::{Effect, EffectsBuilder},
+    LogicalPosition, TitleBarStyle,
+};
 use tauri::{Emitter, Manager};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 
@@ -14,8 +26,40 @@ struct TauriEventSink(tauri::AppHandle);
 
 impl maapetit_maa::EventSink for TauriEventSink {
     fn emit(&self, event: &maapetit_maa::CoreEvent) -> bool {
+        if let maapetit_maa::CoreEvent::StateChanged { instance_id, kind } = event {
+            if let (Some(video), Some(maa)) = (
+                self.0.try_state::<commands::task_video::VideoHub>(),
+                self.0.try_state::<Arc<MaaState>>(),
+            ) {
+                video.on_state(&self.0, maa.inner(), instance_id, kind);
+            }
+        }
+        if let maapetit_maa::CoreEvent::ConfigChanged { .. } = event {
+            if let (Some(video), Some(config)) = (
+                self.0.try_state::<commands::task_video::VideoHub>(),
+                self.0.try_state::<Arc<AppConfigState>>(),
+            ) {
+                video.sync_dev_mode(config.snapshot().value["settings"]["devMode"] == true);
+            }
+        }
+        match event {
+            maapetit_maa::CoreEvent::AgentOutput { instance_id, stream, line } => {
+                debug_trace::push(serde_json::json!({
+                    "instance": instance_id, "source": "Agent", "stream": stream,
+                    "message": line.chars().take(1600).collect::<String>(),
+                    "truncated": line.chars().nth(1600).is_some()
+                }));
+            }
+            maapetit_maa::CoreEvent::StateChanged { instance_id, kind } => {
+                debug_trace::push(serde_json::json!({
+                    "instance": instance_id, "source": "Core", "message": kind
+                }));
+            }
+            _ => {}
+        }
         let (event_name, result) = match event {
             maapetit_maa::CoreEvent::MaaCallback(event) => {
+                debug_trace::callback(event.instance_id.as_deref(), &event.message, &event.details);
                 ("maa-callback", self.0.emit("maa-callback", event))
             }
             maapetit_maa::CoreEvent::AgentOutput {
@@ -70,6 +114,10 @@ impl maapetit_maa::EventSink for TauriEventSink {
             maapetit_maa::CoreEvent::RedeemCodesChanged => (
                 "redeem-codes-changed",
                 self.0.emit("redeem-codes-changed", ()),
+            ),
+            maapetit_maa::CoreEvent::CuisineRecordChanged => (
+                "cuisine-record-changed",
+                self.0.emit("cuisine-record-changed", ()),
             ),
             maapetit_maa::CoreEvent::IntegrityChanged => (
                 "integrity-changed",
@@ -202,6 +250,8 @@ pub fn run() {
             // 创建 AppConfigState：加载 interface.json 和配置文件
             let base = maapetit_storage::get_exe_directory()?;
             let data_dir = maapetit_storage::get_app_data_dir()?;
+            debug_incidents::start(data_dir.join("debug-island-errors"));
+            commands::overlay::diagnostics(app.handle(), true);
             // Elevation launches before shutdown (UAC can fail). Tauri relaunches
             // after draining services, just before the old process exits.
             let timeout = if init_cli().wait_for_host {
@@ -255,6 +305,9 @@ pub fn run() {
             maapetit_telemetry::init_at_startup(&app_config);
 
             // 先注册共享状态，再启动依赖这些状态的后台任务，避免启动竞态
+            app.manage(commands::task_video::VideoHub::load(
+                app_config.snapshot().value["settings"]["devMode"] == true,
+            ));
             app.manage(events.clone());
             app.manage(app_config.clone());
             let aggregator = Arc::new(
@@ -384,6 +437,12 @@ pub fn run() {
                 qq_stats,
             ));
             app.manage(maa_state);
+            if let Err(err) = app
+                .state::<commands::task_video::VideoHub>()
+                .show_if_idle(app.handle())
+            {
+                log::warn!("Could not open the task preview: {err}");
+            }
 
             // 启动时异步执行两段式完整性校验（先 Fast 秒出结果，再后台 Full 全量校验），不阻塞窗口创建
             let integrity_events = events.clone();
@@ -431,8 +490,6 @@ pub fn run() {
                 .find(|w| w.label == "main")
                 .cloned()
             {
-                // 仅 Windows 分支会改写 builder；非 Windows（Linux/macOS）只读取配置，不需要 mut。
-                #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
                 let mut builder =
                     tauri::WebviewWindowBuilder::from_config(app.handle(), &main_cfg)?;
 
@@ -452,14 +509,39 @@ pub fn run() {
                             builder.data_directory(data_dir.join("cache").join("webview_data"));
                     }
                     // Windows 下移除系统标题栏（使用自定义标题栏）
-                    builder = builder.decorations(false);
+                    builder = builder.decorations(false).transparent(resize::supports_mica());
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    builder = builder
+                        .effects(EffectsBuilder::new().effect(Effect::Sidebar).build())
+                        .title_bar_style(TitleBarStyle::Overlay)
+                        .hidden_title(true)
+                        .traffic_light_position(LogicalPosition::new(12.0, 12.0));
+                    builder = builder.transparent(true).initialization_script(
+                        "document.addEventListener('DOMContentLoaded', () => document.documentElement.dataset.systemBackdrop = 'vibrancy', { once: true });",
+                    );
                 }
                 // WebKitGTK 在映射之前不会运行页面脚本，而前端首屏流程又要自己调用 show()，
                 // 于是 Linux 上窗口会永远停在隐藏状态。这里建窗后直接显示；Windows 仍由前端控制，
                 // 保持原有的防闪烁行为。
                 #[cfg(target_os = "linux")]
-                builder.build()?.show()?;
-                #[cfg(not(target_os = "linux"))]
+                {
+                    let transparent = gdk::Screen::default().is_some_and(|screen| {
+                        screen.is_composited() && screen.rgba_visual().is_some()
+                    });
+                    let chrome = linux_window::Chrome::default();
+                    let page = chrome.clone();
+                    let window = builder
+                        .transparent(transparent)
+                        .on_page_load(move |window, _| page.sync(&window))
+                        .build()?;
+                    chrome.install(&window, transparent)?;
+                    window.show()?;
+                }
+                #[cfg(windows)]
+                resize::paint_exposed_area(&builder.build()?)?;
+                #[cfg(not(any(target_os = "linux", windows)))]
                 builder.build()?;
             }
 
@@ -513,6 +595,7 @@ pub fn run() {
         .run(|app_handle, event| {
             // 退出前统一清理 Agent 子进程、释放 Web 监听端口并收尾遥测
             if matches!(event, tauri::RunEvent::Exit) {
+                commands::overlay::diagnostics(app_handle, false);
                 commands::system::cleanup_before_exit(app_handle);
             }
         });

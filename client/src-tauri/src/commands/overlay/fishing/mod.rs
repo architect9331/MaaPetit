@@ -49,6 +49,10 @@ pub struct FishingOverlayOptions {
     #[serde(default)]
     pub fishing_active: bool,
     #[serde(default)]
+    pub watch_harvest: bool,
+    #[serde(default)]
+    pub harvest: Option<serde_json::Value>,
+    #[serde(default)]
     pub preview: bool,
     #[serde(default)]
     pub preview_reset_nonce: Option<u64>,
@@ -107,7 +111,7 @@ fn default_island_theme() -> String {
 }
 
 fn default_island_collapse_mode() -> String {
-    "never".to_string()
+    "pinned-header".to_string()
 }
 
 fn default_island_auto_collapse_sec() -> u32 {
@@ -135,6 +139,8 @@ impl Default for FishingOverlayOptions {
             opacity: default_opacity(),
             header_height: default_header_height(),
             fishing_active: false,
+            watch_harvest: false,
+            harvest: None,
             preview: false,
             preview_reset_nonce: None,
             language: None,

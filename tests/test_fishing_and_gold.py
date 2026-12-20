@@ -450,33 +450,41 @@ class TestFishingHarvestAndRodEquip(unittest.TestCase):
 
 class TestCoastalCastStrategyOption(unittest.TestCase):
     def test_normalize_and_resolve_cast_strategy(self) -> None:
-        self.assertEqual(DEFAULT_COASTAL_CAST_STRATEGY, "center_recheck")
+        self.assertEqual(DEFAULT_COASTAL_CAST_STRATEGY, "flick_cast")
         self.assertIn("flick_cast", COASTAL_CAST_STRATEGY_SPECS)
         self.assertIn("center_recheck", COASTAL_CAST_STRATEGY_SPECS)
-        self.assertEqual(list(COASTAL_CAST_STRATEGY_SPECS), ["center_recheck", "flick_cast"])
+        self.assertEqual(
+            list(COASTAL_CAST_STRATEGY_SPECS),
+            ["flick_cast", "center_recheck", "adaptive_flick", "independent_reticle"],
+        )
 
-        self.assertEqual(normalize_coastal_cast_strategy(None), "center_recheck")
-        self.assertEqual(normalize_coastal_cast_strategy(""), "center_recheck")
-        self.assertEqual(normalize_coastal_cast_strategy("unknown"), "center_recheck")
-        self.assertEqual(normalize_coastal_cast_strategy(" CLASSIC "), "center_recheck")
+        self.assertEqual(normalize_coastal_cast_strategy(None), "flick_cast")
+        self.assertEqual(normalize_coastal_cast_strategy(""), "flick_cast")
+        self.assertEqual(normalize_coastal_cast_strategy("unknown"), "flick_cast")
+        self.assertEqual(normalize_coastal_cast_strategy(" CLASSIC "), "flick_cast")
         self.assertEqual(normalize_coastal_cast_strategy("Center_Recheck"), "center_recheck")
         self.assertEqual(normalize_coastal_cast_strategy("FLICK_CAST"), "flick_cast")
 
         flick = resolve_coastal_cast_strategy("flick_cast")
         self.assertTrue(flick.direct_first_move)
         self.assertTrue(flick.verify_fish_before_release)
-        self.assertFalse(flick.predictive_lead)
+        self.assertTrue(flick.predictive_lead)
 
         recheck = resolve_coastal_cast_strategy("center_recheck")
         self.assertFalse(recheck.direct_first_move)
         self.assertTrue(recheck.verify_fish_before_release)
-        self.assertFalse(recheck.predictive_lead)
+        self.assertTrue(recheck.predictive_lead)
 
-        # Previously saved Classic / removed experimental selections fall back to the stable default.
-        self.assertEqual(resolve_coastal_cast_strategy("classic"), recheck)
-        self.assertEqual(resolve_coastal_cast_strategy("independent_reticle"), recheck)
+        independent = resolve_coastal_cast_strategy("independent_reticle")
+        self.assertEqual(independent.aim_engine, "independent")
+        self.assertTrue(independent.direct_first_move)
+        self.assertTrue(independent.verify_fish_before_release)
+        self.assertFalse(independent.predictive_lead)
+
+        # Previously saved Classic / unknown selections fall back to the default strategy.
+        self.assertEqual(resolve_coastal_cast_strategy("classic"), flick)
         fallback = resolve_coastal_cast_strategy("future_removed_strategy")
-        self.assertEqual(fallback, recheck)
+        self.assertEqual(fallback, flick)
 
     def test_coastal_cast_strategy_config_pipeline_and_i18n_wired(self) -> None:
         import json
@@ -514,6 +522,47 @@ class TestCoastalCastStrategyOption(unittest.TestCase):
 
         default_param = pipeline_cfg["MaaPetit_CoastalFishing"]["custom_action_param"]
         self.assertEqual(default_param["cast_strategy"], DEFAULT_COASTAL_CAST_STRATEGY)
+
+    def test_fishing_select_cases_override_only_their_own_parameter(self) -> None:
+        import json
+        import re
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        cfg = json.loads((root / "tasks" / "Fishing.json").read_text(encoding="utf-8"))
+        alias = {"CoastalFishing_SprintMode": "always_sprint"}
+        cast_strategy_owners = {"CoastalFishing_CastStrategy", "InlandLakeFishing_CastStrategy"}
+        checked = 0
+        for option_name, option in cfg["option"].items():
+            if option.get("type") != "select" or "Test_" in option_name:
+                continue
+            suffix = option_name.split("Fishing_", 1)[-1]
+            expected = alias.get(option_name) or re.sub(r"(?<!^)(?=[A-Z])", "_", suffix).lower()
+            for case in option["cases"]:
+                for node, override in case.get("pipeline_override", {}).items():
+                    params = override.get("custom_action_param") if isinstance(override, dict) else None
+                    if not isinstance(params, dict):
+                        continue
+                    self.assertEqual(
+                        set(params), {expected},
+                        f"{option_name}/{case['name']} overrides {node} with unrelated params: {params}",
+                    )
+                    checked += 1
+        self.assertGreaterEqual(checked, 20)
+
+        # A select for target quality or footprint scheduling must never take
+        # over the cast strategy when it is selected.
+        for option_name, option in cfg["option"].items():
+            if option_name in cast_strategy_owners:
+                continue
+            for case in option.get("cases", []):
+                for node, override in case.get("pipeline_override", {}).items():
+                    params = override.get("custom_action_param") if isinstance(override, dict) else None
+                    if isinstance(params, dict):
+                        self.assertNotIn(
+                            "cast_strategy", params,
+                            f"{option_name}/{case['name']} unexpectedly overrides {node} cast_strategy",
+                        )
 
 
 class TestGoldFishTargetFiltering(unittest.TestCase):
@@ -2388,7 +2437,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
         with patch.object(
             fv_mod,
             "score_catch_toast_frame",
-            side_effect=lambda _frame: 100.0 if adapter.now >= 1.5 else 0.0,
+            side_effect=lambda _frame, *, horizontal_scale: 100.0 if adapter.now >= 1.5 else 0.0,
         ):
             res = fv_mod.run_reel_loop(
                 adapter,
@@ -2420,7 +2469,8 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
             detect_red_line=lambda _f, region=None: None,
         )
 
-        def _score(_frame: np.ndarray) -> float:
+        def _score(_frame: np.ndarray, *, horizontal_scale: float) -> float:
+            self.assertEqual(horizontal_scale, 0.75)
             # Simulate the game showing the catch toast just after the idle HUD.
             return 100.0 if adapter.now >= 3.10 else 0.0
 
@@ -2434,6 +2484,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
                 now_fn=lambda: adapter.now,
                 reel_timeout=10.0,
                 hdr_guard=False,
+                horizontal_scale=0.75,
                 require_catch_evidence=True,
             )
 
@@ -2455,7 +2506,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
             is_tool_visible=lambda _f: False,
             detect_red_line=lambda _f, region=None: None,
         )
-        with patch.object(fv_mod, "score_catch_toast_frame", side_effect=lambda _f: 100.0 if adapter.now >= 1.0 else 0.0):
+        with patch.object(fv_mod, "score_catch_toast_frame", side_effect=lambda _f, *, horizontal_scale: 100.0 if adapter.now >= 1.0 else 0.0):
             res = fv_mod.run_reel_loop(
                 adapter, vision,
                 capture_frame=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),
@@ -2481,7 +2532,7 @@ class TestReelLoopOptimalStrategy(unittest.TestCase):
             is_tool_visible=lambda _f: False,
             detect_red_line=lambda _f, region=None: None,
         )
-        with patch.object(fv_mod, "score_catch_toast_frame", side_effect=lambda _f: 100.0 if adapter.now >= 1.2 else 0.0):
+        with patch.object(fv_mod, "score_catch_toast_frame", side_effect=lambda _f, *, horizontal_scale: 100.0 if adapter.now >= 1.2 else 0.0):
             res = fv_mod.run_reel_loop(
                 adapter, vision,
                 capture_frame=lambda: np.zeros((720, 1280, 3), dtype=np.uint8),

@@ -1,3 +1,5 @@
+import { DisclosureChevron } from '@/components/ui/Disclosure';
+import { Tooltip } from '@/components/ui/Tooltip';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -1675,6 +1677,7 @@ export function ConnectionPanel({
   };
 
   const deviceList = getDeviceList();
+  const liveWindows = isDesktopWindowController ? deviceList.filter((item) => !item.isHistorical) : [];
 
   // 状态指示器
   const StatusIndicator = () => {
@@ -1749,7 +1752,6 @@ export function ConnectionPanel({
         ) : isConnected ? (
           <span
             className="flex items-center gap-1 text-success text-xs"
-            title={getDeviceStatusText()}
           >
             <Wifi className="w-3 h-3" />
             {getDeviceStatusText()}
@@ -1757,7 +1759,6 @@ export function ConnectionPanel({
         ) : hasHistoricalDevice() && currentController ? (
           <span
             className="flex items-center gap-1 text-text-muted text-xs"
-            title={getDeviceStatusText()}
           >
             <WifiOff className="w-3 h-3" />
             {getDeviceStatusText()}
@@ -1771,7 +1772,7 @@ export function ConnectionPanel({
         {isResourceLoaded && currentResource && (
           <span
             className="flex items-center gap-1 text-success text-xs"
-            title={getResourceDisplayName(currentResource)}
+            data-mp-tooltip={getResourceDisplayName(currentResource)}
           >
             <CheckCircle className="w-3 h-3" />
             {truncateText(getResourceDisplayName(currentResource), 6)}
@@ -1824,12 +1825,7 @@ export function ConnectionPanel({
           </div>
           <div className="flex items-center gap-2">
             <StatusIndicator />
-            <ChevronDown
-              className={clsx(
-                'w-4 h-4 text-text-muted transition-transform duration-150 ease-out',
-                isExpanded && 'rotate-180',
-              )}
-            />
+            <DisclosureChevron expanded={isExpanded} />
           </div>
         </button>
       )}
@@ -1860,7 +1856,7 @@ export function ConnectionPanel({
                     return (
                       <button
                         key={controller.name}
-                        title={desc || undefined}
+                        data-mp-tooltip={desc || undefined}
                         onClick={async () => {
                           // 点击当前已选中的控制器，不做任何操作
                           if (currentControllerName === controller.name) return;
@@ -1913,10 +1909,11 @@ export function ConnectionPanel({
                           }
                         }}
                         disabled={isConnecting || isSearching || isRunning}
+                        aria-pressed={currentControllerName === controller.name}
                         className={clsx(
                           'px-2 py-0.5 text-xs rounded-lg transition-colors',
                           currentControllerName === controller.name
-                            ? 'bg-accent text-on-accent'
+                            ? 'mp-btn-selected'
                             : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover',
                           (isConnecting || isSearching || isRunning) &&
                             'opacity-50 cursor-not-allowed',
@@ -1943,7 +1940,7 @@ export function ConnectionPanel({
                   className={clsx(
                     'flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border bg-bg-tertiary border-border text-sm',
                     'text-text-primary placeholder:text-text-muted',
-                    'focus:outline-none focus:border-accent transition-colors',
+                    'mp-field transition-colors',
                     (isConnected || isRunning) && 'opacity-60 cursor-not-allowed',
                   )}
                 />
@@ -1957,7 +1954,7 @@ export function ConnectionPanel({
                   className={clsx(
                     'flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border bg-bg-tertiary border-border text-sm',
                     'text-text-primary placeholder:text-text-muted',
-                    'focus:outline-none focus:border-accent transition-colors',
+                    'mp-field transition-colors',
                     (isConnected || isRunning) && 'opacity-60 cursor-not-allowed',
                   )}
                 />
@@ -1976,7 +1973,7 @@ export function ConnectionPanel({
                   className={clsx(
                     'flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border bg-bg-tertiary border-border text-sm',
                     'text-text-primary placeholder:text-text-muted',
-                    'focus:outline-none focus:border-accent transition-colors',
+                    'mp-field transition-colors',
                     (isConnected || isRunning) && 'opacity-60 cursor-not-allowed',
                   )}
                 />
@@ -1989,9 +1986,9 @@ export function ConnectionPanel({
                       ? 'bg-success/20 border-success/50 cursor-not-allowed'
                       : isConnecting || !canConnect() || isRunning
                         ? 'bg-bg-tertiary border-border opacity-50 cursor-not-allowed'
-                        : 'bg-accent border-accent text-on-accent hover:bg-accent-hover',
+                        : 'mp-btn-primary',
                   )}
-                  title={t('controller.connect')}
+                  data-mp-tooltip={t('controller.connect')}
                 >
                   {isConnecting ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-text-secondary" />
@@ -2008,8 +2005,8 @@ export function ConnectionPanel({
             {forceExpanded && isDesktopWindowController ? (
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[14px] font-semibold text-text-primary">
-                    {deviceList.some((d) => !d.isHistorical) ? t('controller.selectGameWindow') : t('controller.gameWindowNotFound')}
+                  <span className="text-reading font-semibold text-text-primary">
+                    {t('controller.selectGameWindow')}
                   </span>
                   <div className="flex items-center gap-3">
                   {isConnected && !isRunning && (
@@ -2017,77 +2014,70 @@ export function ConnectionPanel({
                       type="button"
                       onClick={() => void handleDisconnect()}
                       disabled={isConnecting || isDisconnecting}
-                      className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-text-secondary hover:text-text-primary disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 text-body font-medium text-text-secondary hover:text-text-primary disabled:opacity-50"
                     >
                       <Unplug className="w-3.5 h-3.5" />
                       <span>{t('controller.disconnect')}</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={handleSearch}
-                    disabled={isSearching || isConnecting || isRunning}
-                    className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-accent hover:text-accent-hover disabled:opacity-50"
-                  >
-                    {isSearching ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="w-3.5 h-3.5" />
-                    )}
-                    <span>{t('controller.rescan')}</span>
-                  </button>
+                  <Tooltip content={t('controller.rescan')}>
+                    <button
+                      type="button"
+                      onClick={handleSearch}
+                      aria-busy={isSearching}
+                      disabled={isSearching || isConnecting || isRunning}
+                      aria-label={t('controller.rescan')}
+                      className="mp-ghost-icon"
+                    >
+                      {isSearching ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </Tooltip>
                   </div>
                 </div>
 
-                {!isConnected && !isConnecting && connectOnTaskStartOnly && (
-                  <p className="text-[12px] leading-5 text-text-secondary">
-                    {t('controller.idleStandbyHint')}
-                  </p>
-                )}
-
-                {deviceList.some((d) => !d.isHistorical) ? (
+                {liveWindows.length > 0 && (
                   <div className="space-y-2 max-h-56 overflow-y-auto">
-                    {deviceList
-                      .filter((d) => !d.isHistorical)
-                      .map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={item.onClick}
-                          disabled={isConnecting || isRunning}
-                          className={clsx(
-                            'w-full rounded-[10px] border px-3 py-2.5 text-left flex items-center justify-between gap-2 transition-colors disabled:opacity-60',
-                            item.selected
-                              ? 'border-accent bg-[var(--mp-accent-soft)]'
-                              : 'border-border bg-bg-canvas hover:border-border-strong hover:bg-bg-hover/60',
-                          )}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[13.5px] font-semibold text-text-primary truncate">
-                              {item.name}
-                            </div>
-                            <div className="text-[11.5px] text-text-muted truncate mt-0.5 font-mono">
-                              {item.description}
-                            </div>
+                    {liveWindows.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={item.onClick}
+                        disabled={isConnecting || isRunning}
+                        className={clsx(
+                          'w-full rounded-md px-2 py-2 text-left flex items-center justify-between gap-2 transition-colors disabled:opacity-60',
+                          item.selected
+                            ? 'bg-[var(--mp-accent-soft)]'
+                            : 'hover:bg-bg-hover',
+                        )}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-reading font-semibold text-text-primary truncate">
+                            {item.name}
                           </div>
-                          {item.selected && <Check className="w-4 h-4 text-accent shrink-0" />}
-                        </button>
-                      ))}
+                          {liveWindows.length > 1 && (
+                            <div className="text-caption text-text-muted truncate mt-0.5 font-mono">
+                              {item.description} · #{item.id}
+                            </div>
+                          )}
+                        </div>
+                        {item.selected && <Check className="w-4 h-4 text-accent shrink-0" />}
+                      </button>
+                    ))}
                   </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    <div className="rounded-[8px] border border-warning/40 bg-warning/10 px-3 py-2.5 text-xs leading-5 text-warning">
-                      {deviceError || t('controller.noMatchingWindow')}
-                    </div>
-                    <p className="text-[12px] leading-5 text-text-secondary">
-                      {t('controller.noMatchingWindowHint')}
-                    </p>
+                )}
+                {(deviceError || (!isSearching && liveWindows.length === 0)) && (
+                  <div role="status" className="text-xs leading-5 text-warning">
+                    {deviceError || t('controller.noMatchingWindow')}
                   </div>
                 )}
 
-                {allResources.length > 0 && (
+                {(allResources.length > 1 || (allResources.length === 1 && currentResourceName !== allResources[0].name)) && (
                   <div className="pt-3 border-t border-border flex items-center justify-between gap-3">
-                    <span className="text-[12.5px] font-medium text-text-secondary shrink-0">
+                    <span className="text-body font-medium text-text-secondary shrink-0">
                       {t('resource.title', '资源包')}
                     </span>
                     <SelectDropdown
@@ -2106,7 +2096,7 @@ export function ConnectionPanel({
                           : undefined
                       }
                       className="flex-1 min-w-0"
-                      triggerClassName="!h-8 text-[12.5px]"
+                      triggerClassName="!h-8 text-body"
                       minMenuWidth={200}
                       options={allResources.map((resource) => {
                         const { isIncompatible, reason } = getResourceCompatibility(resource);
@@ -2132,10 +2122,10 @@ export function ConnectionPanel({
                     type="button"
                     onClick={() => {
                       const store = useAppStore.getState();
-                      store.setSettingsTargetSection('general');
+                      store.setSettingsTargetSection('game-engine');
                       store.setCurrentPage('settings');
                     }}
-                    className="w-full flex items-center justify-between text-[12.5px] font-medium text-accent hover:text-accent-hover transition-colors py-0.5"
+                    className="w-full flex items-center justify-between text-body font-medium text-accent hover:text-accent-hover transition-colors py-0.5"
                   >
                     <span>{t('controller.goToGeneralSettings')}</span>
                     <ChevronRight className="w-4 h-4 shrink-0" />
@@ -2266,7 +2256,7 @@ export function ConnectionPanel({
                       ? 'opacity-50 cursor-not-allowed'
                       : 'hover:bg-bg-hover hover:border-accent',
                   )}
-                  title={
+                  data-mp-tooltip={
                     isDesktopWindowController
                       ? t('controller.refreshWindows')
                       : t('controller.refreshDevices')
@@ -2326,7 +2316,7 @@ export function ConnectionPanel({
                         ? 'opacity-60 cursor-not-allowed'
                         : 'hover:border-accent cursor-pointer',
                     )}
-                    title={
+                    data-mp-tooltip={
                       webuiHotSwitchBlocked
                         ? t('resource.webuiHotSwitchUnsupported')
                         : isSelectedIncompatible
@@ -2399,7 +2389,7 @@ export function ConnectionPanel({
                             : 'hover:bg-bg-hover cursor-pointer',
                           isSelected && !isIncompatible && 'bg-accent/10',
                         )}
-                        title={isIncompatible ? reason : undefined}
+                        data-mp-tooltip={isIncompatible ? reason : undefined}
                       >
                         <div className="min-w-0 flex-1">
                           <div

@@ -106,6 +106,14 @@ export interface RecentlyClosedInstance {
 // MirrorChyan 更新频道
 export type UpdateChannel = 'stable' | 'beta';
 
+// The game clock is independent of the Community Market data source.
+export const GAME_SERVERS = ['cn', 'asia', 'us', 'eu', 'cht'] as const;
+export type GameServer = typeof GAME_SERVERS[number];
+
+export function parseGameServer(value: unknown): GameServer | undefined {
+  return GAME_SERVERS.find((server) => server === value);
+}
+
 // 社区市场（聚合站）数据源
 export type AggregatorSource = 'cn' | 'gameta_asia' | 'gameta_us' | 'gameta_eu' | 'gameta_cht';
 
@@ -172,7 +180,19 @@ export type DebugOverlayPosition =
 
 export type DebugOverlayShowMode = 'always' | 'whenRunning';
 
+export const debugModes = ['auto', 'hover', 'summary', 'full'] as const;
+export type DebugMode = typeof debugModes[number];
+export function isDebugMode(value: unknown): value is DebugMode {
+  return debugModes.some(mode => mode === value);
+}
+
 export interface DebugOverlaySettings {
+  placementMode?: FishingOverlayPlacementMode;
+  desktopPosition?: DebugOverlayPosition;
+  desktopCustomX?: number;
+  desktopCustomY?: number;
+  islandMode?: DebugMode;
+  island?: boolean;
   enabled: boolean;
   showMode: DebugOverlayShowMode;
   position: DebugOverlayPosition;
@@ -190,6 +210,10 @@ export interface DebugOverlaySettings {
 }
 
 export const defaultDebugOverlaySettings: DebugOverlaySettings = {
+  island: false,
+  placementMode: 'game',
+  desktopPosition: 'top-center',
+  islandMode: 'full',
   enabled: false,
   showMode: 'always',
   position: 'top-left',
@@ -240,6 +264,15 @@ export function normalizeDebugOverlaySettings(
   return {
     enabled: Boolean(raw?.enabled),
     showMode,
+    placementMode: raw?.placementMode === 'desktop' ? 'desktop' : 'game',
+    desktopPosition: raw?.desktopPosition && VALID_DEBUG_OVERLAY_POSITIONS.includes(raw.desktopPosition)
+      && (raw.desktopPosition !== 'custom' || (Number.isFinite(raw.desktopCustomX) && Number.isFinite(raw.desktopCustomY)))
+      ? raw.desktopPosition : 'top-center',
+    desktopCustomX: Number.isFinite(raw?.desktopCustomX) ? Math.round(raw!.desktopCustomX!) : undefined,
+    desktopCustomY: Number.isFinite(raw?.desktopCustomY) ? Math.round(raw!.desktopCustomY!) : undefined,
+    island: raw?.island === true,
+    islandMode: isDebugMode(raw?.islandMode) ? raw.islandMode
+      : raw?.collapsed ? 'summary' : 'full',
     position: pos,
     customX,
     customY,
@@ -315,6 +348,7 @@ export interface ExternalNotificationDeliverySettings {
   qqCommands?: boolean;
   /** Include coastal radiant catches in external notifications. Missing legacy values default to true. */
   sendOnRadiantCatch?: boolean;
+  radiantWhale?: boolean;
   detailLevel: 'compact' | 'detailed';
   includeFishingStats: boolean;
 }
@@ -332,6 +366,7 @@ export const defaultExternalNotificationSettings: ExternalNotificationSettings =
     sendWhenStopped: false,
     sendWhenError: true,
     sendOnRadiantCatch: true,
+    radiantWhale: false,
     botCommands: false,
     botControl: false,
     detailLevel: 'detailed',
@@ -366,7 +401,7 @@ export type FishingOverlayUiMode = 'classic' | 'dynamic-island';
 export type FishingIslandTheme = 'dark' | 'light' | 'aurora' | 'system';
 
 /** 灵动岛收缩与唤醒方式 */
-export type FishingIslandCollapseMode = 'auto-dot' | 'hover-only' | 'never';
+export type FishingIslandCollapseMode = 'pinned-header' | 'auto-dot' | 'hover-only' | 'never';
 
 /** 钓鱼数据悬浮窗设置 */
 export interface FishingOverlaySettings {
@@ -418,39 +453,28 @@ export const defaultFishingOverlaySettings: FishingOverlaySettings = {
   opacity: 84,
   uiMode: 'dynamic-island',
   islandTheme: 'dark',
-  islandCollapseMode: 'never',
+  islandCollapseMode: 'pinned-header',
   islandAutoCollapseSec: 15,
   islandAutoExpandOnFishing: false,
   islandRareCatchToast: true,
 };
 
-/**
- * 主窗口置顶（Pin）设置。
- *
- * 只有「置顶窗口点击穿透」会被持久化（`settings.windowPinClickThrough`）；
- * 置顶本身与透明度属于「临时摆一下」的显示态，跨会话残留会让用户下次启动时
- * 面对一个自己没印象的置顶/半透明窗口，因此只作为运行期状态使用。
- */
+/** 置顶仅在当前会话生效，点击穿透与手动不透明度是本机偏好。 */
 export interface WindowPinSettings {
-  /** 是否让主窗口常驻最前（浮在窗口化/无边框全屏的游戏之上） */
   enabled: boolean;
-  /** 置顶态整窗不透明度百分比（40-100，100 表示不透明） */
-  opacity: number;
-  /** 置顶时整窗点击穿透（持久化偏好，默认开启）；按住 Alt 临时恢复交互 */
   clickThrough: boolean;
-  /** 透明度是否被用户手动调过（仅本次会话有效，用于「首次自动套用 80%」） */
-  opacityCustomized: boolean;
+  /** 用户手动设置的百分比（40–100）。未设置时跟随穿透开关。 */
+  opacity?: number;
 }
 
 export const defaultWindowPinSettings: WindowPinSettings = {
   enabled: false,
-  opacity: 100,
-  clickThrough: true,
-  opacityCustomized: false,
+  clickThrough: false,
 };
 
-/** 开启点击穿透后自动套用的默认不透明度（用户未手动调整过时使用） */
-export const DEFAULT_PIN_CLICK_THROUGH_OPACITY = 80;
+export function pinnedOpacity({ opacity, clickThrough }: WindowPinSettings): number {
+  return opacity ?? (clickThrough ? 80 : 100);
+}
 
 // 应用设置
 export interface AppSettings {
@@ -462,6 +486,7 @@ export interface AppSettings {
   language: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'vi-VN';
   backgroundImage?: string; // 背景图片路径
   backgroundOpacity?: number; // 背景图片不透明度 (0-100)
+  backgroundBlur?: number;
   /** 删除等危险操作是否需要二次确认 */
   confirmBeforeDelete?: boolean;
   /** 是否按游戏 UID 分账号隔离钓鱼与收获统计（默认 true；关闭后统一写入默认记录） */
@@ -517,14 +542,17 @@ export interface AppSettings {
   hdrBrightness?: number;
   /** 钓鱼数据悬浮窗设置（屏幕半透明 HUD） */
   fishingOverlay?: FishingOverlaySettings;
-  /** 置顶窗口是否点击穿透（本功能唯一持久化的字段，默认开启） */
+  /** 记住用户对点击穿透的选择，默认关闭 */
   windowPinClickThrough?: boolean;
+  /** 仅记录手动选择的不透明度，不保存自动值。 */
+  windowPinOpacity?: number;
   /** 是否开启视觉场景采样上报（钓鱼与白线路线，自动遮罩 UID），默认 true；调试 / 开发版本强制关闭 */
   helpImproveCoastalSamples?: boolean;
   /** 独立调试信息悬浮窗配置（默认关闭） */
   debugOverlay?: DebugOverlaySettings;
   /** 社区市场（聚合站）数据源，默认 cn（中国服） */
   aggregatorSource?: AggregatorSource;
+  gameServer?: GameServer;
 }
 
 // MXU 配置文件完整结构

@@ -194,7 +194,7 @@
       "inputs": [
         {
           "name": "keywords",
-          "label": "$option.AssistDialogueChoiceBlacklist.input.keywords.label",
+          "label": "$option.AssistPickupBlacklist.input.keywords.label",
           "default": ""
         }
       ],

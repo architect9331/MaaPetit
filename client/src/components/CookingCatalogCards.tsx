@@ -1,23 +1,17 @@
-import { useMemo } from 'react';
-import { Check } from 'lucide-react';
+import { type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import type { TFunction } from 'i18next';
 import { GAME_ICONS } from '@/assets/gameIcons';
 import { HandbookItemIcon } from './handbook/HandbookItemIcon';
 import {
-  formatMaterialCost,
-  formatStaminaPerCoin,
   getApplianceLabel,
   getCategoryLabel,
   getQualityLabel,
   getRecipeBuffLabel,
-  getRecipeMaterialCost,
-  getRecipeMaterialCostBreakdown,
   getRecipeName,
   getRecipeTagLabel,
   getSlotLabel,
-  getStaminaPerCoin,
   type CookingApplianceId,
   type CuisineRecipe,
   type IngredientSlot,
@@ -25,7 +19,6 @@ import {
 import { cookingDetails } from '@/utils/handbookCooking';
 import { handbookName } from '@/utils/handbook';
 import { neighbors } from '@/utils/handbookNeighbors';
-import { getMaterialCookingCost, type SlotSelections } from '@/utils/materialPrices';
 
 const APPLIANCE_ICON_MAP: Partial<Record<CookingApplianceId, string>> = {
   pot: GAME_ICONS.appliancePot,
@@ -137,44 +130,12 @@ export function getZeroSlotHint(recipe: CuisineRecipe, t: TFunction): string {
   return t('cookingWorkbench.noFixedIngredients');
 }
 
-/** 构建菜品材料价算价明细悬浮说明（Grid / List 与 Tab 2 RecipeCard 共用） */
-export function buildRecipePriceTooltip(
-  recipe: CuisineRecipe,
-  slotSelections: SlotSelections,
-  materialCost: number | null,
-  t: TFunction,
-): string | undefined {
-  if (materialCost === null) return undefined;
-  const breakdown = getRecipeMaterialCostBreakdown(recipe, slotSelections);
-  if (breakdown.length === 0) return undefined;
-  const detail = breakdown
-    .map((d) => {
-      const qSuffix =
-        d.slot.quality === 'purple'
-          ? `·${t('cookingWorkbench.purpleShort')}`
-          : d.slot.quality === 'gold'
-            ? `·${t('cookingWorkbench.goldShort')}`
-            : '';
-      if (d.price === null || d.minPrice === null) {
-        return `${getSlotLabel(d.slot)}${qSuffix}: ?`;
-      }
-      const cheapestNames = d.candidates
-        .filter((c) => getMaterialCookingCost(c) === d.minPrice)
-        .map((c) => c.name);
-      return `${getSlotLabel(d.slot)}${qSuffix}(${formatMaterialCost(d.price)})：${cheapestNames.join('、')}`;
-    })
-    .join('\n');
-  return t('cookingWorkbench.priceBreakdownTitle', { detail });
-}
-
 function CookingApplianceCell({
   appliance,
   size = 'card',
-  className,
 }: {
   appliance: CookingApplianceId;
   size?: 'card' | 'list';
-  className?: string;
 }) {
   const { t } = useTranslation();
   const iconSrc = APPLIANCE_ICON_MAP[appliance];
@@ -199,9 +160,8 @@ function CookingApplianceCell({
   return (
     <span
       className={clsx(
-        'inline-flex items-center justify-start gap-1 min-h-[24px] text-[12px] leading-4 whitespace-nowrap shrink-0',
+        'inline-flex items-center justify-start gap-1 min-h-[24px] max-w-full text-body leading-4 [overflow-wrap:anywhere]',
         iconSrc ? 'font-semibold text-text-secondary' : 'font-medium text-text-muted',
-        className,
       )}
     >
       {iconSrc && (
@@ -227,7 +187,7 @@ function StaticIngredientChips({
   const { t } = useTranslation();
   if (recipe.ingredients.length === 0) {
     return (
-      <span className="inline-flex items-center min-h-[24px] text-[11.5px] text-text-muted">
+      <span className="inline-flex items-center min-h-[24px] text-caption text-text-muted">
         {getZeroSlotHint(recipe, t)}
       </span>
     );
@@ -246,7 +206,7 @@ function StaticIngredientChips({
         return (
           <span
             key={`${recipe.id}-slot-${idx}`}
-            title={title}
+            data-mp-tooltip={title}
             onClick={isRare ? onOpen : undefined}
             className={clsx(
               'mp-cook-ing-chip',
@@ -267,13 +227,13 @@ function CatalogBuffBadge({ recipe }: { recipe: CuisineRecipe }) {
   const { t } = useTranslation();
   if (recipe.buffFamily === 'none') {
     return (
-      <span className="inline-flex items-center h-[24px] px-2 rounded-[4px] bg-bg-panel text-[11.5px] font-medium leading-none text-text-secondary whitespace-nowrap">
+      <span className="inline-flex items-center min-h-[24px] px-2 rounded-xs bg-bg-panel text-caption font-medium leading-tight text-text-secondary">
         {t('cookingWorkbench.pureStamina')}
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center h-[24px] px-2 rounded-[4px] bg-[var(--mp-accent-soft)] text-[var(--color-accent-hover)] dark:text-accent text-[11.5px] font-semibold leading-none whitespace-nowrap max-w-full truncate">
+    <span className="inline-flex items-center h-[24px] px-2 rounded-xs bg-[var(--mp-accent-soft)] text-accent text-caption font-semibold leading-none whitespace-nowrap max-w-full truncate">
       {getRecipeBuffLabel(recipe)}
     </span>
   );
@@ -289,104 +249,49 @@ function StaminaReadout({
   const { t } = useTranslation();
   if (stamina === null) {
     return (
-      <span className={clsx('text-[11.5px] text-text-muted whitespace-nowrap', className)}>
+      <span className={clsx('text-caption text-text-muted whitespace-nowrap', className)}>
         {t('cookingWorkbench.staminaTbd')}
       </span>
     );
   }
   return (
     <div className={clsx('inline-flex items-center gap-1 whitespace-nowrap tabular-nums', className)}>
-      <span className="text-[12px] font-semibold leading-none text-text-secondary">
+      <span className="text-body font-semibold leading-none text-text-secondary">
         {t('cookingWorkbench.staminaShort')}
       </span>
-      <span className="inline-flex items-center text-[13.5px] font-bold leading-none text-text-primary tracking-[-0.02em]">
-        <span className="text-[12px] font-bold leading-none mr-[0.5px] -translate-y-[0.5px]">+</span>
+      <span className="inline-flex items-center text-reading font-bold leading-none text-text-primary tracking-[-0.02em]">
+        <span className="text-body font-bold leading-none mr-[0.5px] -translate-y-[0.5px]">+</span>
         <span>{stamina}</span>
       </span>
     </div>
   );
 }
 
-function OwnedCheckButton({
-  isOwned,
-  displayName,
-  onToggle,
-  corner = false,
-}: {
-  isOwned: boolean;
-  displayName: string;
-  onToggle: () => void;
-  corner?: boolean;
-}) {
-  const { t } = useTranslation();
-  return (
-    <button
-      type="button"
-      aria-pressed={isOwned}
-      onClick={onToggle}
-      title={isOwned ? t('cookingWorkbench.ownedTooltip') : t('cookingWorkbench.markOwnedTooltip')}
-      aria-label={
-        isOwned
-          ? t('cookingWorkbench.unmarkOwnedAria', { name: displayName })
-          : t('cookingWorkbench.markOwnedAria', { name: displayName })
-      }
-      className={clsx(
-        'mp-cook-check',
-        isOwned ? 'on' : 'off',
-        corner ? 'absolute -top-[7px] -right-[7px] z-10' : 'relative z-10',
-      )}
-    >
-      <Check size={14} strokeWidth={2.8} />
-    </button>
-  );
-}
-
 interface CatalogCardProps {
   recipe: CuisineRecipe;
-  isOwned: boolean;
-  isCustom: boolean;
-  slotSelections: SlotSelections;
   onOpen: () => void;
-  onToggleOwned: () => void;
+  /** 当前账号下的菜谱状态（解锁、熟练度），可点击修改 */
+  statusSlot?: ReactNode;
 }
 
 /** Artideck 定稿网格卡 */
 export function CookingCatalogGridCard({
   recipe,
-  isOwned,
-  isCustom,
-  slotSelections,
   onOpen,
-  onToggleOwned,
+  statusSlot,
 }: CatalogCardProps) {
-  const { t, i18n } = useTranslation();
-  const language = i18n.resolvedLanguage ?? i18n.language;
   const displayName = getRecipeName(recipe);
-  const cost = getRecipeMaterialCost(recipe, slotSelections);
-  const eff = getStaminaPerCoin(recipe, slotSelections);
-  const sourceTag = getRecipeSourceShortTag(recipe, language, t);
-  const priceTooltip = useMemo(
-    () => buildRecipePriceTooltip(recipe, slotSelections, cost, t),
-    [recipe, slotSelections, cost, t],
-  );
 
   return (
     <article
       data-cooking-card={recipe.id}
-      className="relative [container-type:inline-size] w-full min-w-0 rounded-[10px] border border-border bg-bg-elevated py-[14px] px-[clamp(14px,5cqi,18px)] shadow-[var(--mp-card-shadow)] flex flex-col gap-3 transition-colors hover:border-border-strong text-text-primary"
+      className="relative [container-type:inline-size] w-full min-w-0 mp-surface py-[14px] px-[clamp(14px,5cqi,18px)] flex flex-col gap-3 transition-colors hover:border-border-strong text-text-primary"
     >
-      <OwnedCheckButton
-        isOwned={isOwned}
-        displayName={displayName}
-        onToggle={onToggleOwned}
-        corner
-      />
-
       {/* Header: 72×72 品质图框 + 固定 3 行头部 */}
       <div className="flex items-start gap-[clamp(16px,5.5cqi,20px)] min-w-0">
         <div
           className={clsx(
-            'w-[72px] h-[72px] rounded-[10px] p-1 inline-flex items-center justify-center shrink-0 overflow-hidden',
+            'w-[72px] h-[72px] rounded-panel p-1 inline-flex items-center justify-center shrink-0 overflow-hidden',
             `mp-cook-thumb-${recipe.quality}`,
           )}
         >
@@ -401,16 +306,13 @@ export function CookingCatalogGridCard({
           <button
             type="button"
             onClick={onOpen}
-            className="text-left pr-[14px] text-[16px] font-bold leading-[22px] text-text-primary truncate hover:underline after:absolute after:inset-0 after:rounded-[10px]"
+            className="text-left pr-[14px] text-heading font-bold text-text-primary truncate hover:underline after:absolute after:inset-0 after:rounded-panel"
           >
             {displayName}
           </button>
 
-          {/* Row 2: 品质 → 菜系… → 分类（左对齐顺排，无 # 前缀；中文 1440px 下单行不折，西文窄卡自动换行不裁切） */}
+          {/* Row 2: 菜系… → 分类（品质看图框底色，不再重复文字） */}
           <div className="flex items-center flex-wrap gap-1">
-            <span className={clsx('mp-cook-tag', `is-${recipe.quality}`)}>
-              {getQualityLabel(recipe.quality)}
-            </span>
             {recipe.tags.map((tag) => (
               <span key={tag} className="mp-cook-tag">
                 {getRecipeTagLabel(tag)}
@@ -419,65 +321,25 @@ export function CookingCatalogGridCard({
             <span className="mp-cook-tag">{getCategoryLabel(recipe.category)}</span>
           </div>
 
-          {/* Row 3: 等级/来源 + 按需 已自定义（无值仍占位保齐高度） */}
+          {/* Row 3: 状态（无值仍占位保齐高度）；解锁条件在详情里 */}
           <div className="flex items-center gap-1 min-h-[18px] whitespace-nowrap overflow-hidden">
-            {sourceTag && <span className="mp-cook-tag">{sourceTag}</span>}
-            {isCustom && (
-              <span className="mp-cook-tag is-custom">
-                {t('cookingWorkbench.customizedBadge')}
-              </span>
-            )}
+            {statusSlot}
           </div>
         </div>
       </div>
 
-      {/* Cook Row: 72px 厨具左轴 + 静态食材芯片（顶对齐） */}
-      <div className="flex items-start gap-[clamp(16px,5.5cqi,20px)] min-w-0">
-        <CookingApplianceCell appliance={recipe.appliance} size="card" className="w-[72px] h-[24px]" />
-        <div className="flex-1 min-w-0 flex flex-wrap items-center gap-[5px]">
+      {/* Keep both rows aligned when a localized label exceeds the thumbnail width. */}
+      <div className="grid grid-cols-[minmax(80px,max-content)_minmax(0,1fr)] items-start gap-y-3 gap-x-2">
+        <CookingApplianceCell appliance={recipe.appliance} size="card" />
+        <div className="flex min-w-0 flex-wrap items-center gap-[5px]">
           <StaticIngredientChips recipe={recipe} onOpen={onOpen} />
         </div>
-      </div>
-
-      {/* Benefit Row: 72px 力气左轴 + Buff / 纯回体 */}
-      <div className="shrink-0 flex items-center gap-[clamp(16px,5.5cqi,20px)] min-w-0">
-        <StaminaReadout stamina={recipe.stamina} className="w-[72px] h-[24px] shrink-0" />
-        <div className="flex-1 min-w-0 flex items-center">
+        <StaminaReadout stamina={recipe.stamina} className="h-[24px]" />
+        <div className="flex min-w-0 items-center">
           <CatalogBuffBadge recipe={recipe} />
         </div>
       </div>
 
-      {/* Footer (位置 B 沉底) */}
-      <div className="mt-auto shrink-0 pt-[9px] border-t border-border/60 flex items-center justify-between gap-2 text-[11.5px] leading-4 text-text-muted whitespace-nowrap tabular-nums">
-        {cost !== null ? (
-          <>
-            <span
-              title={priceTooltip}
-              onClick={priceTooltip ? onOpen : undefined}
-              className={clsx(
-                'inline-flex items-baseline gap-[3px]',
-                priceTooltip && 'relative z-10 cursor-pointer',
-              )}
-            >
-              <span>{t('cookingWorkbench.materialPriceLabel')}</span>
-              <span className="text-[12.5px] font-semibold text-text-primary">
-                {formatMaterialCost(cost)}
-              </span>
-              <span>{t('cookingWorkbench.coinsUnit')}</span>
-            </span>
-            {eff !== null && (
-              <span className="inline-flex items-baseline gap-[3px]">
-                <span className="text-[12.5px] font-semibold text-text-primary">
-                  {formatStaminaPerCoin(eff)}
-                </span>
-                <span>{t('cookingWorkbench.staminaPerCoinUnit')}</span>
-              </span>
-            )}
-          </>
-        ) : (
-          <span>{t('cookingWorkbench.costFollowsBase')}</span>
-        )}
-      </div>
     </article>
   );
 }
@@ -485,27 +347,15 @@ export function CookingCatalogGridCard({
 /** 单 DOM 容器响应式列表行：通过 @container cooklist 在 L1(≥940) / L2(480–939) / 手机(<480) 间零重复节点切换 */
 function CookingCatalogListRow({
   recipe,
-  isOwned,
-  isCustom,
-  slotSelections,
   onOpen,
-  onToggleOwned,
+  statusSlot,
 }: CatalogCardProps) {
-  const { t, i18n } = useTranslation();
-  const language = i18n.resolvedLanguage ?? i18n.language;
   const displayName = getRecipeName(recipe);
-  const cost = getRecipeMaterialCost(recipe, slotSelections);
-  const eff = getStaminaPerCoin(recipe, slotSelections);
-  const sourceTag = getRecipeSourceShortTag(recipe, language, t);
-  const priceTooltip = useMemo(
-    () => buildRecipePriceTooltip(recipe, slotSelections, cost, t),
-    [recipe, slotSelections, cost, t],
-  );
 
   return (
     <article
       data-cooking-list-row={recipe.id}
-      className="mp-cook-list-row relative min-w-0 rounded-[10px] border border-border bg-bg-elevated shadow-[var(--mp-card-shadow)] transition-colors hover:border-border-strong text-text-primary"
+      className="mp-cook-list-row relative min-w-0 mp-surface transition-colors hover:border-border-strong text-text-primary"
     >
       {/* 1. 菜品图框 + 标题与标签 */}
       <div className="mp-cook-row-dish">
@@ -526,27 +376,19 @@ function CookingCatalogListRow({
             <button
               type="button"
               onClick={onOpen}
-              className="mp-cook-row-name text-left font-bold text-text-primary truncate hover:underline after:absolute after:inset-0 after:rounded-[10px]"
+              className="mp-cook-row-name text-left font-bold text-text-primary truncate hover:underline after:absolute after:inset-0 after:rounded-panel"
             >
               {displayName}
             </button>
-            {isCustom && (
-              <span className="mp-cook-tag is-custom">
-                {t('cookingWorkbench.customizedBadge')}
-              </span>
-            )}
           </div>
           <div className="flex items-center flex-wrap gap-1">
-            <span className={clsx('mp-cook-tag', `is-${recipe.quality}`)}>
-              {getQualityLabel(recipe.quality)}
-            </span>
+            {statusSlot}
             {recipe.tags.map((tag) => (
               <span key={tag} className="mp-cook-tag">
                 {getRecipeTagLabel(tag)}
               </span>
             ))}
             <span className="mp-cook-tag">{getCategoryLabel(recipe.category)}</span>
-            {sourceTag && <span className="mp-cook-tag">{sourceTag}</span>}
           </div>
         </div>
       </div>
@@ -561,7 +403,7 @@ function CookingCatalogListRow({
         <StaticIngredientChips recipe={recipe} onOpen={onOpen} />
       </div>
 
-      {/* 4–6. 力气 / Buff / 材料价与性价比（L1 下 display:contents 直入 7 列网格，L2 组成底栏，手机分两行） */}
+      {/* 4–5. 力气 / Buff（L1 下 display:contents 直入网格，L2 组成底栏，手机单独一行） */}
       <div className="mp-cook-row-bottom">
         <div className="mp-cook-row-benefit">
           <div className="mp-cook-row-stamina">
@@ -571,51 +413,6 @@ function CookingCatalogListRow({
             <CatalogBuffBadge recipe={recipe} />
           </div>
         </div>
-
-        <div data-cooking-row-econ={recipe.id} className="mp-cook-row-econ">
-          {cost !== null ? (
-            <>
-              <span
-                title={priceTooltip}
-                onClick={priceTooltip ? onOpen : undefined}
-                className={clsx(
-                  'inline-flex items-baseline gap-[3px] text-[12px] text-text-secondary',
-                  priceTooltip && 'relative z-10 cursor-pointer',
-                )}
-              >
-                <span>{t('cookingWorkbench.materialPriceLabel')}</span>
-                <strong className="font-semibold text-text-primary">
-                  {formatMaterialCost(cost)}
-                </strong>
-                <span>{t('cookingWorkbench.coinsUnit')}</span>
-              </span>
-              {eff !== null && (
-                <>
-                  <span className="mp-cook-row-sep opacity-45" aria-hidden="true">·</span>
-                  <span className="inline-flex items-baseline gap-[2px] text-[11.5px] text-text-muted">
-                    <strong className="font-semibold text-text-secondary">
-                      {formatStaminaPerCoin(eff)}
-                    </strong>
-                    <span>{t('cookingWorkbench.staminaPerCoinUnit')}</span>
-                  </span>
-                </>
-              )}
-            </>
-          ) : (
-            <span className="text-[11.5px] text-text-muted">
-              {t('cookingWorkbench.costFollowsBase')}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* 7. 收集圆勾（L1 行末居中，L2 与手机端右上骑角） */}
-      <div className="mp-cook-row-check">
-        <OwnedCheckButton
-          isOwned={isOwned}
-          displayName={displayName}
-          onToggle={onToggleOwned}
-        />
       </div>
     </article>
   );
@@ -623,42 +420,32 @@ function CookingCatalogListRow({
 
 export function CookingCatalogList({
   recipes,
-  owned,
-  customDishes,
   onOpen,
-  onToggleOwned,
+  renderStatus,
 }: {
   recipes: readonly CuisineRecipe[];
-  owned: ReadonlySet<string>;
-  customDishes: Readonly<Record<string, SlotSelections | undefined>>;
   onOpen: (recipeId: string) => void;
-  onToggleOwned: (recipeId: string) => void;
+  renderStatus?: (recipeId: string) => ReactNode;
 }) {
   const { t } = useTranslation();
 
   return (
     <section data-cooking-list-stage="true" className="mp-cook-list-stage">
-      <div className="mp-cook-l1-head text-[11px] font-semibold text-text-muted tracking-[0.01em]">
+      <div className="mp-cook-l1-head text-caption font-semibold text-text-muted tracking-[0.01em]">
         <span>{t('cookingWorkbench.listColDish')}</span>
         <span>{t('cookingWorkbench.appliance')}</span>
         <span>{t('cookingWorkbench.listColIngredients')}</span>
         <span>{t('cookingWorkbench.buff')}</span>
         <span className="text-right">{t('cookingWorkbench.listColStamina')}</span>
-        <span className="text-right">{t('cookingWorkbench.listColCostEff')}</span>
-        <span className="text-center">{t('cookingWorkbench.listColOwned')}</span>
       </div>
       <div className="mp-cook-list-rows">
         {recipes.map((recipe) => {
-          const selections = customDishes[recipe.id] ?? {};
           return (
             <CookingCatalogListRow
               key={recipe.id}
               recipe={recipe}
-              isOwned={owned.has(recipe.id)}
-              isCustom={Object.keys(selections).length > 0}
-              slotSelections={selections}
               onOpen={() => onOpen(recipe.id)}
-              onToggleOwned={() => onToggleOwned(recipe.id)}
+              statusSlot={renderStatus?.(recipe.id)}
             />
           );
         })}

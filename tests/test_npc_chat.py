@@ -787,7 +787,7 @@ class TestNpcChatConfigIntegration(unittest.TestCase):
         self.assertFalse(entry["default_enabled"])
         self.assertEqual(
             entry["options"],
-            ["NpcChat_Target", "NpcChat_CustomName", "NpcChat_Rounds", "NpcChat_NavMode"],
+            ["NpcChat_Target", "NpcChat_Rounds", "NpcChat_NavMode"],
         )
 
         opts = {item["key"]: item for item in mcp.get_task_options({"task": "npc_chat"})["options"]}

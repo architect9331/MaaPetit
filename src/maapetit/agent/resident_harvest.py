@@ -10,6 +10,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
+from maapetit.agent.debug_hud import emit_harvest
 from maapetit.agent.daily.clock import server_day_key
 from maapetit.agent.daily.runtime import OCRHit
 from maapetit.agent.fishing_stats import (
@@ -62,6 +63,25 @@ class ResidentHarvestCoordinator:
         self.fishing_timeouts: int = 0
         self.shore_catches: int = 0
         self.insect_catches: int = 0
+        self._scene = "idle"
+
+    def activity(self, scene: str, *, caught: bool = False) -> None:
+        self._scene = scene
+        if scene not in ("insect", "shore"):
+            emit_harvest("fish" if scene == "fish" else "idle", root=self._root)
+            return
+        tracker = self.shore_tracker if scene == "shore" else self.insect_tracker
+        if not caught or tracker is None:
+            emit_harvest(scene, root=self._root, caught=False)
+            return
+        emit_harvest(
+            scene, root=self._root, caught=True,
+            name=(tracker.last_catch or {}).get("name", ""),
+            catches=tracker.catches, species=len(tracker.species),
+            gold=tracker.gold_rarity_catches, purple=tracker.purple_catches,
+            radiant=tracker.radiant_catches, discoveries=tracker.new_catches,
+            top=tracker.species.most_common(4),
+        )
 
     def _log(self, msg: str) -> None:
         if self._log_fn is not None:
@@ -200,6 +220,7 @@ class ResidentHarvestCoordinator:
         return tracker
 
     def record_assist_fishing_reel(self, *, used_background: bool) -> None:
+        self.activity("fish")
         self.session_reels += 1
         if used_background:
             self.bg_reels += 1
@@ -275,6 +296,8 @@ class ResidentHarvestCoordinator:
     ) -> None:
         detected_key = self.resolve_account_key(runtime, probe_frame)
         if obs.kind == "fish":
+            if mode != "upgrade":
+                self.activity("fish")
             tracker = self._ensure_fishing_tracker(detected_key)
             if mode == "upgrade":
                 tracker.upgrade_recent_catch(
@@ -317,6 +340,9 @@ class ResidentHarvestCoordinator:
             else:
                 self.insect_catches += 1
         tag = "【焕彩】" if obs.is_radiant else ("【新图鉴】" if obs.is_new else "")
+        # A delayed journal/radiant dialogue may annotate an earlier scene.
+        if mode != "upgrade" or self._scene == obs.kind:
+            self.activity(obs.kind, caught=True)
         action_label = "补充记录" if mode == "upgrade" else f"记录{kind_label}"
         self._log(f"常驻收获统计{action_label}：{obs.name}{tag}。")
 
@@ -366,6 +392,7 @@ class ResidentHarvestCoordinator:
             self.watcher.reset_dialogue_sig()
 
     def finish_all(self) -> None:
+        self.activity("idle")
         if self.fishing_tracker is not None:
             try:
                 self.fishing_tracker.finish(
