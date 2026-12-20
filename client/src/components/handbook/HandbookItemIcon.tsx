@@ -7,6 +7,7 @@ import { resolveHandbookIcon } from '@/utils/handbookIcons';
 
 interface HandbookItemIconProps {
   name: string;
+  label?: string;
   size?: number;
   rounded?: boolean;
   className?: string;
@@ -40,17 +41,25 @@ function IconImage({ icon, placeholder, size }: {
   );
 }
 
-export function HandbookItemIcon({ name, size = 48, rounded = false, className, fallbackIcon }: HandbookItemIconProps) {
+export function HandbookItemIcon({ name, label, size = 48, rounded = false, className, fallbackIcon }: HandbookItemIconProps) {
   const icon = resolveHandbookIcon(name);
   const placeholder = fallbackIcon ?? (
     <ImageOff className="h-2/5 w-2/5 opacity-70" strokeWidth={1.75} />
   );
   return (
-    <span aria-hidden="true" style={{ width: size, height: size }} className={clsx(
-      'inline-flex shrink-0 items-center justify-center overflow-hidden bg-bg-tertiary p-0.5 font-semibold text-text-secondary',
-      rounded ? 'rounded-full' : 'rounded-lg',
-      className,
-    )}>
+    <span
+      role={label ? 'img' : undefined}
+      aria-hidden={label ? undefined : true}
+      aria-label={label}
+      data-mp-tooltip={label}
+      style={{ width: size, height: size }}
+      className={clsx(
+        'inline-flex shrink-0 items-center justify-center overflow-hidden bg-bg-tertiary p-0.5 font-semibold text-text-secondary',
+        rounded ? 'rounded-full' : 'rounded-lg',
+        label && '[&>*]:pointer-events-none',
+        className,
+      )}
+    >
       {icon ? <IconImage key={icon.url} icon={icon} size={size} placeholder={placeholder} /> : placeholder}
     </span>
   );
