@@ -19,7 +19,7 @@ import type {
   FishingIslandTheme,
   FishingOverlayUiMode,
 } from '@/types/config';
-import { resolvePreferredAccountKey } from '@/utils/fishingAccounts';
+import { createFishingOverlayLoader } from '@/utils/fishingOverlayLoader';
 import { localizedCreatureName } from '@/utils/handbookCreatures';
 import {
   applyIncomingOverlayConfig,
@@ -153,30 +153,14 @@ export function FishingOverlayApp() {
     }
   }, [config.language, i18n]);
   const lastConfigSeqRef = useRef(-1);
-  const statsReqSeqRef = useRef(0);
-
-  const loadStats = useCallback(async () => {
-    if (!isTauri() || !visibleRef.current) return;
-    const reqSeq = ++statsReqSeqRef.current;
-    try {
-      let res = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey: null });
-      if (reqSeq !== statsReqSeqRef.current || !visibleRef.current) return;
-      const preferredKey = resolvePreferredAccountKey(
-        res.accounts ?? [],
-        null,
-        res.selected_key,
-        res.multi_account_enabled !== false,
-      );
-      if (preferredKey !== res.selected_key) {
-        res = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey: preferredKey });
-        if (reqSeq !== statsReqSeqRef.current || !visibleRef.current) return;
-      }
-      setStats(res);
+  const statsLoader = useMemo(() => createFishingOverlayLoader(
+    (accountKey) => invoke<FishingStatsResponse>('get_fishing_stats', { accountKey }),
+    (response) => {
+      if (!visibleRef.current) return;
+      setStats(response);
       setNowTick(Date.now());
-    } catch {
-      // 悬浮窗读取失败时静默保持上一帧数据
-    }
-  }, []);
+    },
+  ), []);
 
   // 先注册配置事件监听，再拉取初始配置快照；通过单调 configSeq 防止旧快照覆盖新事件
   useEffect(() => {
@@ -218,7 +202,7 @@ export function FishingOverlayApp() {
 
     void listen('fishing-stats-changed', () => {
       if (!disposed && visibleRef.current) {
-        void loadStats();
+        void statsLoader.refresh();
       }
     }).then((fn) => {
       if (disposed) fn();
@@ -229,21 +213,21 @@ export function FishingOverlayApp() {
       disposed = true;
       unlisteners.forEach((fn) => fn());
     };
-  }, [loadStats]);
+  }, [statsLoader]);
 
-  // 挂机期间 2 秒轮询，空闲时 5 秒轮询；窗口隐藏时暂停轮询并使在途请求失效，重新显示时统一触发刷新
   useEffect(() => {
-    if (!config.visible) {
-      statsReqSeqRef.current += 1;
-      return;
-    }
-    void loadStats();
+    if (!isTauri() || !config.visible) return;
+    void statsLoader.refresh();
+    return statsLoader.invalidate;
+  }, [config.visible, statsLoader]);
+
+  // 切换挂机状态只调整轮询间隔，避免与任务结束时的统计变更通知重复刷新。
+  useEffect(() => {
+    if (!isTauri() || !config.visible) return;
     const intervalMs = config.fishingActive ? 2000 : 5000;
-    const timer = window.setInterval(() => {
-      void loadStats();
-    }, intervalMs);
+    const timer = window.setInterval(statsLoader.poll, intervalMs);
     return () => window.clearInterval(timer);
-  }, [config.visible, config.fishingActive, loadStats]);
+  }, [config.visible, config.fishingActive, statsLoader]);
 
   const vm = useMemo(
     () => buildFishingOverlayViewModel(stats, new Date(nowTick)),
