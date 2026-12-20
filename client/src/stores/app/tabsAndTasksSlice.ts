@@ -885,7 +885,10 @@ export function createTabsAndTasksSlice(set: AppStore['setState'], get: AppStore
           customName: t.customName,
           enabled: t.enabled,
           enabledByController: t.enabledByController ? { ...t.enabledByController } : undefined,
-          optionValues: restoreOptionValuesFromConfig(t.optionValues, pi, pi?.name),
+          // 内置任务的选项由 MXU 单独定义，按项目选项清理会把它们全部丢弃。
+          optionValues: getMxuSpecialTask(t.taskName)
+            ? { ...t.optionValues }
+            : restoreOptionValuesFromConfig(t.optionValues, pi, pi?.name),
           expanded: t.expanded ?? false,
           collapsedOptions: t.collapsedOptions ? { ...t.collapsedOptions } : undefined,
         })),

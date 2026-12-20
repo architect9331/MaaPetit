@@ -97,6 +97,7 @@ import {
 } from '@/stores/appStore';
 import { pinnedOpacity, type MxuConfig } from '@/types/config';
 import type { ProjectInterface } from '@/types/interface';
+import { generateTaskPipelineOverride } from '@/utils/pipelineOverride';
 
 const initialState = useAppStore.getState();
 
@@ -321,6 +322,52 @@ describe('multi-client config sync stability (WebUI + Desktop)', () => {
     expect(useAppStore.getState().importConfig(saved)).toEqual([]);
     await flushSaveConfigAsync();
     expect(h.saved).toHaveLength(1);
+  });
+
+  it.each([false, true])('retains built-in task parameters when reopening a flow (reload=%s)', async (reload) => {
+    setTauriEnv(true);
+    const store = useAppStore.getState();
+    store.importConfig(makeConfig());
+    store.setConfigPersistenceReady(true);
+    const powerId = store.addMxuSpecialTask('tab-1', '__MXU_POWER__');
+    store.setTaskOptionValue('tab-1', powerId, '__MXU_POWER_OPTION__', { type: 'select', caseName: 'mute' });
+    store.addMxuSpecialTask('tab-1', '__MXU_KILLPROC__', { process_name: 'example.exe' }, {
+      switchOverrides: { __MXU_KILLPROC_SELF_OPTION__: false },
+    });
+    store.addMxuSpecialTask('tab-1', '__MXU_SLEEP__', { sleep_time: '47' });
+    store.addMxuSpecialTask('tab-1', '__MXU_WAITUNTIL__', { target_time: '17:35' });
+    store.addMxuSpecialTask('tab-1', '__MXU_NOTIFY__', { title: 'Reminder', body: 'Done' });
+    store.addMxuSpecialTask('tab-1', '__MXU_LAUNCH__', { program: 'demo.exe', args: '--sample' });
+    store.addMxuSpecialTask('tab-1', '__MXU_WEBHOOK__', { url: 'https://example.invalid/test' });
+    const before = useAppStore.getState().instances[0].selectedTasks;
+    store.removeInstance('tab-1');
+    if (reload) {
+      await flushSaveConfigAsync();
+      store.importConfig(h.saved.at(-1)!.config as unknown as MxuConfig);
+    }
+
+    const reopenedId = store.reopenRecentlyClosed('tab-1');
+    const reopened = useAppStore.getState().instances.find((i) => i.id === reopenedId)!;
+    const tasks = reopened.selectedTasks;
+    const parameters = (taskName: string, entry: string) => {
+      const task = tasks.find((t) => t.taskName === taskName)!;
+      return JSON.parse(generateTaskPipelineOverride(task, TEST_INTERFACE))[0][entry].custom_action_param;
+    };
+    expect.soft(parameters('__MXU_POWER__', 'MXU_POWER')).toEqual({ power_action: 'mute' });
+    expect.soft(parameters('__MXU_KILLPROC__', 'MXU_KILLPROC')).toEqual({
+      kill_self: false, process_name: 'example.exe',
+    });
+    expect(tasks.map((t) => t.optionValues)).toEqual(before.map((t) => t.optionValues));
+  });
+
+  it('still discards obsolete project options on reopening an ordinary task', () => {
+    const store = useAppStore.getState();
+    store.importConfig(makeConfig());
+    store.setTaskOptionValue('tab-1', 'task-1', 'Removed', { type: 'switch', value: true });
+    store.removeInstance('tab-1');
+    const id = store.reopenRecentlyClosed('tab-1');
+    const reopened = useAppStore.getState().instances.find((i) => i.id === id)!;
+    expect(reopened.selectedTasks[0].optionValues).toEqual({});
   });
 
   it('also migrates recently closed flows and preserves mixed schedules on restore', () => {
