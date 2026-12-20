@@ -1,5 +1,6 @@
 //! Shared project configuration, backup recovery and credential migration.
 mod app_config;
+mod channel_fields;
 mod error;
 mod keychain;
 mod redact;
