@@ -19,7 +19,7 @@ export async function beginSubscriptionNotification(kind: 'shopping' | 'vegetabl
     requestId,
     async submit(title: string, body: string) {
       const state = useAppStore.getState();
-      const generation = plan.requestId ? null : state.beginNotificationDispatch(recipients.map(({ id }) => id), 'run');
+      const generation = plan.requestId ? null : state.beginNotificationDispatch(recipients, 'run');
       let results: ChannelDeliveryResult[];
       try {
         results = (await invoke<ChannelDeliveryResult[]>('submit_subscription_notification', { token, title, body }))

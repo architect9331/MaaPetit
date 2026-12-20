@@ -9,15 +9,18 @@ vi.mock('@/utils/paths', async (original) => ({
   isTauri: () => true,
 }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
-vi.mock('@/stores/appStore', () => {
-  const pendingTests = new Map();
+vi.mock('@/stores/appStore', async () => {
+  const { beginDelivery, finishDelivery } = await import('@/utils/notificationDeliveryHistory');
+  let history: import('@/stores/types').DeliveryHistory = { generation: 0, manual: new Map(), latest: null };
   return { useAppStore: { getState: () => ({
-    notificationDeliveryHistory: { pendingTests },
-    beginNotificationDispatch: ([id]: string[], source: string) => {
-      if (source === 'test') pendingTests.set(id, 1);
-      return 1;
+    notificationDeliveryHistory: history,
+    beginNotificationDispatch: (targets: Parameters<typeof beginDelivery>[1], source: Parameters<typeof beginDelivery>[2]) => {
+      history = beginDelivery(history, targets, source);
+      return history.generation;
     },
-    finishNotificationDispatch: () => pendingTests.clear(),
+    finishNotificationDispatch: (generation: number, results: Parameters<typeof finishDelivery>[2], source: Parameters<typeof finishDelivery>[3]) => {
+      history = finishDelivery(history, generation, results, source, generation);
+    },
   }) } };
 });
 

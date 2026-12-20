@@ -174,8 +174,11 @@ export type DeliverySource = 'run' | 'test' | 'radiant';
 
 export interface DeliveryHistory {
   generation: number;
-  pendingTests: ReadonlyMap<string, number>;
-  channels: Record<string, { generation: number; source: DeliverySource; result: ChannelDeliveryResult | null }>;
+  manual: ReadonlyMap<string, {
+    generation: number;
+    started: number;
+    result: ChannelDeliveryResult | null;
+  }>;
   latest: { at: number; source: DeliverySource; results: ChannelDeliveryResult[] } | null;
 }
 
@@ -612,7 +615,7 @@ export interface AppState {
   removeExternalNotificationConfig: (id: string, index?: number) => void;
   /** 最近一次发送结果（内存态，不落盘） */
   notificationDeliveryHistory: DeliveryHistory;
-  beginNotificationDispatch: (ids: string[], source: DeliverySource) => number;
+  beginNotificationDispatch: (targets: readonly Pick<ChannelDeliveryResult, 'id' | 'type'>[], source: DeliverySource) => number;
   finishNotificationDispatch: (generation: number, results: ChannelDeliveryResult[], source: DeliverySource) => void;
 
   /** 前置动作轮询设备就绪后、连接前的额外延迟秒数（默认 5，仅通过编辑 mxu.json 修改） */

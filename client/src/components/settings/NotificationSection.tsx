@@ -30,6 +30,7 @@ import { reportMarkdownPreview, reportPreview } from '@/notifications/reportPrev
 import { DeliveryReceipt, LatestDelivery, NotificationHistory } from './notification/DeliveryReceipt';
 import { Segmented } from '../ui/Segmented';
 import { useNotificationHistory } from './notification/useNotificationHistory';
+import { testKey } from '@/utils/notificationDeliveryHistory';
 import { testExternalNotification } from '@/utils/sendExternalNotification';
 
 type BindState = {
@@ -547,10 +548,8 @@ export function NotificationSection() {
 
       {/* 渠道卡片（已配默认折叠摘要，未配/新建/扫码中自动展开） */}
       {show('notification.addDestination') && channels.map(({ config, label, summary, channelLocked, configured, issue, duplicate }, index) => {
-        const channelDelivery = Object.prototype.hasOwnProperty.call(notificationHistory.channels, config.id)
-          ? notificationHistory.channels[config.id]
-          : undefined;
-        const testing = notificationHistory.pendingTests.has(config.id);
+        const channelDelivery = notificationHistory.manual.get(testKey(config));
+        const testing = channelDelivery?.result === null;
         const bindState = config.type === 'qqBot' ? bindStates[config.id] : undefined;
         const expanded = !duplicate && !channelLocked && isChannelExpanded(config, configured);
         const statusText = duplicate ? t('notification.duplicateId') : channelLocked ? t('config.lockedBadge')

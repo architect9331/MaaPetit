@@ -127,3 +127,7 @@ For missing messages, first inspect [delivery history and receipts](notification
 ### Recipient identity and legacy settings
 
 Channels without IDs use their original array slot as __legacy_channel_idx_N__. Explicit IDs starting with that namespace or __explicit__: gain one __explicit__: prefix at runtime. Credential access uses the original stored ID. Saves restore that ID and use the original slot only to recover locked fields. Explicit duplicates are excluded across types. Subscriptions match receipts by type and projected ID and leave ambiguous legacy replies unconfirmed.
+
+### Manual receipt ownership
+
+Cards look up the current test by channel type and destination ID. Changes to delivery fields, removal, or locking revoke the display slot. Reverting an edit cannot restore it. Only a new test generation can recreate it. Renaming or changing automatic delivery preserves it. The host retains history by original request, and automatic reports never fill a test slot. The index stores no credentials, fragments, or digests.
