@@ -16,10 +16,10 @@ export function useWeixinPanel(preview: { title: string; content: string }) {
     bound: live && bound,
     automatic: canReceiveAutomatically,
     problem: live ? problem : null,
-    add: existing ? undefined : {
-      value: 'weixin',
+    add: existing || open ? undefined : {
+      id: 'weixin',
       label: live ? t('notification.wxName') : t('chrome.clawbot.offlineTrigger'),
-      run: () => setOpen(true),
+      onSelect: () => setOpen(true),
     },
     panel: (existing || open) && (live
       ? <WeixinLive key={id} onClose={() => setOpen(false)} />

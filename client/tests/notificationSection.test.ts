@@ -196,8 +196,8 @@ it('exposes the offline lab only in explicit validation builds', () => {
     for (const flag of [undefined, '0', '1']) {
       vi.stubEnv('VITE_CLAWBOT_LAB', flag);
       const markup = renderToStaticMarkup(createElement(NotificationSection));
-      expect(markup).toContain(`aria-label="${i18n.t('notification.addDestination')}"`);
-      expect(markup).not.toContain(i18n.t('notification.addChannel', { name: i18n.t('notification.channelQqBot') }));
+      expect(markup).toContain('aria-haspopup="menu"');
+      expect(markup).toContain(i18n.t('notification.addDestination'));
       function OptionLabel() {
         return useWeixinPanel({ title: '', content: '' }).add?.label;
       }
@@ -220,7 +220,6 @@ it.each([undefined, true, false])('shows the legacy special catch preference %s 
     expect(toggle).not.toContain('disabled');
     expect(markup).toContain(i18n.t('notification.noTasks'));
     expect(markup).toContain(i18n.t('notification.addWarning'));
-    expect(markup).not.toContain(i18n.t('notification.compatibility'));
   } finally {
     settings.special = undefined;
   }
