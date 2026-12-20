@@ -9,6 +9,7 @@
  *
  * 这里只做保守的文本清理，不承诺识别所有敏感信息；发送前的字段白名单仍是第一道防线。
  */
+import { SERVER_CHAN_MAX_PRIVATE } from './credentialPatterns';
 import type { ExternalNotificationConfig } from '@/types/config';
 
 export const NOTIFICATION_NAME_MAX_LENGTH = 64;
@@ -111,7 +112,7 @@ const SECRET_PATTERNS = [
   /\b((?:password|passwd|pwd|secret|token|send[_-]?key|api[_-]?key|access[_-]?key|authorization|auth|cookie|session(?:[_-]?(?:id|token))?|credential|sign(?:ature)?|sig)s?\s*[:=：]\s*)(?:(?:Bearer|Basic)\s+)?(?:"[^"]*"|'[^']*'|[^\s,;，；]+)/gi,
   /\b((?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{8,}/gi,
   /\b(?:account|user[_-]?name|uid|open[_-]?id|app[_-]?id)\s*[:=：]\s*(?:"[^"]*"|'[^']*'|[^\s,;，；]+)/gi,
-  /\b(?:scx-\d+-[A-Za-z0-9]+|\d+\.max\.ft07\.com)\b/gi,
+  SERVER_CHAN_MAX_PRIVATE,
   /(?=[A-Za-z0-9_-]{32,}\b)(?=[A-Za-z0-9_-]*[A-Za-z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]+/g,
 ];
 

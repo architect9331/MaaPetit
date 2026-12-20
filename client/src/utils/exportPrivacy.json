@@ -8,7 +8,7 @@
   },
   "text": [
     [
-      "(?:gh[pousr]_|github_pat_)[a-z0-9_]{8,}|\\bscx-[0-9]+-[a-z0-9]+\\b|\\b(?:sk-|xox[baprs]-)[a-z0-9_-]{12,}|\\beyJ[a-z0-9_-]+\\.[a-z0-9_-]+\\.[a-z0-9_-]+",
+      "(?:gh[pousr]_|github_pat_)[a-z0-9_]{8,}|scx-[0-9]+-[a-z0-9]+|\\b(?:sk-|xox[baprs]-)[a-z0-9_-]{12,}|\\beyJ[a-z0-9_-]+\\.[a-z0-9_-]+\\.[a-z0-9_-]+",
       "[REDACTED]"
     ],
     [
@@ -64,7 +64,7 @@
       "$1[NETWORK]"
     ],
     [
-      "\\blocalhost\\b(?::[0-9]+)?|\\b[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:local|lan|internal|home|localhost|com|org|net|cn|io|invalid)\\b(?::[0-9]+)?",
+      "[0-9]{1,20}\\.max\\.ft07\\.com|\\blocalhost\\b(?::[0-9]+)?|\\b[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:local|lan|internal|home|localhost|com|org|net|cn|io|invalid)\\b(?::[0-9]+)?",
       "[NETWORK]"
     ],
     [

@@ -235,8 +235,8 @@ pub(super) struct ServerChanMaxDelivery<'a> {
 
 impl ServerChanMaxDelivery<'_> {
     pub(super) async fn send(&self, request_timeout: Duration) -> Result<(), Failure> {
-        let title = self.title.trim_start();
-        if title.is_empty() {
+        let mut title = self.title;
+        if title.trim().is_empty() {
             return Err((
                 DeliveryCode::InvalidConfig,
                 "Server酱 Max 标题不能为空".to_string(),
@@ -250,6 +250,8 @@ impl ServerChanMaxDelivery<'_> {
         if title.chars().count() + longest.len() > TITLE_MAX_CHARS {
             extended = format!("{}\n\n{}", self.title, self.content);
             parts = split_body(&extended);
+            // Avoid a whitespace-only preview if the first 100 characters are padding.
+            title = title.trim_start();
         }
         let total = parts.len();
         let operation = NotificationOperation::ServerChanMax;

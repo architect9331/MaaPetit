@@ -37,7 +37,7 @@ fn serverchan_max_truncated_response(
 enum Reply<'a> {
     Send(&'a str),
     HoldOpen(&'a str),
-    RevokeBeforeReply(&'a AtomicBool, &'a str),
+    RevokeThenSend(&'a AtomicBool, &'a str),
 }
 
 fn deliver(
@@ -61,7 +61,7 @@ fn deliver(
                 assert!(request.contains(&format!("Bearer {key}")));
                 requests.push(request);
                 let bytes = match reply {
-                    Reply::RevokeBeforeReply(active, response) => {
+                    Reply::RevokeThenSend(active, response) => {
                         active.store(false, Ordering::SeqCst);
                         response
                     }
@@ -647,14 +647,17 @@ fn serverchan_max_splits_unicode_and_preserves_title_and_body_at_boundaries() {
     let exact = "🐟".repeat(8 * 1024);
     let oversized = format!("{}末尾", "🐟".repeat(8 * 1024));
     let long_title = format!("{title}🌳");
-    let replies = [acceptance(1), acceptance(2)];
+    let replies: Vec<_> = (1..=10).map(acceptance).collect();
+    let nine_parts = exact.repeat(9);
+    let needs_suffix_space = "鱼".repeat(95);
     for (heading, content, total, preserve) in [
-        ("单段", "", 1, false),
+        (" 单段", "", 1, false),
         (&title, &exact, 1, false),
         (&long_title, "说明", 1, true),
         ("短标题", &oversized, 2, false),
         (&title, &oversized, 2, true),
         (&long_title, &exact, 2, true),
+        (&needs_suffix_space, &nine_parts, 10, true),
     ] {
         let script: Vec<_> = replies[..total]
             .iter()
@@ -679,13 +682,12 @@ fn serverchan_max_splits_unicode_and_preserves_title_and_body_at_boundaries() {
             let part = payload["desp"].as_str().unwrap();
             assert!(part.len() <= 32 * 1024);
             joined.push_str(part);
-            let mut expected = heading
-                .chars()
-                .take(if total == 1 { 100 } else { 94 })
-                .collect::<String>();
-            if total > 1 {
-                expected.push_str(&format!(" [{}/2]", offset + 1));
-            }
+            let suffix = match total {
+                1 => String::new(),
+                _ => format!(" [{}/{total}]", offset + 1),
+            };
+            let mut expected = heading.chars().take(100 - suffix.len()).collect::<String>();
+            expected.push_str(&suffix);
             assert_eq!(payload["title"], expected);
         }
         if preserve {
@@ -704,7 +706,7 @@ fn serverchan_max_revocation_before_first_receipt_stops_next_submission() {
             "标题",
             &"a".repeat(32 * 1024 + 1),
             progress,
-            &[Reply::RevokeBeforeReply(&active, &acceptance(1))],
+            &[Reply::RevokeThenSend(&active, &acceptance(1))],
             Duration::from_secs(4),
         );
         assert_eq!(result.status, DeliveryStatus::Partial);
