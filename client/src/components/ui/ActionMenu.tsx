@@ -127,7 +127,7 @@ export function ActionMenu({
                     )}
                     <button
                       type="button"
-                      role="menuitem"
+                      role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
                       tabIndex={-1}
                       aria-checked={item.checked}
                       disabled={item.disabled}

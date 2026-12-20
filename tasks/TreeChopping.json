@@ -265,7 +265,7 @@
     },
     "TreeChopping_AutoEat": {
       "type": "switch",
-      "label": "$option.Fishing_AutoEat.label",
+      "label": "$option.TreeChopping_AutoEat.label",
       "description": "$option.TreeChopping_AutoEat.description",
       "default_case": "Yes",
       "cases": [

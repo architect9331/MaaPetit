@@ -364,6 +364,7 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
                     </div>
                   )}
                   <button
+                    aria-current={isActive ? 'page' : undefined}
                     data-mp-tooltip={t(item.labelKey)}
                     type="button"
                     onClick={() => selectSection(item.id)}
@@ -389,6 +390,9 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
         )}
 
         {/* 右侧单分组全宽内容 */}
+        <span className="sr-only" role="status">
+          {tocItems.filter((item) => item.id === effectiveSection).map((item) => t(item.labelKey))}
+        </span>
         <FloatingScroll className="mp-pane-scroll" ref={scrollContainerRef} onScroll={trackPaneScroll}>
           <div className="w-full min-h-[calc(100%-var(--mp-pane-inset))] flex flex-col px-3 py-4 md:px-6 md:py-5">
             {matches?.size === 0 && <p role="status" className="py-8 text-center text-text-muted">{t('settings.searchEmpty')}</p>}

@@ -24,7 +24,7 @@ import threading
 import cv2
 import numpy as np
 
-from maapetit.agent.coastal_ai import _OnnxNet, _infer_net, _load_onnx_net, _net_backend_name
+from maapetit.agent.coastal_ai import _OnnxNet, _get_model, _infer_net, _load_onnx_net, _net_backend_name, _net_ready
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.img_types import Frame
 from maapetit.agent.ort_ctypes import OrtCtypesSession
@@ -124,7 +124,7 @@ class ChopViewGenSegmenterAI:
 
     @property
     def ready(self) -> bool:
-        return self._net is not None
+        return _net_ready(self._net)
 
     @property
     def backend(self) -> str:
@@ -206,19 +206,8 @@ class ChopViewGenSegmenterAI:
         )
 
 
-_viewgen_lock = threading.Lock()
-_viewgen_singleton: ChopViewGenSegmenterAI | None = None
-_viewgen_init_attempted: bool = False
+_viewgen_singletons: dict[bool, ChopViewGenSegmenterAI | None] = {}
 
 
 def get_chop_viewgen_segmenter() -> ChopViewGenSegmenterAI | None:
-    """Return the shared `ChopViewGenSegmenterAI` singleton if `chop_viewgen_seg.onnx` is available."""
-    global _viewgen_singleton, _viewgen_init_attempted
-    if _viewgen_init_attempted:
-        return _viewgen_singleton
-    with _viewgen_lock:
-        if not _viewgen_init_attempted:
-            seg = ChopViewGenSegmenterAI()
-            _viewgen_singleton = seg if seg.ready else None
-            _viewgen_init_attempted = True
-    return _viewgen_singleton
+    return _get_model(_viewgen_singletons, ChopViewGenSegmenterAI)

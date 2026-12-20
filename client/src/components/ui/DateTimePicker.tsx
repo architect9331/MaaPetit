@@ -8,6 +8,8 @@ import { useDropdownPosition } from './SelectDropdown';
 import './DateTimePicker.css';
 
 interface Props {
+  describedBy?: string;
+  hasError?: boolean;
   value: string;
   onChange: (value: string) => void;
   reminder?: boolean;
@@ -53,7 +55,7 @@ function TimeColumn({ label, value, count, onChange }: {
   </div>;
 }
 
-export function DateTimePicker({ value, onChange, label, reminder = false, disabled, className, addLabel }: Props) {
+export function DateTimePicker({ value, onChange, label, reminder = false, disabled, className, addLabel, describedBy, hasError }: Props) {
   const { t, i18n } = useTranslation();
   const locale = uiLanguage(i18n.language);
   const dateLabel = useMemo(() => new Intl.DateTimeFormat(locale, { dateStyle: 'full' }), [locale]);
@@ -188,6 +190,7 @@ export function DateTimePicker({ value, onChange, label, reminder = false, disab
   return <>
     <button type="button" ref={triggerRef} disabled={disabled}
       className={addLabel ? 'mp-btn mp-btn-sm' : 'mp-input mp-date-trigger ' + (className ?? '')}
+      aria-describedby={describedBy} aria-invalid={hasError || undefined}
       aria-label={addLabel ?? caption + ' ' + formatted} aria-expanded={open} aria-haspopup="dialog" aria-controls={visible ? id : undefined}
       onKeyDown={e => {
         if (e.key === 'ArrowDown' && !open) { e.preventDefault(); show(); }

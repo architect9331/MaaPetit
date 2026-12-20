@@ -23,7 +23,7 @@ export function CropPriceListings({ listings, view, identity }: {
             {crops?.map(({ crop, price }) => (
               <div key={crop}>
                 <dt className="flex items-center gap-1 text-text-secondary text-body">
-                  <AggregatorItemVisual variant="inline" icons={resolveAggregatorItemIcons('vegetable_price', crop)} />
+                  <AggregatorItemVisual language={i18n.language} variant="inline" icons={resolveAggregatorItemIcons('vegetable_price', crop)} />
                   <span className="truncate">{marketItemName(crop, i18n.language)}</span>
                 </dt>
                 <dd className="font-semibold tabular-nums text-accent">

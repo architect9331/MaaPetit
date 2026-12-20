@@ -1240,6 +1240,20 @@ fn dynamic_island_poll_reports_telemetry_and_orb_hit_only_when_visible() {
     let hidden_poll = state.poll(true, Instant::now());
     assert!(!hidden_poll.island_telemetry_active);
 
+    state.options.visible = false;
+    state.options.watch_harvest = true;
+    state.wakeup_requested = false;
+    assert!(!state.should_poll(false, 4));
+    assert!(!state.should_poll(true, 4));
+    state.wakeup_requested = true;
+    assert!(state.should_poll(false, 4));
+    state.wakeup_requested = false;
+    assert!(!state.should_coordinator_exit(false));
+    assert!(state.poll(false, Instant::now()).island_telemetry_active);
+    state.options.watch_harvest = false;
+    assert!(!state.poll(false, Instant::now()).island_telemetry_active);
+    state.options.visible = true;
+
     // Visible window activates telemetry and reports right-aligned orb hit area.
     state.window_is_hidden = false;
     let visible_poll = state.poll(true, Instant::now());

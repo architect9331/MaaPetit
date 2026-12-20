@@ -388,6 +388,8 @@ export function RecentlyClosedPanel({ onClose, anchorRef }: RecentlyClosedPanelP
                   </button>
                 )}
                 <button
+                  type="button"
+                  aria-label={t('common.close')}
                   onClick={onClose}
                   className="p-1 rounded-lg hover:bg-bg-hover transition-colors"
                 >

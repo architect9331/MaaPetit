@@ -44,12 +44,13 @@ export function computeAnchoredPopoverStyle(
   // Vertical placement: open downward when room allows, otherwise flip above the anchor.
   const roomBelow = vh - rect.bottom - gap - margin;
   const roomAbove = rect.top - gap - margin;
+  const maxOffset = vh - Math.min(estimatedHeight, vh - margin * 2) - margin;
   if (roomBelow >= estimatedHeight || roomBelow >= roomAbove) {
     const rawTop = rect.bottom + gap;
-    style.top = Math.max(margin, Math.min(rawTop, vh - Math.min(estimatedHeight, vh - margin * 2) - margin));
+    style.top = Math.max(margin, Math.min(rawTop, maxOffset));
   } else {
     const rawBottom = vh - rect.top + gap;
-    style.bottom = Math.max(margin, Math.min(rawBottom, vh - margin * 2));
+    style.bottom = Math.max(margin, Math.min(rawBottom, maxOffset));
   }
 
   return style;

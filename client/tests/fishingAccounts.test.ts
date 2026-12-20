@@ -63,7 +63,7 @@ describe('fishingAccounts helpers', () => {
   });
 
   it('formats account option labels and scoped export filenames', () => {
-    expect(formatFishingAccountOption(accounts[1])).toBe('UID 100000001（2 天）');
+    expect(formatFishingAccountOption(accounts[1])).toBe('UID 100***001（2 天）');
     expect(
       formatFishingAccountOption({ key: 'default', uid: null, label: '默认记录', days_count: 0 }),
     ).toBe('默认记录');
@@ -77,14 +77,14 @@ describe('fishingAccounts helpers', () => {
 
   it('localizes account option labels and the backend default ledger label', () => {
     setLanguage('vi-VN');
-    expect(formatFishingAccountOption(accounts[1])).toBe('UID 100000001 (2 ngày)');
+    expect(formatFishingAccountOption(accounts[1])).toBe('UID 100***001 (2 ngày)');
     expect(formatFishingAccountOption(accounts[0])).toBe('Bản ghi mặc định (5 ngày)');
     expect(resolveClearAccountTarget({ selected_key: 'default', accounts }, 'default')?.label).toBe(
       'Bản ghi mặc định',
     );
 
     setLanguage('en-US');
-    expect(formatFishingAccountOption(accounts[1])).toBe('UID 100000001 (2 d)');
+    expect(formatFishingAccountOption(accounts[1])).toBe('UID 100***001 (2 d)');
     expect(
       formatFishingAccountOption({ key: 'default', uid: null, label: '默认记录', days_count: 0 }),
     ).toBe('Default record');
@@ -99,7 +99,7 @@ describe('fishingAccounts helpers', () => {
     // Exact match returns the exact loaded target & label.
     expect(resolveClearAccountTarget(loadedA, 'CN:100000001')).toEqual({
       key: 'CN:100000001',
-      label: 'UID 100000001',
+      label: 'UID 100***001',
       isScoped: true,
     });
 
@@ -142,7 +142,7 @@ describe('fishingAccounts helpers', () => {
     ).toEqual({
       key: 'CN:102337',
       uid: '102337',
-      label: 'UID 102337',
+      label: 'UID 10***7',
     });
 
     // Rejects default ledger.
@@ -173,7 +173,7 @@ describe('fishingAccounts helpers', () => {
     ).toEqual({
       key: 'CN:200000002',
       uid: '200000002',
-      label: 'UID 200000002',
+      label: 'UID 200***002',
     });
   });
 });

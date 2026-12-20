@@ -49,6 +49,10 @@ pub struct FishingOverlayOptions {
     #[serde(default)]
     pub fishing_active: bool,
     #[serde(default)]
+    pub watch_harvest: bool,
+    #[serde(default)]
+    pub harvest: Option<serde_json::Value>,
+    #[serde(default)]
     pub preview: bool,
     #[serde(default)]
     pub preview_reset_nonce: Option<u64>,
@@ -135,6 +139,8 @@ impl Default for FishingOverlayOptions {
             opacity: default_opacity(),
             header_height: default_header_height(),
             fishing_active: false,
+            watch_harvest: false,
+            harvest: None,
             preview: false,
             preview_reset_nonce: None,
             language: None,

@@ -303,7 +303,7 @@ function OptionDescription({
   return (
     <HelpTip label={label} inverted={inverted} children={children} content={
     <div className="space-y-1">
-      {resolved.loading && <div className="flex items-center gap-1.5 text-xs text-text-muted">
+      {resolved.loading && <div role="status" className="flex items-center gap-1.5 text-xs text-text-muted">
         <Loader2 className="w-3 h-3 animate-spin" /><span>{t('optionEditor.loadingDescription')}</span>
       </div>}
       {/* 来源提示 */}
@@ -325,7 +325,7 @@ function OptionDescription({
       )}
       {/* 加载错误提示 */}
       {resolved.error && resolved.type !== 'text' && (
-        <div className="flex items-center gap-1 text-micro text-warning">
+        <div role="alert" className="flex items-center gap-1 text-micro text-warning">
           <AlertCircle className="w-3 h-3" />
           <span>
             {t('optionEditor.loadDescriptionFailed')}: {resolved.error}
@@ -401,6 +401,9 @@ function InputField({
   isHotkey = false,
   labelContent,
   forceError = false,
+  minimumId,
+  fieldName,
+  locked,
   t,
 }: {
   input: InputItem;
@@ -415,9 +418,13 @@ function InputField({
   isHotkey?: boolean;
   labelContent?: ReactNode;
   forceError?: boolean;
+  minimumId?: string;
+  fieldName: string;
+  locked: boolean;
   t?: (key: string) => string;
 }) {
   // 对于 MXU 内置选项，使用 t() 翻译
+  const errorId = useId();
   const inputLabel =
     isMxuOption && t
       ? t(input.label || input.name)
@@ -448,6 +455,9 @@ function InputField({
   }, [input, value, patternMsg]);
   const useValidatedNumericText = input.pipeline_type === 'int' && Boolean(input.verify);
 
+  const describedBy = [validationError && errorId, minimumId, locked && `${errorId}-lock`]
+    .filter(Boolean).join(' ') || undefined;
+  const fieldProps = { ariaLabel: fieldName, describedBy, hasError: !!validationError || forceError };
   const controlClassName = labelContent
     ? 'min-w-0 flex-1 basis-0'
     : 'min-w-[min(12rem,100%)] flex-1 basis-[30%]';
@@ -469,6 +479,7 @@ function InputField({
         </div>
         {isHotkey ? (
           <HotkeyInput
+            {...fieldProps}
             value={value}
             onChange={onChange}
             placeholder={inputPlaceholder}
@@ -476,10 +487,11 @@ function InputField({
             className={controlClassName}
           />
         ) : input.input_type === 'key' ? (
-          <GameKeyInput value={value} onChange={onChange} placeholder={inputPlaceholder}
+          <GameKeyInput {...fieldProps} value={value} onChange={onChange} placeholder={inputPlaceholder}
             disabled={disabled} className={controlClassName} />
         ) : input.input_type === 'file' || input.input_type === 'directory' ? (
           <FileInput
+            {...fieldProps}
             directory={input.input_type === 'directory'}
             defaultDirectory={defaultDirectory}
             value={value}
@@ -490,6 +502,7 @@ function InputField({
           />
         ) : input.input_type === 'time' ? (
           <TimeInput
+            {...fieldProps}
             value={value}
             onChange={onChange}
             disabled={disabled}
@@ -502,7 +515,7 @@ function InputField({
             onChange={onChange}
             placeholder={inputPlaceholder}
             disabled={disabled}
-            hasError={!!validationError || forceError}
+            {...fieldProps}
             className={controlClassName}
           />
         ) : (
@@ -511,7 +524,7 @@ function InputField({
             onChange={onChange}
             placeholder={inputPlaceholder}
             disabled={disabled}
-            hasError={!!validationError || forceError}
+            {...fieldProps}
             className={controlClassName}
             type={input.pipeline_type === 'int' && !useValidatedNumericText ? 'number' : 'text'}
             inputMode={input.pipeline_type === 'int' ? 'numeric' : undefined}
@@ -520,8 +533,9 @@ function InputField({
           />
         )}
       </div>
+      {locked && <span id={`${errorId}-lock`} className="sr-only">{inputPlaceholder}</span>}
       {validationError && (
-        <div className="flex items-center gap-1 text-xs text-error justify-end">
+        <div role="alert" id={errorId} className="flex items-center gap-1 text-xs text-error justify-end">
           <AlertCircle className="w-3 h-3" />
           <span>{validationError}</span>
         </div>
@@ -543,6 +557,7 @@ export function OptionEditor({
   inactiveHint,
   labelOverride,
 }: OptionEditorProps) {
+  const minimumId = useId();
   const { t } = useTranslation();
   const {
     projectInterface,
@@ -688,14 +703,6 @@ export function OptionEditor({
         value: !isChecked,
       });
     };
-    const handleSwitchRowKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-      if (event.target !== event.currentTarget) return;
-      if (event.repeat) return;
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      handleToggleSwitch();
-    };
-
     return (
       <div className={clsx('space-y-3', depth > 0 && 'ml-4 pl-3 border-l-2 border-border')}>
         <div
@@ -706,14 +713,9 @@ export function OptionEditor({
             isOptionIncompatible && 'opacity-60',
           )}
           onClick={(e) => {
-            if ((e.target as HTMLElement).closest('a')) return;
+            if ((e.target as HTMLElement).closest('a,button,input')) return;
             handleToggleSwitch();
           }}
-          onKeyDown={handleSwitchRowKeyDown}
-          role="switch"
-          tabIndex={effectiveDisabled ? -1 : 0}
-          aria-checked={isChecked}
-          aria-disabled={effectiveDisabled}
         >
           <div className="min-w-0 flex-1 max-w-[60%]">
             <OptionLabelWithIncompatible
@@ -733,12 +735,12 @@ export function OptionEditor({
               disabled={effectiveDisabled}
             />
           )}
-          <div className="pointer-events-none flex-shrink-0" aria-hidden="true">
+          <div className="flex-shrink-0">
             <SwitchButton
               value={isChecked}
               onChange={handleToggleSwitch}
               disabled={effectiveDisabled}
-              tabIndex={-1}
+              ariaLabel={stripInlineRichText(optionLabel)}
             />
           </div>
         </div>
@@ -842,6 +844,8 @@ export function OptionEditor({
                     ? `${caseLabel} — ${t('optionEditor.checkboxMaximumReached', { max: maxCount })}`
                     : caseLabel
                 }
+                aria-describedby={countConstraint ? minimumId : undefined}
+                aria-invalid={isBelowMinimum || undefined}
                 aria-pressed={isChecked}
               >
                 <span className="flex items-center gap-1.5 min-w-0">
@@ -861,6 +865,8 @@ export function OptionEditor({
         </div>
         {countConstraint && (
           <div
+            id={minimumId}
+            role={isBelowMinimum ? 'alert' : 'status'}
             className={clsx(
               'flex items-center gap-1 text-xs',
               isBelowMinimum ? 'text-error' : 'text-text-muted',
@@ -981,6 +987,9 @@ export function OptionEditor({
               value={inputValue}
               isHotkey={isHotkey}
               forceError={isBelowMinFilled}
+              minimumId={isBelowMinFilled ? minimumId : undefined}
+              fieldName={stripInlineRichText(inline || !input.label ? optionLabel : isMxuOption ? t(input.label) : resolveI18nText(input.label, langKey) || optionLabel)}
+              locked={isFieldLocked || isDegradedSensitiveField}
               onChange={(newVal) => {
                 if (fieldDisabled) return;
                 commitOptionValue({
@@ -998,7 +1007,7 @@ export function OptionEditor({
           );
         })}
         {minFilledErrorText && (
-          <div className="flex items-center gap-1 text-xs text-error">
+          <div role="alert" id={minimumId} className="flex items-center gap-1 text-xs text-error">
             <AlertCircle className="w-3 h-3 flex-shrink-0" />
             <span>{minFilledErrorText}</span>
           </div>
@@ -1534,7 +1543,8 @@ export function SwitchGrid({ instanceId, taskId, items, disabled = false }: Swit
               className={clsx('min-w-0 flex-1 truncate text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
                 itemDisabled && 'cursor-not-allowed')}
               data-mp-tooltip="" aria-label={stripInlineRichText(item.label)}
-              aria-pressed={item.isChecked}
+              role="switch"
+              aria-checked={item.isChecked}
             >
               <RichLabel text={item.label} />
             </button>

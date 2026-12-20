@@ -2033,6 +2033,9 @@ class Exploration(Runtime):
             nonlocal bg_key_stall_count, bg_key_last_sig, bg_use_click_fallback
             nonlocal fp_reject_sig, fp_stalled_sig, enc_reject_sig, enc_stalled_sig
 
+            walking_frames = 0
+            last_walk_at = 0.0
+
             def _reset_jump_prompt_missing_streak() -> None:
                 # Any tick that can't (or didn't) evaluate the jump prompt — unfocused,
                 # minimized, stopped, dialogue-guarded, a skipped/failed capture, or a
@@ -2047,6 +2050,7 @@ class Exploration(Runtime):
                 if not adapter.window_alive():
                     raise GameWindowClosed("连接的游戏窗口已经关闭。")
                 if adapter.minimized():
+                    walking_frames = 0
                     dialogue_burst_active = False
                     dialogue_miss_since = None
                     dialogue_exit_latched = False
@@ -2125,6 +2129,7 @@ class Exploration(Runtime):
 
                 due = schedule.due(now, coalesce_window=self.COALESCE_WINDOW)
                 if "auto_sprint" in due and (not foreground or not has_unmodified_key_down(sprint_movement_keys)):
+                    walking_frames = 0
                     schedule.checked("auto_sprint", now)
                     due.remove("auto_sprint")
                 if not due:
@@ -2489,7 +2494,9 @@ class Exploration(Runtime):
                     sprint_acted = False
                     now_s = wall_time.monotonic()
                     in_dialogue_guard = dialogue_active_now or (now_s - last_dialogue_seen_at) < 0.55
-                    if (
+                    # Shift toggles running off too. A transient loss of the glow while
+                    # moving must not send a second toggle. Only count fresh walking frames.
+                    walking = (
                         frame is not None
                         and not in_dialogue_guard
                         and sprint_button_state(
@@ -2499,7 +2506,14 @@ class Exploration(Runtime):
                         ) is False
                         and adapter.foreground()
                         and not self.stopped
-                    ):
+                    )
+                    if not walking or now_s - last_walk_at > 2 * self.AUTO_SPRINT_INTERVAL:
+                        walking_frames = 0
+                    if walking:
+                        last_walk_at = now_s
+                        walking_frames += 1
+                    if walking_frames >= 3:
+                        walking_frames = 0
                         if not dialogue_on and self._detector.ready and self._detector.detect(frame, include_waiting=True) is not None:
                             last_dialogue_seen_at = now_s
                         elif has_unmodified_key_down(sprint_movement_keys) and adapter.foreground() and not self.stopped:
@@ -2777,6 +2791,7 @@ class Exploration(Runtime):
                         if c_hit is not None and not _check_auto_eat() and adapter.foreground() and not self.stopped:
                             catch_acted = adapter.click_mouse(0, seconds=0.05)
                             if catch_acted:
+                                harvest_coord.activity("shore")
                                 catches += 1
                                 if catches == 1 or catches % 15 == 0:
                                     self.log(
@@ -2802,6 +2817,7 @@ class Exploration(Runtime):
                         if b_hit is not None and not _check_auto_eat() and adapter.foreground() and not self.stopped:
                             bug_acted = adapter.click_mouse(0, seconds=0.05)
                             if bug_acted:
+                                harvest_coord.activity("insect")
                                 bugs += 1
                                 if bugs == 1 or bugs % 15 == 0:
                                     self.log(

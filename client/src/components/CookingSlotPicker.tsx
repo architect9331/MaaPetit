@@ -1,3 +1,4 @@
+import { cookingMaterialName } from '@/utils/cookingMaterialName';
 import { SearchInput } from '@/components/ui/SearchInput';
 import {
   useCallback,
@@ -19,9 +20,7 @@ import {
   type MaterialPriceEntry,
 } from '@/utils/materialPrices';
 import { formatMaterialCost, getSlotLabel, type IngredientSlot } from '@/utils/cuisineRecipes';
-import { EXTRA_COOKING_LOCALES, resolveExtraCookingLocale } from '@/utils/cuisineRecipesLocales';
-import { VI_MATERIAL_FALLBACK_NAMES } from '@/utils/cuisineRecipesVi';
-import { isVietnameseLanguage, localizedItemName, matchesHandbookQuery } from '@/utils/handbook';
+import { matchesHandbookQuery } from '@/utils/handbook';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { MobileSheet } from './shell/MobileSheet';
 import { ModalPortal } from './ui/Modal';
@@ -49,16 +48,7 @@ export function CookingSlotPicker({
   const { t, i18n } = useTranslation();
   const lang = uiLanguage(i18n.language);
   const displayMaterialName = useCallback(
-    (name: string) => {
-      if (isVietnameseLanguage(lang)) {
-        return localizedItemName(name, VI_MATERIAL_FALLBACK_NAMES[name], lang);
-      }
-      const extra = resolveExtraCookingLocale(lang);
-      if (extra) {
-        return localizedItemName(name, EXTRA_COOKING_LOCALES[extra].materialFallbacks[name], lang);
-      }
-      return localizedItemName(name, undefined, lang);
-    },
+    (entry: MaterialPriceEntry) => cookingMaterialName(entry.id, entry.name, lang),
     [lang],
   );
   const isMobile = useIsMobile();
@@ -113,7 +103,7 @@ export function CookingSlotPicker({
     if (!q) return sortedCandidates;
     const byPinyin = new Set(searchMaterials(q, sortedCandidates));
     return sortedCandidates.filter(
-      (entry) => byPinyin.has(entry) || matchesHandbookQuery(q, entry.name, displayMaterialName(entry.name)),
+      (entry) => byPinyin.has(entry) || matchesHandbookQuery(q, entry.name, displayMaterialName(entry)),
     );
   }, [query, sortedCandidates, displayMaterialName]);
 
@@ -268,7 +258,7 @@ export function CookingSlotPicker({
                   t('cookingWorkbench.slotPickerUnspecified')
                 ) : (
                   <>
-                    {displayMaterialName(entry.name)}
+                    {displayMaterialName(entry)}
                     {entry.quality === 2 && (
                       <span className="ml-1 rounded bg-purple-500/20 px-1 py-0.5 text-micro font-bold leading-none text-purple-700 dark:text-purple-300">
                         {t('cookingWorkbench.purpleShort')}
@@ -326,7 +316,7 @@ export function CookingSlotPicker({
                   : 'border-border/80 bg-bg-secondary text-text-primary hover:border-accent/50 hover:bg-bg-hover',
         )}
       >
-        <span className={clsx(selected && 'font-semibold')}>{selected ? displayMaterialName(selected.name) : slotName}</span>
+        <span className={clsx(selected && 'font-semibold')}>{selected ? displayMaterialName(selected) : slotName}</span>
         {slot.quality === 'purple' && (
           <span className="rounded bg-purple-500/20 px-1 py-0.5 text-micro font-bold leading-none text-purple-700 dark:text-purple-300">
             {t('cookingWorkbench.purpleShort')}

@@ -27,7 +27,7 @@ export interface WsAgentOutputPayload {
   line: string;
 }
 
-export type JournalEvent = 'fishing-stats-changed' | 'harvest-stats-changed' | 'redeem-codes-changed' | 'integrity-changed';
+export type JournalEvent = 'fishing-stats-changed' | 'harvest-stats-changed' | 'redeem-codes-changed' | 'cuisine-record-changed' | 'integrity-changed';
 const journals = new Set<(event: JournalEvent) => void>();
 
 export function onJournalChanged(name: JournalEvent, refresh: () => void) {
@@ -214,6 +214,7 @@ function onMessage(event: MessageEvent) {
     case 'fishing-stats-changed':
     case 'harvest-stats-changed':
     case 'redeem-codes-changed':
+    case 'cuisine-record-changed':
     case 'integrity-changed':
       safeInvoke(journals, msg.type, msg.type);
       break;

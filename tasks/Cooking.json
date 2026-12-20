@@ -665,6 +665,32 @@
         "ShopBuy_Items",
         "ShopBuy_Loops"
       ]
+    },
+    {
+      "name": "cooking_inventory_scan_next",
+      "label": "$task.cooking_inventory_scan_next.label",
+      "description": "$task.cooking_inventory_scan_next.description",
+      "group": [
+        "experimental"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_CookingInventoryScanNext",
+      "controller": [
+        "petit_windows"
+      ]
+    },
+    {
+      "name": "cooking_recipe_scan_next",
+      "label": "$task.cooking_recipe_scan_next.label",
+      "description": "$task.cooking_recipe_scan_next.description",
+      "group": [
+        "experimental"
+      ],
+      "default_check": false,
+      "entry": "MaaPetit_CookingRecipeScanNext",
+      "controller": [
+        "petit_windows"
+      ]
     }
   ]
 }

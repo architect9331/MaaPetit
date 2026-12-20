@@ -1334,6 +1334,13 @@ html.dark .mp-rail-tab:is(.active, .is-active) {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+/* Compact pill for dense cards and list rows. */
+.mp-pill-sm {
+  height: 20px;
+  padding: 0 5px;
+  gap: 2px;
+  font-size: var(--text-caption);
+}
 .mp-pill-neutral, .mp-pill.neutral {
   background: var(--color-bg-panel);
   color: var(--color-text-secondary);
@@ -1499,14 +1506,18 @@ html.dark .mp-conn-pill-connecting {
   background: transparent;
   transition: background-color 120ms var(--mp-ease);
 }
+.mp-resize-v:focus-visible::after,
 .mp-resize-v:hover::after,
 .mp-resize-v:active::after {
   background: var(--color-accent);
 }
+.mp-resize-v, .mp-resize-h {
+  touch-action: none;
+}
 .mp-resize-h {
   position: absolute;
   inset-inline: 0;
-  top: -4px;
+  top: 0;
   height: 8px;
   z-index: 20;
   cursor: row-resize;
@@ -1521,6 +1532,7 @@ html.dark .mp-conn-pill-connecting {
   background: transparent;
   transition: background-color 120ms var(--mp-ease);
 }
+.mp-resize-h:focus-visible::after,
 .mp-resize-h:hover::after,
 .mp-resize-h:active::after {
   background: var(--color-accent);
@@ -2332,6 +2344,25 @@ html.dark .mp-cook-tag.is-custom {
   color: var(--color-accent-text);
 }
 
+/* 菜谱状态：点击修改；推算出的状态用虚线框，待确认不加底色 */
+.mp-cook-status {
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.mp-cook-status:hover {
+  border-color: var(--color-border-strong);
+}
+.mp-cook-status.is-unknown {
+  background: transparent;
+  color: var(--color-text-muted);
+  border-color: var(--color-border-strong);
+  border-style: dashed;
+}
+.mp-cook-status.is-inferred {
+  border-style: dashed;
+  border-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+
 .mp-cook-ing-chip {
   display: inline-flex;
   align-items: center;
@@ -2371,7 +2402,7 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
 .mp-cook-l1-head,
 .mp-cook-list-row {
   display: grid;
-  grid-template-columns: 292px 112px minmax(0, 1fr) 114px 96px 128px 34px;
+  grid-template-columns: 292px 112px minmax(0, 1fr) 114px 96px;
   align-items: center;
   gap: 14px;
 }
@@ -2379,7 +2410,7 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
   padding: 2px 16px 6px;
 }
 .mp-cook-list-row {
-  grid-template-areas: 'dish app ings buff stamina econ check';
+  grid-template-areas: 'dish app ings buff stamina';
   padding: 10px 16px;
 }
 .mp-cook-list-rows {
@@ -2449,28 +2480,10 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.mp-cook-row-econ {
-  grid-area: econ;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 3px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.mp-cook-row-sep {
-  display: none;
-}
-.mp-cook-row-check {
-  grid-area: check;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
 @container cooklist (min-width: 1400px) {
   .mp-cook-l1-head,
   .mp-cook-list-row {
-    grid-template-columns: 332px 112px minmax(0, 1fr) 130px 96px 146px 40px;
+    grid-template-columns: 332px 112px minmax(0, 1fr) 130px 96px;
     gap: 20px;
     padding-left: 20px;
     padding-right: 20px;
@@ -2553,22 +2566,6 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
     justify-content: flex-start;
     flex-shrink: 0;
   }
-  .mp-cook-row-econ {
-    flex-direction: row;
-    align-items: baseline;
-    gap: 8px;
-    font-size: var(--text-caption);
-    color: var(--color-text-muted);
-  }
-  .mp-cook-row-sep {
-    display: inline;
-  }
-  .mp-cook-row-check {
-    position: absolute;
-    top: -7px;
-    right: -7px;
-    z-index: 10;
-  }
 }
 @container cooklist (max-width: 479px) {
   .mp-cook-l1-head {
@@ -2583,8 +2580,7 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
     grid-template-areas:
       'dish dish'
       'app ings'
-      'benefit benefit'
-      'econ econ';
+      'benefit benefit';
     align-items: start;
     row-gap: 12px;
     column-gap: 16px;
@@ -2623,26 +2619,6 @@ html.dark .mp-cook-ing-chip:not(.is-purple, .is-gold) {
     min-width: 72px;
     justify-content: flex-start;
     flex-shrink: 0;
-  }
-  .mp-cook-row-econ {
-    grid-area: econ;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding-top: 9px;
-    border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
-    font-size: var(--text-caption);
-    color: var(--color-text-muted);
-  }
-  .mp-cook-row-sep {
-    display: none;
-  }
-  .mp-cook-row-check {
-    position: absolute;
-    top: -7px;
-    right: -7px;
-    z-index: 10;
   }
 }
 

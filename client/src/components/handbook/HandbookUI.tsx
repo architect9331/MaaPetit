@@ -1,4 +1,5 @@
 import { SearchInput } from '@/components/ui/SearchInput';
+import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { SegmentedButton } from '../ui/Segmented';
 import { PageFrame, PageHeader } from '@/components/ui/PageFrame';
 import { useEffect, useId, useRef, type ReactNode, type Ref } from 'react';
@@ -57,19 +58,36 @@ export function HandbookProgressPill({
   current,
   total,
   tone = 'accent',
+  onClick,
+  expanded,
 }: {
   label: string;
   current: number;
   total: number;
   tone?: 'accent' | 'ok';
+  /** 传入时渲染成按钮（例如点开收集明细），expanded 表示明细是否展开 */
+  onClick?: () => void;
+  expanded?: boolean;
 }) {
-  return (
+  const summary = (
     <ProgressSummary
       label={label}
       current={current}
       total={total}
       tone={tone === 'ok' || current >= total ? 'success' : 'accent'}
     />
+  );
+  if (!onClick) return summary;
+  return (
+    <button
+      type="button"
+      className="mp-btn mp-btn-sm mp-btn-ghost"
+      aria-expanded={expanded}
+      onClick={onClick}
+    >
+      {summary}
+      <DisclosureChevron expanded={Boolean(expanded)} />
+    </button>
   );
 }
 

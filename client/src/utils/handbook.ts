@@ -65,6 +65,10 @@ export function resolveHandbookPackLocale(language: string): HandbookPackLocale 
   return 'en';
 }
 
+export function getHandbookPackNames(locale: HandbookPackLocale): Readonly<Record<string, string>> {
+  return LOCALE_PACKS[locale].names;
+}
+
 export function vietnameseName(zhName: string | undefined | null): string | undefined {
   return zhName ? VI_NAMES[zhName] : undefined;
 }

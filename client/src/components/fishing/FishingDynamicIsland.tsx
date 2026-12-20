@@ -1,3 +1,5 @@
+import { HarvestIsland, HarvestIcon } from './HarvestIsland';
+import type { HarvestActivity } from '@/utils/harvestIsland';
 import { islandGlass } from '@/utils/islandGlass';
 import {
   useCallback,
@@ -61,6 +63,7 @@ export type IslandVisualState = 'dot' | 'pill' | 'expanded' | 'toast';
 export type IslandDrawerTab = 'realtime' | 'sessions' | 'versions' | 'strategy';
 
 export interface FishingDynamicIslandProps {
+  harvest?: HarvestActivity | null;
   rootRef: RefObject<HTMLDivElement | null>;
   headerRef: RefObject<HTMLDivElement | null>;
   fitTransformStyle?: CSSProperties;
@@ -112,6 +115,7 @@ function formatOneDecimal(n: number): string {
 }
 
 export function FishingDynamicIsland({
+  harvest,
   rootRef,
   headerRef,
   fitTransformStyle,
@@ -204,32 +208,33 @@ export function FishingDynamicIsland({
 
   // 订阅与调试浮窗同源的实时遥测事件（高频帧经浅比较去重，且折线图/鱼种抽屉已 memo 隔离）
   useEffect(() => {
-    if (!isTauri() || !visible) return;
+    if (!isTauri() || !visible || harvest) return;
     let disposed = false;
-    const unlisteners: Array<() => void> = [];
-
-    void invoke<{ latestState?: DebugTelemetryState | null }>('get_debug_overlay_snapshot')
-      .then((snap) => {
-        if (!disposed && snap?.latestState) {
-          syncLiveFromTelemetry(snap.latestState);
-        }
-      })
-      .catch(() => {});
-
+    let receivedLive = false;
+    let unlisten: (() => void) | undefined;
+    // 先订阅，再读取初始快照。实时事件优先，避免切回钓鱼后进度倒退。
     void listen<DebugTelemetryState>('debug-overlay-telemetry', (event) => {
       if (!disposed && event.payload) {
+        receivedLive = true;
         syncLiveFromTelemetry(event.payload);
       }
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisteners.push(fn);
+    }).then(async (off) => {
+      if (disposed) return off();
+      unlisten = off;
+      if (receivedLive) return;
+      const snap = await invoke<{ latestState?: DebugTelemetryState | null }>('get_debug_overlay_snapshot');
+      if (!disposed && !receivedLive && snap?.latestState) {
+        syncLiveFromTelemetry(snap.latestState);
+      }
+    }).catch(() => {
+      // 遥测不可用时保留账本视图。
     });
 
     return () => {
       disposed = true;
-      unlisteners.forEach((fn) => fn());
+      unlisten?.();
     };
-  }, [visible, syncLiveFromTelemetry]);
+  }, [visible, syncLiveFromTelemetry, harvest]);
 
   // 收缩模式变化时同步形态
   useEffect(() => {
@@ -525,7 +530,9 @@ export function FishingDynamicIsland({
       {isDot && (
         <IslandDotOrb
           headerRef={headerRef}
-          live={live}
+          icon={harvest ? <HarvestIcon scene={harvest.scene} className="size-4" /> : undefined}
+          live={harvest ? { ...live, danger: false, progressPct: 100, accentHex:
+            harvest.scene === 'shore' ? (isLight ? '#0369a1' : '#7dd3fc') : (isLight ? '#047857' : '#6ee7b7') } : live}
           resolvedTheme={resolvedTheme}
           alpha={alpha}
           onMouseEnter={handleMouseEnter}
@@ -543,7 +550,11 @@ export function FishingDynamicIsland({
         />
       )}
 
-      {!isDot && !isToast && (
+      {!isDot && !isToast && harvest && (
+        <HarvestIsland activity={harvest} headerRef={headerRef} onPointerDown={handlePointerDown}
+          expanded={isExpanded} light={isLight} locked={clickThroughLocked} onToggleLock={onToggleLock} />
+      )}
+      {!isDot && !isToast && !harvest && (
         <>
           <div
             data-island-header

@@ -40,6 +40,7 @@ export function ConnectPopover() {
 
     const anchor = activeConnectAnchorEl?.isConnected ? activeConnectAnchorEl : connectAnchorRef.current;
     if (anchor && panelRef.current) {
+      if (anchor.matches(':focus-visible')) panelRef.current.focus({ preventScroll: true });
       return positionSidebarPopover(anchor, panelRef.current, sidebarCollapsed && anchor === connectAnchorRef.current);
     }
   }, [
@@ -65,8 +66,11 @@ export function ConnectPopover() {
       setConnectPopoverOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      if (event.key === 'Escape') setConnectPopoverOpen(false);
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return;
+      event.preventDefault();
+      const anchor = activeConnectAnchorEl?.isConnected ? activeConnectAnchorEl : connectAnchorRef.current;
+      anchor?.focus({ preventScroll: true });
+      setConnectPopoverOpen(false);
     };
 
     document.addEventListener('mousedown', handleMouseDown);
@@ -75,7 +79,7 @@ export function ConnectPopover() {
       document.removeEventListener('mousedown', handleMouseDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [connectPopoverOpen, isMobile, connectAnchorRef, setConnectPopoverOpen]);
+  }, [connectPopoverOpen, isMobile, connectAnchorRef, activeConnectAnchorEl, setConnectPopoverOpen]);
 
   if (!connectPopoverOpen) return null;
 
@@ -96,6 +100,7 @@ export function ConnectPopover() {
     <div
       ref={panelRef}
       role="dialog"
+      tabIndex={-1}
       aria-label={t('connection.title')}
       className={`${sidebarSurface} z-40 w-[min(360px,calc(100vw-24px))] overflow-hidden`}
     >

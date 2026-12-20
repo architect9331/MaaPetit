@@ -17,12 +17,14 @@ buffers so install paths containing non-ASCII characters work reliably:
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import math
 import os
 from pathlib import Path
 import sys
 import threading
+from typing import Protocol
 
 import cv2
 import numpy as np
@@ -187,8 +189,12 @@ def _infer_net(net: _OnnxNet, blob: Frame) -> Frame:
     return run_with_metrics(model_id, "cv2", _raw_forward)
 
 
+def _net_ready(net: _OnnxNet | None) -> bool:
+    return net.ready if isinstance(net, OrtCtypesSession) else net is not None
+
+
 def _net_backend_name(net: _OnnxNet | None) -> str:
-    if net is None:
+    if not _net_ready(net):
         return "none"
     if isinstance(net, OrtCtypesSession):
         return "onnxruntime"
@@ -216,7 +222,7 @@ class FishDetectorAI:
 
     @property
     def ready(self) -> bool:
-        return self._net is not None
+        return _net_ready(self._net)
 
     @property
     def backend(self) -> str:
@@ -397,7 +403,7 @@ class CoastalSegmenterAI:
 
     @property
     def ready(self) -> bool:
-        return self._net is not None
+        return _net_ready(self._net)
 
     @property
     def backend(self) -> str:
@@ -524,7 +530,7 @@ class ReticleClassifierAI:
 
     @property
     def ready(self) -> bool:
-        return self._net is not None
+        return _net_ready(self._net)
 
     @property
     def backend(self) -> str:
@@ -597,14 +603,22 @@ _COASTAL_SEGMENTERS: dict[bool, CoastalSegmenterAI | None] = {}
 _RETICLE_CLASSIFIERS: dict[bool, ReticleClassifierAI | None] = {}
 
 
-def _get_model[T: (FishDetectorAI, CoastalSegmenterAI, ReticleClassifierAI)](
-    cache: dict[bool, T | None], factory: type[T],
-) -> T | None:
+class _CachedModel(Protocol):
+    @property
+    def ready(self) -> bool: ...
+
+
+def _get_model[T: _CachedModel](cache: dict[bool, T | None], factory: Callable[[], T]) -> T | None:
     use_dml = _dml_enabled()
     with _SINGLETON_LOCK:
-        if use_dml not in cache:
-            model = factory()
-            cache[use_dml] = model if model.ready else None
+        if use_dml in cache:
+            cached = cache[use_dml]
+            # Missing weights stay negatively cached. A failed runtime rebuild
+            # leaves a closed session, which must not poison the next lookup.
+            if cached is None or cached.ready:
+                return cached
+        model = factory()
+        cache[use_dml] = model if model.ready else None
         return cache[use_dml]
 
 

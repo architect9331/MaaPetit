@@ -997,13 +997,15 @@ export function CropWorkbenchModal({
                               <div className="flex items-center gap-1">
                                 <button
                                   type="button"
+                                  disabled={cnt === 0}
+                                  aria-label={t('cropWorkbench.decreaseCount', { name: getColorTagDisplay(tagInfo.tag) })}
                                   onClick={() =>
                                     setSurroundingTags((prev) => ({
                                       ...prev,
                                       [tagInfo.tag]: Math.max(0, (prev[tagInfo.tag] ?? 0) - 1),
                                     }))
                                   }
-                                  className="rounded border border-border bg-bg-secondary p-0.5 text-text-secondary hover:text-text-primary"
+                                  className="rounded border border-border bg-bg-secondary p-0.5 text-text-secondary hover:text-text-primary disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                   <Minus className="h-3 w-3" />
                                 </button>
@@ -1012,13 +1014,15 @@ export function CropWorkbenchModal({
                                 </span>
                                 <button
                                   type="button"
+                                  disabled={cnt >= 8}
+                                  aria-label={t('cropWorkbench.increaseCount', { name: getColorTagDisplay(tagInfo.tag) })}
                                   onClick={() =>
                                     setSurroundingTags((prev) => ({
                                       ...prev,
                                       [tagInfo.tag]: Math.min(8, (prev[tagInfo.tag] ?? 0) + 1),
                                     }))
                                   }
-                                  className="rounded border border-border bg-bg-secondary p-0.5 text-text-secondary hover:text-text-primary"
+                                  className="rounded border border-border bg-bg-secondary p-0.5 text-text-secondary hover:text-text-primary disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
                                   <Plus className="h-3 w-3" />
                                 </button>
@@ -1567,8 +1571,10 @@ export function CropWorkbenchModal({
                                     </span>
                                     <button
                                       type="button"
+                                      disabled={cnt === 0}
+                                      aria-label={t('cropWorkbench.decreaseCount', { name: `${matName(mat)} ${rankLabels[rk]}` })}
                                       onClick={() => updateBlendMaterial(mat.id, rk, -1)}
-                                      className="rounded p-0.5 text-text-secondary hover:bg-bg-hover"
+                                      className="rounded p-0.5 text-text-secondary hover:bg-bg-hover disabled:opacity-40 disabled:cursor-not-allowed"
                                     >
                                       <Minus className="h-3 w-3" />
                                     </button>
@@ -1583,7 +1589,7 @@ export function CropWorkbenchModal({
                                           ? t('cropWorkbench.inputLimitReached', {
                                               max: MAX_FERTILIZER_INPUT_ITEMS,
                                             })
-                                          : undefined
+                                          : t('cropWorkbench.increaseCount', { name: `${matName(mat)} ${rankLabels[rk]}` })
                                       }
                                       onClick={() => updateBlendMaterial(mat.id, rk, 1)}
                                       className="rounded p-0.5 text-text-secondary hover:bg-bg-hover disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"

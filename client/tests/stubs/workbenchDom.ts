@@ -113,6 +113,8 @@ export class WorkbenchElement extends WorkbenchNode {
   get value() { return this.inputValue; }
   set value(value: string) { this.inputValue = String(value); }
   get options() { return this.elements('option'); }
+  get tabIndex() { return Number(this.getAttribute('tabindex') ?? 0); }
+  matches(selector: string) { return selector === ':disabled' && this.getAttribute('disabled') !== null; }
   get className() { return this.getAttribute('class') ?? ''; }
   getAttribute(name: string) { return this.attributes.get(name) ?? null; }
   setAttribute(name: string, value: string) { this.attributes.set(name, String(value)); }

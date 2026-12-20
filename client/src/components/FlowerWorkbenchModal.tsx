@@ -46,6 +46,7 @@ import { useSaveWorkbenchProgress } from '@/hooks/useSaveWorkbenchProgress';
 import { useFlowerSolver } from '@/hooks/useFlowerSolver';
 import { AlbumControls } from './handbook/AlbumControls';
 import { CollectionCheck } from './handbook/CollectionCheck';
+import { HandbookBatchMarkButton } from './handbook/HandbookBatchMarkButton';
 import clsx from 'clsx';
 import { SelectDropdown } from './ui/SelectDropdown';
 import {
@@ -683,6 +684,8 @@ export function FlowerWorkbenchModal({
     }
     if (initialTarget && KNOWN_FLOWER_KEYS.has(flowerKey(initialTarget.family, initialTarget.color))) {
       setCategory('all');
+      setQuery('');
+      setProgressFilter('all');
       setSelectedFamily(initialTarget.family);
       setSelectedTargetColor(initialTarget.color);
       setTab('recipes');
@@ -743,14 +746,6 @@ export function FlowerWorkbenchModal({
     return () => window.removeEventListener('mouseup', onMouseUp);
   }, [open]);
 
-  const filteredFamilies = useMemo(
-    () =>
-      category === 'all'
-        ? FLOWER_FAMILIES
-        : FLOWER_FAMILIES.filter((f) => f.category === category),
-    [category],
-  );
-
   const collectionFamilies = useMemo(
     () =>
       collectionCategory === 'all'
@@ -761,9 +756,13 @@ export function FlowerWorkbenchModal({
 
   const familyTiers = useMemo(() => getFamilyColorTiers(selectedFamily), [selectedFamily]);
   const familyRecipes = useMemo(() => getFamilyRecipes(selectedFamily), [selectedFamily]);
-  const matchesFamily = (family: FlowerFamilyId, color: FlowerColorId) =>
-    matchesHandbookQuery(query, getFamilyName(family), flowerPinyin[family], getFlowerDisplayName(family, color), getFlowerIconName(family, color));
-  const visibleFamilies = filteredFamilies.filter(({ id }) => getFamilyColorTiers(id).some(({ color }) => matchesFamily(id, color)));
+  const matchesFamily = (family: FlowerFamilyId, color: FlowerColorId, search = query) =>
+    matchesHandbookQuery(search, getFamilyName(family), flowerPinyin[family], getFlowerDisplayName(family, color), getFlowerIconName(family, color));
+  const matchingFamilies = (group: typeof category, search: string) =>
+    FLOWER_FAMILIES.filter(({ id, category }) =>
+      (group === 'all' || category === group) &&
+      getFamilyColorTiers(id).some(({ color }) => matchesFamily(id, color, search)));
+  const visibleFamilies = matchingFamilies(category, query);
   const visibleColors = familyTiers.filter(({ color }) => matchesFamily(selectedFamily, color) &&
     matchesProgress(progressFilter, owned.has(flowerKey(selectedFamily, color))));
   const qualityOf = (color: FlowerColorId, generation: number) =>
@@ -1227,18 +1226,10 @@ export function FlowerWorkbenchModal({
                     placeholder={t('flowerWorkbench.searchPlaceholder')}
                     onChange={(value) => {
                       setQuery(value);
-                      const match = filteredFamilies.find(({ id }) =>
-                        getFamilyColorTiers(id).some(({ color }) =>
-                          matchesHandbookQuery(
-                            value,
-                            getFamilyName(id),
-                            flowerPinyin[id],
-                            getFlowerIconName(id, color),
-                            getFlowerDisplayName(id, color),
-                          ),
-                        ),
-                      );
-                      if (match && value.trim()) handleSelectFamily(match.id);
+                      const matches = matchingFamilies(category, value);
+                      if (matches.length && (value.trim() || !matches.some(f => f.id === selectedFamily))) {
+                        handleSelectFamily(matches[0].id);
+                      }
                     }}
                   />
                   <SelectDropdown
@@ -1249,10 +1240,8 @@ export function FlowerWorkbenchModal({
                       const value = FLOWER_CATEGORIES.find((cat) => cat.id === id)?.id;
                       if (!value) return;
                       setCategory(value);
-                      const list =
-                        value === 'all'
-                          ? FLOWER_FAMILIES
-                          : FLOWER_FAMILIES.filter((f) => f.category === value);
+                      const matches = matchingFamilies(value, query);
+                      const list = matches.length ? matches : matchingFamilies(value, '');
                       if (list.length > 0 && !list.some((f) => f.id === selectedFamily)) {
                         handleSelectFamily(list[0].id);
                       }
@@ -1274,33 +1263,22 @@ export function FlowerWorkbenchModal({
                       label: id === 'all' ? t('handbook.progress') : t(`handbook.labels.${id}`),
                     }))}
                   />
-                  <button
-                    type="button"
-                    className="mp-btn mp-btn-sm ml-auto"
-                    disabled={!visibleColors.length}
-                    onClick={() => {
+                  <HandbookBatchMarkButton
+                    ids={visibleColors.map(({ color }) => flowerKey(selectedFamily, color))}
+                    owned={owned}
+                    onApply={(keys, checked) => {
                       setOwned((previous) => {
                         const next = new Set(previous);
-                        const keys = visibleColors.map(({ color }) =>
-                          flowerKey(selectedFamily, color),
-                        );
-                        const markAll = keys.some((key) => !previous.has(key));
                         for (const key of keys) {
-                          if (markAll) next.add(key);
+                          if (checked) next.add(key);
                           else next.delete(key);
                         }
                         return next;
                       });
                     }}
-                  >
-                    {t(
-                      visibleColors.every(({ color }) =>
-                        owned.has(flowerKey(selectedFamily, color)),
-                      )
-                        ? 'handbook.unmarkAll'
-                        : 'handbook.markAll',
-                    )}
-                  </button>
+                    className="ml-auto"
+                    showWhenEmpty
+                  />
                   <HandbookLayoutToggle value={layout} onChange={setLayout} />
                 </HandbookFilterRow>
 

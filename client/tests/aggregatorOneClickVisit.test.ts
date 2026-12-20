@@ -141,7 +141,7 @@ describe('AggregatorPage one-click star visit button and status', () => {
     const shopHtml = renderToStaticMarkup(createElement(AggregatorPage));
     expect(shopHtml).toContain('data-aggregator-visit-btn="AB12CD34"');
     expect(shopHtml).toContain(i18n.t('aggregator.copyIdentity'));
-    expect(shopHtml).toContain('UID 123456789');
+    expect(shopHtml).toContain('UID 123***789');
     expect(shopHtml).not.toContain('data-aggregator-visit-btn="12345678"');
     expect(shopHtml).not.toContain('data-aggregator-visit-btn="EF56GH78"');
 

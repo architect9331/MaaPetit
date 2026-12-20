@@ -1,3 +1,4 @@
+import { InlineNameEditor } from './listItemShared';
 import { useState, useCallback, useRef, useEffect, Suspense, lazy, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -24,7 +25,6 @@ import {
   Settings,
   Sun,
   Moon,
-  Check,
   Copy,
   Edit3,
   XCircle,
@@ -74,7 +74,6 @@ interface SortableTabItemProps {
   canClose: boolean;
   editName: string;
   onEditNameChange: (val: string) => void;
-  onKeyDown: (e: React.KeyboardEvent) => void;
   onSaveEdit: () => void;
   onCancelEdit: () => void;
   onSelect: () => void;
@@ -99,7 +98,6 @@ function SortableTabItem({
   canClose,
   editName,
   onEditNameChange,
-  onKeyDown,
   onSaveEdit,
   onCancelEdit,
   onSelect,
@@ -162,44 +160,14 @@ function SortableTabItem({
       )}
 
       {isEditing ? (
-        <div
-          className="flex-1 flex items-center gap-1"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <input
-            type="text"
-            value={editName}
-            onChange={(e) => onEditNameChange(e.target.value)}
-            onKeyDown={onKeyDown}
-            onBlur={onSaveEdit}
-            autoFocus
-            className={clsx(
-              'flex-1 w-full px-1 py-0.5 text-sm rounded-lg border border-accent',
-              'bg-bg-primary text-text-primary',
-              'focus:outline-none',
-            )}
-          />
-          <button
-            onMouseDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onSaveEdit();
-            }}
-            className="p-0.5 rounded-lg hover:bg-success/10 text-success"
-          >
-            <Check className="w-3 h-3" />
-          </button>
-          <button
-            onMouseDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onCancelEdit();
-            }}
-            className="p-0.5 rounded-lg hover:bg-error/10 text-error"
-          >
-            <X className="w-3 h-3" />
-          </button>
-        </div>
+        <InlineNameEditor
+          compact
+          value={editName}
+          placeholder={renameHint}
+          onChange={onEditNameChange}
+          onSave={onSaveEdit}
+          onCancel={onCancelEdit}
+        />
       ) : (
         <>
           {isRunning && (
@@ -355,14 +323,6 @@ export function TabBar() {
   const handleCancelEdit = () => {
     setEditingId(null);
     setEditName('');
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      handleSaveEdit();
-    } else if (e.key === 'Escape') {
-      handleCancelEdit();
-    }
   };
 
   const toggleTheme = () => {
@@ -566,7 +526,6 @@ export function TabBar() {
                   canClose={instances.length > 1}
                   editName={editName}
                   onEditNameChange={setEditName}
-                  onKeyDown={handleKeyDown}
                   onSaveEdit={handleSaveEdit}
                   onCancelEdit={handleCancelEdit}
                   onSelect={() => {

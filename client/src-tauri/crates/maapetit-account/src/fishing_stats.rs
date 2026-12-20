@@ -9,8 +9,7 @@ use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use serde_json::{json, Value};
 
 use super::account_state::valid_account_key;
-use maapetit_storage::read_json;
-use maapetit_storage::{get_app_data_dir, write_atomic};
+use maapetit_storage::{get_app_data_dir, read_json, read_json_with, write_atomic};
 
 const POLLUTED_NEW_CATCHES_MIGRATION_ID: &str = "cleanup_v026_beta1_new_catches";
 // v0.2.6-beta.1 was tagged at 2026-12-10T15:46:00Z and fixed in v0.2.6-beta.2 at
@@ -195,14 +194,15 @@ pub(crate) fn normalize_stale_running_sessions(doc: &mut Value) {
 }
 
 fn read_stats_file(path: &Path, key: &str) -> Result<Value, String> {
-    let Some(mut doc) = read_json(path)? else {
-        return Ok(empty_stats(key));
-    };
+    Ok(normalize_ledger(read_json(path)?.unwrap_or_default(), key))
+}
+
+fn normalize_ledger(mut doc: Value, key: &str) -> Value {
     if doc["schema_version"] != 1 || !doc["days"].is_object() {
-        return Ok(empty_stats(key));
+        return empty_stats(key);
     }
     normalize_stale_running_sessions(&mut doc);
-    Ok(doc)
+    doc
 }
 
 fn has_migration_marker(doc: &Value, migration_id: &str) -> bool {
@@ -467,17 +467,17 @@ fn parse_json_bytes_strip_bom(raw_bytes: &[u8]) -> Result<Value, String> {
     serde_json::from_str::<Value>(raw_str.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())
 }
 
-fn read_stats_file_with_cleanup_using<F>(
+fn cleanup_stats_file_using<F>(
     root: &Path,
     path: &Path,
     key: &str,
+    doc: Value,
     mut write_fn: F,
 ) -> Result<Value, String>
 where
     F: FnMut(&Path, &[u8]) -> Result<(), std::io::Error>,
 {
-    let doc = read_stats_file(path, key)?;
-    if !path.is_file() || !has_polluted_new_catches_sessions(&doc) {
+    if !has_polluted_new_catches_sessions(&doc) || !path.is_file() {
         return Ok(doc);
     }
 
@@ -573,7 +573,63 @@ where
 }
 
 fn read_stats_file_with_cleanup(root: &Path, path: &Path, key: &str) -> Result<Value, String> {
-    read_stats_file_with_cleanup_using(root, path, key, write_atomic_with_retry)
+    let doc = read_stats_file(path, key)?;
+    cleanup_stats_file_using(root, path, key, doc, write_atomic_with_retry)
+}
+
+#[derive(serde::Deserialize)]
+struct LedgerSummary {
+    schema_version: u64,
+    migrations: Vec<String>,
+    #[serde(default)]
+    updated_at: Value,
+    days: BTreeMap<String, serde::de::IgnoredAny>,
+}
+
+fn migrated_summary(text: &str) -> Option<LedgerSummary> {
+    if !text.trim_start().starts_with('{') || !text.contains(POLLUTED_NEW_CATCHES_MIGRATION_ID) {
+        return None;
+    }
+    let header: LedgerSummary = serde_json::from_str(text).ok()?;
+    let migrated = header
+        .migrations
+        .iter()
+        .any(|m| m == POLLUTED_NEW_CATCHES_MIGRATION_ID);
+    (header.schema_version == 1 && migrated).then_some(header)
+}
+
+fn ledger_summary(doc: &Value) -> (usize, Value) {
+    (
+        doc["days"].as_object().map_or(0, |d| d.len()),
+        doc["updated_at"].clone(),
+    )
+}
+
+/// Other accounts only contribute their day count and last update. Legacy ledgers
+/// still need the same migration and backup checks as the selected account.
+fn read_account_summary(root: &Path, path: &Path, key: &str) -> Result<(usize, Value), String> {
+    enum Ledger {
+        Summary(usize, Value),
+        Full(Value),
+    }
+
+    let ledger = read_json_with(path, |text| {
+        // A substring alone cannot prove migration. Check the actual marker array.
+        if let Some(header) = migrated_summary(text) {
+            return Ok(Ledger::Summary(header.days.len(), header.updated_at));
+        }
+        // Decode from the same bytes even if the agent replaces the file meanwhile.
+        serde_json::from_str(text).map(Ledger::Full)
+    })?;
+    match ledger {
+        None => Ok((0, Value::Null)),
+        Some(Ledger::Summary(count, stamp)) => Ok((count, stamp)),
+        Some(Ledger::Full(doc)) => {
+            let doc = normalize_ledger(doc, key);
+            let doc = cleanup_stats_file_using(root, path, key, doc, write_atomic_with_retry)?;
+            Ok(ledger_summary(&doc))
+        }
+    }
 }
 
 pub(crate) fn collect_stats_keys(root: &Path) -> Vec<String> {
@@ -600,7 +656,11 @@ pub(crate) fn collect_stats_keys(root: &Path) -> Vec<String> {
     list
 }
 
-fn resolve_key(root: &Path, account_key: Option<String>, multi_account_enabled: bool) -> String {
+fn resolve_key(
+    account_key: Option<String>,
+    multi_account_enabled: bool,
+    first_key: impl FnOnce() -> Option<String>,
+) -> String {
     let requested = account_key
         .as_deref()
         .map(str::trim)
@@ -610,10 +670,7 @@ fn resolve_key(root: &Path, account_key: Option<String>, multi_account_enabled: 
         if !multi_account_enabled {
             return "default".to_string();
         }
-        let keys = collect_stats_keys(root);
-        keys.into_iter()
-            .next()
-            .unwrap_or_else(|| "default".to_string())
+        first_key().unwrap_or_else(|| "default".to_string())
     })
 }
 
@@ -623,18 +680,25 @@ pub(crate) fn build_fishing_stats_response_in_root(
 ) -> Result<Value, String> {
     let multi_account_enabled = super::account_state::multi_account_stats_enabled_in(root);
     let mut keys = collect_stats_keys(root);
-    let selected_key = resolve_key(root, account_key, multi_account_enabled);
+    // Resolve from the same directory snapshot used to build the account list.
+    let selected_key = resolve_key(account_key, multi_account_enabled, || keys.first().cloned());
     if (!multi_account_enabled || selected_key == "default") && !keys.iter().any(|k| k == "default")
     {
         keys.push("default".to_string());
     }
 
-    let mut accounts = Vec::new();
+    let mut accounts = Vec::with_capacity(keys.len());
     let mut selected_stats: Option<Value> = None;
     for key in &keys {
         let path = stats_file_path(root, key)?;
-        let doc = read_stats_file_with_cleanup(root, &path, key)?;
-        let days_count = doc["days"].as_object().map(|d| d.len()).unwrap_or(0);
+        let (days_count, updated_at) = if key == &selected_key {
+            let doc = read_stats_file_with_cleanup(root, &path, key)?;
+            let summary = ledger_summary(&doc);
+            selected_stats = Some(doc);
+            summary
+        } else {
+            read_account_summary(root, &path, key)?
+        };
         let label = key
             .strip_prefix("CN:")
             .map(|uid| format!("UID {uid}"))
@@ -644,11 +708,8 @@ pub(crate) fn build_fishing_stats_response_in_root(
             "uid": key.strip_prefix("CN:"),
             "label": label,
             "days_count": days_count,
-            "updated_at": doc["updated_at"],
+            "updated_at": updated_at,
         }));
-        if key == &selected_key {
-            selected_stats = Some(doc);
-        }
     }
 
     let selected_stats = match selected_stats {
@@ -659,12 +720,14 @@ pub(crate) fn build_fishing_stats_response_in_root(
         }
     };
 
-    Ok(json!({
+    // json! serializes interpolated Values by reference, rebuilding the entire ledger.
+    let mut response = json!({
         "selected_key": selected_key,
         "multi_account_enabled": multi_account_enabled,
-        "accounts": accounts,
-        "stats": selected_stats,
-    }))
+    });
+    response["accounts"] = Value::Array(accounts);
+    response["stats"] = selected_stats;
+    Ok(response)
 }
 
 pub fn build_fishing_stats_response(account_key: Option<String>) -> Result<Value, String> {
@@ -732,7 +795,9 @@ pub async fn get_fishing_stats_readonly(account_key: String) -> Result<Value, St
 pub fn clear_fishing_stats_file(account_key: Option<String>) -> Result<Value, String> {
     let root = get_app_data_dir()?;
     let multi_account_enabled = super::account_state::multi_account_stats_enabled_in(&root);
-    let selected_key = resolve_key(&root, account_key, multi_account_enabled);
+    let selected_key = resolve_key(account_key, multi_account_enabled, || {
+        collect_stats_keys(&root).into_iter().next()
+    });
     let dir = root.join("config/fishing_stats");
     std::fs::create_dir_all(&dir).map_err(|_| "无法创建钓鱼统计目录。")?;
     let lock = std::fs::OpenOptions::new()
@@ -1308,10 +1373,11 @@ mod tests {
         std::fs::write(&ledger_path, serde_json::to_vec_pretty(&seeded).unwrap()).unwrap();
 
         // Case 1: backup write fails -> returns original unmodified doc, no backup left.
-        let doc_backup_fail = read_stats_file_with_cleanup_using(
+        let doc_backup_fail = cleanup_stats_file_using(
             &root,
             &ledger_path,
             "CN:100000001",
+            read_stats_file(&ledger_path, "CN:100000001").unwrap(),
             |_target, _bytes| {
                 Err(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
@@ -1329,10 +1395,11 @@ mod tests {
 
         // Case 2: backup succeeds, main ledger replace fails -> returns original unmodified doc
         // and removes the orphan backup so repeated reads don't pile up backups.
-        let doc_replace_fail = read_stats_file_with_cleanup_using(
+        let doc_replace_fail = cleanup_stats_file_using(
             &root,
             &ledger_path,
             "CN:100000001",
+            read_stats_file(&ledger_path, "CN:100000001").unwrap(),
             |target, bytes| {
                 if target == ledger_path {
                     Err(std::io::Error::new(
@@ -1407,6 +1474,133 @@ mod tests {
         assert_eq!(count_backups(&stats_dir, "default.new-catches-backup-"), 1);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn explicit_and_single_account_selections_do_not_need_a_directory_lookup() {
+        assert_eq!(
+            resolve_key(Some(" CN:42 ".into()), true, || panic!("unexpected lookup")),
+            "CN:42"
+        );
+        assert_eq!(
+            resolve_key(None, false, || panic!("unexpected lookup")),
+            "default"
+        );
+        assert_eq!(
+            resolve_key(Some("invalid".into()), true, || Some("CN:7".into())),
+            "CN:7"
+        );
+    }
+
+    #[test]
+    fn multi_account_response_keeps_the_requested_ledger_and_all_account_summaries() {
+        let root = make_temp_root("multi_account_response");
+        let dir = root.join("config/fishing_stats/CN");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut selected = empty_stats("CN:2");
+        selected["days"]["2026-12-20"] = json!({"fish": {"test": 843}});
+        selected["updated_at"] = json!("2026-12-20T08:28:36+08:00");
+        for (uid, doc) in [("1", empty_stats("CN:1")), ("2", selected.clone())] {
+            std::fs::write(dir.join(format!("{uid}.json")), doc.to_string()).unwrap();
+        }
+
+        let auto = build_fishing_stats_response_in_root(&root, None).unwrap();
+        assert_eq!(auto["selected_key"], "CN:1");
+        let res = build_fishing_stats_response_in_root(&root, Some("CN:2".into())).unwrap();
+        assert_eq!(res["accounts"], auto["accounts"]);
+        assert_eq!(res["accounts"].as_array().unwrap().len(), 2);
+        assert_eq!(res["accounts"][1]["updated_at"], selected["updated_at"]);
+        assert_eq!(res["accounts"][1]["days_count"], 1);
+        assert_eq!(res["stats"], selected);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn missing_requested_uid_keeps_an_empty_ledger_and_live_account_summaries() {
+        let root = make_temp_root("missing_uid");
+        let dir = root.join("config/fishing_stats/CN");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("1.json");
+        let mut active = empty_stats("CN:1");
+        active["days"]["2026-12-20"] = json!({"sessions": [{"catches": 12}]});
+        active["updated_at"] = json!("2026-12-20T08:28:36+08:00");
+        let text = active.to_string();
+        assert!(migrated_summary(&text).is_some());
+        std::fs::write(&path, format!("\u{feff}{text}")).unwrap();
+
+        let res = build_fishing_stats_response_in_root(&root, Some("CN:2".into())).unwrap();
+        assert_eq!(res["selected_key"], "CN:2");
+        assert_eq!(res["stats"], empty_stats("CN:2"));
+        assert_eq!(res["accounts"].as_array().unwrap().len(), 1);
+        assert_eq!(res["accounts"][0]["key"], "CN:1");
+        assert_eq!(res["accounts"][0]["days_count"], 1);
+        assert_eq!(res["accounts"][0]["updated_at"], active["updated_at"]);
+        assert!(!dir.join("2.json").exists());
+
+        // A change with exactly the same file length must be visible immediately.
+        std::fs::write(
+            &path,
+            format!("\u{feff}{}", text.replace("08:28:36", "08:28:37")),
+        )
+        .unwrap();
+        let (_, stamp) = read_account_summary(&root, &path, "CN:1").unwrap();
+        assert_eq!(stamp, "2026-12-20T08:28:37+08:00");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn summary_preserves_invalid_schema_and_json_handling() {
+        let root = make_temp_root("invalid_summary");
+        let path = root.join("1.json");
+        let mut doc = empty_stats("CN:1");
+        doc["schema_version"] = json!(2);
+        doc["days"]["2026-12-20"] = json!({});
+        std::fs::write(&path, doc.to_string()).unwrap();
+        assert_eq!(
+            read_account_summary(&root, &path, "CN:1").unwrap(),
+            (0, Value::Null)
+        );
+
+        std::fs::write(&path, "{").unwrap();
+        assert_eq!(
+            read_account_summary(&root, &path, "CN:1").unwrap_err(),
+            read_stats_file(&path, "CN:1").unwrap_err()
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unselected_legacy_ledger_still_gets_cleanup_and_backup() {
+        let root = make_temp_root("unselected_legacy");
+        let dir = root.join("config/fishing_stats/CN");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("2.json");
+        let doc = json!({
+            "schema_version": 1,
+            "note": POLLUTED_NEW_CATCHES_MIGRATION_ID,
+            "migrations": [],
+            "days": {"2026-12-11": {"sessions": [
+                {"catches": 12, "new_catches": 12, "fish": {"test": 12}}
+            ]}}
+        });
+        assert!(migrated_summary(&doc.to_string()).is_none());
+        std::fs::write(&path, doc.to_string()).unwrap();
+        for _ in 0..2 {
+            let res = build_fishing_stats_response_in_root(&root, Some("default".into())).unwrap();
+            assert_eq!(res["accounts"][0]["days_count"], 1);
+            assert_eq!(res["stats"]["account_key"], "default");
+        }
+        let cleaned = read_json(&path).unwrap().unwrap();
+        assert_eq!(
+            cleaned["days"]["2026-12-11"]["sessions"][0]["new_catches"],
+            0
+        );
+        assert!(has_migration_marker(
+            &cleaned,
+            POLLUTED_NEW_CATCHES_MIGRATION_ID
+        ));
+        assert_eq!(count_backups(&dir, "2.new-catches-backup-"), 1);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

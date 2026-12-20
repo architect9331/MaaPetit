@@ -16,6 +16,7 @@ export interface IslandRareToastInfo {
 }
 
 export function IslandDotOrb({
+  icon,
   headerRef,
   live,
   resolvedTheme,
@@ -24,6 +25,7 @@ export function IslandDotOrb({
   onMouseLeave,
   onPointerDown,
 }: {
+  icon?: React.ReactNode;
   headerRef: RefObject<HTMLDivElement | null>;
   live: IslandLiveActivityView;
   resolvedTheme: ResolvedGlassTheme;
@@ -125,7 +127,7 @@ export function IslandDotOrb({
         )}
         style={{ color: live.accentHex }}
       >
-        <Fish className="h-[15px] w-[15px]" strokeWidth={2.2} />
+        {icon ?? <Fish className="h-[15px] w-[15px]" strokeWidth={2.2} />}
       </div>
     </div>
   );

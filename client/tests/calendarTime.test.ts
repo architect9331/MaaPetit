@@ -31,6 +31,9 @@ describe('local reminder calendar', () => {
     const focusBtn = vi.fn();
     const firstBtn = {
       focus: focusBtn,
+      tabIndex: 0,
+      matches: () => false,
+      closest: () => null,
       hasAttribute: () => false,
       getAttribute: () => null,
       offsetParent: {},

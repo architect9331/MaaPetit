@@ -155,6 +155,13 @@ def _send_packet(payload: dict[str, Any], *, root: Path | None = None) -> bool:
         return False
 
 
+def emit_harvest(scene: str, *, root: Path | None = None, **fields: Any) -> None:
+    """Only send the current activity and session counters, never account identifiers."""
+    _send_packet({
+        "kind": "harvest", "scene": scene, "at": time.time_ns() // 1000, **fields,
+    }, root=root)
+
+
 def _clean_value(value: Any, depth: int = 0) -> Any:
     if depth > 4:
         return str(value)[:120]

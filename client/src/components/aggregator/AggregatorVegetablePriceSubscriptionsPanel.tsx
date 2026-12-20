@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { BellRing, Bell, Trash2, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
 import { DEFAULT_VEGETABLE_CROPS } from './aggregatorUtils';
+import { marketItemName } from './aggregatorLocale';
 import {
   addAggregatorVegetablePriceSubscription,
   MAX_VEGETABLE_PRICE_SUBSCRIPTIONS,
@@ -23,7 +24,7 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
   notificationConfigured: boolean;
   onOpenNotificationSettings: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [crop, setCrop] = useState<string>(DEFAULT_VEGETABLE_CROPS[0] ?? '');
 
   const add = (scope: string | null) => {
@@ -81,7 +82,7 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
             ariaLabel={t('aggregator.priceSubscriptions.cropLabel')}
             value={crop}
             onChange={setCrop}
-            options={DEFAULT_VEGETABLE_CROPS.map((name) => ({ value: name, label: name }))}
+            options={DEFAULT_VEGETABLE_CROPS.map((name) => ({ value: name, label: marketItemName(name, i18n.language) }))}
             minMenuWidth={160}
           />
         </Field>
@@ -105,7 +106,7 @@ export function AggregatorVegetablePriceSubscriptionsPanel({
                   {subscription.crop ? <BellRing className="w-4 h-4" /> : <TrendingUp className="w-4 h-4" />}
                 </span>
                 <div className="min-w-0">
-                  <h3 className="font-semibold text-sm truncate">{subscription.crop ?? t('aggregator.priceSubscriptions.allCrops')}</h3>
+                  <h3 className="font-semibold text-sm truncate">{subscription.crop ? marketItemName(subscription.crop, i18n.language) : t('aggregator.priceSubscriptions.allCrops')}</h3>
                   <p className="text-xs text-text-muted mt-0.5">{subscription.crop ? t('aggregator.priceSubscriptions.cropScope') : t('aggregator.priceSubscriptions.allScope')}</p>
                 </div>
               </div>

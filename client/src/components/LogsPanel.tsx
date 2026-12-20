@@ -133,8 +133,7 @@ export interface LogsPanelProps {
   drawerOpen?: boolean;
   onToggleDrawer?: () => void;
   drawerHeight?: number;
-  onResizeDrawerPointerDown?: (e: React.PointerEvent<HTMLDivElement>) => void;
-  onResetDrawerHeight?: () => void;
+  resizeHandle?: React.ReactNode;
 }
 
 export function LogsPanel({
@@ -143,8 +142,7 @@ export function LogsPanel({
   drawerOpen = true,
   onToggleDrawer,
   drawerHeight,
-  onResizeDrawerPointerDown,
-  onResetDrawerHeight,
+  resizeHandle,
 }: LogsPanelProps = {}) {
   const { t, i18n } = useTranslation();
   const isMobile = useIsMobile();
@@ -366,17 +364,7 @@ export function LogsPanel({
           (instanceId ? 'h-full min-h-0' : isMobile ? 'h-[calc(100dvh-3rem)]' : 'flex-1 min-h-50'),
       )}
     >
-      {drawerMode && drawerOpen && !isMobile && onResizeDrawerPointerDown && (
-        <div
-          role="separator"
-          aria-orientation="horizontal"
-          aria-label={t('logs.title')}
-          data-mp-tooltip={t('logs.resizeHeightHint')}
-          onPointerDown={onResizeDrawerPointerDown}
-          onDoubleClick={onResetDrawerHeight}
-          className="mp-resize-h"
-        />
-      )}
+      {drawerMode && drawerOpen && !isMobile && resizeHandle}
       {/* 标题栏（抽屉模式：折叠开关与导出/清空按钮同级，避免按键误折叠；旧模式保持原交互） */}
       {drawerMode ? (
         <div
@@ -422,7 +410,7 @@ export function LogsPanel({
                 onClick={handleExportLogs}
                 disabled={(exportModal.show && exportModal.status === 'exporting')}
                 className={clsx(
-                  'p-1 rounded-lg transition-colors',
+                  'inline-flex size-6 items-center justify-center rounded-lg transition-colors',
                   'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
                 )}
                 data-mp-tooltip="" aria-label={t('debug.exportLogs')}
@@ -435,7 +423,7 @@ export function LogsPanel({
               onClick={handleClear}
               disabled={!isTauri() && logs.length === 0}
               className={clsx(
-                'p-1 rounded-lg transition-colors',
+                'inline-flex size-6 items-center justify-center rounded-lg transition-colors',
                 !isTauri() && logs.length === 0
                   ? 'text-text-muted cursor-not-allowed'
                   : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
@@ -489,7 +477,7 @@ export function LogsPanel({
               }}
               disabled={(exportModal.show && exportModal.status === 'exporting')}
               className={clsx(
-                'p-1 rounded-lg transition-colors',
+                'inline-flex size-6 items-center justify-center rounded-lg transition-colors',
                 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
               )}
               data-mp-tooltip="" aria-label={t('debug.exportLogs')}
@@ -503,7 +491,7 @@ export function LogsPanel({
               }}
               disabled={!isTauri() && logs.length === 0}
               className={clsx(
-                'p-1 rounded-lg transition-colors',
+                'inline-flex size-6 items-center justify-center rounded-lg transition-colors',
                 !isTauri() && logs.length === 0
                   ? 'text-text-muted cursor-not-allowed'
                   : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',

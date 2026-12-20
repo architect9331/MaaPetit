@@ -496,6 +496,7 @@ class FoodVision:
         sq: _SqueezedFood,
         *,
         adaptive: bool = False,
+        pre_eat: bool = False,
     ) -> float:
         """Require a single hollow zero in the short band to the left of the food key."""
         template = sq.zero_shape
@@ -534,8 +535,19 @@ class FoodVision:
         # At 1440p the solid strokes have R-G near 93. Blended edge pixels
         # can add a column to the 11 px glyph. Keep only its orange core.
         red_green = cv2.subtract(patch[:, :, 2], patch[:, :, 1])
-        orange[red_green < 64] = 0
-        return max(score, self._score_zero_mask(orange, template, adaptive=True, scale=scale))
+        core = orange.copy()
+        core[red_green < 64] = 0
+        score = max(score, self._score_zero_mask(core, template, adaptive=True, scale=scale))
+        if score < _IDLE_ZERO_CC_THRESHOLD and pre_eat:
+            # A shaded zero above pond water can lose its outline at the stronger cutoff.
+            # Separate the core from blended edges before accepting the full outline.
+            for cutoff in (58, 50):
+                core = orange.copy()
+                core[red_green < cutoff] = 0
+                score = max(score, self._score_zero_mask(core, template, adaptive=True, scale=scale))
+                if score >= _IDLE_ZERO_CC_THRESHOLD:
+                    break
+        return score
 
     @staticmethod
     def _score_zero_mask(
@@ -640,6 +652,15 @@ class FoodVision:
         if previous is not None and 0.0 < now - previous <= 1.5:
             return replace(status, hunger_zero=True)
         return status
+
+    def recheck_zero(self, frame: Frame) -> FoodStatus:
+        """Recheck a previously confirmed zero before the first press, never start a meal."""
+        status, key = self._inspect_with_key(frame)
+        # The last portion may be gone while hunger is still zero.
+        if key is None or status.hunger_zero or status.low_stamina_toast:
+            return status
+        score = self._match_hunger_zero(frame, key, self._squeezed(), adaptive=True, pre_eat=True)
+        return replace(status, hunger_zero=True) if score >= _IDLE_ZERO_CC_THRESHOLD else status
 
     def inspect(self, frame: Frame) -> FoodStatus:
         """Detect the visible food slot and whether the gauge or toast requires eating."""

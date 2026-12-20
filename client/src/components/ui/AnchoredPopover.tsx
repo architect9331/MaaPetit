@@ -34,6 +34,7 @@ export function AnchoredPopover({
   const panelRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (anchorRef.current && panelRef.current) {
+      if (anchorRef.current.matches(':focus-visible')) panelRef.current.focus({ preventScroll: true });
       return position(anchorRef.current, panelRef.current);
     }
   }, [anchorRef, position]);
@@ -44,7 +45,9 @@ export function AnchoredPopover({
       if (!anchorRef.current?.contains(target) && !panelRef.current?.contains(target)) onClose();
     };
     const escape = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
+        event.preventDefault();
         anchorRef.current?.focus();
         onClose();
       }
@@ -62,7 +65,7 @@ export function AnchoredPopover({
 
   return (
     <ModalPortal>
-      <div ref={panelRef} role="dialog" aria-label={label}
+      <div ref={panelRef} role="dialog" tabIndex={-1} aria-label={label}
         className={clsx(popoverSurface, 'z-[300] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto', className)}>
         {children}
       </div>

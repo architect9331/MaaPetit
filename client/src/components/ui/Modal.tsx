@@ -21,7 +21,10 @@ interface ModalFocusTrapOptions {
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
     (element) =>
-      element.getAttribute('aria-hidden') !== 'true' && element.getClientRects().length > 0,
+      element.tabIndex >= 0 &&
+      !element.matches(':disabled') &&
+      !element.closest('[inert], [aria-hidden="true"]') &&
+      element.getClientRects().length > 0,
   );
 }
 
@@ -64,7 +67,7 @@ export function useModalFocusTrap({
     initialFocus?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!isTopTrap(token)) return;
+      if (!isTopTrap(token) || event.isComposing || event.keyCode === 229) return;
 
       if (event.key === 'Escape') {
         if (event.defaultPrevented) return;

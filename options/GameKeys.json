@@ -1,6 +1,10 @@
 {
   "global_option": [
     "GameKey_Skip",
+    "GameKey_Phone",
+    "GameKey_Map",
+    "GameKey_Backpack",
+    "GameKey_Interact",
     "AssistDialogueChoice",
     "AssistDialogueChoiceSkipNpc",
     "AssistDialogueChoiceBlacklist"
@@ -11,6 +15,10 @@
       "label": "$setting.game_keys.label",
       "option": [
         "GameKey_Skip",
+        "GameKey_Phone",
+        "GameKey_Map",
+        "GameKey_Backpack",
+        "GameKey_Interact",
         "AssistDialogueChoice",
         "AssistDialogueChoiceSkipNpc",
         "AssistDialogueChoiceBlacklist"

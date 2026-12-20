@@ -38,7 +38,6 @@ import { isTaskAvailable } from '@/utils/developerTasks';
 import { TaskItem } from './TaskItem';
 import { ActionItem } from './ActionItem';
 import { ContextMenu, useContextMenu, type MenuItem } from './ContextMenu';
-import type { SavedTask } from '@/types/config';
 import type { PresetItem } from '@/types/interface';
 import { getInterfaceLangKey } from '@/i18n';
 import { useResolvedContent } from '@/services/contentResolver';
@@ -48,18 +47,15 @@ import {
   importTabConfigFromClipboard,
   importTabConfigFromFile,
   getImportErrorType,
+  materializeImportedTabTasks,
 } from '@/utils/tabExportImport';
-import { generateId, initializeAllOptionValues, sanitizeOptionValues } from '@/stores/helpers';
-import { decryptPasswordOptionValues } from '@/utils/passwordOptionValues';
 import {
   hasLegacyUnidentifiedLockedPreAction,
   stripPlaintextSecretsForDegradedImport,
 } from '@/utils/lockedSecrets';
 import { isPretaskName } from '@/types/pretasks';
-import { loggers } from '@/utils/logger';
 import { toast } from 'sonner';
 import clsx from 'clsx';
-import { getAllMxuSpecialTasks, getAllMxuSpecialTasksOptions } from '@/types/specialTasks.ts';
 
 const DEFAULT_INSTANCE_PREFIXES = ['配置', '設定', 'Config', '구성'] as const;
 
@@ -188,41 +184,11 @@ function useImportConfigActions(instanceId: string) {
       const migration = migrateSharedTab(result.payload, useAppStore.getState(), instanceId);
       const { payload } = migration;
 
-      const specialTaskDefs = getAllMxuSpecialTasks().map((t) => t.taskDef);
-      const specialTaskOptions = getAllMxuSpecialTasksOptions();
-      const mergedDefs = [...projectInterface.task, ...specialTaskDefs];
-      const mergedOptions = { ...projectInterface.option, ...specialTaskOptions };
-
-      const importedTasks = payload.selectedTasks
-        .map((task) => {
-          const taskDef = mergedDefs.find((t) => t.name === task.taskName);
-          if (!taskDef) {
-            loggers.config.warn(
-              `导入标签页配置时，任务 "${task.taskName}" 在当前 Project Interface 中不存在，已跳过`,
-            );
-            return null;
-          }
-
-          const cleanedValues = mergedOptions
-            ? decryptPasswordOptionValues(
-                sanitizeOptionValues(task.optionValues, mergedOptions),
-                mergedOptions,
-                projectName,
-              )
-            : {};
-          const mergedValues =
-            taskDef.option && mergedOptions
-              ? initializeAllOptionValues(taskDef.option, mergedOptions, { ...cleanedValues })
-              : cleanedValues;
-
-          return {
-            ...task,
-            id: generateId(),
-            optionValues: mergedValues,
-            expanded: true,
-          };
-        })
-        .filter((task): task is SavedTask & { expanded: boolean } => task !== null);
+      const { tasks: importedTasks, mergedOptions } = materializeImportedTabTasks(
+        payload.selectedTasks,
+        projectInterface,
+        projectName,
+      );
 
       const degradedImport =
         useAppStore.getState().lockedSecrets.length > 0
@@ -496,6 +462,25 @@ export function TaskList({
 
   // 滚动容器引用
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  const previousQueue = useRef(instance);
+  useEffect(() => {
+    const previous = previousQueue.current;
+    previousQueue.current = instance;
+    if (!instance || previous?.id !== instance.id ||
+        previous.selectedTasks.length !== instance.selectedTasks.length + 1) return;
+    const removed = previous.selectedTasks.findIndex(
+      (task) => !instance.selectedTasks.some((current) => current.id === task.id),
+    );
+    if (removed < 0) return;
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const target = instance.selectedTasks[Math.min(removed, instance.selectedTasks.length - 1)];
+      const buttons = scrollContainerRef.current?.querySelectorAll<HTMLElement>('[data-task-select]');
+      Array.from(buttons ?? []).find((button) => button.dataset.taskSelect === target?.id)?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [instance]);
 
   // 当添加新任务后自动滚动到底部
   useEffect(() => {

@@ -82,7 +82,7 @@ export function ShoppingList({ items, nameOf, onQuantity, source, renderCode, re
         const hasReminder = alerts.some(alert => !alert.sentAt);
         return <article key={key} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2">
           <div className="flex items-center gap-3 min-w-0 flex-[1_1_210px]">
-            <AggregatorItemVisual variant="compact" icons={resolveAggregatorItemIcons('shop', { item_name: name })} />
+            <AggregatorItemVisual language={i18n.language} variant="compact" icons={resolveAggregatorItemIcons('shop', { item_name: name })} />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-semibold break-words min-w-0">{nameOf(name)}</h3>

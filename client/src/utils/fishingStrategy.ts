@@ -96,3 +96,20 @@ export function compareStrategies(scope: { pond: boolean; samples: Sample[] }, g
     session: totals(best.compactLabel + ' · ' + [best.route, best.cast].filter(Boolean).join(' × '), [best]),
   };
 }
+
+const models = { v4: 'v4', v6: 'v6', v7: 'v7', cv: 'CV', v4_fallback_v7: 'v4 → v7', v6_fallback_v7: 'v6 → v7' };
+
+export function sessionStrategies(mode: string, meta?: Record<string, unknown>) {
+  if (mode !== 'inland_lake' && mode !== 'coastal') return [];
+  const fields = [
+    ['target', meta?.target_quality, targets],
+    ['route', meta?.patrol_strategy, routes],
+    ['cast', meta?.cast_strategy, casts],
+    ['model', meta?.line_model, models],
+  ] as const;
+  return fields.flatMap(([field, value, labels]) => {
+    if (mode === 'coastal' && (field === 'route' || field === 'model')) return [];
+    const known = label(labels, value);
+    return [{ field, key: known ? String(value) : 'missing', model: field === 'model' ? known : '' }];
+  });
+}

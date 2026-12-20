@@ -1,6 +1,6 @@
 # Overview & Main Interface
 
-MaaPetit is a desktop automation and planning assistant for the *Petit Planet* PC client on Windows. It brings daily reward claims, 3D beacon navigation, three auto-fishing modes, auto-cooking, 11 background exploration helpers, and three offline planning workbenches into a single portable app.
+MaaPetit is a desktop automation and planning assistant for the *Petit Planet* PC client on Windows. It brings daily reward claims, 3D beacon navigation, auto-fishing modes, auto-cooking, background exploration helpers, and three offline planning workbenches into a single portable app.
 
 > [!IMPORTANT]
 > **Free & Open-Source Statement**: MaaPetit is 100% free and open-source under `AGPL-3.0-only`. The authors never sell it on any marketplace or charge for activation keys. If you paid a third-party seller for this software, request a refund immediately and report the listing. MirrorChyan is only an optional third-party high-speed download mirror; MaaPetit itself is completely free.
@@ -9,18 +9,15 @@ MaaPetit is a desktop automation and planning assistant for the *Petit Planet* P
 
 ## Main Window Layout
 
-The desktop window is split into a top bar and two main columns:
+Use the left navigation rail to switch pages. In the workflow view, select a tab or use `+` to create a blank workflow or start from a preset.
 
-- **Top Tab Bar & Title Bar**:
-  - The left side holds configuration tabs. Click `+` to create a blank tab or use a preset such as **Daily Claims** or **Pond Auto-Fishing**. Right-click a tab to duplicate, export, or import configurations.
-  - The top-right corner provides **Statistics & Fishing Report** (bar-chart icon), a one-click Light/Dark theme toggle, and **Settings** (gear icon).
-- **Left Column (Task Queue)**:
-  - Displays the active tab's task list and inline option previews. Drag the handle on the left of any row to change execution order, or click `>` on the right to edit task options.
-  - The bottom toolbar contains **Select All**, **Expand All**, **Add Task**, **Schedule**, and **Start Tasks** (default hotkey `F10`; stop hotkey `F11`).
-- **Right Column (Quick Assist, Connection & Logs)**:
-  - **Petit Planet · Quick Assist** tracks the current game day, the `06:00` daily reset countdown, and **Glenn's Market** `12:00` / `20:00` price refresh windows (aligned to server timezone regardless of your PC's local timezone). Below the timers are one-click launchers for the three offline planning workbenches and the **Resident Assist** master switch (default `F9`, requires [Global hotkeys](settings.md) while playing) with its **Manage** button.
-  - **Connection Settings** manages attachment to the *Petit Planet* window and recognition resources.
-  - **Logs** streams real-time task progress, catch summaries, and diagnostic notices.
+- **Task queue**. Drag a handle to reorder tasks or expand a task to edit options. Use the bottom toolbar to select all, expand all, add or schedule tasks. Press `F10` to start and `F11` to stop by default.
+- **Quick Assist**. The dashboard shows the game date and countdowns to the daily reset at `06:00` and Glenn's Market price changes at `12:00` and `20:00` in server time. Toggle Resident Assist with `F9`. Enable [global hotkeys](settings.md) first for in-game use.
+- **Sidebar**. Open the crop, flower breeding and recipe workbenches, statistics or settings.
+- **Connection and logs**. Bind the game window and check recognition resources in connection settings. Follow progress and errors in the live log.
+- **Tabs**. Focus a tab and use Left or Right to switch workflows, Home or End to jump to either end, and F2 to rename.
+- **Queue**. Select a task name to see its details. With the checkbox focused, press Space to toggle or Shift + Space to run once. Focus the drag handle, press Space, move with Up or Down, then press Space to confirm or Esc to cancel.
+- **Bindings**. Configure game keys in [Settings](settings.md). Individual task bindings take precedence.
 
 ## Manual Index
 

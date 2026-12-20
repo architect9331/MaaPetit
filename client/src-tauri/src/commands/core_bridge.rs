@@ -137,6 +137,27 @@ pub async fn set_redeem_code_status(
 }
 
 #[tauri::command]
+pub async fn get_cuisine_record(account_key: Option<String>) -> Result<Value, String> {
+    maapetit_account::get_cuisine_record(account_key).await
+}
+
+#[tauri::command]
+pub async fn update_cuisine_record(
+    events: State<'_, Arc<EventBus>>,
+    account_key: Option<String>,
+    patch: Value,
+) -> Result<Value, String> {
+    maapetit_account::update_cuisine_record(
+        || {
+            events.emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
+        },
+        account_key,
+        patch,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, String> {
     maapetit_account::get_fishing_stats(account_key).await
 }
@@ -666,6 +687,9 @@ pub async fn maa_start_tasks(
             pi_envs,
             reset_state: reset_state.unwrap_or(true),
             controller_info,
+            remaining_segments: 0,
+            extra_pending_selected_ids: Vec::new(),
+            all_task_names: None,
         },
         saved_revision,
     )?;

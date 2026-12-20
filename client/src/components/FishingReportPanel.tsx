@@ -1,3 +1,5 @@
+import { sessionStrategies } from '@/utils/fishingStrategy';
+import { FishingLayout } from './fishing/FishingLayout';
 import { useStatsTab } from '@/hooks/useStatsTab';
 import {
   lazy,
@@ -1112,8 +1114,8 @@ export function FishingReportPanel({
           </div>
         </section>
       ) : (
-        <>
-          {/* 中部可视化图表区 Row 1：左侧 月历/趋势/时段效率图 + 右侧 品质与星级占比环形图 */}
+        <FishingLayout modules={{
+          charts: (
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 shrink-0">
             <section className="mp-card mp-fish-card xl:col-span-7 flex flex-col min-w-0">
               <div className="mp-card-head flex-wrap">
@@ -1322,8 +1324,8 @@ export function FishingReportPanel({
               starWeights={profitSettings.starWeights}
             />
           </div>
-
-          {/* 中部可视化区 Row 2：鱼种捕获排行榜（全宽双列排布，鱼名与徽章舒展不截断） */}
+          ),
+          ranking: (
           <FishingSpeciesRankingCard
             items={scopeSnapshot.ranking}
             fishFilter={fishFilter}
@@ -1331,8 +1333,8 @@ export function FishingReportPanel({
             onSelectSpecies={(name, active, event) => handleSpeciesChipClick(name, active, event)}
             onFilterSpecies={(name, active) => applyFishFilter(name, active)}
           />
-
-          {/* 收益估算卡片（全宽三列排布，避免子卡窄屏折行） */}
+          ),
+          profit: (
           <FishingProfitCard
             title={
               profitScope === 'day'
@@ -1365,11 +1367,11 @@ export function FishingReportPanel({
                 : T('profit.monthEmpty', { month: formatMonthLabel(monthKey) })
             }
           />
-
-          {/* 多次钓鱼场次与 App 版本可视化对比卡片 */}
+          ),
+          comparison: (
           <FishingComparisonCard data={data} />
-
-          {/* 底部详细渔获记录区：选中日鱼种图文标签墙 + 单次钓鱼记录流水 */}
+          ),
+          detail: (
           <section className="mp-card mp-fish-card flex flex-col min-h-0 shrink-0">
             <div className="mp-card-head flex-wrap">
               <h2 className="mp-card-title">{T('detail.title', { day: selectedDay })}</h2>
@@ -1660,6 +1662,16 @@ export function FishingReportPanel({
                               <span className="mp-pill mp-pill-neutral">{session.stop_reason}</span>
                             )}
                           </div>
+                          {(session.mode === 'inland_lake' || session.mode === 'coastal') && (
+                            <dl className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg bg-bg-subtle px-3 py-2 text-xs">
+                              {sessionStrategies(session.mode, session.meta).map(({ field, key, model }) => (
+                                <div key={field} className="flex flex-wrap items-baseline gap-x-1.5">
+                                  <dt className="text-text-muted">{T(`sessions.${field}`)}</dt>
+                                  <dd className="font-medium text-text-primary">{model || T(`sessions.${key}`)}</dd>
+                                </div>
+                              ))}
+                            </dl>
+                          )}
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-secondary">
                             <span>{T('sessions.elapsed', { duration: formatDuration(session.duration_secs) })}</span>
                             {cph > 0 && <span className="font-medium text-accent">{T('sessions.rate', { n: cph })}</span>}
@@ -1766,7 +1778,8 @@ export function FishingReportPanel({
               </p>
             </div>
           </section>
-        </>
+          ),
+        }} />
       )}
 
       {/* 鱼种标签单击预览：直接复用生物手册的鱼类详情弹窗 */}

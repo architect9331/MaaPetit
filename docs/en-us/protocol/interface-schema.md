@@ -150,14 +150,14 @@ Hidden/developer tasks exist for developer testing and manual UI snapshot calibr
 | `CoastalFishing` | Coastal Patrol Fishing | `Compass` | `fishing_coastal` (`true`), `close_game` (`false`) |
 | `BazaarBridgeFishing` | Bazaar Bridge Fishing | `Compass` | `fishing_bazaar_bridge` (`true`), `close_game` (`false`) |
 
-## Pretasks & Tasks Reference
+## Tasks Reference
 
 > [!NOTE]
-> `start_game` is declared under `pretask` in `tasks/StartGame.json` rather than `task`. On Windows it runs `./python/python.exe -m maapetit.agent.start_game`. In `config/mxu-MaaPetit.json` and `ai/mcp_server.py`, its task identifier is prefixed as `__MXU_PRETASK__start_game`. Resident Assist (`MaaPetit_Exploration`) runs from its dedicated sidebar toggle rather than a queue `task` entry, reading its 13 switches from `tasks/Exploration.json`.
+> `start_game` is declared under `task` in `tasks/StartGame.json` so it can be placed anywhere in the queue (including after `close_game` for mid-queue restarts). Legacy config entries named `__MXU_PRETASK__start_game` or `__MXU_PRETASK__start_game_macos` are automatically migrated to `start_game`. When a segment starts at `start_game`, the host runs `maapetit.agent.start_game` and reconnects the controller before continuing subsequent tasks. Resident Assist (`MaaPetit_Exploration`) runs from its dedicated sidebar toggle rather than a queue `task` entry, reading its 13 switches from `tasks/Exploration.json`.
 
 | Name | Source File | Pipeline `entry` | Group | Default Check | Options |
 | --- | --- | --- | --- | --- | --- |
-| `start_game` (`pretask`) | `tasks/StartGame.json` | `MaaPetit_StartGame` | Pretask | `true` | `StartGameProgram`, `StartGameTimeout` |
+| `start_game` | `tasks/StartGame.json` | `MaaPetit_StartGame` | `game_control` | `true` | `StartGameProgram`, `StartGameTimeout` |
 | `claim_mail` | `tasks/Routine.json` | `MaaPetit_ClaimMail` | `routine` | `true` | `Mail_DeleteRead` |
 | `claim_events` | `tasks/Routine.json` | `MaaPetit_ClaimEvents` | `routine` | `true` | None |
 | `claim_footprints` | `tasks/Routine.json` | `MaaPetit_ClaimFootprints` | `routine` | `true` | None |
@@ -285,3 +285,164 @@ These 10 options belong to the `[daily]` placeholder tasks (`daily_routine`, `cr
 | `Daily_SkipCompletedToday` | `switch` | `Yes`, `No` | `"No"` |
 | `Daily_LittleCornerBrowseCount` | `select` | `3`, `5`, `8` | `"5"` |
 | `Daily_DeleteReadMail` | `switch` | `Yes`, `No` | `"No"` |
+
+## Additional tasks and options
+
+`Nav_Mode` and `NpcChat_Target` reveal `Nav_CustomNpc` and `NpcChat_CustomName` respectively only for the `custom` case.
+
+| Name | Label | Fragment | Type | Entry | Options |
+| --- | --- | --- | --- | --- | --- |
+| `start_game_macos` | Launch Game | `tasks/StartGame.json` | pretask | `MaaPetit_StartGame` | `StartGameProgram`, `StartGameTimeout` |
+| `npc_chat` | Auto-Chat with Neighbor | `tasks/Routine.json` | task | `MaaPetit_NpcChat` | `NpcChat_Target`, `NpcChat_CustomName`, `NpcChat_Rounds`, `NpcChat_NavMode` |
+| `star_visit` | Visit by Star Code | `tasks/Routine.json` | task | `MaaPetit_StarVisit` | `StarVisit_Code` |
+| `fishing_inland_lake` | Pond Auto-Fishing | `tasks/Fishing.json` | task | `MaaPetit_InlandLakeFishing` | `InlandLakeFishing_MaxCatches`, `InlandLakeFishing_CustomStop`, `InlandLakeFishing_IntervalNotify`, `SharedFishing_NoCatchNotify`, `InlandLakeFishing_NoCatchStop`, `InlandLakeFishing_TargetQuality`, `InlandLakeFishing_PatrolStrategy`, `InlandLakeFishing_CastStrategy`, `InlandLakeFishing_LineModel`, `InlandLakeFishing_RouteEndMode`, `InlandLakeFishing_EnableSprint`, `InlandLakeFishing_SunHours`, `InlandLakeFishing_AutoEat`, `InlandLakeFishing_RecordHarvest`, `InlandLakeFishing_AutoRadiantScreenshot`, `InlandLakeFishing_AutoClaimFootprints`, `InlandLakeFishing_KnockSound` |
+| `pier_bypass_test` | Wooden Pier Round-Trip Test (No Fishing) | `tasks/Fishing.json` | task | `MaaPetit_PierBypassTest` | `PierBypassTest_Mode`, `PierBypassTest_PostPassDistance` |
+| `glen_auto_select_daily_fish` | Glen Shop Auto-Select Today's Fish | `tasks/GlenSell.json` | task | `MaaPetit_GlenAutoSelectDailyFish` | `GlenSell_QuotaMode`, `GlenSell_ExcludeUndonated`, `GlenSell_ExcludeRadiant`, `GlenSell_ReserveCount` |
+| `shop_item_scan` | Glenn Shop Item Recognition | `tasks/ShopItemScan.json` | task | `MaaPetit_ShopItemScan` | `ShopItemScan_PublishIdentity` |
+| `recipe_explore` | Recipe discovery and hints | `tasks/Cooking.json` | task | `MaaPetit_RecipeExplore` | `RecipeExplore_Mode`, `RecipeExplore_MaxQuality`, `RecipeExplore_Reserve`, `RecipeExplore_MaxRuns`, `RecipeExplore_ConfirmRare`, `RecipeExplore_Rescan` |
+| `tree_chopping` | Auto Tree Chopping | `tasks/TreeChopping.json` | task | `MaaPetit_TreeChopping` | `TreeChopping_Route`, `TreeChopping_IntervalNotify` |
+| `island_map_init` | Island Map Init / Rebuild (Automated Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapInit` | `MapSource`, `FlatMapDir`, `GameCacheRoot`, `IslandMap_PreserveOverrides`, `IslandMap_ExportDiagnostic` |
+| `island_map_update` | Island Map Update (Automated Incremental Scan) | `tasks/Gathering.json` | task | `MaaPetit_IslandMapUpdate` | `IslandMap_ExportDiagnostic` |
+| `map_player_locate` | Map Player Locator Test | `tasks/Navigation.json` | task | `MaaPetit_MapPlayerLocate` | `MapLocate_TargetName`, `MapLocate_CloseOnFinish` |
+| `minimap_goto` | Minimap Point-to-Point Navigation Test | `tasks/Navigation.json` | task | `MaaPetit_MinimapGoto` | — |
+| `coastal_route_test` | Auto Coastal Patrol Route & Sea-Facing Walk Test | `tasks/Navigation.json` | task | `MaaPetit_CoastalRouteTest` | — |
+
+| Section | Label | Options |
+| --- | --- | --- |
+| `game_keys` | Game Keybinds & Dialogue Assist | `GameKey_Skip`, `GameKey_Phone`, `GameKey_Map`, `GameKey_Backpack`, `GameKey_Interact`, `AssistDialogueChoice`, `AssistDialogueChoiceSkipNpc`, `AssistDialogueChoiceBlacklist` |
+| `game_engine` | Display & Vision Engine | `GameDisplayProfile`, `DirectMLAcceleration`, `PlayerPositionCalibration` |
+| `task_behavior` | Task Execution Policy | `FocusLostBehavior`, `TaskKeepAwake`, `TaskUidMask`, `MouseMotionSpeed`, `NetworkReconnect` |
+| `macos_host` | macOS Game Host | `MacOSHost` |
+| `pickup_assist` | Auto-Pickup Filter | `AssistPickupMode`, `AssistPickupAllowPick`, `AssistPickupAllowHarvest`, `AssistPickupAllowSnowball`, `AssistPickupAllowOpen`, `AssistPickupWhitelist`, `AssistPickupBlacklist` |
+
+| Key | Label | Type | Default case | Cases or inputs |
+| --- | --- | --- | --- | --- |
+| `GameKey_Phone` | Phone Key | select | esc | `esc`, `tab`, `p`, `f1` |
+| `GameKey_Map` | Map Key | select | m | `m`, `tab`, `g` |
+| `GameKey_Backpack` | Backpack Key | select | e | `e`, `b`, `i`, `tab` |
+| `GameKey_Interact` | Interact Key | select | f | `f`, `e` |
+
+| Key | Label | Type | Default case | Cases or inputs |
+| --- | --- | --- | --- | --- |
+| `IslandMap_PreserveOverrides` | Preserve Overrides on Rebuild | switch | Yes | `Yes`, `No` |
+| `IslandMap_ExportDiagnostic` | Export Diagnostic Map | switch | Yes | `Yes`, `No` |
+
+| Key | Label | Type | Default case | Cases or inputs |
+| --- | --- | --- | --- | --- |
+| `StarVisit_Code` | Destination Star Code | input | — | `star_code` |
+| `NpcChat_Target` | Target Neighbor | select | yunguo | `yunguo`, `mianduoli`, `huanxue`, `yizuoqi`, `duojielang`, `manman`, `rebeier`, `heyu`, `safeili`, `hapeinuo`, `tika`, `naleina`, `bayan`, `aisashani`, `mobai`, `gelian`, `moersi`, `custom` |
+| `NpcChat_CustomName` | Custom Neighbor Name | input | — | `custom_name` |
+| `NpcChat_Rounds` | Chat Rounds | select | rounds_5 | `rounds_1`, `rounds_3`, `rounds_5`, `rounds_10`, `rounds_20`, `rounds_50`, `rounds_0` |
+| `NpcChat_NavMode` | Locate Mode | select | auto | `auto`, `nearby_only` |
+
+| Key | Label | Type | Default case | Cases or inputs |
+| --- | --- | --- | --- | --- |
+| `SharedFishing_NoCatchNotify` | Alert after 5 minutes without a catch | switch | No | `Yes`, `No` |
+| `CoastalFishing_IntervalNotify` | Interval notifications | switch | No | `Yes`, `No` |
+| `CoastalFishing_IntervalMinutes` | Notification interval (minutes) | input | — | `minutes` |
+| `CoastalFishing_NoCatchStop` | Stop When No Fish Are Caught | input | — | `minutes` |
+| `CoastalFishing_UseStarCode` | Use a Star Code for Auto-Recovery | switch | No | `Yes`, `No` |
+| `CoastalFishing_StarCode` | Destination Star Code | input | — | `star_code` |
+| `CoastalFishing_AutoRadiantScreenshot` | Auto-save Radiant Catch Screenshots | switch | No | `Yes`, `No` |
+| `CoastalFishing_RadiantScreenshotDir` | Screenshot Folder | input | — | `directory` |
+| `CoastalFishing_RadiantScreenshotMaskUid` | Hide UID in Screenshots | switch | Yes | `Yes`, `No` |
+| `CoastalFishing_AutoClaimFootprints` | Auto-Claim Loomi Footprints | switch | No | `Yes`, `No` |
+| `CoastalFishing_AutoClaimFootprintsMode` | Footprints Claim Strategy | select | realtime | `realtime`, `scheduled` |
+| `CoastalFishing_AutoClaimFootprintsTime` | Daily Claim Time (UTC+8) | input | — | `time` |
+| `CoastalFishing_MotionLead` | Fish Motion Prediction | switch | No | `Yes`, `No` |
+| `CoastalFishing_CastStrategy` | Cast Strategy | select | flick_cast | `flick_cast`, `center_recheck`, `adaptive_flick`, `independent_reticle` |
+| `CoastalFishing_PierBypassMode` | Pier Bypass Mode | select | contour_2d | `contour_2d`, `3dof` |
+| `CoastalFishing_SprintMode` | Patrol Sprint Mode | select | smart | `smart`, `always` |
+| `BazaarFishing_IntervalNotify` | Interval notifications | switch | No | `Yes`, `No` |
+| `BazaarFishing_IntervalMinutes` | Notification interval (minutes) | input | — | `minutes` |
+| `InlandLakeFishing_MaxCatches` | Target Catch Count | select | unlimited | `unlimited`, `20`, `50`, `100` |
+| `InlandLakeFishing_CustomStop` | Custom Stop Condition | switch | No | `Yes`, `No` |
+| `InlandLakeFishing_CustomStopLimits` | Stop Thresholds (Fill at Least One) | input | — | `target_catches`, `max_duration_minutes` |
+| `InlandLakeFishing_IntervalNotify` | Interval notifications | switch | No | `Yes`, `No` |
+| `InlandLakeFishing_IntervalMinutes` | Notification interval (minutes) | input | — | `minutes` |
+| `InlandLakeFishing_NoCatchStop` | Stop When No Fish Are Caught | input | — | `minutes` |
+| `InlandLakeFishing_TargetQuality` | Fish Shadow Priority | select | all | `all`, `gold_priority`, `gold_only` |
+| `InlandLakeFishing_PatrolStrategy` | Route Strategy | select | white_line | `white_line`, `white_line_legacy`, `water_edge`, `inner_bank` |
+| `InlandLakeFishing_MotionLead` | Fish Motion Prediction | switch | No | `Yes`, `No` |
+| `InlandLakeFishing_CastStrategy` | Cast Strategy | select | predictive_flick | `predictive_flick`, `flick_cast`, `center_recheck`, `adaptive_flick`, `independent_reticle` |
+| `InlandLakeFishing_LineModel` | White-Line Patrol Model | select | v7 | `v7`, `v6`, `v4` |
+| `InlandLakeFishing_RouteEndMode` | Route Dead-End Behavior | select | turnaround | `turnaround`, `stop` |
+| `InlandLakeFishing_EnableSprint` | Auto-Sprint on Patrol | switch | Yes | `Yes`, `No` |
+| `InlandLakeFishing_SunHours` | In-game Daylight (Sunrise / Sunset) | input | — | `sunrise`, `sunset` |
+| `InlandLakeFishing_AutoEat` | Auto-Eat Food at 0 Stamina | switch | Yes | `Yes`, `No` |
+| `InlandLakeFishing_RecordHarvest` | Log Caught Fish Names | switch | Yes | `Yes`, `No` |
+| `InlandLakeFishing_AutoRadiantScreenshot` | Auto-save Radiant Catch Screenshots | switch | No | `Yes`, `No` |
+| `InlandLakeFishing_RadiantScreenshotDir` | Screenshot Folder | input | — | `directory` |
+| `InlandLakeFishing_RadiantScreenshotMaskUid` | Hide UID in Screenshots | switch | Yes | `Yes`, `No` |
+| `InlandLakeFishing_KnockSound` | Hook-Knock Sound Detection (Re-cast When No Knock Before Timeout) | switch | No | `Yes`, `No` |
+| `InlandLakeFishing_KnockSoundWait` | Knock-Sound Wait Time (Seconds) | input | — | `seconds` |
+| `InlandLakeFishing_AutoClaimFootprints` | Auto-Claim Loomi Footprints | switch | No | `Yes`, `No` |
+| `InlandLakeFishing_AutoClaimFootprintsMode` | Footprints Claim Strategy | select | realtime | `realtime`, `scheduled` |
+| `InlandLakeFishing_AutoClaimFootprintsTime` | Daily Claim Time (UTC+8) | input | — | `time` |
+| `CoastalPatrolTest_Profile` | Patrol & Bypass Rule Set | select | contour_2d | `contour_2d`, `contour_2d_walk`, `current`, `no_sprint`, `v0118`, `v0117` |
+| `PierBypassTest_Mode` | Pier Bypass Mode | select | contour_2d | `contour_2d`, `3dof` |
+| `PierBypassTest_PostPassDistance` | Post-Pier Run-Out Duration | select | normal | `short`, `normal`, `long` |
+| `CoastalFishing_CastAimAutoCalibrate` | Auto-calibrate casting on first use | switch | Yes | `Yes`, `No` |
+| `InlandLakeFishing_CastAimAutoCalibrate` | Auto-calibrate casting on first use | switch | Yes | `Yes`, `No` |
+| `CoastalFishing_CastAimAdaptivePredict` | Lead for moving fish | switch | Yes | `Yes`, `No` |
+| `InlandLakeFishing_CastAimAdaptivePredict` | Lead for moving fish | switch | Yes | `Yes`, `No` |
+
+| Key | Label | Type | Default case | Cases or inputs |
+| --- | --- | --- | --- | --- |
+| `GlenSell_QuotaMode` | Selection Quota Mode | select | today_quota | `today_quota`, `unlimited`, `all_species` |
+| `GlenSell_ExcludeUndonated` | Exclude Undonated Creatures | switch | Yes | `Yes`, `No` |
+| `GlenSell_ExcludeRadiant` | Exclude Radiant Individuals | switch | Yes | `Yes`, `No` |
+| `GlenSell_ReserveCount` | Inventory Reserve Count | input | — | `reserve_count` |
+
+| Key | Label | Type | Default case | Cases or inputs |
+| --- | --- | --- | --- | --- |
+| `ShopItemScan_PublishIdentity` | Aggregator Publish Identity | input | — | `author_name`, `star_code`, `author_uid` |
+
+| Key | Label | Type | Default case | Cases or inputs |
+| --- | --- | --- | --- | --- |
+| `RecipeExplore_Mode` | Scope | select | hint | `hint`, `current`, `pending`, `catalog` |
+| `RecipeExplore_Reserve` | Reserve per stack | input | — | `reserve` |
+| `RecipeExplore_MaxRuns` | Max cooking attempts per run | input | — | `max_runs` |
+| `RecipeExplore_ConfirmRare` | Allow automatic use of purple and gold ingredients | switch | No | `Yes`, `No` |
+| `RecipeExplore_Rescan` | Rescan before free cooking | switch | No | `Yes`, `No` |
+| `RecipeExplore_MaxQuality` | Ingredient quality limit | select | blue | `white`, `blue`, `purple`, `gold` |
+| `AutoCook_MaxBatch` | Auto-Max Batch Quantity per Round (5x) | switch | Yes | `Yes`, `No` |
+| `AutoCook_CustomRounds` | Custom Cooking Rounds | input | — | `rounds` |
+| `AutoCook_MiracleFeastScreenshot` | Auto-save Miracle Feast Screenshots | switch | No | `Yes`, `No` |
+| `AutoCook_MiracleFeastScreenshotDir` | Screenshot Folder | input | — | `directory` |
+| `AutoCook_MiracleFeastScreenshotMaskUid` | Hide UID in Screenshots | switch | Yes | `Yes`, `No` |
+
+| Key | Label | Type | Default case | Cases or inputs |
+| --- | --- | --- | --- | --- |
+| `TreeChopping_IntervalNotify` | Interval notifications | switch | No | `Yes`, `No` |
+| `TreeChopping_IntervalMinutes` | Notification interval (minutes) | input | — | `minutes` |
+| `TreeChopping_Route` | Route Layout | select | line | `line`, `low_angle_backward`, `blind`, `orchard_select` |
+| `TreeChopping_LowAnglePitchUp` | Low-Angle Normalized Pitch (0–1) | input | — | `pitch_u` |
+| `TreeChopping_ChopHold` | Swing Hold Time (s) | input | — | `seconds` |
+| `TreeChopping_LineWalk` | Walking Mode | select | forward | `forward`, `side_left`, `side_right` |
+| `TreeChopping_SunHours` | In-game Daylight (Sunrise / Sunset) | input | — | `sunrise`, `sunset` |
+| `TreeChopping_AutoPickup` | Auto Pickup | switch | Yes | `Yes`, `No` |
+| `TreeChopping_AutoEat` | Auto-Eat Food at 0 Stamina | switch | Yes | `Yes`, `No` |
+| `TreeChopping_BlindSide` | First column side | select | right | `right`, `left` |
+| `TreeChopping_BlindLayout` | Grid and route | input | — | `rows`, `columns`, `spacing`, `across`, `bridge` |
+| `TreeChopping_BlindTiming` | Key holds (ms) | input | — | `up_ms`, `down_ms`, `side_ms`, `turn_ms`, `pickup_ms` |
+| `TreeChopping_BlindWait` | Chop and pickup delays (ms) | input | — | `turn_wait_ms`, `face_wait_ms`, `pickup_wait_ms` |
+| `TreeChopping_BlindChopHold` | Swing Hold Time (s) | input | — | `seconds` |
+| `TreeChopping_OrchardCode` | Select trees or scan | input | — | `code` |
+| `TreeChopping_OrchardHeading` | Camera direction | select | north | `north`, `south` |
+
+| Key | Label | Type | Default case | Cases or inputs |
+| --- | --- | --- | --- | --- |
+| `MapLocate_TargetName` | Target Player Name (Optional) | input | — | `target_name` |
+| `MapLocate_CloseOnFinish` | Close Map on Finish | switch | No | `Yes`, `No` |
+
+| Key | Label | Type | Default case | Cases or inputs |
+| --- | --- | --- | --- | --- |
+| `AutoRecovery_UseStarCode` | Use a Star Code for Auto-Recovery | switch | No | `Yes`, `No` |
+| `AutoRecovery_StarCode` | Destination Star Code | input | — | `star_code` |
+| `AutoRecovery_CustomMovement` | Custom Movement After Returning Home | switch | Yes | `Yes`, `No` |
+| `AutoRecovery_Movements` | Movement Steps | input | — | `steps` |
+
+| Key | Label | Type | Default case | Cases or inputs |
+| --- | --- | --- | --- | --- |
+| `CustomMovement_Movements` | Movement Steps | input | — | `steps` |

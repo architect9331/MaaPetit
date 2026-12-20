@@ -443,6 +443,7 @@ pub(super) fn extract_consignment_rows(raw: &Value, search: &str) -> Vec<Value> 
         .unwrap_or(&[]);
 
     let mut items: Vec<Value> = Vec::new();
+    let mut seen_ids: HashMap<String, usize> = HashMap::new();
     for (idx, entry) in listings.iter().enumerate() {
         let is_sold = !matches!(entry.get("sold"), None | Some(Value::Null) | Some(Value::Bool(false)));
         if is_sold {
@@ -471,6 +472,17 @@ pub(super) fn extract_consignment_rows(raw: &Value, search: &str) -> Vec<Value> 
         let id = json_id_str(entry.get("id"))
             .or_else(|| (!code.is_empty()).then(|| code.to_owned()))
             .unwrap_or_else(|| idx.to_string());
+        let base_id = match entry.get("slot").and_then(|v| v.as_u64()) {
+            Some(slot) => format!("rack-{id}-s{slot}"),
+            None => format!("rack-{id}"),
+        };
+        let seen = seen_ids.entry(base_id.clone()).or_insert(0);
+        *seen += 1;
+        let unique_id = if *seen == 1 {
+            base_id
+        } else {
+            format!("{base_id}-{seen}")
+        };
         let count = entry.get("n").and_then(|v| v.as_i64()).unwrap_or(1);
         let price = entry.get("price").and_then(|v| v.as_i64());
         let added = entry
@@ -479,7 +491,7 @@ pub(super) fn extract_consignment_rows(raw: &Value, search: &str) -> Vec<Value> 
             .and_then(|v| v.as_str())
             .unwrap_or("");
         items.push(json!({
-            "id": format!("rack-{id}"),
+            "id": unique_id,
             "item_name": name,
             "item_count": count,
             "price": price,
@@ -500,6 +512,7 @@ pub(super) fn extract_wanted_rows(raw: &Value, search: &str) -> Vec<Value> {
         .unwrap_or(&[]);
 
     let mut items: Vec<Value> = Vec::new();
+    let mut seen_ids: HashMap<String, usize> = HashMap::new();
     for (idx, entry) in requests.iter().enumerate() {
         let want = entry
             .get("want")
@@ -551,9 +564,17 @@ pub(super) fn extract_wanted_rows(raw: &Value, search: &str) -> Vec<Value> {
         let id = json_id_str(entry.get("id"))
             .or_else(|| (!uid.is_empty()).then(|| uid.to_owned()))
             .unwrap_or_else(|| idx.to_string());
+        let base_id = format!("req-{id}");
+        let seen = seen_ids.entry(base_id.clone()).or_insert(0);
+        *seen += 1;
+        let unique_id = if *seen == 1 {
+            base_id
+        } else {
+            format!("{base_id}-{seen}")
+        };
         let at = entry.get("at").and_then(|v| v.as_str()).unwrap_or("");
         items.push(json!({
-            "id": format!("req-{id}"),
+            "id": unique_id,
             "item_name": first_name,
             "item_count": first_qty,
             "price": price,

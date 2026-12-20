@@ -491,6 +491,16 @@ impl OverlayState {
     }
 
     fn should_poll(&self, window_exists: bool, tick: u32) -> bool {
+        // 保留收获事件监听，待机时跳过窗口探测。唤醒、隐藏和销毁仍须完成。
+        if self.options.watch_harvest
+            && !self.options.visible
+            && (!window_exists || self.window_is_hidden)
+            && !self.wakeup_requested
+            && !self.shutdown
+            && self.destroying_since.is_none()
+        {
+            return false;
+        }
         // 隐藏/未建窗时本就按 220ms 休眠，每轮直接探测游戏窗口，避免 220ms*4=880ms 双重降频
         self.wakeup_requested
             || self.shutdown
@@ -529,7 +539,9 @@ impl OverlayState {
         };
 
         let is_dynamic_island = self.options.ui_mode == "dynamic-island";
-        let island_telemetry_active = visible_now && is_dynamic_island;
+        // Resident catches must be able to wake a hidden island without creating a WebView.
+        let island_telemetry_active = is_dynamic_island
+            && (visible_now || (self.options.enabled && self.options.watch_harvest));
         let island_orb_hit = if is_dynamic_island
             && self.geometry.has_measured_size
             && self.geometry.resolved.css_width <= 170.0
@@ -1173,6 +1185,9 @@ impl OverlayState {
         }
         if !self.options.enabled {
             return !window_exists;
+        }
+        if self.options.watch_harvest && self.options.ui_mode == "dynamic-island" {
+            return false;
         }
         if !self.options.visible {
             return !window_exists || (self.window_is_hidden && !self.needs_config_emit(false));

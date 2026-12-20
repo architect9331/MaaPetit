@@ -1,18 +1,16 @@
 import { DisclosureSummary } from '@/components/ui/Disclosure';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { WORKBENCH_PROGRESS_RELOAD_EVENT } from '@/hooks/useSaveWorkbenchProgress';
-import { getRecipeName, LEGACY_RECIPE_ID_MAP } from '@/utils/cuisineRecipes';
+import { getRecipeName } from '@/utils/cuisineRecipes';
 import { CROP_CATALOG, type CropDef } from '@/utils/cropPlanting';
 import { cropDetails, dreamcrownNotes, recipesForCrop } from '@/utils/handbookCrops';
 import { uiLanguage } from '@/i18n';
-import { isVietnameseLanguage, localizedItemName, readKnownProgress } from '@/utils/handbook';
-import { cuisineById } from '@/utils/handbookCooking';
+import { isVietnameseLanguage, localizedItemName } from '@/utils/handbook';
+import { ownedRecipeIds } from '@/utils/cuisineOwnedRecipes';
+import { useCuisineRecordStore } from '@/stores/cuisineRecordStore';
 import { localizeFlowerText } from '@/utils/handbookFlowers';
 import { HandbookItemIcon } from './HandbookItemIcon';
 import { HandbookHero, HandbookLink, HandbookSection, handbookControl } from './HandbookUI';
-
-const recipeIds = new Set([...cuisineById.keys(), ...Object.keys(LEGACY_RECIPE_ID_MAP)]);
 
 function PlantingGrid({ names, label }: { names: string[]; label: string }) {
   return (
@@ -161,34 +159,16 @@ function resolveNoteLocale(language: string): NoteLocale | null {
 
 export function CropHandbookDetail({ crop, owned, onToggle, onRadiant, onRecipe }: Props) {
   const { t, i18n } = useTranslation();
-  const [, setRecipeRev] = useState(0);
+  // 「可以做的菜」上的勾：料理食谱工作台当前账号的图鉴收集
+  const cuisineRecord = useCuisineRecordStore((state) => state.view?.record ?? null);
+  const knownRecipes = useMemo(() => ownedRecipeIds(cuisineRecord), [cuisineRecord]);
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
-    const onReload = (event: Event) => {
-      if ((event as CustomEvent<string>).detail === 'maapetit-cuisine-owned-v1') {
-        setRecipeRev((rev) => rev + 1);
-      }
-    };
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === null || event.key === 'maapetit-cuisine-owned-v1') {
-        setRecipeRev((rev) => rev + 1);
-      }
-    };
-    window.addEventListener(WORKBENCH_PROGRESS_RELOAD_EVENT, onReload);
-    window.addEventListener('storage', onStorage);
-    return () => {
-      window.removeEventListener(WORKBENCH_PROGRESS_RELOAD_EVENT, onReload);
-      window.removeEventListener('storage', onStorage);
-    };
+    if (!useCuisineRecordStore.getState().view) void useCuisineRecordStore.getState().load();
   }, []);
   const lang = uiLanguage(i18n.language);
   const isZh = lang.toLowerCase().startsWith('zh');
   const noteLocale = resolveNoteLocale(lang);
   const detail = cropDetails[crop.seedId];
-  const knownRecipes = readKnownProgress('maapetit-cuisine-owned-v1', recipeIds);
-  for (const [oldId, id] of Object.entries(LEGACY_RECIPE_ID_MAP)) {
-    if (knownRecipes.has(oldId)) knownRecipes.add(id);
-  }
   const recipes = recipesForCrop(crop.seedId);
   if (!detail) return null;
   const seedName = localizedItemName(detail.seedName, detail.seedEnName, i18n.language);

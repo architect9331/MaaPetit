@@ -19,7 +19,7 @@ import threading
 import cv2
 import numpy as np
 
-from maapetit.agent.coastal_ai import _OnnxNet, _infer_net, _load_onnx_net, _net_backend_name
+from maapetit.agent.coastal_ai import _OnnxNet, _get_model, _infer_net, _load_onnx_net, _net_backend_name, _net_ready
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.img_types import Frame
 from maapetit.agent.ort_ctypes import OrtCtypesSession
@@ -62,7 +62,7 @@ class ChopTileSegmenterAI:
 
     @property
     def ready(self) -> bool:
-        return self._net is not None
+        return _net_ready(self._net)
 
     @property
     def backend(self) -> str:
@@ -127,19 +127,8 @@ class ChopTileSegmenterAI:
         )
 
 
-_chop_tile_seg_lock = threading.Lock()
-_chop_tile_seg_singleton: ChopTileSegmenterAI | None = None
-_chop_tile_seg_init_attempted: bool = False
+_chop_tile_seg_singletons: dict[bool, ChopTileSegmenterAI | None] = {}
 
 
 def get_chop_tile_segmenter() -> ChopTileSegmenterAI | None:
-    """Return the shared `ChopTileSegmenterAI` singleton if `chop_tile_seg.onnx` is present and valid."""
-    global _chop_tile_seg_singleton, _chop_tile_seg_init_attempted
-    if _chop_tile_seg_init_attempted:
-        return _chop_tile_seg_singleton
-    with _chop_tile_seg_lock:
-        if not _chop_tile_seg_init_attempted:
-            seg = ChopTileSegmenterAI()
-            _chop_tile_seg_singleton = seg if seg.ready else None
-            _chop_tile_seg_init_attempted = True
-    return _chop_tile_seg_singleton
+    return _get_model(_chop_tile_seg_singletons, ChopTileSegmenterAI)

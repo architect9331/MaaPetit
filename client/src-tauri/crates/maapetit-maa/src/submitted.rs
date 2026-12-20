@@ -11,6 +11,12 @@ pub struct BuiltinTask {
 
 const ORDINARY: &[BuiltinTask] = &[
     BuiltinTask {
+        key: "start_game",
+        entry: "MaaPetit_StartGame",
+        zh: "启动游戏",
+        en: "Launch Game",
+    },
+    BuiltinTask {
         key: "claim_mail",
         entry: "MaaPetit_ClaimMail",
         zh: "领取飞件箱",
@@ -63,6 +69,18 @@ const ORDINARY: &[BuiltinTask] = &[
         entry: "MaaPetit_AutoCook",
         zh: "自动做菜",
         en: "Auto-Cooking",
+    },
+    BuiltinTask {
+        key: "cooking_inventory_scan_next",
+        entry: "MaaPetit_CookingInventoryScanNext",
+        zh: "扫描料理库存（重构版）",
+        en: "Scan Cooking Inventory (Refactored)",
+    },
+    BuiltinTask {
+        key: "cooking_recipe_scan_next",
+        entry: "MaaPetit_CookingRecipeScanNext",
+        zh: "扫描料理菜谱（重构版）",
+        en: "Scan Cooking Recipes (Refactored)",
     },
     BuiltinTask {
         key: "shop_bulk_buy",
@@ -192,6 +210,17 @@ impl SubmittedJobs {
             .or_insert(Some((position, task)));
     }
 
+    pub fn extend_shifted(&mut self, offset: usize, other: &Self) {
+        for (&id, slot) in &other.0 {
+            match slot {
+                Some((position, task)) => self.register(id, offset + position, *task),
+                None => {
+                    self.0.insert(id, None);
+                }
+            }
+        }
+    }
+
     pub fn lookup(&self, id: i64) -> Option<(usize, Option<BuiltinTask>)> {
         self.0.get(&id).copied().flatten()
     }
@@ -293,5 +322,27 @@ mod tests {
             first.accepted(id, 1, entry, Some(key));
             assert_eq!(first.lookup(id), Some((1, None)));
         }
+    }
+
+    #[test]
+    fn extend_shifted_preserves_multi_segment_positions_and_invalidates_collisions() {
+        let mut all = SubmittedJobs::default();
+        let mut seg0 = SubmittedJobs::default();
+        seg0.accepted(11, 1, "MaaPetit_CloseGame", Some("close_game"));
+        all.extend_shifted(0, &seg0);
+
+        let mut seg1 = SubmittedJobs::default();
+        seg1.accepted(21, 1, "MaaPetit_StartGame", Some("start_game"));
+        seg1.accepted(22, 2, "MaaPetit_ClaimMail", Some("claim_mail"));
+        all.extend_shifted(2, &seg1);
+
+        assert_eq!(all.lookup(11), Some((1, BuiltinTask::named("close_game"))));
+        assert_eq!(all.lookup(21), Some((3, BuiltinTask::named("start_game"))));
+        assert_eq!(all.lookup(22), Some((4, BuiltinTask::named("claim_mail"))));
+
+        let mut colliding = SubmittedJobs::default();
+        colliding.accepted(21, 1, "MaaPetit_ClaimMail", Some("claim_mail"));
+        all.extend_shifted(4, &colliding);
+        assert!(all.lookup(21).is_none());
     }
 }

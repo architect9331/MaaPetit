@@ -403,6 +403,12 @@ def _has_friendship_completion_cue(frame: Frame) -> bool:
     for label, (left, top, width, height, area) in enumerate(components[1:], start=1):
         if not (72 <= width <= 170 and 40 <= height <= 106 and 1800 <= area <= 9000):
             continue
+        # The paired stars are centered. Sloping banks can enter from two adjacent
+        # edges of this ROI without the dense, flat top of a horizontal bank.
+        # A horizontal bank can also end before reaching the center line.
+        touches_side = left == 0 or left + width == w
+        if touches_side and (top == 0 or top + height == h or width <= w // 2):
+            continue
         # A pond bank over dark water can look gold and dense like overlapping stars.
         # Unlike the star tips, its flat upper edge fills nearly the entire top fifth (#845).
         if area >= 0.75 * width * height:
@@ -415,7 +421,13 @@ def _has_friendship_completion_cue(frame: Frame) -> bool:
 
 def has_fishing_social_popup(frame: Frame) -> bool:
     """Gate OCR for the two social popups that can cover the fishing HUD."""
-    return detect_friend_summary_popup(frame) is not None or _has_friendship_completion_cue(frame)
+    return _social_popup_cue(frame) is not None
+
+
+def _social_popup_cue(frame: Frame) -> str | None:
+    if detect_friend_summary_popup(frame) is not None:
+        return "友邻摘要"
+    return "好友完成星标" if _has_friendship_completion_cue(frame) else None
 
 
 def _guide_pill_box(bgr: Frame) -> tuple[int, int, int, int] | None:
@@ -515,7 +527,12 @@ def has_blocking_popup_cue(frame: Frame) -> bool:
     Used by the cast / bite-wait / reel loops to decide when the OCR-backed
     `dismiss_blocking_popup(...)` pass is worth its cost.
     """
-    return has_fishing_social_popup(frame) or has_fishing_guide_popup(frame)
+    return blocking_popup_cue(frame) is not None
+
+
+def blocking_popup_cue(frame: Frame) -> str | None:
+    """First matching visual cue, not an OCR-confirmed dialog."""
+    return _social_popup_cue(frame) or ("功能引导按钮" if has_fishing_guide_popup(frame) else None)
 
 
 def _matches_friendship_completion(runtime: RuntimeProtocol, frame: Frame) -> bool:

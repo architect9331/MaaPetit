@@ -1,4 +1,5 @@
 import { DisclosureChevron } from '@/components/ui/Disclosure';
+import { resolveIslandPanels, type HarvestActivity } from '@/utils/harvestIsland';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
@@ -19,7 +20,7 @@ import type {
   FishingIslandTheme,
   FishingOverlayUiMode,
 } from '@/types/config';
-import { resolvePreferredAccountKey } from '@/utils/fishingAccounts';
+import { createFishingOverlayLoader } from '@/utils/fishingOverlayLoader';
 import { localizedCreatureName } from '@/utils/handbookCreatures';
 import {
   applyIncomingOverlayConfig,
@@ -44,6 +45,7 @@ interface OverlayBackendConfig {
   opacity: number;
   headerHeight?: number;
   fishingActive: boolean;
+  harvest?: HarvestActivity | null;
   preview?: boolean;
   language?: string | null;
   uiMode?: FishingOverlayUiMode;
@@ -133,7 +135,7 @@ function SpeciesRow({ item }: { item: OverlaySpeciesItem }) {
 
 export function FishingOverlayApp() {
   const { t, i18n } = useTranslation();
-  const [config, setConfig] = useState<OverlayBackendConfig>(DEFAULT_CONFIG);
+  const [windowConfig, setConfig] = useState<OverlayBackendConfig>(DEFAULT_CONFIG);
   const [stats, setStats] = useState<FishingStatsResponse | null>(null);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [islandVisualState, setIslandVisualState] = useState<IslandVisualState>('pill');
@@ -143,6 +145,7 @@ export function FishingOverlayApp() {
   const headerRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
   const visibleRef = useRef(false);
+  const { harvest, fishing: config } = resolveIslandPanels(windowConfig);
   visibleRef.current = config.visible;
 
   useEffect(() => {
@@ -153,30 +156,14 @@ export function FishingOverlayApp() {
     }
   }, [config.language, i18n]);
   const lastConfigSeqRef = useRef(-1);
-  const statsReqSeqRef = useRef(0);
-
-  const loadStats = useCallback(async () => {
-    if (!isTauri() || !visibleRef.current) return;
-    const reqSeq = ++statsReqSeqRef.current;
-    try {
-      let res = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey: null });
-      if (reqSeq !== statsReqSeqRef.current || !visibleRef.current) return;
-      const preferredKey = resolvePreferredAccountKey(
-        res.accounts ?? [],
-        null,
-        res.selected_key,
-        res.multi_account_enabled !== false,
-      );
-      if (preferredKey !== res.selected_key) {
-        res = await invoke<FishingStatsResponse>('get_fishing_stats', { accountKey: preferredKey });
-        if (reqSeq !== statsReqSeqRef.current || !visibleRef.current) return;
-      }
-      setStats(res);
+  const statsLoader = useMemo(() => createFishingOverlayLoader(
+    (accountKey) => invoke<FishingStatsResponse>('get_fishing_stats', { accountKey }),
+    (response) => {
+      if (!visibleRef.current) return;
+      setStats(response);
       setNowTick(Date.now());
-    } catch {
-      // 悬浮窗读取失败时静默保持上一帧数据
-    }
-  }, []);
+    },
+  ), []);
 
   // 先注册配置事件监听，再拉取初始配置快照；通过单调 configSeq 防止旧快照覆盖新事件
   useEffect(() => {
@@ -218,7 +205,7 @@ export function FishingOverlayApp() {
 
     void listen('fishing-stats-changed', () => {
       if (!disposed && visibleRef.current) {
-        void loadStats();
+        void statsLoader.refresh();
       }
     }).then((fn) => {
       if (disposed) fn();
@@ -229,21 +216,21 @@ export function FishingOverlayApp() {
       disposed = true;
       unlisteners.forEach((fn) => fn());
     };
-  }, [loadStats]);
+  }, [statsLoader]);
 
-  // 挂机期间 2 秒轮询，空闲时 5 秒轮询；窗口隐藏时暂停轮询并使在途请求失效，重新显示时统一触发刷新
   useEffect(() => {
-    if (!config.visible) {
-      statsReqSeqRef.current += 1;
-      return;
-    }
-    void loadStats();
+    if (!isTauri() || !config.visible) return;
+    void statsLoader.refresh();
+    return statsLoader.invalidate;
+  }, [config.visible, statsLoader]);
+
+  // 切换挂机状态只调整轮询间隔，避免与任务结束时的统计变更通知重复刷新。
+  useEffect(() => {
+    if (!isTauri() || !config.visible) return;
     const intervalMs = config.fishingActive ? 2000 : 5000;
-    const timer = window.setInterval(() => {
-      void loadStats();
-    }, intervalMs);
+    const timer = window.setInterval(statsLoader.poll, intervalMs);
     return () => window.clearInterval(timer);
-  }, [config.visible, config.fishingActive, loadStats]);
+  }, [config.visible, config.fishingActive, statsLoader]);
 
   const vm = useMemo(
     () => buildFishingOverlayViewModel(stats, new Date(nowTick)),
@@ -264,7 +251,7 @@ export function FishingOverlayApp() {
     layoutEvent: 'fishing-overlay-layout',
     fallbackHeaderHeight: isDynamicIsland ? 106 : 36,
     layoutKey: isDynamicIsland
-      ? `island:${islandVisualState}:${islandScope}:${islandDrawerTab}:${islandVm.speciesCount}:${islandVm.hourlySlots.length}`
+      ? `island:${harvest?.scene ?? 'fish'}:${harvest?.caught ? harvest.top.length : -1}:${islandVisualState}:${islandScope}:${islandDrawerTab}:${islandVm.speciesCount}:${islandVm.hourlySlots.length}`
       : `classic:${config.collapsed ? 'c' : 'e'}:${vm.speciesCount}:${vm.hourlySlots.length}`,
   });
 
@@ -382,6 +369,8 @@ export function FishingOverlayApp() {
   if (isDynamicIsland) {
     return (
       <FishingDynamicIsland
+        key={harvest?.scene ?? 'fish'}
+        harvest={harvest}
         rootRef={rootRef}
         headerRef={headerRef}
         fitTransformStyle={fitTransformStyle}
@@ -389,8 +378,8 @@ export function FishingOverlayApp() {
         stats={stats}
         dataScope={islandScope}
         onDataScopeChange={setIslandScope}
-        visible={config.visible}
-        hasStats={stats !== null}
+        visible={windowConfig.visible}
+        hasStats={!harvest && stats !== null}
         position={config.position}
         opacity={config.opacity}
         fishingActive={config.fishingActive}

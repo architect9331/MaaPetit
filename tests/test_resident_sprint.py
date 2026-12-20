@@ -63,6 +63,9 @@ class TestResidentAutoSprint(unittest.TestCase):
     def test_assist_only_taps_shift_during_foreground_movement(self) -> None:
         for enabled, moving, foreground, running, dialogue, expected in (
             (True, True, True, False, False, 1),
+            (True, True, True, (True, False, True, True), False, 0),
+            (True, True, True, (True, False, False, True), False, 0),
+            (True, True, True, (True, False, False, False), False, 1),
             (False, True, True, False, False, 0),
             (True, False, True, False, False, 0),
             (True, True, False, False, False, 0),
@@ -89,7 +92,8 @@ class TestResidentAutoSprint(unittest.TestCase):
                 exp._choice_mode = lambda: "first"
                 exp._choice_blacklist_config = lambda: (True, (), ())
                 exp.log = Mock()
-                exp._capture_assist = Mock(return_value=sprint_frame(running=running))
+                states = iter(running if isinstance(running, tuple) else [running] * 8)
+                exp._capture_assist = Mock(side_effect=lambda: sprint_frame(running=next(states, True)))
 
                 def wait(seconds):
                     nonlocal current
