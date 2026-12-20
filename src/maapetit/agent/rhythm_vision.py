@@ -1691,7 +1691,9 @@ def run_rhythm_session(
                     _record_host(frame, ts)
                 # Run at full capture speed (~50-60 FPS) during LISTEN; only yield if faster than 65 FPS.
                 elapsed = now_fn() - loop_start
-                if not real_clock:
+                if not real_clock or audio_active:
+                    # Audio mode has no frame to catch: the audio clock gives its phase and
+                    # times its presses, so its poll sleeps instead of spinning.
                     wait = max(0.0, LISTEN_MIN_STEP_SEC - elapsed)
                     if wait > 0.002 and not sleep_fn(wait):
                         break

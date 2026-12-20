@@ -1259,6 +1259,34 @@ class TestRhythmSessionAudioOnly(unittest.TestCase):
                 self.assertEqual(audio.begun_at, [100.0])
                 self.assertEqual(audio.ended, 1)
 
+    def test_audio_listen_sleeps_on_the_real_clock(self) -> None:
+        # No frame to catch in audio mode: the LISTEN poll sleeps between phase reads
+        # instead of spinning out the precision wait the vision bars need.
+        class ListenAudio(_FakeAudio):
+            def banner_phase(self, now: float) -> str | None:
+                self.phase_calls += 1
+                return "LISTEN"
+
+        audio = ListenAudio([0.0], [])
+        polls = iter(range(12))
+        waits: list[float] = []
+
+        def pause(sec: float) -> bool:
+            waits.append(sec)
+            return True
+
+        with mock.patch.object(rv, "_precision_wait", side_effect=AssertionError("spun")) as spin:
+            res = rv.run_rhythm_session(
+                _FakeAdapter(), _FakeController([0.0]), _NoVision(),
+                capture_frame=_no_capture, sleep_fn=pause, is_stopped=lambda: next(polls, None) is None,
+                now_fn=rv.wall_time.perf_counter, initial_phase="LISTEN", audio=audio,
+            )
+        self.assertEqual(res.outcome, "stopped")
+        spin.assert_not_called()
+        self.assertGreaterEqual(audio.phase_calls, 10)
+        self.assertTrue(waits)
+        self.assertTrue(all(0.002 < w <= 0.015 for w in waits), waits)
+
     def test_audio_mode_ends_when_the_phase_clock_stops(self) -> None:
         clock = [100.0]
         res, _ = _run_audio_session(clock, _FakeAudio(clock, []))
