@@ -195,6 +195,25 @@ class TestRuntimeSession(unittest.TestCase):
         self.assertIsNone(rt._feed_thread)
         self.assertTrue(capture.readers[0].closed)
 
+    def test_a_play_banner_reads_back_to_the_whoosh_of_its_listen_bar(self) -> None:
+        # A PLAY banner's LISTEN bar began up to PLAY_WHOOSH_MAX_BAR earlier (a slow
+        # song's 2.82-3.2 s): PREROLL_SEC alone would never feed its whoosh.
+        rt, capture = _started_runtime()
+        detector = _RecordingDetector()
+        rt.detector = detector  # type: ignore[assignment]
+        now = time.perf_counter()
+        for i in range(300):   # the capture's 6 s of history
+            capture.push(now - 6.0 + i * BLOCK_SEC, samples=np.full(HOP, 0.01))
+        with mock.patch.object(rar, "beat_from_countdown", return_value=None):
+            self.assertTrue(rt.begin_session(now, "PLAY"))
+            last = capture.blocks[-1].t
+            self.assertTrue(_wait_for(lambda: bool(detector.fed) and detector.fed[-1][0] == last))
+            rt.end_session()
+        since = now - rar.BANNER_LAG_SEC - rar.PLAY_WHOOSH_MAX_BAR - WINDOW_LEN / SR
+        self.assertGreaterEqual(detector.fed[0][0], since)
+        self.assertLess(detector.fed[0][0], since + BLOCK_SEC)
+        self.assertLess(detector.fed[0][0], now - rar.PREROLL_SEC - 1.0)
+
     def test_end_session_wakes_a_waiting_feed_thread(self) -> None:
         rt, capture = _started_runtime()
         with mock.patch.object(rar, "_READ_TIMEOUT", 30.0):

@@ -59,7 +59,9 @@ that recorded no sound before the banner (a muted game) runs the session on visi
 Tunables
 --------
 - ``PREROLL_SEC = 2.6``: audio replayed into the detector at ``begin_session`` so a
-  whoosh that fired just before the visual banner is not lost.
+  whoosh that fired just before the visual banner is not lost. On a PLAY banner it goes
+  back to ``PLAY_WHOOSH_MAX_BAR`` (and a scan window) before the banner instead, for the
+  whoosh of its LISTEN bar (``_preroll_since``).
 - ``COUNTDOWN_WINDOW_SEC = 6.0``: audio searched for the 3-2-1 count-in. The capture
   keeps 6 s of history by default, which covers both.
 
@@ -95,6 +97,7 @@ from maapetit.agent.rhythm_audio import (
     HOP,
     HPSS_WIN,
     SR,
+    WINDOW_LEN,
     Note,
     RhythmAudioDetector,
     beat_from_countdown,
@@ -468,7 +471,7 @@ class RhythmAudioRuntime:
                     self._opening_lag = opening_banner_beat(counts) * bar / 4.0
         self._active = True
         self._next_position = None
-        self._reader = self.capture.reader(since=now - PREROLL_SEC)
+        self._reader = self.capture.reader(since=self._preroll_since(now))
         self._feed_thread = threading.Thread(
             target=self._feed_loop,
             args=(self._reader,),
@@ -477,6 +480,17 @@ class RhythmAudioRuntime:
         )
         self._feed_thread.start()
         return True
+
+    def _preroll_since(self, now: float) -> float:
+        """Capture time the session's reader starts at: ``PREROLL_SEC`` before ``now``, and
+        on a PLAY banner early enough for the whoosh of its LISTEN bar, which began up to
+        ``PLAY_WHOOSH_MAX_BAR`` before it (``_start_clock``), plus the detector's scan window
+        (one clock: the banner's time is a capture time)."""
+        since = now - PREROLL_SEC
+        if self.initial_phase == "PLAY" and self.initial_ts is not None:
+            shown = self.initial_ts - BANNER_LAG_SEC
+            since = min(since, shown - PLAY_WHOOSH_MAX_BAR - WINDOW_LEN / SR)
+        return since
 
     def end_session(self) -> None:
         if not self._active:
