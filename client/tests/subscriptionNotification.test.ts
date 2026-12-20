@@ -93,3 +93,30 @@ it('keeps a new host recipient independent of the subscription producer', async 
     token: 'plan', title: 'title', body: 'message',
   });
 });
+
+it.each(['shopping', 'vegetablePrice', 'starOrder'] as const)(
+  'settles one %s request even if the original WeChat grant was revoked',
+  async kind => {
+    vi.stubEnv('VITE_CLAWBOT_LAB', '0');
+    setWeixinSession('original', true);
+    const chat = { id: 'original', type: 'clawbotLive' };
+    const hook = { id: 'hook', type: 'customWebhook' };
+    const receipts = [
+      { ...chat, success: false, status: 'failed', safeErrorCode: 'weixin_revoked' },
+      { ...hook, success: true, status: 'accepted' },
+    ];
+    vi.mocked(invoke).mockResolvedValueOnce({ token: 'old', requestId: 'r', recipients: [chat, hook] })
+      .mockResolvedValueOnce(receipts);
+    const plan = await beginSubscriptionNotification(kind);
+    setWeixinSession('replacement', true);
+    expect(await plan?.submit('title', 'line 1\nline 2')).toMatchObject({
+      requestId: 'r', outcome: 'accepted', receipts,
+    });
+    expect(vi.mocked(invoke).mock.calls).toEqual([
+      ['begin_subscription_notification', { kind }],
+      ['submit_subscription_notification', { token: 'old', title: 'title', body: 'line 1\nline 2' }],
+    ]);
+    expect(automaticWeixin()?.id).toBe('replacement');
+    expect(finish).not.toHaveBeenCalled();
+  },
+);

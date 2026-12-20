@@ -1058,6 +1058,30 @@ mod tests {
     }
 
     #[test]
+    fn scheduled_failure_never_promotes_unknown_labels_or_changes_plain_for_qq() {
+        let start = Utc.with_ymd_and_hms(2026, 12, 31, 23, 59, 0).unwrap().timestamp_millis();
+        let unknown = BuiltinTask::named("custom\ntoken=secret123456 https://example.invalid");
+        assert!(unknown.is_none());
+        let report = RunReport::new(ReportOutcome::Failed, Trigger::Schedule, start, start + 120_000)
+            .with_jobs(1, vec![], vec![ReportJob::new(1, unknown)]);
+        for language in ["zh-CN", "en-US"] {
+            let render = |qq| report.render_delivery(&Utc, Some(language), true, true, None, qq);
+            let (title, plain, None) = render(false) else { panic!("unexpected Markdown") };
+            let (heading, body, markdown) = render(true);
+            assert_eq!((&heading, &body), (&title, &plain));
+            let markdown = markdown.unwrap();
+            assert!(markdown.contains("**"));
+            assert!(!plain.contains("**"));
+            for text in [&plain, &markdown] {
+                assert!(text.contains("01-01"));
+                assert!(text.contains("#1"));
+                assert!(!text.contains("secret123456"));
+                assert!(!text.contains("example.invalid"));
+            }
+        }
+    }
+
+    #[test]
     fn final_statuses_and_cross_day_time_use_native_evidence() {
         let start = Utc
             .with_ymd_and_hms(2026, 12, 16, 23, 55, 0)

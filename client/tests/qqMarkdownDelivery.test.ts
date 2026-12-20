@@ -193,3 +193,10 @@ it.each(['accepted', 'failed'] as const)('ignores a second click after a fast %s
     vi.useRealTimers();
   }
 });
+
+it.each(['markdown', 'plain'] as const)('tests disabled QQ drafts once in %s format', async format => {
+  const config = { ...qq, id: 'draft-' + format, enabled: false, format };
+  invoke.mockReset().mockResolvedValueOnce({ id: config.id, type: config.type, success: true });
+  await testExternalNotification(config, 'en-US');
+  expect(invoke).toHaveBeenCalledExactlyOnceWith('test_external_notification_v2', { config, locale: 'en-US' });
+});
