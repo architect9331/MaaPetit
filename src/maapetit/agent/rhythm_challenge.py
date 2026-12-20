@@ -11,11 +11,11 @@ import numpy as np
 
 from maapetit.agent import diagnostics
 from maapetit.agent.client_config import parse_custom_param
-from maapetit.agent.daily.runtime import OCRHit, RESOURCE, Runtime
+from maapetit.agent.daily.runtime import OCRHit, Runtime
 from maapetit.agent.game_view import panel_point
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.controller import relative_camera
-from maapetit.agent.navigation.pitch_control import PitchController
+from maapetit.agent.rhythm_sign import SignSearch
 from maapetit.agent.rhythm_vision import RhythmVision, run_rhythm_session
 from maapetit.agent.runtime_paths import data_directory
 from maapetit.agent.task_control import FocusLost, active_session, task_time
@@ -74,37 +74,6 @@ class Screen:
                     and self.find("^Tab$", (1100, 510, 180, 180)))
 
 
-class SignupTargets:
-    """Find the illustrated signup sign from the stage and plaza."""
-
-    def __init__(self):
-        self.sizes: list[Frame] = []
-        for filename in (
-            "signup_sign.png",
-            "signup_sign_stage.png",
-            "signup_sign_plaza.png",
-            "signup_sign_stage_face.png",
-            "signup_sign_stage_board.png",
-        ):
-            path = RESOURCE / "image" / "rhythm" / filename
-            source = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
-            for width in (12, 15, 19, 24, 30, 38, 48, 60, 76, 96, 120):
-                height = round(width * source.shape[0] / source.shape[1])
-                self.sizes.append(cv2.resize(source, (width, height), interpolation=cv2.INTER_AREA))
-
-    def locate(self, frame: Frame) -> tuple[float | None, float]:
-        scene = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
-        best = 0.0
-        offset = None
-        for template in self.sizes:
-            scores = cv2.matchTemplate(scene, template, cv2.TM_CCOEFF_NORMED)
-            _, score, _, (x, _) = cv2.minMaxLoc(scores)
-            if score > best:
-                best = score
-                offset = (x + template.shape[1] / 2) / 640 - 0.5
-        return (offset if best > 0.77 else None), best
-
-
 def selected(frame: Frame, hit: OCRHit) -> bool:
     """The active track and difficulty have a yellow background behind the lettering."""
     x, y, w, h = hit.box
@@ -153,14 +122,13 @@ class RhythmChallenge(Runtime):
         if not vision.ready:
             self.log("缺少节奏挑战演奏模板。")
             return False
-        targets = SignupTargets()
         completed = 0
         started = task_time.monotonic()
         self.log(f"计划完成 {rounds} 场节奏挑战，未满员时每 {interval} 秒尝试提前开始。")
         for index in range(rounds):
             round_start = task_time.monotonic()
             self.log(f"节奏挑战 {index + 1}/{rounds}：正在报名。")
-            if not self._signup(targets, vision, first=index == 0):
+            if not self._signup(vision, first=index == 0):
                 self.log("报名超时，请检查角色位置、报名交互提示或选曲界面。")
                 break
             if not self._match_and_play(vision, interval):
@@ -175,10 +143,9 @@ class RhythmChallenge(Runtime):
         self.log(f"节奏挑战共完成 {completed} 场，用时 {minutes} 分 {seconds} 秒。")
         return completed == rounds
 
-    def _signup(self, targets: SignupTargets, vision: RhythmVision, *, first: bool) -> bool:
-        self._sign_pitch: PitchController | None = None
-        self._pitch_generation = None
-        self._sign_angle = 0
+    def _signup(self, vision: RhythmVision, *, first: bool) -> bool:
+        search = None
+        generation = None
         submitted_at: float | None = None
         deadline = task_time.monotonic() + (45 if first else 100)
         while task_time.monotonic() < deadline and not self.stopped:
@@ -225,46 +192,31 @@ class RhythmChallenge(Runtime):
                 # matchmaking panel has finished loading.
                 if prompt and (submitted_at is None or task_time.monotonic() - submitted_at >= 2):
                     self._trace(f"交互 {prompt.text} {prompt.center}", frame)
+                    search = None
                     self.press_key("interact")
                     submitted_at = None
                 elif submitted_at is None and not first and (screen.world() or self.ui.is_main_hud(frame)):
-                    self._approach_target(targets)
+                    if search is None or generation != self._viewport_generation:
+                        search = SignSearch()
+                        generation = self._viewport_generation
+                    self._approach_target(search, frame)
                 else:
                     self._trace("等待报名提示或对话", frame)
             self.sleep(0.25)
         return False
 
-    def _approach_target(self, targets: SignupTargets) -> None:
+    def _approach_target(self, search: SignSearch, frame: Frame) -> None:
+        move = search.next_move(frame)
         self._foreground_guard(require_foreground=True)
         session = active_session()
-        generation = session.generation if session else None
-        if self._sign_pitch is None or self._pitch_generation != generation:
-            self._sign_pitch = PitchController.from_runtime(self, self._foreground_input())
-            self._pitch_generation = generation
-            self._sign_angle = 0
-
-        # Pitch 0.67 matched at both distances, 0.76 on stage and 0.50 beside the sign.
-        angles = (0.67, 0.76, 0.50)
-        for _ in angles:
-            angle = angles[self._sign_angle]
-            move = self._sign_pitch.set_pitch(angle, reanchor=False)
-            if not move.succeeded:
-                self.log(f"展牌搜索俯仰调整失败：{move.reason}", detail=True)
-                return
-            frame = self.capture()
-            offset, score = targets.locate(frame)
-            self._foreground_guard(require_foreground=True)
-            if session and session.generation != generation:
-                return
-            if offset is not None:
-                self._trace(f"识别到展牌 俯仰={angle:.2f} 偏移={offset:.3f} 匹配度={score:.3f}", frame)
-                if abs(offset) <= 0.05:
-                    self.hold_key("forward", 1.0)
-                else:
-                    relative_camera(self.controller, round(max(-300, min(300, offset * 1200))), 0)
-                return
-            self._sign_angle = (self._sign_angle + 1) % len(angles)
-        relative_camera(self.controller, 240, 0)
+        if self.stopped or (session and session.generation != self._viewport_generation):
+            search.reset()
+            return
+        self._trace(move.reason, frame)
+        if move.forward:
+            self.hold_key("forward", move.forward)
+        elif not relative_camera(self.controller, move.dx, move.dy):
+            search.reset()
 
     def _select_song(self, frame: Frame, screen: Screen) -> bool:
         track = screen.find("星空漫游指北", (75, 80, 445, 565))

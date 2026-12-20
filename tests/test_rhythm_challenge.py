@@ -36,30 +36,61 @@ def test_trace_write_failure_does_not_stop_task(tmp_path):
     runner.log.assert_called_once()
 
 
-@pytest.mark.parametrize("hit", [0, 1, 2, None])
-def test_sign_scan_tries_three_pitches_before_turning(monkeypatch, hit):
+def test_horizontal_search_changes_pitch_only_between_sweeps():
+    search = rhythm.SignSearch()
+    search.templates.clear()
+    blank = np.zeros((360, 640, 3), np.uint8)
+    moves = [search.next_move(blank) for _ in range(66)]
+    assert all(move.dx > 0 and not move.forward for move in moves)
+    assert [(i, m.dy) for i, m in enumerate(moves, 1) if m.dy] == [(22, -150), (44, 300), (66, -150)]
+
+
+def sign_scene(search, center):
+    frame = np.zeros((360, 640, 3), np.uint8)
+    sign = next(t for t in search.templates if t.shape[1] == 38)
+    frame[60:60 + sign.shape[0], center-19:center+19] = sign
+    return frame
+
+
+def test_tracking_preserves_sign_center_and_resets_after_focus_loss():
+    search = rhythm.SignSearch()
+    assert search.next_move(sign_scene(search, 220)).dx < 0
+    covered = sign_scene(search, 320)
+    covered[90:] = 0
+    search.templates.clear()
+    assert search.next_move(covered).forward == 1.0
+    search.reset()
+    assert search.next_move(covered).dx == 360
+
+
+@pytest.mark.parametrize("center, shift, probe", [(220, 100, True), (220, -100, False), (590, -160, False)])
+def test_lost_sign_recovery_is_bounded(center, shift, probe):
+    search = rhythm.SignSearch()
+    background = np.random.default_rng(1).integers(0, 160, (360, 640, 3), dtype=np.uint8)
+    frame = sign_scene(search, center)
+    frame[150:] = background[150:]
+    turn = search.next_move(frame)
+    search.templates.clear()
+    blank = np.zeros((360, 640, 3), np.uint8)
+    blank[150:] = np.roll(background[150:], shift, axis=1)
+    if probe:
+        assert search.next_move(blank).forward == 0.25
+    moves = [search.next_move(blank) for _ in range(3)]
+    assert moves[0].dx * turn.dx < 0
+    assert sum(m.dx for m in moves) == 0
+    assert not any(m.forward for m in moves)
+    assert search.next_move(blank).dx == 360
+
+
+def test_stale_frame_cannot_trigger_predicted_step(monkeypatch):
     runner = runtime()
-    runner.controller = Mock()
-    pitch = Mock()
-    pitch.set_pitch.return_value.succeeded = True
-    runner._sign_pitch = pitch
-    runner._pitch_generation = None
-    runner._sign_angle = 0
-    target = Mock()
-    target.locate.side_effect = [(0.02 if i == hit else None, 0.9) for i in range(3)]
-    turn = Mock()
-    monkeypatch.setattr(rhythm, "relative_camera", turn)
-    rhythm.RhythmChallenge._approach_target(runner, target)
-    attempts = 3 if hit is None else hit + 1
-    angles = [call.args[0] for call in pitch.set_pitch.call_args_list]
-    assert len(set(angles)) == attempts
-    assert target.locate.call_count == attempts
-    if hit is None:
-        turn.assert_called_once_with(runner.controller, 240, 0)
-        runner.hold_key.assert_not_called()
-    else:
-        turn.assert_not_called()
-        runner.hold_key.assert_called_once_with("forward", 1.0)
+    runner._viewport_generation = 1
+    monkeypatch.setattr(rhythm, "active_session", lambda: Mock(generation=2))
+    search = Mock()
+    search.next_move.return_value.forward = 0.25
+    rhythm.RhythmChallenge._approach_target(runner, search, runner.capture())
+    runner.hold_key.assert_not_called()
+    search.reset.assert_called_once()
 
 
 def test_host_prompt_does_not_trigger_signup_interaction():
@@ -67,10 +98,10 @@ def test_host_prompt_does_not_trigger_signup_interaction():
     runner.ui = Mock()
     runner.ui.is_main_hud.return_value = True
     runner.ocr.return_value = [label("阿莱", 905, 438)]
-    runner._approach_target.side_effect = lambda _: setattr(runner, "stopped", True)
+    runner._approach_target.side_effect = lambda *_: setattr(runner, "stopped", True)
     vision = Mock()
     vision.detect_banner.return_value = None
-    assert not rhythm.RhythmChallenge._signup(runner, Mock(), vision, first=False)
+    assert not rhythm.RhythmChallenge._signup(runner, vision, first=False)
     runner.press_key.assert_not_called()
     runner._approach_target.assert_called_once()
 
@@ -157,7 +188,7 @@ def test_visible_match_panel_prevents_signup_clicks_even_when_seats_unreadable()
     vision = Mock()
     vision.detect_banner.return_value = None
     runner.ocr.return_value = [label("提前开始", 329, 590), label("阿莱", 360, 480)]
-    assert rhythm.RhythmChallenge._signup(runner, Mock(), vision, first=False)
+    assert rhythm.RhythmChallenge._signup(runner, vision, first=False)
     runner.click_panel.assert_not_called()
     runner.click_box.assert_not_called()
     runner.press_key.assert_not_called()
@@ -173,7 +204,7 @@ def test_after_signup_confirmation_does_not_click_blank_during_transition():
         [label("阿莱", 360, 480)],
         [label("匹配中 3/4", 130, 36)],
     ]
-    assert rhythm.RhythmChallenge._signup(runner, Mock(), vision, first=True)
+    assert rhythm.RhythmChallenge._signup(runner, vision, first=True)
     runner.click_box.assert_called_once_with(confirm.box)
     runner.click_panel.assert_not_called()
     runner.press_key.assert_not_called()
@@ -200,7 +231,7 @@ def test_after_failed_signup_explicit_interaction_can_be_retried(monkeypatch):
     runner.ocr.side_effect = queue
     runner.sleep.side_effect = advance
     monkeypatch.setattr(rhythm.task_time, "monotonic", lambda: now)
-    assert rhythm.RhythmChallenge._signup(runner, Mock(), vision, first=True)
+    assert rhythm.RhythmChallenge._signup(runner, vision, first=True)
     assert 2.5 <= now <= 3.0
     runner.press_key.assert_called_once_with("interact")
     runner.click_panel.assert_not_called()
@@ -283,7 +314,7 @@ def test_full_team_goes_straight_to_stage_without_queue(intro):
     vision = Mock()
     vision.detect_banner.return_value = None
     runner.ocr.return_value = [label(intro, 610, 220)]
-    assert rhythm.RhythmChallenge._signup(runner, Mock(), vision, first=False)
+    assert rhythm.RhythmChallenge._signup(runner, vision, first=False)
     runner._approach_target.assert_not_called()
     runner.press_key.assert_not_called()
 
@@ -292,7 +323,7 @@ def test_direct_join_catches_dim_banner_before_ocr():
     runner = runtime()
     vision = Mock()
     vision.detect_banner.side_effect = [None, Mock(phase="LISTEN")]
-    assert rhythm.RhythmChallenge._signup(runner, Mock(), vision, first=True)
+    assert rhythm.RhythmChallenge._signup(runner, vision, first=True)
     runner.ocr.assert_not_called()
 
 
@@ -379,7 +410,7 @@ def test_signup_deadline(monkeypatch, first, limit):
     runner.ui = Mock()
     vision = Mock()
     vision.detect_banner.return_value = None
-    assert not rhythm.RhythmChallenge._signup(runner, Mock(), vision, first=first)
+    assert not rhythm.RhythmChallenge._signup(runner, vision, first=first)
     runner.capture.assert_called_once()
 
 
