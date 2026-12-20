@@ -3,7 +3,7 @@
 //! transition a live request from not_started to in_flight.
 use super::{
     report_reqwest_error, ChannelDeliveryResult, CurrentSegment, DeliveryCode, DeliveryPhase,
-    DeliveryStatus, NotificationChannelResult, NotificationConfig, NotificationOperation,
+    DeliveryStatus, NotificationChannelResult, NotificationOperation,
     RequestStage, SegmentState, CHANNEL_TIMEOUT_SECS,
 };
 use std::{
@@ -150,7 +150,8 @@ impl DeliveryProgress {
 
     pub(super) fn snapshot(
         &self,
-        config: &NotificationConfig,
+        id: &str,
+        kind: &str,
         timed_out: bool,
     ) -> ChannelDeliveryResult {
         let mut current_segment = self.segment;
@@ -202,8 +203,8 @@ impl DeliveryProgress {
         });
         ChannelDeliveryResult {
             legacy: NotificationChannelResult {
-                id: config.id.clone(),
-                kind: config.kind.clone(),
+                id: id.to_owned(),
+                kind: kind.to_owned(),
                 success: status == DeliveryStatus::Accepted,
                 error,
             },

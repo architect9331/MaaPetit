@@ -18,7 +18,7 @@ import {
   saveAggregatorItemSubscriptions,
   toDateTimeLocalValue,
 } from '@/aggregator/aggregatorItemSubscriptions';
-import { getConfiguredExternalNotificationConfigs } from '../src/utils/notificationConfig';
+import { getConfiguredExternalNotificationConfigs } from '@/notifications/channel';
 import { defaultExternalNotificationSettings } from '../src/types/config';
 import { marketItemName, resolvePrimaryChineseSearch } from '@/components/aggregator/aggregatorLocale';
 
@@ -212,7 +212,8 @@ describe('aggregator item subscriptions', () => {
         { id: 'empty-hook', type: 'customWebhook', url: '  ', headers: '', body: '' },
         { id: 'disabled-hook', type: 'customWebhook', enabled: false, url: 'https://example.com', headers: '', body: '' },
         { id: 'unbound-bot', type: 'qqBot', appId: 'app', appSecret: '', userOpenid: '' },
-        { id: 'ready-hook', type: 'customWebhook', url: 'https://example.com', headers: '', body: '' },
+        { id: 'invalid-body', type: 'customWebhook', url: 'https://example.com', headers: '', body: '' },
+        { id: 'ready-hook', type: 'customWebhook', url: 'https://example.com', headers: '', body: '{}' },
         { id: 'ready-bot', type: 'qqBot', appId: 'app', appSecret: 'secret', userOpenid: 'user' },
       ],
     } as const;

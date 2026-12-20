@@ -83,7 +83,7 @@ Bot 指令 → 回复发起私聊的会话
 
 - **渔获特殊通知。** `src/maapetit/agent/client_events.py` 发送事件。`delivery.rs` 的 `Catches` 按实例 ID 和事件 ID 保存最近 128 个组合。同名鱼可以来自不同收竿，鱼名不能作为去重键。特殊通知、间隔计时和本地动效彼此独立。 `components/RadiantCatchAurora.tsx` 读取 `delivery.radiantWhale` 选择本地样式。自动投递读取 `delivery.sendOnRadiantCatch`，不能用动效是否播放来判断送达。
 - **连续无渔获。** `no_catch.rs` 的 `Episodes` 按原生任务和周期去重。确认收鱼后才开始新周期。外发前再次检查实例、任务选项和当前状态，停止条件优先。
-- **购物和菜价。** `components/app/subscriptionNotifications/` 在查询前申请一次性计划。`subscriptionNotification.ts` 按渠道 ID 和类型匹配回执。任一渠道受理时整批为 `accepted`。否则只要有 `partial` 或 `unknown` 就返回 `unconfirmed`，防止同一提醒被自动重发。其余情况返回 `notAccepted`，由相应订阅逻辑决定后续检查。
+- **购物和菜价。** `components/app/subscriptionNotifications/` 在查询前申请一次性计划。星订单也通过 `services/subscriptionNotification.ts` 申请和提交计划。`notifications/receipts.ts` 按渠道 ID 和类型匹配回执。任一渠道受理时整批为 `accepted`。否则只要有 `partial` 或 `unknown` 就返回 `unconfirmed`，防止同一提醒被自动重发。其余情况返回 `notAccepted`，由相应订阅逻辑决定后续检查。
 - **星订单。** `client/src-tauri/src/commands/overlay/star_order/mod.rs` 记录已处理的小时，跨整点后只在首分钟发出 `star-order-hour`。`utils/useStarOrderReminder.ts` 在申请计划前后检查时间与开关。超过窗口不补发。该事件复用订阅投递接口，无需读取游戏画面。
 
 ## 新增事件或渠道
@@ -92,13 +92,13 @@ Bot 指令 → 回复发起私聊的会话
 
 1. 先定义哪一处能确认事件发生、用什么标识识别同一次执行，以及停止、重启和迟到事件如何处理。已有宿主状态足够时直接使用。需要 Agent 数据时验证来源与归属，避免解析日志计数。
 2. 每项偏好只设一个修改入口。任务周期放在任务选项中。全局偏好同时检查 `notification_revisions.rs` 中的 `SWITCHES` 和 `preference`。当前函数对未识别的偏好缺省返回真，新增默认关闭的选项需要明确处理。
-3. 复用 `Plan`、`track` 和 `dispatch`。把事件去重、异步等待及取消检查留在产生事件的模块。更新 `delivery_history.rs` 的 `Source`、`types/notificationDelivery.ts` 的 `HistorySource`、本地化文本和报告样例。
+3. 复用 `Plan`、`track` 和 `dispatch`。把事件去重、异步等待及取消检查留在产生事件的模块。更新 `delivery_history.rs` 的 `Source`、`notifications/delivery.ts` 的 `HistorySource`、本地化文本和报告样例。
 
 ### 新增渠道
 
 1. 先确定接收方身份和撤销条件。普通配置核对 `notifications/channel.ts`、`NotificationConfig` 与 `valid_automatic_destination`。活动会话还需要在准备请求时验证授权版本。不要让未知类型落入 Webhook 分支。
 2. 凭据字段同时覆盖 `maapetit-config/src/config_secrets.rs`、`redact.rs` 和 `web.rs`。验证锁定时保留原密文，分享、备份、Web 查询、日志和历史不泄露密钥。界面展示配置状态，不依赖协议实现。
-3. 在 `maapetit-notification/src/lib.rs` 处理格式、截止时间、分段和平台受理证据。同步更新 `ChannelKind`、`HistoryChannel`、错误码和单渠道测试权限。新渠道的受理结果会影响购物与菜价的整批判断。
+3. 在 `maapetit-notification/src/executor.rs` 注册目标并共享批次截止时间。通过 `submission.rs` 逐段复核许可，协议模块负责编码、分段和平台受理判断，参见 `webhook.rs`、`qq.rs`、`weixin/delivery.rs`。同步更新 `ChannelKind`、`HistoryChannel`、错误码和单渠道测试权限。新渠道的受理结果会影响购物与菜价的整批判断。
 4. 在 `components/settings/NotificationSection.tsx` 核对自动接收列表、测试和历史。预览使用 `notifications/reportExamples.json` 和 `reportPreview.ts`。将可复用的格式和配置判断放在不依赖界面或全局状态的模块，避免 `notifications` 和 `utils` 互相导入。
 
 ## 冲突与回归验证
@@ -121,3 +121,11 @@ uv run --frozen pytest tests/test_docs_and_mcp.py -v
 ```
 
 定位漏发时，先核对[投递历史与回执](notification-delivery-ipc.md)，再查对应事件的生成条件。构建和提交前检查见[测试、CI 与发布](testing-and-ci.md)。
+
+### 接收方身份与旧配置
+
+无 ID 的渠道按原始数组下标投影为 `__legacy_channel_idx_N__`。显式 ID 若以该命名空间或 `__explicit__:` 开头，运行时再加一层 `__explicit__:`。凭据仍按磁盘原 ID 打开，保存时恢复原 ID，锁定项的原始下标只用于回填。显式重号跨类型排除。订阅按类型和投影 ID 关联回执；旧宿主返回歧义结果时保留待确认状态。
+
+### 手测回执归属
+
+设置卡片按渠道类型与目标 ID 查找当前手测。草稿的投递字段改变、目标移除或锁定时立即撤销该卡片的展示资格。即使改回原值，也只有新一代手测可以创建展示状态。只改显示名或自动开关不撤销。宿主仍按原请求保存历史，自动投递不写手测栏。索引不存凭据、凭据片段或摘要。

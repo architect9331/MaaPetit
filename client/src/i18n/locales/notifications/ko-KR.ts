@@ -208,6 +208,7 @@ export default {
     sendWhenComplete: '실패 기록 없이 실행이 끝나면 전송',
     sendWhenError: "작업 실패 또는 예약 시작 실패 시 전송",
     channelAutomatic: "자동 전송",
+    duplicateId: '채널 ID가 중복되어 전송이 중지되었습니다. 잠금 해제 후 중복 채널을 하나씩 삭제하고 다시 추가하세요.',
     lockedChannelSummary: '다른 OS 계정으로 암호화되어 잠김(기존 설정 유지)',
     channelCustomWebhook: 'Custom Webhook',
     desktop: {

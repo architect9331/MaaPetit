@@ -3,7 +3,7 @@ import { NotificationPreview } from './NotificationPreview';
 import { useTranslation } from 'react-i18next';
 import { SwitchButton } from '@/components/FormControls';
 import { useOptionalShell } from '@/components/shell/ShellContext';
-import { catchPreviewLanguage } from '@/notifications/reportPreview';
+import { catchPreviewLanguage } from '@/services/reportPreview';
 import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
 import { useAppStore } from '@/stores/appStore';
 

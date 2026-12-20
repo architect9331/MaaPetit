@@ -83,7 +83,7 @@ The host checks task state outside the configuration lock, then marks submission
 
 - **Radiant catches.** `src/maapetit/agent/client_events.py` emits events. `Catches` in `delivery.rs` retains the last 128 pairs of instance ID and event ID. Different casts can yield the same fish name. Never use that name as a deduplication key. Catch reminders, interval timing and local effects operate independently. `components/RadiantCatchAurora.tsx` reads `delivery.radiantWhale` for the local style. Automatic delivery checks `delivery.sendOnRadiantCatch`. Playing the effect provides no evidence of delivery.
 - **No catch.** `Episodes` in `no_catch.rs` deduplicates by native task and episode. A confirmed catch starts a new period. Check the instance, task preference and current state again before sending. A stop takes priority.
-- **Shopping and prices.** `components/app/subscriptionNotifications/` requests a single-use plan before querying. `subscriptionNotification.ts` matches results by channel ID and type. Any accepted channel makes the batch `accepted`. Otherwise, any `partial` or `unknown` result yields `unconfirmed` to avoid automatic replay. The remaining case is `notAccepted`. Each subscription handler decides how to proceed.
+- **Shopping and prices.** `components/app/subscriptionNotifications/` requests a single-use plan before querying. Star orders use the same `services/subscriptionNotification.ts` service to open and submit plans. `notifications/receipts.ts` matches results by channel ID and type. Any accepted channel makes the batch `accepted`. Otherwise, any `partial` or `unknown` result yields `unconfirmed` to avoid automatic replay. The remaining case is `notAccepted`. Each subscription handler decides how to proceed.
 - **Star Order.** `client/src-tauri/src/commands/overlay/star_order/mod.rs` remembers the last processed hour and emits `star-order-hour` only in the first minute of a new hour. `utils/useStarOrderReminder.ts` checks the time and settings before and after requesting a plan. Missed windows are not replayed. The timer uses the subscription delivery API without inspecting game frames.
 
 ## Integrating a new event or channel
@@ -92,13 +92,13 @@ The host checks task state outside the configuration lock, then marks submission
 
 1. Define where the event is confirmed, how to identify one execution and how to handle stops, restarts and late events. Use existing host state when it suffices. For Agent data, verify provenance and ownership. Avoid deriving counts from logs.
 2. Give each preference one editing location. Task intervals belong in task options. For global settings, check both `SWITCHES` and `preference` in `notification_revisions.rs`. The latter defaults to true for unrecognized keys. Handle new opt-in settings explicitly.
-3. Reuse `Plan`, `track` and `dispatch`. Keep deduplication, asynchronous waits and cancellation checks with the event source. Update `Source` in `delivery_history.rs`, `HistorySource` in `types/notificationDelivery.ts`, translations and sample reports.
+3. Reuse `Plan`, `track` and `dispatch`. Keep deduplication, asynchronous waits and cancellation checks with the event source. Update `Source` in `delivery_history.rs`, `HistorySource` in `notifications/delivery.ts`, translations and sample reports.
 
 ### Add a channel
 
 1. Identify the destination and what revokes access. For saved targets, check `notifications/channel.ts`, `NotificationConfig` and `valid_automatic_destination`. Live sessions also require consent checks during request preparation. Keep unknown types out of the webhook branch.
 2. Cover credentials in `maapetit-config/src/config_secrets.rs`, `redact.rs` and `web.rs`. Preserve locked ciphertext. Verify that sharing, backups, web reads, logs and history do not expose secrets. The interface displays configuration state independently of transport details.
-3. Implement formatting, deadlines, segmentation and acceptance checks in `maapetit-notification/src/lib.rs`. Update `ChannelKind`, `HistoryChannel`, error codes and permissions for single-channel tests. A new acceptance path affects shopping and price settlement.
+3. Register the target in `maapetit-notification/src/executor.rs` and share the batch deadline. Use `submission.rs` for per-segment authorization. Keep encoding, segmentation and acceptance checks in the protocol adapter, as in `webhook.rs`, `qq.rs` and `weixin/delivery.rs`. Update `ChannelKind`, `HistoryChannel`, error codes and permissions for single-channel tests. A new acceptance path affects shopping and price settlement.
 4. Check automatic recipients, tests and history in `components/settings/NotificationSection.tsx`. Previews use `notifications/reportExamples.json` and `reportPreview.ts`. Keep reusable formatting and configuration checks independent of views and global state to avoid circular imports between `notifications` and `utils`.
 
 ## Merge risks and regression checks
@@ -121,3 +121,11 @@ uv run --frozen pytest tests/test_docs_and_mcp.py -v
 ```
 
 For missing messages, first inspect [delivery history and receipts](notification-delivery-ipc.md), then check the trigger for the relevant source. See [Testing, CI & Release](testing-and-ci.md) for build and submission checks.
+
+### Recipient identity and legacy settings
+
+Channels without IDs use their original array slot as __legacy_channel_idx_N__. Explicit IDs starting with that namespace or __explicit__: gain one __explicit__: prefix at runtime. Credential access uses the original stored ID. Saves restore that ID and use the original slot only to recover locked fields. Explicit duplicates are excluded across types. Subscriptions match receipts by type and projected ID and leave ambiguous legacy replies unconfirmed.
+
+### Manual receipt ownership
+
+Cards look up the current test by channel type and destination ID. Changes to delivery fields, removal, or locking revoke the display slot. Reverting an edit cannot restore it. Only a new test generation can recreate it. Renaming or changing automatic delivery preserves it. The host retains history by original request, and automatic reports never fill a test slot. The index stores no credentials, fragments, or digests.

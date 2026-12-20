@@ -208,6 +208,7 @@ export default {
     sendWhenComplete: '失敗が記録されずに実行が終了したときに送信',
     sendWhenError: "タスク失敗時または予定した起動の失敗時に送信",
     channelAutomatic: "自動送信",
+    duplicateId: 'ID が重複しているため配信を停止しました。ロック解除後、重複先を個別に削除して再登録してください。',
     lockedChannelSummary: '別のOSアカウントによりロック中（元の設定は保持されています）',
     channelCustomWebhook: 'Custom Webhook',
     desktop: {

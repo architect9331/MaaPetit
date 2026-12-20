@@ -162,6 +162,86 @@ mod tests {
     use serde_json::json;
 
     #[tokio::test]
+    async fn legacy_and_reserved_ids_round_trip_through_plan_and_dispatch() {
+        use axum::{http::StatusCode, routing::post, Router};
+        use std::collections::HashSet;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let router = Router::new()
+            .route("/accept", post(|| async { StatusCode::OK }))
+            .route("/reject", post(|| async { StatusCode::BAD_REQUEST }));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = AppConfigState::open(&root, &root);
+        let legacy = "__legacy_channel_idx_0__";
+        let escaped = format!("__explicit__:{legacy}");
+        let hook = |id: Option<&str>, route: &str| {
+            let mut item =
+                json!({"type":"customWebhook","url":format!("{url}/{route}"),"body":"{}"});
+            if let Some(id) = id {
+                item["id"] = json!(id);
+            }
+            item
+        };
+        config.commit(0, json!({"version":"1.0","instances":[],
+            "settings":{"externalNotification":{"delivery":{"enable":true},"configs":[
+                hook(None, "accept"), hook(Some(legacy), "reject"), hook(Some(&escaped), "accept"),
+                hook(Some("dup"), "accept"), hook(Some("dup"), "accept")
+            ]}}
+        })).unwrap();
+
+        let plan =
+            begin_subscription_notification(&config, SubscriptionKind::VegetablePrice).unwrap();
+        let ids: HashSet<_> = plan.recipients.iter().map(|r| r.identity().0).collect();
+        let twice = format!("__explicit__:{escaped}");
+        assert_eq!(plan.recipients.len(), 3);
+        assert_eq!(
+            ids,
+            HashSet::from([legacy, escaped.as_str(), twice.as_str()])
+        );
+        let send =
+            || submit_subscription_notification(&config, &plan.token, "test".into(), "body".into());
+        let receipts = send().await;
+        assert!(send().await.is_empty());
+        cancel_subscription_notification(&plan.token);
+        assert_eq!(receipts.len(), 3);
+        let actual: HashSet<_> = receipts
+            .iter()
+            .map(|r| (r.evidence().0, r.accepted()))
+            .collect();
+        assert_eq!(
+            actual,
+            HashSet::from([
+                (legacy, true),
+                (escaped.as_str(), false),
+                (twice.as_str(), true)
+            ])
+        );
+
+        let history = serde_json::to_value(crate::notification_delivery_history(&config)).unwrap();
+        let entry = &history["automatic"][0];
+        assert_eq!(entry["requestId"], plan.request_id);
+        let channels = entry["channels"].as_array().unwrap();
+        assert_eq!(channels.len(), 3);
+        assert_eq!(
+            channels
+                .iter()
+                .filter(|c| c["status"] == "accepted")
+                .count(),
+            2
+        );
+        assert_eq!(
+            channels.iter().filter(|c| c["status"] == "failed").count(),
+            1
+        );
+        assert!(!history.to_string().contains(legacy));
+        server.abort();
+        drop(config);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
     async fn desk_subscription_submits_the_batch_once_through_the_host() {
         use axum::{routing::post, Json, Router};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

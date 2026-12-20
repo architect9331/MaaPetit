@@ -1406,6 +1406,25 @@ fn seal_preserving_locked_with_store_and_view(
     client_in_degraded_view: bool,
 ) -> Result<SealPreservingOutcome, SecretError> {
     remove_legacy_webhooks(&mut incoming);
+    // Consume the original slot only at the desktop save boundary. A user
+    // supplied ID that looks like an old placeholder still owns its own AAD.
+    let mut legacy_slots = HashMap::new();
+    if let Some(channels) = incoming
+        .pointer_mut("/settings/externalNotification/configs")
+        .and_then(Value::as_array_mut)
+    {
+        for (index, channel) in channels.iter_mut().enumerate() {
+            let slot = channel
+                .as_object_mut()
+                .and_then(|c| c.remove("legacyChannelIndex"));
+            if let Some(slot) = slot
+                .and_then(|v| v.as_u64())
+                .filter(|_| channel["id"] == "")
+            {
+                legacy_slots.insert(index, slot as usize);
+            }
+        }
+    }
     let (snap, slot) = scan_locked_snapshot_with_slot(store, project, baseline);
     if !snap.has_locked_v2 {
         // If the desktop client last loaded a sanitized degraded view (e.g. while OS keyring
@@ -1444,6 +1463,27 @@ fn seal_preserving_locked_with_store_and_view(
         None
     };
 
+    // Never collapse two locked records onto the same explicit key.
+    let mut explicit = HashSet::new();
+    if let Some(channels) = baseline
+        .pointer("/settings/externalNotification/configs")
+        .and_then(Value::as_array)
+    {
+        for id in channels
+            .iter()
+            .filter_map(|c| c["id"].as_str())
+            .filter(|s| !s.is_empty())
+        {
+            if !explicit.insert(id)
+                && snap.records.keys().any(|key| {
+                    matches!(key,
+                ExternalNotificationKey {channel_id, ..} if channel_id == id)
+                })
+            {
+                return Err(SecretError::mixed_key_rejected());
+            }
+        }
+    }
     // 1. Backfill settings.externalNotification.configs
     if let Some(channels) = incoming
         .get_mut("settings")
@@ -1453,16 +1493,19 @@ fn seal_preserving_locked_with_store_and_view(
     {
         for (idx, channel) in channels.iter_mut().enumerate() {
             let raw_channel_id = channel["id"].as_str().unwrap_or_default().to_string();
-            let (channel_id, empty_id_index) =
-                if let Some(orig_idx) = parse_legacy_channel_index(&raw_channel_id) {
-                    if let Some(obj) = channel.as_object_mut() {
-                        obj.insert("id".into(), JsonString(String::new()));
-                    }
-                    (String::new(), Some(orig_idx))
-                } else {
-                    let empty_idx = raw_channel_id.is_empty().then_some(idx);
-                    (raw_channel_id, empty_idx)
-                };
+            let (channel_id, empty_id_index) = if let Some(orig_idx) =
+                legacy_slots.get(&idx).copied().or_else(|| {
+                    parse_legacy_channel_index(&raw_channel_id)
+                        .filter(|_| !explicit.contains(raw_channel_id.as_str()))
+                }) {
+                if let Some(obj) = channel.as_object_mut() {
+                    obj.insert("id".into(), JsonString(String::new()));
+                }
+                (String::new(), Some(orig_idx))
+            } else {
+                let empty_idx = raw_channel_id.is_empty().then_some(idx);
+                (raw_channel_id, empty_idx)
+            };
             for field in ["url", "headers", "body", "appSecret"] {
                 let key = ExternalNotificationKey {
                     channel_id: channel_id.clone(),
@@ -1472,6 +1515,9 @@ fn seal_preserving_locked_with_store_and_view(
                 let Some((matched_key, rec)) = lookup_record(&key) else {
                     continue;
                 };
+                if matched_keys.contains(&matched_key) {
+                    return Err(SecretError::mixed_key_rejected());
+                }
                 let current = channel
                     .get(field)
                     .and_then(Value::as_str)

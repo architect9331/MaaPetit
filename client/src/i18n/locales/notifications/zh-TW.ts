@@ -208,6 +208,7 @@ export default {
     sendWhenComplete: '執行結束且未記錄失敗時發送',
     sendWhenError: "本輪有任務失敗或排程啟動失敗時傳送",
     channelAutomatic: "自動傳送",
+    duplicateId: '頻道 ID 重複，已停用。解鎖後請逐一刪除重複頻道並重新新增。',
     lockedChannelSummary: '由其他系統帳戶加密鎖定，已保留原設定',
     channelCustomWebhook: 'Custom Webhook',
     desktop: {

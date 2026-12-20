@@ -208,6 +208,7 @@ export default {
     sendWhenComplete: 'Send when a run ends with no recorded failures',
     sendWhenError: "Send on task failure or scheduled start failure",
     channelAutomatic: "Automatic",
+    duplicateId: 'Duplicate channel ID. Delivery disabled. Unlock, then remove and re-add duplicates one at a time.',
     lockedChannelSummary: 'Locked by another OS account; original settings preserved',
     channelCustomWebhook: 'Custom Webhook',
     desktop: {

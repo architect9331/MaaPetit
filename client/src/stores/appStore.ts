@@ -1,5 +1,6 @@
 import { migrateSpotFlow } from '@/utils/spotFishingMigration';
-import { beginDelivery, finishDelivery } from '@/utils/notificationDeliveryHistory';
+import { currentWeixin, subscribeWeixin } from '@/utils/weixinSession';
+import { beginDelivery, finishDelivery, reconcileTests, testKey } from '@/utils/notificationDeliveryHistory';
 import i18n, { getInterfaceLangKey, setLanguage as setI18nLanguage } from '@/i18n';
 import { toast } from 'sonner';
 import {
@@ -14,7 +15,6 @@ import {
   LEGACY_PREACTION_INDEX_PREFIX,
   LEGACY_PREACTION_KEY,
   makeLegacyChannelId,
-  parseLegacyChannelIndex,
   remapLegacyChannelIds,
   stripLockedSecretsFromInstance,
   stripLockedSecretsFromPreAction,
@@ -2715,7 +2715,7 @@ export const useAppStore = create<AppState>()(
         },
       })),
     updateExternalNotificationConfig: (id, config) => {
-      if (!id) return;
+      if (!id || get().externalNotification.configs.filter(c => c.id === id).length !== 1) return;
       set((state) => ({
         externalNotification: {
           ...state.externalNotification,
@@ -2727,18 +2727,18 @@ export const useAppStore = create<AppState>()(
       set((state) => {
         const configs = state.externalNotification.configs;
         let next: typeof configs | null = null;
-        if (id) {
-          next = configs.filter((c) => c.id !== id);
-        } else if (typeof index === 'number' && index >= 0 && index < configs.length) {
+        if (typeof index === 'number' && configs[index]?.id === id) {
           next = configs.filter((_, i) => i !== index);
+        } else if (id && configs.filter(c => c.id === id).length === 1) {
+          next = configs.filter(c => c.id !== id);
         }
         if (!next) return {};
         return { externalNotification: { ...state.externalNotification, configs: next } };
       });
     },
-    notificationDeliveryHistory: { generation: 0, pendingTests: new Map(), channels: {}, latest: null },
-    beginNotificationDispatch: (ids, source) => {
-      const history = beginDelivery(get().notificationDeliveryHistory, ids, source);
+    notificationDeliveryHistory: { generation: 0, manual: new Map(), latest: null },
+    beginNotificationDispatch: (targets, source) => {
+      const history = beginDelivery(get().notificationDeliveryHistory, targets, source);
       set({ notificationDeliveryHistory: history });
       return history.generation;
     },
@@ -3248,9 +3248,10 @@ async function drainConfigSaveQueue(): Promise<boolean> {
     const uploadedChannels = config.settings.externalNotification?.configs ?? [];
     const legacyIdRemap = new Map<string, string>();
     for (const [index, channel] of uploadedChannels.entries()) {
-      if (parseLegacyChannelIndex(channel.id) === undefined) continue;
+      if (!('legacyChannelIndex' in channel) || typeof channel.legacyChannelIndex !== 'number') continue;
+      const original = makeLegacyChannelId(channel.legacyChannelIndex);
       const nextId = makeLegacyChannelId(index);
-      if (nextId !== channel.id) legacyIdRemap.set(channel.id, nextId);
+      if (nextId !== original) legacyIdRemap.set(original, nextId);
     }
     const legacyIdRemapChanged = legacyIdRemap.size > 0;
     if (serialized === _lastPersistedConfigJson) {
@@ -3321,8 +3322,8 @@ async function drainConfigSaveQueue(): Promise<boolean> {
         // 基准快照只能用「本次上传的快照 + 新合成键」，不能用 live state：
         // 保存请求在途期间用户可能已经产生新的编辑，否则会被误判为已落盘而丢失。
         for (const [index, channel] of uploadedChannels.entries()) {
-          if (parseLegacyChannelIndex(channel.id) !== undefined) {
-            channel.id = makeLegacyChannelId(index);
+          if ('legacyChannelIndex' in channel) {
+            channel.legacyChannelIndex = index;
           }
         }
       }
@@ -3384,6 +3385,24 @@ function debouncedSaveConfig() {
     void persistConfigIfDirty(state, { immediate: true });
   }, 500);
 }
+
+// Observe every committed draft transition, including imports and legacy ID remaps.
+useAppStore.subscribe((state, previous) => {
+  if (state.externalNotification.configs === previous.externalNotification.configs
+    && state.lockedSecrets === previous.lockedSecrets) return;
+  const history = reconcileTests(state.notificationDeliveryHistory, previous, state);
+  if (history !== state.notificationDeliveryHistory) useAppStore.setState({ notificationDeliveryHistory: history });
+});
+
+let boundWeixin = currentWeixin();
+subscribeWeixin(() => {
+  const old = boundWeixin;
+  boundWeixin = currentWeixin();
+  if (!old || old.id === boundWeixin?.id) return;
+  const history = useAppStore.getState().notificationDeliveryHistory;
+  const manual = new Map(history.manual);
+  if (manual.delete(testKey(old))) useAppStore.setState({ notificationDeliveryHistory: { ...history, manual } });
+});
 
 useAppStore.subscribe(
   (state) => state.configPersistenceReady,
