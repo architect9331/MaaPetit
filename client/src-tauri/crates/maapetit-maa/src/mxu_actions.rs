@@ -322,12 +322,14 @@ fn mxu_webhook_action_fn(
     _ctx: &maa_framework::context::Context,
     args: &maa_framework::custom::ActionArgs,
 ) -> bool {
-    let param_str = args.param;
+    send_webhook(args.param)
+}
 
+fn send_webhook(param_str: &str) -> bool {
     let json: serde_json::Value = match serde_json::from_str(param_str) {
         Ok(v) => v,
-        Err(e) => {
-            warn!("[MXU_WEBHOOK] Failed to parse param JSON: {}", e);
+        Err(_) => {
+            warn!("[MXU_WEBHOOK] Failed to parse param JSON");
             return false;
         }
     };
@@ -352,8 +354,8 @@ fn mxu_webhook_action_fn(
         .build()
     {
         Ok(c) => c,
-        Err(e) => {
-            log::error!("[MXU_WEBHOOK] Failed to build HTTP client: {}", e);
+        Err(_) => {
+            log::error!("[MXU_WEBHOOK] Failed to build HTTP client");
             return false;
         }
     };
@@ -369,8 +371,8 @@ fn mxu_webhook_action_fn(
                 true // 仍然返回成功，只要请求发出去了
             }
         }
-        Err(e) => {
-            log::error!("[MXU_WEBHOOK] Request failed: {}", e.without_url());
+        Err(_) => {
+            log::error!("[MXU_WEBHOOK] Request failed");
             false
         }
     }
@@ -389,48 +391,105 @@ fn mxu_notify_action_fn(
     _ctx: &maa_framework::context::Context,
     args: &maa_framework::custom::ActionArgs,
 ) -> bool {
-    let param_str = args.param;
-    info!("[MXU_NOTIFY] Received param: {}", param_str);
+    send_notification(args.param, |title, body| {
+        notify_rust::Notification::new()
+            .summary(title)
+            .body(body)
+            .show()
+            .is_ok()
+    })
+}
 
+fn send_notification(param_str: &str, show: impl FnOnce(&str, &str) -> bool) -> bool {
     let json: serde_json::Value = match serde_json::from_str(param_str) {
         Ok(v) => v,
-        Err(e) => {
-            warn!("[MXU_NOTIFY] Failed to parse param JSON: {}", e);
+        Err(_) => {
+            warn!("[MXU_NOTIFY] Failed to parse param JSON");
             return false;
         }
     };
 
-    let title = json
-        .get("title")
-        .and_then(|v| v.as_str())
-        .unwrap_or("MXU")
-        .to_string();
+    let title = json.get("title").and_then(|v| v.as_str()).unwrap_or("MXU");
 
-    let body = json
-        .get("body")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
+    let body = json.get("body").and_then(|v| v.as_str()).unwrap_or("");
 
-    info!(
-        "[MXU_NOTIFY] Sending notification: title={}, body={}",
-        title, body
-    );
+    info!("[MXU_NOTIFY] Sending notification");
 
-    match notify_rust::Notification::new()
-        .summary(&title)
-        .body(&body)
-        .show()
-    {
-        Ok(_) => {
-            info!("[MXU_NOTIFY] Notification sent successfully");
+    if show(title, body) {
+        info!("[MXU_NOTIFY] Notification sent successfully");
+        true
+    } else {
+        log::error!("[MXU_NOTIFY] Failed to send notification");
+        false
+    }
+}
+
+#[test]
+fn queue_actions_keep_payload_out_of_logs() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::Mutex;
+
+    struct Capture(Mutex<Vec<String>>);
+    static LOG: Capture = Capture(Mutex::new(Vec::new()));
+    impl log::Log for Capture {
+        fn enabled(&self, _: &log::Metadata<'_>) -> bool {
             true
         }
-        Err(e) => {
-            log::error!("[MXU_NOTIFY] Failed to send notification: {}", e);
-            false
+        fn log(&self, record: &log::Record<'_>) {
+            if record.target() == module_path!() {
+                self.0.lock().unwrap().push(record.args().to_string());
+            }
         }
+        fn flush(&self) {}
     }
+    if std::env::var_os("MAA_QUEUE_LOG_CHILD").is_none() {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["queue_actions_keep_payload_out_of_logs", "--nocapture"])
+            .env("MAA_QUEUE_LOG_CHILD", "1")
+            .env("NO_PROXY", "127.0.0.1")
+            .status()
+            .unwrap();
+        assert!(result.success());
+        return;
+    }
+    log::set_logger(&LOG).unwrap();
+    log::set_max_level(log::LevelFilter::Info);
+    assert!(!send_notification(
+        "private-marker-invalid",
+        |_, _| unreachable!()
+    ));
+    for accepted in [true, false] {
+        let payload = r#"{"title":"private-marker-title","body":"private-marker-body"}"#;
+        assert_eq!(
+            send_notification(payload, |title, body| {
+                assert_eq!(
+                    (title, body),
+                    ("private-marker-title", "private-marker-body")
+                );
+                accepted
+            }),
+            accepted
+        );
+    }
+    assert!(!send_webhook(r#"{"url":"private-marker-invalid"}"#));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut lines = BufReader::new(&stream).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), "GET /private-marker-url HTTP/1.1");
+        assert!(lines.any(|line| line.unwrap().is_empty()));
+        stream
+            .write_all(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
+    });
+    assert!(send_webhook(
+        &serde_json::json!({"url":format!("http://{addr}/private-marker-url")}).to_string()
+    ));
+    server.join().unwrap();
+    let logs = LOG.0.lock().unwrap().join("\n");
+    assert!(logs.contains("503") && logs.contains("Failed to send notification"));
+    assert!(!logs.contains("private-marker"));
 }
 
 // ============================================================================
@@ -986,15 +1045,8 @@ pub fn register_all_mxu_actions(
                                 args: &maa_framework::custom::ActionArgs|
                   -> bool {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| $fn_name(ctx, args)))
-                    .unwrap_or_else(|e| {
-                        let msg = if let Some(s) = e.downcast_ref::<&str>() {
-                            s.to_string()
-                        } else if let Some(s) = e.downcast_ref::<String>() {
-                            s.clone()
-                        } else {
-                            "Unknown panic payload".to_string()
-                        };
-                        log::error!("[MXU] Custom action {} panicked: {}", $name, msg);
+                    .unwrap_or_else(|_| {
+                        log::error!("[MXU] Custom action {} panicked", $name);
                         false
                     })
             };
