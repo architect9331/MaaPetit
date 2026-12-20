@@ -184,15 +184,13 @@ fn qq_mock_covers_receipt_and_stops_on_ambiguous_response() {
 
 #[test]
 fn qq_revocation_during_token_or_first_reply_stops_the_next_submission() {
-    use std::io::Write;
-    use std::sync::atomic::AtomicBool;
-
     let _session = MOCK_QQ_SESSION.lock().unwrap();
-    let mut nonce = [0u8; 16];
-    getrandom::getrandom(&mut nonce).unwrap();
-    let root = std::env::temp_dir().join(format!("qq-revoke-{}", u128::from_le_bytes(nonce)));
-    std::fs::create_dir(&root).unwrap();
-    let host = maapetit_config::AppConfigState::open(&root, &root);
+    with_notification_host(check_qq_revocation);
+}
+
+fn check_qq_revocation(host: &maapetit_config::AppConfigState) {
+    use std::io::Write;
+
     for (stage, expected, index, state) in [
         (
             "token",
@@ -210,11 +208,7 @@ fn qq_revocation_during_token_or_first_reply_stops_the_next_submission() {
     ] {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let active = Arc::new(AtomicBool::new(true));
-        let permission = Arc::clone(&active);
-        let progress = DeliveryProgress::shared(Some(
-            host.notification_guard(move |_| permission.load(Ordering::SeqCst)),
-        ));
+        let (progress, active) = revocable_delivery(host);
         let server = std::thread::spawn(move || {
             let reply = |mut stream: std::net::TcpStream, body: &str| {
                 write!(
@@ -273,8 +267,6 @@ fn qq_revocation_during_token_or_first_reply_stops_the_next_submission() {
         assert_eq!(result.current_segment.index, Some(index));
         assert_eq!(result.current_segment.state, state);
     }
-    drop(host);
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

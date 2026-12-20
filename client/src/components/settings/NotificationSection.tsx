@@ -336,7 +336,8 @@ export function NotificationSection() {
     const duplicate = duplicates.has(config.id);
     const configured = !duplicate && !issue;
     const active = desktop && delivery.enable && configured && !channelLocked && config.enabled !== false;
-    return { config, label, summary, channelLocked, configured, issue, active, duplicate };
+    const subtitle = summary ?? (configured ? t('notification.channelConfigured') : undefined);
+    return { config, label, summary: subtitle, channelLocked, configured, issue, active, duplicate };
   });
   const targets = channels.filter(channel => channel.active).map(channel => channel.label);
   if (delivery.enable && local.active) targets.push(t('notification.desktop.name'));

@@ -226,6 +226,7 @@ export default {
     },
     channelWeixin: "WeChat",
     channelQqBot: 'QQ Bot',
+    channelConfigured: "Configured",
     channelServerChanMax: "ServerChan Max",
     serverChanSendKey: "SendKey",
     serverChanSendKeyHint: "Copy the SendKey from the ServerChan Max console (format scx-<uid>-...). The dedicated endpoint is derived from the UID; the SendKey is encrypted at rest and should never be shared.",
