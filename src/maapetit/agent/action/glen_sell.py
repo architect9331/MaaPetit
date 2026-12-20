@@ -23,7 +23,11 @@ from maapetit.agent.fishing_stats import (
     is_multi_account_stats_enabled,
     load_today_fishing_record,
 )
-from maapetit.agent.game_view import DisplayProfile
+from maapetit.agent.glen_shop import (
+    deselect_slot as _deselect_slot,
+    is_supported_16x9_viewport as _is_supported_16x9_viewport,
+    safe_click as _safe_click,
+)
 from maapetit.agent.glen_sell_plan import (
     SKIP_REASON_ZH,
     GlenSellConfig,
@@ -38,7 +42,6 @@ from maapetit.agent.glen_sell_plan import (
 from maapetit.agent.glen_sell_vision import (
     BUBBLE_SLIDER_MIN_XY,
     CREATURE_TAB_XY,
-    FORBIDDEN_SELL_BUTTON_ROI,
     GRID_SCROLL_XY,
     GridSlot,
     compute_grid_fingerprint,
@@ -65,7 +68,6 @@ SWIPE_END_Y = 240
 SWIPE_DURATION_MS = 450
 SWIPE_END_HOLD_MS = 120
 STAGNANT_SCROLL_LIMIT = 2
-MAX_DESELECT_RETRIES = 3
 MAX_ADJUST_ROUNDS = 25
 MAX_CLICKS_PER_ROUND = 7
 SLIDER_JUMP_MIN_DIFF = 10
@@ -86,19 +88,6 @@ class GlenSellRunResult:
     summary: GlenSellSummary | None = None
 
 
-def _is_in_forbidden_sell_roi(x: int, y: int) -> bool:
-    fx, fy, fw, fh = FORBIDDEN_SELL_BUTTON_ROI
-    return fx <= x <= fx + fw and fy <= y <= fy + fh
-
-
-def _safe_click(runtime: Any, x: int, y: int, *, post_delay: float = 0.35) -> bool:
-    """Click `(x, y)` while hard-blocking any click inside the final sell confirmation button."""
-    ix, iy = int(x), int(y)
-    if _is_in_forbidden_sell_roi(ix, iy):
-        raise RuntimeError(f"安全拦截：禁止点击底部出售按钮区域 ({ix}, {iy})。")
-    return bool(runtime.click(ix, iy, post_delay=post_delay))
-
-
 def _row_signature(frame: Frame, row_slots: list[GridSlot]) -> F32Array:
     """Concatenate visual signatures across one grid row for scroll-overlap deduplication."""
     sigs = [slot_visual_signature(frame, slot) for slot in row_slots]
@@ -108,18 +97,6 @@ def _row_signature(frame: Frame, row_slots: list[GridSlot]) -> F32Array:
 def _row_already_seen(row_sig: F32Array, seen_rows: list[F32Array]) -> bool:
     for prev in seen_rows:
         if prev.shape == row_sig.shape and float(np.mean(np.abs(row_sig - prev))) <= ROW_SIGNATURE_MAD_THRESHOLD:
-            return True
-    return False
-
-
-def _deselect_slot(runtime: Any, slot: GridSlot) -> bool:
-    """Fail-closed helper: click the top-right orange `-` cancel button and verify deselection."""
-    for _ in range(MAX_DESELECT_RETRIES):
-        if runtime.stopped:
-            return False
-        _safe_click(runtime, slot.cancel_btn_xy[0], slot.cancel_btn_xy[1], post_delay=0.28)
-        frame = runtime.capture()
-        if not detect_tile_selected(frame, slot.cx, slot.cy):
             return True
     return False
 
@@ -254,17 +231,6 @@ def _scroll_grid_page(runtime: Any, prev_frame: Frame) -> tuple[Frame, bool]:
                 return (latest_frame, True)
 
     return (latest_frame, False)
-
-
-def _is_supported_16x9_viewport(runtime: Any) -> tuple[bool, DisplayProfile | None]:
-    """Return `(is_16x9, detected_profile)` for the runtime's latest captured viewport."""
-    viewport = getattr(runtime, "viewport", None)
-    if viewport is None:
-        return (True, None)
-    profile = getattr(viewport, "detected_profile", None)
-    if not isinstance(profile, DisplayProfile):
-        return (True, None)
-    return (profile == DisplayProfile.WINDOWED, profile)
 
 
 def _detect_account_key_with_retry(

@@ -381,7 +381,7 @@ class GlenSellVisionFixtureTests(unittest.TestCase):
                 raise TaskStopped("任务已停止")
 
         with self.assertRaises(TaskStopped):
-            gv._run_only_rec_int(_StoppedContext(), self.img_blackband)
+            gv.read_number(_StoppedContext(), self.img_blackband)
 
 
 if __name__ == "__main__":

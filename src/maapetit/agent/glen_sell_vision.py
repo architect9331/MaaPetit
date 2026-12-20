@@ -482,7 +482,7 @@ def _extract_only_rec_candidates(detail: object) -> list[tuple[str, float]]:
     return out
 
 
-def _run_only_rec_int(
+def read_number(
     context: object,
     image: Frame,
     *,
@@ -628,8 +628,8 @@ def read_selected_quantity(
         context = getattr(runtime, "context", None)
         if context is not None and callable(getattr(context, "run_recognition", None)):
             preprocessed = _render_qty_bubble_for_only_rec(frame, bubble_box)
-            val_pre, score_pre = _run_only_rec_int(context, preprocessed)
-            val_raw, score_raw = _run_only_rec_int(context, frame, roi=inner_roi)
+            val_pre, score_pre = read_number(context, preprocessed)
+            val_raw, score_raw = read_number(context, frame, roi=inner_roi)
             if val_pre is not None and val_raw is not None:
                 return val_pre if (val_pre == val_raw or score_pre >= score_raw) else val_raw
             if val_pre is not None:
