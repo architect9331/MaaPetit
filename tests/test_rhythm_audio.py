@@ -130,6 +130,21 @@ class TestStreaming(unittest.TestCase):
             self.assertEqual(note.source, "raw")
             self.assertGreaterEqual(note.score, ra.RAW_ACCEPT[note.key])
 
+    def test_a_whoosh_inside_the_gap_is_not_recorded_when_its_peak_leaves_the_window(self) -> None:
+        # The second cue sounds just inside WHOOSH_MIN_GAP of the first, so it is no whoosh;
+        # once its peak leaves the scan window, the window's later maximum must not pass the
+        # gap in its place. A cue just outside the gap is recorded at its own peak.
+        t0 = 100.0
+        for margin, expected in ((-0.0005, [1.0]), (0.002, [1.0, 1.0 + ra.WHOOSH_MIN_GAP + 0.002])):
+            with self.subTest(margin=margin):
+                second = 1.0 + ra.WHOOSH_MIN_GAP + margin
+                placements = [("whoosh", 1.0, 0.6), ("whoosh", second, 0.6)]
+                det = ra.RhythmAudioDetector(hpss=False)
+                _feed_all(det, _synthetic_stream(placements, second + 1.0), t0)
+                self.assertEqual(len(det.whooshes), len(expected), det.whooshes)
+                for got, start in zip(det.whooshes, expected):
+                    self.assertAlmostEqual(got, t0 + start + ra.WHOOSH_PRE, delta=0.001)
+
     def test_feed_is_deterministic_and_reset_clears_state(self) -> None:
         placements = [("whoosh", 0.8, 0.5), ("d", 1.3, 0.7), ("a", 1.9, 0.6)]
         sig = _synthetic_stream(placements, 3.0)

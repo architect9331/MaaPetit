@@ -353,6 +353,7 @@ class RhythmAudioDetector:
         self._whoosh_ncc = _History(self._whoosh_lags)
         self._prev = {k: (0.0, 0.0) for k in KEYS}
         self._prev_whoosh = (0.0, 0.0)
+        self._whoosh_peak = -1e9
         self._pending: list[tuple[float, str, float, float]] = []
         self.listen_start: float | None = None
         self.last_whoosh = -1e9
@@ -398,15 +399,23 @@ class RhythmAudioDetector:
             jw = int(np.argmax(whoosh_ncc))
             vw = float(whoosh_ncc[jw])
             t_whoosh = (base + jw) / SR + WHOOSH_PRE
-            pw, _ = self._prev_whoosh
-            if pw >= WHOOSH_THR and vw <= pw and (t_whoosh - self.last_whoosh) > WHOOSH_MIN_GAP:
-                if self.last_whoosh > 0.0:
-                    period = t_whoosh - self.last_whoosh
-                    if 2.5 <= period <= 6.5:
-                        self.bar = period / 2.0
-                self.listen_start = t_whoosh
-                self.last_whoosh = t_whoosh
-                self.whooshes.append(t_whoosh)
+            # The previous block's maximum, if it stopped rising in this one, is a peak:
+            # while it stays in the window, this block's maximum is the same position. Once
+            # a peak the gap held back has left the window, the window's maximum can be the
+            # same sound's tail, still above the threshold and now past the gap: a whoosh
+            # also has to be more than a template length after every such maximum.
+            pw, pt_whoosh = self._prev_whoosh
+            if pw >= WHOOSH_THR and vw <= pw:
+                if (pt_whoosh - self.last_whoosh > WHOOSH_MIN_GAP
+                        and pt_whoosh - self._whoosh_peak > len(self.whoosh) / SR):
+                    if self.last_whoosh > 0.0:
+                        period = pt_whoosh - self.last_whoosh
+                        if 2.5 <= period <= 6.5:
+                            self.bar = period / 2.0
+                    self.listen_start = pt_whoosh
+                    self.last_whoosh = pt_whoosh
+                    self.whooshes.append(pt_whoosh)
+                self._whoosh_peak = pt_whoosh
             self._prev_whoosh = (vw, t_whoosh)
 
             for k in KEYS:
