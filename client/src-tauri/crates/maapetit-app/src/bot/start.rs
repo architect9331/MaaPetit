@@ -5,17 +5,15 @@
 //! deadline. Expired entries are never removed by a late completion, so its
 //! timeout notification cannot be lost.
 
-use std::collections::HashMap;
+use super::pending::{Claim, PendingTable};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use maapetit_config::AppConfigState;
 use maapetit_maa::MaaState;
 use uuid::Uuid;
 
-use super::channel::{
-    self, send_claimed_target_message, send_control_target_message, ReplyTarget,
-};
+use super::channel::{self, send_claimed_target_message, send_control_target_message, ReplyTarget};
 use super::command;
 use super::i18n::Lang;
 use super::{note, StartNotifier};
@@ -28,58 +26,20 @@ struct PendingStart {
     instance_id: String,
     target: ReplyTarget,
     name: String,
-    created_at: Instant,
+    created_at: Duration,
     execution_claimed: bool,
 }
 
-static PENDING_STARTS: LazyLock<Mutex<HashMap<String, PendingStart>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static PENDING_STARTS: LazyLock<Mutex<PendingTable<PendingStart>>> = LazyLock::new(|| {
+    Mutex::new(PendingTable::new(
+        START_PENDING_LIMIT,
+        START_PENDING_TTL,
+        |p: &PendingStart| p.created_at,
+    ))
+});
 
-fn insert_pending(map: &mut HashMap<String, PendingStart>, id: String, pending: PendingStart) -> bool {
-    if map.len() >= START_PENDING_LIMIT {
-        return false;
-    }
-    map.insert(id, pending);
-    true
-}
-
-/// Claim a still-live request. An expired entry is intentionally left for the
-/// timeout task so a late result cannot suppress its timeout notification.
-fn claim_live(
-    map: &mut HashMap<String, PendingStart>,
-    id: &str,
-    now: Instant,
-    ttl: Duration,
-) -> Option<PendingStart> {
-    let pending = map.get(id)?;
-    if now.saturating_duration_since(pending.created_at) >= ttl {
-        return None;
-    }
-    map.remove(id)
-}
-
-fn claim_expired(
-    map: &mut HashMap<String, PendingStart>,
-    id: &str,
-    now: Instant,
-    ttl: Duration,
-) -> Option<PendingStart> {
-    let pending = map.get(id)?;
-    if now.saturating_duration_since(pending.created_at) < ttl {
-        return None;
-    }
-    map.remove(id)
-}
-
-fn has_live_instance(
-    map: &HashMap<String, PendingStart>,
-    instance_id: &str,
-    now: Instant,
-) -> bool {
-    map.values().any(|pending| {
-        pending.instance_id == instance_id
-            && now.saturating_duration_since(pending.created_at) < START_PENDING_TTL
-    })
+fn has_live_instance(map: &PendingTable<PendingStart>, instance_id: &str, now: Duration) -> bool {
+    map.any_live(now, |pending| pending.instance_id == instance_id)
 }
 
 /// Queue a remote start request. Returns the immediate acknowledgement text.
@@ -98,13 +58,12 @@ pub async fn queue_start(
     }
 
     let request_id = Uuid::new_v4().simple().to_string();
-    let now = Instant::now();
+    let now = super::pending::now();
     let inserted = PENDING_STARTS.lock().ok().map(|mut map| {
         if has_live_instance(&map, id, now) {
             return None;
         }
-        Some(insert_pending(
-            &mut map,
+        Some(map.insert(
             request_id.clone(),
             PendingStart {
                 instance_id: id.to_string(),
@@ -142,19 +101,19 @@ pub async fn queue_start(
     let timeout_maa = Arc::clone(&maa_state);
     tokio::spawn(async move {
         loop {
-            let remaining = PENDING_STARTS.lock().ok().and_then(|map| {
-                map.get(&timeout_id).map(|pending| {
-                    (pending.created_at + START_PENDING_TTL).saturating_duration_since(Instant::now())
-                })
-            });
+            let remaining = PENDING_STARTS
+                .lock()
+                .ok()
+                .and_then(|map| map.remaining(&timeout_id, super::pending::now()));
             let Some(remaining) = remaining else { return };
             if !remaining.is_zero() {
                 tokio::time::sleep(remaining).await;
                 continue;
             }
-            let expired = PENDING_STARTS.lock().ok().and_then(|mut map| {
-                claim_expired(&mut map, &timeout_id, Instant::now(), START_PENDING_TTL)
-            });
+            let expired = PENDING_STARTS
+                .lock()
+                .ok()
+                .and_then(|mut map| map.claim(&timeout_id, super::pending::now(), Claim::Expired));
             if let Some(pending) = expired {
                 note("start request timed out waiting for the desktop");
                 let lang = Lang::from_config(&timeout_config);
@@ -181,9 +140,14 @@ pub async fn queue_start(
 /// Validate a pending start immediately before the desktop executes it.
 /// Checks request id, deadline, latest config revision/switch/binding and the
 /// target instance. Removing the instance changes the config revision too.
-pub fn validate_start_request(
+pub fn validate_start_request(config: &AppConfigState, request_id: &str) -> Result<(), String> {
+    validate_with_clock(config, request_id, super::pending::now)
+}
+
+fn validate_with_clock(
     config: &AppConfigState,
     request_id: &str,
+    clock: impl FnOnce() -> Duration,
 ) -> Result<(), String> {
     let pending = PENDING_STARTS
         .lock()
@@ -192,7 +156,7 @@ pub fn validate_start_request(
     let Some(pending) = pending else {
         return Err("启动请求已过期".into());
     };
-    let invalid = if pending.created_at.elapsed() >= START_PENDING_TTL {
+    let invalid = if clock().saturating_sub(pending.created_at) >= START_PENDING_TTL {
         Some("启动请求已过期".to_string())
     } else if !command::instances(config)
         .iter()
@@ -217,6 +181,14 @@ pub fn validate_start_request(
 /// switch/rebind or expiry rejects the claim; once claimed, only the final
 /// result can close the pending receipt.
 pub fn claim_start_request(config: &AppConfigState, request_id: &str) -> Result<(), String> {
+    claim_with_clock(config, request_id, super::pending::now)
+}
+
+fn claim_with_clock(
+    config: &AppConfigState,
+    request_id: &str,
+    clock: impl FnOnce() -> Duration,
+) -> Result<(), String> {
     let mut map = PENDING_STARTS
         .lock()
         .map_err(|_| "启动请求状态不可用".to_string())?;
@@ -228,7 +200,7 @@ pub fn claim_start_request(config: &AppConfigState, request_id: &str) -> Result<
     }
     let instance_id = pending.instance_id.clone();
     let target = pending.target.clone();
-    let expired = pending.created_at.elapsed() >= START_PENDING_TTL;
+    let expired = clock().saturating_sub(pending.created_at) >= START_PENDING_TTL;
     if expired {
         map.remove(request_id);
         return Err("启动请求已过期".into());
@@ -262,7 +234,7 @@ pub async fn complete_start(
     let pending = PENDING_STARTS
         .lock()
         .ok()
-        .and_then(|mut map| claim_live(&mut map, request_id, Instant::now(), START_PENDING_TTL));
+        .and_then(|mut map| map.claim(request_id, super::pending::now(), Claim::Live));
     let Some(pending) = pending else {
         return Err("启动请求已过期".into());
     };
@@ -286,7 +258,7 @@ mod tests {
     use crate::bot::auth;
     use serde_json::json;
 
-    fn pending(instance_id: &str, created_at: Instant) -> PendingStart {
+    fn pending(instance_id: &str, created_at: Duration) -> PendingStart {
         PendingStart {
             instance_id: instance_id.into(),
             target: ReplyTarget::Weixin {
@@ -302,24 +274,34 @@ mod tests {
 
     #[test]
     fn late_completion_leaves_timeout_to_the_timer() {
-        let started = Instant::now();
-        let mut map = HashMap::new();
-        assert!(insert_pending(&mut map, "id".into(), pending("a", started)));
+        let started = Duration::from_secs(200);
+        let mut map = PendingTable::new(
+            START_PENDING_LIMIT,
+            START_PENDING_TTL,
+            |p: &PendingStart| p.created_at,
+        );
+        assert!(map.insert("id".into(), pending("a", started)));
         let deadline = started + START_PENDING_TTL;
-        assert!(claim_live(&mut map, "id", deadline, START_PENDING_TTL).is_none());
-        assert!(map.contains_key("id"));
-        assert!(claim_expired(&mut map, "id", deadline, START_PENDING_TTL).is_some());
-        assert!(claim_expired(&mut map, "id", deadline, START_PENDING_TTL).is_none());
+        assert!(map.claim("id", deadline, Claim::Live).is_none());
+        assert!(map.get("id").is_some());
+        assert!(map.claim("id", deadline, Claim::Expired).is_some());
+        assert!(map.claim("id", deadline, Claim::Expired).is_none());
     }
 
     #[test]
     fn live_completion_claims_once_before_deadline() {
-        let started = Instant::now();
-        let mut map = HashMap::new();
-        assert!(insert_pending(&mut map, "id".into(), pending("a", started)));
+        let started = Duration::from_secs(200);
+        let mut map = PendingTable::new(
+            START_PENDING_LIMIT,
+            START_PENDING_TTL,
+            |p: &PendingStart| p.created_at,
+        );
+        assert!(map.insert("id".into(), pending("a", started)));
         let before = started + START_PENDING_TTL - Duration::from_millis(1);
-        assert!(claim_live(&mut map, "id", before, START_PENDING_TTL).is_some());
-        assert!(claim_expired(&mut map, "id", started + START_PENDING_TTL, START_PENDING_TTL).is_none());
+        assert!(map.claim("id", before, Claim::Live).is_some());
+        assert!(map
+            .claim("id", started + START_PENDING_TTL, Claim::Expired)
+            .is_none());
     }
 
     #[test]
@@ -348,37 +330,38 @@ mod tests {
         };
         let expired = Uuid::new_v4().simple().to_string();
         let missing = Uuid::new_v4().simple().to_string();
-        PENDING_STARTS
-            .lock()
-            .unwrap()
-            .insert(
-                expired.clone(),
-                PendingStart {
-                    instance_id: "i".into(),
-                    target: target.clone(),
-                    name: "n".into(),
-                    created_at: Instant::now() - START_PENDING_TTL - Duration::from_secs(1),
-                    execution_claimed: false,
-                },
-            );
+        PENDING_STARTS.lock().unwrap().insert(
+            expired.clone(),
+            PendingStart {
+                instance_id: "i".into(),
+                target: target.clone(),
+                name: "n".into(),
+                created_at: Duration::ZERO,
+                execution_claimed: false,
+            },
+        );
         PENDING_STARTS.lock().unwrap().insert(
             missing.clone(),
             PendingStart {
                 instance_id: "i".into(),
                 target: target.clone(),
                 name: "n".into(),
-                created_at: Instant::now(),
+                created_at: Duration::from_secs(200),
                 execution_claimed: false,
             },
         );
-        assert!(validate_start_request(&store, &expired)
-            .unwrap_err()
-            .contains("过期"));
-        assert!(validate_start_request(&store, &missing)
-            .unwrap_err()
-            .contains("找不到实例"));
-        assert!(!PENDING_STARTS.lock().unwrap().contains_key(&expired));
-        assert!(!PENDING_STARTS.lock().unwrap().contains_key(&missing));
+        assert!(
+            validate_with_clock(&store, &expired, || Duration::from_secs(200))
+                .unwrap_err()
+                .contains("过期")
+        );
+        assert!(
+            validate_with_clock(&store, &missing, || Duration::from_secs(200))
+                .unwrap_err()
+                .contains("找不到实例")
+        );
+        assert!(PENDING_STARTS.lock().unwrap().get(&expired).is_none());
+        assert!(PENDING_STARTS.lock().unwrap().get(&missing).is_none());
 
         let expired_claim = Uuid::new_v4().simple().to_string();
         let claimed = Uuid::new_v4().simple().to_string();
@@ -388,7 +371,7 @@ mod tests {
                 instance_id: "i".into(),
                 target: target.clone(),
                 name: "n".into(),
-                created_at: Instant::now() - START_PENDING_TTL - Duration::from_secs(1),
+                created_at: Duration::ZERO,
                 execution_claimed: false,
             },
         );
@@ -398,17 +381,21 @@ mod tests {
                 instance_id: "i".into(),
                 target,
                 name: "n".into(),
-                created_at: Instant::now(),
+                created_at: Duration::from_secs(200),
                 execution_claimed: true,
             },
         );
-        assert!(claim_start_request(&store, &expired_claim)
-            .unwrap_err()
-            .contains("过期"));
-        assert!(claim_start_request(&store, &claimed)
-            .unwrap_err()
-            .contains("已认领"));
-        assert!(!PENDING_STARTS.lock().unwrap().contains_key(&expired_claim));
+        assert!(
+            claim_with_clock(&store, &expired_claim, || Duration::from_secs(200))
+                .unwrap_err()
+                .contains("过期")
+        );
+        assert!(
+            claim_with_clock(&store, &claimed, || Duration::from_secs(200))
+                .unwrap_err()
+                .contains("已认领")
+        );
+        assert!(PENDING_STARTS.lock().unwrap().get(&expired_claim).is_none());
         PENDING_STARTS.lock().unwrap().remove(&claimed);
 
         // Disabling `botControl` while keeping `botCommands` rejects start validation & claim.
@@ -437,34 +424,43 @@ mod tests {
                     auth_epoch: control_off_epoch,
                 },
                 name: "Flow".into(),
-                created_at: Instant::now(),
+                created_at: Duration::from_secs(200),
                 execution_claimed: false,
             },
         );
-        assert!(claim_start_request(&store, &control_off_id)
-            .unwrap_err()
-            .contains("远程启停控制已关闭"));
-        assert!(!PENDING_STARTS.lock().unwrap().contains_key(&control_off_id));
+        assert!(
+            claim_with_clock(&store, &control_off_id, || Duration::from_secs(200))
+                .unwrap_err()
+                .contains("远程启停控制已关闭")
+        );
+        assert!(PENDING_STARTS
+            .lock()
+            .unwrap()
+            .get(&control_off_id)
+            .is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn pending_starts_are_bounded_and_duplicate_instances_are_detected() {
-        let started = Instant::now();
-        let mut map = HashMap::new();
+        let started = Duration::from_secs(200);
+        let mut map = PendingTable::new(
+            START_PENDING_LIMIT,
+            START_PENDING_TTL,
+            |p: &PendingStart| p.created_at,
+        );
         for index in 0..START_PENDING_LIMIT {
-            assert!(insert_pending(
-                &mut map,
+            assert!(map.insert(
                 format!("id-{index}"),
                 pending(&format!("i-{index}"), started)
             ));
         }
-        assert!(!insert_pending(&mut map, "too-many".into(), pending("i-x", started)));
-        assert!(has_live_instance(&map, "i-0", started + Duration::from_secs(1)));
-        assert!(!has_live_instance(
+        assert!(!map.insert("too-many".into(), pending("i-x", started)));
+        assert!(has_live_instance(
             &map,
             "i-0",
-            started + START_PENDING_TTL
+            started + Duration::from_secs(1)
         ));
+        assert!(!has_live_instance(&map, "i-0", started + START_PENDING_TTL));
     }
 }

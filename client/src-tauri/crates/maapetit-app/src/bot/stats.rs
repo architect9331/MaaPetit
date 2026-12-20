@@ -1,8 +1,8 @@
 //! On-demand fishing stats requests and delayed reply ownership.
 
-use std::collections::HashMap;
+use super::pending::{Claim, PendingTable};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use maapetit_config::AppConfigState;
 use uuid::Uuid;
@@ -17,51 +17,16 @@ const STATS_PENDING_LIMIT: usize = 16;
 struct PendingStat {
     kind: &'static str,
     target: ReplyTarget,
-    created_at: Instant,
+    created_at: Duration,
 }
 
-static PENDING_STATS: LazyLock<Mutex<HashMap<String, PendingStat>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-fn insert_pending(
-    map: &mut HashMap<String, PendingStat>,
-    id: String,
-    pending: PendingStat,
-) -> bool {
-    if map.len() >= STATS_PENDING_LIMIT {
-        return false;
-    }
-    map.insert(id, pending);
-    true
-}
-
-/// Claim a still-live request. Expired entries stay for the timeout task so a
-/// late result cannot suppress the timeout notification.
-fn claim_live(
-    map: &mut HashMap<String, PendingStat>,
-    id: &str,
-    now: Instant,
-    ttl: Duration,
-) -> Option<PendingStat> {
-    let pending = map.get(id)?;
-    if now.saturating_duration_since(pending.created_at) >= ttl {
-        return None;
-    }
-    map.remove(id)
-}
-
-fn claim_expired(
-    map: &mut HashMap<String, PendingStat>,
-    id: &str,
-    now: Instant,
-    ttl: Duration,
-) -> Option<PendingStat> {
-    let pending = map.get(id)?;
-    if now.saturating_duration_since(pending.created_at) < ttl {
-        return None;
-    }
-    map.remove(id)
-}
+static PENDING_STATS: LazyLock<Mutex<PendingTable<PendingStat>>> = LazyLock::new(|| {
+    Mutex::new(PendingTable::new(
+        STATS_PENDING_LIMIT,
+        STATS_PENDING_TTL,
+        |p: &PendingStat| p.created_at,
+    ))
+});
 
 async fn send_error(config: &Arc<AppConfigState>, target: ReplyTarget, text: &str) {
     if let Err(error) = send_target_message(config, &target, text, None).await {
@@ -83,13 +48,12 @@ pub async fn request_stats(
     let lang = Lang::from_config(&config);
     let id = Uuid::new_v4().simple().to_string();
     let inserted = PENDING_STATS.lock().ok().is_some_and(|mut map| {
-        insert_pending(
-            &mut map,
+        map.insert(
             id.clone(),
             PendingStat {
                 kind,
                 target: target.clone(),
-                created_at: Instant::now(),
+                created_at: super::pending::now(),
             },
         )
     });
@@ -109,30 +73,24 @@ pub async fn request_stats(
     let timeout_id = id.clone();
     tokio::spawn(async move {
         loop {
-            let remaining = PENDING_STATS.lock().ok().and_then(|map| {
-                map.get(&timeout_id).map(|pending| {
-                    (pending.created_at + STATS_PENDING_TTL)
-                        .saturating_duration_since(Instant::now())
-                })
-            });
+            let remaining = PENDING_STATS
+                .lock()
+                .ok()
+                .and_then(|map| map.remaining(&timeout_id, super::pending::now()));
             let Some(remaining) = remaining else { return };
             if !remaining.is_zero() {
                 tokio::time::sleep(remaining).await;
                 continue;
             }
-            let expired = PENDING_STATS.lock().ok().and_then(|mut map| {
-                claim_expired(&mut map, &timeout_id, Instant::now(), STATS_PENDING_TTL)
-            });
+            let expired = PENDING_STATS
+                .lock()
+                .ok()
+                .and_then(|mut map| map.claim(&timeout_id, super::pending::now(), Claim::Expired));
             if let Some(pending) = expired {
                 note(&format!("stats timeout kind={}", pending.kind));
                 let lang = Lang::from_config(&config);
-                if let Err(error) = send_target_message(
-                    &config,
-                    &pending.target,
-                    lang.stats_timeout(),
-                    None,
-                )
-                .await
+                if let Err(error) =
+                    send_target_message(&config, &pending.target, lang.stats_timeout(), None).await
                 {
                     note(&format!("stats timeout reply dropped: {error}"));
                 }
@@ -152,7 +110,7 @@ pub async fn complete_stats(
     let pending = PENDING_STATS
         .lock()
         .ok()
-        .and_then(|mut map| claim_live(&mut map, request_id, Instant::now(), STATS_PENDING_TTL));
+        .and_then(|mut map| map.claim(request_id, super::pending::now(), Claim::Live));
     let Some(pending) = pending else {
         return Err("统计请求已过期".into());
     };
@@ -168,7 +126,7 @@ pub async fn complete_stats(
 mod tests {
     use super::*;
 
-    fn pending(created_at: Instant) -> PendingStat {
+    fn pending(created_at: Duration) -> PendingStat {
         PendingStat {
             kind: "summary",
             target: ReplyTarget::Weixin {
@@ -182,34 +140,47 @@ mod tests {
 
     #[test]
     fn late_completion_leaves_timeout_to_the_timer() {
-        let started = Instant::now();
-        let mut map = HashMap::new();
-        assert!(insert_pending(&mut map, "id".into(), pending(started)));
+        let started = Duration::from_secs(200);
+        let mut map =
+            PendingTable::new(STATS_PENDING_LIMIT, STATS_PENDING_TTL, |p: &PendingStat| {
+                p.created_at
+            });
+        assert!(map.insert("id".into(), pending(started)));
         let deadline = started + STATS_PENDING_TTL;
-        assert!(claim_live(&mut map, "id", deadline, STATS_PENDING_TTL).is_none());
-        assert!(map.contains_key("id"));
-        assert!(claim_expired(&mut map, "id", deadline, STATS_PENDING_TTL).is_some());
-        assert!(claim_expired(&mut map, "id", deadline, STATS_PENDING_TTL).is_none());
+        assert!(map.claim("id", deadline, Claim::Live).is_none());
+        assert!(map.get("id").is_some());
+        assert!(map.claim("id", deadline, Claim::Expired).is_some());
+        assert!(map.claim("id", deadline, Claim::Expired).is_none());
     }
 
     #[test]
     fn live_completion_claims_once_before_deadline() {
-        let started = Instant::now();
-        let mut map = HashMap::new();
-        assert!(insert_pending(&mut map, "id".into(), pending(started)));
+        let started = Duration::from_secs(200);
+        let mut map =
+            PendingTable::new(STATS_PENDING_LIMIT, STATS_PENDING_TTL, |p: &PendingStat| {
+                p.created_at
+            });
+        assert!(map.insert("id".into(), pending(started)));
         let before = started + STATS_PENDING_TTL - Duration::from_millis(1);
-        assert!(claim_live(&mut map, "id", before, STATS_PENDING_TTL).is_some());
-        assert!(claim_expired(&mut map, "id", started + STATS_PENDING_TTL, STATS_PENDING_TTL).is_none());
+        assert!(map.claim("id", before, Claim::Live).is_some());
+        assert!(map
+            .claim("id", started + STATS_PENDING_TTL, Claim::Expired)
+            .is_none());
     }
 
     #[test]
     fn pending_stats_are_bounded() {
-        let started = Instant::now();
-        let mut map = HashMap::new();
+        let started = Duration::from_secs(200);
+        let mut map =
+            PendingTable::new(STATS_PENDING_LIMIT, STATS_PENDING_TTL, |p: &PendingStat| {
+                p.created_at
+            });
         for index in 0..STATS_PENDING_LIMIT {
-            assert!(insert_pending(&mut map, format!("id-{index}"), pending(started)));
+            assert!(map.insert(format!("id-{index}"), pending(started)));
         }
-        assert!(!insert_pending(&mut map, "one-too-many".into(), pending(started)));
-        assert_eq!(map.len(), STATS_PENDING_LIMIT);
+        assert!(!map.insert("one-too-many".into(), pending(started)));
+        assert!(map.claim("id-0", started, Claim::Live).is_some());
+        assert!(!map.insert("id-1".into(), pending(started)));
+        assert!(map.insert("replacement".into(), pending(started)));
     }
 }
