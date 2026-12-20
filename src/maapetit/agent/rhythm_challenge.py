@@ -15,6 +15,7 @@ from maapetit.agent.daily.runtime import OCRHit, RESOURCE, Runtime
 from maapetit.agent.game_view import panel_point
 from maapetit.agent.img_types import Frame
 from maapetit.agent.navigation.controller import relative_camera
+from maapetit.agent.navigation.pitch_control import PitchController
 from maapetit.agent.rhythm_vision import RhythmVision, run_rhythm_session
 from maapetit.agent.runtime_paths import data_directory
 from maapetit.agent.task_control import FocusLost, active_session, task_time
@@ -74,72 +75,19 @@ class Screen:
 
 
 class SignupTargets:
-    """Find the host on stage or the illustrated sign from the stage and plaza."""
+    """Find the illustrated signup sign from the stage and plaza."""
 
     def __init__(self):
-        self.body_patch: Frame | None = None
-        self.body_origin = (0, 0)
-        self.body_misses = 0
         self.sizes: list[Frame] = []
-        for filename in ("signup_sign.png", "signup_sign_stage.png", "signup_sign_plaza.png", "stage_host.png"):
+        for filename in ("signup_sign.png", "signup_sign_stage.png", "signup_sign_plaza.png"):
             path = RESOURCE / "image" / "rhythm" / filename
             source = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
             for width in (12, 15, 19, 24, 30, 38, 48, 60, 76, 96, 120):
                 height = round(width * source.shape[0] / source.shape[1])
                 self.sizes.append(cv2.resize(source, (width, height), interpolation=cv2.INTER_AREA))
 
-    @staticmethod
-    def _host_head(scene: Frame) -> tuple[tuple[int, int, int, int] | None, float]:
-        # The back of the pink head and the purple ears remain visible when
-        # looking away from the stage screen. Reject isolated pink costumes.
-        hsv = cv2.cvtColor(scene, cv2.COLOR_BGR2HSV)
-        head = cv2.inRange(hsv, np.array([148, 80, 95]), np.array([160, 235, 255]))
-        ears = cv2.inRange(hsv, np.array([126, 105, 75]), np.array([148, 255, 255]))
-        best = 0.0
-        box = None
-        for x, y, w, h, area in cv2.connectedComponentsWithStats(head)[2][1:]:
-            if not (16 <= w < 112 and 0.62*h < w < 2*h and 65 < y < 240):
-                continue
-            if area < 0.48*w*h:
-                continue
-            band = ears[max(0, y-h):y, x:x+w]
-            ear_fraction = cv2.countNonZero(band) / (w*h)
-            if ear_fraction >= 0.075:
-                score = float(area / (w*h) * min(1.0, ear_fraction / 0.2))
-                if score > best:
-                    best = score
-                    box = int(x), int(y), int(w), int(h)
-        return box, best
-
     def locate(self, frame: Frame) -> tuple[float | None, float]:
-        # Return horizontal error as a fraction of screen width; retain perspective cues.
-        scene = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)[:270]
-        head, coverage = self._host_head(scene)
-        if head is not None:
-            x, y, w, h = head
-            cx = x + w // 2
-            top = y + round(1.2 * h)
-            height = round(0.4 * h)
-            self.body_patch = None
-            # The hat can hide the ears while the costume is still visible.
-            # Only learn from a clear head, never from a tracked patch.
-            if coverage >= 0.45 and top + height <= scene.shape[0]:
-                patch = scene[top:top + height, cx-w//5:cx+w//5]
-                self.body_patch = patch.copy() if patch.std(axis=(0, 1)).max() >= 18 else None
-                self.body_origin = cx, top
-                self.body_misses = 0
-            return cx / 640 - 0.5, coverage
-        if self.body_patch is not None and self.body_misses < 2:
-            self.body_misses += 1
-            cx, top = self.body_origin
-            ph, pw = self.body_patch.shape[:2]
-            left, upper = max(0, cx - 150), max(0, top - 25)
-            region = scene[upper:top + ph + 25, left:cx + 150]
-            scores = cv2.matchTemplate(region, self.body_patch, cv2.TM_CCOEFF_NORMED)
-            _, confidence, _, (x, _) = cv2.minMaxLoc(scores)
-            if confidence >= 0.78:
-                return (left + x + pw / 2) / 640 - 0.5, confidence
-            return None, confidence
+        scene = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
         best = 0.0
         offset = None
         for template in self.sizes:
@@ -222,11 +170,9 @@ class RhythmChallenge(Runtime):
         return completed == rounds
 
     def _signup(self, targets: SignupTargets, vision: RhythmVision, *, first: bool) -> bool:
-        self._last_target_side = None
-        self._search_dx = 150
-        self._approach_margin = 0.13
-        self._widened_view = False
-        targets.body_patch = None
+        self._sign_pitch: PitchController | None = None
+        self._pitch_generation = None
+        self._sign_angle = 0
         submitted_at: float | None = None
         deadline = task_time.monotonic() + (45 if first else 100)
         while task_time.monotonic() < deadline and not self.stopped:
@@ -250,7 +196,7 @@ class RhythmChallenge(Runtime):
             if self._accept_prompt(screen):
                 submitted_at = task_time.monotonic()
                 continue
-            speaker = screen.find("阿莱代班站牌|^阿莱$", (265, 445, 350, 100))
+            speaker = screen.find("阿莱代班站牌", (265, 445, 350, 100))
             if speaker:
                 choice = screen.find("^(报名参赛|直接加入|加入)$", (825, 170, 360, 340))
                 if choice:
@@ -268,7 +214,7 @@ class RhythmChallenge(Runtime):
                 if self._select_song(frame, screen):
                     submitted_at = task_time.monotonic()
             else:
-                prompt = screen.find("^(报名|阿莱)$", (840, 320, 300, 205))
+                prompt = screen.find("^报名$", (840, 320, 300, 205))
                 # The world interaction can briefly reappear before the
                 # matchmaking panel has finished loading.
                 if prompt and (submitted_at is None or task_time.monotonic() - submitted_at >= 2):
@@ -276,53 +222,42 @@ class RhythmChallenge(Runtime):
                     self.press_key("interact")
                     submitted_at = None
                 elif submitted_at is None and not first and (screen.world() or self.ui.is_main_hud(frame)):
-                    self._approach_target(targets, frame)
+                    self._approach_target(targets)
                 else:
                     self._trace("等待报名提示或对话", frame)
             self.sleep(0.25)
         return False
 
-    def _approach_target(self, targets: SignupTargets, frame: Frame) -> None:
-        # Do not assume a fixed slot, facing direction or a successful previous step.
-        # Sweep in place until a target is visible; recheck after every input.
-        offset, score = targets.locate(frame)
+    def _approach_target(self, targets: SignupTargets) -> None:
         self._foreground_guard(require_foreground=True)
         session = active_session()
-        if session and session.generation != self._viewport_generation:
-            self._last_target_side = None
-            targets.body_patch = None
-            return
-        if offset is None and self._last_target_side is not None:
-            last_side = self._last_target_side
-            if not self._widened_view:
-                self._widened_view = True
-                self._trace("目标被遮挡，拉远镜头后重新定位", frame)
-                self.scroll(640, 360, dy=-240, steps=2)
-            else:
-                self._last_target_side = None
-                # Reveal the last visible side without moving the character.
-                self._approach_margin = min(0.20, self._approach_margin + 0.03)
-                dx = -85 * last_side
-                self._trace(f"目标仍被遮挡，朝外调整镜头 dx={dx}", frame)
-                relative_camera(self.controller, dx, 0)
-            return
-        error = None
-        if offset is not None:
-            # Use Alai's visible side as the reference. A near-centre detection
-            # keeps the previous side so tiny offsets do not reverse the turn.
-            side = self._search_dx if abs(offset) < 0.025 else offset
-            sign = -1 if side < 0 else 1
-            self._last_target_side = sign
-            self._search_dx = sign * 100
-            error = offset - sign * self._approach_margin
-        if error is None or abs(error) > 0.035:
-            dx = self._search_dx if error is None else round(max(-300, min(300, error * 1200)))
-            self._trace(f"转向 dx={dx} 匹配度={score:.3f}", frame, repeat=1.0)
-            if not relative_camera(self.controller, dx, 0):
-                self.log("节奏挑战：视角调整未成功。", detail=True)
-        else:
-            self._trace(f"前进 0.22s 偏移={offset:.3f} 匹配度={score:.3f}", frame, repeat=1.0)
-            self.hold_key("forward", 0.22)
+        generation = session.generation if session else None
+        if self._sign_pitch is None or self._pitch_generation != generation:
+            self._sign_pitch = PitchController.from_runtime(self, self._foreground_input())
+            self._pitch_generation = generation
+            self._sign_angle = 0
+
+        angles = (0.67, 0.50, 0.32)
+        for _ in angles:
+            angle = angles[self._sign_angle]
+            move = self._sign_pitch.set_pitch(angle, reanchor=False)
+            if not move.succeeded:
+                self.log(f"展牌搜索俯仰调整失败：{move.reason}", detail=True)
+                return
+            frame = self.capture()
+            offset, score = targets.locate(frame)
+            self._foreground_guard(require_foreground=True)
+            if session and session.generation != generation:
+                return
+            if offset is not None:
+                self._trace(f"识别到展牌 俯仰={angle:.2f} 偏移={offset:.3f} 匹配度={score:.3f}", frame)
+                if abs(offset) <= 0.05:
+                    self.hold_key("forward", 0.5)
+                else:
+                    relative_camera(self.controller, round(max(-300, min(300, offset * 1200))), 0)
+                return
+            self._sign_angle = (self._sign_angle + 1) % len(angles)
+        relative_camera(self.controller, 240, 0)
 
     def _select_song(self, frame: Frame, screen: Screen) -> bool:
         track = screen.find("星空漫游指北", (75, 80, 445, 565))

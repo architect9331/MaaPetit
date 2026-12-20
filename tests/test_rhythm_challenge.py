@@ -36,70 +36,43 @@ def test_trace_write_failure_does_not_stop_task(tmp_path):
     runner.log.assert_called_once()
 
 
-def test_host_back_requires_purple_ears_above_pink_head():
-    hsv = np.zeros((270, 640, 3), np.uint8)
-    hsv[130:170, 360:420] = (155, 145, 205)
-    detect = rhythm.SignupTargets._host_head
-    assert detect(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR))[0] is None
-    hsv[95:130, 365:375] = hsv[95:130, 400:410] = (132, 190, 200)
-    box, _ = detect(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR))
-    assert box == (360, 130, 60, 40)
-
-
-@pytest.mark.parametrize("offset", [-0.25, 0.25])
-def test_occlusion_after_turn_widens_view_before_walking(monkeypatch, offset):
-    runner = object.__new__(rhythm.RhythmChallenge)
-    runner._last_target_side = None
-    runner._search_dx = 150
-    runner._approach_margin = 0.13
-    runner._widened_view = False
-    runner._foreground_guard = Mock()
-    runner.hold_key = Mock()
-    runner.scroll = Mock()
-    runner.controller = Mock()
-    turn = Mock(return_value=True)
-    monkeypatch.setattr(rhythm, "relative_camera", turn)
-    targets = Mock()
-    targets.locate.side_effect = [(offset, 0.85), (None, 0.65), (None, 0.65), (None, 0.65)]
-    for _ in range(4):
-        runner._approach_target(targets, np.zeros((10, 10, 3), np.uint8))
-    assert turn.call_count == 3
-    assert turn.call_args_list[0].args[1] * offset > 0
-    assert turn.call_args_list[1].args[1] * offset < 0
-    assert turn.call_args_list[2].args[1] * offset > 0
-    runner.hold_key.assert_not_called()
-    runner.scroll.assert_called_once_with(640, 360, dy=-240, steps=2)
-
-
-@pytest.mark.parametrize("offset", [-0.14, 0.12, -0.105, 0.158])
-def test_walks_forward_with_target_visible_on_one_side(monkeypatch, offset):
+@pytest.mark.parametrize("hit", [0, 1, 2, None])
+def test_sign_scan_tries_three_pitches_before_turning(monkeypatch, hit):
     runner = runtime()
-    runner._approach_margin = 0.13
-    runner._search_dx = 150
-    targets = Mock()
-    targets.locate.return_value = (offset, 0.8)
+    runner.controller = Mock()
+    pitch = Mock()
+    pitch.set_pitch.return_value.succeeded = True
+    runner._sign_pitch = pitch
+    runner._pitch_generation = None
+    runner._sign_angle = 0
+    target = Mock()
+    target.locate.side_effect = [(0.02 if i == hit else None, 0.9) for i in range(3)]
     turn = Mock()
     monkeypatch.setattr(rhythm, "relative_camera", turn)
-    rhythm.RhythmChallenge._approach_target(runner, targets, runner.capture())
-    runner.hold_key.assert_called_once_with("forward", 0.22)
-    turn.assert_not_called()
+    rhythm.RhythmChallenge._approach_target(runner, target)
+    attempts = 3 if hit is None else hit + 1
+    angles = [call.args[0] for call in pitch.set_pitch.call_args_list]
+    assert len(set(angles)) == attempts
+    assert target.locate.call_count == attempts
+    if hit is None:
+        turn.assert_called_once_with(runner.controller, 240, 0)
+        runner.hold_key.assert_not_called()
+    else:
+        turn.assert_not_called()
+        runner.hold_key.assert_called_once_with("forward", 0.5)
 
 
-def test_recent_costume_can_bridge_two_frames_of_head_occlusion():
-    targets = rhythm.SignupTargets()
-    targets.sizes = []
-    hsv = np.zeros((360, 640, 3), np.uint8)
-    hsv[130:170, 360:420] = (155, 145, 205)
-    hsv[95:130, 365:375] = hsv[95:130, 400:410] = (132, 190, 200)
-    frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
-    costume = np.random.default_rng(1).integers(0, 256, (16, 24, 3), np.uint8)
-    frame[178:194, 378:402] = costume
-    assert targets.locate(frame)[0] == 390 / 640 - 0.5
-    frame[:] = 0
-    frame[179:195, 348:372] = costume
-    for _ in range(2):
-        assert targets.locate(frame)[0] == 360 / 640 - 0.5
-    assert targets.locate(frame)[0] is None
+def test_host_prompt_does_not_trigger_signup_interaction():
+    runner = runtime()
+    runner.ui = Mock()
+    runner.ui.is_main_hud.return_value = True
+    runner.ocr.return_value = [label("阿莱", 905, 438)]
+    runner._approach_target.side_effect = lambda _: setattr(runner, "stopped", True)
+    vision = Mock()
+    vision.detect_banner.return_value = None
+    assert not rhythm.RhythmChallenge._signup(runner, Mock(), vision, first=False)
+    runner.press_key.assert_not_called()
+    runner._approach_target.assert_called_once()
 
 
 def label(text, x, y):
@@ -347,15 +320,6 @@ def test_refocus_during_song_discards_notes_and_recognizes_results(monkeypatch):
     runner.ocr.return_value = [label("本场奖励", 590, 433), label("舞台总成绩", 378, 413)]
     assert rhythm.RhythmChallenge._match_and_play(runner, vision, 30)
     runner.click.assert_not_called()
-
-
-def test_narrow_side_profile_can_be_located_on_either_side():
-    for x in (195, 390):
-        hsv = np.zeros((270, 640, 3), np.uint8)
-        hsv[155:182, x:x + 22] = (153, 135, 167)
-        hsv[136:155, x:x + 6] = (140, 125, 155)
-        box, _ = rhythm.SignupTargets._host_head(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR))
-        assert box == (x, 155, 22, 27)
 
 
 def test_settlement_waits_for_world_after_dismissal(monkeypatch):

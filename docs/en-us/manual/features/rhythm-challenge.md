@@ -19,7 +19,7 @@ Both fields accept integers from 1 to 9999. For example, set them to 1 and 30 to
 
 ## Progress and troubleshooting
 
-When hosting, the task selects the first song on Easy. It accepts any song and difficulty when joining an existing group. While the group is short of players, the task tries to reopen a hidden matchmaking window. It also automatically approves early start requests from teammates. A full group waits for the performance to start. If the stage is busy, the task waits for the message to disappear before retrying. Between challenges, it tries to approach Alai or the sign to register again.
+When hosting, the task selects the first song on Easy. It accepts any song and difficulty when joining an existing group. While the group is short of players, the task tries to reopen a hidden matchmaking window. It also automatically approves early start requests from teammates. A full group waits for the performance to start. If the stage is busy, the task waits for the message to disappear before retrying. Between challenges, it scans up to three camera pitches per heading for the signup sign, faces it and walks forward until the signup prompt appears.
 
 The run log shows group size, performance progress, completed challenges and elapsed time. A challenge stays uncounted if the task cannot confirm that the results closed and the HUD returned.
 
