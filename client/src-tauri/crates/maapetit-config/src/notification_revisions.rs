@@ -21,6 +21,7 @@ pub fn channels(notification: &Value) -> impl Iterator<Item = (String, &Value)> 
         .clone()
         .enumerate()
         .filter_map(move |(index, channel)| {
+            channel.as_object()?;
             let id = channel["id"].as_str().filter(|id| !id.is_empty());
             let key = match id {
                 Some(id) if configs.clone().filter(|other| other["id"] == id).count() == 1 => {
@@ -266,6 +267,13 @@ mod tests {
 
     fn config(delivery: Value, configs: Vec<Value>) -> Value {
         json!({"settings":{"externalNotification":{"delivery":delivery,"configs":configs}}})
+    }
+
+    #[test]
+    fn malformed_slots_do_not_renumber_legacy_channels() {
+        let notification = json!({"configs":[42, "bad", [], null, {}, {"id":"ok"}]});
+        let keys: Vec<_> = channels(&notification).map(|(key, _)| key).collect();
+        assert_eq!(keys, ["legacy:4", "id:ok"]);
     }
 
     #[test]

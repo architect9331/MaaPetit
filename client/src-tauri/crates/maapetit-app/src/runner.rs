@@ -1143,6 +1143,12 @@ mod tests {
             events: Arc::new(EventBus::new(8)),
             config: Arc::new(AppConfigState::open(&dir, &dir)),
         });
+        runner.config.commit(runner.config.snapshot().revision, serde_json::json!({
+            "version":"1.0", "instances":[], "settings":{"externalNotification":{
+                "delivery":{"enable":true,"sendWhenError":true},
+                "configs":[42,"bad",[],null]
+            }}
+        })).unwrap();
         let active = Run::new("manual", Trigger::Manual).active(None);
         let permit =
             maa::Reservation::acquire(&runner.maa, "manual", active, &runner.events).unwrap();

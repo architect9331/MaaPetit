@@ -196,7 +196,9 @@ fn channel(id: &str, raw: &Value, project: Option<&str>) -> Option<NotificationC
     }
     let mut opened = maapetit_config::notification(project.unwrap_or_default(), raw).ok()?;
     // Open with the original AAD first. The projected ID is only for receipts.
-    opened["id"] = Value::String(channel_id(id));
+    opened
+        .as_object_mut()?
+        .insert("id".into(), Value::String(channel_id(id)));
     let target: NotificationConfig = serde_json::from_value(opened).ok()?;
     target.valid_automatic_destination().then_some(target)
 }
@@ -261,6 +263,13 @@ mod tests {
         }
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn malformed_channels_are_ineligible() {
+        for raw in [json!(42), json!("bad"), json!([]), Value::Null] {
+            assert!(channel("legacy:0", &raw, Some("MaaPetit")).is_none());
+        }
     }
 
     #[test]
