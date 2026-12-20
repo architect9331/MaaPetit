@@ -19,6 +19,7 @@ import {
   Play,
   ChevronsDown,
   CircleDot,
+  Check,
   Gift,
   CalendarCheck,
   Compass,
@@ -830,9 +831,6 @@ export function TaskItem({
     t,
   ]);
 
-  // 紧凑模式：实例运行时，未参与运行的任务显示为紧凑样式
-  const isCompact = isInstanceRunning && !task.enabled && !task.runOnce && taskRunStatus === 'idle';
-
   // 判断是否可以编辑选项：运行中仅 idle 或已提交到当前原生分段且非 start_game 的 pending 任务可编辑
   const canEditOptions = canEditTaskOptions({
     isInstanceRunning,
@@ -1267,7 +1265,7 @@ export function TaskItem({
 
   if (!taskDef) return null;
 
-  // 状态指示器颜色
+  // 状态指示器颜色（非桌面卡片模式）
   const getStatusIndicatorClass = (): string => {
     switch (taskRunStatus) {
       case 'pending':
@@ -1282,67 +1280,6 @@ export function TaskItem({
         return 'bg-transparent';
     }
   };
-
-  // 紧凑模式：只显示最简化的任务项（桌面模式仍支持点击与键盘选择右侧详情）
-  if (isCompact) {
-    return (
-      <div
-        ref={setRefs}
-        style={style}
-        onClick={desktopMode ? () => onSelect?.() : undefined}
-        onContextMenu={handleContextMenu}
-        className={clsx(
-          'group rounded-xl border overflow-hidden transition-all duration-200',
-          desktopMode && isSelected
-            ? 'mp-row-selected border-transparent'
-            : 'bg-bg-secondary/50 border-border/50',
-          desktopMode && 'cursor-pointer',
-          isDragging && 'shadow-lg opacity-50',
-          completedPeriod && 'opacity-60',
-          isAnimating && 'animate-task-slide-in',
-        )}
-      >
-        <div className="flex items-center gap-2 px-3 py-1.5">
-          {/* 复选框 - 紧凑模式下禁用 */}
-          <label
-            onClick={(e) => e.stopPropagation()}
-            className="flex items-center cursor-not-allowed opacity-40"
-          >
-            <input
-              type="checkbox"
-              aria-label={displayName}
-              checked={false}
-              disabled
-              className="w-3.5 h-3.5 rounded border-border-strong cursor-not-allowed"
-            />
-          </label>
-
-          {/* 任务名称 - 紧凑显示 */}
-          {desktopMode ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onSelect?.();
-              }}
-              aria-pressed={isSelected}
-              className="flex-1 min-w-0 text-left text-xs text-text-muted/80 hover:text-text-primary truncate"
-            >
-              {displayName}
-            </button>
-          ) : (
-            <span className="text-xs text-text-muted/70 truncate">{displayName}</span>
-          )}
-          {periodLabel && <span className="ml-auto text-caption text-text-muted shrink-0">{periodLabel}</span>}
-        </div>
-
-        {/* 右键菜单 */}
-        {menuState.isOpen && (
-          <ContextMenu items={menuState.items} position={menuState.position} onClose={hideMenu} />
-        )}
-      </div>
-    );
-  }
 
   // Desktop Artideck flat borderless .q-row (02a-idle / 02b-running)
   if (desktopMode) {
@@ -1368,7 +1305,11 @@ export function TaskItem({
         className={clsx(
           'group relative min-h-[56px] px-2.5 py-2 rounded-md flex items-center gap-2.5 transition-colors select-none mp-touch-no-callout',
           canReorder && !isEditing ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
-          isSelected ? 'mp-row-selected' : 'hover:bg-bg-hover',
+          isSelected
+            ? 'mp-row-selected'
+            : taskRunStatus === 'running'
+              ? 'bg-[var(--mp-accent-soft)]/45 hover:bg-[var(--mp-accent-soft)]/65'
+              : 'hover:bg-bg-hover',
           isDragging && 'shadow-lg ring-2 ring-accent/60 bg-bg-elevated z-10',
           (completedPeriod || isIncompatible) && 'opacity-60',
           isAnimating && 'animate-task-slide-in',
@@ -1454,11 +1395,13 @@ export function TaskItem({
                     isSelected ? 'font-semibold text-text-primary' : 'font-medium',
                     completedPeriod || isIncompatible
                       ? 'text-text-muted'
-                      : task.enabled
-                        ? 'text-text-primary'
-                        : task.runOnce
-                          ? 'text-accent'
-                          : 'text-text-secondary font-normal',
+                      : taskRunStatus === 'running'
+                        ? 'text-accent font-semibold'
+                        : task.enabled
+                          ? 'text-text-primary'
+                          : task.runOnce
+                            ? 'text-accent'
+                            : 'text-text-secondary font-normal',
                   )}
                 >
                   {displayName}
@@ -1515,24 +1458,29 @@ export function TaskItem({
             onMouseDown={(e) => e.stopPropagation()}
             onTouchStart={(e) => e.stopPropagation()}
           >
-            {taskRunStatus !== 'idle' ? (
+            {taskRunStatus === 'failed' ? (
               <span
                 className={clsx(
-                  'text-body font-medium whitespace-nowrap',
-                  !isMobile && 'group-hover:hidden',
-                  taskRunStatus === 'running'
-                    ? 'text-accent font-semibold'
-                    : taskRunStatus === 'succeeded'
-                      ? 'text-success'
-                      : taskRunStatus === 'failed'
-                        ? 'text-error'
-                        : 'text-text-muted',
+                  'inline-flex items-center text-error shrink-0',
+                  !isMobile && 'group-hover:hidden group-focus-within:hidden',
                 )}
+                data-mp-tooltip={t('taskItem.status.failed')}
               >
-                {t(`taskItem.status.${taskRunStatus}`)}
+                <AlertCircle className="w-3.5 h-3.5" aria-hidden="true" />
+              </span>
+            ) : taskRunStatus === 'succeeded' ? (
+              <span
+                className={clsx(
+                  'inline-flex items-center text-success shrink-0',
+                  !isMobile && 'group-hover:hidden group-focus-within:hidden',
+                )}
+                data-mp-tooltip={t('taskItem.status.succeeded')}
+              >
+                <Check className="w-3.5 h-3.5 stroke-[2.5]" aria-hidden="true" />
               </span>
             ) : (
-              isMobile && !task.enabled &&
+              isMobile &&
+              !task.enabled &&
               !task.runOnce && (
                 <span className="text-body text-text-muted/80 whitespace-nowrap">
                   {t('redesign.mobile.disabled', '未启用')}
@@ -2135,13 +2083,9 @@ export function TaskItem({
 export function TaskDetailPanel({
   instanceId,
   task,
-  runElapsedSec = 0,
-  runProgress = null,
 }: {
   instanceId: string;
   task: SelectedTask | null;
-  runElapsedSec?: number;
-  runProgress?: { currentIndex: number; completed: number; total: number } | null;
 }) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
@@ -2157,7 +2101,6 @@ export function TaskDetailPanel({
     basePath,
     interfaceTranslations,
     globalOptionValues,
-    instanceLogs,
     removeTaskFromInstance,
     confirmBeforeDelete,
   } = useAppStore(
@@ -2173,7 +2116,6 @@ export function TaskDetailPanel({
       basePath: state.basePath,
       interfaceTranslations: state.interfaceTranslations,
       globalOptionValues: state.globalOptionValues,
-      instanceLogs: state.instanceLogs,
       removeTaskFromInstance: state.removeTaskFromInstance,
       confirmBeforeDelete: state.confirmBeforeDelete,
     })),
@@ -2220,15 +2162,6 @@ export function TaskDetailPanel({
       .replace(/\s+/g, ' ')
       .trim();
   }, [resolvedDescription.html]);
-  const latestLogMessage = useMemo(() => {
-    const logs = instanceLogs[instanceId] || [];
-    for (let i = logs.length - 1; i >= 0; i--) {
-      const msg = logs[i]?.message?.trim();
-      if (msg) return msg;
-    }
-    return '';
-  }, [instanceLogs, instanceId]);
-
   if (!task) {
     return (
       <div className="flex-1 min-h-0 flex flex-col items-center justify-center px-8 text-center text-text-muted">
@@ -2265,7 +2198,6 @@ export function TaskDetailPanel({
     taskName: task.taskName,
     hasNativeTaskId,
   });
-  const elapsedLabel = `${String(Math.floor(runElapsedSec / 60)).padStart(2, '0')}:${String(runElapsedSec % 60).padStart(2, '0')}`;
   const isDetailRunBlocked =
     isInstanceRunning ||
     isIncompatible ||
@@ -2321,22 +2253,6 @@ export function TaskDetailPanel({
                 <h2 className="text-title font-semibold leading-6 tracking-[-0.01em] text-text-primary truncate">
                   {displayName}
                 </h2>
-                {taskRunStatus !== 'idle' && (
-                  <span
-                    className={clsx(
-                      'mp-pill shrink-0',
-                      taskRunStatus === 'running'
-                        ? 'mp-pill-accent'
-                        : taskRunStatus === 'succeeded'
-                          ? 'mp-pill-ok'
-                          : taskRunStatus === 'failed'
-                            ? 'mp-pill-danger'
-                            : 'mp-pill-neutral',
-                    )}
-                  >
-                    {t(`taskItem.status.${taskRunStatus}`)}
-                  </span>
-                )}
                 {taskRunStatus === 'failed' && (
                   <FailureFeedbackButton
                     instanceId={instanceId}
@@ -2396,41 +2312,6 @@ export function TaskDetailPanel({
             )}
           </div>
         </div>
-
-        {/* Artideck 02b live running telemetry strip between hairlines (Mobile deduplicates progress/elapsed already in subbar) */}
-        {isInstanceRunning && runProgress && (
-          isMobile ? (
-            <div className="py-2.5 border-y border-border min-w-0">
-              <div className="text-body text-text-muted">{t('taskItem.currentStep')}</div>
-              <div role="status" className="text-reading font-semibold text-text-primary truncate mt-1">
-                {latestLogMessage ||
-                  (taskRunStatus !== 'idle' ? t(`taskItem.status.${taskRunStatus}`) : displayName)}
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 @[440px]:grid-cols-3 gap-4 py-3.5 border-y border-border">
-              <div className="min-w-0">
-                <div className="text-body text-text-muted">{t('taskItem.currentStep')}</div>
-                <div role="status" className="text-reading font-semibold text-text-primary truncate mt-1">
-                  {latestLogMessage ||
-                    (taskRunStatus !== 'idle' ? t(`taskItem.status.${taskRunStatus}`) : displayName)}
-                </div>
-              </div>
-              <div className="min-w-0">
-                <div className="text-body text-text-muted">{t('taskItem.queueProgress')}</div>
-                <div className="text-heading font-semibold text-text-primary tabular-nums mt-1">
-                  {t('taskItem.queueProgressValue', { current: runProgress.currentIndex, total: runProgress.total })}
-                </div>
-              </div>
-              <div className="min-w-0">
-                <div className="text-body text-text-muted">{t('taskItem.elapsedDuration')}</div>
-                <div className="text-heading font-semibold font-mono text-text-primary tabular-nums mt-1">
-                  {elapsedLabel}
-                </div>
-              </div>
-            </div>
-          )
-        )}
 
         {isIncompatible && (
           <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-warning/10 border border-warning/30 text-warning text-xs">

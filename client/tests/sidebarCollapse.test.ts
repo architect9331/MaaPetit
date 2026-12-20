@@ -193,8 +193,8 @@ describe('desktop navigation collapse', () => {
     expect(sidebar).toContain(
       'mp-nav-fade-collapsed absolute right-1 top-1 w-1.5 h-1.5 rounded-full bg-accent task-running-indicator',
     );
-    expect(sidebar).toContain('mp-nav-fade mp-nav-fade-badge');
-    expect(css).toMatch(/\.mp-nav-fade-badge\s*\{\s*--mp-nav-fade-open:\s*96px;/s);
+    expect(sidebar).toContain('mp-nav-fade mp-nav-fade-dot');
+    expect(css).toMatch(/\.mp-nav-fade-dot\s*\{\s*--mp-nav-fade-open:\s*12px;/s);
   });
 
   it('turns collapsed group headings into a centered hairline instead of removing them', () => {

@@ -1013,10 +1013,10 @@ export function DesktopMainWorkspace() {
         }
         context={
           !isMobile && isRunning && runProgress ? (
-                <div className="hidden xl:inline-flex items-center gap-2 text-body text-text-secondary tabular-nums whitespace-nowrap mr-1">
+            <div className="inline-flex items-center gap-1.5 xl:gap-2 text-body text-text-secondary tabular-nums whitespace-nowrap mr-1">
               <span className="w-2 h-2 rounded-full bg-accent task-running-indicator shrink-0" />
-              <span className="font-semibold text-accent">{t('redesign.nav.running')}</span>
-              <span className="text-text-muted">·</span>
+              <span className="hidden xl:inline font-semibold text-accent">{t('redesign.nav.running')}</span>
+              <span className="hidden xl:inline text-text-muted">·</span>
               <span>
                 {runProgress.currentIndex}/{runProgress.total}
               </span>
@@ -1170,8 +1170,6 @@ export function DesktopMainWorkspace() {
               <TaskDetailPanel
                 instanceId={activeInstance.id}
                 task={resolvedSelectedTask}
-                runElapsedSec={runElapsedSec}
-                runProgress={runProgress}
               />
             )}
           </section>
@@ -1419,11 +1417,6 @@ export function DesktopMainWorkspace() {
                               )}
                             />
                             <span className="truncate">{inst.name}</span>
-                            {inst.isRunning && (
-                              <span className="text-xs font-medium text-accent shrink-0">
-                                {t('redesign.nav.running', '运行中')}
-                              </span>
-                            )}
                           </button>
                           <div className="flex items-center gap-1 shrink-0">
                             <button

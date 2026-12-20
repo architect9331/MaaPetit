@@ -235,6 +235,12 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
     );
   };
 
+  const runningSummary =
+    runningCount > 1
+      ? `${t('redesign.nav.running', '运行中')} ${runningCount}`
+      : t('redesign.nav.running', '运行中');
+  const autoflowLabel = t('redesign.nav.instances', '自动流');
+
   const sidebarBody = () => (
     <>
       <FloatingScroll as="nav" className="relative z-[1] pl-3 pt-3 flex flex-col gap-4">
@@ -246,7 +252,15 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
             onClick={() => navigateRootPage('main')}
             aria-current={currentPage === 'main' ? 'page' : undefined}
             data-selection-key="main"
-            data-mp-tooltip={collapsed ? t('redesign.nav.instances', '自动流') : undefined}
+            data-mp-tooltip={
+              collapsed
+                ? runningCount > 0
+                  ? `${autoflowLabel} · ${runningSummary}`
+                  : autoflowLabel
+                : runningCount > 0
+                  ? runningSummary
+                  : undefined
+            }
             className={clsx(
               'mp-nav-row mp-nav-row-primary relative w-full rounded-md flex items-center text-reading text-left focus-visible:outline-2 focus-visible:outline-accent',
               currentPage === 'main'
@@ -260,31 +274,19 @@ export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
               aria-hidden="true"
               className={clsx(RAIL_ICON, 'object-contain select-none')}
             />
-            <span className={RAIL_LABEL}>{t('redesign.nav.instances', '自动流')}</span>
+            <span className={RAIL_LABEL}>{autoflowLabel}</span>
             {runningCount > 0 && (
               <>
-                {/* 折叠态圆点与展开态徽标同时常驻，交错淡入淡出，收起过程中不会闪空。 */}
+                {/* 折叠态与展开态圆点同时常驻，交错淡入淡出，收起过程中不会闪空。 */}
                 <span
                   className="mp-nav-fade-collapsed absolute right-1 top-1 w-1.5 h-1.5 rounded-full bg-accent task-running-indicator"
                   aria-hidden="true"
                 />
                 <span
-                  className="mp-nav-fade mp-nav-fade-badge shrink-0"
-                  data-mp-tooltip={t('redesign.nav.running')}
+                  className="mp-nav-fade mp-nav-fade-dot shrink-0 size-1.5 rounded-full bg-accent task-running-indicator"
                   aria-hidden="true"
-                >
-                  <span className="inline-flex items-center gap-1 px-1.5 h-5 rounded-full bg-[var(--mp-accent-soft)] border border-[var(--mp-selected-border)] text-accent text-body font-semibold tabular-nums">
-                    <span className="w-1.5 h-1.5 rounded-full bg-accent task-running-indicator shrink-0" />
-                    <span className="truncate">
-                      {runningCount > 1 ? runningCount : t('redesign.nav.running', '运行中')}
-                    </span>
-                  </span>
-                </span>
-                <span className="sr-only">
-                  {runningCount > 1
-                    ? `${t('redesign.nav.running', '运行中')} ${runningCount}`
-                    : t('redesign.nav.running', '运行中')}
-                </span>
+                />
+                <span className="sr-only">{runningSummary}</span>
               </>
             )}
           </button>

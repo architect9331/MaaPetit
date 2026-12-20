@@ -1616,8 +1616,8 @@ html.dark .mp-conn-pill-connecting {
   transition: opacity 120ms var(--mp-ease) 110ms;
 }
 
-.mp-nav-fade-badge {
-  --mp-nav-fade-open: 96px;
+.mp-nav-fade-dot {
+  --mp-nav-fade-open: 12px;
 }
 /* 接缝按钮的两个方向图标叠放在同一位置，只做透明度交叉，按钮尺寸不随状态变化。 */
 .mp-nav-swap {
