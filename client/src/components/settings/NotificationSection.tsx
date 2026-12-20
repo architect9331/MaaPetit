@@ -3,21 +3,21 @@ import { ActionMenu } from '../ui/ActionMenu';
 import { SegmentedButton } from '../ui/Segmented';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { NotificationPreview } from './notification/NotificationPreview';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { uiLanguage } from '@/i18n';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { isTauri } from '@/utils/paths';
 import { hasLockedSecrets, isChannelLocked } from '@/utils/lockedSecrets';
 import { Plus, QrCode, Send } from 'lucide-react';
-import { command } from '@/services/hostClient';
+import { createQqBinding, type BindingView } from './notification/qqBinding';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import clsx from 'clsx';
 
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import { generateId } from '@/stores/helpers';
-import type { ExternalNotificationConfig, QqBotNotificationConfig } from '@/types/config';
+import type { ExternalNotificationConfig } from '@/types/config';
 import { duplicateChannelIds, inspectChannel } from '@/notifications/channel';
 import { FishingNotifications, SubscriptionLinks } from './notification/FishingNotifications';
 import { QqMarkdownPreview } from './notification/QqMarkdownPreview';
@@ -33,13 +33,6 @@ import { Segmented } from '../ui/Segmented';
 import { useNotificationHistory } from './notification/useNotificationHistory';
 import { testKey } from '@/utils/notificationDeliveryHistory';
 import { testExternalNotification } from '@/utils/sendExternalNotification';
-
-type BindState = {
-  phase: 'waiting' | 'scanned' | 'expired' | 'error';
-  qrImage: string;
-  qrUrl: string;
-  message?: string;
-};
 
 const bindingLabels = {
   scanned: 'notification.qqBindScanned',
@@ -90,24 +83,16 @@ export function NotificationSection() {
   const hasLocked = hasLockedSecrets(lockedSecrets);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [resettingLocked, setResettingLocked] = useState(false);
-  const [bindStates, setBindStates] = useState<Record<string, BindState>>({});
+  const [binding, setBinding] = useState<BindingView>();
   // 已配渠道默认折叠为摘要行，新建或未配置/扫码中自动展开
   const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
-  const pollTimers = useRef<Record<string, ReturnType<typeof setInterval>>>({});
-  const mountedRef = useRef(true);
-  const bindSeqRef = useRef<Record<string, number>>({});
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      Object.values(pollTimers.current).forEach(clearInterval);
-      pollTimers.current = {};
-    };
-  }, []);
+  const [{ start: startBind, stop: stopBindPolling }] = useState(() =>
+    createQqBinding(setBinding, id => setExpandedOverrides(prev => ({ ...prev, [id]: false }))),
+  );
+  useEffect(() => () => stopBindPolling(), [stopBindPolling]);
 
   const isChannelExpanded = (config: ExternalNotificationConfig, configured: boolean): boolean => {
-    const bindPhase = bindStates[config.id]?.phase;
+    const bindPhase = binding?.id === config.id ? binding.phase : undefined;
     if (bindPhase === 'waiting' || bindPhase === 'scanned') return true;
     if (config.id in expandedOverrides) return expandedOverrides[config.id];
     return !configured && (
@@ -123,15 +108,7 @@ export function NotificationSection() {
 
   const toggleChannelExpanded = (config: ExternalNotificationConfig, configured: boolean) => {
     const next = !isChannelExpanded(config, configured);
-    if (!next && bindStates[config.id]) {
-      stopBindPolling(config.id);
-      setBindStates((prev) => {
-        if (!(config.id in prev)) return prev;
-        const copy = { ...prev };
-        delete copy[config.id];
-        return copy;
-      });
-    }
+    if (!next) stopBindPolling(config.id);
     setExpandedOverrides((prev) => ({ ...prev, [config.id]: next }));
   };
 
@@ -179,115 +156,6 @@ export function NotificationSection() {
     addExternalNotificationConfig(config);
     setExpandedOverrides((prev) => ({ ...prev, [id]: true }));
     enableDeliveryOnFirstAdd();
-  };
-
-  const stopBindPolling = (id: string) => {
-    bindSeqRef.current[id] = (bindSeqRef.current[id] ?? 0) + 1;
-    const timer = pollTimers.current[id];
-    if (timer) {
-      clearInterval(timer);
-      delete pollTimers.current[id];
-    }
-  };
-
-  /** 发起 QQ 扫码绑定：拿到二维码后每 2.5 秒轮询，绑定成功即回填凭据到渠道配置。 */
-  const startBind = async (config: QqBotNotificationConfig) => {
-    if (hasLockedSecrets(useAppStore.getState().lockedSecrets)) return;
-    stopBindPolling(config.id);
-    const seq = bindSeqRef.current[config.id];
-    let start: { sessionId: string; qrUrl: string; qrImage: string };
-    try {
-      start = await command('qq_bind_start', '/notifications/qq/start');
-    } catch (error) {
-      if (!mountedRef.current || bindSeqRef.current[config.id] !== seq) return;
-      setBindStates((prev) => ({
-        ...prev,
-        [config.id]: { phase: 'error', qrImage: '', qrUrl: '', message: String(error) },
-      }));
-      return;
-    }
-    const stillPresent = useAppStore
-      .getState()
-      .externalNotification.configs.some((c) => c.id === config.id);
-    if (!mountedRef.current || bindSeqRef.current[config.id] !== seq || !stillPresent) return;
-    setBindStates((prev) => ({
-      ...prev,
-      [config.id]: { phase: 'waiting', qrImage: start.qrImage, qrUrl: start.qrUrl },
-    }));
-    let polling = false;
-    const timer = setInterval(() => {
-      if (!mountedRef.current || bindSeqRef.current[config.id] !== seq) {
-        clearInterval(timer);
-        return;
-      }
-      // 上一轮轮询未返回时跳过本轮，避免慢网络下请求重叠、旧响应覆盖新状态
-      if (polling) return;
-      polling = true;
-      void (async () => {
-        let result: {
-          state: string;
-          message?: string | null;
-          appId?: string | null;
-          appSecret?: string | null;
-          userOpenid?: string | null;
-        };
-        try {
-          result = await command('qq_bind_poll', '/notifications/qq/poll', { sessionId: start.sessionId });
-        } catch {
-          // 单次轮询失败不中断绑定流程，等下一轮
-          return;
-        }
-        if (!mountedRef.current || bindSeqRef.current[config.id] !== seq) return;
-        if (result.state === 'bound' && result.appId && result.appSecret && result.userOpenid) {
-          stopBindPolling(config.id);
-          const latest = useAppStore
-            .getState()
-            .externalNotification.configs.find((c) => c.id === config.id);
-          if (latest?.type === 'qqBot' && !hasLockedSecrets(useAppStore.getState().lockedSecrets)) {
-            updateExternalNotificationConfig(config.id, {
-              ...latest,
-              appId: result.appId,
-              appSecret: result.appSecret,
-              userOpenid: result.userOpenid,
-            });
-          }
-          setBindStates((prev) => {
-            const next = { ...prev };
-            delete next[config.id];
-            return next;
-          });
-          // 绑定成功后自动折叠为单行摘要
-          setExpandedOverrides((prev) => ({ ...prev, [config.id]: false }));
-        } else if (result.state === 'waiting' || result.state === 'scanned') {
-          setBindStates((prev) =>
-            prev[config.id]
-              ? {
-                  ...prev,
-                  [config.id]: {
-                    ...prev[config.id],
-                    phase: result.state as 'waiting' | 'scanned',
-                    message: result.message ?? undefined,
-                  },
-                }
-              : prev,
-          );
-        } else {
-          stopBindPolling(config.id);
-          setBindStates((prev) => ({
-            ...prev,
-            [config.id]: {
-              phase: result.state === 'expired' ? 'expired' : 'error',
-              qrImage: '',
-              qrUrl: start.qrUrl,
-              message: result.message ?? undefined,
-            },
-          }));
-        }
-      })().finally(() => {
-        polling = false;
-      });
-    }, 2500);
-    pollTimers.current[config.id] = timer;
   };
 
   const channelName = (config: ExternalNotificationConfig) => {
@@ -569,7 +437,7 @@ export function NotificationSection() {
       {show('notification.addDestination') && channels.map(({ config, label, summary, channelLocked, configured, issue, duplicate }, index) => {
         const channelDelivery = notificationHistory.manual.get(testKey(config));
         const testing = channelDelivery?.result === null;
-        const bindState = config.type === 'qqBot' ? bindStates[config.id] : undefined;
+        const bindState = config.type === 'qqBot' && binding?.id === config.id ? binding : undefined;
         const expanded = !duplicate && !channelLocked && isChannelExpanded(config, configured);
         const statusText = duplicate ? t('notification.duplicateId') : channelLocked ? t('config.lockedBadge')
           : bindState ? t(bindingLabels[bindState.phase])

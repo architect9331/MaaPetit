@@ -16,6 +16,7 @@
 pub mod desktop;
 mod executor;
 mod qq;
+mod qq_binding;
 mod serverchan_max;
 mod submission;
 mod webhook;
@@ -29,8 +30,7 @@ use submission::{Deadline, DeliveryProgress};
 pub mod weixin;
 pub mod qq_command_api;
 
-use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -367,13 +367,11 @@ const QQ_USER_AGENT: &str = "MaaPetit QQ Official Bot";
 struct QqBindSession {
     task_id: String,
     aes_key: [u8; 32],
-    created_at: Instant,
+    created_at: tokio::time::Instant,
     /// 绑定轮询失败日志限频状态：随会话创建，随会话删除/替换释放。
     poll_error_log: Arc<Mutex<PollErrorLogThrottle>>,
 }
 
-static QQ_BIND_SESSIONS: LazyLock<Mutex<HashMap<String, QqBindSession>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 fn qq_business_code(value: &serde_json::Value) -> Option<i64> {
     ["code", "retcode", "errcode", "errno"]
         .iter()
@@ -420,6 +418,9 @@ async fn qq_portal_request(
             None => report_reqwest_error(operation, RequestStage::RequestSend, &error, None),
         })?;
     let status = response.status();
+    if operation == NotificationOperation::QqBindPoll && matches!(status.as_u16(), 401 | 403) {
+        return Ok(serde_json::json!({ "code": status.as_u16() }));
+    }
     let text = response.text().await.map_err(|error| {
         let http_status = Some(status.as_u16());
         match poll_log_throttle.as_deref() {
@@ -508,16 +509,17 @@ fn qq_poll_result(state: &str, message: Option<String>) -> QqBindPollResult {
     }
 }
 
-fn remove_qq_bind_session(session_id: &str) {
-    if let Ok(mut sessions) = QQ_BIND_SESSIONS.lock() {
-        sessions.remove(session_id);
-    }
-}
-
 /// 创建 QQ 扫码绑定任务，返回会话 id 与二维码页面地址（前端渲染二维码并轮询 qq_bind_poll）。
 pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
 
+    let mut id_bytes = [0u8; 16];
+    getrandom::getrandom(&mut id_bytes).map_err(|_| "无法生成绑定会话".to_string())?;
+    let session_id = id_bytes
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    qq_binding::reserve(session_id.clone())?;
     let mut aes_key = [0u8; 32];
     getrandom::getrandom(&mut aes_key).map_err(|_| "无法生成绑定密钥".to_string())?;
     let value = qq_portal_request(
@@ -541,12 +543,6 @@ pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
         .ok_or_else(|| "QQ 二维码响应缺少绑定任务".to_string())?
         .to_string();
 
-    let mut id_bytes = [0u8; 16];
-    getrandom::getrandom(&mut id_bytes).map_err(|_| "无法生成绑定会话".to_string())?;
-    let session_id = id_bytes
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
     let qr_url = format!(
         "https://q.qq.com/qqbot/openclaw/connect.html?task_id={}&_wv=2",
         urlencoding::encode(&task_id)
@@ -564,22 +560,15 @@ pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
             )
         })
         .unwrap_or_default();
-    // 单用户桌面端同一时刻只应有一个绑定流程：新建会话即作废全部旧会话，
-    // 避免用户关掉设置页 / 反复点绑定后过期会话在内存中累积，也避免旧二维码被继续轮询。
-    let mut sessions = QQ_BIND_SESSIONS
-        .lock()
-        .map_err(|_| "绑定会话锁定失败".to_string())?;
-    sessions.clear();
-    sessions.insert(
-        session_id.clone(),
+    qq_binding::install(
+        &session_id,
         QqBindSession {
             task_id,
             aes_key,
-            created_at: Instant::now(),
+            created_at: tokio::time::Instant::now(),
             poll_error_log: Arc::new(Mutex::new(PollErrorLogThrottle::default())),
         },
-    );
-    drop(sessions);
+    )?;
     Ok(QqBindStartResult {
         session_id,
         qr_url,
@@ -590,55 +579,28 @@ pub async fn qq_bind_start() -> Result<QqBindStartResult, String> {
 /// 轮询扫码绑定结果。临时网络错误返回 waiting 让前端继续轮询；
 /// state 为 bound 时一次性回传 appId / appSecret / userOpenid，由前端写入渠道配置。
 pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String> {
-    let (task_id, aes_key, poll_error_log) = {
-        let mut sessions = QQ_BIND_SESSIONS
-            .lock()
-            .map_err(|_| "绑定会话锁定失败".to_string())?;
-        match sessions.get(&session_id) {
-            None => {
-                return Ok(qq_poll_result(
-                    "error",
-                    Some("二维码登录会话不存在，请重新生成".to_string()),
-                ));
-            }
-            Some(session) if session.created_at.elapsed() > QQ_BIND_TTL => {
-                sessions.remove(&session_id);
-                return Ok(qq_poll_result(
-                    "expired",
-                    Some("二维码已过期，请重新生成".to_string()),
-                ));
-            }
-            Some(session) => (
-                session.task_id.clone(),
-                session.aes_key,
-                Arc::clone(&session.poll_error_log),
-            ),
-        }
+    let Some((task_id, poll_error_log)) = qq_binding::poll(&session_id)? else {
+        return Ok(qq_poll_result("expired", None));
     };
-
-    let value = match qq_portal_request(
+    let response = qq_portal_request(
         NotificationOperation::QqBindPoll,
         "/lite/poll_bind_result",
         serde_json::json!({ "task_id": task_id }),
-        Some(Arc::clone(&poll_error_log)),
+        Some(poll_error_log),
     )
-    .await
-    {
-        Ok(value) => {
-            // 本会话已恢复：下一次失败重新计数，避免限频把恢复后的首条错误吞掉。
-            reset_poll_error_log_throttle(&poll_error_log);
-            value
-        }
-        Err(error) => return Ok(qq_poll_result("waiting", Some(error))),
-    };
+    .await;
+    qq_binding::complete(&session_id, response)
+}
+
+fn parse_bound(value: serde_json::Value, aes_key: [u8; 32]) -> QqBindPollResult {
     if let Some(code) = qq_business_code(&value).filter(|code| *code != 0) {
-        return Ok(qq_poll_result(
+        return qq_poll_result(
             "error",
             Some(format!(
                 "查询 QQ 登录状态失败（错误码 {code}）：{}",
                 qq_business_message(&value)
             )),
-        ));
+        );
     }
     let empty = serde_json::json!({});
     let data = value.get("data").unwrap_or(&empty);
@@ -660,38 +622,25 @@ pub async fn qq_bind_poll(session_id: String) -> Result<QqBindPollResult, String
                 field("bot_encrypt_secret"),
                 field("user_openid"),
             ) else {
-                remove_qq_bind_session(&session_id);
-                return Ok(qq_poll_result(
+                return qq_poll_result(
                     "error",
                     Some("登录确认响应缺少 QQ 机器人凭据，请重新扫码".to_string()),
-                ));
+                );
             };
             match decrypt_qq_client_secret(&encrypted_secret, &aes_key) {
-                Ok(app_secret) => {
-                    remove_qq_bind_session(&session_id);
-                    Ok(QqBindPollResult {
-                        state: "bound".to_string(),
-                        message: None,
-                        app_id: Some(app_id),
-                        app_secret: Some(app_secret),
-                        user_openid: Some(user_openid),
-                    })
-                }
-                Err(error) => {
-                    remove_qq_bind_session(&session_id);
-                    Ok(qq_poll_result("error", Some(error)))
-                }
+                Ok(app_secret) => QqBindPollResult {
+                    state: "bound".to_string(),
+                    message: None,
+                    app_id: Some(app_id),
+                    app_secret: Some(app_secret),
+                    user_openid: Some(user_openid),
+                },
+                Err(error) => qq_poll_result("error", Some(error)),
             }
         }
-        Some(1) => Ok(qq_poll_result("scanned", None)),
-        Some(3) => {
-            remove_qq_bind_session(&session_id);
-            Ok(qq_poll_result(
-                "expired",
-                Some("二维码已过期，请重新生成".to_string()),
-            ))
-        }
-        _ => Ok(qq_poll_result("waiting", None)),
+        Some(1) => qq_poll_result("scanned", None),
+        Some(3) => qq_poll_result("expired", Some("二维码已过期，请重新生成".to_string())),
+        _ => qq_poll_result("waiting", None),
     }
 }
 
