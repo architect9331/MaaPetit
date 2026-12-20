@@ -18,29 +18,17 @@ pub(super) enum FishingMode {
 
 impl FishingMode {
     pub(super) fn interval(task: &Value) -> Option<(Self, std::time::Duration)> {
-        let (mode, toggle, interval) = match task["taskName"].as_str()? {
-            "fishing_coastal" => (
-                Self::Coastal,
-                "CoastalFishing_IntervalNotify",
-                "CoastalFishing_IntervalMinutes",
-            ),
-            "fishing_inland_lake" => (
-                Self::InlandLake,
-                "InlandLakeFishing_IntervalNotify",
-                "InlandLakeFishing_IntervalMinutes",
-            ),
-            "fishing_bazaar_bridge" => (
-                Self::BazaarBridge,
-                "BazaarFishing_IntervalNotify",
-                "BazaarFishing_IntervalMinutes",
-            ),
+        let mode = match task["taskName"].as_str()? {
+            "fishing_coastal" => Self::Coastal,
+            "fishing_inland_lake" => Self::InlandLake,
+            "fishing_bazaar_bridge" => Self::BazaarBridge,
             _ => return None,
         };
-        let options = &task["optionValues"];
-        if options[toggle]["value"] != true {
+        let (toggle, input) = maapetit_config::progress_options(task)?;
+        if toggle["value"] != true {
             return None;
         }
-        let raw = options[interval]["values"].get("minutes");
+        let raw = input.and_then(|input| input["values"].get("minutes"));
         let minutes = match raw {
             Some(value) => value.as_str()?.parse::<u64>().ok()?,
             None => 30,
@@ -1229,6 +1217,125 @@ mod tests {
         let plan = summary.plan(&config).unwrap();
         summary.send(&config, plan).await;
         expect_delivery("Completed", Some("Catches 5 / Casts 6"));
+        server.abort();
+        drop(config);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn fishing_interval_must_still_belong_to_the_run_after_stats_and_at_submission() {
+        use crate::runner::ProgressInterval;
+        use axum::{routing::post, Router};
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let router = Router::new().route("/", post(move || async move { tx.send(()).unwrap() }));
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = AppConfigState::open(&root, &root);
+        let save = |value| config.commit(config.snapshot().revision, value).unwrap();
+        for (name, prefix, mode) in [
+            ("fishing_coastal", "CoastalFishing", FishingMode::Coastal),
+            (
+                "fishing_inland_lake",
+                "InlandLakeFishing",
+                FishingMode::InlandLake,
+            ),
+            (
+                "fishing_bazaar_bridge",
+                "BazaarFishing",
+                FishingMode::BazaarBridge,
+            ),
+        ] {
+            let toggle = format!("{prefix}_IntervalNotify");
+            let input = format!("{prefix}_IntervalMinutes");
+            let mut task = json!({"id":"fish","taskName":name,"optionValues":{}});
+            task["optionValues"][&toggle] = json!({"value":true});
+            task["optionValues"][&input] = json!({"values":{"minutes":"10"}});
+            let settings = json!({
+                "version":"1.0","instances":[{"id":"test","tasks":[task]}],
+                "settings":{"externalNotification":{
+                    "delivery":{"enable":true},
+                    "configs":[{"type":"customWebhook","id":"stable","url":url,"body":"{}"}]
+                }}
+            });
+            let run = Run::new("test", Trigger::Manual);
+            for change in [
+                "unchanged",
+                "off",
+                "period",
+                "off_on",
+                "period_restored",
+                "other_task",
+                "recreated",
+                "stopped",
+                "queue_only",
+            ] {
+                save(settings.clone());
+                let interval =
+                    ProgressInterval::capture(&config.snapshot(), "test", "fish").unwrap();
+                let running = Arc::new(AtomicBool::new(true));
+                let owner = running.clone();
+                let current = interval.guard("test", "fish", move || owner.load(Ordering::SeqCst));
+                let summary = Summary::progress(mode, run.started_at, &run, Some(7));
+                let plan = summary.plan(&config).unwrap();
+                summary
+                    .send_using(&config, plan, current, async |_, _, _| {
+                        // The report owns the old run while this statistics read is pending.
+                        let mut next = settings.clone();
+                        let tasks = &mut next["instances"][0]["tasks"];
+                        match change {
+                            "off" | "off_on" => {
+                                tasks[0]["optionValues"][&toggle]["value"] = json!(false)
+                            }
+                            "period" | "period_restored" => {
+                                tasks[0]["optionValues"][&input]["values"]["minutes"] = json!("20");
+                            }
+                            "other_task" => tasks[0]["id"] = json!("other"),
+                            "recreated" => *tasks = json!([]),
+                            "stopped" => running.store(false, Ordering::SeqCst),
+                            "queue_only" => tasks[0]["enabled"] = json!(false),
+                            _ => {}
+                        }
+                        save(next);
+                        if matches!(change, "off_on" | "period_restored" | "recreated") {
+                            save(settings.clone());
+                        }
+                        None
+                    })
+                    .await;
+                if matches!(change, "unchanged" | "queue_only") {
+                    assert_eq!(rx.try_recv(), Ok(()), "{name} {change}");
+                }
+                assert!(rx.try_recv().is_err(), "{name} {change}: unexpected POST");
+            }
+
+            // The stats and resolution checks passed. Revoke while the prepared
+            // target is queued. It must not submit even after an immediate undo.
+            let snapshot = config.snapshot();
+            let permit = ProgressInterval::capture(&snapshot, "test", "fish")
+                .unwrap()
+                .guard("test", "fish", || true);
+            let targets = Plan::capture(&config, &snapshot, None)
+                .unwrap()
+                .resolve(&config, &snapshot, permit);
+            assert_eq!(targets.len(), 1);
+            let mut off = settings.clone();
+            off["instances"][0]["tasks"][0]["optionValues"][&toggle]["value"] = json!(false);
+            save(off);
+            save(settings);
+            let result = dispatch(targets, "progress".into(), "old".into(), None).await;
+            assert_eq!(
+                serde_json::to_value(&result[0]).unwrap()["status"],
+                "not_attempted"
+            );
+            assert!(rx.try_recv().is_err(), "{name}: revoked after resolution");
+        }
         server.abort();
         drop(config);
         std::fs::remove_dir_all(root).unwrap();

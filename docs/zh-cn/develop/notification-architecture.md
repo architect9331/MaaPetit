@@ -46,14 +46,16 @@ Bot 指令 → 回复发起私聊的会话
 1. **确定任务。** `maapetit-app/src/runner.rs` 中的 `Runner::progress_due` 读取当前实例的运行状态和任务选项。`ProgressTimer` 用单调时钟比较截止时间。任务键、原生任务 ID、模式或周期改变时重新计时。跨过多个周期只处理一次。已有进度请求在途时跳过本次发送。
 2. **固定接收方。** `automatic_targets.rs` 的 `Plan::capture` 记录总开关、适用的事件偏好及其修订号，保存合格渠道的身份和版本。没有接收方时不创建计划。进度使用任务自己的间隔选项，不受整轮完成开关控制。
 3. **读取本场数据。** `delivery.rs` 的 `Summary::send_using` 在 `delivery_history::track` 内异步读取统计。`maapetit_account::fishing_report_stats` 按运行 ID、原生任务和模式核对场次。街市绕桥进度必须先取得原生任务 ID。`includeFishingStats` 关闭或统计证据不足时仍保留主报告，不把未知数量填成零。
-4. **复核后发送。** `Plan::resolve` 重新检查授权。`maapetit-maa/src/commands/run.rs` 中的 `TaskGroup::progress_guard` 检查停止信号和运行状态，有原生任务 ID 时还要核对任务状态与入口。任务已结束或目标全部失效时取消尚未发出的进度。
+4. **复核后发送。** 统计返回后及每次消息提交前，`ProgressInterval` 都会复核实例、任务键、模式、间隔与修订号。`maapetit-maa/src/commands/run.rs` 中的 `TaskGroup::progress_guard` 核对本轮、停止信号、唯一运行项和当前队列映射。读取原生详情时一次核对状态和入口，读取前后都检查归属。已知映射冲突或缺失时跳过。只有海岸和鱼塘可在原生队列与映射均为空、仍有唯一运行项时沿用无统计的提醒。街市必须有原生任务 ID。
 5. **生成正文并收集回执。** `report.rs` 的 `RunReport::render_delivery` 根据当前语言、详略和统计偏好生成标题、正文及可选 QQ Markdown。`delivery::dispatch` 调用 `maapetit-notification` 并发投递。`track` 将结果写回原请求。
+
+修改钓鱼周期、关闭再开启提醒、删除再恢复任务后，计时从头开始，原有渔获统计保留。只改队列勾选或无渔获提醒不会重置间隔。
 
 ### 自动砍树如何复用进度计时
 
 `notifications/taskInterval.ts` 供任务编辑器和通知设置页读取同一份间隔选项。宿主的 `Runner::progress_due` 按实际运行状态计时。运行中取消队列勾选不会重置计时。对 `tree_chopping`，还须确认只有一个任务在运行，且原生 ID 对应本轮提交的砍树任务。
 
-- **计时。** `ProgressKind::Tree` 携带间隔配置的修订号。修改周期或关闭再开启提醒后从头计时，任务累计数量保留。发送前再次核对修订号、当前间隔及 `TaskGroup::tree_progress_guard`。若本轮已结束、映射已变或任务已停止，丢弃待发进度。
+- **计时。** `ProgressInterval` 为砍树和三类钓鱼分别保存间隔修订号。修改周期或关闭再开启提醒后从头计时，任务累计数量保留。发送前再次核对修订号、当前间隔及 `TaskGroup::tree_progress_guard`。若本轮已结束、映射已变或任务已停止，丢弃待发进度。
 - **计数。** Agent 的 `report_tree_count` 上报带原生任务 ID 的累计快照。`maapetit-maa/src/tree_count.rs` 只保留本次启动的最新快照，读取时按 ID 匹配。重复收到同一快照时不能累加。
 - **展示。** `Summary::tree_progress` 报告连续计时，含任务运行中的等待时间。白线和低俯角倒走用 `points` 表示完成点位，盲砍用 `actions` 表示已执行动作的点位，地图选树用 `confirmed` 表示已确认的树木棵数。没有匹配的快照时省略数量。这些数值不能换算为木材收益。
 
