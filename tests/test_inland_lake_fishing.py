@@ -6360,11 +6360,8 @@ class KnockGateSetupTests(unittest.TestCase):
             )
         self.assertEqual((out_esc.status, loose_calls[0], strict_calls[0] >= 1, (True, True) in ready_flags), ("miss", 0, True, True))
 
-        # 7. _emit_inland_telemetry respects the 32-key telemetry._sanitize_value cap without displacing upstream keys:
-        #    (a) normal flick_cast + white_line includes phase_detail within <=32 keys;
-        #    (b) exact 31-key upstream payload appends phase_detail as key #32 with zero loss;
-        #    (c) exact 32-key upstream boundary omits phase_detail so all 32 keys (incl. water_edge_fallback_ticks) survive;
-        #    (d) worst-case eat_metrics + independent_reticle + water_edge overflow also omits phase_detail (0 displacement).
+        # 7. _emit_inland_telemetry preserves both bite_perf and phase_detail under MAX_DICT_KEYS (64)
+        #    and stays well under MAX_EVENT_BYTES (4096) even on worst-case runs.
         budget = TimeBudget(clock=lambda: 0.0)
         for k, v in (("seg", 0.03), ("patrol", 4.2), ("approach", 1.5), ("aim", 2.4), ("cast", 0.5), ("bite_wait", 5.0), ("reel", 8.5), ("settle", 1.2), ("eat", 0.4), ("seg_in_aim", 0.06), ("guard", 0.3), ("patrol_scan", 0.9), ("confirm", 0.4), ("pitch", 0.2), ("retract", 0.6)):
             budget.add(k, v)
@@ -6376,43 +6373,53 @@ class KnockGateSetupTests(unittest.TestCase):
                 enable_sprint=True, line_model="v7", seg_backend="onnxruntime",
             )
         san_normal = telemetry_mod._sanitize_value(bag_normal)
-        self.assertTrue(isinstance(san_normal, dict) and len(bag_normal) <= 32 and set(san_normal) == set(bag_normal))
+        self.assertTrue(isinstance(san_normal, dict) and len(bag_normal) <= telemetry_mod.MAX_DICT_KEYS and set(san_normal) == set(bag_normal))
+        self.assertNotIn("bite_perf", san_normal)
         self.assertEqual(san_normal["phase_detail"], {"cast_s": 0.5, "bite_wait_s": 5.0, "reel_s": 8.5, "settle_s": 1.2, "seg_in_aim_s": 0.06, "guard_s": 0.3, "patrol_scan_s": 0.9, "confirm_s": 0.4, "pitch_s": 0.2, "retract_s": 0.6, "aim_ticks": 12})
 
-        budget_7 = TimeBudget(clock=lambda: 0.0)
-        for k, v in (("seg", 0.03), ("patrol", 4.2), ("approach", 1.5), ("aim", 2.4), ("cast", 0.5), ("bite_wait", 5.0), ("reel", 8.5)):
-            budget_7.add(k, v)
-        for hud_n, exp_pd in ((0, True), (2, False)):
-            c_b = ilf._SessionCounters(hud_recheck_false_stops=hud_n, miss_causes=Counter({"escaped": 1}))
-            with telemetry_mod.telemetry_scope() as bag_b:
-                ilf._emit_inland_telemetry(
-                    c_b, runtime=_rt(), patrol=ilf._ContinuousLinePatrol(), budget=budget_7,  # type: ignore[arg-type]
-                    target_quality="all", cast_strategy_key="flick_cast", route_end_mode="turnaround",
-                    enable_sprint=True, line_model="v7", seg_backend="onnxruntime",
-                    knock_sound_requested=True, knock_sound_active=True,
-                    patrol_strategy="water_edge", water_plan_state={"plan_ticks": 10, "fallback_ticks": 2},
-                )
-            san_b = telemetry_mod._sanitize_value(bag_b)
-            self.assertIsInstance(san_b, dict)
-            assert isinstance(san_b, dict)
-            self.assertEqual(len(bag_b), 32)
-            self.assertEqual(set(san_b), set(bag_b))
-            self.assertEqual("phase_detail" in bag_b, exp_pd)
-            for req_k in ("miss_causes", "knock_sound_active", "water_edge_fallback_ratio", "water_edge_fallback_ticks"):
-                self.assertIn(req_k, san_b)
+        from maapetit.agent.fishing_vision import ReelResult
 
-        c_over = ilf._SessionCounters(hud_recheck_false_stops=2, miss_causes=Counter({"escaped": 1}))
-        c_over.eat_metrics.counts["ok"] = 2
-        with telemetry_mod.telemetry_scope() as bag_over:
+        c_full = ilf._SessionCounters(hud_recheck_false_stops=2, miss_causes=Counter({"escaped": 1}))
+        c_full.eat_metrics.counts["ok"] = 2
+        probe_sample = ilf.BiteProbe(True, (500, 400), session=c_full.bite_stats)
+        probe_sample._intervals.append(0.033)
+        probe_sample._costs.append(0.008)
+        probe_sample._local = 1
+        probe_sample._hit_source = "局部"
+        probe_sample._hit_at = 1.000
+        c_full.bite_stats.record_cast(
+            probe_sample,
+            reel=ReelResult("caught", 0, True, first_hold_at=1.025),
+            reel_s=4.5,
+        )
+        with telemetry_mod.telemetry_scope() as bag_full:
             ilf._emit_inland_telemetry(
-                c_over, runtime=_rt(), patrol=ilf._ContinuousLinePatrol(), budget=budget,  # type: ignore[arg-type]
+                c_full, runtime=_rt(), patrol=ilf._ContinuousLinePatrol(), budget=budget,  # type: ignore[arg-type]
                 target_quality="all", cast_strategy_key="independent_reticle", route_end_mode="turnaround",
                 enable_sprint=True, line_model="v7", seg_backend="onnxruntime",
                 knock_sound_requested=True, knock_sound_active=True,
                 cast_aim_status={"source": "learned", "cal_s": 1.2},
                 patrol_strategy="water_edge", water_plan_state={"plan_ticks": 10, "fallback_ticks": 2},
             )
-        self.assertNotIn("phase_detail", bag_over)
+        san_full = telemetry_mod._sanitize_value(bag_full)
+        self.assertIsInstance(san_full, dict)
+        assert isinstance(san_full, dict)
+        self.assertGreater(len(bag_full), 32)
+        self.assertLessEqual(len(bag_full), telemetry_mod.MAX_DICT_KEYS)
+        self.assertEqual(set(san_full), set(bag_full))
+        self.assertIn("phase_detail", san_full)
+        self.assertIn("bite_perf", san_full)
+        self.assertEqual(san_full["bite_perf"]["fast"], True)
+        self.assertEqual(san_full["bite_perf"]["casts"], 1)
+        self.assertEqual(san_full["bite_perf"]["hit_local"], 1)
+        self.assertEqual(san_full["bite_perf"]["reel_n"], 1)
+        self.assertEqual(san_full["bite_perf"]["reel_abn"], 0)
+        for req_k in ("miss_causes", "knock_sound_active", "water_edge_fallback_ratio", "water_edge_fallback_ticks"):
+            self.assertIn(req_k, san_full)
+        self.assertLess(
+            len(json.dumps(san_full, ensure_ascii=False, separators=(",", ":")).encode("utf-8")),
+            telemetry_mod.MAX_EVENT_BYTES,
+        )
 
 
 if __name__ == "__main__":
