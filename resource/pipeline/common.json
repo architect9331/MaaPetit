@@ -50,14 +50,21 @@
     "recognition": "OCR",
     "expected": [
       "手机",
+      "手機",
       "背包",
       "地图",
+      "地圖",
       "络米足迹",
+      "絡米足跡",
       "活动中心",
+      "活動中心",
       "星订单",
+      "星訂單",
       "小街角",
       "备忘录",
-      "相机"
+      "備忘錄",
+      "相机",
+      "相機"
     ],
     "roi": [
       0,
@@ -71,11 +78,18 @@
     "recognition": "OCR",
     "expected": [
       "点击屏幕继续",
+      "點擊螢幕繼續",
+      "點擊畫面繼續",
       "点击空白处继续",
+      "點擊空白處繼續",
       "点击任意位置继续",
+      "點擊任意位置繼續",
       "点击继续",
+      "點擊繼續",
       "获得物品",
-      "领取奖励"
+      "獲得物品",
+      "领取奖励",
+      "領取獎勵"
     ],
     "roi": [
       180,
@@ -246,7 +260,7 @@
       "reel_timeout": 45.0,
       "auto_eat": true,
       "target_quality": "all",
-      "cast_strategy": "center_recheck",
+      "cast_strategy": "flick_cast",
       "record_harvest": true,
       "coast_offset_px": 45
     },
@@ -301,17 +315,20 @@
     "custom_action_param": {
       "max_catches": 0,
       "bite_timeout": 20.0,
+      "fast_bite": false,
       "reel_timeout": 45.0,
       "auto_eat": true,
       "target_quality": "all",
-      "cast_strategy": "center_recheck",
+      "cast_strategy": "predictive_flick",
       "line_model": "v7",
       "route_end_mode": "turnaround",
       "enable_sprint": true,
       "sunrise": "07:00",
       "sunset": "16:00",
       "record_harvest": true,
-      "align_camera": true
+      "align_camera": true,
+      "knock_sound_gate": false,
+      "knock_silence_seconds": 8.0
     },
     "timeout": 7200000
   },
@@ -320,6 +337,18 @@
     "action": "Custom",
     "custom_action": "maapetit.recipe_explore",
     "timeout": 7200000
+  },
+  "MaaPetit_CookingInventoryScanNext": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.next.cooking_inventory_scan",
+    "timeout": 900000
+  },
+  "MaaPetit_CookingRecipeScanNext": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.next.cooking_recipe_scan",
+    "timeout": 1200000
   },
   "MaaPetit_AutoCook": {
     "recognition": "DirectHit",
@@ -349,6 +378,7 @@
       "sunrise": "07:00",
       "sunset": "16:00",
       "pickup_hold_s": 1.0,
+      "auto_pickup": true,
       "auto_eat": true,
       "align_camera": true,
       "max_trees": 0
@@ -431,5 +461,17 @@
       "game_id": "",
       "data_dir": ""
     }
+  },
+  "MaaPetit_GlenAutoSelectDailyFish": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.glen_auto_select_daily_fish",
+    "custom_action_param": {
+      "quota_mode": "today_quota",
+      "exclude_undonated": true,
+      "exclude_radiant": true,
+      "reserve_count": 1
+    },
+    "timeout": 600000
   }
 }

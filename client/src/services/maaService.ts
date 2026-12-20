@@ -524,7 +524,7 @@ export const maaService = {
   async stopTask(
     instanceId: string,
     runId: string,
-    reason?: 'preparationFailed' | 'preparationCancelled',
+    reason?: 'preparationFailed' | 'preparationCancelled' | 'explorationRestart',
   ): Promise<StopOutcome> {
     if (isTauri()) return invoke<StopOutcome>('maa_stop_task', { instanceId, runId, reason });
     return apiPost<StopOutcome>(`/maa/instances/${encodeURIComponent(instanceId)}/tasks/stop`, { run_id: runId, reason });
@@ -1001,12 +1001,17 @@ export const maaService = {
     args: string[],
     cwd?: string,
     cancelOnStop = false,
+    taskId?: string,
   ): Promise<number> {
     if (!isTauri()) {
       if (!args.includes('maapetit.agent.start_game')) throw new Error('未知预任务');
       const options = JSON.parse(args[args.length - 1]);
-      return apiPost<number>(`/maa/instances/${encodeURIComponent(instanceId)}/prepare`,
-        { run: runId, kind: 'startGame', timeout: Number(options.StartGameTimeout?.seconds ?? 900) });
+      return apiPost<number>(`/maa/instances/${encodeURIComponent(instanceId)}/prepare`, {
+        run: runId,
+        kind: 'startGame',
+        timeout: Number(options.StartGameTimeout?.seconds ?? 900),
+        ...(taskId ? { taskId } : {}),
+      });
     }
     log.info('执行预任务:', program);
     const exitCode = await invoke<number>('run_pretask', {

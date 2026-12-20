@@ -7,7 +7,8 @@ export interface NumberRollerProps {
   className?: string;
 }
 
-const DIGITS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'] as const;
+// One text run per reel. Preserve the ten line boxes and the existing motion curve.
+const DIGITS = '0\n1\n2\n3\n4\n5\n6\n7\n8\n9';
 
 /**
  * 苹果灵动岛风格数字上下滚动翻页器（Odometer / Slot-Roll）。
@@ -58,17 +59,10 @@ export const NumberRoller = memo(function NumberRoller({ value, className }: Num
             className="relative inline-block h-[1.22em] w-[0.64em] overflow-hidden align-bottom"
           >
             <span
-              className="flex flex-col will-change-transform transition-transform duration-500 ease-[cubic-bezier(0.22,1.18,0.36,1)]"
+              className="block will-change-transform whitespace-pre text-center leading-[1.22] transition-transform duration-500 ease-[cubic-bezier(0.22,1.18,0.36,1)]"
               style={{ transform: `translateY(-${digit * 10}%)` }}
             >
-              {DIGITS.map((d) => (
-                <span
-                  key={d}
-                  className="flex h-[1.22em] items-center justify-center leading-[1.22]"
-                >
-                  {d}
-                </span>
-              ))}
+              {DIGITS}
             </span>
           </span>
         );

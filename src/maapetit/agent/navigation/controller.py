@@ -10,6 +10,7 @@ import random
 import re
 import time as wall_time
 from typing import Protocol, TypedDict, TypeVar, cast
+from maapetit.agent import video_annotations
 from maapetit.agent.task_control import task_time as time
 
 from .models import GameWindowClosed, NavigationError
@@ -318,6 +319,8 @@ class ForegroundInput:
         binding = self.bindings.get(key)
         self._down(binding)
         try:
+            kind = video_annotations.Input.HOLD_MOUSE if binding.kind == "mouse" else video_annotations.Input.HOLD
+            video_annotations.publish_input(kind, binding.code)
             # Split the wait, not the input: keep the key down between chunks.
             while seconds > _MAX_WAIT_SECONDS:
                 self.wait(_MAX_WAIT_SECONDS)
@@ -1304,6 +1307,14 @@ class Win32ForegroundInput(ForegroundInput):
                         break
                     wall_time.sleep(0.03)
         return succeeded
+
+    def input_character(self, char: str) -> bool:
+        # WM_CHAR delivers the literal character even with a Chinese IME active.
+        if len(char) != 1 or not char.isascii() or not char.isalnum():
+            return False
+        if self.stopped() or not self.foreground():
+            return False
+        return bool(self.user32.PostMessageW(self.hwnd, 0x0102, ord(char), 1))
 
     def click_window_key(self, key, pause=None, seconds=.05) -> bool:
         """Post an atomic window-scoped key pulse (back-to-back PostMessageW, zero gap)."""

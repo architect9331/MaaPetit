@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 from maa.custom_action import CustomAction
 
+from maapetit.agent import video_annotations
 from maapetit.agent.fishing_stats import detect_account_key
 from maapetit.agent.img_types import Frame
 from maapetit.agent.redeem_codes import (
@@ -55,6 +56,7 @@ from maapetit.agent.claim_assist import (
 )
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
+from maapetit.agent.zh_text import normalize_zh_ocr
 from maapetit.agent.game_view import (
     click_hud,
     click_panel,
@@ -151,7 +153,11 @@ def _match_template_center(
     _, max_val, _, max_loc = cv2.minMaxLoc(res)
     if float(max_val) < threshold:
         return None
-    return (rx + int(max_loc[0]) + tw // 2, ry + int(max_loc[1]) + th // 2)
+    x, y = rx + int(max_loc[0]), ry + int(max_loc[1])
+    video_annotations.publish_frame_boxes(
+        frame, ((x, y, tw, th),), label=video_annotations.Label.TEMPLATE, scores=(max_val,),
+    )
+    return (x + tw // 2, y + th // 2)
 
 
 class ClaimTaskRuntime(ClaimOCRRuntime, Protocol):
@@ -461,7 +467,7 @@ class ClaimEventsAction(CustomAction):
             target = None
             for kw in SAFE_CLAIM_KEYWORDS:
                 for hit in hits:
-                    text = hit.text.strip()
+                    text = normalize_zh_ocr(hit.text.strip())
                     if any(bad in text for bad in FORBIDDEN_BUTTON_KEYWORDS):
                         continue
                     if text == kw or (len(text) <= 6 and kw in text):
@@ -546,17 +552,18 @@ class ClaimEventsAction(CustomAction):
                 visited_labels.add(label)
                 px, py, pw, ph = box
                 pill_roi = (max(0, px - 25), max(0, py - 22), min(250, pw + 75), min(70, ph + 36))
+                norm_label = normalize_zh_ocr(label)
                 should_visit = (
-                    "七日" in label
-                    or "七盏茶" in label
-                    or "成长礼" in label
-                    or "签到" in label
+                    "七日" in norm_label
+                    or "七盏茶" in norm_label
+                    or "成长礼" in norm_label
+                    or "签到" in norm_label
                     or _has_red_dot(frame, pill_roi)
                 )
                 if not should_visit:
                     continue
                 runtime.click_box(box, post_delay=0.75)
-                if "七日" in label or "七盏茶" in label:
+                if "七日" in norm_label or "七盏茶" in norm_label:
                     total_claimed += self._handle_seven_tea(runtime)
                 total_claimed += self._claim_safe_buttons(runtime)
                 frame = runtime.capture()
@@ -873,7 +880,7 @@ def _wait_redeem_submit_ready(runtime: Runtime, timeout: float = 7.5) -> bool:
     while not runtime.stopped:
         frame = runtime.capture()
         hits = runtime.ocr(roi=REDEEM_SUBMIT_ROI, frame=frame)
-        text = "".join(h.text.strip() for h in hits)
+        text = normalize_zh_ocr("".join(h.text.strip() for h in hits))
         if "兑换" in text and not any(ch in text for ch in ("(", "（", "s", "S", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9")):
             return True
         if task_time.monotonic() >= deadline:
@@ -1159,7 +1166,7 @@ class ClaimEncyclopediaAction(CustomAction):
             and runtime.find_text(ENCYCLOPEDIA_CATEGORY_KEYWORDS, roi=ENCYCLOPEDIA_CATEGORY_HEADER_ROI, frame=frame)
             is not None
             and (
-                is_encyclopedia_bar_expanded(frame)
+                is_encyclopedia_bar_expanded(frame, horizontal_scale_of(runtime))
                 or runtime.find_text("收集度", roi=ENCYCLOPEDIA_CAPSULE_ROI, frame=frame) is not None
             )
         )

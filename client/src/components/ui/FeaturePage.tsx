@@ -1,8 +1,7 @@
-import { useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft } from 'lucide-react';
 import clsx from 'clsx';
-import { SelectionIndicator } from './SelectionIndicator';
 
 type IconType = React.ComponentType<{ className?: string }>;
 
@@ -17,7 +16,7 @@ export function FeaturePage({ icon: Icon, title, onBack, actions, children }: {
   const { t } = useTranslation();
   return <div className="flex min-h-0 flex-1 flex-col bg-bg-primary text-text-primary">
     <div className="flex items-center gap-3 border-b border-border bg-bg-secondary px-5 py-2.5">
-      <button onClick={onBack} title={t('common.backToTasks')} aria-label={t('common.backToTasks')} className="rounded-lg p-2 hover:bg-bg-hover"><ArrowLeft className="h-4 w-4" /></button>
+      <button onClick={onBack} data-mp-tooltip={t('common.backToTasks')} aria-label={t('common.backToTasks')} className="rounded-lg p-2 hover:bg-bg-hover"><ArrowLeft className="h-4 w-4" /></button>
       <Icon className="h-5 w-5 text-accent-secondary" />
       <h1 className="mr-auto text-lg font-semibold">{title}</h1>
       {actions}
@@ -69,21 +68,6 @@ export function Stat({ label, value, detail, warn }: { label: string; value: Rea
     <p className="text-xs text-text-secondary">{label}</p>
     <p className={clsx('mt-1 text-xl font-semibold tabular-nums', warn && 'text-warning')}>{value}</p>
     {detail && <p className="mt-0.5 text-xs leading-5 text-text-muted">{detail}</p>}
-  </div>;
-}
-
-export function Segmented<T extends string>({ value, options, onChange, label, className }: {
-  value: T;
-  options: readonly (readonly [T, string])[];
-  onChange: (value: T) => void;
-  label: string;
-  className?: string;
-}) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  return <div ref={containerRef} role="group" aria-label={label} className={clsx('mp-segmented mp-has-selection-indicator shrink-0', className)}>
-    <SelectionIndicator containerRef={containerRef} activeKey={value} variant="segmented" />
-    {options.map(([id, text]) => <button key={id} type="button" data-selection-key={id} onClick={() => onChange(id)} aria-pressed={value === id}
-      className={clsx('mp-seg-item relative z-[1]', value === id && 'active')}>{text}</button>)}
   </div>;
 }
 

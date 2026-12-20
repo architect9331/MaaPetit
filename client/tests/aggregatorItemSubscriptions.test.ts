@@ -18,8 +18,9 @@ import {
   saveAggregatorItemSubscriptions,
   toDateTimeLocalValue,
 } from '@/aggregator/aggregatorItemSubscriptions';
-import { getConfiguredExternalNotificationConfigs } from '../src/utils/notificationConfig';
+import { getConfiguredExternalNotificationConfigs } from '@/notifications/channel';
 import { defaultExternalNotificationSettings } from '../src/types/config';
+import { marketItemName, resolvePrimaryChineseSearch } from '@/components/aggregator/aggregatorLocale';
 
 const subscriptionsKey = 'maapetit.aggregator.itemSubscriptions';
 const favoritesKey = 'maapetit.aggregator.favorites';
@@ -211,7 +212,8 @@ describe('aggregator item subscriptions', () => {
         { id: 'empty-hook', type: 'customWebhook', url: '  ', headers: '', body: '' },
         { id: 'disabled-hook', type: 'customWebhook', enabled: false, url: 'https://example.com', headers: '', body: '' },
         { id: 'unbound-bot', type: 'qqBot', appId: 'app', appSecret: '', userOpenid: '' },
-        { id: 'ready-hook', type: 'customWebhook', url: 'https://example.com', headers: '', body: '' },
+        { id: 'invalid-body', type: 'customWebhook', url: 'https://example.com', headers: '', body: '' },
+        { id: 'ready-hook', type: 'customWebhook', url: 'https://example.com', headers: '', body: '{}' },
         { id: 'ready-bot', type: 'qqBot', appId: 'app', appSecret: 'secret', userOpenid: 'user' },
       ],
     } as const;
@@ -228,6 +230,38 @@ describe('aggregator item subscriptions', () => {
     expect(loadAggregatorItemSubscriptions()).toEqual([]);
     expect(loadSavedAggregatorFavoriteNames()).toEqual([]);
     expect(saveAggregatorItemSubscriptions([])).toBe(false);
+  });
+
+  it('preserves international gameta star codes and matches localized item names without false compound matches', () => {
+    const viOptions = {
+      resolveCanonical: (token: string) => resolvePrimaryChineseSearch(token, 'vi-VN'),
+      formatName: (name: string) => marketItemName(name, 'vi-VN'),
+    };
+    expect(listingMatchesSubscription('Đèn Cho Người Đi Bộ', '行人信号灯', viOptions)).toBe(true);
+    expect(listingMatchesSubscription('den cho nguoi di bo', '行人信号灯', viOptions)).toBe(true);
+    expect(listingMatchesSubscription('Lúa Mì', '小麦', viOptions)).toBe(true);
+    // Exact item match only: "Lúa Mì" must never match "Lúa Mì Tươi Tốt" ("丰硕小麦").
+    expect(listingMatchesSubscription('Lúa Mì', '丰硕小麦', viOptions)).toBe(false);
+    expect(listingMatchesSubscription('小麦', '丰硕小麦', viOptions)).toBe(false);
+
+    const text = buildAggregatorReminderItemText(
+      'Đèn Cho Người Đi Bộ',
+      [
+        { id: 's1', item_name: '行人信号灯', star_code: 'ASIA-XCRREENR', status: 'active' },
+        { id: 's2', item_name: '行人信号灯', star_code: 'EU-AB12CD34', status: 'active' },
+        { id: 's3', item_name: '行人信号灯', star_code: 'invalid', status: 'active' },
+      ],
+      {
+        noListings: 'Không có người bán.',
+        noStarCodes: 'Không có mã sao.',
+        starCodes: 'Mã sao',
+        formatItemName: (name) => marketItemName(name, 'vi-VN'),
+        resolveCanonical: (token) => resolvePrimaryChineseSearch(token, 'vi-VN'),
+        listSeparator: ', ',
+      },
+    );
+    expect(text).toBe('Đèn Cho Người Đi Bộ\nMã sao：ASIA-XCRREENR, EU-AB12CD34');
+    expect(text).not.toContain('ASIAXCRR');
   });
 });
 

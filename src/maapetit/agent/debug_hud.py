@@ -42,6 +42,7 @@ _ENDPOINT_CACHE: tuple[str, int] | None = None
 _ENDPOINT_MTIME_NS: int | None = None
 _ENDPOINT_CHECKED_AT: float = 0.0
 _SEQ = 0
+_LAST_HARVEST_US = 0
 
 
 def endpoint_path(root: Path | None = None) -> Path:
@@ -155,6 +156,23 @@ def _send_packet(payload: dict[str, Any], *, root: Path | None = None) -> bool:
         return False
 
 
+def emit_harvest(scene: str, *, root: Path | None = None, **fields: Any) -> dict[str, Any]:
+    """Return the exact wire snapshot for one idempotent retry, without account identifiers."""
+    global _LAST_HARVEST_US
+    with _LOCK:
+        # Multiple toast rows can arrive in a single clock tick.
+        at = max(time.time_ns() // 1000, _LAST_HARVEST_US + 1)
+        _LAST_HARVEST_US = at
+    packet = {"kind": "harvest", "scene": scene, "at": at, **fields}
+    _send_packet(packet, root=root)
+    return packet
+
+
+def resend_harvest(packet: dict[str, Any], *, root: Path | None = None) -> None:
+    # Preserve at so receivers that saw the original discard this duplicate.
+    _send_packet(packet, root=root)
+
+
 def _clean_value(value: Any, depth: int = 0) -> Any:
     if depth > 4:
         return str(value)[:120]
@@ -182,6 +200,8 @@ class _DebugSession:
         self.action = str(action or "")
         self.node = str(node or action or "")
         self.root = root
+        self.task_id: int | None = None
+        self.started = time.monotonic()
         self.running = True
         self.outcome: str | None = None
         self.category = "general"
@@ -203,6 +223,9 @@ class _DebugSession:
             "seq": _next_seq(),
             "pid": os.getpid(),
             "action": self.action,
+            "instance": os.environ.get("MAAPETIT_DEBUG_INSTANCE"),
+            "task_id": self.task_id,
+            "elapsed_ms": round((time.monotonic() - self.started) * 1000),
             "node": self.node,
             "running": self.running,
             "outcome": self.outcome,
@@ -253,9 +276,10 @@ _CURRENT_SESSION: ContextVar[_DebugSession | None] = ContextVar("maapetit_debug_
 
 
 @contextmanager
-def debug_hud_scope(action: str, node: str = "", *, root: Path | None = None):
+def debug_hud_scope(action: str, node: str = "", *, root: Path | None = None, task_id: int | None = None):
     """Attach a live debug HUD session to the current action execution."""
     session = _DebugSession(action, node or action, root=root)
+    session.task_id = task_id
     token = _CURRENT_SESSION.set(session)
     try:
         session.emit(force=True)
@@ -394,6 +418,7 @@ def emit_log(
     action: str | None = None,
     detail: bool = False,
     level: str = "agent",
+    task_id: int | None = None,
     root: Path | None = None,
 ) -> bool:
     """Forward a runtime log line (including `detail=True` messages) to the Debug Overlay."""
@@ -412,6 +437,10 @@ def emit_log(
             "seq": _next_seq(),
             "pid": os.getpid(),
             "action": str(action or (session.action if session is not None else "") or ""),
+            "instance": os.environ.get("MAAPETIT_DEBUG_INSTANCE"),
+            "task_id": task_id if task_id is not None else (session.task_id if session else None),
+            "node": session.node if session else "",
+            "truncated": len(clean) > MAX_LOG_MESSAGE_CHARS,
             "level": str(level or ("detail" if detail else "agent")),
             "detail": bool(detail),
             "message": clean[:MAX_LOG_MESSAGE_CHARS],

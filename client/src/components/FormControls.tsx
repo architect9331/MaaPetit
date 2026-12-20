@@ -1,3 +1,4 @@
+import { DateTimePicker } from '@/components/ui/DateTimePicker';
 /**
  * 通用表单控件组件
  * 可在 ActionItem、OptionEditor 等处复用
@@ -38,14 +39,14 @@ export function SwitchButton({ value, onChange, disabled, tabIndex, ariaLabel }:
       disabled={disabled}
       tabIndex={tabIndex}
       className={clsx(
-        'relative w-11 h-6 rounded-full transition-colors flex-shrink-0',
-        value ? 'bg-accent' : 'bg-bg-active',
+        'mp-hover-overlay relative w-11 h-6 rounded-full transition-colors flex-shrink-0',
+        value ? 'bg-cta-bg' : 'bg-switch-off',
         disabled && 'cursor-not-allowed opacity-60',
       )}
     >
       <span
         className={clsx(
-          'absolute top-1 left-1 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200',
+          'mp-switch-thumb absolute top-1 left-1 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200',
           value ? 'translate-x-5' : 'translate-x-0',
         )}
       />
@@ -65,7 +66,7 @@ export function SwitchField({ label, hint, value, onChange, disabled }: SwitchFi
     <div className="space-y-1">
       <div className="flex items-center justify-between">
         <label className="text-xs text-text-secondary">{label}</label>
-        <SwitchButton value={value} onChange={onChange} disabled={disabled} />
+        <SwitchButton ariaLabel={label} value={value} onChange={onChange} disabled={disabled} />
       </div>
       {hint && <p className="text-xs text-text-muted">{hint}</p>}
     </div>
@@ -75,6 +76,8 @@ export function SwitchField({ label, hint, value, onChange, disabled }: SwitchFi
 // ============ TextInput 文本输入框（纯输入框，无标签） ============
 
 interface TextInputProps {
+  ariaLabel?: string;
+  describedBy?: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -88,7 +91,7 @@ interface TextInputProps {
   integerOnly?: boolean;
 }
 
-interface HotkeyInputProps {
+interface HotkeyInputProps extends Pick<TextInputProps, 'ariaLabel' | 'describedBy' | 'hasError'> {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -114,6 +117,8 @@ const PIPELINE_HOTKEY_KEY_NAMES: Record<string, string> = {
 };
 
 export function TextInput({
+  ariaLabel,
+  describedBy,
   value,
   onChange,
   placeholder,
@@ -129,6 +134,9 @@ export function TextInput({
   return (
     <input
       type={type}
+      aria-label={ariaLabel}
+      aria-describedby={describedBy}
+      aria-invalid={hasError || undefined}
       autoComplete={sensitive ? 'off' : undefined}
       spellCheck={sensitive ? false : undefined}
       value={value}
@@ -154,11 +162,9 @@ export function TextInput({
       className={clsx(
         'px-3 py-1.5 text-sm rounded-lg border',
         'bg-bg-secondary text-text-primary',
-        'focus:outline-none focus:ring-1',
+        'mp-field',
         disabled && 'opacity-60 cursor-not-allowed',
-        hasError
-          ? 'border-error focus:border-error focus:ring-error/20'
-          : 'border-border focus:border-accent focus:ring-accent/20',
+        hasError ? 'border-error' : 'border-border',
         className,
       )}
     />
@@ -227,7 +233,7 @@ export function NumberInput({
       className={clsx(
         'w-24 px-3 py-1.5 text-sm rounded-lg border',
         'bg-bg-secondary text-text-primary border-border',
-        'focus:outline-none focus:ring-1 focus:ring-accent/20 focus:border-accent',
+        'mp-field',
         disabled && 'opacity-60 cursor-not-allowed',
         className,
       )}
@@ -278,7 +284,7 @@ export function NumberField({
 
 // ============ TimeInput 时间选择器（HH:MM 格式，无标签） ============
 
-interface TimeInputProps {
+interface TimeInputProps extends Pick<TextInputProps, 'ariaLabel' | 'describedBy' | 'hasError'> {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
@@ -317,6 +323,9 @@ export function buildHotkeyCombo(
 }
 
 export function HotkeyInput({
+  ariaLabel,
+  describedBy,
+  hasError,
   value,
   onChange,
   placeholder,
@@ -329,6 +338,9 @@ export function HotkeyInput({
   return (
     <input
       type="text"
+      aria-label={ariaLabel}
+      aria-describedby={describedBy}
+      aria-invalid={hasError || undefined}
       readOnly
       value={value}
       placeholder={
@@ -352,7 +364,7 @@ export function HotkeyInput({
       className={clsx(
         'px-3 py-1.5 text-sm rounded-lg border cursor-pointer',
         'bg-bg-secondary text-text-primary',
-        'focus:outline-none focus:ring-1 focus:border-accent focus:ring-accent/20 border-border',
+        'mp-field border-border',
         disabled && 'opacity-60 cursor-not-allowed',
         className,
       )}
@@ -360,27 +372,13 @@ export function HotkeyInput({
   );
 }
 
-export function TimeInput({ value, onChange, disabled, className }: TimeInputProps) {
-  return (
-    <input
-      type="time"
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      disabled={disabled}
-      className={clsx(
-        'px-3 py-1.5 text-sm rounded-lg border',
-        'bg-bg-secondary text-text-primary border-border',
-        'focus:outline-none focus:ring-1 focus:ring-accent/20 focus:border-accent',
-        disabled && 'opacity-60 cursor-not-allowed',
-        className,
-      )}
-    />
-  );
+export function TimeInput({ ariaLabel, ...props }: TimeInputProps) {
+  return <DateTimePicker {...props} label={ariaLabel} />;
 }
 
 // ============ FileInput 文件路径输入框（纯输入框+浏览按钮，无标签） ============
 
-interface FileInputProps {
+interface FileInputProps extends Pick<TextInputProps, 'ariaLabel' | 'describedBy' | 'hasError'> {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -398,6 +396,9 @@ const defaultFileFilters = [
 ];
 
 export function FileInput({
+  ariaLabel,
+  describedBy,
+  hasError,
   value,
   onChange,
   placeholder,
@@ -444,6 +445,9 @@ export function FileInput({
   return (
     <div className={clsx('flex min-w-0 gap-2', className)}>
       <TextInput
+        ariaLabel={ariaLabel}
+        describedBy={describedBy}
+        hasError={hasError}
         value={value}
         onChange={onChange}
         placeholder={placeholder}
@@ -461,7 +465,7 @@ export function FileInput({
             'transition-colors',
             disabled && 'opacity-60 cursor-not-allowed',
           )}
-          title={browseTitle || t('action.browse')}
+          data-mp-tooltip={browseTitle || t('action.browse')}
           aria-label={browseTitle || t('action.browse')}
         >
           <FolderOpen className="w-4 h-4" />
@@ -472,7 +476,7 @@ export function FileInput({
           type="button"
           onClick={handleOpen}
           disabled={opening}
-          title={t('silentUpdate.openDirectory')}
+          data-mp-tooltip={t('silentUpdate.openDirectory')}
           aria-label={t('silentUpdate.openDirectory')}
           className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-bg-secondary px-2.5 py-1.5 text-sm text-text-secondary transition-colors hover:bg-bg-hover disabled:cursor-not-allowed disabled:opacity-60"
         >

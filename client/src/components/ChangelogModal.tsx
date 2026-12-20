@@ -16,6 +16,7 @@ import {
 } from '@/services/updateService';
 import { isTauri, loggers } from '@/utils';
 import { ModalPortal, useModalFocusTrap } from '@/components/ui/Modal';
+import { TabRail } from '@/components/ui/TabRail';
 
 export type ChangelogTab = 'current' | 'history';
 
@@ -142,10 +143,11 @@ export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogMod
         <div
           ref={panelRef}
           role="dialog"
+          data-mp-expand=""
           aria-modal="true"
           aria-labelledby={titleId}
           data-testid="changelog-modal"
-          className="mxu-overlay-surface relative w-full max-w-3xl max-h-[82vh] flex flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary text-text-primary shadow-2xl animate-in fade-in zoom-in-95 duration-200"
+          className="mxu-overlay-surface relative w-full max-w-3xl max-h-[82vh] flex flex-col overflow-hidden rounded-2xl border border-border bg-bg-secondary text-text-primary shadow-2xl"
         >
           {/* 标题栏 */}
           <header className="px-5 py-4 border-b border-border flex items-center justify-between gap-3 shrink-0">
@@ -182,41 +184,35 @@ export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogMod
 
           {/* 当前版本 / 历史版本切换栏 */}
           {loadState.status === 'ready' && loadState.entries.length > 0 && (
-            <div
-              role="tablist"
-              aria-label={t('changelog.title')}
-              className="px-5 py-2.5 border-b border-border bg-bg-primary/40 flex items-center gap-2 shrink-0"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'current'}
-                onClick={() => setTab('current')}
-                className={clsx(
-                  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
-                  tab === 'current'
-                    ? 'bg-accent text-on-accent'
-                    : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-                )}
-              >
-                <ScrollText className="w-3.5 h-3.5" aria-hidden="true" />
-                {t('changelog.currentTab')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'history'}
-                onClick={() => setTab('history')}
-                className={clsx(
-                  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
-                  tab === 'history'
-                    ? 'bg-accent text-on-accent'
-                    : 'bg-bg-tertiary text-text-secondary hover:bg-bg-hover hover:text-text-primary',
-                )}
-              >
-                <History className="w-3.5 h-3.5" aria-hidden="true" />
-                {t('changelog.historyTab', { count: loadState.entries.length })}
-              </button>
+            <div className="mx-5 my-2.5 min-w-0 self-start shrink-0 flex">
+              <TabRail<ChangelogTab>
+                overflowMode="menu"
+                overflowLabel={t('common.more')}
+                ariaLabel={t('changelog.title')}
+                activeId={tab}
+                onSelect={setTab}
+                items={[
+                  {
+                    id: 'current',
+                    content: (
+                      <>
+                        <ScrollText className="w-3.5 h-3.5" aria-hidden="true" />
+                        {t('changelog.currentTab')}
+                      </>
+                    ),
+                  },
+                  {
+                    id: 'history',
+                    content: (
+                      <>
+                        <History className="w-3.5 h-3.5" aria-hidden="true" />
+                        {t('changelog.historyTab', { count: loadState.entries.length })}
+                      </>
+                    ),
+                  },
+                ]}
+                layoutKey={`${t('changelog.currentTab')}|${loadState.entries.length}`}
+              />
             </div>
           )}
 
@@ -264,20 +260,20 @@ export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogMod
                           className={clsx(
                             'shrink-0 sm:w-full text-left px-3 py-2 rounded-lg transition-colors flex flex-col gap-0.5',
                             isSelected
-                              ? 'bg-accent/15 text-accent font-medium'
+                              ? 'mp-btn-selected'
                               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
                           )}
                         >
                           <div className="flex items-center justify-between gap-1.5">
                             <span className="font-mono text-xs truncate">v{entry.version}</span>
                             {isCurrent && (
-                              <span className="px-1.5 py-0.5 rounded bg-accent/20 text-accent text-[10px] font-medium shrink-0">
+                              <span className="px-1.5 py-0.5 rounded bg-accent/20 text-accent text-micro font-medium shrink-0">
                                 {t('changelog.currentBadge')}
                               </span>
                             )}
                           </div>
                           {entry.date && (
-                            <span className="text-[11px] text-text-muted tabular-nums">
+                            <span className="text-caption text-text-muted tabular-nums">
                               {entry.date}
                             </span>
                           )}
@@ -304,7 +300,7 @@ export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogMod
                       </span>
                       {Boolean(normalizedCurrent)
                         && selection.displayEntry.version.toLowerCase() === normalizedCurrent.toLowerCase() && (
-                        <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent text-[11px] font-medium">
+                        <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent text-caption font-medium">
                           {t('changelog.currentBadge')}
                         </span>
                       )}
@@ -333,7 +329,7 @@ export function ChangelogModal({ onClose, initialTab = 'current' }: ChangelogMod
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-lg bg-accent text-on-accent hover:bg-accent-hover text-sm font-medium transition-colors"
+              className="mp-btn mp-btn-primary"
             >
               {t('common.close')}
             </button>

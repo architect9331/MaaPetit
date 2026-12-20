@@ -9,7 +9,7 @@ import {
   setExplorationEnabled,
   useExplorationStore,
 } from '@/services/explorationService';
-import { refreshBackendStates } from '@/services/taskRuntimeSync';
+import { bindRuntimeStateResync, refreshBackendStates } from '@/services/taskRuntimeSync';
 import { monitorIdleRelease } from '@/services/idleReleaseService';
 import { explorationFeatures } from '@/types/exploration';
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
@@ -54,18 +54,23 @@ import {
 import { initTelemetry, isTelemetryBlockedByBuild } from '@/services/telemetryService';
 import { useTranslation } from 'react-i18next';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { taskStartService } from '@/services/taskStartService';
+import { sendQqStats, type QqStatsKind } from '@/utils/qqStatsReport';
 import { useShallow } from 'zustand/react/shallow';
+import { useUiScaleStore } from '@/stores/uiScaleStore';
 import { bindGlobalHotkeys, isGlobalHotkeyActive } from '@/services/globalHotkeys';
 import { logClientDiagnosticContext, loggers } from '@/utils/logger';
 import { collectRuntimeDiagnosticContext } from '@/utils/diagnosticContext';
+import { motionAllowed } from '@/utils/controlMotion';
 import { getApiBase } from '@/utils/backendApi';
 import { getAllLogsFromBackend, type LogEntryDto } from '@/utils/logStdout';
 import { cleanupExpiredLogs, cleanupOrphanCache, trimLogBudgets } from '@/utils/logRetention';
 import { useMaaCallbackLogger, useMaaAgentLogger } from '@/utils/useMaaCallbackLogger';
 import { subscribeBackendEvent } from '@/utils/backendEvent';
-import i18n, { getInterfaceLangKey } from '@/i18n';
+import i18n, { getInterfaceLangKey, uiLanguage } from '@/i18n';
 import { applyTheme, resolveThemeMode, registerCustomAccent, clearCustomAccents } from '@/themes';
-import { isWeixinLab, restoreWeixinSession } from '@/utils/weixinSession';
+import { isWeixinLab, watchWeixinSession } from '@/utils/weixinSession';
 import { Toaster, toast } from 'sonner';
 import { loadWebUIAppearance, loadWebUILayout } from '@/services/appearanceStorage';
 import {
@@ -88,8 +93,10 @@ import {
   showWindow,
 } from '@/utils/windowUtils';
 import { resolveRestoredWindowBounds } from '@/utils/windowBounds';
+import { isWindowsOS } from '@/utils/paths';
 import { loadLastPage } from '@/utils/pageMemory';
 import { LoadingScreen } from './components/app';
+import { useStarOrderReminder } from '@/utils/useStarOrderReminder';
 import { useAggregatorItemSubscriptionNotifier } from '@/components/app/subscriptionNotifications/useAggregatorItemSubscriptionNotifier';
 import { useAggregatorVegetablePriceSubscriptionNotifier } from '@/components/app/subscriptionNotifications/useAggregatorVegetablePriceSubscriptionNotifier';
 import { DebugOverlaySyncBridge } from '@/components/DebugOverlaySyncBridge';
@@ -188,6 +195,14 @@ function App() {
   }, [loadingState]);
   useEffect(() => {
     if (loadingState !== 'success') return;
+    return bindRuntimeStateResync({
+      isDesktop: isTauri(),
+      ensureWsConnected: wsService.ensureConnected,
+      subscribeWsStatus: wsService.onConnectionStatus,
+    });
+  }, [loadingState]);
+  useEffect(() => {
+    if (loadingState !== 'success') return;
     const stop = useIntegrityStore.getState().initListener();
     void useIntegrityStore.getState().refresh();
     return stop;
@@ -232,10 +247,99 @@ function App() {
   useMaaCallbackLogger();
   useAggregatorItemSubscriptionNotifier();
   useAggregatorVegetablePriceSubscriptionNotifier();
+  useStarOrderReminder();
   useMaaAgentLogger();
 
   useEffect(() => {
     void startGlobalCallbackListener().catch(() => {});
+  }, []);
+
+  // QQ 统计指令：用内置的钓鱼小结格式生成并回发
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<{ kind?: QqStatsKind; requestId?: string }>('qq-stats-request', (event) => {
+      const kind = event.payload?.kind;
+      const requestId = event.payload?.requestId;
+      if (!kind || !requestId) return;
+      void sendQqStats(kind, requestId).catch((err) => log.error('统计指令处理失败', err));
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // QQ 指令：切换到指定自动流，并走和点击「开始任务」一样的启动流程
+  useEffect(() => {
+    if (!isTauri()) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<{ instanceId?: string; requestId?: string }>('qq-command-start', (event) => {
+      const id = event.payload?.instanceId;
+      const requestId = event.payload?.requestId;
+      if (!id || !requestId) return;
+      void (async () => {
+        const state = useAppStore.getState();
+        const target = state.instances.find((inst) => inst.id === id);
+        if (!target) {
+          await invoke('qq_start_result', {
+            requestId,
+            status: 'failed',
+            reason: 'missing',
+          }).catch(() => {});
+          return;
+        }
+        // 执行前复核请求仍有效：未过期、开关打开、绑定未换、实例仍存在。
+        const allowed = await invoke<boolean>('qq_start_check', { requestId }).catch(() => false);
+        if (!allowed) {
+          log.warn('QQ 启动请求已过期或失效，已取消执行');
+          return;
+        }
+        state.setActiveInstance(id);
+        state.setCurrentPage('main');
+        const stillAllowed = await invoke<boolean>('qq_start_check', { requestId }).catch(() => false);
+        if (!stillAllowed) {
+          log.warn('QQ 启动请求在切换界面前后失效，已取消执行');
+          return;
+        }
+        try {
+          const outcome = await taskStartService.startWithPreflight(target, { requestId });
+          log.info(`QQ 指令启动 ${target.name}: ${outcome.status}`);
+          try {
+            await invoke('qq_start_result', {
+              requestId,
+              status: outcome.status,
+              reason: outcome.status === 'failed' ? outcome.reason : undefined,
+            });
+          } catch (receiptError) {
+            log.warn(`QQ 指令启动回执发送失败 ${target.name}`, receiptError);
+          }
+        } catch (err) {
+          log.error(`QQ 指令启动 ${target.name} 失败`, err);
+          try {
+            await invoke('qq_start_result', {
+              requestId,
+              status: 'failed',
+              reason: 'start',
+            });
+          } catch (receiptError) {
+            log.warn(`QQ 指令失败回执发送失败 ${target.name}`, receiptError);
+          }
+        }
+      })();
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, []);
 
   const {
@@ -276,7 +380,6 @@ function App() {
     onboardingCompleted,
     setupVersion,
     backgroundImage,
-    backgroundOpacity,
   } = useAppStore(
     useShallow((state) => ({
       setProjectInterface: state.setProjectInterface,
@@ -316,7 +419,6 @@ function App() {
       onboardingCompleted: state.onboardingCompleted,
       setupVersion: state.setupVersion,
       backgroundImage: state.backgroundImage,
-      backgroundOpacity: state.backgroundOpacity,
     })),
   );
 
@@ -332,8 +434,7 @@ function App() {
       return;
     }
 
-    let cancelled = false;
-
+    const request = new AbortController();
     const loadBackgroundImage = async () => {
       try {
         let fileData: Uint8Array;
@@ -347,18 +448,17 @@ function App() {
           ext = backgroundImage.split('.').pop()?.toLowerCase() || 'png';
         } else {
           const suffix = /^[a-f0-9]{64}\.\w+$/i.test(backgroundImage) ? `?name=${backgroundImage}` : '';
-          const resp = await fetch(`${getApiBase()}/background-image${suffix}`);
-          if (!resp.ok) {
-            setBackgroundImageDataUrl(undefined);
-            return;
-          }
+          const resp = await fetch(`${getApiBase()}/background-image${suffix}`, {
+            signal: request.signal,
+          });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
           const buffer = await resp.arrayBuffer();
           fileData = new Uint8Array(buffer);
           const ct = resp.headers.get('content-type') || 'image/png';
           ext = ct.split('/').pop()?.split(';')[0] || 'png';
         }
 
-        if (cancelled) return;
+        if (request.signal.aborted) return;
 
         const mimeMap: Record<string, string> = {
           png: 'image/png',
@@ -380,7 +480,7 @@ function App() {
         blobUrlRef.current = blobUrl;
         setBackgroundImageDataUrl(blobUrl);
       } catch (err) {
-        if (!cancelled) {
+        if (!request.signal.aborted) {
           log.warn('Failed to load background image:', err);
           setBackgroundImageDataUrl(undefined);
         }
@@ -390,7 +490,7 @@ function App() {
     loadBackgroundImage();
 
     return () => {
-      cancelled = true;
+      request.abort();
       if (blobUrlRef.current) {
         URL.revokeObjectURL(blobUrlRef.current);
         blobUrlRef.current = undefined;
@@ -400,12 +500,22 @@ function App() {
 
   // 带退出动画的设置页面关闭
   const closeSettingsWithAnimation = useCallback(() => {
-    setIsSettingsExiting(true);
-    setTimeout(() => {
-      setCurrentPage('main');
+    if (motionAllowed()) setIsSettingsExiting(true);
+    else setCurrentPage('main');
+  }, [setCurrentPage]);
+
+  useEffect(() => {
+    if (!isSettingsExiting) return;
+    if (currentPage !== 'settings') {
+      setIsSettingsExiting(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (useAppStore.getState().currentPage === 'settings') setCurrentPage('main');
       setIsSettingsExiting(false);
     }, PAGE_TRANSITION_DURATION);
-  }, [setCurrentPage]);
+    return () => window.clearTimeout(timer);
+  }, [currentPage, isSettingsExiting, setCurrentPage]);
 
   const initialized = useRef(false);
   // 启动阶段（LoadingScreen）与主界面是两棵不同的树，Toaster 会随切换重挂；
@@ -537,6 +647,7 @@ function App() {
       show: t('tray.showWindow'),
       start: t('tray.startTasks'),
       stop: t('tray.stopTasks'),
+      restore: t('windowPin.disableClickThrough'),
       quit: t('tray.quit'),
     }).catch((err) => {
       log.warn('更新托盘菜单语言失败:', err);
@@ -651,6 +762,10 @@ function App() {
         config.instances.length > 0 ||
         (config.recentlyClosed?.length ?? 0) > 0 ||
         loaded.lockedSecrets.length > 0 ||
+        // 微信独立绑定。只开整点提醒时，可能既没有自动流也没有 QQ 或 Webhook 配置。
+        config.settings.externalNotification?.delivery?.enable === true ||
+        config.settings.exploration?.AssistStarOrder === true ||
+        config.settings.exploration?.starOrderMuted === true ||
         (config.settings.externalNotification?.configs?.length ?? 0) > 0 ||
         Object.keys(config.globalOptionValues ?? {}).length > 0;
       const migratedFlows = shouldImport ? importConfig(config) : [];
@@ -927,7 +1042,7 @@ function App() {
         }
       }
 
-      if (isTauri() && !isWeixinLab() && !await restoreWeixinSession()) {
+      if (isTauri() && !isWeixinLab() && !await watchWeixinSession()) {
         toast.error('微信绑定恢复失败，请在通知设置中重试。');
       }
       log.info('加载完成, 项目:', result.interface.name);
@@ -1096,6 +1211,7 @@ function App() {
           language: localAppearance.language,
           backgroundImage: localAppearance.backgroundImage,
           backgroundOpacity: localAppearance.backgroundOpacity,
+          backgroundBlur: localAppearance.backgroundBlur,
           customAccents: localAppearance.customAccents || [],
         });
       }
@@ -1244,7 +1360,8 @@ function App() {
       kind === 'preparing' ||
       kind === 'stopping' ||
       kind === 'task-progress' ||
-      kind === 'tasks-completed';
+      kind === 'tasks-completed' ||
+      kind === 'destroyed';
 
     const handleStateChanged = (instanceId: string, kind: string) => {
       if (isTaskKind(kind)) pendingTaskKind = true;
@@ -1310,12 +1427,25 @@ function App() {
 
   // 主题变化时更新 DOM
   useEffect(() => {
+    const syncBackground = () => {
+      if (!isTauri() || !isWindowsOS()) return;
+      const color = document.documentElement.style.getPropertyValue('--color-bg-canvas');
+      if (color) {
+        const dark = document.documentElement.classList.contains('dark');
+        void invoke<boolean>('set_main_canvas', { color, dark }).then((enabled) => {
+          if (enabled) document.documentElement.dataset.systemBackdrop = 'mica';
+          else delete document.documentElement.dataset.systemBackdrop;
+        }).catch(err => log.warn('同步窗口背景色失败:', err));
+      }
+    };
+    syncBackground();
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
     const handleSystemThemeChange = (e: MediaQueryListEvent) => {
       if (theme === 'system') {
         const mode = e.matches ? 'dark' : 'light';
         const { accentColor } = useAppStore.getState();
         applyTheme(mode, accentColor);
+        syncBackground();
       }
     };
     mediaQuery.addEventListener('change', handleSystemThemeChange);
@@ -1561,6 +1691,13 @@ function App() {
         return;
       }
 
+      // 保留用户已有的任务快捷键优先级，不接管浏览器缩放。
+      if (combo === 'Ctrl+0' && isTauri() && !e.defaultPrevented && !isGlobalHotkeyActive(combo)) {
+        e.preventDefault();
+        void useUiScaleStore.getState().apply(100);
+        return;
+      }
+
       // F12 - 开发者工具（生产环境屏蔽）
       if (e.key === 'F12' && import.meta.env.PROD) {
         e.preventDefault();
@@ -1663,7 +1800,7 @@ function App() {
 
   // 同步悬浮小地图几何/外观/autoShow/语言到 Rust 权威态（解决独立 WebView2 存储隔离与重启几何丢失）
   const minimapSettings = useAppStore((state) => state.minimapSettings);
-  const resolvedMinimapLang = i18n.resolvedLanguage || i18n.language || language;
+  const resolvedMinimapLang = uiLanguage(i18n.resolvedLanguage || i18n.language || language);
   const minimapLangSyncedRef = useRef<string | undefined>(undefined);
   const minimapFromChildRef = useRef(false);
   useEffect(() => {
@@ -1747,10 +1884,14 @@ function App() {
 
     let unlistenStart: (() => void) | null = null;
     let unlistenStop: (() => void) | null = null;
-
+    let unlistenRestore: (() => void) | null = null;
     const setupTrayListeners = async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
+
+        unlistenRestore = await listen('tray-restore-clicks', () => {
+          useAppStore.getState().setWindowPin({ clickThrough: false });
+        });
 
         unlistenStart = await listen('tray-start-tasks', () => {
           log.info('收到托盘开始任务事件');
@@ -1774,7 +1915,8 @@ function App() {
 
     return () => {
       if (unlistenStart) unlistenStart();
-      if (unlistenStop) unlistenStop();
+      unlistenStop?.();
+      unlistenRestore?.();
     };
   }, []);
 
@@ -1917,7 +2059,12 @@ function App() {
     >
       <DesktopAppShell
         backgroundImageDataUrl={backgroundImageDataUrl}
-        backgroundOpacity={backgroundOpacity}
+        onBackgroundError={(url) => {
+          if (blobUrlRef.current !== url) return;
+          URL.revokeObjectURL(url);
+          blobUrlRef.current = undefined;
+          setBackgroundImageDataUrl(undefined);
+        }}
         topBanner={desktopTopBanner}
         globalModals={globalModals}
         mainWorkspace={<DesktopMainWorkspace />}

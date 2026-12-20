@@ -29,6 +29,7 @@ GAME_CLASSES = ("UnityWndClass", "UnrealWindow")
 GAME_TITLE_PATTERN = re.compile(r"\s*(Petit\s*Planet|星布谷地)\s*")
 LAUNCHER_EXECUTABLES = {"hyp.exe", "launcher.exe"}
 HYP_GAME_BIZ = "hyg_cn"
+HYP_REGISTRY = r"Software\miHoYo\HYP"
 
 
 def save_record(record):
@@ -185,6 +186,82 @@ def game_window():
     return found[0] if found else None
 
 
+def _read_registry_folder(subkey, name):
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey) as key:
+            raw, kind = winreg.QueryValueEx(key, name)
+        if not isinstance(raw, str) or "\0" in raw:
+            return None
+        if kind == winreg.REG_EXPAND_SZ:
+            raw = winreg.ExpandEnvironmentStrings(raw)
+    except OSError:
+        return None
+    folder = Path(raw.strip().strip('"'))
+    return folder if folder.is_absolute() and folder != folder.parent else None
+
+
+def _hyp_registry_keys():
+    import winreg
+
+    # Keep the original key available even if enumeration is denied.
+    keys = {"1_1"}
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, HYP_REGISTRY) as root:
+            for index in range(winreg.QueryInfoKey(root)[0]):
+                try:
+                    keys.add(winreg.EnumKey(root, index))
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    # Stable tie-break only. The key names need not represent version numbers.
+    return sorted(keys, key=lambda name: (name != "1_1", name))
+
+
+def _nearby_launchers(folder):
+    # Support <launcher>/games/PetitPlanet Game without climbing to the drive root.
+    for base in (folder, folder.parent, folder.parent.parent):
+        if base != base.parent:
+            yield base / "launcher.exe"
+
+
+def _windows_launcher_candidates():
+    incomplete = []
+    unassociated = []
+    installed_games = []
+    incomplete_games = []
+    for key in _hyp_registry_keys():
+        subkey = rf"{HYP_REGISTRY}\{key}"
+        install = _read_registry_folder(subkey, "InstallPath")
+        game = _read_registry_folder(rf"{subkey}\{HYP_GAME_BIZ}", "GameInstallPath")
+        try:
+            if game and game.is_dir():
+                if any((game / name).is_file() for name in PROGRAMS):
+                    installed_games.append(game)
+                    if install:
+                        yield install / "launcher.exe"
+                else:
+                    incomplete_games.append(game)
+                    if install:
+                        incomplete.append(install / "launcher.exe")
+                continue
+        except OSError:
+            pass
+        if install:
+            unassociated.append(install / "launcher.exe")
+
+    # A game library can contain unrelated launchers. Exhaust explicit paths first.
+    yield from incomplete
+    yield from unassociated
+    for game in installed_games + incomplete_games:
+        yield from _nearby_launchers(game)
+    legacy = _read_registry_folder(r"Software\PetitPlanet Launcher", "")
+    if legacy:
+        yield from _nearby_launchers(legacy)
+
+
 def resolve_program(value):
     """Accept the official miHoYo Launcher (HoYoPlay), or locate it from PetitPlanet.exe."""
     if sys.platform == "darwin":
@@ -201,24 +278,16 @@ def resolve_program(value):
                     if candidate.is_file():
                         return candidate
         raise ValueError("请选择米哈游官方启动器 launcher.exe（或游戏目录内的 PetitPlanet.exe）。")
-    import winreg
-    for subkey, value_name in (
-        (r"Software\miHoYo\HYP\1_1", "InstallPath"),
-        (r"Software\miHoYo\HYP\1_1\hyg_cn", "GameInstallPath"),
-        (r"Software\PetitPlanet Launcher", ""),
-    ):
+    seen = set()
+    for candidate in _windows_launcher_candidates():
+        if candidate in seen:
+            continue
+        seen.add(candidate)
         try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, subkey) as key:
-                raw = winreg.QueryValueEx(key, value_name)[0]
-                if not raw:
-                    continue
-                folder = Path(raw)
-                for base in (folder, *folder.parents):
-                    candidate = base / "launcher.exe"
-                    if candidate.is_file():
-                        return candidate.resolve()
+            if candidate.is_file():
+                return candidate.resolve()
         except OSError:
-            pass
+            continue
     config_path = Path(os.environ.get("LOCALAPPDATA", "")) / "PetitPlanet Launcher/config.ini"
     config = configparser.ConfigParser(interpolation=None)
     if config_path.is_file():
@@ -227,6 +296,8 @@ def resolve_program(value):
         if directory:
             folder = Path(directory)
             for base in (folder, folder.parent):
+                if base == base.parent:
+                    continue
                 candidate = base / "launcher.exe"
                 if candidate.is_file():
                     return candidate.resolve()
@@ -346,7 +417,7 @@ class LauncherRuntime:
         # Only the lower-right game button area, excluding top-bar launcher updates.
         roi = (width//2, height*3//4, width-width//2, height-height*3//4)
         job = self.tasker.post_recognition(JRecognitionType.OCR, JOCR(
-            roi=roi, expected=[r"^\s*(启动(游戏)?|啟動(遊戲)?|开始游戏|更新(游戏)?|游戏更新|更新遊戲|遊戲更新|运行中|運行中|[Ss][Tt][Aa][Rr][Tt]( [Gg][Aa][Mm][Ee])?|[Uu][Pp][Dd][Aa][Tt][Ee]( [Gg][Aa][Mm][Ee])?|[Rr][Uu][Nn][Nn][Ii][Nn][Gg])\s*$"],
+            roi=roi, expected=[r"^\s*(启动(游戏)?|啟動(遊戲)?|开始游戏|開始遊戲|更新(游戏)?|游戏更新|更新遊戲|遊戲更新|运行中|運行中|執行中|[Ss][Tt][Aa][Rr][Tt]( [Gg][Aa][Mm][Ee])?|[Uu][Pp][Dd][Aa][Tt][Ee]( [Gg][Aa][Mm][Ee])?|[Rr][Uu][Nn][Nn][Ii][Nn][Gg])\s*$"],
             threshold=.6), self.image)
         detail = job.wait().get()
         if not detail or not detail.nodes:
@@ -356,7 +427,7 @@ class LauncherRuntime:
             return None
         text = re.sub(r"\s+", "", recognition.best_result.text).lower()
         state = ("update" if "更新" in text or "update" in text
-                 else "running" if "运行" in text or "運行" in text or "running" in text
+                 else "running" if "运行" in text or "運行" in text or "執行" in text or "running" in text
                  else "start")
         return state, recognition.box
 
@@ -417,6 +488,41 @@ def _configure_maafw_dir() -> Path | None:
     return None
 
 
+def _is_launcher_executable(program) -> bool:
+    if not program:
+        return False
+    return Path(program).name.lower() in LAUNCHER_EXECUTABLES
+
+
+def _launch_windows_program(program: Path | str, *, existing_launcher: bool, timeout: float) -> None:
+    program_path = Path(program)
+    is_launcher = _is_launcher_executable(program_path)
+    if existing_launcher and not is_launcher:
+        return
+    command = [str(program_path), f"--game={HYP_GAME_BIZ}"] if is_launcher else [str(program_path)]
+    try:
+        proc = subprocess.Popen(command, cwd=str(program_path.parent))
+    except OSError as error:
+        if existing_launcher:
+            raise RuntimeError(f"切换官方启动器至星布谷地页面失败：{error}") from error
+        raise
+    if existing_launcher:
+        # HoYoPlay is single-instance: re-invoking with --game=hyg_cn forwards the
+        # game selection to the running launcher and exits once the handoff completes.
+        switch_started = time.monotonic()
+        wait_limit = min(3.0, max(0.5, float(timeout)))
+        wait = getattr(proc, "wait", None)
+        if callable(wait):
+            try:
+                wait(timeout=wait_limit)
+            except subprocess.TimeoutExpired:
+                pass
+        remaining_after_wait = float(timeout) - (time.monotonic() - switch_started)
+        settle = min(1.0, max(0.0, remaining_after_wait))
+        if settle > 0:
+            time.sleep(settle)
+
+
 def launch_game(program, timeout, record):
     if sys.platform == "darwin":
         from maapetit.agent.mac.host import active
@@ -435,19 +541,37 @@ def launch_game(program, timeout, record):
         from maapetit.agent.mac.host import active
         windows = active().launcher_windows()
     else:
-        windows = LauncherWindows(program.parent)
+        windows = LauncherWindows(Path(program).parent)
+    clicks = {"start": 0, "update": 0}
+    found_game = game_window()
+    if found_game:
+        game_hwnd, game_class = found_game
+        record.update(success=True, stage="game_window", clicks=clicks,
+                      game_hwnd=game_hwnd, game_class=game_class,
+                      remaining_seconds=max(0, float(timeout)))
+        save_record(record)
+        return
     hwnd = windows.find()
-    if not hwnd:
-        if sys.platform == "darwin":
+    remaining = float(timeout)
+    last_tick = time.monotonic()
+    if sys.platform == "darwin":
+        if not hwnd:
             active().launch_game(program)
-        else:
-            subprocess.Popen([str(program), f"--game={HYP_GAME_BIZ}"], cwd=str(program.parent))
+    elif not hwnd or _is_launcher_executable(program):
+        switched = bool(hwnd)
+        if switched:
+            record["stage"] = "switch_launcher"
+            record["launcher_switched"] = True
+            save_record(record)
+        _launch_windows_program(program, existing_launcher=switched, timeout=remaining)
+        if switched:
+            now = time.monotonic()
+            remaining = max(0.0, remaining - (now - last_tick))
+            last_tick = now
     record["stage"] = "wait_launcher"
     save_record(record)
-    runtime, remaining = None, float(timeout)
-    last_tick = time.monotonic()
+    runtime = None
     last_click = {"start": -float("inf"), "update": -float("inf")}
-    clicks = {"start": 0, "update": 0}
     paused = False
     while remaining > 0:
         found_game = game_window()
@@ -525,7 +649,7 @@ def prepare_game(timeout, record):
     save_record(record)
     found_game = game_window()
     hwnd, game_class = found_game if found_game else (None, None)
-    while hwnd and remaining >= 30:
+    while hwnd and remaining > 0:
         preparing_at = time.monotonic()
         with startup_step(record, "focus_game"):
             if not focus_window(hwnd):
@@ -571,7 +695,7 @@ def prepare_game(timeout, record):
             if not tasker.bind(resource, controller):
                 raise RuntimeError("无法建立进入游戏的启动会话。")
         remaining -= time.monotonic()-preparing_at
-        if remaining < 30:
+        if remaining <= 0:
             break
         action = handlers["maapetit.start_game"]
         record["stage"] = "enter_game"
@@ -581,7 +705,7 @@ def prepare_game(timeout, record):
                 DISPLAY_PROFILE_NODE: {"custom_action_param": {"profile": profile}},
                 NETWORK_RECONNECT_NODE: {"custom_action_param": reconnect_param},
                 "MaaPetit_StartGame": {"custom_action_param": {
-                    "timeout": min(900, int(remaining)), "bootstrap": True,
+                    "timeout": max(1, min(900, int(remaining))), "bootstrap": True,
                     "allow_restart": restarts < 3,
                 }},
             }).wait().get()
@@ -600,6 +724,9 @@ def prepare_game(timeout, record):
                               game_hwnd=hwnd, game_class=game_class)
                 return
             raise RuntimeError("尚未完成进入游戏，请检查 logs/startup 中的记录和截图。")
+
+        if remaining <= 0:
+            break
 
         restarts += 1
         record.update(stage="wait_restart", restarts=restarts, previous_game_hwnd=hwnd)

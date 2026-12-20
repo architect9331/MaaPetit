@@ -32,6 +32,7 @@ fn relative_path(name: &str) -> Result<PathBuf, String> {
         "config",
         "cache",
         "logs",
+        "recordings",
         "debug",
         "debug_exports",
         ".git",
@@ -45,13 +46,40 @@ fn relative_path(name: &str) -> Result<PathBuf, String> {
     Ok(parts.iter().collect())
 }
 
+#[test]
+fn patches_cannot_replace_local_recordings() {
+    assert!(relative_path("Recordings/task-video/settings.json").is_err());
+    assert!(relative_path("recordings/task-video/clip.mp4").is_err());
+    assert!(relative_path("resource/task-video.ico").is_ok());
+}
+
+#[test]
+fn remove_empty_tree_rejects_symlink_or_junction_without_descending() {
+    let temp = tempfile::tempdir().unwrap();
+    let outside = temp.path().join("outside");
+    let work = temp.path().join("work");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    let keep = outside.join("keep.txt");
+    std::fs::write(&keep, b"safe").unwrap();
+
+    let child_link = work.join("linked_dir");
+    if !super::update::create_dir_link(&outside, &child_link) {
+        return;
+    }
+
+    assert!(remove_empty_tree(&work).is_err());
+    assert!(remove_empty_tree(&child_link).is_err());
+    assert_eq!(std::fs::read_to_string(&keep).unwrap(), "safe");
+}
+
 pub(super) fn checked_join(root: &Path, name: &str) -> Result<PathBuf, String> {
     let relative = relative_path(name)?;
     let mut path = root.to_path_buf();
     for part in relative.components() {
         path.push(part);
         if let Ok(metadata) = std::fs::symlink_metadata(&path) {
-            if metadata.file_type().is_symlink() {
+            if super::update::is_symlink_or_junction(&path, &metadata.file_type()) {
                 return Err(format!("更新路径包含链接：{name}"));
             }
         }
@@ -97,7 +125,7 @@ fn collect_files(root: &Path, folder: &Path, result: &mut BTreeSet<String>) -> R
     for entry in std::fs::read_dir(folder).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let kind = entry.file_type().map_err(|e| e.to_string())?;
-        if kind.is_symlink() {
+        if super::update::is_symlink_or_junction(&entry.path(), &kind) {
             return Err("增量包包含链接".into());
         }
         if kind.is_dir() {
@@ -131,12 +159,21 @@ fn same_paths(actual: &[String], expected: &BTreeSet<String>) -> bool {
 }
 
 fn remove_empty_tree(path: &Path) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if super::update::is_symlink_or_junction(path, &meta.file_type()) {
+        return Err(format!("更新路径包含链接：{}", path.display()));
+    }
     for entry in std::fs::read_dir(path).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
-        if !entry.file_type().map_err(|e| e.to_string())?.is_dir() {
+        let entry_path = entry.path();
+        let file_type = entry.file_type().map_err(|e| e.to_string())?;
+        if super::update::is_symlink_or_junction(&entry_path, &file_type) {
+            return Err(format!("更新路径包含链接：{}", entry_path.display()));
+        }
+        if !file_type.is_dir() {
             return Err(format!("目录中仍有文件：{}", path.display()));
         }
-        remove_empty_tree(&entry.path())?;
+        remove_empty_tree(&entry_path)?;
     }
     std::fs::remove_dir(path).map_err(|e| e.to_string())
 }

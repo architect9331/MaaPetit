@@ -1,10 +1,14 @@
+import { useWeixinPanel } from '@/components/settings/notification/weixin/useWeixinPanel';
+import i18n, { detectSystemLanguage } from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
+import { taskInterval, taskProgressSpec } from '@/notifications/taskInterval';
 import { inspectChannel } from '@/notifications/channel';
-import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/notifications/reportPreview';
+import { reportMarkdownPreview, reportPreview, catchPreviewLanguage } from '@/services/reportPreview';
 import { NotificationSection } from '@/components/settings/NotificationSection';
-import { NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
+import { DeliveryReceipt, NotificationHistory } from '@/components/settings/notification/DeliveryReceipt';
+import { QqMarkdownPreview } from '@/components/settings/notification/QqMarkdownPreview';
 import { defaultExternalNotificationSettings } from '@/types/config';
 
 const settings = vi.hoisted(() => ({
@@ -12,6 +16,7 @@ const settings = vi.hoisted(() => ({
   body: '{}',
   tasks: false,
   webhook: false,
+  duplicate: false,
   locked: false,
   special: undefined as boolean | undefined,
   markdown: false,
@@ -33,14 +38,6 @@ vi.mock('@/utils/paths', async (importOriginal) => ({
   isTauri: () => settings.desktop,
 }));
 
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t(key: string, options?: { name?: string; minutes?: number }) {
-      if (key === 'notification.addChannel') return '添加' + options?.name;
-      return options?.minutes ? key + ' ' + options.minutes : key;
-    },
-  }),
-}));
 
 vi.mock('@/stores/appStore', async () => {
   const { defaultExternalNotificationSettings } = await import('@/types/config');
@@ -52,6 +49,15 @@ vi.mock('@/stores/appStore', async () => {
         { id: 'current', selectedTasks: [
           patrol('first', '30'), patrol('second', '60'), patrol('invalid', '0'),
           { taskName: 'fishing_inland_lake', id: 'pond', optionValues: {} },
+          { taskName: 'tree_chopping', id: 'tree1', customName: 'Grove', optionValues: {} },
+          { taskName: 'tree_chopping', id: 'tree2', customName: 'Grove', optionValues: {
+            TreeChopping_IntervalNotify: { type: 'switch', value: true },
+          } },
+          { taskName: 'fishing_bazaar_bridge', id: 'bazaar-old', optionValues: {} },
+          { taskName: 'fishing_bazaar_bridge', id: 'bazaar-on', optionValues: {
+            BazaarFishing_IntervalNotify: { type: 'switch', value: true },
+            BazaarFishing_IntervalMinutes: { type: 'input', values: { minutes: '45' } },
+          } },
         ] },
       ] : [],
       lockedSecrets: settings.locked ? [{
@@ -59,14 +65,14 @@ vi.mock('@/stores/appStore', async () => {
         scope: { kind: 'externalNotification', channelId: 'second', index: 1 },
       }] : [],
       notificationDeliveryHistory: {
-        generation: 0, pendingTests: new Map(), channels: {},
+        generation: 0, manual: new Map(),
         latest: settings.webhook ? { at: 0, source: 'test', results: [] } : null,
       },
       externalNotification: {
         configs: settings.markdown ? [
           { id: 'sample', type: 'qqBot', appId: '', appSecret: '', userOpenid: '', format: 'markdown' },
         ] : settings.webhook ? ['first', 'second'].map((id) => ({
-          id, type: 'customWebhook', enabled: id === 'second',
+          id: settings.duplicate ? 'duplicate' : id, type: 'customWebhook', enabled: id === 'second',
           url: settings.desktop ? `https://user:private@example.org/private/${id}?token=private` : '', headers: '', body: settings.body,
         })) : [],
         delivery: { ...defaultExternalNotificationSettings.delivery, enable: !settings.desktop, sendOnRadiantCatch: settings.special, detailLevel: settings.detailLevel },
@@ -80,31 +86,42 @@ vi.mock('@/components/settings/notification/useNotificationHistory', () => ({
 }));
 
 function fishingToggle(markup: string): string | undefined {
-  return markup.match(
-    /<button[^>]*aria-label="notificationReport\.includeFishingStats"[^>]*>/,
-  )?.[0];
+  const label = i18n.t('notificationReport.includeFishingStats').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return markup.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`))?.[0];
 }
 
-it('keeps a paused channel testable above the results and report without exposing its URL', () => {
+it('keeps paused channel tests beside their results after report options without exposing the URL', () => {
   settings.webhook = true;
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
     expect(markup).toContain('https://example.org');
     expect(markup).not.toContain('private');
-    expect(markup).toContain('aria-checked="false" aria-label="notification.channelCustomWebhook #1 · notification.channelAutomatic"');
-    expect(markup).toContain('aria-checked="true" aria-label="notification.channelCustomWebhook #2 · notification.channelAutomatic"');
-    expect(markup).toContain('>notification.channelCustomWebhook #1</span>');
-    expect(markup).toContain('>notification.channelCustomWebhook #2</span>');
-    expect(markup).toMatch(/notification\.channelAutomatic.*notification\.sendTest.*notification\.lastSend.*notificationReport\.detailLevel.*notificationReport\.includeFishingStats.*notificationReport\.previewTitle/s);
+    const webhook = i18n.t('notification.channelCustomWebhook');
+    const automatic = i18n.t('notification.channelAutomatic');
+    expect(markup).toContain(`aria-checked="false" aria-label="${webhook} #1 · ${automatic}"`);
+    expect(markup).toContain(`aria-checked="true" aria-label="${webhook} #2 · ${automatic}"`);
+    expect(markup).toContain(`>${i18n.t('notification.channelCustomWebhook')} #1</span>`);
+    expect(markup).toContain(`>${i18n.t('notification.channelCustomWebhook')} #2</span>`);
+    const ordered = [
+      'notificationReport.includeFishingStats',
+      'notificationReport.detailLevel',
+      'notificationReport.previewTitle',
+      'notification.channelAutomatic',
+      'notification.sendTest',
+      'notification.lastSend',
+    ].map((key) => i18n.t(key).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    expect(markup).toMatch(new RegExp(ordered.join('.*'), 's'));
   } finally {
     settings.webhook = false;
   }
 });
 
 function activeDetailLabel(markup: string): string | undefined {
-  return markup.match(
-    /<button[^>]*aria-pressed="true"[^>]*>(notificationReport\.detail(?:Compact|Detailed))<\/button>/,
-  )?.[1];
+  for (const key of ['notificationReport.detailCompact', 'notificationReport.detailDetailed'] as const) {
+    const label = i18n.t(key);
+    if (new RegExp(`aria-pressed="true"[^>]*>(?:<span>)?${label}(?:</span>)?</button>`).test(markup)) return label;
+  }
+  return undefined;
 }
 
 it('keeps fishing statistics enabled in both detail modes', () => {
@@ -116,35 +133,59 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   expect(compactToggle).toBeDefined();
   expect(compactToggle).toContain('aria-checked="true"');
   expect(compactToggle).not.toContain('disabled=""');
-  expect(activeDetailLabel(compact)).toBe('notificationReport.detailCompact');
-  expect(compact).toContain('失败任务 #2');
-  expect(compact).toContain('抛竿 52 次 · 渔获 48 条');
-  expect(compact).not.toContain('虹鳟');
+  expect(activeDetailLabel(compact)).toBe(i18n.t('notificationReport.detailCompact'));
+  const compactSample = reportPreview(undefined, 'compact', true, 'failure');
+  expect(compact).toContain(compactSample.content);
+  expect(compact).toContain('Claim Mailbox');
+  expect(compact).toContain('Galactic Bazaar Bridge Auto-Fishing');
+  expect(compact).not.toContain('Rainbow Trout');
   expect(compact).not.toContain('<select');
   expect(compact).not.toContain('type="checkbox"');
 
   settings.detailLevel = 'detailed';
   const detailed = renderToStaticMarkup(createElement(NotificationSection));
-  expect(detailed).toContain('12-16 · 定时 · 任务失败');
-  expect(detailed).toContain('已确认成功 1 项 · 失败 1 项');
-  expect(detailed).toContain('紫品质  虹鳟 ×7');
-  expect(detailed).toContain('aggregator.priceSubscriptions.title');
+  const detailedSample = reportPreview(undefined, 'detailed', true, 'failure');
+  expect(detailed).toContain(detailedSample.title);
+  expect(detailed).toContain('Claim Mailbox');
+  expect(detailed).toContain('Galactic Bazaar Bridge Auto-Fishing');
+  expect(detailed).toContain('Rainbow Trout');
+  expect(detailed).not.toContain('金鳟');
+  expect(detailed).not.toContain('未记录');
+  expect(detailed).not.toContain('未识别渔获 0');
+  expect(detailed).toContain(i18n.t('aggregator.priceSubscriptions.title'));
   const detailedToggle = fishingToggle(detailed);
   expect(detailedToggle).toBeDefined();
   expect(detailedToggle).toContain('aria-checked="true"');
   expect(detailedToggle).not.toContain('disabled=""');
-  expect(activeDetailLabel(detailed)).toBe('notificationReport.detailDetailed');
+  expect(activeDetailLabel(detailed)).toBe(i18n.t('notificationReport.detailDetailed'));
+});
+
+it('labels each preview outside its message border without changing the message body', () => {
+  settings.detailLevel = 'detailed';
+  const html = renderToStaticMarkup(createElement(NotificationSection));
+  const cards = Array.from(html.matchAll(/<figcaption[^>]*>(.*?)<\/figcaption><div class="[^"]*\bborder\b[^"]*"><pre[^>]*>(.*?)<\/pre>/gs));
+  expect(cards.map(card => card[1])).toEqual([
+    i18n.t('notificationReport.intervalPreview'),
+    i18n.t('notificationReport.treePreview'),
+    i18n.t('notificationReport.endPreview'),
+  ]);
+  expect(cards[0][2]).toContain(reportPreview(undefined, 'detailed', true, 'progress').title);
+  expect(cards[1][2]).toContain(reportPreview(undefined, 'detailed', true, 'tree').content);
+  expect(cards[1][2]).toContain('47');
+  expect(cards[2][2]).toContain(reportPreview(undefined, 'detailed', true, 'failure').title);
+  for (const card of cards) expect(card[2]).not.toContain('notificationReport.');
 });
 
 it('marks the chosen QQ format and shows its experimental preview', () => {
   settings.markdown = true;
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
-    expect(markup).toMatch(/aria-pressed="true"[^>]*>Markdown [(]β[)]/);
-    expect(markup).toContain('notification.qqExperiment');
+    expect(markup).toMatch(/aria-pressed="true"[^>]*>Markdown</);
+    expect(markup).not.toContain('Markdown (β)');
+    expect(markup).toContain(i18n.t('notification.qqMarkdownHint'));
     expect(markup).toContain('QQ Markdown');
     expect(markup).toContain('Webhook JSON');
-    expect(markup.match(/<pre /g)).toHaveLength(2);
+    expect(markup.match(/<pre /g)).toHaveLength(3);
   } finally {
     settings.markdown = false;
   }
@@ -155,9 +196,14 @@ it('exposes the offline lab only in explicit validation builds', () => {
     for (const flag of [undefined, '0', '1']) {
       vi.stubEnv('VITE_CLAWBOT_LAB', flag);
       const markup = renderToStaticMarkup(createElement(NotificationSection));
-      expect(markup.includes('添加notification.wxName')).toBe(flag !== '1');
-      expect(markup.includes('微信 ClawBot · 离线验证')).toBe(flag === '1');
-      expect(markup).not.toContain('模拟测试发送');
+      expect(markup).toContain('aria-haspopup="menu"');
+      expect(markup).toContain(i18n.t('notification.addDestination'));
+      function OptionLabel() {
+        return useWeixinPanel({ title: '', content: '' }).add?.label;
+      }
+      const label = renderToStaticMarkup(createElement(OptionLabel));
+      expect(label).toBe(i18n.t(flag === '1' ? 'chrome.clawbot.offlineTrigger' : 'notification.wxName'));
+      expect(markup).not.toContain(i18n.t('chrome.clawbot.testSend'));
     }
   } finally {
     vi.unstubAllEnvs();
@@ -168,12 +214,12 @@ it.each([undefined, true, false])('shows the legacy special catch preference %s 
   settings.special = value;
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
-    const toggle = markup.match(/<button[^>]*aria-label="notification.special"[^>]*>/)?.[0];
+    const special = i18n.t('notification.special').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const toggle = markup.match(new RegExp(`<button[^>]*aria-label="${special}"[^>]*>`))?.[0];
     expect(toggle).toContain(`aria-checked="${value !== false}"`);
     expect(toggle).not.toContain('disabled');
-    expect(markup).toContain('notification.noTasks');
-    expect(markup).toContain('notification.addWarning');
-    expect(markup).toContain('notification.compatibility');
+    expect(markup).toContain(i18n.t('notification.noTasks'));
+    expect(markup).toContain(i18n.t('notification.addWarning'));
   } finally {
     settings.special = undefined;
   }
@@ -185,10 +231,10 @@ it('hides all fields and disables testing when only the headers are locked', () 
     const markup = renderToStaticMarkup(createElement(NotificationSection));
     const [first, locked] = markup.match(/<article.*?<\/article>/gs)!;
     expect(first).toContain('https://example.org');
-    expect(locked).toContain('notification.lockedChannelSummary');
+    expect(locked).toContain(i18n.t('notification.lockedChannelSummary'));
     expect(locked).not.toMatch(/example.org|private|<input|<textarea/);
     expect(locked.match(/<button[^>]+>/g)?.every(button => button.includes('disabled'))).toBe(true);
-    expect(markup).not.toContain('notification.addWarning');
+    expect(markup).not.toContain(i18n.t('notification.addWarning'));
   } finally {
     settings.webhook = settings.locked = false;
   }
@@ -198,8 +244,18 @@ it('lists each interval in the current profile, including disabled and invalid v
   settings.tasks = true;
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
-    expect(markup).toMatch(/coastal #1.*every 30.*coastal #2.*every 60.*coastal #3.*notification.invalid.*inland_lake #1.*notification.off/s);
-    expect(markup).not.toContain('every 90');
+    const every = (minutes: number) => i18n.t('notification.every', { minutes }).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const coastal = i18n.t('notification.coastal');
+    const lake = i18n.t('notification.inland_lake');
+    const tree = i18n.t('notification.tree_chopping');
+    const bazaar = i18n.t('notification.bazaar_bridge');
+    const invalid = i18n.t('notification.invalid').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const off = i18n.t('notification.off');
+    expect(markup).toMatch(new RegExp(
+      `${coastal} #1.*${every(30)}.*${coastal} #2.*${every(60)}.*${coastal} #3.*${invalid}.*${lake} #1.*${off}.*${tree} #1 · Grove.*${off}.*${tree} #2 · Grove.*${every(30)}.*${bazaar} #1.*${off}.*${bazaar} #2.*${every(45)}`,
+      's',
+    ));
+    expect(markup).not.toContain(i18n.t('notification.every', { minutes: 90 }));
   } finally {
     settings.tasks = false;
   }
@@ -210,10 +266,12 @@ it('does not infer missing credentials or expose desktop-only links on the web',
   settings.webhook = true;
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
-    expect(markup).toContain('notification.channelsTitle');
-    expect(markup).toContain('notification.desktopStatus');
-    expect(markup).toContain('notification.channelAutomatic');
-    expect(markup).not.toMatch(/notification\.(missing|noTargets|receivers|manage|sendTest|setup)/);
+    expect(markup).toContain(i18n.t('notification.channelsTitle', { count: 2 }));
+    expect(markup).toContain(i18n.t('notification.desktopStatus'));
+    expect(markup).toContain(i18n.t('notification.channelAutomatic'));
+    for (const key of ['missing', 'noTargets', 'receivers', 'manage', 'sendTest', 'setup'] as const) {
+      expect(markup).not.toContain(i18n.t(`notification.${key}`));
+    }
   } finally {
     settings.desktop = true;
     settings.webhook = false;
@@ -221,11 +279,36 @@ it('does not infer missing credentials or expose desktop-only links on the web',
 });
 
 it('matches the host language fallback and omits disabled statistics', () => {
-  expect(reportPreview('ja-JP', 'detailed', false)).toEqual({
-    title: '12-16 · Scheduled · Failed',
-    content: '09:00 to 09:35 (about 35 min)\nConfirmed succeeded 1 · Failed 1\nSucceeded jobs #1\nFailed jobs #2\nCheck the local run history\nMaaPetit',
+  const japanese = reportPreview('ja-JP', 'detailed', false);
+  expect(japanese).toEqual({
+    title: i18n.t('notificationReport.previewSampleFailureTitle', { lng: 'ja-JP' }),
+    content: [
+      'notificationReport.previewSampleFailureTime',
+      'notificationReport.previewSampleConfirmed',
+      'notificationReport.previewSampleSucceededJobs',
+      'notificationReport.previewSampleFailedDetail',
+      'notificationReport.previewSampleCheckHistory',
+      'notificationReport.reportSignOff',
+    ].map((key) => i18n.t(key, { lng: 'ja-JP' })).join('\n'),
   });
-  expect(reportPreview('system', 'compact', false).content).toBe('09:00 至 09:35（约 35 分钟）\n成功 1/2\n失败任务 #2\nMaaPetit敬上');
+  expect(japanese.content).not.toMatch(/Failed jobs|金鳟|虹鳟/);
+
+  const vietnamese = reportPreview('vi-VN', 'detailed', true, 'failure');
+  expect(vietnamese.title).toBe('12-16 · Lịch trình · Tác vụ thất bại');
+  expect(vietnamese.content).toContain('Cá Hồi Vân');
+  expect(vietnamese.content).toContain('Cá Hồi Đỏ');
+  expect(vietnamese.content).toContain('Thân ái, MaaPetit');
+  expect(vietnamese.content).not.toMatch(/金鳟|红鲑|虹鳟|Failed jobs|Coastal/);
+
+  expect(reportPreview('zh-CN', 'compact', false).content).toBe(
+    '09:00–09:35 · 约 35 分钟\n✗ 失败：#2 领取飞件箱\n✓ 成功 1/2：#1 星空街市绕桥自动钓鱼\n\nMaaPetit 敬上',
+  );
+  expect(reportPreview('en-US', 'compact', false).content).toBe(
+    '09:00–09:35 · about 35 min\n✗ Failed: #2 Claim Mailbox\n✓ Succeeded 1/2: #1 Galactic Bazaar Bridge Auto-Fishing\n\nRegards, MaaPetit',
+  );
+  expect(reportPreview('system', 'compact', false)).toEqual(
+    reportPreview(detectSystemLanguage(), 'compact', false),
+  );
 });
 
 const hook = { type: 'customWebhook' as const, url: 'https://example.org/private', headers: '', body: '{"text":"{title} {content} {time}"}' };
@@ -255,32 +338,92 @@ it('keeps invalid templates folded and out of manual and automatic delivery', ()
   settings.body = 'private-template';
   try {
     const html = renderToStaticMarkup(createElement(NotificationSection));
-    expect(html).toContain('notification.badBody');
-    expect(html).not.toMatch(/private|notification\.(sendTest|active)/);
+    expect(html).toContain(i18n.t('notification.badBody'));
+    expect(html).not.toContain('private');
+    expect(html).not.toContain(i18n.t('notification.sendTest'));
+    expect(html).not.toMatch(new RegExp(`mp-pill[^>]*>${i18n.t('notification.active').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
   } finally {
     settings.webhook = false;
     settings.body = '{}';
   }
 });
 
-it.each(['system', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR'])(
+it.each(['system', 'zh-CN', 'zh-TW', 'en-US', 'ja-JP', 'ko-KR', 'vi-VN'])(
   'uses the host catch language for %s', language => {
-    expect(catchPreviewLanguage(language)).toBe(language === 'system' ? 'zh-CN' : language);
+    expect(catchPreviewLanguage(language)).toBe(language === 'system' ? detectSystemLanguage() : language);
   },
 );
 
-it('formats QQ Markdown previews with escaped titles and bodies', () => {
-  expect(reportMarkdownPreview({ title: '[Report] *today*', content: 'Job #1\nMaaPetit' }))
-    .toBe('**\\[Report\\] \\*today\\***\n\nJob \\#1\nMaaPetit');
+it.each(['compact', 'detailed'] as const)('keeps named jobs in %s reports without leaking QQ markup', detail => {
+  for (const include of [true, false]) {
+    const failure = reportPreview('zh-CN', detail, include);
+    const md = reportMarkdownPreview(failure);
+    expect(md).toContain('❌');
+    expect(md).toContain('：#2 领取飞件箱');
+    expect(md).toContain('：#1 星空街市绕桥自动钓鱼');
+    expect(failure.content).toContain('：#2 领取飞件箱');
+    expect(failure.content).toContain('：#1 星空街市绕桥自动钓鱼');
+    const english = reportPreview('en-US', detail, include);
+    expect(english.content).toContain('#1 Galactic Bazaar Bridge Auto-Fishing');
+    expect(reportMarkdownPreview(english)).toContain('#1 Galactic Bazaar Bridge Auto-Fishing');
+    expect(failure.content).not.toMatch(/❌|🎣|###|\*\*/);
+    expect(md.includes('进食 2 次')).toBe(include);
+    expect(failure.content.includes('进食 2 次')).toBe(include);
+  }
+});
+
+it('formats QQ Markdown previews with host layouts and line-start escaping', () => {
+  expect(reportMarkdownPreview({ title: '[Report] *today*', content: '# Heading\nJob #1\nMaaPetit 敬上' }))
+    .toBe('**\\[Report\\] \\*today\\***\n\n\\# Heading\nJob #1\nMaaPetit 敬上');
   for (const event of ['progress', 'failure'] as const) {
-    const example = reportPreview('zh-CN', 'detailed', true, event);
-    expect(reportMarkdownPreview(example)).toMatch(/\nMaaPetit敬上$/);
+    const detailed = reportPreview('zh-CN', 'detailed', true, event);
+    const md = reportMarkdownPreview(detailed);
+    expect(md).toMatch(/^### /);
+    expect(md).not.toContain('\\#');
+    expect(md).toMatch(/\n\nMaaPetit 敬上$/);
+    const compact = reportPreview('zh-CN', 'compact', true, event);
+    expect(reportMarkdownPreview(compact)).toMatch(/\n\nMaaPetit 敬上$/);
+  }
+  const rendered = renderToStaticMarkup(createElement(QqMarkdownPreview, {
+    markdown: reportMarkdownPreview(reportPreview('zh-CN', 'detailed', true, 'failure')),
+  }));
+  expect(rendered).toContain('<blockquote');
+  expect(rendered).toContain('<hr');
+  expect(rendered).toContain('<strong');
+  expect(rendered).not.toContain('###');
+  expect(rendered).not.toContain('**');
+});
+
+it.each([
+  ['unknown', 'weixin_candidate', 'unknown', 'confirmOnPhone'],
+  ['failed', 'weixin_too_long', 'not_started', 'weixinTooLong'],
+  ['failed', 'weixin_rejected', 'rejected', 'segmentRejected'],
+  ['partial', 'qq_rejected', 'rejected', 'segmentRejected'],
+  ['unknown', 'response_read_failed', 'unknown', 'segmentUnknown'],
+] as const)('shares %s / %s evidence across cards and host history', (status, safeErrorCode, state, hint) => {
+  const multi = safeErrorCode === 'qq_rejected' || safeErrorCode === 'response_read_failed';
+  const index = multi ? 2 : 1;
+  const channel = {
+    type: multi ? 'qqBot' as const : 'clawbotLive' as const, id: 'masked',
+    status, phase: state === 'not_started' ? 'validation' as const : 'response' as const,
+    currentSegment: { index, state }, acceptedSegments: index - 1, totalSegments: index,
+    safeErrorCode, error: 'https://private.invalid/secret',
+  };
+  const card = renderToStaticMarkup(createElement(DeliveryReceipt, { result: channel }));
+  const history = renderToStaticMarkup(createElement(NotificationHistory, { snapshot: {
+    automatic: [{ requestId: 'fixture', source: 'completed', startedAt: 1, runId: null, finishedAt: 2, channels: [channel] }],
+    tests: [],
+  } }));
+  for (const html of [card, history]) {
+    expect(html).toContain(i18n.t('notification.' + hint, { index }));
+    expect(html).toContain(i18n.t('notification.deliveryStatus.' + status));
+    expect(html).not.toContain('private.invalid');
   }
 });
 
 it('renders the current history, including empty, pending and omitted states', () => {
   const empty = renderToStaticMarkup(createElement(NotificationHistory, { snapshot: { automatic: [], tests: [] } }));
-  expect(empty).toContain('notification.historyEmpty');
+  expect(empty).toContain(i18n.t('notification.historyEmpty'));
   const entry = { requestId: 'auto', source: 'completed' as const, runId: null, startedAt: 1,
     finishedAt: null, channels: [
       { type: 'customWebhook' as const, id: 'abcdefgh' },
@@ -291,12 +434,70 @@ it('renders the current history, including empty, pending and omitted states', (
   const html = renderToStaticMarkup(createElement(NotificationHistory, { snapshot: {
     automatic: [entry], tests: [{ ...entry, requestId: 'test', source: 'test' }],
   } }));
-  expect(html).toContain('notification.historyAutomatic');
-  expect(html).toContain('notification.lastSendTest');
-  expect(html).toContain('notification.historyPending');
-  expect(html).toContain('notification.historyOmittedChannels');
-  expect(html).toContain('notification.channelCustomWebhook abcdefgh');
-  expect(html).toContain('notification.channelQqBot qqsample');
-  expect(html).toContain('notification.channelWeixin wxsample');
-  expect(html).toContain('notification.historyOtherChannel fallback');
+  expect(html).toContain(i18n.t('notification.historyAutomatic'));
+  expect(html).toContain(i18n.t('notification.lastSendTest'));
+  expect(html).toContain(i18n.t('notification.historyPending'));
+  expect(html).toContain(i18n.t('notification.historyOmittedChannels', { count: 3 }));
+  expect(html).toContain(`${i18n.t('notification.channelCustomWebhook')} abcdefgh`);
+  expect(html).toContain(`${i18n.t('notification.channelQqBot')} qqsample`);
+  expect(html).toContain(`${i18n.t('notification.channelWeixin')} wxsample`);
+  expect(html).toContain(`${i18n.t('notification.historyOtherChannel')} fallback`);
+});
+
+it('uses the Bazaar task default and rejects invalid progress intervals', () => {
+  const spec = taskProgressSpec('fishing_bazaar_bridge')!;
+  const toggle = { type: 'switch', value: true };
+  expect(taskInterval({}, spec)).toBe('off');
+  expect(taskInterval({ BazaarFishing_IntervalNotify: toggle }, spec)).toBe(30);
+  for (const [minutes, expected] of [['1', 1], ['9999', 9999], ['0', 'invalid'], ['10000', 'invalid'], ['', 'invalid'], ['1.5', 'invalid'], [' 30', 'invalid']] as const) {
+    expect(taskInterval({
+      BazaarFishing_IntervalNotify: toggle,
+      BazaarFishing_IntervalMinutes: { type: 'input', values: { minutes } },
+    }, spec)).toBe(expected);
+  }
+});
+
+it.each([true, false])('links to remote access without duplicating Bot switches (desktop=%s)', (desktop) => {
+  settings.desktop = desktop;
+  const html = renderToStaticMarkup(createElement(NotificationSection));
+  expect(html).not.toContain(`aria-label="${i18n.t('notification.botCommands')}"`);
+  expect(html).not.toContain(`aria-label="${i18n.t('notification.botControl')}"`);
+  expect(html).toContain(i18n.t('notification.botRemoteRedirectAction'));
+  settings.desktop = true;
+});
+
+it('matches tree interval input validation without changing legacy fishing options', () => {
+  const spec = taskProgressSpec('tree_chopping')!;
+  const toggle = { TreeChopping_IntervalNotify: { type: 'switch', value: true } };
+  expect(taskInterval(toggle, spec)).toBe(30);
+  for (const minutes of ['+1', '0001', '', '0', '10000']) {
+    expect(taskInterval({ ...toggle, TreeChopping_IntervalMinutes: { type: 'input', values: { minutes } } }, spec)).toBe('invalid');
+  }
+});
+
+it('disables duplicate destinations and permits individual removal', () => {
+  settings.duplicate = settings.webhook = true;
+  try {
+    const markup = renderToStaticMarkup(createElement(NotificationSection));
+    const cards = markup.match(/<article.*?<\/article>/gs)!;
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      expect(card).toContain(i18n.t('notification.duplicateId'));
+      expect(card).toContain(i18n.t('common.delete'));
+      expect(card).not.toContain(i18n.t('notification.sendTest'));
+      expect(card).not.toContain('<input');
+    }
+  } finally {
+    settings.duplicate = settings.webhook = false;
+  }
+});
+
+it('renders resolved preview data independently of UI settings', async () => {
+  const { reportPreview } = await import('@/notifications/reportPreview');
+  const example = reportPreview({
+    language: 'ja-JP', date: '02-29', fish: { goldFish: 'gold', purpleFish: 'purple' },
+    t: (key, values) => values ? String(values.goldFish) : key + ' 12-16',
+  }, 'detailed', true, 'progress');
+  expect(example.title).toContain('02-29');
+  expect(example.content).toContain('gold');
 });

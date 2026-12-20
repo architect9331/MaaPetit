@@ -1,9 +1,9 @@
+import { FloatingScroll } from '@/components/ui/FloatingScroll';
 import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
-  BookOpen,
-  ExternalLink,
+  Gamepad2,
   Images,
   PanelLeftClose,
   PanelLeftOpen,
@@ -15,8 +15,14 @@ import { GAME_ICONS } from '@/assets/gameIcons';
 import { useAppStore } from '@/stores/appStore';
 import type { PageView } from '@/stores/types';
 import { isTauri } from '@/utils/paths';
-import { openDocsPage } from '@/utils/docsLinks';
+import { isWin32Instance } from '@/utils/idleRelease';
+import { useExplorationStore } from '@/services/explorationService';
 import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
+import { Tooltip } from '@/components/ui/Tooltip';
+import { MinimapToolbarButtons } from '../MinimapToolbarButtons';
+import { TopBarUpdateIndicator } from '../TopBarUpdateIndicator';
+import { IntegrityBadge } from './IntegrityNotice';
+import { WindowPinControl } from './WindowPinControl';
 import { useShell } from './ShellContext';
 
 interface SidebarNavItem {
@@ -35,23 +41,23 @@ const PLANNING_ITEMS: SidebarNavItem[] = [
 ];
 
 const HANDBOOK_ITEMS: SidebarNavItem[] = [
-  { page: 'neighbor', labelKey: 'handbook.neighbors', fallback: '友邻手册', iconSrc: GAME_ICONS.npc },
-  { page: 'creature', labelKey: 'handbook.creatures', fallback: '生物手册', iconSrc: GAME_ICONS.shell },
-  { page: 'starsea', labelKey: 'handbook.starsea', fallback: '星海探索', iconSrc: GAME_ICONS.starsea },
+  { page: 'neighbor', labelKey: 'redesign.nav.neighbor', fallback: '友邻手册', iconSrc: GAME_ICONS.npc },
+  { page: 'creature', labelKey: 'redesign.nav.creature', fallback: '生物手册', iconSrc: GAME_ICONS.shell },
+  { page: 'starsea', labelKey: 'redesign.nav.starsea', fallback: '星海探索', iconSrc: GAME_ICONS.starsea },
 ];
 
 const COMMUNITY_TOOL_ITEMS: SidebarNavItem[] = [
-  { page: 'aggregator', labelKey: 'aggregator.tabTitle', fallback: '聚合站', iconSrc: GAME_ICONS.ticket },
+  { page: 'aggregator', labelKey: 'redesign.nav.marketShort', fallback: '聚合站', iconSrc: GAME_ICONS.ticket },
   {
     page: 'assist',
-    labelKey: 'residentAssist.title',
+    labelKey: 'redesign.nav.assistShort',
     fallback: '常驻辅助',
     iconSrc: GAME_ICONS.plan,
     desktopOnly: true,
   },
   {
     page: 'album',
-    labelKey: 'photoAlbum.navTitle',
+    labelKey: 'redesign.nav.album',
     fallback: '本地相册',
     icon: Images,
     desktopOnly: true,
@@ -77,7 +83,7 @@ const RAIL_LABEL = 'mp-nav-fade flex-1 min-w-0 truncate';
 function NavGroupHeading({ label }: { label: string }) {
   return (
     <div className="relative h-5">
-      <div className="mp-nav-fade absolute inset-y-0 left-2 right-0 flex items-center text-[12px] font-semibold text-text-muted tracking-[0.01em]">
+      <div className="mp-nav-fade absolute inset-y-0 left-2 right-0 flex items-center text-body font-semibold text-text-muted tracking-[0.01em]">
         {label}
       </div>
       <div
@@ -90,25 +96,42 @@ function NavGroupHeading({ label }: { label: string }) {
   );
 }
 
-export function DesktopSidebar() {
+export function DesktopSidebar({ dialogueHotkey }: { dialogueHotkey: string }) {
   const { t } = useTranslation();
   const {
     navigateRootPage,
     sidebarCollapsed,
     toggleSidebarCollapsed,
+    connectAnchorRef,
+    connectPopoverOpen,
+    toggleConnectPopover,
   } = useShell();
   const asideRef = useRef<HTMLElement>(null);
   const tauriRuntime = isTauri();
 
-  const { currentPage, instances, language } = useAppStore(
+  const {
+    currentPage,
+    instances,
+    activeInstanceId,
+    instanceConnectionStatus,
+    releaseWindowWhenIdle,
+    projectInterface,
+    selectedController,
+  } = useAppStore(
     useShallow((state) => ({
       currentPage: state.currentPage,
       instances: state.instances,
-      language: state.language,
+      activeInstanceId: state.activeInstanceId,
+      instanceConnectionStatus: state.instanceConnectionStatus,
+      releaseWindowWhenIdle: state.releaseWindowWhenIdle,
+      projectInterface: state.projectInterface,
+      selectedController: state.selectedController,
     })),
   );
 
   const collapsed = sidebarCollapsed;
+  const assistEnabled = useExplorationStore(state => state.enabled);
+  const assistStatus = useExplorationStore((state) => state.status);
 
   const runningCount = useMemo(
     () => instances.filter((inst) => inst.isRunning).length,
@@ -120,47 +143,101 @@ export function DesktopSidebar() {
     [tauriRuntime],
   );
 
+  const connectionStatus = activeInstanceId ? instanceConnectionStatus[activeInstanceId] : undefined;
+  // 优先级：已连接 > 连接中 > 空闲 > 未连接。
+  // 常驻辅助用自己的连接，它在运行时游戏窗口其实是连着的，启动时也算连接中；
+  // 开着「空闲时断开游戏窗口」时没连接是正常的，开始任务时会自动连接，显示为空闲。
+  const connectionState: 'connected' | 'connecting' | 'idle' | 'disconnected' =
+    connectionStatus === 'Connected' || assistStatus === 'running'
+      ? 'connected'
+      : connectionStatus === 'Connecting' || assistStatus === 'starting'
+        ? 'connecting'
+        : releaseWindowWhenIdle &&
+            isWin32Instance(
+              projectInterface,
+              activeInstanceId ? selectedController[activeInstanceId] : undefined,
+            )
+          ? 'idle'
+          : 'disconnected';
+  const connectionPill = {
+    connected: {
+      className: 'mp-conn-pill-ok',
+      dotClassName: 'mp-conn-dot-ok',
+      label: t('controller.connected'),
+    },
+    connecting: {
+      className: 'mp-conn-pill-connecting',
+      dotClassName: 'bg-accent animate-pulse',
+      label: t('controller.connecting'),
+    },
+    idle: {
+      className: 'mp-conn-pill-idle',
+      dotClassName: 'bg-text-muted',
+      label: t('controller.idleStandby'),
+    },
+    disconnected: {
+      className: 'mp-conn-pill-warn',
+      dotClassName: 'bg-warning',
+      label: t('controller.disconnected'),
+    },
+  }[connectionState];
+
   const renderNavItem = (item: SidebarNavItem) => {
     const active = currentPage === item.page;
     const label = t(item.labelKey, item.fallback);
+    const assist = item.page === 'assist';
+    const description = assist
+      ? [label, t(assistEnabled ? 'redesign.status.on' : 'redesign.status.off'), dialogueHotkey].join(' · ')
+      : label;
     return (
-      <button
-        key={item.page}
-        type="button"
-        onClick={() => navigateRootPage(item.page)}
-        aria-current={active ? 'page' : undefined}
-        data-selection-key={item.page}
-        title={collapsed ? label : undefined}
-        className={clsx(
-          'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
-          RAIL_ROW,
-          active
-            ? 'text-accent font-semibold'
-            : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
-        )}
-      >
-        {item.iconSrc ? (
-          <img
-            src={item.iconSrc}
-            alt=""
-            aria-hidden="true"
-            className={clsx(RAIL_ICON, 'object-contain select-none')}
-          />
-        ) : item.icon ? (
-          <item.icon
-            className={clsx(RAIL_GLYPH, active ? 'text-accent' : 'text-text-muted')}
-            strokeWidth={1.8}
-            aria-hidden="true"
-          />
-        ) : null}
-        <span className={RAIL_LABEL}>{label}</span>
-      </button>
+      <Tooltip key={item.page} side="right" content={collapsed ? label : undefined}>
+        <button
+          type="button"
+          onClick={() => navigateRootPage(item.page)}
+          aria-current={active ? 'page' : undefined}
+          data-selection-key={item.page}
+          aria-label={assist ? description : undefined}
+          className={clsx(
+            'w-full rounded-md flex items-center text-reading select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
+            RAIL_ROW,
+            assist && 'relative',
+            active
+              ? 'text-accent font-semibold'
+              : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
+          )}
+        >
+          {item.iconSrc ? (
+            <img
+              src={item.iconSrc}
+              alt=""
+              aria-hidden="true"
+              className={clsx(RAIL_ICON, 'object-contain select-none')}
+            />
+          ) : item.icon ? (
+            <item.icon
+              className={clsx(RAIL_GLYPH, active ? 'text-accent' : 'text-text-muted')}
+              strokeWidth={1.8}
+              aria-hidden="true"
+            />
+          ) : null}
+          <span className={RAIL_LABEL}>{label}</span>
+          {assist && assistEnabled && collapsed && (
+            <span aria-hidden="true" className="absolute top-1 right-1 size-1.5 rounded-full bg-success" />
+          )}
+          {assist && (
+            <span className="mp-nav-fade flex shrink-0 items-center gap-1.5 text-xs">
+              {assistEnabled && <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />}
+              <kbd className="mp-kbd mp-status-key max-w-12 truncate">{dialogueHotkey}</kbd>
+            </span>
+          )}
+        </button>
+      </Tooltip>
     );
   };
 
   const sidebarBody = () => (
     <>
-      <nav className="relative z-[1] flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-4">
+      <FloatingScroll as="nav" className="relative z-[1] pl-3 pt-3 flex flex-col gap-4">
         {/* Pinned primary entry: 自动流 */}
         <div>
           <button
@@ -169,9 +246,9 @@ export function DesktopSidebar() {
             onClick={() => navigateRootPage('main')}
             aria-current={currentPage === 'main' ? 'page' : undefined}
             data-selection-key="main"
-            title={collapsed ? t('redesign.nav.instances', '自动流') : undefined}
+            data-mp-tooltip={collapsed ? t('redesign.nav.instances', '自动流') : undefined}
             className={clsx(
-              'mp-nav-row mp-nav-row-primary relative w-full rounded-[8px] flex items-center text-[14px] text-left focus-visible:outline-2 focus-visible:outline-accent',
+              'mp-nav-row mp-nav-row-primary relative w-full rounded-md flex items-center text-reading text-left focus-visible:outline-2 focus-visible:outline-accent',
               currentPage === 'main'
                 ? 'text-accent font-semibold'
                 : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
@@ -193,10 +270,10 @@ export function DesktopSidebar() {
                 />
                 <span
                   className="mp-nav-fade mp-nav-fade-badge shrink-0"
-                  title={t('redesign.nav.running')}
+                  data-mp-tooltip={t('redesign.nav.running')}
                   aria-hidden="true"
                 >
-                  <span className="inline-flex items-center gap-1 px-1.5 h-5 rounded-full bg-[var(--mp-accent-soft)] border border-[var(--mp-selected-border)] text-accent text-[12px] font-semibold tabular-nums">
+                  <span className="inline-flex items-center gap-1 px-1.5 h-5 rounded-full bg-[var(--mp-accent-soft)] border border-[var(--mp-selected-border)] text-accent text-body font-semibold tabular-nums">
                     <span className="w-1.5 h-1.5 rounded-full bg-accent task-running-indicator shrink-0" />
                     <span className="truncate">
                       {runningCount > 1 ? runningCount : t('redesign.nav.running', '运行中')}
@@ -221,7 +298,7 @@ export function DesktopSidebar() {
 
         {/* Group 2: 图鉴 */}
         <div className="space-y-1">
-          <NavGroupHeading label={t('handbook.menu', '图鉴')} />
+          <NavGroupHeading label={t('redesign.nav.handbooks', '星布谷图鉴')} />
           <div className="space-y-1">{HANDBOOK_ITEMS.map(renderNavItem)}</div>
         </div>
         {/* Group 3: 社区与工具 */}
@@ -230,49 +307,61 @@ export function DesktopSidebar() {
           <div className="space-y-1">{visibleTools.map(renderNavItem)}</div>
         </div>
 
-        {/* External shortcut: 文档中心 */}
-        <div className="mt-auto pt-2">
-          <button
-            type="button"
-            data-testid="sidebar-docs-entry"
-            onClick={() => void openDocsPage('', language)}
-            title={
-              collapsed
-                ? t('docs.center', '文档中心')
-                : t('docs.openCenterHint', '在浏览器中打开在线文档中心')
-            }
-            aria-label={collapsed ? t('docs.center', '文档中心') : undefined}
-            className={clsx(
-              'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
-              RAIL_ROW,
-            )}
-          >
-            <BookOpen
-              className={clsx(RAIL_GLYPH, 'text-text-muted')}
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-            <span className={RAIL_LABEL}>{t('docs.center', '文档中心')}</span>
-            <ExternalLink
-              className="mp-nav-fade w-3 h-3 shrink-0 text-text-muted/75"
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-          </button>
-        </div>
-      </nav>
+      </FloatingScroll>
 
-      {/* Match the collapsed log drawer: h-10 header plus the 1px top border. */}
-      <div className="relative z-[1] h-[calc(var(--spacing)*10+1px)] shrink-0 border-t border-border-chrome px-3 flex items-center">
+      {/* Keep the footer out of its own stacking context so the selection highlight can sweep
+          over the connection surface; its contents lift themselves above the indicator. */}
+      <div className="shrink-0 px-3 pt-1 pb-3 flex flex-col gap-1">
+        <div className="relative z-[1] flex flex-wrap items-center gap-1 empty:hidden">
+          {tauriRuntime && <TopBarUpdateIndicator placement="sidebar" />}
+          <IntegrityBadge />
+        </div>
+        <div className={clsx(
+          'relative z-[1] grid justify-items-center',
+          collapsed ? 'grid-cols-1 gap-1' : 'grid-cols-5',
+        )}>
+          <Tooltip
+            content={connectionPill.label}
+            className={connectPopoverOpen ? 'hidden' : undefined}
+          >
+            <button
+              id="connection-panel"
+              ref={connectAnchorRef}
+              type="button"
+              data-connect-trigger="true"
+              onClick={(event) => toggleConnectPopover(event.currentTarget)}
+              aria-expanded={connectPopoverOpen}
+              aria-label={connectionPill.label}
+              className={clsx(
+                'relative size-8 max-w-full rounded-md inline-flex items-center justify-center',
+                'mp-nav-conn',
+                connectionPill.className,
+              )}
+            >
+              <Gamepad2 className="size-[18px]" aria-hidden="true" />
+              <span
+                aria-hidden="true"
+                className={clsx('absolute top-1 right-1 size-[7px] rounded-full ring-2 ring-bg-chrome', connectionPill.dotClassName)}
+              />
+            </button>
+          </Tooltip>
+          {tauriRuntime && (
+            <>
+              <MinimapToolbarButtons placement="sidebar" collapsed={collapsed} />
+              <WindowPinControl collapsed={collapsed} />
+            </>
+          )}
+        </div>
         <button
           type="button"
           onClick={() => navigateRootPage('settings')}
           aria-current={currentPage === 'settings' ? 'page' : undefined}
           data-selection-key="settings"
-          title={collapsed ? t('settings.title', '设置') : undefined}
+          data-mp-tooltip={collapsed ? t('settings.title', '设置') : undefined}
           className={clsx(
-            'w-full rounded-[8px] flex items-center text-[13px] select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
+            'w-full rounded-md flex items-center text-reading select-none text-left focus-visible:outline-2 focus-visible:outline-accent',
             RAIL_ROW,
+            'relative z-[1]',
             currentPage === 'settings'
               ? 'text-accent font-semibold'
               : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary font-medium',
@@ -295,13 +384,14 @@ export function DesktopSidebar() {
       data-collapsed={collapsed ? 'true' : 'false'}
       aria-label={t('redesign.nav.sidebarLabel', 'Navigation')}
       className={clsx(
-        'mp-nav-rail relative shrink-0 bg-bg-chrome flex flex-col min-h-0 select-none border-r border-border-chrome',
+        'mp-nav-rail relative shrink-0 bg-bg-chrome flex flex-col min-h-0 select-none',
         sidebarCollapsed
           ? 'w-[var(--mp-sidebar-collapsed-width)]'
           : 'w-[var(--mp-sidebar-width)]',
       )}
     >
-      <div className="relative flex flex-col min-h-0 flex-1 w-full">
+      <div className="mp-sidebar-content relative flex flex-col min-h-0 flex-1 w-full">
+        <div className="mp-sidebar-caption" data-tauri-drag-region />
         <SelectionIndicator
           containerRef={asideRef}
           activeKey={currentPage}
@@ -322,7 +412,7 @@ export function DesktopSidebar() {
           }
           aria-expanded={!collapsed}
           aria-controls="desktop-sidebar"
-          title={
+          data-mp-tooltip={
             !collapsed
               ? t('redesign.nav.collapseSidebar', '收起侧边栏')
               : t('redesign.nav.expandSidebar', '展开侧边栏')

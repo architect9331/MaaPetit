@@ -40,10 +40,10 @@ export interface LogEntryDto {
 }
 
 /** 将一条运行日志推送到后端缓冲区（fire-and-forget） */
-export function pushLogToBackend(instanceId: string, entry: LogEntryDto) {
+export function pushLogToBackend(instanceId: string, entry: LogEntryDto, taskId?: number) {
   getInvoke().then((inv) => {
     if (inv) {
-      inv('push_log', { instanceId, entry }).catch(() => {});
+      inv('push_log', { instanceId, entry, taskId }).catch(() => {});
     } else {
       apiPost(`/logs/${instanceId}`, entry).catch(() => {});
     }

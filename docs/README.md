@@ -5,10 +5,10 @@
 ## 语言入口 / Languages
 
 - **简体中文**：[中文文档中心](zh-cn/README.md)
-  - [使用文档](zh-cn/manual/README.md) · [快速开始与安装](zh-cn/manual/quick-start.md) · [连接、画面与 HDR](zh-cn/manual/connection.md) · [常见问题与排障](zh-cn/manual/faq.md)
+  - [使用文档](zh-cn/manual/README.md) · [快速开始与安装](zh-cn/manual/quick-start.md) · [连接、画面与 HDR](zh-cn/manual/connection.md) · [消息通知与排障](zh-cn/manual/notifications.md) · [常见问题与排障](zh-cn/manual/faq.md)
   - [协议规范](zh-cn/protocol/README.md) · [开发文档](zh-cn/develop/README.md)
 - **English**: [English Documentation](en-us/README.md)
-  - [User Manual](en-us/manual/README.md) · [Quick Start & Install](en-us/manual/quick-start.md) · [Connection, Display & HDR](en-us/manual/connection.md) · [FAQ & Troubleshooting](en-us/manual/faq.md)
+  - [User Manual](en-us/manual/README.md) · [Quick Start & Install](en-us/manual/quick-start.md) · [Connection, Display & HDR](en-us/manual/connection.md) · [Notifications and Troubleshooting](en-us/manual/notifications.md) · [FAQ & Troubleshooting](en-us/manual/faq.md)
   - [Protocols](en-us/protocol/README.md) · [Development](en-us/develop/README.md)
 
 ## 目录结构 / Directory Tree
@@ -36,6 +36,7 @@ docs/
 │   │   │   ├── tree-chopping.md           # 自动砍树（白线路线）
 │   │   │   ├── resident-assist.md         # 常驻辅助（11 项）
 │   │   │   └── workbenches.md             # 内置规划工作台（农作物 / 花朵 / 料理）
+│   │   ├── notifications.md               # 消息通知与排障
 │   │   ├── settings.md                    # 设置、主题与更新
 │   │   ├── ai-assistant.md                # AI 助手与 MCP 接入
 │   │   └── faq.md                         # 常见问题与排障
@@ -50,6 +51,8 @@ docs/
 │       ├── build.md                       # 本地构建与打包
 │       ├── custom-agent.md                # Agent 扩展开发
 │       ├── game-audio.md                  # 游戏音频采集
+│       ├── notification-architecture.md   # 通知系统架构
+│       ├── notification-delivery-ipc.md   # 外部通知投递 IPC v2
 │       ├── testing-and-ci.md              # 测试、CI 与发布
 │       ├── contributing.md                # 参与贡献与 PR 指南
 │       ├── non-goals.md                   # 功能永久不予实现声明

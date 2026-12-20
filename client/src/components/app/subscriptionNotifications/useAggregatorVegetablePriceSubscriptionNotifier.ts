@@ -1,11 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { beginSubscriptionNotification } from './subscriptionNotification';
+import { beginSubscriptionNotification } from '@/services/subscriptionNotification';
 import type { AggregatorListData } from '@/market/contract';
 import i18n from '@/i18n';
 import { aggregatorFetch } from '@/services/aggregatorService';
 import { isTauri } from '@/utils/paths';
+import { useAppStore } from '@/stores/appStore';
 
 import { loggers } from '@/utils/logger';
+import { marketItemName } from '@/components/aggregator/aggregatorLocale';
 import {
   buildAggregatorVegetablePriceAlertText,
   dispatchAggregatorVegetablePriceSubscriptions,
@@ -22,12 +24,19 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
   const running = useRef(false);
   const retryAt = useRef(0);
   const lastCheckAt = useRef(0);
+  const lastSource = useRef(useAppStore.getState().aggregatorSource);
 
   useEffect(() => {
     if (!isTauri()) return;
     let active = true;
 
     const checkSubscriptions = async () => {
+      const source = useAppStore.getState().aggregatorSource;
+      if (lastSource.current !== source) {
+        lastSource.current = source;
+        retryAt.current = 0;
+        lastCheckAt.current = 0;
+      }
       const checkedAt = Date.now();
       if (!active || running.current || checkedAt < retryAt.current || checkedAt - lastCheckAt.current < MIN_WAKE_INTERVAL_MS) return;
 
@@ -54,6 +63,7 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
               order: 'desc',
               page: 1,
               limit: 50,
+              ...(source && source !== 'cn' ? { source } : {}),
             });
             return {
               items: response.data.items ?? [],
@@ -66,14 +76,19 @@ export function useAggregatorVegetablePriceSubscriptionNotifier(): void {
           (content, batch) => persistVegetablePriceDispatch(batch, plan.requestId, () =>
             plan.submit(i18n.t('aggregator.priceSubscriptions.notificationTitle'), content).then(({ outcome }) =>
                 outcome === 'unconfirmed' ? outcome : outcome === 'accepted')),
-          (batch) => buildAggregatorVegetablePriceAlertText(batch, {
-            allCrops: i18n.t('aggregator.priceSubscriptions.allCrops'),
-            highestPrice: i18n.t('aggregator.priceSubscriptions.highestPrice'),
-            price: i18n.t('aggregator.priceSubscriptions.price'),
-            starCodes: i18n.t('aggregator.priceSubscriptions.starCodes'),
-            noStarCodes: i18n.t('aggregator.priceSubscriptions.noStarCodes'),
-            currency: i18n.t('aggregator.currency'),
-          }),
+          (batch) => {
+            const isCjkLang = /^(?:zh|ja)/i.test(i18n.language);
+            return buildAggregatorVegetablePriceAlertText(batch, {
+              allCrops: i18n.t('aggregator.priceSubscriptions.allCrops'),
+              highestPrice: i18n.t('aggregator.priceSubscriptions.highestPrice'),
+              price: i18n.t('aggregator.priceSubscriptions.price'),
+              starCodes: i18n.t('aggregator.priceSubscriptions.starCodes'),
+              noStarCodes: i18n.t('aggregator.priceSubscriptions.noStarCodes'),
+              currency: i18n.t('aggregator.currency'),
+              formatCropName: (crop) => marketItemName(crop, i18n.language),
+              listSeparator: isCjkLang ? '、' : ', ',
+            });
+          },
           loadAggregatorVegetablePriceSubscriptions,
           {
             isActive: () => active,

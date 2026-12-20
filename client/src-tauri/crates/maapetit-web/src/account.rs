@@ -57,6 +57,46 @@ pub(super) async fn set_redeem_code_status(
 }
 
 #[derive(serde::Deserialize)]
+pub(super) struct CuisineRecordQuery {
+    #[serde(rename = "accountKey")]
+    account_key: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct CuisineRecordPayload {
+    #[serde(rename = "accountKey")]
+    account_key: Option<String>,
+    patch: serde_json::Value,
+}
+
+pub(super) async fn get_cuisine_record(
+    Query(query): Query<CuisineRecordQuery>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::get_cuisine_record(query.account_key)
+        .await
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+pub(super) async fn update_cuisine_record(
+    State(state): State<WebState>,
+    Json(payload): Json<CuisineRecordPayload>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    maapetit_account::update_cuisine_record(
+        || {
+            state
+                .events
+                .emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
+        },
+        payload.account_key,
+        payload.patch,
+    )
+    .await
+    .map(Json)
+    .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+#[derive(serde::Deserialize)]
 pub(super) struct FishingStatsQuery {
     #[serde(rename = "accountKey")]
     account_key: Option<String>,
@@ -82,6 +122,15 @@ pub(super) async fn reset_flick_calibration(
     Json(request): Json<FlickReset>,
 ) -> Result<Json<usize>, (StatusCode, String)> {
     maapetit_maa::reset_flick_calibration(&state.maa_state, &request.mode, request.confirmed)
+        .map(Json)
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+pub(super) async fn reset_cast_aim_calibration(
+    State(state): State<WebState>,
+    Json(request): Json<FlickReset>,
+) -> Result<Json<usize>, (StatusCode, String)> {
+    maapetit_maa::reset_cast_aim_calibration(&state.maa_state, &request.mode, request.confirmed)
         .map(Json)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
@@ -131,12 +180,14 @@ pub(super) async fn read_album_sync(
         .await
         .map(Json)
         .map_err(|e| {
-            let status = if e.contains("会话无效") {
-                StatusCode::BAD_REQUEST
-            } else {
-                StatusCode::INTERNAL_SERVER_ERROR
+            let status = match e {
+                maapetit_account::AlbumSyncError::InvalidSession => StatusCode::BAD_REQUEST,
+                maapetit_account::AlbumSyncError::Io(_)
+                | maapetit_account::AlbumSyncError::InvalidData(_) => {
+                    StatusCode::INTERNAL_SERVER_ERROR
+                }
             };
-            (status, e)
+            (status, e.to_string())
         })
 }
 

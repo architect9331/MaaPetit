@@ -29,6 +29,7 @@ const DISPLAY: &[&str] = &[
     "theme",
     "accentColor",
     "backgroundOpacity",
+    "backgroundBlur",
     "showOptionPreview",
 ];
 const SETTINGS: &[&str] = &[
@@ -176,15 +177,19 @@ const STATUS: &[&str] = &[
     "credentialVersion",
 ];
 
+fn stable_id(value: &Value) -> Result<&str, CommitError> {
+    value["id"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && s.len() <= 256)
+        .ok_or(Invalid("无效 ID"))
+}
+
 /// Parse stable IDs before looking up host-only state. Never merge by list position.
 fn unique(items: &Value) -> Result<&[Value], CommitError> {
     let values = items.as_array().ok_or(Invalid("缺少列表"))?;
     let mut ids = HashSet::new();
     for value in values {
-        let id = value["id"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty() && s.len() <= 256)
-            .ok_or(Invalid("无效 ID"))?;
+        let id = stable_id(value)?;
         if !ids.insert(id) {
             return Err(Invalid("重复 ID"));
         }
@@ -259,11 +264,74 @@ fn merge_options(
     Ok(())
 }
 
+/// Normalize Bot command authorization keys before projecting or saving,
+/// preserving legacy `qqCommands` booleans and stripping non-boolean values.
+fn delivery_view(delivery: &Value) -> Value {
+    let mut view = select(delivery, DELIVERY);
+    if view.get("botCommands").and_then(Value::as_bool).is_none() {
+        // A malformed/null new key falls back to the legacy boolean instead of
+        // leaving a non-boolean value in the browser projection.
+        if let Some(object) = view.as_object_mut() {
+            object.remove("botCommands");
+        }
+        if let Some(legacy) = delivery.get("qqCommands").and_then(Value::as_bool) {
+            view["botCommands"] = Value::Bool(legacy);
+        }
+    }
+    if view.get("botControl").and_then(Value::as_bool).is_none() {
+        if let Some(object) = view.as_object_mut() {
+            object.remove("botControl");
+        }
+    }
+    view
+}
+
+/// Resolve each submitted identity exactly once against the checked base
+/// revision. Legacy slots are explicit references, not incoming list positions.
+fn notification_inputs<'a>(
+    saved: &'a Value,
+    incoming: &'a Value,
+) -> Result<Vec<(&'a Value, &'a Value)>, CommitError> {
+    let mut ids = HashSet::new();
+    let mut slots = HashSet::new();
+    let mut inputs = Vec::new();
+    for item in incoming.as_array().ok_or(Invalid("缺少列表"))? {
+        let old = if let Some(slot) = item.get("legacyChannelIndex") {
+            let index = slot
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or(Invalid("无效的旧渠道下标"))?;
+            let original = saved.get(index).ok_or(Invalid("无效的旧渠道下标"))?;
+            if item["id"] != ""
+                || !slots.insert(index)
+                || !(original.get("id").is_none() || original["id"] == "")
+                || original["type"] != item["type"]
+            {
+                return Err(Invalid("旧通知渠道与原配置不匹配"));
+            }
+            original
+        } else {
+            let id = stable_id(item)?;
+            let mut matches = saved
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|c| c["id"] == id);
+            let old = matches.next();
+            if !ids.insert(id) || matches.next().is_some() {
+                return Err(Invalid("重复 ID"));
+            }
+            old.unwrap_or(&Null)
+        };
+        inputs.push((item, old));
+    }
+    Ok(inputs)
+}
+
 /// Channels are replaced as units. Never attach stored headers or body to a new endpoint.
 fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, CommitError> {
     let mut channels = Vec::new();
-    for item in unique(&incoming["configs"])? {
-        let old = previous(&previous_settings["configs"], item);
+    for (item, old) in notification_inputs(&previous_settings["configs"], &incoming["configs"])? {
         let (fields, secret) = match item["type"].as_str() {
             Some("customWebhook") => (&["url", "headers", "body"][..], "url"),
             Some("qqBot") => (
@@ -274,7 +342,7 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
         };
         let mut channel = select(item, &["id", "type"]);
         if !item[secret].as_str().is_some_and(|v| !v.is_empty()) && old["type"] == item["type"] {
-            channel = old;
+            channel = old.clone();
             // Redacted fields round-trip as empty strings. Only explicit replacements edit them.
             for &key in fields {
                 if item[key].as_str().is_some_and(|s| !s.is_empty()) {
@@ -292,7 +360,33 @@ fn notifications(previous_settings: &Value, incoming: &Value) -> Result<Value, C
         }
         channels.push(channel);
     }
-    Ok(json!({"delivery":select(&incoming["delivery"],DELIVERY),"configs":channels}))
+    let incoming_delivery = &incoming["delivery"];
+    for key in ["botCommands", "qqCommands", "botControl"] {
+        if let Some(value) = incoming_delivery.get(key) {
+            if !value.is_boolean() {
+                return Err(Invalid("无效的 Bot 指令开关"));
+            }
+        }
+    }
+    let mut delivery = delivery_view(incoming_delivery);
+    // Older Web clients may not send Bot authorization keys at all. Preserve
+    // stored values and default to disabled (explicit opt-in) when absent.
+    let previous = delivery_view(&previous_settings["delivery"]);
+    let commands_provided = incoming_delivery.get("botCommands").is_some()
+        || incoming_delivery.get("qqCommands").is_some();
+    if !commands_provided {
+        delivery["botCommands"] = previous
+            .get("botCommands")
+            .cloned()
+            .unwrap_or(Value::Bool(false));
+    }
+    if incoming_delivery.get("botControl").is_none() {
+        delivery["botControl"] = previous
+            .get("botControl")
+            .cloned()
+            .unwrap_or(Value::Bool(false));
+    }
+    Ok(json!({"delivery": delivery,"configs":channels}))
 }
 
 /// No free-form payloads, URLs, identifiers or secrets in the browser snapshot.
@@ -302,9 +396,21 @@ const DELIVERY: &[&str] = &[
     "sendWhenError",
     "sendWhenStopped",
     "sendOnRadiantCatch",
+    "radiantWhale",
     "detailLevel",
     "includeFishingStats",
+    "botCommands",
+    "botControl",
 ];
+
+fn canonical_task_name(v: &Value) -> Option<&str> {
+    match v.as_str() {
+        Some("__MXU_PRETASK__start_game" | "__MXU_PRETASK__start_game_macos") => {
+            Some("start_game")
+        }
+        other => other,
+    }
+}
 
 impl AppConfigState {
     /// Project a versioned browser view, excluding credentials even after failed migration.
@@ -344,6 +450,9 @@ impl AppConfigState {
         let mut view = select(data, ROOT);
         view["version"] = data["version"].clone();
         view["settings"] = select(&data["settings"], SETTINGS);
+        if let Some(server) = data["settings"].get("gameServer").and_then(Value::as_str) {
+            view["settings"]["gameServer"] = json!(server);
+        }
         replace(&mut view["settings"], &data["settings"], DISPLAY);
         let notify = &data["settings"]["externalNotification"];
         if let Some(channels) = notify["configs"].as_array() {
@@ -352,7 +461,7 @@ impl AppConfigState {
                 .map(|v| select(v, &["id", "type", "enabled", "format"]))
                 .collect();
             view["settings"]["externalNotification"] =
-                json!({"delivery":select(&notify["delivery"],DELIVERY),"configs":visible});
+                json!({"delivery":delivery_view(&notify["delivery"]),"configs":visible});
         }
         let mirror = &data["settings"]["mirrorChyan"];
         if mirror.is_object() {
@@ -431,6 +540,15 @@ impl AppConfigState {
         let mut config = (*snapshot.value).clone();
         replace(&mut config, incoming, ROOT);
         replace(&mut config["settings"], &incoming["settings"], SETTINGS);
+        // Older clients omit the clock setting. Keep the host's selection in that case.
+        if let Some(server) = incoming["settings"].get("gameServer") {
+            match server.as_str() {
+                Some("cn" | "asia" | "us" | "eu" | "cht") => {
+                    config["settings"]["gameServer"] = server.clone();
+                }
+                _ => return Err(Invalid("未知游戏区服")),
+            }
+        }
         let notify = &incoming["settings"]["externalNotification"];
         if notify.is_object() {
             config["settings"]["externalNotification"] =
@@ -513,11 +631,19 @@ impl AppConfigState {
                 if !task["enabled"].is_boolean() {
                     return Err(Invalid("任务启用状态无效"));
                 }
-                if saved["id"].is_null() || saved["taskName"] != task["taskName"] {
+                if saved["id"].is_null()
+                    || canonical_task_name(&saved["taskName"])
+                        != canonical_task_name(&task["taskName"])
+                {
                     let name = task["taskName"].as_str().ok_or(Invalid("缺少任务名称"))?;
-                    let (scope, entry) = name
-                        .strip_prefix("__MXU_PRETASK__")
-                        .map_or(("task", name), |n| ("pretask", n));
+                    let (scope, entry) = match name {
+                        "__MXU_PRETASK__start_game" | "__MXU_PRETASK__start_game_macos" => {
+                            ("task", "start_game")
+                        }
+                        _ => name
+                            .strip_prefix("__MXU_PRETASK__")
+                            .map_or(("task", name), |n| ("pretask", n)),
+                    };
                     let declared = self
                         .interface()
                         .and_then(|p| p[scope].as_array())
@@ -566,6 +692,177 @@ mod tests {
         let view = task_view(&task, Some(&project));
         assert!(!view.to_string().contains("secret"));
         assert_eq!(view["optionValues"]["form"]["values"]["label"], "visible");
+    }
+
+    #[test]
+    fn delivery_projection_keeps_bot_command_switch() {
+        let delivery = select(
+            &json!({"enable":true,"botCommands":false,"qqCommands":true,"secret":"hidden"}),
+            DELIVERY,
+        );
+        assert_eq!(delivery["botCommands"], false);
+        assert!(delivery.get("qqCommands").is_none());
+        assert!(delivery.get("secret").is_none());
+    }
+
+    #[test]
+    fn legacy_qq_commands_opt_out_survives_web_round_trip() {
+        let dir = temp_dir().join(format!(
+            "maapetit-bot-legacy-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&dir, &dir);
+        store
+            .save_config(
+                0,
+                json!({
+                    "version":"1.0",
+                    "instances":[],
+                    "settings":{"externalNotification":{
+                        "delivery":{"enable":true,"qqCommands":false},
+                        "configs":[]
+                    }}
+                }),
+            )
+            .unwrap();
+        let config = store.web_config()["config"].take();
+        let delivery = &config["settings"]["externalNotification"]["delivery"];
+        assert_eq!(delivery["botCommands"], false);
+        assert!(delivery.get("qqCommands").is_none());
+        store
+            .apply_web(ConfigChange {
+                _locks: None,
+                revision: 1,
+                config,
+                change: None,
+            })
+            .unwrap();
+        let saved = &store.snapshot().value["settings"]["externalNotification"]["delivery"];
+        assert_eq!(saved["botCommands"], false);
+        remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn web_save_preserves_omitted_bot_command_authorization() {
+        let dir = temp_dir().join(format!(
+            "maapetit-bot-omit-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&dir, &dir);
+        store
+            .save_config(
+                0,
+                json!({
+                    "version":"1.0",
+                    "instances":[],
+                    "settings":{"externalNotification":{
+                        "delivery":{"enable":true,"botCommands":false},
+                        "configs":[]
+                    }}
+                }),
+            )
+            .unwrap();
+        let mut config = store.web_config()["config"].take();
+        config["settings"]["externalNotification"]["delivery"]
+            .as_object_mut()
+            .unwrap()
+            .remove("botCommands");
+        store
+            .apply_web(ConfigChange {
+                _locks: None,
+                revision: 1,
+                config,
+                change: None,
+            })
+            .unwrap();
+        assert_eq!(
+            store.snapshot().value["settings"]["externalNotification"]["delivery"]["botCommands"],
+            false
+        );
+        remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn web_delivery_rejects_non_boolean_bot_command_switches() {
+        let saved = json!({"configs":[],"delivery":{}});
+        for delivery in [
+            json!({"botCommands":null}),
+            json!({"qqCommands":null}),
+            json!({"botControl":null}),
+            json!({"botCommands":"false"}),
+            json!({"qqCommands":0}),
+            json!({"botControl":"true"}),
+        ] {
+            let incoming = json!({"configs":[],"delivery":delivery});
+            assert!(matches!(
+                notifications(&saved, &incoming),
+                Err(Invalid(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn web_delivery_defaults_omitted_bot_switches_to_false_and_preserves_opt_in() {
+        let empty = json!({"configs":[],"delivery":{}});
+        let saved_empty = notifications(&empty, &json!({"configs":[],"delivery":{}})).unwrap();
+        assert_eq!(saved_empty["delivery"]["botCommands"], false);
+        assert_eq!(saved_empty["delivery"]["botControl"], false);
+
+        let opted_in = json!({"configs":[],"delivery":{"botCommands":true,"botControl":true}});
+        let preserved = notifications(&opted_in, &json!({"configs":[],"delivery":{}})).unwrap();
+        assert_eq!(preserved["delivery"]["botCommands"], true);
+        assert_eq!(preserved["delivery"]["botControl"], true);
+    }
+
+    #[test]
+    fn projection_falls_back_from_null_new_switch_to_legacy() {
+        let delivery = delivery_view(&json!({"botCommands":null,"qqCommands":false,"botControl":null}));
+        assert_eq!(delivery["botCommands"], false);
+        assert!(delivery.get("qqCommands").is_none());
+        assert!(delivery.get("botControl").is_none());
+    }
+
+    #[test]
+    fn web_round_trip_keeps_bot_command_switch_off() {
+        let dir = temp_dir().join(format!(
+            "maapetit-bot-switch-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&dir, &dir);
+        store
+            .save_config(
+                0,
+                json!({
+                    "version":"1.0",
+                    "instances":[],
+                    "settings":{"externalNotification":{
+                        "delivery":{"enable":true,"botCommands":false},
+                        "configs":[]
+                    }}
+                }),
+            )
+            .unwrap();
+        let config = store.web_config()["config"].take();
+        assert_eq!(
+            config["settings"]["externalNotification"]["delivery"]["botCommands"],
+            false
+        );
+        store
+            .apply_web(ConfigChange {
+                _locks: None,
+                revision: 1,
+                config,
+                change: None,
+            })
+            .unwrap();
+        assert_eq!(
+            store.snapshot().value["settings"]["externalNotification"]["delivery"]["botCommands"],
+            false
+        );
+        remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -631,6 +928,7 @@ mod tests {
             Err(Invalid(_))
         ));
         let mut config = config;
+        config["settings"]["gameServer"] = json!("us");
         config["instances"][0]
             .as_object_mut()
             .unwrap()
@@ -641,6 +939,7 @@ mod tests {
             Err(Conflict { .. })
         ));
         let mut read = store.web_config()["config"].take();
+        assert_eq!(read["settings"]["gameServer"], "us");
         assert_eq!(
             read["instances"][0]["tasks"][0]["optionValues"]["mode"]["value"],
             true
@@ -651,8 +950,10 @@ mod tests {
         );
         assert!(store.snapshot().value["instances"][0]["preActions"].is_null());
         assert!(store.snapshot().value["settings"]["devMode"].is_null());
+        read["settings"].as_object_mut().unwrap().remove("gameServer");
         read["instances"].as_array_mut().unwrap().reverse();
         store.apply_web(change(1, read)).unwrap();
+        assert_eq!(store.snapshot().value["settings"]["gameServer"], "us");
         assert_eq!(store.snapshot().value["instances"][0]["id"], "b");
         remove_dir_all(dir).unwrap();
     }
@@ -712,6 +1013,46 @@ mod tests {
     }
 
     #[test]
+    fn legacy_channels_follow_the_original_slot_without_claiming_explicit_ids() {
+        let reserved = "__legacy_channel_idx_0__";
+        let saved = json!({"configs":[
+            {"type":"customWebhook","url":"first","headers":"private"},
+            {"type":"customWebhook","id":reserved,"url":"explicit"},
+            {"type":"customWebhook","id":"","url":"last"}
+        ]});
+        let mut edit = json!({"configs":[
+            {"type":"customWebhook","id":"","legacyChannelIndex":2,"url":""},
+            {"type":"customWebhook","id":reserved,"url":""},
+            {"type":"customWebhook","id":"","legacyChannelIndex":0,"url":""}
+        ]});
+        let merged = notifications(&saved, &edit).unwrap();
+        for (new, old) in [(0, 2), (1, 1), (2, 0)] {
+            assert_eq!(merged["configs"][new], saved["configs"][old]);
+        }
+        edit["configs"][2]["url"] = json!("replacement");
+        let updated = notifications(&saved, &edit).unwrap();
+        assert!(updated["configs"][2].get("headers").is_none());
+        assert!(updated["configs"][2].get("legacyChannelIndex").is_none());
+        for slot in [1, 2, 99] {
+            edit["configs"][2]["legacyChannelIndex"] = json!(slot);
+            assert!(notifications(&saved, &edit).is_err());
+        }
+        edit["configs"][2]["legacyChannelIndex"] = json!(0);
+        edit["configs"][2]["type"] = json!("qqBot");
+        assert!(notifications(&saved, &edit).is_err());
+    }
+
+    #[test]
+    fn ambiguous_web_channel_cannot_inherit_the_first_matching_secret() {
+        let saved = json!({"configs":[
+            {"type":"customWebhook","id":"same","url":"first"},
+            {"type":"customWebhook","id":"same","url":"second"}
+        ]});
+        let edit = json!({"configs":[{"type":"customWebhook","id":"same","url":""}]});
+        assert!(notifications(&saved, &edit).is_err());
+    }
+
+    #[test]
     fn hidden_headers_survive_reload_but_never_move_to_a_new_destination() {
         let saved = json!({"configs":[{"id":"a","type":"customWebhook","url":"original","headers":"private"}]});
         let mut browser = json!({"configs":[{"id":"a","type":"customWebhook","url":""}]});
@@ -737,5 +1078,72 @@ mod tests {
             .contains("private"));
         assert!(store.export_config(Some("../config/mxu.json")).is_err());
         remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn web_save_preserves_local_start_game_path_when_migrating_legacy_pretask_name() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let data = temp_dir().join(format!(
+            "maapetit-start-game-web-{}-{}",
+            process_id(),
+            Local::now().timestamp_micros()
+        ));
+        let store = AppConfigState::open(&root, &data);
+        store
+            .save_config(
+                0,
+                json!({
+                    "version": "1.0",
+                    "settings": {},
+                    "instances": [{
+                        "id": "a",
+                        "tasks": [{
+                            "id": "sg1",
+                            "taskName": "__MXU_PRETASK__start_game",
+                            "enabled": true,
+                            "optionValues": {
+                                "StartGameProgram": {"type": "input", "values": {"path": "D:/HYP/launcher.exe"}},
+                                "StartGameTimeout": {"type": "input", "values": {"seconds": "900"}}
+                            }
+                        }]
+                    }]
+                }),
+            )
+            .unwrap();
+        store
+            .apply_web(
+                from_value(json!({
+                    "revision": 1,
+                    "config": {
+                        "settings": {},
+                        "instances": [{
+                            "id": "a",
+                            "tasks": [{
+                                "id": "sg1",
+                                "taskName": "start_game",
+                                "enabled": true,
+                                "optionValues": {
+                                    "StartGameProgram": {"type": "input", "values": {}},
+                                    "StartGameTimeout": {"type": "input", "values": {"seconds": "300"}}
+                                }
+                            }]
+                        }]
+                    }
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        let saved = store.snapshot();
+        let task = &saved.value["instances"][0]["tasks"][0];
+        assert_eq!(task["taskName"], "start_game");
+        assert_eq!(
+            task["optionValues"]["StartGameProgram"]["values"]["path"],
+            "D:/HYP/launcher.exe"
+        );
+        assert_eq!(
+            task["optionValues"]["StartGameTimeout"]["values"]["seconds"],
+            "300"
+        );
+        remove_dir_all(data).unwrap();
     }
 }

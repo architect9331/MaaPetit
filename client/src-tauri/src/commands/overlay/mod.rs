@@ -9,11 +9,16 @@
 //! 4. 封装 Per-Monitor DPI 感知的游戏窗口探测、显示器工作区解析、截图排除与穿透辅助。
 
 pub(super) mod debug;
+pub(crate) use debug::diagnostics;
 pub(super) mod fishing;
+pub(super) mod radiant;
+pub(super) mod star_order;
 #[cfg(windows)]
 pub(in crate::commands) mod z_order;
 
 pub(crate) fn close(app: &AppHandle) {
+    radiant::close(app);
+    star_order::close(app);
     destroy_fishing_overlay(app);
     destroy_debug_overlay(app);
 }
@@ -23,11 +28,12 @@ use fishing::window::destroy_overlay as destroy_fishing_overlay;
 use serde::Serialize;
 use tauri::{AppHandle, PhysicalSize, WebviewWindow};
 use win32_overlay::{
-    cursor_in_header, cursor_in_island_orb, cursor_in_window, is_alt_pressed, probe_game_window,
-    window_rect, work_area_for_window,
+    cursor_in_header, cursor_in_island_orb, cursor_in_window,
+    desktop_work_area_preferring_non_game, is_alt_pressed, probe_game_window, window_rect,
+    work_area_for_point, work_area_for_window,
 };
 use HitArea::{Header, Island, IslandOrb, Log};
-use OverlayAnchor::{GameActive, GameMinimized, GameNotReady, NoGameWindow};
+use OverlayAnchor::{DesktopFree, GameActive, GameMinimized, GameNotReady, NoGameWindow};
 
 const OVERLAY_ANCHOR_MARGIN_LOGICAL: f64 = 12.0;
 const MIN_OVERLAY_FIT_SCALE: f64 = 0.35;
@@ -483,16 +489,28 @@ enum OverlayAnchor {
     GameMinimized(ScreenRect),
     GameNotReady(ScreenRect),
     NoGameWindow(ScreenRect),
+    DesktopFree {
+        work_area: ScreenRect,
+        game_foreground_rect: Option<ScreenRect>,
+    },
 }
 
 impl OverlayAnchor {
     fn rect(self) -> ScreenRect {
         match self {
-            GameActive(rect) | GameMinimized(rect) | GameNotReady(rect) | NoGameWindow(rect) => {
-                rect
-            }
+            GameActive(rect)
+            | GameMinimized(rect)
+            | GameNotReady(rect)
+            | NoGameWindow(rect)
+            | DesktopFree {
+                work_area: rect, ..
+            } => rect,
         }
     }
+}
+
+fn rects_overlap(a: ScreenRect, b: ScreenRect) -> bool {
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
 
 fn resolve_overlay_anchor(window: Option<&WebviewWindow>) -> OverlayAnchor {
@@ -509,12 +527,42 @@ fn resolve_overlay_anchor(window: Option<&WebviewWindow>) -> OverlayAnchor {
     NoGameWindow(work_area_for_window(window))
 }
 
+/// 电脑桌面自由放置模式的锚点解析：
+/// - 若存在已保存的桌面自定义绝对坐标（或刚结束拖动时的落点），使用该点所属（或最近）显示器的工作区；
+/// - 否则使用桌面工作区（多屏下优先选择非游戏窗口所在的副屏工作区）；
+/// - 同时记录游戏窗口处于前台时的客户区矩形，便于在不重叠时常驻、重叠前台游戏画面时自动避让隐藏。
+fn resolve_desktop_overlay_anchor(
+    window: Option<&WebviewWindow>,
+    custom_point: Option<(i32, i32)>,
+) -> OverlayAnchor {
+    // Custom placement already selects a monitor. Only the foreground window
+    // can obscure the game, so no need to enumerate every top-level window.
+    if let Some((px, py)) = custom_point {
+        return DesktopFree {
+            work_area: work_area_for_point(px, py),
+            game_foreground_rect: win32_overlay::foreground_game_rect(),
+        };
+    }
+    let game = probe_game_window();
+    let game_foreground_rect = game
+        .as_ref()
+        .filter(|g| !g.minimized && g.is_foreground)
+        .and_then(|g| g.client_rect);
+    let game_hwnd = game.as_ref().and_then(|g| (g.hwnd != 0).then_some(g.hwnd));
+    let work_area = desktop_work_area_preferring_non_game(window, game_hwnd);
+    DesktopFree {
+        work_area,
+        game_foreground_rect,
+    }
+}
+
 fn anchor_to_debug_rect(anchor: OverlayAnchor) -> (ScreenRect, bool) {
     match anchor {
         GameActive(rect) => (rect, false),
         GameMinimized(work) => (work, true),
-        GameNotReady(work) => (work, false),
-        NoGameWindow(work) => (work, false),
+        GameNotReady(work) | NoGameWindow(work) | DesktopFree { work_area: work, .. } => {
+            (work, false)
+        }
     }
 }
 
@@ -655,7 +703,15 @@ mod win32_overlay {
             f_win_ini: u32,
         ) -> i32;
         fn MonitorFromWindow(hwnd: *mut c_void, dw_flags: u32) -> *mut c_void;
+        fn MonitorFromPoint(pt: Point, dw_flags: u32) -> *mut c_void;
+        fn EnumDisplayMonitors(
+            hdc: *mut c_void,
+            lprc_clip: *const Rect,
+            lpfn_enum: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut Rect, isize) -> i32,
+            dw_data: isize,
+        ) -> i32;
         fn GetMonitorInfoW(hmonitor: *mut c_void, lpmi: *mut MonitorInfo) -> i32;
+        fn GetForegroundWindow() -> *mut c_void;
         fn SetForegroundWindow(hwnd: *mut c_void) -> i32;
         fn SetThreadDpiAwarenessContext(dpi_context: isize) -> isize;
     }
@@ -683,10 +739,22 @@ mod win32_overlay {
     pub struct GameWindowAnchor {
         pub hwnd: usize,
         pub minimized: bool,
+        pub is_foreground: bool,
         pub client_rect: Option<ScreenRect>,
     }
 
     unsafe extern "system" fn find_game_window_cb(hwnd: *mut c_void, lparam: isize) -> i32 {
+        find_game_window_cb_guarded(hwnd, lparam)
+    }
+
+    fn find_game_window_cb_guarded(hwnd: *mut c_void, lparam: isize) -> i32 {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            find_game_window_cb_inner(hwnd, lparam)
+        }))
+        .unwrap_or(1)
+    }
+
+    unsafe fn find_game_window_cb_inner(hwnd: *mut c_void, lparam: isize) -> i32 {
         if hwnd.is_null() || lparam == 0 {
             return 1;
         }
@@ -698,21 +766,25 @@ mod win32_overlay {
         if class_len <= 0 {
             return 1;
         }
-        let class_name = String::from_utf16_lossy(&class_buf[..class_len as usize]);
-        if class_name != "UnityWndClass" && class_name != "UnrealWindow" {
+        let class = &class_buf[..class_len as usize];
+        let class_name = if class.iter().copied().eq("UnityWndClass".encode_utf16()) {
+            "UnityWndClass"
+        } else if class.iter().copied().eq("UnrealWindow".encode_utf16()) {
+            "UnrealWindow"
+        } else {
             return 1;
-        }
+        };
         let title_len = GetWindowTextLengthW(hwnd);
         if title_len <= 0 || title_len > 256 {
             return 1;
         }
-        let mut title_buf = vec![0u16; (title_len + 1) as usize];
+        let mut title_buf = [0u16; 257];
         let copied = GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32);
         if copied <= 0 {
             return 1;
         }
         let title = String::from_utf16_lossy(&title_buf[..copied as usize]);
-        if !matches_game_window(&class_name, &title) {
+        if !matches_game_window(class_name, &title) {
             return 1;
         }
 
@@ -742,6 +814,7 @@ mod win32_overlay {
         *out = Some(GameWindowAnchor {
             hwnd: hwnd as usize,
             minimized,
+            is_foreground: GetForegroundWindow() == hwnd,
             client_rect,
         });
         0
@@ -757,6 +830,19 @@ mod win32_overlay {
             );
         }
         found
+    }
+
+    pub(super) fn foreground_game_rect() -> Option<ScreenRect> {
+        let _dpi = PerMonitorDpiGuard::enter();
+        let mut found: Option<GameWindowAnchor> = None;
+        let foreground = unsafe { GetForegroundWindow() };
+        find_game_window_cb_guarded(
+            foreground,
+            (&mut found as *mut Option<GameWindowAnchor>) as isize,
+        );
+        found
+            .filter(|game| !game.minimized && game.is_foreground)
+            .and_then(|game| game.client_rect)
     }
 
     fn primary_work_area() -> ScreenRect {
@@ -787,6 +873,98 @@ mod win32_overlay {
         }
     }
 
+    fn monitor_work_area(hmon: *mut c_void) -> Option<ScreenRect> {
+        if hmon.is_null() {
+            return None;
+        }
+        let mut info = MonitorInfo::default();
+        let ok = unsafe { GetMonitorInfoW(hmon, &mut info) };
+        if ok != 0
+            && info.rc_work.right > info.rc_work.left
+            && info.rc_work.bottom > info.rc_work.top
+        {
+            Some(ScreenRect {
+                left: info.rc_work.left,
+                top: info.rc_work.top,
+                right: info.rc_work.right,
+                bottom: info.rc_work.bottom,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// 返回包含物理坐标 `(x, y)` 的显示器工作区；若该副屏已拔除，自动回退到最近的可用显示器。
+    pub(super) fn work_area_for_point(x: i32, y: i32) -> ScreenRect {
+        let _dpi = PerMonitorDpiGuard::enter();
+        let hmon = unsafe { MonitorFromPoint(Point { x, y }, MONITOR_DEFAULTTONEAREST) };
+        monitor_work_area(hmon).unwrap_or_else(primary_work_area)
+    }
+
+    struct NonGameMonitorSearch {
+        game_monitor: *mut c_void,
+        found_work_area: Option<ScreenRect>,
+    }
+
+    unsafe extern "system" fn find_non_game_monitor_cb(
+        hmon: *mut c_void,
+        _hdc: *mut c_void,
+        _lprc: *mut Rect,
+        lparam: isize,
+    ) -> i32 {
+        find_non_game_monitor_cb_guarded(hmon, lparam)
+    }
+
+    fn find_non_game_monitor_cb_guarded(hmon: *mut c_void, lparam: isize) -> i32 {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+            find_non_game_monitor_cb_inner(hmon, lparam)
+        }))
+        .unwrap_or(1)
+    }
+
+    unsafe fn find_non_game_monitor_cb_inner(hmon: *mut c_void, lparam: isize) -> i32 {
+        if hmon.is_null() || lparam == 0 {
+            return 1;
+        }
+        let state = &mut *(lparam as *mut NonGameMonitorSearch);
+        if hmon != state.game_monitor {
+            if let Some(work) = monitor_work_area(hmon) {
+                state.found_work_area = Some(work);
+                return 0;
+            }
+        }
+        1
+    }
+
+    /// 电脑桌面预设定位：多屏且检测到游戏窗口时，优先返回非游戏所在显示器的工作区；否则回退到当前/主显示器工作区。
+    pub(super) fn desktop_work_area_preferring_non_game(
+        window: Option<&WebviewWindow>,
+        game_hwnd: Option<usize>,
+    ) -> ScreenRect {
+        if let Some(gh) = game_hwnd.filter(|&h| h != 0) {
+            let _dpi = PerMonitorDpiGuard::enter();
+            let game_mon = unsafe { MonitorFromWindow(gh as *mut c_void, MONITOR_DEFAULTTONEAREST) };
+            if !game_mon.is_null() {
+                let mut search = NonGameMonitorSearch {
+                    game_monitor: game_mon,
+                    found_work_area: None,
+                };
+                unsafe {
+                    EnumDisplayMonitors(
+                        std::ptr::null_mut(),
+                        std::ptr::null(),
+                        find_non_game_monitor_cb,
+                        (&mut search as *mut NonGameMonitorSearch) as isize,
+                    );
+                }
+                if let Some(work) = search.found_work_area {
+                    return work;
+                }
+            }
+        }
+        work_area_for_window(window)
+    }
+
     /// 优先返回悬浮窗当前所在显示器的工作区，兼容多屏异 DPI 下拖动或无游戏窗口时的正确边界。
     pub(super) fn work_area_for_window(window: Option<&WebviewWindow>) -> ScreenRect {
         if let Some(win) = window {
@@ -794,20 +972,8 @@ mod win32_overlay {
             if let Ok(raw_hwnd) = win.hwnd() {
                 if !raw_hwnd.0.is_null() {
                     let hmon = unsafe { MonitorFromWindow(raw_hwnd.0, MONITOR_DEFAULTTONEAREST) };
-                    if !hmon.is_null() {
-                        let mut info = MonitorInfo::default();
-                        let ok = unsafe { GetMonitorInfoW(hmon, &mut info) };
-                        if ok != 0
-                            && info.rc_work.right > info.rc_work.left
-                            && info.rc_work.bottom > info.rc_work.top
-                        {
-                            return ScreenRect {
-                                left: info.rc_work.left,
-                                top: info.rc_work.top,
-                                right: info.rc_work.right,
-                                bottom: info.rc_work.bottom,
-                            };
-                        }
+                    if let Some(work) = monitor_work_area(hmon) {
+                        return work;
                     }
                 }
             }
@@ -815,13 +981,17 @@ mod win32_overlay {
         primary_work_area()
     }
 
-    pub(super) fn configure_overlay_window(window: &WebviewWindow, log_prefix: &str, anti_capture: bool) {
+    pub(super) fn configure_overlay_window(
+        window: &WebviewWindow,
+        log_prefix: &str,
+        anti_capture: bool,
+    ) -> bool {
         let Ok(raw_hwnd) = window.hwnd() else {
-            return;
+            return false;
         };
         let hwnd = raw_hwnd.0;
         if hwnd.is_null() {
-            return;
+            return false;
         }
         unsafe {
             // 扩展窗口样式（WS_EX_NOACTIVATE / WS_EX_TRANSPARENT / VISIBLE）完全交由 Tauri/tao
@@ -834,7 +1004,40 @@ mod win32_overlay {
                     std::io::Error::last_os_error()
                 );
             }
+            ok != 0
         }
+    }
+
+    // Keep the event channel alive while the overlay is parked. Never suspend the
+    // WebView: the next scene/config update may be what makes the window visible.
+    fn set_memory_target(window: &WebviewWindow, hidden: bool) {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use windows::core::Interface;
+
+        if !matches!(
+            window.label(),
+            super::fishing::window::OVERLAY_WINDOW_LABEL | super::debug::OVERLAY_WINDOW_LABEL
+        ) {
+            return;
+        }
+
+        // SAFETY: Tauri runs the callback on the WebView's owning thread. COM
+        // interfaces stay in this callback. Older runtimes may lack revision 19.
+        let _ = window.with_webview(move |webview| unsafe {
+            let Ok(core) = webview.controller().CoreWebView2() else {
+                return;
+            };
+            if let Ok(view) = core.cast::<ICoreWebView2_19>() {
+                let _ = view.SetMemoryUsageTargetLevel(if hidden {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                });
+            }
+        });
     }
 
     /// 返回 `true` 表示窗口当前已可见，或显示请求已成功提交给事件循环（实际显隐由后续 `is_visible()` 持续校验）。
@@ -842,7 +1045,11 @@ mod win32_overlay {
         if window.is_visible().unwrap_or(false) {
             return true;
         }
-        window.show().is_ok()
+        let shown = window.show().is_ok();
+        if shown {
+            set_memory_target(window, false);
+        }
+        shown
     }
 
     /// 返回 `true` 表示窗口当前已隐藏，或隐藏请求已成功提交给事件循环（实际显隐由后续 `is_visible()` 持续校验）。
@@ -850,7 +1057,11 @@ mod win32_overlay {
         if !window.is_visible().unwrap_or(true) {
             return true;
         }
-        window.hide().is_ok()
+        let hidden = window.hide().is_ok();
+        if hidden {
+            set_memory_target(window, true);
+        }
+        hidden
     }
 
     pub(super) fn window_rect(window: &WebviewWindow) -> Option<ScreenRect> {
@@ -943,12 +1154,34 @@ mod win32_overlay {
     use tauri::WebviewWindow;
 
     pub struct GameWindowAnchor {
+        pub hwnd: usize,
         pub minimized: bool,
+        pub is_foreground: bool,
         pub client_rect: Option<ScreenRect>,
+    }
+
+    pub(super) fn foreground_game_rect() -> Option<ScreenRect> {
+        None
     }
 
     pub(super) fn probe_game_window() -> Option<GameWindowAnchor> {
         None
+    }
+
+    pub(super) fn work_area_for_point(_x: i32, _y: i32) -> ScreenRect {
+        ScreenRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        }
+    }
+
+    pub(super) fn desktop_work_area_preferring_non_game(
+        window: Option<&WebviewWindow>,
+        _game_hwnd: Option<usize>,
+    ) -> ScreenRect {
+        work_area_for_window(window)
     }
 
     pub(super) fn work_area_for_window(window: Option<&WebviewWindow>) -> ScreenRect {
@@ -973,7 +1206,13 @@ mod win32_overlay {
         }
     }
 
-    pub(super) fn configure_overlay_window(_window: &WebviewWindow, _log_prefix: &str, _anti_capture: bool) {}
+    pub(super) fn configure_overlay_window(
+        _window: &WebviewWindow,
+        _log_prefix: &str,
+        _anti_capture: bool,
+    ) -> bool {
+        true
+    }
 
     /// 返回 `true` 表示窗口当前已可见，或显示请求已成功提交给事件循环（实际显隐由后续 `is_visible()` 持续校验）。
     pub(super) fn show_no_activate(window: &WebviewWindow) -> bool {
@@ -1100,12 +1339,30 @@ impl Measurement {
         header: Option<f64>,
         ratio: Option<f64>,
     ) -> Self {
+        Self::read_with_anchor(
+            window,
+            resolve_overlay_anchor(window).rect(),
+            width,
+            height,
+            header,
+            ratio,
+        )
+    }
+
+    fn read_with_anchor(
+        window: Option<&WebviewWindow>,
+        anchor: ScreenRect,
+        width: f64,
+        height: f64,
+        header: Option<f64>,
+        ratio: Option<f64>,
+    ) -> Self {
         Self {
             scale: window
                 .and_then(|w| w.scale_factor().ok())
                 .map(sanitize_scale)
                 .unwrap_or(1.0),
-            anchor: resolve_overlay_anchor(window).rect(),
+            anchor,
             width,
             height,
             header,

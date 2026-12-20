@@ -1,3 +1,4 @@
+import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { isTauri } from '@/utils/paths';
 import { useState, useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -8,7 +9,7 @@ import {
   isPreActionLocked,
   isSealedSecretValue,
 } from '@/utils/lockedSecrets';
-import { ChevronRight, X, GripVertical } from 'lucide-react';
+import { X, GripVertical } from 'lucide-react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useAppStore } from '@/stores/appStore';
@@ -43,7 +44,7 @@ function ActionPreviewTag({ label, on }: { label: string; on: boolean }) {
   return (
     <span
       className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs rounded-lg text-text-tertiary max-w-[140px]"
-      title={`${label}: ${on ? 'ON' : 'OFF'}`}
+      data-mp-tooltip={`${label}: ${on ? 'ON' : 'OFF'}`}
     >
       <span className="truncate">{label}</span>
       <span
@@ -265,7 +266,7 @@ export function ActionItem({
             checked={currentAction.enabled}
             onChange={() => {}}
             disabled={disabled}
-            className="w-4 h-4 rounded-lg border-border-strong accent-accent disabled:cursor-not-allowed"
+            className="w-4 h-4 rounded-lg border-border-strong disabled:cursor-not-allowed"
           />
         </label>
 
@@ -327,12 +328,7 @@ export function ActionItem({
                   </div>
                 )}
                 <div className="flex shrink-0 items-center justify-end pl-2 ml-auto">
-                  <ChevronRight
-                    className={clsx(
-                      'w-4 h-4 text-text-secondary transition-transform duration-150 ease-out',
-                      expanded && 'rotate-90',
-                    )}
-                  />
+                  <DisclosureChevron expanded={expanded} />
                 </div>
               </div>
             </>
@@ -350,7 +346,7 @@ export function ActionItem({
               'p-1 rounded-lg opacity-0 group-hover:opacity-100 transition-all',
               'text-text-muted hover:bg-error/10 hover:text-error',
             )}
-            title={t('common.delete')}
+            data-mp-tooltip="" aria-label={t('common.delete')}
           >
             <X className="w-3.5 h-3.5" />
           </button>

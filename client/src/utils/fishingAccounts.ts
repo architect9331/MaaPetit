@@ -1,5 +1,6 @@
 import type { FishingStatsAccount } from '@/components/FishingReportPanel';
 import i18n from '@/i18n';
+import { maskUidInText } from '@/utils/uid';
 
 function parseUpdatedAt(value?: string | null): number {
   if (!value) return Number.MIN_SAFE_INTEGER;
@@ -49,10 +50,10 @@ export function buildFishingStatsApiPath(
   return `${basePath}?accountKey=${encodeURIComponent(key)}`;
 }
 
-/** 账号显示名：后端为默认账本固定返回中文「默认记录」，按界面语言替换；UID 账号保持原样。 */
+/** 账号显示名：后端为默认账本固定返回中文「默认记录」，按界面语言替换；UID 账号显示脱敏后的标识。 */
 export function localizeFishingAccountLabel(key: string, label: string | null | undefined): string {
   if (key === 'default') return i18n.t('stats.page.account.default');
-  return label ?? key;
+  return maskUidInText(label ?? key);
 }
 
 /** 格式化账号下拉选项文案。 */
@@ -108,6 +109,52 @@ export interface RemovableUidTarget {
   key: string;
   uid: string;
   label: string;
+}
+
+// 统计页当前展示的账号。它在页面切换后仍需保留，供 Bot 查询等页面外功能使用。
+const SELECTED_FISHING_ACCOUNT_STORAGE_KEY = 'maapetit.selectedFishingAccountKey';
+
+function selectedAccountStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeSelectedFishingAccount(key: string | null | undefined): string | null {
+  const normalized = key?.trim();
+  return normalized && normalized !== 'default' ? normalized : null;
+}
+
+function readSelectedFishingAccount(): string | null {
+  try {
+    const selected = normalizeSelectedFishingAccount(
+      selectedAccountStorage()?.getItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY),
+    );
+    if (!selected) selectedAccountStorage()?.removeItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY);
+    return selected;
+  } catch {
+    return null;
+  }
+}
+
+let selectedFishingAccountKey: string | null = readSelectedFishingAccount();
+
+export function rememberSelectedFishingAccountKey(key: string | null | undefined): void {
+  const normalized = normalizeSelectedFishingAccount(key);
+  selectedFishingAccountKey = normalized;
+  try {
+    const storage = selectedAccountStorage();
+    if (normalized) storage?.setItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY, normalized);
+    else storage?.removeItem(SELECTED_FISHING_ACCOUNT_STORAGE_KEY);
+  } catch {
+    // Storage may be unavailable in tests or restricted WebViews; the in-memory value still works.
+  }
+}
+
+export function getSelectedFishingAccountKey(): string | null {
+  return selectedFishingAccountKey;
 }
 
 /**

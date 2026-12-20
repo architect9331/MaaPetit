@@ -198,6 +198,14 @@ pub fn write_atomic(path: &std::path::Path, bytes: impl AsRef<[u8]>) -> Result<(
 }
 /// Read a possibly BOM-prefixed JSON document with the shared 64 MiB limit.
 pub fn read_json(path: &Path) -> Result<Option<Value>, String> {
+    read_json_with(path, |text| serde_json::from_str(text))
+}
+
+/// Use a selective decoder without duplicating the file-size, BOM and error handling.
+pub fn read_json_with<T>(
+    path: &Path,
+    decode: impl FnOnce(&str) -> serde_json::Result<T>,
+) -> Result<Option<T>, String> {
     if !path.is_file() {
         return Ok(None);
     }
@@ -205,7 +213,7 @@ pub fn read_json(path: &Path) -> Result<Option<Value>, String> {
         return Err("数据文件超过 64 MiB。".into());
     }
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    serde_json::from_str(text.trim_start_matches('\u{feff}'))
+    decode(text.trim_start_matches('\u{feff}'))
         .map(Some)
         .map_err(|_| format!("JSON 格式无效：{}", path.display()))
 }

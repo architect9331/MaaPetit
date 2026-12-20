@@ -17,8 +17,11 @@ pub fn apply_capture_settings(project: &AppConfigState) {
     }
 }
 
-/// Developer-only tasks cannot be appended to an existing queue.
+/// Developer-only and game-launch tasks cannot be appended to an existing queue.
 pub fn check_entry(project: &AppConfigState, entry: &str, group: bool) -> Result<(), String> {
+    if entry == options::START_GAME_ENTRY && !group {
+        return Err("启动游戏任务不支持在运行中追加，请停止当前任务后调整顺序重新启动".into());
+    }
     let developer = entry == "MaaPetit_RouteTest"
         || project.project().is_some_and(|pi| {
             pi.tasks
@@ -29,6 +32,21 @@ pub fn check_entry(project: &AppConfigState, entry: &str, group: bool) -> Result
         return Err("开发者任务必须在本地启用开发模式后通过任务组启动".into());
     }
     Ok(())
+}
+
+/// Resolve `(usage_telemetry, coastal_samples)` with the same default-on rules as the frontend
+/// (`helpImproveCoastalSamples ?? true`, `helpImproveUsageTelemetry ?? helpImproveCoastalSamples ?? true`).
+fn resolve_telemetry_switches(settings: &serde_json::Value, reports: bool) -> (bool, bool) {
+    if !reports {
+        return (false, false);
+    }
+    let coastal_samples = settings["helpImproveCoastalSamples"]
+        .as_bool()
+        .unwrap_or(true);
+    let usage_telemetry = settings["helpImproveUsageTelemetry"]
+        .as_bool()
+        .unwrap_or(coastal_samples);
+    (usage_telemetry, coastal_samples)
 }
 
 /// Only the local project and user preferences can enable diagnostics or choose endpoints.
@@ -53,19 +71,11 @@ fn environment(project: &AppConfigState, request: &mut TaskStart) {
     });
     let reports =
         !cfg!(debug_assertions) && !version.contains("DEBUG") && !version.contains("-ci.");
+    let (usage_telemetry, coastal_samples) = resolve_telemetry_switches(settings, reports);
     for (key, enabled) in [
         ("PI_MAAPETIT_DEV_MODE", settings["devMode"] == true),
-        (
-            "PI_MAAPETIT_USAGE_TELEMETRY",
-            reports
-                && settings["helpImproveUsageTelemetry"]
-                    .as_bool()
-                    .unwrap_or(settings["helpImproveCoastalSamples"] == true),
-        ),
-        (
-            "PI_MAAPETIT_COASTAL_SAMPLES",
-            reports && settings["helpImproveCoastalSamples"] == true,
-        ),
+        ("PI_MAAPETIT_USAGE_TELEMETRY", usage_telemetry),
+        ("PI_MAAPETIT_COASTAL_SAMPLES", coastal_samples),
     ] {
         env.insert(key.into(), if enabled { "1" } else { "0" }.into());
     }
@@ -78,22 +88,87 @@ fn environment(project: &AppConfigState, request: &mut TaskStart) {
     env.insert("PI_MAAPETIT_APP_VERSION".into(), version.into());
 }
 
+/// One mid-queue launch segment executed after the preceding segment finishes.
+#[derive(Clone)]
+pub(crate) struct Continuation {
+    pub(crate) launch: options::LaunchSpec,
+    pub(crate) tasks: Vec<maapetit_maa::TaskConfig>,
+}
+
+/// Shared execution settings reused when submitting subsequent segments.
+#[derive(Clone)]
+pub(crate) struct SegmentTemplate {
+    pub(crate) instance_id: String,
+    pub(crate) agent_configs: Option<Vec<AgentConfig>>,
+    pub(crate) cwd: String,
+    pub(crate) tcp_compat_mode: bool,
+    pub(crate) pi_envs: Option<std::collections::HashMap<String, String>>,
+}
+
+impl SegmentTemplate {
+    pub(crate) fn next_start(
+        &self,
+        tasks: Vec<maapetit_maa::TaskConfig>,
+        remaining_segments: usize,
+    ) -> TaskStart {
+        TaskStart {
+            instance_id: self.instance_id.clone(),
+            tasks,
+            agent_configs: self.agent_configs.clone(),
+            cwd: self.cwd.clone(),
+            tcp_compat_mode: self.tcp_compat_mode,
+            pi_envs: self.pi_envs.clone(),
+            reset_state: false,
+            controller_info: None,
+            remaining_segments,
+            extra_pending_selected_ids: Vec::new(),
+            all_task_names: None,
+        }
+    }
+}
+
+/// Host-owned continuation state passed alongside Segment 0 when a queue restarts the game mid-run.
+pub(crate) struct ContinuationPlan {
+    pub(crate) continuations: Vec<Continuation>,
+    pub(crate) reconnect: prepare::ReconnectContext,
+    pub(crate) template: SegmentTemplate,
+}
+
 /// Launch parameters resolved against the immutable project.
-pub struct RunPlan(TaskStart);
+pub struct RunPlan {
+    pub(crate) first: TaskStart,
+    pub(crate) continuation: Option<ContinuationPlan>,
+}
 
 impl RunPlan {
     /// Enforce process, working directory, and task invariants once for all callers.
-    pub fn parse(project: &AppConfigState, mut request: TaskStart) -> Result<Self, String> {
-        if request.instance_id.trim().is_empty() || request.tasks.is_empty() {
+    pub fn parse(project: &AppConfigState, request: TaskStart) -> Result<Self, String> {
+        Self::parse_segments(project, request, Vec::new(), None)
+    }
+
+    pub(crate) fn parse_segments(
+        project: &AppConfigState,
+        mut first: TaskStart,
+        continuations: Vec<Continuation>,
+        reconnect: Option<prepare::ReconnectContext>,
+    ) -> Result<Self, String> {
+        if first.instance_id.trim().is_empty() || first.tasks.is_empty() {
             return Err("实例和任务不能为空".into());
         }
-        let selected: Vec<_> = request
+        if !continuations.is_empty() && reconnect.is_none() {
+            return Err("缺少中途重连上下文".into());
+        }
+        let all_tasks: Vec<&maapetit_maa::TaskConfig> = first
             .tasks
+            .iter()
+            .chain(continuations.iter().flat_map(|c| c.tasks.iter()))
+            .collect();
+        let selected: Vec<_> = all_tasks
             .iter()
             .map(|task| task.selected_task_id.as_deref())
             .collect();
-        project.check_task_secrets(&request.instance_id, &selected)?;
-        for task in &request.tasks {
+        project.check_task_secrets(&first.instance_id, &selected)?;
+        for task in &all_tasks {
             maapetit_config::reject_sealed_payload(&task.pipeline_override)?;
             check_entry(project, &task.entry, true)?;
             if task.entry.trim().is_empty() {
@@ -109,18 +184,60 @@ impl RunPlan {
                 return Err("无效的任务参数".into());
             }
         }
-        if !matches!(request.cwd.as_str(), "" | ".")
-            && std::path::Path::new(&request.cwd) != project.base()
+        for seg in &continuations {
+            if seg.tasks.is_empty() {
+                return Err("分段任务不能为空".into());
+            }
+            if !(30..=900).contains(&seg.launch.timeout) {
+                return Err("启动等待时间超出范围".into());
+            }
+        }
+        if !matches!(first.cwd.as_str(), "" | ".")
+            && std::path::Path::new(&first.cwd) != project.base()
         {
             return Err("任务工作目录必须为项目目录".into());
         }
-        request.cwd = project.base().to_string_lossy().into_owned();
-        request.agent_configs = resolve_agents(
-            request.agent_configs,
+        first.cwd = project.base().to_string_lossy().into_owned();
+        first.reset_state = true;
+        first.agent_configs = resolve_agents(
+            first.agent_configs,
             project.project().and_then(|p| p.agents),
         )?;
-        environment(project, &mut request);
-        Ok(Self(request))
+        environment(project, &mut first);
+        first.remaining_segments = continuations.len();
+        first.extra_pending_selected_ids = continuations
+            .iter()
+            .flat_map(|c| c.tasks.iter())
+            .filter_map(|t| t.selected_task_id.clone())
+            .collect();
+        if !continuations.is_empty() {
+            first.all_task_names = Some(
+                first
+                    .tasks
+                    .iter()
+                    .chain(continuations.iter().flat_map(|c| c.tasks.iter()))
+                    .map(|task| task.task_name.clone().unwrap_or_else(|| task.entry.clone()))
+                    .collect(),
+            );
+        }
+        let continuation = match (continuations.is_empty(), reconnect) {
+            (false, Some(reconnect)) => Some(ContinuationPlan {
+                continuations,
+                reconnect,
+                template: SegmentTemplate {
+                    instance_id: first.instance_id.clone(),
+                    agent_configs: first.agent_configs.clone(),
+                    cwd: first.cwd.clone(),
+                    tcp_compat_mode: first.tcp_compat_mode,
+                    pi_envs: first.pi_envs.clone(),
+                },
+            }),
+            _ => None,
+        };
+        Ok(Self {
+            first,
+            continuation,
+        })
     }
 }
 fn project_agents(agents: Option<&serde_json::Value>) -> Result<Vec<AgentConfig>, &'static str> {
@@ -235,9 +352,113 @@ mod tests {
         assert!(resolve_agents(Some(vec![tampered_args]), pi.get("agent")).is_err());
         assert!(resolve_agents(Some(vec![resolved[0].clone()]), None).is_err());
     }
+
+    #[test]
+    fn telemetry_switches_default_enabled_and_respect_explicit_opt_out() {
+        // Missing keys (fresh install or legacy config before saving settings) default to enabled.
+        assert_eq!(
+            resolve_telemetry_switches(&serde_json::json!({}), true),
+            (true, true)
+        );
+        assert_eq!(
+            resolve_telemetry_switches(&serde_json::Value::Null, true),
+            (true, true)
+        );
+
+        // Legacy upgrade: usage telemetry inherits explicit coastal sample preference when unset.
+        assert_eq!(
+            resolve_telemetry_switches(
+                &serde_json::json!({ "helpImproveCoastalSamples": false }),
+                true,
+            ),
+            (false, false)
+        );
+        assert_eq!(
+            resolve_telemetry_switches(
+                &serde_json::json!({ "helpImproveCoastalSamples": true }),
+                true,
+            ),
+            (true, true)
+        );
+
+        // Independent toggles are respected when both or either are explicitly configured.
+        assert_eq!(
+            resolve_telemetry_switches(
+                &serde_json::json!({
+                    "helpImproveUsageTelemetry": false,
+                    "helpImproveCoastalSamples": true,
+                }),
+                true,
+            ),
+            (false, true)
+        );
+        assert_eq!(
+            resolve_telemetry_switches(
+                &serde_json::json!({
+                    "helpImproveUsageTelemetry": true,
+                    "helpImproveCoastalSamples": false,
+                }),
+                true,
+            ),
+            (true, false)
+        );
+        assert_eq!(
+            resolve_telemetry_switches(
+                &serde_json::json!({ "helpImproveUsageTelemetry": false }),
+                true,
+            ),
+            (false, true)
+        );
+
+        // Non-release builds force both off regardless of settings.
+        assert_eq!(
+            resolve_telemetry_switches(&serde_json::json!({}), false),
+            (false, false)
+        );
+        assert_eq!(
+            resolve_telemetry_switches(
+                &serde_json::json!({
+                    "helpImproveUsageTelemetry": true,
+                    "helpImproveCoastalSamples": true,
+                }),
+                false,
+            ),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn parse_segments_always_forces_first_segment_reset_state_true() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let data = std::env::temp_dir().join(format!("maapetit-plan-{}", uuid::Uuid::new_v4()));
+        let store = AppConfigState::open(&root, &data);
+        let request = TaskStart {
+            instance_id: "inst-1".into(),
+            tasks: vec![maapetit_maa::TaskConfig {
+                entry: "MaaPetit_ClaimMail".into(),
+                pipeline_override: "[]".into(),
+                selected_task_id: Some("t1".into()),
+                task_name: Some("claim_mail".into()),
+                options: None,
+            }],
+            agent_configs: None,
+            cwd: String::new(),
+            tcp_compat_mode: false,
+            pi_envs: None,
+            reset_state: false,
+            controller_info: None,
+            remaining_segments: 0,
+            extra_pending_selected_ids: Vec::new(),
+            all_task_names: None,
+        };
+        let plan = RunPlan::parse(&store, request).unwrap();
+        assert!(plan.first.reset_state);
+        let _ = std::fs::remove_dir_all(data);
+    }
 }
 
 mod automatic_targets;
+mod no_catch;
 mod delivery;
 mod delivery_history;
 pub use delivery_history::{notification_delivery_history, test_notification, DeliveryHistorySnapshot};
@@ -254,5 +475,6 @@ pub mod preflight;
 pub mod prepare;
 pub mod report;
 mod runner;
+pub mod bot;
 pub mod schedule;
 pub use runner::{begin_manual, begin_manual_until, shutdown, start_interactive, unattended};

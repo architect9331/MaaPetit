@@ -3,12 +3,16 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useShallow } from 'zustand/react/shallow';
 
+import { useHarvestIsland } from './useHarvestIsland';
+import type { HarvestActivity } from '@/utils/harvestIsland';
 import { useAppStore } from '@/stores/appStore';
 import type { TaskRunStatus } from '@/stores/types';
 import type { FishingOverlayShowMode } from '@/types/config';
 import type { Instance, ProjectInterface, SelectedTask } from '@/types/interface';
 import { createOverlaySyncQueue, type OverlaySyncQueue } from '@/utils/fishingOverlayProtocol';
 import { isTauri, isWindowsOS } from '@/utils/paths';
+import { toast } from 'sonner';
+import i18n from '@/i18n';
 import { loggers } from '@/utils/logger';
 
 const FISHING_TASK_ENTRIES = new Set([
@@ -89,15 +93,20 @@ export function shouldShowFishingOverlay(
 interface FishingOverlaySyncPayload {
   enabled: boolean;
   visible: boolean;
+  placementMode: string;
   position: string;
   customX: number | null;
   customY: number | null;
+  desktopCustomX: number | null;
+  desktopCustomY: number | null;
   collapsed: boolean;
   antiCapture: boolean;
   clickThroughLocked: boolean;
   opacity: number;
   headerHeight: number;
   fishingActive: boolean;
+  watchHarvest: boolean;
+  harvest: HarvestActivity | null;
   preview: boolean;
   previewResetNonce: number;
   language: string;
@@ -174,7 +183,7 @@ export function useFishingOverlaySync(ready: boolean) {
     };
   }, []);
 
-  const fishingActive = useMemo(() => {
+  const fishingTaskActive = useMemo(() => {
     if (!trackActive || !activeTaskState) return false;
     return isFishingOverlayActive({
       instances: activeTaskState.instances,
@@ -183,26 +192,51 @@ export function useFishingOverlaySync(ready: boolean) {
     });
   }, [trackActive, activeTaskState]);
 
+  const { watchHarvest, harvest, residentFishing } = useHarvestIsland(
+    trackActive && fishingOverlay.uiMode === 'dynamic-island' && !fishingTaskActive && !fishingOverlayPreview,
+  );
+  const fishingActive = fishingTaskActive || residentFishing;
+
   // 监听悬浮窗内的交互回写（仅在 Windows 桌面端且悬浮窗开启时挂载，关闭时零订阅开销）
   useEffect(() => {
     if (!trackActive) return;
     let disposed = false;
     const unlisteners: Array<() => void> = [];
 
-    void listen<{ position?: string; customX?: number; customY?: number }>(
-      'fishing-overlay-position-changed',
-      (event) => {
-        if (disposed || !event.payload) return;
-        const { customX, customY } = event.payload;
-        if (typeof customX === 'number' && typeof customY === 'number') {
+    void listen('fishing-overlay-capture-failed', () => {
+      if (disposed) return;
+      const message = i18n.t('settings.fishingOverlayCaptureFailed');
+      loggers.app.warn(message);
+      toast.warning(message, { id: 'fishing-overlay-capture-failed', duration: 10000 });
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisteners.push(fn);
+    });
+
+    void listen<{
+      placementMode?: string;
+      position?: string;
+      customX?: number;
+      customY?: number;
+    }>('fishing-overlay-position-changed', (event) => {
+      if (disposed || !event.payload) return;
+      const { placementMode, customX, customY } = event.payload;
+      if (typeof customX === 'number' && typeof customY === 'number') {
+        if (placementMode === 'desktop') {
+          setFishingOverlay({
+            position: 'custom',
+            desktopCustomX: Math.round(customX),
+            desktopCustomY: Math.round(customY),
+          });
+        } else {
           setFishingOverlay({
             position: 'custom',
             customX: Math.round(customX),
             customY: Math.round(customY),
           });
         }
-      },
-    ).then((fn) => {
+      }
+    }).then((fn) => {
       if (disposed) fn();
       else unlisteners.push(fn);
     });
@@ -238,22 +272,27 @@ export function useFishingOverlaySync(ready: boolean) {
     const visible = shouldShowFishingOverlay(
       fishingOverlay.enabled,
       fishingOverlay.showMode,
-      fishingActive,
+      fishingActive || harvest !== null,
       preview,
     );
 
     syncQueueRef.current?.enqueue({
       enabled: fishingOverlay.enabled,
       visible,
+      placementMode: fishingOverlay.placementMode,
       position: fishingOverlay.position,
       customX: fishingOverlay.customX ?? null,
       customY: fishingOverlay.customY ?? null,
+      desktopCustomX: fishingOverlay.desktopCustomX ?? null,
+      desktopCustomY: fishingOverlay.desktopCustomY ?? null,
       collapsed: fishingOverlay.collapsed,
       antiCapture: fishingOverlay.antiCapture,
       clickThroughLocked: fishingOverlay.clickThroughLocked,
       opacity: fishingOverlay.opacity / 100,
       headerHeight: 36,
       fishingActive,
+      watchHarvest,
+      harvest,
       preview,
       previewResetNonce: fishingOverlayPreviewResetNonce,
       language,
@@ -273,6 +312,8 @@ export function useFishingOverlaySync(ready: boolean) {
     fishingOverlayPreview,
     fishingOverlayPreviewResetNonce,
     fishingActive,
+    watchHarvest,
+    harvest,
     language,
     theme,
   ]);

@@ -28,10 +28,16 @@ pub struct FishingOverlayOptions {
     pub anti_capture: bool,
     #[serde(default = "default_position")]
     pub position: String,
+    #[serde(default = "default_placement_mode")]
+    pub placement_mode: String,
     #[serde(default)]
     pub custom_x: Option<f64>,
     #[serde(default)]
     pub custom_y: Option<f64>,
+    #[serde(default)]
+    pub desktop_custom_x: Option<f64>,
+    #[serde(default)]
+    pub desktop_custom_y: Option<f64>,
     #[serde(default)]
     pub collapsed: bool,
     #[serde(default)]
@@ -42,6 +48,10 @@ pub struct FishingOverlayOptions {
     pub header_height: f64,
     #[serde(default)]
     pub fishing_active: bool,
+    #[serde(default)]
+    pub watch_harvest: bool,
+    #[serde(default)]
+    pub harvest: Option<serde_json::Value>,
     #[serde(default)]
     pub preview: bool,
     #[serde(default)]
@@ -74,6 +84,16 @@ fn default_position() -> String {
     DEFAULT_POSITION.to_string()
 }
 
+fn default_placement_mode() -> String {
+    "game".to_string()
+}
+
+impl FishingOverlayOptions {
+    pub(super) fn is_desktop_mode(&self) -> bool {
+        self.placement_mode == "desktop"
+    }
+}
+
 fn default_opacity() -> f64 {
     0.84
 }
@@ -91,7 +111,7 @@ fn default_island_theme() -> String {
 }
 
 fn default_island_collapse_mode() -> String {
-    "never".to_string()
+    "pinned-header".to_string()
 }
 
 fn default_island_auto_collapse_sec() -> u32 {
@@ -109,13 +129,18 @@ impl Default for FishingOverlayOptions {
             visible: false,
             anti_capture: super::default_anti_capture(),
             position: default_position(),
+            placement_mode: default_placement_mode(),
             custom_x: None,
             custom_y: None,
+            desktop_custom_x: None,
+            desktop_custom_y: None,
             collapsed: false,
             click_through_locked: false,
             opacity: default_opacity(),
             header_height: default_header_height(),
             fishing_active: false,
+            watch_harvest: false,
+            harvest: None,
             preview: false,
             preview_reset_nonce: None,
             language: None,
@@ -136,6 +161,7 @@ impl Default for FishingOverlayOptions {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FishingOverlayDragResult {
+    pub placement_mode: String,
     pub position: String,
     pub custom_x: f64,
     pub custom_y: f64,

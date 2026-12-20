@@ -311,8 +311,10 @@ class FishingSharedTests(unittest.TestCase):
     def test_confirm_cast_entered_statuses(self) -> None:
         vision = SimpleNamespace(tool_tab_ready=True, is_tool_visible=lambda f: f == "tab_on")
         with patch.object(fs.task_time, "monotonic", side_effect=_FakeClock(0.5).monotonic):
-            ok = fs.confirm_cast_entered(_FakeRuntime(["tab_on", "tab_off"]), vision)
+            rt_ok = _FakeRuntime(["tab_on", "tab_off"])
+            ok = fs.confirm_cast_entered(rt_ok, vision)
             self.assertEqual(ok, fs.CastConfirmed(frame="tab_off"))
+            self.assertEqual(rt_ok.sleeps, [0.05, 0.05])
 
         stamina_kw = NO_STAMINA_KEYWORDS[0]
         with patch.object(fs.task_time, "monotonic", side_effect=_FakeClock(0.5).monotonic):
@@ -320,6 +322,111 @@ class FishingSharedTests(unittest.TestCase):
                 _FakeRuntime(["tab_on", "tab_off"], texts={"tab_off": stamina_kw}), vision,
             )
             self.assertEqual(stam, fs.CastConfirmStamina(frame="tab_off"))
+
+        # Fast-path skips stamina OCR only when food_vision is fully ready (ready + toast_ready)
+        # AND neither stamina alerts nor a language-agnostic center toast pill are active.
+        with patch.object(fs.task_time, "monotonic", side_effect=_FakeClock(0.5).monotonic):
+            rt_fast = _FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw})
+            fv_ok = _FakeFoodVision(hunger_zero=False)
+            fv_ok.toast_ready = True
+            self.assertEqual(
+                fs.confirm_cast_entered(rt_fast, vision, food_vision=fv_ok),
+                fs.CastConfirmed(frame="tab_off"),
+            )
+            self.assertEqual(rt_fast.sleeps, [0.05])
+            fv_no_toast = _FakeFoodVision(hunger_zero=False)
+            fv_no_toast.toast_ready = False
+            self.assertEqual(
+                fs.confirm_cast_entered(_FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), vision, food_vision=fv_no_toast),
+                fs.CastConfirmStamina(frame="tab_off"),
+            )
+            v_rod = SimpleNamespace(
+                tool_tab_ready=True, rod_action_ready=True,
+                is_tool_visible=lambda _f: False, is_fishing_rod_active=lambda _f: True,
+            )
+            # food_vision=None must not bypass OCR even when rod icon looks active.
+            self.assertEqual(
+                fs.confirm_cast_entered(_FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), v_rod),
+                fs.CastConfirmStamina(frame="tab_off"),
+            )
+            # ready=False with toast_ready=True cannot inspect toast inside FoodVision -> must run OCR.
+            fv_unready = _FakeFoodVision(ready=False, hunger_zero=False)
+            fv_unready.toast_ready = True
+            self.assertEqual(
+                fs.confirm_cast_entered(_FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), v_rod, food_vision=fv_unready),
+                fs.CastConfirmStamina(frame="tab_off"),
+            )
+            # ready=True + toast_ready=True + active rod skips OCR when no toast pill or alert is present.
+            fv_rod_ok = _FakeFoodVision(hud_visible=False, hunger_zero=False)
+            fv_rod_ok.toast_ready = True
+            self.assertEqual(
+                fs.confirm_cast_entered(_FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), v_rod, food_vision=fv_rod_ok),
+                fs.CastConfirmed(frame="tab_off"),
+            )
+            self.assertEqual(
+                fs.confirm_cast_entered(
+                    _FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), v_rod,
+                    food_vision=fv_no_toast,
+                ),
+                fs.CastConfirmStamina(frame="tab_off"),
+            )
+            self.assertEqual(
+                fs.confirm_cast_entered(
+                    _FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), v_rod,
+                    food_vision=_FakeFoodVision(hunger_zero=True),
+                ),
+                fs.CastConfirmStamina(frame="tab_off"),
+            )
+            fv_toast = _FakeFoodVision(hud_visible=False, hunger_zero=False)
+            fv_toast._state.low_stamina_toast = True
+            self.assertEqual(
+                fs.confirm_cast_entered(
+                    _FakeRuntime(["tab_off"], texts={"tab_off": stamina_kw}), v_rod, food_vision=fv_toast,
+                ),
+                fs.CastConfirmStamina(frame="tab_off"),
+            )
+            # Language-agnostic toast pill precheck catches English low-stamina toast even when
+            # FoodVision is ready + toast_ready (zh-CN template misses English text).
+            import cv2
+            import numpy as np
+            from maapetit.agent.stamina.vision import FoodVision
+
+            fv_real = FoodVision()
+            bright_frame = np.full((720, 1280, 3), 210, dtype=np.uint8)
+            black_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+            en_toast_frame = np.full((720, 1280, 3), 180, dtype=np.uint8)
+            en_toast_frame[162:208, 410:872] = (55, 55, 58)
+            cv2.putText(
+                en_toast_frame,
+                "You can't use tools when you're out of Strength.",
+                (422, 192),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.55,
+                (235, 235, 235),
+                1,
+                cv2.LINE_AA,
+            )
+            self.assertFalse(fv_real.has_center_toast_pill(bright_frame))
+            self.assertFalse(fv_real.has_center_toast_pill(black_frame))
+            self.assertTrue(fv_real.has_center_toast_pill(en_toast_frame))
+
+            fv_en = SimpleNamespace(
+                ready=True,
+                toast_ready=True,
+                inspect=lambda _f: SimpleNamespace(hud_visible=True, hunger_zero=False, low_stamina_toast=False),
+                has_center_toast_pill=fv_real.has_center_toast_pill,
+            )
+            rt_en = SimpleNamespace(
+                stopped=False,
+                sleep=lambda _s: None,
+                capture=lambda: en_toast_frame,
+                find_text=lambda kws, **_kw: object() if any("out of strength" in k.lower() for k in kws) else None,
+            )
+            v_en = SimpleNamespace(tool_tab_ready=True, rod_action_ready=True, is_tool_visible=lambda _f: False, is_fishing_rod_active=lambda _f: True)
+            self.assertEqual(
+                fs.confirm_cast_entered(rt_en, v_en, food_vision=fv_en),  # type: ignore[arg-type]
+                fs.CastConfirmStamina(frame=en_toast_frame),
+            )
 
         with patch.object(fs.task_time, "monotonic", side_effect=_FakeClock(1.2).monotonic):
             unconf = fs.confirm_cast_entered(
@@ -675,6 +782,8 @@ class FishingSharedTests(unittest.TestCase):
             record_patrol_tick=lambda *_a, **_kw: None,
             record_verify_result=lambda **_kw: None,
             record_aim_outcome=lambda *_a, **_kw: None,
+            begin_flick=lambda *_a, **_kw: None,
+            finish_flick=lambda *_a, **_kw: None,
         )
         sampler = SimpleNamespace(
             submit=lambda *_a, **_kw: None,
@@ -750,7 +859,7 @@ class FishingSharedTests(unittest.TestCase):
             submitted_samples[0]["extra_meta"],
             {
                 "target_quality": "all",
-                "cast_strategy": "center_recheck",
+                "cast_strategy": "flick_cast",
                 "ocean_side": "right",
                 "ocean_mode": "ai_seg",
             },
@@ -800,8 +909,11 @@ class FishingSharedTests(unittest.TestCase):
         net_guard = SimpleNamespace(check_and_recover=lambda *_a, **_kw: net_ok)
         action = bf_mod.BazaarBridgeFishingAction()
 
+        watch = bf_mod.FishingCatchWatch(53, 0.0)
+
         def _finish_and_stop(*_a, **_kw):
             rt.stopped = True
+            blocking.side_effect = AssertionError("a confirmed catch must not wait on task control")
             return fs.CastCaught(
                 name="月光鱼",
                 rarity="gold",
@@ -820,6 +932,9 @@ class FishingSharedTests(unittest.TestCase):
             ),
             patch.object(bf_mod, "submit_aim_samples"),
             patch.object(action, "_finish_cast_and_reel", side_effect=_finish_and_stop),
+            patch("maapetit.agent.client_events._write_event_line") as emit,
+            patch.object(bf_mod, "active_clock", return_value=lambda: 301.0),
+            patch.object(bf_mod.task_time, "monotonic", return_value=301.0) as blocking,
         ):
             spot_res = action._fish_current_spot(
                 rt, ad, SimpleNamespace(reticle_ready=False),
@@ -830,9 +945,14 @@ class FishingSharedTests(unittest.TestCase):
                 side="north", spot_label="北岸西角", max_catches=5, catches=0, casts=0,
                 bite_timeout=10.0, reel_timeout=10.0, auto_eat=False, record_harvest=True,
                 avoid_competition=False, harvest_counts=harvest_counts, stats=stats,
-                stats_tracker=stats_tracker, network_guard=net_guard,
+                stats_tracker=stats_tracker, network_guard=net_guard, catch_watch=watch,
             )
 
+        self.assertEqual(
+            [json.loads(call.args[0].removeprefix("__MAAPETIT_FISHING_NO_CATCH_V2__"))
+             for call in emit.call_args_list],
+            [{"task": 53, "cycle": 1, "active": active} for active in (True, False)],
+        )
         self.assertEqual(spot_res, bf_mod.SpotStopped(catches=1, casts=1, eats=0))
         self.assertEqual(dict(harvest_counts), {"月光鱼": 1})
         stats_tracker.note_new_catch.assert_called_once_with()

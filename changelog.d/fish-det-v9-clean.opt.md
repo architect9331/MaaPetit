@@ -1,0 +1,1 @@
+- (自动钓鱼) 升级鱼影检测模型至纯净重训 v9，剔除早期未审核脏数据并补强瞄准圈遮挡与多光照识别，显著降低海钓误检并提升夜间召回率（感谢 @Kimor4h、@CoffeeRong、@sssxks、@6078HITHEDAY、@yayoinoyume 参与遥测面板数据标注）。 @architect9331

@@ -20,6 +20,7 @@ import numpy as np
 from maapetit.agent.img_types import Frame
 from maapetit.agent.client_config import node_action_params
 from maapetit.agent.task_control import task_time
+from maapetit.agent.zh_text import normalize_zh_ocr
 
 if TYPE_CHECKING:
     from maapetit.agent.daily.runtime import OCRHit
@@ -84,7 +85,7 @@ TOP_RIGHT_HUD_ROI = (860, 0, 420, 120)
 BOTTOM_LEFT_HUD_ROI = (0, 610, 220, 110)
 CENTER_DIALOG_ROI = (320, 180, 640, 380)
 LOGIN_TOAST_ROI = (380, 70, 520, 140)
-POPUP_DISMISS_ROI = (380, 520, 520, 170)
+POPUP_DISMISS_ROI = (300, 520, 680, 200)
 RIGHT_RECONNECT_FALLBACK_XY = (752, 454)
 
 NETWORK_DISCONNECT_TEXT_KEYWORDS = (
@@ -493,7 +494,7 @@ def classify_network_disconnect_hits(
     vscale = _clamp_vscale(vertical_scale)
     parsed: list[tuple[str, tuple[int, int] | None]] = []
     for hit in hits:
-        text = hit.text.strip()
+        text = normalize_zh_ocr(hit.text.strip())
         if not text:
             continue
         parsed.append((text, _valid_hit_center(hit)))

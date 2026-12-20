@@ -1,3 +1,7 @@
+import { scheduleIslandCollapse } from '@/utils/islandIdle';
+import { HarvestIsland, HarvestIcon } from './HarvestIsland';
+import type { HarvestActivity } from '@/utils/harvestIsland';
+import { islandGlass } from '@/utils/islandGlass';
 import {
   useCallback,
   useEffect,
@@ -10,9 +14,28 @@ import {
 } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { ChevronDown, ChevronUp, CircleDot, Fish, Lock, Unlock } from 'lucide-react';
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  ChevronDown,
+  CircleDot,
+  Fish,
+  GitCompareArrows,
+  Layers,
+  Lock,
+  Route,
+  TrendingUp,
+  Unlock,
+} from 'lucide-react';
 import clsx from 'clsx';
+import './FishingDynamicIsland.css';
+import { useTranslation } from 'react-i18next';
+import { uiLanguage } from '@/i18n';
+import { useIslandMotion } from '@/hooks/useIslandMotion';
 
+import type { FishingStatsResponse } from '@/components/FishingReportPanel';
+import { IslandComparisonDrawer } from '@/components/fishing/IslandComparisonDrawer';
+import { IslandStrategyDrawer, type StrategySelection } from '@/components/fishing/IslandStrategyDrawer';
 import {
   IslandDotOrb,
   IslandLiveActivityBar,
@@ -24,22 +47,31 @@ import { IslandSpeciesDrawer } from '@/components/fishing/IslandSpeciesDrawer';
 import { IslandTrendChart } from '@/components/fishing/IslandTrendChart';
 import { NumberRoller } from '@/components/fishing/NumberRoller';
 import type { DebugTelemetryState } from '@/utils/debugOverlayModel';
+import { formatAppVersionTag } from '@/utils/fishingComparison';
 import {
   buildIslandLiveActivity,
   isSameIslandLiveActivity,
   type IslandLiveActivityView,
 } from '@/utils/fishingIslandTelemetry';
-import type { FishingOverlayViewModel } from '@/utils/fishingOverlayStats';
+import type {
+  FishingOverlayDataScope,
+  FishingOverlayViewModel,
+} from '@/utils/fishingOverlayStats';
 import type { FishingIslandCollapseMode, FishingIslandTheme } from '@/types/config';
 import { isTauri } from '@/utils/paths';
 
 export type IslandVisualState = 'dot' | 'pill' | 'expanded' | 'toast';
+export type IslandDrawerTab = 'realtime' | 'sessions' | 'versions' | 'strategy';
 
 export interface FishingDynamicIslandProps {
+  harvest?: HarvestActivity | null;
   rootRef: RefObject<HTMLDivElement | null>;
   headerRef: RefObject<HTMLDivElement | null>;
   fitTransformStyle?: CSSProperties;
   vm: FishingOverlayViewModel;
+  stats: FishingStatsResponse | null;
+  dataScope: FishingOverlayDataScope;
+  onDataScopeChange: (next: FishingOverlayDataScope) => void;
   visible?: boolean;
   hasStats?: boolean;
   position: string;
@@ -57,6 +89,7 @@ export interface FishingDynamicIslandProps {
   onStartDrag: () => Promise<void> | void;
   onFocusGame: () => void;
   onVisualStateChange?: (next: IslandVisualState) => void;
+  onDrawerTabChange?: (next: IslandDrawerTab) => void;
 }
 
 function resolveGlassTheme(
@@ -75,7 +108,7 @@ function resolveGlassTheme(
 }
 
 function formatNumber(n: number): string {
-  return n.toLocaleString('zh-CN');
+  return n.toLocaleString(uiLanguage());
 }
 
 function formatOneDecimal(n: number): string {
@@ -83,10 +116,14 @@ function formatOneDecimal(n: number): string {
 }
 
 export function FishingDynamicIsland({
+  harvest,
   rootRef,
   headerRef,
   fitTransformStyle,
   vm,
+  stats,
+  dataScope,
+  onDataScopeChange,
   visible = true,
   hasStats = true,
   position,
@@ -104,7 +141,9 @@ export function FishingDynamicIsland({
   onStartDrag,
   onFocusGame,
   onVisualStateChange,
+  onDrawerTabChange,
 }: FishingDynamicIslandProps) {
+  const { t, i18n } = useTranslation();
   const telemetryRef = useRef<DebugTelemetryState | null>(null);
   const [live, setLive] = useState<IslandLiveActivityView>(() =>
     buildIslandLiveActivity(null, vm, fishingActive, preview),
@@ -113,6 +152,11 @@ export function FishingDynamicIsland({
   const [visualState, setVisualState] = useState<IslandVisualState>(() =>
     collapseMode === 'hover-only' ? 'dot' : 'pill',
   );
+  const [drawerTab, setDrawerTab] = useState<IslandDrawerTab>('realtime');
+  // 收起时卸载分析面板，保留筛选条件，避免在后台计算策略排名。
+  const [strategySelection, setStrategySelection] = useState<StrategySelection>({
+    selected: '', goal: 'speed', view: 'summary',
+  });
   const [toastInfo, setToastInfo] = useState<IslandRareToastInfo | null>(null);
 
   const vmRef = useRef(vm);
@@ -123,12 +167,13 @@ export function FishingDynamicIsland({
   previewRef.current = preview;
 
   const hoveredRef = useRef(false);
+  const pinnedHeader = collapseMode === 'pinned-header';
   const draggingRef = useRef(false);
   const lastActivityMsRef = useRef<number>(Date.now());
   const prevFishingActiveRef = useRef<boolean>(fishingActive);
   const statsInitializedRef = useRef<boolean>(false);
   const prevCatchSigRef = useRef<string>('');
-  const leaveTimerRef = useRef<number | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const pointerCleanupRef = useRef<(() => void) | null>(null);
 
@@ -147,55 +192,73 @@ export function FishingDynamicIsland({
     setLive((prev) => (isSameIslandLiveActivity(prev, computed) ? prev : computed));
   }, []);
 
-  // `vm` / `fishingActive` / `preview` 变更时刷新派生过程条（已做浅比较去重）
+  // `vm` / `fishingActive` / `preview` / `i18n.language` 变更时刷新派生过程条（已做浅比较去重）
   useEffect(() => {
     const computed = buildIslandLiveActivity(telemetryRef.current, vm, fishingActive, preview);
     setLive((prev) => (isSameIslandLiveActivity(prev, computed) ? prev : computed));
-  }, [vm, fishingActive, preview]);
+  }, [vm, fishingActive, preview, i18n.language]);
 
-  // 在 effect 中同步视觉形态到父组件，避免在 setState updater 内同步调用父级 setState
+  // 在 effect 中同步视觉形态与抽屉页签到父组件，避免在 setState updater 内同步调用父级 setState
   useEffect(() => {
     onVisualStateChange?.(visualState);
   }, [visualState, onVisualStateChange]);
 
+  useEffect(() => {
+    onDrawerTabChange?.(drawerTab);
+  }, [drawerTab, onDrawerTabChange]);
+
   // 订阅与调试浮窗同源的实时遥测事件（高频帧经浅比较去重，且折线图/鱼种抽屉已 memo 隔离）
   useEffect(() => {
-    if (!isTauri() || !visible) return;
+    if (!isTauri() || !visible || harvest) return;
     let disposed = false;
-    const unlisteners: Array<() => void> = [];
-
-    void invoke<{ latestState?: DebugTelemetryState | null }>('get_debug_overlay_snapshot')
-      .then((snap) => {
-        if (!disposed && snap?.latestState) {
-          syncLiveFromTelemetry(snap.latestState);
-        }
-      })
-      .catch(() => {});
-
+    let receivedLive = false;
+    let unlisten: (() => void) | undefined;
+    // 先订阅，再读取初始快照。实时事件优先，避免切回钓鱼后进度倒退。
     void listen<DebugTelemetryState>('debug-overlay-telemetry', (event) => {
       if (!disposed && event.payload) {
+        receivedLive = true;
         syncLiveFromTelemetry(event.payload);
       }
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisteners.push(fn);
+    }).then(async (off) => {
+      if (disposed) return off();
+      unlisten = off;
+      if (receivedLive) return;
+      const snap = await invoke<{ latestState?: DebugTelemetryState | null }>('get_debug_overlay_snapshot');
+      if (!disposed && !receivedLive && snap?.latestState) {
+        syncLiveFromTelemetry(snap.latestState);
+      }
+    }).catch(() => {
+      // 遥测不可用时保留账本视图。
     });
 
     return () => {
       disposed = true;
-      unlisteners.forEach((fn) => fn());
+      unlisten?.();
     };
-  }, [visible, syncLiveFromTelemetry]);
+  }, [visible, syncLiveFromTelemetry, harvest]);
 
   // 收缩模式变化时同步形态
   useEffect(() => {
-    if (collapseMode === 'never' && (visualState === 'dot' || visualState === 'toast')) {
+    if ((collapseMode === 'never' || pinnedHeader) && (visualState === 'dot' || visualState === 'toast')) {
       setVisualState('pill');
     } else if (collapseMode === 'hover-only' && visualState === 'pill' && !hoveredRef.current) {
       setVisualState('dot');
     }
     markActivity();
-  }, [collapseMode, visualState, markActivity]);
+  }, [collapseMode, pinnedHeader, visualState, markActivity]);
+
+  const cancelHover = useCallback(() => {
+    if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (pinnedHeader && (!visible || clickThroughLocked)) {
+      hoveredRef.current = false;
+      setVisualState('pill');
+    }
+    return cancelHover;
+  }, [collapseMode, pinnedHeader, visible, clickThroughLocked, cancelHover]);
 
   // 若用户在设置中勾选了「启动自动钓鱼时自动展开全图」，挂机开始时自动展开
   useEffect(() => {
@@ -213,17 +276,12 @@ export function FishingDynamicIsland({
       return;
     }
     const timeoutMs = Math.max(5, autoCollapseSec) * 1000;
-    const timer = window.setInterval(() => {
-      if (hoveredRef.current || draggingRef.current) {
-        lastActivityMsRef.current = Date.now();
-        return;
-      }
-      if (Date.now() - lastActivityMsRef.current >= timeoutMs) {
-        setVisualState('dot');
-      }
-    }, 500);
-    return () => window.clearInterval(timer);
-  }, [visible, collapseMode, autoCollapseSec, visualState]);
+    return scheduleIslandCollapse(timeoutMs, lastActivityMsRef, () => {
+      if (!hoveredRef.current && !draggingRef.current) return false;
+      markActivity();
+      return true;
+    }, () => setVisualState('dot'));
+  }, [visible, collapseMode, autoCollapseSec, visualState, markActivity]);
 
   // 收缩为点时，若钓获金/紫/焕彩稀有鱼，短暂弹出 2.8s 灵动提醒后自动收回
   useEffect(() => {
@@ -266,7 +324,6 @@ export function FishingDynamicIsland({
 
   useEffect(() => {
     return () => {
-      if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
       pointerCleanupRef.current?.();
       pointerCleanupRef.current = null;
@@ -280,36 +337,17 @@ export function FishingDynamicIsland({
   // 注意：透明 WebView2 窗口上严禁在根元素使用外阴影（outer box-shadow）或根 backdrop-filter，
   // 否则外阴影会溢入圆角外的矩形透明区域形成黑色暗底与色差。全部高光仅用 inset 内阴影实现！
   const shellSurfaceStyle: CSSProperties = useMemo(() => {
-    if (resolvedTheme === 'light') {
-      return {
-        background: `linear-gradient(155deg, rgba(247, 250, 255, ${alpha.toFixed(2)}), rgba(235, 243, 253, ${(alpha * 0.96).toFixed(2)}))`,
-        borderColor: live.danger ? 'rgba(244, 63, 94, 0.78)' : 'rgba(255, 255, 255, 0.86)',
-        boxShadow:
-          'inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 -1px 0 rgba(148, 163, 184, 0.24)',
-      };
-    }
-    if (resolvedTheme === 'aurora') {
-      return {
-        background: `linear-gradient(145deg, rgba(20, 26, 54, ${alpha.toFixed(2)}), rgba(26, 20, 56, ${(alpha * 0.96).toFixed(2)}), rgba(12, 36, 54, ${alpha.toFixed(2)}))`,
-        borderColor: live.danger ? 'rgba(251, 113, 133, 0.78)' : 'rgba(165, 180, 252, 0.34)',
-        boxShadow:
-          'inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(2, 6, 23, 0.35)',
-      };
-    }
-    return {
-      background: `linear-gradient(155deg, rgba(16, 24, 40, ${alpha.toFixed(2)}), rgba(11, 18, 31, ${(alpha * 0.97).toFixed(2)}))`,
-      borderColor: live.danger ? 'rgba(251, 113, 133, 0.78)' : 'rgba(255, 255, 255, 0.22)',
-      boxShadow:
-        'inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 -1px 0 rgba(2, 6, 23, 0.42)',
-    };
+    return islandGlass(resolvedTheme, alpha, live.danger);
   }, [resolvedTheme, alpha, live.danger]);
 
   const handleMouseEnter = useCallback(() => {
     hoveredRef.current = true;
     markActivity();
-    if (leaveTimerRef.current !== null) {
-      window.clearTimeout(leaveTimerRef.current);
-      leaveTimerRef.current = null;
+    cancelHover();
+    if (pinnedHeader && !clickThroughLocked && visible && visualState === 'pill') {
+      hoverTimerRef.current = window.setTimeout(() => {
+        if (!draggingRef.current) setVisualState('expanded');
+      }, 220);
     }
     if (
       visualState === 'dot' &&
@@ -317,24 +355,29 @@ export function FishingDynamicIsland({
     ) {
       setVisualState('pill');
     }
-  }, [visualState, collapseMode, markActivity]);
+  }, [visualState, collapseMode, pinnedHeader, visible, clickThroughLocked, markActivity, cancelHover]);
 
   const handleMouseLeave = useCallback(() => {
     hoveredRef.current = false;
+    cancelHover();
     markActivity();
-    if (collapseMode === 'hover-only' && visualState === 'pill') {
-      if (leaveTimerRef.current !== null) window.clearTimeout(leaveTimerRef.current);
-      leaveTimerRef.current = window.setTimeout(() => {
+    if (pinnedHeader) {
+      hoverTimerRef.current = window.setTimeout(() => {
+        if (!draggingRef.current) setVisualState('pill');
+      }, 480);
+    } else if (collapseMode === 'hover-only' && visualState === 'pill') {
+      hoverTimerRef.current = window.setTimeout(() => {
         if (!hoveredRef.current && !draggingRef.current) {
           setVisualState((cur) => (cur === 'pill' ? 'dot' : cur));
         }
       }, 650);
     }
-  }, [collapseMode, visualState, markActivity]);
+  }, [collapseMode, visualState, pinnedHeader, markActivity, cancelHover]);
 
   const handlePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
       if (e.button !== 0) return;
+      if (pinnedHeader) cancelHover();
       const target = e.target as HTMLElement | null;
       if (target?.closest('[data-no-drag="true"]')) {
         markActivity();
@@ -367,6 +410,7 @@ export function FishingDynamicIsland({
           markActivity();
           void Promise.resolve(onStartDrag()).finally(() => {
             draggingRef.current = false;
+            if (pinnedHeader && !hoveredRef.current) setVisualState('pill');
             markActivity();
           });
         }
@@ -392,17 +436,27 @@ export function FishingDynamicIsland({
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
     },
-    [visualState, markActivity, onStartDrag, onFocusGame],
+    [visualState, markActivity, onStartDrag, onFocusGame, pinnedHeader, cancelHover],
   );
 
-  const actualEfficiency = vm.prevHour?.cph ?? vm.primaryModeCph;
+  const actualEfficiency =
+    dataScope === 'session'
+      ? vm.primaryModeCph
+      : (vm.prevHour?.cph ?? vm.primaryModeCph);
   const estEfficiency = vm.curHour?.cph ?? vm.primaryModeCph;
+  const activeSession = vm.activeSession ?? null;
+  const versionBadgeText = dataScope === 'session' && activeSession?.appVersion
+    ? formatAppVersionTag(activeSession.appVersion)
+    : '';
+  const deltaVsAvg = dataScope === 'session' ? (activeSession?.deltaVsAvgPct ?? null) : null;
 
   // 缩点态（dot）使用 160×44px 透明包装以避开 Windows 最小窗口宽度（SM_CXMINTRACK）强行拉伸，
   // 并根据停靠方位精准左/中/右对齐 44×44px 正圆灵动点。
-  const isDot = visualState === 'dot';
   const isToast = visualState === 'toast' && Boolean(toastInfo);
   const isExpanded = visualState === 'expanded';
+  const stage = useIslandMotion(rootRef, visualState === 'dot' ? 'dot' : isExpanded ? 'card' : 'summary',
+    position, 44, 484, isToast || !visible);
+  const isDot = stage === 'dot';
   const dotAlignClass =
     position === 'top-left' || position === 'bottom-left'
       ? 'justify-start'
@@ -443,6 +497,15 @@ export function FishingDynamicIsland({
       ref={rootRef}
       onMouseEnter={isDot ? undefined : handleMouseEnter}
       onMouseLeave={isDot ? undefined : handleMouseLeave}
+      data-glass={resolvedTheme}
+      data-danger={live.danger}
+      onPointerMove={isDot || isToast ? undefined : (event) => {
+        const el = event.currentTarget;
+        const rect = el.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        el.style.setProperty('--beam-x', ((event.clientX - rect.left) / rect.width * 100) + '%');
+        el.style.setProperty('--beam-y', ((event.clientY - rect.top) / rect.height * 100) + '%');
+      }}
       style={rootBoxStyle}
       className={clsx(
         'relative select-none',
@@ -455,7 +518,7 @@ export function FishingDynamicIsland({
         !isDot &&
           !isToast &&
           clsx(
-            'overflow-hidden rounded-[26px] border',
+            'fishing-glass overflow-hidden rounded-[26px] border',
             isLight ? 'text-slate-900' : 'text-slate-100',
           ),
       )}
@@ -463,7 +526,9 @@ export function FishingDynamicIsland({
       {isDot && (
         <IslandDotOrb
           headerRef={headerRef}
-          live={live}
+          icon={harvest ? <HarvestIcon scene={harvest.scene} className="size-4" /> : undefined}
+          live={harvest ? { ...live, danger: false, progressPct: 100, accentHex:
+            harvest.scene === 'shore' ? (isLight ? '#0369a1' : '#7dd3fc') : (isLight ? '#047857' : '#6ee7b7') } : live}
           resolvedTheme={resolvedTheme}
           alpha={alpha}
           onMouseEnter={handleMouseEnter}
@@ -481,23 +546,129 @@ export function FishingDynamicIsland({
         />
       )}
 
-      {!isDot && !isToast && (
+      {!isDot && !isToast && harvest && (
+        <HarvestIsland activity={harvest} headerRef={headerRef} onPointerDown={handlePointerDown}
+          expanded={isExpanded} light={isLight} locked={clickThroughLocked} onToggleLock={onToggleLock} />
+      )}
+      {!isDot && !isToast && !harvest && (
         <>
           <div
-            aria-hidden="true"
-            className="pointer-events-none absolute top-0 right-[12%] left-[12%] h-[1px]"
-            style={{
-              background:
-                'linear-gradient(90deg, transparent, rgba(255,255,255,0.62), transparent)',
-            }}
-          />
-
-          <div
+            data-island-header
             ref={headerRef}
             onPointerDown={handlePointerDown}
-            title="轻点展开/收起折线图与鱼种明细 · 按住拖动位置"
-            className="cursor-grab active:cursor-grabbing px-3.5 pt-2.5 pb-2.5 space-y-2"
+            title={t('fishingIsland.islandTapTitle')}
+            className="cursor-grab active:cursor-grabbing px-3.5 pt-2 pb-2.5 space-y-1.5"
           >
+            {/* 顶部微条：本次 / 今日 维度切换 + 场次耗时 + App 版本 + 较均效对比徽章 */}
+            <div className="flex items-center justify-between gap-2">
+              <div
+                className={clsx(
+                  'inline-flex items-center rounded-full border p-[1.5px]',
+                  isLight
+                    ? 'border-slate-300/80 bg-slate-900/[0.05]'
+                    : 'border-white/14 bg-white/[0.06]',
+                )}
+                data-no-drag="true"
+              >
+                {(
+                  [
+                    { key: 'session', label: '本次' },
+                    { key: 'today', label: '今日' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    data-no-drag="true"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      markActivity();
+                      onDataScopeChange(item.key);
+                      onFocusGame();
+                    }}
+                    className={clsx(
+                      'rounded-full px-2 py-[1px] text-[9.5px] font-bold leading-tight transition-colors',
+                      dataScope === item.key
+                        ? isLight
+                          ? 'bg-sky-500 text-white'
+                          : 'bg-sky-400/90 text-slate-950'
+                        : isLight
+                          ? 'text-slate-600 hover:text-slate-900'
+                          : 'text-slate-300 hover:text-white',
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5 min-w-0 text-[9.5px] tabular-nums">
+                {dataScope === 'session' ? (
+                  activeSession ? (
+                    <span
+                      className={clsx(
+                        'truncate font-medium',
+                        isLight ? 'text-slate-600' : 'text-slate-300/85',
+                      )}
+                    >
+                      {activeSession.modeLabel} · {activeSession.startedAtLabel} ·{' '}
+                      {activeSession.durationLabel}
+                    </span>
+                  ) : (
+                    <span className={isLight ? 'text-slate-500' : 'text-slate-400'}>
+                      本次自动化待开始
+                    </span>
+                  )
+                ) : (
+                  <span
+                    className={clsx(
+                      'truncate font-medium',
+                      isLight ? 'text-slate-600' : 'text-slate-300/85',
+                    )}
+                  >
+                    今日累计 · {vm.sessionsCount}场
+                  </span>
+                )}
+
+                {versionBadgeText && (
+                  <span
+                    className={clsx(
+                      'shrink-0 rounded-full border px-1.5 py-[0.5px] text-[8.5px] font-bold',
+                      isLight
+                        ? 'border-indigo-400/40 bg-indigo-500/12 text-indigo-700'
+                        : 'border-indigo-300/35 bg-indigo-400/18 text-indigo-200',
+                    )}
+                  >
+                    {versionBadgeText}
+                  </span>
+                )}
+
+                {deltaVsAvg !== null && (
+                  <span
+                    title="本次效率较历史均值涨跌幅"
+                    className={clsx(
+                      'inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-[0.5px] text-[8.5px] font-bold',
+                      deltaVsAvg >= 0
+                        ? isLight
+                          ? 'bg-emerald-500/16 text-emerald-700'
+                          : 'bg-emerald-400/20 text-emerald-300'
+                        : isLight
+                          ? 'bg-rose-500/16 text-rose-700'
+                          : 'bg-rose-400/20 text-rose-300',
+                    )}
+                  >
+                    {deltaVsAvg >= 0 ? (
+                      <ArrowUpRight className="h-2.5 w-2.5" />
+                    ) : (
+                      <ArrowDownRight className="h-2.5 w-2.5" />
+                    )}
+                    较均{deltaVsAvg > 0 ? '+' : ''}
+                    {formatOneDecimal(deltaVsAvg)}%
+                  </span>
+                )}
+              </div>
+            </div>
+
             {/* 上层：图标 + 4 核心滚动数字 KPI + 快捷控制 */}
             <div className="grid grid-cols-[auto_repeat(4,minmax(0,1fr))_auto] items-center gap-2">
               <div
@@ -526,11 +697,11 @@ export function FishingDynamicIsland({
                     isLight ? 'text-slate-500' : 'text-slate-400',
                   )}
                 >
-                  已钓鱼数
+                  {t('fishingIsland.caughtLabel')}
                 </div>
                 <div className="mt-0.5 flex items-baseline gap-0.5 text-[14px] font-extrabold leading-none">
                   <NumberRoller value={formatNumber(vm.totalCatches)} />
-                  <span className="text-[9.5px] font-semibold opacity-70">条</span>
+                  <span className="text-[9.5px] font-semibold opacity-70">{t('fishingIsland.countUnit')}</span>
                 </div>
               </div>
 
@@ -541,7 +712,7 @@ export function FishingDynamicIsland({
                     isLight ? 'text-slate-500' : 'text-slate-400',
                   )}
                 >
-                  实际效率
+                  {t('fishingIsland.actualEfficiency')}
                 </div>
                 <div
                   className={clsx(
@@ -552,7 +723,7 @@ export function FishingDynamicIsland({
                   <NumberRoller
                     value={actualEfficiency > 0 ? formatOneDecimal(actualEfficiency) : '—'}
                   />
-                  <span className="text-[9px] font-semibold opacity-75">/时</span>
+                  <span className="text-[9px] font-semibold opacity-75">{t('fishingIsland.perHour')}</span>
                 </div>
               </div>
 
@@ -563,7 +734,7 @@ export function FishingDynamicIsland({
                     isLight ? 'text-slate-500' : 'text-slate-400',
                   )}
                 >
-                  预估效率
+                  {t('fishingIsland.estimatedEfficiency')}
                 </div>
                 <div
                   className={clsx(
@@ -574,7 +745,7 @@ export function FishingDynamicIsland({
                   <NumberRoller
                     value={estEfficiency > 0 ? formatOneDecimal(estEfficiency) : '—'}
                   />
-                  <span className="text-[9px] font-semibold opacity-75">/时</span>
+                  <span className="text-[9px] font-semibold opacity-75">{t('fishingIsland.perHour')}</span>
                 </div>
               </div>
 
@@ -585,7 +756,7 @@ export function FishingDynamicIsland({
                     isLight ? 'text-slate-500' : 'text-slate-400',
                   )}
                 >
-                  预计收益
+                  {t('fishingIsland.estimatedIncome')}
                 </div>
                 <div
                   className={clsx(
@@ -615,8 +786,8 @@ export function FishingDynamicIsland({
                   }}
                   title={
                     clickThroughLocked
-                      ? '已锁定全窗穿透（按住 Alt 悬停可解锁）'
-                      : '点击锁定全窗穿透'
+                      ? t('fishingIsland.lockTitleIslandOn')
+                      : t('fishingIsland.lockTitleIslandOff')
                   }
                   className={clsx(
                     'flex h-6 w-6 items-center justify-center rounded-lg transition-colors',
@@ -634,7 +805,7 @@ export function FishingDynamicIsland({
                   )}
                 </button>
 
-                {collapseMode !== 'never' && (
+                {!pinnedHeader && collapseMode !== 'never' && (
                   <button
                     type="button"
                     data-no-drag="true"
@@ -643,7 +814,7 @@ export function FishingDynamicIsland({
                       setVisualState('dot');
                       onFocusGame();
                     }}
-                    title="立即收缩为灵动点"
+                    title={t('fishingIsland.collapseNow')}
                     className={clsx(
                       'flex h-6 w-6 items-center justify-center rounded-lg transition-colors',
                       isLight
@@ -664,7 +835,8 @@ export function FishingDynamicIsland({
                     setVisualState(isExpanded ? 'pill' : 'expanded');
                     onFocusGame();
                   }}
-                  title={isExpanded ? '收起为灵动胶囊' : '向下展开折线图与鱼种'}
+                  aria-expanded={isExpanded}
+                  title={isExpanded ? t('fishingIsland.collapseCapsule') : t('fishingIsland.expandChart')}
                   className={clsx(
                     'flex h-6 w-6 items-center justify-center rounded-lg transition-colors',
                     isLight
@@ -672,11 +844,7 @@ export function FishingDynamicIsland({
                       : 'text-slate-300 hover:bg-white/10 hover:text-white',
                   )}
                 >
-                  {isExpanded ? (
-                    <ChevronUp className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  )}
+                  <ChevronDown className="island-chevron h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
@@ -684,24 +852,94 @@ export function FishingDynamicIsland({
             <IslandLiveActivityBar live={live} isLight={isLight} />
           </div>
 
-          {isExpanded && (
-            <div
+          {stage === 'card' && (
+            <div data-island-body inert={!isExpanded}
               className={clsx(
-                'border-t px-3.5 pt-2.5 pb-3 space-y-2.5',
+                'fishing-detail border-t px-3.5 pt-2 pb-3 space-y-2',
                 isLight ? 'border-slate-900/10' : 'border-white/10',
               )}
             >
-              <IslandTrendChart
-                slots={vm.hourlySlots}
-                isLight={isLight}
-                onInteract={markActivity}
-              />
-              <IslandSpeciesDrawer
-                vm={vm}
-                isLight={isLight}
-                clickThroughLocked={clickThroughLocked}
-                onInteract={markActivity}
-              />
+              {/* 抽屉视图切换：实时趋势 | 场次对比 | 版本对比 | 策略分析 */}
+              <div
+                className={clsx(
+                  'grid grid-cols-4 gap-1 rounded-[12px] border p-0.5',
+                  isLight
+                    ? 'border-slate-300/75 bg-slate-900/[0.04]'
+                    : 'border-white/12 bg-white/[0.04]',
+                )}
+                data-no-drag="true"
+              >
+                {(
+                  [
+                    { key: 'realtime', label: '实时趋势', icon: TrendingUp },
+                    { key: 'sessions', label: '场次对比', icon: GitCompareArrows },
+                    { key: 'versions', label: '版本对比', icon: Layers },
+                    { key: 'strategy', label: '策略分析', icon: Route },
+                  ] as const
+                ).map((tab) => {
+                  const Icon = tab.icon;
+                  const active = drawerTab === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      aria-pressed={active}
+                      type="button"
+                      data-no-drag="true"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        markActivity();
+                        setDrawerTab(tab.key);
+                        onFocusGame();
+                      }}
+                      className={clsx(
+                        'inline-flex items-center justify-center gap-1 rounded-[9px] py-1 text-[10px] font-bold transition-colors',
+                        active
+                          ? isLight
+                            ? 'bg-white text-sky-700 shadow-xs'
+                            : 'bg-white/14 text-white'
+                          : isLight
+                            ? 'text-slate-600 hover:bg-white/50 hover:text-slate-900'
+                            : 'text-slate-400 hover:bg-white/[0.07] hover:text-slate-200',
+                      )}
+                    >
+                      <Icon className="h-3 w-3" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {drawerTab === 'realtime' ? (
+                <>
+                  <IslandTrendChart
+                    slots={vm.hourlySlots}
+                    isLight={isLight}
+                    onInteract={markActivity}
+                  />
+                  <IslandSpeciesDrawer
+                    vm={vm}
+                    isLight={isLight}
+                    clickThroughLocked={clickThroughLocked}
+                    scope={dataScope}
+                    onInteract={markActivity}
+                  />
+                </>
+              ) : drawerTab === 'strategy' ? (
+                <IslandStrategyDrawer
+                  stats={stats}
+                  isLight={isLight}
+                  onInteract={markActivity}
+                  selection={strategySelection}
+                  onSelect={setStrategySelection}
+                />
+              ) : (
+                <IslandComparisonDrawer
+                  stats={stats}
+                  mode={drawerTab}
+                  isLight={isLight}
+                  onInteract={markActivity}
+                />
+              )}
             </div>
           )}
         </>

@@ -27,6 +27,7 @@ import numpy as np
 
 from maa.custom_action import CustomAction
 
+from maapetit.agent.client_events import report_tree_count, tree_task
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent import diagnostics
 from maapetit.agent.daily.exploration import DialogueDetector, PickupDetector
@@ -39,6 +40,11 @@ from maapetit.agent.ui_overlays import (
 from maapetit.agent.stamina import FoodVision, StaminaService
 from maapetit.agent.game_view import display_profile
 from maapetit.agent.navigation.controller import ForegroundInput, relative_camera
+from maapetit.agent.navigation.line_route import (
+    YawSensitivity,
+    align_camera_to_line as _align_yaw_closed_loop,
+    turn_quarter as _turn_quarter_closed_loop,
+)
 from maapetit.agent.navigation.models import NavigationError
 from maapetit.agent.network_recovery import (
     NetworkFatal,
@@ -296,38 +302,17 @@ def _align_camera_grid_yaw(
     max_iters: int = 7,
     tol_deg: float = YAW_ALIGN_TOL_DEG,
     calibration: TileLabCalibration | None = None,
+    yaw_calibration: YawSensitivity | None = None,
 ) -> float | None:
-    """Damped closed-loop horizontal camera alignment using 4-fold polygon-edge tile datum."""
-    prev_skew: float | None = None
-
-    for _ in range(max(1, int(max_iters))):
-        if runtime.stopped:
-            return prev_skew
-        frame = runtime.capture()
-        if frame is None:
-            return prev_skew
-        skew = estimate_grid_skew_deg(frame, preset=preset, calibration=calibration)
-        if skew is None:
-            return prev_skew
-        prev_skew = skew
-        if abs(skew) <= tol_deg:
-            return skew
-
-        raw_dx = int(round(skew * YAW_DAMPED_PX_PER_DEG))
-        dx = max(-220, min(220, raw_dx))
-        if abs(dx) < 16:
-            dx = 16 if skew >= 0.0 else -16
-        adapter.check()
-        relative_camera(runtime.controller, dx, 0)
-        runtime.sleep(YAW_CAMERA_SETTLE_S)
-
-    _pitch_to_top_down(runtime, adapter, steps=2, dy_step=160)
-    runtime.sleep(0.08)
-    final_frame = runtime.capture()
-    return (
-        estimate_grid_skew_deg(final_frame, preset=preset, calibration=calibration)
-        if final_frame is not None
-        else prev_skew
+    """Adaptive closed-loop horizontal camera alignment using 4-fold polygon-edge tile datum."""
+    return _align_yaw_closed_loop(
+        runtime,
+        adapter,
+        max_iters=max_iters,
+        tol_deg=tol_deg,
+        camera_move_fn=lambda *args, **kwargs: relative_camera(*args, **kwargs),
+        yaw_calibration=yaw_calibration,
+        skew_fn=lambda frame: estimate_grid_skew_deg(frame, preset=preset, calibration=calibration),
     )
 
 
@@ -338,25 +323,17 @@ def _rotate_camera_quarter_turn(
     quarter_turns: int,
     *,
     calibration: TileLabCalibration | None = None,
+    yaw_calibration: YawSensitivity | None = None,
 ) -> float | None:
     """Rotate horizontal camera by `k * 90 deg` (`+1` CCW ground, `-1` CW ground, `2` = 180 deg) and snap datum."""
-    k = int(quarter_turns)
-    if k == 0:
-        return _align_camera_grid_yaw(runtime, adapter, preset, max_iters=4, calibration=calibration)
-    turns = 2 if abs(k) >= 2 else 1
-    sign = 1 if k > 0 else -1
-    rem_dx = int(round(sign * turns * 90.0 * YAW_PX_PER_DEG))
-    adapter.check()
-    while rem_dx != 0 and not runtime.stopped:
-        chunk = max(-260, min(260, rem_dx))
-        relative_camera(runtime.controller, chunk, 0)
-        rem_dx -= chunk
-        runtime.sleep(0.055)
-    if runtime.stopped:
-        return None
-    runtime.sleep(YAW_CAMERA_SETTLE_S)
-    _pitch_to_top_down(runtime, adapter, steps=2, dy_step=160)
-    return _align_camera_grid_yaw(runtime, adapter, preset, max_iters=6, calibration=calibration)
+    return _turn_quarter_closed_loop(
+        runtime,
+        adapter,
+        quarter_turns,
+        camera_move_fn=lambda *args, **kwargs: relative_camera(*args, **kwargs),
+        yaw_calibration=yaw_calibration,
+        skew_fn=lambda frame: estimate_grid_skew_deg(frame, preset=preset, calibration=calibration),
+    )
 
 
 def _ensure_unoccluded_cardinal_view(
@@ -497,8 +474,13 @@ def chop_plan_zh(chop_hits: int, chop_interval_s: float, chop_hold_s: float) -> 
     return f"每棵挥斧 {max(1, int(chop_hits))} 次，间隔 {float(chop_interval_s):.1f}s"
 
 
-def chop_done_zh(chop_hits: int, chop_hold_s: float) -> str:
-    return f"长按挥斧 {float(chop_hold_s):.1f}s" if chop_hold_s > 0.0 else f"挥斧 {max(1, int(chop_hits))} 次"
+def pickup_plan_zh(pickup_hold_s: float | None) -> str:
+    return "自动拾取已关闭" if pickup_hold_s is None else f"长按拾取 {pickup_hold_s:.1f}s"
+
+
+def chop_done_zh(chop_hits: int, chop_hold_s: float, pickup_hold_s: float | None) -> str:
+    swing = f"长按挥斧 {chop_hold_s:.1f}s" if chop_hold_s > 0.0 else f"挥斧 {max(1, int(chop_hits))} 次"
+    return swing if pickup_hold_s is None else f"{swing} + 长按拾取"
 
 
 def _has_vitality_exhausted_toast(runtime: Runtime, frame: Frame | None) -> bool:
@@ -683,7 +665,7 @@ def _execute_chop_and_pickup(
     on_pickup_frame: Callable[[Frame], None] | None = None,
     chop_hits: int,
     chop_interval_s: float,
-    pickup_hold_s: float,
+    pickup_hold_s: float | None,
     auto_eat: bool,
     empty_tile_probe: Callable[[Frame], bool] | None = None,
     chop_hold_s: float = 0.0,
@@ -701,10 +683,14 @@ def _execute_chop_and_pickup(
     eaten_total = 0
 
     pre_frame = runtime.capture() if ref_frame is None else ref_frame
-    if pre_frame is not None and vision.axe_action_ready and not vision.is_axe_equipped(pre_frame, runtime=runtime):
-        if not ensure_axe_equipped(runtime, adapter, vision, frame=pre_frame):
-            return ("axe_lost", eaten_total, "north")
-        pre_frame = runtime.capture()
+    # Fast-path check on the pre-existing frame (zero extra captures when already holding the axe).
+    # Defer any actual tool-wheel recovery until after stamina recovery and turning to face the tree,
+    # so a settled post-turn frame can confirm the axe state first and any real wheel click happens
+    # while facing the trunk rather than an open lane.
+    axe_confirmed = (
+        not vision.axe_action_ready
+        or (pre_frame is not None and vision.is_axe_equipped(pre_frame, runtime=runtime))
+    )
 
     ok_stam, eaten_now, pre_frame = _ensure_stamina(
         runtime,
@@ -718,6 +704,8 @@ def _execute_chop_and_pickup(
     eaten_total += eaten_now
     if not ok_stam:
         return ("no_stamina", eaten_total, "north")
+    if eaten_now > 0 and vision.axe_action_ready:
+        axe_confirmed = pre_frame is not None and vision.is_axe_equipped(pre_frame, runtime=runtime)
 
     if forced_tree_dir in CARDINAL_DIRS:
         tree_dir = str(forced_tree_dir)
@@ -734,6 +722,16 @@ def _execute_chop_and_pickup(
         runtime.sleep(0.12 if face_wait_s is None else face_wait_s)
     else:
         runtime.sleep(0.06)
+
+    if not axe_confirmed and not runtime.stopped:
+        axe_frame = runtime.capture()
+        if axe_frame is not None:
+            if not vision.is_axe_equipped(axe_frame, runtime=runtime):
+                if not ensure_axe_equipped(runtime, adapter, vision, frame=axe_frame):
+                    return ("axe_lost", eaten_total, tree_dir)
+        elif pre_frame is not None:
+            if not ensure_axe_equipped(runtime, adapter, vision, frame=pre_frame):
+                return ("axe_lost", eaten_total, tree_dir)
 
     if chop_hold_s > 0.0:
         held_outcome, eaten_held = _hold_chop(
@@ -821,26 +819,29 @@ def _pickup_after_chop(
     runtime: Runtime,
     adapter: ForegroundInput,
     pickup_detector: PickupDetector | None,
-    pickup_hold_s: float,
+    pickup_hold_s: float | None,
     eaten_total: int,
     tree_dir: str,
     *,
     wait_s: float = 0.22,
     on_pickup_frame: Callable[[Frame], None] | None = None,
 ) -> tuple[str, int, str]:
-    """Hold `F` for the fallen tree's logs (twice while a pickup prompt still shows)."""
-    runtime.sleep(wait_s)
+    """A disabled pickup still needs the post-swing vitality check and blind route frame."""
+    if pickup_hold_s is not None:
+        runtime.sleep(wait_s)
     if runtime.stopped:
         return ("stopped", eaten_total, tree_dir)
-    _hold_binding_timed(adapter, "interact", max(0.20, float(pickup_hold_s)))
-    runtime.sleep(0.14)
+    if pickup_hold_s is not None:
+        _hold_binding_timed(adapter, "interact", max(0.20, pickup_hold_s))
+        runtime.sleep(0.14)
 
     post_frame = runtime.capture()
     if _has_vitality_exhausted_toast(runtime, post_frame):
         return ("vitality_exhausted", eaten_total, tree_dir)
 
     if (
-        post_frame is not None
+        pickup_hold_s is not None
+        and post_frame is not None
         and pickup_detector is not None
         and pickup_detector.ready
         and pickup_detector.detect(post_frame, runtime=runtime) is not None
@@ -1397,7 +1398,7 @@ def _execute_side_spur_chop_transaction(
     initial_frame: Frame,
     chop_hits: int,
     chop_interval_s: float,
-    pickup_hold_s: float,
+    pickup_hold_s: float | None,
     auto_eat: bool,
     walk_speed_px_s: float = WALK_SPEED_INIT_PX_S,
     chop_hold_s: float = 0.0,
@@ -1562,17 +1563,25 @@ def run_tree_chopping_loop(
 ) -> TreeChoppingResult:
     """Run one auto tree-chopping route; a manual stop always ends as `stopped`, never as success.
 
-    `route_style`: `"line"` follows the 绿茵场 white line on 耕种土路 (`tree_chopping_line_route`), `"tiles"`
-    the colored road tiles (`tile_preset`).
+    `route_style`: `"line"` follows the 绿茵场 white line on 耕种土路 (`tree_chopping_line_route`; with
+    `line_walk="side"` sideways, every tree on the `tree_side` side: `tree_chopping_side`), `"tiles"` the colored
+    road tiles (`tile_preset`).
 
     Stopping can also surface inside a step as an ordinary-looking outcome (an eat cut short reads as
     "no stamina", a capture as an empty frame), so the final result is re-checked against the stop flag.
     """
     if route_style == ROUTE_STYLE_LINE:
-        from .tree_chopping_line_route import run_line_route
-
         kwargs.pop("tile_preset", None)
-        result = run_line_route(runtime, adapter, vision, **kwargs)
+        line_walk = str(kwargs.pop("line_walk", None) or "forward").strip().lower()
+        tree_side = kwargs.pop("tree_side", "left")
+        if line_walk == "side":
+            from .tree_chopping_side import run_side_route
+
+            result = run_side_route(runtime, adapter, vision, tree_side=tree_side, **kwargs)
+        else:
+            from .tree_chopping_line_route import run_line_route
+
+            result = run_line_route(runtime, adapter, vision, **kwargs)
     else:
         result = _run_tree_chopping_route(runtime, adapter, vision, **kwargs)
     if runtime.stopped:
@@ -1590,7 +1599,7 @@ def _run_tree_chopping_route(
     chop_hits: int = DEFAULT_CHOP_HITS,
     chop_interval_s: float = DEFAULT_CHOP_INTERVAL_S,
     chop_hold_s: float = 0.0,
-    pickup_hold_s: float = DEFAULT_PICKUP_HOLD_S,
+    pickup_hold_s: float | None = DEFAULT_PICKUP_HOLD_S,
     walk_step_s: float = DEFAULT_WALK_STEP_S,
     auto_eat: bool = True,
     align_camera: bool = True,
@@ -1609,9 +1618,9 @@ def _run_tree_chopping_route(
         else food_vision
     )
     scale_fn = lambda: getattr(runtime, "capture_horizontal_scale", 1.0)  # noqa: E731
-    p_detector = (
-        PickupDetector(horizontal_scale_fn=scale_fn) if pickup_detector is None else pickup_detector
-    )
+    p_detector = pickup_detector
+    if p_detector is None and pickup_hold_s is not None:
+        p_detector = PickupDetector(horizontal_scale_fn=scale_fn)
     d_detector = (
         DialogueDetector(
             horizontal_scale_fn=scale_fn,
@@ -1623,6 +1632,7 @@ def _run_tree_chopping_route(
     trees_chopped = 0
     grid_steps = 0
     food_eaten = 0
+    yaw_cal = YawSensitivity()
 
     try:
         # 1. Auto-equip axe via Tab radial wheel if needed.
@@ -1650,7 +1660,9 @@ def _run_tree_chopping_route(
                 init_vis.foreground_canopy_ratio >= 0.16 or init_vis.center_canopy_ratio >= 0.20
             ):
                 q_try = preferred_quarter_turn_for_open_foreground(init_vis)
-                _rotate_camera_quarter_turn(runtime, adapter, preset, q_try, calibration=calibration)
+                _rotate_camera_quarter_turn(
+                    runtime, adapter, preset, q_try, calibration=calibration, yaw_calibration=yaw_cal
+                )
                 retry_f = runtime.capture()
                 if retry_f is not None:
                     pre_align_frame = retry_f
@@ -1665,7 +1677,9 @@ def _run_tree_chopping_route(
 
         # 4. Snap camera yaw to the tile grid and orient so the main road runs UP the screen (`W` = forward).
         if align_camera:
-            skew = _align_camera_grid_yaw(runtime, adapter, preset, max_iters=7, calibration=calibration)
+            skew = _align_camera_grid_yaw(
+                runtime, adapter, preset, max_iters=7, calibration=calibration, yaw_calibration=yaw_cal
+            )
             aligned_f = runtime.capture()
             if aligned_f is not None:
                 calibration = _refresh_calibration(aligned_f, preset, calibration, road_column=False)
@@ -1680,6 +1694,7 @@ def _run_tree_chopping_route(
                         preset,
                         q_orient,
                         calibration=calibration,
+                        yaw_calibration=yaw_cal,
                     )
                     re_f = runtime.capture()
                     if re_f is not None:
@@ -1692,7 +1707,7 @@ def _run_tree_chopping_route(
 
         runtime.log(
             f"自动砍树已启动（地砖方案：{preset.label_zh}，{chop_plan_zh(chop_hits, chop_interval_s, chop_hold_s)}，"
-            f"长按拾取 {float(pickup_hold_s):.1f}s）。"
+            f"{pickup_plan_zh(pickup_hold_s)}）。"
         )
         lighting = None if calibration is None else calibration.lighting
         if lighting is not None:
@@ -1762,7 +1777,9 @@ def _run_tree_chopping_route(
                 case NetworkRecovered():
                     if align_camera:
                         _pitch_to_top_down(runtime, adapter, steps=4, dy_step=180)
-                        _align_camera_grid_yaw(runtime, adapter, preset, max_iters=4, calibration=calibration)
+                        _align_camera_grid_yaw(
+                            runtime, adapter, preset, max_iters=4, calibration=calibration, yaw_calibration=yaw_cal
+                        )
                     prev_walk_frame = None
                     prev_rail_x = None
                     continue
@@ -1830,7 +1847,9 @@ def _run_tree_chopping_route(
                 drift = estimate_grid_skew_deg(frame, preset=preset, calibration=calibration)
                 if drift is not None and abs(drift) > YAW_DRIFT_RETRIM_DEG:
                     runtime.log(f"镜头偏转 {drift:+.1f}°，先按主路地砖回正镜头。", detail=True)
-                    _align_camera_grid_yaw(runtime, adapter, preset, max_iters=3, calibration=calibration)
+                    _align_camera_grid_yaw(
+                        runtime, adapter, preset, max_iters=3, calibration=calibration, yaw_calibration=yaw_cal
+                    )
                     prev_rail_x = None
                     refreshed = runtime.capture()
                     if refreshed is not None:
@@ -1959,6 +1978,7 @@ def _run_tree_chopping_route(
                 if outcome == "stopped":
                     break
                 trees_chopped += 1
+                report_tree_count(trees_chopped)
                 inline_done = True
                 inline_progress = 0.0
                 ahead_target_dy = None
@@ -1973,7 +1993,7 @@ def _run_tree_chopping_route(
                     else _ChopMemory(pred_dx=0.0, pred_dy=0.0)
                 )
                 last_tree_step = grid_steps
-                runtime.log(f"已完成第 {trees_chopped} 处砍树点（朝向 {tree_dir} {chop_done_zh(chop_hits, chop_hold_s)} + 长按拾取）。")
+                runtime.log(f"已完成第 {trees_chopped} 处砍树点（朝向 {tree_dir} {chop_done_zh(chop_hits, chop_hold_s, pickup_hold_s)}）。")
                 finished = _finish_tree(outcome)
                 if finished is not None:
                     return finished
@@ -2014,6 +2034,7 @@ def _run_tree_chopping_route(
                     break
                 if outcome != "no_tree":
                     trees_chopped += 1
+                    report_tree_count(trees_chopped)
                 # Walk back from the task tile onto the road column (the character faces the trunk, so the
                 # first tap turns around first), then remember the spur at its live offset so it is never
                 # chopped again.
@@ -2045,7 +2066,7 @@ def _run_tree_chopping_route(
                     continue
                 last_tree_step = grid_steps
                 runtime.log(
-                    f"已完成第 {trees_chopped} 处砍树点（{side_zh} 进站{chop_done_zh(chop_hits, chop_hold_s)} + 长按拾取）。"
+                    f"已完成第 {trees_chopped} 处砍树点（{side_zh} 进站{chop_done_zh(chop_hits, chop_hold_s, pickup_hold_s)}）。"
                 )
                 finished = _finish_tree(outcome)
                 if finished is not None:
@@ -2190,7 +2211,9 @@ def _run_tree_chopping_route(
                         c_view = observe_forward_view(c_frame, preset=preset, calibration=calibration)
 
                 q_corner = 1 if turn_dir == "east" else -1
-                _rotate_camera_quarter_turn(runtime, adapter, preset, q_corner, calibration=calibration)
+                _rotate_camera_quarter_turn(
+                    runtime, adapter, preset, q_corner, calibration=calibration, yaw_calibration=yaw_cal
+                )
                 _rotate_chop_memories(memories, q_corner)
                 ahead_target_dy = None
                 back_dir = rotate_cardinal_dir("south", q_corner) or "south"
@@ -2263,7 +2286,9 @@ def _run_tree_chopping_route(
                 found: tuple[str, int, Frame] | None = None
                 for side in peek_sides:
                     q_peek = 1 if side == "east" else -1
-                    _rotate_camera_quarter_turn(runtime, adapter, preset, q_peek, calibration=calibration)
+                    _rotate_camera_quarter_turn(
+                        runtime, adapter, preset, q_peek, calibration=calibration, yaw_calibration=yaw_cal
+                    )
                     peek_frame = runtime.capture()
                     if peek_frame is not None:
                         p_view = observe_forward_view(peek_frame, preset=preset, calibration=calibration)
@@ -2280,7 +2305,9 @@ def _run_tree_chopping_route(
                         ):
                             found = (side, q_peek, peek_frame)
                             break
-                    _rotate_camera_quarter_turn(runtime, adapter, preset, -q_peek, calibration=calibration)
+                    _rotate_camera_quarter_turn(
+                        runtime, adapter, preset, -q_peek, calibration=calibration, yaw_calibration=yaw_cal
+                    )
                 if found is not None:
                     side, q_peek, peek_frame = found
                     _rotate_chop_memories(memories, q_peek)
@@ -2333,6 +2360,10 @@ class TreeChoppingAction(CustomAction):
     """CustomAction entry point for top-down tile-guided auto tree chopping."""
 
     def run(self, context, argv) -> bool:
+        with tree_task(getattr(getattr(argv, "task_detail", None), "task_id", None)):
+            return self._run_route(context, argv)
+
+    def _run_route(self, context, argv) -> bool:
         params = parse_custom_param(argv.custom_action_param)
         runtime = Runtime(context)
         version = os.environ.get("PI_MAAPETIT_APP_VERSION", "").strip()[:32] or "未知"
@@ -2354,6 +2385,11 @@ class TreeChoppingAction(CustomAction):
                 runtime.log(f"盲砍配置错误：{err}")
                 return False
             return run_blind_tree_route(runtime, layout)
+        auto_pickup = params.get("auto_pickup", True)
+        if not isinstance(auto_pickup, bool):
+            runtime.log("请核对自动拾取设置。")
+            return False
+        pickup_hold_s = max(0.20, float(params.get("pickup_hold_s", DEFAULT_PICKUP_HOLD_S))) if auto_pickup else None
         if route_style == ROUTE_STYLE_LOW_ANGLE_BACKWARD:
             from .tree_chopping_low_angle import (
                 parse_low_angle_pitch_u,
@@ -2361,7 +2397,6 @@ class TreeChoppingAction(CustomAction):
             )
 
             chop_hold_s = _parse_chop_hold_s(params.get("chop_hold_s"))
-            pickup_hold_s = max(0.20, float(params.get("pickup_hold_s", DEFAULT_PICKUP_HOLD_S)))
             walk_step_s = max(0.08, float(params.get("walk_step_s", DEFAULT_WALK_STEP_S)))
             auto_eat = bool(params.get("auto_eat", True))
             max_trees = max(0, int(params.get("max_trees", DEFAULT_MAX_TREES)))
@@ -2428,8 +2463,9 @@ class TreeChoppingAction(CustomAction):
         if route_style == ROUTE_STYLE_LINE:
             from maapetit.agent.tree_chopping_line import parse_sun_hours
 
+            line_walk = "side" if str(params.get("line_walk") or "").strip().lower() == "side" else "forward"
             sunrise, sunset, sun_ok = parse_sun_hours(params.get("sunrise"), params.get("sunset"))
-            if not sun_ok:
+            if not sun_ok and line_walk == "forward":  # The sideways walk reads the light off the line itself.
                 runtime.log(
                     f"游戏日照设置无效（日出 {params.get('sunrise')!s}，日落 {params.get('sunset')!s}；"
                     "日落要晚于日出，白昼和夜晚都至少 6 小时），按游戏默认日出 07:00、日落 16:00 识别。"
@@ -2441,8 +2477,9 @@ class TreeChoppingAction(CustomAction):
                 "sunrise_h": sunrise,
                 "sunset_h": sunset,
                 "line_detector": line_detector,
+                "line_walk": line_walk,
+                "tree_side": "right" if str(params.get("tree_side") or "").strip().lower() == "right" else "left",
             }
-        pickup_hold_s = max(0.20, float(params.get("pickup_hold_s", DEFAULT_PICKUP_HOLD_S)))
         walk_step_s = max(0.08, float(params.get("walk_step_s", DEFAULT_WALK_STEP_S)))
         auto_eat = bool(params.get("auto_eat", True))
         align_camera = bool(params.get("align_camera", True))
@@ -2483,6 +2520,7 @@ class TreeChoppingAction(CustomAction):
 
         record_task_metrics(
             route_style=route_style,
+            line_walk=line_kwargs.get("line_walk"),
             trees_chopped=int(getattr(result, "trees_chopped", 0)),
             grid_steps=int(getattr(result, "grid_steps", 0)),
             eats=int(getattr(result, "food_eaten", 0)),

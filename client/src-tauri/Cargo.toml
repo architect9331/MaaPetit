@@ -66,7 +66,7 @@ winsafe = "0.0.28"
 zip = "7.2.0"
 
 [workspace.package]
-version = "2.7.1-maapetit.31"
+version = "2.7.1-maapetit.33"
 
 [package]
 name = "mxu"
@@ -89,6 +89,7 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = ["codegen"] }
 
 [dependencies]
+chrono.workspace = true
 maapetit-assets.workspace = true
 maapetit-app.workspace = true
 maapetit-account.workspace = true
@@ -105,7 +106,8 @@ base64.workspace = true
 qrcode.workspace = true
 maapetit-aggregator.workspace = true
 maapetit-core.workspace = true
-tauri = { version = "2", features = ["image-png", "image-ico", "tray-icon"] }
+# 2.11.4+ requires tauri-runtime-wry with the undecorated resize GDI leak fixed.
+tauri = { version = "2.11.4", features = ["image-png", "image-ico", "tray-icon", "macos-private-api"] }
 tauri-plugin-opener = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-dialog = "2"
@@ -126,12 +128,26 @@ tokio = { workspace = true, features = ["time"] }
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+semver.workspace = true
+tempfile = "3"
+reqwest = { workspace = true, features = ["json"] }
 
 [profile.release]
 # 保留行号级调试信息供崩溃回溯，避免完整 DWARF/PDB 符号显著拖慢发布编译与链接
 debug = "line-tables-only"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gdk = "0.18"
+gtk = "0.18"
+gdkwayland-sys = "0.18"
+wayland-client = { version = "0.31.15", features = ["system"] }
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+wayland-protocols-plasma = { version = "0.3.12", features = ["client"] }
+
 [target.'cfg(windows)'.dependencies]
+windows-version = "0.1.7"
+windows = { workspace = true }
+webview2-com = "0.38.2"
 reqwest = { workspace = true, features = ["blocking"] }
 winsafe = { workspace = true, features = [
     "advapi",

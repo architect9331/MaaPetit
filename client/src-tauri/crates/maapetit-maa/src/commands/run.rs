@@ -1,6 +1,6 @@
 //! Exclusive admission, one-shot preparation and native result collection.
 use super::maa_agent::Jobs;
-use super::types::{InstanceRuntime, MaaState, Prepared, TaskStatus};
+use super::types::{InstanceRuntime, MaaState, Prepared, TaskRunState, TaskStatus};
 use std::sync::Arc;
 
 #[derive(Debug)]
@@ -29,7 +29,7 @@ fn has_running_tasks(state: &MaaState) -> Result<bool, String> {
 
 /// Keep admission closed while removing calibration, including during task preparation.
 pub fn reset_flick_calibration(state: &MaaState, mode: &str, confirmed: bool) -> Result<usize, String> {
-    if !confirmed || !matches!(mode, "pond" | "coastal") {
+    if !confirmed || !matches!(mode, "pond" | "coastal" | "adaptive_pond" | "adaptive_coastal") {
         return Err("Invalid calibration reset request".into());
     }
     let root = maapetit_storage::get_app_data_dir()?;
@@ -38,6 +38,108 @@ pub fn reset_flick_calibration(state: &MaaState, mode: &str, confirmed: bool) ->
         return Err("Stop all tasks before resetting calibration".into());
     }
     clear_flick_files(&root, mode).map_err(|e| e.to_string())
+}
+
+/// Remove the independent cast-aim calibration for one mode at every resolution.
+/// This stays separate from the legacy flick cache and from the other mode.
+pub fn reset_cast_aim_calibration(state: &MaaState, mode: &str, confirmed: bool) -> Result<usize, String> {
+    if !confirmed || !matches!(mode, "pond" | "coastal") {
+        return Err("Invalid cast-aim calibration reset request".into());
+    }
+    let root = maapetit_storage::get_app_data_dir()?;
+    let installing = state.installing.lock().map_err(|e| e.to_string())?;
+    if *installing || has_running_tasks(state)? {
+        return Err("Stop all tasks before resetting calibration".into());
+    }
+    clear_cast_aim_files(&root, mode).map_err(|e| e.to_string())
+}
+
+fn clear_cast_aim_files(root: &std::path::Path, mode: &str) -> std::io::Result<usize> {
+    use std::{fs, io};
+    let mut dir = root.to_path_buf();
+    for part in ["config", "cast_aim_v2"] {
+        dir.push(part);
+        let metadata = match dir.symlink_metadata() {
+            Ok(metadata) => metadata,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e),
+        };
+        #[cfg(windows)]
+        let redirected = std::os::windows::fs::MetadataExt::file_attributes(&metadata) & 0x400 != 0;
+        #[cfg(not(windows))]
+        let redirected = metadata.is_symlink();
+        if redirected || !metadata.is_dir() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "Invalid calibration directory"));
+        }
+    }
+    let prefixes = [
+        format!("{mode}-"),
+        format!("local-{mode}-"),
+        format!("reach-{mode}-"),
+    ];
+    let scoped_prefixes = [
+        (format!("view-{mode}-"), true),
+        // MovingSpeedStore writes both the unscoped
+        // speed-{mode}-{W}x{H}.json and per-direction
+        // speed-{mode}-{W}x{H}-{sector}.json.  The direction is part of the
+        // filename suffix, so it must be validated before deleting.
+        (format!("speed-{mode}-"), false),
+    ];
+    let sectors = [
+        "right", "down_right", "down", "down_left",
+        "left", "up_left", "up", "up_right",
+    ];
+    let is_dimension = |s: &str| !s.starts_with('0') && !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let mut removed = 0;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let scoped_rest = scoped_prefixes
+            .iter()
+            .find_map(|(prefix, require_sector)| {
+                name.strip_prefix(prefix.as_str())
+                    .map(|rest| (rest, *require_sector))
+            });
+        if let Some((rest, require_sector)) = scoped_rest {
+            let parsed = rest
+                .strip_suffix(".json")
+                .and_then(|stem| {
+                    let (dimensions, sector) = match stem.split_once('-') {
+                        Some((dimensions, sector)) => (dimensions, Some(sector)),
+                        None => (stem, None),
+                    };
+                    if require_sector && sector.is_none() {
+                        return None;
+                    }
+                    let (width, height) = dimensions.split_once('x')?;
+                    if !(is_dimension(width) && is_dimension(height)) {
+                        return None;
+                    }
+                    if let Some(sector) = sector {
+                        if !sectors.contains(&sector) {
+                            return None;
+                        }
+                    }
+                    Some(())
+                });
+            if parsed.is_some() && entry.file_type()?.is_file() {
+                fs::remove_file(entry.path())?;
+                removed += 1;
+            }
+            continue;
+        }
+        for prefix in &prefixes {
+            let Some(rest) = name.strip_prefix(prefix.as_str()) else { continue };
+            let Some((width, height)) = rest.strip_suffix(".json").and_then(|s| s.split_once('x')) else { continue };
+            if is_dimension(width) && is_dimension(height) && entry.file_type()?.is_file() {
+                fs::remove_file(entry.path())?;
+                removed += 1;
+            }
+            break;
+        }
+    }
+    Ok(removed)
 }
 
 fn clear_flick_files(root: &std::path::Path, mode: &str) -> std::io::Result<usize> {
@@ -86,6 +188,7 @@ fn reset_only_selected_flick_mode() {
     let dir = root.join("config/flick_calibration");
     fs::create_dir_all(&dir).unwrap();
     for f in ["pond-1280x720.json", "pond-1920x1200.json", "coastal-1280x720.json",
+              "adaptive_pond-1280x720.json", "adaptive_coastal-1280x720.json",
               "pond-1920x1200.json.bak", "pond-1x.json", "settings.json"] {
         fs::write(dir.join(f), "{}").unwrap();
     }
@@ -93,7 +196,81 @@ fn reset_only_selected_flick_mode() {
     assert_eq!(clear_flick_files(&root, "pond").unwrap(), 2);
     assert_eq!(clear_flick_files(&root, "pond").unwrap(), 0);
     assert_eq!(clear_flick_files(&root, "coastal").unwrap(), 1);
+    assert_eq!(clear_flick_files(&root, "adaptive_pond").unwrap(), 1);
+    assert_eq!(clear_flick_files(&root, "adaptive_coastal").unwrap(), 1);
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 4);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn reset_only_selected_cast_aim_mode() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("cast-aim-reset-{}-{}", std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 0);
+    let dir = root.join("config/cast_aim_v2");
+    fs::create_dir_all(&dir).unwrap();
+    let sectors = [
+        "right", "down_right", "down", "down_left",
+        "left", "up_left", "up", "up_right",
+    ];
+    // Every production name from CastAimGainStore and MovingSpeedStore.  In
+    // particular the real per-view speed key is
+    // speed-{mode}-{W}x{H}-{sector}.json, not the fictitious speed-view-*.
+    let mut pond = vec![
+        "pond-1280x720.json".to_string(),
+        "local-pond-1280x720.json".to_string(),
+        "reach-pond-1280x720.json".to_string(),
+        "speed-pond-1280x720.json".to_string(),
+    ];
+    let mut coastal = vec![
+        "coastal-1280x720.json".to_string(),
+        "local-coastal-1280x720.json".to_string(),
+        "reach-coastal-1280x720.json".to_string(),
+        "speed-coastal-1280x720.json".to_string(),
+    ];
+    for sector in sectors {
+        pond.push(format!("view-pond-1280x720-{sector}.json"));
+        pond.push(format!("speed-pond-1280x720-{sector}.json"));
+        coastal.push(format!("view-coastal-1280x720-{sector}.json"));
+        coastal.push(format!("speed-coastal-1280x720-{sector}.json"));
+    }
+    for name in pond.iter().chain(coastal.iter()) {
+        fs::write(dir.join(name), "{}").unwrap();
+    }
+    let decoys = [
+        "pond-1920x1200.json.bak",
+        "pond-1x.json",
+        "pond-01280x720.json",
+        "local-pond-x.json",
+        "settings.json",
+        "view-pond-1280x720.json",
+        "view-pond-1280x720-diagonal.json",
+        "view-pond-1280x720-left.json.bak",
+        "speed-pond-1280x720-diagonal.json",
+        "speed-pond-1280x720-left.json.bak",
+        "speed-view-pond-1280x720-left.json",
+    ];
+    for name in decoys {
+        fs::write(dir.join(name), "{}").unwrap();
+    }
+    fs::create_dir(dir.join("pond-800x600.json")).unwrap();
+    assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), pond.len());
+    assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 0);
+    for name in &pond {
+        assert!(!dir.join(name).exists(), "failed to clear {name}");
+    }
+    for name in &coastal {
+        assert!(dir.join(name).exists(), "wrong mode was cleared: {name}");
+    }
+    assert_eq!(clear_cast_aim_files(&root, "pond").unwrap(), 0);
+    assert_eq!(clear_cast_aim_files(&root, "coastal").unwrap(), coastal.len());
+    for name in decoys {
+        assert!(dir.join(name).exists(), "invalid name was removed: {name}");
+    }
+    assert!(dir.join("pond-800x600.json").is_dir());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), decoys.len() + 1);
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -140,18 +317,58 @@ impl Reservation {
                 stop: Default::default(),
             };
             runtime.task_run_state = Default::default();
+            runtime.remaining_segments = 0;
+            runtime.segment_task_ids.clear();
+            runtime.privileged_task_ids.clear();
+            runtime.runtime_privileged_nodes.clear();
             runtime.stop = reservation.stop.clone();
             runtime.active_run = Some(run);
             runtime.preparing = true;
             runtime.connection = None;
             reservation
         };
+        #[cfg(windows)]
+        state.wake_uid_mask();
         crate::emit_state_changed(events, instance, "preparing");
         Ok(reservation)
     }
 
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    fn owns_task(&self, id: i64) -> impl Fn() -> bool + Send + 'static {
+        self.owns_run(move |tasks| tasks.pending_task_ids.contains(&id))
+    }
+
+    fn owns_progress(&self, selected: &str, id: Option<i64>) -> impl Fn() -> bool + use<> {
+        let selected = selected.to_owned();
+        self.owns_run(move |tasks| tasks.progress_task() == Some((selected.as_str(), id)))
+    }
+
+    fn owns_run(
+        &self,
+        check: impl Fn(&TaskRunState) -> bool + Send + Sync + 'static,
+    ) -> impl Fn() -> bool + Send + Sync + 'static {
+        let state = Arc::downgrade(&self.state);
+        let instance = self.instance.clone();
+        let run = self.id.clone();
+        let stop = self.stop.clone();
+        move || {
+            let Some(state) = state.upgrade() else {
+                return false;
+            };
+            state.instances.lock().is_ok_and(|instances| {
+                instances.get(&instance).is_some_and(|runtime| {
+                    runtime
+                        .active_run
+                        .as_ref()
+                        .is_some_and(|active| active.id == run)
+                        && check(&runtime.task_run_state)
+                        && !stop.requested()
+                })
+            })
+        }
     }
 
     fn finished_ids(&self, tasker: &maapetit_hdr::BoundTasker) -> Option<Box<[i64]>> {
@@ -170,11 +387,27 @@ impl Reservation {
         );
         Some(
             runtime
-                .task_run_state
-                .pending_task_ids
+                .segment_task_ids
                 .clone()
                 .into_boxed_slice(),
         )
+    }
+}
+
+impl TaskRunState {
+    /// A progress tick must belong to the only running selection and the active
+    /// queue slot. Never treat a stale or conflicting mapping as an unmapped run.
+    pub fn progress_task(&self) -> Option<(&str, Option<i64>)> {
+        let mut running = self.statuses.iter().filter(|(_, s)| *s == "running");
+        let (selected, _) = running.next()?;
+        if selected.is_empty() || running.next().is_some() {
+            return None;
+        }
+        if self.pending_task_ids.is_empty() && self.mappings.is_empty() {
+            return Some((selected, None));
+        }
+        let id = self.pending_task_ids.get(self.current_task_index)?;
+        (self.mappings.get(id)? == selected).then_some((selected, Some(*id)))
     }
 }
 
@@ -187,6 +420,10 @@ impl Drop for Reservation {
                     runtime.active_run = None;
                     runtime.preparing = false;
                     runtime.connection = None;
+                    runtime.remaining_segments = 0;
+                    runtime.segment_task_ids.clear();
+                    runtime.privileged_task_ids.clear();
+                    runtime.runtime_privileged_nodes.clear();
                 }
             }
         }
@@ -203,6 +440,122 @@ impl Reservation {
             return Err("MXU_PRE_ACTION_CANCELLED".into());
         }
         Ok(())
+    }
+
+    /// Transition an active run back to preparation before launching and reconnecting a later segment.
+    /// Drops any retired native tasker/controller handles outside the instance and pool locks.
+    pub fn begin_next_segment(&self) -> Result<(), String> {
+        self.check()?;
+        let retired = {
+            let mut instances = self.state.instances.lock().map_err(|e| e.to_string())?;
+            let runtime = instances
+                .get_mut(&self.instance)
+                .ok_or("Instance not found")?;
+            if runtime.active_run.as_ref().map(|r| r.id.as_str()) != Some(self.id.as_str())
+                || runtime.stop.requested()
+            {
+                return Err("MXU_PRE_ACTION_CANCELLED".into());
+            }
+            let mut pool = self
+                .state
+                .controller_pool
+                .lock()
+                .map_err(|e| e.to_string())?;
+            runtime.preparing = true;
+            runtime.connection = None;
+            runtime.segment_task_ids.clear();
+            runtime.privileged_task_ids.clear();
+            runtime.runtime_privileged_nodes.clear();
+            runtime.start_generation = runtime.start_generation.wrapping_add(1);
+            let old_tasker = runtime.tasker.take();
+            let old_ctrl = runtime.controller.take();
+            let old_config = runtime.controller_config.take();
+            let unused = old_config
+                .filter(|old| {
+                    !instances
+                        .values()
+                        .any(|i| i.controller_config.as_ref() == Some(old))
+                })
+                .and_then(|old| pool.remove(&old));
+            (old_tasker, old_ctrl, unused)
+        };
+        drop(retired);
+        Ok(())
+    }
+
+    /// Update one task's displayed status during inter-segment preparation (e.g. launching the game).
+    pub fn set_task_status(&self, selected_id: &str, status: &str, events: &crate::EventBus) {
+        let updated = self
+            .state
+            .instances
+            .lock()
+            .ok()
+            .and_then(|mut instances| {
+                let runtime = instances.get_mut(&self.instance)?;
+                if runtime.active_run.as_ref().map(|r| r.id.as_str()) != Some(self.id.as_str()) {
+                    return None;
+                }
+                runtime
+                    .task_run_state
+                    .statuses
+                    .insert(selected_id.to_owned(), status.to_owned());
+                Some(())
+            })
+            .is_some();
+        if updated {
+            crate::emit_state_changed(events, &self.instance, "task-progress");
+        }
+    }
+
+    /// Close out remaining segments when a multi-segment run stops or fails before submitting later segments.
+    pub fn finalize_incomplete(
+        &self,
+        failed_selected_id: Option<&str>,
+        stopped: bool,
+        events: &crate::EventBus,
+    ) {
+        let finalized = self
+            .state
+            .instances
+            .lock()
+            .ok()
+            .and_then(|mut instances| {
+                let runtime = instances.get_mut(&self.instance)?;
+                if runtime.active_run.as_ref().map(|r| r.id.as_str()) != Some(self.id.as_str()) {
+                    return None;
+                }
+                runtime.remaining_segments = 0;
+                runtime.preparing = false;
+                if let Some(sel) = failed_selected_id {
+                    runtime
+                        .task_run_state
+                        .statuses
+                        .insert(sel.to_owned(), "failed".to_owned());
+                }
+                for status in runtime.task_run_state.statuses.values_mut() {
+                    if status == "running" {
+                        *status = "failed".to_owned();
+                    } else if status == "pending" {
+                        *status = if stopped {
+                            "failed".to_owned()
+                        } else {
+                            "idle".to_owned()
+                        };
+                    }
+                }
+                runtime.task_run_state.overall_status = Some("Failed".to_owned());
+                Some(())
+            })
+            .is_some();
+        if finalized {
+            if stopped {
+                maapetit_telemetry::on_run_cancelled(&self.instance);
+            } else {
+                maapetit_telemetry::on_run_failed(&self.instance);
+            }
+            crate::emit_state_changed(events, &self.instance, "task-progress");
+            crate::emit_state_changed(events, &self.instance, "tasks-completed");
+        }
     }
 }
 
@@ -298,24 +651,62 @@ impl TaskGroup {
     pub async fn submit(
         reservation: Reservation,
         events: std::sync::Arc<crate::EventBus>,
-        mut request: crate::TaskStart,
+        request: crate::TaskStart,
     ) -> Result<Self, String> {
+        Self::submit_inner(reservation, events, request, false)
+            .await
+            .map_err(|(_, err)| err)
+    }
+
+    /// Submit a continuation segment while returning the `Reservation` on error so
+    /// the caller keeps admission closed until run evidence and cleanup complete.
+    pub async fn submit_continuation(
+        reservation: Reservation,
+        events: std::sync::Arc<crate::EventBus>,
+        mut request: crate::TaskStart,
+    ) -> Result<Self, (Reservation, String)> {
+        request.reset_state = false;
+        Self::submit_inner(reservation, events, request, true).await
+    }
+
+    async fn submit_inner(
+        reservation: Reservation,
+        events: std::sync::Arc<crate::EventBus>,
+        mut request: crate::TaskStart,
+        is_continuation: bool,
+    ) -> Result<Self, (Reservation, String)> {
         if request.instance_id != reservation.instance {
-            return Err("实例与预约不一致".into());
+            if is_continuation {
+                reservation.finalize_incomplete(None, false, &events);
+            }
+            return Err((reservation, "实例与预约不一致".into()));
         }
-        reservation.check()?;
-        {
-            let mut instances = reservation
-                .state
-                .instances
-                .lock()
-                .map_err(|e| e.to_string())?;
-            let runtime = instances
-                .get_mut(&reservation.instance)
-                .ok_or("Instance not found")?;
-            runtime.check_setup(Some(&reservation.id))?;
-            runtime.preparing = false;
-            runtime.connection = None;
+        if let Err(err) = reservation.check() {
+            if is_continuation {
+                reservation.finalize_incomplete(None, true, &events);
+            }
+            return Err((reservation, err));
+        }
+        let setup_err = match reservation.state.instances.lock() {
+            Err(err) => Some((err.to_string(), false)),
+            Ok(mut instances) => match instances.get_mut(&reservation.instance) {
+                None => Some(("Instance not found".into(), false)),
+                Some(runtime) => match runtime.check_setup(Some(&reservation.id)) {
+                    Err(err) => Some((err, true)),
+                    Ok(()) => {
+                        runtime.preparing = false;
+                        runtime.connection = None;
+                        None
+                    }
+                },
+            },
+        };
+        if let Some((err, check_stopped)) = setup_err {
+            if is_continuation {
+                let stopped = check_stopped && reservation.check().is_err();
+                reservation.finalize_incomplete(None, stopped, &events);
+            }
+            return Err((reservation, err));
         }
         request.pi_envs.get_or_insert_with(Default::default).insert(
             "PI_MAAPETIT_RUN_PLAN".into(),
@@ -325,16 +716,32 @@ impl TaskGroup {
             })
             .to_string(),
         );
-        let jobs = match super::maa_agent::start_tasks(events, &reservation.state, request).await {
+        let jobs = match super::maa_agent::start_tasks(
+            Arc::clone(&events),
+            &reservation.state,
+            request,
+        )
+        .await
+        {
             Ok(jobs) => jobs,
             Err(error) => {
-                if let Err(cleanup) =
-                    super::maa_agent::stop_agent(&reservation.state, &reservation.instance)
+                let state = Arc::clone(&reservation.state);
+                let instance = reservation.instance.clone();
+                match tokio::task::spawn_blocking(move || {
+                    super::maa_agent::stop_agent(&state, &instance)
+                })
+                .await
                 {
-                    log::warn!("Agent cleanup failed: {cleanup}");
+                    Ok(Err(cleanup)) => log::warn!("Agent cleanup failed: {cleanup}"),
+                    Err(join_err) => log::warn!("Agent cleanup join failed: {join_err}"),
+                    Ok(Ok(())) => {}
                 }
-                reservation.check()?;
-                return Err(error);
+                let cancelled = reservation.check();
+                if is_continuation {
+                    reservation.finalize_incomplete(None, cancelled.is_err(), &events);
+                }
+                let final_err = cancelled.err().unwrap_or(error);
+                return Err((reservation, final_err));
             }
         };
         Ok(Self { jobs, reservation })
@@ -354,10 +761,56 @@ impl TaskGroup {
         self.jobs.power = None;
     }
 
+    pub fn submitted(&self) -> &crate::SubmittedJobs {
+        &self.jobs.submitted
+    }
+
     /// IDs accepted by MaaFramework.
     pub fn ids(&self) -> &[i64] {
         &self.jobs.ids
     }
+    /// Recheck the live reservation, including tasks appended after submission.
+    pub fn next_no_catch(
+        &mut self,
+    ) -> Option<(crate::NoCatch, crate::FishingScene, impl Fn() -> bool + Send + 'static)> {
+        let events = &mut self.jobs.timeouts;
+        if !events.has_changed().ok()? {
+            return None;
+        }
+        let event = (*events.borrow_and_update())?;
+        if !event.active {
+            return None;
+        }
+        let latest = events.clone();
+        let owned = self.reservation.owns_task(event.task);
+        let tasker = self.jobs.tasker.clone();
+        let live_scene = move || {
+            if !owned() {
+                return None;
+            }
+            let detail = tasker.get_task_detail(event.task).ok()??;
+            let scene = crate::FishingScene::running(&detail)?;
+            if !owned()
+                || !matches!(latest.has_changed(), Ok(false))
+                || *latest.borrow() != Some(event)
+            {
+                return None;
+            }
+            Some(scene)
+        };
+        let scene = live_scene()?;
+        Some((event, scene, move || live_scene() == Some(scene)))
+    }
+
+    pub fn selected_task_key(&self, task: i64) -> Option<String> {
+        let instances = self.reservation.state.instances.lock().ok()?;
+        let runtime = instances.get(&self.reservation.instance)?;
+        if runtime.active_run.as_ref()?.id != self.reservation.id {
+            return None;
+        }
+        runtime.task_run_state.mappings.get(&task).cloned()
+    }
+
     /// Resolve a selected task against this reservation and native task status.
     pub fn running_task_id(&self, selected: &str) -> Option<i64> {
         let ids: Vec<_> = {
@@ -385,6 +838,42 @@ impl TaskGroup {
             }
         }
         running
+    }
+
+    pub fn tree_count(&self, task: i64) -> Option<crate::TreeCount> {
+        self.jobs.tree_counts.borrow().and_then(|snapshot| snapshot.for_task(task))
+    }
+
+    /// Bind a tree progress tick to this reservation, selection and native submission.
+    pub fn tree_progress_guard(&self, selected: &str, id: i64) -> impl Fn() -> bool + use<> {
+        let submitted = self.ids().contains(&id);
+        let current = self.progress_guard(selected, Some(id), "MaaPetit_TreeChopping");
+        move || submitted && current()
+    }
+
+    /// Check ownership on both sides of native calls without holding the instance lock.
+    pub fn progress_guard(
+        &self,
+        selected: &str,
+        task: Option<i64>,
+        entry: &'static str,
+    ) -> impl Fn() -> bool + use<> {
+        let owned = self.reservation.owns_progress(selected, task);
+        let tasker = self.jobs.tasker.clone();
+        move || {
+            if !owned() || !tasker.running() {
+                return false;
+            }
+            task.is_none_or(|id| {
+                tasker
+                    .get_task_detail(id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|detail| {
+                        detail.status == maa_framework::MaaStatus::RUNNING && detail.entry == entry
+                    })
+            }) && owned()
+        }
     }
 
     /// Resolve native entries while the group still owns its tasker.
@@ -432,15 +921,115 @@ impl TaskGroup {
         let Some(ids) = self.reservation.finished_ids(&self.jobs.tasker) else {
             return true;
         };
-        self.jobs.expected += ids.len().saturating_sub(self.jobs.ids.len());
+        if let Some(appended) = ids.get(self.jobs.ids.len()..) {
+            self.jobs.expected = self.jobs.submitted.append(self.jobs.expected, appended);
+        }
         self.jobs.ids = ids;
         false
+    }
+
+    /// Release this segment's native tasker/power handles while preserving the active run reservation.
+    pub fn into_reservation(self) -> Reservation {
+        let Self { jobs, reservation } = self;
+        drop(jobs);
+        reservation
     }
 }
 
 #[cfg(test)]
 mod update_activity_tests {
     use super::*;
+
+    #[test]
+    fn progress_follows_only_the_current_selection_and_native_slot() {
+        let mut tasks = TaskRunState::default();
+        tasks.statuses.insert("a".into(), "running".into());
+        assert_eq!(tasks.progress_task(), Some(("a", None)));
+        tasks.register(7, Some("a"));
+        tasks.register(8, Some("a"));
+        assert_eq!(tasks.progress_task(), None);
+        tasks.statuses.insert("a".into(), "running".into());
+        assert_eq!(tasks.progress_task(), Some(("a", Some(7))));
+        tasks.current_task_index = 1;
+        assert_eq!(tasks.progress_task(), Some(("a", Some(8))));
+        tasks.statuses.insert("b".into(), "running".into());
+        assert_eq!(tasks.progress_task(), None);
+        tasks.statuses.remove("b");
+        tasks.mappings.insert(8, "b".into());
+        assert_eq!(tasks.progress_task(), None);
+        tasks.mappings.clear();
+        assert_eq!(tasks.progress_task(), None);
+    }
+
+    #[test]
+    fn progress_guard_rechecks_run_mapping_and_stop_on_every_call() {
+        let state = Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        let run = crate::ActiveRun {
+            id: "run".into(),
+            trigger: crate::RunTrigger::Manual,
+            started_at: 42,
+            policy: None,
+        };
+        let permit = Reservation::acquire(&state, "i", run, &events).unwrap();
+        let current = permit.owns_progress("a", Some(7));
+        let edit = |update: fn(&mut InstanceRuntime)| {
+            let mut instances = state.instances.lock().unwrap();
+            update(instances.get_mut("i").unwrap());
+        };
+        edit(|runtime| {
+            let tasks = &mut runtime.task_run_state;
+            tasks.register(7, Some("a"));
+            tasks.register(8, Some("a"));
+        });
+        let start = |id: i64| {
+            crate::commands::utils::handle_task_callback(
+                &state,
+                &events,
+                "i",
+                "Tasker.Task.Starting",
+                &serde_json::json!({"task_id": id}).to_string(),
+            );
+        };
+        assert!(!current());
+        start(7);
+        assert!(current());
+        assert!(!permit.owns_progress("b", Some(7))());
+        assert!(!permit.owns_progress("a", None)());
+        start(8);
+        assert!(!current());
+        let appended = permit.owns_progress("a", Some(8));
+        assert!(appended());
+        edit(|runtime| runtime.active_run.as_mut().unwrap().id = "new".into());
+        assert!(!appended());
+        edit(|runtime| runtime.active_run.as_mut().unwrap().id = "run".into());
+        assert!(appended());
+        crate::stop_task(&state, "i", "run").unwrap();
+        assert!(!appended());
+        drop(permit);
+        assert!(!appended());
+    }
+
+    #[test]
+    fn appended_task_belongs_only_to_its_live_reservation() {
+        let state = Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        let run = crate::ActiveRun {
+            id: "run".into(),
+            trigger: crate::RunTrigger::Manual,
+            started_at: 42,
+            policy: None,
+        };
+        let permit = Reservation::acquire(&state, "i", run, &events).unwrap();
+        let current = permit.owns_task(7);
+        assert!(!current());
+        let mut instances = state.instances.lock().unwrap();
+        instances.get_mut("i").unwrap().task_run_state.register(7, None);
+        drop(instances);
+        assert!(current());
+        drop(permit);
+        assert!(!current());
+    }
 
     #[test]
     fn accepted_submission_survives_late_cleanup_before_receiver_polls() {
@@ -464,12 +1053,15 @@ mod update_activity_tests {
             pi_envs: None,
             reset_state: true,
             controller_info: None,
+            remaining_segments: 0,
+            extra_pending_selected_ids: vec![],
+            all_task_names: None,
         };
         state
-            .submit_prepared("run", Prepared { request, reply })
+            .submit_prepared("run", Prepared { request, reply, extra: None })
             .unwrap();
         use crate::StopReason::*;
-        for reason in [PreparationFailed, PreparationCancelled, Expired] {
+        for reason in [PreparationFailed, PreparationCancelled, Expired, ExplorationRestart] {
             assert_eq!(
                 crate::request_stop(&state, "i", "run", reason).unwrap(),
                 crate::StopOutcome::NoLongerActive
@@ -574,6 +1166,46 @@ mod update_activity_tests {
     }
 
     #[test]
+    fn exploration_restart_only_stops_the_observed_running_assist() {
+        use crate::StopOutcome::{NoLongerActive, Requested};
+        let state = Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        for id in ["other", "maapetit-exploration"] {
+            let run = crate::ActiveRun {
+                id: "current".into(),
+                trigger: crate::RunTrigger::Manual,
+                started_at: 0,
+                policy: None,
+            };
+            let permit = Reservation::acquire(&state, id, run, &events).unwrap();
+            let restart = |run| {
+                crate::request_stop(&state, id, run, crate::StopReason::ExplorationRestart).unwrap()
+            };
+            assert_eq!(restart("current"), NoLongerActive);
+            let _pending = permit.listen().unwrap();
+            assert_eq!(restart("stale"), NoLongerActive);
+            if id == "other" {
+                assert_eq!(restart("current"), NoLongerActive);
+            }
+            let set_status = |status: &str| {
+                let mut instances = state.instances.lock().unwrap();
+                let runtime = instances.get_mut(id).unwrap();
+                runtime.task_run_state.overall_status = Some(status.into());
+            };
+            set_status("Failed");
+            assert_eq!(restart("current"), NoLongerActive);
+            set_status("Running");
+            assert_eq!(restart("stale"), NoLongerActive);
+            if id == "other" {
+                assert_eq!(restart("current"), NoLongerActive);
+            } else {
+                assert_eq!(restart("current"), Requested);
+                assert_eq!(permit.signal().reason(), Some(crate::StopReason::ExplorationRestart));
+            }
+        }
+    }
+
+    #[test]
     fn self_stop_only_accepts_a_task_owned_by_the_current_run() {
         let state = std::sync::Arc::new(MaaState::default());
         let events = crate::EventBus::new(8);
@@ -633,5 +1265,208 @@ mod update_activity_tests {
         drop(acquire("b").unwrap());
         state.runs.close();
         assert!(matches!(acquire("a"), Err(AdmissionError::Closing)));
+    }
+
+    #[test]
+    fn begin_next_segment_resets_preparation_and_bumps_generation() {
+        let state = Arc::new(MaaState::default());
+        let events = crate::EventBus::new(8);
+        let run = crate::ActiveRun {
+            id: "run-1".into(),
+            trigger: crate::RunTrigger::Manual,
+            started_at: 1,
+            policy: None,
+        };
+        let permit = Reservation::acquire(&state, "i", run, &events).unwrap();
+        let initial_gen = {
+            let mut instances = state.instances.lock().unwrap();
+            let rt = instances.get_mut("i").unwrap();
+            rt.preparing = false;
+            rt.segment_task_ids.push(101);
+            rt.start_generation
+        };
+        permit.begin_next_segment().unwrap();
+        {
+            let instances = state.instances.lock().unwrap();
+            let rt = instances.get("i").unwrap();
+            assert!(rt.preparing);
+            assert!(rt.connection.is_none());
+            assert!(rt.segment_task_ids.is_empty());
+            assert_eq!(rt.start_generation, initial_gen.wrapping_add(1));
+        }
+        crate::stop_task(&state, "i", "run-1").unwrap();
+        assert_eq!(
+            permit.begin_next_segment().unwrap_err(),
+            "MXU_PRE_ACTION_CANCELLED"
+        );
+    }
+
+    #[test]
+    fn finalize_incomplete_transitions_statuses_and_emits_completion_events() {
+        for stopped in [false, true] {
+            let state = Arc::new(MaaState::default());
+            let events = crate::EventBus::new(16);
+            let mut rx = events.subscribe();
+            let run = crate::ActiveRun {
+                id: "run-fin".into(),
+                trigger: crate::RunTrigger::Manual,
+                started_at: 1,
+                policy: None,
+            };
+            let permit = Reservation::acquire(&state, "i", run, &events).unwrap();
+            {
+                let mut instances = state.instances.lock().unwrap();
+                let rt = instances.get_mut("i").unwrap();
+                rt.remaining_segments = 2;
+                rt.task_run_state
+                    .statuses
+                    .insert("t-done".into(), "succeeded".into());
+                rt.task_run_state
+                    .statuses
+                    .insert("t-running".into(), "running".into());
+                rt.task_run_state
+                    .statuses
+                    .insert("t-pending".into(), "pending".into());
+                rt.task_run_state
+                    .statuses
+                    .insert("t-explicit".into(), "pending".into());
+            }
+            // Drain the initial "preparing" event.
+            while rx.try_recv().is_ok() {}
+
+            permit.finalize_incomplete(
+                (!stopped).then_some("t-explicit"),
+                stopped,
+                &events,
+            );
+
+            {
+                let instances = state.instances.lock().unwrap();
+                let rt = instances.get("i").unwrap();
+                assert_eq!(rt.remaining_segments, 0);
+                assert!(!rt.preparing);
+                assert_eq!(rt.task_run_state.overall_status.as_deref(), Some("Failed"));
+                assert_eq!(
+                    rt.task_run_state.statuses.get("t-done").map(String::as_str),
+                    Some("succeeded")
+                );
+                assert_eq!(
+                    rt.task_run_state
+                        .statuses
+                        .get("t-running")
+                        .map(String::as_str),
+                    Some("failed")
+                );
+                assert_eq!(
+                    rt.task_run_state
+                        .statuses
+                        .get("t-pending")
+                        .map(String::as_str),
+                    Some(if stopped { "failed" } else { "idle" })
+                );
+                assert_eq!(
+                    rt.task_run_state
+                        .statuses
+                        .get("t-explicit")
+                        .map(String::as_str),
+                    Some("failed")
+                );
+            }
+            let mut kinds = Vec::new();
+            while let Ok(evt) = rx.try_recv() {
+                if let crate::CoreEvent::StateChanged { kind, .. } = evt {
+                    kinds.push(kind);
+                }
+            }
+            assert!(kinds.contains(&"task-progress".to_string()));
+            assert!(kinds.contains(&"tasks-completed".to_string()));
+        }
+    }
+
+    #[tokio::test]
+    async fn submit_continuation_failure_returns_reservation_and_keeps_admission_closed() {
+        let state = Arc::new(MaaState::default());
+        let events = Arc::new(crate::EventBus::new(16));
+        let run = crate::ActiveRun {
+            id: "run-cont".into(),
+            trigger: crate::RunTrigger::Manual,
+            started_at: 1,
+            policy: None,
+        };
+        let permit = Reservation::acquire(&state, "i", run, &events).unwrap();
+        {
+            let mut instances = state.instances.lock().unwrap();
+            let rt = instances.get_mut("i").unwrap();
+            rt.remaining_segments = 1;
+            rt.task_run_state
+                .statuses
+                .insert("t-sg".into(), "running".into());
+            rt.task_run_state
+                .statuses
+                .insert("t-after".into(), "pending".into());
+        }
+        // Resource/controller are missing, so start_tasks will fail inside submit_continuation.
+        let request = crate::TaskStart {
+            instance_id: "i".into(),
+            tasks: vec![],
+            agent_configs: None,
+            cwd: String::new(),
+            tcp_compat_mode: false,
+            pi_envs: None,
+            reset_state: false,
+            controller_info: None,
+            remaining_segments: 0,
+            extra_pending_selected_ids: vec![],
+            all_task_names: None,
+        };
+        let Err((returned_permit, err)) =
+            TaskGroup::submit_continuation(permit, Arc::clone(&events), request).await
+        else {
+            panic!("expected continuation submission to fail without loaded resource");
+        };
+        assert!(!err.is_empty());
+
+        // Admission must remain closed while the caller holds the returned Reservation.
+        let rival = Reservation::acquire(
+            &state,
+            "other",
+            crate::ActiveRun {
+                id: "rival".into(),
+                trigger: crate::RunTrigger::Schedule,
+                started_at: 2,
+                policy: None,
+            },
+            &events,
+        );
+        assert!(matches!(rival, Err(AdmissionError::Busy)));
+        {
+            let instances = state.instances.lock().unwrap();
+            let rt = instances.get("i").unwrap();
+            assert_eq!(rt.remaining_segments, 0);
+            assert_eq!(rt.task_run_state.overall_status.as_deref(), Some("Failed"));
+            assert_eq!(
+                rt.task_run_state.statuses.get("t-sg").map(String::as_str),
+                Some("failed")
+            );
+            assert_eq!(
+                rt.task_run_state.statuses.get("t-after").map(String::as_str),
+                Some("idle")
+            );
+        }
+
+        // Dropping the returned Reservation reopens admission.
+        drop(returned_permit);
+        let next = Reservation::acquire(
+            &state,
+            "other",
+            crate::ActiveRun {
+                id: "next".into(),
+                trigger: crate::RunTrigger::Manual,
+                started_at: 3,
+                policy: None,
+            },
+            &events,
+        );
+        assert!(next.is_ok());
     }
 }

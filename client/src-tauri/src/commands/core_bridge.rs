@@ -100,7 +100,9 @@ pub async fn get_account_state() -> Result<Value, String> {
 
 #[tauri::command]
 pub async fn read_album_sync(session: String) -> Result<Option<Value>, String> {
-    maapetit_account::read_album_sync(session).await
+    maapetit_account::read_album_sync(session)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -135,8 +137,34 @@ pub async fn set_redeem_code_status(
 }
 
 #[tauri::command]
+pub async fn get_cuisine_record(account_key: Option<String>) -> Result<Value, String> {
+    maapetit_account::get_cuisine_record(account_key).await
+}
+
+#[tauri::command]
+pub async fn update_cuisine_record(
+    events: State<'_, Arc<EventBus>>,
+    account_key: Option<String>,
+    patch: Value,
+) -> Result<Value, String> {
+    maapetit_account::update_cuisine_record(
+        || {
+            events.emit(maapetit_maa::CoreEvent::CuisineRecordChanged);
+        },
+        account_key,
+        patch,
+    )
+    .await
+}
+
+#[tauri::command]
 pub async fn get_fishing_stats(account_key: Option<String>) -> Result<Value, String> {
     maapetit_account::get_fishing_stats(account_key).await
+}
+
+#[tauri::command]
+pub async fn get_fishing_stats_readonly(account_key: String) -> Result<Value, String> {
+    maapetit_account::get_fishing_stats_readonly(account_key).await
 }
 
 #[tauri::command]
@@ -146,6 +174,15 @@ pub fn reset_flick_calibration(
     confirmed: bool,
 ) -> Result<usize, String> {
     maapetit_maa::reset_flick_calibration(&state, &mode, confirmed)
+}
+
+#[tauri::command]
+pub fn reset_cast_aim_calibration(
+    state: State<'_, Arc<MaaState>>,
+    mode: String,
+    confirmed: bool,
+) -> Result<usize, String> {
+    maapetit_maa::reset_cast_aim_calibration(&state, &mode, confirmed)
 }
 
 #[tauri::command]
@@ -650,6 +687,9 @@ pub async fn maa_start_tasks(
             pi_envs,
             reset_state: reset_state.unwrap_or(true),
             controller_info,
+            remaining_segments: 0,
+            extra_pending_selected_ids: Vec::new(),
+            all_task_names: None,
         },
         saved_revision,
     )?;
@@ -699,7 +739,9 @@ pub fn clear_log_files(
     exclude_file_name: Option<String>,
     confirmed: bool,
 ) -> Result<u64, String> {
-    runtime::clear_log_files(&state, exclude_file_name, confirmed)
+    let deleted = runtime::clear_log_files(&state, exclude_file_name, confirmed)?;
+    crate::debug_trace::clear();
+    Ok(deleted + crate::debug_incidents::clear()?)
 }
 
 #[tauri::command]
@@ -733,7 +775,10 @@ pub async fn export_logs(
     project_version: Option<String>,
     client_context: Option<ExportClientContext>,
 ) -> Result<String, String> {
-    runtime::export_logs(project_name, project_version, client_context).await
+    let diagnostics = tauri::async_runtime::spawn_blocking(crate::debug_export::diagnostics)
+        .await
+        .unwrap_or_default();
+    runtime::export_logs(project_name, project_version, client_context, diagnostics).await
 }
 
 #[tauri::command]
@@ -1116,6 +1161,20 @@ pub async fn wx_clear(window: tauri::WebviewWindow, id: String) -> Result<(), &'
 }
 
 #[tauri::command]
+pub fn wx_snapshot(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
+    use tauri::{Emitter, Manager};
+    check_weixin(&window)?;
+    maapetit_notification::weixin::observe(|| {
+        let handle = window.app_handle().clone();
+        let label = window.label().to_owned();
+        move |value| {
+            let _ = handle.emit_to(label.as_str(), "wx-session", value);
+        }
+    });
+    maapetit_notification::weixin::snapshot()
+}
+
+#[tauri::command]
 pub async fn wx_restore(window: tauri::WebviewWindow) -> Result<Value, &'static str> {
     check_weixin(&window)?;
     maapetit_notification::weixin::restore().await
@@ -1344,6 +1403,40 @@ pub fn reset_locked_config_secrets(
     let next = state.reset_locked(revision)?;
     maapetit_maa::emit_config_changed(&events, next, Some(change));
     Ok(next)
+}
+
+/// 前端按内置格式生成钓鱼统计小结后，由指令网关按发起通道（QQ/微信）发回私聊。
+#[tauri::command]
+pub async fn qq_stats_reply(
+    project: State<'_, Arc<AppConfigState>>,
+    request_id: String,
+    plain: String,
+    markdown: Option<String>,
+) -> Result<(), String> {
+    maapetit_app::bot::complete_stats(&project, &request_id, &plain, markdown.as_deref()).await
+}
+
+/// 桌面端执行启动前复核请求 ID、期限、开关、绑定和实例。
+#[tauri::command]
+pub fn qq_start_check(project: State<'_, Arc<AppConfigState>>, request_id: String) -> bool {
+    maapetit_app::bot::validate_start_request(&project, &request_id).is_ok()
+}
+
+/// 预检完成后认领一次性执行资格；失败会撤销尚未执行的请求。
+#[tauri::command]
+pub fn qq_start_claim(project: State<'_, Arc<AppConfigState>>, request_id: String) -> bool {
+    maapetit_app::bot::claim_start_request(&project, &request_id).is_ok()
+}
+
+/// 桌面端完成 QQ/微信启动请求后回传真实结果。
+#[tauri::command]
+pub async fn qq_start_result(
+    project: State<'_, Arc<AppConfigState>>,
+    request_id: String,
+    status: String,
+    reason: Option<String>,
+) -> Result<(), String> {
+    maapetit_app::bot::complete_start(&project, &request_id, &status, reason.as_deref()).await
 }
 
 #[tauri::command]

@@ -457,7 +457,7 @@ const tailwindRenderer: RendererObject = {
 
   blockquote({ tokens }) {
     const text = this.parser.parse(tokens);
-    return `<blockquote class="rounded-[8px] border border-border bg-bg-canvas px-4 py-3 my-2 text-text-secondary">${text}</blockquote>`;
+    return `<blockquote class="rounded-md border border-border bg-bg-canvas px-4 py-3 my-2 text-text-secondary">${text}</blockquote>`;
   },
 
   hr() {
@@ -716,7 +716,7 @@ export function useResolvedContent(
     const type = detectContentType(resolvedI18n);
 
     // 统一使用异步处理，以支持直接文本中的本地图片
-    setResult((prev) => ({ ...prev, loading: true, type }));
+    setResult({ content: '', html: '', loading: true, type, loaded: false });
 
     let cancelled = false;
 
@@ -748,7 +748,13 @@ export function useResolvedContent(
         loaded,
         error,
       });
-    })();
+    })().catch((error: unknown) => {
+      if (cancelled) return;
+      setResult({
+        content: '', html: '', loading: false, type, loaded: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
 
     return () => {
       cancelled = true;

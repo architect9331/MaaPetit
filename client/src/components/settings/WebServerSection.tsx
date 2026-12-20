@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { useTranslation } from 'react-i18next';
 import { ExternalLink, RotateCw, TriangleAlert } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -6,8 +7,8 @@ import { useAppStore } from '@/stores/appStore.ts';
 import { useShallow } from 'zustand/react/shallow';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { SwitchButton } from '@/components/FormControls.tsx';
-import { CopyValue, WebDevices } from './WebDevices';
-import { renderInlineAddressNode } from './WebPairingModal';
+import { CopyValue, WebDevices } from './remote/WebDevices';
+import { renderInlineAddressNode } from './remote/WebPairingModal';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { SelectDropdown, type SelectDropdownOption } from '@/components/ui/SelectDropdown';
@@ -83,6 +84,7 @@ export function getAddressOptions(info: WebServerInfo | null) {
 }
 
 export function WebServerSection({ compact = false }: { compact?: boolean }) {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const {
     allowLanAccess,
@@ -175,6 +177,8 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
   const options = useMemo(() => getAddressOptions(info), [info]);
   const selected = options.find(({ value }) => value === selectedIp) ?? options[0];
   const listeningAddress = selected?.label;
+  // The configured switch and the running listener can disagree until restart.
+  const showEnable = show('webserver.enabled') || (show('webserver.address') && (infoFailed || !listeningAddress));
 
   // Map inline NIC badge onto SelectDropdown options without altering `getAddressOptions`'s return shape.
   const dropdownOptions = useMemo<SelectDropdownOption[]>(
@@ -259,16 +263,16 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
   return (
     <section id="section-webserver" className="@container space-y-5">
       {!compact && <h2 className="text-base font-bold text-text-primary">{t('webserver.title')}</h2>}
-      <div className="mp-card overflow-hidden">
+      <div hidden={!show('webserver.enabled', 'webserver.allowLanAccess', 'webserver.port', 'webserver.address')} className="mp-card overflow-hidden">
         {/* Row 1: Enable server */}
-        <div className="mp-set-row">
+        <div hidden={!showEnable} className="mp-set-row">
           <div className="flex flex-wrap items-center gap-2">
             <div className="mp-set-row-label">
               {t('webserver.enabled')}
               <HelpTip alwaysVisible content={t('webserver.enabledHint')} />
             </div>
             {infoFailed ? (
-              <span className="mp-pill mp-pill-neutral text-red-700 dark:text-error">
+              <span className="mp-pill mp-pill-neutral text-error">
                 {t('webserver.unavailable')}
               </span>
             ) : info && (
@@ -285,7 +289,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
         </div>
 
         {/* Row 2: Allow LAN access */}
-        <div className="mp-set-row">
+        <div hidden={!show('webserver.allowLanAccess')} className="mp-set-row">
           <div className="mp-set-row-label">
             {t('webserver.allowLanAccess')}
             <Tooltip content={t('webserver.allowLanAccessHint')}>
@@ -306,7 +310,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
         </div>
 
         {/* Row 3: Listening port */}
-        <div className="mp-set-row">
+        <div hidden={!show('webserver.port')} className="mp-set-row">
           <div className="flex flex-wrap items-center gap-2">
             <div className="mp-set-row-label">
               {t('webserver.port')}
@@ -329,7 +333,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
             onChange={(e) => setPortInput(e.target.value)}
             onBlur={handlePortBlur}
             onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-            className="mp-input !h-8 w-24 no-spinner font-mono text-center tabular-nums"
+            className="mp-input mp-control-sm w-24 no-spinner font-mono text-center tabular-nums"
           />
         </div>
 
@@ -337,12 +341,12 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
         {infoFailed ? (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-error/10 px-4 py-3 text-xs text-red-700 dark:text-error"
+            className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-error/10 px-4 py-3 text-xs text-error"
           >
             {t('webserver.statusUnavailable')}
           </div>
         ) : listeningAddress && selected && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-bg-tertiary/70 px-4 py-3 dark:bg-bg-tertiary/40">
+          <div hidden={!show('webserver.address')} className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-bg-tertiary/70 px-4 py-3 dark:bg-bg-tertiary/40">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
               <div className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-text-secondary">
                 {t('webserver.address')}
@@ -354,7 +358,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
                   value={selected.value}
                   options={dropdownOptions}
                   className="max-w-full"
-                  triggerClassName="!h-8 rounded-lg border border-border bg-bg-elevated/90 px-3 text-[13px]"
+                  triggerClassName="mp-control-sm"
                   minMenuWidth={280}
                   onChange={handleSelectIp}
                 />
@@ -382,7 +386,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
 
         {/* Restart prompt pinned to the very bottom of the Web Server card (Scheme A: mp-btn-warn) */}
         {showRestartPrompt && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-[var(--mp-warn-btn-bg)]/70 px-4 py-3 text-[13px]">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-[var(--mp-warn-btn-bg)]/70 px-4 py-3 text-reading">
             <span className="inline-flex items-center gap-2 text-[var(--mp-warn-btn-text)]">
               <RotateCw size={15} className="shrink-0 text-warning" aria-hidden />
               {t('webserver.restartMessage')}
@@ -407,7 +411,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
         )}
       </div>
 
-      {listeningAddress ? (
+      {show('webserver.devices') && (listeningAddress ? (
         <WebDevices
           desktop
           serverInfo={info}
@@ -430,7 +434,7 @@ export function WebServerSection({ compact = false }: { compact?: boolean }) {
             )}
           </div>
         </div>
-      )}
+      ))}
 
       <ConfirmDialog
         open={pendingLan !== null}

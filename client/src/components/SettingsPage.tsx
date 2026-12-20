@@ -1,9 +1,12 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { FloatingScroll } from '@/components/ui/FloatingScroll';
+import { PageFrame, PageHeader, PageHeaderTabs } from '@/components/ui/PageFrame';
+import { Button } from '@/components/ui/Button';
+import { SettingsSearch, useSettingsSearch, useSettingsHighlights } from './settings/SettingsSearch';
+import { SettingFilter, showAllSettings, type SettingMatch } from './settings/settingFilter';
+import { settingsPages, resolveSettingsTarget } from './settings/navigation';
+import { Fragment, type UIEvent, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  ArrowLeft,
-  ChevronRight,
-} from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import clsx from 'clsx';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useOptionalShell } from '@/components/shell/ShellContext';
@@ -11,18 +14,18 @@ import { useOptionalShell } from '@/components/shell/ShellContext';
 import { useAppStore } from '@/stores/appStore';
 import { useShallow } from 'zustand/react/shallow';
 import type { FailureFeedback } from '@/utils/taskFailureFeedback';
-import { getInterfaceLangKey } from '@/i18n';
 import type { CustomAccent } from '@/themes';
-import type { InterfaceSettingSection, ProjectInterface } from '@/types/interface';
-import { isTauri, isWindowsOS } from '@/utils/paths';
+import { isTauri } from '@/utils/paths';
 import { playInterfaceEntry } from '@/utils/interfaceMotion';
-import { HelpTip } from '@/components/ui/HelpTip';
 import { SelectionIndicator } from '@/components/ui/SelectionIndicator';
 import { ConfirmDialog } from './ConfirmDialog';
-import { OptionEditor } from './OptionEditor';
 import {
   AppearanceSection,
-  HotkeySection,
+  OverlaySection,
+  GameEngineSection,
+  RuntimeHotkeysSection,
+  RemoteAccessSection,
+  DataPrivacySection,
   GeneralSection,
   NotificationSection,
   UpdateSection,
@@ -30,89 +33,14 @@ import {
   FeedbackSection,
   AboutSection,
   CustomAccentModal,
-  WebServerSection,
-  AiAssistantSection,
 } from './settings';
+
+function trackPaneScroll({ currentTarget }: UIEvent<HTMLElement>) {
+  currentTarget.toggleAttribute('data-scrolled', currentTarget.scrollTop > 0);
+}
 
 interface SettingsPageProps {
   onClose?: () => void;
-}
-
-interface RenderSettingsSection extends InterfaceSettingSection {
-  resolvedLabel: string;
-  resolvedDescription?: string;
-}
-
-function resolveSettingsText(
-  text: string | undefined,
-  fallback: string | undefined,
-  translations: Record<string, string>,
-): string {
-  if (!text) return fallback || '';
-  if (!text.startsWith('$')) return text;
-  const key = text.slice(1);
-  return translations[key] || key;
-}
-
-function TaskOptionCard({ optionKey }: { optionKey: string }) {
-  return (
-    <div className="px-4 py-3 border-t border-border first:border-t-0">
-      <OptionEditor optionKey={optionKey} globalScope />
-    </div>
-  );
-}
-
-function TaskSettingsSection({
-  section,
-  projectInterface,
-}: {
-  section: RenderSettingsSection;
-  projectInterface: ProjectInterface | null;
-}) {
-  const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(section.default_expand ?? true);
-  const optionKeys = section.option || [];
-  const backendOS = useAppStore((state) => state.backendOS);
-  const availableOptionKeys = optionKeys.filter(
-    (key) => !!projectInterface?.option?.[key] && (key !== 'TaskKeepAwake' || isWindowsOS(backendOS)),
-  );
-
-  return (
-    <details
-      id={`section-${section.name}`}
-      open={expanded}
-      onToggle={(e) => setExpanded((e.currentTarget as HTMLDetailsElement).open)}
-      className="mp-card"
-    >
-      <summary className="list-none cursor-pointer select-none px-4 py-3 flex items-center justify-between gap-3 hover:bg-bg-hover/50 transition-colors">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span className="text-sm font-semibold text-text-primary truncate">
-            {section.resolvedLabel}
-          </span>
-          {section.resolvedDescription && (
-            <HelpTip alwaysVisible content={section.resolvedDescription} />
-          )}
-        </div>
-        <span
-          className={clsx(
-            'flex-shrink-0 text-text-muted transition-transform duration-150',
-            expanded ? 'rotate-90' : 'rotate-0',
-          )}
-        >
-          <ChevronRight className="w-4 h-4" />
-        </span>
-      </summary>
-      <div className="border-t border-border">
-        {availableOptionKeys.length === 0 ? (
-          <div className="px-4 py-3 text-xs text-text-muted">{t('settings.taskSettingsEmpty')}</div>
-        ) : (
-          availableOptionKeys.map((optionKey) => (
-            <TaskOptionCard key={optionKey} optionKey={optionKey} />
-          ))
-        )}
-      </div>
-    </details>
-  );
 }
 
 export function SettingsPage({ onClose }: SettingsPageProps) {
@@ -127,7 +55,6 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     updateCustomAccent,
     removeCustomAccent,
     confirmBeforeDelete,
-    interfaceTranslations,
     language,
     interfaceMotionEnabled,
     settingsTargetSection,
@@ -141,7 +68,6 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
       updateCustomAccent: state.updateCustomAccent,
       removeCustomAccent: state.removeCustomAccent,
       confirmBeforeDelete: state.confirmBeforeDelete,
-      interfaceTranslations: state.interfaceTranslations,
       language: state.language,
       interfaceMotionEnabled: state.interfaceMotionEnabled,
       settingsTargetSection: state.settingsTargetSection,
@@ -236,44 +162,13 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
     };
   }, []);
 
-  const langKey = getInterfaceLangKey(language);
-  const settingsSections = useMemo<RenderSettingsSection[]>(() => {
-    const sections = projectInterface?.setting || [];
-    const langMap = interfaceTranslations[langKey] || {};
-
-    return sections.map((section) => ({
-      ...section,
-      resolvedLabel: resolveSettingsText(section.label, section.name, langMap),
-      resolvedDescription: resolveSettingsText(section.description, undefined, langMap),
-    }));
-  }, [projectInterface?.setting, interfaceTranslations, langKey]);
-
-  // 目录索引配置（纯文本分组；Web UI 严格隐藏通知、AI 助手与更新分区，避免外部跳转到空组）
-  const tocItems = useMemo(() => {
-    const items: Array<{ id: string; labelKey: string }> = [
-      { id: 'appearance', labelKey: 'settings.appearance' },
-    ];
-    if (settingsSections.length > 0) {
-      items.push({ id: 'task-settings', labelKey: 'settings.taskSettings' });
-    }
-    items.push({ id: 'general', labelKey: 'settings.general' });
-    items.push({ id: 'notification', labelKey: 'notification.title' });
-    items.push({ id: 'hotkeys', labelKey: 'settings.hotkeys' });
-    if (tauriRuntime) {
-      items.push({ id: 'ai-assistant', labelKey: 'settings.aiAssistant' });
-    }
-    items.push({ id: 'webserver', labelKey: 'webserver.title' });
-    if (projectInterface?.mirrorchyan_rid || projectInterface?.github) {
-      items.push({ id: 'update', labelKey: 'mirrorChyan.title' });
-    }
-    items.push(
-      { id: 'debug', labelKey: 'debug.title' },
-      { id: 'feedback', labelKey: 'feedback.title' },
-      { id: 'about', labelKey: 'about.title' },
-    );
-    return items;
-  }, [projectInterface?.mirrorchyan_rid, projectInterface?.github, settingsSections.length, tauriRuntime]);
-
+  const updates = Boolean(projectInterface?.mirrorchyan_rid || projectInterface?.github);
+  const tocItems = useMemo(() => settingsPages(tauriRuntime, updates), [tauriRuntime, updates]);
+  const [query, setQuery] = useState('');
+  const [picked, setPicked] = useState('');
+  const matches = useSettingsSearch(tocItems, query);
+  const panesRef = useSettingsHighlights(matches?.size ? query : '');
+  const visiblePages = matches ? tocItems.filter(item => matches.has(item.id)) : tocItems;
   const settingsNavLayoutKey = `${language}|${tocItems
     .map((item) => `${item.id}:${t(item.labelKey)}`)
     .join('|')}`;
@@ -285,179 +180,232 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
   const settingsNavRef = useRef<HTMLElement>(null);
   const isMobile = useIsMobile();
 
-  const effectiveSection = useMemo(() => {
-    if (tocItems.some((item) => item.id === activeSection)) return activeSection;
-    return tocItems[0]?.id ?? 'appearance';
-  }, [tocItems, activeSection]);
+  const originalSection = tocItems.find(item => item.id === activeSection)?.id ?? tocItems[0]?.id ?? '';
+  const effectiveSection = (matches
+    ? (matches.has(picked) ? picked : undefined)
+      ?? (matches.get(activeSection)?.size ? activeSection : undefined)
+      ?? visiblePages.find(item => matches.get(item.id)?.size)?.id
+      ?? visiblePages[0]?.id
+    : originalSection) ?? '';
+  // Reuse the context when another keystroke leaves the same controls visible.
+  const signature = [...(matches?.get(effectiveSection) ?? [])].join('\0');
+  const match = useMemo<SettingMatch>(() => {
+    if (!signature) return showAllSettings;
+    const keys = new Set(signature.split('\0'));
+    return (...names) => names.some(name => keys.has(name));
+  }, [signature]);
+  const changeQuery = useCallback((value: string) => {
+    setDestination(undefined);
+    setQuery(value);
+    setPicked('');
+    scrollContainerRef.current?.scrollTo({ top: 0 });
+    settingsNavRef.current?.scrollTo({ top: 0 });
+  }, []);
   const previousSectionRef = useRef(effectiveSection);
 
   useEffect(() => {
     if (previousSectionRef.current === effectiveSection) return;
     previousSectionRef.current = effectiveSection;
+    if (matches) return;
     const animation = playInterfaceEntry(scrollContainerRef.current, interfaceMotionEnabled);
     return () => animation?.cancel();
-  }, [effectiveSection, interfaceMotionEnabled]);
+  }, [effectiveSection, interfaceMotionEnabled, matches]);
 
+  const [destination, setDestination] = useState<ReturnType<typeof resolveSettingsTarget>>();
+  useEffect(() => {
+    if (!destination || destination.section !== effectiveSection) return;
+    const { anchor } = destination;
+    if (!anchor) return;
+    let card: HTMLElement | null = null;
+    let timer: number | undefined;
+    const highlight = ['ring-2', 'ring-accent'];
+    const clear = () => card?.classList.remove(...highlight);
+    const frame = requestAnimationFrame(() => {
+      const pane = scrollContainerRef.current;
+      if (!pane) return;
+      card = document.getElementById(anchor);
+      if (!card || !pane.contains(card)) return;
+      for (let el: HTMLElement | null = card; el && el !== pane; el = el.parentElement) {
+        if (el instanceof HTMLDetailsElement) el.open = true;
+      }
+      card.scrollIntoView({
+        behavior: interfaceMotionEnabled ? 'smooth' : 'instant',
+        block: 'center',
+      });
+      card.classList.add(...highlight);
+      timer = window.setTimeout(clear, 1500);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      clear();
+    };
+  }, [destination, effectiveSection, interfaceMotionEnabled]);
   const selectSection = useCallback((sectionId: string) => {
+    if (matches) {
+      setPicked(sectionId);
+      scrollContainerRef.current?.scrollTo({ top: 0 });
+      return;
+    }
     if (sectionId !== 'feedback') setFailure(undefined);
+    setDestination(undefined);
     setActiveSection(sectionId);
     scrollContainerRef.current?.scrollTo({ top: 0 });
-  }, []);
+  }, [matches]);
 
   // 由外部（如更新气泡里的加速下载入口）指定的目标分区，进入设置页后直接切换过去
   useEffect(() => {
     if (!settingsTargetSection) return;
-    const isDeferredSection =
-      !projectInterface &&
-      (settingsTargetSection === 'update' || settingsTargetSection === 'task-settings');
-    const target = typeof settingsTargetSection === 'string' ? settingsTargetSection : 'feedback';
-    if (tocItems.some((item) => item.id === target)) {
-      setFailure(typeof settingsTargetSection === 'string' ? undefined : settingsTargetSection.failure);
-      setActiveSection(target);
+    const target = resolveSettingsTarget(
+      typeof settingsTargetSection === 'string' ? settingsTargetSection : 'feedback',
+    );
+    if (!projectInterface && target.section === 'update') return;
+    if (tocItems.some((item) => item.id === target.section)) {
+      setFailure(
+        typeof settingsTargetSection === 'string' ? undefined : settingsTargetSection.failure,
+      );
+      setQuery('');
+      setActiveSection(target.section);
+      setDestination(target);
       scrollContainerRef.current?.scrollTo({ top: 0 });
-      setSettingsTargetSection(null);
-      return;
     }
-    if (!isDeferredSection) {
-      setSettingsTargetSection(null);
-    }
+    setSettingsTargetSection(null);
   }, [projectInterface, settingsTargetSection, setSettingsTargetSection, tocItems]);
 
+  // Keep the section the user was editing mounted while a query previews another one.
+  // This also keeps drafts and avoids rebuilding the original controls on Escape.
+  const sections = useMemo<Record<string, React.ReactNode>>(() => ({
+    appearance: (
+      <AppearanceSection
+        onOpenCreateAccentModal={openCreateAccentModal}
+        onOpenEditAccentModal={openEditAccentModal}
+        onDeleteAccent={handleDeleteAccent}
+      />
+    ),
+    startup: <GeneralSection />,
+    notification: <NotificationSection />,
+    overlays: <OverlaySection />,
+    'game-engine': <GameEngineSection />,
+    'runtime-hotkeys': <RuntimeHotkeysSection />,
+    remote: <RemoteAccessSection />,
+    'data-privacy': <DataPrivacySection />,
+    update: <UpdateSection />,
+    debug: <DebugSection />,
+    feedback: <FeedbackSection failure={failure} />,
+    about: <AboutSection />,
+  }), [openCreateAccentModal, openEditAccentModal, handleDeleteAccent, failure]);
+
+  const mobileToolbar = isMobile && visiblePages.length > 0 && (
+    <PageHeaderTabs
+      overflowLabel={t('common.more')}
+      ariaLabel={t('settings.title')}
+      activeId={effectiveSection}
+      items={visiblePages.map((item) => ({ id: item.id, content: t(item.labelKey), ariaLabel: t(item.labelKey) }))}
+      layoutKey={visiblePages.map((item) => t(item.labelKey)).join('|')}
+      onSelect={selectSection}
+    />
+  );
+
   return (
-    <div className="mp-motion-scope flex-1 min-h-0 flex flex-col bg-bg-canvas">
-      {/* 顶部导航 */}
-      <header className="mp-page-header">
-        <div className="mp-page-header-left">
-          {!isDesktopShell && (
-            <button
+    <PageFrame split className="mp-motion-scope mp-settings">
+      <PageHeader
+        title={t('settings.title')}
+        leading={
+          !isDesktopShell ? (
+            <Button
+              variant="quiet"
+              iconOnly
+              icon={<ArrowLeft className="size-4" />}
+              ariaLabel={t('common.backToTasks')}
+              tooltip={t('common.backToTasks')}
               onClick={onClose ?? (() => setCurrentPage('main'))}
-              className="p-2 rounded-lg hover:bg-bg-hover transition-colors"
-            >
-              <ArrowLeft className="w-5 h-5 text-text-secondary" />
-            </button>
-          )}
-          <h1 className="mp-page-title">{t('settings.title')}</h1>
-        </div>
-        <div className="mp-page-header-right">
-          <span className="text-xs text-text-muted whitespace-nowrap">
-            {effectiveSection === 'feedback'
-              ? t('feedback.temporary')
-              : isMobile
-                ? t('redesign.mobile.autoSaveShort', '自动保存')
-                : t('settings.autoSaveHint', '所有修改自动保存')}
+            />
+          ) : undefined
+        }
+        context={effectiveSection === 'feedback' ? (
+          <span className="max-sm:hidden text-xs text-text-muted whitespace-nowrap">
+            {t('feedback.temporary')}
           </span>
-        </div>
-      </header>
-
-      {/* 移动端：顶部横向可滚动分组条 */}
-      {isMobile && (
-        <nav
-          aria-label={t('settings.title')}
-          className="shrink-0 border-b border-border bg-bg-canvas px-3"
-        >
-          <div className="mp-tabs">
-            {tocItems.map((item) => {
-              const isActive = effectiveSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => selectSection(item.id)}
-                  className={clsx('mp-tab', isActive && 'active')}
-                >
-                  <span>{t(item.labelKey)}</span>
-                </button>
-              );
-            })}
-          </div>
-        </nav>
-      )}
-
+        ) : undefined}
+        navigation={isMobile ? mobileToolbar || undefined : <SettingsSearch value={query} onChange={changeQuery} />}
+        actions={isMobile ? <SettingsSearch value={query} onChange={changeQuery} /> : undefined}
+      />
       {/* 主体区域：左侧纯文本目录 + 右侧单分组全宽内容 */}
-      <div className="flex-1 min-h-0 flex overflow-hidden relative">
+      <div ref={panesRef} className="mp-page-panes mp-panes-under-header flex-1 min-h-0 flex overflow-hidden relative">
         {/* 桌面端：左侧固定目录索引 */}
         {!isMobile && (
-          <nav
+          <FloatingScroll
+            as="nav"
+            frameClassName="w-[184px] shrink-0"
             ref={settingsNavRef}
+            onScroll={trackPaneScroll}
             aria-label={t('settings.title')}
-            className="relative w-[184px] flex-shrink-0 bg-bg-canvas border-r border-border p-3 space-y-0.5 overflow-y-auto"
+            className="mp-pane-scroll relative flex flex-col gap-0.5 p-3"
           >
-            <SelectionIndicator
+            {!matches && <SelectionIndicator
               containerRef={settingsNavRef}
               activeKey={effectiveSection}
               variant="nav"
               layoutKey={settingsNavLayoutKey}
               traverseOrdered
-            />
-            {tocItems.map((item) => {
+            />}
+            {visiblePages.map((item, index) => {
               const isActive = effectiveSection === item.id;
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => selectSection(item.id)}
-                  data-selection-key={item.id}
-                  className={clsx(
-                    'relative z-[1] w-full h-8 flex items-center px-3 rounded-[8px] text-[13px] transition-colors text-left',
-                    isActive
-                      ? 'text-accent font-semibold'
-                      : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                <Fragment key={item.id}>
+                  {visiblePages[index - 1]?.group !== item.group && (
+                    <div
+                      className={clsx(
+                        'px-3 pb-1 text-caption font-semibold text-text-muted',
+                        index ? 'pt-3' : 'pt-1',
+                      )}
+                    >
+                      {t('settings.navGroups.' + item.group)}
+                    </div>
                   )}
-                >
-                  <span className="truncate">{t(item.labelKey)}</span>
-                </button>
+                  <button
+                    aria-current={isActive ? 'page' : undefined}
+                    data-mp-tooltip={t(item.labelKey)}
+                    type="button"
+                    onClick={() => selectSection(item.id)}
+                    data-selection-key={item.id}
+                    className={clsx(
+                      'relative z-[1] w-full h-8 shrink-0 flex items-center px-3 rounded-md text-reading text-left',
+                      matches ? 'transition-none' : 'transition-colors',
+                      isActive && matches && 'bg-[var(--mp-selected-bg)]',
+                      isActive
+                        ? 'text-accent font-semibold'
+                        : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary',
+                    )}
+                  >
+                    <span className="truncate">{t(item.labelKey)}</span>
+                    {!!matches?.get(item.id)?.size && (
+                      <span className="ml-auto pl-2 text-caption tabular-nums">{matches.get(item.id)?.size}</span>
+                    )}
+                  </button>
+                </Fragment>
               );
             })}
-          </nav>
+          </FloatingScroll>
         )}
 
         {/* 右侧单分组全宽内容 */}
-        <div className="flex-1 min-w-0 overflow-y-auto" ref={scrollContainerRef}>
-          <div className="w-full min-h-full flex flex-col px-3 py-4 md:px-6 md:py-5">
-            {effectiveSection === 'appearance' && (
-              <AppearanceSection
-                onOpenCreateAccentModal={openCreateAccentModal}
-                onOpenEditAccentModal={openEditAccentModal}
-                onDeleteAccent={handleDeleteAccent}
-              />
+        <span className="sr-only" role="status">
+          {tocItems.filter((item) => item.id === effectiveSection).map((item) => t(item.labelKey))}
+        </span>
+        <FloatingScroll className="mp-pane-scroll" ref={scrollContainerRef} onScroll={trackPaneScroll}>
+          <div className="w-full min-h-[calc(100%-var(--mp-pane-inset))] flex flex-col px-3 py-4 md:px-6 md:py-5">
+            {matches?.size === 0 && <p role="status" className="py-8 text-center text-text-muted">{t('settings.searchEmpty')}</p>}
+            <div hidden={effectiveSection !== originalSection} className="contents">
+              <SettingFilter.Provider value={effectiveSection === originalSection ? match : showAllSettings}>
+                {sections[originalSection]}
+              </SettingFilter.Provider>
+            </div>
+            {effectiveSection && effectiveSection !== originalSection && (
+              <SettingFilter.Provider value={match}>{sections[effectiveSection]}</SettingFilter.Provider>
             )}
-
-            {effectiveSection === 'task-settings' && settingsSections.length > 0 && (
-              <section id="section-task-settings" className="space-y-4">
-                <h2 className="text-base font-bold text-text-primary">
-                  {t('settings.taskSettings')}
-                </h2>
-                <div className="space-y-3">
-                  {settingsSections.map((section) => (
-                    <TaskSettingsSection
-                      key={section.name}
-                      section={section}
-                      projectInterface={projectInterface}
-                    />
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {effectiveSection === 'general' && <GeneralSection />}
-
-            {effectiveSection === 'notification' && <NotificationSection />}
-
-            {effectiveSection === 'hotkeys' && <HotkeySection />}
-
-            {effectiveSection === 'ai-assistant' && tauriRuntime && <AiAssistantSection />}
-
-            {effectiveSection === 'webserver' && <WebServerSection />}
-
-            {effectiveSection === 'update' && <UpdateSection />}
-
-            {effectiveSection === 'debug' && <DebugSection />}
-
-            {effectiveSection === 'feedback' && <FeedbackSection failure={failure} />}
-
-            {effectiveSection === 'about' && <AboutSection />}
           </div>
-        </div>
+        </FloatingScroll>
       </div>
 
       {/* 自定义强调色编辑模态框 */}
@@ -500,6 +448,6 @@ export function SettingsPage({ onClose }: SettingsPageProps) {
           </div>
         </div>
       )}
-    </div>
+    </PageFrame>
   );
 }

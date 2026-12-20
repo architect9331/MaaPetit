@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { query } from '@/services/hostClient';
 import { onConnectionStatus } from '@/services/wsService';
-import type { NotificationHistorySnapshot } from '@/types/notificationDelivery';
+import type { NotificationHistorySnapshot } from '@/notifications/delivery';
 
 type HistoryRead =
   | { status: 'loading' | 'legacy' | 'unavailable' }

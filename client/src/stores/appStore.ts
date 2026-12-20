@@ -1,5 +1,6 @@
 import { migrateSpotFlow } from '@/utils/spotFishingMigration';
-import { beginDelivery, finishDelivery } from '@/utils/notificationDeliveryHistory';
+import { currentWeixin, subscribeWeixin } from '@/utils/weixinSession';
+import { beginDelivery, finishDelivery, reconcileTests, testKey } from '@/utils/notificationDeliveryHistory';
 import i18n, { getInterfaceLangKey, setLanguage as setI18nLanguage } from '@/i18n';
 import { toast } from 'sonner';
 import {
@@ -14,7 +15,6 @@ import {
   LEGACY_PREACTION_INDEX_PREFIX,
   LEGACY_PREACTION_KEY,
   makeLegacyChannelId,
-  parseLegacyChannelIndex,
   remapLegacyChannelIds,
   stripLockedSecretsFromInstance,
   stripLockedSecretsFromPreAction,
@@ -55,8 +55,8 @@ import type {
 import {
   clampAddTaskPanelHeight,
   DEFAULT_MAX_LOGS_PER_INSTANCE,
-  DEFAULT_PIN_CLICK_THROUGH_OPACITY,
   defaultAddTaskPanelHeight,
+  defaultAggregatorSource,
   defaultDebugOverlaySettings,
   defaultExternalNotificationSettings,
   defaultFishingOverlaySettings,
@@ -66,6 +66,8 @@ import {
   normalizeDebugOverlaySettings,
   defaultWindowSize,
   normalizeAddTaskPanelHeight,
+  normalizeAggregatorSource,
+  parseGameServer,
 } from '@/types/config';
 import type {
   ActionConfig,
@@ -87,6 +89,11 @@ import {
   resolveCompatTaskDef,
 } from '@/types/pretasks';
 import {
+  isStartGameTaskName,
+  normalizeLegacyTaskName,
+  START_GAME_TASK_NAME,
+} from '@/utils/startGameTask';
+import {
   loadExternalNotificationSettings,
   serializeExternalNotificationSettings,
 } from '@/utils/notificationConfig';
@@ -101,6 +108,7 @@ import { normalizeExplorationSettings } from '@/types/exploration';
 import { subscribeWithSelector } from 'zustand/middleware';
 import { shallow } from 'zustand/shallow';
 
+import { clampBackgroundBlur, DEFAULT_BACKGROUND_BLUR } from '@/utils/wallpaper';
 import { clearLogsOnBackend, logToStdout, pushLogToBackend } from '@/utils/logStdout';
 import {
   cacheBackendAppearance,
@@ -153,7 +161,7 @@ const VALID_OVERLAY_POSITIONS: readonly FishingOverlayPosition[] = [
 ];
 
 const VALID_ISLAND_THEMES = ['dark', 'light', 'aurora', 'system'] as const;
-const VALID_ISLAND_COLLAPSE_MODES = ['auto-dot', 'hover-only', 'never'] as const;
+const VALID_ISLAND_COLLAPSE_MODES = ['pinned-header', 'auto-dot', 'hover-only', 'never'] as const;
 
 export function normalizeFishingOverlaySettings(
   raw?: Partial<FishingOverlaySettings> | null,
@@ -175,6 +183,8 @@ export function normalizeFishingOverlaySettings(
     ? (raw.position as FishingOverlayPosition)
     : defaultPosition;
   const showMode = raw.showMode === 'always' ? 'always' : 'fishing';
+  const placementMode: FishingOverlaySettings['placementMode'] =
+    raw.placementMode === 'desktop' ? 'desktop' : 'game';
   const rawOpacity = Number(raw.opacity);
   const opacity = Number.isFinite(rawOpacity)
     ? Math.max(45, Math.min(95, Math.round(rawOpacity)))
@@ -183,6 +193,14 @@ export function normalizeFishingOverlaySettings(
     typeof raw.customX === 'number' && Number.isFinite(raw.customX) ? Math.round(raw.customX) : undefined;
   const customY =
     typeof raw.customY === 'number' && Number.isFinite(raw.customY) ? Math.round(raw.customY) : undefined;
+  const desktopCustomX =
+    typeof raw.desktopCustomX === 'number' && Number.isFinite(raw.desktopCustomX)
+      ? Math.round(raw.desktopCustomX)
+      : undefined;
+  const desktopCustomY =
+    typeof raw.desktopCustomY === 'number' && Number.isFinite(raw.desktopCustomY)
+      ? Math.round(raw.desktopCustomY)
+      : undefined;
   const islandTheme = (VALID_ISLAND_THEMES as readonly string[]).includes(raw.islandTheme ?? '')
     ? (raw.islandTheme as FishingOverlaySettings['islandTheme'])
     : defaultFishingOverlaySettings.islandTheme;
@@ -199,9 +217,12 @@ export function normalizeFishingOverlaySettings(
   return {
     enabled: Boolean(raw.enabled),
     showMode,
+    placementMode,
     position,
     ...(customX !== undefined ? { customX } : {}),
     ...(customY !== undefined ? { customY } : {}),
+    ...(desktopCustomX !== undefined ? { desktopCustomX } : {}),
+    ...(desktopCustomY !== undefined ? { desktopCustomY } : {}),
     collapsed: Boolean(raw.collapsed),
     clickThroughLocked: Boolean(raw.clickThroughLocked),
     antiCapture: raw.antiCapture !== false,
@@ -219,10 +240,10 @@ export function normalizeWindowPinSettings(raw?: Partial<WindowPinSettings> | nu
   if (!raw || typeof raw !== 'object') {
     return { ...defaultWindowPinSettings };
   }
-  const rawOpacity = Number(raw.opacity);
-  const opacity = Number.isFinite(rawOpacity)
+  const rawOpacity = raw.opacity;
+  const opacity = typeof rawOpacity === 'number' && Number.isFinite(rawOpacity)
     ? Math.max(40, Math.min(100, Math.round(rawOpacity)))
-    : defaultWindowPinSettings.opacity;
+    : undefined;
 
   return {
     enabled: Boolean(raw.enabled),
@@ -231,7 +252,6 @@ export function normalizeWindowPinSettings(raw?: Partial<WindowPinSettings> | nu
       raw.clickThrough === undefined
         ? defaultWindowPinSettings.clickThrough
         : Boolean(raw.clickThrough),
-    opacityCustomized: Boolean(raw.opacityCustomized),
   };
 }
 
@@ -599,8 +619,11 @@ export const useAppStore = create<AppState>()(
     language: 'system',
     backgroundImage: undefined,
     backgroundOpacity: 50,
+    backgroundBlur: DEFAULT_BACKGROUND_BLUR,
     confirmBeforeDelete: false,
     interfaceMotionEnabled: true,
+    aggregatorSource: defaultAggregatorSource,
+    gameServer: undefined,
     maxLogsPerInstance: DEFAULT_MAX_LOGS_PER_INSTANCE,
     autoClearLogsOnLaunch: true,
     logRetentionDays: DEFAULT_LOG_RETENTION_DAYS,
@@ -642,13 +665,18 @@ export const useAppStore = create<AppState>()(
       set({ backgroundImage: path });
       if (!isTauri()) patchWebUIAppearance({ backgroundImage: path });
     },
-    setBackgroundOpacity: (opacity) => {
-      const clamped = Math.max(0, Math.min(100, opacity));
-      set({ backgroundOpacity: clamped });
-      if (!isTauri()) patchWebUIAppearance({ backgroundOpacity: clamped });
+    setBackgroundEffects: (opacity, blur) => {
+      const effects = {
+        backgroundOpacity: Math.round(Math.max(0, Math.min(100, opacity)) * 100) / 100,
+        backgroundBlur: Math.round(clampBackgroundBlur(blur) * 100) / 100,
+      };
+      set(effects);
+      if (!isTauri()) patchWebUIAppearance(effects);
     },
     setConfirmBeforeDelete: (enabled) => set({ confirmBeforeDelete: enabled }),
     setInterfaceMotionEnabled: (enabled) => set({ interfaceMotionEnabled: enabled }),
+    setAggregatorSource: (source) => set({ aggregatorSource: normalizeAggregatorSource(source) }),
+    setGameServer: (gameServer) => set({ gameServer }),
     setMaxLogsPerInstance: (value) => {
       set({
         maxLogsPerInstance: Math.max(100, Math.min(10000, Math.floor(value))),
@@ -1059,8 +1087,13 @@ export const useAppStore = create<AppState>()(
       const newTasks: SelectedTask[] = [];
 
       for (const presetTask of preset.task) {
-        const prerequisite = getPretaskItems(pi).find((item) => item.name === presetTask.name || pretaskName(item) === presetTask.name);
-        const taskDef = pi.task.find((t) => t.name === presetTask.name) || (prerequisite ? buildPretaskDef(prerequisite) : undefined);
+        const normalizedName = normalizeLegacyTaskName(presetTask.name);
+        const prerequisite = getPretaskItems(pi).find(
+          (item) => item.name === presetTask.name || pretaskName(item) === presetTask.name,
+        );
+        const taskDef =
+          pi.task.find((t) => t.name === normalizedName) ||
+          (prerequisite ? buildPretaskDef(prerequisite) : undefined);
         if (!taskDef) {
           loggers.task.warn(
             `[applyPreset] Task "${presetTask.name}" referenced in preset "${presetName}" not found in project interface and will be skipped.`,
@@ -1547,6 +1580,17 @@ export const useAppStore = create<AppState>()(
       const snapshotTaskNames = new Set(config.interfaceTaskSnapshot || []);
 
       // 检测新增任务（相比快照）并与已保存的 newTaskNames 合并
+      const hadLegacyStartGame =
+        config.instances.some((inst) =>
+          inst.tasks.some((t) => isStartGameTaskName(t.taskName) && t.taskName !== START_GAME_TASK_NAME),
+        ) ||
+        (config.recentlyClosed || []).some((rc) =>
+          rc.tasks.some((t) => isStartGameTaskName(t.taskName) && t.taskName !== START_GAME_TASK_NAME),
+        );
+      if (hadLegacyStartGame) {
+        snapshotTaskNames.add(START_GAME_TASK_NAME);
+      }
+
       const savedNewTaskNames = new Set(config.newTaskNames || []);
       const detectedNewTaskNames: string[] = [];
       if (pi) {
@@ -1587,8 +1631,14 @@ export const useAppStore = create<AppState>()(
         inst.tasks.every((task) => task.taskName === 'exploration' || !task.enabled) &&
         !inst.schedulePolicies?.length && !inst.preActions?.length && !inst.preAction
       )).map(migrateFlow).map((inst) => {
+        const normalizedTasks = inst.tasks.map((t) => {
+          const taskName = normalizeLegacyTaskName(t.taskName);
+          return taskName === t.taskName ? t : { ...t, taskName };
+        });
         // 记录被过滤掉的无效任务
-        const invalidTasks = inst.tasks.filter((t) => t.taskName !== 'exploration' && !validTaskNames.has(t.taskName));
+        const invalidTasks = normalizedTasks.filter(
+          (t) => t.taskName !== 'exploration' && !validTaskNames.has(t.taskName),
+        );
         if (invalidTasks.length > 0) {
           loggers.config.warn(
             `实例 "${inst.name}" 中有 ${invalidTasks.length} 个无效任务被移除:`,
@@ -1598,7 +1648,7 @@ export const useAppStore = create<AppState>()(
 
         // 恢复已保存的任务，过滤掉无效任务（taskName 在 interface 或 MXU
         // 特殊任务中不存在的），并清理已删除的 option
-        const savedTasks: SelectedTask[] = inst.tasks
+        const savedTasks: SelectedTask[] = normalizedTasks
           .filter((t) => validTaskNames.has(t.taskName))
           .map((t) => {
             // MXU 特殊任务使用独立的选项系统，直接保留其
@@ -1767,6 +1817,9 @@ export const useAppStore = create<AppState>()(
         : config.settings.backgroundImage;
       const effectiveBgOpacity =
         localAppearance?.backgroundOpacity ?? config.settings.backgroundOpacity ?? 50;
+      const effectiveBgBlur = clampBackgroundBlur(
+        localAppearance?.backgroundBlur ?? config.settings.backgroundBlur,
+      );
       const effectiveCustomAccents = localAppearance?.customAccents ?? config.customAccents ?? [];
 
       // 加载自定义强调色
@@ -1810,8 +1863,11 @@ export const useAppStore = create<AppState>()(
         language: effectiveLanguage,
         backgroundImage: effectiveBgImage,
         backgroundOpacity: effectiveBgOpacity,
+        backgroundBlur: effectiveBgBlur,
         confirmBeforeDelete: config.settings.confirmBeforeDelete ?? false,
         interfaceMotionEnabled: config.settings.interfaceMotionEnabled ?? true,
+        aggregatorSource: normalizeAggregatorSource(config.settings.aggregatorSource),
+        gameServer: parseGameServer(config.settings.gameServer),
         maxLogsPerInstance: config.settings.maxLogsPerInstance ?? DEFAULT_MAX_LOGS_PER_INSTANCE,
         autoClearLogsOnLaunch: config.settings.autoClearLogsOnLaunch ?? true,
         ...resolveLogRetentionPolicy(
@@ -1898,15 +1954,12 @@ export const useAppStore = create<AppState>()(
         hdrCaptureMode: normalizeHdrCaptureMode(config.settings.hdrCaptureMode),
         hdrBrightness: clampHdrBrightness(config.settings.hdrBrightness),
         fishingOverlay: normalizeFishingOverlaySettings(config.settings.fishingOverlay),
-        // 置顶与透明度是纯运行期状态，热同步（preserveLocal）时必须沿用本端内存值，
-        // 否则别的端改个无关设置就会把桌面端正在置顶的窗口取消置顶、透明度也被重置。
-        // 冷启动（内存为空）才回落到默认值。
+        // 热同步不干扰当前窗口。冷启动只恢复偏好，始终从未置顶开始。
         windowPin: preserveLocal
           ? currentState.windowPin
           : normalizeWindowPinSettings({
-              // 只有穿透开关会持久化，置顶与透明度每次都从默认值重新开始。
-              clickThrough:
-                config.settings.windowPinClickThrough ?? defaultWindowPinSettings.clickThrough,
+              clickThrough: config.settings.windowPinClickThrough,
+              opacity: config.settings.windowPinOpacity,
             }),
         onboardingCompleted: config.settings.onboardingCompleted ?? false,
         setupVersion: config.settings.setupVersion ?? 0,
@@ -1924,14 +1977,16 @@ export const useAppStore = create<AppState>()(
         },
         recentlyClosed: (config.recentlyClosed || []).map(migrateFlow).map((rc) => ({
           ...rc,
-          tasks: rc.tasks.map((t) =>
-            isMxuSpecialTask(t.taskName)
-              ? t
+          tasks: rc.tasks.map((t) => {
+            const taskName = normalizeLegacyTaskName(t.taskName);
+            return isMxuSpecialTask(taskName)
+              ? { ...t, taskName }
               : {
                   ...t,
+                  taskName,
                   optionValues: restoreOptionValuesFromConfig(t.optionValues, pi, pi?.name),
-                },
-          ),
+                };
+          }),
         })),
         // 记录新增任务；仅冷启动检测到新增任务时自动展开面板，外部热同步保持本端当前开关状态不变
         newTaskNames: detectedNewTaskNames,
@@ -2231,8 +2286,26 @@ export const useAppStore = create<AppState>()(
         // Keep the host timestamp across reloads and when a new run replaces a running one.
         let instancesChanged = false;
         const mappedInstances = currentState.instances.map((instance) => {
+          if (skipRunning(instance.id)) return instance;
           const backend = states.instances[instance.id];
-          if (!backend || skipRunning(instance.id)) return instance;
+          if (!backend) {
+            if (
+              instance.isRunning ||
+              instance.activeRunId !== undefined ||
+              instance.activeRunStartedAt !== undefined ||
+              instance.runFrameSize !== undefined
+            ) {
+              instancesChanged = true;
+              return {
+                ...instance,
+                isRunning: false,
+                activeRunId: undefined,
+                activeRunStartedAt: undefined,
+                runFrameSize: undefined,
+              };
+            }
+            return instance;
+          }
           const { isRunning, activeRun } = backend;
           const activeRunId = activeRun?.id;
           const activeRunStartedAt = activeRun?.startedAt;
@@ -2616,8 +2689,9 @@ export const useAppStore = create<AppState>()(
         fishingOverlay: normalizeFishingOverlaySettings({
           ...state.fishingOverlay,
           position: state.fishingOverlay.uiMode === 'dynamic-island' ? 'top-center' : 'top-right',
-          customX: undefined,
-          customY: undefined,
+          ...(state.fishingOverlay.placementMode === 'desktop'
+            ? { desktopCustomX: undefined, desktopCustomY: undefined }
+            : { customX: undefined, customY: undefined }),
         }),
         fishingOverlayPreviewResetNonce: state.fishingOverlayPreviewResetNonce + 1,
       })),
@@ -2625,26 +2699,9 @@ export const useAppStore = create<AppState>()(
     // 主窗口置顶（Pin）设置
     windowPin: { ...defaultWindowPinSettings },
     setWindowPin: (patch) =>
-      set((state) => {
-        const next = normalizeWindowPinSettings({ ...state.windowPin, ...patch });
-        // 只有用户真正拖动滑块才算「手动设置过透明度」；自动套用默认 80% 时
-        // 调用方会显式带上 opacityCustomized，避免把自己也标成手动设置。
-        if (patch.opacity !== undefined && patch.opacityCustomized === undefined) {
-          next.opacityCustomized = true;
-        }
-        // 穿透生效且没手动调过透明度时，自动带上默认半透明。
-        // 放在状态更新里而不是 effect 里：置顶那一次就带着 80% 一起下发，
-        // 不会先按 100% 同步一次再纠正，避免窗口闪一下。
-        if (
-          next.enabled &&
-          next.clickThrough &&
-          !next.opacityCustomized &&
-          next.opacity !== DEFAULT_PIN_CLICK_THROUGH_OPACITY
-        ) {
-          next.opacity = DEFAULT_PIN_CLICK_THROUGH_OPACITY;
-        }
-        return { windowPin: next };
-      }),
+      set((state) => ({
+        windowPin: normalizeWindowPinSettings({ ...state.windowPin, ...patch }),
+      })),
 
     // 新用户引导
     onboardingCompleted: false,
@@ -2676,7 +2733,7 @@ export const useAppStore = create<AppState>()(
         },
       })),
     updateExternalNotificationConfig: (id, config) => {
-      if (!id) return;
+      if (!id || get().externalNotification.configs.filter(c => c.id === id).length !== 1) return;
       set((state) => ({
         externalNotification: {
           ...state.externalNotification,
@@ -2688,18 +2745,18 @@ export const useAppStore = create<AppState>()(
       set((state) => {
         const configs = state.externalNotification.configs;
         let next: typeof configs | null = null;
-        if (id) {
-          next = configs.filter((c) => c.id !== id);
-        } else if (typeof index === 'number' && index >= 0 && index < configs.length) {
+        if (typeof index === 'number' && configs[index]?.id === id) {
           next = configs.filter((_, i) => i !== index);
+        } else if (id && configs.filter(c => c.id === id).length === 1) {
+          next = configs.filter(c => c.id !== id);
         }
         if (!next) return {};
         return { externalNotification: { ...state.externalNotification, configs: next } };
       });
     },
-    notificationDeliveryHistory: { generation: 0, pendingTests: new Map(), channels: {}, latest: null },
-    beginNotificationDispatch: (ids, source) => {
-      const history = beginDelivery(get().notificationDeliveryHistory, ids, source);
+    notificationDeliveryHistory: { generation: 0, manual: new Map(), latest: null },
+    beginNotificationDispatch: (targets, source) => {
+      const history = beginDelivery(get().notificationDeliveryHistory, targets, source);
       set({ notificationDeliveryHistory: history });
       return history.generation;
     },
@@ -2948,13 +3005,17 @@ export const useAppStore = create<AppState>()(
 
         forwardLogToStdout(log.message);
 
-        pushLogToBackend(instanceId, {
-          id: newLog.id,
-          timestamp: now.toISOString(),
-          type: newLog.type,
-          message: newLog.message,
-          html: newLog.html,
-        });
+        pushLogToBackend(
+          instanceId,
+          {
+            id: newLog.id,
+            timestamp: now.toISOString(),
+            type: newLog.type,
+            message: newLog.message,
+            html: newLog.html,
+          },
+          newLog.taskEvent?.taskId ?? newLog.feedbackOrigin?.taskId,
+        );
 
         const rawLimit = Number.isFinite(state.maxLogsPerInstance)
           ? state.maxLogsPerInstance
@@ -3096,8 +3157,11 @@ function generateConfig(): MxuConfig {
           language: ba?.language ?? state.language,
           backgroundImage: ba?.backgroundImage ?? state.backgroundImage,
           backgroundOpacity: ba?.backgroundOpacity ?? state.backgroundOpacity,
+          backgroundBlur: ba?.backgroundBlur ?? state.backgroundBlur,
           confirmBeforeDelete: state.confirmBeforeDelete,
           interfaceMotionEnabled: state.interfaceMotionEnabled,
+          aggregatorSource: state.aggregatorSource,
+          gameServer: state.gameServer,
           maxLogsPerInstance: state.maxLogsPerInstance,
           autoClearLogsOnLaunch: state.autoClearLogsOnLaunch,
           logRetentionDays: state.logRetentionDays,
@@ -3140,6 +3204,7 @@ function generateConfig(): MxuConfig {
           hdrBrightness: state.hdrBrightness,
           fishingOverlay: state.fishingOverlay,
           windowPinClickThrough: state.windowPin.clickThrough,
+          windowPinOpacity: state.windowPin.opacity,
           onboardingCompleted: state.onboardingCompleted,
           setupVersion: state.setupVersion,
           preflightAcks: state.preflightAcks,
@@ -3201,9 +3266,10 @@ async function drainConfigSaveQueue(): Promise<boolean> {
     const uploadedChannels = config.settings.externalNotification?.configs ?? [];
     const legacyIdRemap = new Map<string, string>();
     for (const [index, channel] of uploadedChannels.entries()) {
-      if (parseLegacyChannelIndex(channel.id) === undefined) continue;
+      if (!('legacyChannelIndex' in channel) || typeof channel.legacyChannelIndex !== 'number') continue;
+      const original = makeLegacyChannelId(channel.legacyChannelIndex);
       const nextId = makeLegacyChannelId(index);
-      if (nextId !== channel.id) legacyIdRemap.set(channel.id, nextId);
+      if (nextId !== original) legacyIdRemap.set(original, nextId);
     }
     const legacyIdRemapChanged = legacyIdRemap.size > 0;
     if (serialized === _lastPersistedConfigJson) {
@@ -3274,8 +3340,8 @@ async function drainConfigSaveQueue(): Promise<boolean> {
         // 基准快照只能用「本次上传的快照 + 新合成键」，不能用 live state：
         // 保存请求在途期间用户可能已经产生新的编辑，否则会被误判为已落盘而丢失。
         for (const [index, channel] of uploadedChannels.entries()) {
-          if (parseLegacyChannelIndex(channel.id) !== undefined) {
-            channel.id = makeLegacyChannelId(index);
+          if ('legacyChannelIndex' in channel) {
+            channel.legacyChannelIndex = index;
           }
         }
       }
@@ -3338,6 +3404,24 @@ function debouncedSaveConfig() {
   }, 500);
 }
 
+// Observe every committed draft transition, including imports and legacy ID remaps.
+useAppStore.subscribe((state, previous) => {
+  if (state.externalNotification.configs === previous.externalNotification.configs
+    && state.lockedSecrets === previous.lockedSecrets) return;
+  const history = reconcileTests(state.notificationDeliveryHistory, previous, state);
+  if (history !== state.notificationDeliveryHistory) useAppStore.setState({ notificationDeliveryHistory: history });
+});
+
+let boundWeixin = currentWeixin();
+subscribeWeixin(() => {
+  const old = boundWeixin;
+  boundWeixin = currentWeixin();
+  if (!old || old.id === boundWeixin?.id) return;
+  const history = useAppStore.getState().notificationDeliveryHistory;
+  const manual = new Map(history.manual);
+  if (manual.delete(testKey(old))) useAppStore.setState({ notificationDeliveryHistory: { ...history, manual } });
+});
+
 useAppStore.subscribe(
   (state) => state.configPersistenceReady,
   (ready) => {
@@ -3375,6 +3459,7 @@ useAppStore.subscribe(
         language: state.language,
         backgroundImage: state.backgroundImage,
         backgroundOpacity: state.backgroundOpacity,
+        backgroundBlur: state.backgroundBlur,
         customAccents: state.customAccents,
         windowSize: state.windowSize,
         windowPosition: state.windowPosition,
@@ -3387,6 +3472,8 @@ useAppStore.subscribe(
       }),
       confirmBeforeDelete: state.confirmBeforeDelete,
       interfaceMotionEnabled: state.interfaceMotionEnabled,
+      aggregatorSource: state.aggregatorSource,
+      gameServer: state.gameServer,
       maxLogsPerInstance: state.maxLogsPerInstance,
       autoClearLogsOnLaunch: state.autoClearLogsOnLaunch,
       logRetentionDays: state.logRetentionDays,
@@ -3421,9 +3508,8 @@ useAppStore.subscribe(
       hdrCaptureMode: state.hdrCaptureMode,
       hdrBrightness: state.hdrBrightness,
       fishingOverlay: state.fishingOverlay,
-      // 置顶与透明度是运行期状态，不参与持久化；只订阅穿透开关这一个布尔值，
-      // 拖动透明度滑块不会触发无谓的防抖保存。
       windowPinClickThrough: state.windowPin.clickThrough,
+      windowPinOpacity: state.windowPin.opacity,
       onboardingCompleted: state.onboardingCompleted,
       setupVersion: state.setupVersion,
       preflightAcks: state.preflightAcks,

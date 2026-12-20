@@ -379,6 +379,7 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
             with self.subTest(background=background):
                 frame = render(background, digit)
                 self.assertFalse(vision.inspect(frame).should_eat)
+                self.assertTrue(vision.recheck_zero(frame).should_eat)
                 self.assertFalse(vision.inspect_resident(frame, hud_clear=True, now=1.0).should_eat)
                 self.assertFalse(vision.inspect_resident(frame, hud_clear=False, now=1.6).should_eat)
                 self.assertFalse(vision.inspect_resident(frame, hud_clear=True, now=2.2).should_eat)
@@ -388,8 +389,28 @@ class TestSafeEatingAndOvereatRecovery(unittest.TestCase):
                 self.assertFalse(status.low_stamina_toast)
                 for kwargs in ({"extra_digit": True}, {"empty": True}, {"eight": True}):
                     bad = render(background, digit, **kwargs)
+                    self.assertFalse(vision.recheck_zero(bad).should_eat)
                     for now in (7.2, 7.8):
                         self.assertFalse(vision.inspect_resident(bad, hud_clear=True, now=now).should_eat, kwargs)
+
+    def test_pre_eat_recheck_separates_dim_zero_from_blended_outline(self):
+        vision = FoodVision()
+        frame = np.full((720, 1280, 3), (36, 62, 35), dtype=np.uint8)
+        key = vision._z_tpl
+        frame[592:592 + key.shape[0], 1080:1080 + key.shape[1]] = key
+        mask = np.array([list(row) for row in (
+            "....+#+....", "..+#####...", ".########..", "+###..+###.",
+            "###.....##.", "##+.....##.", "##......##.", "##......##+",
+            "##......##.", "##......##.", "##......##.", "###.....##.",
+            "###+...###.", "+###..###+.", ".+#######..", "....####...",
+        )])
+        patch = frame[564:580, 1026:1037]
+        patch[mask == "#"] = (25, 65, 125)
+        patch[mask == "+"] = (25, 73, 125)
+        self.assertFalse(vision.inspect(frame).should_eat)
+        self.assertTrue(vision.recheck_zero(frame).should_eat)
+        frame[564:580, 1020:1024] = (25, 65, 125)
+        self.assertFalse(vision.recheck_zero(frame).should_eat)
 
     def test_resident_zero_on_amber_ground_or_with_a_blended_edge(self) -> None:
         # 75-food HUD at 1440p, downsampled. '+' is a partially covered

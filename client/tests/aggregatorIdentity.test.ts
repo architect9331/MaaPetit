@@ -152,7 +152,7 @@ describe('aggregator multi-identity storage', () => {
         { label: '', authorName: '', starCode: '', authorUid: '123456789' },
         '身份 4',
       ),
-    ).toBe('UID 123456789');
+    ).toBe('UID 123***789');
   });
 
   it('provides nonempty multi-identity translations in all five locales', () => {

@@ -34,6 +34,7 @@ from typing import NotRequired, TypedDict, assert_never
 from maa.custom_action import CustomAction
 
 from maapetit.agent.img_types import Frame
+from maapetit.agent import video_annotations
 from maapetit.agent.bazaar_fishing_vision import (
     BAZAAR_RED_LINE_ROI,
     BazaarBridgeLocalizer,
@@ -119,6 +120,7 @@ from maapetit.agent.protocols import (
     RuntimeProtocol,
 )
 from maapetit.agent.registration import agent_action
+from maapetit.agent.client_events import FishingCatchWatch
 from maapetit.agent.task_control import active_clock, task_time
 
 
@@ -770,6 +772,7 @@ class BazaarBridgeFishingAction(CustomAction):
             if bobber_xy is None:
                 return False
             bx, by = bobber_xy
+            video_annotations.publish_focus(video_annotations.Focus.FLOAT, (bx, by))
             live_fish = [
                 f
                 for f in detect_bazaar_canal_fish(frame, water_mask=water_b, active_side=active_side)
@@ -928,8 +931,10 @@ class BazaarBridgeFishingAction(CustomAction):
         stats_tracker: FishingSessionTracker,
         network_guard: NetworkReconnectGuard,
         eat_metrics: EatMetrics | None = None,
+        catch_watch: FishingCatchWatch | None = None,
     ) -> SpotOutcome:
         """Clear all reachable near-half canal fish at the current bridge corner spot."""
+        now_active = active_clock()
         counters = _SpotCounters()
         skip_zones: list[tuple[float, float, float]] = []
         consecutive_misses = 0
@@ -1000,6 +1005,9 @@ class BazaarBridgeFishingAction(CustomAction):
             counters.add_eats(stamina.eats_added)
             stats["eats"] += stamina.eats_added
 
+            if catch_watch is not None and not runtime.stopped:
+                catch_watch.patrol(now_active())
+
             if avoid_competition:
                 other_hit = self._confirm_other_player_cast(
                     runtime, fishing_vision, frame, side=side
@@ -1037,6 +1045,7 @@ class BazaarBridgeFishingAction(CustomAction):
                     bazaar_cast_ellipse_ratio(f.cx, f.cy),
                 )
             )
+            video_annotations.publish_fish(fishes1, candidates[0] if candidates else None, eligible=candidates)
             if not candidates:
                 runtime.log(f"{spot_label}当前近半河道无可抛竿鱼影，切换下一个点位。", detail=True)
                 return counters.done()
@@ -1068,6 +1077,7 @@ class BazaarBridgeFishingAction(CustomAction):
                 if not refreshed:
                     continue
                 target = refreshed[0]
+                video_annotations.publish_fish(refreshed, target)
                 target_frame = slide_frame
             elif bazaar_cast_ellipse_ratio(target.cx, target.cy) > 1.14:
                 skip_zones.append((target.cx, target.cy, task_time.monotonic() + 10.0))
@@ -1264,6 +1274,8 @@ class BazaarBridgeFishingAction(CustomAction):
                     extra_meta=bazaar_extra_meta,
                 )
                 counters.add_catch()
+                if catch_watch is not None:
+                    catch_watch.caught(now_active())
                 stats["catches"] += 1
                 if record_harvest and loop_outcome.name:
                     harvest_counts[loop_outcome.name] += 1
@@ -1551,14 +1563,17 @@ class BazaarBridgeFishingAction(CustomAction):
         network_guard = NetworkReconnectGuard.from_context(context, params=params)
         harvest_counts: Counter[str] = Counter()
         spot_stats: Counter[str] = Counter()
+        task_id = getattr(getattr(argv, "task_detail", None), "task_id", None)
+        now_active = active_clock()
+        catch_watch = FishingCatchWatch(task_id, now_active())
         stats_tracker = FishingSessionTracker(
             "bazaar_bridge",
             record_harvest=record_harvest,
             meta={
                 "avoid_competition": avoid_competition,
-                "maa_task_id": getattr(getattr(argv, "task_detail", None), "task_id", None),
+                "maa_task_id": task_id,
             },
-            clock=active_clock(),
+            clock=now_active,
         )
 
         def _summary(ending: str) -> str:
@@ -1725,6 +1740,7 @@ class BazaarBridgeFishingAction(CustomAction):
                         avoid_competition=avoid_competition,
                         harvest_counts=harvest_counts,
                         stats=spot_stats,
+                        catch_watch=catch_watch,
                         eat_metrics=eat_metrics,
                         stats_tracker=stats_tracker,
                         network_guard=network_guard,

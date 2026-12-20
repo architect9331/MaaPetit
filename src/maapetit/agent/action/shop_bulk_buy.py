@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 from maa.custom_action import CustomAction
 
+from maapetit.agent import video_annotations
 from maapetit.agent.client_config import parse_custom_param
 from maapetit.agent.cooking_vision import CookingVision
 from maapetit.agent.daily.runtime import RESOURCE, Runtime
@@ -24,6 +25,7 @@ from maapetit.agent.network_recovery import (
 from maapetit.agent.registration import agent_action
 from maapetit.agent.task_control import task_time
 from maapetit.agent.telemetry import record_task_metrics
+from maapetit.agent.zh_text import normalize_zh_ocr
 
 ITEM_ORDER = ("meat", "egg", "milk")
 ITEM_CN_NAME = {
@@ -95,7 +97,7 @@ _STOCK_NUM_RE = re.compile(r"[x×*]?\d+")
 
 
 def _clean_ocr_label(text: str) -> str:
-    return _LABEL_STRIP_RE.sub("", str(text or "")).casefold()
+    return _LABEL_STRIP_RE.sub("", normalize_zh_ocr(str(text or ""))).casefold()
 
 
 @dataclass(frozen=True)
@@ -309,6 +311,7 @@ class ShopBulkBuyVision:
         other_keys = tuple(k for k in ITEM_ORDER if k != item_key)
 
         best_match: CardMatch | None = None
+        best_box = None
         for fx, fy, fw, _ in footers:
             eff_fw = min(float(fw), median_fw * 1.06)
             by0 = max(0, fy - int(round(0.95 * eff_fw)))
@@ -321,7 +324,7 @@ class ShopBulkBuyVision:
 
             base_s = eff_fw / 150.4
             scales = (0.88 * base_s, 0.95 * base_s, 1.00 * base_s, 1.08 * base_s)
-            target_score, _, _ = self._score_roi_bgr(card_roi, scales, keys=(item_key,))[item_key]
+            target_score, (cx, cy), (tw, th) = self._score_roi_bgr(card_roi, scales, keys=(item_key,))[item_key]
             if target_score < 0.76:
                 continue
             other_scores = self._score_roi_bgr(card_roi, scales, keys=other_keys)
@@ -331,6 +334,7 @@ class ShopBulkBuyVision:
                 card_cx = min(fw_img - 1, max(0, fx + int(round(eff_fw)) // 2))
                 card_cy = min(fh - 1, max(0, (by0 + fy) // 2))
                 if best_match is None or target_score > best_match.score:
+                    best_box = (bx0 + cx - tw // 2, by0 + cy - th // 2, tw, th)
                     best_match = CardMatch(
                         item_key=item_key,
                         center_xy=(card_cx, card_cy),
@@ -339,6 +343,11 @@ class ShopBulkBuyVision:
                     )
 
         if best_match is not None:
+            if best_box is not None:
+                video_annotations.publish_frame_boxes(
+                    frame, (best_box,), scores=(best_match.score,),
+                    label=video_annotations.Label.SOLD_OUT if best_match.sold_out else video_annotations.Label.ITEM,
+                )
             return best_match
 
         # Fallback: direct multi-scale grid search in case yellow highlight border merged the footer
@@ -366,6 +375,10 @@ class ShopBulkBuyVision:
             return None
 
         sold_out = float(local_patch.mean()) < 162.0
+        video_annotations.publish_frame_boxes(
+            frame, ((gx0 + tcx - tw // 2, gy0 + tcy - th // 2, tw, th),), scores=(t_score,),
+            label=video_annotations.Label.SOLD_OUT if sold_out else video_annotations.Label.ITEM,
+        )
         return CardMatch(
             item_key=item_key,
             center_xy=(gx0 + tcx, gy0 + tcy),
@@ -548,6 +561,7 @@ class ShopBulkBuyVision:
         hw_roi = max(20, min(fw_img - hx0, int(round(0.44 * mw))))
         hh_roi = max(16, min(fh - hy_roi, int(round(0.12 * mh))))
 
+        video_annotations.publish_frame_boxes(frame, (best_bbox,), label=video_annotations.Label.MODAL)
         return PurchaseModal(
             bbox=best_bbox,
             slider_left_xy=(int(round(x0 + 0.558 * mw)), int(round(y0 + 0.552 * mh))),
@@ -765,12 +779,15 @@ class ShopBulkBuyVision:
                 return (False, "modal_ocr_empty")
 
             for hit in hits:
-                lowered = str(hit.text).casefold()
+                lowered = normalize_zh_ocr(str(hit.text)).casefold()
                 if any(kw in lowered for kw in MODAL_FORBIDDEN_KEYWORDS):
                     return (False, "forbidden_modal_keyword")
 
             header_hits = [h for h in hits if h.center[1] <= y0 + 0.06 * mh]
-            if not any(any(t in str(h.text).casefold() for t in MODAL_HEADER_TITLES) for h in header_hits):
+            if not any(
+                any(t in normalize_zh_ocr(str(h.text)).casefold() for t in MODAL_HEADER_TITLES)
+                for h in header_hits
+            ):
                 return (False, "modal_header_mismatch")
 
             title_hits = [

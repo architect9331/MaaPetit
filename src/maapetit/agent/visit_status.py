@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from maapetit.agent.daily.runtime import OCRHit
+from maapetit.agent.zh_text import normalize_zh_ocr
 
 _VISIT_SKIP_ROI = (920, 0, 360, 180)
 _VISIT_REJECTIONS = (
@@ -15,11 +16,12 @@ _VISIT_REJECTIONS = (
 
 def visit_status_text(labels: list[tuple[str, OCRHit]]) -> str:
     # Ignore punctuation and OCR line splits in the displayed toast.
-    return "".join(ch for label, _ in labels for ch in label if ch.isalnum())
+    return "".join(ch for label, _ in labels for ch in normalize_zh_ocr(label) if ch.isalnum())
 
 
 def visit_rejection(text: str) -> str | None:
-    return next((reason for pattern, reason in _VISIT_REJECTIONS if pattern.search(text)), None)
+    normalized = normalize_zh_ocr(text)
+    return next((reason for pattern, reason in _VISIT_REJECTIONS if pattern.search(normalized)), None)
 
 
 def has_visit_skip_prompt(labels: list[tuple[str, OCRHit]]) -> bool:
@@ -30,12 +32,12 @@ def has_visit_skip_prompt(labels: list[tuple[str, OCRHit]]) -> bool:
         cx, cy = hit.center
         if not (x <= cx < x + w and y <= cy < y + h):
             continue
-        token = "".join(ch for ch in label.casefold() if ch.isalnum())
-        if token == "esc跳过":
+        token = "".join(ch for ch in normalize_zh_ocr(label).casefold() if ch.isalnum())
+        if token in {"esc跳过", "escskip"}:
             return True
         if token == "esc":
             escape_keys.append((cx, cy))
-        elif token == "跳过":
+        elif token in {"跳过", "skip"}:
             skip_labels.append((cx, cy))
     return any(
         0 < sx - ex <= 140 and abs(sy - ey) <= 24
@@ -46,6 +48,8 @@ def has_visit_skip_prompt(labels: list[tuple[str, OCRHit]]) -> bool:
 # Additional Star Code variants are intentionally scoped to this flow. Never
 # switch the recovery task to a different friend based on speculative wording.
 _CODE_REJECTIONS = (
+    (re.compile(r"invalidstarcoderegion", re.I), "星空码区服不匹配"),
+    (re.compile(r"invalidstarcode|incorrectstarcode|starcode(?:is)?(?:invalid|expired)", re.I), "星空码无效或已过期"),
     (re.compile(r"星[空旅]码错误"), "当前星空码错误，请重新输入"),
     (re.compile(r"星[空旅]码(?:(?:已)?(?:无效|失效|过期|不存在)|不正确|不可用)|无效的星[空旅]码"), "星空码无效或已过期"),
     (re.compile(r"星球(?:正在|还在|仍在)?建设中"), "星球正在建设中"),
@@ -59,4 +63,8 @@ _CODE_REJECTIONS = (
 
 
 def star_visit_rejection(text: str) -> str | None:
-    return visit_rejection(text) or next((reason for pattern, reason in _CODE_REJECTIONS if pattern.search(text)), None)
+    normalized = normalize_zh_ocr(text)
+    return visit_rejection(normalized) or next(
+        (reason for pattern, reason in _CODE_REJECTIONS if pattern.search(normalized)),
+        None,
+    )

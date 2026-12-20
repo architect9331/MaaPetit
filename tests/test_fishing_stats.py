@@ -2365,6 +2365,43 @@ class FishingStatsPollutedNewCatchesCleanupTests(unittest.TestCase):
 
 
 class FishingStatsGameDayRolloverTests(unittest.TestCase):
+    def test_record_catch_crossing_0600_keeps_one_fish_on_one_game_day(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        reset = datetime(2026, 12, 15, 6, tzinfo=timezone(timedelta(hours=8)))
+        before = reset - timedelta(microseconds=1)
+        after = reset + timedelta(microseconds=9)
+        for radiant in (False, True):
+            with self.subTest(radiant=radiant), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                start = reset - timedelta(seconds=2)
+                with patch.object(fs_mod.FishingSessionTracker, "_now_dt", return_value=start):
+                    tracker = fs_mod.FishingSessionTracker("inland_lake", root=root)
+                # Only the first read during this catch is before the reset.
+                times = iter([before])
+                with patch.object(tracker, "_now_dt", side_effect=lambda: next(times, after)):
+                    tracker.record_catch("测试鱼", rarity="gold", is_radiant=radiant, casts=1)
+                    tracker.record_catch("沙丁鱼", casts=2)
+                    tracker.finish()
+
+                doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+                old, new = doc["days"]["2026-12-14"], doc["days"]["2026-12-15"]
+                for day, hour in ((old, "05"), (new, "06")):
+                    self.assertEqual(day["summary"]["catches"], 1)
+                    self.assertEqual(day["summary"]["casts"], 1)
+                    self.assertEqual(day["hourly"][hour]["catches"], 1)
+                self.assertEqual(old["fish"], {"测试鱼": 1})
+                self.assertEqual(old["fish_rarity"], {"测试鱼": "gold"})
+                self.assertEqual(old.get("radiant_fish", {}), {"测试鱼": 1} if radiant else {})
+                self.assertEqual(old["summary"]["gold_rarity_catches"], 1)
+                self.assertEqual(old["summary"]["radiant_catches"], int(radiant))
+                self.assertEqual(old["last_catch"]["time"], before.isoformat(timespec="seconds"))
+                self.assertEqual(old["last_catch"]["name"], "测试鱼")
+                self.assertEqual(new["fish"], {"沙丁鱼": 1})
+                self.assertEqual(new["summary"]["gold_rarity_catches"], 0)
+                self.assertEqual(new["summary"]["radiant_catches"], 0)
+                self.assertEqual(new["last_catch"]["cast_no"], 1)
+
     def test_a_failed_cross_day_close_keeps_the_old_slice_until_it_is_written(self) -> None:
         from datetime import datetime, timedelta, timezone
 
@@ -2701,6 +2738,72 @@ class FishingStatsGameDayRolloverTests(unittest.TestCase):
             self.assertEqual(doc["days"]["2026-12-14"]["summary"]["radiant_catches"], 1)
             self.assertEqual(doc["days"]["2026-12-14"]["summary"]["new_catches"], 1)
             self.assertEqual(doc["days"]["2026-12-15"]["summary"]["catches"], 2)
+
+
+class FishingSessionAppVersionTests(unittest.TestCase):
+    def test_tracker_records_normalized_app_version_from_env_and_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.dict("os.environ", {"PI_MAAPETIT_APP_VERSION": " v0.2.6-beta.8 ", "PI_MAAPETIT_FISHING_STATS": "1"}):
+                tracker = fs_mod.FishingSessionTracker("coastal", root=root, min_flush_interval_s=0.0)
+                tracker.record_catch("沙丁鱼", casts=1)
+                self.assertTrue(tracker.finish(status="completed", casts=1, catches=1))
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            day_doc = next(iter(doc["days"].values()))
+            self.assertEqual(day_doc["sessions"][0]["app_version"], "0.2.6-beta.8")
+
+        # Without env var, falls back to interface.json version even if an earlier call saw a missing ROOT.
+        import os
+
+        with tempfile.TemporaryDirectory() as missing_root, tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env_without = {k: v for k, v in os.environ.items() if k != "PI_MAAPETIT_APP_VERSION"}
+            env_without["PI_MAAPETIT_FISHING_STATS"] = "1"
+            with patch.dict("os.environ", env_without, clear=True):
+                with patch.object(fs_mod, "ROOT", Path(missing_root)):
+                    self.assertIsNone(fs_mod.resolve_session_app_version())
+                tracker2 = fs_mod.FishingSessionTracker("bazaar_bridge", root=root, min_flush_interval_s=0.0)
+                tracker2.record_catch("虹鳟", casts=1)
+                self.assertTrue(tracker2.finish(status="completed", casts=1, catches=1))
+
+            doc2 = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            day_doc2 = next(iter(doc2["days"].values()))
+            interface_ver = json.loads((fs_mod.ROOT / "interface.json").read_text(encoding="utf-8"))["version"]
+            self.assertEqual(day_doc2["sessions"][0]["app_version"], interface_ver)
+
+    def test_historical_app_version_is_preserved_across_new_sessions_and_upserts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.dict("os.environ", {"PI_MAAPETIT_APP_VERSION": "0.2.6-beta.6", "PI_MAAPETIT_FISHING_STATS": "1"}):
+                t1 = fs_mod.FishingSessionTracker("coastal", root=root, min_flush_interval_s=0.0)
+                t1.record_catch("沙丁鱼", casts=2)
+                self.assertTrue(t1.finish(status="completed", casts=2, catches=1))
+
+            with patch.dict("os.environ", {"PI_MAAPETIT_APP_VERSION": "0.2.6-beta.8", "PI_MAAPETIT_FISHING_STATS": "1"}):
+                t2 = fs_mod.FishingSessionTracker("coastal", root=root, min_flush_interval_s=0.0)
+                t2.record_catch("青衣鱼", casts=1)
+                self.assertTrue(t2.finish(status="completed", casts=1, catches=1))
+
+            # Updating t1 without app_version must preserve its historical "0.2.6-beta.6" tag.
+            self.assertTrue(
+                fs_mod.upsert_fishing_session(
+                    session_id=t1.session_id,
+                    mode="coastal",
+                    started_at=t1.started_at,
+                    day_key=t1.day_key,
+                    casts=2,
+                    catches=1,
+                    duration_secs=60,
+                    status="completed",
+                    fish={"沙丁鱼": 1},
+                    root=root,
+                )
+            )
+
+            doc = json.loads(fs_mod.stats_path(root).read_text(encoding="utf-8"))
+            sessions = doc["days"][t1.day_key]["sessions"]
+            self.assertEqual([s.get("app_version") for s in sessions], ["0.2.6-beta.6", "0.2.6-beta.8"])
 
 
 if __name__ == "__main__":

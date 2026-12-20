@@ -69,7 +69,7 @@ function MenuItemComponent({
         disabled={item.disabled}
         aria-haspopup={hasChildren ? 'menu' : undefined}
         className={clsx(
-          'w-full flex items-center gap-2 px-3 py-1.5 text-[13px] text-left rounded-[4px] transition-colors',
+          'w-full flex items-center gap-2 px-3 py-1.5 text-reading text-left rounded-xs transition-colors',
           item.disabled
             ? 'text-text-muted cursor-not-allowed'
             : item.danger
@@ -127,6 +127,18 @@ export function ContextMenu({ items, position, onClose }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [submenuDirection, setSubmenuDirection] = useState<'left' | 'right'>('right');
 
+  useEffect(() => {
+    const trigger = document.activeElement;
+    const menu = menuRef.current;
+    if (!(trigger instanceof HTMLElement) || !trigger.matches(':focus-visible')) return;
+    menu?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    return () => {
+      if (trigger.isConnected && document.activeElement === document.body) {
+        trigger.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
   // 点击外部关闭菜单
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -159,26 +171,27 @@ export function ContextMenu({ items, position, onClose }: ContextMenuProps) {
     if (!menuRef.current) return;
 
     const menu = menuRef.current;
-    const rect = menu.getBoundingClientRect();
+    // The opening scale animation must not shrink the measured menu bounds.
+    const { offsetWidth: width, offsetHeight: height } = menu;
     const viewportWidth = window.innerWidth;
     const viewportHeight = window.innerHeight;
 
     let { x, y } = position;
 
     // 确保菜单不超出右边界
-    if (x + rect.width > viewportWidth) {
-      x = viewportWidth - rect.width - 8;
+    if (x + width > viewportWidth) {
+      x = viewportWidth - width - 8;
     }
 
     // 确保菜单不超出下边界
-    if (y + rect.height > viewportHeight) {
-      y = viewportHeight - rect.height - 8;
+    if (y + height > viewportHeight) {
+      y = viewportHeight - height - 8;
     }
 
     // 确保不小于 0
     x = Math.max(8, x);
     y = Math.max(8, y);
-    setSubmenuDirection(x + rect.width + 188 > viewportWidth ? 'left' : 'right');
+    setSubmenuDirection(x + width + 188 > viewportWidth ? 'left' : 'right');
 
     menu.style.left = `${x}px`;
     menu.style.top = `${y}px`;

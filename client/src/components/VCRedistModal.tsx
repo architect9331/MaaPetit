@@ -1,3 +1,4 @@
+import { TitleBar } from './TitleBar';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Loader2, CheckCircle, XCircle } from 'lucide-react';
@@ -201,9 +202,10 @@ export function VCRedistModal({ show, onClose }: VCRedistModalProps) {
   return (
     <div
       data-mp-blocking-modal="true"
-      className="fixed inset-x-0 bottom-0 top-[var(--mp-titlebar-height,0px)] z-50 flex items-center justify-center bg-bg-panel p-6 sm:p-10"
+      className="mp-startup-screen fixed inset-0 z-50 flex items-center justify-center bg-bg-panel p-6 sm:p-10"
     >
-      <div className="w-full max-w-[480px] flex flex-col gap-4">
+      <TitleBar canClose={canClose} />
+      <div className="w-full max-w-[480px] max-h-full overflow-y-auto flex flex-col gap-4">
         <span className="text-xs font-semibold text-error">{t('vcredist.missingBadge')}</span>
         <h1 className="text-2xl font-semibold leading-8 text-text-primary">
           {t('vcredist.title', '缺少运行库或版本过旧')}
@@ -261,7 +263,7 @@ export function VCRedistModal({ show, onClose }: VCRedistModalProps) {
         {/* 下载失败 */}
         {status === 'download_failed' && (
           <div className="space-y-2 max-w-[460px]">
-            <div className="flex items-center gap-2 rounded-[8px] border border-error/25 bg-error/10 px-3 py-2.5 text-error text-sm">
+            <div className="flex items-center gap-2 rounded-md border border-error/25 bg-error/10 px-3 py-2.5 text-error text-sm">
               <XCircle className="w-4 h-4 shrink-0" />
               <span>{t('vcredist.downloadFailed', '下载失败')}</span>
             </div>
@@ -274,7 +276,7 @@ export function VCRedistModal({ show, onClose }: VCRedistModalProps) {
 
         {/* 成功 */}
         {status === 'success' && (
-          <div className="flex items-center gap-2 rounded-[8px] border border-success/25 bg-success/10 px-3 py-2.5 text-success text-sm">
+          <div className="flex items-center gap-2 rounded-md border border-success/25 bg-success/10 px-3 py-2.5 text-success text-sm">
             <CheckCircle className="w-4 h-4 shrink-0" />
             <span>{t('vcredist.success', '运行库安装成功！')}</span>
           </div>
@@ -283,7 +285,7 @@ export function VCRedistModal({ show, onClose }: VCRedistModalProps) {
         {/* 最终失败 */}
         {status === 'failed' && (
           <div className="space-y-2 max-w-[460px]">
-            <div className="flex items-center gap-2 rounded-[8px] border border-warning/30 bg-warning/10 px-3 py-2.5 text-warning text-sm">
+            <div className="flex items-center gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2.5 text-warning text-sm">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>

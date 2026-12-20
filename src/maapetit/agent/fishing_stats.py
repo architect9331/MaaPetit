@@ -20,6 +20,7 @@ from maapetit.agent.runtime_paths import data_directory
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -31,6 +32,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
 from maapetit.agent.daily.clock import next_daily_reset, server_day_key, server_day_start, server_now
+from maapetit.agent.daily_quota import current_app_version
 from maapetit.agent.file_io import read_json, write_json
 from maapetit.agent.fish_rarity import RARE_TIERS, resolve_fish_rarity
 from maapetit.agent.img_types import Frame
@@ -520,6 +522,43 @@ def _merge_rare_fish_map(
     return rarity_map, purple_named, gold_named
 
 
+_APP_VERSION_MAX_LEN = 32
+_INTERFACE_VERSION_CACHE: dict[Path, str] = {}
+
+
+def _sanitize_app_version(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if len(cleaned) >= 2 and cleaned[0] in ("v", "V") and cleaned[1].isdigit():
+        cleaned = cleaned[1:]
+    cleaned = cleaned[:_APP_VERSION_MAX_LEN].strip()
+    return cleaned or None
+
+
+def _interface_json_version() -> str | None:
+    root = ROOT
+    cached = _INTERFACE_VERSION_CACHE.get(root)
+    if cached is not None:
+        return cached
+    doc = read_json(root / "interface.json", default=None)
+    if not isinstance(doc, dict):
+        return None
+    cleaned = _sanitize_app_version(doc.get("version"))
+    if cleaned is not None:
+        _INTERFACE_VERSION_CACHE[root] = cleaned
+    return cleaned
+
+
+def resolve_session_app_version(explicit: str | None = None) -> str | None:
+    """Resolve the normalized app version attached to a fishing session."""
+    for candidate in (explicit, current_app_version(max_len=_APP_VERSION_MAX_LEN), _interface_json_version()):
+        cleaned = _sanitize_app_version(candidate)
+        if cleaned is not None:
+            return cleaned
+    return None
+
+
 def _sanitize_meta(meta: Mapping[str, Any] | None) -> dict[str, Any]:
     if not isinstance(meta, Mapping):
         return {}
@@ -673,6 +712,12 @@ def _recompute_day(day_doc: dict[str, Any]) -> dict[str, Any]:
                 latest_catch = entry_last_catch
         else:
             entry.pop("last_catch", None)
+
+        clean_app_version = _sanitize_app_version(entry.get("app_version"))
+        if clean_app_version is not None:
+            entry["app_version"] = clean_app_version
+        else:
+            entry.pop("app_version", None)
 
         for fname, qty in fish_map.items():
             merged_fish[fname] = merged_fish.get(fname, 0) + qty
@@ -1459,6 +1504,7 @@ def upsert_fishing_session(
     hourly: dict[str, dict[str, int]] | None = None,
     last_catch: Mapping[str, Any] | None = None,
     meta: Mapping[str, Any] | None = None,
+    app_version: str | None = None,
     ended_at: str | None = None,
     root: Path | None = None,
     account_key: str = "default",
@@ -1512,6 +1558,9 @@ def upsert_fishing_session(
     clean_meta = _sanitize_meta(meta)
     if clean_meta:
         entry["meta"] = clean_meta
+    clean_app_version = _sanitize_app_version(app_version)
+    if clean_app_version is not None:
+        entry["app_version"] = clean_app_version
 
     with _stats_lock(root):
         if normalized_account_key.startswith("CN:"):
@@ -1534,6 +1583,10 @@ def upsert_fishing_session(
         for idx, existing in enumerate(sessions):
             if isinstance(existing, dict) and existing.get("session_id") == session_id:
                 entry["id"] = existing.get("id") or entry["id"]
+                if "app_version" not in entry:
+                    existing_ver = _sanitize_app_version(existing.get("app_version"))
+                    if existing_ver is not None:
+                        entry["app_version"] = existing_ver
                 sessions[idx] = entry
                 replaced = True
                 break
@@ -1586,6 +1639,7 @@ class FishingSessionTracker:
         *,
         record_harvest: bool = True,
         meta: Mapping[str, Any] | None = None,
+        app_version: str | None = None,
         root: Path | None = None,
         min_flush_interval_s: float = 2.0,
         clock: Callable[[], float] | None = None,
@@ -1594,6 +1648,7 @@ class FishingSessionTracker:
         self.mode = mode if mode in VALID_MODES else "spot"
         self.record_harvest = bool(record_harvest)
         self.meta: dict[str, Any] = dict(meta or {})
+        self.app_version: str | None = resolve_session_app_version(app_version)
         native_id = self.meta.pop("maa_task_id", None)
         self._native_id = native_id if type(native_id) is int and native_id > 0 else None
         self._run_id = _run_plan_id() if self._native_id is not None else None
@@ -1824,6 +1879,16 @@ class FishingSessionTracker:
         """Record metadata for the most recent catch event (used by live HUD overlay)."""
         cur_dt = self._rollover_if_needed(caught_at)
         cur_dt = self._advance_hourly_time(cur_dt)
+        self._set_last_catch(fish_name, rarity, is_radiant, cast_no, cur_dt)
+
+    def _set_last_catch(
+        self,
+        fish_name: str | None,
+        rarity: str | None,
+        is_radiant: bool,
+        cast_no: int | None,
+        cur_dt: datetime,
+    ) -> None:
         clean_name = str(fish_name or "").strip()[:24]
         resolved = resolve_fish_rarity(clean_name or None, rarity) or "normal"
         effective_cast_no = (
@@ -1876,6 +1941,9 @@ class FishingSessionTracker:
     def note_catch_radiant(self, fish_name: str | None = None) -> None:
         """Record one radiant (`焕彩`) catch, optionally attributed to `fish_name`."""
         self._rollover_if_needed()
+        self._apply_catch_radiant(fish_name)
+
+    def _apply_catch_radiant(self, fish_name: str | None) -> None:
         self.radiant_catches += 1
         if fish_name:
             self.radiant_fish[fish_name] += 1
@@ -1887,6 +1955,9 @@ class FishingSessionTracker:
     ) -> str | None:
         """Record rarity for one caught fish (supports both known species and future unseen species)."""
         self._rollover_if_needed()
+        return self._apply_catch_rarity(fish_name, observed_rarity)
+
+    def _apply_catch_rarity(self, fish_name: str | None, observed_rarity: str | None) -> str | None:
         resolved = resolve_fish_rarity(fish_name, observed_rarity)
         if resolved == "gold":
             self.gold_rarity_catches += 1
@@ -2019,6 +2090,7 @@ class FishingSessionTracker:
         timeouts: int | None = None,
         meta: Mapping[str, Any] | None = None,
     ) -> None:
+        # Choose the game day once so a reset mid-catch cannot split the ledger entry.
         cur_dt = self._rollover_if_needed()
         cur_dt = self._advance_hourly_time(cur_dt)
         self.catches += 1
@@ -2028,19 +2100,14 @@ class FishingSessionTracker:
         if is_new:
             self.new_catches += 1
         if is_radiant:
-            self.note_catch_radiant(fish_name)
+            self._apply_catch_radiant(fish_name)
         if red_pauses > 0:
             self.red_pauses += int(red_pauses)
         if fish_name:
             self.fish[fish_name] += 1
-        resolved_rarity = self.note_catch_rarity(fish_name, rarity)
+        resolved_rarity = self._apply_catch_rarity(fish_name, rarity)
         self._apply_sync(casts=casts, eats=eats, timeouts=timeouts, meta=meta, now_dt=cur_dt)
-        self.note_last_catch(
-            fish_name,
-            rarity=resolved_rarity,
-            is_radiant=is_radiant,
-            caught_at=cur_dt,
-        )
+        self._set_last_catch(fish_name, resolved_rarity, is_radiant, cast_no=None, cur_dt=cur_dt)
         self.flush(force=True)
 
     def upgrade_recent_catch(
@@ -2090,6 +2157,7 @@ class FishingSessionTracker:
         ended_at: str | None = None,
         duration_secs: int | None = None,
         advance_hourly: bool = True,
+        now_dt: datetime | None = None,
     ) -> bool:
         if self.casts <= 0 and self.catches <= 0 and not self._flushed_once:
             return False
@@ -2097,7 +2165,7 @@ class FishingSessionTracker:
         if not force and (now_m - self._last_flush_mono) < self.min_flush_interval_s:
             return False
         if advance_hourly:
-            self._advance_hourly_time()
+            self._advance_hourly_time(now_dt)
         ok = try_upsert_fishing_session(
             session_id=self.session_id,
             mode=self.mode,
@@ -2124,6 +2192,7 @@ class FishingSessionTracker:
             hourly=self._build_hourly_snapshot(),
             last_catch=self.last_catch,
             meta=self._ledger_meta(),
+            app_version=self.app_version,
             ended_at=ended_at,
             root=self.root,
             account_key=self.account_key,
@@ -2134,8 +2203,9 @@ class FishingSessionTracker:
         return ok
 
     def flush(self, *, force: bool = False, status: str = "running", stop_reason: str = "", ended_at: str | None = None) -> bool:
+        now_dt = None
         if status == "running":
-            self._rollover_if_needed()
+            now_dt = self._rollover_if_needed()
             if self._rollover_blocked:
                 return False
         return self._flush_current(
@@ -2143,6 +2213,7 @@ class FishingSessionTracker:
             status=status,
             stop_reason=stop_reason,
             ended_at=ended_at,
+            now_dt=now_dt,
         )
 
     def finish(
@@ -2235,3 +2306,97 @@ class FishingSessionTracker:
             ended_at=now_dt.isoformat(timespec="seconds"),
             advance_hourly=False,
         )
+
+
+@dataclass(frozen=True)
+class TodayFishingRecord:
+    """Read-only snapshot of one game day's fishing statistics for a single account."""
+
+    day_key: str
+    account_key: str
+    fish: dict[str, int]
+    radiant_fish: dict[str, int]
+    non_radiant_fish: dict[str, int]
+    unidentified_catches: int
+    session_count: int
+
+    @property
+    def has_records(self) -> bool:
+        return bool(self.non_radiant_fish)
+
+    @property
+    def total_non_radiant(self) -> int:
+        return sum(self.non_radiant_fish.values())
+
+
+def load_today_fishing_record(
+    account_key: str | None = None,
+    day_key: str | None = None,
+    root: Path | None = None,
+) -> TodayFishingRecord:
+    """Load a read-only fishing record for `account_key` on `day_key` (defaults to current 06:00 game day).
+
+    Never mutates or migrates the ledger file on disk. Backward-compatible with legacy
+    schema v1 ledgers that omit `radiant_fish`.
+    """
+    resolved_day = str(day_key).strip() if day_key else server_day_key()
+    if account_key is None:
+        resolved_account = "default"
+    else:
+        resolved_account = normalize_account_key(account_key)
+
+    empty = TodayFishingRecord(
+        day_key=resolved_day,
+        account_key=resolved_account,
+        fish={},
+        radiant_fish={},
+        non_radiant_fish={},
+        unidentified_catches=0,
+        session_count=0,
+    )
+
+    path = stats_path(root, resolved_account)
+    doc = read_json(path, default=None)
+    if not isinstance(doc, dict):
+        return empty
+    days = doc.get("days")
+    if not isinstance(days, dict):
+        return empty
+    day_doc = days.get(resolved_day)
+    if not isinstance(day_doc, dict):
+        return empty
+
+    fish_map = _sanitize_fish_map(day_doc.get("fish"))
+    radiant_map = _sanitize_fish_map(day_doc.get("radiant_fish"))
+
+    # Backward-compatible fallback: if day-level radiant_fish is absent,
+    # aggregate from session entries without mutating the file.
+    sessions = day_doc.get("sessions")
+    session_list = sessions if isinstance(sessions, list) else []
+    if not radiant_map and session_list:
+        for entry in session_list:
+            if not isinstance(entry, dict):
+                continue
+            for fname, qty in _sanitize_fish_map(entry.get("radiant_fish")).items():
+                radiant_map[fname] = radiant_map.get(fname, 0) + qty
+
+    non_radiant: dict[str, int] = {}
+    for fname, qty in fish_map.items():
+        net = max(0, qty - radiant_map.get(fname, 0))
+        if net > 0:
+            non_radiant[fname] = net
+
+    summary = day_doc.get("summary")
+    summary_dict = summary if isinstance(summary, dict) else {}
+    unidentified = max(0, int(summary_dict.get("unidentified_catches") or 0))
+    session_count = max(0, int(summary_dict.get("sessions") or len(session_list)))
+
+    return TodayFishingRecord(
+        day_key=resolved_day,
+        account_key=resolved_account,
+        fish=fish_map,
+        radiant_fish=radiant_map,
+        non_radiant_fish=non_radiant,
+        unidentified_catches=unidentified,
+        session_count=session_count,
+    )

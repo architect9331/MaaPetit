@@ -17,11 +17,15 @@ from typing import Protocol
 
 import cv2
 import numpy as np
+from numpy.typing import NDArray
+
+from maapetit.agent import video_annotations
 
 from maapetit.agent.game_view import horizontal_scale_of, hud_roi, panel_roi
 from maapetit.agent.img_types import Frame
 from maapetit.agent.daily.runtime import RESOURCE
 from maapetit.agent.vision import anisotropic_scale, prepared_template
+from maapetit.agent.zh_text import normalize_zh_ocr
 
 from .models import EatMetrics, FoodBagBackoff
 
@@ -162,8 +166,8 @@ def _min_zero_pixels(scale: float) -> int:
 def _matches_any_keyword(text: str, keywords: Iterable[str]) -> bool:
     if not text:
         return False
-    lowered = text.casefold()
-    return any(kw.casefold() in lowered for kw in keywords)
+    lowered = normalize_zh_ocr(text).casefold()
+    return any(normalize_zh_ocr(kw).casefold() in lowered for kw in keywords)
 
 
 def _matches_ocr_lines(texts: Iterable[str], keywords: Iterable[str]) -> bool:
@@ -395,20 +399,63 @@ class FoodVision:
         return self._match_tool_toast(frame, sq.ui_blocked, sq) >= LOW_STAMINA_TOAST_CC_THRESHOLD
 
     @staticmethod
-    def _match_tool_toast(frame: Frame, reference: Frame | None, sq: _SqueezedFood) -> float:
-        """Match the text and confirm the charcoal pill at the same height."""
-        if reference is None:
-            return 0.0
-
+    def _dark_toast_strip(frame: Frame, sq: _SqueezedFood) -> NDArray[np.bool_] | None:
+        """Return boolean mask of neutral dark charcoal pixels in the center toast strip."""
         sx, sy, sw, sh = sq.toast_strip_roi
         strip = frame[sy:sy + sh, sx:sx + sw]
         if strip.ndim != 3 or strip.size == 0:
-            return 0.0
+            return None
         b = strip[:, :, 0].astype(np.int16)
         g = strip[:, :, 1].astype(np.int16)
         r = strip[:, :, 2].astype(np.int16)
         dark = (b < 118) & (g < 118) & (r < 122) & (np.abs(r - b) < 35)
         if float(dark.mean()) < 0.16:
+            return None
+        return dark
+
+    def has_center_toast_pill(self, frame: Frame) -> bool:
+        """Language-agnostic precheck for a top-center dark toast pill containing bright text.
+
+        Used to guard OCR-skipping fast paths so non-zh-CN toasts (e.g. English
+        ``out of Strength``) or short-lived center notices are never missed when the
+        zh-CN text template cannot match.
+        """
+        if not isinstance(frame, np.ndarray) or frame.ndim != 3 or frame.shape[0] < 720 or frame.shape[1] < 1280:
+            return False
+        sq = self._squeezed()
+        dark = self._dark_toast_strip(frame, sq)
+        if dark is None:
+            return False
+        rx, ry, rw, rh = sq.toast_roi
+        crop = frame[ry:ry + rh, rx:rx + rw]
+        if crop.ndim != 3 or crop.size == 0:
+            return False
+        band_h = min(32, dark.shape[0])
+        if band_h <= 0:
+            return False
+        row_dark = dark.mean(axis=1).astype(np.float32)
+        kernel = np.ones(band_h, dtype=np.float32) / float(band_h)
+        band_dark = np.convolve(row_dark, kernel, mode="valid")
+        qualifying = np.flatnonzero(band_dark >= 0.45)
+        if qualifying.size == 0:
+            return False
+        y0 = int(qualifying[0])
+        y1 = min(crop.shape[0], int(qualifying[-1]) + band_h)
+        band_gray = cv2.cvtColor(crop[y0:y1, :], cv2.COLOR_BGR2GRAY)
+        bright_px = int(np.count_nonzero(band_gray >= 165))
+        if bright_px < 20:
+            return False
+        contrast = float(np.percentile(band_gray, 98) - np.percentile(band_gray, 20))
+        return contrast >= 65.0
+
+    @staticmethod
+    def _match_tool_toast(frame: Frame, reference: Frame | None, sq: _SqueezedFood) -> float:
+        """Match the text and confirm the charcoal pill at the same height."""
+        if reference is None:
+            return 0.0
+
+        dark = FoodVision._dark_toast_strip(frame, sq)
+        if dark is None:
             return 0.0
 
         rx, ry, rw, rh = sq.toast_roi
@@ -435,6 +482,10 @@ class FoodVision:
                 continue
             if float(np.percentile(patch, 96) - np.percentile(patch, 15)) < 65.0:
                 continue
+            if score > best:
+                video_annotations.publish_frame_boxes(
+                    frame, ((rx + lx, ry + ly, tw, th),), label=video_annotations.Label.LOW_STAMINA, scores=(score,),
+                )
             best = max(best, score)
         return best
 
@@ -445,6 +496,7 @@ class FoodVision:
         sq: _SqueezedFood,
         *,
         adaptive: bool = False,
+        pre_eat: bool = False,
     ) -> float:
         """Require a single hollow zero in the short band to the left of the food key."""
         template = sq.zero_shape
@@ -483,8 +535,19 @@ class FoodVision:
         # At 1440p the solid strokes have R-G near 93. Blended edge pixels
         # can add a column to the 11 px glyph. Keep only its orange core.
         red_green = cv2.subtract(patch[:, :, 2], patch[:, :, 1])
-        orange[red_green < 64] = 0
-        return max(score, self._score_zero_mask(orange, template, adaptive=True, scale=scale))
+        core = orange.copy()
+        core[red_green < 64] = 0
+        score = max(score, self._score_zero_mask(core, template, adaptive=True, scale=scale))
+        if score < _IDLE_ZERO_CC_THRESHOLD and pre_eat:
+            # A shaded zero above pond water can lose its outline at the stronger cutoff.
+            # Separate the core from blended edges before accepting the full outline.
+            for cutoff in (58, 50):
+                core = orange.copy()
+                core[red_green < cutoff] = 0
+                score = max(score, self._score_zero_mask(core, template, adaptive=True, scale=scale))
+                if score >= _IDLE_ZERO_CC_THRESHOLD:
+                    break
+        return score
 
     @staticmethod
     def _score_zero_mask(
@@ -589,6 +652,15 @@ class FoodVision:
         if previous is not None and 0.0 < now - previous <= 1.5:
             return replace(status, hunger_zero=True)
         return status
+
+    def recheck_zero(self, frame: Frame) -> FoodStatus:
+        """Recheck a previously confirmed zero before the first press, never start a meal."""
+        status, key = self._inspect_with_key(frame)
+        # The last portion may be gone while hunger is still zero.
+        if key is None or status.hunger_zero or status.low_stamina_toast:
+            return status
+        score = self._match_hunger_zero(frame, key, self._squeezed(), adaptive=True, pre_eat=True)
+        return replace(status, hunger_zero=True) if score >= _IDLE_ZERO_CC_THRESHOLD else status
 
     def inspect(self, frame: Frame) -> FoodStatus:
         """Detect the visible food slot and whether the gauge or toast requires eating."""

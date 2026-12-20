@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { apiGet, apiPost } from '@/utils/backendApi';
 import { isTauri } from '@/utils/paths';
+import { maskUidInText } from '@/utils/uid';
 
 export type RedeemCodeStatus = 'available' | 'redeemed' | 'invalid' | 'expired';
 
@@ -77,7 +78,7 @@ export function formatRedeemAccountOption(
   defaultLabel: string,
   activeTag?: string,
 ): string {
-  const baseName = account.key === 'default' ? defaultLabel : account.label;
+  const baseName = account.key === 'default' ? defaultLabel : maskUidInText(account.label);
   const suffix = activeTag && account.is_active ? ` · ${activeTag}` : '';
   if (account.total_active_count > 0) {
     return `${baseName}（${account.redeemed_count}/${account.total_active_count}）${suffix}`;

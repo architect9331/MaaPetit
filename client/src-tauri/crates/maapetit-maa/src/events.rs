@@ -85,6 +85,9 @@ pub enum WsEvent {
     /// Redemption records changed.
     #[serde(rename = "redeem-codes-changed")]
     RedeemCodesChanged,
+    /// Per-account cooking records changed.
+    #[serde(rename = "cuisine-record-changed")]
+    CuisineRecordChanged,
     /// Local runtime integrity status changed.
     #[serde(rename = "integrity-changed")]
     IntegrityChanged,
@@ -129,6 +132,8 @@ pub enum CoreEvent {
     HarvestStatsChanged,
     /// 兑换码状态更新。
     RedeemCodesChanged,
+    /// 按账号的料理记录更新。
+    CuisineRecordChanged,
     /// 客户端完整性校验状态更新。
     IntegrityChanged,
     /// 全局鼠标快捷键触发。
@@ -161,6 +166,7 @@ impl CoreEvent {
             Self::FishingStatsChanged => Some(WsEvent::FishingStatsChanged),
             Self::HarvestStatsChanged => Some(WsEvent::HarvestStatsChanged),
             Self::RedeemCodesChanged => Some(WsEvent::RedeemCodesChanged),
+            Self::CuisineRecordChanged => Some(WsEvent::CuisineRecordChanged),
             Self::IntegrityChanged => Some(WsEvent::IntegrityChanged),
             Self::ExitAfterRun { .. } | Self::MouseHotkey { .. } => None,
         }
@@ -245,6 +251,7 @@ mod tests {
                 CoreEvent::FishingStatsChanged => "fishing".to_string(),
                 CoreEvent::HarvestStatsChanged => "harvest".to_string(),
                 CoreEvent::RedeemCodesChanged => "redeem".to_string(),
+                CoreEvent::CuisineRecordChanged => "cuisine".to_string(),
                 CoreEvent::IntegrityChanged => "integrity".to_string(),
                 CoreEvent::MouseHotkey { action } => format!("hotkey:{action}"),
             };
