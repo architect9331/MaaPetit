@@ -205,7 +205,7 @@ export function FishingOverlayApp() {
 
     void listen('fishing-stats-changed', () => {
       if (!disposed && visibleRef.current) {
-        void statsLoader.refresh();
+        statsLoader.notify();
       }
     }).then((fn) => {
       if (disposed) fn();
@@ -220,16 +220,16 @@ export function FishingOverlayApp() {
 
   useEffect(() => {
     if (!isTauri() || !config.visible) return;
-    void statsLoader.refresh();
-    return statsLoader.invalidate;
+    return () => {
+      statsLoader.invalidate();
+      setStats(null);
+    };
   }, [config.visible, statsLoader]);
 
-  // 切换挂机状态只调整轮询间隔，避免与任务结束时的统计变更通知重复刷新。
+  // 开始和结束都立即同步，包括收到结束通知后才写入的最后一竿。
   useEffect(() => {
     if (!isTauri() || !config.visible) return;
-    const intervalMs = config.fishingActive ? 2000 : 5000;
-    const timer = window.setInterval(statsLoader.poll, intervalMs);
-    return () => window.clearInterval(timer);
+    statsLoader.start(config.fishingActive);
   }, [config.visible, config.fishingActive, statsLoader]);
 
   const vm = useMemo(
@@ -238,7 +238,7 @@ export function FishingOverlayApp() {
   );
   const islandVm = useMemo(
     () => buildFishingOverlayViewModelForScope(stats, islandScope, new Date(nowTick)),
-    [stats, islandScope, nowTick],
+    [stats, islandScope, nowTick, i18n.language],
   );
 
   const isDynamicIsland = config.uiMode === 'dynamic-island';

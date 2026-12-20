@@ -149,6 +149,7 @@ windows-version = "0.1.7"
 windows = { workspace = true, features = ["UI_Notifications", "Data_Xml_Dom", "Win32_System_StationsAndDesktops", "Win32_Foundation"] }
 winreg = "0.55.0"
 sha2.workspace = true
+webview2-com = "0.38.2"
 reqwest = { workspace = true, features = ["blocking"] }
 winsafe = { workspace = true, features = [
     "advapi",

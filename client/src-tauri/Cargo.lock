@@ -3569,6 +3569,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-plasma",
+ "webview2-com",
  "windows 0.61.3",
  "windows-version",
  "winreg 0.55.0",

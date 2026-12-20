@@ -10,6 +10,7 @@ from collections.abc import Iterable
 import json
 import os
 import re
+from threading import Thread, current_thread
 import time
 from uuid import uuid4
 
@@ -24,6 +25,7 @@ from maapetit.agent.creature_catalog import lookup_creature
 from maapetit.agent.daily.runtime import Runtime
 from maapetit.agent.game_view import GameViewport, REFERENCE_VIEWPORT
 from maapetit.agent.img_types import Frame
+from maapetit.agent.message_log import write_message
 from maapetit.agent.navigation.models import GameWindowClosed
 from maapetit.agent.registration import agent_action
 from maapetit.agent.runtime_paths import data_directory
@@ -336,15 +338,22 @@ def normalize_sections_param(raw: object) -> tuple[str, ...]:
     return tuple(ordered)
 
 
+def _require_owner(owner: Thread) -> None:
+    if current_thread() is not owner:
+        raise RuntimeError("图鉴同步禁止跨线程访问 Agent，请重新开始同步。")
+
+
 class Reader:
     """Run OCR on supplied uniform-UI crops through the active agent context, without game input."""
 
     def __init__(self, context):
         # Keep OCR strictly on the main agent thread using the live callback context;
         # MaaFramework Agent IPC uses a single shared ZMQ socket and is not thread-safe.
+        self._owner = current_thread()
         self.context = context
 
     def read_name(self, patch: Frame) -> str:
+        _require_owner(self._owner)
         if patch.size == 0 or patch.shape[0] == 0 or patch.shape[1] == 0:
             return ""
         enlarged = cv2.resize(patch, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
@@ -391,6 +400,7 @@ class Scanner:
         creature_tabs: object = None,
         creature_counts: object = None,
     ):
+        self._owner = current_thread()
         self.rt = rt
         self.session = session
         self.speed = speed
@@ -417,25 +427,32 @@ class Scanner:
     ) -> None:
         label = TAB_LABELS.get(tab, tab)
         self.check()
-        self.report(f"{label} · 已截取 {len(frames)} 屏，正在拼接")
+        self._recognition_progress(f"{label} · 已截取 {len(frames)} 屏，正在拼接")
         stitched = join_frames(frames)
         del frames
         patches = list(nameplates(stitched, tab))
         del stitched
         total = len(patches)
-        self.report(f"{label} · 正在识别 0/{total}")
+        self._recognition_progress(f"{label} · 正在识别 0/{total}")
         names: list[str] = []
         for idx, patch in enumerate(patches, start=1):
             self.check()
             names.append(Reader._canonicalize_name(tab, reader.read_name(patch)))
             if idx % 10 == 0:
-                self.report(f"{label} · 正在识别 {idx}/{total}")
+                self._recognition_progress(f"{label} · 正在识别 {idx}/{total}")
         self.check()
+        nonempty = sum(bool(name) for name in names)
         self.results[tab] = dict(count=count, names=names)
-        self.report(
-            f"{label} · 已缓存识别结果（识别 {len(names)} / 图鉴 {count}）",
+        self._recognition_progress(
+            f"{label} · 已缓存识别结果（非空 {nonempty} / 名牌 {total} / 图鉴 {count}）",
             critical=True,
         )
+
+    def _recognition_progress(self, message: str, *, critical: bool = False) -> None:
+        # A disconnected Agent may never publish a terminal report. Leave the
+        # last OCR checkpoint in the diagnostic bundle without another IPC call.
+        write_message(f"图鉴同步 · {message}", None)
+        self.report(message, critical=critical)
 
     def report(
         self,
@@ -487,6 +504,8 @@ class Scanner:
                 pass
 
     def check(self) -> None:
+        # Even reading rt.stopped may use the shared Agent connection.
+        _require_owner(self._owner)
         if self.rt.stopped:
             raise TaskStopped("图鉴同步已停止。")
 

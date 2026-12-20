@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -886,3 +887,32 @@ def test_join_frames_raises_when_band1_static_bar_masks_overscroll():
 
     with pytest.raises(ValueError, match="画面重叠不足"):
         album.join_frames([f0, f1])
+
+
+def test_album_worker_rejected_before_agent_ipc(creature_scanner):
+    scanner = creature_scanner
+    reader = album.Reader(scanner.rt.context)
+    patch = np.zeros((20, 100, 3), np.uint8)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with pytest.raises(RuntimeError, match="跨线程"):
+            pool.submit(reader.read_name, patch).result()
+        with pytest.raises(RuntimeError, match="跨线程"):
+            pool.submit(scanner.recognize, reader, "fish", [patch], 1).result()
+    scanner.rt.context.run_recognition.assert_not_called()
+    assert not scanner.path.exists()
+    assert not scanner.results
+
+
+def test_album_diagnostics_count_text_not_patches(creature_scanner, monkeypatch):
+    scanner = creature_scanner
+    log = Mock()
+    monkeypatch.setattr(album, "write_message", log)
+    monkeypatch.setattr(album, "nameplates", lambda image, tab: [image] * 2)
+    reader = Mock()
+    reader.read_name.side_effect = ["草鱼", ""]
+    scanner.recognize(reader, "fish", [np.zeros((30, 100, 3), np.uint8)], 2)
+    assert scanner.results["fish"]["names"] == ["草鱼", ""]
+    assert "非空 1 / 名牌 2 / 图鉴 2" in scanner.lines[-1]
+    assert "正在识别 0/2" in log.call_args_list[-2].args[0]
+    assert scanner.lines[-1] in log.call_args.args[0]
+    assert "草鱼" not in str(log.call_args_list)

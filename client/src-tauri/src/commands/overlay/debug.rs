@@ -702,11 +702,7 @@ fn ensure_tracker_running(app: &AppHandle) {
             let mut z_order = super::z_order::Tracker::default();
 
             while !stop_flag.load(Ordering::Acquire) {
-                let Some(window) = app_handle.get_webview_window(OVERLAY_WINDOW_LABEL) else {
-                    break;
-                };
-
-                let (enabled, visible, dragging, locked, header_px, hidden_by_min, island) = {
+                let (enabled, visible, dragging, locked, header_px, mut hidden_by_min, island) = {
                     let st = state_lock().lock().unwrap();
                     (
                         st.options.enabled,
@@ -723,9 +719,19 @@ fn ensure_tracker_running(app: &AppHandle) {
                     break;
                 }
 
-                // 每 ~220ms 跟踪一次游戏窗口位置、可用区域缩放与最小化状态
-                if tick.is_multiple_of(4) && !dragging {
+                // Hidden windows have no hit testing or Z-order work between anchor checks.
+                let check_anchor = tick.is_multiple_of(4) && !dragging;
+                tick = tick.wrapping_add(1);
+                if hidden_by_min && !check_anchor {
+                    std::thread::sleep(Duration::from_millis(TRACKER_POLL_MS));
+                    continue;
+                }
+                let Some(window) = app_handle.get_webview_window(OVERLAY_WINDOW_LABEL) else {
+                    break;
+                };
+                if check_anchor {
                     reposition_overlay_window(&window, false);
+                    hidden_by_min = state_lock().lock().unwrap().hidden_by_minimize;
                 }
 
                 #[cfg(windows)]
@@ -740,7 +746,6 @@ fn ensure_tracker_running(app: &AppHandle) {
                     area.update(&window, dragging, locked, header_px, &mut last_ignore);
                 }
 
-                tick = tick.wrapping_add(1);
                 std::thread::sleep(Duration::from_millis(TRACKER_POLL_MS));
             }
         })

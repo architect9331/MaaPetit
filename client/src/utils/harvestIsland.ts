@@ -2,7 +2,7 @@ export type IslandScene = 'insect' | 'shore';
 export type HarvestActivity = {
   at: number;
   scene: IslandScene;
-} & ({ caught: false } | {
+} & ({ caught: false; emptySession?: true } | {
   caught: true;
   name: string;
   catches: number;
@@ -18,7 +18,7 @@ export type ResidentActivity = HarvestActivity | { scene: 'fish'; at: number };
 
 export function nextActivity(previous: ResidentActivity | null, next: ResidentActivity | null) {
   // Repeated inputs do not replace a confirmed session with an empty card.
-  if (next && next.scene !== 'fish' && !next.caught &&
+  if (next && next.scene !== 'fish' && !next.caught && !next.emptySession &&
       previous?.scene === next.scene && previous.caught) {
     return { ...previous, at: next.at };
   }
@@ -41,7 +41,14 @@ export function readActivity(raw: unknown, after: number, now: number) {
   if (scene === 'fish') return { at, activity: { at, scene } as const };
   if (scene === 'idle') return { at, activity: null };
   if (scene !== 'insect' && scene !== 'shore') return;
-  if (caught === false) return { at, activity: { at, scene, caught } as HarvestActivity };
+  if (caught === false) {
+    // Legacy attempts carry no ledger. Only an explicit empty snapshot may
+    // clear a confirmed catch when the account or service day changes.
+    const activity: HarvestActivity = data.sessionId === 'empty'
+      ? { at, scene, caught, emptySession: true }
+      : { at, scene, caught };
+    return { at, activity };
+  }
   if (caught !== true || typeof name !== 'string' || name.length > 100 ||
       !count(catches) || !count(species) || !count(gold) || !count(purple) ||
       !count(radiant) || !count(discoveries) ||
