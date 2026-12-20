@@ -7,7 +7,7 @@ use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use super::account_state::valid_account_key;
+use super::account_rules::valid_account_key;
 use maapetit_storage::read_json;
 use maapetit_storage::{get_app_data_dir, get_exe_directory, write_atomic};
 
@@ -856,17 +856,8 @@ pub async fn set_redeem_code_status(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn make_temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("maapetit-redeem-test-{label}-{nanos}"));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::make_temp_root;
 
     #[test]
     fn parses_api_and_legacy_catalog_payloads() {
@@ -907,7 +898,7 @@ mod tests {
 
     #[test]
     fn groups_codes_stably_and_counts_expiry_independently_of_records() {
-        let root = make_temp_dir("summary");
+        let root = make_temp_root("summary");
         std::fs::create_dir_all(root.join("config")).unwrap();
         std::fs::write(
             root.join("config/account_state.json"),
@@ -953,7 +944,7 @@ mod tests {
 
     #[test]
     fn discovers_multi_account_union_and_updates_status() {
-        let root = make_temp_dir("multi");
+        let root = make_temp_root("multi");
         std::fs::create_dir_all(root.join("config/fishing_stats/CN")).unwrap();
         std::fs::create_dir_all(root.join("config")).unwrap();
 

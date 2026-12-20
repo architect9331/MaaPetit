@@ -1,5 +1,6 @@
 //! Read-only fishing evidence for one host submission, across local journals.
-use crate::fishing_stats::{collect_stats_keys, fishing_run_active, stats_file_path};
+use crate::fishing_stats::{collect_stats_keys, stats_file_path};
+use crate::sessions::fishing_run_active;
 use crate::report_stats::{FishingReportStats, SessionStats};
 use serde_json::Value;
 use std::{

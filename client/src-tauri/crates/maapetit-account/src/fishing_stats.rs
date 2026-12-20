@@ -2,13 +2,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use super::sessions::normalize_stale_running_sessions;
 use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use serde_json::{json, Value};
 
-use super::account_state::valid_account_key;
+use super::account_rules::valid_account_key;
 use maapetit_storage::{get_app_data_dir, read_json, read_json_with, write_atomic};
 
 const POLLUTED_NEW_CATCHES_MIGRATION_ID: &str = "cleanup_v026_beta1_new_catches";
@@ -29,45 +29,6 @@ pub(crate) fn stats_file_path(root: &Path, key: &str) -> Result<PathBuf, String>
             .join(format!("{}.json", &key[3..])));
     }
     Err("无效的钓鱼统计账号标识。".into())
-}
-
-// Desktop and daemon hold the exclusive configuration lease for their data
-// directory. A run missing from this host's registry no longer owns a live
-// session, including after a host crash and restart.
-static ACTIVE_RUNS: LazyLock<Mutex<BTreeSet<String>>> =
-    LazyLock::new(|| Mutex::new(BTreeSet::new()));
-
-pub struct FishingRun(String);
-
-/// Keep sessions for this host run live until its native group settles.
-pub fn track_fishing_run(run: &str) -> FishingRun {
-    ACTIVE_RUNS
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .insert(run.to_owned());
-    FishingRun(run.to_owned())
-}
-
-impl Drop for FishingRun {
-    fn drop(&mut self) {
-        ACTIVE_RUNS
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .remove(&self.0);
-    }
-}
-
-pub(crate) fn fishing_run_active(run: &str) -> bool {
-    ACTIVE_RUNS
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .contains(run)
-}
-
-fn session_run(entry: &Value) -> Option<&str> {
-    entry["meta"]["maa_run_id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
 }
 
 fn empty_stats(key: &str) -> Value {
@@ -100,97 +61,6 @@ fn empty_stats(key: &str) -> Value {
         },
         "days": {},
     })
-}
-
-fn parse_iso_millis(value: Option<&Value>) -> Option<i64> {
-    let text = value?.as_str()?.trim();
-    if text.is_empty() {
-        return None;
-    }
-    if let Ok(dt) = DateTime::parse_from_rfc3339(text) {
-        return Some(dt.timestamp_millis());
-    }
-    if let Ok(naive) = NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f") {
-        return Some(naive.and_utc().timestamp_millis());
-    }
-    None
-}
-
-/// Prefer the start timestamp, falling back to later lifecycle events.
-fn session_timestamp(entry: &Value) -> Option<i64> {
-    ["started_at", "updated_at", "ended_at"]
-        .into_iter()
-        .find_map(|field| parse_iso_millis(entry.get(field)))
-}
-
-/// Normalize owned sessions using the host lifecycle, and retain the newest
-/// session for compatibility with unowned legacy and resident ledger entries.
-pub(crate) fn normalize_stale_running_sessions(doc: &mut Value) {
-    let Some(days) = doc.get_mut("days").and_then(Value::as_object_mut) else {
-        return;
-    };
-
-    // Break timestamp ties by day and position. Only copy the winning key.
-    let newest = days
-        .iter()
-        .filter_map(|(day, doc)| Some((day, doc.get("sessions")?.as_array()?)))
-        .flat_map(|(day, sessions)| {
-            sessions
-                .iter()
-                .enumerate()
-                .filter(|(_, entry)| entry.is_object())
-                .map(move |(idx, entry)| (session_timestamp(entry), day, idx))
-        })
-        .max();
-    let newest = newest.map(|(_, day, idx)| (day.clone(), idx));
-    let active = ACTIVE_RUNS
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .clone();
-
-    for (day_key, day_doc) in days.iter_mut() {
-        let Some(sessions) = day_doc.get_mut("sessions").and_then(Value::as_array_mut) else {
-            continue;
-        };
-        for (idx, entry) in sessions.iter_mut().enumerate() {
-            let live = match session_run(entry) {
-                Some(run) => active.contains(run),
-                None => newest
-                    .as_ref()
-                    .is_some_and(|(day, pos)| day == day_key && *pos == idx),
-            };
-            if live {
-                continue;
-            }
-            let Some(obj) = entry.as_object_mut() else {
-                continue;
-            };
-            if obj.get("status").and_then(Value::as_str) != Some("running") {
-                continue;
-            }
-            obj.insert(
-                "status".to_string(),
-                Value::String("interrupted".to_string()),
-            );
-            let has_ended = obj
-                .get("ended_at")
-                .and_then(Value::as_str)
-                .map(|s| !s.trim().is_empty())
-                .unwrap_or(false);
-            if !has_ended {
-                let fallback = ["updated_at", "started_at"].iter().find_map(|field| {
-                    obj.get(*field)
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                });
-                if let Some(ts) = fallback {
-                    obj.insert("ended_at".to_string(), Value::String(ts));
-                }
-            }
-        }
-    }
 }
 
 fn read_stats_file(path: &Path, key: &str) -> Result<Value, String> {
@@ -678,7 +548,7 @@ pub(crate) fn build_fishing_stats_response_in_root(
     root: &Path,
     account_key: Option<String>,
 ) -> Result<Value, String> {
-    let multi_account_enabled = super::account_state::multi_account_stats_enabled_in(root);
+    let multi_account_enabled = super::account_rules::multi_account_stats_enabled_in(root);
     let mut keys = collect_stats_keys(root);
     // Resolve from the same directory snapshot used to build the account list.
     let selected_key = resolve_key(account_key, multi_account_enabled, || keys.first().cloned());
@@ -742,7 +612,7 @@ fn build_fishing_stats_readonly_in_root(root: &Path, account_key: &str) -> Resul
     if key.is_empty() || !(key == "default" || valid_account_key(key)) {
         return Err("无效的钓鱼统计账号标识。".into());
     }
-    let multi_account_enabled = super::account_state::multi_account_stats_enabled_in(root);
+    let multi_account_enabled = super::account_rules::multi_account_stats_enabled_in(root);
     let path = stats_file_path(root, key)?;
     let doc = read_stats_file(&path, key)?;
     let days_count = doc["days"].as_object().map(|d| d.len()).unwrap_or(0);
@@ -794,7 +664,7 @@ pub async fn get_fishing_stats_readonly(account_key: String) -> Result<Value, St
 
 pub fn clear_fishing_stats_file(account_key: Option<String>) -> Result<Value, String> {
     let root = get_app_data_dir()?;
-    let multi_account_enabled = super::account_state::multi_account_stats_enabled_in(&root);
+    let multi_account_enabled = super::account_rules::multi_account_stats_enabled_in(&root);
     let selected_key = resolve_key(account_key, multi_account_enabled, || {
         collect_stats_keys(&root).into_iter().next()
     });
@@ -838,7 +708,7 @@ pub async fn clear_fishing_stats(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use crate::sessions::track_fishing_run;
 
     #[test]
     fn newer_host_session_supersedes_unowned_assist() {
@@ -987,18 +857,7 @@ mod tests {
         assert!(sessions[1]["ended_at"].is_null());
     }
 
-    fn make_temp_root(tag: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "maapetit_fishing_stats_{tag}_{}_{nanos}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::make_temp_root;
 
     fn count_backups(dir: &Path, prefix: &str) -> usize {
         std::fs::read_dir(dir)

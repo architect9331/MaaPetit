@@ -6,8 +6,8 @@ use chrono::{Local, SecondsFormat};
 use serde_json::{json, Value};
 
 
-use super::account_state::{multi_account_stats_enabled_in, valid_account_key};
-use super::fishing_stats::normalize_stale_running_sessions;
+use super::account_rules::{multi_account_stats_enabled_in, valid_account_key};
+use super::sessions::normalize_stale_running_sessions;
 use maapetit_storage::{get_app_data_dir, read_json, write_atomic};
 
 const VALID_KINDS: [&str; 2] = ["shore", "insect"];
