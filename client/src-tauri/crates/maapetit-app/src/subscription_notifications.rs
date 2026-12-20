@@ -69,8 +69,6 @@ pub fn begin_subscription_notification(
     config: &AppConfigState,
     kind: SubscriptionKind,
 ) -> Option<SubscriptionNotification> {
-    // Opening credentials may block. Cancellation must never wait for that work.
-    let plan = Plan::capture(config, &config.snapshot(), None)?;
     let mut plans = PLANS.lock().ok()?;
     let time = Instant::now();
     plans.0.retain(|_, pending| pending.deadline > time);
@@ -79,7 +77,6 @@ pub fn begin_subscription_notification(
     }
     let token = uuid::Uuid::new_v4();
     let request_id = uuid::Uuid::new_v4();
-    let recipients = plan.recipients();
     plans.0.insert(
         kind,
         Pending {
@@ -87,9 +84,21 @@ pub fn begin_subscription_notification(
             token,
             request_id,
             deadline: time + PLAN_LIFETIME,
-            plan: Some(plan),
+            plan: None,
         },
     );
+    // Reserve this kind before probing the vault or Windows. A newer slot
+    // may replace an expired reservation while the host is busy.
+    drop(plans);
+    let captured = Plan::capture(config, &config.snapshot(), None);
+    let mut plans = PLANS.lock().ok()?;
+    let pending = plans.0.get_mut(&kind).filter(|slot| slot.token == token)?;
+    let Some(plan) = captured.filter(|_| pending.deadline > Instant::now()) else {
+        plans.0.remove(&kind);
+        return None;
+    };
+    let recipients = plan.recipients();
+    pending.plan = Some(plan);
     Some(SubscriptionNotification {
         token: token.to_string(),
         request_id: request_id.to_string(),

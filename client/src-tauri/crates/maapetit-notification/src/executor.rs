@@ -34,6 +34,7 @@ impl From<NotificationConfig> for Qq {
 enum Target {
     Webhook(Webhook),
     Qq(Qq),
+    Desktop(super::desktop::Permit),
     Weixin(String),
 }
 
@@ -57,6 +58,10 @@ impl Target {
         match config.kind.as_str() {
             "customWebhook" => Ok(Self::Webhook(config.into())),
             "qqBot" => Ok(Self::Qq(config.into())),
+            "systemNotification" => config
+                .desktop
+                .map(Self::Desktop)
+                .ok_or((DeliveryCode::InvalidConfig, "Missing desktop permit".into())),
             "clawbotLive" => Ok(Self::Weixin(config.id)),
             _ => Err((DeliveryCode::InvalidConfig, "不支持的通知渠道类型".into())),
         }
@@ -79,6 +84,9 @@ impl Target {
                 let end =
                     deadline.min(Deadline::now() + Duration::from_secs(QQ_SEND_DEADLINE_SECS));
                 send_qq_bot(&qq, title, content, end, progress, QQ_SERVICE).await
+            }
+            Self::Desktop(permit) => {
+                super::desktop::send(permit, title, content, *manual, deadline, progress).await
             }
             Self::Weixin(id) => {
                 weixin::deliver(&id, title, content, *manual, deadline, progress).await

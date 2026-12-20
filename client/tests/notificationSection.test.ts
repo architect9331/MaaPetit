@@ -141,6 +141,8 @@ it('keeps fishing statistics enabled in both detail modes', () => {
   expect(compact).not.toContain('Rainbow Trout');
   expect(compact).not.toContain('<select');
   expect(compact).not.toContain('type="checkbox"');
+  expect(compact).not.toContain(i18n.t('notification.desktop.name'));
+  expect(compact).toContain(i18n.t('notification.addDestination'));
 
   settings.detailLevel = 'detailed';
   const detailed = renderToStaticMarkup(createElement(NotificationSection));
@@ -268,6 +270,7 @@ it('does not infer missing credentials or expose desktop-only links on the web',
   try {
     const markup = renderToStaticMarkup(createElement(NotificationSection));
     expect(markup).toContain(i18n.t('notification.channelsTitle', { count: 2 }));
+    expect(markup).not.toContain(i18n.t('notification.desktop.name'));
     expect(markup).toContain(i18n.t('notification.desktopStatus'));
     expect(markup).toContain(i18n.t('notification.channelAutomatic'));
     for (const key of ['missing', 'noTargets', 'receivers', 'manage', 'sendTest', 'setup'] as const) {
@@ -341,7 +344,11 @@ it('keeps invalid templates folded and out of manual and automatic delivery', ()
     const html = renderToStaticMarkup(createElement(NotificationSection));
     expect(html).toContain(i18n.t('notification.badBody'));
     expect(html).not.toContain('private');
-    expect(html).not.toContain(i18n.t('notification.sendTest'));
+    // The independent desktop test remains available even for an invalid webhook.
+    const tests = [...html.matchAll(/<button[^>]*>(.*?)<\/button>/gs)]
+      .map(match => match[1].replace(/<[^>]+>/g, ''))
+      .filter(label => label.includes(i18n.t('notification.sendTest')));
+    expect(tests).toEqual([]);
     expect(html).not.toMatch(new RegExp(`mp-pill[^>]*>${i18n.t('notification.active').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
   } finally {
     settings.webhook = false;

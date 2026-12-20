@@ -506,6 +506,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn paired_browser_cannot_test_or_grant_desktop_delivery() {
+        let sessions = Arc::new(Sessions::default());
+        let key = sessions.redeem(&sessions.issue(), "browser").unwrap();
+        let mut host = state(sessions);
+        let dir = tempfile::tempdir().unwrap();
+        host.app_config = Arc::new(AppConfigState::open(dir.path(), dir.path()));
+        let config = host.app_config.clone();
+        let api = router(host);
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/notifications/test")
+            .header("host", "127.0.0.1:12701")
+            .header("origin", "http://127.0.0.1:12701")
+            .header("cookie", format!("maapetit_session={key}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"config":{"type":"systemNotification","id":"desktop","desktop":"Test"}}"#))
+            .unwrap();
+        let response = api.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let history = maapetit_app::notification_delivery_history(&config);
+        assert_eq!(serde_json::to_value(history).unwrap(), serde_json::json!({"automatic":[],"tests":[]}));
+
+        // A headless failure is still a valid receipt. The browser gets only evidence.
+        maapetit_app::test_notification(&config, maapetit_notification::desktop::sample(), None).await;
+        let read = axum::http::Request::builder()
+            .uri("/api/notifications/history")
+            .header("host", "127.0.0.1:12701")
+            .header("cookie", format!("maapetit_session={key}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = api.oneshot(read).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let channel = &value["tests"][0]["channels"][0];
+        assert_eq!(channel["type"], "systemNotification");
+        assert_eq!(channel["status"], "failed");
+        assert_ne!(channel["id"], "desktop");
+        for field in ["title", "body", "content", "error"] {
+            assert!(channel.get(field).is_none());
+        }
+    }
+
+    #[tokio::test]
     async fn notification_history_requires_a_live_session_and_is_read_only() {
         let sessions = Arc::new(Sessions::default());
         let key = sessions.redeem(&sessions.issue(), "browser").unwrap();

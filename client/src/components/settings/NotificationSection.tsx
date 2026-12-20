@@ -22,6 +22,7 @@ import { duplicateChannelIds, inspectChannel } from '@/notifications/channel';
 import { FishingNotifications, SubscriptionLinks } from './notification/FishingNotifications';
 import { QqMarkdownPreview } from './notification/QqMarkdownPreview';
 import { ChannelAutomatic } from './notification/ChannelAutomatic';
+import { useDesktopNotification } from './notification/useDesktopNotification';
 import { useWeixinPanel } from './notification/weixin/useWeixinPanel';
 import { SwitchButton } from '@/components/FormControls';
 import { HelpTip } from '@/components/ui/HelpTip';
@@ -79,8 +80,11 @@ export function NotificationSection() {
       resetLockedConfigSecrets: state.resetLockedConfigSecrets,
     })),
   );
+  const desktop = isTauri();
+  const local = useDesktopNotification(desktop, language);
   const deliveryHistory = useNotificationHistory(
     notificationHistory.latest?.source === 'test' ? notificationHistory.latest : null,
+    local.testRevision,
   );
   const { delivery, configs } = externalNotification;
   const hasLocked = hasLockedSecrets(lockedSecrets);
@@ -273,7 +277,6 @@ export function NotificationSection() {
   const channelName = (config: ExternalNotificationConfig) =>
     t(config.type === 'customWebhook' ? 'notification.channelCustomWebhook' : 'notification.channelQqBot');
 
-  const desktop = isTauri();
   const { detailLevel, includeFishingStats } = delivery;
   const preview = useMemo(
     () => reportPreview(language, detailLevel, includeFishingStats),
@@ -283,7 +286,12 @@ export function NotificationSection() {
   const weixin = useWeixinPanel(preview);
   const [previewFormat, setPreviewFormat] = useState<'plain' | 'markdown' | 'json'>('plain');
   const [previewKind, setPreviewKind] = useState<'end' | 'interval' | 'tree'>('end');
+  const [addingDesktop, setAddingDesktop] = useState(false);
+  const showDesktop = desktop && (addingDesktop || local.enabled);
   const destinations = [
+    ...(desktop && !showDesktop && local.supported ? [{
+      value: 'systemNotification', label: t('notification.desktop.name'), run: () => setAddingDesktop(true),
+    }] : []),
     ...(desktop && weixin.add ? [weixin.add] : []),
     { value: 'customWebhook', label: t('notification.channelCustomWebhook'), disabled: hasLocked, run: handleAdd },
     { value: 'qqBot', label: t('notification.channelQqBot'), disabled: hasLocked, run: handleAddQq },
@@ -307,6 +315,7 @@ export function NotificationSection() {
     return { config, label, summary, channelLocked, configured, issue, active, duplicate };
   });
   const targets = channels.filter(channel => channel.active).map(channel => channel.label);
+  if (delivery.enable && local.active) targets.push(t('notification.desktop.name'));
   const receivers = delivery.enable && weixin.automatic ? ['ClawBot', ...targets] : targets;
 
   return (
@@ -514,7 +523,7 @@ export function NotificationSection() {
 
       <div hidden={!show('notification.addDestination')} className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-bold text-text-primary">
-          {t('notification.channelsTitle', { count: configs.length + Number(desktop && weixin.bound) })}
+          {t('notification.channelsTitle', { count: configs.length + Number(desktop && weixin.bound) + Number(showDesktop) })}
         </h3>
         <SelectDropdown
           value=""
@@ -531,6 +540,7 @@ export function NotificationSection() {
         <p className="text-xs text-warning">{t('notification.addWarning')}</p>
       )}
 
+      {show('notification.addDestination') && showDesktop && local.panel}
       {show('notification.addDestination') && desktop && weixin.panel}
 
       {/* 渠道卡片（已配默认折叠摘要，未配/新建/扫码中自动展开） */}

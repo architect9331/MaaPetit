@@ -41,6 +41,7 @@ pub(super) enum Source {
 enum ChannelKind {
     CustomWebhook,
     QqBot,
+    SystemNotification,
     ClawbotLive,
     Other,
 }
@@ -50,6 +51,7 @@ impl From<&str> for ChannelKind {
         match kind {
             "customWebhook" => Self::CustomWebhook,
             "qqBot" => Self::QqBot,
+            "systemNotification" => Self::SystemNotification,
             "clawbotLive" => Self::ClawbotLive,
             _ => Self::Other,
         }

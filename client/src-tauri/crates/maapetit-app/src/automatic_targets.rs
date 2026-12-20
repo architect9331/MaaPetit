@@ -10,6 +10,7 @@ pub(super) struct Plan {
     enabled_at: u64,
     event_at: Option<u64>,
     channels: HashMap<String, (u64, String)>,
+    desktop: Option<NotificationConfig>,
     weixin: Option<String>,
 }
 
@@ -58,13 +59,15 @@ impl Plan {
                 Some((id, (revision, target.kind)))
             })
             .collect();
-        if channels.is_empty() && weixin.is_none() {
+        let desktop = maapetit_notification::desktop::automatic();
+        if desktop.is_none() && channels.is_empty() && weixin.is_none() {
             return None;
         }
         Some(Self {
             preference,
             enabled_at: snapshot.notification_switch_revision("enable"),
             event_at: preference.map(|key| snapshot.notification_switch_revision(key)),
+            desktop,
             channels,
             weixin,
         })
@@ -77,6 +80,10 @@ impl Plan {
                 id: channel_id(key),
                 kind: kind.clone(),
             })
+            .chain(self.desktop.iter().map(|target| Recipient {
+                id: target.id.clone(),
+                kind: target.kind.clone(),
+            }))
             .chain(self.weixin.as_deref().map(|id| Recipient {
                 id: receipt_weixin_id(id),
                 kind: "clawbotLive".into(),
@@ -118,6 +125,7 @@ impl Plan {
             })
             .collect();
         let binding = weixin().filter(|id| Some(id) == self.weixin.as_ref());
+        let desktop = self.desktop.clone().filter(maapetit_notification::desktop::current);
         let latest = config.snapshot();
         if !self.enabled(&latest) {
             return Vec::new();
@@ -130,6 +138,7 @@ impl Plan {
             .into_iter()
             .filter(|(key, _)| plan.unchanged(&latest, key))
             .map(|(key, target)| (Some(key), target))
+            .chain(desktop.map(|target| (None, target)))
             .chain(binding.and_then(|id| {
                 let target = serde_json::from_value(serde_json::json!({
                     "type": "clawbotLive",

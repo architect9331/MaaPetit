@@ -13,6 +13,7 @@
 //! 普通开放平台机器人的主动推送已于 2025-04-21 下线，但扫码绑定的个人机器人对绑定者
 //! （须先加为 QQ 好友）主动私聊是该通道的设计能力，AUTO-MAS 的同名渠道即按此实现。
 
+pub mod desktop;
 mod executor;
 mod qq;
 mod submission;
@@ -254,6 +255,8 @@ fn report_reqwest_error_throttled(
 /// 前端外部通知配置（与 TS `ExternalNotificationConfig` 联合类型对应，扁平结构 + type 判别）
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct NotificationConfig {
+    #[serde(skip)]
+    desktop: Option<desktop::Permit>,
     pub id: String,
     #[serde(rename = "type")]
     pub kind: String,
@@ -739,6 +742,8 @@ enum DeliveryCode {
     WeixinRevoked,
     WeixinChanged,
     WeixinRejected,
+    DesktopUnavailable,
+    DesktopUnconfirmed,
     WeixinUnconfirmed,
     ResponseReadFailed,
     Interrupted,

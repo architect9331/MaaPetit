@@ -1003,11 +1003,12 @@ fn unknown_request_error_uses_generic_prompt() {
 
 #[test]
 fn local_connect_failure_uses_connect_prompt_without_leaking_url() {
-    // 先占用再释放一个本地端口，随后连接该端口：不依赖外部 DNS，也不依赖公网。
+    // Keep the port bound but never listen. A concurrent webhook fixture must
+    // not claim it between address selection and the connection attempt.
     // Windows 上拒绝连接可能耗时约 2 秒，所以请求超时留足余量；connect_timeout 单独限制建连。
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("绑定本地端口失败");
-    let addr = listener.local_addr().expect("读取本地端口失败");
-    drop(listener);
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let addr = socket.local_addr().unwrap();
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))

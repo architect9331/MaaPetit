@@ -3194,6 +3194,7 @@ dependencies = [
  "maapetit-telemetry",
  "maapetit-web",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 
@@ -3552,6 +3553,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
@@ -3567,7 +3569,9 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-plasma",
+ "windows 0.61.3",
  "windows-version",
+ "winreg 0.55.0",
  "winsafe",
 ]
 

@@ -85,3 +85,11 @@ Add these from **Add Task -> Game Control** and reorder them freely for unattend
 - [Auto Tree Chopping](tree-chopping.md): Chops trees along a white-line route; route layout and options.
 - [Resident Assist (11 Items)](resident-assist.md): Lightweight helpers for manual exploration, global hotkeys, dialogue menu protection, and pickup filters.
 - [Planning Workbenches](workbenches.md): Offline calculators and trackers for crops & N-P-K compost, flower hybridizing, and all 165 cooking recipes.
+
+## System notifications
+
+In the Windows desktop app, open external notification settings and select “System notifications · This desktop”. It starts off. Older settings and imported channels cannot grant access. Enabling or testing registers MaaPetit for the current Windows user. A fixed test works with automatic delivery off. If blocked, review Windows notification settings and select “Check permission”. Web clients can view receipts only. Headless hosts cannot send desktop messages.
+
+Enable automatic delivery and select events. Use this target alone or alongside network channels. Notification Center may retain task details. Accepted means Windows took the request. Check Do Not Disturb, banner preferences and tray behavior separately. For unknown results, check Notification Center before retrying. Queue notifications and Webhook GET actions still execute independently at their queue positions. Turning this target off stops future automatic desktop delivery.
+
+Consent belongs to the Windows user and data directory. Enable it again after moving the app or changing users. If the app identity is pending, send a test and check permission again. Task details may appear on the lock screen.
