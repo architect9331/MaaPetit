@@ -84,10 +84,11 @@ impl Episodes {
 }
 
 fn message(scene: FishingScene, language: Option<&str>) -> (String, &'static str) {
+    let minutes = include_str!("../../../../../src/maapetit/agent/no_catch_minutes.json").trim();
     let (names, suffix, body) = match language {
         Some("en-US") => (
             ["Coastal fishing", "Pond fishing", "Bazaar bridge fishing"],
-            " · No catch for 5 minutes",
+            format!(" · No catch for {minutes} minutes"),
             "Fishing is still running. Check your fishing spot and rod.",
         ),
         Some("vi-VN") => (
@@ -96,27 +97,27 @@ fn message(scene: FishingScene, language: Option<&str>) -> (String, &'static str
                 "Câu cá ở ao",
                 "Câu cá vòng cầu Chợ Ngân hà",
             ],
-            " · Không câu được cá trong 5 phút",
+            format!(" · Không câu được cá trong {minutes} phút"),
             "Tác vụ vẫn đang chạy. Hãy kiểm tra vị trí câu và cần câu.",
         ),
         Some("zh-TW") => (
             ["海岸釣魚", "魚塘釣魚", "星空街市繞橋釣魚"],
-            "連續 5 分鐘無漁獲",
+            format!("連續 {minutes} 分鐘無漁獲"),
             "任務仍在執行，請檢查釣魚位置和釣竿。",
         ),
         Some("ja-JP") => (
             ["海岸釣り", "池釣り", "星空市場の橋釣り"],
-            "で5分間釣果なし",
+            format!("で{minutes}分間釣果なし"),
             "タスクは継続中です。釣り場と釣り竿を確認してください。",
         ),
         Some("ko-KR") => (
             ["해안 낚시", "연못 낚시", "별빛 시장 다리 낚시"],
-            " 5분간 어획 없음",
+            format!(" {minutes}분간 어획 없음"),
             "작업이 계속 진행 중입니다. 낚시 위치와 낚싯대를 확인하세요.",
         ),
         _ => (
             ["海岸钓鱼", "鱼塘钓鱼", "星空街市绕桥钓鱼"],
-            "连续 5 分钟无渔获",
+            format!("连续 {minutes} 分钟无渔获"),
             "任务仍在运行，请检查钓鱼位置和鱼竿。",
         ),
     };
@@ -193,7 +194,7 @@ mod tests {
             if lang != "zh-CN" {
                 assert_ne!(message(Coast, Some(lang)), message(Coast, None));
             }
-            assert!(titles.iter().all(|title| title.contains('5')));
+            assert!(titles.iter().all(|title| title.contains(include_str!("../../../../../src/maapetit/agent/no_catch_minutes.json").trim())));
             assert_eq!(
                 titles
                     .into_iter()

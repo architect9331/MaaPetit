@@ -7,6 +7,7 @@ from contextvars import ContextVar
 from collections.abc import Generator
 from datetime import datetime
 import json
+from pathlib import Path
 import sys
 from typing import Any, Literal
 from uuid import uuid4
@@ -26,8 +27,11 @@ def _write_event_line(line: str) -> None:
         pass
 
 
+NO_CATCH_MINUTES = int(Path(__file__).with_name("no_catch_minutes.json").read_text(encoding="ascii"))
+
+
 class FishingCatchWatch:
-    """One alert per five-minute dry spell, independent of patrol stop policy."""
+    """One alert per dry spell, independent of patrol stop policy."""
 
     def __init__(self, task: int | None, started: float) -> None:
         self._task = task
@@ -36,7 +40,7 @@ class FishingCatchWatch:
         self._alerted = False
 
     def patrol(self, now: float) -> None:
-        if not self._alerted and now - self._since >= 300:
+        if not self._alerted and now - self._since >= NO_CATCH_MINUTES * 60:
             self._alerted = True
             self._emit(True)
 
