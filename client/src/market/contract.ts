@@ -4,6 +4,7 @@ export type AggregatorEndpoint = 'shop_items' | 'shop_hot' | 'shop_item_catalog'
 export type AggregatorChannel = 'shop' | 'vegetable_price' | 'featured_flower' | 'consignment' | 'wanted';
 export interface AggregatorFetchRequest {
   endpoint: AggregatorEndpoint;
+  shop?: { kind: 'products' } | { kind: 'sellers'; name: string; offset: number };
   page?: number; limit?: number; search?: string; crop?: string; flower?: string;
   sort?: 'price' | 'created_at'; order?: 'desc' | 'asc'; habitat?: boolean;
   cursor?: string; days?: number; forceRefresh?: boolean;

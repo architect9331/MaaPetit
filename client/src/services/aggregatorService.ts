@@ -76,6 +76,23 @@ export function normalizeAggregatorRequest(r: AggregatorFetchRequest) {
     if (text(r.crop, 32)) query.crop = text(r.crop, 32);
     if (source !== 'cn' && text(r.search, 64)) query.search = text(r.search, 64);
   }
+  let path: string = paths[e];
+  if (r.shop) {
+    if (source !== 'cn' || e !== 'shop_items') throw new Error('Expected CN shop request');
+    if (r.shop.kind === 'products') {
+      query.groupBy = 'item';
+    } else {
+      const { name, offset } = r.shop;
+      if (habitat || !name.trim() || Array.from(name.trim()).length > 64 || !Number.isInteger(offset) || offset < 0 || offset > 0xffffffff) {
+        throw new Error('Invalid seller lookup');
+      }
+      path += '/star-codes';
+      delete query.page;
+      delete query.search;
+      query.name = name.trim();
+      query.offset = String(offset);
+    }
+  }
   const sorted = Object.fromEntries(Object.entries(query).sort(([a], [b]) => a.localeCompare(b)));
   const ttl = e === 'wanted_offers' || e === 'my_posts' ? 0 : e === 'vegetable_export' ? 30_000 : e === 'vegetable_preset' ? 900_000 : e === 'shop_hot' ? 600_000 : e === 'shop_item_catalog' ? 300_000 : habitat ? 300_000 : e === 'shop_items' ? 120_000 : e === 'vegetable_prices' ? 90_000 : 180_000;
   if (e === 'wanted_offers') {
@@ -87,7 +104,7 @@ export function normalizeAggregatorRequest(r: AggregatorFetchRequest) {
     return { endpoint: e, path: paths[e], query: {}, key: 'my_posts', page, limit, habitat, ttl, search: '', body: { tokens: normalizeAggregatorOwnerTokens(r.ownerTokens) } };
   }
   const sourcePrefix = source !== 'cn' ? `${source}:` : '';
-  return { endpoint: e, path: paths[e], query: sorted, key: `${sourcePrefix}${e}:${JSON.stringify(sorted)}`, page, limit, habitat, ttl, search: text(r.search, 64).toLocaleLowerCase() };
+  return { endpoint: e, path, query: sorted, key: `${sourcePrefix}${e}:${JSON.stringify(sorted)}`, page, limit, habitat, ttl, search: text(r.search, 64).toLocaleLowerCase() };
 }
 
 /** Absolute Unix ms of the next 12:00/20:00 reset, not a duration. */

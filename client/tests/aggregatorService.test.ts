@@ -331,3 +331,15 @@ describe('reset jitter uses one precise deadline', () => {
     cancel(); clear(); await vi.advanceTimersByTimeAsync(20_000); expect(reload).not.toHaveBeenCalled();
   });
 });
+
+it('keeps raw shop feeds separate from product pages and exact seller offsets', () => {
+  const base = { endpoint: 'shop_items', limit: 20 } as const;
+  const raw = normalizeAggregatorRequest(base);
+  const products = normalizeAggregatorRequest({ ...base, page: 2, search: '墙', shop: { kind: 'products' } });
+  expect(products.query).toEqual({ page: '2', search: '墙', groupBy: 'item', limit: '20' });
+  const sellers = normalizeAggregatorRequest({ ...base, shop: { kind: 'sellers', name: '灌木围栏', offset: 12 } });
+  expect(sellers.path).toBe('/shop/shop/items/star-codes');
+  expect(sellers.query).toEqual({ name: '灌木围栏', offset: '12', limit: '20' });
+  expect(new Set([raw.key, products.key, sellers.key]).size).toBe(3);
+  expect(() => normalizeAggregatorRequest({ ...base, source: 'gameta_us', shop: { kind: 'products' } })).toThrow();
+});

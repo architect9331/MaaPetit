@@ -1905,3 +1905,23 @@ fn gameta_shop_item_catalog_searches_embedded_names_without_network() {
         );
     });
 }
+
+#[test]
+fn shop_products_and_sellers_share_reset_and_invalidation_but_not_cached_pages() {
+    let mut r = request(AggregatorEndpoint::ShopItems);
+    let raw = normalize(&r).unwrap();
+    r.shop = Some(ShopQuery::Products);
+    let products = normalize(&r).unwrap();
+    assert_eq!(products.query["groupBy"], "item");
+    assert_ne!(raw.key, products.key);
+    r.shop = Some(ShopQuery::Sellers { name: "灌木围栏".into(), offset: 12 });
+    r.limit = Some(20);
+    let sellers = normalize(&r).unwrap();
+    assert_eq!(sellers.path, "/api/shop/shop/items/star-codes");
+    assert_eq!(sellers.query["offset"], "12");
+    assert_eq!(sellers.query["name"], "灌木围栏");
+    assert!(!sellers.query.contains_key("page"));
+    assert_ne!(products.key, sellers.key);
+    r.source = Some(AggregatorSource::GametaUs);
+    assert!(normalize(&r).is_err());
+}

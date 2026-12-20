@@ -114,9 +114,19 @@ impl AggregatorSource {
     }
 }
 
+/// Omitted for the original per-listing feed used by notifications and detailed filters.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ShopQuery {
+    Products,
+    Sellers { name: String, offset: u32 },
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AggregatorFetchRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shop: Option<ShopQuery>,
     pub endpoint: AggregatorEndpoint,
     pub page: Option<i64>,
     pub limit: Option<i64>,
@@ -264,6 +274,7 @@ impl AggregatorError {
 }
 
 struct Normalized {
+    path: &'static str,
     endpoint: AggregatorEndpoint,
     source: AggregatorSource,
     query: BTreeMap<String, String>,
@@ -369,6 +380,28 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
     if habitat {
         q.insert("habitat".into(), "1".into());
     }
+    let mut path = e.path();
+    if let Some(shop) = &r.shop {
+        if source != AggregatorSource::Cn || e != AggregatorEndpoint::ShopItems {
+            return Err(AggregatorError::invalid("Expected CN shop request"));
+        }
+        match shop {
+            ShopQuery::Products => {
+                q.insert("groupBy".into(), "item".into());
+            }
+            ShopQuery::Sellers { name, offset } => {
+                let name = name.trim();
+                if habitat || name.is_empty() || name.chars().count() > 64 {
+                    return Err(AggregatorError::invalid("Invalid seller lookup"));
+                }
+                path = "/api/shop/shop/items/star-codes";
+                q.clear();
+                q.insert("name".into(), name.into());
+                q.insert("offset".into(), offset.to_string());
+                q.insert("limit".into(), limit.to_string());
+            }
+        }
+    }
     if e == AggregatorEndpoint::ShopHot {
         q.insert("days".into(), r.days.unwrap_or(7).clamp(1, 30).to_string());
         q.insert("limit".into(), limit.to_string());
@@ -405,6 +438,7 @@ fn normalize(r: &AggregatorFetchRequest) -> Result<Normalized, AggregatorError> 
         serde_json::to_string(&q).map_err(|_| AggregatorError::invalid("Invalid query"))?
     );
     Ok(Normalized {
+        path,
         endpoint: e,
         source,
         query: q,
@@ -1605,7 +1639,7 @@ impl AggregatorState {
         }
         let upstream = self
             .client
-            .post(format!("{}{}", self.origin(), n.endpoint.path()))
+            .post(format!("{}{}", self.origin(), n.path))
             .header(reqwest::header::ACCEPT_ENCODING, "gzip")
             .json(&json!({ "tokens": tokens }))
             .send()
@@ -2026,7 +2060,7 @@ impl AggregatorState {
         }
         let mut req = self
             .client
-            .get(format!("{}{}", self.origin(), n.endpoint.path()))
+            .get(format!("{}{}", self.origin(), n.path))
             .header(reqwest::header::ACCEPT_ENCODING, "gzip")
             .query(&n.query);
         // ETag is valid only for the same normalized query AND reset window.
