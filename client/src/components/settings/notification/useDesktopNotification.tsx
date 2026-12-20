@@ -9,6 +9,7 @@ export function useDesktopNotification(desktop: boolean, locale?: string) {
   const [[enabled, capability], setState] = useState<[boolean, Capability]>([false, 'unsupported']);
   const [receipt, setReceipt] = useState<ChannelDeliveryResult>();
   const [testRevision, setTestRevision] = useState(0);
+  const [editor, setEditor] = useState<'initial' | 'expanded' | 'collapsed'>('initial');
   const [busy, setBusy] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const pending = useRef(false);
@@ -55,10 +56,14 @@ export function useDesktopNotification(desktop: boolean, locale?: string) {
   }, [desktop, locale]);
   return {
     testRevision,
-    saveFailed,
-    enabled,
+    add: () => setEditor('expanded'),
+    visible: capability !== 'unsupported' && (editor !== 'initial' || enabled || saveFailed),
     supported: capability !== 'unsupported',
     active: enabled && capability === 'ready',
-    panel: <DesktopNotificationCard {...{ enabled, capability, busy, receipt, saveFailed, update }} />,
+    panel: <DesktopNotificationCard
+      {...{ enabled, capability, busy, receipt, saveFailed, update }}
+      expanded={editor === 'expanded'}
+      onToggle={() => setEditor(current => current === 'expanded' ? 'collapsed' : 'expanded')}
+    />,
   };
 }
