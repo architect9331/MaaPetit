@@ -310,7 +310,7 @@ def _fish_confirmed_target(
             skip_zones.append((cur_target.cx, cur_target.cy, action.task_time.monotonic() + skip_ttl))
             return _FishAttemptOutcome("cancelled", cancel_reason=reason)
 
-        bite_probe = BiteProbe(fast_bite, aim_res.drop_xy)
+        bite_probe = BiteProbe(fast_bite, aim_res.drop_xy, session=counters.bite_stats)
         loop_outcome: CastReelOutcome
         if aim_res.status == "stamina":
             loop_outcome = CastStamina(frame=aim_res.frame)
