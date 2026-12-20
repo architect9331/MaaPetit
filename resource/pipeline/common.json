@@ -338,6 +338,12 @@
     "custom_action": "maapetit.recipe_explore",
     "timeout": 7200000
   },
+  "MaaPetit_GlenFood": {
+    "recognition": "DirectHit",
+    "action": "Custom",
+    "custom_action": "maapetit.glen_food",
+    "timeout": 900000
+  },
   "MaaPetit_CookingInventoryScanNext": {
     "recognition": "DirectHit",
     "action": "Custom",
