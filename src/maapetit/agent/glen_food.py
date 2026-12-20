@@ -127,7 +127,10 @@ def uncheck(rt: Runtime, cells: list[Cell]) -> None:
         if not pending:
             return
         for cell in pending:
-            require(safe_click(rt, cell.x, cell.y - 49, post_delay=0), "取消勾选失败")
+            # Moving to the next cell before Unity saw the button-up drags the list.
+            require(rt.move(cell.x, cell.y - 49), "定位料理失败")
+            rt.sleep(.03)
+            require(safe_click(rt, cell.x, cell.y - 49, post_delay=.03), "取消勾选失败")
         frame = wait_frame(rt, lambda img: not any(checked(img, c) for c in pending), .18)
         if not any(checked(frame, cell) for cell in cells):
             return
