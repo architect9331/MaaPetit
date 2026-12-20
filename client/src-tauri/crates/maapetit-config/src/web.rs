@@ -295,7 +295,19 @@ fn notification_inputs<'a>(
     let mut ids = HashSet::new();
     let mut slots = HashSet::new();
     let mut inputs = Vec::new();
-    for item in incoming.as_array().ok_or(Invalid("缺少列表"))? {
+    let items = incoming.as_array().ok_or(Invalid("缺少列表"))?;
+    for (index, item) in items.iter().enumerate() {
+        // A placeholder carries no editable data. Only the checked host
+        // revision can supply its contents when the channels are merged.
+        if item.is_null() {
+            if !saved
+                .get(index)
+                .is_some_and(crate::future_channels::hidden_slot)
+            {
+                return Err(Invalid("无效的通知渠道占位"));
+            }
+            continue;
+        }
         let old = if let Some(slot) = item.get("legacyChannelIndex") {
             let index = slot
                 .as_u64()
@@ -459,12 +471,17 @@ impl AppConfigState {
         if let Some(channels) = notify["configs"].as_array() {
             let visible: Vec<_> = channels
                 .iter()
-                .map(|v| {
-                    if crate::future_channels::opaque(v) || crate::future_channels::runtime_only(v) {
-                        Null
-                    } else {
-                        select(v, &["id", "type", "enabled", "format"])
+                .enumerate()
+                .map(|(index, channel)| {
+                    if crate::future_channels::hidden_slot(channel) {
+                        return Null;
                     }
+                    let mut visible = select(channel, &["id", "type", "enabled", "format"]);
+                    if channel.get("id").is_none() || channel["id"] == "" {
+                        visible["id"] = json!("");
+                        visible["legacyChannelIndex"] = json!(index);
+                    }
+                    visible
                 })
                 .collect();
             view["settings"]["externalNotification"] =

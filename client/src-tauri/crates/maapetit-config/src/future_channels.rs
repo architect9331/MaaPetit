@@ -18,8 +18,12 @@ pub(crate) fn opaque(channel: &Value) -> bool {
 
 // Null placeholders keep the original indices of legacy channels without
 // exposing future schemas to clients or to the current credential codec.
+pub(crate) fn hidden_slot(channel: &Value) -> bool {
+    channel.is_null() || runtime_only(channel) || opaque(channel)
+}
+
 pub(crate) fn mask(config: &mut Value) {
-    clear_slots(config, |channel| runtime_only(channel) || opaque(channel));
+    clear_slots(config, hidden_slot);
 }
 
 pub(crate) fn discard_runtime(config: &mut Value) {
@@ -71,7 +75,13 @@ pub(crate) fn preserve(saved: &Value, next: &mut Value) -> Result<(), CommitErro
         return Err(Invalid(UNSAFE));
     }
     channels.retain(|item| !item.is_null() && item["type"] != "legacyWebhook");
-    for (index, item) in old.iter().enumerate().filter(|(_, item)| opaque(item)) {
+    for (index, item) in old.iter().enumerate().filter(|(_, item)| hidden_slot(item)) {
+        // A cleared runtime slot can precede an opaque channel whose identity
+        // depends on its index. Restore the gap, never the runtime target.
+        if !opaque(item) {
+            channels.insert(index.min(channels.len()), Value::Null);
+            continue;
+        }
         let id = item["id"].as_str().filter(|id| !id.is_empty());
         if id.is_some_and(|id| channels.iter().any(|other| other["id"] == id))
             || (id.is_none() && index > channels.len())
@@ -80,11 +90,7 @@ pub(crate) fn preserve(saved: &Value, next: &mut Value) -> Result<(), CommitErro
         }
         channels.insert(index.min(channels.len()), item.clone());
     }
-    if old
-        .iter()
-        .all(|item| item.is_null() || opaque(item) || runtime_only(item))
-        && channels.iter().all(opaque)
-    {
+    if old.iter().all(hidden_slot) && channels.iter().all(hidden_slot) {
         if let Some(delivery) = previous.get("delivery") {
             notification["delivery"] = delivery.clone();
         } else if let Some(fields) = notification.as_object_mut() {
@@ -119,6 +125,47 @@ mod tests {
             )
             .unwrap();
         }
+    }
+
+    #[test]
+    fn web_placeholders_are_tied_to_hidden_slots_in_the_saved_revision() {
+        let root = std::env::temp_dir().join(format!("mp-web-slots-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        let future = json!({"type":"future","opaque":"private","url":"enc:v2:hidden"});
+        let known = json!({"type":"customWebhook","enabled":false});
+        let stored = json!({"version":"1.0","instances":[],"settings":{"externalNotification":{
+            "configs":[{"type":"systemNotification"},future,known]
+        }}});
+        std::fs::write(root.join("config/mxu.json"), stored.to_string()).unwrap();
+        let state = AppConfigState::acquire(&root, &root).unwrap();
+        let web = state.web_config();
+        let visible = &web["config"]["settings"]["externalNotification"]["configs"];
+        assert_eq!(
+            visible,
+            &json!([null,null,{
+                "type":"customWebhook","enabled":false,"id":"","legacyChannelIndex":2
+            }])
+        );
+        for invalid in [
+            json!([null, null, null]),
+            json!([null, null, visible[2], null]),
+            json!([null,null,{"type":"customWebhook","id":"","legacyChannelIndex":1}]),
+        ] {
+            let mut forged = web.clone();
+            forged["config"]["settings"]["externalNotification"]["configs"] = invalid;
+            assert!(state
+                .apply_web(serde_json::from_value(forged).unwrap())
+                .is_err());
+        }
+        state
+            .apply_web(serde_json::from_value(web).unwrap())
+            .unwrap();
+        assert_eq!(
+            state.snapshot().value["settings"]["externalNotification"]["configs"],
+            json!([null, future, known])
+        );
+        drop(state);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -160,6 +207,21 @@ mod tests {
                 stored["settings"]["externalNotification"]
             );
             assert!(crate::notification("", &hidden).is_err());
+            // Both direct Web API clients and clients filtering the hidden
+            // placeholders must be able to save an unrelated setting.
+            let mut direct = state.web_config();
+            direct["config"]["settings"]["screenshotFrameRate"] = json!(15);
+            state
+                .apply_web(serde_json::from_value(direct).unwrap())
+                .unwrap();
+            assert_eq!(
+                state.snapshot().value["settings"]["screenshotFrameRate"],
+                15
+            );
+            assert_eq!(
+                state.snapshot().value["settings"]["externalNotification"]["configs"],
+                stored["settings"]["externalNotification"]["configs"]
+            );
             let mut web = state.web_config();
             web["config"]["settings"]["externalNotification"]["configs"]
                 .as_array_mut()
