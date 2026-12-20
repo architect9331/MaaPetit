@@ -170,7 +170,6 @@ function sanitizeLogEntries(
   const retained = [...deduped.values()]
     .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime())
     .slice(-limit);
-  if (!fromStorage) return retained;
 
   return retained.map(({ html, ...entry }) => {
     const cleanHtml = html ? purifyHtml(html) : '';

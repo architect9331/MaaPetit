@@ -23,6 +23,7 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { MobileSheet } from './shell/MobileSheet';
 import { getAllLogsFromBackend } from '@/utils/logStdout';
 import { loadPersistedRuntimeLogs, mergeRuntimeLogs } from '@/utils/runtimeLogPersistence';
+import { purifyHtml } from '@/utils/htmlPurify';
 import type { LogEntry } from '@/stores/types';
 
 const DEFAULT_VISIBLE_LOG_LIMIT = 500;
@@ -82,10 +83,11 @@ const LogRow = memo(function LogRow({
   showDivider: boolean;
 }) {
   const formattedTime = formatLogTime(log.timestamp, locale);
+  const cleanHtml = useMemo(() => (log.html ? purifyHtml(log.html) : ''), [log.html]);
 
   return (
     <>
-      {log.html ? (
+      {cleanHtml ? (
         // 富文本内容（focus 消息支持 Markdown/HTML）
         <div
           className={clsx(
@@ -98,7 +100,7 @@ const LogRow = memo(function LogRow({
           </span>
           <span
             className="min-w-0 flex-1 break-words leading-5 focus-content"
-            dangerouslySetInnerHTML={{ __html: log.html }}
+            dangerouslySetInnerHTML={{ __html: cleanHtml }}
           />
         </div>
       ) : (

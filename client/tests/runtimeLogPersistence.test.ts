@@ -68,6 +68,21 @@ it('drops restored HTML in Node and keeps the plain-text message', () => {
   expect(sanitize).not.toHaveBeenCalled();
 });
 
+it('purifies backend HTML merged into the live log store', () => {
+  const html = '<strong>Focus</strong><img src="x" onerror="alert(1)">';
+  const taskEvent = { kind: 'started' as const, taskId: 42 };
+  browser.supported = true;
+  sanitize.mockReturnValue('<strong>Focus</strong><img src="x">');
+
+  const merged = persistence.mergeRuntimeLogs(100, {
+    tab: [{ ...rawEntry, html, taskEvent }],
+  });
+
+  expect(merged.tab[0].html).toBe('<strong>Focus</strong><img src="x">');
+  expect(merged.tab[0].taskEvent).toEqual(taskEvent);
+  expect(sanitize).toHaveBeenCalledExactlyOnceWith(html, { ADD_ATTR: ['target', 'rel', 'style'] });
+});
+
 it('keeps valid entries alongside malformed entries and buckets', () => {
   seed({
     tab: [
