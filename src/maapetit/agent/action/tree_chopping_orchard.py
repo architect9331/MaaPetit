@@ -707,7 +707,14 @@ class Controller:
         self.lane_ready = False
         tree = visit.tree
         self.ensure_stamina()
-        self.collect(self.hud())  # 原有掉落只加入整场总量。
+        current = self.hud()
+        picked_first = self.opts.fast and self.prompt(current)
+        self.collect(current)  # 原有掉落只加入整场总量。
+        if picked_first:
+            self.guard()
+            if self.prompt(self.hud()):
+                raise OrchardError("仍有旧掉落，未挥斧")
+            visit = route.face_after_pickup(visit, travel)
         realigned = False
         while True:
             self.status(f"{tree.name} · 正对树干")

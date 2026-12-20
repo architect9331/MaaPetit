@@ -320,6 +320,25 @@ def test_long_diagonal_departure_from_an_open_plaza_checks_heading_first():
     assert aligned(visit.at, tree, [tree])
 
 
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_resuming_near_either_side_of_a_trunk_uses_the_measured_side(direction):
+    tree = Tree("first", Point(650, 175), 1, 40.)
+    floor = np.ones((360, 500), np.uint8)
+    grid = floor.copy()
+    cv2.circle(grid, orchard_map.cell(tree.foot()), 1, (0,), -1)
+    route = Route([tree], set(), heading=1, interval=160, grid=grid, floor=floor)
+    at = Point(650 - direction * 6, 190)
+    checks = []
+
+    def confirm(steps, goal):
+        assert not steps
+        checks.append(goal)
+        return at
+
+    visit = route.approach(at, confirm, fast=True)
+    assert visit.tree.side == direction and checks == [at]
+
+
 @pytest.mark.parametrize("case", ["stable", "unknown", "moved", "visited"])
 def test_resume_at_the_edge_of_a_trunk_requires_a_second_stable_fix(case):
     tree = Tree("first", Point(555, 290), 1, 40.)

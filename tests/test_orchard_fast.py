@@ -65,6 +65,14 @@ def test_fast_lane_cannot_pass_an_intermediate_trunk(x, y):
     assert route.lane_step() is None
 
 
+def test_measured_stand_must_clear_the_actual_straight_path():
+    route = make_lane()
+    route.last_stand = Point(644, 190)
+    x, y = cell(Point(644, 206))
+    route.grid[y, x] = route.floor[y, x] = 0
+    assert route.lane_step() is None
+
+
 def test_forbidden_ground_and_unverified_turn_disable_lane():
     route = make_lane()
     assert route.lane_step()
@@ -120,7 +128,8 @@ def test_no_shortcut_after_missed_swing(tmp_path, monkeypatch):
     assert set(c.book.confirmed) == {"T02"}
 
 
-def test_picking_up_old_wood_after_turning_requires_facing_the_tree_again():
+@pytest.mark.parametrize("before_turn", [False, True])
+def test_picking_up_old_wood_requires_facing_the_tree_again(before_turn):
     c = fake_controller()
     c.opts = config(orchard_fast=True)
     c.ensure_stamina = c.save_progress = MagicMock()
@@ -156,10 +165,10 @@ def test_picking_up_old_wood_after_turning_requires_facing_the_tree_again():
         return frame
 
     c.play, c.collect, c.swing = play, collect, swing
-    c.prompt = lambda image: events == ["face"]
+    c.prompt = lambda image: events == ([] if before_turn else ["face"])
     visit = route.approach(tree.stand(), position, arrival=tree, fast=True)
     c.harvest(visit, route, position)
-    assert events == ["face", "old", "map", "face", "swing"]
+    assert events == ([] if before_turn else ["face"]) + ["old", "map", "face", "swing"]
     assert c.book.confirmed == {"T02": {"热木": 3}}
     assert c.book.total == {"热木": 3, "碎木": 1}
 

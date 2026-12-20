@@ -220,6 +220,8 @@ class Route:
             return None
         # 挥斧后角色贴在树干的碰撞边界。检查通道两侧，不能跨越标记的禁行区。
         start = Point(last.center.x - last.side * 13, at.y)
+        if abs(at.x - start.x) > 3:
+            return None
         choices = []
         for candidate in self.trees:
             if candidate.name not in self.remaining:
@@ -231,7 +233,7 @@ class Route:
             goal = Point(start.x, tree.foot().y)
             if not self._can_face(tree, goal) or not clear_of_neighbours(tree, goal, self.trees):
                 continue
-            if not self._clear_lane(start, goal.y, last, tree):
+            if not (self._clear_lane(start, goal.y, last, tree) and self._clear_lane(at, goal.y, last, tree)):
                 continue
             ms = round(abs(goal.y - at.y) * 25)
             if 550 <= ms <= 1100:
@@ -240,7 +242,8 @@ class Route:
                     adjusted = min(1100, max(550, round(ms * self._pace[2])))
                     # 走速突然恢复时，额外按键也不能把角色带入禁行格。
                     runout = goal.y + math.copysign((adjusted - ms) / 25, dy)
-                    if adjusted <= ms or self._clear_lane(goal, runout, last, tree):
+                    if adjusted <= ms or (self._clear_lane(goal, runout, last, tree)
+                                          and self._clear_lane(Point(at.x, goal.y), runout, last, tree)):
                         ms = adjusted
                 choices.append(LaneStep(tree, goal, direction, ms))
         return min(choices, key=lambda step: step.milliseconds, default=None)
@@ -435,6 +438,7 @@ class Route:
             x, y = cell(start)
             nearby = []
             for candidate in self.trees:
+                candidate = replace(candidate, side=1 if start.x < candidate.center.x else -1)
                 tx, ty = cell(candidate.foot())
                 if (candidate.name in targets and abs(x - tx) + abs(y - ty) <= 1
                         and self._can_face(candidate, start) and clear_of_neighbours(candidate, start, self.trees)):
