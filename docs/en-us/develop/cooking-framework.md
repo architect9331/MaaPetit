@@ -3,7 +3,7 @@
 This page describes the structure the cooking features (the agent tasks and the Cooking Recipe Workbench) share: a per-account cooking record, the workbench, and scanning and cooking built on the Agent layered framework (`maapetit.agent.next`). Discussion is in [#842](https://github.com/architect9331/MaaPetit/issues/842), which grew out of [#606](https://github.com/architect9331/MaaPetit/issues/606).
 
 > [!NOTE]
-> Stage 1 is implemented; see "Implementation Status" below. The rest is still a plan, and this page is updated as it lands. The new agent tasks will be in the "Experimental Tasks" group with "(Refactored)" in their names; the existing "Auto-Cooking" and "Recipe discovery and hints" tasks stay unchanged.
+> Stages 1 and 2 are implemented; see "Implementation Status" below. The rest is still a plan, and this page is updated as it lands. The new agent tasks will be in the "Experimental Tasks" group with "(Refactored)" in their names; the existing "Auto-Cooking" and "Recipe discovery and hints" tasks stay unchanged.
 
 ## Motivation
 
@@ -24,7 +24,7 @@ This page describes the structure the cooking features (the agent tasks and the 
 | Stage | Content | Status |
 | --- | --- | --- |
 | 1 | Game catalog: consistency tests and the read-only `cuisine_catalog.py` | Implemented |
-| 2 | Account record | Planned |
+| 2 | Account record | Implemented on the client side (Rust and TS); the agent side comes with stage 4 |
 | 3 | Recipe states in the workbench, with "Collection" and the Pantry Matcher merged in | Planned |
 | 4 | Scanning the inventory, recipe states, and proficiency | Planned |
 | 5 | Auto-Cooking (Refactored) | Planned |

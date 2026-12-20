@@ -8,12 +8,14 @@ import { AggregatorDialog, buttonClass, primaryClass } from './AggregatorDialog'
 import { AggregatorItemVisual } from './AggregatorItemVisual';
 import { resolveAggregatorItemIcons } from './aggregatorIcons';
 import { AGGREGATOR_CHANNELS, formatItemTimestamp, getAggregatorErrorKey } from './aggregatorUtils';
+import { marketItemName } from './aggregatorLocale';
 import { buildDelistRequest, forgetMyPost, getMyPostIconInput, loadMyPosts, MY_POST_DELIST_ACTIONS, type MyPost } from './aggregatorMyPosts';
 
 const rowButton = `${buttonClass} mp-btn-sm`;
 
 export function MyPostsDialog({ onClose, onChanged }: { onClose: () => void; onChanged: (channel: AggregatorChannel) => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const displayName = (name: string) => (name ? marketItemName(name, i18n.language) : t('aggregator.unnamed'));
   const [posts, setPosts] = useState<MyPost[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState('');
   const [confirmKey, setConfirmKey] = useState<string | null>(null), [busyKey, setBusyKey] = useState<string | null>(null);
   const sequence = useRef(0), lock = useRef(false);
@@ -47,7 +49,7 @@ export function MyPostsDialog({ onClose, onChanged }: { onClose: () => void; onC
       forgetMyPost(post);
       setPosts(list => list.filter(item => item.key !== post.key));
       setConfirmKey(null);
-      toast.success(t('aggregator.myPosts.delisted', { name: post.name || t('aggregator.unnamed') }));
+      toast.success(t('aggregator.myPosts.delisted', { name: displayName(post.name) }));
       onChanged(post.channel);
     } catch (cause) {
       toast.error(t(getAggregatorErrorKey(cause)));
@@ -94,9 +96,9 @@ export function MyPostsDialog({ onClose, onChanged }: { onClose: () => void; onC
             <ul className="divide-y divide-border rounded-md border border-border">
               {group.posts.map(post => <li key={post.key} data-my-post={post.key} className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 ${post.ended ? 'opacity-60' : ''}`}>
                 <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(post.channel, getMyPostIconInput(post))} />
+                  <AggregatorItemVisual variant="list" icons={resolveAggregatorItemIcons(post.channel, getMyPostIconInput(post))} language={i18n.language} />
                   <div className="min-w-0">
-                    <p className="text-sm font-medium break-words">{post.name || t('aggregator.unnamed')}{post.count !== null && <span className="ml-1.5 text-xs font-normal text-text-secondary tabular-nums">×{post.count}</span>}</p>
+                    <p className="text-sm font-medium break-words">{displayName(post.name)}{post.count !== null && <span className="ml-1.5 text-xs font-normal text-text-secondary tabular-nums">×{post.count}</span>}</p>
                     <p className="flex flex-wrap items-center gap-1.5 text-xs text-text-muted">
                       {post.createdAt && <time className="tabular-nums">{formatItemTimestamp(post.createdAt, now)}</time>}
                       {post.starCode && <span className="font-mono">{post.starCode}</span>}
@@ -105,7 +107,7 @@ export function MyPostsDialog({ onClose, onChanged }: { onClose: () => void; onC
                     </p>
                   </div>
                 </div>
-                {confirmKey === post.key && <p className="basis-full text-xs text-text-secondary order-last sm:order-none sm:basis-auto">{t('aggregator.confirmMessage', { name: post.name || t('aggregator.unnamed') })}</p>}
+                {confirmKey === post.key && <p className="basis-full text-xs text-text-secondary order-last sm:order-none sm:basis-auto">{t('aggregator.confirmMessage', { name: displayName(post.name) })}</p>}
                 {actions(post)}
               </li>)}
             </ul>

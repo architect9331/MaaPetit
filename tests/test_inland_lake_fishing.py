@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import contextlib
+from dataclasses import replace
 import json
 import math
 import os
@@ -23,6 +24,8 @@ from maapetit.agent.coastal_ai import FishDetection
 from maapetit.agent.coastal_vision import (
     COASTAL_CAST_STRATEGY_SPECS,
     DEFAULT_COASTAL_CAST_STRATEGY,
+    DEFAULT_INLAND_CAST_STRATEGY,
+    INLAND_CAST_STRATEGY_SPECS,
     AimResult,
     CastReticle,
     CoastalAdaptiveTracker,
@@ -261,6 +264,26 @@ class _FakeFishAI:
 
 
 class InlandFishingVisionTests(unittest.TestCase):
+    def test_direct_shore_reach_accounts_for_depth_and_both_sides(self) -> None:
+        for side in (-1, 1):
+            x = 640 + side * 271
+            for y, ready in ((228, False), (270, True)):
+                fish = FishShadow(x, y, 900, 75, (x - 30, y - 20, 60, 40), math.hypot(271, y - 420))
+                with self.subTest(x=x, y=y):
+                    self.assertTrue(is_ready_to_cast_inland(fish, at_shore=True))
+                    self.assertEqual(is_ready_to_cast_inland(fish, at_shore=True, direct_cast=True), ready)
+        # A larger screen distance along the bank is still in reach.
+        side_fish = FishShadow(986, 601, 900, 75, (956, 581, 60, 40), 390)
+        self.assertTrue(is_ready_to_cast_inland(side_fish, at_shore=True, direct_cast=True))
+
+    def test_direct_reach_preserves_last_chance_to_approach_an_outside_corner(self) -> None:
+        fish = FishShadow(832, 185, 900, 75, (802, 165, 60, 40), 305)
+        water = np.full((720, 1280), 255, dtype=np.uint8)
+        for turn, ready in ((-90, True), (90, False)):
+            self.assertEqual(is_ready_to_cast_inland(
+                fish, water_mask=water, direct_cast=True, approach_shore=True, corner_turn_deg=turn,
+            ), ready)
+
     def test_detect_inland_fish_runs_without_ocean_mask_and_excludes_player_and_line(self) -> None:
         world = _VirtualTileWorld(
             {(0, y): "path" for y in range(0, -6, -1)},
@@ -792,6 +815,74 @@ class InlandFishingVisionTests(unittest.TestCase):
         patrol.step(runtime, adapter, blank, p_zbend, now=1.4, align_camera=True, loop_at_end=True, has_fish_candidate=False, enable_sprint=False)
         self.assertGreater(cam_moves[-1], 0)
 
+    def test_symmetric_horizontal_corner_keeps_full_monotonic_step_without_damped_wiggle(self) -> None:
+        from types import SimpleNamespace
+        from maapetit.agent.action.inland_lake_fishing import _ContinuousLinePatrol
+        from maapetit.agent.navigation.line_contour import LineContour2DPlan
+
+        cam_moves: list[int] = []
+        patrol = _ContinuousLinePatrol(
+            plan_fn=lambda _f: LineContour2DPlan(found=False, at_dead_end=False),
+            camera_move_fn=lambda _c, dx, _dy=0: cam_moves.append(int(dx)),
+        )
+        runtime = SimpleNamespace(stopped=False, controller=object(), sleep=lambda _s: None, log=lambda *_a, **_kw: None)
+        adapter = SimpleNamespace(
+            foreground=lambda: True,
+            bindings={},
+            wait=lambda *_a, **_kw: None,
+            _down=lambda *_a, **_kw: None,
+            _up=lambda *_a, **_kw: None,
+        )
+        blank = np.zeros((720, 1280, 3), dtype=np.uint8)
+        # Alternating symmetric horizontal arms (+85 / -85 deg) must keep turning right at full step (>=160px),
+        # never damping down to 12px micro-wiggles (3 uncalibrated ticks = 900px budget).
+        for idx, deg in enumerate((85.0, -85.0, 84.0)):
+            plan = LineContour2DPlan(found=True, at_dead_end=False, bearing_deg=deg, preview_bearing_deg=deg, reach_px=180.0)
+            patrol.step(
+                runtime, adapter, blank, plan, now=1.0 + idx * 0.2,
+                align_camera=True, loop_at_end=True, has_fish_candidate=False, enable_sprint=False,
+            )
+        self.assertEqual(len(cam_moves), 3)
+        self.assertTrue(all(dx >= 160 for dx in cam_moves), f"expected full monotonic right turns, got {cam_moves}")
+
+        # Calibrated low-sensitivity camera (20 px/deg) needs >900px cumulative turn to clear 90 deg.
+        cal_moves: list[int] = []
+        patrol_cal = _ContinuousLinePatrol(
+            plan_fn=lambda _f: LineContour2DPlan(found=False, at_dead_end=False),
+            camera_move_fn=lambda _c, dx, _dy=0: cal_moves.append(int(dx)),
+        )
+        patrol_cal._cam_px_per_deg_samples = [20.0, 20.0, 20.0]
+        for idx, deg in enumerate((85.0, -85.0, -84.0, -83.0)):
+            plan = LineContour2DPlan(found=True, at_dead_end=False, bearing_deg=deg, preview_bearing_deg=deg, reach_px=180.0)
+            patrol_cal.step(
+                runtime, adapter, blank, plan, now=1.0 + idx * 0.2,
+                align_camera=True, loop_at_end=True, has_fish_candidate=False, enable_sprint=False,
+            )
+        self.assertEqual(len(cal_moves), 4)
+        self.assertTrue(all(dx >= 160 for dx in cal_moves), f"calibrated low-sens camera flipped early: {cal_moves}")
+
+        # Same symmetry during startup alignment must not damp away the pivot_lock_sign guard.
+        start_moves: list[int] = []
+        seq = iter((86.0, -86.0, 83.0, -81.0, 12.0))
+
+        def _plan(_f):
+            deg = next(seq, 12.0)
+            return LineContour2DPlan(found=True, at_dead_end=False, bearing_deg=deg, preview_bearing_deg=deg, reach_px=180.0)
+
+        patrol2 = _ContinuousLinePatrol(
+            plan_fn=_plan,
+            camera_move_fn=lambda _c, dx, _dy=0: start_moves.append(int(dx)),
+        )
+        rt2 = SimpleNamespace(
+            stopped=False, controller=object(), sleep=lambda _s: None,
+            log=lambda *_a, **_kw: None, capture=lambda: blank,
+        )
+        with patch.object(ilf, "pitch_to_top_down"), patch.object(ilf, "ensure_walk_mode"):
+            ok, reason, _, _ = patrol2.startup(rt2, adapter, align_camera=True)  # type: ignore[arg-type]
+        self.assertTrue(ok, reason)
+        self.assertEqual(len(start_moves), 4)
+        self.assertTrue(all(dx >= 160 for dx in start_moves), f"startup wiggled on symmetric line: {start_moves}")
+
     def test_issue_497_cv_spatial_gating_drops_disconnected_bridge_island_and_keeps_connected_corner(self) -> None:
         wl_nn = np.zeros((720, 1280), dtype=np.uint8)
         wl_nn[300:680, 632:648] = 255  # true neural white line along shore
@@ -1286,7 +1377,8 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
     def test_cast_strategy_option_forwards_direct_first_move_and_logs(self) -> None:
         cells = {(0, y): "path" for y in range(0, -5, -1)}
         for raw_strategy, expected_direct, expected_label in (
-            (None, True, "直推快瞄"),
+            (None, True, "预判快瞄"),
+            ("predictive_flick", True, "预判快瞄"),
             ("flick_cast", True, "直推快瞄"),
             ("adaptive_flick", True, "甩狙 2.0"),
             ("center_recheck", False, "落点复核微调"),
@@ -1396,6 +1488,9 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
             @property
             def available(self) -> bool:
                 return True
+
+            def knocks(self) -> int:
+                return 0
 
             def silent_seconds(self) -> float:
                 return 0.0
@@ -1818,9 +1913,12 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                 )
                 self.assertEqual(cast.called, not barrier)
                 self.assertEqual(recover.called, barrier)
-                self.assertEqual(patrol.walking, not barrier)
-                self.assertEqual(world.wy < -2, not barrier)
-                self.assertLess(world.wx, 1)
+                if barrier:
+                    self.assertLess(world.wx, 1)
+                else:
+                    # After the catch the player stays on the bank; the next patrol step walks on from there.
+                    self.assertFalse(patrol.walking)
+                    self.assertEqual((world.wx, world.wy), (1, -2))
                 patrol.close(world)
 
     def test_confirmed_session_passes_bank_aware_to_both_approach_flows(self) -> None:
@@ -2066,6 +2164,53 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertEqual(result.stop_reason, "到达路线终点")
         self.assertGreaterEqual(world.wx, 2.0)
         self.assertLessEqual(world.wy, -2.5)
+
+    def test_direct_chain_defers_distant_fish_without_skipping_the_school(self) -> None:
+        from ._fishing_fakes import FakeRuntime
+
+        first = FishShadow(986, 601, 900, 75, (956, 581, 60, 40), 390)
+        far = FishShadow(911, 228, 900, 75, (881, 208, 60, 40), 332, is_gold=True)
+        close = FishShadow(911, 273, 900, 75, (881, 253, 60, 40), 308, is_gold=True)
+        other = FishShadow(810, 344, 900, 75, (780, 324, 60, 40), 186)
+        for strategy, scan, confirmed, expected in (
+            ("predictive_flick", [far], [far], [first]),
+            ("predictive_flick", [close], [far], [first]),
+            ("predictive_flick", [far, other], [far, other], [first, other]),
+            ("predictive_flick", [close], [close], [first, close]),
+            ("flick_cast", [far], [far], [first, far]),
+            ("adaptive_flick", [far], [far], [first, far]),
+        ):
+            runtime = FakeRuntime()
+            counters = ilf._SessionCounters()
+            zones = []
+            resumed = []
+            patrol = SimpleNamespace(
+                restore_pitch_quick=lambda *_: None, legacy_white_line=False,
+                resume_from_shore=lambda *_, **_kw: resumed.append(True),
+            )
+            shore = ilf._ShoreApproachResult(first, runtime.frames[0], ("right",), 0, 0, 0, True)
+            with (
+                self.subTest(strategy=strategy, scan=scan, confirmed=confirmed),
+                patch.object(ilf, "MAX_CHAINED_SCHOOL_CATCHES", 2),
+                patch.object(ilf, "_approach_shore_airwall", return_value=shore),
+                patch.object(ilf, "_fish_confirmed_target", return_value=ilf._FishAttemptOutcome("caught")) as cast,
+            ):
+                status = ilf._run_confirmed_school_session(
+                    runtime, None, patrol, initial_target=first, initial_frame=runtime.frames[0],
+                    water_mask=None, approach_shore=True, segment_frame=lambda _: None, plan_frame=None,
+                    detect_fish=lambda _: confirmed, detect_fish_with_water=lambda *_: scan,
+                    c_vision=None, f_vision=None, detector=None, fd_vision=None, adaptive_tracker=None,
+                    stop_ctrl=SimpleNamespace(check=lambda _: None, timed_stop=lambda: None),
+                    net_guard=None, tracker=None, harvest_counts=None, counters=counters, skip_zones=zones,
+                    target_quality="gold_priority", verify_fish_before_release=True, predictive_lead=False,
+                    bite_timeout=20, reel_timeout=12, auto_eat=False, record_harvest=False,
+                    footprints_vision=None, footprints_state=None, cast_strategy_key=strategy,
+                )
+                self.assertEqual([call.kwargs["target"] for call in cast.call_args_list], expected)
+                self.assertEqual(status, ("continue", 0.0))
+                self.assertEqual(resumed, [True])
+                self.assertIsNone(counters.range_retry)
+                self.assertEqual(zones, [])
 
     def test_chain_rechecks_a_second_frame_and_stops_scanning_at_the_limit(self) -> None:
         from ._fishing_fakes import FakeRuntime
@@ -2460,6 +2605,36 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
                     self.assertEqual(escaped, case != "new_ring")
                     if escaped:
                         self.assertEqual(t, 3.8)
+
+    def test_direct_pond_rechecks_departure_after_overlapping_splash(self) -> None:
+        center = (850, 350)
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        water = np.full(frame.shape[:2], 255, dtype=np.uint8)
+        seg = InlandSegResult(white_line_mask=water * 0, water_mask=water, white_line_px=0, water_px=water.size)
+        far = FishShadow(1060, 350, 900, 75, (1020, 325, 80, 50), 420)
+        close = FishShadow(880, 350, 900, 65, (840, 325, 80, 50), 250)
+        for scenario in ("away", "still_near", "hidden", "persistent_ring", "other_strategy"):
+            with (
+                self.subTest(scenario=scenario),
+                patch.object(ilf, "detect_inland_bobber", return_value=center),
+                patch.object(ilf, "detect_inland_bobber_ripple") as ripple,
+            ):
+                fish = [close]
+                check, _ = ilf._make_inland_escape_checker(
+                    lambda _: fish, center, flick=True, segment_frame=lambda _: seg,
+                    resume_after_ripple=scenario != "other_strategy",
+                )
+                for t in (1.0, 1.5, 2.7, 3.1, 3.5, 3.9, 4.0, 7.6, 8.0, 8.4, 8.5):
+                    frame[300:312, 830:842] += 1
+                    ripple.return_value = t <= 2.7 or scenario == "persistent_ring"
+                    if t > 2.7 and scenario != "still_near":
+                        fish = [] if scenario == "hidden" else [far]
+                    escaped = check(frame, t, 0.0)
+                    if escaped:
+                        break
+                self.assertEqual(escaped, scenario in ("away", "persistent_ring"))
+                if escaped:
+                    self.assertEqual(t, 8.5 if scenario == "persistent_ring" else 4.0)
 
     def test_early_contact_before_two_seconds_or_overlapping_splash(self) -> None:
         center = (850, 350)
@@ -3093,17 +3268,17 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
 
         cast_opt = fishing_cfg["option"]["InlandLakeFishing_CastStrategy"]
         self.assertEqual(cast_opt["type"], "select")
-        self.assertEqual(cast_opt["default_case"], DEFAULT_COASTAL_CAST_STRATEGY)
+        self.assertEqual(cast_opt["default_case"], DEFAULT_INLAND_CAST_STRATEGY)
         case_names: list[str] = []
         i18n_refs = [cast_opt["label"], cast_opt["description"]]
         for case in cast_opt["cases"]:
             name = case["name"]
             case_names.append(name)
-            self.assertIn(name, COASTAL_CAST_STRATEGY_SPECS)
+            self.assertIn(name, INLAND_CAST_STRATEGY_SPECS)
             override = case["pipeline_override"]["MaaPetit_InlandLakeFishing"]["custom_action_param"]
             self.assertEqual(override["cast_strategy"], name)
             i18n_refs.append(case["label"])
-        self.assertEqual(case_names, list(COASTAL_CAST_STRATEGY_SPECS))
+        self.assertEqual(case_names, list(INLAND_CAST_STRATEGY_SPECS))
         for ref in i18n_refs:
             self.assertTrue(ref.startswith("$"))
             key = ref[1:]
@@ -3132,7 +3307,7 @@ class InlandLakeFishingLoopTests(unittest.TestCase):
         self.assertIn("MaaPetit_InlandLakeFishing", common_pipe)
         param = common_pipe["MaaPetit_InlandLakeFishing"]["custom_action_param"]
         self.assertEqual(common_pipe["MaaPetit_InlandLakeFishing"]["custom_action"], "maapetit.inland_lake_fishing")
-        self.assertEqual(param["cast_strategy"], DEFAULT_COASTAL_CAST_STRATEGY)
+        self.assertEqual(param["cast_strategy"], DEFAULT_INLAND_CAST_STRATEGY)
         self.assertEqual(param["line_model"], DEFAULT_INLAND_LINE_MODEL)
         self.assertIs(param["enable_sprint"], True)
         self.assertEqual((param["sunrise"], param["sunset"]), ("07:00", "16:00"))
@@ -4976,8 +5151,8 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
 
         for side in (-1, 1):
             for stair in (False, True):
-                for distance in (80, 120):
-                    with self.subTest(side=side, stair=stair, distance=distance):
+                for distance, rejoin in [(d, r) for d in (80, 120) for r in (False, True)]:
+                    with self.subTest(side=side, stair=stair, distance=distance, rejoin=rejoin):
                         world = _VirtualTileWorld(
                             {(0, y): "path" for y in range(0, -9, -1)},
                             start_xy=(side * distance / 100, -2.0), axe_equipped=True, route_style="line",
@@ -4995,9 +5170,17 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
                             None, frame, ("right" if side > 0 else "left",), 1, -side * distance, 0, True,
                         )
                         patrol = ilf._ContinuousLinePatrol(camera_move_fn=lambda *_: self.fail("unexpected yaw"))
+                        # A stall on the bank sets this; otherwise the player stays between line and water.
+                        patrol._bank_rejoin = rejoin
                         zones = [(300.0, 240.0, float("inf"))]
                         with patch.object(ilf, "_measure_ground_shift_px", return_value=(side * 48, 36)):
                             patrol.resume_from_shore(world, world, approach, lambda _: plan, zones)
+                        if not rejoin:
+                            self.assertEqual(world.key_holds, [])
+                            self.assertEqual((world.wx, world.wy), (side * distance / 100, -2.0))
+                            self.assertEqual(zones, [(300.0, 240.0, float("inf"))])
+                            patrol.close(world)
+                            continue
                         self.assertLess(world.wy, -2.0)
                         self.assertLess(abs(world.wx), distance / 100)
                         self.assertTrue(patrol.walking)
@@ -5481,6 +5664,103 @@ class InlandPatrolOscillationRegressionTests(unittest.TestCase):
         self.assertTrue(patrol.walking)
         self.assertEqual(cam, [])
         self.assertIn("left", pressed_keys)
+
+    def test_bank_side_offset_is_kept_until_the_walk_stalls(self) -> None:
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        logs: list[str] = []
+        rt = SimpleNamespace(log=lambda message, **_kw: logs.append(str(message)))
+        bank = LineContour2DPlan(found=True, at_dead_end=False, line_heading_deg=0.0,
+                                 signed_lateral_px=-150.0, water_side=1)
+        patrol = ilf._ContinuousLinePatrol()
+        # Line on the left, water on the right: the player is on the bank, so no strafing back.
+        self.assertTrue(patrol._bank_slack(rt, frame, bank, None))  # type: ignore[arg-type]
+        # Water beyond the line, an unknown water side, water blocking ahead, or too far from the line: rejoin as before.
+        for plan in (replace(bank, water_side=-1), replace(bank, water_side=0),
+                     replace(bank, water_ahead=True),
+                     replace(bank, signed_lateral_px=-ilf.BANK_SLACK_MAX_LATERAL_PX - 1)):
+            self.assertFalse(patrol._bank_slack(rt, frame, plan, None))  # type: ignore[arg-type]
+        with patch.object(ilf, "_measure_bank_motion", return_value=(0.0, 30.0)):
+            self.assertTrue(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
+        # Night, snow or sprint blur can make the frame pair unreadable: not a stall.
+        with patch.object(ilf, "_measure_bank_motion", return_value=None):
+            for _ in range(3):
+                self.assertTrue(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
+        self.assertFalse(any("前进受阻" in line for line in logs), logs)
+        # Already on the line: nothing to trim, and no stall check.
+        with patch.object(ilf, "_measure_bank_motion", return_value=(0.0, 0.0)):
+            for _ in range(3):
+                self.assertFalse(patrol._bank_slack(rt, frame, replace(bank, signed_lateral_px=-10.0), frame))  # type: ignore[arg-type]
+        self.assertFalse(patrol._bank_rejoin)
+        with patch.object(ilf, "_measure_bank_motion", return_value=(0.0, 2.0)):
+            self.assertTrue(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
+            self.assertFalse(patrol._bank_slack(rt, frame, bank, frame))  # type: ignore[arg-type]
+        self.assertTrue(any("前进受阻" in line for line in logs), logs)
+        # Once stalled, keep returning until the player is back on the line.
+        self.assertFalse(patrol._bank_slack(rt, frame, replace(bank, signed_lateral_px=-60.0), None))  # type: ignore[arg-type]
+        self.assertFalse(patrol._bank_slack(rt, frame, replace(bank, signed_lateral_px=-10.0), None))  # type: ignore[arg-type]
+        self.assertTrue(patrol._bank_slack(rt, frame, bank, None))  # type: ignore[arg-type]
+        self.assertEqual(patrol._compute_lateral_trim(0.0, on_staircase=False, tick_s=0.2,
+                                                      careful=False, from_rest=False)[0], None)
+
+    def test_measure_bank_motion_tracks_fast_vertical_shift_past_static_player(self) -> None:
+        rng = np.random.default_rng(7)
+        bg = np.full((720, 1280, 3), 180, dtype=np.uint8)
+        # Scattered snow/grass patches + bright vertical white line.
+        for _ in range(180):
+            x, y = int(rng.integers(200, 1080)), int(rng.integers(0, 720))
+            bg[max(0, y - 6) : y + 6, max(0, x - 6) : x + 6] = int(rng.integers(40, 120))
+        bg[:, 480:496] = 250
+        f1 = bg.copy()
+        f2 = np.roll(bg, 56, axis=0)
+        # Stationary player sprite in the middle (must not pull motion estimate to 0).
+        for f in (f1, f2):
+            f[320:480, 590:690] = (30, 30, 30)
+        moved = ilf._measure_bank_motion(f1, f2)
+        self.assertIsNotNone(moved)
+        assert moved is not None
+        self.assertGreater(math.hypot(*moved), 45.0)
+        still = ilf._measure_bank_motion(f1, f1.copy())
+        self.assertIsNotNone(still)
+        assert still is not None
+        self.assertLess(math.hypot(*still), 1.0)
+        self.assertIsNone(ilf._measure_bank_motion(np.zeros_like(f1), np.zeros_like(f1)))
+
+    def test_detect_water_ahead_blocks_bank_slack_only_when_river_is_in_front(self) -> None:
+        # Parallel shore on the right (x >= 700 in 1280x720): clear straight ahead.
+        wm = np.zeros((288, 480), dtype=np.uint8)
+        wm[:, int(round(700 * 480 / 1280)) :] = 255
+        self.assertFalse(ilf.detect_water_ahead(wm))
+        # Pond corner curving in front of player (y in 250..410, x >= 580): blocked ahead.
+        wm[int(round(250 * 288 / 720)) : int(round(410 * 288 / 720)), int(round(580 * 480 / 1280)) :] = 255
+        self.assertTrue(ilf.detect_water_ahead(wm))
+        self.assertFalse(ilf.detect_water_ahead(None))
+
+    def test_predictive_cast_band_fills_mid_lower_sides_and_uses_full_ellipse_at_shore(self) -> None:
+        side_mid = FishShadow(1140.0, 420.0, 900, 75.0, (1110, 400, 60, 40), 500.0)
+        far_edge = FishShadow(1230.0, 520.0, 900, 75.0, (1200, 500, 60, 40), math.hypot(590.0, 100.0))
+        far_top = FishShadow(911.0, 228.0, 900, 75.0, (881, 208, 60, 40), 332.0)
+
+        # Far mid-lower edge fish passes predictive filter but stays outside legacy 560px circle.
+        self.assertEqual(filter_castable_inland_fishes([far_edge], direct_cast=True), [far_edge])
+        self.assertEqual(filter_castable_inland_fishes([far_edge], direct_cast=False), [])
+
+        # Patrol with shore approach fills mid-lower sides edge-to-edge; legacy clips at 395px.
+        self.assertTrue(is_ready_to_cast_inland(side_mid, approach_shore=True, direct_cast=True))
+        self.assertTrue(is_ready_to_cast_inland(far_edge, approach_shore=True, direct_cast=True))
+        self.assertFalse(is_ready_to_cast_inland(side_mid, approach_shore=True, direct_cast=False))
+
+        # At shore (no sideways step), full dual-bank outer arc applies: side_mid passes, far_top fails.
+        self.assertTrue(is_ready_to_cast_inland(side_mid, at_shore=True, direct_cast=True))
+        self.assertFalse(is_ready_to_cast_inland(side_mid, at_shore=True, direct_cast=False))
+        self.assertFalse(is_ready_to_cast_inland(far_top, at_shore=True, direct_cast=True))
+
+        # A/B split: begin_flick(..., pond_motion=False) leaves pond_motion disabled for classic flick_cast.
+        tracker = CoastalAdaptiveTracker()
+        rt = SimpleNamespace(log=lambda *a, **kw: None)
+        tracker.begin_flick(rt, "pond", pond_motion=False)  # type: ignore[arg-type]
+        self.assertIsNone(tracker._flick_trial.pond_motion)  # type: ignore[union-attr]
+        tracker.begin_flick(rt, "pond", pond_motion=True)  # type: ignore[arg-type]
+        self.assertIsNotNone(tracker._flick_trial.pond_motion)  # type: ignore[union-attr]
 
     def test_resume_from_shore_skips_tiny_offset_and_return_caps_at_away_distance(self) -> None:
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)

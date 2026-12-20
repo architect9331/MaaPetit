@@ -535,6 +535,7 @@ def wait_for_bite(
 
     knock_gate_was_available = False
     knock_gate_warned = False
+    knock_protect_logged = False
     while task_time.monotonic() < bite_deadline and not runtime.stopped:
         if duration_expired_fn():
             return BiteStopped() if runtime.stopped else BiteDurationReached(frame=frame)
@@ -636,7 +637,33 @@ def wait_for_bite(
             else:
                 tab_return_streak = 0
 
-        if check_escape(frame, now_b, bite_start):
+        knock_silent: float | None = None
+        knock_protects_visual = False
+        if knock_gate is not None:
+            if knock_gate.available:
+                knock_gate_was_available = True
+                knock_silent = knock_gate.silent_seconds()
+                knock_count = knock_gate.knocks()
+                if knock_count > 0 and knock_silent < knock_gate.silence_seconds:
+                    knock_protects_visual = True
+                    if not knock_protect_logged:
+                        knock_protect_logged = True
+                        runtime.log(
+                            f"已检测到碰钩声（{knock_count} 次），暂停视觉鱼影游走提前收竿，继续等咬钩。",
+                            detail=True,
+                        )
+            elif not knock_gate_warned:
+                knock_gate_warned = True
+                runtime.log(
+                    "碰钩声检测在等待中失效（音频采集中断或长时间没有音频信号），"
+                    "本竿回退为纯视觉等待。"
+                    if knock_gate_was_available
+                    else "碰钩声检测当前不可用（音频采集未运行、系统静音或没有音频信号），"
+                    "本竿按纯视觉流程等待。",
+                    detail=True,
+                )
+
+        if check_escape is not None and not knock_protects_visual and check_escape(frame, now_b, bite_start):
             if debug_hud.is_active():
                 debug_hud.update_fishing(
                     phase="retreating",
@@ -652,21 +679,6 @@ def wait_for_bite(
                 return BiteDurationReached(frame=frame)
             return BiteEscaped(frame=frame)
 
-        knock_silent: float | None = None
-        if knock_gate is not None:
-            if knock_gate.available:
-                knock_gate_was_available = True
-                knock_silent = knock_gate.silent_seconds()
-            elif not knock_gate_warned:
-                knock_gate_warned = True
-                runtime.log(
-                    "碰钩声检测在等待中失效（音频采集中断或长时间没有音频信号），"
-                    "本竿回退为纯视觉等待。"
-                    if knock_gate_was_available
-                    else "碰钩声检测当前不可用（音频采集未运行、系统静音或没有音频信号），"
-                    "本竿按纯视觉流程等待。",
-                    detail=True,
-                )
         if (
             knock_gate is not None
             and knock_silent is not None

@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
-import { Tooltip } from '@/components/ui/Tooltip';
 import { command, query } from '@/services/hostClient';
 import { backupLabel, importConfiguration } from '@/services/configService';
 import { flushSaveConfigAsync } from '@/stores/appStore';
@@ -34,17 +33,16 @@ function TransferButton({
   onClick: () => void;
 }) {
   return (
-    <Tooltip content={label}>
-      <button
-        type="button"
-        className="mp-btn mp-btn-sm mp-btn-ghost"
-        aria-label={label}
-        onClick={onClick}
-      >
-        <Icon className="size-4" aria-hidden="true" />
-        <span className="hidden @[36rem]:inline">{label}</span>
-      </button>
-    </Tooltip>
+    <button
+      type="button"
+      className="mp-btn mp-btn-sm mp-btn-ghost"
+      aria-label={label}
+      data-mp-tooltip=""
+      onClick={onClick}
+    >
+      <Icon className="size-4" aria-hidden="true" />
+      <span className="hidden @[36rem]:inline">{label}</span>
+    </button>
   );
 }
 

@@ -1,3 +1,4 @@
+import { Slider } from '@/components/ui/Slider';
 import { SelectDropdown } from '@/components/ui/SelectDropdown';
 /** Tauri v2 独立透明置顶悬浮小地图子窗口（运行态鼠标穿透 / 编辑态点选排除与矩形框选）。 */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -718,18 +719,19 @@ export const MinimapOverlay: React.FC = () => {
             <Camera className="w-3 h-3" />
           </button>
           {!isWindowed && (
-            <input
-              type="range"
+            <Slider
+              label={t('minimap.opacity')}
+              percent
+              step={1}
               min={30}
               max={100}
               value={Math.round(opacity * 100)}
-              onChange={(e) => {
-                const next = Number(e.target.value) / 100;
+              onChange={value => {
+                const next = value / 100;
                 setOpacity(next);
                 syncPrefsToMain({ opacity: next });
               }}
-              className="w-12 accent-amber-400 cursor-pointer"
-              data-mp-tooltip={`${t('minimap.opacity')} ${Math.round(opacity * 100)}%`}
+              className="w-12"
             />
           )}
           {!snapshot?.active && islands.length > 0 && (

@@ -42,7 +42,8 @@ export function installTextTooltip(): () => void {
     const tip = document.createElement('div');
     tip.id = 'mp-text-tooltip';
     tip.setAttribute('role', 'tooltip');
-    tip.className = `${tooltipSurface} fixed pointer-events-none max-w-xs w-max`;
+    const help = target.hasAttribute('data-mp-help');
+    tip.className = `${tooltipSurface} fixed pointer-events-none w-max ${help ? 'max-w-[min(var(--container-sm),calc(100vw-20px))] leading-relaxed' : 'max-w-xs'}`;
     tip.textContent = text;
     tip.style.visibility = 'hidden';
     document.body.append(tip);
@@ -54,7 +55,7 @@ export function installTextTooltip(): () => void {
       if (!target.isConnected || tooltipText(target) !== text) return hide();
       void computePosition(target, tip, {
         strategy: 'fixed',
-        placement: 'top',
+        placement: help ? 'top-start' : 'top',
         middleware: [offset(6), flip({ padding: 10 }), shift({ padding: 10 })],
       }).then(({ x, y }) => {
         Object.assign(tip.style, { left: `${x}px`, top: `${y}px`, visibility: 'visible' });

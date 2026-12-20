@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { DisclosureSummary } from '@/components/ui/Disclosure';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -31,6 +32,7 @@ async function readFailureNodes(failure?: FailureFeedback): Promise<FeedbackNode
 }
 
 export function FeedbackSection({ failure }: { failure?: FailureFeedback }) {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const language = useAppStore((state) => state.language);
   const desktop = isTauri();
@@ -84,7 +86,7 @@ export function FeedbackSection({ failure }: { failure?: FailureFeedback }) {
     <section id="section-feedback" className="space-y-4">
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-base font-bold text-text-primary">{t('feedback.title')}</h2>
-        <div className="flex items-center gap-2">
+        <div hidden={!show('docs.faq')} className="flex items-center gap-2">
           <button
             type="button"
             data-testid="feedback-faq-docs-link"
@@ -113,8 +115,8 @@ export function FeedbackSection({ failure }: { failure?: FailureFeedback }) {
           <span className="ml-2 text-text-secondary">{t('feedback.scope')}</span>
         </div>
       )}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="mp-card p-4 space-y-3">
+      <div hidden={!show('feedback.problem', 'feedback.steps', 'feedback.expected', 'feedback.preview', 'feedback.includeLogs')} className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div hidden={!show('feedback.problem', 'feedback.steps', 'feedback.expected')} className="mp-card p-4 space-y-3">
           {(['problem', 'steps', 'expected', 'phase', 'display'] as const).map((key) => {
             const field = {
               value: draft[key],
@@ -123,7 +125,7 @@ export function FeedbackSection({ failure }: { failure?: FailureFeedback }) {
                 setDraft({ ...draft, [key]: e.target.value }),
             };
             return (
-              <label key={key} className="block space-y-1.5 text-reading font-medium text-text-primary">
+              <label hidden={!show("feedback." + key)} key={key} className="block space-y-1.5 text-reading font-medium text-text-primary">
                 <span>{t(`feedback.${key}`)}</span>
                 {key === 'problem' || key === 'steps' ? (
                   <textarea {...field} rows={3} maxLength={2000}
@@ -147,7 +149,7 @@ export function FeedbackSection({ failure }: { failure?: FailureFeedback }) {
           <FeedbackScreenshots report={report} logs={includeLogs ? snapshot?.archiveLogs ?? [] : null}
             onCopyText={copyReport} onPacking={setPacking} />
         </div>
-        <div className="mp-card flex flex-col">
+        <div hidden={!show('feedback.preview', 'feedback.includeLogs')} className="mp-card flex flex-col">
           <div className="mp-card-head flex-wrap">
             <h3 className="mp-card-title">{t('feedback.preview')}</h3>
             <label className="inline-flex items-center gap-2 text-xs text-text-secondary">

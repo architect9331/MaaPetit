@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import clsx from 'clsx';
 import { WallpaperPad } from './WallpaperPad';
 import { Check } from 'lucide-react';
@@ -19,6 +20,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { getAccentInfoList, type AccentColor, type CustomAccent } from '@/themes';
 import { UiScaleControl } from './UiScaleControl';
 import { SortableAccentTile } from './SortableAccentTile';
+import { SelectDropdown } from '../../ui/SelectDropdown';
 import { Segmented } from '../../ui/Segmented';
 import { isTauri } from '@/utils/windowUtils';
 import { getApiBase } from '@/utils/backendApi';
@@ -34,6 +36,7 @@ export function AppearanceSection({
   onOpenEditAccentModal,
   onDeleteAccent,
 }: AppearanceSectionProps) {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const {
     theme,
@@ -83,11 +86,15 @@ export function AppearanceSection({
     [customAccentIds, reorderCustomAccents],
   );
 
-  const handleLanguageChange = (
-    lang: 'system' | 'zh-CN' | 'zh-TW' | 'en-US' | 'ja-JP' | 'ko-KR' | 'vi-VN',
-  ) => {
-    setLanguage(lang);
-  };
+  const languages = [
+    { value: 'system', label: t('settings.languageSystem') },
+    { value: 'zh-CN', label: '简体中文' },
+    { value: 'zh-TW', label: '繁體中文' },
+    { value: 'en-US', label: 'English' },
+    { value: 'ja-JP', label: '日本語' },
+    { value: 'ko-KR', label: '한국어' },
+    { value: 'vi-VN', label: 'Tiếng Việt' },
+  ] as const;
 
   const chooseBackground = async () => {
     if (!isTauri()) {
@@ -138,69 +145,38 @@ export function AppearanceSection({
         {t('settings.nav.appearance')}
       </h2>
 
-      {isTauri() && <UiScaleControl />}
-
-      {/* 语言（3 列网格） */}
-      <div className="mp-card">
-        <div className="px-4 pt-4">
-          <h3 className="mp-card-title">{t('settings.language')}</h3>
-        </div>
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,122px),1fr))] sm:grid-cols-3 gap-2 p-4">
-          {(
-            [
-              { value: 'system', label: t('settings.languageSystem') },
-              { value: 'zh-CN', label: '简体中文' },
-              { value: 'zh-TW', label: '繁體中文' },
-              { value: 'en-US', label: 'English' },
-              { value: 'ja-JP', label: '日本語' },
-              { value: 'ko-KR', label: '한국어' },
-              { value: 'vi-VN', label: 'Tiếng Việt' },
-            ] as const
-          ).map((opt) => {
-            const active = language === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                aria-pressed={active}
-                onClick={() => handleLanguageChange(opt.value)}
-                className="mp-choice justify-center"
-              >
-                {active && <Check size={16} aria-hidden className="text-accent shrink-0" />}
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 主题（三段式浅色/深色/系统） */}
-      <div className="mp-card">
+      <div hidden={!show('settings.language')} className="mp-card">
         <div className="mp-set-row">
-          <div className="mp-set-row-left">
-            <div className="mp-set-row-label">{t('settings.theme')}</div>
-          </div>
-          <div className="mp-set-row-right">
-            <Segmented
-              semantic="toggle"
-              ariaLabel={t('settings.theme')}
-              value={theme}
-              onChange={setTheme}
-              options={(['light', 'dark', 'system'] as const).map((value) => ({
-                value,
-                label: t(`settings.theme${value.charAt(0).toUpperCase() + value.slice(1)}`),
-              }))}
-            />
-          </div>
+          <div className="mp-set-row-label">{t('settings.language')}</div>
+          <SelectDropdown
+            ariaLabel={t('settings.language')}
+            className="w-40 max-w-full"
+            value={language}
+            options={languages}
+            onChange={value => {
+              const option = languages.find(item => item.value === value);
+              if (option) setLanguage(option.value);
+            }}
+          />
         </div>
       </div>
 
-      {/* 强调色（3 列命名双色圆点网格 + 虚线添加位） */}
-      <div className="mp-card">
-        <div className="px-4 pt-4">
-          <h3 className="mp-card-title">{t('settings.accentColor')}</h3>
+      <div hidden={!show('settings.theme', 'settings.accentColor')} className="mp-card space-y-4 p-4">
+        <div hidden={!show('settings.theme')} className="flex flex-wrap items-center justify-between gap-2">
+          <div className="mp-set-row-label">{t('settings.theme')}</div>
+          <Segmented
+            semantic="toggle"
+            ariaLabel={t('settings.theme')}
+            value={theme}
+            onChange={setTheme}
+            options={(['light', 'dark', 'system'] as const).map((value) => ({
+              value,
+              label: t(`settings.theme${value.charAt(0).toUpperCase() + value.slice(1)}`),
+            }))}
+          />
         </div>
-        <div className="p-4">
+        <div hidden={!show('settings.accentColor')} role="group" aria-labelledby="appearance-accent">
+          <div className="mp-set-row-label mb-3" id="appearance-accent">{t('settings.accentColor')}</div>
           <DndContext
             sensors={sensors}
             collisionDetection={closestCenter}
@@ -261,13 +237,14 @@ export function AppearanceSection({
         </div>
       </div>
 
-      <WallpaperPad
+      {isTauri() && show('settings.uiScale') && <UiScaleControl />}
+      {show('settings.backgroundImage') && <WallpaperPad
         key={backgroundImage}
         accents={accentColors}
         hasImage={!!backgroundImage}
         onChoose={chooseBackground}
         onRemove={() => setBackgroundImage(undefined)}
-      />
+      />}
       <InteractionCard />
     </section>
   );

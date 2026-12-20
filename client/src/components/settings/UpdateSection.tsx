@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { DisclosureSummary } from '@/components/ui/Disclosure';
 import { replaceHostProxy } from '@/services/configService';
 import { flushSaveConfigAsync } from '@/stores/appStore';
@@ -49,6 +50,7 @@ import { ChangelogModal } from '../ChangelogModal';
 import { GithubTokenGuideDialog } from './system/GithubTokenGuideDialog';
 
 export function UpdateSection() {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const {
     projectInterface,
@@ -110,6 +112,7 @@ export function UpdateSection() {
     })),
   );
 
+  const searchMirrors = !show() && show('extraSettings.customMirrorsTitle');
   const [mirrorsOpen, setMirrorsOpen] = useState(
     () => !!mirrorChyanSettings.customMirrorsOnly || !!mirrorChyanSettings.customMirrors?.length,
   );
@@ -567,6 +570,7 @@ export function UpdateSection() {
         <h2 className="text-base font-bold text-text-primary">{t('settings.nav.updateAndNetwork')}</h2>
         <button
           type="button"
+          hidden={!show('changelog.viewButton')}
           data-testid="open-changelog-from-update"
           onClick={() => setShowChangelogModal(true)}
           className="mp-btn mp-btn-sm"
@@ -602,7 +606,7 @@ export function UpdateSection() {
       )}
 
       {/* #166 强制频道自动更新状态卡 */}
-      <div className="mp-card">
+      <div hidden={!show('silentUpdate.autoUpdate', 'mirrorChyan.checkUpdate', 'mirrorChyan.channel')} className="mp-card">
         {!isDesktop ? <HostUpdate version={projectInterface?.version ?? ''} channel={mirrorChyanSettings.channel} /> : <div className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="flex flex-wrap items-center gap-2">
@@ -875,7 +879,7 @@ export function UpdateSection() {
         <>
           {/* 代理设置 */}
           {!isProxyDisabled && (
-            <div className="mp-card">
+            <div hidden={!show('settings.cards.networkProxy', 'proxy.url')} className="mp-card">
               <div className="mp-card-head">
                 <h3 className="mp-card-title">{t('settings.cards.networkProxy')}</h3>
               </div>
@@ -922,12 +926,12 @@ export function UpdateSection() {
               </div>
             </div>
           )}
-          <div className="mp-card">
+          <div hidden={!show('settings.cards.downloadAcceleration', 'mirrorChyan.cdk', 'mirrorChyan.githubToken', 'extraSettings.customMirrorsTitle')} className="mp-card">
             <div className="mp-card-head">
               <h3 className="mp-card-title">{t('settings.cards.downloadAcceleration')}</h3>
             </div>
             {hasMirrorChyan && (
-              <div className="mp-set-row">
+              <div hidden={!show('settings.cards.downloadAcceleration', 'mirrorChyan.cdk')} className="mp-set-row">
                 <div className="mp-set-row-left">
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="mp-set-row-label">
@@ -1011,7 +1015,7 @@ export function UpdateSection() {
             )}
 
             {/* GitHub Token */}
-            <div className="mp-set-row">
+            <div hidden={!show('settings.cards.downloadAcceleration', 'mirrorChyan.githubToken')} className="mp-set-row">
               <div className="mp-set-row-left">
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="mp-set-row-label">
@@ -1092,7 +1096,13 @@ export function UpdateSection() {
 
             {/* 自定义 GitHub 镜像加速 */}
             {isDesktop && !isProxyDisabled && (
-              <details open={mirrorsOpen} onToggle={(event) => setMirrorsOpen(event.currentTarget.open)}>
+              <details
+                hidden={!show('settings.cards.downloadAcceleration', 'extraSettings.customMirrorsTitle')}
+                open={searchMirrors || mirrorsOpen}
+                onToggle={event => {
+                  if (!searchMirrors) setMirrorsOpen(event.currentTarget.open);
+                }}
+              >
                 <DisclosureSummary className="px-4 py-3 text-sm font-medium">
                   {t('extraSettings.customMirrorsTitle')}{' '}
                   <HelpTip alwaysVisible content={t('extraSettings.customMirrorsHint')} />

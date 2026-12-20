@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { BookOpen, Loader2, ExternalLink, ScrollText, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
@@ -28,6 +29,7 @@ interface ResolvedContent {
 }
 
 export function AboutSection() {
+  const show = useSettingMatch();
   const { t } = useTranslation();
   const integrityReport = useIntegrityStore((s) => s.report);
   const integrityLoading = useIntegrityStore((s) => s.loading);
@@ -124,7 +126,7 @@ export function AboutSection() {
       <h2 className="text-base font-bold text-text-primary">{t('about.title')}</h2>
 
       {/* 项目标识与快捷动作 */}
-      <div className="mp-card">
+      <div hidden={!show('docs.center', 'changelog.viewButton', 'welcome.viewAgain', 'about.supportProject')} className="mp-card">
         <div className="px-6 py-5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             {resolvedContent.iconPath ? (
@@ -220,7 +222,7 @@ export function AboutSection() {
       </div>
 
       {/* 客户端完整性校验状态 */}
-      <div className="rounded-md border border-border bg-bg-panel px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+      <div hidden={!show()} className="rounded-md border border-border bg-bg-panel px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5 min-w-0">
           {!integrityReport ? (
             integrityError && !integrityLoading ? (
@@ -264,7 +266,7 @@ export function AboutSection() {
       </div>
 
       {/* 免费开源防骗声明（统一 1px 细边框，禁左侧 4px 粗彩条） */}
-      <div className="rounded-md border border-error/25 bg-error/6 px-4 py-3.5 space-y-1.5">
+      <div hidden={!show('about.freeNoticeTitle')} className="rounded-md border border-error/25 bg-error/6 px-4 py-3.5 space-y-1.5">
         <div className="text-sm font-bold text-error">{t('about.freeNoticeTitle')}</div>
         <p className="text-reading leading-5 text-text-primary">{t('about.freeNoticeBody')}</p>
         <p className="text-xs leading-5 text-text-secondary">
@@ -296,9 +298,9 @@ export function AboutSection() {
         </div>
       ) : (
         (resolvedContent.contact || resolvedContent.license) && (
-          <div className="mp-card divide-y divide-border">
+          <div hidden={!show('about.contact', 'about.license')} className="mp-card divide-y divide-border">
             {resolvedContent.contact && (
-              <div className="px-4 py-3 space-y-1">
+              <div hidden={!show('about.contact')} className="px-4 py-3 space-y-1">
                 <div className="mp-set-row-label">{t('about.contact')}</div>
                 <div className="text-xs leading-5 text-text-secondary">
                   {renderMarkdown(resolvedContent.contact)}
@@ -307,7 +309,7 @@ export function AboutSection() {
             )}
 
             {resolvedContent.license && (
-              <div className="px-4 py-3 space-y-1">
+              <div hidden={!show('about.license')} className="px-4 py-3 space-y-1">
                 <div className="mp-set-row-label">{t('about.license')}</div>
                 <div className="font-mono text-xs leading-5 text-text-secondary">
                   {renderMarkdown(resolvedContent.license)}
@@ -319,7 +321,7 @@ export function AboutSection() {
       )}
 
       {/* 底部居中声明（固定贴底） */}
-      <footer className="mt-auto pt-4 border-t border-border text-center text-xs text-text-muted">
+      <footer hidden={!show()} className="mt-auto pt-4 border-t border-border text-center text-xs text-text-muted">
         Powered by{' '}
         <a
           href="https://maafw.xyz"

@@ -1,6 +1,5 @@
-import { useState } from 'react';
-import clsx from 'clsx';
-import { Minus, Plus, RotateCcw } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown, Minus, Percent, Plus, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   UI_SCALE_MAX,
@@ -8,107 +7,122 @@ import {
   UI_SCALE_STEP,
   useUiScaleStore,
 } from '@/stores/uiScaleStore';
+import { Button } from '@/components/ui/Button';
+import { SelectDropdown } from '@/components/ui/SelectDropdown';
+import { Slider } from '@/components/ui/Slider';
 import { detectPlatform } from '@/utils/paths';
 
-const PRESETS = [50, 80, 100, 125, 150, 200];
+const PRESETS = [50, 80, 100, 125, 150, 200].map(value => ({
+  value: String(value), label: `${value}%`,
+}));
 
 export function UiScaleControl() {
   const { t } = useTranslation();
   const { percent, error, apply } = useUiScaleStore();
-  // Don't resize the viewport under the pointer while the thumb is being dragged.
+  const rail = useRef<HTMLDivElement>(null);
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
   const value = preview ?? percent;
+  const zoom = value / percent;
+
+  // Keep the native range in the top layer, outside scrolling/clipping ancestors.
+  useLayoutEffect(() => {
+    const node = rail.current;
+    if (!anchor || !node?.showPopover) return;
+    node.popover = 'manual';
+    node.showPopover();
+    return () => {
+      node.hidePopover();
+      node.removeAttribute('popover');
+    };
+  }, [anchor]);
+
+  // Preview locally. Only the final zoom crosses the WebView boundary.
+  useLayoutEffect(() => {
+    const root = document.getElementById('root');
+    if (!root || !anchor || !rail.current?.matches('[popover]')) return;
+    const previous = root.style.zoom;
+    root.style.zoom = String(zoom);
+    return () => { root.style.zoom = previous; };
+  }, [anchor, zoom]);
+
   return (
     <div className="mp-card @container">
-      <div className="mp-card-head flex-wrap [@media(max-height:360px)]:py-0.5!">
-        <h3 className="mp-card-title" id="ui-scale-title">
-          {t('settings.uiScale')}
-          <span className="ml-2 tabular-nums text-accent">{value}%</span>
-        </h3>
-        <button
-          type="button"
-          className="mp-btn mp-btn-sm mp-btn-ghost"
+      <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 px-4 py-2.5 @[30rem]:grid-cols-[1fr_minmax(12rem,24rem)_auto]">
+        <div className="mp-set-row-label whitespace-nowrap">{t('settings.uiScale')}</div>
+        <div className="col-span-2 row-start-2 flex items-center gap-1 @[30rem]:col-span-1 @[30rem]:row-start-auto">
+          <Button
+            iconOnly
+            icon={<Minus size={16} aria-hidden />}
+            ariaLabel={t('settings.uiScaleDecrease')}
+            disabled={percent <= UI_SCALE_MIN}
+            onClick={() => void apply(percent - UI_SCALE_STEP)}
+          />
+          <div className="min-w-0 flex-1 h-5">
+            <div
+              ref={rail}
+              className="mp-scale-rail flex"
+              style={anchor ? {
+                top: anchor.top, left: anchor.left, width: anchor.width, zoom: 1 / zoom,
+              } : undefined}
+            >
+              <Slider
+                label={t('settings.uiScale')}
+                percent
+                className="w-full"
+                min={UI_SCALE_MIN}
+                max={UI_SCALE_MAX}
+                step={UI_SCALE_STEP}
+                value={value}
+                onPointerDown={event => {
+                  setAnchor(event.currentTarget.getBoundingClientRect());
+                  setPreview(percent);
+                }}
+                onChange={next => {
+                  if (preview === null) void apply(next);
+                  else setPreview(next);
+                }}
+                onPointerUp={event => {
+                  if (preview === null) return;
+                  void apply(event.currentTarget.valueAsNumber);
+                }}
+                onLostPointerCapture={() => {
+                  setAnchor(null);
+                  setPreview(null);
+                }}
+              />
+            </div>
+          </div>
+          <Button
+            iconOnly
+            icon={<Plus size={16} aria-hidden />}
+            ariaLabel={t('settings.uiScaleIncrease')}
+            disabled={percent >= UI_SCALE_MAX}
+            onClick={() => void apply(percent + UI_SCALE_STEP)}
+          />
+          <SelectDropdown
+            ariaLabel={t('settings.uiScalePresets')}
+            title={t('settings.uiScalePresets')}
+            compactTrigger={{ content: <><Percent size={14} /><ChevronDown size={12} /></> }}
+            triggerClassName="px-1.5"
+            minMenuWidth={112}
+            value={String(value)}
+            options={PRESETS}
+            onChange={next => void apply(Number(next))}
+          />
+        </div>
+        <Button
+          size="sm"
+          icon={<RotateCcw size={14} aria-hidden />}
+          ariaLabel={t('common.reset')}
+          tooltip={t('common.reset')}
           onClick={() => void apply(100)}
           disabled={percent === 100 && !error}
         >
-          <RotateCcw size={14} aria-hidden />
-          {t('common.reset')}
-          <kbd className="hidden @[330px]:inline text-xs text-text-muted">
-            {detectPlatform() === 'macos' ? '⌘+0' : 'Ctrl+0'}
-          </kbd>
-        </button>
+          <kbd className="mp-kbd">{detectPlatform() === 'macos' ? '⌘+0' : 'Ctrl+0'}</kbd>
+        </Button>
       </div>
-      <div className="space-y-3 p-4 [@media(max-height:360px)]:pt-1">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            className="mp-icon-btn"
-            aria-label={t('settings.uiScaleDecrease')}
-            disabled={percent <= UI_SCALE_MIN}
-            onClick={() => void apply(percent - UI_SCALE_STEP)}
-          >
-            <Minus size={16} aria-hidden />
-          </button>
-          <input
-            type="range"
-            aria-label={t('settings.uiScale')}
-            aria-valuetext={`${value}%`}
-            min={UI_SCALE_MIN}
-            max={UI_SCALE_MAX}
-            step={UI_SCALE_STEP}
-            value={value}
-            onPointerDown={(e) => {
-              if (e.button !== 0) return;
-              e.currentTarget.setPointerCapture(e.pointerId);
-              setPreview(percent);
-            }}
-            onChange={(e) => {
-              if (preview === null) void apply(e.target.valueAsNumber);
-              else setPreview(e.target.valueAsNumber);
-            }}
-            onPointerUp={(e) => {
-              if (preview === null) return;
-              setPreview(null);
-              void apply(e.currentTarget.valueAsNumber);
-            }}
-            onLostPointerCapture={() => setPreview(null)}
-            className="min-w-0 flex-1 accent-accent cursor-pointer"
-          />
-          <button
-            type="button"
-            className="mp-icon-btn"
-            aria-label={t('settings.uiScaleIncrease')}
-            disabled={percent >= UI_SCALE_MAX}
-            onClick={() => void apply(percent + UI_SCALE_STEP)}
-          >
-            <Plus size={16} aria-hidden />
-          </button>
-        </div>
-        <div
-          role="group"
-          aria-labelledby="ui-scale-title"
-          className="grid grid-cols-3 @[460px]:grid-cols-6 gap-2"
-        >
-          {PRESETS.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              aria-pressed={value === preset}
-              onClick={() => void apply(preset)}
-              className={clsx(
-                'h-9 rounded-md border text-body tabular-nums transition-colors',
-                value === preset
-                  ? 'border-accent bg-[var(--mp-selected-bg)] text-accent font-semibold'
-                  : 'border-border bg-bg-canvas text-text-secondary hover:border-border-strong hover:text-text-primary font-medium',
-              )}
-            >
-              {preset}%
-            </button>
-          ))}
-        </div>
-        <p className="text-xs leading-5 text-text-secondary">{t('settings.uiScaleHint')}</p>
-        {error && <p role="alert" className="text-xs text-error">{t(`settings.${error}`)}</p>}
-      </div>
+      {error && <p role="alert" className="px-4 pb-2.5 text-xs text-error">{t(`settings.${error}`)}</p>}
     </div>
   );
 }

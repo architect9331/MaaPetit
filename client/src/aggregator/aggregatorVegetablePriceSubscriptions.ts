@@ -1,6 +1,6 @@
 import { uiLanguage } from '@/i18n';
 import type { AggregatorItem } from '@/market/contract';
-import { aggregatorWindowKey, CROP_PRICE_RANGES, isValidCropPrice, isValidStarCode, normalizeStarCode, parseCropsData } from '@/market/listingRules';
+import { aggregatorWindowKey, CROP_PRICE_RANGES, isValidCropPrice, normalizeAlertStarCode, parseCropsData } from '@/market/listingRules';
 import { subscriptionSettlement } from './subscriptionSettlement';
 
 export interface AggregatorVegetablePriceSubscription {
@@ -155,8 +155,7 @@ export function removeAggregatorVegetablePriceSubscription(
 function itemStarCode(item: AggregatorItem): string {
   const raw = item.star_code ?? item.starCode;
   if (typeof raw !== 'string') return '';
-  const code = normalizeStarCode(raw);
-  return isValidStarCode(code) ? code : '';
+  return normalizeAlertStarCode(raw);
 }
 
 interface PriceObservation { crop: string; price: number; starCode: string }
@@ -299,17 +298,21 @@ export interface VegetablePriceAlertLabels {
   starCodes: string;
   noStarCodes: string;
   currency: string;
+  formatCropName?: (crop: string) => string;
+  listSeparator?: string;
 }
 
 export function buildAggregatorVegetablePriceAlertText(
   alerts: readonly AggregatorVegetablePriceAlert[],
   labels: VegetablePriceAlertLabels,
 ): string {
+  const formatCrop = labels.formatCropName ?? ((name: string) => name);
+  const sep = labels.listSeparator ?? '、';
   return alerts.slice(0, MAX_PRICE_ALERTS_PER_MESSAGE).map((alert) => {
-    const scope = alert.subscription.crop ?? labels.allCrops;
-    const crops = alert.subscription.crop === null ? alert.crops.join('、') : '';
+    const scope = alert.subscription.crop ? formatCrop(alert.subscription.crop) : labels.allCrops;
+    const crops = alert.subscription.crop === null ? alert.crops.map(formatCrop).join(sep) : '';
     const starCodes = alert.starCodes.slice(0, MAX_STAR_CODES_PER_PRICE_ALERT);
-    const codeLine = starCodes.length ? `${labels.starCodes}：${starCodes.join('、')}` : labels.noStarCodes;
+    const codeLine = starCodes.length ? `${labels.starCodes}：${starCodes.join(sep)}` : labels.noStarCodes;
     const cropLabel = crops ? `${crops} ` : '';
     return `${scope} · ${labels.highestPrice}：${cropLabel}${labels.price} ${alert.price} ${labels.currency}\n${codeLine}`;
   }).join('\n\n');

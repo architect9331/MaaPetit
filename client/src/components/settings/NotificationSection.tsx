@@ -1,3 +1,4 @@
+import { useSettingMatch } from '@/components/settings/settingFilter';
 import { SegmentedButton } from '../ui/Segmented';
 import { DisclosureChevron } from '@/components/ui/Disclosure';
 import { NotificationPreview } from './notification/NotificationPreview';
@@ -49,6 +50,7 @@ const inputClassName =
 const labelClassName = 'inline-flex items-center gap-1 text-xs font-semibold text-text-secondary mb-1';
 
 export function NotificationSection() {
+  const show = useSettingMatch();
   const { t, i18n } = useTranslation();
   const {
     language,
@@ -301,9 +303,9 @@ export function NotificationSection() {
 
   return (
     <section id="section-notification" className="space-y-3">
-      {!desktop && <p className="text-xs text-text-secondary">{t('notification.hiddenFields')}</p>}
+      {show() && !desktop && <p className="text-xs text-text-secondary">{t('notification.hiddenFields')}</p>}
       <h2 className="text-base font-bold text-text-primary">{t('settings.nav.notification')}</h2>
-      <div className="mp-card">
+      <div hidden={!show('notification.enable')} className="mp-card">
         <div className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
@@ -320,16 +322,16 @@ export function NotificationSection() {
           </div>
         </div>
       </div>
-      <div className="space-y-1 text-xs leading-5 text-text-secondary empty:hidden" role="status">
+      <div hidden={!show('notification.enable')} className="space-y-1 text-xs leading-5 text-text-secondary empty:hidden" role="status">
         {delivery.enable && <p className="font-medium text-text-primary">{!desktop ? t('notification.desktopStatus')
           : receivers.length ? t('notification.receivers', { names: receivers.join(' · ') })
           : t('notification.noTargets')}</p>}
         {desktop && weixin.problem && <p className="text-warning">ClawBot · {t(`notification.${weixin.problem}`)}</p>}
       </div>
 
-      <h3 className="text-sm font-bold text-text-primary">{t('redesign.nav.instances')}</h3>
-      <div className="mp-card">
-        <div className="mp-set-row">
+      <h3 hidden={!show('notification.sendWhenComplete', 'notification.sendWhenError', 'notification.sendWhenStopped')} className="text-sm font-bold text-text-primary">{t('redesign.nav.instances')}</h3>
+      <div hidden={!show('notification.sendWhenComplete', 'notification.sendWhenError', 'notification.sendWhenStopped')} className="mp-card">
+        <div hidden={!show('notification.sendWhenComplete')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className={clsx('mp-set-row-label', !delivery.enable && '!text-text-muted')}>
               <span>{t('notification.sendWhenComplete')}</span>
@@ -344,7 +346,7 @@ export function NotificationSection() {
             />
           </div>
         </div>
-        <div className="mp-set-row">
+        <div hidden={!show('notification.sendWhenError')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className={clsx('mp-set-row-label', !delivery.enable && '!text-text-muted')}>
               <span>{t('notification.sendWhenError')}</span>
@@ -359,7 +361,7 @@ export function NotificationSection() {
             />
           </div>
         </div>
-        <div className="mp-set-row">
+        <div hidden={!show('notification.sendWhenStopped')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className={clsx('mp-set-row-label', !delivery.enable && '!text-text-muted')}>
               <span>{t('notification.sendWhenStopped')}</span>
@@ -376,7 +378,7 @@ export function NotificationSection() {
         </div>
       </div>
 
-      <FishingNotifications whale={delivery.radiantWhale === true}
+      {show('notification.fishing', 'notificationReport.includeFishingStats') && <FishingNotifications whale={delivery.radiantWhale === true}
         onStyleChange={radiantWhale => setExternalNotificationDelivery({ radiantWhale })}
         language={language} enabled={delivery.sendOnRadiantCatch !== false} automatic={delivery.enable}
         targets={desktop ? receivers : undefined}
@@ -395,17 +397,17 @@ export function NotificationSection() {
             />
           </div>
         </div>
-      </FishingNotifications>
-      {desktop && (
+      </FishingNotifications>}
+      {desktop && show() && (
         <>
           <h3 className="text-sm font-bold text-text-primary">{t('redesign.nav.aggregator')}</h3>
           <SubscriptionLinks />
         </>
       )}
 
-      <h3 className="text-sm font-bold text-text-primary">{t('notification.reportGroup')}</h3>
-      <div className="mp-card">
-        <div className="mp-set-row">
+      <h3 hidden={!show('notification.reportGroup', 'notificationReport.detailLevel', 'notificationReport.previewTitle', 'notification.qqFormat')} className="text-sm font-bold text-text-primary">{t('notification.reportGroup')}</h3>
+      <div hidden={!show('notification.reportGroup', 'notificationReport.detailLevel', 'notificationReport.previewTitle', 'notification.qqFormat')} className="mp-card">
+        <div hidden={!show('notification.reportGroup', 'notificationReport.detailLevel')} className="mp-set-row">
           <div className="mp-set-row-left">
             <div className="mp-set-row-label">
               <span>{t('notificationReport.detailLevel')}</span>
@@ -424,7 +426,7 @@ export function NotificationSection() {
             />
           </div>
         </div>
-        <NotificationPreview id="notification-report-preview" title={t('notificationReport.previewTitle')}>
+        {show('notification.reportGroup', 'notificationReport.previewTitle', 'notification.qqFormat') && <NotificationPreview id="notification-report-preview" title={t('notificationReport.previewTitle')}>
           <p className="text-xs text-text-muted">{t('notificationReport.previewHint')}</p>
           <div className="mp-segmented flex-wrap self-start" role="group" aria-label={t('notification.qqFormat')}>
             {(['plain', 'markdown', 'json'] as const).map(item => (
@@ -459,7 +461,7 @@ export function NotificationSection() {
               </div>
             </figure>
           ))}
-        </NotificationPreview>
+        </NotificationPreview>}
       </div>
 
       {hasLocked && (
@@ -502,7 +504,7 @@ export function NotificationSection() {
         }}
       />
 
-      <div className="flex items-center justify-between gap-3">
+      <div hidden={!show('notification.addDestination')} className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-bold text-text-primary">
           {t('notification.channelsTitle', { count: configs.length + Number(desktop && weixin.bound) })}
         </h3>
@@ -512,7 +514,7 @@ export function NotificationSection() {
           {t('notification.addDestination')}
         </button>
       </div>
-      <div hidden={!addingChannel} className="space-y-2 text-xs text-text-secondary">
+      <div hidden={!addingChannel || !show('notification.addDestination')} className="space-y-2 text-xs text-text-secondary">
         {desktop && <p className="text-xs text-text-secondary">{t('notification.compatibility')}</p>}
         {!delivery.enable && !hasLocked && <p className="text-warning">{t('notification.addWarning')}</p>}
         <div className="flex flex-wrap items-center gap-2">
@@ -538,10 +540,10 @@ export function NotificationSection() {
         </div>
       </div>
 
-      {desktop && weixin.panel}
+      {show('notification.addDestination') && desktop && weixin.panel}
 
       {/* 渠道卡片（已配默认折叠摘要，未配/新建/扫码中自动展开） */}
-      {channels.map(({ config, label, summary, channelLocked, configured, issue }, index) => {
+      {show('notification.addDestination') && channels.map(({ config, label, summary, channelLocked, configured, issue }, index) => {
         const channelDelivery = Object.prototype.hasOwnProperty.call(notificationHistory.channels, config.id)
           ? notificationHistory.channels[config.id]
           : undefined;
@@ -837,13 +839,13 @@ export function NotificationSection() {
         );
       })}
 
-      {deliveryHistory.status === 'ready' && <NotificationHistory snapshot={deliveryHistory.snapshot} />}
-      {deliveryHistory.status === 'legacy' && <LatestDelivery latest={notificationHistory.latest} />}
-      {deliveryHistory.status === 'unavailable' && (
+      {show() && deliveryHistory.status === 'ready' && <NotificationHistory snapshot={deliveryHistory.snapshot} />}
+      {show() && deliveryHistory.status === 'legacy' && <LatestDelivery latest={notificationHistory.latest} />}
+      {show() && deliveryHistory.status === 'unavailable' && (
         <p className="text-xs text-text-muted" role="status">{t('notification.historyUnavailable')}</p>
       )}
 
-      <div className="mp-card p-4 flex flex-wrap items-center justify-between gap-3">
+      <div hidden={!show()} className="mp-card p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="mp-card-title">{t('notification.botRemoteRedirectTitle')}</h3>
           <p className="text-xs text-text-muted">{t('notification.botRemoteRedirectHint')}</p>
