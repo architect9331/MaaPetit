@@ -4217,7 +4217,7 @@ export default {
         emptySessions: 'このモードで比較可能な単回釣り記録はまだありません',
         emptyVersions: 'このモードでバージョン別に集計できる釣り記録はありません',
         chartTitle: '直近 {{n}} 回の効率比較（匹/時）',
-        chartHint: '棒をクリックして比較対象 B に設定',
+        chartHint: 'クリックして比較対象 B に設定',
         avgRateBadge: '加重平均 {{n}} 匹/時',
         selectA: '基準セッション A を選択',
         selectB: '比較セッション B を選択',

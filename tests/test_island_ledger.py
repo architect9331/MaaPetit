@@ -370,3 +370,154 @@ def test_failed_switch_close_is_retried_after_new_tracker_starts(tmp_path, scene
     assert sessions(tmp_path, scene, old_account)[0]['status'] == 'completed'
     new_path = fishing_stats.stats_path(tmp_path, new_account) if scene == 'fish' else harvest_stats.harvest_stats_path(tmp_path, new_account)
     assert not new_path.exists()
+
+
+@pytest.mark.parametrize('scene', ['fish', 'insect', 'shore'])
+def test_finished_and_empty_trackers_never_consume_close_slots(tmp_path, scene):
+    log = []
+    coord = ResidentHarvestCoordinator(harvest_stats_on=False, root=tmp_path, log_fn=log.append)
+    tracker = (coord._ensure_fishing_tracker(None) if scene == 'fish'
+               else coord._ensure_harvest_tracker(scene, None))
+    coord.finish_all()
+    assert not coord._pending_closes
+    tracker = (coord._ensure_fishing_tracker(None) if scene == 'fish'
+               else coord._ensure_harvest_tracker(scene, None))
+    tracker.record_catch('test')
+    assert tracker.finish()
+    coord.finish_all()
+    assert not coord._pending_closes and not log
+    assert sessions(tmp_path, scene)[0]['revision'] == 2
+
+
+def test_stop_attempts_all_queued_closes_and_upgrades_once(tmp_path):
+    from dataclasses import replace
+
+    coord = ResidentHarvestCoordinator(harvest_stats_on=False, root=tmp_path)
+    old = [bound_toast('insect'), bound_toast('shore')]
+    with patch('maapetit.agent.debug_hud._send_packet'):
+        for obs in old:
+            coord._apply_observation(None, obs, None)
+        with patch.object(harvest_stats, 'write_json', side_effect=OSError):
+            for obs in old:
+                coord._ensure_harvest_tracker(obs.kind, 'CN:100000002')
+        assert len(coord._pending_closes) == 2
+        for obs in old:
+            coord._apply_upgrade(replace(obs, is_new=True), 'CN:100000002')
+        coord.finish_all()
+    assert not coord._pending_closes and not coord._pending_upgrades
+    for obs in old:
+        [row] = sessions(tmp_path, obs.kind)
+        assert (row['status'], row['new_catches'], row['revision']) == ('completed', 1, 3)
+
+
+@pytest.mark.parametrize('scene', ['fish', 'insect', 'shore'])
+def test_pending_close_blocks_late_upgrade_until_success(tmp_path, scene):
+    from dataclasses import replace
+    from time import monotonic
+
+    coord = ResidentHarvestCoordinator(harvest_stats_on=False, root=tmp_path)
+    obs = bound_toast(scene)
+    first, second = 'CN:100000002', 'CN:100000003'
+    with patch('maapetit.agent.debug_hud._send_packet'), patch.object(coord, 'resolve_account_key', return_value=first):
+        coord._apply_observation(None, obs, None)
+    old = coord._tracker_for(scene)
+    with patch.object(old, 'finish', return_value=False) as failed:
+        new = (coord._ensure_fishing_tracker(second) if scene == 'fish'
+               else coord._ensure_harvest_tracker(scene, second))
+        new.record_catch('test')
+        coord._apply_upgrade(replace(obs, is_radiant=True), second)
+        coord.retry_activity(monotonic() + 5)
+        assert len(coord._pending_upgrades) == len(coord._pending_closes) == 1
+        assert failed.call_count == 2
+    coord.retry_activity(monotonic() + 10)
+    coord.finish_all()
+    assert not coord._pending_upgrades and not coord._pending_closes
+    [closed] = sessions(tmp_path, scene, first)
+    assert (closed['status'], closed['radiant_catches'], closed['revision']) == ('completed', 1, 3)
+    assert sessions(tmp_path, scene, second)[0]['radiant_catches'] == 0
+
+
+def test_stop_one_pass_does_not_starve_next_close_on_persistent_failure(tmp_path):
+    log = []
+    coord = ResidentHarvestCoordinator(harvest_stats_on=False, root=tmp_path, log_fn=log.append)
+    a, b = [harvest_stats.HarvestSessionTracker(kind, root=tmp_path) for kind in ('shore', 'insect')]
+    for tracker in (a, b):
+        tracker.record_catch('test')
+        coord._queue_close(tracker, {})
+    with patch.object(a, 'finish', return_value=False) as fail:
+        coord.finish_all()
+    fail.assert_called_once()
+    assert len(coord._pending_closes) == 1 and coord._pending_closes[0][0] is a
+    assert sessions(tmp_path, 'insect')[0]['status'] == 'completed'
+    assert any('最终写入' in line for line in log)
+    with patch.object(a, 'finish', side_effect=ValueError('invalid')):
+        coord.retry_activity(float('inf'))
+    assert not coord._pending_closes
+
+
+@pytest.mark.parametrize('scene', ['fish', 'shore', 'insect'])
+def test_first_failed_default_write_then_direct_binding_keeps_dialogue_owner(tmp_path, scene):
+    from dataclasses import replace
+
+    coord = ResidentHarvestCoordinator(harvest_stats_on=True, root=tmp_path)
+    obs = bound_toast(scene)
+    coord.watcher._recent_catches.append(obs.origin)
+    account = 'CN:100000003'
+    module = fishing_stats if scene == 'fish' else harvest_stats
+    with patch('maapetit.agent.debug_hud._send_packet'), patch.object(
+        coord, 'resolve_account_key', side_effect=[None, account]
+    ):
+        with patch.object(module, 'write_json', side_effect=OSError):
+            coord._apply_observation(None, obs, None)
+        coord._apply_observation(None, replace(obs, name='second', origin=None), None)
+        coord.finish_all()
+        coord._apply_upgrade(replace(obs, is_new=True), account)
+    [row] = sessions(tmp_path, scene, account)
+    assert (row['catches'], row['new_catches'], row['status']) == (2, 1, 'completed')
+    assert not list(tmp_path.rglob('default.json'))
+
+
+def test_dialogue_retires_fishing_once_with_latest_reel_progress(tmp_path):
+    from dataclasses import replace
+
+    coord = ResidentHarvestCoordinator(harvest_stats_on=False, root=tmp_path)
+    old = bound_toast('fish')
+    with patch('maapetit.agent.debug_hud._send_packet'):
+        coord._apply_observation(None, old, None)
+        coord.record_assist_fishing_reel(used_background=True)
+        coord.fishing_timeouts = 1
+        with patch('maapetit.agent.resident_harvest.server_day_key', return_value='2099-01-01'):
+            coord._apply_upgrade(replace(old, is_new=True), None)
+        assert coord.fishing_tracker is None and coord.session_reels == coord.bg_reels == 0
+        coord.finish_all()
+    [entry] = sessions(tmp_path, 'fish')
+    assert (entry['casts'], entry['timeouts'], entry['meta']['background_reels']) == (1, 1, 1)
+    assert entry['status'] == 'completed' and entry['revision'] == 3
+    assert not coord._pending_closes
+
+
+def test_delayed_upgrade_survives_interrupted_old_day_and_stop(tmp_path):
+    from dataclasses import replace
+    from datetime import datetime, timedelta
+    from maapetit.agent.daily.clock import SERVER_TIMEZONE
+
+    coord = ResidentHarvestCoordinator(harvest_stats_on=False, root=tmp_path)
+    obs = bound_toast('fish')
+    before = datetime(2026, 12, 20, 5, 59, 59, tzinfo=SERVER_TIMEZONE)
+    with patch('maapetit.agent.debug_hud._send_packet'), patch.object(
+        fishing_stats.FishingSessionTracker, '_now_dt', return_value=before
+    ) as clock, patch('maapetit.agent.resident_harvest.server_day_key', return_value='2026-12-19') as day:
+        coord._apply_observation(None, obs, None)
+        clock.return_value = before + timedelta(seconds=2)
+        day.return_value = '2026-12-20'
+        with patch.object(fishing_stats, 'write_json', side_effect=OSError):
+            current = coord._ensure_fishing_tracker(None)
+        current.record_catch('test')
+        assert sessions(tmp_path, 'fish')[0]['status'] == 'interrupted'
+        coord._apply_upgrade(replace(obs, is_new=True), None)
+        coord.finish_all()
+    old, new = sessions(tmp_path, 'fish')
+    assert old['status'] == new['status'] == 'completed'
+    assert old['new_catches'] == 1 and new['new_catches'] == 0
+    assert old['catches'] == new['catches'] == 1
+    assert not coord._pending_closes and not coord._pending_upgrades

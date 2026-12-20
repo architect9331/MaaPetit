@@ -4186,7 +4186,7 @@ export default {
         emptySessions: '当前模式下暂无可对比的单次钓鱼记录',
         emptyVersions: '当前模式下暂无可按版本统计的钓鱼记录',
         chartTitle: '近期 {{n}} 场效率对比（条/时）',
-        chartHint: '点击柱条设为对比项 B',
+        chartHint: '点击设为对比项 B',
         avgRateBadge: '加权均效 {{n}} 条/时',
         selectA: '选择基准场次 A',
         selectB: '选择对比场次 B',

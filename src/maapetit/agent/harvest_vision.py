@@ -435,6 +435,11 @@ class ResidentHarvestWatcher:
         self._last_dialogue_event: tuple[float, str, bool, bool] | None = None
         self._last_toast_sig: _ToastSignature | None = None
 
+    def bind_session_account(self, session_id: str, account_key: str) -> None:
+        for record in self._recent_catches:
+            if record.session_id == session_id:
+                record.account_key = account_key
+
     def suppress_fish(self, fish_name: str | None, now: float) -> None:
         """Suppress passive fish counting briefly after `Assist_Fishing` already recorded a catch."""
         self._prune(now)

@@ -4172,7 +4172,7 @@ export default {
         emptySessions: '目前模式下暫無可對比的單次釣魚紀錄',
         emptyVersions: '目前模式下暫無可依版本統計的釣魚紀錄',
         chartTitle: '近期 {{n}} 場效率對比（條/時）',
-        chartHint: '點擊柱條設為對比項 B',
+        chartHint: '點擊設為對比項 B',
         avgRateBadge: '加權均效 {{n}} 條/時',
         selectA: '選擇基準場次 A',
         selectB: '選擇對比場次 B',
