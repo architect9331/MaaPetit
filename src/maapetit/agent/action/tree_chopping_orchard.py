@@ -303,7 +303,7 @@ class Controller:
             return None
         hint = next((p for p in hints if bottom_nameplate_hint(frame, p)), None)
         if hint is None:
-            direction, _, _ = plan_pan_direction(locate_map_player(frame))
+            direction, _, _ = plan_pan_direction(locate_map_player(frame, annotate=False))
             if direction != "south":
                 return None
         dx = max(-88, min(88, round((hint.x - 640) / 5))) if hint else 0
@@ -378,7 +378,10 @@ class Controller:
         shifted = self._short_pan(frame)
         if shifted is not None:
             return shifted
-        found = locate_player_on_map_4way(self.rt, max_swipes=8)
+        intermediate: list[Frame] = []
+        found = locate_player_on_map_4way(
+            self.rt, max_swipes=8, on_intermediate=intermediate.append if history is not None else None,
+        )
         if not found["found"] or found["frame"] is None or found["xy"] is None:
             raise OrchardError("当前视野找不到角色，请打开地图重新定位")
         # 四向搜索只负责找到大致位置。拖图动画结束后按常规流程核对两帧。
@@ -390,6 +393,7 @@ class Controller:
             raise OrchardError("拖图前后角色标记不一致，请重新定位")
         if history is not None and found["swipes"]:
             history.append(frame)
+            history.extend(reference_view(raw, view) for raw in intermediate)
         return settled
 
     def map_frame(self, *, scan: bool = False) -> Frame:

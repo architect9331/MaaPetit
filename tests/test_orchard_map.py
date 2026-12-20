@@ -223,6 +223,46 @@ def test_two_adjacent_arrows_under_one_text_band_do_not_create_a_midpoint(darken
         player(normalized(frame))
 
 
+@pytest.mark.parametrize("offset,left,right", [(32, -90, -90), (45, 0, 180)])
+def test_touching_arrows_cannot_authorize_a_midpoint(offset, left, right):
+    from tests.test_map_player_locator import _blank_map, _draw_in_view_player
+
+    frame = _blank_map(1280, 720)
+    _draw_in_view_player(frame, 611, 381, scale=.77, facing_screen_deg=left)
+    _draw_in_view_player(frame, 611 + offset, 381, scale=.77, facing_screen_deg=right)
+    with pytest.raises(OrchardError, match="不唯一"):
+        player(frame)
+
+
+def test_merged_long_names_do_not_trigger_recovery_pans():
+    from tests.test_map_player_locator import _blank_map, _draw_in_view_player, _draw_nameplate
+
+    frame = _blank_map(1280, 720)
+    for x in (611, 678):
+        _draw_in_view_player(frame, x, 381, scale=.77, with_nameplate=False)
+        _draw_nameplate(frame, x, 345, glyph_count=5, scale=.77)
+    with pytest.raises(OrchardError, match="不唯一"):
+        player(frame)
+
+
+def test_reference_coordinates_are_not_sent_to_full_frame_recorder(monkeypatch):
+    from maapetit.agent import video_annotations
+    from maapetit.agent.game_view import GameViewport
+    from maapetit.agent.navigation.orchard_view import reference_view
+    from tests.test_map_player_locator import _blank_map, _draw_in_view_player
+
+    view = GameViewport((1920, 1200), 0, 1200)
+    frame = _blank_map(1280, 720)
+    _draw_in_view_player(frame, 610, 165, scale=.77)
+    raw = np.zeros_like(frame)
+    raw[36:684] = cv2.resize(frame, (1280, 648))
+    published = []
+    monkeypatch.setattr(video_annotations, "listening", lambda: True)
+    monkeypatch.setattr(video_annotations, "publish", lambda *a, **kw: published.append(a))
+    assert player(reference_view(raw, view)).distance(Point(610, 165)) < 4
+    assert not published
+
+
 def test_dim_corner_name_still_vetoes_another_player_and_gets_masked():
     from tests.test_map_player_locator import _draw_in_view_player
 
@@ -240,6 +280,18 @@ def test_off_screen_marker_does_not_hide_a_second_visible_player():
 
     frame = plaza_frame()
     _draw_off_screen_marker(frame, 1110, 345, arrow_offset=(54, 0), arrow_angle_deg=0, scale=.77)
+    with pytest.raises(OrchardError, match="不唯一"):
+        player(frame)
+
+
+@pytest.mark.parametrize("glyphs", [2, 3])
+def test_short_offscreen_label_still_vetoes_a_visible_player(glyphs):
+    from tests.test_map_player_locator import _draw_nameplate, _draw_triangle
+
+    frame = plaza_frame()
+    _draw_nameplate(frame, 1100, 345, glyph_count=glyphs, scale=.77)
+    _draw_triangle(frame, (1142, 345), 0, tip_len=12, base_half=8.5,
+                   fill_bgr=(232, 244, 250), stroke_bgr=(24, 48, 86), stroke_thickness=4)
     with pytest.raises(OrchardError, match="不唯一"):
         player(frame)
 

@@ -76,7 +76,7 @@ def _attached_pointer(frame: Frame, box: Nameplate) -> bool:
 
 def _check_arrows(frame: Frame, plates: list[Nameplate], label: Point | None) -> Point | None:
     """所有描边候选都参加歧义检查。白箭头及其棕色描边不能当作橙标。"""
-    found = locate_map_player(frame, enable_global_fallback=False, nameplate_candidates=plates)
+    found = locate_map_player(frame, enable_global_fallback=False, nameplate_candidates=plates, annotate=False)
     verified = None
     offscreen = False
     for hit in found.all_detections:
@@ -84,6 +84,17 @@ def _check_arrows(frame: Frame, plates: list[Nameplate], label: Point | None) ->
             continue
         anchor = _nameplate_position(hit.nameplate_bbox)
         arrow = hit.orange_arrow
+        if hit.state == MapPlayerLocateState.OFF_SCREEN and hit.white_arrow is not None:
+            # 两三个字的名牌不够宽，不能单独定位，但配对白箭头后仍能证明有另一位玩家。
+            x, y, w, h = hit.nameplate_bbox
+            ax, ay = hit.white_arrow.centroid
+            if w < 1.4 * h or (x <= ax < x + w and y <= ay < y + h):
+                # 箭头本身也可能分割为字带，和真正的名牌反向配对。
+                continue
+            if offscreen or (label is not None and anchor.distance(label) >= 5):
+                raise OrchardError(_AMBIGUOUS)
+            offscreen = True
+            continue
         if hit.state != MapPlayerLocateState.IN_VIEW or arrow is None or not has_orange_center(frame, arrow):
             if label is not None and anchor.distance(label) < 5:
                 offscreen = True
@@ -130,8 +141,11 @@ def player(frame: Frame, *, near: Point | None = None) -> Point:
     strokes = [b for b in outlined if 21 <= b[2] <= 190 and 9 <= b[3] <= 30]
     mark = _check_arrows(frame, strokes, label) if strokes else None
     # 两支箭头共用字带时，即使单点核验失败也不能按角色缺失去拖图。
-    center = label or mark
-    if center is not None and has_multiple_player_arrows(frame, (round(center.x), round(center.y))):
+    # 两条较长的名牌相连时可能超出单人字带上限，仍要排除双箭头。
+    centers = [_nameplate_position(box) for box in strokes if box[2] > 120]
+    if (center := label or mark) is not None:
+        centers.append(center)
+    if any(has_multiple_player_arrows(frame, (round(p.x), round(p.y))) for p in centers):
         raise OrchardError(_AMBIGUOUS)
     if label is not None:
         if mark is not None and mark.distance(label) > 5:

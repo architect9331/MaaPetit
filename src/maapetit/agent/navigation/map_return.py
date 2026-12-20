@@ -630,6 +630,7 @@ class _MapSpiralScanner:
         default_factory=lambda: {"west": None, "east": None, "north": None, "south": None}
     )
     map_still_open: bool = True
+    on_intermediate: Callable[[Frame], None] | None = None
 
     def can_move(self, direction: str) -> bool:
         b = self.bounds[direction]
@@ -680,6 +681,8 @@ class _MapSpiralScanner:
         )
         if hit_xy is not None:
             return _StepFound(xy=hit_xy, mode=hit_mode)
+        if moved and self.on_intermediate is not None:
+            self.on_intermediate(nxt)
         return _StepMoved() if moved else _StepBlocked()
 
     def _terminal_result(self, outcome: _StepFound | _StepAborted) -> _MapLocateResult:
@@ -752,8 +755,9 @@ def locate_player_on_map_4way(
     player_name: str | None = None,
     max_swipes: int = 16,
     close_on_finish: bool = False,
+    on_intermediate: Callable[[Frame], None] | None = None,
 ) -> _MapLocateResult:
-    """打开 `M` 地图执行多环 2D 扩展滑动定位（含 `MAD < 1.5` 撞边剪枝）；默认保持地图打开并带回地图帧。"""
+    """执行多环滑动定位。可选回调只接收视野已移动但尚未找到角色的地图帧。"""
     name = _clean_token(player_name) if player_name else None
     pre = runtime.capture()
     if is_star_sea_island(pre, runtime=runtime, horizontal_scale=horizontal_scale_of(runtime)):
@@ -788,6 +792,7 @@ def locate_player_on_map_4way(
             cur=cur,
             name=name,
             close_on_finish=close_on_finish,
+            on_intermediate=on_intermediate,
         )
         try:
             hint_res = scanner.scan_offscreen_hint()

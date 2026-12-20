@@ -210,6 +210,32 @@ def test_survey_can_show_a_blank_view_but_never_align_it_to_a_tree_row():
         assert np.array_equal(original, atlas.image)
 
 
+def test_four_way_search_keeps_the_intermediate_view_needed_to_join_the_north():
+    from maapetit.agent.navigation import map_return
+
+    ground = np.random.default_rng(191).integers(5, 120, (1120, 1280, 3), dtype=np.uint8)
+    first, middle, shown = (ground[y:y+720].copy() for y in (0, 200, 400))
+    _draw_in_view_player(shown, 790, 428, scale=.77)
+    c = fake_controller()
+    c.opts = config(orchard_code="")
+    c.rt.capture.side_effect = [first, middle, shown]
+    c._wait_map = MagicMock(return_value=shown)
+    history = []
+    missing = (None, None, None)
+    with (patch.object(map_return, "is_star_sea_island", return_value=False),
+          patch.object(map_return._bn, "_is_map_open", return_value=True),
+          patch.object(map_return, "detect_offscreen_player_dir", return_value="south"),
+          patch.object(map_return, "_scan_map_player",
+                       side_effect=[missing, missing, ((790, 428), "marker", None)])):
+        assert c._recover_marker(first, None, history) is shown
+    assert c.rt.swipe.call_count == 2
+    atlas = Atlas(shown)
+    for view in reversed(history):
+        atlas.add(view)
+    assert len(atlas.frames) == 3
+    assert "北" not in atlas.missing_directions()
+
+
 def test_four_way_search_waits_for_a_stationary_marker_after_swipe():
     first, still = scene_pair()
     first[455:555, 670:920] = 0

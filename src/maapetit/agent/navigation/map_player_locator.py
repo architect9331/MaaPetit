@@ -732,8 +732,14 @@ def has_multiple_player_arrows(frame: Frame, center: tuple[int, int]) -> bool:
     scale = frame.shape[0] / REF_HEIGHT
     dx, dy = round(132 * scale), round(54 * scale)
     roi = frame[max(0, y-dy):y+dy, max(0, x-dx):x+dx]
-    arrows = _strict_orange_arrows(roi, *_dim_orange_mask(roi), scale, min_confidence=.55)
-    return len(arrows) > 1
+    mask, hsv, lab = _dim_orange_mask(roi)
+    if len(_strict_orange_arrows(roi, mask, hsv, lab, scale, min_confidence=.55)) > 1:
+        return True
+    # 两个三角在底角或尖端相接时会变成一个连通域。断开窄连接后仍要求两块都像箭头。
+    radius = max(1, round(3 * scale))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * radius + 1,) * 2)
+    cores = cv2.erode(mask, kernel)
+    return len(_strict_orange_arrows(roi, cores, hsv, lab, scale * .7, min_confidence=.55)) > 1
 
 
 def _strict_orange_arrows(
@@ -1129,6 +1135,7 @@ def locate_map_player(
     enable_global_fallback: bool = True,
     horizontal_scale: float = 1.0,
     nameplate_candidates: list[tuple[int, int, int, int]] | None = None,
+    annotate: bool = True,
 ) -> MapPlayerLocateFrameResult:
     """Locate the player marker on a single M-map BGR screenshot.
 
@@ -1138,6 +1145,7 @@ def locate_map_player(
     21:9 归一化帧横向压扁会破坏箭头 PCA 航向与铭牌字形阈值，此时先还原到自然比例帧检测，
     再把坐标映射回输入帧（压缩归一化帧）。
     Supply nameplate_candidates in frame pixels to verify pre-detected labels against arrows.
+    Disable annotate for cropped views whose coordinates differ from the recording.
     """
     if not _is_valid_bgr(frame_bgr):
         return MapPlayerLocateFrameResult(
@@ -1242,7 +1250,7 @@ def locate_map_player(
     if hs < 0.999:
         detections = [_squash_detection(det, hs) for det in detections]
     primary = _select_primary(detections, target_name)
-    if (orig_w, orig_h) == (1280, 720) and video_annotations.listening():
+    if annotate and (orig_w, orig_h) == (1280, 720) and video_annotations.listening():
         boxes, details = [], []
         for det in detections:
             if det.nameplate_bbox is not None:
