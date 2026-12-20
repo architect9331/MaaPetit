@@ -233,7 +233,7 @@ fn should_refresh(failure: &QqSendFailure, refreshed: bool) -> bool {
 }
 
 struct QqChunkRequest<'a> {
-    token: &'a mut String,
+    token: &'a mut std::sync::Arc<str>,
     target: &'a Target,
     msg_id: Option<&'a str>,
     seq: &'a mut u64,
@@ -318,7 +318,7 @@ async fn send_qq_chunks(request: QqChunkRequest<'_>) -> Result<(), QqSendFailure
 }
 
 pub struct QqReply<'a> {
-    pub token: &'a mut String,
+    pub token: &'a mut std::sync::Arc<str>,
     pub target: &'a Target,
     pub msg_id: &'a str,
     pub seq: &'a mut u64,
@@ -430,7 +430,7 @@ pub async fn send_qq_reply(request: QqReply<'_>) -> Result<(), QqSendFailure> {
 }
 
 async fn send_plain(
-    token: &mut String,
+    token: &mut std::sync::Arc<str>,
     target: &Target,
     msg_id: Option<&str>,
     seq: &mut u64,
@@ -544,7 +544,7 @@ pub async fn send_claimed_target_message(
 }
 
 /// Get an access token through the shared cache; kept here for the QQ loop.
-pub async fn token_for(target: &Target) -> Result<String, String> {
+pub async fn token_for(target: &Target) -> Result<std::sync::Arc<str>, String> {
     qq_command_api::qq_access_token(&target.app_id, &target.app_secret).await
 }
 

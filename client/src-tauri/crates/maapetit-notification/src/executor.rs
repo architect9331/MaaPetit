@@ -95,7 +95,7 @@ impl Target {
             Self::Qq(qq) => {
                 let end =
                     deadline.min(Deadline::now() + Duration::from_secs(QQ_SEND_DEADLINE_SECS));
-                send_qq_bot(&qq, title, content, end, progress, QQ_SERVICE).await
+                send_qq_bot(&qq, title, content, end, progress, *manual, QQ_SERVICE).await
             }
             Self::Desktop(permit) => {
                 super::desktop::send(permit, title, content, *manual, deadline, progress).await
