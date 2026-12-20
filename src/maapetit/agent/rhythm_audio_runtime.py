@@ -86,6 +86,7 @@ import math
 from pathlib import Path
 import threading
 import time
+from typing import NamedTuple
 
 import numpy as np
 
@@ -253,6 +254,13 @@ def _join(blocks: list[AudioBlock]) -> tuple[float, Signal]:
     return first.t, out
 
 
+class _Heard(NamedTuple):
+    """The detector's notes and whooshes at one moment (``RhythmAudioRuntime._heard``)."""
+
+    notes: list[Note]
+    whooshes: list[float]
+
+
 class RhythmAudioRuntime:
     """Game audio capture + streaming detector, scoped to one resident-assist run.
 
@@ -281,7 +289,8 @@ class RhythmAudioRuntime:
         # The resident loop's cursor for ``song_card_cue``.
         self._cue_reader: AudioReader | None = None
         # Held by the feed thread around each detector block and while it adds reviewed
-        # notes, and by the session while it reads the detector's key scores.
+        # notes, and by the session while it reads what the detector heard: its notes,
+        # whooshes (``_heard``) and key scores.
         self._lock = threading.Lock()
         self._feed_thread: threading.Thread | None = None
         # The session's cursor; closing it ends that session's feed thread.
@@ -362,7 +371,8 @@ class RhythmAudioRuntime:
     @property
     def last_note_at(self) -> float | None:
         """Session-clock time of the newest detected note, None before the first."""
-        recent = list(self.detector.notes)[-8:]   # weak notes resolve a little out of order
+        with self._lock:
+            recent = self.detector.notes[-8:]   # weak notes resolve a little out of order
         if not recent:
             return None
         return max(note.t for note in recent) + (self._clock_offset or 0.0)
@@ -520,7 +530,7 @@ class RhythmAudioRuntime:
         candidates continuously; this method selects the ones inside the round window.
         """
         bar = (self._beat_bar() or float(self.detector.bar)) if bar is None else float(bar)
-        whooshes = list(self.detector.whooshes)
+        whooshes = self._heard().whooshes
         if whooshes and abs(whooshes[-1] - expected_listen) <= tol:
             self._anchor_whoosh = whooshes[-1]
             self._anchor_round = round_index
@@ -532,9 +542,10 @@ class RhythmAudioRuntime:
 
     def notes_for_window(self, start: float, bar: float) -> list[Note]:
         """Notes inside ``[start, start + bar)``, snapped to the beat grid."""
-        self._refresh_beat(bar, start=start)
+        heard = self._heard()
+        self._refresh_beat(bar, heard, start=start)
         best: dict[int, Note] = {}
-        for note in list(self.detector.notes):
+        for note in heard.notes:
             if not (start - 0.10 <= note.t < start + bar - 0.02):
                 continue
             if self.beat_period is not None and self.beat_zero is not None:
@@ -564,7 +575,7 @@ class RhythmAudioRuntime:
         """
         if self._clock_offset is None:
             return []
-        valid = self._valid_whooshes(bar)
+        valid = self._valid_whooshes(bar, self._heard())
         audio_bar = self._update_tempo(valid)
         if audio_bar is None:
             audio_bar = self._beat_bar() or (
@@ -628,24 +639,27 @@ class RhythmAudioRuntime:
         """
         if bar is None:
             hint = self._beat_bar() or float(self.detector.bar)
-            audio_bar = self._update_tempo(self._valid_whooshes(hint))
+            audio_bar = self._update_tempo(self._valid_whooshes(hint, self._heard()))
             bar = audio_bar or hint
         else:
             bar = float(bar)
         return self.notes_for_window(whoosh, bar)
 
-    def _valid_whooshes(self, bar: float) -> list[float]:
+    def _heard(self) -> _Heard:
+        """The detector's notes and whooshes, copied together under the lock the feed
+        thread adds to them under (within a session they only grow)."""
+        with self._lock:
+            return _Heard(list(self.detector.notes), list(self.detector.whooshes))
+
+    @staticmethod
+    def _valid_whooshes(bar: float, heard: _Heard) -> list[float]:
         """Whooshes that actually have detected notes in their LISTEN bar.
 
         A whoosh-shaped false positive in the music would otherwise create an empty
         round and shift the synthetic LISTEN/PLAY phase.
         """
-        notes = list(self.detector.notes)
-        valid = []
-        for whoosh in list(self.detector.whooshes):
-            if any(whoosh - 0.05 <= note.t < whoosh + bar - 0.02 for note in notes):
-                valid.append(whoosh)
-        return valid
+        return [w for w in heard.whooshes
+                if any(w - 0.05 <= note.t < w + bar - 0.02 for note in heard.notes)]
 
     def _beat_bar(self) -> float | None:
         """Bar duration implied by the current beat clock, if one exists."""
@@ -718,7 +732,7 @@ class RhythmAudioRuntime:
             self._tempo_last_whoosh = w
         return self._beat_bar()
 
-    def _refresh_beat(self, bar: float, start: float | None = None) -> None:
+    def _refresh_beat(self, bar: float, heard: _Heard, start: float | None = None) -> None:
         """Update tempo from whooshes and anchor the grid to the nearest whoosh.
 
         ``beat_zero`` is the valid whoosh closest to ``start`` (the LISTEN window
@@ -726,7 +740,7 @@ class RhythmAudioRuntime:
         instead of an unrelated/newer cue. Tempo comes from whoosh spacing, never
         from the synthetic session bar.
         """
-        valid = self._valid_whooshes(bar)
+        valid = self._valid_whooshes(bar, heard)
         self._update_tempo(valid)
         if self.beat_period is None or not valid:
             return
@@ -757,29 +771,30 @@ class RhythmAudioRuntime:
         """
         if self._audio_lost():
             return None
+        heard = self._heard()
         hint = self._beat_bar() or (
             float(self.detector.bar) if self.detector.bar else DEFAULT_BAR
         )
         hint = self._session_bar(hint) or hint
-        valid = self._valid_whooshes(hint)
+        valid = self._valid_whooshes(hint, heard)
         bar = self._update_tempo(valid)
         if bar is None:
             bar = float(self.detector.bar) if self.detector.bar else DEFAULT_BAR
         bar = self._session_bar(bar) or bar
-        if self._clock_offset is None and not self._start_clock(now, valid, bar):
+        if self._clock_offset is None and not self._start_clock(now, valid, bar, heard.whooshes):
             return None
         offset = self._clock_offset or 0.0
         tracker = self.tracker
         locked: tuple[float, float] | None = None
         grid: tuple[float, float] | None = None
         if tracker is not None:
-            whooshes = list(self.detector.whooshes)
-            notes = list(self.detector.notes)
             with self._lock:
-                tracker.advance(self.detector.evidence, whooshes, notes)
+                # The notes and whooshes as of the key scores the tracker reads.
+                heard = _Heard(list(self.detector.notes), list(self.detector.whooshes))
+                tracker.advance(self.detector.evidence, heard.whooshes, heard.notes)
             bar = self._session_bar(bar) or bar
             locked = tracker.grid()
-            grid = locked if locked is not None else tracker.clock(whooshes, notes)
+            grid = locked if locked is not None else tracker.clock(heard.whooshes, heard.notes)
         if grid is not None:
             # A grid's anchor can lie ahead (a session that began on PLAY); the floor
             # below still gives the phase before it.
@@ -809,8 +824,8 @@ class RhythmAudioRuntime:
                 and now - self.initial_ts < START_SILENCE_GRACE_SEC):
             return phase
         # Before the first note, the silence runs from the phase clock's start.
-        heard = max((note.t for note in self.detector.notes), default=self._phase_origin)
-        if heard is not None and now - offset > heard + PHASE_END_SILENCE_BARS * bar + 0.1:
+        last = max((note.t for note in heard.notes), default=self._phase_origin)
+        if last is not None and now - offset > last + PHASE_END_SILENCE_BARS * bar + 0.1:
             return None
         return phase
 
@@ -822,7 +837,7 @@ class RhythmAudioRuntime:
         thread = self._feed_thread
         return not self.capture.running or (thread is not None and not thread.is_alive())
 
-    def _start_clock(self, now: float, valid: list[float], bar: float) -> bool:
+    def _start_clock(self, now: float, valid: list[float], bar: float, whooshes: list[float]) -> bool:
         """Start the phase clock; False while it waits for the first bar's whoosh.
 
         Without a banner time, the first valid whoosh starts it. With one, the whoosh of
@@ -850,13 +865,13 @@ class RhythmAudioRuntime:
         if tempo:
             # Not across the whole range, where a whoosh-shaped sound of the LISTEN bar
             # could start the clock.
-            near = [w for w in self.detector.whooshes
+            near = [w for w in whooshes
                     if -BANNER_WHOOSH_EARLY <= w - (shown - tempo) <= BANNER_WHOOSH_LATE]
         elif play:
-            near = [w for w in self.detector.whooshes
+            near = [w for w in whooshes
                     if PLAY_WHOOSH_MIN_BAR <= shown - w <= PLAY_WHOOSH_MAX_BAR]
         else:
-            near = [w for w in self.detector.whooshes
+            near = [w for w in whooshes
                     if -BANNER_WHOOSH_EARLY <= w - shown <= BANNER_WHOOSH_LATE]
         if near:
             self._start_phase(near[-1], "whoosh")

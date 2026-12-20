@@ -236,8 +236,9 @@ class KeyEvidence:
     Bin ``j`` of key ``k`` holds the largest score (at least 0) of a ``k`` template whose
     detection time (reference + ``KEY_TIME_OFFSET[k]``) falls in ``[j, j + 1) * bin`` on the
     audio clock, for the last ``EVIDENCE_SEC`` seconds. The detector writes it from the feed
-    thread and the session reads it; ``final_until`` is the detection time up to which a
-    key's scores are complete, so a reader only trusts windows that end before it.
+    thread and the session reads it, both under the runtime's lock; ``final_until`` is the
+    detection time up to which a key's scores are complete, so a reader only trusts windows
+    that end before it.
     """
 
     def __init__(self, seconds: float = EVIDENCE_SEC, bin_sec: float = EVIDENCE_BIN,
@@ -250,10 +251,11 @@ class KeyEvidence:
         self._final = {k: -math.inf for k in KEYS}
 
     def reset(self) -> None:
+        # The reverse of ``add``: no bin is trusted before its scores are cleared.
         for k in KEYS:
-            self._bins[k].fill(0.0)
-            self._newest[k] = None
             self._final[k] = -math.inf
+            self._newest[k] = None
+            self._bins[k].fill(0.0)
 
     def add(self, key: str, t0: float, values: Signal) -> None:
         """Pool ``values[j]``, the scores at detection times ``t0 + j / rate``."""

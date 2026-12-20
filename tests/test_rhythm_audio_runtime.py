@@ -126,6 +126,33 @@ class _CountingLock:
         return self._lock.locked()
 
 
+class _LockedReads(list):
+    """A list that fails a read made while ``lock`` is free: the feed thread adds to the
+    detector's notes and whooshes under it."""
+
+    def __init__(self, items: list, lock: threading.Lock) -> None:
+        super().__init__(items)
+        self.lock = lock
+        self.reads = 0
+
+    def _check(self) -> None:
+        if not self.lock.locked():
+            raise AssertionError("read without the runtime lock")
+        self.reads += 1
+
+    def __iter__(self):
+        self._check()
+        return super().__iter__()
+
+    def __getitem__(self, index):
+        self._check()
+        return super().__getitem__(index)
+
+    def __len__(self) -> int:
+        self._check()
+        return super().__len__()
+
+
 def _wait_for(condition: Callable[[], bool], timeout: float = 5.0) -> bool:
     deadline = time.perf_counter() + timeout
     while not condition():
@@ -972,6 +999,31 @@ class TestRuntimeCharts(unittest.TestCase):
         self.assertIsNone(rt.last_note_at)
         rt.detector.notes = [Note(10.5, "A", 0.9), Note(11.2, "W", 0.9), Note(10.9, "D", 0.5)]
         self.assertEqual(rt.last_note_at, 11.2)
+
+    def test_the_session_reads_the_detector_notes_and_whooshes_under_the_lock(self) -> None:
+        for tracked in (False, True):
+            with self.subTest(tracked=tracked):
+                rt = rar.RhythmAudioRuntime(bar=2.0)
+                rt.tracker = None
+                if tracked:
+                    tracker = mock.Mock()
+                    tracker.tempo.return_value = 2.0
+                    tracker.grid.return_value = None
+                    tracker.clock.return_value = None
+                    rt.tracker = tracker
+                rt.initial_ts = 10.0
+                rt.beat_period = 0.5
+                notes = _LockedReads([Note(10.5, "A", 0.9), Note(11.2, "W", 0.9)], rt._lock)
+                whooshes = _LockedReads([10.0], rt._lock)
+                rt.detector.notes, rt.detector.whooshes = notes, whooshes
+                self.assertEqual(rt.banner_phase(10.6), "LISTEN")
+                self.assertEqual(rt.last_note_at, 11.2)
+                self.assertEqual(rt.round_notes(10.0, round_index=0, bar=2.0)[0], 10.0)
+                self.assertTrue(rt.notes_for_session(10.1, 2.0))
+                self.assertTrue(rt.notes_for_whoosh(10.0))
+                rt.chart_round(10.1, 2.0)
+                self.assertGreater(notes.reads, 0)
+                self.assertGreater(whooshes.reads, 0)
 
 
 class TestRuntimeSongCard(unittest.TestCase):
