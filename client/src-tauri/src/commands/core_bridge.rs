@@ -1500,8 +1500,11 @@ pub async fn begin_subscription_notification(
         return Ok(None);
     }
     let config = Arc::clone(state.inner());
-    tokio::task::spawn_blocking(move || {
-        maapetit_app::begin_subscription_notification(&config, kind)
+    let star = (kind == maapetit_app::SubscriptionKind::StarOrder)
+        .then(super::overlay::star_order::claim);
+    tokio::task::spawn_blocking(move || match star {
+        Some(grant) => maapetit_app::begin_star_order(&config, grant?),
+        None => maapetit_app::begin_subscription_notification(&config, kind),
     })
     .await
     .map_err(|_| "Subscription preparation failed")
