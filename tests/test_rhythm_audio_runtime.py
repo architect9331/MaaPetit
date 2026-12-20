@@ -994,6 +994,30 @@ class TestRuntimeCharts(unittest.TestCase):
         self.assertEqual(clock_args[0], [10.0])
         self.assertEqual(clock_args[1], rt.detector.notes)
 
+    def test_before_its_first_listen_start_a_listen_session_is_not_in_play(self) -> None:
+        # Within the 50 ms the clock allows before its start, or before a grid placed a
+        # little late, a session that began on LISTEN is in that LISTEN bar; one that
+        # began on PLAY is in the PLAY bar before its grid's first LISTEN start.
+        rt = _detection_runtime(bar=2.0)
+        rt.initial_ts = 10.0
+        rt.beat_period = 0.5
+        rt.detector.whooshes = [10.03]
+        rt.detector.notes = [Note(10.5, "A", 0.9)]
+        self.assertEqual(rt.banner_phase(10.0), "LISTEN")
+        self.assertEqual(rt._phase_origin, 10.03)
+        for phase in ("LISTEN", "PLAY"):
+            with self.subTest(phase=phase):
+                rt = rar.RhythmAudioRuntime(bar=2.181)
+                tracker = mock.Mock()
+                tracker.tempo.return_value = 2.0339
+                tracker.grid.return_value = None
+                tracker.clock.return_value = (10.65, 2.0339)
+                rt.tracker = tracker
+                rt.initial_phase = phase
+                self._first_round(rt)
+                self.assertEqual(rt.banner_phase(10.6), phase)
+                self.assertEqual(rt._phase_origin, 10.65)
+
     def test_last_note_at_is_the_newest_note_heard(self) -> None:
         rt = rar.RhythmAudioRuntime(bar=2.0)
         self.assertIsNone(rt.last_note_at)

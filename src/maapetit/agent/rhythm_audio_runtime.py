@@ -815,6 +815,11 @@ class RhythmAudioRuntime:
             if now < base - 0.05:
                 return None
         index = int((now - base) // bar)
+        if index < 0 and self.initial_phase != "PLAY":
+            # Just before the clock's first LISTEN start (the 50 ms allowed above, or a grid
+            # placed a little late) a session that began on LISTEN is in that bar already;
+            # only one that began on PLAY has a PLAY bar before it.
+            index = 0
         phase = "LISTEN" if index % 2 == 0 else "PLAY"
         if locked is not None:
             if tracker is not None and tracker.unheard_rounds() >= LOCKED_UNHEARD_ROUNDS:
