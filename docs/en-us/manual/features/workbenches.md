@@ -30,6 +30,12 @@ Open **Crop & Compost Workbench** from the Quick Assist card (or click the **Gle
 
 ## Flower Hybrid Workbench
 
+- Choose a parent route for a target in the solver. Each candidate replaces the assumed outcome for that pair in an isolated simulation. Automatic placement is unavailable for trial routes. Existing plans retain their original recipe.
+- Parent stock separates stored, planted and reserved plants. Blank means unknown. Enter zero to confirm empty stock. Reservations reduce availability. Scans update only recognized colors. Unread sightings can include overlapping pages.
+- Inspect cells to pause painting and view spawn competition and byproducts. Optional daily caps use the full yield distribution and share remaining capacity across targets of the same quality.
+- Manually record actual target yields locally. Failed scans and interference are excluded from trends. Goal estimates assume repeated independent uncapped plots. Share text contains only the layout. Save your current plan before loading another.
+- After interruption, verify the account, plot, camera and confirmed cells before resuming the identical layout. The assistant recalibrates and checks stock again. If a drop is uncertain, inspect the plot and clear it before restarting. Progress is stored locally in config/flower_progress.json.
+
 Open **Flower Hybrid Workbench** to browse **14 flower families and 93 colors** (**7** standard, **6** Starsea, and **1** seasonal family). The original 17 top-level recipe groups remain, with six Petunia colors added. Petunia hybrid parents are not yet documented reliably, so the interface labels their formulas as pending rather than inventing a recipe.
 
 - **Flower Types & Details**: Use illustrated family tabs, category, Chinese/pinyin search, and collection filters; switch between grid and list or mark matching colors in bulk. The variety chart groups colors by quality and shows parent relationships. Open a color for its description, price, seed sources, growing guide, gift and DIY uses, and possible next hybrids. Send a known formula to the layout solver, or click a source islet or gift recipient to open Starsea or Neighbor details. Candidate or disputed formulas retain their source notes.
@@ -132,6 +138,8 @@ The current client or browser stores collection marks, board inventory, the simu
 | `maapetit-cuisine-owned-migrated-v1` | The account that the marks on this device were moved into |
 | `maapetit-flower-owned-v1` | Owned flower colors |
 | `maapetit-flower-max-count-v1` | Layout plant-limit preference |
+| `maapetit-flower-ledger-v1` | Parent reservations, planted counts and picking reminders |
+| `maapetit-flower-journal-v1` | Optional observations and layouts |
 | `maapetit-flower-inventory-v1` | Flower counts shared by the Breeding Board and the solver |
 | `maapetit-flower-plan-v1` | Selected flower family, target colors, priorities and terrain |
 | `maapetit-crop-owned-v1` | Collected crop fruits |

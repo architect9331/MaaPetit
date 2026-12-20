@@ -56,7 +56,7 @@ export function exactFlowerCandidate(
 
   const ctx = createFastMultiEvalContext(
     rows, cols, params.boundaryMode === 'open_grass', family, parentColors,
-    new Set(targetColors), params.effectiveRate, params.targetRanks,
+    new Set(targetColors), params.effectiveRate, params.targetRanks, params.recipes[0]?.id,
   );
   const best = grid.slice();
   let bestScore = fastEvaluateMultiGrid(grid, ctx);

@@ -8,6 +8,7 @@ import {
   evaluateGarden,
   flowerKey,
   getFamilyRecipes,
+  TRIAL_RECIPES,
   solveMultiRecipeFlowerLayout,
   type FlowerColorId,
   type SolveMultiRecipeParams,
@@ -373,6 +374,17 @@ describe('last flower layout', () => {
     expect(reset).toEqual({ ...defaultFlowerPlan(), ...prefs, brushColor: 'white' });
     const reopened = restore({ plan: flowerPlanSettings(reset), showSimulator: true });
     expect(reopened.plan).toEqual(defaultFlowerPlan());
+  });
+
+  it('persists a selected trial route and rejects invalid route-to-target pairs', () => {
+    const candidate = TRIAL_RECIPES[0];
+    const plan: FlowerPlan = { ...defaultFlowerPlan(), simFamily: candidate.family,
+      activeTargets: [candidate.result], trialRoute: candidate.id };
+    const loaded = restore({ plan: flowerPlanSettings(plan), showSimulator: true });
+    expect(loaded.plan)
+      .toMatchObject({ simFamily: candidate.family, activeTargets: [candidate.result], trialRoute: candidate.id });
+    expect(restore({ plan: flowerPlanSettings({ ...plan, activeTargets: [candidate.parentA] }), showSimulator: true }).plan.trialRoute)
+      .toBeUndefined();
   });
 
   it('retains recipes, priority and terrain while dropping old counts and saved cells', () => {

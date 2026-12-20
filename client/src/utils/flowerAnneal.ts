@@ -90,7 +90,7 @@ export function annealFlowerCandidate(
     parentColors,
     new Set(targetColors),
     params.effectiveRate,
-    params.targetRanks,
+    params.targetRanks, params.recipes[0]?.id,
   );
 
   const grid = Int8Array.from(field.cells, (cell, i) =>
