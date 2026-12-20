@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 
 from maapetit.agent import star_visit as star
-from maapetit.agent.daily.runtime import OCRHit
+from maapetit.agent.daily.runtime import OCRHit, Runtime
+from maapetit.agent.navigation.controller import Win32ForegroundInput
 from maapetit.agent.game_view import GameViewport
 from maapetit.agent.task_control import TaskStopped
 
@@ -123,6 +124,45 @@ def test_unresponsive_input_never_submits_or_pastes(count):
     clipboard.assert_not_called()
     assert rt.input_character.call_count == int(count == 0)
     rt.click.assert_called_once_with(505, 339, post_delay=.22)
+
+
+def test_clear_row_tolerates_two_missed_backspaces():
+    rt = Mock(stopped=False)
+    rt.capture.side_effect = [screen(n) for n in (8, 7, 6, 5, 4, 4, 3, 2, 1, 0)]
+    assert star._clear_row(rt, ((860, 339), (640, 487)), 8, lambda: False)
+    assert rt.press_key.call_count == 10
+
+
+@pytest.mark.parametrize("char,foreground,stopped", [
+    ("", True, False), ("AB", True, False), ("中", True, False), ("-", True, False),
+    ("A", False, False), ("3", True, True), ("B", True, False), ("7", True, False),
+])
+def test_runtime_sends_only_literal_game_characters(char, foreground, stopped):
+    adapter = object.__new__(Win32ForegroundInput)
+    adapter.hwnd = 123
+    adapter.user32 = Mock()
+    adapter.user32.GetForegroundWindow.return_value = 123 if foreground else 456
+    adapter.stopped = lambda: stopped
+    rt = Mock()
+    rt._foreground_input.return_value = adapter
+    sent = Runtime.input_character(rt, char)
+    rt._foreground_guard.assert_called_once_with(require_foreground=True)
+    if char in ("B", "7"):
+        assert sent
+        adapter.user32.PostMessageW.assert_called_once_with(123, 0x0102, ord(char), 1)
+    else:
+        assert not sent
+        adapter.user32.PostMessageW.assert_not_called()
+
+
+def test_visit_focus_event_carries_kind_separately_from_display_text():
+    rt = Mock(stopped=False)
+    with patch("maapetit.agent.daily.runtime.write_message", return_value=True):
+        Runtime.log(rt, "arbitrary localized message", kind="failure")
+    override = rt.context.run_task.call_args.args[1]
+    assert override["MaaPetit_Daily_Message"]["focus"]["Node.Action.Starting"] == {
+        "content": "arbitrary localized message", "kind": "failure",
+    }
 
 
 def test_bad_star_code_message_stops_without_resending():

@@ -318,20 +318,32 @@ def _focus_row(rt: Runtime, controls: Controls, expired: Callable[[], bool]) -> 
     return not rt.stopped and not expired() and rt.click(first_x, paste[1], post_delay=.22)
 
 
-def _clear_row(rt: Runtime, buttons: Controls, expired: Callable[[], bool]) -> list[Frame] | None:
+def _clear_row(rt: Runtime, buttons: Controls, count: int, expired: Callable[[], bool]) -> list[Frame] | None:
     if not _focus_row(rt, buttons, expired):
+        if not rt.stopped and not expired():
+            rt.log("星空码：未能选中输入框，已取消拜访。", kind="failure")
         return None
-    for _ in range(8):
-        if expired() or rt.stopped or not rt.press_key(8, post_delay=.12):
+    # Allow two missed pulses, but stop promptly if the row stays unchanged.
+    retries = 2
+    while not expired() and not rt.stopped:
+        if not rt.press_key(8, post_delay=.12):
+            rt.log("星空码：退格失败，已取消拜访。", kind="failure")
             return None
         current = rt.capture()
         found = panel(current, _viewport(rt))
         if found is None or not _same_panel(found, buttons):
+            rt.log("星空码：清除旧输入时面板发生变化，已取消拜访。", kind="failure")
             return None
         cells = _cell_ink(current, *found)
-        if not any(_filled(tile) for tile in cells):
+        remaining = sum(_filled(tile) for tile in cells)
+        if remaining == 0:
             return cells
-    rt.log("星空码：未能清空旧输入，已取消拜访。", kind="failure")
+        if remaining > count or (remaining == count and not retries):
+            rt.log("星空码：未能清空旧输入，已取消拜访。", kind="failure")
+            return None
+        if remaining == count:
+            retries -= 1
+        count = remaining
     return None
 
 
@@ -426,7 +438,7 @@ def _submit_visit(rt: Runtime, value: str, *, expired: Callable[[], bool]) -> bo
     native_mac = isinstance(rt.controller, MacController)
     count = sum(_filled(tile) for tile in previous)
     if count and not native_mac:
-        empty = _clear_row(rt, buttons, expired)
+        empty = _clear_row(rt, buttons, count, expired)
         if empty is None:
             return False
         previous = empty
