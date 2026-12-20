@@ -3237,6 +3237,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "uuid",
  "windows 0.61.3",
  "winsafe",
 ]

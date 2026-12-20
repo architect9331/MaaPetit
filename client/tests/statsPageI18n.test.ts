@@ -15,11 +15,17 @@ const fixture = vi.hoisted(() => ({
 }));
 
 const invokeMock = vi.hoisted(() => vi.fn());
+const journalHandlers = vi.hoisted(() => new Map<string, () => void>());
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: invokeMock,
 }));
-vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn(async (event: string, handler: (event: { payload: null }) => void) => {
+    journalHandlers.set(event, () => handler({ payload: null }));
+    return () => journalHandlers.delete(event);
+  }),
+}));
 vi.mock('@/utils/paths', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/utils/paths')>(),
   isTauri: () => true,
@@ -204,6 +210,32 @@ afterEach(async () => {
   root = undefined;
   vi.unstubAllGlobals();
   setLanguage('zh-CN');
+});
+
+describe('TaskStatsPage background reads', () => {
+  it('merges journal bursts without invalidating a slow read or refreshing after unmount', async () => {
+    await renderPage('zh-CN');
+    const fishing = journalHandlers.get('fishing-stats-changed')!;
+    const harvest = journalHandlers.get('harvest-stats-changed')!;
+    const original = invokeMock.getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    invokeMock.mockClear().mockImplementationOnce(async (...args) => {
+      await gate;
+      return original(...args);
+    });
+    await React.act(async () => {
+      fishing();
+      for (let i = 0; i < 10; i++) (i % 2 ? fishing : harvest)();
+    });
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    await React.act(async () => release());
+    expect(invokeMock).toHaveBeenCalledTimes(4);
+    await React.act(async () => root!.unmount());
+    root = undefined;
+    fishing();
+    expect(invokeMock).toHaveBeenCalledTimes(4);
+  });
 });
 
 describe('TaskStatsPage navigation', () => {

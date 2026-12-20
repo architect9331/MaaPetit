@@ -31,6 +31,7 @@ import time
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
+from maapetit.agent.client_events import emit_harvest_session_committed
 from maapetit.agent.daily.clock import next_daily_reset, server_day_key, server_day_start, server_now
 from maapetit.agent.daily_quota import current_app_version
 from maapetit.agent.file_io import read_json, write_json
@@ -1518,6 +1519,7 @@ def upsert_fishing_session(
     root: Path | None = None,
     account_key: str = "default",
     _committed: dict[str, Any] | None = None,
+    _revision_floor: int = 0,
 ) -> bool:
     """Atomically upsert one fishing session entry and recompute day & lifetime summaries."""
     if os.environ.get("PI_MAAPETIT_FISHING_STATS") == "0":
@@ -1589,12 +1591,13 @@ def upsert_fishing_session(
         if not isinstance(day_doc, dict):
             day_doc = {"summary": {}, "fish": {}, "sessions": []}
         sessions = list(day_doc.get("sessions") or [])
-        entry["revision"] = 1
+        # A live tracker can outlast a cleared or deleted account journal.
+        entry["revision"] = _revision_floor + 1
         replaced = False
         for idx, existing in enumerate(sessions):
             if isinstance(existing, dict) and existing.get("session_id") == session_id:
                 entry["id"] = existing.get("id") or entry["id"]
-                entry["revision"] = _next_revision(existing)
+                entry["revision"] = max(entry["revision"], _next_revision(existing))
                 if "app_version" not in entry:
                     existing_ver = _sanitize_app_version(existing.get("app_version"))
                     if existing_ver is not None:
@@ -2190,6 +2193,7 @@ class FishingSessionTracker:
         committed: dict[str, Any] = {}
         ok = try_upsert_fishing_session(
             _committed=committed,
+            _revision_floor=self.committed["revision"] if self.committed else 0,
             session_id=self.session_id,
             mode=self.mode,
             started_at=self.started_at,
@@ -2221,9 +2225,13 @@ class FishingSessionTracker:
             account_key=self.account_key,
         )
         if ok:
+            previous = self.committed
             self.committed = committed
             self._last_flush_mono = now_m
             self._flushed_once = True
+            emit_harvest_session_committed(
+                committed, previous=previous, account_key=self.account_key, day_key=self.day_key,
+            )
         return ok
 
     def flush(self, *, force: bool = False, status: str = "running", stop_reason: str = "", ended_at: str | None = None) -> bool:

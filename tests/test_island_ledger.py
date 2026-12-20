@@ -158,7 +158,13 @@ def test_existing_session_without_revision_starts_at_one(tmp_path, scene):
     ledger = doc if scene == 'fish' else doc['kinds'][scene]
     del ledger['days'][tracker.day_key]['sessions'][0]['revision']
     path.write_text(json.dumps(doc), encoding='utf-8')
-    assert tracker.flush(force=True)
+    # Simulate an old writer without a live tracker's revision floor.
+    args = dict(root=tmp_path, session_id=tracker.session_id, day_key=tracker.day_key,
+                started_at=tracker.started_at, catches=1)
+    if scene == 'fish':
+        assert fishing_stats.upsert_fishing_session(mode='coastal', **args)
+    else:
+        assert harvest_stats.upsert_harvest_session(kind='shore', **args)
     [entry] = sessions(tmp_path, scene)
     assert entry['revision'] == 1 and entry['catches'] == 1
 

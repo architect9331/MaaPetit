@@ -6,13 +6,21 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from collections.abc import Generator
 from datetime import datetime
+import hmac
 import json
+import os
 import sys
 from typing import Any, Literal
 from uuid import uuid4
 
 
 CLIENT_EVENT_PREFIX = "__MAAPETIT_EVENT_V1__"
+HARVEST_SESSION_EVENT_PREFIX = "__MAAPETIT_HARVEST_SESSION_V1__"
+_COUNTERS = (
+    "catches", "casts", "gold_catches", "purple_catches", "gold_rarity_catches",
+    "radiant_catches", "new_catches", "unidentified_catches", "eats", "escaped",
+    "timeouts", "red_pauses", "duration_secs",
+)
 
 RadiantCatchMode = Literal["coastal", "inland_lake"]
 RADIANT_CATCH_MODES: tuple[RadiantCatchMode, ...] = ("coastal", "inland_lake")
@@ -64,6 +72,61 @@ def emit_client_event(kind: str, data: dict[str, Any]) -> None:
     }
     encoded = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
     _write_event_line(CLIENT_EVENT_PREFIX + encoded)
+
+
+def _commit_reason(entry: dict[str, Any], previous: dict[str, Any] | None) -> str:
+    # Compare durable versions: sync()+flush() and a retry after a failed
+    # record_catch() need the same classification as an immediate catch.
+    if entry["status"] != "running":
+        return "rollover" if entry.get("stop_reason") == "跨日切换" else "finish"
+    before = previous or {}
+    if entry["catches"] > before.get("catches", 0):
+        return "catch"
+    if entry["catches"] < before.get("catches", 0):
+        return "correction"
+    if any(entry.get(k, 0) > before.get(k, 0) for k in ("radiant_catches", "new_catches")):
+        return "upgrade"
+    return "progress"
+
+
+def emit_harvest_session_committed(
+    snapshot: dict[str, Any], *, account_key: str, day_key: str,
+    previous: dict[str, Any] | None = None, correction: bool = False,
+) -> None:
+    """Best-effort commit hint. Only supporting hosts supply the per-run key."""
+    key = os.environ.get("PI_MAAPETIT_ACCOUNT_REF_KEY")
+    if not key or not isinstance(account_key, str) or not account_key:
+        return
+    try:
+        scene = snapshot.get("kind", "fish")
+        session = snapshot["session_id"]
+        revision = snapshot["revision"]
+        account = hmac.digest(key.encode(), account_key.encode(), "sha256").hex()[:16]
+        # Send only cumulative counters, never OCR strings, account keys, paths,
+        # metadata or unbounded maps. Detail consumers re-read the journal.
+        data = {
+            "account_ref": f"acct-{account}",
+            "day_key": day_key,
+            "session_id": session,
+            "revision": revision,
+            "scene": scene,
+            "reason": "correction" if correction else _commit_reason(snapshot, previous),
+            "status": snapshot["status"],
+            "stats": {k: snapshot[k] for k in _COUNTERS if k in snapshot},
+        }
+        envelope = {
+            "v": 1,
+            "event_id": f"{session}:{revision}",
+            "kind": "harvest.session_committed",
+            "occurred_at": datetime.now().astimezone().isoformat(timespec="milliseconds"),
+            "data": data,
+        }
+        encoded = json.dumps(envelope, separators=(",", ":"), allow_nan=False)
+        if len(encoded) <= 2048:
+            _write_event_line(HARVEST_SESSION_EVENT_PREFIX + encoded)
+    except (OSError, TypeError, KeyError, ValueError):
+        # Neither a closed stdout nor an invalid optional hint can undo a commit.
+        return
 
 
 def emit_radiant_catch(

@@ -31,6 +31,7 @@ from maapetit.agent.creature_catalog import (
     HarvestKind,
     resolve_creature_rarity,
 )
+from maapetit.agent.client_events import emit_harvest_session_committed
 from maapetit.agent.daily.clock import server_day_key, server_now
 from maapetit.agent.file_io import read_json, write_json
 from maapetit.agent.fish_rarity import RARE_TIERS
@@ -583,6 +584,7 @@ def upsert_harvest_session(
     root: Path | None = None,
     account_key: str = "default",
     _committed: dict[str, Any] | None = None,
+    _revision_floor: int = 0,
 ) -> bool:
     if kind not in VALID_KINDS:
         return False
@@ -644,12 +646,13 @@ def upsert_harvest_session(
         if not isinstance(day_doc, dict):
             day_doc = {"summary": {}, "species": {}, "sessions": []}
         sessions = list(day_doc.get("sessions") or [])
-        entry["revision"] = 1
+        # A live tracker can outlast a cleared or deleted account journal.
+        entry["revision"] = _revision_floor + 1
         replaced = False
         for idx, existing in enumerate(sessions):
             if isinstance(existing, dict) and existing.get("session_id") == session_id:
                 entry["id"] = existing.get("id") or entry["id"]
-                entry["revision"] = _next_revision(existing)
+                entry["revision"] = max(entry["revision"], _next_revision(existing))
                 sessions[idx] = entry
                 replaced = True
                 break
@@ -765,7 +768,13 @@ def amend_closed_catch(
         days[day_key] = (fishing_stats._recompute_day if fish else _recompute_day)(day)
         ledger["totals"] = (fishing_stats._recompute_totals if fish else _recompute_kind_totals)(days)
         write_json(path, doc)
-        return True
+    # A migrated default session now belongs to the destination account. Never
+    # hold the ledger lock during pipe I/O, or retry a committed correction.
+    emit_harvest_session_committed(
+        entry, account_key="default" if path.name == "default.json" else f"CN:{path.stem}",
+        day_key=day_key, correction=True,
+    )
+    return True
 
 
 class HarvestSessionTracker:
@@ -999,6 +1008,7 @@ class HarvestSessionTracker:
         details.pop("maa_run_id", None)
         ok = try_upsert_harvest_session(
             _committed=committed,
+            _revision_floor=self.committed["revision"] if self.committed else 0,
             kind=self.kind,
             session_id=self.session_id,
             started_at=self.started_at,
@@ -1022,9 +1032,13 @@ class HarvestSessionTracker:
             account_key=self.account_key,
         )
         if ok:
+            previous = self.committed
             self.committed = committed
             self._last_flush_mono = now_m
             self._flushed_once = True
+            emit_harvest_session_committed(
+                committed, previous=previous, account_key=self.account_key, day_key=self.day_key,
+            )
         return ok
 
     def finish(
