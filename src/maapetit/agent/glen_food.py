@@ -188,6 +188,13 @@ def normalize(name: str) -> str:
     return re.sub(r"[\W_]", "", name.casefold())
 
 
+def read_stamina(text: str) -> int:
+    energy = re.search(r"strength\s*[+＋]?\s*(\d+)|(\d+)\s*(?:力气|力氣|体力|體力)", text, re.I)
+    if not energy:
+        raise Unreadable("未读到体力")
+    return int(energy[1] or energy[2])
+
+
 def filter_food(rt: ShopView) -> None:
     frame = rt.capture()
     require(is_glen_sell_screen(rt, frame), "请在格连商店出售界面开始")
@@ -354,10 +361,7 @@ def inspect(rt: ShopView, index: int, slot: GridSlot, names: dict[str, str],
         name = names.get(normalize(label))
         if not name:
             return None
-        energy = re.search(r"(?:strength|体力|體力|力气|力氣)\s*[+＋]?\s*(\d+)",
-                           " ".join(h.text for h in hits), re.I)
-        require(energy, f"{label} 未读到体力")
-        stamina = int(energy[1]) if energy else 0
+        stamina = read_stamina(" ".join(h.text for h in hits))
         count = read_selected_quantity(rt, frame, slot)
         if not count or count > 99 or not stamina:
             raise Unreadable(f"{label} 数量或体力异常")

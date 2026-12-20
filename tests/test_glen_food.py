@@ -32,3 +32,14 @@ def test_keep_indices_are_per_physical_stack():
         with pytest.raises(ValueError):
             selection([dish], invalid)
 
+
+@pytest.mark.parametrize(("text", "stamina"), [
+    ("荤素菜·炖菜 增加 70 力气 生效时长 25秒", 70),
+    ("Strength +80", 80),
+    ("增加90力氣", 90),
+])
+def test_shop_stamina_order(text, stamina):
+    from maapetit.agent.glen_food import read_stamina
+
+    assert read_stamina(text) == stamina
+
