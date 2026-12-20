@@ -24,6 +24,8 @@ Enable automatic delivery and select events. Use this target alone or alongside 
 
 Consent belongs to the Windows user and data directory. Enable it again after moving the app or changing users. If the app identity is pending, send a test and check permission again. Task details may appear on the lock screen.
 
+Expand the card to check permission, send a test or delete the card. Check Windows permissions if enabling is denied. If saving fails, retry and check the switch again. Deleting first turns off automatic delivery. The card disappears only after the host confirms it is off. Add the channel again from the channel menu. Existing delivery history is retained.
+
 ## Choose when to receive alerts
 
 - **Run reports**. Choose completion with no recorded failures, a failed task or scheduled start, and manual stop separately. If an earlier task failed, check the failure option. Resident Assist itself sends no run report. Windows users can enable hourly Star Orders reminders separately.

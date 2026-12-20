@@ -49,6 +49,8 @@ Bot 指令 → 回复发起私聊的会话
 4. **复核后发送。** 统计返回后及每次消息提交前，`ProgressInterval` 都会复核实例、任务键、模式、间隔与修订号。`maapetit-maa/src/commands/run.rs` 中的 `TaskGroup::progress_guard` 核对本轮、停止信号、唯一运行项和当前队列映射。读取原生详情时一次核对状态和入口，读取前后都检查归属。已知映射冲突或缺失时跳过。只有海岸和鱼塘可在原生队列与映射均为空、仍有唯一运行项时沿用无统计的提醒。街市必须有原生任务 ID。
 5. **生成正文并收集回执。** `report.rs` 的 `RunReport::render_delivery` 根据当前语言、详略和统计偏好生成标题、正文及可选 QQ Markdown。`delivery::dispatch` 调用 `maapetit-notification` 并发投递。`track` 将结果写回原请求。
 
+混合投递用同一组业务事实，分别记录每个目标的结果。以一个有五个接收方的计划为例，统计读取期间若更换 QQ 密钥并关闭桌面通知，两个旧目标都不得提交。未变更的自定义 Webhook、微信和 Server酱 Max 仍可分别受理。用原请求 ID 查询历史，逐个核对渠道、阶段和已受理段数。测试通知写入独立记录。
+
 修改钓鱼周期、关闭再开启提醒、删除再恢复任务后，计时从头开始，原有渔获统计保留。只改队列勾选或无渔获提醒不会重置间隔。
 
 ### 自动砍树如何复用进度计时
@@ -71,6 +73,7 @@ Bot 指令 → 回复发起私聊的会话
 | --- | --- | --- |
 | QQ、Server酱 Max 和自定义 Webhook | `settings.externalNotification.configs` 中唯一的渠道 ID、类型和修订号。无 ID 的旧配置按原下标兼容，重复 ID 排除 | `maapetit-config/src/notification_revisions.rs` 比较开关和渠道版本。打开凭据后再次复核，锁定或已停用的目标退出本批 |
 | 微信 ClawBot | `weixin::automatic_recipient` 提供的活动绑定和自动接收授权代次 | `weixin::prepare` 校验当前绑定与授权。手动测试仍须匹配有效绑定。首次绑定和换绑默认关闭自动接收 |
+| Windows 当前桌面 | `desktop::automatic` 只为已开启且可用的当前桌面生成授权代次。偏好按 Windows 用户和数据目录保存 | `desktop::current` 复核原许可，显示前再检查授权与截止时间。关闭再开不会恢复旧请求，Web 与守护进程不能创建许可 |
 
 例如，进度到期时只有 QQ 和微信可用。读取统计期间，用户把 QQ 关闭再开启，将微信从 A 换成 B，并新增 Webhook。两个原目标的授权已变化，新目标没有进入本次计划，本次不会发给这三个目标。下一次事件重新捕获。只改渠道显示名称或等值重加密时应保留原修订号。
 

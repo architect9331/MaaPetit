@@ -9,10 +9,11 @@
 | `send_external_notifications_v2` | 传入 `configs`、`title`、`content`，按输入数组顺序返回 `ChannelDeliveryResult[]` | 直接投递指定渠道。调用本身不会创建自动通知计划或历史记录 |
 | `test_external_notification_v2` | 传入 `config` 和可选的 `locale`，返回一个 `ChannelDeliveryResult` | 宿主生成固定测试文本，缺省使用简体中文。通过宿主测试入口写入 `tests` 列表 |
 | `notification_delivery_history` | 无参数，返回 `NotificationHistorySnapshot` | 仅桌面主窗口可调用。查询当前数据目录的宿主记录 |
+| `desktop_notification` | 必填 `test`，可选 `enabled` 和 `locale`。返回 `[enabled, capability, receipt]` | 仅桌面主窗口。查询不传开关。`test=true` 与写入开关互斥，手测返回单独回执，其他请求的回执为 `null` |
 
 命令注册和窗口校验见 `client/src-tauri/src/commands/core_bridge.rs`。涉及 `clawbotLive` 的调用要求桌面主窗口且未启用 `VITE_CLAWBOT_LAB=1`。窗口检查失败时命令直接报错，调用方不会收到逐渠道结果。
 
-已授权的 Web 客户端可通过 `GET /api/notifications/history` 查询历史，通过 `POST /api/notifications/test` 测试请求中提供的完整配置。测试接口不会补入已保存的凭据，传入 `clawbotLive` 返回 HTTP 403。对应适配器位于 `maapetit-web/src/notifications.rs`。
+已授权的 Web 客户端可通过 `GET /api/notifications/history` 查询脱敏历史，通过 `POST /api/notifications/test` 测试请求中提供的完整配置。测试接口不补入已保存的凭据，传入 `clawbotLive` 或 `systemNotification` 返回 HTTP 403。见 `maapetit-web/src/notifications.rs`。
 
 旧批量命令 `send_external_notifications` 只返回 `id`、`type`、`success` 和 `error`。旧测试命令 `test_external_notification` 接受自定义标题和正文，返回成功或错误，拒绝 `clawbotLive`。微信测试应使用固定样例的 v2 命令。
 
@@ -20,12 +21,15 @@
 
 `NotificationConfig` 使用字符串 `id` 和 `type` 标识目标，其余字段按类型读取。包含尚未解密的密文字段时，投递层会在发送前拒绝请求。
 
+桌面能力状态为 `unsupported`、`unregistered`、`pending`、`denied`、`unavailable` 或 `ready`。申请开启时，系统可能返回 `[false, "denied", null]`，未执行写入。客户端应显示权限提示。关闭时先撤销进程内许可，再保存偏好，保存失败要保留重试入口。
+
 | `type` | 输入 | 判定 |
 | --- | --- | --- |
 | `customWebhook` | `url`、可选的 `headers` 和 `body` 模板 | POST 返回 HTTP 2xx 即视为接口受理，不推断下游处理结果 |
 | `qqBot` | `appId`、`appSecret`、`userOpenid`。`format` 为 `markdown` 时使用 `qqMarkdown` | 逐段检查 HTTP 状态和 JSON 回执，只在当前段确认后发送下一段 |
 | `serverChanMax` | `sendKey`，格式为 `scx-<1 至 20 位数字 uid>-<24 位字母数字>`，大小写敏感 | 使用专属地址 `https://<uid>.max.ft07.com/v1/send`，以 Bearer 认证发送 JSON 标题（非空）与 `desp` 正文（不超过 32 KB）。仅 HTTP 200 且返回不含重复键的 JSON 对象、包含非空字符串 `pushid` 与 `message_id` 时确认受理 |
 | `clawbotLive` | 自动投递使用宿主捕获的绑定与授权代次，测试使用当前绑定 ID。令牌保存在本机凭据库 | 候选成功仍需用户确认。超时、响应中断或无法解析时保留未知状态 |
+| `systemNotification` | 宿主生成的桌面许可，标识为 `desktop`，无法通过 JSON 构造 | 由 Windows 接受显示请求后记录受理。无法确认时保留未知，横幅可见性另验 |
 
 QQ 受理要求 HTTP 2xx 和有效的 UTF-8 JSON 对象。`id` 必须是非空字符串，`timestamp` 必须是非空字符串或有符号 64 位整数。`code`、`retcode`、`errcode`、`errno` 可省略，存在时必须是整数 `0` 或字符串 `"0"`。回执关键字段重复会导致结果无法确认。
 
