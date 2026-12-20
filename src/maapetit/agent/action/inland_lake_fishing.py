@@ -88,7 +88,7 @@ from maapetit.agent.fishing_shared import (
     finish_cast_and_reel,
     try_fallback_eat,
 )
-from maapetit.agent.fishing_bite import BiteProbe
+from maapetit.agent.fishing_bite import BiteProbe, BiteSessionStats
 from maapetit.agent.fishing_stats import FishingSessionTracker
 from maapetit.agent.fishing_stop import (
     FishingStopController,
@@ -1077,7 +1077,8 @@ def _run_inland_session(
     footprints_state = HudFootprintsClaimState.from_params(params)
     if footprints_vision is not None:
         warn_if_invalid_scheduled_footprints_time(runtime, footprints_state)
-    counters = _SessionCounters()
+    fast_bite_enabled = params.get("fast_bite") is True
+    counters = _SessionCounters(bite_stats=BiteSessionStats(fast=fast_bite_enabled))
     harvest_counts: Counter[str] = Counter()
     skip_zones: list[SkipZone] = []
     skip_fish_until: float = 0.0
@@ -1542,7 +1543,7 @@ def _run_inland_session(
                             predictive_lead=cast_strategy.predictive_lead,
                             motion_lead=motion_lead,
                             direct_first_move=cast_strategy.direct_first_move,
-                            fast_bite=params.get("fast_bite") is True,
+                            fast_bite=fast_bite_enabled,
                             bite_timeout=bite_timeout,
                             reel_timeout=reel_timeout,
                             auto_eat=auto_eat,

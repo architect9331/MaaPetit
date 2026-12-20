@@ -4,19 +4,8 @@ type Destination =
   | { type: 'serverChanMax'; sendKey: string }
   | { type: 'customWebhook'; url: string };
 
-const SERVERCHAN_MAX_SEND_KEY = /^scx-(\d{1,20})-([A-Za-z0-9]{24})$/;
-
-/** Parse the numeric UID from a Server酱 Max SendKey; invalid values return null. */
-export function serverChanMaxUid(sendKey: string): string | null {
-  return SERVERCHAN_MAX_SEND_KEY.exec(sendKey.trim())?.[1] ?? null;
-}
-
-export function isValidServerChanMaxSendKey(sendKey: string): boolean {
-  return serverChanMaxUid(sendKey) !== null;
-}
-
 export function isChannelConfigured(config: Destination): boolean {
-  if (config.type === 'serverChanMax') return isValidServerChanMaxSendKey(config.sendKey);
+  if (config.type === 'serverChanMax') return /^scx-\d{1,20}-[A-Za-z0-9]{24}$/.test(config.sendKey.trim());
   return config.type === 'qqBot'
     ? Boolean(config.appId.trim() && config.appSecret.trim() && config.userOpenid.trim())
     : Boolean(config.url.trim());
@@ -58,14 +47,12 @@ type ChannelFields =
   | (WebhookFields & { type: 'customWebhook' });
 
 export function inspectChannel(config: ChannelFields) {
-  if (config.type === 'serverChanMax') {
-    const sendKey = config.sendKey.trim();
-    if (!sendKey) return { issue: 'missing' } as const;
-    const uid = serverChanMaxUid(sendKey);
-    if (!uid) return { issue: 'badSendKey' } as const;
-    return { summary: `UID ${uid} · SendKey …${sendKey.slice(-4)}` };
+  if (!isChannelConfigured(config)) {
+    if (config.type === 'serverChanMax' && config.sendKey.trim()) return { issue: 'badSendKey' } as const;
+    return { issue: 'missing' } as const;
   }
-  if (!isChannelConfigured(config)) return { issue: 'missing' } as const;
+  // Neither the numeric UID nor a suffix of the key belongs in the summary.
+  if (config.type === 'serverChanMax') return { summary: undefined };
   if (config.type === 'qqBot') {
     return { summary: `AppID ${config.appId} · OpenID …${config.userOpenid.slice(-6)}` };
   }
