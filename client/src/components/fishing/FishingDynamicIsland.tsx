@@ -1,3 +1,4 @@
+import { scheduleIslandCollapse } from '@/utils/islandIdle';
 import { HarvestIsland, HarvestIcon } from './HarvestIsland';
 import type { HarvestActivity } from '@/utils/harvestIsland';
 import { islandGlass } from '@/utils/islandGlass';
@@ -275,17 +276,12 @@ export function FishingDynamicIsland({
       return;
     }
     const timeoutMs = Math.max(5, autoCollapseSec) * 1000;
-    const timer = window.setInterval(() => {
-      if (hoveredRef.current || draggingRef.current) {
-        lastActivityMsRef.current = Date.now();
-        return;
-      }
-      if (Date.now() - lastActivityMsRef.current >= timeoutMs) {
-        setVisualState('dot');
-      }
-    }, 500);
-    return () => window.clearInterval(timer);
-  }, [visible, collapseMode, autoCollapseSec, visualState]);
+    return scheduleIslandCollapse(timeoutMs, lastActivityMsRef, () => {
+      if (!hoveredRef.current && !draggingRef.current) return false;
+      markActivity();
+      return true;
+    }, () => setVisualState('dot'));
+  }, [visible, collapseMode, autoCollapseSec, visualState, markActivity]);
 
   // 收缩为点时，若钓获金/紫/焕彩稀有鱼，短暂弹出 2.8s 灵动提醒后自动收回
   useEffect(() => {

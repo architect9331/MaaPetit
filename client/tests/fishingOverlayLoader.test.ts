@@ -32,7 +32,7 @@ describe('fishing overlay statistics refresh', () => {
       await loader.refresh();
       expect(publish).toHaveBeenLastCalledWith(snapshot(latest, latest));
     }
-    expect(publish).toHaveBeenCalledTimes(5);
+    expect(publish).toHaveBeenCalledTimes(4);
   });
 
   it('skips ticks during a slow read and resumes polling when it settles', async () => {
@@ -56,7 +56,8 @@ describe('fishing overlay statistics refresh', () => {
     const read = vi.fn(async (_key: string | null) => snapshot('CN:2'))
       .mockResolvedValueOnce(snapshot('CN:2'))
       .mockResolvedValueOnce(snapshot('CN:2', 'CN:1'))
-      .mockReturnValueOnce(slow.promise);
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(snapshot('default', 'default'));
     const publish = vi.fn();
     const loader = createFishingOverlayLoader(read, publish);
     await loader.refresh();
@@ -67,7 +68,7 @@ describe('fishing overlay statistics refresh', () => {
     slow.resolve(snapshot('CN:1', 'CN:1'));
     await first;
     expect(read.mock.calls.flat()).toEqual([null, 'CN:2', 'CN:1', 'CN:2']);
-    expect(publish.mock.calls.map(([result]) => result.selected_key)).toEqual(['CN:2', 'CN:2']);
+    expect(publish.mock.calls.map(([result]) => result.selected_key)).toEqual(['CN:2', 'default']);
   });
 
   it.each([1, 2])('drops pending work when hidden during read %i, then reloads on show', async (step) => {
@@ -128,7 +129,7 @@ describe('fishing overlay statistics refresh', () => {
     const loader = createFishingOverlayLoader(read, publish);
     await loader.refresh();
     if (step === 2) read.mockResolvedValueOnce(snapshot('CN:2', 'CN:1'));
-    read.mockRejectedValueOnce(new Error('unavailable'));
+    read.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce(snapshot('CN:1', 'CN:1'));
     await loader.refresh();
     expect(publish).toHaveBeenCalledTimes(1);
     await loader.refresh();
@@ -142,5 +143,61 @@ describe('fishing overlay statistics refresh', () => {
     const publish = vi.fn();
     await createFishingOverlayLoader(async () => response, publish).refresh();
     expect(publish).toHaveBeenCalledWith(response);
+  });
+
+  it('skips identical snapshots but updates within one timestamp and across hours', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-20T19:59:59Z'));
+      const publish = vi.fn();
+      let count = 1;
+      const loader = createFishingOverlayLoader(async () => {
+        const result = snapshot('CN:2');
+        result.accounts[0].days_count = count;
+        return result;
+      }, publish);
+      await loader.refresh();
+      await loader.refresh();
+      expect(publish).toHaveBeenCalledTimes(1);
+      count++;
+      await loader.refresh();
+      expect(publish).toHaveBeenCalledTimes(2);
+      vi.setSystemTime(new Date('2026-12-20T20:00:00Z'));
+      await loader.refresh();
+      expect(publish).toHaveBeenCalledTimes(3);
+      loader.invalidate();
+      await loader.refresh();
+      expect(publish).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('restarts fallback polling on notifications, reads on stop and pauses when hidden', async () => {
+    vi.useFakeTimers();
+    const read = vi.fn(async () => snapshot('CN:2'));
+    const loader = createFishingOverlayLoader(read, vi.fn());
+    try {
+      loader.start(true);
+      await vi.advanceTimersByTimeAsync(1900);
+      loader.notify();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(read).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1900);
+      expect(read).toHaveBeenCalledTimes(3);
+      loader.start(false);
+      expect(read).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(4999);
+      expect(read).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(read).toHaveBeenCalledTimes(5);
+      loader.invalidate();
+      loader.notify();
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(read).toHaveBeenCalledTimes(5);
+    } finally {
+      loader.invalidate();
+      vi.useRealTimers();
+    }
   });
 });

@@ -42,6 +42,7 @@ _ENDPOINT_CACHE: tuple[str, int] | None = None
 _ENDPOINT_MTIME_NS: int | None = None
 _ENDPOINT_CHECKED_AT: float = 0.0
 _SEQ = 0
+_LAST_HARVEST_US = 0
 
 
 def endpoint_path(root: Path | None = None) -> Path:
@@ -155,11 +156,21 @@ def _send_packet(payload: dict[str, Any], *, root: Path | None = None) -> bool:
         return False
 
 
-def emit_harvest(scene: str, *, root: Path | None = None, **fields: Any) -> None:
-    """Only send the current activity and session counters, never account identifiers."""
-    _send_packet({
-        "kind": "harvest", "scene": scene, "at": time.time_ns() // 1000, **fields,
-    }, root=root)
+def emit_harvest(scene: str, *, root: Path | None = None, **fields: Any) -> dict[str, Any]:
+    """Return the exact wire snapshot for one idempotent retry, without account identifiers."""
+    global _LAST_HARVEST_US
+    with _LOCK:
+        # Multiple toast rows can arrive in a single clock tick.
+        at = max(time.time_ns() // 1000, _LAST_HARVEST_US + 1)
+        _LAST_HARVEST_US = at
+    packet = {"kind": "harvest", "scene": scene, "at": at, **fields}
+    _send_packet(packet, root=root)
+    return packet
+
+
+def resend_harvest(packet: dict[str, Any], *, root: Path | None = None) -> None:
+    # Preserve at so receivers that saw the original discard this duplicate.
+    _send_packet(packet, root=root)
 
 
 def _clean_value(value: Any, depth: int = 0) -> Any:
