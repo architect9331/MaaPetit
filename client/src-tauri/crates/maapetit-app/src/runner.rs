@@ -677,6 +677,8 @@ pub async fn unattended(
     clock.await;
 }
 
+const PREPARATION_TIMEOUT: Duration = Duration::from_secs(1800);
+
 /// Reserve the run before the desktop or browser starts discovery and preparation.
 /// A dropped client cannot leave the host reserved indefinitely.
 pub async fn begin_manual(
@@ -686,7 +688,7 @@ pub async fn begin_manual(
     id: String,
 ) -> Result<String, String> {
     begin_manual_until(config, events, maa, id, |_| {
-        tokio::time::sleep(Duration::from_secs(1800))
+        tokio::time::sleep(PREPARATION_TIMEOUT)
     })
     .await
 }
@@ -699,6 +701,38 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
     id: String,
     expires: impl FnOnce(String) -> F + Send + 'static,
 ) -> Result<String, String> {
+    begin_preparation(config, events, maa, id, Trigger::Manual, expires, || {}).await
+}
+
+/// The desktop supplies the overrides but the host retains startup history and exit semantics.
+pub async fn begin_desktop_startup(
+    config: &Arc<AppConfigState>,
+    events: Arc<EventBus>,
+    maa: &Arc<MaaState>,
+    id: String,
+    finished: impl FnOnce() + Send + 'static,
+) -> Result<String, String> {
+    begin_preparation(
+        config,
+        events,
+        maa,
+        id,
+        Trigger::Startup,
+        |_| tokio::time::sleep(PREPARATION_TIMEOUT),
+        finished,
+    )
+    .await
+}
+
+async fn begin_preparation<F: std::future::Future<Output = ()> + Send + 'static>(
+    config: &Arc<AppConfigState>,
+    events: Arc<EventBus>,
+    maa: &Arc<MaaState>,
+    id: String,
+    trigger: Trigger,
+    expires: impl FnOnce(String) -> F + Send + 'static,
+    finished: impl FnOnce() + Send + 'static,
+) -> Result<String, String> {
     if id.trim().is_empty() {
         return Err("缺少实例".into());
     }
@@ -709,7 +743,7 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
     };
     let (ready, started) = tokio::sync::oneshot::channel();
     maa.runs.spawn(async move {
-        let run = Run::new(&id, Trigger::Manual);
+        let run = Run::new(&id, trigger);
         let active = run.active(None);
         let run_id = active.id.clone();
         let reservation = maa::Reservation::acquire(&runner.maa, &id, active, &runner.events)
@@ -772,6 +806,7 @@ pub async fn begin_manual_until<F: std::future::Future<Output = ()> + Send + 'st
             }
         };
         runner.report(&id, run, result, fishing).await;
+        finished();
     });
     started.await.map_err(|_| "启动准备中断".to_string())?
 }
@@ -1006,6 +1041,38 @@ mod tests {
         assert!(tick(8).is_none());
         tokio::time::advance(interval.period).await;
         assert!(tick(8).is_some());
+    }
+
+    #[tokio::test]
+    async fn desktop_startup_holds_one_reservation_and_finishes_after_history() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let config = Arc::new(AppConfigState::open(&dir, &dir));
+        let state = Arc::new(MaaState::default());
+        let events = Arc::new(EventBus::new(8));
+        let (send, mut done) = tokio::sync::oneshot::channel();
+        let history = dir.clone();
+        let run = begin_desktop_startup(&config, events.clone(), &state, "i".into(), move || {
+            let _ = send.send(crate::history::records(&history).unwrap());
+        })
+        .await
+        .unwrap();
+        assert!(begin_manual(&config, events, &state, "i".into())
+            .await
+            .is_err());
+        assert!(matches!(
+            done.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        maa::request_stop(&state, "i", &run, maa::StopReason::PreparationCancelled).unwrap();
+        let records = tokio::time::timeout(Duration::from_secs(5), done)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].run.id(), run);
+        assert!(matches!(records[0].run.trigger, Trigger::Startup));
+        assert_eq!(records[0].outcome, Outcome::Stopped);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

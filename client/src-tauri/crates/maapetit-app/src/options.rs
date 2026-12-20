@@ -139,6 +139,13 @@ pub(super) struct Options<'a> {
     pub global: &'a Value,
 }
 impl Options<'_> {
+    pub(super) fn enabled(&self, saved: &Value) -> bool {
+        self.controller["name"]
+            .as_str()
+            .and_then(|key| saved["enabledByController"][key].as_bool())
+            .unwrap_or(saved["enabled"] == true)
+    }
+
     fn collect(
         &self,
         keys: &Value,
@@ -260,16 +267,12 @@ impl Options<'_> {
         for saved in items(&instance["tasks"]) {
             let raw_name = saved["taskName"].as_str().ok_or("缺少任务名")?;
             let canonical = canonical_task_name(raw_name);
-            let enabled = self.controller["name"]
-                .as_str()
-                .and_then(|key| saved["enabledByController"][key].as_bool())
-                .unwrap_or(saved["enabled"] == true);
             // A single task or the first task of a manual suffix may be unchecked.
             if let Some(ids) = &mut remaining {
                 if !saved["id"].as_str().is_some_and(|id| ids.remove(id)) {
                     continue;
                 }
-            } else if !enabled {
+            } else if !self.enabled(saved) {
                 continue;
             }
             if background
