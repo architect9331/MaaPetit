@@ -174,7 +174,7 @@ A card can be misread. Before a chart is locked, when the known charts misfit `K
 
 The Auto-Rhythm Challenge card on the Resident Assist page has an Audio recognition switch:
 
-- It is on by default. It is the global option `AssistRhythmAudio` in `tasks/Exploration.json`, like the pickup action mode, and can also be changed in the Auto-Rhythm Challenge group on the Settings page.
+- It is on by default. It is the global option `AssistRhythmAudio` in `tasks/Exploration.json`, like the pickup action mode, and can also be changed in the Auto-Rhythm Challenge group under Settings → Runtime & Hotkeys.
 - It does not count toward the "at least one assist feature" check, so turning on only this switch never starts an empty task.
 - When it is off, audio capture does not start and the rhythm challenge uses the original vision recognition.
 

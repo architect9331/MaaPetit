@@ -8,7 +8,7 @@ export function RuntimeHotkeysSection() {
       <h2 className="text-base font-bold text-text-primary">{t('settings.nav.runtimeHotkeys')}</h2>
       <TaskSettingsSection sectionNames={['task_behavior']} />
       <HotkeySection embedded />
-      <TaskSettingsSection sectionNames={['game_keys', 'pickup_assist']} />
+      <TaskSettingsSection sectionNames={['game_keys', 'pickup_assist', 'rhythm_assist']} />
     </section>
   );
 }
