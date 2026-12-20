@@ -30,7 +30,8 @@ export function useDesktopNotification(desktop: boolean, locale?: string) {
       const [active, status, result] = await invoke<Reply>('desktop_notification', { enabled, test, locale });
       if (revision.current !== request) return;
       setState([active, status]);
-      if (enabled !== undefined) setSaveFailed(active !== enabled);
+      // Windows may decline an enable request without attempting to save. Disabling must be confirmed.
+      if (enabled !== undefined) setSaveFailed(!enabled && active);
       if (action === 'remove' && !active) {
         setEditor('initial');
         setReceipt(undefined);
