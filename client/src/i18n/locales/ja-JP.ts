@@ -3631,6 +3631,8 @@ export default {
         removeUid: 'UID を削除',
         removeUidHint: 'この UID のローカル統計ファイルを削除して認識記録をリセットします。次回実行時に正しい UID を再認識します',
         singleAccountMode: '単一アカウント',
+        showUid: 'UID をすべて表示',
+        hideUid: 'UID の下 4 桁を隠す',
       },
       export: {
         fish: 'ローカルの釣り統計を JSON でエクスポート',
