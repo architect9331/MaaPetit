@@ -72,6 +72,10 @@ At the end of the run, `history::Run::finish` fixes the outcome. `Summary::final
 
 Suppose a progress event captures only QQ and WeChat. While the host reads statistics, the user switches QQ off and on, rebinds WeChat from A to B and adds a webhook. Both original authorizations changed and the webhook was absent at capture. None of these targets qualifies for the old event. The next event captures a fresh plan. Renaming a channel or re-encrypting unchanged values should preserve the revision.
 
+Each automatic target carries a read-only `NotificationGuard`. QQ checks before obtaining a token and again before submitting each segment. WeChat checks the original consent after preparing the request. Cancelling a subscription or toggling a no-catch alert off and on invalidates the corresponding pending messages. Manual tests retain their own eligibility rules.
+
+The host checks task state outside the configuration lock, then marks submission against that same revision. A concurrent save causes another check with a fresh snapshot within the deadline. No lock spans a network request. Configure automatic webhooks with the final URL. The executor disables redirects and implicit retries for those requests.
+
 > [!IMPORTANT]
 > Revalidation can stop a pending request only before it is sent. If a response is lost after dispatch, check the original request and the receiving device before retrying.
 

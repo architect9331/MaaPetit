@@ -1,14 +1,15 @@
 use crate::{
-    automatic_targets::{Plan, Recipient},
+    automatic_targets::{Plan, Recipient, Target},
     delivery,
     delivery_history::{self, Source},
 };
 use maapetit_config::AppConfigState;
 use std::{
     collections::HashMap,
-    sync::{LazyLock, Mutex},
-    time::{Duration, Instant},
+    sync::{Arc, LazyLock, Mutex, Weak},
+    time::Duration,
 };
+use tokio::time::Instant;
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,10 +20,28 @@ pub enum SubscriptionKind {
 }
 
 struct Pending {
+    lifetime: Arc<()>,
     token: uuid::Uuid,
     request_id: uuid::Uuid,
     deadline: Instant,
     plan: Option<Plan>,
+}
+
+struct Submission {
+    plan: Plan,
+    request_id: uuid::Uuid,
+    source: Source,
+    lifetime: Weak<()>,
+    deadline: Instant,
+}
+
+impl Submission {
+    fn resolve(self, config: &AppConfigState) -> Vec<Target> {
+        // Cancelling or replacing this exact slot drops its sole owner.
+        self.plan.resolve(config, &config.snapshot(), move |_| {
+            self.lifetime.strong_count() > 0 && Instant::now() < self.deadline
+        })
+    }
 }
 
 #[derive(Default)]
@@ -50,19 +69,21 @@ pub fn begin_subscription_notification(
     config: &AppConfigState,
     kind: SubscriptionKind,
 ) -> Option<SubscriptionNotification> {
+    // Opening credentials may block. Cancellation must never wait for that work.
+    let plan = Plan::capture(config, &config.snapshot(), None)?;
     let mut plans = PLANS.lock().ok()?;
     let time = Instant::now();
     plans.0.retain(|_, pending| pending.deadline > time);
     if plans.0.contains_key(&kind) {
         return None;
     }
-    let plan = Plan::capture(config, &config.snapshot(), None)?;
     let token = uuid::Uuid::new_v4();
     let request_id = uuid::Uuid::new_v4();
     let recipients = plan.recipients();
     plans.0.insert(
         kind,
         Pending {
+            lifetime: Arc::new(()),
             token,
             request_id,
             deadline: time + PLAN_LIFETIME,
@@ -77,7 +98,7 @@ pub fn begin_subscription_notification(
 }
 
 impl Plans {
-    fn take(&mut self, token: uuid::Uuid, now: Instant) -> Option<(Plan, uuid::Uuid, Source)> {
+    fn take(&mut self, token: uuid::Uuid, now: Instant) -> Option<Submission> {
         let (kind, pending) = self.0.iter_mut().find(|(_, pending)| pending.token == token)?;
         if pending.deadline <= now {
             return None;
@@ -89,7 +110,13 @@ impl Plans {
             SubscriptionKind::VegetablePrice => Source::VegetablePrice,
             SubscriptionKind::StarOrder => Source::StarOrder,
         };
-        Some((plan, pending.request_id, source))
+        Some(Submission {
+            plan,
+            request_id: pending.request_id,
+            source,
+            lifetime: Arc::downgrade(&pending.lifetime),
+            deadline: pending.deadline,
+        })
     }
 }
 
@@ -105,14 +132,15 @@ pub async fn submit_subscription_notification(
     title: String,
     body: String,
 ) -> Vec<maapetit_notification::ChannelDeliveryResult> {
-    let Some((plan, request_id, source)) = uuid::Uuid::parse_str(token)
+    let Some(submission) = uuid::Uuid::parse_str(token)
         .ok()
         .and_then(|token| PLANS.lock().ok()?.take(token, Instant::now()))
     else {
         return Vec::new();
     };
-    let recipients = plan.recipients();
-    let targets = plan.resolve(config, &config.snapshot());
+    let (request_id, source) = (submission.request_id, submission.source);
+    let recipients = submission.plan.recipients();
+    let targets = submission.resolve(config);
     delivery_history::track(
         config,
         request_id,
@@ -217,8 +245,8 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[test]
-    fn subscription_plan_expires_and_can_be_claimed_once() {
+    #[tokio::test(start_paused = true)]
+    async fn subscription_plan_expires_and_can_be_claimed_once() {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let config = AppConfigState::open(&root, &root);
         config.commit(0, json!({
@@ -230,6 +258,7 @@ mod tests {
         })).unwrap();
         let time = Instant::now();
         let make_pending = || Pending {
+            lifetime: Arc::new(()),
             request_id: uuid::Uuid::new_v4(),
             token: uuid::Uuid::new_v4(),
             deadline: time + PLAN_LIFETIME,
@@ -243,10 +272,18 @@ mod tests {
             (SubscriptionKind::VegetablePrice, price),
         ]));
         // Ten sequential requests can each consume nearly 20 seconds.
-        let slow_batch = time + Duration::from_secs(200);
-        assert!(plans.take(shopping_token, slow_batch).is_some());
-        assert!(plans.take(shopping_token, slow_batch).is_none());
-        assert!(plans.take(price_token, time + PLAN_LIFETIME).is_none());
+        tokio::time::advance(Duration::from_secs(200)).await;
+        let first = plans.take(shopping_token, Instant::now()).unwrap();
+        assert!(plans.take(shopping_token, Instant::now()).is_none());
+        let targets = first.resolve(&config);
+        assert_eq!(targets.len(), 1);
+        assert!(targets[0].1.try_start(|| true, || ()).is_some());
+        plans.0.remove(&SubscriptionKind::Shopping);
+        plans.0.insert(SubscriptionKind::Shopping, make_pending());
+        assert!(targets[0].1.try_start(|| true, || ()).is_none());
+        assert!(plans.take(shopping_token, Instant::now()).is_none());
+        tokio::time::advance(PLAN_LIFETIME - Duration::from_secs(200)).await;
+        assert!(plans.take(price_token, Instant::now()).is_none());
         drop(config);
         std::fs::remove_dir_all(root).unwrap();
     }

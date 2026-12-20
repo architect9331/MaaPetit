@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
-        Mutex,
+        Arc, Mutex, Weak,
     },
     time::{Duration, Instant},
 };
@@ -14,6 +14,7 @@ use tokio::sync::oneshot;
 const ROOT: &str = "https://ilinkai.weixin.qq.com";
 const NETWORK: &str = "微信请求未完成，请检查网络或服务权限。";
 pub(super) const REVOKED: &str = "微信会话已失效，请解除本地绑定后重新扫码。";
+pub(super) const CONSENT_EXPIRED: &str = "微信自动接收授权已变化。";
 pub(super) const CHANGED: &str = "微信绑定已变更，请重新读取。";
 const INVALID: &str = "微信返回缺少必要字段，已停止。";
 const EXPIRED: &str = "会话已取消或超时，请重新绑定。";
@@ -139,6 +140,9 @@ impl Pending {
 struct ActiveBinding {
     automatic: bool,
     consent_revision: u64,
+    // Prepared requests only borrow the current grant. Revocation, replacement
+    // or unlink drops its sole owner without blocking on the credentials lock.
+    consent: Arc<()>,
     id: String,
     identity: [u8; 32],
 }
@@ -231,6 +235,7 @@ impl Sessions {
         self.active = Some(ActiveBinding {
             automatic: binding.automatic,
             consent_revision: 0,
+            consent: Arc::new(()),
             id: id.clone(),
             identity: binding.identity(),
         });
@@ -568,6 +573,7 @@ impl ActiveBinding {
     fn set_consent(&mut self, enabled: bool) {
         if self.automatic != enabled {
             self.consent_revision += 1;
+            self.consent = Arc::new(());
             self.automatic = enabled;
         }
     }
@@ -619,20 +625,20 @@ pub(super) async fn prepare(
     id: String,
     text: String,
     manual: bool,
-) -> Result<reqwest::RequestBuilder> {
+) -> Result<(reqwest::RequestBuilder, Option<Weak<()>>)> {
     transaction(move |state| {
-        let id = if !manual {
-            state
+        let (id, consent) = if manual {
+            (id, None)
+        } else {
+            let active = state
                 .active
                 .as_ref()
                 .filter(|active| active.permits_automatic(&id))
-                .ok_or(CHANGED)?
-                .id
-                .clone()
-        } else {
-            id
+                .ok_or(CONSENT_EXPIRED)?;
+            (active.id.clone(), Some(Arc::downgrade(&active.consent)))
         };
-        state.with_binding(&id, |_, binding| binding.text_request(&text, manual))
+        let request = state.with_binding(&id, |_, binding| binding.text_request(&text, manual))?;
+        Ok((request, consent))
     })
     .await
 }
@@ -1276,12 +1282,15 @@ mod tests {
     fn automatic_delivery_requires_the_current_consent_even_for_the_same_binding() {
         let mut binding = ActiveBinding {
             consent_revision: 0,
+            consent: Arc::new(()),
             automatic: true,
             id: "bound".into(),
             identity: [0; 32],
         };
         let first = binding.automatic_handle();
+        let prepared = Arc::downgrade(&binding.consent);
         binding.set_consent(true);
+        assert_eq!(prepared.strong_count(), 1);
         assert!(binding.permits_automatic(&first));
         assert!(!binding.permits_automatic("bound"));
         binding.set_consent(false);
@@ -1289,6 +1298,10 @@ mod tests {
         binding.set_consent(true);
         assert!(!binding.permits_automatic(&first));
         assert!(binding.permits_automatic(&binding.automatic_handle()));
+        assert_eq!(prepared.strong_count(), 0);
+        let replacement = Arc::downgrade(&binding.consent);
+        drop(binding);
+        assert_eq!(replacement.strong_count(), 0);
     }
 
     #[test]
@@ -1296,6 +1309,7 @@ mod tests {
         let mut state = Sessions {
             active: Some(ActiveBinding {
                 consent_revision: 0,
+                consent: Arc::new(()),
                 automatic: false,
                 id: "old".into(),
                 identity: [0; 32],

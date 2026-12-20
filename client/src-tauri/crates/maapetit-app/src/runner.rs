@@ -127,7 +127,10 @@ impl Runner {
         run: &Run,
         timer: &mut Option<ProgressTimer>,
         group: &maa::TaskGroup,
-    ) -> Option<(Summary, Box<dyn FnOnce() -> bool + Send>)> {
+    ) -> Option<(
+        Summary,
+        Box<dyn Fn(&maapetit_config::Snapshot) -> bool + Send + Sync>,
+    )> {
         let previous = timer.take();
         let snapshot = self.config.snapshot();
         let data = &snapshot.value;
@@ -167,20 +170,21 @@ impl Runner {
         *timer = previous;
         let (_, start) = ProgressTimer::tick(timer, key, native_id, mode, interval)?;
         match mode {
-            ProgressKind::Fishing(mode) => Some((
-                Summary::progress(mode, start, run, native_id),
-                Box::new(group.progress_guard(native_id, mode.entry())),
-            )),
+            ProgressKind::Fishing(mode) => {
+                let current = group.progress_guard(native_id, mode.entry());
+                Some((
+                    Summary::progress(mode, start, run, native_id),
+                    Box::new(move |_| current()),
+                ))
+            }
             ProgressKind::Tree(version) => {
                 let minutes = timer.as_ref()?.elapsed_minutes();
                 let current = group.tree_progress_guard(key, native_id?);
-                let config = Arc::clone(&self.config);
                 let instance = id.to_owned();
                 let key = key.to_owned();
                 Some((
                     Summary::tree_progress(run, minutes, group.tree_count(native_id?)),
-                    Box::new(move || {
-                        let latest = config.snapshot();
+                    Box::new(move |latest| {
                         latest.tree_interval_revision(&instance, &key) == version
                             && current_tree_interval(&latest.value, &instance, &key)
                                 == Some(interval)

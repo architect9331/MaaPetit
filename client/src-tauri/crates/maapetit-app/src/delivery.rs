@@ -1,6 +1,6 @@
 //! Final reports are built from native task statuses, never from callback arrival order.
 use crate::{
-    automatic_targets::{notification, receipt_weixin_id, Plan},
+    automatic_targets::{notification, receipt_weixin_id, Plan, Target},
     delivery_history::{self, Source},
     history::{Outcome, Record, Trigger},
     report::{ReportOutcome, RunReport},
@@ -246,14 +246,14 @@ impl Summary {
     }
 
     pub(super) async fn send(self, config: &AppConfigState, plan: Plan) {
-        self.send_if_current(config, plan, || true).await;
+        self.send_if_current(config, plan, |_| true).await;
     }
 
     pub(super) async fn send_if_current(
         self,
         config: &AppConfigState,
         plan: Plan,
-        current: impl FnOnce() -> bool,
+        current: impl Fn(&maapetit_config::Snapshot) -> bool + Send + Sync + 'static,
     ) {
         self.send_using(config, plan, current, Self::fishing_stats)
             .await;
@@ -263,7 +263,7 @@ impl Summary {
         self,
         config: &AppConfigState,
         plan: Plan,
-        is_current: impl FnOnce() -> bool,
+        is_current: impl Fn(&maapetit_config::Snapshot) -> bool + Send + Sync + 'static,
         load: impl AsyncFnOnce(
             &Self,
             &std::path::Path,
@@ -289,8 +289,11 @@ impl Summary {
                 let current = config.snapshot();
                 let settings = &current.value["settings"];
                 let delivery = &notification(&current)["delivery"];
-                let targets = plan.resolve(config, &current);
-                if targets.is_empty() || !is_current() {
+                if !is_current(&current) {
+                    return Vec::new();
+                }
+                let targets = plan.resolve(config, &current, is_current);
+                if targets.is_empty() {
                     return Vec::new();
                 }
                 let (title, body, qq_markdown) = report.render_delivery(
@@ -299,7 +302,7 @@ impl Summary {
                     delivery["detailLevel"] != "compact",
                     delivery["includeFishingStats"] != false,
                     stats.as_ref(),
-                    targets.iter().any(uses_qq_markdown),
+                    targets.iter().any(|(target, _)| uses_qq_markdown(target)),
                 );
                 dispatch(targets, title, body, qq_markdown).await
             },
@@ -312,14 +315,14 @@ fn uses_qq_markdown(target: &maapetit_notification::NotificationConfig) -> bool 
     target.kind == "qqBot" && target.format.as_deref() == Some("markdown")
 }
 
-fn prepare_qq_markdown(
-    channels: &mut [maapetit_notification::NotificationConfig],
+fn prepare_qq_markdown<'a>(
+    channels: impl IntoIterator<Item = &'a mut maapetit_notification::NotificationConfig>,
     title: &str,
     body: &str,
     mut markdown: Option<String>,
 ) {
     for target in channels
-        .iter_mut()
+        .into_iter()
         .filter(|target| uses_qq_markdown(target))
     {
         let rendered = markdown.get_or_insert_with(|| {
@@ -330,13 +333,18 @@ fn prepare_qq_markdown(
 }
 
 pub(super) async fn dispatch(
-    mut channels: Vec<maapetit_notification::NotificationConfig>,
+    mut channels: Vec<Target>,
     title: String,
     body: String,
     qq_markdown: Option<String>,
 ) -> Vec<maapetit_notification::ChannelDeliveryResult> {
-    prepare_qq_markdown(&mut channels, &title, &body, qq_markdown);
-    maapetit_notification::send_external_notifications_v2(channels, title, body)
+    prepare_qq_markdown(
+        channels.iter_mut().map(|(target, _)| target),
+        &title,
+        &body,
+        qq_markdown,
+    );
+    maapetit_notification::send_automatic_notifications(channels, title, body)
         .await
         .into_iter()
         .map(|receipt| {
@@ -448,7 +456,7 @@ pub(super) async fn radiant(
         };
         if let Some(plan) = Plan::capture(config, &snapshot, Some("sendOnRadiantCatch")) {
             let recipients = plan.recipients();
-            let targets = plan.resolve(config, &config.snapshot());
+            let targets = plan.resolve(config, &config.snapshot(), |_| true);
             delivery_history::track(
                 config,
                 uuid::Uuid::new_v4(),
@@ -459,7 +467,7 @@ pub(super) async fn radiant(
                     // The radiant catch title already includes its own decoration.
                     let markdown = targets
                         .iter()
-                        .any(uses_qq_markdown)
+                        .any(|(target, _)| uses_qq_markdown(target))
                         .then(|| maapetit_notification::report_markdown(&title, &body));
                     dispatch(targets, title, body, markdown).await
                 },
@@ -1185,7 +1193,7 @@ mod tests {
             tree.send_using(
                 &config,
                 plan,
-                || running,
+                move |_| running,
                 async |_, _, _| panic!("unexpected ledger read"),
             )
             .await;
@@ -1196,18 +1204,20 @@ mod tests {
         );
 
         config.commit(revision, settings(true)).unwrap();
-        let alive = std::cell::Cell::new(true);
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let alive = std::sync::Arc::new(AtomicBool::new(true));
+        let status = alive.clone();
         let summary = progress(Some(7));
         let plan = summary.plan(&config).unwrap();
         summary
             .send_using(
                 &config,
                 plan,
-                || alive.get(),
+                move |_| status.load(Ordering::SeqCst),
                 async |summary, root, delivery| {
                     let stats = summary.fishing_stats(root, delivery).await;
                     assert!(stats.is_some());
-                    alive.set(false);
+                    alive.store(false, Ordering::SeqCst);
                     stats
                 },
             )
@@ -1266,7 +1276,7 @@ mod tests {
             .send_using(
                 &config,
                 plan,
-                || true,
+                |_| true,
                 async |_, _, delivery| {
                     assert_eq!(delivery["includeFishingStats"], true);
                     let next = config.commit(revision, config_value(true)).unwrap();

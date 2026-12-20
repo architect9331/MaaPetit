@@ -13,6 +13,12 @@
 //! 普通开放平台机器人的主动推送已于 2025-04-21 下线，但扫码绑定的个人机器人对绑定者
 //! （须先加为 QQ 好友）主动私聊是该通道的设计能力，AUTO-MAS 的同名渠道即按此实现。
 
+mod submission;
+use submission::{
+    before_deadline, delivery_client, interrupted, request_deadline, send_request, submit,
+    Deadline, DeliveryProgress, Failure, Progress,
+};
+
 pub mod weixin;
 pub mod qq_command_api;
 
@@ -1089,160 +1095,6 @@ impl ChannelDeliveryResult {
     }
 }
 
-type Failure = (DeliveryCode, String);
-type Deadline = tokio::time::Instant;
-type Progress = Arc<Mutex<DeliveryProgress>>;
-
-#[derive(Default)]
-struct DeliveryProgress {
-    phase: DeliveryPhase,
-    accepted: usize,
-    total: Option<usize>,
-    segment: CurrentSegment,
-    failure: Option<Failure>,
-}
-
-impl DeliveryProgress {
-    fn prepare(&mut self, index: usize, total: usize, phase: DeliveryPhase) {
-        self.total = Some(total);
-        self.phase = phase;
-        self.segment = CurrentSegment {
-            index: Some(index),
-            state: SegmentState::NotStarted,
-        };
-    }
-
-    fn advance(&mut self, phase: DeliveryPhase) {
-        self.phase = phase;
-        if matches!(phase, DeliveryPhase::Send) {
-            self.segment.state = SegmentState::InFlight;
-        }
-    }
-
-    fn finish(&mut self, result: Result<(), Failure>) {
-        if let Err((code, message)) = result {
-            // Only explicit rejections resolve an in-flight segment. A lost
-            // response must remain unknown to prevent unsafe automatic retries.
-            if matches!(code, DeliveryCode::QqRejected | DeliveryCode::WebhookHttpError | DeliveryCode::WeixinRevoked | DeliveryCode::WeixinRejected) {
-                self.segment.state = SegmentState::Rejected;
-            }
-            self.failure = Some((code, message));
-        }
-    }
-
-    fn accept(&mut self) {
-        self.accepted += 1;
-        self.segment.state = SegmentState::Accepted;
-        if self.total == Some(self.accepted) {
-            self.phase = DeliveryPhase::Finished;
-        }
-    }
-
-    fn snapshot(&self, config: &NotificationConfig, timed_out: bool) -> ChannelDeliveryResult {
-        let mut current_segment = self.segment;
-        let status = if current_segment.state == SegmentState::InFlight {
-            current_segment.state = SegmentState::Unknown;
-            DeliveryStatus::Unknown
-        } else if self.total == Some(self.accepted) && self.accepted > 0 {
-            DeliveryStatus::Accepted
-        } else if self.accepted > 0 {
-            DeliveryStatus::Partial
-        } else if self
-            .failure
-            .as_ref()
-            .is_some_and(|(code, _)| !matches!(code, DeliveryCode::Deadline))
-        {
-            DeliveryStatus::Failed
-        } else {
-            DeliveryStatus::NotAttempted
-        };
-        let error = match status {
-            DeliveryStatus::Accepted => None,
-            DeliveryStatus::Unknown => {
-                let detail = match &self.failure {
-                    Some((DeliveryCode::WeixinUnconfirmed, detail)) => detail.as_str(),
-                    _ => "",
-                };
-                Some(format!("{detail}投递结果未知，请先确认是否收到，以免重复发送。"))
-            }
-            DeliveryStatus::Partial => {
-                let mut summary =
-                    format!("部分受理（{} 段）。请先核对已收到的内容。", self.accepted);
-                if let Some((DeliveryCode::QqRejected, detail)) = &self.failure {
-                    summary.push_str(detail);
-                }
-                Some(summary)
-            }
-            DeliveryStatus::NotAttempted => Some("投递已截止或中止，尚未发起消息请求。".into()),
-            DeliveryStatus::Failed => self.failure.as_ref().map(|(_, message)| message.clone()),
-        };
-        let safe_error_code = (status != DeliveryStatus::Accepted).then(|| {
-            self.failure
-                .as_ref()
-                .map(|(code, _)| *code)
-                .unwrap_or(if timed_out {
-                    DeliveryCode::Deadline
-                } else {
-                    DeliveryCode::Interrupted
-                })
-        });
-        ChannelDeliveryResult {
-            legacy: NotificationChannelResult {
-                id: config.id.clone(),
-                kind: config.kind.clone(),
-                success: status == DeliveryStatus::Accepted,
-                error,
-            },
-            status,
-            phase: self.phase,
-            accepted_segments: self.accepted,
-            total_segments: self.total,
-            current_segment,
-            safe_error_code,
-        }
-    }
-}
-
-async fn before_deadline<F: std::future::Future>(
-    deadline: Deadline,
-    future: F,
-) -> Result<F::Output, Failure> {
-    let timeout = || (DeliveryCode::Deadline, "通知投递超时".to_string());
-    if Deadline::now() >= deadline {
-        return Err(timeout());
-    }
-    let result = tokio::time::timeout_at(deadline, future).await;
-    if Deadline::now() >= deadline {
-        return Err(timeout());
-    }
-    result.map_err(|_| timeout())
-}
-
-fn request_deadline(deadline: Deadline) -> Deadline {
-    deadline.min(Deadline::now() + Duration::from_secs(CHANNEL_TIMEOUT_SECS))
-}
-
-async fn send_request(
-    operation: NotificationOperation,
-    client: &reqwest::Client,
-    request: reqwest::Request,
-    deadline: Deadline,
-    progress: &Progress,
-) -> Result<reqwest::Response, Failure> {
-    before_deadline(deadline, async {
-        {
-            let mut progress = progress.lock().unwrap();
-            progress.advance(DeliveryPhase::Send);
-        }
-        client.execute(request).await
-    })
-    .await?
-    .map_err(|error| {
-        report_reqwest_error(operation, RequestStage::RequestSend, &error, None);
-        (DeliveryCode::RequestFailed, "消息请求结果未知".into())
-    })
-}
-
 async fn send_webhook(
     config: &NotificationConfig,
     title: &str,
@@ -1251,12 +1103,7 @@ async fn send_webhook(
     progress: &Progress,
 ) -> Result<(), Failure> {
     let operation = NotificationOperation::CustomWebhook;
-    let client = reqwest::Client::builder().build().map_err(|error| {
-        (
-            DeliveryCode::ClientInit,
-            report_reqwest_error(operation, RequestStage::ClientBuild, &error, None),
-        )
-    })?;
+    let client = delivery_client(progress, operation)?;
     let url = config.url.as_deref().unwrap_or("").trim();
     ensure_http_url(url).map_err(|error| (DeliveryCode::InvalidUrl, error))?;
     let request = custom_webhook_request(&client, config, title, content)
@@ -1274,7 +1121,6 @@ async fn send_webhook(
     )
     .await?;
     let mut progress = progress.lock().unwrap();
-    progress.advance(DeliveryPhase::Response);
     if response.status().is_success() {
         progress.accept();
         Ok(())
@@ -1505,21 +1351,7 @@ async fn send_qq_bot(
             "QQ 机器人尚未绑定，请先扫码绑定".into(),
         ));
     }
-    let client = reqwest::Client::builder()
-        .retry(reqwest::retry::never())
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|error| {
-            (
-                DeliveryCode::ClientInit,
-                report_reqwest_error(
-                    NotificationOperation::QqSend,
-                    RequestStage::ClientBuild,
-                    &error,
-                    None,
-                ),
-            )
-        })?;
+    let client = delivery_client(progress, NotificationOperation::QqSend)?;
     let markdown = config.format.as_deref() == Some("markdown");
     let chunks = if markdown {
         markdown_chunks(config.qq_markdown.as_deref().unwrap_or_default())?
@@ -1537,7 +1369,7 @@ async fn send_qq_bot(
         progress
             .lock()
             .unwrap()
-            .prepare(index, total, DeliveryPhase::Token);
+            .prepare_token(index, total, deadline)?;
         let token = before_deadline(
             request_deadline(deadline),
             qq_access_token(&client, service.token_url, app_id, secret),
@@ -1562,7 +1394,7 @@ async fn send_qq_bot(
             .json(&qq_payload(markdown, text))
             .build()
             .map_err(|_| (DeliveryCode::InvalidConfig, "QQ 请求配置无效".into()))?;
-        progress.lock().unwrap().advance(DeliveryPhase::Connect);
+        progress.lock().unwrap().connecting();
         let request_end = request_deadline(deadline);
         let response = send_request(
             NotificationOperation::QqSend,
@@ -1572,7 +1404,6 @@ async fn send_qq_bot(
             progress,
         )
         .await?;
-        progress.lock().unwrap().advance(DeliveryPhase::Response);
         let status = response.status();
         if matches!(
             status,
@@ -1632,6 +1463,61 @@ async fn send_qq_bot(
     Ok(())
 }
 
+async fn send_weixin(
+    id: &str,
+    text: String,
+    manual: bool,
+    deadline: Deadline,
+    progress: &Progress,
+) -> Result<(), Failure> {
+    let prepared = before_deadline(
+        request_deadline(deadline),
+        weixin::prepare(id.to_owned(), text, manual),
+    )
+    .await?;
+    let (request, consent) = prepared.map_err(|error| match error {
+        weixin::CONSENT_EXPIRED => interrupted(),
+        weixin::CHANGED => (DeliveryCode::WeixinChanged, error.into()),
+        _ => (DeliveryCode::InvalidConfig, error.into()),
+    })?;
+    let end = request_deadline(deadline);
+    progress
+        .lock()
+        .unwrap()
+        .prepare(1, 1, DeliveryPhase::Connect);
+    let mut submitted = false;
+    let outcome = submit(
+        progress,
+        end,
+        || consent.is_none_or(|grant| grant.strong_count() > 0),
+        || {
+            submitted = true;
+            weixin::send(id, request)
+        },
+    )
+    .await
+    .map_err(|error| {
+        if submitted {
+            (DeliveryCode::WeixinUnconfirmed, "等待微信响应超时。".into())
+        } else {
+            error
+        }
+    })?;
+    use weixin::SendOutcome::*;
+    Err(match outcome {
+        Revoked => (DeliveryCode::WeixinRevoked, weixin::REVOKED.into()),
+        Candidate => (
+            DeliveryCode::WeixinCandidate,
+            "请在微信确认是否收到。".into(),
+        ),
+        Rejected(code) => (
+            DeliveryCode::WeixinRejected,
+            format!("微信拒绝发送（错误码 {code}），未自动重试。"),
+        ),
+        Unknown(detail) => (DeliveryCode::WeixinUnconfirmed, detail),
+    })
+}
+
 async fn send_one(
     config: &NotificationConfig,
     title: &str,
@@ -1666,33 +1552,14 @@ async fn send_one(
     } else {
         match config.kind.as_str() {
             "clawbotLive" => {
-                let text = format!("{title}\n{content}");
-                let prepared = before_deadline(
-                    request_deadline(deadline), weixin::prepare(config.id.clone(), text, manual),
-                ).await;
-                match prepared {
-                    Err(timeout) => Err(timeout),
-                    Ok(Err(weixin::CHANGED)) => Err((DeliveryCode::WeixinChanged, weixin::CHANGED.into())),
-                    Ok(Err(e)) => Err((DeliveryCode::InvalidConfig, e.into())),
-                    Ok(Ok(req)) => {
-                        {
-                            let mut p = progress.lock().unwrap();
-                            p.prepare(1, 1, DeliveryPhase::Connect);
-                            p.advance(DeliveryPhase::Send);
-                        }
-                        let reply = before_deadline(
-                            request_deadline(deadline), weixin::send(&config.id, req),
-                        ).await;
-                        progress.lock().unwrap().advance(DeliveryPhase::Response);
-                        match reply {
-                            Ok(weixin::SendOutcome::Revoked) => Err((DeliveryCode::WeixinRevoked, weixin::REVOKED.into())),
-                            Ok(weixin::SendOutcome::Candidate) => Err((DeliveryCode::WeixinCandidate, "请在微信确认是否收到。".into())),
-                            Ok(weixin::SendOutcome::Rejected(code)) => Err((DeliveryCode::WeixinRejected, format!("微信拒绝发送（错误码 {code}），未自动重试。"))),
-                            Ok(weixin::SendOutcome::Unknown(detail)) => Err((DeliveryCode::WeixinUnconfirmed, detail)),
-                            Err(_) => Err((DeliveryCode::WeixinUnconfirmed, "等待微信响应超时。".into())),
-                        }
-                    }
-                }
+                send_weixin(
+                    &config.id,
+                    format!("{title}\n{content}"),
+                    manual,
+                    deadline,
+                    progress,
+                )
+                .await
             }
             "qqBot" => {
                 send_qq_bot(
@@ -1718,7 +1585,12 @@ async fn send_one(
 /// 单渠道失败不影响其他渠道；整批受总超时约束：各渠道在 JoinSet 中并发，
 /// 到期后 shutdown 统一取消未完成的任务（不会在后台继续发送），汇总各渠道投递进度。
 async fn deliver_batch(
-    configs: Vec<NotificationConfig>,
+    configs: impl IntoIterator<
+        Item = (
+            NotificationConfig,
+            Option<maapetit_config::NotificationGuard>,
+        ),
+    >,
     title: String,
     content: String,
     manual: bool,
@@ -1729,8 +1601,8 @@ async fn deliver_batch(
     let mut tasks = tokio::task::JoinSet::new();
     let entries: Vec<_> = configs
         .into_iter()
-        .map(|config| {
-            let progress = Progress::default();
+        .map(|(config, guard)| {
+            let progress = DeliveryProgress::shared(guard);
             let (task_config, task_progress) = (config.clone(), progress.clone());
             let (title, content) = (title.clone(), content.clone());
             tasks.spawn(async move {
@@ -1756,12 +1628,26 @@ async fn deliver_batch(
     }).collect()
 }
 
+/// Automatic deliveries must carry the host's per-target permission.
+pub async fn send_automatic_notifications(
+    targets: Vec<(NotificationConfig, maapetit_config::NotificationGuard)>,
+    title: String,
+    content: String,
+) -> Vec<ChannelDeliveryResult> {
+    let deadline = Deadline::now() + Duration::from_secs(TOTAL_TIMEOUT_SECS);
+    let configs = targets
+        .into_iter()
+        .map(|(config, guard)| (config, Some(guard)));
+    deliver_batch(configs, title, content, false, deadline).await
+}
+
 pub async fn send_external_notifications_v2(
     configs: Vec<NotificationConfig>,
     title: String,
     content: String,
 ) -> Vec<ChannelDeliveryResult> {
     let deadline = Deadline::now() + Duration::from_secs(TOTAL_TIMEOUT_SECS);
+    let configs = configs.into_iter().map(|config| (config, None));
     deliver_batch(configs, title, content, false, deadline).await
 }
 pub async fn send_external_notifications(
@@ -1783,7 +1669,7 @@ async fn deliver_test(
     content: String,
 ) -> ChannelDeliveryResult {
     let deadline = Deadline::now() + Duration::from_secs(TOTAL_TIMEOUT_SECS);
-    deliver_batch(vec![config], title, content, true, deadline)
+    deliver_batch([(config, None)], title, content, true, deadline)
         .await
         .pop()
         .expect("one configured channel")
@@ -1809,9 +1695,7 @@ fn offline_clawbot_test(config: &NotificationConfig) -> ChannelDeliveryResult {
         (true, "before_dispatch") => return progress.snapshot(config, true),
         (true, "zero" | "lost_after_dispatch" | "empty" | "not_json" | "missing" | "string"
             | "boolean" | "conflict" | "business" | "redirect" | "auth" | "rate" | "server") => {
-            progress.prepare(1, 1, DeliveryPhase::Connect);
-            progress.advance(DeliveryPhase::Send);
-            progress.advance(DeliveryPhase::Response);
+            progress = DeliveryProgress::simulated_response();
             // Even ret=0 is only a candidate until service acceptance is established.
             progress.finish(Err((DeliveryCode::ResponseReadFailed, String::new())));
         }
