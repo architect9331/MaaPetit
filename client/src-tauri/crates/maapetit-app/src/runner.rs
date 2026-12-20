@@ -1,12 +1,11 @@
 //! Headless execution of saved instances without a browser or a WebView.
 use super::{
-    delivery::{external_notifications, FishingMode, Summary},
+    delivery::{external_notifications, Summary},
     history::{Outcome, Run, RunEvidence, Trigger},
-    options::items,
     prepare::Saved,
     schedule, ContinuationPlan, RunPlan,
 };
-use maapetit_config::{AppConfigState, Snapshot};
+use maapetit_config::{AppConfigState, FishingScene, ProgressKind, Snapshot};
 use maapetit_maa::{self as maa, EventBus, MaaState};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
@@ -28,38 +27,6 @@ fn start_error(id: &str, stop: &maa::StopSignal, error: String) -> Outcome {
     Outcome::Rejected
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ProgressKind {
-    Fishing(FishingMode),
-    Tree,
-}
-
-fn unique_item<'a>(list: &'a serde_json::Value, id: &str) -> Option<&'a serde_json::Value> {
-    let mut matches = items(list).iter().filter(|item| item["id"] == id);
-    let first = matches.next()?;
-    matches.next().is_none().then_some(first)
-}
-
-// Queue checkboxes govern future submissions. A manual run can start an unchecked task.
-fn tree_interval(task: &serde_json::Value) -> Option<Duration> {
-    let (toggle, input) = maapetit_config::progress_options(task)?;
-    if task["taskName"] != "tree_chopping" || toggle["value"] != true {
-        return None;
-    }
-    let minutes = match input {
-        None => 30,
-        Some(input) => {
-            let values = input["values"].as_object()?;
-            let raw = values.get("minutes").map_or(Some("30"), |v| v.as_str())?;
-            if raw.len() > 4 || raw.starts_with('0') || !raw.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            raw.parse::<u64>().ok()?
-        }
-    };
-    Some(Duration::from_secs(minutes * 60))
-}
-
 type ProgressGuard = Box<dyn Fn(&Snapshot) -> bool + Send + Sync>;
 
 /// Timer identity and dispatch eligibility must observe the same task options.
@@ -79,14 +46,8 @@ impl ProgressInterval {
         {
             return None;
         }
-        let selected = unique_item(&data["instances"], instance)?;
-        let task = unique_item(&selected["tasks"], key)?;
-        let (kind, period) = if task["taskName"] == "tree_chopping" {
-            (ProgressKind::Tree, tree_interval(task)?)
-        } else {
-            let (mode, period) = FishingMode::interval(task)?;
-            (ProgressKind::Fishing(mode), period)
-        };
+        let task = maapetit_config::notification_task(data, instance, key)?;
+        let (kind, period) = maapetit_config::progress_interval(task)?;
         Some(Self {
             kind,
             period,
@@ -182,7 +143,7 @@ impl Runner {
                     return None;
                 }
             }
-            ProgressKind::Fishing(FishingMode::BazaarBridge) if native_id.is_none() => return None,
+            ProgressKind::Fishing(FishingScene::Bazaar) if native_id.is_none() => return None,
             _ => {}
         }
         *timer = previous;
@@ -422,12 +383,7 @@ impl Runner {
                     evidence.stopped |= group.stopped();
                     evidence.exit_requested |= group.exit_requested();
                     if group.expected() == ids.len() {
-                        let entries = [
-                            FishingMode::Coastal,
-                            FishingMode::InlandLake,
-                            FishingMode::BazaarBridge,
-                        ]
-                        .map(FishingMode::entry);
+                        let entries = FishingScene::ALL.map(FishingScene::entry);
                         match group.ids_for_entries(&entries) {
                             Some(found) => evidence.fishing_tasks.extend(found),
                             None => evidence.fishing_complete = false,
@@ -633,6 +589,17 @@ pub async fn unattended(
     startup: Option<Box<str>>,
     on_startup_finished: impl Fn() + Send + 'static,
 ) {
+    unattended_with_clock(config, maa, events, startup, on_startup_finished, chrono::Local::now).await;
+}
+
+async fn unattended_with_clock(
+    config: Arc<AppConfigState>,
+    maa: Arc<MaaState>,
+    events: Arc<EventBus>,
+    startup: Option<Box<str>>,
+    on_startup_finished: impl Fn() + Send + 'static,
+    now: impl Fn() -> chrono::DateTime<chrono::Local>,
+) {
     super::apply_capture_settings(&config);
     #[cfg(windows)]
     maa.watch_uid_mask(&config);
@@ -647,7 +614,7 @@ pub async fn unattended(
     let startup = startup.map(|id| runner.dispatch(id, Trigger::Startup, None));
     // Admission is synchronous. Every claimed slot gets a tracked worker, even
     // when another run owns the controller and the outcome is Skipped.
-    let clock = schedule::run(Arc::clone(&config), move |trigger| {
+    let clock = schedule::run_with_clock(Arc::clone(&config), now, move |trigger| {
         let work = runner.dispatch(trigger.instance, Trigger::Schedule, Some(trigger.policy));
         tokio::spawn(async move {
             if let Err(err) = work.await {
@@ -840,11 +807,11 @@ mod tests {
     #[test]
     fn every_tree_route_uses_the_task_interval() {
         let mut task = json!({"taskName":"tree_chopping","enabled":true,"optionValues":{}});
-        assert_eq!(tree_interval(&task), None);
+        assert_eq!(maapetit_config::progress_interval(&task), None);
         task["optionValues"]["TreeChopping_IntervalNotify"] = json!({"value":true});
         for route in ["line", "low_angle_backward", "blind", "orchard_select"] {
             task["optionValues"]["TreeChopping_Route"] = json!({"value": route});
-            assert_eq!(tree_interval(&task), Some(Duration::from_secs(1800)));
+            assert_eq!(maapetit_config::progress_interval(&task), Some((ProgressKind::Tree, Duration::from_secs(1800))));
         }
         for bad in [
             json!("0"),
@@ -857,14 +824,14 @@ mod tests {
         ] {
             task["optionValues"]["TreeChopping_IntervalMinutes"] =
                 json!({"values":{"minutes":bad}});
-            assert_eq!(tree_interval(&task), None);
+            assert_eq!(maapetit_config::progress_interval(&task), None);
         }
         task["optionValues"]["TreeChopping_IntervalMinutes"] = json!({"values":{"minutes":"9999"}});
-        assert_eq!(tree_interval(&task), Some(Duration::from_secs(599940)));
+        assert_eq!(maapetit_config::progress_interval(&task), Some((ProgressKind::Tree, Duration::from_secs(599940))));
         task["enabled"] = json!(false);
-        assert_eq!(tree_interval(&task), Some(Duration::from_secs(599940)));
+        assert_eq!(maapetit_config::progress_interval(&task), Some((ProgressKind::Tree, Duration::from_secs(599940))));
         task["optionValues"]["TreeChopping_IntervalNotify"]["value"] = json!(false);
-        assert_eq!(tree_interval(&task), None);
+        assert_eq!(maapetit_config::progress_interval(&task), None);
     }
 
     #[tokio::test(start_paused = true)]
@@ -905,12 +872,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn inland_progress_uses_its_own_deadline_and_never_bursts_after_sleep() {
         let coastal = ProgressInterval {
-            kind: ProgressKind::Fishing(FishingMode::Coastal),
+            kind: ProgressKind::Fishing(FishingScene::Coast),
             period: Duration::from_secs(60),
             revision: 0,
         };
         let inland = ProgressInterval {
-            kind: ProgressKind::Fishing(FishingMode::InlandLake),
+            kind: ProgressKind::Fishing(FishingScene::Pond),
             ..coastal
         };
         let mut timer = None;
@@ -959,9 +926,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn fishing_restarts_after_edits_even_if_the_period_was_restored_between_polls() {
         for mode in [
-            FishingMode::Coastal,
-            FishingMode::InlandLake,
-            FishingMode::BazaarBridge,
+            FishingScene::Coast,
+            FishingScene::Pond,
+            FishingScene::Bazaar,
         ] {
             let mut timer = None;
             let mut tick = |revision, seconds| {
@@ -990,7 +957,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn bazaar_progress_runs_once_before_minute_35_and_restarts_with_the_native_task() {
         let interval = ProgressInterval {
-            kind: ProgressKind::Fishing(FishingMode::BazaarBridge),
+            kind: ProgressKind::Fishing(FishingScene::Bazaar),
             period: Duration::from_secs(30 * 60),
             revision: 0,
         };
@@ -1100,11 +1067,10 @@ mod tests {
         use chrono::{Datelike, Local};
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let config = Arc::new(AppConfigState::open(&dir, &dir));
-        let now = Local::now();
-        let next = now + chrono::TimeDelta::minutes(1);
+        let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap().with_timezone(&Local);
         let policy = json!({"enabled":true,"name":"batch",
-            "weekdays":[now.weekday().num_days_from_sunday(),next.weekday().num_days_from_sunday()],
-            "times":[now.format("%H:%M").to_string(),next.format("%H:%M").to_string()]});
+            "weekdays":[now.weekday().num_days_from_sunday()],
+            "times":[now.format("%H:%M").to_string()]});
         let instances: Vec<_> = (0..65)
             .map(|id| json!({"id":id.to_string(),"schedulePolicies":[policy]}))
             .collect();
@@ -1118,7 +1084,7 @@ mod tests {
         let events = Arc::new(EventBus::new(8));
         let active = Run::new("manual", Trigger::Manual).active(None);
         let permit = maa::Reservation::acquire(&maa, "manual", active, &events).unwrap();
-        let clock = unattended(config, Arc::clone(&maa), events, None, || {});
+        let clock = unattended_with_clock(config, Arc::clone(&maa), events, None, || {}, || now);
         tokio::pin!(clock);
         // Poll the first minute once, without racing the next wall-clock tick.
         tokio::select! {

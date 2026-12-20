@@ -47,31 +47,7 @@ struct TaskRevisions {
     no_catch: u64,
 }
 
-/// The timer and its revision must read the same options. Keep a missing input
-/// distinct from an explicit null so each task can preserve its legacy parsing.
-pub fn progress_options(task: &Value) -> Option<(&Value, Option<&Value>)> {
-    let (toggle, minutes) = match task["taskName"].as_str()? {
-        "tree_chopping" => (
-            "TreeChopping_IntervalNotify",
-            "TreeChopping_IntervalMinutes",
-        ),
-        "fishing_coastal" => (
-            "CoastalFishing_IntervalNotify",
-            "CoastalFishing_IntervalMinutes",
-        ),
-        "fishing_inland_lake" => (
-            "InlandLakeFishing_IntervalNotify",
-            "InlandLakeFishing_IntervalMinutes",
-        ),
-        "fishing_bazaar_bridge" => (
-            "BazaarFishing_IntervalNotify",
-            "BazaarFishing_IntervalMinutes",
-        ),
-        _ => return None,
-    };
-    let options = &task["optionValues"];
-    Some((&options[toggle], options.get(minutes)))
-}
+use crate::progress_options;
 
 // Ambiguous keys have no owner. Restoring uniqueness starts a fresh revision
 // even if the runner never observed the duplicate between configuration writes.

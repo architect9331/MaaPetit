@@ -9,51 +9,7 @@ use maapetit_config::AppConfigState;
 use maapetit_maa::TaskStatus;
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum FishingMode {
-    Coastal,
-    InlandLake,
-    BazaarBridge,
-}
-
-impl FishingMode {
-    pub(super) fn interval(task: &Value) -> Option<(Self, std::time::Duration)> {
-        let mode = match task["taskName"].as_str()? {
-            "fishing_coastal" => Self::Coastal,
-            "fishing_inland_lake" => Self::InlandLake,
-            "fishing_bazaar_bridge" => Self::BazaarBridge,
-            _ => return None,
-        };
-        let (toggle, input) = maapetit_config::progress_options(task)?;
-        if toggle["value"] != true {
-            return None;
-        }
-        let raw = input.and_then(|input| input["values"].get("minutes"));
-        let minutes = match raw {
-            Some(value) => value.as_str()?.parse::<u64>().ok()?,
-            None => 30,
-        };
-        (1..=9999)
-            .contains(&minutes)
-            .then(|| (mode, std::time::Duration::from_secs(60 * minutes)))
-    }
-
-    pub(super) fn entry(self) -> &'static str {
-        match self {
-            Self::Coastal => "MaaPetit_CoastalFishing",
-            Self::InlandLake => "MaaPetit_InlandLakeFishing",
-            Self::BazaarBridge => "MaaPetit_BazaarBridgeFishing",
-        }
-    }
-
-    fn journal(self) -> &'static str {
-        match self {
-            Self::Coastal => "coastal",
-            Self::InlandLake => "inland_lake",
-            Self::BazaarBridge => "bazaar_bridge",
-        }
-    }
-}
+use maapetit_config::FishingScene;
 
 struct FishingEvidence {
     run: String,
@@ -63,7 +19,7 @@ struct FishingEvidence {
 #[derive(Clone, Copy)]
 enum Report {
     Final(Outcome),
-    Progress(FishingMode),
+    Progress(FishingScene),
     TreeChopping,
 }
 
@@ -147,7 +103,7 @@ impl Summary {
 
     /// A progress timer belongs to one running fishing task.
     pub(super) fn progress(
-        mode: FishingMode,
+        mode: FishingScene,
         start: i64,
         run: &crate::history::Run,
         task: Option<i64>,
@@ -155,9 +111,9 @@ impl Summary {
         Self {
             report: Some(RunReport::new(
                 match mode {
-                    FishingMode::Coastal => ReportOutcome::Coastal,
-                    FishingMode::InlandLake => ReportOutcome::InlandLake,
-                    FishingMode::BazaarBridge => ReportOutcome::BazaarBridge,
+                    FishingScene::Coast => ReportOutcome::Coastal,
+                    FishingScene::Pond => ReportOutcome::InlandLake,
+                    FishingScene::Bazaar => ReportOutcome::BazaarBridge,
                 },
                 run.trigger,
                 start,
@@ -933,12 +889,12 @@ mod tests {
     #[test]
     fn bazaar_interval_is_opt_in_and_bounded() {
         let mut task = json!({"taskName":"fishing_bazaar_bridge","optionValues":{}});
-        assert!(FishingMode::interval(&task).is_none());
+        assert!(maapetit_config::progress_interval(&task).is_none());
         task["optionValues"]["BazaarFishing_IntervalNotify"]["value"] = json!(true);
         assert_eq!(
-            FishingMode::interval(&task),
+            maapetit_config::progress_interval(&task),
             Some((
-                FishingMode::BazaarBridge,
+                maapetit_config::ProgressKind::Fishing(FishingScene::Bazaar),
                 std::time::Duration::from_secs(1800)
             ))
         );
@@ -951,21 +907,21 @@ mod tests {
             Value::Null,
         ] {
             task["optionValues"]["BazaarFishing_IntervalMinutes"]["values"]["minutes"] = input;
-            assert!(FishingMode::interval(&task).is_none());
+            assert!(maapetit_config::progress_interval(&task).is_none());
         }
         for minutes in [1, 9999] {
             task["optionValues"]["BazaarFishing_IntervalMinutes"]["values"]["minutes"] =
                 json!(minutes.to_string());
             assert_eq!(
-                FishingMode::interval(&task),
+                maapetit_config::progress_interval(&task),
                 Some((
-                    FishingMode::BazaarBridge,
+                    maapetit_config::ProgressKind::Fishing(FishingScene::Bazaar),
                     std::time::Duration::from_secs(60 * minutes)
                 ))
             );
         }
         task["optionValues"]["BazaarFishing_IntervalNotify"]["value"] = json!(false);
-        assert!(FishingMode::interval(&task).is_none());
+        assert!(maapetit_config::progress_interval(&task).is_none());
     }
 
     #[tokio::test]
@@ -1150,7 +1106,7 @@ mod tests {
         };
         let revision = config.commit(0, settings(true)).unwrap();
         let progress =
-            |job| Summary::progress(FishingMode::BazaarBridge, run.started_at, &run, job);
+            |job| Summary::progress(FishingScene::Bazaar, run.started_at, &run, job);
         let heading = "Galactic Bazaar Bridge fishing progress";
         write_ledger("running", 4);
         let summary = progress(Some(7));
@@ -1240,16 +1196,16 @@ mod tests {
         let config = AppConfigState::open(&root, &root);
         let save = |value| config.commit(config.snapshot().revision, value).unwrap();
         for (name, prefix, mode) in [
-            ("fishing_coastal", "CoastalFishing", FishingMode::Coastal),
+            ("fishing_coastal", "CoastalFishing", FishingScene::Coast),
             (
                 "fishing_inland_lake",
                 "InlandLakeFishing",
-                FishingMode::InlandLake,
+                FishingScene::Pond,
             ),
             (
                 "fishing_bazaar_bridge",
                 "BazaarFishing",
-                FishingMode::BazaarBridge,
+                FishingScene::Bazaar,
             ),
         ] {
             let toggle = format!("{prefix}_IntervalNotify");
@@ -1371,7 +1327,7 @@ mod tests {
         };
         let revision = config.commit(0, config_value(false)).unwrap();
         let run = Run::new("test", Trigger::Manual);
-        let summary = Summary::progress(FishingMode::InlandLake, run.started_at, &run, Some(1));
+        let summary = Summary::progress(FishingScene::Pond, run.started_at, &run, Some(1));
         let plan = summary.plan(&config).unwrap();
         summary
             .send_using(

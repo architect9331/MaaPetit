@@ -4,9 +4,11 @@ mod error;
 mod keychain;
 mod redact;
 pub use error::CommitError;
+mod progress;
+pub use progress::{notification_task, progress_interval, progress_options, FishingScene, ProgressKind};
 mod notification_revisions;
 pub use notification_revisions::{
-    channels as notification_channels, preference as notification_preference, progress_options,
+    channels as notification_channels, preference as notification_preference,
 };
 mod config_secrets;
 mod credential;

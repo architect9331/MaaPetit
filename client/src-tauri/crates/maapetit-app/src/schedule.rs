@@ -105,10 +105,18 @@ fn due(config: &Value, now: DateTime<Local>) -> Vec<Trigger> {
 }
 
 /// Only the current local minute is eligible. Never catch up stale actions after sleep.
-pub async fn run(config: Arc<AppConfigState>, mut dispatch: impl FnMut(Trigger)) {
+pub async fn run(config: Arc<AppConfigState>, dispatch: impl FnMut(Trigger)) {
+    run_with_clock(config, Local::now, dispatch).await;
+}
+
+pub(super) async fn run_with_clock(
+    config: Arc<AppConfigState>,
+    clock: impl Fn() -> DateTime<Local>,
+    mut dispatch: impl FnMut(Trigger),
+) {
     let mut checked = None;
     loop {
-        let now = Local::now();
+        let now = clock();
         let snapshot = config.snapshot();
         let stamp = (now.timestamp().div_euclid(60), snapshot.revision);
         if checked != Some(stamp) {
@@ -137,12 +145,8 @@ mod tests {
     use serde_json::json;
     #[test]
     fn first_policy_wins_across_restarts_and_expired_claims_are_pruned() {
-        let now = Local::now();
-        let root = std::env::temp_dir().join(format!(
-            "maapetit-schedule-{}-{}",
-            std::process::id(),
-            now.timestamp_micros()
-        ));
+        let now = DateTime::from_timestamp(1_800_000_000, 0).unwrap().with_timezone(&Local);
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         let mut policy = json!({"enabled":true,"name":"first","weekdays":[now.weekday().num_days_from_sunday()],"times":[now.format("%H:%M").to_string()]});
         let first = policy.clone();
         policy["name"] = json!("second");

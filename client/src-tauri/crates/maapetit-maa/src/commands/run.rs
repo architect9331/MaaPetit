@@ -789,7 +789,7 @@ impl TaskGroup {
                 return None;
             }
             let detail = tasker.get_task_detail(event.task).ok()??;
-            let scene = crate::FishingScene::running(&detail)?;
+            let scene = crate::no_catch::running(&detail)?;
             if !owned()
                 || !matches!(latest.has_changed(), Ok(false))
                 || *latest.borrow() != Some(event)
