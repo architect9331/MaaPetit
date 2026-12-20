@@ -352,7 +352,8 @@ class ChartTracker:
     def tempo(self) -> float | None:
         """The session's bar: fitted once locked, else the known chart's, else the only
         tempo still alive (on an approximate start: the only one placed), else the tempo a
-        countdown fitted alone; None while several are possible."""
+        countdown fitted alone while any of its charts is alive; None while several are
+        possible."""
         if self._fit is not None:
             return self._fit[1]
         group = self._tempo_group()
@@ -445,7 +446,7 @@ class ChartTracker:
         if best is None:
             self.rejection = Rejection("", (), "unplaced" if unplaced and not columns else "none", 0.0, 0, 0)
             return None
-        self._prune(best[0])
+        self._prune(best[0], set(columns))
         plan = self._plan(best, columns, evidence, detections, whooshes)
         if plan is not None:
             plan.correction = plan.listen - float(listen)
@@ -555,7 +556,7 @@ class ChartTracker:
             if self._alive[c].any() and self._group_of[c] in placed_groups:
                 best = max(best, float(np.max(np.where(self._alive[c], self._totals(c), -np.inf))))
         if np.isfinite(best):
-            self._prune(best)
+            self._prune(best, placed_groups)
 
     def keys(self, plan: RoundPlan, evidence: Evidence) -> RoundPlan:
         """Re-read the key scores of ``plan`` and choose its keys under its pattern.
@@ -602,7 +603,10 @@ class ChartTracker:
                 groups = {g for g in groups if g in self._grids and self._grids[g][1][2]}
             if len(groups) == 1:
                 return groups.pop()
-        return self._countdown_group
+        g = self._countdown_group
+        if g is not None and any(self._group_of[c] == g and self._alive[c].any() for c in range(len(self.charts))):
+            return g
+        return None
 
     def _grid_of(
         self, group: int, whooshes: Sequence[float], detections: Sequence[Detection]
@@ -822,9 +826,12 @@ class ChartTracker:
             total = total + m
         return total
 
-    def _prune(self, best: float) -> None:
+    def _prune(self, best: float, groups: set[int]) -> None:
+        """Drop the hypotheses more than ``PRUNE`` below ``best``, in the tempo ``groups``
+        that were scored: a tempo not placed yet holds only its priors, and a wrong tempo
+        that happens to fit first must not end it before its own notes are scored."""
         for c in range(len(self.charts)):
-            if self._alive[c].any():
+            if self._group_of[c] in groups and self._alive[c].any():
                 self._alive[c] &= self._totals(c) >= best - PRUNE
 
     def _plan(

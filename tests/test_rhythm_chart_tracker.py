@@ -7,7 +7,7 @@ import unittest
 from dataclasses import dataclass, field
 
 from maapetit.agent import rhythm_charts as rc
-from maapetit.agent.rhythm_chart_tracker import ChartTracker, RoundPlan
+from maapetit.agent.rhythm_chart_tracker import PRUNE, ChartTracker, RoundPlan
 
 LIBRARY = rc.load_library()
 
@@ -276,6 +276,45 @@ class TrackerTest(unittest.TestCase):
                 self.assertEqual(tracker.countdown_counts(c.bar / (8 if half else 4)), 8 if half else 4)
         for period in (None, 0.0, 0.3, 0.6):        # fits no tempo either way
             self.assertIsNone(tracker.countdown_counts(period))
+
+    def test_a_countdown_tempo_whose_charts_are_all_dropped_is_no_tempo(self) -> None:
+        # A misheard 3-2-1 fitted one tempo alone; once the rounds have ruled out all
+        # of its charts, it must not keep driving the phase clock.
+        tracker = ChartTracker(LIBRARY)
+        tracker.note_countdown(chart(12).bar / 4)
+        self.assertAlmostEqual(tracker.tempo() or 0.0, chart(12).bar, delta=0.002)
+        for c, alive in zip(tracker.charts, tracker._alive):
+            if abs(c.bar / chart(12).bar - 1.0) < 0.01:
+                alive[:] = False
+        self.assertIsNone(tracker.tempo())
+
+    def test_pruning_spares_tempos_not_placed_yet(self) -> None:
+        # On a banner start only the tempos whose grid the notes placed are scored. One
+        # that fits by chance and leads by more than PRUNE (a prior gives the lead here)
+        # must not end the others, which hold only their priors until their own notes are
+        # scored.
+        c = chart(12)
+        song = play(c, rounds=5, seed=3)
+        tracker = ChartTracker(LIBRARY)
+        tracker.begin(song.listens[0])
+        own = tracker._group_of[c.number - 1]
+        real = tracker._grid_of
+
+        def only_own(group: int, whooshes, detections):
+            anchor, bar, placed = real(group, whooshes, detections)
+            return anchor, bar, placed and group == own
+
+        tracker._grid_of = only_own   # type: ignore[method-assign]
+        tracker._prior[c.number - 1][0] += PRUNE
+        song.evidence.final = song.listens[-1] + 2 * c.bar
+        tracker.advance(song.evidence)
+        mine = [i for i in range(len(tracker.charts)) if tracker._group_of[i] == own]
+        others = [i for i in range(len(tracker.charts)) if tracker._group_of[i] != own]
+        self.assertGreater(max(float(max(tracker._totals(i))) for i in mine), PRUNE)
+        self.assertTrue(others)
+        self.assertTrue(all(tracker._alive[i].any() for i in others))
+        self.assertTrue(tracker._alive[c.number - 1][0])
+        self.assertFalse(all(tracker._alive[i].all() for i in mine))   # pruned where scored
 
     def test_rounds_settle_the_tempo_on_their_own_clock(self) -> None:
         # No countdown, whooshes masked, and the session never asks: scoring each
