@@ -46,11 +46,12 @@ def test_host_back_requires_purple_ears_above_pink_head():
     assert box == (360, 130, 60, 40)
 
 
-@pytest.mark.parametrize(("offset", "key"), [(-0.25, "left"), (0.25, "right")])
-def test_occlusion_after_turn_widens_view_before_walking(monkeypatch, offset, key):
+@pytest.mark.parametrize("offset", [-0.25, 0.25])
+def test_occlusion_after_turn_widens_view_before_walking(monkeypatch, offset):
     runner = object.__new__(rhythm.RhythmChallenge)
-    runner._last_target_offset = None
+    runner._last_target_side = None
     runner._search_dx = 150
+    runner._approach_margin = 0.13
     runner._widened_view = False
     runner._foreground_guard = Mock()
     runner.hold_key = Mock()
@@ -62,10 +63,26 @@ def test_occlusion_after_turn_widens_view_before_walking(monkeypatch, offset, ke
     targets.locate.side_effect = [(offset, 0.85), (None, 0.65), (None, 0.65), (None, 0.65)]
     for _ in range(4):
         runner._approach_target(targets, np.zeros((10, 10, 3), np.uint8))
-    assert turn.call_count == 2
-    assert all(call.args[1] * offset > 0 for call in turn.call_args_list)
-    runner.hold_key.assert_called_once_with(key, 0.16)
+    assert turn.call_count == 3
+    assert turn.call_args_list[0].args[1] * offset > 0
+    assert turn.call_args_list[1].args[1] * offset < 0
+    assert turn.call_args_list[2].args[1] * offset > 0
+    runner.hold_key.assert_not_called()
     runner.scroll.assert_called_once_with(640, 360, dy=-240, steps=2)
+
+
+@pytest.mark.parametrize("offset", [-0.14, 0.12, -0.105, 0.158])
+def test_walks_forward_with_target_visible_on_one_side(monkeypatch, offset):
+    runner = runtime()
+    runner._approach_margin = 0.13
+    runner._search_dx = 150
+    targets = Mock()
+    targets.locate.return_value = (offset, 0.8)
+    turn = Mock()
+    monkeypatch.setattr(rhythm, "relative_camera", turn)
+    rhythm.RhythmChallenge._approach_target(runner, targets, runner.capture())
+    runner.hold_key.assert_called_once_with("forward", 0.22)
+    turn.assert_not_called()
 
 
 def test_recent_costume_can_bridge_two_frames_of_head_occlusion():

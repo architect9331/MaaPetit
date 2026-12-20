@@ -222,8 +222,9 @@ class RhythmChallenge(Runtime):
         return completed == rounds
 
     def _signup(self, targets: SignupTargets, vision: RhythmVision, *, first: bool) -> bool:
-        self._last_target_offset = None
+        self._last_target_side = None
         self._search_dx = 150
+        self._approach_margin = 0.13
         self._widened_view = False
         targets.body_patch = None
         submitted_at: float | None = None
@@ -288,26 +289,34 @@ class RhythmChallenge(Runtime):
         self._foreground_guard(require_foreground=True)
         session = active_session()
         if session and session.generation != self._viewport_generation:
-            self._last_target_offset = None
+            self._last_target_side = None
             targets.body_patch = None
             return
-        if offset is None and self._last_target_offset is not None:
-            last_offset = self._last_target_offset
+        if offset is None and self._last_target_side is not None:
+            last_side = self._last_target_side
             if not self._widened_view:
                 self._widened_view = True
                 self._trace("目标被遮挡，拉远镜头后重新定位", frame)
                 self.scroll(640, 360, dy=-240, steps=2)
             else:
-                self._last_target_offset = None
-                key = "left" if last_offset < 0 else "right"
-                self._trace(f"目标仍不可见，短距离侧移 {key} 后重新定位", frame)
-                self.hold_key(key, 0.16)
+                self._last_target_side = None
+                # Reveal the last visible side without moving the character.
+                self._approach_margin = min(0.20, self._approach_margin + 0.03)
+                dx = -85 * last_side
+                self._trace(f"目标仍被遮挡，朝外调整镜头 dx={dx}", frame)
+                relative_camera(self.controller, dx, 0)
             return
+        error = None
         if offset is not None:
-            self._last_target_offset = offset
-            self._search_dx = -100 if offset < 0 else 100
-        if offset is None or abs(offset) > 0.035:
-            dx = self._search_dx if offset is None else round(max(-300, min(300, offset * 1200)))
+            # Use Alai's visible side as the reference. A near-centre detection
+            # keeps the previous side so tiny offsets do not reverse the turn.
+            side = self._search_dx if abs(offset) < 0.025 else offset
+            sign = -1 if side < 0 else 1
+            self._last_target_side = sign
+            self._search_dx = sign * 100
+            error = offset - sign * self._approach_margin
+        if error is None or abs(error) > 0.035:
+            dx = self._search_dx if error is None else round(max(-300, min(300, error * 1200)))
             self._trace(f"转向 dx={dx} 匹配度={score:.3f}", frame, repeat=1.0)
             if not relative_camera(self.controller, dx, 0):
                 self.log("节奏挑战：视角调整未成功。", detail=True)
