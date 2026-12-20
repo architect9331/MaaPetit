@@ -453,6 +453,8 @@ class RhythmAudioRuntime:
                 self.beat_period = found[1]
                 if self.tracker is not None:
                     self.tracker.note_countdown(found[1])
+                    # The slow songs count half beats: their bar is 8 beeps, not 4.
+                    self._beats_per_bar = self.tracker.countdown_counts(found[1])
         if song is not None and self.tracker is not None:
             from_start = (song.opening and initial_phase == "LISTEN" and initial_ts is not None
                           and 0.0 <= initial_ts - song.seen_at <= SONG_START_SEC)

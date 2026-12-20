@@ -268,6 +268,15 @@ class TrackerTest(unittest.TestCase):
         tracker.note_countdown(0.3)                 # fits no tempo
         self.assertIsNone(tracker.tempo())
 
+    def test_a_countdown_spacing_says_how_many_counts_make_a_bar(self) -> None:
+        tracker = ChartTracker(LIBRARY)
+        for c in LIBRARY.charts:
+            half = bool(c.count_in) and c.count_in[-1] > -0.5   # the last beep on the whoosh
+            with self.subTest(chart=c.number):
+                self.assertEqual(tracker.countdown_counts(c.bar / (8 if half else 4)), 8 if half else 4)
+        for period in (None, 0.0, 0.3, 0.6):        # fits no tempo either way
+            self.assertIsNone(tracker.countdown_counts(period))
+
     def test_rounds_settle_the_tempo_on_their_own_clock(self) -> None:
         # No countdown, whooshes masked, and the session never asks: scoring each
         # tempo's rounds as their evidence completes still leaves one tempo.

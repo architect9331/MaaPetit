@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import re
 import unittest
 from collections import deque
 from pathlib import Path
@@ -1175,20 +1176,32 @@ class TestRhythmSessionAudioChart(unittest.TestCase):
 
 
 class TestBarOutlierFilter(unittest.TestCase):
-    def test_audio_beat_rejects_failed_bar(self) -> None:
-        value, corrected = rv.sanitize_bar_duration(8.39, [2.80, 2.80], 0.709)
+    def test_the_audio_bar_rejects_a_failed_bar(self) -> None:
+        value, corrected = rv.sanitize_bar_duration(8.39, [2.80, 2.80], 2.836)
         self.assertTrue(corrected)
         self.assertAlmostEqual(value, 2.836, delta=1e-6)
 
     def test_normal_bar_is_kept(self) -> None:
-        value, corrected = rv.sanitize_bar_duration(2.82, [2.80, 2.80], 0.709)
+        value, corrected = rv.sanitize_bar_duration(2.82, [2.80, 2.80], 2.836)
         self.assertFalse(corrected)
         self.assertAlmostEqual(value, 2.82)
 
-    def test_history_fallback_without_audio_beat(self) -> None:
+    def test_measured_median_without_the_audio_bar(self) -> None:
         value, corrected = rv.sanitize_bar_duration(8.39, [2.80, 2.82, 2.80])
         self.assertTrue(corrected)
         self.assertAlmostEqual(value, 2.80)
+
+    def test_too_few_measured_bars_check_nothing(self) -> None:
+        # The first bar was measured short (its banner seen 0.6 s late): until three
+        # intervals are in, none is a reference.
+        for measured in ([], [1.34], [1.34, 1.94]):
+            with self.subTest(measured=measured):
+                self.assertEqual(rv.sanitize_bar_duration(1.94, measured), (1.94, False))
+
+    def test_one_skewed_bar_does_not_become_the_reference(self) -> None:
+        self.assertEqual(rv.sanitize_bar_duration(1.94, [1.34, 1.94, 1.94]), (1.94, False))
+        # Nor do two failed bars among the last five.
+        self.assertEqual(rv.sanitize_bar_duration(1.94, [1.94, 5.8, 1.94, 3.9, 1.94]), (1.94, False))
 
 
 class TestRhythmSessionAudioOnly(unittest.TestCase):
@@ -1220,6 +1233,75 @@ class TestRhythmSessionAudioOnly(unittest.TestCase):
         self.assertEqual([vk for vk, _ in downs], [ord("A")])
         self.assertAlmostEqual(downs[0][1], 100.0 + 2.2 + 0.5 + rv.AUDIO_REPLAY_BIAS, delta=0.03)
         self.assertEqual(res.notes_played, 1)
+
+    def test_a_half_beat_count_in_checks_bars_against_the_audio_bar(self) -> None:
+        # The slow songs count in on half beats: four beeps make half a bar. The bar check
+        # must use the session's bar, or every round would move half a bar.
+        clock = [100.0]
+        audio = _FakeAudio(clock, [(102.82, "LISTEN"), (105.65, "PLAY"), (108.47, "LISTEN"), (111.29, "PLAY")])
+        audio.beat_period = 0.3529
+        audio.bar_period = 2.8233
+        logs: list[str] = []
+        res, _ = _run_audio_session(clock, audio, log_fn=logs.append)
+
+        self.assertEqual(res.rounds, 2)
+        self.assertFalse([line for line in logs if "小节间隔异常" in line], logs)
+        self.assertAlmostEqual(res.avg_bar_sec, 2.82, delta=0.03)
+
+
+class TestRhythmSessionVisionBars(unittest.TestCase):
+    def test_a_first_bar_measured_short_leaves_the_later_bars_alone(self) -> None:
+        # Audio off, 1.94 s bars. The first LISTEN banner is seen 0.6 s late, so the first
+        # interval measures 1.34 s; the later rounds keep the bars they measure.
+        bar = 1.94
+        clock = [100.6]
+        idle = {"pose": "IDLE", "score": 0.88, "margin": 0.25}
+
+        class PoseVision:
+            def detect_banner_fast(self, frame):
+                return frame["phase"]
+
+            def extract_host_crop(self, frame):
+                self.sample = frame["crop"]
+                return np.zeros((198, 158, 3), dtype=np.uint8)
+
+            def classify_host_crop_detail(self, crop):
+                return self.sample["pose"], self.sample["score"], self.sample["margin"]
+
+        def capture():
+            clock[0] += 0.016
+            k, off = divmod(clock[0] - 100.0, bar)
+            if k >= 8:
+                return {"phase": None, "crop": idle}
+            if k % 2 == 1:
+                return {"phase": "PLAY", "crop": idle}
+            if 0.80 <= off < 1.00:
+                return {"phase": "LISTEN", "crop": {"pose": "W", "score": 0.92, "margin": 0.30}}
+            return {"phase": "LISTEN", "crop": idle}
+
+        logs: list[str] = []
+        with mock.patch.object(rv, "_compute_fps_invariant_motion", lambda hist, ts, crop: 5.0):
+            res = rv.run_rhythm_session(
+                _FakeAdapter(),
+                _FakeController(clock),
+                PoseVision(),
+                capture_frame=capture,
+                sleep_fn=_virtual_sleep(clock),
+                is_stopped=lambda: False,
+                now_fn=lambda: clock[0],
+                initial_phase="LISTEN",
+                initial_frame={"phase": "LISTEN", "crop": idle},
+                initial_ts=100.6,
+                log_fn=logs.append,
+            )
+
+        bars = [float(m) for m in re.findall(r"视觉识别到 \S+（小节 ([0-9.]+)s", "\n".join(logs))]
+        self.assertEqual(res.rounds, 4)
+        self.assertFalse([line for line in logs if "小节间隔异常" in line], logs)
+        self.assertEqual(len(bars), 4, logs)
+        self.assertAlmostEqual(bars[0], 1.34, delta=0.03)
+        for measured in bars[1:]:
+            self.assertAlmostEqual(measured, bar, delta=0.03)
 
 
 _CHART = rc.load_library().charts[2]   # 03 星空漫游指北·困难, 13 rounds

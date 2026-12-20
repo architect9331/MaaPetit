@@ -304,6 +304,15 @@ class ChartTracker:
                     self._prior[c] += TEMPO_MISMATCH_PRIOR
         self._countdown_group = fitting.pop() if len(fitting) == 1 else None
 
+    def countdown_counts(self, period: float | None) -> int | None:
+        """Counts per bar of a 3-2-1 ``period`` apart: 4, or 8 for the slow songs that count
+        half beats, when its spacing fits the library's tempos (within ``note_countdown``'s
+        tolerance) one way only; None when it fits both ways or neither."""
+        if not period or period <= 0.0:
+            return None
+        ways = {n for n in (4, 8) for bar in self._group_bar if abs(n * period / bar - 1.0) <= COUNTDOWN_TEMPO_TOL}
+        return ways.pop() if len(ways) == 1 else None
+
     def know(self, numbers: Sequence[int], *, from_start: bool = False) -> bool:
         """The song card named the charts ``numbers`` (one song): score only their
         hypotheses (see Known chart in the module docstring). ``from_start``: the session

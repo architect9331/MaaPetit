@@ -201,6 +201,11 @@ INITIAL_BAR_CALIB_MIN_SEC = 2.20
 INITIAL_BAR_CALIB_MAX_EST_SEC = 3.55
 INITIAL_BAR_CALIB_ONSET_LAG_SEC = 0.030
 
+# Without the audio bar, a bar interval is checked against the median of the last
+# BAR_REFERENCE_LAST measured ones once BAR_REFERENCE_MIN are there (sanitize_bar_duration).
+BAR_REFERENCE_MIN = 3
+BAR_REFERENCE_LAST = 5
+
 VK_MAP: dict[str, int] = {
     "A": ord("A"),
     "W": ord("W"),
@@ -622,24 +627,25 @@ def _evaluate_retrigger(
 
 def sanitize_bar_duration(
     bar_dur: float,
-    history: list[float],
-    audio_beat_period: float | None = None,
+    measured: list[float],
+    reference_bar: float | None = None,
 ) -> tuple[float, bool]:
     """Reject a single failed-bar interval and fall back to the stable bar.
 
-    A missed LISTEN/PLAY transition can turn one bar into 2-3 bars. The beat clock
-    (audio mode) or the recent bar median is the reference; the failed interval is
-    replaced instead of polluting ``bar_durations`` and the chart window.
+    A missed LISTEN/PLAY transition can turn one bar into 2-3 bars. The reference is
+    ``reference_bar`` (audio mode: the beat clock's bar), else the median of the last
+    ``BAR_REFERENCE_LAST`` ``measured`` intervals once ``BAR_REFERENCE_MIN`` are there.
+    ``measured`` holds the intervals as measured, never the replacements, so one skewed
+    bar (a first banner seen late) cannot become the reference of every later round.
     """
     reference = None
-    if audio_beat_period and audio_beat_period > 0.0:
-        reference = audio_beat_period * 4.0
-    elif history:
-        recent = sorted(history[-4:])
+    if reference_bar and reference_bar > 0.0:
+        reference = reference_bar
+    elif len(measured) >= BAR_REFERENCE_MIN:
+        recent = sorted(measured[-BAR_REFERENCE_LAST:])
         reference = recent[len(recent) // 2]
-    if reference and reference > 0.0:
-        if not (0.70 * reference <= bar_dur <= 1.40 * reference):
-            return reference, True
+    if reference and not (0.70 * reference <= bar_dur <= 1.40 * reference):
+        return reference, True
     return bar_dur, False
 
 
@@ -1169,7 +1175,10 @@ def run_rhythm_session(
 
     rounds = 0
     notes_played = 0
+    # The bars the rounds ran on, and the LISTEN-to-PLAY intervals as measured (the
+    # reference of sanitize_bar_duration without the audio bar).
     bar_durations: list[float] = []
+    measured_bars: list[float] = []
     # This round's foreground key-downs: (delivered minus planned, time to deliver).
     press_timing: list[tuple[float, float]] = []
 
@@ -1579,11 +1588,13 @@ def run_rhythm_session(
                     phase_entered_at = ts
                     if prev_phase == "LISTEN" and t_listen > 0.0:
                         raw_bar_dur = ts - t_listen
-                        bar_dur, corrected = sanitize_bar_duration(
-                            raw_bar_dur,
-                            bar_durations,
-                            audio.beat_period if audio_active and audio is not None else None,
-                        )
+                        reference_bar = None
+                        if audio_active and audio is not None:
+                            try:
+                                reference_bar = audio.bar_period
+                            except Exception:
+                                reference_bar = None
+                        bar_dur, corrected = sanitize_bar_duration(raw_bar_dur, measured_bars, reference_bar)
                         if corrected:
                             t_listen = ts - bar_dur
                             if log_fn is not None:
@@ -1622,6 +1633,8 @@ def run_rhythm_session(
                             note_source = "视觉"
                         if 0.8 <= bar_dur <= 6.0:
                             bar_durations.append(bar_dur)
+                        if 0.8 <= raw_bar_dur + cal_delta <= 6.0:
+                            measured_bars.append(raw_bar_dur + cal_delta)
                         next_note_idx = 0
                         rounds += 1
                         if log_fn is not None:

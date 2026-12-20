@@ -714,6 +714,21 @@ class TestRuntimeCharts(unittest.TestCase):
         self.assertEqual(rt.banner_phase(12.85), "PLAY")
         self.assertAlmostEqual(rt.bar_period or 0.0, 2.8233, delta=0.001)
 
+    def test_a_half_beat_count_in_makes_a_bar_of_eight_beeps(self) -> None:
+        # The session checks its bars against ``bar_period``: it must stay the whole bar
+        # when the tracker no longer gives the countdown's tempo (its charts pruned).
+        for period, beats, bar in ((0.3529, 8, 2.8233), (0.7059, 4, 2.8233), (0.6, None, 2.4)):
+            with self.subTest(period=period):
+                rt, capture = _started_runtime()
+                capture.push(time.perf_counter() - 1.0, samples=np.full(HOP, 0.1))
+                with mock.patch.object(rar, "beat_from_countdown", return_value=(0.0, period)):
+                    self.assertTrue(rt.begin_session())
+                rt.end_session()
+                self.assertEqual(rt._beats_per_bar, beats)
+                assert rt.tracker is not None
+                with mock.patch.object(rt.tracker, "tempo", return_value=None):
+                    self.assertAlmostEqual(rt.bar_period or 0.0, bar, delta=0.002)
+
     def test_a_whoosh_spacing_estimate_goes_on_the_library_tempo(self) -> None:
         rt = rar.RhythmAudioRuntime(bar=2.0)
         rt.beat_period = 0.5   # 2.0 s measured; the library's nearest tempo is 2.0339 s
