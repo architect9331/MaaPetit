@@ -784,11 +784,12 @@ class Controller:
         self.ledger = Ledger(self.folder, uid, server_day_key)
         selection = self.selection
         base, canvas = selection.load(self.folder)
-        grid, floor = terrain(canvas, selection)
+        obstacles = selection.obstacles(self.folder)
+        grid, floor = terrain(canvas, selection, obstacles=obstacles)
         trees = [Tree(f"T{i:02}", p, 1, 40.) for i, p in enumerate(selection.trees, 1)]
         attempted, credited = self.ledger.selection_status(selection.version, trees)
         navigator = Route(trees, attempted, heading=self.opts.heading, interval=160,
-                          grid=grid, floor=floor, atlas=canvas)
+                          grid=grid, floor=floor, atlas=canvas, obstacles=obstacles)
         self.goal = len(navigator.remaining)
         pending = self.ledger.returns(selection.version, trees, navigator.remaining)
         self.status("核对路线")

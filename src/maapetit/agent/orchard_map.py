@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 import hashlib
 import heapq
@@ -187,6 +187,7 @@ def publish(folder: Path, atlas: Atlas, start: Point) -> Path:
     _replace(folder / "atlas.png", canvas)
     image = base64.b64encode(cv2.imencode(".jpg", atlas.image)[1]).decode("ascii")
     points = [[round(p.x + OX), round(p.y + OY)] for p in atlas.points]
+    _replace(folder / "candidates.json", json.dumps({"version": token, "points": points}).encode("utf8"))
     state = dict(version=token, image=image, points=points, start=[round(start.x + OX), round(start.y + OY)],
                  origin=[OX, OY], views=len(atlas.frames))
     path = folder / "picker.html"
@@ -209,18 +210,25 @@ def _replace(path: Path, payload: bytes) -> None:
         temp.unlink(missing_ok=True)
 
 
+def _picker_state(path: Path) -> dict[str, object] | None:
+    try:
+        _, sep, raw = path.read_text(encoding="utf8").partition("const data=")
+        if not sep:
+            return None
+        state, _ = json.JSONDecoder().raw_decode(raw)
+    except (FileNotFoundError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(state, dict):
+        return None
+    return dict(state)
+
+
 def update_progress(folder: Path, token: str, day: str, markers: list[list[object]], *,
                     legend: Mapping[str, tuple[str, str]] | None = None) -> None:
     """图例由调用方提供。页面不是记录来源，缺失或损坏时留给下次扫描重建。"""
     path = folder / "picker.html"
-    try:
-        _, sep, raw = path.read_text(encoding="utf8").partition("const data=")
-        if not sep:
-            return
-        state, _ = json.JSONDecoder().raw_decode(raw)
-    except (FileNotFoundError, UnicodeDecodeError, json.JSONDecodeError):
-        return
-    if isinstance(state, dict) and state.get("version") == token:
+    state = _picker_state(path)
+    if state is not None and state.get("version") == token:
         state["progress"] = {"day": day, "trees": markers, "legend": dict(legend or {})}
         _write_picker(path, state)
 
@@ -260,6 +268,37 @@ class Selection:
         if any(a.distance(b) < 16 for i, a in enumerate(trees) for b in trees[i + 1:]):
             raise OrchardError("选中的树位重叠，请复核")
         return cls(groups[0], trees, blocked)
+
+    def obstacles(self, folder: Path) -> list[Point]:
+        """旧地图只在选树页保存候选。两种格式都使用画布坐标，只接受当前版本。"""
+        try:
+            data = json.loads((folder / "candidates.json").read_text(encoding="utf8"))
+        except FileNotFoundError:
+            data = _picker_state(folder / "picker.html")
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise OrchardError("候选树位文件损坏，请重新扫描") from error
+        if not isinstance(data, dict) or data.get("version") != self.version:
+            raise OrchardError("缺少当前地图的候选树位，请重新扫描")
+        points = data.get("points")
+        if not isinstance(points, list):
+            raise OrchardError("候选树位列表无效，请重新扫描")
+        obstacles: list[Point] = []
+        matched: set[Point] = set()
+        for pair in points:
+            if (not isinstance(pair, list) or len(pair) != 2
+                    or type(pair[0]) is not int or type(pair[1]) is not int
+                    or not (0 <= pair[0] < ATLAS_SIZE[1] and 0 <= pair[1] < ATLAS_SIZE[0])):
+                raise OrchardError("候选树位坐标无效，请重新扫描")
+            p = Point(pair[0] - OX, pair[1] - OY)
+            # 手动补标允许少量偏差，与每日记录识别同一棵树的范围一致。
+            near = [target for target in self.trees if p.distance(target) < 12]
+            if not near:
+                obstacles.append(p)
+            elif len(near) > 1 or near[0] in matched:
+                raise OrchardError("补标点与候选树位不能一一对应，请复核选树位置")
+            else:
+                matched.add(near[0])
+        return obstacles
 
     def load(self, folder: Path) -> tuple[Frame, Frame]:
         try:
@@ -322,7 +361,7 @@ def clear_segment(grid: Frame, start: Point, end: Point) -> bool:
     return True
 
 
-def terrain(image: Frame, selection: Selection) -> tuple[Frame, Frame]:
+def terrain(image: Frame, selection: Selection, *, obstacles: Sequence[Point] = ()) -> tuple[Frame, Frame]:
     """保留禁行地面和树干两层，允许角色从刚砍完的树旁原路离开。"""
     b, g, r = cv2.split(image.astype(np.int16))
     # 水面、黑色未知区和强蓝色边缘不可通行。地图颜色不能证明两个格子等高。
@@ -335,6 +374,8 @@ def terrain(image: Frame, selection: Selection) -> tuple[Frame, Frame]:
     for p in selection.blocked:
         cv2.circle(floor, cell(p), 4, (0,), -1)
     grid = floor.copy()
+    for p in obstacles:
+        cv2.circle(grid, cell(p.tree_foot()), 1, (0,), -1)
     for p in selection.trees:
         if not walkable(floor, p):
             raise OrchardError("所选树位落在禁行区、未扫描区域或水面，请重新选择")

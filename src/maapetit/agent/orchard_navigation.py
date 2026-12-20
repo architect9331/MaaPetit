@@ -1,7 +1,7 @@
 """林区短程导航。只接收地图观测和已执行动作，不持有游戏窗口或输入设备。"""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import math
 
@@ -59,10 +59,11 @@ class Route:
     """每次只交付一棵已对齐的树。执行方反馈实际落点，走位期间保持同一目标。"""
 
     def __init__(self, trees: list[Tree], attempted: set[str], *, heading: int, interval: int,
-                 grid: Frame, floor: Frame, atlas: Frame | None = None):
+                 grid: Frame, floor: Frame, atlas: Frame | None = None, obstacles: Sequence[Point] = ()):
         if grid.shape != floor.shape:
             raise OrchardError("地面与树木地图不一致")
-        self.trees = trees
+        # 只对所选树生成目标。站位、朝向和树脚复查仍需避开全部树干。
+        self.trees = trees + [Tree(f"obstacle-{i}", p, 1, 40.) for i, p in enumerate(obstacles)]
         self.remaining = {t.name: t.center for t in trees if t.name not in attempted}
         self.heading, self.interval = heading, interval
         self.grid, self.floor = grid, floor
