@@ -51,6 +51,7 @@ class SignSearch:
             ("signup_sign.png", widths),
             ("signup_sign_stage.png", widths + (33,)),
             ("signup_sign_plaza.png", widths + (40,)),
+            ("signup_sign_plaza_angle.png", (45, 50, 55)),
             ("signup_sign_stage_face.png", widths),
             ("signup_sign_stage_board.png", widths),
             ("signup_sign_side.png", (23, 24, 30, 31, 33)),
