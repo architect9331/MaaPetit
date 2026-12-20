@@ -281,8 +281,8 @@ class GlenSellVisionFixtureTests(unittest.TestCase):
                 node_cfg = override["MaaPetit_Daily_OCR"]
                 assert isinstance(node_cfg, dict)
                 self.calls.append({"shape": image.shape, "override": node_cfg})
-                # Preprocessed crop is much smaller than the full 720x1280 frame
-                if image.shape[0] < 100:
+                # Both inputs are now cropped. The preprocessed badge is monochrome.
+                if (image[:, :, 0] == image[:, :, 2]).all():
                     return _FakeDetail(self.pre_text, self.pre_score) if self.pre_text else None
                 return _FakeDetail(self.raw_text, self.raw_score) if self.raw_text else None
 

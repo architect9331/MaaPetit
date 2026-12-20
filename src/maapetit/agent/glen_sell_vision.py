@@ -493,8 +493,11 @@ def read_number(
     run_recognition = getattr(context, "run_recognition", None)
     if not callable(run_recognition):
         return (None, 0.0)
+    # The agent transmits the entire image to Maa even for only_rec with an ROI.
+    if roi is not None:
+        image = np.ascontiguousarray(_crop(image, roi))
     h, w = image.shape[:2]
-    roi_list = [int(v) for v in roi] if roi is not None else [0, 0, int(w), int(h)]
+    roi_list = [0, 0, int(w), int(h)]
     override = {
         "MaaPetit_Daily_OCR": {
             "recognition": "OCR",
