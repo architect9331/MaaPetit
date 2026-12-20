@@ -50,6 +50,7 @@ class _FallbackSentinel(enum.Enum):
 _DEFAULT_FALLBACK_CLIENT_ID_PATH: Final = _FallbackSentinel.USE_DEFAULT
 UPLOAD_TIMEOUT_SEC = 6.0
 MAX_EVENT_BYTES = 4096
+MAX_DICT_KEYS = 64
 
 ALLOWED_KINDS = frozenset(
     {
@@ -140,7 +141,7 @@ def _sanitize_value(value, *, depth: int = 0):
         return [_sanitize_value(v, depth=depth + 1) for v in list(value)[:20]]
     if isinstance(value, Mapping):
         out: dict[str, object] = {}
-        for k, v in list(value.items())[:32]:
+        for k, v in list(value.items())[:MAX_DICT_KEYS]:
             ks = str(k).strip()[:40]
             if not ks:
                 continue

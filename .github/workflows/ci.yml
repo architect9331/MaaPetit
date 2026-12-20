@@ -63,12 +63,14 @@ jobs:
               - '.github/workflows/ci.yml'
             client:
               - 'client/src/**'
+              - 'client/tests/**'
               - 'client/public/**'
               - 'client/index.html'
               - 'client/package.json'
               - 'client/pnpm-lock.yaml'
               - 'client/tsconfig*.json'
               - 'client/vite.config.*'
+              - 'client/vitest.config.*'
               - '.node-version'
               - '.github/workflows/ci.yml'
             rust:

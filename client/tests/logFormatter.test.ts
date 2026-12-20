@@ -147,6 +147,9 @@ describe('conservative redaction', () => {
     expect(redactSensitiveText('SendKey scx-475415-AbCdEfGhIjKlMnOpQrStUvWx')).toBe('SendKey ***');
     expect(redactSensitiveText('value SCX-535273-Ab3Ab3Ab3Ab3Ab3Ab3Ab3Ab3')).toBe('value ***');
     expect(redactSensitiveText('sendKey=scx-475415-AbCdEfGhIjKlMnOpQrStUvWx')).toBe('sendKey=***');
+    expect(redactSensitiveText('https://475415.max.ft07.com/v1/send')).toBe('https://***/v1/send');
+    expect(redactSensitiveText('错误_scx-475415-AbCdEfGhIjKlMnOpQrStUvWx_来自日志 client_475415.max.ft07.com_1')).toBe('错误_***_来自日志 client_***_1');
+    expect(redactSensitiveText('doc.max.ft07.com 475415')).toBe('doc.max.ft07.com 475415');
     expect(redactSensitiveText('password=hunter2')).toBe('password=***');
     expect(redactSensitiveText('"secret": "hunter2"')).toBe('"secret": ***');
     expect(redactSensitiveText('socks5://alice:pa55@proxy:1080')).toBe(
