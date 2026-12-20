@@ -4,7 +4,6 @@ use super::submission::{
 use super::{
     report_reqwest_error, DeliveryCode, NotificationOperation, RequestStage, QQ_USER_AGENT,
 };
-use super::qq_receipt::{decision, ReceiptDecision};
 use serde::Deserialize;
 use std::{
     sync::{
