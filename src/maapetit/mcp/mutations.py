@@ -32,6 +32,13 @@ def set_task_enabled(args):
     if not isinstance(args["enabled"], bool):
         raise ToolError("enabled 需要 true 或 false。")
     task["enabled"] = args["enabled"]
+    # Native startup and scheduled queues prefer the selected controller's override.
+    controller = page.get("controllerName")
+    if not isinstance(controller, str) or not controller:
+        controller = interface.get("default_controller")
+    overrides = task.get("enabledByController")
+    if isinstance(overrides, dict) and controller in overrides:
+        overrides[controller] = args["enabled"]
     return {"task": task_name, "enabled": args["enabled"], "backup": mcp.save_config(config)}
 
 

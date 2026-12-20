@@ -49,8 +49,10 @@ def load_interface():
         presets += part.get("preset", [])
         pretasks += part.get("pretask", [])
         global_options += part.get("global_option", [])
+    controllers = data.get("controller")
     return {
         "version": data.get("version"),
+        "default_controller": controllers[0].get("name") if controllers else None,
         "tasks": resolve_tree(tasks),
         "options": resolve_tree(options),
         "presets": resolve_tree(presets),

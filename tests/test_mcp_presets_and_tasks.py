@@ -118,6 +118,62 @@ class McpSchemaAndDispatchTests(unittest.TestCase):
             writable.assert_not_called()
 
 
+class McpTaskEnabledTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = root / "config" / "mxu-MaaPetit.json"
+        self.path.parent.mkdir()
+        (root / "interface.json").write_text(json.dumps({
+            "controller": [{"name": "first"}, {"name": "second"}],
+            "task": [{"name": "claim_mail"}],
+        }), encoding="utf-8")
+        self.enterContext(mock.patch.multiple(
+            mcp_server, ROOT=root, DATA_DIR=root, CONFIG=self.path, BACKUPS=self.path.parent / "ai-backups",
+            ALLOW_WRITE=True, running=mock.Mock(return_value=False),
+        ))
+
+    def check_toggle(self, controller, enabled, before, after):
+        config = _base_config([
+            {"id": "mail", "taskName": "claim_mail", **before},
+            {"id": "other", "taskName": "claim_events", "enabled": True, "enabledByController": {"first": True}},
+        ])
+        page = config["instances"][0]
+        if controller is None:
+            del page["controllerName"]
+        else:
+            page["controllerName"] = controller
+        self.path.write_text(json.dumps(config), encoding="utf-8")
+
+        result = mcp_server.set_task_enabled({"page": "默认配置", "task": "claim_mail", "enabled": enabled})
+        self.assertIs(result["enabled"], enabled)
+        self.assertEqual(mcp_server.read_json(mcp_server.ROOT / result["backup"]), config)
+        page["tasks"][0] = {"id": "mail", "taskName": "claim_mail", **after}
+        self.assertEqual(mcp_server.read_json(self.path), config)
+
+    def test_updates_only_current_controller_when_enabling_or_disabling(self):
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                self.check_toggle(
+                    "second", enabled,
+                    {"enabled": not enabled, "enabledByController": {"first": not enabled, "second": not enabled}},
+                    {"enabled": enabled, "enabledByController": {"first": not enabled, "second": enabled}},
+                )
+
+    def test_missing_or_empty_name_uses_first_controller_even_if_enabled_already_matches(self):
+        for name in (None, ""):
+            with self.subTest(name=name):
+                self.check_toggle(
+                    name, False,
+                    {"enabled": False, "enabledByController": {"first": True, "second": True}},
+                    {"enabled": False, "enabledByController": {"first": False, "second": True}},
+                )
+
+    def test_keeps_legacy_tasks_without_a_current_controller_override(self):
+        for extras in ({}, {"enabledByController": {}}, {"enabledByController": {"first": True}}):
+            with self.subTest(extras=extras):
+                self.check_toggle("second", False, {"enabled": True, **extras}, {"enabled": False, **extras})
+
+
 class McpListPresetsTests(unittest.TestCase):
     def test_list_presets_returns_real_presets_with_localized_metadata(self):
         presets = mcp_server.list_presets({})
